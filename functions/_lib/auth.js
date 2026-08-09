@@ -8,6 +8,12 @@ import { parseCoachPermissions } from "./staff-access.js";
 const SESSION_COOKIE = "__Host-bc_auth";
 const SESSION_TTL_SECONDS = 12 * 60 * 60;       // staff: 12h
 const PLAYER_SESSION_TTL_SECONDS = 72 * 60 * 60;  // players: 72h
+// A password-verified, but not yet authenticated, staff sign-in is held in a
+// separate short-lived cookie. It deliberately has no overlap with the normal
+// session payload and is never accepted by getSessionFromRequest().
+const MFA_CHALLENGE_COOKIE = "__Host-bc_mfa";
+const MFA_CHALLENGE_TTL_SECONDS = 5 * 60;
+const MFA_CHALLENGE_PURPOSE = "mfa-login-v1";
 
 const USERS = {
   admin: {
@@ -178,7 +184,12 @@ function wantsJson(request) {
 const PUBLIC_PATHS = new Set(["/manifest.json", "/sw.js", "/offline", "/offline.html"]);
 
 export function isAuthRoute(pathname) {
-  if (pathname === "/auth/login" || pathname === "/auth/logout" || pathname === "/auth/me") return true;
+  if (
+    pathname === "/auth/login" ||
+    pathname === "/auth/logout" ||
+    pathname === "/auth/me" ||
+    pathname === "/auth/mfa-verify"
+  ) return true;
   // Public player auth routes — token-protected, no session required
   if (
     pathname === "/auth/accept-invite" ||
@@ -215,12 +226,136 @@ export function clearSessionCookie() {
   return `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
 }
 
+export function clearMfaChallengeCookie() {
+  return `${MFA_CHALLENGE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict`;
+}
+
+function createMfaChallengeCookie(token) {
+  return `${MFA_CHALLENGE_COOKIE}=${token}; Path=/; Max-Age=${MFA_CHALLENGE_TTL_SECONDS}; HttpOnly; Secure; SameSite=Strict`;
+}
+
+async function signMfaChallengePayload(payload, env) {
+  // Domain-separate MFA challenge signatures from normal session signatures.
+  // A valid challenge can therefore never be interpreted as a session token.
+  return signPayload(`mfa:${payload}`, env);
+}
+
+async function verifyMfaChallengeSignature(payload, signature, env) {
+  const key = await getSigningKey(env);
+  return crypto.subtle.verify(
+    "HMAC",
+    key,
+    base64UrlToBytes(signature),
+    textEncoder().encode(`mfa:${payload}`),
+  );
+}
+
+function isNamedStaffUser(user) {
+  return (
+    !!(user?.d1 || user?.d1_user_id || user?.d1UserId) &&
+    ["admin", "coach"].includes(String(user?.role || ""))
+  );
+}
+
+/**
+ * Create the password-to-authenticator bridge for an enrolled named staff
+ * member. The browser only receives the opaque ID in JSON; the signed payload
+ * itself stays in an HttpOnly __Host- cookie and the durable row makes it
+ * single-use even if a browser retries a request.
+ */
+export async function createMfaLoginChallenge(user, env) {
+  const userId = String(user?.d1_user_id || user?.d1UserId || "").trim();
+  if (!env?.DB || !userId || !isNamedStaffUser(user)) {
+    throw new Error("Authenticator challenge is unavailable for this account.");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const expiresAt = now + MFA_CHALLENGE_TTL_SECONDS;
+  const challenge = crypto.randomUUID();
+  const payload = base64UrlEncodeJson({
+    purpose: MFA_CHALLENGE_PURPOSE,
+    challenge,
+    userId,
+    role: user.role,
+    iat: now,
+    exp: expiresAt,
+  });
+  const signature = await signMfaChallengePayload(payload, env);
+  const token = `${payload}.${signature}`;
+
+  const removePrior = env.DB
+    .prepare("DELETE FROM mfa_login_challenges WHERE user_id = ? OR expires_at <= ?")
+    .bind(userId, now);
+  const insert = env.DB
+    .prepare("INSERT INTO mfa_login_challenges (id, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)")
+    .bind(challenge, userId, expiresAt, now);
+
+  // D1's batch is transactional. The small sequential fallback only supports
+  // local test doubles; production never takes it.
+  if (typeof env.DB.batch === "function") await env.DB.batch([removePrior, insert]);
+  else {
+    await removePrior.run();
+    await insert.run();
+  }
+
+  return {
+    challenge,
+    expiresAt,
+    cookie: createMfaChallengeCookie(token),
+  };
+}
+
+/**
+ * Authenticate an MFA completion request's short-lived cookie against the
+ * opaque ID kept by the app UI. This performs no D1 lookup; the verify route
+ * owns the durable challenge consumption and current-user checks.
+ */
+export async function readMfaLoginChallenge(request, submittedChallenge, env) {
+  const token = readCookie(request, MFA_CHALLENGE_COOKIE);
+  const expectedChallenge = String(submittedChallenge || "").trim();
+  if (!token || !expectedChallenge || !token.includes(".")) return null;
+
+  const pieces = token.split(".");
+  if (pieces.length !== 2 || !pieces[0] || !pieces[1]) return null;
+  const [payload, signature] = pieces;
+  try {
+    const valid = await verifyMfaChallengeSignature(payload, signature, env);
+    if (!valid) return null;
+    const challenge = base64UrlDecodeJson(payload);
+    const now = Math.floor(Date.now() / 1000);
+    if (
+      !challenge ||
+      challenge.purpose !== MFA_CHALLENGE_PURPOSE ||
+      typeof challenge.challenge !== "string" ||
+      typeof challenge.userId !== "string" ||
+      !["admin", "coach"].includes(challenge.role) ||
+      !Number.isInteger(challenge.iat) ||
+      !Number.isInteger(challenge.exp) ||
+      challenge.exp < now ||
+      challenge.exp > challenge.iat + MFA_CHALLENGE_TTL_SECONDS
+    ) return null;
+    if (!timingSafeEqual(challenge.challenge, expectedChallenge)) return null;
+    return {
+      id: challenge.challenge,
+      userId: challenge.userId,
+      role: challenge.role,
+      expiresAt: challenge.exp,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 export async function verifyCredentials(username, password, env) {
   const cleanUsername = String(username || "").trim().toLowerCase();
 
   // 1. Hardcoded staff accounts (admin / coach) — env-var hash, no D1 needed
   const user = USERS[cleanUsername];
   if (user) {
+    // The retirement switch applies only to legacy staff. Do this before
+    // reading the password secret so deployments can remove those secrets
+    // after retirement without breaking named D1 administrators or players.
+    if (!isEnabledStaticUser(cleanUsername, env)) return null;
     const expectedHash = getRequiredEnv(env, user.hashEnv);
     if (!(await verifyStaticPasswordHash(cleanUsername, password, expectedHash))) return null;
     return { username: cleanUsername, role: user.role, label: user.label };
@@ -638,6 +773,61 @@ export function renderLoginPage(opts = {}) {
     document.querySelectorAll("[data-legal-dialog]").forEach((button) => button.addEventListener("click", () => document.getElementById(button.dataset.legalDialog + "Dialog")?.showModal()));
     document.querySelectorAll("[data-close-legal]").forEach((button) => button.addEventListener("click", () => button.closest("dialog")?.close()));
   </script>
+</body>
+</html>`,
+      {
+        status: opts.status || 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
+      },
+    ),
+  );
+}
+
+/** Server-rendered fallback for the password + authenticator flow. */
+export function renderMfaChallengePage(opts = {}) {
+  const message = opts.message || "";
+  const nextPath = safeLoginNext(opts.next);
+  const challenge = String(opts.challenge || "").trim();
+  if (!challenge) return renderLoginPage({ message: message || "Sign in again to continue.", next: nextPath, status: opts.status || 401 });
+
+  return withSecurityHeaders(
+    new Response(
+      `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Verify Authenticator — BCOffense</title>
+  <style>
+    :root { color-scheme: light; --navy:#132452; --ink:#101828; --muted:#64748b; --border:#d8dde7; --danger:#b42318; }
+    * { box-sizing:border-box; }
+    body { min-height:100vh; margin:0; display:grid; place-items:center; padding:24px; font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; background:linear-gradient(135deg,#0a122a,#132452); color:var(--ink); }
+    form { width:min(100%,400px); display:grid; gap:16px; padding:30px; border-radius:18px; background:#fff; box-shadow:0 24px 80px rgb(4 10 28 / .42); }
+    .brand { color:#c7a44c; font-size:12px; font-weight:900; letter-spacing:.08em; text-transform:uppercase; }
+    h1 { margin:0; font-size:27px; line-height:1.15; }
+    p { margin:0; color:var(--muted); font-size:14px; line-height:1.5; }
+    label { display:grid; gap:6px; color:#334155; font-size:13px; font-weight:800; }
+    input { width:100%; padding:12px 14px; border:2px solid var(--border); border-radius:10px; font:inherit; color:var(--ink); background:#fff; letter-spacing:.15em; }
+    input:focus { outline:none; border-color:var(--navy); box-shadow:0 0 0 3px rgb(25 42 81 / .18); }
+    button { min-height:48px; border:0; border-radius:10px; background:var(--navy); color:#fff; font:inherit; font-weight:800; cursor:pointer; }
+    .error { min-height:20px; color:var(--danger); font-size:13px; font-weight:800; }
+  </style>
+</head>
+<body>
+  <form method="post" action="/auth/mfa-verify?next=${encodeURIComponent(nextPath)}" autocomplete="one-time-code">
+    <div class="brand">BCOffense</div>
+    <h1>Verify your sign-in</h1>
+    <p>Enter the current six-digit code from your authenticator app.</p>
+    <input type="hidden" name="challenge" value="${escapeHtml(challenge)}" />
+    <label>Authenticator code
+      <input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus />
+    </label>
+    <div class="error" role="alert">${escapeHtml(message)}</div>
+    <button type="submit">Verify and sign in</button>
+  </form>
 </body>
 </html>`,
       {

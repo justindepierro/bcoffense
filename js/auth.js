@@ -1111,20 +1111,35 @@
             <strong id="authLoginBootstrapTitle">Preparing your team workspace</strong>
             <span id="authLoginBootstrapDetail">Checking your authorized team data before opening the app.</span>
           </div>
-          <label>
-            <span>Email or username</span>
-            <input id="authUsername" type="text" autocomplete="username" autocapitalize="none" spellcheck="false"
-              enterkeyhint="next" data-auth-allow-input="true" required />
-          </label>
-          <label>
-            <span>Password</span>
-            <div class="auth-login-password-row">
-              <input id="authPassword" type="password" autocomplete="current-password" data-auth-allow-input="true"
-                enterkeyhint="go" required />
-              <button type="button" class="auth-password-toggle" id="authPasswordToggle"
-                aria-label="Show password" aria-pressed="false"><svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          <div class="auth-login-credentials" id="authLoginCredentials">
+            <label>
+              <span>Email or username</span>
+              <input id="authUsername" type="text" autocomplete="username" autocapitalize="none" spellcheck="false"
+                enterkeyhint="next" data-auth-allow-input="true" required />
+            </label>
+            <label>
+              <span>Password</span>
+              <div class="auth-login-password-row">
+                <input id="authPassword" type="password" autocomplete="current-password" data-auth-allow-input="true"
+                  enterkeyhint="go" required />
+                <button type="button" class="auth-password-toggle" id="authPasswordToggle"
+                  aria-label="Show password" aria-pressed="false"><svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
+              </div>
+            </label>
+          </div>
+          <section class="auth-login-mfa-challenge" id="authMfaChallenge" hidden aria-labelledby="authMfaChallengeTitle">
+            <div class="auth-login-form-header">
+              <div class="auth-login-kicker">Authenticator check</div>
+              <h3 id="authMfaChallengeTitle">Enter your verification code</h3>
+              <p>Open your authenticator app and enter the current six-digit code.</p>
             </div>
-          </label>
+            <label for="authMfaCode">
+              <span>Authenticator code</span>
+              <input id="authMfaCode" class="auth-login-mfa-code" type="text" inputmode="numeric" autocomplete="one-time-code"
+                autocapitalize="none" spellcheck="false" maxlength="6" enterkeyhint="go" data-auth-allow-input="true" />
+            </label>
+            <button type="button" class="auth-login-mfa-cancel" id="authMfaCancel">Use a different account</button>
+          </section>
           <div id="authLoginError" class="auth-login-error${opts.messageIsStatus ? " is-status" : ""}" aria-live="assertive" role="alert">${escapeHtml(message)}</div>
           <button type="submit" class="btn btn-primary auth-login-submit" id="authLoginSubmit">Sign In</button>
           <p class="auth-login-help">Need help? Ask a coach or staff member for your login.</p>
@@ -1146,6 +1161,10 @@
     });
     const usernameEl = overlay.querySelector("#authUsername");
     const passwordEl = overlay.querySelector("#authPassword");
+    const credentialsEl = overlay.querySelector("#authLoginCredentials");
+    const mfaChallengeEl = overlay.querySelector("#authMfaChallenge");
+    const mfaCodeEl = overlay.querySelector("#authMfaCode");
+    const mfaCancelEl = overlay.querySelector("#authMfaCancel");
     const errorEl = overlay.querySelector("#authLoginError");
     const toggleEl = overlay.querySelector("#authPasswordToggle");
     const submitEl = overlay.querySelector("#authLoginSubmit");
@@ -1182,7 +1201,31 @@
       errorEl.classList.toggle("is-status", isStatus);
       ensureAuthFocusedControlVisible();
     };
+    // Deliberately keep the signed MFA challenge only in this closure. It is
+    // short lived and is never written into local/session storage or the DOM.
+    let pendingMfaChallenge = "";
+    const setMfaChallengeMode = (challenge = "") => {
+      pendingMfaChallenge = String(challenge || "");
+      const isMfaChallenge = Boolean(pendingMfaChallenge);
+      overlay.classList.toggle("is-mfa-challenge", isMfaChallenge);
+      if (credentialsEl) credentialsEl.hidden = isMfaChallenge;
+      if (mfaChallengeEl) mfaChallengeEl.hidden = !isMfaChallenge;
+      // Hidden required controls would block this single form's verification
+      // submit before the MFA handler runs.
+      usernameEl.required = !isMfaChallenge;
+      passwordEl.required = !isMfaChallenge;
+      if (isMfaChallenge) {
+        passwordEl.value = "";
+        if (submitEl) submitEl.textContent = "Verify code";
+        setAuthLoginMessage("Enter the current code from your authenticator app.", true);
+        requestAnimationFrame(() => mfaCodeEl?.focus());
+      } else {
+        if (mfaCodeEl) mfaCodeEl.value = "";
+        if (submitEl) submitEl.textContent = "Sign In";
+      }
+    };
     const completeAuthenticatedLogin = async (user, source) => {
+      pendingMfaChallenge = "";
       currentAuthUser = user;
       authSessionRecoverySignaled = false;
       saveStoredAuthUser(user, source);
@@ -1202,6 +1245,7 @@
       overlay.setAttribute("aria-busy", "true");
       usernameEl.disabled = true;
       passwordEl.disabled = true;
+      if (mfaCodeEl) mfaCodeEl.disabled = true;
       toggleEl && (toggleEl.disabled = true);
       submitEl && (submitEl.disabled = true);
       const bootstrapTitle = overlay.querySelector("#authLoginBootstrapTitle");
@@ -1245,6 +1289,18 @@
       setAuthLoginMessage("");
     });
 
+    mfaCodeEl?.addEventListener("input", () => {
+      const code = mfaCodeEl.value.replace(/\D/g, "").slice(0, 6);
+      if (mfaCodeEl.value !== code) mfaCodeEl.value = code;
+      setAuthLoginMessage("");
+    });
+
+    mfaCancelEl?.addEventListener("click", () => {
+      setMfaChallengeMode();
+      setAuthLoginMessage("Enter your account credentials to try again.", true);
+      passwordEl.focus();
+    });
+
     usernameEl.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
@@ -1268,12 +1324,37 @@
 
     formEl.addEventListener("submit", async (e) => {
       e.preventDefault();
-      setAuthLoginMessage("Checking login...", true);
+      const isMfaAttempt = Boolean(pendingMfaChallenge);
+      setAuthLoginMessage(isMfaAttempt ? "Verifying authenticator code..." : "Checking login...", true);
       if (submitEl) {
         submitEl.disabled = true;
         submitEl.classList.add("is-loading");
       }
       try {
+        if (isMfaAttempt) {
+          const code = String(mfaCodeEl?.value || "").replace(/\D/g, "");
+          if (!/^\d{6}$/.test(code)) {
+            throw new Error("Enter the current 6-digit authenticator code.");
+          }
+          const response = await fetch("/auth/mfa-verify", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: {
+              "Accept": "application/json",
+              "Content-Type": "application/json",
+              "X-BC-Auth-Mode": "json",
+            },
+            body: JSON.stringify({ challenge: pendingMfaChallenge, code }),
+          });
+          const data = await response.json().catch(() => ({}));
+          const resolvedUser = response.ok && data.user ? normalizeAuthUser(data.user) : null;
+          if (!resolvedUser) {
+            throw new Error(data.error || "Authenticator verification failed. Please try again.");
+          }
+          await completeAuthenticatedLogin(resolvedUser, "server-mfa");
+          return;
+        }
         const username = usernameEl.value.trim().toLowerCase();
         const password = passwordEl.value;
         const response = await fetch("/auth/login", {
@@ -1291,6 +1372,19 @@
         });
         const data = await response.json().catch(() => ({}));
         let resolvedUser = null;
+
+        if (response.ok && data.mfaRequired === true) {
+          const challenge = String(data.challenge || "").trim();
+          if (!challenge) {
+            throw new Error("Authenticator verification could not start. Please try signing in again.");
+          }
+          setMfaChallengeMode(challenge);
+          if (submitEl) {
+            submitEl.disabled = false;
+            submitEl.classList.remove("is-loading");
+          }
+          return;
+        }
 
         if (response.ok && data.user) {
           resolvedUser = normalizeAuthUser(data.user);
@@ -1312,25 +1406,31 @@
           isLocalDevHost() && (!response.ok || !data.user) ? "local-dev" : "server-login",
         );
       } catch (err) {
-        try {
-          const fallbackUser = tryLocalDevLogin(
-            usernameEl.value.trim().toLowerCase(),
-            passwordEl.value,
-          );
-          if (fallbackUser) {
-            await completeAuthenticatedLogin(fallbackUser, "local-dev");
-            return;
+        if (!isMfaAttempt) {
+          try {
+            const fallbackUser = tryLocalDevLogin(
+              usernameEl.value.trim().toLowerCase(),
+              passwordEl.value,
+            );
+            if (fallbackUser) {
+              await completeAuthenticatedLogin(fallbackUser, "local-dev");
+              return;
+            }
+          } catch (_fallbackErr) {
+            // Fall through to normal error messaging.
           }
-        } catch (_fallbackErr) {
-          // Fall through to normal error messaging.
         }
         setAuthLoginMessage(err.message || "Login failed.");
         if (submitEl) {
           submitEl.disabled = false;
           submitEl.classList.remove("is-loading");
         }
-        passwordEl.value = "";
-        passwordEl.focus();
+        if (isMfaAttempt) {
+          mfaCodeEl?.focus();
+        } else {
+          passwordEl.value = "";
+          passwordEl.focus();
+        }
       }
     });
     overlay.addEventListener("focusin", ensureAuthFocusedControlVisible, focusSignal);

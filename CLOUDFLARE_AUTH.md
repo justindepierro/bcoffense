@@ -47,6 +47,29 @@ Generate a long random session secret:
 openssl rand -hex 32
 ~~~
 
+### MFA (paused)
+
+`AUTH_MFA_ENCRYPTION_KEY` is not required for the named-account transition.
+It is only needed for a separately approved MFA rollout, after the MFA schema
+has been applied and immediately before setting `AUTH_MFA_ENABLED=true`.
+Generate that key once and store it in the team password manager; rotating it
+requires staff to re-enroll their authenticator apps:
+
+~~~bash
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+~~~
+
+> **MFA is paused and opt-in.** Setting `AUTH_MFA_ENCRYPTION_KEY` alone does
+> not enroll anyone or require a second factor. The named-account transition
+> below does not activate MFA. Do not apply `0028_staff_mfa.sql` or set
+> `AUTH_MFA_ENABLED=true` as part of this task; revisit it only through a
+> separately approved rollout.
+>
+> The production preflight deliberately requires every tracked root migration
+> to match D1. While `0028_staff_mfa.sql` remains unapplied in this checkout,
+> the safe deploy script will stop before uploading anything. That is expected
+> protection while MFA is parked.
+
 Player accounts are stored in D1 with PBKDF2 hashes. Rotate the static staff
 secrets to PBKDF2 as well; their historic SHA256 names remain only for
 configuration compatibility. Each value hashes:

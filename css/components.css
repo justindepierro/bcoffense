@@ -597,6 +597,8 @@ body.app-layer-locked {
 @keyframes authBootstrapSpin { to { transform: rotate(360deg); } }
 .auth-login-overlay.is-bootstrap-loading .auth-login-form-header,
 .auth-login-overlay.is-bootstrap-loading .auth-login-card > label,
+.auth-login-overlay.is-bootstrap-loading .auth-login-credentials,
+.auth-login-overlay.is-bootstrap-loading .auth-login-mfa-challenge,
 .auth-login-overlay.is-bootstrap-loading .auth-login-error,
 .auth-login-overlay.is-bootstrap-loading .auth-login-submit,
 .auth-login-overlay.is-bootstrap-loading .auth-login-help,
@@ -630,6 +632,32 @@ body.app-layer-locked {
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
   font-weight: 700;
+}
+.auth-login-credentials,
+.auth-login-mfa-challenge {
+  display: grid;
+  gap: var(--space-md);
+}
+.auth-login-mfa-challenge[hidden] {
+  display: none;
+}
+.auth-login-mfa-code {
+  letter-spacing: 0.34em;
+  text-align: center;
+  font-size: 1.35rem;
+  font-variant-numeric: tabular-nums;
+}
+.auth-login-mfa-cancel {
+  justify-self: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
 }
 .auth-login-role-picker {
   display: grid;

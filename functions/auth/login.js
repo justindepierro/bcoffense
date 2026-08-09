@@ -1,8 +1,10 @@
 import {
   authJson,
+  createMfaLoginChallenge,
   createSessionCookie,
   loginFailure,
   parseLoginBody,
+  renderMfaChallengePage,
   renderLoginPage,
   verifyCredentials,
   withSecurityHeaders,
@@ -75,6 +77,32 @@ async function recordAttempt(db, ip, username, success) {
   } catch (_) { /* non-fatal */ }
 }
 
+function isMfaEnabled(env) {
+  // MFA is deliberately opt-in while the team evaluates the workflow. This
+  // also prevents a named admin/coach login from querying unapplied MFA tables
+  // in a deployment that has not elected to enable the feature.
+  return String(env?.AUTH_MFA_ENABLED || "").trim().toLowerCase() === "true";
+}
+
+async function isMfaRequiredForUser(user, env) {
+  if (!isMfaEnabled(env)) return false;
+  const db = env?.DB;
+  // Shared legacy logins and every non-staff account deliberately retain the
+  // existing direct sign-in path. MFA applies only after a named D1 admin or
+  // coach has completed enrollment.
+  if (
+    !user?.d1 ||
+    !user?.d1_user_id ||
+    !["admin", "coach"].includes(String(user.role || ""))
+  ) return false;
+
+  const credential = await db
+    .prepare("SELECT enabled_at FROM staff_mfa_credentials WHERE user_id = ? LIMIT 1")
+    .bind(user.d1_user_id)
+    .first();
+  return credential?.enabled_at !== null && credential?.enabled_at !== undefined;
+}
+
 export async function onRequestGet(context) {
   const url = new URL(context.request.url);
   return renderLoginPage({ next: safeRedirectTarget(url.searchParams.get("next")) });
@@ -131,6 +159,40 @@ export async function onRequestPost(context) {
 
   // ── Success ───────────────────────────────────────────────────────────────
   await recordAttempt(env.DB, ip, body.username || "", true);
+
+  let mfaRequired;
+  try {
+    mfaRequired = await isMfaRequiredForUser(user, env);
+  } catch (_) {
+    // A named staff account must not bypass an enabled factor if the factor's
+    // durable store cannot be read. Legacy/static and un-enrolled accounts do
+    // not reach this branch.
+    return loginFailure(request, "Authenticator verification is temporarily unavailable. Please try again shortly.", 503);
+  }
+
+  if (mfaRequired) {
+    let challenge;
+    try {
+      challenge = await createMfaLoginChallenge(user, env);
+    } catch (_) {
+      return loginFailure(request, "Authenticator verification is temporarily unavailable. Please try again shortly.", 503);
+    }
+    if (wantsJson(request)) {
+      return withSecurityHeaders(
+        authJson(
+          { ok: true, mfaRequired: true, challenge: challenge.challenge, expiresAt: challenge.expiresAt },
+          { headers: { "Set-Cookie": challenge.cookie } },
+        ),
+      );
+    }
+    const url = new URL(request.url);
+    const response = renderMfaChallengePage({
+      challenge: challenge.challenge,
+      next: safeRedirectTarget(url.searchParams.get("next")),
+    });
+    response.headers.append("Set-Cookie", challenge.cookie);
+    return response;
+  }
 
   const cookie = await createSessionCookie(user, env);
   if (wantsJson(request)) {
