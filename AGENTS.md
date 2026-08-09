@@ -351,6 +351,7 @@ window.bcIntegrityCheck
 window.bcRepairShellScroll
 window.bcSelfCheck
 window.buildPlayerLeaderboardSyncPayload
+window.buildStaffLeaderboardAwardsPayload
 window.buildCanonicalTeamWorkspace
 window.buildMediaInventoryReport
 window.canAccessTab
@@ -368,6 +369,7 @@ window.closeSignalUploadModal
 window.closeSignalUploadReviewModal
 window.completePlayerPublishJobs
 window.completeWorkspaceSyncJob
+window.completeAuthoritativeQuizSession
 window.confirmSignalReviewedUpload
 window.confirmStagedRestore
 window.closePlayDiagramHealth
@@ -468,10 +470,13 @@ window.saveSignalDetails
 window.setWorkspaceSyncStatus
 window.runWorkspaceSyncJob
 window.startWorkspaceSyncJob
+window.startAuthoritativeQuizSession
 window.stagedRestore
 window.STORAGE_KEYS
 window.storageManager
+window.submitAuthoritativeQuizAnswer
 window.syncPlayerLeaderboardNow
+window.syncStaffLeaderboardAwardsNow
 window.syncPlayImagesToCloud
 window.testCloudSyncConnection
 window.uploadSelectedSignalClip
@@ -635,6 +640,7 @@ CALLSHEET_DISPLAY_OPTIONS       → "callSheetDisplayOptions"
 CALLSHEET_DISPLAY_PRESETS       → "callSheetDisplayPresets"
 CALLSHEET_DRAFT                 → "callSheetDraft"
 CALLSHEET_TEMPLATES             → "callSheetTemplates"
+CALLSHEET_INDEX_CARD_LIBRARY    → "callSheetIndexCardLibrary"
 CALLSHEET_CATEGORY_ORDER        → "callSheetCategoryOrder"
 CALLSHEET_NOTES                 → "callSheetNotes"
 CALLSHEET_TARGETS               → "callSheetTargets"
@@ -1110,11 +1116,11 @@ refactor: Code restructuring, no behavior change
 
 ### Workflow
 
-- Single branch: `main`
-- No PRs, no CI — direct commit and push
-- After completing and validating a requested change, commit and push to `main` unless the user explicitly asks to keep changes local.
-- After every successful commit and push, run `./scripts/deploy-cloudflare.sh`. This applies to code, documentation, configuration, and agent-instruction commits.
-- Do not report the task complete until the deploy script confirms Cloudflare production points to the current commit.
+- Production releases deploy only a clean checkout of the exact `origin/main` commit.
+- Commit, push, and complete required CI review before deployment. Neither `ship.sh` nor `scripts/deploy-cloudflare.sh` stages, commits, or pushes code.
+- Run `npm run release:quality` before requesting a production deployment; the same gate runs in CI and inside the deployment helper.
+- Run `./ship.sh` (or `./scripts/deploy-cloudflare.sh`) only after `HEAD` is exactly `origin/main`.
+- Do not report a deployment complete until the deploy script confirms Cloudflare production points to that commit.
 - Always bump SW version when changing cached assets
 - Always use `./scripts/deploy-cloudflare.sh`; never deploy the repo root or call `wrangler pages deploy` directly.
 
@@ -1132,8 +1138,8 @@ refactor: Code restructuring, no behavior change
 8. **Bump `CACHE_NAME`** version in sw.js
 9. **Test offline** — ensure Service Worker caches necessary assets
 10. **Commit** with conventional commit message including `(SW vN)`
-11. **Push** the commit to `main`
-12. **Deploy** with `./scripts/deploy-cloudflare.sh`
+11. **Push and pass CI** on `main`
+12. **Deploy** the exact clean `origin/main` commit with `./scripts/deploy-cloudflare.sh`
 13. **Verify production** — the deploy script must confirm Cloudflare's source matches `HEAD`
 
 ---
@@ -1396,7 +1402,7 @@ for `!important` only for utility/override classes (`.wb-hidden`,
    `grep -rhoE "^(async )?function [A-Za-z0-9_]+" js/*.js | sed -E 's/async //; s/function //' | sort | uniq -d`
    → must be empty.
 6. Bump `CACHE_NAME` in `sw.js` AND restamp `?v=N` in `index.html`.
-7. `./ship.sh "message (SW vN)"` and confirm
+7. `npm run release:quality`, then `./ship.sh` from the exact clean `origin/main` commit; confirm
    `Verified Cloudflare production source: <hash>` matches `HEAD`.
 
 ### Pre-season player-release gate

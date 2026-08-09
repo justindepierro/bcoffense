@@ -7,6 +7,7 @@ import { getTeamId } from "./d1-threads.js";
 const MAX_ATTEMPTS_PER_SYNC = 150;
 const MAX_REWARDS_PER_SYNC = 400;
 const MAX_STICKERS_PER_SYNC = 500;
+export const MAX_LEADERBOARD_PAYLOAD_BYTES = 128 * 1024;
 
 function nowUnix() {
   return Math.floor(Date.now() / 1000);
@@ -82,7 +83,9 @@ function normalizeAttempt(input, teamId, session) {
     id: cleanId(input.id),
     teamId,
     userId: session?.d1UserId || null,
-    playerName: cleanPlayerName(input.player || input.playerName, session),
+    // A player cannot choose the name credited on a quiz attempt. The session
+    // identity is the durable ownership boundary for the leaderboard.
+    playerName: cleanPlayerName(null, session),
     sourceType: cleanText(input.sourceType, 40),
     sourceId: cleanText(input.sourceId, 160),
     title: cleanText(input.title, 180),
@@ -154,13 +157,15 @@ function normalizeSticker(input, teamId, session) {
 }
 
 export async function syncLeaderboardPayload(db, teamId, session, payload = {}) {
+  if (session?.role !== "player" || !session?.d1UserId) {
+    throw new Error("Player account required for quiz attempt sync.");
+  }
+  if ((Array.isArray(payload.rewards) && payload.rewards.length) || (Array.isArray(payload.stickers) && payload.stickers.length)) {
+    throw new Error("Player quiz sync cannot submit rewards or stickers.");
+  }
   const now = nowUnix();
   const attempts = Array.isArray(payload.attempts) ? payload.attempts.slice(-MAX_ATTEMPTS_PER_SYNC) : [];
-  const rewards = Array.isArray(payload.rewards) ? payload.rewards.slice(-MAX_REWARDS_PER_SYNC) : [];
-  const stickers = Array.isArray(payload.stickers) ? payload.stickers.slice(-MAX_STICKERS_PER_SYNC) : [];
   let attemptCount = 0;
-  let rewardCount = 0;
-  let stickerCount = 0;
 
   for (const item of attempts) {
     if (!item || typeof item !== "object") continue;
@@ -173,33 +178,7 @@ export async function syncLeaderboardPayload(db, teamId, session, payload = {}) 
         badge, best_streak, question_breakdown, review, completed,
         date_key, week_key, completed_at, client_updated_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(team_id, id) DO UPDATE SET
-        user_id = excluded.user_id,
-        player_name = excluded.player_name,
-        source_type = excluded.source_type,
-        source_id = excluded.source_id,
-        title = excluded.title,
-        position_key = excluded.position_key,
-        position_label = excluded.position_label,
-        score = excluded.score,
-        bonus_points = excluded.bonus_points,
-        total_points = excluded.total_points,
-        answered = excluded.answered,
-        correct = excluded.correct,
-        wrong = excluded.wrong,
-        total_questions = excluded.total_questions,
-        remaining = excluded.remaining,
-        percent = excluded.percent,
-        badge = excluded.badge,
-        best_streak = excluded.best_streak,
-        question_breakdown = excluded.question_breakdown,
-        review = excluded.review,
-        completed = excluded.completed,
-        date_key = excluded.date_key,
-        week_key = excluded.week_key,
-        completed_at = excluded.completed_at,
-        client_updated_at = excluded.client_updated_at,
-        updated_at = excluded.updated_at`,
+      ON CONFLICT(team_id, id) DO NOTHING`,
     )
       .bind(
         a.id, a.teamId, a.userId, a.playerName, a.sourceType, a.sourceId, a.title,
@@ -212,9 +191,39 @@ export async function syncLeaderboardPayload(db, teamId, session, payload = {}) 
     attemptCount += 1;
   }
 
+  return { attempts: attemptCount, rewards: 0, stickers: 0 };
+}
+
+async function resolveTeamPlayer(db, teamId, playerName) {
+  const name = cleanText(playerName, 120);
+  if (!name) return null;
+  return db.prepare(
+    `SELECT u.id AS user_id, COALESCE(NULLIF(r.display_name, ''), u.display_name) AS player_name
+       FROM users u
+       LEFT JOIN roster_players r ON r.user_id = u.id AND r.team_id = u.team_id
+      WHERE u.team_id = ? AND u.role = 'player' AND u.status = 'active'
+        AND (LOWER(u.display_name) = LOWER(?) OR LOWER(r.display_name) = LOWER(?))
+      LIMIT 1`,
+  ).bind(teamId, name, name).first();
+}
+
+export async function syncStaffLeaderboardAwards(db, teamId, session, payload = {}) {
+  const now = nowUnix();
+  const rewards = Array.isArray(payload.rewards) ? payload.rewards.slice(-MAX_REWARDS_PER_SYNC) : [];
+  const stickers = Array.isArray(payload.stickers) ? payload.stickers.slice(-MAX_STICKERS_PER_SYNC) : [];
+  let rewardCount = 0;
+  let stickerCount = 0;
+
   for (const item of rewards) {
     if (!item || typeof item !== "object") continue;
     const r = normalizeReward(item, teamId, session);
+    const player = await resolveTeamPlayer(db, teamId, item.player || item.playerName);
+    if (!player) continue;
+    r.userId = player.user_id;
+    r.playerName = player.player_name;
+    r.awardedBy = cleanPlayerName(null, session);
+    r.approvedBy = r.status === "approved" ? r.awardedBy : "";
+    r.approvedAt = r.status === "approved" ? now : null;
     await db.prepare(
       `INSERT INTO player_reward_events (
         id, team_id, user_id, player_name, type, label, points, note,
@@ -252,6 +261,11 @@ export async function syncLeaderboardPayload(db, teamId, session, payload = {}) 
   for (const item of stickers) {
     if (!item || typeof item !== "object") continue;
     const s = normalizeSticker(item, teamId, session);
+    const player = await resolveTeamPlayer(db, teamId, item.player || item.playerName);
+    if (!player) continue;
+    s.userId = player.user_id;
+    s.playerName = player.player_name;
+    s.awardedBy = cleanPlayerName(null, session);
     await db.prepare(
       `INSERT INTO player_helmet_stickers (
         id, team_id, user_id, player_name, sticker_key, label, icon, color,
@@ -283,7 +297,7 @@ export async function syncLeaderboardPayload(db, teamId, session, payload = {}) 
     stickerCount += 1;
   }
 
-  return { attempts: attemptCount, rewards: rewardCount, stickers: stickerCount };
+  return { attempts: 0, rewards: rewardCount, stickers: stickerCount };
 }
 
 function mergeRows(attemptRows = [], rewardRows = [], stickerRows = []) {
@@ -358,7 +372,7 @@ async function loadSummaryRows(db, teamId, weekKey = "", season = false) {
         SUM(wrong) AS wrong
      FROM player_quiz_attempts
      WHERE ${attemptWhere}
-     GROUP BY player_name`,
+     GROUP BY COALESCE(user_id, player_name)`,
   ).bind(...attemptBinds).all();
 
   const rewards = await db.prepare(
@@ -369,14 +383,14 @@ async function loadSummaryRows(db, teamId, weekKey = "", season = false) {
         SUM(CASE WHEN type = 'gift' THEN points ELSE 0 END) AS gift_points
      FROM player_reward_events
      WHERE ${rewardWhere}
-     GROUP BY player_name`,
+     GROUP BY COALESCE(user_id, player_name)`,
   ).bind(...rewardBinds).all();
 
   const stickers = await db.prepare(
     `SELECT player_name, COUNT(*) AS stickers
      FROM player_helmet_stickers
      WHERE ${stickerWhere}
-     GROUP BY player_name`,
+     GROUP BY COALESCE(user_id, player_name)`,
   ).bind(...stickerBinds).all();
 
   return mergeRows(attempts.results || [], rewards.results || [], stickers.results || []);

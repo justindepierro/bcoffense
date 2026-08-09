@@ -99,17 +99,48 @@
     return response.json();
   }
 
+  // Server-authoritative quiz sessions are intentionally separate from the
+  // legacy leaderboard sync payload. They carry prompts/options and submit
+  // choices only; the server owns correct answers and final scores.
+  async function startAuthoritativeQuizSession(sourceType, sourceId) {
+    const user = await _getVerifiedLeaderboardUser();
+    if (user?.role !== "player") return null;
+    return requestJson("/api/quiz-sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceType, sourceId }),
+    });
+  }
+
+  async function submitAuthoritativeQuizAnswer(sessionId, ordinal, choice) {
+    return requestJson(`/api/quiz-sessions/${encodeURIComponent(sessionId)}/answers`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ordinal, choice }),
+    });
+  }
+
+  async function completeAuthoritativeQuizSession(sessionId) {
+    return requestJson(`/api/quiz-sessions/${encodeURIComponent(sessionId)}/complete`, { method: "POST" });
+  }
+
   function buildPlayerLeaderboardSyncPayload() {
     return {
       weekKey: currentWeekKey(),
       attempts: readArray("PLAYER_QUIZ_RESULTS", "playerQuizResults").slice(-150),
+    };
+  }
+
+  function buildStaffLeaderboardAwardsPayload() {
+    return {
+      weekKey: currentWeekKey(),
       rewards: readArray("PLAYER_REWARD_EVENTS", "playerRewardEvents").slice(-400),
       stickers: readArray("PLAYER_HELMET_STICKERS", "playerHelmetStickers").slice(-500),
     };
   }
 
   function shouldSkipPayload(payload) {
-    return !payload.attempts.length && !payload.rewards.length && !payload.stickers.length;
+    return !(payload.attempts?.length || payload.rewards?.length || payload.stickers?.length);
   }
 
   function rerenderLeaderboardSurfaces() {
@@ -167,10 +198,38 @@
     }
   }
 
+  async function syncStaffLeaderboardAwardsNow(options = {}) {
+    const user = await _getVerifiedLeaderboardUser();
+    if (!user || user.role === "player" || syncInFlight) return null;
+    const payload = buildStaffLeaderboardAwardsPayload();
+    if (shouldSkipPayload(payload)) return refreshPlayerLeaderboardSummary({ quiet: true });
+    syncInFlight = true;
+    try {
+      const data = await requestJson("/api/leaderboard/awards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (data?.summary) {
+        saveRemoteSummary(data.summary, "staff-awards");
+        if (!options.quiet) rerenderLeaderboardSurfaces();
+      }
+      return data || null;
+    } catch (err) {
+      saveRemoteError(err?.message || err);
+      return null;
+    } finally {
+      syncInFlight = false;
+    }
+  }
+
   function queuePlayerLeaderboardSync(_reason = "") {
     window.clearTimeout(syncTimer);
     syncTimer = window.setTimeout(() => {
-      syncPlayerLeaderboardNow({ quiet: true });
+      _getVerifiedLeaderboardUser().then((user) => {
+        if (user?.role === "player") return syncPlayerLeaderboardNow({ quiet: true });
+        return syncStaffLeaderboardAwardsNow({ quiet: true });
+      });
     }, SYNC_DELAY_MS);
   }
 
@@ -192,12 +251,19 @@
     };
   }
 
+  // Public diagnostics and the player/staff sync schedulers are intentionally
+  // exported for the shared delegated runtime and authenticated test harness.
   window.buildPlayerLeaderboardSyncPayload = buildPlayerLeaderboardSyncPayload;
+  window.buildStaffLeaderboardAwardsPayload = buildStaffLeaderboardAwardsPayload;
   window.getRemotePlayerLeaderboardRows = getRemotePlayerLeaderboardRows;
   window.getRemotePlayerLeaderboardMeta = getRemotePlayerLeaderboardMeta;
   window.queuePlayerLeaderboardSync = queuePlayerLeaderboardSync;
   window.refreshPlayerLeaderboardSummary = refreshPlayerLeaderboardSummary;
   window.syncPlayerLeaderboardNow = syncPlayerLeaderboardNow;
+  window.syncStaffLeaderboardAwardsNow = syncStaffLeaderboardAwardsNow;
+  window.startAuthoritativeQuizSession = startAuthoritativeQuizSession;
+  window.submitAuthoritativeQuizAnswer = submitAuthoritativeQuizAnswer;
+  window.completeAuthoritativeQuizSession = completeAuthoritativeQuizSession;
 
   document.addEventListener("DOMContentLoaded", () => {
     void (async () => {

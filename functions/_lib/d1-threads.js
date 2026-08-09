@@ -598,7 +598,7 @@ export async function getPendingPosts(db, teamId, { limit = 50 } = {}) {
  *   "reject"       — block the post permanently
  *   "warn"         — publish but record a warning against the author
  *   "edit_approve" — replace body with editedBody then publish (requires opts.editedBody)
- *   "mute"         — approve post but temporarily mute the author (requires opts.muteDays)
+ *   "mute"         — approve a player post but temporarily mute that player (requires opts.muteDays)
  *   "account_review" — flag author for manual account review (post stays pending)
  *   "lock_thread" — caller handles thread locking separately; here we just log the action
  */
@@ -608,6 +608,16 @@ export async function moderatePostAction(db, teamId, postId, action, reason, mod
 
   const post = await getTeamScopedPost(db, teamId, postId, { includeDeleted: true });
   if (!post) return { error: "Post not found." };
+
+  // Muting is a player-safety control, never a staff-management control. Check
+  // the target before changing the post, then repeat the role/team constraint
+  // on the write below so a concurrent role change cannot mute a staff account.
+  if (action === "mute") {
+    const muteTarget = await db.prepare(
+      "SELECT id FROM users WHERE id = ? AND team_id = ? AND role = 'player' LIMIT 1",
+    ).bind(post.author_id || "", teamId).first();
+    if (!muteTarget) return { error: "Only player accounts can be muted." };
+  }
 
   const now = Math.floor(Date.now() / 1000);
 
@@ -638,8 +648,8 @@ export async function moderatePostAction(db, teamId, postId, action, reason, mod
   if (action === "mute" && post.author_id) {
     const muteDays = Math.min(Math.max(parseInt(opts.muteDays || 1, 10), 1), 30);
     const muteUntil = now + muteDays * 86400;
-    await db.prepare("UPDATE users SET muted_until = ?, updated_at = ? WHERE id = ?")
-      .bind(muteUntil, now, post.author_id).run();
+    await db.prepare("UPDATE users SET muted_until = ?, updated_at = ? WHERE id = ? AND team_id = ? AND role = 'player'")
+      .bind(muteUntil, now, post.author_id, teamId).run();
   }
 
   // ── Log moderation action ─────────────────────────────────────────────────
