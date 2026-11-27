@@ -95,11 +95,11 @@ function _csIndexDisplayPlay(play, previous, compact) {
   if (matches("playTag1") && matches("playTag2")) copy.cellHidePlayTags = true;
   return copy;
 }
-function _csIndexCall(play, previous, compact) {
+function _csIndexCall(play, previous, compact, displayOptions) {
   if (play?._divider) return escapeHtml(play.label || "Divider");
   const shownPlay = _csIndexDisplayPlay(play, previous, compact);
   const options = typeof getCallSheetPlayDisplayOptions === "function"
-    ? getCallSheetPlayDisplayOptions(shownPlay, getCallSheetDisplayOptions())
+    ? getCallSheetPlayDisplayOptions(shownPlay, displayOptions)
     : {};
   const parts = typeof buildCallSheetPlayParts === "function" ? buildCallSheetPlayParts(shownPlay, options) : [];
   const call = parts.join(" ") || escapeHtml([shownPlay?.formation, shownPlay?.protection, shownPlay?.play].filter(Boolean).join(" ")) || "Untitled call";
@@ -119,6 +119,7 @@ function _csIndexPrintBucketClass(bucket) {
 }
 function _csIndexBucketMarkup(bucket, editable) {
   const rows = _csBucketRows(bucket);
+  const displayOptions = getCallSheetDisplayOptions();
   const callCount = rows.filter((row) => !row.manualRow && !row.play?._blank && !row.play?._divider).length;
   const category = CALLSHEET_CATEGORIES.find((item) => item.id === bucket.categoryId);
   const configuredColor = /^#[0-9a-fA-F]{3,8}$/.test(String(bucket?.color || "")) ? bucket.color : "";
@@ -141,19 +142,21 @@ function _csIndexBucketMarkup(bucket, editable) {
     }
     const family = _csIndexFamily(bucket, row);
     const compact = family && _csIndexCompact(bucket, row);
-    const text = _csIndexCall(row.play, previous, compact);
-    previous = row.play;
+    const effectivePlay = getCallSheetEffectivePlay(row.play);
+    const text = _csIndexCall(effectivePlay, previous, compact, displayOptions);
+    previous = effectivePlay;
     // Mirror the grid's per-cell formatting (colors, highlight, bold, etc.);
     // the index-card view previously dropped all of it.
     const cellStyle = typeof csBuildPlayCellStyle === "function"
-      ? csBuildPlayCellStyle(row.play, {})
+      ? csBuildPlayCellStyle(effectivePlay, displayOptions)
       : { styleStr: "", highlightClass: "" };
-    const styleAttr = cellStyle.styleStr ? ` style="${cellStyle.styleStr}"` : "";
+    const styleAttr = cellStyle.styleStr ? ` style="${escapeAttr(cellStyle.styleStr)}"` : "";
     const hlClass = cellStyle.highlightClass ? ` ${cellStyle.highlightClass}` : "";
-    if (!editable) return `<li class="${family ? "cs-index-play--family" : ""}${hlClass}"${styleAttr}>${text}</li>`;
+    const tempoClass = cellStyle.tempoClass ? ` ${cellStyle.tempoClass}` : "";
+    if (!editable) return `<li class="${family ? "cs-index-play--family" : ""}${hlClass}${tempoClass}"${styleAttr}>${text}</li>`;
     const label = escapeHtml([row.play?.formation, row.play?.play].filter(Boolean).join(" ") || "Call Sheet play");
     const rowActionArg = `${bucket.id}|${row.key}`;
-    return `<li class="cs-index-play callsheet-play${family ? " cs-index-play--family" : ""}${hlClass}"${styleAttr} data-category="${escapeAttr(bucket.categoryId || "")}" data-hash="${row.hash}" data-index="${row.index}" data-cs-card-bucket="${escapeAttr(bucket.id)}" data-cs-index-play-key="${escapeAttr(_csIndexIdentity(row.play))}" aria-label="${label}"><span class="cs-index-play-grip" draggable="true" title="Drag to reorder this play" aria-label="Drag ${label} to reorder">⠿</span><span class="cs-index-play-text">${text}</span><button type="button" class="cs-index-play-touch-action" data-action="openCallSheetIndexCardPlayActions" data-arg="${escapeAttr(rowActionArg)}" aria-label="Actions for ${label}">Actions</button><span class="cs-index-play-actions"><button data-action="moveCallSheetIndexCardPlay" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(_csIndexIdentity(row.play))}|up" title="Move play up" aria-label="Move ${label} up">↑</button><button data-action="moveCallSheetIndexCardPlay" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(_csIndexIdentity(row.play))}|down" title="Move play down" aria-label="Move ${label} down">↓</button><button data-action="toggleCallSheetIndexFamily" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(row.key)}" title="${family ? "Make this a normal row" : "Indent beneath the call above"}" aria-label="${family ? "Remove family indent" : "Indent as a related family call"}">↳</button><button data-action="toggleCallSheetIndexCompact" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(row.key)}" ${family ? "" : "disabled"} title="${compact ? "Show repeated components" : "Hide components shared with the call above"}" aria-label="${compact ? "Show repeated components" : "Hide repeated components"}">≈</button><button data-action="removeCallSheetIndexPlay" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(row.key)}" title="Remove from this Index Card bucket only" aria-label="Remove ${label} from this Index Card bucket">×</button><button data-action="openCallSheetIndexPlayMenu" title="Edit this Call Sheet play" aria-label="Edit ${label}">⋯</button></span></li>`;
+    return `<li class="cs-index-play callsheet-play${family ? " cs-index-play--family" : ""}${hlClass}${tempoClass}"${styleAttr} data-category="${escapeAttr(bucket.categoryId || "")}" data-hash="${row.hash}" data-index="${row.index}" data-cs-card-bucket="${escapeAttr(bucket.id)}" data-cs-index-play-key="${escapeAttr(_csIndexIdentity(row.play))}" aria-label="${label}"><span class="cs-index-play-grip" draggable="true" title="Drag to reorder this play" aria-label="Drag ${label} to reorder">⠿</span><span class="cs-index-play-text">${text}</span><button type="button" class="cs-index-play-touch-action" data-action="openCallSheetIndexCardPlayActions" data-arg="${escapeAttr(rowActionArg)}" aria-label="Actions for ${label}">Actions</button><span class="cs-index-play-actions"><button data-action="moveCallSheetIndexCardPlay" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(_csIndexIdentity(row.play))}|up" title="Move play up" aria-label="Move ${label} up">↑</button><button data-action="moveCallSheetIndexCardPlay" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(_csIndexIdentity(row.play))}|down" title="Move play down" aria-label="Move ${label} down">↓</button><button data-action="toggleCallSheetIndexFamily" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(row.key)}" title="${family ? "Make this a normal row" : "Indent beneath the call above"}" aria-label="${family ? "Remove family indent" : "Indent as a related family call"}">↳</button><button data-action="toggleCallSheetIndexCompact" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(row.key)}" ${family ? "" : "disabled"} title="${compact ? "Show repeated components" : "Hide components shared with the call above"}" aria-label="${compact ? "Show repeated components" : "Hide repeated components"}">≈</button><button data-action="removeCallSheetIndexPlay" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(row.key)}" title="Remove from this Index Card bucket only" aria-label="Remove ${label} from this Index Card bucket">×</button><button data-action="openCallSheetIndexPlayMenu" title="Edit this Call Sheet play" aria-label="Edit ${label}">⋯</button></span></li>`;
   }).join("") || (editable
     ? `<li class="cs-index-no-calls"><button class="cs-index-empty-add" data-action="openCallSheetIndexCardBucketPicker" data-arg="${escapeAttr(bucket.id)}">＋ Add play, divider, or write-in row</button></li>`
     : "<li class=\"cs-index-no-calls\">Drop or add plays here</li>");

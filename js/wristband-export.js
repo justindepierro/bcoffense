@@ -118,18 +118,7 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
         variants = new Map();
         printDisplayCache.set(play, variants);
       }
-      const variantKey = JSON.stringify({
-        formationTags: getCustomFormationTagEntries(custom),
-        backTags: getCustomBackTagEntries(custom),
-        markers: getCellMarkerValues(custom),
-        markerPlacement: getCellMarkerPlacement(custom, opts),
-        extraPersonnel: custom?.extraPersonnel || "",
-        personnelVariantId: custom?.personnelVariantId || "",
-        personnelDisplayVariantIds: custom?.personnelDisplayVariantIds || [],
-        preShift: getCustomPreShiftValues(custom),
-        componentOrder: custom?.componentOrder || [],
-        customWriteIn: custom?.customWriteIn || "",
-      });
+      const variantKey = JSON.stringify(custom || {});
       if (variants.has(variantKey)) return variants.get(variantKey);
       const rendered = renderWristbandCellCall(play, custom, opts);
       variants.set(variantKey, rendered);
@@ -196,14 +185,14 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
         html += `<div class="wristband-cell num-cell" style="background: ${oddNumBg}; color: ${oddNumFg};">${oddNum}</div>`;
         const oddDisplay = oddPlay ? getPrintDisplay(oddPlay, oddCustom) : "";
         const oddCellInner = oddPlay
-          ? `${oddDisplay}${renderWristbandCellWriteIn(oddCustom)}`
-          : renderWristbandCellWriteIn(oddCustom, { forceStandalone: true });
+          ? `${oddDisplay}${renderWristbandCellWriteIn(oddCustom, { displayOptions: opts })}`
+          : renderWristbandCellWriteIn(oddCustom, { forceStandalone: true, displayOptions: opts });
         html += `<div class="wristband-cell${oddPlay ? " filled" : ""}" style="${oddStyle}"><span class="cell-play">${oddCellInner}</span></div>`;
         html += `<div class="wristband-cell num-cell" style="background: ${evenNumBg}; color: ${evenNumFg};">${evenNum}</div>`;
         const evenDisplay = evenPlay ? getPrintDisplay(evenPlay, evenCustom) : "";
         const evenCellInner = evenPlay
-          ? `${evenDisplay}${renderWristbandCellWriteIn(evenCustom)}`
-          : renderWristbandCellWriteIn(evenCustom, { forceStandalone: true });
+          ? `${evenDisplay}${renderWristbandCellWriteIn(evenCustom, { displayOptions: opts })}`
+          : renderWristbandCellWriteIn(evenCustom, { forceStandalone: true, displayOptions: opts });
         html += `<div class="wristband-cell${evenPlay ? " filled" : ""}" style="${evenStyle}"><span class="cell-play">${evenCellInner}</span></div>`;
       }
 

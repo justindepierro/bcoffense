@@ -3464,9 +3464,10 @@ function checkPlayerWristbandRuleOverrides() {
     !/function renderWristbandCellWriteIn\(/.test(wristband) ||
     !/addWbPendingPreShift\(\);[\s\S]*?addWbPendingFormationTag\(\);[\s\S]*?addWbPendingBackTag\(\);/.test(popup) ||
     !/customWriteIn:\s*existing\.customWriteIn/.test(popup) ||
-    !/renderWristbandCellWriteIn\(oddCustom, \{ forceStandalone: true \}\)/.test(wristbandRender) ||
-    !/renderWristbandCellWriteIn\(evenCustom, \{ forceStandalone: true \}\)/.test(wristbandRender) ||
-    !/customWriteIn:\s*custom\?\.customWriteIn/.test(playerRuntime) ||
+    !/renderWristbandCellWriteIn\(oddCustom, \{ forceStandalone: true, displayOptions: opts \}\)/.test(wristbandRender) ||
+    !/renderWristbandCellWriteIn\(evenCustom, \{ forceStandalone: true, displayOptions: opts \}\)/.test(wristbandRender) ||
+    !/renderWristbandCellWriteIn\(oddCustom, \{ forceStandalone: true, displayOptions: opts \}\)/.test(playerRuntime) ||
+    !/renderWristbandCellWriteIn\(evenCustom, \{ forceStandalone: true, displayOptions: opts \}\)/.test(playerRuntime) ||
     !/function normalizeWristbandCellCustomizations\(/.test(wristband) ||
     !/normalizeWbComponentOrder\(custom\.componentOrder\)/.test(wristband) ||
     !/uniqueStrings\(getCustomPreShiftValues\(custom\)\)/.test(wristband) ||

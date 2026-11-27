@@ -608,9 +608,10 @@ function buildScriptPrintBodyMarkup(playsToRender, opts = {}, options = {}) {
     }
     // Per-period numbering: each period restarts at 1.
     let displayNum = 0;
+    const periodOptions = getPeriodCallDisplayOptions(group.separator, opts);
     group.plays.forEach((play) => {
       displayNum += 1;
-      groupHtml += buildScriptPlayRow(play, displayNum, opts);
+      groupHtml += buildScriptPlayRow(play, displayNum, periodOptions);
     });
     bodyHtml += `<tbody class="print-period-group">${groupHtml}</tbody>`;
   });

@@ -682,13 +682,10 @@ function buildWristbandCellTokens(play, custom = {}, opts = {}) {
 
   // Pre-shift
   const preShiftValues = getCustomPreShiftValues(custom);
-  const preShiftHtml = preShiftValues.length
-    ? preShiftValues.map((value) => `(${escapeHtml(value)})`).join(" ")
-    : "";
 
   // Custom formation/back tag groups
-  const formCustomTagsHtml = getCustomTagText(getCustomFormationTagEntries(custom));
-  const backCustomTagsHtml = getCustomTagText(getCustomBackTagEntries(custom));
+  const formCustomTagsHtml = txt(getCustomTagText(getCustomFormationTagEntries(custom)));
+  const backCustomTagsHtml = txt(getCustomTagText(getCustomBackTagEntries(custom)));
 
   // Under handling
   const underVisibleAsText = play?.under && !(underEmoji && String(play.under).trim() !== "");
@@ -797,12 +794,21 @@ function composeWristbandCellHtml(play, custom = {}, opts = {}) {
 }
 
 function isWristbandWriteInInComponentOrder(custom = {}) {
-  return Array.isArray(custom?.componentOrder) && custom.componentOrder.includes("write-in");
+  return Array.isArray(custom?.componentOrder) && custom.componentOrder.length > 0;
 }
 
-function renderWristbandCellWriteIn(custom = {}, { forceStandalone = false } = {}) {
-  if (!custom?.customWriteIn || (!forceStandalone && isWristbandWriteInInComponentOrder(custom))) return "";
-  return `<span class="cell-write-in">${escapeHtml(String(custom.customWriteIn).trim())}</span>`;
+function renderWristbandCellWriteIn(custom = {}, { forceStandalone = false, displayOptions = {} } = {}) {
+  if (!custom?.customWriteIn || (!forceStandalone && !displayOptions.lineCallOnly
+    && isWristbandWriteInInComponentOrder(custom))) return "";
+  const shortened = [
+    ...normalizeWbComponentNoVowels(custom.componentNoVowels),
+    ...normalizeWbComponentNoVowels(displayOptions.componentNoVowels),
+  ].includes("write-in");
+  const text = formatPlayCallText(String(custom.customWriteIn).trim(), {
+    ...displayOptions,
+    noVowels: Boolean(displayOptions.noVowels || shortened),
+  });
+  return `<span class="cell-write-in">${escapeHtml(text)}</span>`;
 }
 // ---------- end token system ----------
 
@@ -888,8 +894,15 @@ function getParenValuePrefix(values) {
   return `${values.map((value) => `(${escapeHtml(value)})`).join(" ")} `;
 }
 
-function getCustomPreShiftPrefix(custom) {
-  return getParenValuePrefix(getCustomPreShiftValues(custom));
+function getCustomPreShiftPrefix(custom, opts = {}) {
+  const shortened = [
+    ...normalizeWbComponentNoVowels(custom?.componentNoVowels),
+    ...normalizeWbComponentNoVowels(opts.componentNoVowels),
+  ].includes("pre-shift");
+  const values = getCustomPreShiftValues(custom).map((value) =>
+    formatPlayCallText(value, { ...opts, noVowels: Boolean(opts.noVowels || shortened) }),
+  );
+  return getParenValuePrefix(values);
 }
 
 function formatCustomTagEntry(entry) {
@@ -1044,8 +1057,14 @@ function getLineCallOnlyDisplay(play, opts, custom = null) {
   const cadencePre = custom ? getCadencePrefix(custom, opts) : "";
   const cadencePost = custom ? getCadencePostfix(custom, opts) : "";
   const rawLineCall = String(play.lineCall || "").trim();
-  const displayLineCall =
-    opts.noVowels && rawLineCall ? removeVowels(rawLineCall) : rawLineCall;
+  const shortened = [
+    ...normalizeWbComponentNoVowels(custom?.componentNoVowels),
+    ...normalizeWbComponentNoVowels(opts.componentNoVowels),
+  ].includes("line-call");
+  const displayLineCall = formatPlayCallText(rawLineCall, {
+    ...opts,
+    noVowels: Boolean(opts.noVowels || shortened),
+  });
   const body = displayLineCall
     ? `<span class="line-call line-call-only">${escapeHtml(displayLineCall)}</span>`
     : '<span class="line-call line-call-only line-call-empty">NO LINE CALL</span>';
@@ -1055,6 +1074,11 @@ function getLineCallOnlyDisplay(play, opts, custom = null) {
 
 function renderWristbandCellCall(play, custom = {}, opts = {}) {
   if (!play) return "";
+  const variantId = String(custom.personnelVariantId || "base").trim() || "base";
+  if (variantId !== "base" && typeof getEffectivePlayVariant === "function") {
+    const effective = getEffectivePlayVariant(getWristbandCanonicalPlaySource(play), variantId);
+    if (effective?.personnelVariantId === variantId) play = effective;
+  }
   if (opts.lineCallOnly) {
     return getLineCallOnlyDisplay(play, opts, custom);
   }
@@ -1064,8 +1088,31 @@ function renderWristbandCellCall(play, custom = {}, opts = {}) {
   const prefix =
     getCadencePrefix(custom, opts) +
     getCustomPersonnelPrefix(custom, opts, play) +
-    getCustomPreShiftPrefix(custom);
-  const display = getFullCall(getCustomDisplayPlay(play, custom), {
+    getCustomPreShiftPrefix(custom, opts);
+  const shortened = new Set([
+    ...normalizeWbComponentNoVowels(opts.componentNoVowels),
+    ...normalizeWbComponentNoVowels(custom.componentNoVowels),
+  ]);
+  const fields = {
+    formation: "formation", "form-tag-1": "formTag1", "form-tag-2": "formTag2",
+    under: "under", back: "back", shift: "shift", motion: "motion",
+    protection: "protection", play: "play", "play-tag-1": "playTag1",
+    "play-tag-2": "playTag2", "line-call": "lineCall",
+  };
+  const displayPlay = { ...play };
+  shortened.forEach((token) => {
+    const field = fields[token];
+    if (!field || !displayPlay[field]) return;
+    if (opts.underEmoji && (field === "formTag1" || field === "formTag2")
+      && String(displayPlay[field]).toLowerCase() === "under") return;
+    displayPlay[field] = removeVowels(String(displayPlay[field]));
+  });
+  if (opts.underEmoji && String(displayPlay.formTag2 || "").toLowerCase() === "under"
+    && getCustomFormationTagEntries(custom).length) {
+    displayPlay.under = displayPlay.under || displayPlay.formTag2;
+    displayPlay.formTag2 = "";
+  }
+  const display = getFullCall(getCustomDisplayPlay(displayPlay, custom), {
     ...opts,
     wrapPlayName: true,
   });

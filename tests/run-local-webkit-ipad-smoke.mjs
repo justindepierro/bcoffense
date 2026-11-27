@@ -41,6 +41,8 @@ const REQUIRED_SPECS = [
   "specs/32-staff-workspace-surface.spec.js",
   "specs/33-coach-inbox-ipad-layer.spec.js",
   "specs/34-staff-account-task-surfaces.spec.js",
+  "specs/34-formatting-and-callsheet-switch.spec.js",
+  "specs/35-playbook-key-player-roster.spec.js",
   "specs/35-pending-workspace-ledger.spec.js",
 ];
 const SMOKE_BATCHES = REQUIRED_SPECS.map((spec) => [spec]);

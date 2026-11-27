@@ -79,6 +79,9 @@ function normalizeCallSheetSettings(settings = {}) {
     ...merged,
     orientation: merged.orientation === "portrait" ? "portrait" : "landscape",
     currentPage: normalizeCallSheetPage(merged.currentPage),
+    lastGridPage: ["front", "back", "personnel"].includes(merged.lastGridPage)
+      ? merged.lastGridPage
+      : "front",
     customNames: merged.customNames && typeof merged.customNames === "object"
       ? merged.customNames
       : {},

@@ -5696,6 +5696,8 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
 /* Highlighted plays carry --cs-highlight-bg inline; apply it to any index-card
    list item (editable builder and print list) so cell highlight is visible. */
 .cs-index-bucket ol li.highlighted { background: var(--cs-highlight-bg, var(--color-accent-light)) !important; }
+.cs-index-bucket ol li.tempo-huddle { background: var(--color-accent-light); }
+.cs-index-bucket ol li.tempo-candy { background: var(--color-danger-light); }
 .cs-index-play-grip { flex: 0 0 auto; min-width: 15px; cursor: grab; color: #587091; font-size: 12px; line-height: 1.25; touch-action: none; -webkit-user-drag: element; }
 .cs-index-play-grip:active { cursor: grabbing; }
 .cs-index-play--dragging { opacity: .45; }

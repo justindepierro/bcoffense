@@ -42,6 +42,11 @@ Primary runtime layers:
 - Cloudflare Pages Functions under `functions/` provide auth, backup sync,
   images, clips, leaderboard, notifications, and discussion APIs.
 
+The playbook editor assigns key players from the team roster by roster ID and
+stores the player's name for existing consumers. Existing unlinked names remain
+unchanged until edited. CSV exports retain the names but not roster IDs, so
+imported players must be explicitly relinked.
+
 ## Boot And Startup
 
 Startup is intentionally bounded. `js/app-init.js` restores local data first,

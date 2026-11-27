@@ -928,16 +928,13 @@ function updatePageToggle() {
   const personnelBtn = document.getElementById("callsheetPersonnelBtn");
   const indexCardsBtn = document.getElementById("callsheetIndexCardsBtn");
   if (frontBtn && backBtn) {
-    frontBtn.classList.toggle(
-      "active",
-      callSheetSettings.currentPage === "front",
-    );
-    backBtn.classList.toggle(
-      "active",
-      callSheetSettings.currentPage === "back",
-    );
-    if (personnelBtn) personnelBtn.classList.toggle("active", callSheetSettings.currentPage === "personnel");
-    if (indexCardsBtn) indexCardsBtn.classList.toggle("active", callSheetSettings.currentPage === "index");
+    [[frontBtn, "front"], [backBtn, "back"], [personnelBtn, "personnel"], [indexCardsBtn, "index"]]
+      .forEach(([button, page]) => {
+        if (!button) return;
+        const active = callSheetSettings.currentPage === page;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
   }
 
   const portraitBtn = document.getElementById("callsheetPortraitBtn");
@@ -1142,19 +1139,29 @@ function applyCallSheetDisplayState(opts) {
  */
 function switchCallSheetPage(page) {
   const previousPage = callSheetSettings.currentPage;
-  callSheetSettings.currentPage = normalizeCallSheetPage(page);
+  const nextPage = normalizeCallSheetPage(page);
+  if (nextPage === "index" && ["front", "back", "personnel"].includes(previousPage)) {
+    callSheetSettings.lastGridPage = previousPage;
+  }
+  callSheetSettings.currentPage = nextPage;
   saveCallSheetSettings();
   renderCallSheet();
   // Index Cards are a fixed physical preview. Do not inherit the scroll
   // position from a long Front/Back board or land halfway down a 4×6 card.
   if (callSheetSettings.currentPage === "index" && previousPage !== "index") {
     requestAnimationFrame(() => {
+      if (callSheetSettings.currentPage !== "index") return;
       const card = document.querySelector("#callSheetGrid .cs-index-card");
       const innerGrid = card?.querySelector(".cs-index-grid");
       if (innerGrid) innerGrid.scrollTop = 0;
-      if (card?.scrollIntoView) card.scrollIntoView({ block: "start", behavior: "auto" });
+      if (card) scrollElementWithinPanel(card, { block: "start", behavior: "auto" });
     });
   }
+}
+
+function returnToCallSheetFromIndex() {
+  const page = callSheetSettings.lastGridPage;
+  switchCallSheetPage(["front", "back", "personnel"].includes(page) ? page : "front");
 }
 
 /**
@@ -1531,7 +1538,7 @@ function getCallSheetPlayDisplayOptions(play, baseOptions) {
  * Check if a play matches a border type
  */
 function getPlayBorderColor(play, options) {
-  const playType = (play.playType || "").toLowerCase();
+  const playType = String(play.playType || play.type || "").toLowerCase();
   const isHighlighted = play.highlighted || false;
   const personnel = (play.personnel || "").toLowerCase();
 

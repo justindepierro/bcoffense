@@ -724,6 +724,7 @@ async function applyWbComponentOrderToAll() {
           formationTags: Array.isArray(existing.formationTags) ? [...existing.formationTags] : [],
           backTags: Array.isArray(existing.backTags) ? [...existing.backTags] : [],
           componentOrder: isClearing ? [] : [...order],
+          componentNoVowels: normalizeWbComponentNoVowels(existing.componentNoVowels),
           customWriteIn: existing.customWriteIn || "",
           playerRuleSources: normalizePlayerRuleSources(
             existing.playerRuleSources,

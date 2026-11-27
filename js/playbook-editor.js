@@ -482,11 +482,11 @@ const _EDITOR_SECTIONS = [
     title: "Key Players",
     fields: [
       { key: "keyPlayer1", label: "Player 1 Position" },
-      { key: "keyPlayerName1", label: "Player 1 Name" },
+      { key: "keyPlayerName1", label: "Player 1 Name", type: "roster", slot: 1 },
       { key: "keyPlayer2", label: "Player 2 Position" },
-      { key: "keyPlayerName2", label: "Player 2 Name" },
+      { key: "keyPlayerName2", label: "Player 2 Name", type: "roster", slot: 2 },
       { key: "keyPlayer3", label: "Player 3 Position" },
-      { key: "keyPlayerName3", label: "Player 3 Name" },
+      { key: "keyPlayerName3", label: "Player 3 Name", type: "roster", slot: 3 },
     ],
   },
   {
@@ -542,6 +542,23 @@ const _EDITOR_SECTIONS = [
     ],
   },
 ];
+
+function _pbKeyPlayerRosterOptions(play, slot, roster) {
+  const name = String(play?.[`keyPlayerName${slot}`] || "").trim();
+  const id = String(play?.[`keyPlayerRosterId${slot}`] || "").trim();
+  const matches = roster.filter((player) => player.id === id);
+  const linked = id && matches.length === 1;
+  const legacy = !linked && (name || id);
+  let html = `<option value="">${roster.length ? "No player" : "Add a roster first"}</option>`;
+  if (legacy) {
+    html += `<option value="legacy" selected>${escapeHtml(name || "Missing roster player")} (not linked)</option>`;
+  }
+  roster.forEach((player) => {
+    const selected = linked && player.id === id ? " selected" : "";
+    html += `<option value="${escapeAttr(`roster:${player.id}`)}"${selected}>${escapeHtml(formatTeamPlayerLabel(player))}</option>`;
+  });
+  return html;
+}
 
 function _buildPlayEditorResponsibilitiesSection(play) {
   const hasAnyResp = RESP_POSITIONS.some((pos) => play?.[pos.key]);
@@ -972,9 +989,14 @@ function _populateEditorForm(play, isNew) {
 
   html += _renderPlayEditorPersonnelVariants(sourcePlay, isNew);
 
+  const keyPlayerRoster = getTeamRoster();
+  const keyPlayerTeamId = String(window.getCurrentAuthUser?.()?.teamId || "");
   _EDITOR_SECTIONS.forEach((section) => {
     html += `<div class="pb-editor-section">`;
     html += `<div class="pb-editor-section-title">${section.title}</div>`;
+    if (section.title === "Key Players") {
+      html += `<p class="pb-editor-hint">Choose each player from the roster and enter their play position. Existing unlinked names are preserved until changed.${editingVariant ? " Edit these fields on the base play." : ""}</p>`;
+    }
     html += `<div class="pb-editor-grid">`;
     section.fields.forEach((field) => {
       const val = play[field.key] || "";
@@ -984,7 +1006,10 @@ function _populateEditorForm(play, isNew) {
       html += `<div class="pb-editor-field${wideClass}${inherited ? " is-inherited" : ""}">`;
       html += `<label for="pe-${field.key}">${escapeHtml(personnelVariantField ? "Variant Personnel" : field.key === "personnel" ? "Primary Personnel" : field.label)}${inherited ? ' <span class="pb-editor-inherited">Inherited</span>' : ""}</label>`;
 
-      if (field.type === "select") {
+      if (field.type === "roster") {
+        const rosterId = String(play[`keyPlayerRosterId${field.slot}`] || "");
+        html += `<select id="pe-${field.key}" data-key-player-slot="${field.slot}" data-roster-team="${escapeAttr(keyPlayerTeamId)}" data-legacy-name="${escapeAttr(String(val))}" data-legacy-id="${escapeAttr(rosterId)}"${editingVariant ? " disabled" : ""}>${_pbKeyPlayerRosterOptions(play, field.slot, keyPlayerRoster)}</select>`;
+      } else if (field.type === "select") {
         const opts = field.optionsFn ? field.optionsFn() : field.options || [];
         const valInList = opts.some((option) => option === val);
         html += `<select id="pe-${field.key}" data-field="${field.key}"${field.canAddNew ? ' data-can-add-new="1"' : ""}${personnelVariantField ? " disabled" : ""}>`;
@@ -1003,7 +1028,8 @@ function _populateEditorForm(play, isNew) {
       } else if (field.type === "textarea") {
         html += `<textarea id="pe-${field.key}" data-field="${field.key}" rows="3">${escapeHtml(val)}</textarea>`;
       } else {
-        html += `<input type="text" id="pe-${field.key}" data-field="${field.key}" value="${escapeHtml(val)}"${personnelVariantField ? " disabled" : ""}>`;
+        const keyPosition = /^keyPlayer[123]$/.test(field.key);
+        html += `<input type="text" id="pe-${field.key}" data-field="${field.key}" value="${escapeHtml(val)}"${personnelVariantField || (editingVariant && keyPosition) ? " disabled" : ""}>`;
       }
       html += `</div>`;
     });
@@ -1096,6 +1122,35 @@ function savePlayEditor(opts = {}) {
   fields.forEach((el) => {
     data[el.dataset.field] = (el.value || "").trim();
   });
+  if (_editingPersonnelVariantId === "base") {
+    const roster = getTeamRoster();
+    for (const select of body.querySelectorAll("[data-key-player-slot]")) {
+      if (select.dataset.rosterTeam !== String(window.getCurrentAuthUser?.()?.teamId || "")) {
+        showToast("Your team session changed. Reopen the editor before saving.", { type: "error", duration: 5000 });
+        return false;
+      }
+      const slot = select.dataset.keyPlayerSlot;
+      const nameKey = `keyPlayerName${slot}`;
+      const idKey = `keyPlayerRosterId${slot}`;
+      if (select.value === "legacy") {
+        data[nameKey] = select.dataset.legacyName || "";
+        data[idKey] = select.dataset.legacyId || "";
+      } else if (!select.value) {
+        data[nameKey] = "";
+        data[idKey] = "";
+      } else {
+        const id = select.value.startsWith("roster:") ? select.value.slice(7) : "";
+        const matches = roster.filter((player) => player.id === id);
+        if (!id || matches.length !== 1) {
+          showToast("That roster player is no longer available or has a duplicate ID. Reopen the editor and select a player.", { type: "error", duration: 5000 });
+          select.focus();
+          return false;
+        }
+        data[nameKey] = matches[0].name;
+        data[idKey] = id;
+      }
+    }
+  }
   // Boolean checkbox fields (defensive match-ups)
   body.querySelectorAll("[data-bool-field]").forEach((el) => {
     data[el.dataset.boolField] = !!el.checked;
@@ -1181,6 +1236,9 @@ function savePlayEditor(opts = {}) {
         newPlay[field.key] = data[field.key] || "";
       }),
     );
+    for (let slot = 1; slot <= 3; slot++) {
+      newPlay[`keyPlayerRosterId${slot}`] = data[`keyPlayerRosterId${slot}`] || "";
+    }
     // Copy responsibility fields
     RESP_POSITIONS.forEach((pos) => { newPlay[pos.key] = data[pos.key] || ""; });
     newPlay.respNotes = data.respNotes || "";
