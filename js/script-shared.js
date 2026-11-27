@@ -187,14 +187,7 @@ function maybeAutoCollapseScriptPlayRail() {
 }
 
 function toggleScriptPlayRail() {
-  const openingLibrary = scriptPlayRailCollapsed;
   scriptPlayRailCollapsed = !scriptPlayRailCollapsed;
-  // Library is a find-and-add surface. Reopening it returns to results first,
-  // even when an older saved layout left advanced filters expanded above them.
-  if (openingLibrary) {
-    filtersCollapsed = true;
-    applyScriptFiltersCollapsedState();
-  }
   applyScriptPlayRailState();
   saveScriptDisplayOptions();
 }
@@ -214,8 +207,6 @@ function setScriptSidebarTab(tab) {
   rail.dataset.sidebarTab = "library";
   if (scriptPlayRailCollapsed) {
     scriptPlayRailCollapsed = false;
-    filtersCollapsed = true;
-    applyScriptFiltersCollapsedState();
     applyScriptPlayRailState();
     saveScriptDisplayOptions();
   } else {
@@ -233,37 +224,26 @@ function _syncScriptSidebarTabUi() {
 function setScriptToolsDrawerOpen(isOpen) {
   const drawer = document.getElementById("scriptToolsDrawer");
   const backdrop = document.getElementById("scriptToolsBackdrop");
-  const open = Boolean(isOpen);
-  scriptToolsDrawerOpen = open;
   if (!drawer) return;
 
-  if (open) {
-    // Reveal before LayerManager takes initial focus; Safari otherwise ignores
-    // focus requests for this visually hidden workspace modal.
-    drawer.classList.add("open");
-    drawer.removeAttribute("inert");
-    drawer.setAttribute("aria-hidden", "false");
-    if (backdrop) backdrop.hidden = false;
-    if (typeof openLayer === "function") {
-      openLayer(drawer, {
-        id: "scriptToolsWorkspaceModal",
-        blocking: true,
-        safeArea: true,
-        scrollElement: drawer.querySelector(".script-tools-drawer-body") || drawer,
-        initialFocus: drawer.querySelector(".script-tools-drawer-close"),
-        onEscape: closeScriptToolsDrawer,
-      });
-    } else {
-      drawer.querySelector(".script-tools-drawer-close")?.focus();
-    }
-    return;
-  }
+  const open = Boolean(isOpen);
+  scriptToolsDrawerOpen = open;
+  drawer?.classList.toggle("open", open);
+  drawer?.toggleAttribute("inert", !open);
+  drawer?.setAttribute("aria-hidden", open ? "false" : "true");
+  if (backdrop) backdrop.hidden = !open;
 
-  if (typeof closeLayer === "function") closeLayer(drawer);
-  drawer.classList.remove("open");
-  drawer.setAttribute("inert", "");
-  drawer.setAttribute("aria-hidden", "true");
-  if (backdrop) backdrop.hidden = true;
+  if (open) {
+    openLayer(drawer, {
+      id: "scriptToolsWorkspaceModal",
+      blocking: true,
+      scrollElement: drawer.querySelector(".script-tools-drawer-body"),
+      initialFocus: drawer.querySelector(".script-tools-drawer-close"),
+      onEscape: closeScriptToolsDrawer,
+    });
+  } else {
+    closeLayer("scriptToolsWorkspaceModal");
+  }
 }
 
 function openScriptToolsDrawer() {
@@ -544,7 +524,7 @@ function getPeriodCallDisplayOptions(separator, baseOptions = {}) {
 }
 
 const SCRIPT_PERSONNEL_VISUAL_OPTIONS = [
-  "Red", "Blue", "Green", "Yellow", "Orange", "Purple", "Brown", "White", "Black", "Navy", "Moon", "Sun",
+  "Red", "Blue", "Green", "Yellow", "Orange", "Purple", "Brown", "White", "Black", "Navy",
 ];
 
 const SCRIPT_CALL_TEXT_COLORS = [

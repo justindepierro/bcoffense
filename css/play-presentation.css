@@ -39,10 +39,6 @@ body.play-presentation-open .quick-tools {
   height: 100%;
 }
 
-/* In browser/PWA mode the layout viewport can remain taller than the usable
-   iPad viewport while browser chrome or a keyboard is present. The active
-   presentation layer owns the visual viewport instead; fullscreen retains
-   the browser-controlled 100% rule above. */
 .play-presentation-overlay.app-layer-active:not(:fullscreen) {
   bottom: auto;
   height: var(--app-visual-viewport-height);
@@ -735,18 +731,18 @@ body.display-mode-installed .pp-header {
   color: var(--color-success-hover);
 }
 
+.pp-player-status-pill[data-status="empty"] {
+  border-color: color-mix(in srgb, var(--color-text-muted) 26%, var(--color-border-light));
+  background: var(--color-bg-light);
+  color: var(--color-text-secondary);
+}
+
 .pp-player-status-pill.is-missing,
 .pp-player-status-pill[data-status="missing"],
 .pp-player-status-pill[data-status="error"] {
   border-color: color-mix(in srgb, var(--color-danger) 34%, var(--color-border-light));
   background: var(--color-danger-light);
   color: var(--color-danger);
-}
-
-.pp-player-status-pill[data-status="empty"] {
-  border-color: color-mix(in srgb, var(--color-text-muted) 26%, var(--color-border-light));
-  background: var(--color-bg-light);
-  color: var(--color-text-secondary);
 }
 
 .pp-player-status-pill[data-status="unpublished"] {
@@ -1528,14 +1524,13 @@ body.display-mode-installed .pp-header {
   background: var(--color-overlay-md);
 }
 
-/* M-042 — In-landscape projector install prompt. It begins below the measured
-   header so a first-open nudge never blocks presentation navigation or Close.
-   It stays visible until dismissed so the chrome-free install path remains
-   discoverable. */
+/* M-042 — In-landscape projector install prompt (top-center, clear of the
+   bottom zoom/telestrator controls). Stays visible until dismissed so the
+   chrome-free install path is discoverable. */
 .pp-projector-prompt {
   position: absolute;
   left: 50%;
-  top: calc(var(--pp-header-offset, 62px) + var(--space-sm));
+  top: calc(var(--space-md) + env(safe-area-inset-top, 0px));
   transform: translateX(-50%);
   z-index: var(--z-toast);
   display: flex;
@@ -2843,7 +2838,7 @@ body.play-presentation-mobile.is-portrait-screen .pp-layout-player {
 
 body.play-presentation-mobile.is-portrait-screen.is-phone-screen
   .pp-layout-player {
-  grid-template-rows: minmax(230px, calc(var(--app-vh, 1vh) * 34)) auto;
+  grid-template-rows: minmax(230px, 34vh) auto;
 }
 
 body.play-presentation-mobile.is-portrait-screen.is-phone-screen
@@ -2910,15 +2905,10 @@ body.play-presentation-mobile.is-landscape-screen .pp-mode-btn {
   font-size: var(--font-size-xs);
 }
 
-/* The presenter keeps a compact header in tablet layouts, but next/previous
-   and Close are primary controls and retain the standard target. Phone
-   landscape has its own narrower rule below. */
-body.play-presentation-mobile.shell-tablet.is-mobile-screen:not(.is-phone-screen)
-  .pp-nav-btn,
-body.play-presentation-mobile.shell-tablet.is-mobile-screen:not(.is-phone-screen)
-  .pp-close-btn {
-  min-width: var(--tap-min);
-  min-height: var(--tap-min);
+body.play-presentation-mobile.is-landscape-screen .pp-nav-btn,
+body.play-presentation-mobile.is-landscape-screen .pp-close-btn {
+  min-width: 38px;
+  min-height: 36px;
 }
 
 body.play-presentation-mobile.is-landscape-screen .pp-layout {
@@ -3769,5 +3759,13 @@ body.play-presentation-mobile.is-portrait-screen:not(.is-phone-screen)
   .play-presentation-overlay,
   .play-presentation-overlay * {
     scroll-behavior: auto !important;
+  }
+}
+
+@media screen and (pointer: coarse) and (min-width: 744px) {
+  body.shell-tablet .play-presentation-overlay .pp-nav-btn,
+  body.shell-tablet .play-presentation-overlay .pp-close-btn {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
   }
 }

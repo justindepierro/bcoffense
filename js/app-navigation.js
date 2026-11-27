@@ -63,6 +63,7 @@ function showTab(tabName) {
   }
   document.querySelector("#mainApp > .tabs")?.classList.remove("mobile-more-open");
   if (typeof closeMobilePrimaryMore === "function") closeMobilePrimaryMore();
+  closeIpadRailMore();
 
   // Close presentation overlay when switching tabs
   if (typeof closePlayPresentation === "function") {

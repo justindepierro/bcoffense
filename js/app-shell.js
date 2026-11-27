@@ -244,14 +244,12 @@ function removeMobileShellCssVar(root, name) {
   root.style.removeProperty(name);
 }
 
-// A panel shell can be desktop or the roomy staff-tablet landscape workspace.
-// Both must keep document/#mainApp scrolling at zero while their active panel
-// owns vertical scroll.
-function isPanelShellScrollOwner() {
+function isDesktopShellPanelScrollOwner() {
   const body = document.body;
   if (!body) return false;
   return (
     body.classList.contains("app-ready") &&
+    !body.classList.contains("is-mobile-screen") &&
     !body.classList.contains("app-layer-locked") &&
     body.dataset.scrollOwner === "panel"
   );
@@ -331,7 +329,7 @@ function traceDesktopShellScrollRepair(reason, snapshot) {
 }
 
 function repairDesktopDocumentScroll(reason = "scroll") {
-  if (!isPanelShellScrollOwner()) return false;
+  if (!isDesktopShellPanelScrollOwner()) return false;
   const before = getDocumentScrollPosition();
   // Also check #mainApp — scrollIntoView on elements inside overflow:hidden
   // containers can set mainApp.scrollTop which hides the tab bar.
@@ -371,17 +369,17 @@ function queueDesktopDocumentScrollRepair(reason = "scroll") {
 // scrollIntoView walks EVERY scrollable ancestor including #mainApp (overflow:
 // hidden but scriptable), which pushes the desktop tab bar off-screen. This
 // helper scrolls the nearest genuine inner scroll container instead, and never
-// touches the shell. When the document is the owner it falls back to native
-// scrollIntoView, which is safe there. If no inner container is found in a
-// panel shell it no-ops — a row that fails to auto-scroll is a far better
-// failure than a vanished tab bar.
+// touches the shell. On mobile (document is the scroll owner) it falls back to
+// native scrollIntoView, which is safe there. If no inner container is found on
+// desktop it no-ops — a row that fails to auto-scroll is a far better failure
+// than a vanished tab bar.
 function scrollElementWithinPanel(el, opts = {}) {
   if (!el || typeof el.getBoundingClientRect !== "function") return;
   const behavior = opts.behavior || "smooth";
   const block = opts.block || "nearest";
 
-  const isPanelShell = isPanelShellScrollOwner();
-  if (!isPanelShell) {
+  const isDesktopPanel = isDesktopShellPanelScrollOwner();
+  if (!isDesktopPanel) {
     try {
       el.scrollIntoView({ behavior, block });
     } catch (_e) {
@@ -423,7 +421,7 @@ function scrollElementWithinPanel(el, opts = {}) {
     }
     container = container.parentElement;
   }
-  // No inner scroll container found in a panel shell — intentionally do nothing.
+  // No inner scroll container found on desktop — intentionally do nothing.
 }
 
 if (typeof window !== "undefined") {
@@ -550,11 +548,6 @@ function isLikelyIPadOSDevice() {
   );
 }
 
-// The visual viewport is deliberately *not* the source of truth for device
-// class or physical orientation. On iPadOS it shrinks for the software
-// keyboard, which previously let an editing iPad turn into a phone (or a
-// portrait iPad turn into landscape) mid-session. Keep the layout viewport for
-// shell sizing and the visual viewport for usable-height/keyboard treatment.
 function getMobileShellLayoutViewport() {
   const root = document.documentElement;
   return {
@@ -604,11 +597,6 @@ function getMobileShellKeyboardInset(layoutViewport, visualViewport) {
   );
 }
 
-// This is the responsive.css range where study navigation is bottom-anchored:
-// the phone primary nav owns the narrowest view and the main tab strip owns
-// the remaining narrow/coarse and short views. Wider tablet portals retain the
-// normal sticky top tabs, so their tab height must continue to participate in
-// content and sticky-offset calculations.
 const STUDY_BOTTOM_NAV_MEDIA_QUERY =
   "(max-width: 640px), (pointer: coarse) and (max-width: 820px), (pointer: coarse) and (max-height: 640px)";
 
@@ -635,17 +623,14 @@ function syncMobileShellState() {
   const isTouch =
     window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
   const isIPadOS = isLikelyIPadOSDevice();
-  const isTouchPhone =
-    (isTouch || isIPadOS) && shortSide <= 560;
+  const isTouchPhone = (isTouch || isIPadOS) && shortSide <= 560;
   const isTouchTablet =
     (isTouch || isIPadOS) && shortSide > 560 && shortSide <= 1024 && longSide <= 1366;
   const isMobile =
     width <= 768 ||
     isTouchTablet ||
     isTouchPhone;
-  const phoneShortSide = isTouch || isIPadOS
-    ? shortSide
-    : Math.min(width, height);
+  const phoneShortSide = isTouch || isIPadOS ? shortSide : Math.min(width, height);
   const isPhone = phoneShortSide <= 560;
   const isCompact = phoneShortSide <= 420;
   const keyboardInset = getMobileShellKeyboardInset(layoutViewport, visualViewport);
@@ -656,11 +641,6 @@ function syncMobileShellState() {
     deviceViewport,
     Boolean(isTouch || isIPadOS),
   );
-  // Screen Orientation identifies the physical iPad rotation, but Stage
-  // Manager/Split View can leave a landscape device with a portrait-width app
-  // window. That window must use the compact/document profile instead of
-  // activating the 78px coach rail. Width is stable through keyboard changes;
-  // deliberately do not use visual height here.
   const isTabletCompactLayout =
     isTouchTablet && hardwareOrientation === "landscape" && width < 821;
   const orientation = isTabletCompactLayout ? "portrait" : hardwareOrientation;
@@ -679,6 +659,16 @@ function syncMobileShellState() {
   const isStudyPortal =
     authRole === "player" || body.dataset.authStudyPortal === "true";
   const playerBottomNavActive = usesStudyBottomNavigation(isStudyPortal, isMobile);
+  const workspaceSurface = body.dataset.workspaceSurface || "app";
+  const layoutProfile = shellTablet
+    ? isTabletCompactLayout
+      ? "tablet-compact"
+      : `tablet-${orientation}`
+    : shellPhone
+      ? "phone"
+      : shellCompact
+        ? "compact"
+        : "desktop";
   const displayMode = getAppDisplayMode();
   const fullscreenApiActive = Boolean(document.fullscreenElement);
   const isStandaloneDisplay =
@@ -690,18 +680,13 @@ function syncMobileShellState() {
   const activeTab =
     body.dataset.activeTab ||
     (typeof currentActiveTab !== "undefined" ? currentActiveTab : "");
-  const workspaceSurface = body.dataset.workspaceSurface || "app";
   const previousShellSize = body.dataset.shellSize || "";
   const previousShellOrientation = body.dataset.shellOrientation || "";
-  const layoutProfile = shellTablet
-    ? isTabletCompactLayout
-      ? "tablet-compact"
-      : `tablet-${orientation}`
-    : shellPhone
-      ? "phone"
-      : shellCompact
-        ? "compact"
-        : "desktop";
+  const shellOrientation = isLandscape ? "landscape" : "portrait";
+  const shellGeometryChanged =
+    Boolean(previousShellSize) &&
+    (previousShellSize !== shellSize ||
+      previousShellOrientation !== shellOrientation);
   const header = document.querySelector(".app-header");
   const tabs = document.querySelector(".tabs");
   const coachDock = document.getElementById("mobileCoachDock");
@@ -827,7 +812,7 @@ function syncMobileShellState() {
   body.dataset.shellWidth = String(width);
   body.dataset.shellHeight = String(height);
   body.dataset.shellShort = isShort ? "true" : "false";
-  body.dataset.shellOrientation = isLandscape ? "landscape" : "portrait";
+  body.dataset.shellOrientation = orientation;
   body.dataset.shellPointer = isTouch ? "coarse" : "fine";
   body.dataset.hardwareOrientation = hardwareOrientation;
   body.dataset.keyboardOpen = isKeyboardOpen ? "true" : "false";
@@ -841,9 +826,6 @@ function syncMobileShellState() {
     Boolean(authRole) &&
     !isStudyPortal &&
     authRole !== "locked";
-  // The roomy coach workspace deliberately has no fixed Quick Tools tray.
-  // If the device rotated from a portrait/compact profile while it was open,
-  // reset its inert/expanded state before CSS removes it from the workbench.
   if (staffTabletPanelShell && typeof closeQuickToolsMenu === "function") {
     closeQuickToolsMenu();
   }
@@ -853,9 +835,9 @@ function syncMobileShellState() {
       ? "workspace"
       : staffTabletPanelShell
         ? "panel"
-      : isMobile
-        ? "document"
-        : "panel";
+        : isMobile
+          ? "document"
+          : "panel";
   if (body.dataset.scrollOwner === "panel") {
     queueDesktopDocumentScrollRepair("shell sync");
   }
@@ -873,9 +855,6 @@ function syncMobileShellState() {
     ? "edit"
     : "run";
   syncMobileScriptEditMode();
-  const shellGeometryChanged =
-    Boolean(previousShellSize) &&
-    (previousShellSize !== shellSize || previousShellOrientation !== orientation);
   if (
     activeTab === "callsheet" &&
     shellGeometryChanged &&
@@ -1024,50 +1003,55 @@ function observeMobileShellChrome() {
 syncMobileShellState();
 
 // ── iPad app rail (left icon sidebar) runtime ──────────────────────────────
-// The rail buttons route through the standard showTab() nav. Keep the active
-// section explicit even when the current destination lives inside More: the
-// closed rail and the opened sheet both need to tell the coach where they are.
-function syncIpadRailOrientation() {
+// The rail buttons route through the standard showTab() nav; these helpers only
+// drive the "More" popover and let a selection close it.
+function _shellSyncIpadRailState() {
   const rail = document.getElementById("ipadRail");
-  const moreTrigger = rail?.querySelector(".ipad-rail-more-btn");
-  const activeTab = document.body?.dataset.activeTab || "";
-  if (!rail || !moreTrigger) return;
+  if (!rail) return;
 
+  const activeTab = document.body?.dataset.activeTab || "";
   rail.querySelectorAll("[data-rail-tab]").forEach((button) => {
     const isActive = button.dataset.railTab === activeTab;
-    button.classList.toggle("is-active", isActive);
-    if (isActive) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
+    button.setAttribute("aria-current", isActive ? "page" : "false");
   });
 
-  const moreItems = Array.from(
+  const activeMoreRoute = Array.from(
     document.querySelectorAll("#ipadRailMore [data-rail-more-tab]"),
-  );
-  const isMoreDestination = moreItems.some(
-    (button) => button.dataset.railMoreTab === activeTab,
-  );
-  moreTrigger.classList.toggle("is-active", isMoreDestination);
-  if (isMoreDestination) moreTrigger.dataset.activeDestination = activeTab;
-  else delete moreTrigger.dataset.activeDestination;
-  moreTrigger.setAttribute(
-    "aria-label",
-    isMoreDestination
-      ? `More destinations — current: ${moreItems.find((button) => button.dataset.railMoreTab === activeTab)?.textContent?.trim() || activeTab}`
-      : "More destinations",
-  );
+  ).find((button) => button.dataset.railMoreTab === activeTab);
+  const moreButton = rail.querySelector(".ipad-rail-more-btn");
+  if (moreButton) {
+    const isMoreActive = Boolean(activeMoreRoute);
+    moreButton.classList.toggle("is-active", isMoreActive);
+    if (isMoreActive) {
+      moreButton.dataset.activeDestination = activeTab;
+      moreButton.setAttribute(
+        "aria-label",
+        `More destinations, current: ${activeMoreRoute.textContent.trim()}`,
+      );
+      moreButton.setAttribute("aria-current", "page");
+    } else {
+      delete moreButton.dataset.activeDestination;
+      moreButton.setAttribute("aria-label", "More destinations");
+      moreButton.setAttribute("aria-current", "false");
+    }
+  }
 
-  moreItems.forEach((button) => {
-    const isActive = button.dataset.railMoreTab === activeTab;
-    button.classList.toggle("is-active", isActive);
-    if (isActive) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
-  });
+  document
+    .querySelectorAll("#ipadRailMore [data-rail-more-tab]")
+    .forEach((button) => {
+      const isActive = button.dataset.railMoreTab === activeTab;
+      button.classList.toggle("is-active", isActive);
+      if (isActive) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    });
 }
+
+document.addEventListener("bc:tabchange", _shellSyncIpadRailState);
+document.addEventListener("DOMContentLoaded", _shellSyncIpadRailState);
 
 function toggleIpadRailMore() {
   const el = document.getElementById("ipadRailMore");
   if (!el) return;
-  syncIpadRailOrientation();
   const open = el.classList.toggle("visible");
   document
     .querySelector(".ipad-rail-more-btn")
@@ -1083,15 +1067,6 @@ function ipadRailGo(tab) {
   if (typeof showTab === "function") showTab(tab);
   closeIpadRailMore();
 }
-
-document.addEventListener("bc:tabchange", () => {
-  syncIpadRailOrientation();
-  closeIpadRailMore();
-});
-window.addEventListener("bc:layoutchange", syncIpadRailOrientation);
-document.addEventListener("DOMContentLoaded", () => {
-  requestAnimationFrame(syncIpadRailOrientation);
-});
 
 // The installed app has no address bar, so this is the one-tap "restart":
 // startup re-pulls the latest team workspace (playbook, scripts, media).
@@ -1119,7 +1094,7 @@ document.addEventListener("DOMContentLoaded", () => {
       "scroll",
       () => {
         if (
-          isPanelShellScrollOwner() &&
+          isDesktopShellPanelScrollOwner() &&
           (mainApp.scrollTop !== 0 || mainApp.scrollLeft !== 0)
         ) {
           mainApp.scrollTop = 0;
@@ -1277,9 +1252,7 @@ document.addEventListener("keydown", (e) => {
       obActivePlayName = names[nextIndex];
       obRenderPlayList();
       obRenderSidebar();
-      const activeCard = document.querySelector(
-        "#obPlayList .ob-card.ob-card-active",
-      );
+      const activeCard = document.querySelector("#obPlayList .ob-card.ob-card-active");
       if (activeCard) scrollElementWithinPanel(activeCard, { block: "nearest" });
       return;
     }
@@ -1378,10 +1351,6 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// Script and Wristband can both be open and dirty in the same workspace.
-// Keep a small per-artifact ledger so a clean load/save in one editor cannot
-// tell the shared header that all local work is safe while the other editor
-// still has changes waiting to be written.
 const localArtifactSaveStates = {
   script: "idle",
   wristband: "idle",
@@ -1394,9 +1363,6 @@ function getLocalArtifactSaveSource(source = "generic") {
 
 function getAggregateLocalSaveState() {
   const states = Object.values(localArtifactSaveStates);
-  // Dirty is intentionally first: it is the only state that has not yet
-  // received a local write, so it must never be hidden by another editor's
-  // successful save or in-progress autosave.
   if (states.includes("unsaved")) return "unsaved";
   if (states.includes("saving")) return "saving";
   if (states.includes("saved")) return "saved";
@@ -1418,9 +1384,9 @@ function updateSaveStatus(state, source = "generic") {
         ? "✓ Saved"
         : aggregateState === "draft"
           ? "✓ Draft saved"
-          : aggregateState === "saving"
-            ? "⏳ Saving…"
-            : "● Unsaved";
+        : aggregateState === "saving"
+          ? "⏳ Saving…"
+          : "● Unsaved";
   }
   if (typeof window.setWorkspaceSyncStatus !== "function") return;
   if (aggregateState === "saved") {
@@ -1436,10 +1402,6 @@ function updateSaveStatus(state, source = "generic") {
   }
 }
 
-// The header is a session-scoped readout.  Its per-editor aggregation cannot
-// survive a secure account change, otherwise the next coach could see a
-// previous coach's local dirty/saving state after the shared sync coordinator
-// has correctly reset its own queue.
 window.addEventListener("bc-auth-context-changed", () => {
   Object.keys(localArtifactSaveStates).forEach((key) => {
     localArtifactSaveStates[key] = "idle";
@@ -2046,9 +2008,8 @@ async function mobileCoachTogglePublish() {
     target.playerUnpublishedAt = new Date().toISOString();
   }
   storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, saved);
-  let publishConfirmed = true;
   if (typeof recordPlayerPublishStatus === "function") {
-    publishConfirmed = await recordPlayerPublishStatus("scripts", {
+    await recordPlayerPublishStatus("scripts", {
       updatedAt: nowPublished ? target.playerPublishedAt : target.playerUnpublishedAt,
       label: nowPublished
         ? (target.name || "Practice script")
@@ -2061,12 +2022,10 @@ async function mobileCoachTogglePublish() {
   _updateMobileCoachPublishStatus();
   if (typeof showToast === "function") {
     showToast(
-      !publishConfirmed
-        ? `"${target.name}" is saved here. Player access will update automatically when Team Sync reconnects.`
-        : nowPublished
-          ? `Published "${target.name}" to player logins.`
-          : `Unpublished "${target.name}" from player logins.`,
-      { type: publishConfirmed && nowPublished ? "success" : "warning", duration: publishConfirmed ? 2400 : 6000 },
+      nowPublished
+        ? `Published "${target.name}" to player logins.`
+        : `Unpublished "${target.name}" from player logins.`,
+      { type: nowPublished ? "success" : "warning", duration: 2400 },
     );
   }
 }

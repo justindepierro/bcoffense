@@ -4491,13 +4491,17 @@ body[data-auth-role="player"] .page-fab-cluster {
    and the left rail instead; a fixed utility tray there can cover live board
    controls as the panel scrolls. */
 body.shell-tablet.is-mobile-screen.is-staff-mobile-shell .page-fab-cluster {
-  right: var(--tablet-floating-inline-edge);
-  bottom: var(--tablet-page-fab-bottom);
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: calc(
+    var(--app-tabs-height, 44px) + 16px + env(safe-area-inset-bottom, 0px)
+  );
 }
 
 body.shell-tablet.is-mobile-screen.is-staff-mobile-shell .quick-tools {
-  right: var(--tablet-floating-inline-edge);
-  bottom: var(--tablet-quick-tools-bottom);
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: calc(
+    var(--app-tabs-height, 44px) + 70px + env(safe-area-inset-bottom, 0px)
+  );
 }
 
 /* Compact staff tablets also reserve the corner for page Actions. Both
