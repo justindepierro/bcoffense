@@ -258,13 +258,21 @@
           method: "POST",
           credentials: "same-origin",
           cache: "no-store",
-          headers: { Accept: "application/json", "X-BC-Auth-Mode": "json" },
+          headers: {
+            Accept: "application/json",
+            "X-BC-Auth-Mode": "json",
+            "X-BC-Legacy-Migration-Mode": "bounded-v1",
+          },
         });
         const data = await response.json().catch(() => null);
         if (!response.ok || !data?.ok) break;
         const count = Array.isArray(data.migrated) ? data.migrated.length : 0;
         const retired = Array.isArray(data.retired) ? data.retired.length : 0;
         migrated += count;
+        if (data.unscanned || data.listingTruncated) {
+          console.warn("Legacy play-clip migration is incomplete; further batches require review.");
+          break;
+        }
         if (data.complete || data.skipped?.length || data.failed?.length || (!count && !retired)) break;
       }
       if (migrated) resetReleaseCache();
