@@ -2,7 +2,8 @@ let highlightedWristbandPlays = [];
 let highlightedWristbandPlayKeys = new Set();
 const playbookMediaFilters = new Set();
 let _playbookMediaFilterRefreshPending = false;
-let _playbookMediaFilterRetryTimer = null;
+let _playbookMediaFilterRetryRequired = false;
+let _playbookMediaFilterForceRefresh = false;
 let _playbookClipFilterRefreshPending = false;
 
 const PB_PICTURE_FILTER_LABELS = {
@@ -181,6 +182,7 @@ function _hasDefinitivePlaybookMediaManifest(play) {
 function _warmPlaybookMediaFilterManifests(playList) {
   if (
     _playbookMediaFilterRefreshPending ||
+    _playbookMediaFilterRetryRequired ||
     !window.playImages ||
     typeof window.playImages.checkRemoteForPlays !== "function" ||
     typeof getPlayMediaId !== "function"
@@ -191,23 +193,30 @@ function _warmPlaybookMediaFilterManifests(playList) {
   });
   if (!pending.length) return false;
   _playbookMediaFilterRefreshPending = true;
-  window.playImages.checkRemoteForPlays(pending)
-    .finally(() => {
+  const fresh = _playbookMediaFilterForceRefresh;
+  _playbookMediaFilterForceRefresh = false;
+  window.playImages.checkRemoteForPlays(pending, { fresh })
+    .catch((err) => {
+      console.warn("Unable to check playbook diagrams:", err);
+    })
+    .then(() => {
       _playbookMediaFilterRefreshPending = false;
       const hasUnresolved = pending.some((play) => {
         return !_hasDefinitivePlaybookMediaManifest(play);
       });
       if (hasUnresolved) {
-        // Keep the unfiltered list visible while Cloudflare is unavailable.
-        // A later, bounded retry is safer than mislabeling every unresolved
-        // diagram as missing or rapidly re-running the filter in a loop.
-        clearTimeout(_playbookMediaFilterRetryTimer);
-        _playbookMediaFilterRetryTimer = setTimeout(() => filterPlays(), 3000);
-        return;
+        _playbookMediaFilterRetryRequired = true;
       }
       filterPlays();
     });
   return true;
+}
+
+function retryPlaybookMediaFilter() {
+  if (_playbookMediaFilterRefreshPending) return;
+  _playbookMediaFilterRetryRequired = false;
+  _playbookMediaFilterForceRefresh = true;
+  filterPlays();
 }
 
 function _hasUnresolvedPlaybookMediaManifests(playList) {
@@ -880,6 +889,16 @@ function updateActiveFilterBar() {
         `<span class="pb-pill" data-layer="${part.layer}" data-value="${escapeHtml(part.value)}">${escapeHtml(part.label)} <button data-action="removeFilter" data-layer="${part.layer}" data-filter-value="${escapeHtml(part.value)}">&times;</button></span>`,
     )
     .join("");
+  if (
+    _playbookMediaFilterRetryRequired &&
+    (playbookMediaFilters.has("hasDiagram") || playbookMediaFilters.has("noDiagram")) &&
+    _hasUnresolvedPlaybookMediaManifests(plays)
+  ) {
+    pills.insertAdjacentHTML(
+      "beforeend",
+      '<span class="pb-pill">Diagram check unavailable <button type="button" data-action="retryPlaybookMediaFilter">Retry</button></span>',
+    );
+  }
 
   const countBadge = document.getElementById("pbFilterCount");
   if (countBadge) {

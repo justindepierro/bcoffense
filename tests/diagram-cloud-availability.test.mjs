@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import { createSessionCookie } from "../functions/_lib/auth.js";
 import { imageVersionedR2Key, sha256Hex } from "../functions/_lib/image-media.js";
 import { onRequestPost as batchManifest } from "../functions/images/batch-manifest.js";
@@ -78,16 +79,26 @@ async function makeFixture() {
     uploaded_by: "admin",
   };
   let writes = 0;
+  const reads = [];
+  let failBatchRead = false;
   const env = {
     AUTH_SESSION_SECRET: "diagram-cloud-availability-test-secret",
     AUTH_PRIMARY_TEAM_ID: TEAM_ID,
     DB: {
-      prepare() {
+      prepare(sql) {
         return {
-          bind() {
+          bind(...args) {
             return {
               async first() { return { ...manifest }; },
-              async all() { return { results: [] }; },
+              async all() {
+                reads.push({ sql, args });
+                if (failBatchRead) throw new Error("test database failure");
+                return {
+                  results: args[0] === TEAM_ID && args.includes(MEDIA_ID)
+                    ? [{ media_id: MEDIA_ID, ...manifest }]
+                    : [],
+                };
+              },
               async run() {
                 writes += 1;
                 return { meta: { changes: 1 } };
@@ -116,6 +127,8 @@ async function makeFixture() {
     env,
     manifest,
     request,
+    reads,
+    failBatchReads() { failBatchRead = true; },
     get writes() { return writes; },
   };
 }
@@ -174,6 +187,136 @@ const batchBefore = await batchManifest({
 const batchPayload = await batchBefore.json();
 assert.equal(batchPayload.manifests[MEDIA_ID].published, true, "the batch endpoint retains the published pointer state");
 assert.equal(batchPayload.manifests[MEDIA_ID].available, false, "the batch endpoint also exposes the missing binary truthfully");
+assert.equal(fixture.reads.length, 1, "batch manifests use a single team-scoped D1 query");
+assert.equal(fixture.reads[0].args[0], TEAM_ID, "batch manifests use the authorized team");
+
+const manySigs = [MEDIA_ID, ...Array.from({ length: 99 }, (_, index) => `play:missing-${index}`)];
+const readsBeforeMany = fixture.reads.length;
+const manyResponse = await batchManifest({
+  request: fixture.request("/images/batch-manifest", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sigs: manySigs }),
+  }),
+  env: fixture.env,
+});
+const manyPayload = await manyResponse.json();
+assert.equal(manyResponse.status, 200);
+assert.equal(Object.keys(manyPayload.manifests).length, 100, "every requested ID receives an answer");
+assert.equal(manyPayload.manifests[MEDIA_ID].published, true);
+assert.equal(manyPayload.manifests["play:missing-0"].published, false);
+assert.equal(fixture.reads.length - readsBeforeMany, 2, "100 IDs require two D1 queries, not 100");
+
+const concurrentFixture = await makeFixture();
+let activeHeads = 0;
+let maxActiveHeads = 0;
+concurrentFixture.env.DB.prepare = () => ({
+  bind: (...args) => ({
+    async all() {
+      return {
+        results: args.slice(1).map((id) => ({
+          media_id: id,
+          ...concurrentFixture.manifest,
+          r2_key: imageVersionedR2Key(TEAM_ID, id, VERSION),
+        })),
+      };
+    },
+  }),
+});
+concurrentFixture.env.CLIPS.head = async () => {
+  activeHeads += 1;
+  maxActiveHeads = Math.max(maxActiveHeads, activeHeads);
+  await new Promise(setImmediate);
+  activeHeads -= 1;
+  return {};
+};
+const concurrentResponse = await batchManifest({
+  request: concurrentFixture.request("/images/batch-manifest", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sigs: manySigs }),
+  }),
+  env: concurrentFixture.env,
+});
+assert.equal(concurrentResponse.status, 200);
+assert.equal(maxActiveHeads, 4, "R2 availability checks never exceed four simultaneous heads");
+
+const playerFixture = await makeFixture();
+const releaseKey = "player-release-test";
+const releaseRevision = "a".repeat(64);
+const releaseText = JSON.stringify({
+  schema: "bcoffense.player-release/v1",
+  release: { teamId: TEAM_ID, revision: releaseRevision },
+  media: { diagramMediaIds: [MEDIA_ID], diagrams: [], clipSigs: [] },
+});
+const releaseChecksum = await sha256Hex(new TextEncoder().encode(releaseText));
+const originalPrepare = playerFixture.env.DB.prepare;
+playerFixture.env.DB.batch = async () => [];
+playerFixture.env.DB.prepare = (sql) => {
+  if (sql.includes("FROM users")) {
+    return { bind: () => ({ first: async () => ({
+      role: "player", status: "active", team_id: TEAM_ID, session_epoch: "",
+    }) }) };
+  }
+  if (sql.includes("team_player_release_current")) {
+    return { bind: () => ({ first: async () => ({
+      team_id: TEAM_ID, workspace_revision: "w1", player_release_revision: releaseRevision,
+    }) }) };
+  }
+  if (sql.includes("FROM team_player_release_revisions")) {
+    return { bind: () => ({ first: async () => ({
+      team_id: TEAM_ID, revision: releaseRevision, r2_key: releaseKey, checksum: releaseChecksum,
+    }) }) };
+  }
+  return originalPrepare(sql);
+};
+playerFixture.env.CLIPS.get = async (key) => key === releaseKey
+  ? { text: async () => releaseText }
+  : null;
+const playerCookie = await createSessionCookie({
+  username: "test-player", role: "player", label: "Test Player", d1: true, d1_user_id: "player-1",
+}, playerFixture.env);
+const playerResponse = await batchManifest({
+  request: new Request("https://bcoffense.test/images/batch-manifest", {
+    method: "POST",
+    headers: { Cookie: playerCookie.split(";", 1)[0], "Content-Type": "application/json" },
+    body: JSON.stringify({ sigs: [MEDIA_ID, "play:not-released"] }),
+  }),
+  env: playerFixture.env,
+});
+const playerPayload = await playerResponse.json();
+assert.equal(playerResponse.status, 200);
+assert.equal(playerPayload.count, 1, "only player-released diagrams are included");
+assert.deepEqual(Object.keys(playerPayload.manifests), [MEDIA_ID]);
+assert.equal(playerFixture.reads[0].args.includes("play:not-released"), false, "unreleased IDs never reach the manifest query");
+
+const noDatabase = await batchManifest({
+  request: fixture.request("/images/batch-manifest", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sigs: [MEDIA_ID] }),
+  }),
+  env: { ...fixture.env, DB: undefined },
+});
+assert.equal(noDatabase.status, 503, "a missing database does not produce an unpublished result");
+
+fixture.failBatchReads();
+const previousConsoleError = console.error;
+console.error = () => {};
+let failedBatch;
+try {
+  failedBatch = await batchManifest({
+    request: fixture.request("/images/batch-manifest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sigs: [MEDIA_ID] }),
+    }),
+    env: fixture.env,
+  });
+} finally {
+  console.error = previousConsoleError;
+}
+assert.equal(failedBatch.status, 503, "database failures do not masquerade as unpublished diagrams");
 
 const fileBefore = await getDiagramFile({
   request: fixture.request(`/images/file?sig=${encodeURIComponent(MEDIA_ID)}`),
@@ -225,6 +368,77 @@ const [filters, images, gamePlanRender, playbookRender, presentation] = await Pr
   source("js/playbook-render.js"),
   source("js/play-presentation.js"),
 ]);
+let calls = 0;
+let manifestStatus = "error";
+let retryWasFresh = false;
+let filterUpdates = 0;
+const runtime = vm.createContext({
+  console,
+  debounce: (fn) => fn,
+  getPlayMediaId: (play) => play.mediaId,
+  window: {
+    playImages: {
+      getCachedRemoteManifestForPlay: () => ({ status: manifestStatus }),
+      async checkRemoteForPlays(_plays, options) {
+        calls += 1;
+        if (options.fresh) {
+          retryWasFresh = true;
+          manifestStatus = "published";
+        }
+      },
+    },
+  },
+});
+vm.runInContext(filters, runtime);
+runtime.filterPlays = () => { filterUpdates += 1; };
+const testPlays = [{ mediaId: "play:test" }];
+assert.equal(runtime._warmPlaybookMediaFilterManifests(testPlays), true);
+await new Promise(setImmediate);
+assert.equal(filterUpdates, 1, "a failed check updates the UI");
+assert.equal(runtime._warmPlaybookMediaFilterManifests(testPlays), false, "renders do not retry failed checks indefinitely");
+assert.equal(calls, 1);
+runtime.retryPlaybookMediaFilter();
+assert.equal(runtime._warmPlaybookMediaFilterManifests(testPlays), true);
+await new Promise(setImmediate);
+assert.equal(calls, 2);
+assert.equal(retryWasFresh, true, "an explicit retry bypasses cached transient failures");
+assert.equal(runtime._warmPlaybookMediaFilterManifests(testPlays), false, "a successful check is not repeated");
+assert.match(playbookRender, /Diagram check unavailable[\s\S]*?retryPlaybookMediaFilter/, "players see a failure and an explicit retry");
+assert.match(filters, /Diagram check unavailable <button[^>]+retryPlaybookMediaFilter/, "coach diagram filters provide an explicit retry");
+
+let batchAttempts = 0;
+const sentBatches = [];
+const imageRuntime = vm.createContext({
+  console, setTimeout, clearTimeout, AbortController,
+  location: { protocol: "https:" },
+  getPlayMediaId: (play) => play.mediaId,
+  window: {
+    addEventListener() {},
+    getCurrentAuthUser: () => ({ role: "player" }),
+  },
+  fetch: async (url, options) => {
+    if (url.startsWith("/images/manifest?")) {
+      return new Response(JSON.stringify({ ok: true, published: true, available: true }), { status: 200 });
+    }
+    const sigs = JSON.parse(options.body).sigs;
+    sentBatches.push(sigs);
+    batchAttempts += 1;
+    if (batchAttempts === 1) return new Response("", { status: 503 });
+    return new Response(JSON.stringify({
+      manifests: Object.fromEntries(sigs.map((sig) => [sig, { ok: true, published: true, available: true }])),
+    }), { status: 200 });
+  },
+});
+vm.runInContext(images, imageRuntime);
+const knownPlay = { mediaId: "play:known" };
+const failedPlays = [{ mediaId: "play:failed-a" }, { mediaId: "play:failed-b" }];
+await imageRuntime.window.playImages.checkRemoteForPlays([knownPlay]);
+await imageRuntime.window.playImages.checkRemoteForPlays(failedPlays);
+assert.equal(batchAttempts, 1);
+await imageRuntime.window.playImages.checkRemoteForPlays([knownPlay, ...failedPlays], { fresh: true });
+assert.equal(batchAttempts, 2, "fresh retry sends a new request before the transient cache expires");
+assert.deepEqual(sentBatches[1].sort(), failedPlays.map((play) => play.mediaId).sort(), "fresh retry retains definitive cached manifests");
+assert.equal(imageRuntime.window.playImages.getCachedRemoteManifestForPlay(failedPlays[0]).status, "published");
 assert.match(
   filters,
   /remote\?\.published && remote\?\.available !== false/,

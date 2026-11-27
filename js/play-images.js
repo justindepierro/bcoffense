@@ -1173,7 +1173,7 @@
     };
   }
 
-  async function checkRemoteForPlays(playsArray) {
+  async function checkRemoteForPlays(playsArray, options = {}) {
     const startedAt = _nowMs();
     const result = Object.create(null);
     if (!_remoteAvailable()) {
@@ -1186,6 +1186,14 @@
         .map(_normalizeSig)
         .filter(Boolean),
     )];
+    if (options.fresh === true) {
+      identityKeys.forEach((identityKey) => {
+        const cached = _getCachedRemoteManifest(identityKey);
+        if (cached && ["error", "offline", "unauthorized"].includes(cached.status)) {
+          _remoteManifestCache.delete(identityKey);
+        }
+      });
+    }
     if (!(await _hasRemoteMediaSession())) {
       identityKeys.forEach((identityKey) => {
         result[identityKey] = _remoteUnauthorizedResult(identityKey);

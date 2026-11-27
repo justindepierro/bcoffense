@@ -4637,8 +4637,8 @@ function checkPlayerDiagramReadinessContracts() {
     !/const MAX_BATCH_SIGS = 100/.test(batchManifest) ||
     !/getMediaPrincipal\(context\.request, context\.env\)/.test(batchManifest) ||
     !/releaseAllowsDiagram\(principal\.release, sig\)/.test(batchManifest) ||
-    !/resolveImageManifest\(context\.env, bucket, principal\.teamId, sig\)/.test(batchManifest) ||
-    !/manifests\[sig\] = publicImageManifest\(sig, resolved\.manifest/.test(batchManifest) ||
+    !/readImageManifests\(context\.env, principal\.teamId, allowedSigs\)/.test(batchManifest) ||
+    !/manifests\[sig\] = publicImageManifest\(sig, manifest/.test(batchManifest) ||
     !/Use POST with a sigs array/.test(batchManifest)
   ) {
     fail("remote image batch manifest endpoint is not team-scoped and release-authorized");

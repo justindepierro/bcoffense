@@ -4,7 +4,7 @@ import { authJson } from "../_lib/auth.js";
 import {
   imageManifestAvailability,
   publicImageManifest,
-  resolveImageManifest,
+  readImageManifests,
 } from "../_lib/image-media.js";
 import { getMediaPrincipal } from "../_lib/media-access.js";
 import { releaseAllowsDiagram } from "../_lib/player-release.js";
@@ -27,19 +27,24 @@ export async function onRequestPost(context) {
   const allowedSigs = principal.session?.role === "player"
     ? sigs.filter((sig) => releaseAllowsDiagram(principal.release, sig))
     : sigs;
+  if (!context.env?.DB) {
+    return authJson({ ok: false, error: "Image manifest database is not configured." }, { status: 503 });
+  }
+  let currentManifests;
+  try {
+    currentManifests = await readImageManifests(context.env, principal.teamId, allowedSigs);
+  } catch (err) {
+    console.error("Unable to read image manifests:", err);
+    return authJson({ ok: false, error: "Image manifests are temporarily unavailable." }, { status: 503 });
+  }
   const manifests = {};
-  await Promise.all(allowedSigs.map(async (sig) => {
-    try {
-      const resolved = await resolveImageManifest(context.env, bucket, principal.teamId, sig);
-      const available = await imageManifestAvailability(bucket, resolved.manifest);
-      manifests[sig] = publicImageManifest(sig, resolved.manifest, {
-        legacy: resolved.legacy,
-        available,
-      });
-    } catch (_err) {
-      manifests[sig] = { ok: false, sig, published: false, error: "manifest-read-failed" };
-    }
-  }));
+  for (let index = 0; index < allowedSigs.length; index += 4) {
+    await Promise.all(allowedSigs.slice(index, index + 4).map(async (sig) => {
+      const manifest = currentManifests.get(sig);
+      const available = await imageManifestAvailability(bucket, manifest);
+      manifests[sig] = publicImageManifest(sig, manifest, { legacy: false, available });
+    }));
+  }
   return authJson({ ok: true, count: allowedSigs.length, manifests });
 }
 

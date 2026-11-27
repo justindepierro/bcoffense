@@ -91,6 +91,7 @@ function ensurePlaybookRemoteImageBadgesReady(playList = []) {
   _playbookRemoteImageBadgeRefreshPending = true;
   window.playImages.checkRemoteForPlays(pending)
     .then(() => {
+      let updated = false;
       pending.forEach((play) => {
         const mediaId = String(getPlayMediaId(play) || "").trim();
         if (!mediaId) return;
@@ -100,6 +101,7 @@ function ensurePlaybookRemoteImageBadgesReady(playList = []) {
         // a network connection.
         if (manifest && !["offline", "error"].includes(manifest.status)) {
           _playbookRemoteImageBadgeChecks.add(mediaId);
+          updated = true;
         }
         if (manifest?.published && manifest?.available !== false) {
           _playbookKnownCloudDiagramMediaIds.add(mediaId);
@@ -108,8 +110,9 @@ function ensurePlaybookRemoteImageBadgesReady(playList = []) {
           _playbookKnownCloudDiagramMediaIds.delete(mediaId);
         }
       });
-      requestRenderPlaybook();
+      if (updated) requestRenderPlaybook();
     })
+    .catch((err) => console.warn("Unable to check playbook diagram badges:", err))
     .finally(() => { _playbookRemoteImageBadgeRefreshPending = false; });
 }
 
@@ -1056,7 +1059,9 @@ function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, curre
   const notesCount = playerVisiblePlays.filter((play) => String(play.playerNotes || "").trim()).length;
   const stats = [
     `${filteredCount} showing`,
-    diagramsChecking ? "Checking diagrams…" : `${diagramCount} diagrams ready`,
+    diagramsChecking
+      ? (_playbookMediaFilterRetryRequired ? "Diagram check unavailable" : "Checking diagrams…")
+      : `${diagramCount} diagrams ready`,
     `${notesCount} coach notes`,
     loadedScriptStats
       ? `${loadedScriptStats.playCount} practice plays loaded`
@@ -1088,6 +1093,7 @@ function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, curre
         ${playbookFilterAction}
         ${playbookPresentAction}
         ${practiceAction}
+        ${diagramsChecking && _playbookMediaFilterRetryRequired ? '<button type="button" class="btn btn-secondary" data-action="retryPlaybookMediaFilter">Retry Diagrams</button>' : ""}
         ${tertiaryAction}
       </div>
     </div>
