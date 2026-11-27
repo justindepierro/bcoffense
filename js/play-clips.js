@@ -49,6 +49,7 @@
   let _indexSet = null;
   let _indexPromise = null;
   let _legacyPlayMigrationPromise = null;
+  let _legacyPlayMigrationAttempted = false;
   const _manifestCache = new Map();
   // A processed Blob can be retried directly by a caller before it reaches the
   // durable outbox. Keep its request identity in-memory too, so a lost POST
@@ -251,33 +252,41 @@
   async function migrateLegacyPlayClipManifests() {
     if (typeof isAdminUser !== "function" || !isAdminUser()) return 0;
     if (_legacyPlayMigrationPromise) return _legacyPlayMigrationPromise;
+    if (_legacyPlayMigrationAttempted) return 0;
+    _legacyPlayMigrationAttempted = true;
     _legacyPlayMigrationPromise = (async () => {
-      let migrated = 0;
-      for (let attempt = 0; attempt < 8; attempt += 1) {
-        const response = await fetch("/media/migrate-legacy-play-clip-manifests", {
-          method: "POST",
-          credentials: "same-origin",
-          cache: "no-store",
-          headers: {
-            Accept: "application/json",
-            "X-BC-Auth-Mode": "json",
-            "X-BC-Legacy-Migration-Mode": "bounded-v1",
-          },
-        });
-        const data = await response.json().catch(() => null);
-        if (!response.ok || !data?.ok) break;
-        const count = Array.isArray(data.migrated) ? data.migrated.length : 0;
-        const retired = Array.isArray(data.retired) ? data.retired.length : 0;
-        migrated += count;
-        if (data.unscanned || data.listingTruncated) {
-          console.warn("Legacy play-clip migration is incomplete; further batches require review.");
-          break;
-        }
-        if (data.complete || data.skipped?.length || data.failed?.length || (!count && !retired)) break;
+      const response = await fetch("/media/migrate-legacy-play-clip-manifests", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-BC-Auth-Mode": "json",
+          "X-BC-Legacy-Migration-Mode": "bounded-v2",
+        },
+        body: JSON.stringify({
+          continuation: storageManager.get(STORAGE_KEYS.LEGACY_CLIP_MIGRATION_CONTINUATION, null),
+        }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.ok) {
+        console.warn("Legacy play-clip migration failed:", data?.error || response.status);
+        return 0;
       }
-      if (migrated) resetReleaseCache();
-      return migrated;
-    })().catch(() => 0).finally(() => {
+      const count = Array.isArray(data.migrated) ? data.migrated.length : 0;
+      if (!storageManager.set(STORAGE_KEYS.LEGACY_CLIP_MIGRATION_CONTINUATION, data.continuation, { skipCloudAutoPush: true })) {
+        console.warn("Legacy play-clip migration continuation could not be saved.");
+      }
+      if (data.skipped?.length || data.failed?.length || (!data.complete && !data.continuation)) {
+        console.warn("Legacy play-clip migration has unresolved items requiring review.");
+      }
+      if (count) resetReleaseCache();
+      return count;
+    })().catch((err) => {
+      console.warn("Legacy play-clip migration failed:", err);
+      return 0;
+    }).finally(() => {
       _legacyPlayMigrationPromise = null;
     });
     return _legacyPlayMigrationPromise;

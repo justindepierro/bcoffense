@@ -12,10 +12,12 @@ import { authJson, getSessionFromRequest } from "../_lib/auth.js";
 import { getPrimaryTeamId, resolveSessionTeamId } from "../_lib/team-context.js";
 import { readTeamClipManifest, writeTeamClipManifest } from "../_lib/team-workspace.js";
 import { readCurrentWorkspaceRevision } from "../_lib/workspace-revisions.js";
+import { readBoundedJsonObject, RequestBodyError } from "../_lib/request-body.js";
 
 const LEGACY_MANIFEST_PREFIX = "clips:";
 const LEGACY_OBJECT_PREFIX = "clips/";
 const MAX_MIGRATIONS_PER_REQUEST = 8;
+const MAX_LEGACY_KEYS_PER_REQUEST = 100;
 const SAFE_ENTRY_ID = /^[a-z0-9_-]{1,160}$/i;
 
 function canonicalClipR2Key(teamId, id) {
@@ -76,25 +78,24 @@ async function readCurrentWorkspace(env, bucket, teamId) {
   return workspace;
 }
 
-async function listLegacyPlaySigs(store) {
-  const sigs = [];
-  let cursor;
-  let listingTruncated = false;
-  for (let pageCount = 0; pageCount < 20; pageCount += 1) {
-    const page = await store.list({ prefix: LEGACY_MANIFEST_PREFIX, cursor, limit: 1000 });
-    (page.keys || []).forEach((key) => {
-      const sig = String(key?.name || "").slice(LEGACY_MANIFEST_PREFIX.length);
-      if (sig && !sig.startsWith("signals/") && sig.length <= 400) sigs.push(sig);
-    });
-    if (page.list_complete !== false) {
-      listingTruncated = false;
-      break;
-    }
-    if (!page.cursor) throw new Error("Legacy clip listing did not provide a continuation cursor.");
-    listingTruncated = true;
-    cursor = page.cursor;
+async function listLegacyPlaySigs(store, continuation) {
+  const page = await store.list({
+    prefix: LEGACY_MANIFEST_PREFIX,
+    cursor: continuation?.cursor || undefined,
+    limit: MAX_LEGACY_KEYS_PER_REQUEST,
+  });
+  if (page.list_complete === false && !page.cursor) {
+    throw new Error("Legacy clip listing did not provide a continuation cursor.");
   }
-  return { sigs: [...new Set(sigs)].sort(), listingTruncated };
+  const sigs = (page.keys || [])
+    .map((key) => String(key?.name || "").slice(LEGACY_MANIFEST_PREFIX.length))
+    .filter((sig) => sig && !sig.startsWith("signals/") && sig.length <= 400);
+  const lastIndex = continuation?.after ? sigs.indexOf(continuation.after) : -1;
+  // If the marker disappeared, repeat the page rather than skipping entries.
+  return {
+    sigs: lastIndex < 0 ? sigs : sigs.slice(lastIndex + 1),
+    nextCursor: page.list_complete === false ? page.cursor : null,
+  };
 }
 
 function legacyEntrySourceKey(entry) {
@@ -147,12 +148,12 @@ async function copyLegacyEntry(bucket, teamId, entry) {
   };
 }
 
-async function migrateLegacyPlayManifests(store, bucket, env, teamId) {
+async function migrateLegacyPlayManifests(store, bucket, env, teamId, continuation) {
   const [listing, workspace] = await Promise.all([
-    listLegacyPlaySigs(store),
+    listLegacyPlaySigs(store, continuation),
     readCurrentWorkspace(env, bucket, teamId),
   ]);
-  const { sigs, listingTruncated } = listing;
+  const { sigs, nextCursor } = listing;
   const targets = targetsFromWorkspace(workspace);
   const migrated = [];
   const retired = [];
@@ -201,10 +202,16 @@ async function migrateLegacyPlayManifests(store, bucket, env, teamId) {
       failed.push(sig);
     }
   }
-  // Tombstoned keys are retained but are not actionable; unscanned keys are
-  // only a lower bound when the KV listing itself was truncated.
+  // Tombstoned keys are retained but are not actionable. Counts are lower
+  // bounds whenever subsequent KV pages have not yet been inspected.
   const unscanned = sigs.length - scanned;
-  const remaining = skipped.length + failed.length + unscanned;
+  const listingTruncated = Boolean(nextCursor);
+  const priorIssues = Boolean(continuation?.issues);
+  const issues = priorIssues || skipped.length > 0 || failed.length > 0;
+  const next = unscanned
+    ? { cursor: continuation?.cursor || null, after: sigs[scanned - 1], issues }
+    : nextCursor ? { cursor: nextCursor, after: null, issues } : null;
+  const remaining = skipped.length + failed.length + unscanned + (priorIssues ? 1 : 0);
   return {
     migrated,
     retired,
@@ -214,7 +221,8 @@ async function migrateLegacyPlayManifests(store, bucket, env, teamId) {
     remaining,
     unscanned,
     listingTruncated,
-    complete: remaining === 0 && !listingTruncated,
+    continuation: next,
+    complete: remaining === 0 && !next,
   };
 }
 
@@ -229,14 +237,31 @@ export async function onRequestPost(context) {
   }
   // Older clients retry incomplete results automatically, potentially starting
   // additional mutations before the bounded result can be reviewed.
-  if (context.request.headers.get("X-BC-Legacy-Migration-Mode") !== "bounded-v1") {
+  const mode = context.request.headers.get("X-BC-Legacy-Migration-Mode");
+  if (mode !== "bounded-v1" && mode !== "bounded-v2") {
     return authJson({ ok: false, error: "Update the app before running legacy play-clip migration." }, { status: 409 });
   }
   const store = context.env?.SYNC_KV;
   const bucket = context.env?.CLIPS;
   if (!store || !bucket || !context.env?.DB) return authJson({ ok: false, error: "Cloud media storage is not configured." }, { status: 503 });
+  let continuation = null;
+  if (mode === "bounded-v2") {
+    try {
+      const body = await readBoundedJsonObject(context.request, { maxBytes: 8192 });
+      continuation = body.continuation;
+      if (continuation !== null && (
+        !continuation || typeof continuation !== "object" || Array.isArray(continuation)
+        || (continuation.cursor !== null && (typeof continuation.cursor !== "string" || continuation.cursor.length > 4096))
+        || (continuation.after !== null && (typeof continuation.after !== "string" || continuation.after.length > 400))
+        || typeof continuation.issues !== "boolean"
+      )) throw new RequestBodyError("Invalid migration continuation.");
+    } catch (err) {
+      if (err instanceof RequestBodyError) return authJson({ ok: false, error: err.message }, { status: err.status });
+      throw err;
+    }
+  }
   try {
-    return authJson({ ok: true, ...(await migrateLegacyPlayManifests(store, bucket, context.env, teamId)) });
+    return authJson({ ok: true, ...(await migrateLegacyPlayManifests(store, bucket, context.env, teamId, continuation)) });
   } catch (err) {
     console.error("Legacy play-clip migration failed:", err);
     return authJson({ ok: false, error: "Legacy play-clip migration could not be completed." }, { status: 502 });
