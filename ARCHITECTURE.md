@@ -243,6 +243,13 @@ and streams bytes from R2 through `/clips/file`. The service worker intentionall
 bypasses `/clips/` so browser video range requests can work without Cache API
 206-response problems.
 
+Routine clip deletion and signal replacement retain R2 video objects and first
+write a team-scoped, checksum-labeled manifest preimage to R2. Legacy preimages
+do not establish media ownership. Retained objects and evidence incur storage
+costs and are not exposed by a recovery UI. KV reads may be stale, so these
+preimages are not atomic season snapshots. Verify R2 lifecycle rules before
+relying on this retention.
+
 Current fast paths:
 
 - `/clips/sigs` warms a session-level signature index after startup.

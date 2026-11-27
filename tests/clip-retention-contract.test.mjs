@@ -2,11 +2,11 @@
  * Clip retention contract — historic R2 objects are recovery evidence.
  *
  * This exercises the manifest endpoint with an in-memory KV/R2 pair rather
- * than mirroring its logic. It proves that a manifest mutation is committed
- * before an eligible cleanup and that no legacy or merely prefix-matching
- * object can be physically deleted by routine clip replacement/deletion.
+ * than mirroring its logic. Routine replacement and deletion retain the old
+ * objects and record the observed manifest before changing the active one.
  */
 
+import { strict as nodeAssert } from "node:assert";
 import { createSessionCookie } from "../functions/_lib/auth.js";
 import {
   onRequestDelete,
@@ -45,6 +45,7 @@ function makeKv(initial = {}, events = []) {
   return {
     values,
     puts,
+    failPut: false,
     async get(key, opts = {}) {
       if (!values.has(key)) return null;
       const value = values.get(key);
@@ -58,6 +59,7 @@ function makeKv(initial = {}, events = []) {
       return typeof value === "string" ? value : JSON.stringify(value);
     },
     async put(key, value, opts = {}) {
+      if (this.failPut) throw new Error("Manifest unavailable");
       values.set(key, String(value));
       puts.push({ key, value: String(value), opts });
       events.push({ type: "manifest", key });
@@ -82,9 +84,13 @@ function makeEnvironment(initial = {}) {
     puts: [],
     putAttempts: [],
     deletes: [],
+    failHistory: false,
     async put(key, value, opts = {}) {
       const size = value instanceof ArrayBuffer ? value.byteLength : Number(value?.byteLength || 0);
       this.putAttempts.push({ key, size, opts });
+      if (this.failHistory && key.includes("/clip-manifest-history/")) {
+        throw new Error("History unavailable");
+      }
       if (opts?.onlyIf?.get?.("If-None-Match") === "*" && objects.has(key)) {
         events.push({ type: "put-precondition", key });
         return null;
@@ -96,7 +102,7 @@ function makeEnvironment(initial = {}) {
         customMetadata: { ...(opts.customMetadata || {}) },
       };
       objects.set(key, object);
-      this.puts.push({ key, size, opts });
+      this.puts.push({ key, size, opts, value });
       events.push({ type: "put", key });
       return copyObject(object);
     },
@@ -169,6 +175,12 @@ function entry(id, r2key) {
     uploadedAt: "2026-07-18T00:00:00.000Z",
     uploadedBy: "coach",
   };
+}
+
+function historyRecords(bucket) {
+  return bucket.puts
+    .filter((put) => put.key.includes("/clip-manifest-history/"))
+    .map((put) => ({ ...put, body: JSON.parse(new TextDecoder().decode(put.value)) }));
 }
 
 console.log("\n▸ Clip R2 retention contract");
@@ -374,6 +386,8 @@ console.log("\n▸ Clip R2 retention contract");
   assert(bucket.deletes.length === 0, "replacement never deletes an object reached through a legacy manifest");
   assert(kv.values.get(`clips:${sig}`).includes(legacyObject), "legacy KV manifest remains recovery evidence");
   assert(kv.values.has(teamManifestKey(sig)), "replacement commits a team-scoped manifest");
+  const [history] = historyRecords(bucket);
+  assert(history?.body.legacy === true && history.body.entries[0].r2key === legacyObject, "legacy replacement records the observed source without claiming ownership");
 }
 
 // Removing a legacy entry writes a canonical tombstone but still keeps the
@@ -394,22 +408,42 @@ console.log("\n▸ Clip R2 retention contract");
   assert(kv.values.get(`clips:${sig}`).includes(legacyObject), "legacy manifest remains available after a delete tombstone");
 }
 
-// A normal team-scoped replacement may reclaim only an exact immutable key
-// that this endpoint itself could have created. The manifest commit happens
-// before that best-effort cleanup.
+// Replacement preserves both the old video and an immutable preimage.
 {
   const sig = "signals/formation/canonical";
   const oldKey = canonicalClipKey("canonical-signal");
-  const { env, bucket, events } = makeEnvironment({
+  const { env, kv, bucket, events } = makeEnvironment({
     [teamManifestKey(sig)]: JSON.stringify([entry("canonical-signal", oldKey)]),
   });
+  bucket.seedObject(oldKey, { size: 4 });
   const response = await onRequestPost({
     request: await makeStaffRequest(env, "POST", sig),
     env,
   });
+  const [history] = historyRecords(bucket);
   assert(response.status === 200, "replacement of an exact canonical entry succeeds");
-  assert(JSON.stringify(bucket.deletes) === JSON.stringify([oldKey]), "replacement only reclaims the superseded exact canonical object");
-  assert(events.findIndex((event) => event.type === "manifest") < events.findIndex((event) => event.type === "delete"), "replacement commits the manifest before cleanup");
+  assert(bucket.deletes.length === 0 && await bucket.head(oldKey), "replacement retains the superseded canonical object");
+  assert(history?.body.teamId === TEAM_ID && history.body.sig === sig && history.body.legacy === false && history.body.entries[0].r2key === oldKey, "replacement records the scoped manifest preimage");
+  assert(history?.opts.onlyIf.get("If-None-Match") === "*" && /^[a-f0-9]{64}$/.test(history.opts.customMetadata.checksum), "recovery evidence uses a conditional write and checksum");
+  const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", history.value))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  assert(history.opts.customMetadata.checksum === hash, "recovery evidence checksum matches its exact bytes");
+  assert(events.findIndex((event) => event.key === history.key) < events.findIndex((event) => event.type === "manifest"), "recovery evidence is stored before the manifest changes");
+  assert(JSON.parse(kv.values.get(teamManifestKey(sig)))[0].r2key !== oldKey, "replacement changes the active manifest");
+}
+
+{
+  const sig = "signals/formation/idempotent-retain";
+  const oldKey = canonicalClipKey("old-idempotent-signal");
+  const { env, kv, bucket } = makeEnvironment({
+    [teamManifestKey(sig)]: JSON.stringify([entry("old-idempotent-signal", oldKey)]),
+  });
+  const options = { idempotencyKey: "replace-signal-retention-retry-01" };
+  const first = await onRequestPost({ request: await makeStaffRequest(env, "POST", sig, "", options), env });
+  const retry = await onRequestPost({ request: await makeStaffRequest(env, "POST", sig, "", options), env });
+  const retryPayload = await retry.json();
+  assert(first.status === 200 && retry.status === 200 && retryPayload.idempotent, "idempotent replacement and replay succeed");
+  assert(historyRecords(bucket).length === 1 && historyRecords(bucket)[0].body.entries[0].r2key === oldKey, "idempotent replacement retains one old manifest preimage");
+  assert(bucket.deletes.length === 0 && JSON.parse(kv.values.get(teamManifestKey(sig)))[0].id === retryPayload.clip.id, "idempotent replacement retains old bytes and publishes the new clip");
 }
 
 // Even when an entry now lives in a team-scoped KV manifest, a historic key
@@ -436,21 +470,60 @@ console.log("\n▸ Clip R2 retention contract");
   assert(bucket.deletes.length === 0, "cleanup never infers deletion safety from a fallback or prefix-matching key");
 }
 
-// Explicit deletion of an exact current canonical object remains supported,
-// and also commits the tombstone before touching R2.
+// Explicit deletion hides the clip without destroying its recovery evidence.
 {
   const sig = "play/delete-canonical";
   const objectKey = canonicalClipKey("delete-canonical");
-  const { env, bucket, events } = makeEnvironment({
+  const { env, kv, bucket, events } = makeEnvironment({
     [teamManifestKey(sig)]: JSON.stringify([entry("delete-canonical", objectKey)]),
   });
+  bucket.seedObject(objectKey, { size: 4 });
   const response = await onRequestDelete({
     request: await makeStaffRequest(env, "DELETE", sig, "delete-canonical"),
     env,
   });
+  const [history] = historyRecords(bucket);
   assert(response.status === 200, "explicit deletion of an exact canonical entry succeeds");
-  assert(JSON.stringify(bucket.deletes) === JSON.stringify([objectKey]), "explicit deletion only removes the exact canonical R2 object");
-  assert(events.findIndex((event) => event.type === "manifest") < events.findIndex((event) => event.type === "delete"), "deletion commits the manifest tombstone before cleanup");
+  assert(bucket.deletes.length === 0 && await bucket.head(objectKey) && history?.body.entries[0].r2key === objectKey, "deletion retains the object and its prior manifest");
+  assert(JSON.parse(kv.values.get(teamManifestKey(sig))).deleted === true, "deletion still commits the active manifest tombstone");
+  assert(events.findIndex((event) => event.key === history.key) < events.findIndex((event) => event.type === "manifest"), "deletion records recovery evidence before the tombstone");
+}
+
+{
+  const sig = "signals/formation/history-failure";
+  const oldEntries = [entry("keep-on-failure", canonicalClipKey("keep-on-failure"))];
+  const { env, kv, bucket } = makeEnvironment({ [teamManifestKey(sig)]: JSON.stringify(oldEntries) });
+  bucket.failHistory = true;
+  for (const [method, id, options] of [
+    ["POST", "", {}],
+    ["POST", "", { idempotencyKey: "replacement-history-failure-01" }],
+    ["DELETE", oldEntries[0].id, {}],
+  ]) {
+    const request = await makeStaffRequest(env, method, sig, id, options);
+    await nodeAssert.rejects(method === "POST" ? onRequestPost({ request, env }) : onRequestDelete({ request, env }), /History unavailable/);
+  }
+  assert(JSON.stringify(JSON.parse(kv.values.get(teamManifestKey(sig)))) === JSON.stringify(oldEntries), "history failure prevents replacement and deletion from changing the manifest");
+  assert(bucket.puts.length === 0 && bucket.deletes.length === 0, "history failure neither writes a new video nor deletes existing media");
+  bucket.failHistory = false;
+  const retry = await onRequestPost({ request: await makeStaffRequest(env, "POST", sig, "", { idempotencyKey: "replacement-history-failure-01" }), env });
+  assert(retry.status === 200, "idempotent replacement can retry after evidence storage recovers");
+}
+
+{
+  const sig = "signals/formation/legacy-recovery";
+  const oldKey = "clips/old-legacy-signal";
+  const { env, kv, bucket } = makeEnvironment({
+    [`clips:${sig}`]: JSON.stringify([entry("old-legacy-signal", oldKey)]),
+  });
+  const options = { idempotencyKey: "legacy-signal-recovery-retry-01" };
+  kv.failPut = true;
+  await nodeAssert.rejects(onRequestPost({ request: await makeStaffRequest(env, "POST", sig, "", options), env }), /Manifest unavailable/);
+  kv.failPut = false;
+  const retry = await onRequestPost({ request: await makeStaffRequest(env, "POST", sig, "", options), env });
+  const payload = await retry.json();
+  assert(retry.status === 200 && payload.recovered, "retry recovers an interrupted legacy signal replacement");
+  assert(historyRecords(bucket).every((history) => history.body.legacy && history.body.entries[0].r2key === oldKey), "recovery retains the legacy preimage without asserting ownership");
+  assert(bucket.deletes.length === 0 && JSON.parse(kv.values.get(teamManifestKey(sig)))[0].id === payload.clip.id, "recovery publishes the verified replacement without deleting old media");
 }
 
 // Malformed historic data can contain a duplicate object reference. It is not
