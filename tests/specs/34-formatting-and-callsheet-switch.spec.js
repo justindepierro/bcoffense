@@ -130,6 +130,43 @@ test("script print uses each period's protection and display formatting", async 
   expect(printed.every((row) => row.boldRed && row.italic)).toBe(true);
 });
 
+test("lineup and personnel controls are independently keyboard accessible", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "The lineup editor is hidden on the mobile shell.");
+  await goToTab(page, "script");
+  await page.evaluate(() => {
+    setScriptControlsMode("advanced");
+    script = [{
+      id: "accessible-play", type: "Run", personnel: "11", formation: "Trips",
+      play: "Power", personnelVariants: [{ id: "alt", personnel: "10", overrides: {} }],
+    }];
+    renderScript();
+  });
+  const grid = page.locator("#scriptPlays .script-player-grid").first();
+  const details = grid.locator(".script-player-assignment-details");
+  const summary = details.locator("summary");
+  const personnel = grid.locator(":scope > .script-personnel-override-btn");
+  await expect(summary.locator("button, a[href], input, select, textarea, [tabindex]")).toHaveCount(0);
+  await expect(personnel).toBeVisible();
+  await personnel.focus();
+  await page.keyboard.press("Enter");
+  const modal = page.locator("#scriptPersonnelOverrideModalOverlay");
+  await expect(modal).toBeVisible();
+  await expect(details).not.toHaveAttribute("open", "");
+  await modal.locator('[data-personnel-variant-id="alt"]').click();
+  await expect(modal).toHaveCount(0);
+  await expect(personnel).toContainText("10");
+  await summary.focus();
+  await page.keyboard.press("Enter");
+  await expect(details).toHaveAttribute("open", "");
+});
+
+test("personnel border selectors have independent accessible names", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => openDisplayPanel());
+  await expect(page.locator("#callsheetPersonnelBorder")).toHaveAccessibleName("Personnel marker");
+  await expect(page.locator("#callsheetPersonnelBorderColor")).toHaveAccessibleName("Personnel border color");
+});
+
 test("index cards share call-sheet formats and return to the last sheet page", async ({ page }) => {
   await goToTab(page, "callsheet");
   await page.evaluate(() => {

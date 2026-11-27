@@ -8293,7 +8293,8 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
      Keep its color control beside the line-up state, not hidden in call meta. */
   body:not(.is-mobile-screen):not([data-auth-role="player"])
     #script
-    .script-player-assignment-summary
+    .script-player-grid
+    >
     .script-personnel-override-btn {
     min-height: 22px;
     margin: 0;
@@ -8310,7 +8311,8 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
 
   body:not(.is-mobile-screen):not([data-auth-role="player"])
     #script
-    .script-player-assignment-summary
+    .script-player-grid
+    >
     .script-personnel-override-btn.is-overridden {
     border-color: color-mix(
       in srgb,

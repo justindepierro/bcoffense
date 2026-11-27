@@ -412,7 +412,6 @@ function buildScriptPlayerAssignmentGrid(play, index, playLabel, opts = {}, rend
         <summary class="script-player-assignment-summary">
           <span class="script-player-assignment-summary-main">
             <span class="script-player-grid-title">Lineup</span>
-            ${personnelOverrideControl}
             <span class="script-player-assignment-summary-lineup">${escapeHtml(lineupLabel)}</span>
             ${statusLabel ? `<span class="script-player-grid-status">${escapeHtml(statusLabel)}</span>` : ''}
           </span>
@@ -435,6 +434,7 @@ function buildScriptPlayerAssignmentGrid(play, index, playLabel, opts = {}, rend
           ${lineSection}
         </div>
       </details>
+      ${personnelOverrideControl}
     </div>
   `;
 }

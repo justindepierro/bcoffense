@@ -1461,6 +1461,21 @@ body[data-auth-role="player"]
   box-shadow: inset 0 1px 0 var(--color-white-alpha-60);
 }
 
+#script .script-player-grid {
+  flex-direction: row;
+  align-items: flex-start;
+}
+
+#script .script-player-assignment-details {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#script .script-player-grid > .script-personnel-override-btn {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
 .script-item--detail .script-player-grid,
 .script-item--compact .script-player-grid {
   grid-column: 1 / -1;
