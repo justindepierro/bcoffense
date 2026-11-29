@@ -65,6 +65,11 @@ foreground change offers a separate current-season tab instead of replacing
 unsaved work. Player caches and session credentials keep their separate
 existing isolation rules.
 
+The top-left header shows the season above the team name. The original workspace
+is the **2026 Season**, not the device's calendar year. Named workspaces use the
+year in their saved season name (or the full name if it has no year). Staff use
+the open workspace's identity; players use the season of their applied release.
+
 **Import previous plays** selects individual archived calls. The import
 compares the reviewed playbook before saving, gives each copy a fresh play
 and media identity, and removes former roster assignments. It neither

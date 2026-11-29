@@ -147,18 +147,24 @@ test.describe("new season release", () => {
       await expect.poll(() => page.evaluate(() => Array.isArray(plays) ? plays.length : -1)).toBe(2);
       await page.waitForFunction(() => document.body.classList.contains("app-ready"));
       await dismissFirstUse(page);
+      await expect(page.locator(".app-title + #teamSeasonSubtitle")).toHaveText("2026 Season");
+      await expect(page.locator("#teamSeasonSubtitle")).toBeVisible();
+      const oldTab = await context.newPage();
+      await oldTab.goto(origin);
+      await expect(oldTab.locator("#teamSeasonSubtitle")).toHaveText("2026 Season");
+      await page.bringToFront();
       await page.evaluate(async () => { await flushCloudAutoPush(); showUpload(); });
       await page.getByRole("button", { name: "Create new season", exact: true }).click();
       const form = page.getByRole("dialog", { name: "Create a new season" });
       await form.getByLabel("Name for the season being archived").fill("Previous 2025");
-      await form.getByLabel("New season name").fill("Season 2026");
+      await form.getByLabel("New season name").fill("Fall 2027");
       await form.getByRole("checkbox", { name: "Returning Player", exact: true }).check();
       await form.getByRole("button", { name: "Review plan" }).click();
       const review = page.getByRole("dialog", { name: "Review season plan" });
       await expect(review).toContainText("Start with 0 plays and 1 of 2 roster players");
       await review.getByRole("button", { name: "Create season", exact: true }).click();
       const confirm = page.getByRole("dialog", { name: "Confirm new season" });
-      await confirm.getByRole("textbox").fill("Season 2026");
+      await confirm.getByRole("textbox").fill("Fall 2027");
       await confirm.getByRole("button", { name: "OK", exact: true }).click();
       await expect(page).toHaveURL(/seasonId=/);
       await page.waitForLoadState("domcontentloaded");
@@ -168,6 +174,12 @@ test.describe("new season release", () => {
         .toEqual([{ id: "one", name: "Returning Player" }]);
       expect(db.prepare("SELECT COUNT(*) AS n FROM team_season_transitions").get().n).toBe(1);
       await dismissFirstUse(page);
+      await expect(page.locator("#teamSeasonSubtitle")).toHaveText("2027 Season");
+      await expect(page.locator("#teamSeasonSubtitle + #teamSubtitle")).toHaveText("Team A");
+      await oldTab.bringToFront();
+      await expect(oldTab.locator("#teamSeasonSubtitle")).toHaveText("2026 Season");
+      await oldTab.close();
+      await page.bringToFront();
 
       const coachContext = await browser.newContext({
         baseURL: origin, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, serviceWorkers: "block",
@@ -181,7 +193,9 @@ test.describe("new season release", () => {
         await expect(coach).toHaveURL(/seasonId=/);
         await coach.waitForFunction(() => document.body.classList.contains("app-ready"));
         expect(await coach.evaluate(() => _bootstrapIsConfirmedEmptySeason())).toBe(true);
-        await expect(coach.locator("#mainApp")).toBeVisible();
+        await expect(coach.locator(".panel.active[role=tabpanel]")).toBeVisible();
+        await expect(coach.locator("#teamSeasonSubtitle")).toHaveText("2027 Season");
+        await expect(coach.locator("#teamSeasonSubtitle")).toBeVisible();
         expect(await coach.evaluate(() => storageManager.getPlaybook())).toEqual([]);
         expect(await coach.evaluate(() => storageManager.get(STORAGE_KEYS.TEAM_ROSTER, [])))
           .toEqual([{ id: "one", name: "Returning Player" }]);
@@ -206,6 +220,7 @@ test.describe("new season release", () => {
       expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.TEAM_ROSTER, []))).toEqual([{ id: "one", name: "Returning Player" }]);
       await page.reload();
       await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+      await expect(page.locator("#teamSeasonSubtitle")).toHaveText("2027 Season");
       await expect.poll(() => page.evaluate(() => plays.length)).toBe(0);
       await dismissFirstUse(page);
       await page.evaluate(() => showUpload());
@@ -238,6 +253,9 @@ test.describe("new season release", () => {
       expect(requests.filter((request) => request.method === "PUT" && request.path === "/images/file")
         .every((request) => request.status === 200 && Boolean(request.season))).toBe(true);
       expect(await stale.evaluate(() => storageManager.getPlaybook())).toEqual([{ id: "unsaved-old", play: "Old tab work" }]);
+      await page.evaluate(() => setTeamName("Eagles Varsity"));
+      await expect(page.locator("#teamSubtitle")).toHaveText("Eagles Varsity");
+      await expect(page.locator("#teamSeasonSubtitle")).toHaveText("2027 Season");
       if (!isMobile) {
         const seasonUrl = page.url();
         page.once("dialog", (dialog) => dialog.dismiss());
@@ -257,5 +275,39 @@ test.describe("new season release", () => {
       await new Promise((resolve) => server.close(resolve));
       db.close();
     }
+  });
+
+  test("player header keeps the applied season until a newer practice is shown", async ({ page }) => {
+    const user = { username: "player", role: "player", teamId: "team-a" };
+    const release = {
+      schema: "bcoffense.player-release/v1", release: { teamId: user.teamId, revision: "r1" },
+      seasonName: null, team: { name: "Team A" }, playbook: [{ id: "p1", play: "Power" }],
+      scripts: [], media: { diagramMediaIds: [], diagrams: [], clipSigs: [] },
+    };
+    await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user } }));
+    await page.route("**/player/release", (route) => route.fulfill({ json: { ok: true, release } }));
+    await page.goto("/");
+    const season = page.locator("#teamSeasonSubtitle");
+    await expect(season).toHaveText("2026 Season");
+    await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+    await expect(season).toBeVisible();
+    await expect(page.locator("#teamSubtitle")).toHaveText("Team A");
+    const boxes = await page.locator(".app-title-group > *").evaluateAll((els) =>
+      els.map((el) => { const { top, bottom } = el.getBoundingClientRect(); return { top, bottom }; }));
+    expect(boxes[0].bottom).toBeLessThanOrEqual(boxes[1].top);
+    expect(boxes[1].bottom).toBeLessThanOrEqual(boxes[2].top);
+    const header = await page.locator(".app-header").boundingBox();
+    expect(boxes[2].bottom).toBeLessThanOrEqual(header.y + header.height);
+    if (await page.locator("body.shell-tablet").count()) expect(header.height).toBeLessThanOrEqual(64);
+    await page.evaluate(() => openPlaybookPresentation(0));
+    release.seasonName = "Spring Training";
+    release.release.revision = "r2";
+    expect(await page.evaluate(async () => (await refreshPlayerRelease({ force: true })).status)).toBe("deferred");
+    await expect(season).toHaveText("2026 Season");
+    await page.evaluate(() => closePlayPresentation());
+    await expect(season).toHaveText("Spring Training");
+    await page.route("**/player/release", (route) => route.abort("internetdisconnected"));
+    await page.reload();
+    await expect(season).toHaveText("Spring Training");
   });
 });

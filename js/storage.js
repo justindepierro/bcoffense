@@ -2923,6 +2923,7 @@ const storageManager = {
           schema: source.schema,
           teamId,
           revision,
+          seasonName: source.seasonName,
           releaseKey,
           updatedAt: String(source.release?.updatedAt || ""),
           diagramCount: Array.isArray(source.media?.diagramMediaIds) ? source.media.diagramMediaIds.length : 0,

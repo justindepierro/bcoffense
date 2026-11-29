@@ -40,7 +40,7 @@ function makeD1() {
     CREATE TABLE staff_access (user_id TEXT NOT NULL, team_id TEXT NOT NULL, permissions_json TEXT);
     CREATE TABLE account_session_state (user_id TEXT PRIMARY KEY, invalid_before INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE account_session_epochs (user_id TEXT PRIMARY KEY, session_epoch TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0);
-    CREATE TABLE team_seasons (team_id TEXT NOT NULL, season_id TEXT NOT NULL, archived_at INTEGER, PRIMARY KEY (team_id, season_id));
+    CREATE TABLE team_seasons (team_id TEXT NOT NULL, season_id TEXT NOT NULL, name TEXT, archived_at INTEGER, PRIMARY KEY (team_id, season_id));
     CREATE TABLE team_season_legacy_media_retention (team_id TEXT PRIMARY KEY, source_season_id TEXT NOT NULL);
 
     CREATE TABLE team_workspace_revisions (

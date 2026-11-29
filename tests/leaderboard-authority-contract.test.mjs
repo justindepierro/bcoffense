@@ -51,7 +51,7 @@ function makeD1() {
     CREATE TABLE account_session_state (user_id TEXT PRIMARY KEY, invalid_before INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE account_session_epochs (user_id TEXT PRIMARY KEY, session_epoch TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE roster_players (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, user_id TEXT, display_name TEXT, active INTEGER NOT NULL DEFAULT 1);
-    CREATE TABLE team_seasons (team_id TEXT NOT NULL, season_id TEXT NOT NULL, archived_at INTEGER, PRIMARY KEY (team_id, season_id));
+    CREATE TABLE team_seasons (team_id TEXT NOT NULL, season_id TEXT NOT NULL, name TEXT, archived_at INTEGER, PRIMARY KEY (team_id, season_id));
     CREATE TABLE authoritative_quiz_sessions (id TEXT PRIMARY KEY, team_id TEXT NOT NULL);
 
     CREATE TABLE player_quiz_attempts (

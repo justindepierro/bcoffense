@@ -458,6 +458,7 @@
       lastWorkspaceRevision: String(source.lastWorkspaceRevision || ""),
       workspaceTeamId: normalizeWorkspaceTeamId(source.workspaceTeamId),
       workspaceSeasonOrigin: normalizeWorkspaceSeasonOrigin(source.workspaceSeasonOrigin),
+      workspaceSeasonName: typeof source.workspaceSeasonName === "string" ? source.workspaceSeasonName : "",
       // Keep the old property null after normalization. The next ordinary
       // settings write persists the map and removes the obsolete single slot.
       pendingWorkspaceSync: null,
@@ -477,6 +478,7 @@
     if (safeSettings.workspaceSeasonOrigin?.teamId !== safeSettings.workspaceTeamId) {
       safeSettings.workspaceSeasonOrigin = null;
     }
+    if (!safeSettings.workspaceSeasonOrigin?.seasonId) safeSettings.workspaceSeasonName = "";
     safeSettings.pendingWorkspaceSyncByTeam = normalizePendingWorkspaceSyncByTeam(
       safeSettings.pendingWorkspaceSyncByTeam,
     );
@@ -484,6 +486,7 @@
     // ever read as a migration input above, never as an active retry record.
     safeSettings.pendingWorkspaceSync = null;
     storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, safeSettings);
+    _cloudRenderSeasonHeader(safeSettings);
     renderCloudSyncStatus();
     return safeSettings;
   }
@@ -2003,6 +2006,7 @@
       let seasonId;
       try {
         seasonId = JSON.parse(decodeURIComponent(seasonHeader));
+        data.seasonName = JSON.parse(decodeURIComponent(response.headers.get("X-BC-Workspace-Season-Name") || "null"));
       } catch (error) {
         throw new Error("The workspace season identity is invalid.", { cause: error });
       }
@@ -2058,6 +2062,7 @@
           revision: String(data.etag || "").replace(/^"|"$/g, ""),
           playerReleaseRevision: data.currentPlayerReleaseRevision,
           seasonOrigin: data.seasonOrigin || null,
+          seasonName: data.seasonName || "",
           storageScope: data.storageScope,
           updatedAt: "",
           size: 0,
@@ -2084,6 +2089,7 @@
         summary,
         revision: String(data.revision || ""),
         playerReleaseRevision: String(data.playerReleaseRevision || data.currentPlayerReleaseRevision || ""),
+        seasonName: data.seasonName || "",
         seasonOrigin: data.seasonOrigin || normalizeWorkspaceSeasonOrigin({
           teamId: opts.authContext?.teamId,
           seasonId: data.seasonId,
@@ -2727,7 +2733,8 @@
       state.revision &&
       Array.isArray(cachedPlaybook),
     );
-    const canRevalidate = localReleaseReady && meta.teamId === activeTeamId && Boolean(meta.etag);
+    const canRevalidate = localReleaseReady && Object.hasOwn(state, "seasonName") &&
+      meta.teamId === activeTeamId && Boolean(meta.etag);
     if (!canRevalidate && meta.etag) {
       savePlayerReleaseSessionMeta({});
     }
@@ -2861,6 +2868,8 @@
     assertPlayerReleaseAuthContext(authContext, release);
     await reloadAppFromStorage(targetTab ? { targetTab } : {});
     assertPlayerReleaseAuthContext(authContext, release);
+    renderTeamNameSubtitle();
+    _cloudRenderSeasonHeader();
     if (targetTab === "script" && typeof showPlayerPracticeLanding === "function") {
       showPlayerPracticeLanding();
     }
@@ -3144,6 +3153,7 @@
         lastWorkspaceRevision: data.revision || knownRevision,
         workspaceTeamId: authContext.teamId,
         workspaceSeasonOrigin: remoteBeforePush?.seasonOrigin || null,
+        workspaceSeasonName: remoteBeforePush?.seasonName || "",
       });
       releaseCloudWorkspaceLease(workspaceLease);
       workspaceLease = null;
@@ -3958,6 +3968,7 @@
                 lastRemoteSize: remote.size,
                 workspaceTeamId: authContext?.teamId || getCurrentWorkspaceSyncTeamId(),
                 workspaceSeasonOrigin: remote.seasonOrigin || null,
+                workspaceSeasonName: remote.seasonName || "",
               });
               saveTeamWorkspacePullSummary({ ...remote, backup, summary }, { restoredImages, imageWarning });
             }
@@ -4129,6 +4140,35 @@
   // player-release refresh and never calls /sync/backup or restoreAllData().
   async function refreshPlayerCloudBackup(opts = {}) {
     return refreshPlayerRelease(opts);
+  }
+
+  function _cloudRenderSeasonHeader(settings) {
+    const el = document.getElementById("teamSeasonSubtitle");
+    if (!el) return;
+    const user = window.getCurrentAuthUser?.();
+    const scope = window.workspaceScope?.origin;
+    let name = "";
+    if (user?.role === "player") {
+      const state = storageManager.get(STORAGE_KEYS.PLAYER_RELEASE_STATE, null);
+      if (state?.teamId && state.teamId === user.teamId) {
+        name = state.seasonName;
+      }
+    } else if (user && (!scope || scope.teamId === user.teamId)) {
+      const local = settings || getCloudSyncSettings();
+      if (!local.workspaceTeamId || local.workspaceTeamId === user.teamId) {
+        const origin = local.workspaceSeasonOrigin;
+        if (!scope && !origin?.seasonId) name = null;
+        else if (origin?.teamId === user.teamId && (!scope || window.workspaceScope.matches(origin))) {
+          name = local.workspaceSeasonName;
+        }
+      }
+    }
+    // Null identifies the original workspace. Missing metadata is not a year.
+    name = name === null ? "2026" : typeof name === "string" ? name.trim() : "";
+    const year = name.match(/\b(?:19|20)\d{2}(?:\s*[-–/]\s*(?:\d{4}|\d{2}))?\b/);
+    el.textContent = year ? `${year[0]} Season` : name;
+    el.title = name;
+    el.hidden = !name;
   }
 
   function renderCloudSyncStatus() {
@@ -4715,6 +4755,10 @@
       }
       const seasonChanged = Boolean(settings.workspaceSeasonOrigin && remote?.seasonOrigin &&
         !workspaceSeasonOriginsMatch(settings.workspaceSeasonOrigin, remote.seasonOrigin));
+      if (remote?.seasonName && remote.seasonName !== settings.workspaceSeasonName &&
+          workspaceSeasonOriginsMatch(settings.workspaceSeasonOrigin, remote.seasonOrigin)) {
+        saveCloudSyncSettingsObject({ workspaceSeasonName: remote.seasonName });
+      }
       if (!remote || remote.notModified || !remote.revision ||
           (remote.revision === settings.lastWorkspaceRevision && !seasonChanged &&
             !(remote.seasonOrigin?.seasonId != null && !settings.workspaceSeasonOrigin))) return remote;
@@ -5023,6 +5067,7 @@
           lastRemoteUpdatedAt: remote.updatedAt,
           lastRemoteSize: remote.size,
           lastWorkspaceRevision: remote.revision || settings.lastWorkspaceRevision,
+          workspaceSeasonName: remote.seasonName,
         });
         return false;
       }
@@ -5157,6 +5202,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     clearLegacyCloudSyncTokens();
     renderCloudSyncStatus();
+    window.whenAuthReady().then(() => _cloudRenderSeasonHeader());
     const applied = sessionStorage.getItem(CLOUD_SYNC_AUTO_PULL_APPLIED_KEY);
     if (applied) {
       sessionStorage.removeItem(CLOUD_SYNC_AUTO_PULL_APPLIED_KEY);
@@ -5174,6 +5220,7 @@
     pendingPlayerReleaseApply = null;
     resetCloudAutoPushVolatileState({ bumpAuthGeneration: true });
   });
+  window.addEventListener("bc-auth-context-changed", () => _cloudRenderSeasonHeader());
 
   window.addEventListener("play-images-changed", () => {
     queueCloudAutoPush("playImages", "play-images");

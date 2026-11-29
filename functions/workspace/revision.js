@@ -232,6 +232,7 @@ function workspacePointerHeaders(pointer) {
     "Cache-Control": "private, no-store",
     "ETag": `"${pointer.workspaceRevision}"`,
     "X-BC-Workspace-Season": workspaceSeasonHeader(pointer),
+    "X-BC-Workspace-Season-Name": encodeURIComponent(JSON.stringify(pointer.seasonName)),
     "X-BC-Workspace-Release": pointer.playerReleaseRevision,
     "X-BC-Workspace-Storage-Scope": pointer.storageScope,
     "Vary": "Cookie",

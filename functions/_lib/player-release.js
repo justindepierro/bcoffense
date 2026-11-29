@@ -692,7 +692,10 @@ export async function readCanonicalPlayerRelease(env, teamId) {
   }
   let release = null;
   try { release = JSON.parse(text); } catch (_err) { return null; }
-  return isPlayerRelease(release, teamId) ? release : null;
+  if (!isPlayerRelease(release, teamId)) return null;
+  // Display metadata follows the same pointer as the verified bytes, not a
+  // later head lookup (which could already belong to a different season).
+  return { ...release, seasonName: result.pointer.seasonName };
 }
 
 // Compatibility export retained for media-access callers. It reads the D1/R2

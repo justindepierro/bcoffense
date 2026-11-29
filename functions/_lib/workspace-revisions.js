@@ -151,6 +151,7 @@ function normalizeCurrentPointer(row, kind) {
     workspaceRevision: String(row.workspace_revision || "").trim(),
     playerReleaseRevision: String(row.player_release_revision || "").trim(),
     seasonId: row.season_id == null ? null : String(row.season_id),
+    seasonName: row.season_name ?? null,
     storageScope: row.season_scope_required === 1 ? "season-v1" : "",
     updatedAt: Number(row.updated_at || 0),
     updatedBy: row.updated_by ? String(row.updated_by) : "",
@@ -178,8 +179,8 @@ function currentPointerQuery(table) {
       current.player_release_revision,
       current.updated_at,
       current.updated_by,
-      (SELECT season_id FROM team_seasons
-       WHERE team_id = current.team_id AND archived_at IS NULL) AS season_id,
+      season.season_id AS season_id,
+      season.name AS season_name,
       EXISTS(SELECT 1 FROM team_season_legacy_media_retention
        WHERE team_id = current.team_id) AS season_scope_required,
       workspace.r2_key AS workspace_r2_key,
@@ -191,6 +192,8 @@ function currentPointerQuery(table) {
       player_release.size_bytes AS player_release_size_bytes,
       player_release.content_type AS player_release_content_type
     FROM ${table} AS current
+    LEFT JOIN team_seasons AS season
+      ON season.team_id = current.team_id AND season.archived_at IS NULL
     JOIN team_workspace_revisions AS workspace
       ON workspace.team_id = current.team_id
      AND workspace.revision = current.workspace_revision

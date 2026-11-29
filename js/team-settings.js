@@ -1842,14 +1842,17 @@ function getTeamName() {
   return storageManager.get(STORAGE_KEYS.TEAM_NAME, "My Team Football");
 }
 
-function setTeamName(name) {
-  storageManager.set(STORAGE_KEYS.TEAM_NAME, name);
-  updateTeamSettingsAutosaveStatus();
-  // Update header subtitle
+function renderTeamNameSubtitle(name = getTeamName()) {
   const teamSub = document.getElementById("teamSubtitle");
   if (teamSub) {
     teamSub.textContent = name && name !== "My Team Football" ? name : "";
   }
+}
+
+function setTeamName(name) {
+  storageManager.set(STORAGE_KEYS.TEAM_NAME, name);
+  updateTeamSettingsAutosaveStatus();
+  renderTeamNameSubtitle(name);
 }
 
 // ── Player Portal settings (items 46, 50) ──

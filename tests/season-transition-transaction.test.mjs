@@ -447,6 +447,7 @@ function bucket() {
   assert.equal(active.seasonId, nextSeasonId);
   assert.equal(active.workspaceRevision, workspaceRevision);
   const activeRelease = await readCanonicalPlayerRelease(env, "flow-team");
+  assert.equal(activeRelease.seasonName, "New season");
   assert.deepEqual(activeRelease.playbook, []);
   assert.deepEqual(activeRelease.scripts, []);
   assert.deepEqual(activeRelease.media.diagramMediaIds, []);

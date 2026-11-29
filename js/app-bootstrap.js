@@ -424,12 +424,7 @@ function initTeamIdentityUi(runOptionalInit) {
 
   runOptionalInit("initTeamSettings", () => initTeamSettings());
 
-  const teamSubtitle = document.getElementById("teamSubtitle");
-  if (teamSubtitle) {
-    const name = getTeamName();
-    teamSubtitle.textContent =
-      name && name !== "My Team Football" ? name : "";
-  }
+  renderTeamNameSubtitle();
 
   runOptionalInit("initSwatchHandlers", () => initSwatchHandlers());
   runOptionalInit("initScriptKeyboard", () => initScriptKeyboard());
