@@ -141,7 +141,9 @@ async function initApp() {
     }
     const confirmedEmptySeason = Array.isArray(storedPlaybook) && !storedPlaybook.length &&
       await _bootstrapConfirmEmptySeason();
-    if (hasUsableStoredPlaybook(storedPlaybook) || confirmedEmptySeason) {
+    const readableEmptySeason = Array.isArray(storedPlaybook) && !storedPlaybook.length &&
+      _bootstrapHasScopedSeason();
+    if (hasUsableStoredPlaybook(storedPlaybook) || confirmedEmptySeason || readableEmptySeason) {
       if (typeof setStartupLoadingMessage === "function") {
         setStartupLoadingMessage("Restoring playbook...");
       }

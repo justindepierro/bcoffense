@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import vm from "node:vm";
 
 const [route, signals] = await Promise.all([
   readFile(new URL("../functions/media/migrate-legacy-signal-manifests.js", import.meta.url), "utf8"),
@@ -16,4 +17,23 @@ assert.match(signals, /_sigMigrateLegacySignalManifests/, "admin startup invokes
 assert.match(signals, /migrate-legacy-signal-manifests/, "client calls the dedicated canonical migration route");
 assert.match(signals, /attempt < 8/, "client migration is bounded even when old media needs several batches");
 
-console.log("legacy signal migration contract: 11 assertions passed");
+const runtime = vm.createContext({
+  window: {
+    workspaceScope: { origin: { teamId: "team-a", seasonId: "new-season" } },
+    workspaceTabCoordinator: {
+      trackWorkspaceWriter() { throw new Error("Named seasons must not start legacy repair."); },
+    },
+  },
+  _sigCanManage: () => true,
+  isAdminUser: () => true,
+});
+const reconcileStart = signals.indexOf("async function reconcilePublishedSignalRecords()");
+const reconcileEnd = signals.indexOf("// One-time server migration", reconcileStart);
+const migrationStart = signals.indexOf("async function _sigMigrateLegacySignalManifests()");
+const migrationEnd = signals.indexOf('document.addEventListener("workspace-tab-write-ready"', migrationStart);
+assert(reconcileStart >= 0 && reconcileEnd > reconcileStart && migrationEnd > migrationStart);
+vm.runInContext(signals.slice(reconcileStart, reconcileEnd) + signals.slice(migrationStart, migrationEnd), runtime);
+assert.equal(await vm.runInContext("reconcilePublishedSignalRecords()", runtime), false);
+assert.equal(await vm.runInContext("_sigMigrateLegacySignalManifests()", runtime), 0);
+
+console.log("legacy signal migration contract passed");

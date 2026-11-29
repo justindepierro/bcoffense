@@ -15,6 +15,12 @@ function _bootstrapCurrentSeason() {
     session: _pbPlaybookWriteSession() };
 }
 
+function _bootstrapHasScopedSeason() {
+  // Reading a known season must not depend on admission to edit its first play.
+  const season = _bootstrapCurrentSeason();
+  return Boolean(season && window.workspaceScope?.matches(season));
+}
+
 function _bootstrapIsConfirmedEmptySeason(season = _bootstrapEmptySeason) {
   if (!season) return false;
   const current = _bootstrapCurrentSeason();
@@ -175,7 +181,8 @@ function isLocalWorkspacePreviewHost() {
 }
 
 function canReturnToEmptyWorkspaceShell() {
-  return isMobileStartupShell() || isLocalWorkspacePreviewHost() || _bootstrapIsConfirmedEmptySeason();
+  return isMobileStartupShell() || isLocalWorkspacePreviewHost() ||
+    _bootstrapIsConfirmedEmptySeason() || _bootstrapHasScopedSeason();
 }
 
 function setWorkspaceSurface(surface, opts = {}) {
@@ -439,6 +446,7 @@ async function maybeShowFirstUseWalkthrough() {
   if (storageManager.get(STORAGE_KEYS.FIRST_USE_DISMISSED, false)) return;
   if (Array.isArray(plays) && plays.length > 0) return;
   if (_bootstrapIsConfirmedEmptySeason()) return;
+  if (_bootstrapHasScopedSeason()) return;
   // The local preview deliberately opens the blank Dashboard. Do not let the
   // production first-use import walkthrough move a localhost tester back to
   // the upload surface a moment later.

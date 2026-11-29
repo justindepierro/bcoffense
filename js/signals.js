@@ -171,6 +171,7 @@ function _sigRequireLegacyReconcileOrigin(expected) {
 // uploads, deletes, or changes the actual signal video.
 async function reconcilePublishedSignalRecords() {
   if (!_sigCanManage()) return false;
+  if (window.workspaceScope?.origin) return false;
   if (_sigManifestReconcilePromise) return _sigManifestReconcilePromise;
   if (!window.playClips || typeof window.playClips.loadIndex !== "function") return false;
   const authContext = _sigReconcileAuthContext();
@@ -262,6 +263,7 @@ async function reconcilePublishedSignalRecords() {
 let _sigLegacyMigrationDeferred = false;
 async function _sigMigrateLegacySignalManifests() {
   if (typeof isAdminUser !== "function" || !isAdminUser()) return 0;
+  if (window.workspaceScope?.origin) return 0;
   if (_sigLegacyMigrationPromise) return _sigLegacyMigrationPromise;
   _sigLegacyMigrationPromise = window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
     let migrated = 0;

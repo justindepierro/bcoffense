@@ -504,6 +504,8 @@ function renderPlaybook() {
           (typeof canManageSettings === "function" && canManageSettings());
         emptyEl.innerHTML = _bootstrapIsConfirmedEmptySeason()
           ? '<p class="empty-state__text">Your new season starts with an empty playbook.</p><button class="btn btn-primary" data-action="addNewPlay">Add your first play</button>'
+          : _bootstrapHasScopedSeason()
+          ? '<p class="empty-state__text">This season has an empty playbook.</p><p class="empty-state__hint">Review the saved local work before adding or importing plays. Your season and local work are retained.</p><button class="btn btn-primary" data-action="reviewLocalSeasonWork">Review local work</button>'
           : canImport
           ? '<p class="empty-state__text">No playbook loaded yet.</p><p class="empty-state__hint">Import a CSV or restore a backup, then this mobile workspace will stay navigable.</p><button class="btn btn-primary" data-action="showUpload">Import or Restore</button>'
           : '<p class="empty-state__text">No playbook loaded yet.</p><p class="empty-state__hint">You can still use the navigation below. Ask an admin to import or restore the team playbook.</p>';

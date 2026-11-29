@@ -1398,6 +1398,12 @@ When adding error handling, log via `console.warn`/`console.error` (or surface a
 toast) unless the failure is genuinely expected and benign — and say why in a
 comment.
 
+An authenticated, season-scoped empty playbook remains navigable while local
+work is held for review. Navigation does not grant edit admission:
+`_bootstrapCheckEmptySeason()` must still verify the editable checkpoint before
+the first play or CSV import. Legacy signal repair runs only in pre-season
+workspaces, not named season namespaces.
+
 ### Trap 6 — CSS specificity wars (`!important`)
 
 High `!important` counts (esp. in churn-heavy modules like `wristband.css`) make

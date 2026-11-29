@@ -209,6 +209,40 @@ test.describe("new season release", () => {
         await coachContext.close();
       }
 
+      const heldIntent = await page.evaluate(async () => {
+        const origin = workspaceScope.origin;
+        const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+        const intent = {
+          v: 1, teamId: origin.teamId, seasonOrigin: origin,
+          baseRevision: settings.lastWorkspaceRevision, seasonOriginConflict: false,
+          reviewRequired: true, generation: 1, intentId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          keys: ["teamPersonnelPackages", "teamSettingsCollapsed"],
+          queuedAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+          lastAttemptAt: "",
+        };
+        await storageManager.mutatePendingWorkspaceSyncLedger(origin.teamId, () => intent);
+        return intent;
+      });
+      await page.reload();
+      await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+      await expect(page.locator("#teamSeasonSubtitle")).toHaveText("2027 Season");
+      await expect(page.locator("#mainApp")).not.toHaveClass(/hidden/);
+      await expect(page.locator(".panel.active[role=tabpanel]")).toBeVisible();
+      expect(await page.evaluate(() => _bootstrapIsConfirmedEmptySeason())).toBe(false);
+      expect(await page.evaluate(() => _bootstrapCheckEmptySeason())).toBe(false);
+      await page.evaluate(() => showTab("playbook"));
+      await expect(page.locator("#playbook")).toBeVisible();
+      await expect(page.locator("#playbook")).toContainText("Review the saved local work");
+      await page.evaluate(() => showUpload());
+      await expect(page.locator("#backToAppBtn")).toBeVisible();
+      await page.locator("#backToAppBtn").click();
+      await expect(page.locator("#playbook")).toBeVisible();
+      expect(await page.evaluate(() => storageManager.getPendingWorkspaceSyncLedger(workspaceScope.origin.teamId)))
+        .toEqual(heldIntent);
+      await page.evaluate(() => storageManager.mutatePendingWorkspaceSyncLedger(workspaceScope.origin.teamId, () => null));
+      await page.reload();
+      await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+
       const stale = await context.newPage();
       await stale.goto(`${origin}/offline.html`);
       for (const file of ["utils", "lz-string.min", "workspace-scope", "workspace-tab-coordinator", "workspace-recovery-ledger", "storage"]) {
