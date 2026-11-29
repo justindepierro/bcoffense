@@ -11,7 +11,7 @@ import {
   requireWorkspaceTeamId, sha256Hex, workspaceRevisionR2Key,
 } from "../_lib/workspace-revisions.js";
 import { sanitizeTeamWorkspace } from "./revision.js";
-import { readSeasonMediaState } from "../_lib/season-media.js";
+import { readSeasonMediaState, SeasonMediaError } from "../_lib/season-media.js";
 
 const STAFF_ROLES = new Set(["admin", "coach", "assistant_coach"]);
 const PAGE_SIZE = 50;
@@ -181,6 +181,26 @@ export async function createSeasonTransition(env, input) {
   const receipt = () => findSeasonTransitionReceipt(env, teamId, input.transitionId, intentChecksum);
   const prior = await receipt();
   if (prior) return prior;
+  if (input.mediaPolicy === "preserve-and-reattach" && input.expectedSeasonId === null) {
+    // Explain an existing hold before opening the workspace or staging new objects.
+    // The transaction's writer fence still catches an operation that starts later.
+    const writer = await env.DB.prepare(`
+      SELECT operation FROM team_clip_legacy_writers
+      WHERE team_id = ? ORDER BY started_at LIMIT 1
+    `).bind(teamId).first();
+    if (writer) {
+      const label = {
+        upload: "video upload", delete: "video deletion",
+        "migrate-play": "play-video migration", "migrate-signal": "signal-video migration",
+      }[writer.operation];
+      throw new SeasonMediaError(
+        `Season creation is paused: an earlier ${label || "video update"} has not been confirmed finished. ` +
+        "Keep this browser's saved request. If the warning persists, ask an administrator to review the video operation. " +
+        "Once it is cleared, choose Create new season, then Resume.",
+        423, "BC_SEASON_VIDEO_WORK_PENDING",
+      );
+    }
+  }
   const current = await readCurrentWorkspaceRevision(env, env.CLIPS, teamId);
   if (!current.pointer || !current.metadata || !current.payload ||
       typeof current.payload.arrayBuffer !== "function" ||
@@ -305,6 +325,9 @@ export async function handleSeasonTransitionRequest(context, { requireMediaPolic
     });
   } catch (error) {
     if (error?.code === "BC_SEASON_REQUEST_ID_CONFLICT") return failure(error.message, 409);
+    if (error instanceof SeasonMediaError && error.code === "BC_SEASON_VIDEO_WORK_PENDING") {
+      return authJson({ ok: false, code: error.code, error: error.message }, { status: error.status });
+    }
     console.error("Season transition request could not be confirmed", { errorName: String(error?.name || "Error") });
     return authJson({
       ok: false, code: "BC_SEASON_TRANSITION_UNCERTAIN",

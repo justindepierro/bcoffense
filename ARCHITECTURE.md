@@ -55,6 +55,12 @@ administrator, the `season-v1` workspace protocol and explicit
 `preserve-and-reattach` media policy. Deploying the code or its migrations
 does not create a season or reset data.
 
+If an earlier video operation is still registered, first-season creation pauses.
+Keep the originating browser's data and the saved request. A persistent hold
+requires an operator to verify the operation ended, not merely that the record
+is old. After resolution, use **Create new season → Resume** in the same browser;
+do not import a local-work review export or start a separate transition.
+
 The new workspace opens at `?seasonTeam=…&seasonId=…`. Its localStorage,
 IndexedDB, upload caches, locks and recovery journal have immutable
 team/season names. Restore, clear and compaction operations use that same

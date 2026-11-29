@@ -92,18 +92,30 @@ const input = {
   mediaPolicy: "preserve-and-reattach",
 };
 
-db.exec("INSERT INTO team_clip_legacy_writers VALUES ('team', 'in-flight', 'upload', 1)");
-await assert.rejects(createSeasonTransition(env, input), /still in progress/);
-assert.equal(db.prepare("SELECT state FROM team_clip_legacy_write_controls").get().state, "open");
-assert.equal(db.prepare("SELECT COUNT(*) AS n FROM team_clip_catalogs").get().n, 0);
-assert.equal((await readCurrentWorkspacePointer(env, "team")).workspaceRevision, initial.workspace.revision);
-db.exec("DELETE FROM team_clip_legacy_writers");
 const { actorSubject: _actorSubject, ...publicInput } = input;
-const created = await createPublicSeason({ env, request: new Request("https://bcoffense.test/workspace/seasons", {
+const submit = () => createPublicSeason({ env, request: new Request("https://bcoffense.test/workspace/seasons", {
   method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json",
     "X-BC-Expected-Team": "team", "X-BC-Season-Workspace-Protocol": "season-v1" },
   body: JSON.stringify({ ...publicInput, actorId: "admin" }),
 }) });
+db.exec("INSERT INTO team_clip_legacy_writers VALUES ('team', 'in-flight', 'migrate-signal', 1)");
+const before = objects.size;
+const blocked = await submit();
+assert.equal(blocked.status, 423);
+const reason = await blocked.json();
+assert.equal(reason.code, "BC_SEASON_VIDEO_WORK_PENDING");
+assert.match(reason.error, /signal-video migration/);
+assert.equal(objects.size, before);
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM team_season_transitions").get().n, 0);
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM team_clip_legacy_writers").get().n, 1);
+db.exec("DELETE FROM team_clip_legacy_writers");
+afterPut = () => db.exec("INSERT INTO team_clip_legacy_writers VALUES ('team', 'late', 'upload', 1)");
+await assert.rejects(createSeasonTransition(env, input), /still in progress/);
+assert.equal(db.prepare("SELECT state FROM team_clip_legacy_write_controls").get().state, "open");
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM team_clip_catalogs").get().n, 0);
+assert.equal((await readCurrentWorkspacePointer(env, "team")).workspaceRevision, initial.workspace.revision);
+db.exec("DELETE FROM team_clip_legacy_writers WHERE write_id = 'late'");
+const created = await submit();
 assert.equal(created.status, 200, await created.clone().text());
 const transition = await created.json();
 assert.equal(transition.committed, true);

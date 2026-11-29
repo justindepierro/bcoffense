@@ -2254,6 +2254,7 @@
     window.addEventListener("bc-auth-context-changed", changed);
     buttons.forEach((button) => { button.disabled = true; });
     status.textContent = "Reading the published team workspace…";
+    let blockedMessage = "";
     try {
       if (create) {
         await waitForPendingWorkspaceSyncLedger(context.teamId);
@@ -2309,13 +2310,14 @@
       downloadFile(text, `bcoffense-season-plan-${new Date().toISOString().slice(0, 10)}.json`, "application/json");
     } catch (error) {
       console.warn("Season planning failed:", error.message);
+      if (error.code === "BC_SEASON_VIDEO_WORK_PENDING") blockedMessage = error.message;
       showToast(error.status === 404 ? "Publish a team workspace before planning a new season." : error.message,
-        { type: "error", duration: 6000 });
+        { type: blockedMessage ? "warning" : "error", duration: 6000 });
     } finally {
       window.removeEventListener("bc-auth-context-changed", changed);
       seasonPlanOpen = false;
       buttons.forEach((button) => { button.disabled = false; });
-      status.textContent = "";
+      status.textContent = blockedMessage;
     }
   }
 

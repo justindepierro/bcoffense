@@ -165,7 +165,13 @@ test.describe("new season release", () => {
       await review.getByRole("button", { name: "Create season", exact: true }).click();
       const confirm = page.getByRole("dialog", { name: "Confirm new season" });
       await confirm.getByRole("textbox").fill("Fall 2027");
+      db.exec("INSERT INTO team_clip_legacy_writers VALUES ('team-a', 'signal-work', 'migrate-signal', 1)");
       await confirm.getByRole("button", { name: "OK", exact: true }).click();
+      await expect(page.locator("#pbSeasonPlanStatus")).toContainText("signal-video migration");
+      expect(db.prepare("SELECT COUNT(*) AS n FROM team_season_transitions").get().n).toBe(0);
+      db.exec("DELETE FROM team_clip_legacy_writers WHERE team_id = 'team-a' AND write_id = 'signal-work'");
+      await page.getByRole("button", { name: "Create new season", exact: true }).click();
+      await page.getByRole("dialog", { name: "Resume season creation" }).getByRole("button", { name: "Resume", exact: true }).click();
       await expect(page).toHaveURL(/seasonId=/);
       await page.waitForLoadState("domcontentloaded");
       await page.waitForFunction(() => document.body.classList.contains("app-ready") && !document.body.classList.contains("app-booting"));
