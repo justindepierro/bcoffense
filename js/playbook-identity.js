@@ -18,6 +18,7 @@ let _catCleanupSearchTimer = null;
 // refresh the underlying Playbook only after the coach closes the tool.
 let _catCleanupFilteredSnapshot = null;
 let _catCleanupHasPendingPlaybookRender = false;
+let _catCleanupSaving = false;
 
 function _captureCatCleanupFilteredSnapshot() {
   _catCleanupFilteredSnapshot = Array.isArray(filteredPlays)
@@ -25,10 +26,66 @@ function _captureCatCleanupFilteredSnapshot() {
     : [];
 }
 
-function _persistCatCleanupChanges() {
-  storageManager.setPlaybook(plays);
-  if (typeof invalidateFilterCache === "function") invalidateFilterCache();
-  _catCleanupHasPendingPlaybookRender = true;
+function _catCleanupPrepareWrite() {
+  if (_catCleanupSaving) {
+    showToast("Category changes are still saving. Please wait.", { type: "warning" });
+    return null;
+  }
+  try {
+    const expectedJson = JSON.stringify(plays);
+    return { expectedJson, candidate: JSON.parse(expectedJson), session: _pbPlaybookWriteSession(), baseRefs: plays.slice() };
+  } catch (error) {
+    console.error("Could not prepare category changes:", error);
+    showToast("Could not prepare category changes. Review the playbook and try again.", { type: "error", duration: 7000 });
+    return null;
+  }
+}
+
+async function _persistCatCleanupChanges(candidate, expectedJson, session, baseRefs) {
+  if (_catCleanupSaving) {
+    showToast("Category changes are still saving. Please wait.", { type: "warning" });
+    return false;
+  }
+  const overlay = document.getElementById("playbookCatCleanupOverlay");
+  const wasInert = overlay?.inert;
+  _catCleanupSaving = true;
+  if (overlay) overlay.inert = true;
+  let result;
+  try {
+    result = await _pbCommitGuardedPlaybook(candidate, expectedJson, session, baseRefs);
+  } finally {
+    if (overlay) overlay.inert = wasInert;
+    _catCleanupSaving = false;
+  }
+  if (result === "conflict") {
+    showToast("The playbook changed in another tab. Category changes were not saved; review the current workspace before trying again.", { type: "error", duration: 10000 });
+    return false;
+  }
+  if (result === "post-save-failed") {
+    showToast("Category changes were saved on this device, but follow-up processing failed. Keep this device and review the workspace.", { type: "error", duration: 10000 });
+    return false;
+  }
+  if (result === "uncertain") {
+    showToast("Category changes may have been saved after this tab lost its coordination lock, but may not be queued for team sync. Keep this device and review the playbook before retrying.", { type: "error", persistent: true });
+    return false;
+  }
+  if (result === "failed") {
+    showToast("Could not confirm category changes were saved. Please try again.", { type: "error", duration: 7000 });
+    return false;
+  }
+  if (result === "local-changed") {
+    showToast("Category changes were saved, but local playbook or session changes occurred during the save. Keep this device and review the workspace.", { type: "warning", duration: 10000 });
+    return false;
+  }
+  try {
+    if (typeof invalidateFilterCache === "function") invalidateFilterCache();
+    _catCleanupHasPendingPlaybookRender = true;
+  } catch (error) {
+    console.error("Category changes were saved but could not refresh:", error);
+    showToast("Category changes were saved, but the playbook could not refresh. Review the workspace before continuing.", { type: "error", duration: 10000 });
+    return false;
+  }
+  return true;
 }
 
 function _catNormPV(v) {
@@ -172,6 +229,10 @@ function _catCleanupScopeEntries() {
 }
 
 function openPlaybookCategoryCleanup() {
+  if (_catCleanupSaving) {
+    showToast("Category changes are still saving. Please wait.", { type: "warning" });
+    return;
+  }
   if (!Array.isArray(plays) || plays.length === 0) {
     showToast("Import a playbook CSV first", { duration: 2500, type: "error" });
     return;
@@ -281,6 +342,12 @@ function openPlaybookCategoryCleanup() {
     if (!actEl || !overlay.contains(actEl)) return;
     const action = actEl.dataset.action;
     const arg = actEl.dataset.arg;
+    if ([
+      "closePlaybookCategoryCleanup", "setPlaybookCategoryCleanupScope",
+      "setPlaybookCategoryCleanupShowMode", "setPlaybookCategoryCleanupTypeFilter",
+      "clearPlaybookCategoryCleanupSearch", "catCleanupCheckAllVisible",
+      "catCleanupUncheckAllVisible",
+    ].includes(action)) e.stopPropagation();
 
     switch (action) {
       case "closePlaybookCategoryCleanup":
@@ -371,6 +438,10 @@ function openPlaybookCategoryCleanup() {
 }
 
 function closePlaybookCategoryCleanup(options = {}) {
+  if (_catCleanupSaving) {
+    showToast("Category changes are still saving. Please wait.", { type: "warning" });
+    return;
+  }
   const overlay = document.getElementById("playbookCatCleanupOverlay");
   if (!overlay) return;
   _pbCloseReportLayer(overlay, "playbook-category-cleanup", options);
@@ -526,36 +597,40 @@ function _catCleanupSearchMatch(play, q) {
   return tokens.every((tok) => hay.includes(tok));
 }
 
-function catCleanupCheckAllVisible() {
+async function catCleanupCheckAllVisible() {
   const cat = CALLSHEET_CATEGORIES.find((c) => c.id === _catCleanupCategoryId);
   if (!cat || cat.manual) return;
   const checks = document.querySelectorAll("#catCleanupList .cat-cleanup-check:not(:checked)");
   if (checks.length === 0) { showToast("Nothing to add", { duration: 1500, type: "info" }); return; }
+  const prepared = _catCleanupPrepareWrite();
+  if (!prepared) return;
   let mutated = 0;
   checks.forEach((cb) => {
     const idx = parseInt(cb.dataset.masterIdx, 10);
-    if (!isNaN(idx) && plays[idx] && _catApplyMetadata(plays[idx], cat)) mutated++;
+    if (!isNaN(idx) && prepared.candidate[idx] && _catApplyMetadata(prepared.candidate[idx], cat)) mutated++;
   });
   if (mutated) {
-    _persistCatCleanupChanges();
+    if (!await _persistCatCleanupChanges(prepared.candidate, prepared.expectedJson, prepared.session, prepared.baseRefs)) return;
   }
   showToast(`Added ${mutated} play${mutated === 1 ? "" : "s"} to ${_catCategoryDisplayName(cat)}`, { duration: 2000, type: "success" });
   _renderCatCleanupSelect();
   _renderCatCleanupList();
 }
 
-function catCleanupUncheckAllVisible() {
+async function catCleanupUncheckAllVisible() {
   const cat = CALLSHEET_CATEGORIES.find((c) => c.id === _catCleanupCategoryId);
   if (!cat || cat.manual) return;
   const checks = document.querySelectorAll("#catCleanupList .cat-cleanup-check:checked");
   if (checks.length === 0) { showToast("Nothing to remove", { duration: 1500, type: "info" }); return; }
+  const prepared = _catCleanupPrepareWrite();
+  if (!prepared) return;
   let mutated = 0;
   checks.forEach((cb) => {
     const idx = parseInt(cb.dataset.masterIdx, 10);
-    if (!isNaN(idx) && plays[idx] && _catRemoveMetadata(plays[idx], cat)) mutated++;
+    if (!isNaN(idx) && prepared.candidate[idx] && _catRemoveMetadata(prepared.candidate[idx], cat)) mutated++;
   });
   if (mutated) {
-    _persistCatCleanupChanges();
+    if (!await _persistCatCleanupChanges(prepared.candidate, prepared.expectedJson, prepared.session, prepared.baseRefs)) return;
   }
   showToast(`Removed ${mutated} play${mutated === 1 ? "" : "s"} from ${_catCategoryDisplayName(cat)}`, { duration: 2000, type: "success" });
   _renderCatCleanupSelect();
@@ -685,26 +760,32 @@ function _renderCatCleanupList() {
   });
 }
 
-function _onCatCleanupToggle(cb) {
+async function _onCatCleanupToggle(cb) {
   const masterIdx = parseInt(cb.dataset.masterIdx, 10);
   const cat = CALLSHEET_CATEGORIES.find((c) => c.id === _catCleanupCategoryId);
   if (!cat || isNaN(masterIdx) || !plays[masterIdx]) return;
-  const play = plays[masterIdx];
+  const prepared = _catCleanupPrepareWrite();
+  if (!prepared) {
+    cb.checked = _catPlayMatches(plays[masterIdx], cat);
+    return;
+  }
+  const stagedPlay = prepared.candidate[masterIdx];
   const wantMatch = cb.checked;
   let mutated = false;
   if (wantMatch) {
-    mutated = _catApplyMetadata(play, cat);
-    // Verify via findMatchingCategories — if still not matching, revert + warn
-    if (!_catPlayMatches(play, cat)) {
-      // Some categories (e.g. Goal Line) require BOTH position+situation; apply once shouldn't fail
-      // but if it does, leave the writes (they're additive) and notify softly.
-      showToast("Wrote metadata, but this category needs more (e.g. both position + situation). Edit play directly to finish.", { duration: 3500, type: "warning" });
-    }
+    mutated = _catApplyMetadata(stagedPlay, cat);
   } else {
-    mutated = _catRemoveMetadata(play, cat);
+    mutated = _catRemoveMetadata(stagedPlay, cat);
   }
   if (mutated) {
-    _persistCatCleanupChanges();
+    if (!await _persistCatCleanupChanges(prepared.candidate, prepared.expectedJson, prepared.session, prepared.baseRefs)) {
+      cb.checked = _catPlayMatches(plays[masterIdx], cat);
+      return;
+    }
+  }
+  const play = plays[masterIdx];
+  if (wantMatch && !_catPlayMatches(play, cat)) {
+    showToast("This category needs more metadata (e.g. both position + situation). Edit the play directly to finish.", { duration: 3500, type: "warning" });
   }
   // Refresh row state inline
   const row = cb.closest(".cat-cleanup-row");

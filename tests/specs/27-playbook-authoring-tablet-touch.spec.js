@@ -78,8 +78,9 @@ async function expectTargets(page, selector, label, minimum = 1) {
 }
 
 async function seedAuthoringFixture(page) {
-  await page.evaluate((fixture) => {
+  await page.evaluate(async (fixture) => {
     plays = fixture.map((play) => ({ ...play }));
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Could not save authoring fixture.");
     filteredPlays = plays.slice();
     currentPage = 0;
     if (typeof _sanitizeInvalidateVocab === "function") _sanitizeInvalidateVocab();
@@ -93,6 +94,7 @@ async function seedAuthoringFixture(page) {
 
 test.describe("Playbook authoring and cleanup tablet touch targets", () => {
   test("live editor, Data Cleanup, and Category Cleanup controls stay at 44px on iPad", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
     test.skip(
       !["ipad-portrait", "ipad-landscape"].includes(testInfo.project.name),
       "This contract requires the touch-enabled iPad projects.",

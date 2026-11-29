@@ -78,6 +78,7 @@ jobs:
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_MEDIA_WORKER_API_TOKEN: ${{ secrets.CLOUDFLARE_MEDIA_WORKER_API_TOKEN }}
         run: |
           if [[ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
             printf '%s\n' 'CLOUDFLARE_ACCOUNT_ID must be configured as a production environment secret.' >&2
@@ -87,12 +88,17 @@ jobs:
             printf '%s\n' 'CLOUDFLARE_API_TOKEN must be configured as a production environment secret.' >&2
             exit 1
           fi
+          if [[ -z "${CLOUDFLARE_MEDIA_WORKER_API_TOKEN:-}" ]]; then
+            printf '%s\n' 'CLOUDFLARE_MEDIA_WORKER_API_TOKEN must be configured as a separate production environment secret.' >&2
+            exit 1
+          fi
 
       # This script performs the exact-origin/main guard, the shared release
-      # quality gate, the read-only D1 migration preflight, Pages deployment,
-      # and final production-source verification.
+      # quality gate, the read-only D1 migration preflight, media-health Worker
+      # verification, Pages deployment, and final production-source verification.
       - name: Deploy through the guarded release script
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_MEDIA_WORKER_API_TOKEN: ${{ secrets.CLOUDFLARE_MEDIA_WORKER_API_TOKEN }}
         run: ./scripts/deploy-cloudflare.sh

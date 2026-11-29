@@ -96,6 +96,12 @@ assert.equal(
   "the verifier accepts Wrangler D1 JSON without a remote request",
 );
 
+const missingSeasonCutover = verifyCriticalSchemaRows(localRows.filter((row) =>
+  !(row.kind === "object" && row.scope === "trigger" && row.name === "season_legacy_media_retention_cutover"),
+));
+assert.equal(missingSeasonCutover.ok, false, "an applied migration without its atomic cutover trigger blocks deployment");
+assert.match(formatCriticalSchemaReport(missingSeasonCutover), /missing trigger season_legacy_media_retention_cutover/);
+
 const missingIndexRows = localRows.filter((row) => !(
   row.kind === "object" && row.scope === "index" && row.name === "idx_authoritative_quiz_sessions_active_player"
 ));
@@ -172,6 +178,161 @@ assert.match(preflight, /critical-d1-schema\.mjs --verify/, "deployment prefligh
 assert.match(preflight, /sqlite_master\/PRAGMA metadata query/, "deployment preflight documents the metadata-only boundary");
 assert.match(qualityGate, /node tests\/critical-d1-schema-contract\.test\.mjs/, "release quality gate runs the local critical-schema contract");
 
+db.exec(`
+  PRAGMA foreign_keys = ON;
+  INSERT INTO teams(id, name) VALUES ('season-team-a', 'A'), ('season-team-b', 'B');
+  INSERT INTO team_workspace_revisions(team_id, revision, r2_key, checksum, size_bytes)
+    VALUES ('season-team-a', 'workspace-a', 'workspace-key-a', 'checksum', 1);
+  INSERT INTO team_player_release_revisions(team_id, revision, r2_key, checksum, size_bytes)
+    VALUES ('season-team-a', 'release-a', 'release-key-a', 'checksum', 1);
+  INSERT INTO team_workspace_release_commits(team_id, workspace_revision, player_release_revision)
+    VALUES ('season-team-a', 'workspace-a', 'release-a');
+  INSERT INTO team_workspace_current(team_id, workspace_revision, player_release_revision)
+    VALUES ('season-team-a', 'workspace-a', 'release-a');
+  INSERT INTO team_seasons(team_id, season_id, name) VALUES ('season-team-a', 's1', 'First season');
+  INSERT INTO team_seasons(team_id, season_id, name) VALUES ('season-team-b', 's1', 'Other team');
+`);
+assert.throws(
+  () => db.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('season-team-a', 's2', 'Second season')"),
+  /UNIQUE constraint failed/,
+  "one team cannot have two active seasons",
+);
+assert.throws(
+  () => db.exec("UPDATE team_seasons SET archived_at = 100, workspace_revision = 'workspace-a' WHERE team_id = 'season-team-a' AND season_id = 's1'"),
+  /CHECK constraint failed/,
+  "an archive must pin both the workspace and player release",
+);
+assert.throws(
+  () => db.exec("UPDATE team_seasons SET archived_at = 100, workspace_revision = 'workspace-a', player_release_revision = 'release-a' WHERE team_id = 'season-team-b' AND season_id = 's1'"),
+  /FOREIGN KEY constraint failed/,
+  "a season cannot reference another team's workspace",
+);
+db.exec(`
+  UPDATE team_seasons
+    SET archived_at = 100, workspace_revision = 'workspace-a', player_release_revision = 'release-a'
+    WHERE team_id = 'season-team-a' AND season_id = 's1';
+  INSERT INTO team_seasons(team_id, season_id, name) VALUES ('season-team-a', 's2', 'Second season');
+`);
+assert.deepEqual(
+  { ...db.prepare("SELECT workspace_revision, player_release_revision FROM team_workspace_current WHERE team_id = ?").get("season-team-a") },
+  { workspace_revision: "workspace-a", player_release_revision: "release-a" },
+  "creating and archiving season records does not move the live workspace",
+);
+db.exec("DELETE FROM team_workspace_current WHERE team_id = 'season-team-a'; DELETE FROM team_player_release_current WHERE team_id = 'season-team-a'");
+assert.throws(
+  () => db.exec("DELETE FROM team_workspace_release_commits WHERE team_id = 'season-team-a' AND workspace_revision = 'workspace-a' AND player_release_revision = 'release-a'"),
+  /FOREIGN KEY constraint failed/,
+  "an archived season protects its pinned revision pair even after the live heads move",
+);
+assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), [], "season foundation preserves foreign-key integrity");
+
+db.exec(`
+  INSERT INTO users(id, email, display_name, role, team_id)
+    VALUES ('season-player', 'season@example.invalid', 'Season Player', 'player', 'season-team-a');
+  INSERT INTO player_quiz_attempts(id, team_id, player_name)
+    VALUES ('attempt-a', 'season-team-a', 'Season Player');
+  INSERT INTO player_reward_events(id, team_id, player_name)
+    VALUES ('reward-a', 'season-team-a', 'Season Player');
+  INSERT INTO player_helmet_stickers(id, team_id, player_name)
+    VALUES ('sticker-a', 'season-team-a', 'Season Player');
+  INSERT INTO authoritative_quiz_sessions(
+    id, team_id, user_id, player_name, source_type, source_id, source_title,
+    release_revision, start_key, question_count, expires_at
+  ) VALUES ('session-a', 'season-team-a', 'season-player', 'Season Player',
+    'script', 'source', 'Practice', 'release-a', 'start-key', 1, 200);
+`);
+for (const [table, column, id] of [
+  ["team_season_quiz_attempts", "attempt_id", "attempt-a"],
+  ["team_season_reward_events", "reward_id", "reward-a"],
+  ["team_season_helmet_stickers", "sticker_id", "sticker-a"],
+  ["team_season_quiz_sessions", "session_id", "session-a"],
+]) {
+  assert.equal(db.prepare(`SELECT season_id FROM ${table} WHERE team_id = ? AND ${column} = ?`).get("season-team-a", id).season_id, "s2", `${table} automatically records the active season`);
+  db.prepare(`UPDATE ${table} SET season_id = ? WHERE team_id = ? AND ${column} = ?`).run("s1", "season-team-a", id);
+}
+assert.throws(
+  () => db.exec("INSERT INTO team_season_quiz_attempts VALUES ('season-team-a', 'attempt-a', 's2')"),
+  /UNIQUE constraint failed/,
+  "a quiz attempt cannot belong to two seasons",
+);
+assert.throws(
+  () => db.exec("INSERT INTO team_season_reward_events VALUES ('season-team-b', 'reward-a', 's1')"),
+  /FOREIGN KEY constraint failed/,
+  "history attribution cannot reference another team's record",
+);
+assert.throws(
+  () => db.exec("UPDATE team_season_helmet_stickers SET season_id = 'missing' WHERE team_id = 'season-team-a' AND sticker_id = 'sticker-a'"),
+  /FOREIGN KEY constraint failed/,
+  "history attribution requires a season belonging to the team",
+);
+assert.throws(
+  () => db.exec("DELETE FROM team_seasons WHERE team_id = 'season-team-a' AND season_id = 's1'"),
+  /FOREIGN KEY constraint failed/,
+  "an attributed season cannot be deleted while history refers to it",
+);
+assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), [], "history attribution preserves foreign-key integrity");
+
 db.close();
+
+const upgradeDb = new DatabaseSync(":memory:");
+for (const migration of migrations.filter((name) => name < "0033_season_workspace_foundation.sql")) {
+  upgradeDb.exec(await readFile(path.join(migrationsDir, migration), "utf8"));
+}
+upgradeDb.exec(`
+  PRAGMA foreign_keys = ON;
+  INSERT INTO teams(id, name) VALUES ('existing-team', 'Existing');
+  INSERT INTO users(id, email, display_name, role, team_id)
+    VALUES ('existing-player', 'player@example.invalid', 'Player', 'player', 'existing-team');
+  INSERT INTO roster_players(id, team_id, display_name) VALUES ('roster-player', 'existing-team', 'Player');
+  INSERT INTO player_quiz_attempts(id, team_id, player_name, total_points)
+    VALUES ('existing-attempt', 'existing-team', 'Player', 10);
+  INSERT INTO play_threads(id, team_id, play_id) VALUES ('existing-thread', 'existing-team', 'play-1');
+  INSERT INTO team_media_manifests(team_id, media_id, kind, version, r2_key, size, content_type, checksum, uploaded_at)
+    VALUES ('existing-team', 'play:1', 'diagram', 'v1', 'diagram-key', 1, 'image/png', 'checksum', 'date');
+  INSERT INTO media_cleanup_candidates(team_id, r2_key, first_seen_at, last_seen_at, status)
+    VALUES ('existing-team', 'diagram-key', 1, 1, 'pending');
+  INSERT INTO team_workspace_revisions(team_id, revision, r2_key, checksum, size_bytes)
+    VALUES ('existing-team', 'workspace', 'workspace-key', 'checksum', 1);
+  INSERT INTO team_player_release_revisions(team_id, revision, r2_key, checksum, size_bytes)
+    VALUES ('existing-team', 'release', 'release-key', 'checksum', 1);
+  INSERT INTO team_workspace_release_commits(team_id, workspace_revision, player_release_revision)
+    VALUES ('existing-team', 'workspace', 'release');
+  INSERT INTO team_workspace_current(team_id, workspace_revision, player_release_revision)
+    VALUES ('existing-team', 'workspace', 'release');
+`);
+upgradeDb.exec(await readFile(path.join(migrationsDir, "0033_season_workspace_foundation.sql"), "utf8"));
+upgradeDb.exec(await readFile(path.join(migrationsDir, "0034_season_player_history_foundation.sql"), "utf8"));
+upgradeDb.exec(await readFile(path.join(migrationsDir, "0035_season_transition_transaction.sql"), "utf8"));
+upgradeDb.exec(await readFile(path.join(migrationsDir, "0036_season_clip_catalog_foundation.sql"), "utf8"));
+upgradeDb.exec(await readFile(path.join(migrationsDir, "0037_season_diagram_write_fence.sql"), "utf8"));
+upgradeDb.exec(await readFile(path.join(migrationsDir, "0038_clip_legacy_writer_barrier.sql"), "utf8"));
+upgradeDb.exec(await readFile(path.join(migrationsDir, "0039_clip_catalog_drain_guard.sql"), "utf8"));
+upgradeDb.exec(await readFile(path.join(migrationsDir, "0040_season_transition_receipts.sql"), "utf8"));
+upgradeDb.exec(await readFile(path.join(migrationsDir, "0041_reviewed_season_diagram_copy.sql"), "utf8"));
+upgradeDb.exec(await readFile(path.join(migrationsDir, "0042_reviewed_season_clip_copy.sql"), "utf8"));
+upgradeDb.exec(await readFile(path.join(migrationsDir, "0043_season_legacy_media_retention.sql"), "utf8"));
+for (const table of ["teams", "users", "roster_players", "player_quiz_attempts", "play_threads", "team_media_manifests", "team_workspace_current", "team_player_release_current"]) {
+  assert.equal(upgradeDb.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 1, `migration retains existing ${table} rows`);
+}
+assert.equal(upgradeDb.prepare("SELECT COUNT(*) AS count FROM team_seasons").get().count, 0, "migration does not infer a season or start a reset");
+assert.equal(upgradeDb.prepare("SELECT COUNT(*) AS count FROM team_season_quiz_attempts").get().count, 0, "migration leaves existing history unassigned");
+assert.equal(upgradeDb.prepare("SELECT COUNT(*) AS count FROM team_season_transitions").get().count, 0, "migration does not initiate a season transition");
+assert.equal(upgradeDb.prepare("SELECT COUNT(*) AS count FROM team_season_legacy_media_retention").get().count, 0, "migration does not initiate a legacy-media cutover");
+assert.ok(upgradeDb.prepare("PRAGMA table_info(team_season_transitions)").all().some((column) =>
+  column.name === "intent_checksum"), "transition receipt migration is present after upgrade");
+assert.equal(upgradeDb.prepare("SELECT COUNT(*) AS count FROM team_season_diagram_snapshots").get().count, 0, "migration does not infer a media archive");
+assert.equal(upgradeDb.prepare("SELECT COUNT(*) AS count FROM team_clip_catalogs").get().count, 0, "migration does not declare any clip catalog ready or infer media ownership");
+assert.equal(upgradeDb.prepare("SELECT COUNT(*) AS count FROM team_season_clip_snapshots").get().count, 0, "migration does not infer a clip archive");
+assert.equal(upgradeDb.prepare("SELECT COUNT(*) AS count FROM team_season_diagram_writes").get().count, 0, "migration does not fabricate diagram write receipts");
+assert.ok(upgradeDb.prepare("PRAGMA table_info(team_season_diagram_writes)").all().some((column) =>
+  column.name === "workspace_revision" && column.notnull === 1), "diagram writes require the checked workspace head");
+assert.equal(upgradeDb.prepare("SELECT state FROM team_clip_legacy_write_controls WHERE team_id = 'existing-team'").get().state, "open", "existing teams retain legacy clip writes until deliberately drained");
+assert.equal(upgradeDb.prepare("SELECT COUNT(*) AS count FROM team_clip_legacy_writers").get().count, 0, "migration does not fabricate in-flight writers");
+assert.equal(upgradeDb.prepare("SELECT status FROM media_cleanup_candidates WHERE team_id = 'existing-team'").get().status, "pending", "migration alone does not alter media cleanup evidence");
+upgradeDb.exec("UPDATE team_media_manifests SET version = 'v2' WHERE team_id = 'existing-team' AND media_id = 'play:1'");
+assert.equal(upgradeDb.prepare("SELECT version FROM team_media_manifests WHERE team_id = 'existing-team' AND media_id = 'play:1'").get().version, "v2",
+  "legacy diagram writes remain available before a season starts");
+assert.deepEqual(upgradeDb.prepare("PRAGMA foreign_key_check").all(), [], "upgrade preserves foreign-key integrity");
+upgradeDb.close();
 
 console.log("critical D1 schema contract: fresh schema and read-only deployment probe verified");

@@ -41,6 +41,10 @@ export async function onRequestPost(context) {
   if (!context.env?.DB) return authJson({ ok: false, error: "Media receipt storage is not configured." }, { status: 503 });
   const teamId = await resolveSessionTeamId(session, context.env);
   if (!teamId) return authJson({ ok: false, error: "Team access is not configured." }, { status: 503 });
+  const expectedTeam = context.request.headers.get("X-BC-Expected-Team");
+  if (expectedTeam !== null && expectedTeam !== teamId) {
+    return authJson({ ok: false, error: "The media receipt belongs to a different team session." }, { status: 409 });
+  }
 
   const contentLength = Number(context.request.headers.get("Content-Length") || 0);
   if (contentLength > MAX_BODY_BYTES) return authJson({ ok: false, error: "Receipt is too large." }, { status: 413 });

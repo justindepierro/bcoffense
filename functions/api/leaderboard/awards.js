@@ -8,6 +8,7 @@
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
 import { hasCoachPermission } from "../../_lib/staff-access.js";
 import {
+  LeaderboardSeasonConflict,
   getLeaderboardSummary,
   getLeaderboardTeamId,
   mutateStaffLeaderboardRecord,
@@ -42,6 +43,9 @@ export async function onRequestPost(context) {
     const summary = await getLeaderboardSummary(env.DB, teamId);
     return withSecurityHeaders(authJson({ ok: true, result, summary }));
   } catch (err) {
+    if (err instanceof LeaderboardSeasonConflict) {
+      return authJson({ ok: false, error: err.message }, { status: 409 });
+    }
     if (isTargetError(err)) {
       return authJson({ ok: false, error: "That player is not an active member of this team." }, { status: 422 });
     }

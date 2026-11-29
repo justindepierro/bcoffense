@@ -15,6 +15,12 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     account_session_state: Object.freeze(["user_id", "invalid_before", "updated_at"]),
     account_session_epochs: Object.freeze(["user_id", "session_epoch", "updated_at"]),
     staff_access: Object.freeze(["user_id", "team_id", "permissions_json", "updated_at"]),
+    team_clip_legacy_write_controls: Object.freeze(["team_id", "state"]),
+    team_clip_legacy_writers: Object.freeze(["team_id", "write_id", "operation", "started_at"]),
+    team_season_legacy_media_retention: Object.freeze([
+      "team_id", "transition_id", "source_season_id", "workspace_revision",
+      "player_release_revision", "catalog_epoch", "policy", "retained_at",
+    ]),
     player_quiz_attempts: Object.freeze(["id", "team_id", "user_id", "score_origin", "authoritative_session_id"]),
     player_reward_events: Object.freeze(["id", "team_id", "user_id", "reward_origin"]),
     player_helmet_stickers: Object.freeze(["id", "team_id", "user_id", "sticker_origin"]),
@@ -45,6 +51,12 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
       "assignment_id", "team_id", "event_key", "payload_fingerprint", "state",
       "outbox_persisted_at", "created_at", "updated_at",
     ]),
+  }),
+  triggers: Object.freeze({
+    season_legacy_media_retention_validate: "team_season_legacy_media_retention",
+    season_legacy_media_retention_cutover: "team_season_legacy_media_retention",
+    season_legacy_media_retention_immutable_update: "team_season_legacy_media_retention",
+    season_legacy_media_retention_immutable_delete: "team_season_legacy_media_retention",
   }),
   indexes: Object.freeze({
     idx_login_attempts_ip: Object.freeze({ table: "login_attempts", columns: Object.freeze(["ip_addr", "attempted_at"]) }),
@@ -125,11 +137,13 @@ function isExactList(left, right) {
 export function criticalSchemaProbeStatements() {
   const tableNames = Object.keys(CRITICAL_D1_SCHEMA.tables);
   const indexNames = Object.keys(CRITICAL_D1_SCHEMA.indexes);
+  const triggerNames = Object.keys(CRITICAL_D1_SCHEMA.triggers);
   const statements = [
     `SELECT 'object' AS kind, type AS scope, name, COALESCE(tbl_name, '') AS detail, COALESCE(sql, '') AS definition
        FROM sqlite_master
       WHERE (type = 'table' AND name IN (${tableNames.map(sqlString).join(", ")}))
-         OR (type = 'index' AND name IN (${indexNames.map(sqlString).join(", ")}))`,
+         OR (type = 'index' AND name IN (${indexNames.map(sqlString).join(", ")}))
+         OR (type = 'trigger' AND name IN (${triggerNames.map(sqlString).join(", ")}))`,
     ...tableNames.map((table) =>
       `SELECT 'column' AS kind, ${sqlString(table)} AS scope, name, '' AS detail, '' AS definition
          FROM pragma_table_info(${sqlString(table)})`,
@@ -226,12 +240,20 @@ export function verifyCriticalSchemaRows(rows) {
     }
   }
 
+  for (const [trigger, table] of Object.entries(CRITICAL_D1_SCHEMA.triggers)) {
+    const object = objects.get(`trigger:${trigger}`);
+    if (!object) issues.push(`missing trigger ${trigger}`);
+    else if (String(object.detail || "") !== table) {
+      issues.push(`trigger ${trigger} is attached to ${String(object.detail || "unknown")}, expected ${table}`);
+    }
+  }
+
   return { ok: issues.length === 0, issues };
 }
 
 export function formatCriticalSchemaReport(result) {
   if (result?.ok) {
-    return `Critical D1 schema probe passed: ${Object.keys(CRITICAL_D1_SCHEMA.tables).length} tables and ${Object.keys(CRITICAL_D1_SCHEMA.indexes).length} indexes match.`;
+    return `Critical D1 schema probe passed: ${Object.keys(CRITICAL_D1_SCHEMA.tables).length} tables, ${Object.keys(CRITICAL_D1_SCHEMA.indexes).length} indexes and ${Object.keys(CRITICAL_D1_SCHEMA.triggers).length} triggers match.`;
   }
   const issues = Array.isArray(result?.issues) && result.issues.length
     ? result.issues

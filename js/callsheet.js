@@ -1368,7 +1368,7 @@ function refreshCallSheetFromPlaybook() {
   );
   const byKey = new Map();
   plays.forEach((p) => {
-    byKey.set(csPlayKey(p), p);
+    if (p?.seasonMediaIsolated !== true) byKey.set(csPlayKey(p), p);
   });
   const getLocalOverrides = (snapshot) => {
     const fields = [
@@ -1396,7 +1396,9 @@ function refreshCallSheetFromPlaybook() {
         const sourceId = typeof getStablePlaySourceId === "function"
           ? getStablePlaySourceId(snap)
           : String(snap?.playbookId || snap?.sourcePlayId || "").trim();
-        const fresh = (sourceId && bySourceId.get(sourceId)) || byKey.get(csPlayKey(snap));
+        const linked = sourceId && bySourceId.get(sourceId);
+        const fresh = (linked && (linked.seasonMediaIsolated === true) === (snap?.seasonMediaIsolated === true) && linked) ||
+          (snap?.seasonMediaIsolated !== true && byKey.get(csPlayKey(snap)));
         if (fresh) {
           arr[i] = copyPlayForCallSheet(fresh, getLocalOverrides(snap));
           updated += 1;

@@ -1,6 +1,6 @@
 # BCOffense Active Roadmap
 
-Last updated: 2026-08-13
+Last updated: 2026-11-29
 
 This is the active queue only. Completed planning tracks have been removed;
 their durable implementation contracts live in `ARCHITECTURE.md`, `AGENTS.md`,
@@ -8,17 +8,50 @@ and the code/tests they produced.
 
 ## Season rollout gate
 
-- [ ] Run a 15-minute live pilot with two real player accounts on a phone and
+- [x] Implement administrator-confirmed New Season creation, selected returning
+  roster and empty playbook, isolated device stores, selective archived-play
+  import, and fresh season-scoped diagram/video uploads. Chromium and iPad
+  WebKit cover the complete flow and preserved old-tab storage.
+- [x] Complete the pre-deployment release-quality gate, back up production D1,
+  and apply migration 0043.
+  - Verified 2026-11-29: the private backup restores locally, all 43 migrations
+    and four retention triggers pass production preflight, and no season,
+    transition, or retention cutover exists. Foreign keys are clean.
+  - Every deployment remains gated by the full quality suite, the matching
+    media-health Worker at 100%, and verified Pages source. Worker authorization
+    is separate from Pages. Deployment must not create a season or reset the
+    live workspace.
+- [x] Run a 15-minute live pilot with two real player accounts on a phone and
   an iPad: accept invite, sign in, open the assigned practice, view diagrams
   and clips, take a quiz, refresh, sign out, and sign back in.
+  - Completed 2026-11-28: Player 1 passed the phone flow; Player 2 passed the
+    iPad Safari and installed-PWA flow, including cached offline diagram
+    rendering. Both accounts passed practice, diagram, clip, quiz, refresh,
+    logout, and relogin checks. Coach publish status showed no missing or
+    stale practice media gaps.
 - [ ] Publish one representative practice and use the coach publish status to
   resolve every missing/stale player-visible diagram or clip before invitations
   go to the full roster.
-- [ ] Rotate every staff `AUTH_*_PASSWORD_SHA256` secret to the PBKDF2 format
+- [x] Rotate every staff `AUTH_*_PASSWORD_SHA256` secret to the PBKDF2 format
   documented in `CLOUDFLARE_AUTH.md`; the legacy SHA-256 format remains only as
   a temporary compatibility fallback.
-- [ ] Confirm the Cloudflare D1/KV bindings and production email sender are
+  - On 2026-11-28, Admin and Coach secrets were rotated. The script used then
+    exposed the entered password to local process arguments; it has since been
+    hardened locally. `AUTH_LEGACY_STATIC_STAFF_ENABLED=false` disables both
+    shared staff logins, not only SHA-256. A named administrator signed in;
+    shared login after retirement was not verified and should remain disabled.
+- [~] Confirm the Cloudflare D1/KV bindings and production email sender are
   available; retry the pilot with a normal cellular connection.
+  - Cloudflare check 2026-11-28: Pages project `bcoffense`, D1
+    `bcoffense-db`, KV `bcoffense_sync`, and R2 `bcoffense-clips` are
+    available. Production secret names include `EMAIL_FROM` and
+    `RESEND_API_KEY`; live email delivery is not yet verified. The cellular
+    pilot was retried and passed.
+  - Live email delivery remains pending because the active browser session is
+    a player account, not an authenticated administrator.
+  - Production D1 season foundation 2026-11-28: a 6.5 MB pre-season backup was
+    exported, migrations 0033–0042 were applied, foreign-key check returned
+    clean, and no season, transition, or reviewed-media copy row was created.
 - [ ] Record the pilot’s issues here only if they block the core coach-to-player
   path. Everything else belongs in a later product pass.
 

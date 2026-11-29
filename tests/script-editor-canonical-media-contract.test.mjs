@@ -30,7 +30,7 @@ assert.match(
 );
 assert.match(
   editor,
-  /pushRemote\(play, blob, \{ fresh: true \}\)/,
+  /pushRemote\(play, blob, \{\s*fresh: true,\s*originEvidence: context\.origin,\s*workspaceRevisionEvidence: context\.workspaceRevisionEvidence,\s*\}\)/,
   "an explicit editor diagram replacement requests a fresh remote media version",
 );
 assert.match(
@@ -75,7 +75,7 @@ assert.match(
 );
 assert.match(
   images,
-  /async function pushRemote\(play, blob, options = \{\}\)[\s\S]*?await checkRemoteForPlay\(play, \{ fresh: true \}\);/,
+  /async function _pushRemote\(play, blob, options, assertReady\)[\s\S]*?await checkRemoteForPlay\(play, \{ fresh: true \}\);/,
   "explicit diagram uploads compare against the current cloud version before writing",
 );
 assert.match(

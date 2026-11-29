@@ -1,5 +1,8 @@
 // Shared cloud-canonical diagram manifest helpers.
 
+import { readCurrentWorkspaceRevision, requireWorkspaceRevision } from "./workspace-revisions.js";
+import { mediaIdForPlay } from "./play-media-identity.js";
+
 const MANIFEST_PREFIX = "media:diagram:";
 export const SAFE_IMAGE_CONTENT_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const SHA256_HEX = /^[a-f0-9]{64}$/i;
@@ -97,6 +100,24 @@ export async function readImageManifest(env, teamId, mediaId) {
   return toTrustedManifest(teamId, mediaId, row);
 }
 
+// A single D1 read gives idempotent legacy responses a linearization point:
+// neither a newer season nor a different pointer may be acknowledged as saved.
+export async function readLegacyDiagramWriteState(env, teamId, mediaId) {
+  const db = env?.DB;
+  if (!db) throw new Error("Image manifest database is not configured.");
+  const row = await db.prepare(`
+    SELECT
+      (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL) AS season_id,
+      (SELECT version FROM team_media_manifests
+       WHERE team_id = ? AND media_id = ? AND kind = 'diagram') AS pointer_version
+  `).bind(teamId, teamId, mediaId).first();
+  if (!row || !Object.prototype.hasOwnProperty.call(row, "season_id")
+    || !Object.prototype.hasOwnProperty.call(row, "pointer_version")) {
+    throw new Error("Diagram season state could not be verified.");
+  }
+  return { seasonId: row.season_id, pointerVersion: row.pointer_version };
+}
+
 export async function readImageManifests(env, teamId, mediaIds = []) {
   const db = env && env.DB;
   if (!db) return new Map();
@@ -140,31 +161,34 @@ export async function writeImageManifest(env, teamId, mediaId, manifest, opts = 
     throw new Error("A checksum-verified canonical diagram manifest is required.");
   }
   const expectedVersion = String(opts.expectedVersion || "").trim();
-  // A pre-release build could have copied legacy or malformed pointers into
-  // the active table. Remove only an exact row we have proven untrusted, and
-  // only its pointer; its R2 bytes remain recovery evidence. This makes the
-  // first verified replacement self-healing without permitting a stale writer
-  // to delete a newer valid manifest.
   const existing = await db.prepare(
-    "SELECT version, r2_key, content_type, checksum FROM team_media_manifests WHERE team_id = ? AND media_id = ? AND kind = 'diagram' LIMIT 1",
+    "SELECT version, r2_key, size, content_type, checksum, uploaded_at, uploaded_by FROM team_media_manifests WHERE team_id = ? AND media_id = ? AND kind = 'diagram' LIMIT 1",
   ).bind(cleanTeamId, cleanMediaId).first();
-  if (existing && !isTrustedImageManifest(cleanTeamId, cleanMediaId, existing)) {
-    await db.prepare(
-      "DELETE FROM team_media_manifests WHERE team_id = ? AND media_id = ? AND kind = 'diagram' AND version = ? AND r2_key = ? AND checksum = ?",
+  const values = [
+    manifest.version, manifest.r2key, Number(manifest.size || 0),
+    manifest.contentType, manifest.checksum, manifest.uploadedAt, manifest.uploadedBy,
+  ];
+  let statement;
+  if (!existing) {
+    if (expectedVersion) return { committed: false, changes: 0 };
+    statement = db.prepare(
+      "INSERT INTO team_media_manifests (team_id, media_id, kind, version, r2_key, size, content_type, checksum, uploaded_at, uploaded_by) VALUES (?, ?, 'diagram', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(team_id, media_id, kind) DO NOTHING",
+    ).bind(cleanTeamId, cleanMediaId, ...values);
+  } else if (isTrustedImageManifest(cleanTeamId, cleanMediaId, existing)) {
+    statement = db.prepare(
+      "UPDATE team_media_manifests SET version = ?, r2_key = ?, size = ?, content_type = ?, checksum = ?, uploaded_at = ?, uploaded_by = ? WHERE team_id = ? AND media_id = ? AND kind = 'diagram' AND version = ?",
+    ).bind(...values, cleanTeamId, cleanMediaId, expectedVersion);
+  } else {
+    if (expectedVersion) return { committed: false, changes: 0 };
+    // Replace an exact untrusted row in one statement; never delete it first.
+    statement = db.prepare(
+      "UPDATE team_media_manifests SET version = ?, r2_key = ?, size = ?, content_type = ?, checksum = ?, uploaded_at = ?, uploaded_by = ? WHERE team_id = ? AND media_id = ? AND kind = 'diagram' AND version IS ? AND r2_key IS ? AND size IS ? AND content_type IS ? AND checksum IS ? AND uploaded_at IS ? AND uploaded_by IS ?",
     ).bind(
-      cleanTeamId,
-      cleanMediaId,
-      String(existing.version || ""),
-      String(existing.r2_key || ""),
-      String(existing.checksum || ""),
-    ).run();
+      ...values, cleanTeamId, cleanMediaId, existing.version, existing.r2_key, existing.size,
+      existing.content_type, existing.checksum, existing.uploaded_at, existing.uploaded_by,
+    );
   }
-  const result = await db.prepare(
-    "INSERT INTO team_media_manifests (team_id, media_id, kind, version, r2_key, size, content_type, checksum, uploaded_at, uploaded_by) VALUES (?, ?, 'diagram', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(team_id, media_id, kind) DO UPDATE SET version = excluded.version, r2_key = excluded.r2_key, size = excluded.size, content_type = excluded.content_type, checksum = excluded.checksum, uploaded_at = excluded.uploaded_at, uploaded_by = excluded.uploaded_by WHERE team_media_manifests.version = ?",
-  ).bind(
-    cleanTeamId, cleanMediaId, manifest.version, manifest.r2key, Number(manifest.size || 0),
-    manifest.contentType, manifest.checksum, manifest.uploadedAt, manifest.uploadedBy, expectedVersion,
-  ).run();
+  const result = await statement.run();
   const changes = Number(result?.meta?.changes ?? result?.changes ?? 0);
   return { committed: changes > 0, changes };
 }
@@ -182,6 +206,124 @@ export async function deleteImageManifest(env, teamId, mediaId, opts = {}) {
   ).run();
   const changes = Number(result?.meta?.changes ?? result?.changes ?? 0);
   return { committed: changes > 0, changes };
+}
+
+// Membership is checked against immutable bytes; D1 rechecks the head when
+// the pointer commits. Membership alone does not establish media ownership.
+export async function readSeasonDiagramTargetRevision(env, teamId, mediaId, expectedRevision) {
+  const current = await readCurrentWorkspaceRevision(env, env.CLIPS, teamId);
+  const { pointer, metadata, payload } = current;
+  const maxBytes = 25 * 1024 * 1024;
+  if (!pointer || !metadata || !payload || typeof payload.arrayBuffer !== "function" ||
+      !Number.isSafeInteger(metadata.size) || metadata.size <= 0 ||
+      metadata.size > maxBytes || payload.size !== metadata.size) {
+    throw new Error("The current workspace is unavailable for diagram authorization.");
+  }
+  const revision = requireWorkspaceRevision(pointer.workspaceRevision, "current workspace revision");
+  if (revision !== expectedRevision) return null;
+  if (metadata.revision !== revision || metadata.checksum.toLowerCase() !== revision) {
+    throw new Error("The current workspace revision is invalid.");
+  }
+  const bytes = await payload.arrayBuffer();
+  if (bytes.byteLength !== metadata.size || await sha256Hex(bytes) !== revision) {
+    throw new Error("The current workspace failed its integrity check.");
+  }
+  let workspace;
+  let playbook;
+  try {
+    workspace = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    playbook = typeof workspace?.playbook === "string" ? JSON.parse(workspace.playbook) : workspace?.playbook;
+  } catch (error) {
+    throw new Error("The current workspace playbook is invalid.", { cause: error });
+  }
+  if (!workspace || typeof workspace !== "object" || Array.isArray(workspace) ||
+      (workspace.app && workspace.app !== "BCOffense") || !Array.isArray(playbook)) {
+    throw new Error("The current workspace playbook is invalid.");
+  }
+  const owners = playbook.filter((play) => play && typeof play === "object" &&
+    !Array.isArray(play) && !play.isSeparator && mediaIdForPlay(play) === mediaId);
+  if (owners.length !== 1 || typeof owners[0].mediaId !== "string" ||
+      owners[0].mediaId.trim() !== mediaId) {
+    throw new Error("The diagram target must identify exactly one current playbook play.");
+  }
+  return { revision, play: owners[0] };
+}
+
+// Callers must independently authorize the team, establish the job's origin
+// and expected workspace revision before upload, and verify the R2 bytes.
+async function commitSeasonImageManifest(env, teamId, mediaId, operation, manifest, opts) {
+  const db = env && env.DB;
+  if (!db) throw new Error("Image manifest database is not configured.");
+  const cleanTeamId = typeof teamId === "string" ? teamId.trim() : "";
+  const cleanMediaId = typeof mediaId === "string" ? mediaId.trim() : "";
+  const origin = opts?.origin;
+  if (!cleanTeamId || !cleanMediaId || typeof origin?.teamId !== "string" ||
+      origin.teamId.trim() !== cleanTeamId || typeof origin.seasonId !== "string" ||
+      !origin.seasonId.trim()) {
+    throw new Error("A matching team and active-season origin are required.");
+  }
+  const expectedVersion = opts?.expectedVersion;
+  if (expectedVersion !== null &&
+      (typeof expectedVersion !== "string" || !expectedVersion.trim())) {
+    throw new Error("An explicit expected diagram version or null is required.");
+  }
+  if (operation === "delete" && expectedVersion === null) {
+    throw new Error("Deleting a diagram requires its expected version.");
+  }
+
+  let trusted = null;
+  if (operation === "put") {
+    trusted = toTrustedManifest(cleanTeamId, cleanMediaId, manifest);
+    if (!trusted || !Number.isSafeInteger(trusted.size) || trusted.size <= 0 ||
+        typeof trusted.uploadedAt !== "string" || !trusted.uploadedAt.trim() ||
+        typeof trusted.uploadedBy !== "string" || !trusted.uploadedBy.trim()) {
+      throw new Error("A complete canonical diagram manifest with a valid checksum is required.");
+    }
+  }
+
+  const expectedWorkspaceRevision = requireWorkspaceRevision(opts?.expectedWorkspaceRevision, "expected workspace revision");
+  const target = await readSeasonDiagramTargetRevision(env, cleanTeamId, cleanMediaId, expectedWorkspaceRevision);
+  if (!target) return { committed: false, writeId: null };
+  const workspaceRevision = target.revision;
+  const seasonId = origin.seasonId.trim();
+  const previousVersion = expectedVersion === null ? null : expectedVersion.trim();
+  const writeId = crypto.randomUUID();
+  const result = await db.prepare(`
+    INSERT INTO team_season_diagram_writes (
+      team_id, write_id, season_id, workspace_revision, media_id, operation, expected_version,
+      version, r2_key, size, content_type, checksum, uploaded_at, uploaded_by
+    )
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    WHERE ? = (
+      SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL
+    )
+    AND ? = (
+      SELECT workspace_revision FROM team_workspace_current WHERE team_id = ?
+    )
+    AND ? IS (
+      SELECT version FROM team_media_manifests
+      WHERE team_id = ? AND media_id = ? AND kind = 'diagram'
+    )
+  `).bind(
+    cleanTeamId, writeId, seasonId, workspaceRevision, cleanMediaId, operation, previousVersion,
+    trusted?.version ?? null, trusted?.r2key ?? null, trusted?.size ?? null,
+    trusted?.contentType ?? null, trusted?.checksum ?? null,
+    trusted?.uploadedAt ?? null, trusted?.uploadedBy ?? null,
+    seasonId, cleanTeamId, workspaceRevision, cleanTeamId, previousVersion, cleanTeamId, cleanMediaId,
+  ).run();
+  if (!result || result.success === false || !Number.isFinite(result.meta?.changes)) {
+    throw new Error("Diagram write did not return a valid database result.");
+  }
+  const committed = result.meta.changes > 0;
+  return { committed, writeId: committed ? writeId : null };
+}
+
+export async function writeSeasonImageManifest(env, teamId, mediaId, manifest, opts = {}) {
+  return commitSeasonImageManifest(env, teamId, mediaId, "put", manifest, opts);
+}
+
+export async function deleteSeasonImageManifest(env, teamId, mediaId, opts = {}) {
+  return commitSeasonImageManifest(env, teamId, mediaId, "delete", null, opts);
 }
 
 export function publicImageManifest(mediaId, manifest, opts = {}) {

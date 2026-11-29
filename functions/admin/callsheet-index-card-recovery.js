@@ -74,6 +74,9 @@ export async function onRequestPost(context) {
   if (!REVISION_PATTERN.test(sourceRevision) || !cardId || cardId.length > 160) return authJson({ ok: false, error: "The selected Index Card recovery record is invalid." }, { status: 400 });
   try {
     const current = await readCurrentWorkspaceRevision(context.env, context.env.CLIPS, principal.teamId);
+    if (current?.pointer?.seasonId != null) {
+      return authJson({ ok: false, code: "BC_SEASON_RECOVERY_REVIEW_REQUIRED", error: "Historical Index Card restore is unavailable in an active season until season-aware recovery is ready. No workspace data was changed." }, { status: 409 });
+    }
     const rawCurrent = await parseWorkspacePayload(current?.payload);
     const normalizedCurrent = sanitizeTeamWorkspace(rawCurrent);
     if (!current?.pointer || !normalizedCurrent.ok) return authJson({ ok: false, error: "The current workspace needs recovery before this Index Card can be restored." }, { status: 502 });

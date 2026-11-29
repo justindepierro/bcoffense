@@ -16,6 +16,7 @@ const { onRequestGet: leaderboardSummary } = await import("../functions/api/lead
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const migration = await readFile(new URL("../migrations/0028_authoritative_quiz_sessions.sql", import.meta.url), "utf8");
+const seasonHistoryMigration = await readFile(new URL("../migrations/0034_season_player_history_foundation.sql", import.meta.url), "utf8");
 
 assert.match(migration, /score_origin TEXT NOT NULL DEFAULT 'legacy_client'/, "0028 preserves legacy audit rows as untrusted");
 assert.match(migration, /reward_origin TEXT NOT NULL DEFAULT 'legacy_client'/, "0028 preserves historic rewards as untrusted");
@@ -39,6 +40,8 @@ function makeD1() {
     CREATE TABLE staff_access (user_id TEXT NOT NULL, team_id TEXT NOT NULL, permissions_json TEXT);
     CREATE TABLE account_session_state (user_id TEXT PRIMARY KEY, invalid_before INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE account_session_epochs (user_id TEXT PRIMARY KEY, session_epoch TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE team_seasons (team_id TEXT NOT NULL, season_id TEXT NOT NULL, archived_at INTEGER, PRIMARY KEY (team_id, season_id));
+    CREATE TABLE team_season_legacy_media_retention (team_id TEXT PRIMARY KEY, source_season_id TEXT NOT NULL);
 
     CREATE TABLE team_workspace_revisions (
       team_id TEXT NOT NULL, revision TEXT NOT NULL, r2_key TEXT NOT NULL, checksum TEXT NOT NULL,
@@ -81,6 +84,7 @@ function makeD1() {
     );
   `);
   raw.exec(migration);
+  raw.exec(seasonHistoryMigration);
 
   function run(statement, values) {
     const result = statement.run(...values);
@@ -218,6 +222,7 @@ function completeContext(cookie, sessionId, body, env) {
 
 const db = makeD1();
 db.raw.exec("INSERT INTO teams (id, created_at) VALUES ('team-a', 1), ('team-b', 1)");
+db.raw.exec("INSERT INTO team_seasons(team_id, season_id) VALUES ('team-a', 'season-a')");
 db.raw.prepare("INSERT INTO users (id, email, display_name, role, status, team_id) VALUES (?, ?, ?, 'player', 'active', ?)")
   .run("player-one", "one@example.com", "Player One", "team-a");
 db.raw.prepare("INSERT INTO users (id, email, display_name, role, status, team_id) VALUES (?, ?, ?, 'player', 'active', ?)")
@@ -364,6 +369,8 @@ const trustedAttempt = db.raw.prepare("SELECT score_origin, authoritative_sessio
   .get("team-a", sessionId);
 assert.equal(trustedAttempt.score_origin, "server", "only completion stamps the trusted server origin");
 assert.equal(trustedAttempt.authoritative_session_id, sessionId, "the trusted attempt is permanently linked to its source session");
+assert.equal(db.raw.prepare("SELECT season_id FROM team_season_quiz_sessions WHERE team_id = ? AND session_id = ?").get("team-a", sessionId).season_id, "season-a", "the real quiz start pins the active season");
+assert.equal(db.raw.prepare("SELECT season_id FROM team_season_quiz_attempts WHERE team_id = ? AND attempt_id = ?").get("team-a", completeOne.session.result.attemptId).season_id, "season-a", "the real quiz completion uses the pinned session season");
 assert.equal(
   db.raw.prepare("SELECT COUNT(*) AS count FROM player_quiz_attempts WHERE team_id = ? AND authoritative_session_id = ?").get("team-a", sessionId).count,
   1,

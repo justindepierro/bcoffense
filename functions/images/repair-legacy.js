@@ -8,6 +8,7 @@ import {
   imageVersionedR2Key,
   normalizeImageContentType,
   readImageManifest,
+  readLegacyDiagramWriteState,
   sha256Hex,
   writeImageManifest,
 } from "../_lib/image-media.js";
@@ -48,6 +49,17 @@ export async function onRequestPost(context) {
   }
 
   try {
+    const state = await readLegacyDiagramWriteState(context.env, teamId, mediaId);
+    if (state.seasonId !== null) {
+      return authJson({ ok: false, code: "BC_DIAGRAM_SEASON_FENCE_REQUIRED",
+        error: "Archived diagram repair is paused until season-aware recovery is available." }, { status: 409 });
+    }
+  } catch (error) {
+    console.error("Legacy diagram repair season check failed:", error);
+    return authJson({ ok: false, error: "Diagram season safety could not be checked. Try again later." }, { status: 503 });
+  }
+
+  try {
     const current = await readImageManifest(context.env, teamId, mediaId);
     if (!current || current.checksum !== expectedCurrentChecksum) {
       return authJson({ ok: false, error: "The canonical diagram changed; rerun reconciliation before repairing." }, { status: 409 });
@@ -84,7 +96,8 @@ export async function onRequestPost(context) {
       return authJson({ ok: false, error: "The canonical diagram changed; rerun reconciliation before repairing." }, { status: 409 });
     }
     return authJson({ ok: true, mediaId, version, size: saved?.size || bytes.byteLength, sourceKey, repairedFrom: sourceKey });
-  } catch (_err) {
+  } catch (error) {
+    console.error("Legacy diagram repair failed:", error);
     return authJson({ ok: false, error: "Diagram mapping could not be repaired." }, { status: 502 });
   }
 }

@@ -11,6 +11,8 @@
 import { authJson, getSessionFromRequest } from "../_lib/auth.js";
 import { getPrimaryTeamId, resolveSessionTeamId } from "../_lib/team-context.js";
 import { readTeamClipManifest, writeTeamClipManifest } from "../_lib/team-workspace.js";
+import { withLegacyClipWriter } from "../_lib/clip-legacy-writer.js";
+import { copyLegacyClip } from "../_lib/legacy-clip-copy.js";
 import { readCurrentWorkspaceRevision } from "../_lib/workspace-revisions.js";
 import { readBoundedJsonObject, RequestBodyError } from "../_lib/request-body.js";
 
@@ -19,10 +21,6 @@ const LEGACY_OBJECT_PREFIX = "clips/";
 const MAX_MIGRATIONS_PER_REQUEST = 8;
 const MAX_LEGACY_KEYS_PER_REQUEST = 100;
 const SAFE_ENTRY_ID = /^[a-z0-9_-]{1,160}$/i;
-
-function canonicalClipR2Key(teamId, id) {
-  return `media/teams/${encodeURIComponent(String(teamId || "").trim())}/clips/${encodeURIComponent(id)}`;
-}
 
 function isAdmin(session) {
   return String(session?.role || "") === "admin";
@@ -59,6 +57,10 @@ function targetsFromWorkspace(workspace) {
   playbook.forEach((play) => {
     if (!play || play.isSeparator) return;
     const sig = legacyPlaySig(play);
+    if (play.seasonMediaIsolated === true) {
+      if (sig) targets.set(sig, { mediaId: "", ambiguous: true });
+      return;
+    }
     const mediaId = permanentMediaId(play);
     if (!sig || !mediaId) return;
     const current = targets.get(sig);
@@ -109,46 +111,22 @@ async function copyLegacyEntry(bucket, teamId, entry) {
   const id = cleanText(entry?.id, 160);
   const sourceKey = legacyEntrySourceKey(entry);
   if (!id || !sourceKey) throw new Error("Legacy play clip entry is unsafe.");
-  const destinationKey = canonicalClipR2Key(teamId, id);
-  const source = await bucket.get(sourceKey);
-  if (!source?.body || !Number(source.size || 0)) throw new Error("Legacy play clip bytes are unavailable.");
-  const existing = await bucket.head(destinationKey);
-  const sourceEtag = cleanText(source.etag, 160);
-  const existingSource = cleanText(existing?.customMetadata?.migratedFrom, 700);
-  const existingEtag = cleanText(existing?.customMetadata?.legacyEtag, 160);
-  if (existing && (
-    Number(existing.size || 0) !== Number(source.size || 0)
-    || existingSource !== sourceKey
-    || existingEtag !== sourceEtag
-  )) {
-    throw new Error("Canonical play clip destination does not prove the same legacy source.");
-  }
-  if (!existing) {
-    await bucket.put(destinationKey, source.body, {
-      httpMetadata: { contentType: source.httpMetadata?.contentType || cleanText(entry?.contentType, 160) || "video/mp4" },
-      customMetadata: { migratedFrom: sourceKey, legacyEtag: sourceEtag, legacyId: id, kind: "play-clip" },
-    });
-  }
-  const verified = await bucket.head(destinationKey);
-  if (!verified
-    || Number(verified.size || 0) !== Number(source.size || 0)
-    || cleanText(verified.customMetadata?.migratedFrom, 700) !== sourceKey
-    || cleanText(verified.customMetadata?.legacyEtag, 160) !== sourceEtag) {
-    throw new Error("Canonical play clip copy could not be verified.");
-  }
+  const copied = await copyLegacyClip(bucket, {
+    teamId, id, sourceKey, contentType: cleanText(entry?.contentType, 160), kind: "play-clip",
+  });
   return {
     id,
-    r2key: destinationKey,
+    r2key: copied.r2key,
     label: cleanText(entry?.label, 120),
-    contentType: source.httpMetadata?.contentType || cleanText(entry?.contentType, 160) || "video/mp4",
-    size: Number(verified.size || 0),
+    contentType: copied.contentType,
+    size: copied.size,
     duration: Math.max(0, Number(entry?.duration || 0) || 0),
     uploadedAt: cleanText(entry?.uploadedAt, 80),
     uploadedBy: cleanText(entry?.uploadedBy, 160),
   };
 }
 
-async function migrateLegacyPlayManifests(store, bucket, env, teamId, continuation) {
+async function migrateLegacyPlayManifests(store, bucket, env, teamId, continuation, lease) {
   const [listing, workspace] = await Promise.all([
     listLegacyPlaySigs(store, continuation),
     readCurrentWorkspace(env, bucket, teamId),
@@ -176,7 +154,7 @@ async function migrateLegacyPlayManifests(store, bucket, env, teamId, continuati
     // current player release. Tombstone the active fallback, while retaining
     // the historic KV and R2 objects for a future recovery decision.
     if (!target || target.ambiguous || !target.mediaId) {
-      await writeTeamClipManifest(store, teamId, sig, []);
+      await writeTeamClipManifest(store, teamId, sig, [], lease);
       retired.push(sig);
       continue;
     }
@@ -191,12 +169,12 @@ async function migrateLegacyPlayManifests(store, bucket, env, teamId, continuati
       const copied = [];
       for (const entry of legacy.entries || []) copied.push(await copyLegacyEntry(bucket, teamId, entry));
       if (!copied.length) {
-        await writeTeamClipManifest(store, teamId, sig, []);
+        await writeTeamClipManifest(store, teamId, sig, [], lease);
         retired.push(sig);
         continue;
       }
-      await writeTeamClipManifest(store, teamId, target.mediaId, copied);
-      await writeTeamClipManifest(store, teamId, sig, []);
+      await writeTeamClipManifest(store, teamId, target.mediaId, copied, lease);
+      await writeTeamClipManifest(store, teamId, sig, [], lease);
       migrated.push({ sig, mediaId: target.mediaId });
     } catch (_err) {
       failed.push(sig);
@@ -261,8 +239,13 @@ export async function onRequestPost(context) {
     }
   }
   try {
-    return authJson({ ok: true, ...(await migrateLegacyPlayManifests(store, bucket, context.env, teamId, continuation)) });
+    const result = await withLegacyClipWriter(context.env, teamId, "migrate-play", (lease) =>
+      migrateLegacyPlayManifests(store, bucket, context.env, teamId, continuation, lease));
+    return authJson({ ok: true, ...result });
   } catch (err) {
+    if (err?.code === "BC_CLIP_LEGACY_WRITE_FROZEN") {
+      return authJson({ ok: false, error: err.message, code: err.code }, { status: 409 });
+    }
     console.error("Legacy play-clip migration failed:", err);
     return authJson({ ok: false, error: "Legacy play-clip migration could not be completed." }, { status: 502 });
   }

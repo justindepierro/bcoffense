@@ -13,6 +13,7 @@ import {
   teamClipManifestPrefix,
   teamWorkspaceKey,
 } from "./team-context.js";
+import { listSeasonClipSigs, readSeasonClipManifest, readSeasonMediaState } from "./season-media.js";
 
 export const LEGACY_TEAM_WORKSPACE_KEY = "team-backup";
 const LEGACY_CLIP_PREFIX = "clips:";
@@ -49,6 +50,12 @@ export async function writeTeamWorkspace(store, teamId, value, metadata = {}) {
 }
 
 export async function readTeamClipManifest(store, env, teamId, sig) {
+  const state = await readSeasonMediaState(env, teamId);
+  if (state.season_id !== null) return readSeasonClipManifest(env, teamId, sig, state);
+  return readLegacyTeamClipManifest(store, env, teamId, sig);
+}
+
+export async function readLegacyTeamClipManifest(store, env, teamId, sig) {
   const canonical = await store.get(teamClipManifestKey(teamId, sig), { type: "json" });
   if (canonical !== null && canonical !== undefined) {
     return { entries: Array.isArray(canonical) ? canonical : [], legacy: false };
@@ -58,7 +65,11 @@ export async function readTeamClipManifest(store, env, teamId, sig) {
   return { entries: Array.isArray(legacy) ? legacy : [], legacy: Array.isArray(legacy) };
 }
 
-export async function writeTeamClipManifest(store, teamId, sig, entries) {
+export async function writeTeamClipManifest(store, teamId, sig, entries, lease) {
+  if (!lease?.active || lease.teamId !== teamId || !lease.writeId) {
+    throw new Error("A live team clip writer is required.");
+  }
+  if (lease.seasonContext) return lease.commit(sig, entries);
   const key = teamClipManifestKey(teamId, sig);
   if (!Array.isArray(entries) || !entries.length) {
     // A tombstone intentionally blocks the primary-team legacy fallback. A
@@ -103,6 +114,8 @@ function isDeletedClipManifestEntry(entry) {
 }
 
 export async function listTeamClipSigs(store, env, teamId) {
+  const state = await readSeasonMediaState(env, teamId);
+  if (state.season_id !== null) return listSeasonClipSigs(env, teamId, state);
   const canonicalCandidates = await listPrefix(store, teamClipManifestPrefix(teamId), true);
   // Every current write records a `deleted` tombstone in KV metadata. Listing
   // the prefix therefore provides the clip index directly: avoid one KV get
@@ -122,7 +135,7 @@ export async function listTeamClipSigs(store, env, teamId) {
     // compatibility-only content check, but never let one bypass a canonical
     // manifest (including a canonical deletion tombstone).
     if (canonicalSet.has(sig)) continue;
-    const current = await readTeamClipManifest(store, env, teamId, sig);
+    const current = await readLegacyTeamClipManifest(store, env, teamId, sig);
     if (current.legacy && current.entries.length) legacy.push(sig);
   }
   return [...new Set([...canonical, ...legacy])];

@@ -90,6 +90,23 @@ async function readClipManifestHealth(store, env, teamId, sigs) {
   return rows;
 }
 
+async function readArchivedDiagramKeys(db, teamId, objects) {
+  const keys = [...new Set(objects.map((object) => String(object?.key || "")).filter(Boolean))];
+  const retained = new Set();
+  for (let index = 0; index < keys.length; index += 80) {
+    const batch = keys.slice(index, index + 80);
+    const rows = await db.prepare(
+      `SELECT DISTINCT r2_key FROM team_season_diagrams
+       WHERE team_id = ? AND r2_key IN (${batch.map(() => "?").join(",")})`,
+    ).bind(teamId, ...batch).all();
+    if (!rows?.success || !Array.isArray(rows.results)) {
+      throw new Error("Archived diagram references could not be checked.");
+    }
+    rows.results.forEach((row) => retained.add(String(row.r2_key || "")));
+  }
+  return retained;
+}
+
 async function syncCanonicalOrphanCandidates(db, teamId, keys, scannedAt, scanComplete) {
   // A partial R2 listing can never prove that a key is orphaned or restored.
   // Leave the ledger untouched until a complete scan is available.
@@ -98,19 +115,27 @@ async function syncCanonicalOrphanCandidates(db, teamId, keys, scannedAt, scanCo
   for (const r2Key of uniqueKeys) {
     await db.prepare(
       `INSERT INTO media_cleanup_candidates (team_id, r2_key, first_seen_at, last_seen_at, scan_count, status)
-       VALUES (?, ?, ?, ?, 1, 'pending')
+       SELECT ?, ?, ?, ?, 1, 'pending'
+       WHERE NOT EXISTS (
+         SELECT 1 FROM team_season_diagrams WHERE team_id = ? AND r2_key = ?
+       )
        ON CONFLICT(team_id, r2_key) DO UPDATE SET
          last_seen_at = excluded.last_seen_at,
          scan_count = media_cleanup_candidates.scan_count + 1,
          status = 'pending'`,
-    ).bind(teamId, r2Key, scannedAt, scannedAt).run();
+    ).bind(teamId, r2Key, scannedAt, scannedAt, teamId, r2Key).run();
   }
   // If a future scan finds the key referenced again, it is no longer a
   // deletion candidate. Preserve the record as audit history, never erase it.
   await db.prepare(
     `UPDATE media_cleanup_candidates
        SET status = 'resolved'
-       WHERE team_id = ? AND status = 'pending' AND last_seen_at < ?`,
+       WHERE team_id = ? AND status = 'pending'
+         AND (last_seen_at < ? OR EXISTS (
+           SELECT 1 FROM team_season_diagrams AS archived
+           WHERE archived.team_id = media_cleanup_candidates.team_id
+             AND archived.r2_key = media_cleanup_candidates.r2_key
+         ))`,
   ).bind(teamId, scannedAt).run();
   const counts = await db.prepare(
     `SELECT
@@ -143,9 +168,15 @@ async function runTeamHealth(env, teamId, includeLegacy) {
       "SELECT id, kind, target_key, state, attempts, queued_at, updated_at, last_error FROM team_media_upload_receipts WHERE team_id = ? AND (state = 'blocked' OR (state = 'retrying' AND updated_at <= ?)) ORDER BY updated_at ASC LIMIT 100",
     ).bind(teamId, startedAt - STUCK_UPLOAD_SECONDS).all(),
   ]);
+  if (!pointers?.success || !Array.isArray(pointers.results)) {
+    throw new Error("Current diagram references could not be checked.");
+  }
   const clipManifests = await readClipManifestHealth(env.SYNC_KV, env, teamId, manifestList.sigs);
   const diagramObjectByKey = new Map((diagramList.objects || []).map((object) => [String(object.key || ""), object]));
-  const pointerKeys = new Set((pointers.results || []).map((row) => String(row.r2_key || "")).filter(Boolean));
+  const pointerKeys = await readArchivedDiagramKeys(env.DB, teamId, diagramList.objects || []);
+  pointers.results.forEach((row) => {
+    if (row.r2_key) pointerKeys.add(String(row.r2_key));
+  });
   const orphanCanonicalDiagramKeys = [...diagramObjectByKey.keys()].filter((key) => !pointerKeys.has(key));
   const legacyDiagramCounts = (legacyDiagramList.objects || []).reduce((counts, object) => {
     const kind = legacyDiagramKind(object?.key);

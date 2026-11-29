@@ -5,7 +5,7 @@
  */
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
-import { getLeaderboardSummary, getLeaderboardTeamId } from "../../_lib/d1-leaderboard.js";
+import { getLeaderboardSummary, getLeaderboardTeamId, LeaderboardSeasonConflict } from "../../_lib/d1-leaderboard.js";
 
 export async function onRequestGet(context) {
   const { request, env } = context;
@@ -22,6 +22,9 @@ export async function onRequestGet(context) {
     });
     return withSecurityHeaders(authJson({ ok: true, summary }));
   } catch (err) {
+    if (err instanceof LeaderboardSeasonConflict) {
+      return authJson({ ok: false, error: err.message }, { status: 409 });
+    }
     console.error("[GET /api/leaderboard/summary]", err);
     return authJson({ ok: false, error: "Server error." }, { status: 500 });
   }

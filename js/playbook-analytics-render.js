@@ -552,8 +552,7 @@ function openPlaybookHealthEdit(masterIdx) {
 function openPlaybookSanitizeField(fieldKey) {
   if (!_sanitizeFieldDef(fieldKey)) return;
   closePlaybookDataHealth({ returnFocus: false });
-  _sanitizeFieldKey = fieldKey;
-  openPlaybookSanitize();
+  openPlaybookSanitize({ fieldKey });
 }
 
 function openPlaybookSanitizeIssue(encodedPayload) {
@@ -570,8 +569,7 @@ function openPlaybookSanitizeIssue(encodedPayload) {
   if (typeof openPlaybookSanitizeFocused === "function") {
     openPlaybookSanitizeFocused(fieldKey, values);
   } else {
-    _sanitizeFieldKey = fieldKey;
-    openPlaybookSanitize();
+    openPlaybookSanitize({ fieldKey });
   }
 }
 

@@ -122,12 +122,12 @@ function reconcileDuplicateSavedScriptDocuments(records) {
   return { changed, latestPublished };
 }
 
-function getActiveSavedScripts() {
-  return getSavedScripts().filter((record) => !isSavedScriptDeleted(record));
+function getActiveSavedScripts(options = {}) {
+  return getSavedScripts(options).filter((record) => !isSavedScriptDeleted(record));
 }
 
-function getDeletedSavedScripts() {
-  return getSavedScripts().filter((record) => isSavedScriptDeleted(record));
+function getDeletedSavedScripts(options = {}) {
+  return getSavedScripts(options).filter((record) => isSavedScriptDeleted(record));
 }
 
 function normalizeSavedScriptRecord(record, index = 0) {
@@ -154,7 +154,7 @@ function normalizeSavedScriptRecord(record, index = 0) {
   };
 }
 
-function getSavedScripts() {
+function getSavedScripts(options = {}) {
   const stored = storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, []);
   const rawScripts = Array.isArray(stored)
     ? stored
@@ -189,14 +189,15 @@ function getSavedScripts() {
       );
     });
 
-  if (needsRepair) {
+  const shouldRepair = options?.repair !== false;
+  if (needsRepair && shouldRepair) {
     storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, normalizedScripts);
   }
 
   // The repaired document should reach players like any other meaningful
   // script update. Delay this until the current stack has finished reading
   // storage so this normalizer never re-enters itself synchronously.
-  if (reconciliation.latestPublished) {
+  if (shouldRepair && reconciliation.latestPublished) {
     const published = reconciliation.latestPublished;
     setTimeout(() => {
       recordPlayerPublishStatus("scripts", {
@@ -408,7 +409,7 @@ async function recordPlayerPublishStatus(kind, details = {}, opts = {}) {
   return publishResult !== false;
 }
 
-function _getLatestPlayerScriptPublish(savedScripts = getSavedScripts()) {
+function _getLatestPlayerScriptPublish(savedScripts = getSavedScripts({ repair: false })) {
   const visible = savedScripts.filter((savedScript) => savedScript.playerVisible);
   const latest = visible
     .map((savedScript) => ({
@@ -469,7 +470,7 @@ function renderCoachPublishStatus() {
     return;
   }
   panel.hidden = false;
-  const savedScripts = getSavedScripts();
+  const savedScripts = getSavedScripts({ repair: false });
   const scriptStatus = _getLatestPlayerScriptPublish(savedScripts);
   const mediaStatus = getPlayerPublishStatus();
   const diagramStatus = mediaStatus.diagrams || {};
@@ -535,7 +536,7 @@ function renderSavedScriptPublishMeta(savedScript) {
 }
 
 function getPlayerPublishedScripts() {
-  return getActiveSavedScripts()
+  return getActiveSavedScripts({ repair: false })
     .filter((savedScript) => savedScript.playerVisible)
     .sort((a, b) => {
       const aStamp = Math.max(
@@ -555,32 +556,42 @@ function getPlayerPublishedScripts() {
 // media ID, even though their source play has since received one. Backfill the
 // snapshot before the next automatic team sync so a fresh player device asks
 // Cloudflare for the same canonical diagram as the coach workspace.
-function hydratePlayerScriptMediaIds() {
+async function hydratePlayerScriptMediaIds() {
   if (typeof canEditUser === "function" && !canEditUser()) return { changed: 0 };
   if (typeof storageManager === "undefined" || !STORAGE_KEYS?.SAVED_SCRIPTS) return { changed: 0 };
-  const savedScripts = getSavedScripts();
-  const playbook = typeof plays !== "undefined" && Array.isArray(plays) ? plays : [];
-  if (!savedScripts.length || !playbook.length || typeof getPlayMediaId !== "function") return { changed: 0 };
-  let changed = 0;
-  savedScripts.forEach((savedScript) => {
-    if (!savedScript?.playerVisible || !Array.isArray(savedScript.plays)) return;
-    savedScript.plays.forEach((scriptPlay) => {
-      if (!scriptPlay || scriptPlay.isSeparator) return;
-      const source = typeof findPlaybookSourceForPlay === "function"
-        ? findPlaybookSourceForPlay(scriptPlay, playbook)
-        : null;
-      const mediaId = getPlayMediaId(source || scriptPlay);
-      if (!mediaId || scriptPlay.mediaId === mediaId) return;
-      scriptPlay.mediaId = mediaId;
-      changed += 1;
+  return window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) => {
+    const savedScripts = getSavedScripts({ repair: false });
+    const playbook = typeof plays !== "undefined" && Array.isArray(plays) ? plays : [];
+    if (!savedScripts.length || !playbook.length || typeof getPlayMediaId !== "function") {
+      return { changed: 0 };
+    }
+    let changed = 0;
+    savedScripts.forEach((savedScript) => {
+      if (!savedScript?.playerVisible || !Array.isArray(savedScript.plays)) return;
+      savedScript.plays.forEach((scriptPlay) => {
+        if (!scriptPlay || scriptPlay.isSeparator) return;
+        const source = typeof findPlaybookSourceForPlay === "function"
+          ? findPlaybookSourceForPlay(scriptPlay, playbook)
+          : null;
+        const mediaId = getPlayMediaId(source || scriptPlay);
+        if (!mediaId || scriptPlay.mediaId === mediaId) return;
+        scriptPlay.mediaId = mediaId;
+        changed += 1;
+      });
     });
+    if (!changed) return { changed: 0 };
+    assertReady();
+    const shouldQueueCloudAutoPush = typeof queueCloudAutoPush === "function";
+    if (!storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts, {
+      skipCloudAutoPush: shouldQueueCloudAutoPush,
+    })) {
+      throw new Error("Could not save published script media ID updates.");
+    }
+    if (shouldQueueCloudAutoPush) {
+      queueCloudAutoPush(STORAGE_KEYS.SAVED_SCRIPTS, "player-media-id-backfill");
+    }
+    return { changed };
   });
-  if (!changed) return { changed: 0 };
-  storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts);
-  if (typeof queueCloudAutoPush === "function") {
-    queueCloudAutoPush(STORAGE_KEYS.SAVED_SCRIPTS, "player-media-id-backfill");
-  }
-  return { changed };
 }
 
 function tracePlayerScriptAction(phase, payload = {}, level = "info") {
@@ -887,8 +898,8 @@ function startPlayerScriptQuiz(id = "", options = {}) {
 }
 
 function loadSavedScriptsList() {
-  const savedScripts = getActiveSavedScripts();
-  const deletedScripts = getDeletedSavedScripts();
+  const savedScripts = getActiveSavedScripts({ repair: false });
+  const deletedScripts = getDeletedSavedScripts({ repair: false });
   const container = document.getElementById("savedScriptsList");
   const section = document.getElementById("savedScriptsSection");
   if (!container || !section) return;

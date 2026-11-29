@@ -51,6 +51,283 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+function createExplicitSaveHarness(type, records, activeId, promptName = "Friday") {
+  const isScript = type === "script";
+  const state = {
+    records: clone(records),
+    failWrite: true,
+    failAfterWrite: false,
+    dirty: true,
+    finalized: 0,
+    listed: 0,
+    published: 0,
+    resets: 0,
+    toasts: [],
+    name: "Friday",
+    promptName,
+  };
+  const sandbox = {
+    console: { error() {} },
+    STORAGE_KEYS: { SAVED_SCRIPTS: "scripts", SAVED_WRISTBANDS: "wristbands" },
+    activeScriptSaveId: isScript ? activeId : null,
+    scriptEditorRevision: 0,
+    activeWristbandSaveId: isScript ? null : activeId,
+    activeWristbandTitle: "Friday",
+    script: [{ id: "current-play" }],
+    scriptDirty: true,
+    _storageArtifactHeldForReview: () => false,
+    document: {
+      getElementById(id) {
+        if (id === "scriptName") return {
+          get value() { return state.name; },
+          set value(value) { state.name = value; },
+        };
+        if (id === "scriptDate") return { value: "2026-08-17" };
+        return null;
+      },
+    },
+    storageManager: {
+      get() { return clone(state.records); },
+      set(key, recordsToSave) {
+        if (state.failWrite && !state.failAfterWrite) return false;
+        state.records = clone(recordsToSave);
+        return !state.failWrite;
+      },
+    },
+    getSavedScripts: () => clone(state.records),
+    getSavedScriptDocumentKey: (record) => `${record.name}:${record.date}`,
+    markSavedScriptUpdated() {},
+    isSavedScriptPlayerVisible: (record) => Boolean(record.playerVisible),
+    recordPlayerPublishStatus: async () => { state.published += 1; },
+    safeDeepClone: clone,
+    getScriptWorkspaceState: () => ({ tab: "script" }),
+    loadSavedScriptsList() { state.listed += 1; },
+    markScriptDirty() {
+      state.dirty = true;
+      sandbox.scriptEditorRevision += 1;
+    },
+    markWristbandDirty() { state.dirty = true; },
+    finalizeScriptSave(record) {
+      state.finalized += 1;
+      state.dirty = false;
+      sandbox.scriptEditorRevision += 1;
+      sandbox.activeScriptSaveId = record.id;
+    },
+    confirmEmptyWristbandSave: async () => true,
+    showPrompt: async () => state.promptName,
+    showChoice: async () => "option1",
+    showConfirm: async () => true,
+    buildWristbandSaveRecord(title, opts = {}) {
+      return { id: opts.id || "new-wristband", title, cards: [{ data: ["current"] }] };
+    },
+    finalizeWristbandSave(record) {
+      state.finalized += 1;
+      state.dirty = false;
+      sandbox.activeWristbandSaveId = record.id;
+    },
+    resetScriptForNewDraft() { state.resets += 1; },
+    escapeHtml: (value) => value,
+    showToast(message, options) { state.toasts.push({ message, options }); },
+  };
+  const names = isScript
+    ? ["saveScript", "getUniqueSavedScriptCopyName", "duplicateCurrentScript", "overwriteSavedScript", "newScript"]
+    : ["saveWristband", "saveWristbandAs", "overwriteSavedWristband", "confirmWristbandHandoffPersistence"];
+  const source = isScript ? scriptStorage : wristbandStorage;
+  vm.runInNewContext(names.map((name) => getFunctionBody(source, name)).join("\n"), sandbox);
+  return { sandbox, state };
+}
+
+for (const mode of ["existing", "new", "copy", "overwrite"]) {
+  const records = mode === "new" ? [] : [{ id: 1, name: "Friday", date: "2026-08-17", playerVisible: true, plays: [{ id: "old" }] }];
+  const { sandbox, state } = createExplicitSaveHarness("script", records, mode === "new" ? null : 1);
+  const save = mode === "copy"
+    ? () => sandbox.duplicateCurrentScript()
+    : mode === "overwrite"
+      ? () => sandbox.overwriteSavedScript(1)
+      : () => sandbox.saveScript();
+  state.dirty = false;
+  assert.equal(await save(), false, `${mode} Script save reports failed storage`);
+  assert.deepEqual(state.records, records, `${mode} Script failure does not alter persisted data`);
+  assert.equal(state.name, "Friday", `${mode} Script failure leaves the editor name intact`);
+  assert.equal(state.dirty, true, `${mode} Script failure keeps current work dirty`);
+  assert.equal(state.finalized, 0, `${mode} Script failure cannot finalize`);
+  assert.equal(state.published, 0, `${mode} Script failure cannot publish`);
+  assert.equal(state.listed, 0, `${mode} Script failure cannot refresh as if saved`);
+  assert.equal(state.toasts.at(-1).options.type, "error", `${mode} Script failure is visible`);
+  state.failWrite = false;
+  await save();
+  assert.equal(state.finalized, 1, `${mode} Script retry finalizes after a successful write`);
+  assert.equal(state.dirty, false, `${mode} Script retry can mark work clean`);
+  assert.equal(state.records.at(-1).plays[0].id, "current-play", `${mode} Script retry persists current work`);
+}
+
+for (const type of ["script", "wristband"]) {
+  const { sandbox, state } = createExplicitSaveHarness(type, [], null);
+  state.failAfterWrite = true;
+  const result = await (type === "script" ? sandbox.saveScript() : sandbox.saveWristband());
+  assert.equal(result, false, `${type} reports an unconfirmed save even if storage wrote before failing`);
+  assert.equal(state.records.length, 1, `${type} failure may have already written the library record`);
+  assert.equal(state.dirty, true, `${type} unconfirmed save keeps the editor dirty`);
+  assert.match(state.toasts.at(-1).message, /check the library before retrying/i, `${type} warns about a possible partial write`);
+}
+
+{
+  const { sandbox, state } = createExplicitSaveHarness("script", [], null);
+  await sandbox.newScript();
+  assert.equal(state.resets, 0, "Save & New cannot discard current Script work after a failed save");
+  state.failWrite = false;
+  await sandbox.newScript();
+  assert.equal(state.resets, 1, "Save & New proceeds after a successful retry");
+}
+
+for (const mode of ["save", "overwrite", "save-and-new"]) {
+  const records = [{ id: 1, name: "Friday", date: "2026-08-17", playerVisible: true, plays: [{ id: "old" }] }];
+  const { sandbox, state } = createExplicitSaveHarness("script", records, 1);
+  state.failWrite = false;
+  let releasePublish;
+  let reachedPublish;
+  const publishStarted = new Promise((resolve) => { reachedPublish = resolve; });
+  sandbox.recordPlayerPublishStatus = () => {
+    reachedPublish();
+    return new Promise((resolve) => { releasePublish = resolve; });
+  };
+  const pending = mode === "save-and-new"
+    ? sandbox.newScript()
+    : mode === "overwrite" ? sandbox.overwriteSavedScript(1) : sandbox.saveScript();
+  await publishStarted;
+  assert.equal(state.finalized, 1, `${mode} finalizes the local snapshot before waiting for the network`);
+  sandbox.script.push({ id: "later-edit" });
+  sandbox.markScriptDirty();
+  releasePublish(true);
+  const result = await pending;
+  if (mode !== "save-and-new") assert.equal(result, false, `${mode} reports the editor changed during publish`);
+  assert.equal(state.resets, 0, `${mode} does not replace newer work after an earlier save`);
+  assert.equal(state.dirty, true, `${mode} leaves later edits dirty`);
+  assert.equal(state.finalized, 1, `${mode} never finalizes again after the publish`);
+  assert.equal(state.records[0].plays.length, 1, `${mode} persisted only the original snapshot`);
+  assert.equal(sandbox.script[1].id, "later-edit", `${mode} preserves later editor contents`);
+  assert.equal(state.toasts.at(-1).options.type, "warning", `${mode} explains the changed editor`);
+}
+
+for (const mode of ["save", "overwrite"]) {
+  const records = [{ id: 1, name: "Friday", date: "2026-08-17", playerVisible: true, plays: [{ id: "old" }] }];
+  const { sandbox, state } = createExplicitSaveHarness("script", records, 1);
+  state.failWrite = false;
+  let finishPublish;
+  let reachedPublish;
+  const publishStarted = new Promise((resolve) => { reachedPublish = resolve; });
+  sandbox.recordPlayerPublishStatus = () => {
+    reachedPublish();
+    return new Promise((resolve) => { finishPublish = resolve; });
+  };
+  const pending = mode === "save" ? sandbox.saveScript() : sandbox.overwriteSavedScript(1);
+  await publishStarted;
+  sandbox.activeScriptSaveId = 2;
+  sandbox.script = [{ id: "other-script" }];
+  sandbox.scriptEditorRevision += 1;
+  state.dirty = false;
+  finishPublish(true);
+  assert.equal(await pending, false, `${mode} does not claim the switched editor was saved`);
+  assert.equal(sandbox.activeScriptSaveId, 2, `${mode} cannot restore the old active identity`);
+  assert.equal(sandbox.script[0].id, "other-script", `${mode} cannot replace the loaded script`);
+  assert.equal(state.dirty, false, `${mode} does not mark the other script dirty`);
+}
+
+{
+  const records = [{ id: 1, name: "Friday", date: "2026-08-17", playerVisible: false, plays: [{ id: "old" }] }];
+  const { sandbox, state } = createExplicitSaveHarness("script", records, 1);
+  state.failWrite = false;
+  let confirm;
+  sandbox.showConfirm = () => new Promise((resolve) => { confirm = resolve; });
+  const pending = sandbox.overwriteSavedScript(1);
+  sandbox.script.push({ id: "later-edit" });
+  sandbox.markScriptDirty();
+  confirm(true);
+  assert.equal(await pending, false, "overwrite refuses an editor changed during confirmation");
+  assert.deepEqual(state.records, records, "overwrite cannot replace the library after a changed confirmation");
+  assert.equal(state.dirty, true, "overwrite leaves the newer editor dirty");
+}
+
+{
+  const records = [{ id: 1, name: "Friday", date: "2026-08-17", playerVisible: false, plays: [{ id: "old" }] }];
+  const { sandbox, state } = createExplicitSaveHarness("script", records, 1);
+  state.failWrite = false;
+  let confirm;
+  sandbox.showConfirm = () => new Promise((resolve) => { confirm = resolve; });
+  const pending = sandbox.overwriteSavedScript(1);
+  state.records.push({ id: 2, name: "Another script", plays: [] });
+  confirm(true);
+  await pending;
+  assert.equal(state.records.length, 2, "overwrite re-reads the library after confirmation instead of dropping another record");
+}
+
+{
+  const records = [{ id: 1, name: "Friday", date: "2026-08-17", playerVisible: false, plays: [{ id: "old" }] }];
+  const { sandbox, state } = createExplicitSaveHarness("script", records, 1);
+  state.failWrite = false;
+  let confirm;
+  sandbox.showConfirm = () => new Promise((resolve) => { confirm = resolve; });
+  const pending = sandbox.overwriteSavedScript(1);
+  state.records[0].plays = [{ id: "external-update" }];
+  confirm(true);
+  assert.equal(await pending, false, "overwrite refuses a target changed during confirmation");
+  assert.equal(state.records[0].plays[0].id, "external-update", "overwrite preserves the changed target");
+  assert.equal(state.dirty, true, "overwrite leaves current work available after a target conflict");
+}
+
+for (const mode of ["save", "overwrite"]) {
+  const records = [{ id: 1, name: "Friday", date: "2026-08-17", playerVisible: true, plays: [{ id: "old" }] }];
+  const { sandbox, state } = createExplicitSaveHarness("script", records, 1);
+  state.failWrite = false;
+  let failPublish;
+  let reachedPublish;
+  const publishStarted = new Promise((resolve) => { reachedPublish = resolve; });
+  sandbox.recordPlayerPublishStatus = () => {
+    reachedPublish();
+    return new Promise((resolve, reject) => { failPublish = reject; });
+  };
+  const pending = mode === "save" ? sandbox.saveScript() : sandbox.overwriteSavedScript(1);
+  await publishStarted;
+  sandbox.activeScriptSaveId = 2;
+  sandbox.scriptEditorRevision += 1;
+  state.dirty = false;
+  failPublish(new Error("player update failed"));
+  assert.equal(await pending, false, `${mode} reports an unexpected player update failure`);
+  assert.equal(state.dirty, false, `${mode} does not mark a different open script dirty on publish failure`);
+  assert.match(state.toasts.at(-1).message, /saved locally.*player update/i, `${mode} distinguishes the local save from player publishing`);
+}
+
+for (const mode of ["existing", "new", "save-as-overwrite", "overwrite"]) {
+  const records = mode === "new" ? [] : [{ id: 1, title: "Friday", cards: [{ data: ["old"] }] }];
+  const { sandbox, state } = createExplicitSaveHarness("wristband", records, mode === "existing" ? 1 : null);
+  const save = mode === "save-as-overwrite"
+    ? () => sandbox.saveWristbandAs()
+    : mode === "overwrite"
+      ? () => sandbox.overwriteSavedWristband(1)
+      : () => sandbox.saveWristband();
+  state.dirty = false;
+  assert.equal(await save(), false, `${mode} Wristband save reports failed storage`);
+  assert.deepEqual(state.records, records, `${mode} Wristband failure does not alter persisted data`);
+  assert.equal(state.dirty, true, `${mode} Wristband failure keeps current work dirty`);
+  assert.equal(state.finalized, 0, `${mode} Wristband failure cannot finalize`);
+  assert.equal(state.toasts.at(-1).options.type, "error", `${mode} Wristband failure is visible`);
+  state.failWrite = false;
+  const result = await save();
+  if (mode !== "overwrite") assert.equal(result, true, `${mode} Wristband retry reports success`);
+  assert.equal(state.finalized, 1, `${mode} Wristband retry finalizes after a successful write`);
+  assert.equal(state.dirty, false, `${mode} Wristband retry can mark work clean`);
+  assert.equal(state.records.at(-1).cards[0].data[0], "current", `${mode} Wristband retry persists current work`);
+}
+
+{
+  const { sandbox, state } = createExplicitSaveHarness("wristband", [], null);
+  assert.equal(await sandbox.confirmWristbandHandoffPersistence("Ready"), false, "failed Wristband handoff reports failure");
+  state.failWrite = false;
+  assert.equal(await sandbox.confirmWristbandHandoffPersistence("Ready"), true, "successful Wristband handoff reports success");
+  state.promptName = null;
+  assert.equal(await sandbox.saveWristbandAs(), false, "cancelling Save As does not report success");
+}
+
 function runScriptAutosave({ records, activeId, editorName = "August 17 Script", setResult = true, expectedId = null }) {
   const writes = [];
   const state = { resets: 0, finalized: 0, listed: 0 };
@@ -181,6 +458,7 @@ function runSharedLocalStatus(actions) {
   const saveStatus = { className: "", textContent: "" };
   const workspaceCalls = [];
   const sandbox = {
+    _sessionScheduleBlockedEditorCapture() {},
     document: {
       getElementById(id) {
         return id === "saveStatus" ? saveStatus : null;
@@ -194,6 +472,7 @@ function runSharedLocalStatus(actions) {
   };
   vm.runInNewContext([
     "var scriptDirty = false;",
+    "var scriptEditorRevision = 0;",
     "var wristbandDirty = false;",
     "var localArtifactSaveStates = { script: 'idle', wristband: 'idle', generic: 'idle' };",
     localSaveSource,

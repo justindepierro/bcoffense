@@ -403,7 +403,7 @@ function renderAdminDiagnosticsTile() {
   section.hidden = false;
   const cloud = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {}) || {};
   const savedScripts = typeof getSavedScripts === "function"
-    ? getSavedScripts()
+    ? getSavedScripts({ repair: false })
     : storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, []);
   const latestPublish = _dashLatestPlayerPublish(savedScripts);
   const appVersion = _dashGetAppShellVersion() || "Unknown";
@@ -667,7 +667,7 @@ function _dashBuildActivityFeed(gw) {
 
   // Latest saved script
   const savedScripts = typeof getSavedScripts === "function"
-    ? getSavedScripts()
+    ? getSavedScripts({ repair: false })
     : storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, []);
   const latestScript = _dashGetLatestSaved(savedScripts);
   if (latestScript) {
@@ -1035,7 +1035,7 @@ function _dashBuildActionQueue(metrics, gw) {
   }
 
   const savedScripts = typeof getSavedScripts === "function"
-    ? getSavedScripts()
+    ? getSavedScripts({ repair: false })
     : storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, []);
   const latestScript = _dashGetLatestSaved(savedScripts);
   if (latestScript && _dashIsStaleSavedAt(latestScript.savedAt)) {

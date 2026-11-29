@@ -1086,7 +1086,7 @@ function _getCurrentScriptPacketRecord() {
 }
 
 function _getScriptPacketRecords() {
-  const savedScripts = getSavedScripts();
+  const savedScripts = getSavedScripts({ repair: false });
   return [
     _getCurrentScriptPacketRecord(),
     ...savedScripts.map((savedScript) => ({

@@ -306,6 +306,9 @@
     "exportBackup",
     "importBackup",
     "exportCompleteBackup",
+    "reviewLocalSeasonWork",
+    "openSeasonSetupPlan",
+    "createNewSeason",
     "importCompleteBackup",
     "openCloudSyncModal",
     "saveCloudSyncSettings",
@@ -1461,7 +1464,7 @@
       if (bootstrapDetail) bootstrapDetail.textContent = loadingDetail;
       setAuthLoginMessage(loadingDetail, true);
       if (user.role === "player") {
-        storageManager?.preparePlayerDeviceForUser?.(user);
+        await storageManager?.preparePlayerDeviceForUser?.(user);
       }
       if (typeof autoPullLatestCloudBackup === "function") {
         await autoPullLatestCloudBackup({ timeoutMs: 14 * 1000, bootstrap: true });

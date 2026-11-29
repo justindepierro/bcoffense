@@ -26,7 +26,7 @@ assert(/if \(file\.size > MAX_SOURCE_BYTES\)/.test(clips), "source validation oc
 assert(/if \(uploadFile\.size > MAX_BYTES\)/.test(clips), "optimized output is still capped before upload");
 assert(/Boolean\(opts\.allowOriginalFallback\)[\s\S]*file\.size <= MAX_BYTES/.test(clips), "unsupported mobile encoders can safely retain an already-small original");
 assert(/processingMode = "original-fallback"/.test(clips), "fallback is reported to the review UI");
-assert(/async function uploadPreparedWithRetryForSig\(sig, prepared, label, opts = \{\}\)/.test(clips), "prepared uploads use the durable retry wrapper");
+assert(/function uploadPreparedWithRetryForSig\(sig, prepared, label, opts = \{\}\)[\s\S]*?trackWorkspaceWriter[\s\S]*?_uploadPreparedWithRetryForSig\(sig, prepared, label/.test(clips), "prepared uploads use the tracked durable retry wrapper");
 assert(/metadata:\s*\{[\s\S]*opts\.outboxMetadata && typeof opts\.outboxMetadata === "object"/.test(clips), "queued upload metadata is retained with the binary");
 assert(/new CustomEvent\("play-clip-uploaded"/.test(clips), "outbox completion emits a UI reconciliation event");
 assert(/const CLIP_IDEMPOTENCY_KEY_PATTERN =/.test(clips), "clip retry identities have a strict client-side shape");
@@ -38,7 +38,7 @@ assert(/allowOriginalFallback: true/.test(signals), "signal review enables the s
 assert(/uploadPreparedWithRetryForSig/.test(signals), "signal confirmation uses durable retry");
 assert(/window\.addEventListener\("play-clip-uploaded"/.test(signals), "signal record is created only after a queued upload completes");
 assert(/async function reconcilePublishedSignalRecords\(\)/.test(signals), "staff startup reconciles old clip manifests that are missing their published signal record");
-assert(/window\.playClips\.loadIndex/.test(signals), "signal reconciliation uses the shared indexed manifest request instead of one request per signal");
+assert(/window\.playClips\.loadIndex\(false, \{\s*requireFresh: true, expectedTeam: origin\.teamId, expectedActor: actor/.test(signals), "signal reconciliation requests a fresh index bound to the team and staff account");
 assert(/recordPlayerPublishStatus\("signals"/.test(signals), "reconciled signal metadata immediately advances the player release");
 assert(/coverageStatus: \{/.test(signals), "signal coverage exceptions persist with the normal synced signal record");
 assert(/function _sigSetCoverageException\(summary, mode\)/.test(signals), "coverage exceptions use one reversible state transition");

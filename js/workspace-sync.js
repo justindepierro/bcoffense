@@ -90,8 +90,9 @@
   // tab ownership of that network cycle. It is deliberately advisory: the
   // server-side revision CAS remains the final correctness boundary across
   // different browsers and devices.
-  const TEAM_WORKSPACE_SYNC_CHANNEL = "bcoffense-team-workspace-v1";
-  const TEAM_WORKSPACE_LEASE_KEY = "_bcTeamWorkspaceLeaseV1";
+  const TEAM_WORKSPACE_SYNC_CHANNEL = window.workspaceScope?.key("bcoffense-team-workspace-v1") || "bcoffense-team-workspace-v1";
+  const TEAM_WORKSPACE_WRITE_LOCK = window.workspaceScope?.key("bcoffense-team-workspace-write-v1") || "bcoffense-team-workspace-write-v1";
+  const TEAM_WORKSPACE_LEASE_KEY = window.workspaceScope?.key("_bcTeamWorkspaceLeaseV1") || "_bcTeamWorkspaceLeaseV1";
   const TEAM_WORKSPACE_LEASE_MIN_MS = 10 * 1000;
   const TEAM_WORKSPACE_LEASE_MAX_MS = 2 * 60 * 1000;
   const TEAM_WORKSPACE_LEASE_DEFAULT_MS = 75 * 1000;
@@ -99,6 +100,34 @@
     ? crypto.randomUUID()
     : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   let workspaceSyncChannel = null;
+
+  async function withTeamWorkspaceWriteLock(operation) {
+    const unavailable = () => {
+      const error = new Error("This browser cannot coordinate team updates between tabs. Publishing and recovery are paused; use a supported browser and keep this device's data.");
+      error.code = "BC_WORKSPACE_LOCK_UNAVAILABLE";
+      return error;
+    };
+    if (typeof navigator === "undefined" || !navigator.locks || typeof navigator.locks.request !== "function") {
+      throw unavailable();
+    }
+    let entered = false;
+    try {
+      return await navigator.locks.request(TEAM_WORKSPACE_WRITE_LOCK, { ifAvailable: true }, async (lock) => {
+        if (!lock) {
+          const error = new Error("Another open tab is finishing a team update or recovery. Try again when it finishes.");
+          error.code = "BC_WORKSPACE_LEASE_BUSY";
+          error.retryable = true;
+          error.retryAfterMs = 1500;
+          throw error;
+        }
+        entered = true;
+        return operation();
+      });
+    } catch (error) {
+      if (!entered && (error?.name === "SecurityError" || error?.name === "NotSupportedError")) throw unavailable();
+      throw error;
+    }
+  }
 
   function _wsCoordinatorChannel() {
     if (workspaceSyncChannel || typeof BroadcastChannel === "undefined") return workspaceSyncChannel;
@@ -744,7 +773,8 @@
     job.state = "error";
     job.error = error && error.message ? error.message : String(error || "Unknown error");
     job.updatedAt = new Date().toISOString();
-    if (typeof opts.retry === "function") job.retry = opts.retry;
+    if (opts.retry === null) job.retry = null;
+    else if (typeof opts.retry === "function") job.retry = opts.retry;
     if (opts.label) job.errorLabel = opts.label;
     _wsReconcileChannel(job.channel, "error", job.errorLabel || _wsDefaultLabel(job.channel, "error"));
     return true;
@@ -876,6 +906,10 @@
     canAttemptBackgroundRequest: canAttemptWorkspaceBackgroundRequest,
     recordBackgroundRequestSuccess: recordWorkspaceBackgroundRequestSuccess,
     recordBackgroundRequestFailure: recordWorkspaceBackgroundRequestFailure,
+    withTeamWorkspaceWriteLock,
+    startWorkspaceTabLease: window.workspaceTabCoordinator.startWorkspaceTabLease,
+    revalidateWorkspaceTabLease: window.workspaceTabCoordinator.revalidateWorkspaceTabLease,
+    withSingleWorkspaceTab: window.workspaceTabCoordinator.withSingleWorkspaceTab,
     acquireTeamWorkspaceLease,
     releaseTeamWorkspaceLease,
     announceTeamWorkspacePublished,

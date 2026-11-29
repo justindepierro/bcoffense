@@ -75,6 +75,988 @@ function hideLoadingOverlay() {
   if (el) el.remove();
 }
 
+// Plans an append-only import without changing either playbook. Entries without
+// a stable source identity need manual review rather than inferred media links.
+function _pbPlanSeasonImport(currentPlays, archivedPlays, selectedIndices, archivedSeasonId, archivedRevision) {
+  if (!Array.isArray(currentPlays) || !Array.isArray(archivedPlays) || !Array.isArray(selectedIndices)) {
+    throw new Error("Season import requires playbooks and a selection.");
+  }
+  if (typeof archivedSeasonId !== "string" || !archivedSeasonId || archivedSeasonId !== archivedSeasonId.trim()) {
+    throw new Error("Season import requires an archived season ID.");
+  }
+  if (typeof archivedRevision !== "string" || !/^[0-9a-f]{64}$/.test(archivedRevision)) {
+    throw new Error("Season import requires a verified archive revision.");
+  }
+  const isRecord = (play) => play && typeof play === "object" && !Array.isArray(play);
+  if (!currentPlays.every(isRecord)) {
+    throw new Error("The current playbook contains an invalid play.");
+  }
+  const selected = new Set();
+  for (const index of selectedIndices) {
+    if (!Number.isInteger(index) || index < 0 || index >= archivedPlays.length || selected.has(index)) {
+      throw new Error("The season import selection is invalid.");
+    }
+    selected.add(index);
+  }
+
+  const sourceIds = new Set();
+  const playIds = new Set();
+  const mediaIds = new Set();
+  const importedSources = new Set();
+  const archivedIds = new Set();
+  archivedPlays.filter(isRecord).forEach((play) => {
+    [play.id, play.playbookId, play.sourcePlayId, play.originalPlayId, play.mediaId, getPlayMediaId(play)]
+      .forEach((value) => {
+        const id = String(value == null ? "" : value).trim();
+        if (id) archivedIds.add(id);
+      });
+  });
+  const legacyPlays = [];
+  currentPlays.forEach((play) => {
+    const sourceId = getStablePlaySourceId(play);
+    if (sourceId) sourceIds.add(sourceId);
+    else legacyPlays.push(play);
+    const id = String(play.id == null ? "" : play.id).trim();
+    const mediaId = getPlayMediaId(play);
+    if (id) playIds.add(id);
+    if (mediaId) mediaIds.add(mediaId);
+    if (play.seasonImportOrigin?.seasonId === archivedSeasonId && typeof play.seasonImportOrigin?.sourceId === "string") {
+      importedSources.add(play.seasonImportOrigin.sourceId);
+    }
+  });
+
+  const added = [];
+  const skipped = [];
+  for (const index of selected) {
+    const source = archivedPlays[index];
+    if (!isRecord(source)) {
+      skipped.push({ index, reason: "invalid-play" });
+      continue;
+    }
+    const sourceId = getStablePlaySourceId(source);
+    if (!sourceId) {
+      skipped.push({ index, reason: "missing-identity" });
+      continue;
+    }
+    if (sourceIds.has(sourceId) || importedSources.has(sourceId) || legacyPlays.some((play) => samePlayRef(play, source))) {
+      skipped.push({ index, reason: "duplicate" });
+      continue;
+    }
+    if (typeof crypto === "undefined" || typeof crypto.randomUUID !== "function") {
+      throw new Error("Season import requires secure ID generation.");
+    }
+    const id = `season-play_${crypto.randomUUID()}`;
+    if (playIds.has(id) || mediaIds.has(id) || sourceIds.has(id) || archivedIds.has(id)) {
+      throw new Error("A new season play ID conflicted with existing data. Try again.");
+    }
+
+    const copy = JSON.parse(JSON.stringify(source));
+    copy.id = id;
+    copy.mediaId = id;
+    copy.seasonMediaIsolated = true;
+    copy.seasonImportOrigin = { seasonId: archivedSeasonId, workspaceRevision: archivedRevision, sourceIndex: index, sourceId };
+    copy.keyPlayerName1 = "";
+    copy.keyPlayerName2 = "";
+    copy.keyPlayerName3 = "";
+    delete copy.keyPlayerRosterId1;
+    delete copy.keyPlayerRosterId2;
+    delete copy.keyPlayerRosterId3;
+    delete copy.playerAssignments;
+    delete copy.playerSubPackageId;
+    delete copy.subPackageId;
+    delete copy._id;
+    delete copy.playbookId;
+    delete copy.sourcePlayId;
+    delete copy.originalPlayId;
+    delete copy.sourceIdentityKey;
+    delete copy.sourceGamePlanKey;
+    delete copy.legacyDiagramSourceKey;
+    delete copy.legacyImageSourceKey;
+    delete copy.diagramSourceKey;
+    delete copy.diagramKey;
+    delete copy.diagramMediaId;
+    normalizePlayPersonnelVariants(copy);
+    added.push(copy);
+    sourceIds.add(sourceId);
+    importedSources.add(sourceId);
+    playIds.add(id);
+    mediaIds.add(id);
+  }
+  return { added, skipped };
+}
+
+// Inactive until the caller can hold a lossless writer barrier and supply
+// authenticated, integrity-checked reads. The durable hold is never released here.
+async function _pbApplyArchivedSeasonImport(input, operations = {}) {
+  const { assertSession, assertDrained, readArchive, readCurrent } = operations;
+  if ([assertSession, assertDrained, readArchive, readCurrent].some((fn) => typeof fn !== "function")) {
+    throw new Error("Season import requires a checked session, drained writers, and verified workspace reads.");
+  }
+  const request = JSON.parse(JSON.stringify(input));
+  if (!request || request.confirmed !== true ||
+      typeof request.teamId !== "string" || !request.teamId || request.teamId !== request.teamId.trim() ||
+      typeof request.actorId !== "string" || !request.actorId || request.actorId !== request.actorId.trim() ||
+      typeof request.seasonId !== "string" || !request.seasonId || request.seasonId !== request.seasonId.trim() ||
+      typeof request.archivedSeasonId !== "string" || !request.archivedSeasonId ||
+      request.archivedSeasonId !== request.archivedSeasonId.trim() || request.seasonId === request.archivedSeasonId ||
+      ![request.workspaceRevision, request.playerReleaseRevision, request.archiveRevision]
+        .every((revision) => typeof revision === "string" && /^[0-9a-f]{64}$/.test(revision)) ||
+      !Array.isArray(request.selectedIndices) || !request.selectedIndices.length) {
+    throw new Error("The confirmed season import request is invalid.");
+  }
+  const check = _seasonTransitionContextCheck(assertSession, assertDrained);
+  const verifyHead = (remote) => {
+    if (!remote || remote.teamId !== request.teamId || remote.seasonId !== request.seasonId ||
+        remote.workspaceRevision !== request.workspaceRevision ||
+        remote.playerReleaseRevision !== request.playerReleaseRevision) {
+      throw new Error("The team workspace has moved. Reopen the import.");
+    }
+    return _seasonTransitionWorkspaceComparable(remote.workspace);
+  };
+  check();
+  const archive = await readArchive(request);
+  check();
+  if (!archive || archive.teamId !== request.teamId || archive.seasonId !== request.archivedSeasonId ||
+      archive.workspaceRevision !== request.archiveRevision) {
+    throw new Error("The archived workspace could not be verified.");
+  }
+  _seasonTransitionWorkspaceComparable(archive.workspace);
+  const rawArchive = archive.workspace[STORAGE_KEYS.PLAYBOOK];
+  const archivedPlays = typeof rawArchive === "string" ? JSON.parse(rawArchive) : rawArchive;
+  const remote = await readCurrent(request);
+  check();
+  const comparable = verifyHead(remote);
+  const local = window.buildCanonicalTeamWorkspace(await storageManager.getAllData({ requireReliableRead: true }));
+  check();
+  if (_seasonTransitionWorkspaceComparable(local) !== comparable) {
+    throw new Error("This device has different local work. Review it before importing.");
+  }
+  const rawPlaybook = local[STORAGE_KEYS.PLAYBOOK];
+  const baseline = typeof rawPlaybook === "string" ? JSON.parse(rawPlaybook) : rawPlaybook;
+  if (!Array.isArray(baseline) || typeof plays === "undefined" ||
+      JSON.stringify(plays) !== JSON.stringify(baseline)) {
+    throw new Error("The active playbook has changed. Reopen the import.");
+  }
+  const plan = _pbPlanSeasonImport(baseline, archivedPlays, request.selectedIndices,
+    request.archivedSeasonId, request.archiveRevision);
+  if (!plan.added.length) return { added: [], skipped: plan.skipped };
+  if (typeof globalThis.crypto?.randomUUID !== "function") throw new Error("Secure random IDs are required for season import.");
+  const importId = crypto.randomUUID();
+  const holdIntentId = crypto.randomUUID().replace(/-/g, "");
+  const record = {
+    key: _SEASON_IMPORT_KEY_PREFIX + request.teamId,
+    schema: "bcoffense.season-playbook-import/v1",
+    teamId: request.teamId, actorId: request.actorId, importId, holdIntentId,
+    seasonId: request.seasonId, workspaceRevision: request.workspaceRevision,
+    playerReleaseRevision: request.playerReleaseRevision,
+    archivedSeasonId: request.archivedSeasonId, archiveRevision: request.archiveRevision,
+    selectedIndices: request.selectedIndices, baseline, added: plan.added, phase: "writing",
+  };
+  _seasonImportStoredRecord(record, request.teamId);
+  await _seasonTransitionTransaction(request.teamId, (transition, journal, migrated, existingImport, videoRecord) => {
+    if (!migrated) throw new Error("The pending team-sync journal must be migrated before importing.");
+    if (transition || existingImport || videoRecord || journal) {
+      throw new Error("Pending team work or season recovery must be resolved before importing.");
+    }
+    const now = new Date().toISOString();
+    return { importRecord: record, journal: {
+      v: 1, teamId: request.teamId, baseRevision: request.workspaceRevision,
+      seasonOrigin: { teamId: request.teamId, seasonId: request.seasonId },
+      seasonOriginConflict: false, reviewRequired: true, generation: 1,
+      intentId: holdIntentId, keys: [STORAGE_KEYS.PLAYBOOK], queuedAt: now, updatedAt: now, lastAttemptAt: "",
+    } };
+  }, { blockOnEditorEvidence: true });
+  check();
+  const latest = await readCurrent(request);
+  check();
+  if (verifyHead(latest) !== comparable || JSON.stringify(plays) !== JSON.stringify(baseline)) {
+    throw new Error("The workspace changed before import. Keep this device for recovery.");
+  }
+  const expectedRecord = JSON.stringify(record);
+  await _seasonTransitionTransaction(request.teamId, (transition, journal, migrated, current) => {
+    _seasonImportAssertUnchangedHold(current, journal, importId);
+    if (transition || JSON.stringify(current) !== expectedRecord) {
+      throw new Error("The season import changed. Keep this device for recovery.");
+    }
+    return { result: true };
+  }, { blockOnEditorEvidence: true });
+  check();
+  await _idbSetPlaybookIfUnchanged(baseline.concat(plan.added), JSON.stringify(baseline));
+  check();
+  return _seasonTransitionTransaction(request.teamId, (transition, journal, migrated, current) => {
+    _seasonImportAssertUnchangedHold(current, journal, importId);
+    if (transition || JSON.stringify(current) !== expectedRecord) {
+      throw new Error("The season import changed after writing. Keep this device for recovery.");
+    }
+    const applied = { ...current, phase: "applied" };
+    return { importRecord: applied, result: { added: applied.added, skipped: plan.skipped } };
+  }, { blockOnEditorEvidence: true });
+}
+
+// This identifies the archived row for review, not ownership of its media.
+function _pbResolveSeasonImportOrigin(play, seasonId, revision, archivedPlays) {
+  const origin = play?.seasonImportOrigin;
+  if (play?.seasonMediaIsolated !== true || !getPlayMediaId(play) ||
+      !origin || origin.seasonId !== seasonId || origin.workspaceRevision !== revision ||
+      typeof revision !== "string" || !/^[0-9a-f]{64}$/.test(revision) ||
+      !Array.isArray(archivedPlays) || !Number.isSafeInteger(origin.sourceIndex) ||
+      origin.sourceIndex < 0 || origin.sourceIndex >= archivedPlays.length ||
+      typeof origin.sourceId !== "string" || !origin.sourceId) {
+    throw new Error("The archived play reference could not be verified.");
+  }
+  const source = archivedPlays[origin.sourceIndex];
+  if (!source || typeof source !== "object" || Array.isArray(source) ||
+      getStablePlaySourceId(source) !== origin.sourceId) {
+    throw new Error("The archived play reference could not be verified.");
+  }
+  return source;
+}
+
+// Internal only. The caller must supply authenticated reads, the copy
+// transport, and an exclusive writer barrier before this can be exposed.
+async function _pbReviewSeasonVideoCopy(teamId, operations = {}) {
+  const { actorId, assertSession, assertDrained, readCurrent, readArchive,
+    readHead, listVideos, readVideo, submit } = operations;
+  if (typeof actorId !== "string" || !actorId ||
+      [readCurrent, readArchive, readHead, listVideos, readVideo, submit].some((fn) => typeof fn !== "function")) {
+    throw new Error("Video review requires authenticated reads and copy transport.");
+  }
+  const check = _seasonTransitionContextCheck(assertSession, assertDrained);
+  check();
+  const remote = await readCurrent();
+  check();
+  if (!remote || remote.teamId !== teamId || typeof remote.seasonId !== "string" || !remote.seasonId ||
+      !/^[0-9a-f]{64}$/.test(remote.workspaceRevision || "") ||
+      !/^[0-9a-f]{64}$/.test(remote.playerReleaseRevision || "")) {
+    throw new Error("The current team workspace could not be verified.");
+  }
+  const raw = remote.workspace?.playbook;
+  let currentPlays;
+  try { currentPlays = typeof raw === "string" ? JSON.parse(raw) : raw; } catch (error) {
+    throw new Error("The current playbook is invalid.", { cause: error });
+  }
+  if (!Array.isArray(currentPlays)) throw new Error("The current playbook is invalid.");
+  const expectedPlaybook = JSON.stringify(currentPlays);
+  const checkPlaybook = async () => {
+    check();
+    const stored = await _idbGetPlaybook();
+    check();
+    if (typeof plays === "undefined" || JSON.stringify(plays) !== expectedPlaybook ||
+        JSON.stringify(stored) !== expectedPlaybook) {
+      throw new Error("The device playbook changed. Save and review it again.");
+    }
+  };
+  await checkPlaybook();
+  const candidates = currentPlays.filter((play) => play && typeof play === "object" &&
+    !Array.isArray(play) && !play.isSeparator && play.seasonMediaIsolated === true &&
+    typeof play.mediaId === "string" && play.mediaId.trim() === play.mediaId &&
+    play.mediaId && play.seasonImportOrigin);
+  if (!candidates.length) {
+    await showModal("There are no imported plays in the current playbook to review.", { title: "Review archived video" });
+    check();
+    return { cancelled: true };
+  }
+  let offset = 0;
+  let selected = null;
+  while (!selected) {
+    const items = candidates.slice(offset, offset + 50).map((play, index) => ({
+      label: [play.formation, play.play].filter(Boolean).join(" ") || "Unnamed play",
+      sublabel: "Imported play in the current season",
+      value: { index: offset + index },
+    }));
+    if (offset > 0) items.push({ label: "Previous plays", value: { offset: Math.max(0, offset - 50) } });
+    if (offset + 50 < candidates.length) items.push({ label: "More plays", value: { offset: offset + 50 } });
+    const choice = await showListPicker("Choose the current play that should receive a reviewed video.",
+      items, { title: "Review archived video" });
+    check();
+    if (!choice) return { cancelled: true };
+    if (Object.prototype.hasOwnProperty.call(choice, "offset") && Number.isSafeInteger(choice.offset) &&
+        choice.offset >= 0 && choice.offset < candidates.length) offset = choice.offset;
+    else if (Number.isSafeInteger(choice.index) && candidates[choice.index]) selected = candidates[choice.index];
+    else throw new Error("The selected play is invalid.");
+  }
+  const mediaId = selected.mediaId;
+  if (currentPlays.filter((play) => play && !play.isSeparator && getPlayMediaId(play) === mediaId).length !== 1) {
+    throw new Error("The current play's media identity is ambiguous.");
+  }
+  const origin = selected.seasonImportOrigin;
+  const archive = await readArchive({ archivedSeasonId: origin.seasonId, archiveRevision: origin.workspaceRevision });
+  check();
+  if (!archive || archive.teamId !== teamId || archive.seasonId !== origin.seasonId ||
+      archive.workspaceRevision !== origin.workspaceRevision) {
+    throw new Error("The archived playbook could not be verified.");
+  }
+  let archivedPlays;
+  try {
+    const archivedRaw = archive.workspace?.playbook;
+    archivedPlays = typeof archivedRaw === "string" ? JSON.parse(archivedRaw) : archivedRaw;
+  } catch (error) {
+    throw new Error("The archived playbook is invalid.", { cause: error });
+  }
+  const source = _pbResolveSeasonImportOrigin(selected, archive.seasonId, archive.workspaceRevision, archivedPlays);
+  const sourceMediaId = getPlayMediaId(source);
+  if (!sourceMediaId || sourceMediaId === mediaId) throw new Error("The archived video identity is invalid.");
+  const query = { seasonId: archive.seasonId, sourceMediaId };
+  const listing = await listVideos(query);
+  check();
+  if (!listing || listing.ownershipVerified !== false || !Array.isArray(listing.clips) ||
+      listing.clips.length > 3 || listing.clips.some((clip) => !clip || typeof clip.id !== "string" ||
+        !clip.id || typeof clip.label !== "string" || typeof clip.receiptPresent !== "boolean") ||
+      new Set(listing.clips.map((clip) => clip.id)).size !== listing.clips.length) {
+    throw new Error("The archived video list is invalid.");
+  }
+  if (!listing.clips.length) {
+    await showModal("No videos were captured for this archived play.", { title: "Review archived video" });
+    check();
+    return { cancelled: true };
+  }
+  const chosen = await showListPicker("Choose one video. A captured reference does not prove that it belongs to this play.",
+    listing.clips.map((clip, index) => ({
+      label: clip.label || "Unnamed video",
+      sublabel: clip.receiptPresent ? "Review required" : "Unavailable; use recovery tools",
+      value: { index },
+    })), { title: "Review archived video" });
+  check();
+  if (!chosen) return { cancelled: true };
+  if (!Number.isSafeInteger(chosen.index) || !listing.clips[chosen.index]) throw new Error("The selected video is invalid.");
+  const clip = listing.clips[chosen.index];
+  if (!clip.receiptPresent) {
+    await showModal("This video cannot be verified. Keep the original and use recovery tools.", { title: "Review archived video" });
+    check();
+    return { cancelled: true };
+  }
+  const video = await readVideo({ ...query, clipId: clip.id });
+  check();
+  if (!video || video.ownershipVerified !== false || !(video.blob instanceof Blob) ||
+      video.blob.size <= 0 || video.blob.size > 25 * 1024 * 1024 ||
+      !/^video\/[a-z0-9.+-]+$/i.test(video.blob.type) ||
+      typeof video.manifestRevision !== "string" || !video.manifestRevision ||
+      !/^[0-9a-f]{64}$/.test(video.checksum || "") || !crypto.subtle) {
+    throw new Error("The archived video could not be verified.");
+  }
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await video.blob.arrayBuffer()));
+  check();
+  if ([...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("") !== video.checksum) {
+    throw new Error("The archived video failed its integrity check.");
+  }
+  const head = await readHead({ target: { mediaId } });
+  check();
+  if (!head || head.teamId !== teamId || head.seasonId !== remote.seasonId ||
+      head.workspaceRevision !== remote.workspaceRevision || head.playerReleaseRevision !== remote.playerReleaseRevision ||
+      typeof head.catalogEpoch !== "string" || !head.catalogEpoch ||
+      !(head.manifestRevision === null || (typeof head.manifestRevision === "string" && head.manifestRevision))) {
+    throw new Error("The team workspace or video list changed. Review it again.");
+  }
+  await checkPlaybook();
+  const url = URL.createObjectURL(video.blob);
+  let choice;
+  try {
+    const sourceLabel = [source.formation, source.play].filter(Boolean).join(" ") || "Unnamed play";
+    const targetLabel = [selected.formation, selected.play].filter(Boolean).join(" ") || "Unnamed play";
+    const modal = showChoice(
+      `Archived play: ${escapeHtml(sourceLabel)}\nCurrent play: ${escapeHtml(targetLabel)}\nVideo: ${escapeHtml(clip.label || "Unnamed video")}\nThe archive does not prove this video belongs to either play. Play it and confirm only if it is correct. The original video will not be changed.\n<div class="pb-archive-diagram-preview"><video controls playsinline preload="metadata" aria-label="Archived video for review" src="${escapeAttr(url)}"></video></div>`,
+      { title: "Review archived video", choices: [
+        { label: "Cancel", value: "cancel" },
+        { label: "I reviewed this video; attach copy", value: "reviewed" },
+      ] },
+    );
+    const overlays = document.querySelectorAll(".custom-modal-overlay");
+    const overlay = overlays[overlays.length - 1];
+    const player = overlay?.querySelector("video");
+    const confirm = overlay?.querySelector('[data-choice-value="reviewed"]');
+    if (!player || !confirm) {
+      overlay?.querySelector('[data-choice-value="cancel"]')?.click();
+      throw new Error("The video review player could not be opened.");
+    }
+    confirm.disabled = true;
+    player.addEventListener("playing", () => { confirm.disabled = false; }, { once: true });
+    player.addEventListener("error", () => { confirm.disabled = true; });
+    choice = await modal;
+    check();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  if (choice !== "reviewed") return { cancelled: true };
+  await checkPlaybook();
+  const latest = await readHead({ target: { mediaId } });
+  check();
+  if (!latest || latest.teamId !== teamId || latest.seasonId !== head.seasonId ||
+      latest.workspaceRevision !== head.workspaceRevision || latest.playerReleaseRevision !== head.playerReleaseRevision ||
+      latest.catalogEpoch !== head.catalogEpoch || latest.manifestRevision !== head.manifestRevision) {
+    throw new Error("The team workspace or video list changed. Review it again.");
+  }
+  await checkPlaybook();
+  const request = {
+    confirmed: true, actorId, playerReleaseRevision: remote.playerReleaseRevision,
+    target: { teamId, seasonId: remote.seasonId, workspaceRevision: remote.workspaceRevision,
+      mediaId, catalogEpoch: head.catalogEpoch, expectedManifestRevision: head.manifestRevision },
+    review: { seasonId: archive.seasonId, workspaceRevision: archive.workspaceRevision,
+      sourceIndex: origin.sourceIndex, sourceId: origin.sourceId, sourceMediaId,
+      sourceClipId: clip.id, sourceManifestRevision: video.manifestRevision, checksum: video.checksum },
+  };
+  _seasonVideoCopyRequest(request);
+  return _resumeSeasonVideoCopy(request, operations);
+}
+
+function _pbArchivedSeasonReviewContext(teamId) {
+  const initialUser = window.getCurrentAuthUser?.();
+  const checkTeam = () => {
+    const user = window.getCurrentAuthUser?.();
+    if (!user || user.teamId !== teamId || user.username !== initialUser?.username
+      || user.role !== initialUser?.role || user.d1UserId !== initialUser?.d1UserId) {
+      throw new Error("The team session changed. Reopen the archive to continue.");
+    }
+  };
+  const get = async (url) => {
+    checkTeam();
+    const response = await fetch(url, {
+      credentials: "same-origin", cache: "no-store",
+      headers: { "X-BC-Expected-Team": teamId },
+    });
+    checkTeam();
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      checkTeam();
+      throw new Error(payload?.error || "The season archive could not be loaded.");
+    }
+    return response;
+  };
+  return { checkTeam, get };
+}
+
+function _pbSeasonPlanChecklist(fieldset, labels, selected = new Set()) {
+  fieldset.append(document.getElementById("pbSeasonPlanSelection").content.cloneNode(true));
+  const search = fieldset.querySelector('[type="search"]');
+  const all = fieldset.querySelector("[data-season-matches]");
+  const list = fieldset.querySelector(".pb-season-plan-list");
+  const pages = fieldset.querySelector("select");
+  const status = fieldset.querySelector('[role="status"]');
+  const pageSize = 50;
+  let matches = [];
+  const updateCount = () => {
+    const marked = matches.filter((i) => selected.has(i)).length;
+    all.disabled = !matches.length;
+    all.checked = matches.length > 0 && marked === matches.length;
+    all.indeterminate = marked > 0 && marked < matches.length;
+    status.textContent = `${selected.size} selected · ${matches.length} matching`;
+  };
+  function renderPage() {
+    const start = Number(pages.value) * pageSize;
+    list.replaceChildren(...matches.slice(start, start + pageSize).map((i) => {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = String(i);
+      input.checked = selected.has(i);
+      label.append(input, ` ${labels[i]}`);
+      return label;
+    }));
+    list.scrollTop = 0;
+    updateCount();
+  }
+  function filter() {
+    const needle = search.value.trim().toLowerCase();
+    matches = [];
+    labels.forEach((text, i) => { if (text.toLowerCase().includes(needle)) matches.push(i); });
+    const pageCount = Math.ceil(matches.length / pageSize);
+    pages.replaceChildren(...Array.from({ length: pageCount }, (_, i) =>
+      new Option(`Page ${i + 1} of ${pageCount}`, String(i))));
+    pages.hidden = pageCount <= 1;
+    renderPage();
+  }
+  list.addEventListener("change", ({ target }) => {
+    const i = Number(target.value);
+    if (target.checked) selected.add(i);
+    else selected.delete(i);
+    updateCount();
+  });
+  all.addEventListener("change", () => {
+    matches.forEach((i) => { if (all.checked) selected.add(i); else selected.delete(i); });
+    renderPage();
+  });
+  search.addEventListener("input", filter);
+  pages.addEventListener("change", renderPage);
+  filter();
+  return selected;
+}
+
+function _pbSeasonPlanPlayLabel(play) {
+  return [play?.formation, play?.play, play?.personnel].filter(Boolean).join(" · ") || "Unnamed play";
+}
+
+async function _pbReviewNewSeasonPlan(remote, actorId, signal, assertSession, saved, create = false) {
+  const readRows = (key) => {
+    const raw = remote.workspace[key];
+    if (raw === undefined && key === STORAGE_KEYS.TEAM_ROSTER) return [];
+    const rows = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!Array.isArray(rows)) throw new Error("The published roster or playbook could not be read.");
+    return rows;
+  };
+  const roster = readRows(STORAGE_KEYS.TEAM_ROSTER);
+  const playbook = readRows(STORAGE_KEYS.PLAYBOOK);
+  const ids = new Set();
+  for (const player of roster) {
+    if (typeof player?.id !== "string" || !player.id || player.id.trim() !== player.id || ids.has(player.id)) {
+      throw new Error("The published roster has missing or duplicate player IDs. Review the roster before planning a season.");
+    }
+    ids.add(player.id);
+  }
+  const form = document.getElementById("pbSeasonPlanForm").content.firstElementChild.cloneNode(true);
+  const previous = form.elements.previousSeasonName;
+  const next = form.elements.nextSeasonName;
+  const selectedRoster = new Set();
+  const selectedPlays = new Set();
+  const planCarryover = (indices) => _pbPlanSeasonImport([], playbook, indices,
+    remote.seasonId || "pending-archive", remote.workspaceRevision);
+  if (saved !== undefined) {
+    if (saved?.schema !== "bcoffense.season-plan/v1" || !Array.isArray(saved.carryover) ||
+        !Array.isArray(saved.skipped)) throw new Error("Choose a season plan file, not a backup or playbook.");
+    const request = _seasonTransitionRequest(saved.transition);
+    if (request.teamId !== remote.teamId || request.actorId !== actorId || request.expectedSeasonId !== remote.seasonId ||
+        request.expectedWorkspaceRevision !== remote.workspaceRevision || request.expectedPlayerReleaseRevision !== remote.playerReleaseRevision) {
+      throw new Error("This plan belongs to a different account, season, or published revision. Start a new plan.");
+    }
+    const returning = new Set(request.selectedPlayerIds);
+    roster.forEach((player, index) => { if (returning.has(player.id)) selectedRoster.add(index); });
+    const indices = [...saved.carryover.map((row) => row?.sourceIndex), ...saved.skipped.map((row) => row?.index)]
+      .sort((a, b) => a - b);
+    const { added, skipped } = planCarryover(indices);
+    if (selectedRoster.size !== returning.size || added.length !== saved.carryover.length ||
+        added.some(({ seasonImportOrigin: row }, i) => row.sourceIndex !== saved.carryover[i]?.sourceIndex ||
+          row.sourceId !== saved.carryover[i]?.sourceId) ||
+        skipped.length !== saved.skipped.length || skipped.some((row, i) =>
+          row.index !== saved.skipped[i]?.index || row.reason !== saved.skipped[i]?.reason)) {
+      throw new Error("The selections in this plan do not match the published roster or playbook.");
+    }
+    indices.forEach((i) => selectedPlays.add(i));
+    previous.value = request.previousSeasonName;
+    next.value = request.nextSeasonName;
+  }
+  if (remote.seasonId !== null) {
+    previous.disabled = true;
+    previous.closest("label").hidden = true;
+  }
+  form.addEventListener("submit", (event) => event.preventDefault());
+  const players = _pbSeasonPlanChecklist(form.elements.roster, roster.map(formatTeamPlayerLabel), selectedRoster);
+  const playsToKeep = _pbSeasonPlanChecklist(form.elements.plays, playbook.map(_pbSeasonPlanPlayLabel), selectedPlays);
+  form.elements.plays.hidden = create;
+  while (true) {
+    const choice = await showChoice(
+      "Use the published team workspace, not unsynced device edits. Start with zero plays; select any plays you would bring back afterward. Leave both lists empty for a clean start.",
+      { title: create ? "Create a new season" : "Plan a new season", form, signal, choices: [
+        { label: "Review plan", value: "review" }, { label: "Cancel", value: "cancel" },
+      ] },
+    );
+    if (choice !== "review") return null;
+    assertSession();
+    const transition = _seasonTransitionRequest({
+      teamId: remote.teamId, actorId, expectedSeasonId: remote.seasonId,
+      expectedWorkspaceRevision: remote.workspaceRevision, expectedPlayerReleaseRevision: remote.playerReleaseRevision,
+      previousSeasonName: previous.disabled ? "Existing season" : previous.value.trim(),
+      nextSeasonName: next.value.trim(), selectedPlayerIds: [...players].map((i) => roster[i].id),
+      ...(create ? { mediaPolicy: "preserve-and-reattach" } : {}),
+    });
+    // On the first transition the archive ID is assigned by the server, not by this planner.
+    const indices = [...playsToKeep].sort((a, b) => a - b);
+    const { added, skipped } = planCarryover(indices);
+    const carryover = added.map(({ seasonImportOrigin: { sourceIndex, sourceId } }) =>
+      ({ sourceIndex, sourceId, label: _pbSeasonPlanPlayLabel(playbook[sourceIndex]) }));
+    const outcome = await showChoice(
+      `New season: ${escapeHtml(transition.nextSeasonName)}\n` +
+      `Archive: ${playbook.length} published plays. Start with 0 plays and ${players.size} of ${roster.length} roster players. Team name and branding colors/logo carry forward; scripts, wristbands, and call sheets do not.\n` +
+      `Optional carryover after reset: ${added.length} eligible; ${skipped.length} skipped (duplicate, invalid, or missing identity). Old player assignments and media are not brought forward. Review notes and player rules before reusing a play.\n` +
+      (create
+        ? "Old diagrams and videos are retained for recovery, not automatically attached to the new season. Import selected archived plays afterward and attach new media as needed. Other open tabs and old saved device work stay in the old season."
+        : "Keep the downloaded plan with your team files. You can reopen it here under this account while the published revision is unchanged. This is not a backup. Nothing will be archived, reset, or published."),
+      { title: "Review season plan", signal, choices: [
+        { label: create ? "Create season" : "Download plan", value: "download" }, { label: "Edit selections", value: "edit" }, { label: "Close", value: "cancel" },
+      ] },
+    );
+    if (!outcome || outcome === "cancel") return null;
+    assertSession();
+    if (outcome === "download") return {
+      schema: "bcoffense.season-plan/v1", transition, carryover, skipped,
+    };
+  }
+}
+
+async function _pbChooseArchivedPlaybook(context, title) {
+  const { get, checkTeam } = context;
+  let offset = 0;
+  let season;
+  while (!season) {
+    const response = await get(`/workspace/seasons?offset=${offset}`);
+    const page = await response.json();
+    checkTeam();
+    if (!page.ok || !Array.isArray(page.seasons)
+      || page.seasons.some((item) => !item || typeof item.id !== "string" || !item.id)
+      || (page.nextOffset !== null && (!Number.isInteger(page.nextOffset) || page.nextOffset <= offset))) {
+      throw new Error("The season list is invalid.");
+    }
+    const items = page.seasons.map((item) => ({
+      label: String(item.name || "Unnamed season"),
+      value: { seasonId: item.id },
+    }));
+    if (offset > 0) items.push({ label: "Previous seasons", value: { offset: Math.max(0, offset - 50) } });
+    if (page.nextOffset !== null) items.push({ label: "More seasons", value: { offset: page.nextOffset } });
+    if (!items.length) {
+      await showModal("No archived seasons are available.", { title });
+      return null;
+    }
+    const chosen = await showListPicker("Choose an archived season.", items, { title });
+    checkTeam();
+    if (!chosen) return null;
+    if (Object.prototype.hasOwnProperty.call(chosen, "offset")) offset = chosen.offset;
+    else season = chosen.seasonId;
+  }
+  const response = await get(`/workspace/seasons?seasonId=${encodeURIComponent(season)}`);
+  const archive = await response.json();
+  checkTeam();
+  if (!archive.ok || !archive.workspace) throw new Error("The archived workspace is invalid.");
+  const raw = archive.workspace.playbook;
+  const archivedPlays = typeof raw === "string" ? JSON.parse(raw) : raw;
+  if (!Array.isArray(archivedPlays)) throw new Error("The archived playbook is invalid.");
+  return { season, archivedPlays, archiveSeason: archive.season };
+}
+
+async function reviewArchivedSeasonPlays() {
+  const teamId = window.getCurrentAuthUser?.()?.teamId;
+  if (!teamId) {
+    showToast("Sign in to your team before reviewing archived plays.", { type: "warning", duration: 5000 });
+    return;
+  }
+  const context = _pbArchivedSeasonReviewContext(teamId);
+  try {
+    const archive = await _pbChooseArchivedPlaybook(context, "Archived plays");
+    if (!archive) return;
+    const { archivedPlays } = archive;
+    if (!archivedPlays.every((play) => play && typeof play === "object" && !Array.isArray(play))) {
+      throw new Error("The archived playbook contains an invalid play.");
+    }
+    if (!archivedPlays.length) {
+      await showModal("This archived playbook is empty.", { title: "Archived plays" });
+      return;
+    }
+    let offset = 0;
+    while (true) {
+      const items = archivedPlays.slice(offset, offset + 50).map((play, index) => ({
+        label: [play.formation, play.play].filter(Boolean).join(" ") || "Unnamed play",
+        sublabel: String(play.personnel || ""),
+        value: { index: offset + index },
+      }));
+      if (offset > 0) items.push({ label: "Previous plays", value: { offset: Math.max(0, offset - 50) } });
+      if (offset + 50 < archivedPlays.length) items.push({ label: "More plays", value: { offset: offset + 50 } });
+      const chosen = await showListPicker(
+        "Choose a play to review. This does not import or change anything.",
+        items,
+        { title: "Archived plays" },
+      );
+      context.checkTeam();
+      if (!chosen) return;
+      if (Object.prototype.hasOwnProperty.call(chosen, "offset")) {
+        offset = chosen.offset;
+        continue;
+      }
+      const play = archivedPlays[chosen.index];
+      if (!play) throw new Error("The archived play selection is invalid.");
+      const fields = [
+        ["Type", "type"], ["Personnel", "personnel"], ["Formation", "formation"],
+        ["Formation tags", "formTag1", "formTag2"], ["Back", "back"],
+        ["Shift", "shift"], ["Motion", "motion"], ["Protection", "protection"],
+        ["Line call", "lineCall"], ["Play", "play"], ["Play tags", "playTag1", "playTag2"],
+        ["Base play", "basePlay"], ["One-word call", "oneWord"],
+        ["Key positions", "keyPlayer1", "keyPlayer2", "keyPlayer3"],
+        ["Notes", "notes"],
+      ];
+      const details = fields.map(([label, ...keys]) => {
+        const values = keys.map((key) => String(play[key] || "").trim()).filter(Boolean);
+        return values.length ? `${label}: ${escapeHtml(values.join(" / "))}` : "";
+      }).filter(Boolean);
+      await showModal(
+        ["Read-only review. Plays and media are not imported.", ...details].join("\n"),
+        { title: "Archived play" },
+      );
+      context.checkTeam();
+    }
+  } catch (error) {
+    console.warn("Archived play review failed:", error);
+    showToast(error?.message || "The archived plays could not be reviewed.", { type: "error", duration: 6000 });
+  }
+}
+
+async function previewArchivedSeasonImport(importSelected = false) {
+  const teamId = window.getCurrentAuthUser?.()?.teamId;
+  if (!teamId) {
+    showToast("Sign in to your team before previewing archived plays.", { type: "warning", duration: 5000 });
+    return;
+  }
+  const context = _pbArchivedSeasonReviewContext(teamId);
+  try {
+    const archive = await _pbChooseArchivedPlaybook(context, "Preview season import");
+    if (!archive) return;
+    if (typeof plays === "undefined" || !Array.isArray(plays)) {
+      throw new Error("The current playbook is unavailable. Reopen this preview after it loads.");
+    }
+    const originalPlaybook = JSON.stringify(plays);
+    const session = importSelected ? _pbPlaybookWriteSession() : null;
+    if (importSelected) {
+      if (!isActionAllowedForRole("savePlayEditor")) {
+        throw new Error("Workspace edit access is required to import archived plays.");
+      }
+      const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+      if (!window.workspaceScope.matches(settings.workspaceSeasonOrigin)) {
+        throw new Error("Open the current season before importing archived plays.");
+      }
+    }
+    const { season, archivedPlays, archiveSeason } = archive;
+    if (archiveSeason?.id !== season) throw new Error("The archived season could not be verified.");
+    if (!archivedPlays.length) {
+      await showModal("This archived playbook is empty.", { title: "Preview season import" });
+      return;
+    }
+    if (!/^[0-9a-f]{64}$/.test(archiveSeason.workspaceRevision || "")) {
+      throw new Error("Season import requires a verified archive revision.");
+    }
+    const form = document.createElement("form");
+    form.className = "pb-season-plan";
+    const group = document.createElement("fieldset");
+    const legend = document.createElement("legend");
+    legend.textContent = "Archived plays";
+    group.append(legend);
+    form.append(group);
+    form.addEventListener("submit", (event) => event.preventDefault());
+    const selected = _pbSeasonPlanChecklist(group, archivedPlays.map(_pbSeasonPlanPlayLabel));
+    const choice = await showChoice(importSelected
+      ? "Select archived plays to add to this season. Old player assignments, diagrams, and videos will not be attached."
+      : "Select plays to compare with the current playbook. Nothing is imported.", {
+      title: importSelected ? "Import previous plays" : "Preview season import", form, choices: [
+        { label: "Preview selected plays", value: "preview" }, { label: "Cancel", value: "cancel" },
+      ],
+    });
+    context.checkTeam();
+    if (choice !== "preview") return;
+    if (JSON.stringify(plays) !== originalPlaybook) {
+      throw new Error("The current playbook changed. Reopen the preview before selecting plays.");
+    }
+    const plan = _pbPlanSeasonImport(plays, archivedPlays, [...selected].sort((a, b) => a - b), season, archiveSeason.workspaceRevision);
+    plan.added.forEach((play) =>
+      _pbResolveSeasonImportOrigin(play, season, archiveSeason.workspaceRevision, archivedPlays));
+    const count = (reason) => plan.skipped.filter((item) => item.reason === reason).length;
+    if (importSelected && plan.added.length) {
+      const confirmed = await showConfirm(
+        `Add ${plan.added.length} plays to this season? ${plan.skipped.length} were skipped. Existing plays stay unchanged. Review notes and player rules before using the imported plays.`,
+        { title: "Import previous plays", confirmText: "Import plays" },
+      );
+      context.checkTeam();
+      if (!confirmed) return;
+      const stored = await storageManager.getPlaybook({ requireReliableRead: true });
+      if (JSON.stringify(stored) !== originalPlaybook) throw new Error("The saved playbook changed. Reopen the import.");
+      const candidate = plays.concat(plan.added);
+      const options = {};
+      if (!plays.length) {
+        if (!await _bootstrapCheckEmptySeason()) throw new Error("The new season must finish loading before importing plays.");
+        options.assertFirstSeason = () => {
+          if (!_bootstrapIsConfirmedEmptySeason() || appStartup.shouldSuppressCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "first-season-play")) {
+            throw new Error("The season or startup state changed before importing plays.");
+          }
+        };
+      }
+      await _pbCommitCsvImport(candidate, originalPlaybook, originalPlaybook, session, options);
+      plays = candidate;
+      filteredPlays = [...plays];
+      invalidateFilterCache();
+      filterPlays();
+      showToast(`${plan.added.length} plays imported. Assign current roster players and attach media before use.`, {
+        type: "success", duration: 6000,
+      });
+      return;
+    }
+    await showModal(
+      `${plan.added.length} could be imported; ${count("duplicate")} already present, ${count("missing-identity")} missing identity, ${count("invalid-play")} invalid.\n\nThis is a preview only: no plays or media were imported. Player names and lineup assignments would be cleared; notes and player rules still need review.`,
+      { title: "Preview season import" },
+    );
+    context.checkTeam();
+  } catch (error) {
+    console.warn("Season import preview failed:", error);
+    showToast(error?.message || "The season import could not be previewed.", { type: "error", duration: 6000 });
+  }
+}
+
+function importArchivedSeasonPlays() {
+  return previewArchivedSeasonImport(true);
+}
+
+async function reviewArchivedSeasonDiagram() {
+  const teamId = window.getCurrentAuthUser?.()?.teamId;
+  if (!teamId) {
+    showToast("Sign in to your team before reviewing archived diagrams.", { type: "warning", duration: 5000 });
+    return;
+  }
+  const context = _pbArchivedSeasonReviewContext(teamId);
+  const { get, checkTeam } = context;
+  try {
+    const archive = await _pbChooseArchivedPlaybook(context, "Archived diagrams");
+    if (!archive) return;
+    const { season, archivedPlays } = archive;
+    const candidates = archivedPlays.filter((play) => play && typeof play === "object"
+      && typeof play.mediaId === "string" && play.mediaId.trim());
+    if (!candidates.length) {
+      await showModal("This archived playbook has no recorded media IDs. Keep the original data for recovery.", { title: "Archived diagrams" });
+      return;
+    }
+    let offsetPlays = 0;
+    let selected;
+    while (!selected) {
+      const items = candidates.slice(offsetPlays, offsetPlays + 50).map((play) => ({
+        label: [play.formation, play.play].filter(Boolean).join(" ") || "Unnamed play",
+        sublabel: "Recorded media ID; diagram ownership is unverified",
+        value: { play },
+      }));
+      if (offsetPlays > 0) items.push({ label: "Previous plays", value: { offset: Math.max(0, offsetPlays - 50) } });
+      if (offsetPlays + 50 < candidates.length) items.push({ label: "More plays", value: { offset: offsetPlays + 50 } });
+      const chosen = await showListPicker("Choose a recorded play to review its captured diagram. The link may be incorrect.", items, { title: "Archived diagrams" });
+      checkTeam();
+      if (!chosen) return;
+      if (Object.prototype.hasOwnProperty.call(chosen, "offset")) offsetPlays = chosen.offset;
+      else selected = chosen.play;
+    }
+    const diagram = await get(`/workspace/season-diagram?seasonId=${encodeURIComponent(season)}&mediaId=${encodeURIComponent(selected.mediaId)}`);
+    if (diagram.headers.get("X-BC-Archive-Ownership") !== "unverified") {
+      throw new Error("The archived diagram response could not be verified.");
+    }
+    const blob = await diagram.blob();
+    checkTeam();
+    if (!blob.size || !["image/jpeg", "image/png", "image/webp"].includes(blob.type)) {
+      throw new Error("The archived diagram response is invalid.");
+    }
+    const url = URL.createObjectURL(blob);
+    let downloadStarted = false;
+    try {
+      const label = [selected.formation, selected.play].filter(Boolean).join(" ") || "Unnamed play";
+      const choice = await showChoice(
+        `Selected archived play: ${escapeHtml(label)}\nThis is a captured diagram reference, not proof it belongs to this play. Verify it visually before using it. Downloading does not attach or publish the diagram.\n<div class="pb-archive-diagram-preview"><img src="${escapeAttr(url)}" alt="Archived diagram for review"></div>`,
+        {
+          title: "Archived diagram review",
+          choices: [
+            { label: "Close", value: "close" },
+            { label: "Download image", value: "download" },
+          ],
+        },
+      );
+      checkTeam();
+      if (choice === "download") {
+        const extension = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" }[blob.type];
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `bcoffense-archived-diagram.${extension}`;
+        document.body.appendChild(link);
+        try {
+          link.click();
+          downloadStarted = true;
+        } finally {
+          link.remove();
+        }
+      }
+    } finally {
+      if (downloadStarted) setTimeout(() => URL.revokeObjectURL(url), 1000);
+      else URL.revokeObjectURL(url);
+    }
+  } catch (error) {
+    console.warn("Archived diagram review failed:", error);
+    showToast(error?.message || "The archived diagram could not be reviewed.", { type: "error", duration: 6000 });
+  }
+}
+
+async function reviewArchivedSeasonVideo() {
+  const teamId = window.getCurrentAuthUser?.()?.teamId;
+  if (!teamId) {
+    showToast("Sign in to your team before reviewing archived videos.", { type: "warning", duration: 5000 });
+    return;
+  }
+  const context = _pbArchivedSeasonReviewContext(teamId);
+  const { get, checkTeam } = context;
+  try {
+    const archive = await _pbChooseArchivedPlaybook(context, "Archived videos");
+    if (!archive) return;
+    const candidates = archive.archivedPlays.filter((play) => play && typeof play === "object"
+      && typeof play.mediaId === "string" && play.mediaId.trim());
+    if (!candidates.length) {
+      await showModal("This archived playbook has no recorded media IDs. Keep the original data for recovery.", { title: "Archived videos" });
+      return;
+    }
+    let offset = 0;
+    let selected;
+    while (!selected) {
+      const items = candidates.slice(offset, offset + 50).map((play) => ({
+        label: [play.formation, play.play].filter(Boolean).join(" ") || "Unnamed play",
+        sublabel: "Recorded media ID; video ownership is unverified",
+        value: { play },
+      }));
+      if (offset > 0) items.push({ label: "Previous plays", value: { offset: Math.max(0, offset - 50) } });
+      if (offset + 50 < candidates.length) items.push({ label: "More plays", value: { offset: offset + 50 } });
+      const chosen = await showListPicker(
+        "Choose a recorded play to review captured videos. The link may be incorrect.",
+        items, { title: "Archived videos" },
+      );
+      checkTeam();
+      if (!chosen) return;
+      if (Object.prototype.hasOwnProperty.call(chosen, "offset")) offset = chosen.offset;
+      else selected = chosen.play;
+    }
+    const base = `/workspace/season-clip?seasonId=${encodeURIComponent(archive.season)}&sig=${encodeURIComponent(selected.mediaId)}`;
+    const response = await get(base);
+    const listing = await response.json();
+    checkTeam();
+    if (!listing.ok || listing.ownershipVerified !== false || !Array.isArray(listing.clips)
+      || listing.clips.some((clip) => !clip || typeof clip.id !== "string"
+        || typeof clip.label !== "string" || typeof clip.receiptPresent !== "boolean")) {
+      throw new Error("The archived video list is invalid.");
+    }
+    if (!listing.clips.length) {
+      await showModal("No videos were captured for this media ID.", { title: "Archived videos" });
+      return;
+    }
+    const chosen = await showListPicker(
+      "A receipt does not prove ownership or guarantee the video is available. Videos without receipts require manual recovery.",
+      listing.clips.map((clip) => ({
+        label: clip.label || "Unnamed video",
+        sublabel: clip.receiptPresent ? "Receipt present; ownership unverified" : "No verifiable receipt; use recovery tools",
+        value: clip,
+      })),
+      { title: "Archived videos" },
+    );
+    checkTeam();
+    if (!chosen) return;
+    if (!chosen.receiptPresent) {
+      await showModal("This video cannot be previewed from its archived reference. Keep the original files and use recovery tools.", { title: "Archived videos" });
+      return;
+    }
+    const video = await get(`${base}&id=${encodeURIComponent(chosen.id)}`);
+    if (video.headers.get("X-BC-Archive-Ownership") !== "unverified") {
+      throw new Error("The archived video response could not be verified.");
+    }
+    const blob = await video.blob();
+    checkTeam();
+    if (!blob.size || !/^video\/[a-z0-9.+-]+$/i.test(blob.type)) {
+      throw new Error("The archived video response is invalid.");
+    }
+    const url = URL.createObjectURL(blob);
+    try {
+      const label = [selected.formation, selected.play].filter(Boolean).join(" ") || "Unnamed play";
+      await showModal(
+        `Selected archived play: ${escapeHtml(label)}\nThis is a captured video reference, not proof it belongs to this play. Verify it visually before using it. Reviewing does not attach or publish the video.\n<div class="pb-archive-diagram-preview"><video controls playsinline preload="metadata" src="${escapeAttr(url)}"></video></div>`,
+        { title: "Archived video review" },
+      );
+      checkTeam();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  } catch (error) {
+    console.warn("Archived video review failed:", error);
+    showToast(error?.message || "The archived video could not be reviewed.", { type: "error", duration: 6000 });
+  }
+}
+
 const _CSV_COLUMN_MAP = {
   playtype: "type",
   type: "type",
@@ -484,13 +1466,17 @@ function _mergeUpdateRefs(existing, incoming, report) {
   let wristbandCount = 0;
   let scriptCount = 0;
   let callSheetCount = 0;
+  const matchesUpdate = (ref, old) =>
+    ref?.seasonMediaIsolated === true || old?.seasonMediaIsolated === true
+      ? samePlayRef(ref, old)
+      : playsMatch(ref, old);
 
   function applyUpdate(ref) {
     const key = _mKey(ref);
     const candidates = updatesByKey.get(key);
     if (!candidates) return false;
     for (const candidate of candidates) {
-      if (playsMatch(ref, candidate.old)) {
+      if (matchesUpdate(ref, candidate.old)) {
         for (const field of _MERGE_FIELDS) ref[field] = candidate.nw[field] || "";
         return true;
       }
@@ -503,7 +1489,7 @@ function _mergeUpdateRefs(existing, incoming, report) {
     const candidates = updatesByKey.get(key);
     if (!candidates) return false;
     for (const candidate of candidates) {
-      if (playsMatch(ref, candidate.old)) {
+      if (matchesUpdate(ref, candidate.old)) {
         for (const field of _MERGE_FIELDS) {
           if (!_MERGE_KEEP.has(field)) ref[field] = candidate.nw[field] || "";
         }
@@ -528,7 +1514,9 @@ function _mergeUpdateRefs(existing, incoming, report) {
     }
   }
   if (wristbandsDirty) {
-    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, savedWristbands);
+    if (!storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, savedWristbands)) {
+      throw new Error("Could not save updated wristband references.");
+    }
   }
 
   if (typeof wristbandCards !== "undefined" && Array.isArray(wristbandCards)) {
@@ -555,7 +1543,9 @@ function _mergeUpdateRefs(existing, incoming, report) {
     }
   }
   if (scriptsDirty) {
-    storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts);
+    if (!storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts)) {
+      throw new Error("Could not save updated script references.");
+    }
   }
 
   if (typeof script !== "undefined" && Array.isArray(script)) {
@@ -581,7 +1571,9 @@ function _mergeUpdateRefs(existing, incoming, report) {
       }
     }
     if (callSheetDirty) {
-      storageManager.set(STORAGE_KEYS.CALL_SHEET, savedCallSheet);
+      if (!storageManager.set(STORAGE_KEYS.CALL_SHEET, savedCallSheet)) {
+        throw new Error("Could not save updated call sheet references.");
+      }
       callSheet = savedCallSheet;
     }
   }
@@ -683,14 +1675,36 @@ function _buildMergeReportHtml(report, refCounts, existingPlays) {
   return html;
 }
 
+function _pbCsvImportConflict() {
+  const error = new Error("The playbook or team session changed while plays were being imported.");
+  error.code = "BC_PLAYBOOK_WRITE_CONFLICT";
+  return error;
+}
+
+async function _pbCommitCsvImport(candidate, baseJson, expectedJson, session, options = {}) {
+  if (JSON.stringify(plays) !== baseJson || _pbPlaybookWriteSession() !== session) {
+    throw _pbCsvImportConflict();
+  }
+  const saved = await storageManager.setPlaybook(candidate, { ...options, expectedPlaybookJson: expectedJson });
+  if (!saved) throw new Error("The imported playbook could not be saved.");
+  if (JSON.stringify(plays) !== baseJson || _pbPlaybookWriteSession() !== session) {
+    const error = new Error("The playbook was saved, but local changes occurred during the import.");
+    error.code = "BC_PLAYBOOK_POST_SAVE_FAILED";
+    throw error;
+  }
+}
+
 function handleFileUpload(event) {
   try {
     const file = event.target.files[0];
     if (!file) return;
+    const baseJson = JSON.stringify(plays);
+    const session = _pbPlaybookWriteSession();
 
     showLoadingOverlay("Importing playbook…");
     const reader = new FileReader();
     reader.onload = async function (loadEvent) {
+      let playbookSaved = false;
       try {
         const text = loadEvent.target.result;
         const csvResult = parseCSV(text);
@@ -735,6 +1749,12 @@ function handleFileUpload(event) {
           .join("<br>");
 
         const hasExisting = plays.length > 0;
+        const stored = await storageManager.getPlaybook({ requireReliableRead: true });
+        if (JSON.stringify(plays) !== baseJson || _pbPlaybookWriteSession() !== session ||
+            (stored === null ? baseJson !== "[]" : JSON.stringify(stored) !== baseJson)) {
+          throw _pbCsvImportConflict();
+        }
+        const expectedJson = stored === null ? "null" : baseJson;
 
         if (hasExisting) {
           const skipNote =
@@ -758,17 +1778,27 @@ function handleFileUpload(event) {
               { label: "Cancel", value: "cancel" },
             ],
           });
-          if (choice === "cancel" || !choice) return;
+          if (choice === "cancel" || !choice) {
+            hideLoadingOverlay();
+            return;
+          }
 
           if (choice === "merge") {
-            const preMerge = plays.map((play) => ({ ...play }));
+            const preMerge = JSON.parse(baseJson);
             const { merged, report } = _smartMerge(preMerge, parsed);
             if (typeof ensurePlaybookPlayIds === "function") ensurePlaybookPlayIds(merged);
-            const refCounts = _mergeUpdateRefs(preMerge, parsed, report);
-
+            await _pbCommitCsvImport(merged, baseJson, expectedJson, session);
+            playbookSaved = true;
             plays = merged;
             filteredPlays = [...plays];
-            storageManager.setPlaybook(plays);
+            let refCounts;
+            let referenceError = null;
+            try {
+              refCounts = _mergeUpdateRefs(preMerge, parsed, report);
+            } catch (error) {
+              referenceError = error;
+              console.error("Playbook merge reference update failed:", error);
+            }
             invalidateFilterCache();
             if (typeof renderTeamSettings === "function") renderTeamSettings();
 
@@ -781,6 +1811,12 @@ function handleFileUpload(event) {
             initAllModules();
             hideLoadingOverlay();
 
+            if (referenceError) {
+              showToast("Playbook saved, but some linked scripts, wristbands, or call sheets could not be updated. Review them before continuing.", {
+                duration: 10000, type: "error",
+              });
+              return;
+            }
             const reportHtml = _buildMergeReportHtml(report, refCounts, preMerge);
             await showModal(reportHtml, {
               title: "Merge Complete",
@@ -817,7 +1853,10 @@ function handleFileUpload(event) {
               danger: true,
             },
           );
-          if (!replaceOk) return;
+          if (!replaceOk) {
+            hideLoadingOverlay();
+            return;
+          }
         } else {
           const msg = `Found <strong>${parsed.length}</strong> play${parsed.length === 1 ? "" : "s"}.${skippedRows.length > 0 ? " <strong>(" + skippedRows.length + " row" + (skippedRows.length === 1 ? "" : "s") + " skipped)</strong>" : ""}${dupNote}${mappingNote}<br><br><em>Sample:</em><br>${sample}${parsed.length > 3 ? "<br>…" : ""}<br><br>Import these plays?`;
           const ok = await showConfirm(msg, {
@@ -825,13 +1864,16 @@ function handleFileUpload(event) {
             icon: "📋",
             confirmText: `Import ${parsed.length} Plays`,
           });
-          if (!ok) return;
+          if (!ok) {
+            hideLoadingOverlay();
+            return;
+          }
         }
 
+        await _pbCommitCsvImport(parsed, baseJson, expectedJson, session);
+        playbookSaved = true;
         plays = parsed;
-        if (typeof ensurePlaybookPlayIds === "function") ensurePlaybookPlayIds(plays);
         filteredPlays = [...plays];
-        storageManager.setPlaybook(plays);
         invalidateFilterCache();
         if (typeof renderTeamSettings === "function") renderTeamSettings();
 
@@ -864,11 +1906,25 @@ function handleFileUpload(event) {
       } catch (err) {
         hideLoadingOverlay();
         console.error("handleFileUpload reader.onload error:", err);
-        showToast("❌ Error reading file. Check format and try again.", {
-          duration: 4000,
+        const message = err?.code === "BC_PLAYBOOK_WRITE_CONFLICT"
+          ? "The playbook or team session changed during import. Nothing was imported; review the current workspace and choose the CSV again."
+          : err?.code === "BC_TAB_LOCK_LOST"
+            ? "The import may have been saved after this tab lost its coordination lock, but may not be queued for team sync. Keep this device and review the playbook before retrying."
+          : err?.code === "BC_PLAYBOOK_POST_SAVE_FAILED" || playbookSaved
+            ? "The playbook was saved, but follow-up processing failed. Keep this device and review the workspace before continuing."
+            : "Could not import the CSV. The playbook was not confirmed saved.";
+        showToast(message, {
+          duration: 10000,
           type: "error",
         });
       }
+    };
+    reader.onerror = function () {
+      hideLoadingOverlay();
+      console.error("Could not read the playbook CSV:", reader.error);
+      showToast("Could not read the CSV. Choose the file and try again.", {
+        duration: 4000, type: "error",
+      });
     };
     reader.readAsText(file);
   } catch (err) {

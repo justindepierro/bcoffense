@@ -7,12 +7,16 @@ import {
   deleteImageManifest,
   imageVersionedR2Key,
   publicImageManifest,
+  readLegacyDiagramWriteState,
   resolveImageManifest,
   sha256Hex,
   validateImagePayload,
   writeImageManifest,
+  writeSeasonImageManifest,
+  deleteSeasonImageManifest,
 } from "../_lib/image-media.js";
 import { getMediaAccess, getStaffWriteAccess } from "../_lib/media-access.js";
+import { SeasonMediaError, assertSeasonMediaWriteCurrent, authorizeSeasonMediaWrite } from "../_lib/season-media.js";
 
 const MAX_SIG_LENGTH = 512;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -21,6 +25,32 @@ function readSig(request) {
 }
 
 function validSig(sig) { return Boolean(sig) && sig.length <= MAX_SIG_LENGTH; }
+
+async function checkLegacyDiagramWrite(context, teamId, sig, expectedVersion, seasonContext = null) {
+  try {
+    if (seasonContext) {
+      await assertSeasonMediaWriteCurrent(context.env, seasonContext, { mediaId: sig, diagramVersion: expectedVersion });
+      return null;
+    }
+    const state = await readLegacyDiagramWriteState(context.env, teamId, sig);
+    if (state.seasonId !== null) {
+      return authJson({
+        ok: false, code: "BC_DIAGRAM_SEASON_FENCE_REQUIRED",
+        error: "Diagram changes are paused for season safety. Keep this device and ask an administrator for help.",
+      }, { status: 409 });
+    }
+    if (expectedVersion !== undefined && state.pointerVersion !== expectedVersion) {
+      return authJson({ ok: false, error: "This diagram changed on another device. Refresh it before trying again." }, { status: 409 });
+    }
+    return null;
+  } catch (error) {
+    if (error instanceof SeasonMediaError) {
+      return authJson({ ok: false, error: error.message, code: error.code }, { status: error.status });
+    }
+    console.error("Diagram season check failed:", error);
+    return authJson({ ok: false, error: "Diagram season safety could not be checked. Keep this device and retry later." }, { status: 503 });
+  }
+}
 
 // The immutable object must be readable from the same R2 binding before D1
 // advances the player-facing pointer. A failed verification leaves the prior
@@ -71,13 +101,17 @@ export async function onRequestGet(context) {
   }
 }
 
-export async function onRequestPut(context) {
+async function putImage(context) {
   const bucket = context.env && context.env.CLIPS;
   if (!bucket) return authJson({ ok: false, error: "Image storage is not configured." }, { status: 503 });
   const access = await getStaffWriteAccess(context.request, context.env);
-  if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
+  if (!access.ok) return authJson({ ok: false, error: access.error, ...(access.code ? { code: access.code } : {}) }, { status: access.status });
   const sig = readSig(context.request);
   if (!validSig(sig)) return authJson({ ok: false, error: "A valid play media ID is required." }, { status: 400 });
+  const seasonContext = context.request.headers.has("X-BC-Expected-Workspace-Season")
+    ? await authorizeSeasonMediaWrite(context.request, context.env, access, sig) : null;
+  const seasonBlocked = await checkLegacyDiagramWrite(context, access.teamId, sig, undefined, seasonContext);
+  if (seasonBlocked) return seasonBlocked;
   const declaredContentType = context.request.headers.get("Content-Type") || "";
   const body = await context.request.arrayBuffer();
   if (!body.byteLength) return authJson({ ok: false, error: "Empty image body." }, { status: 400 });
@@ -99,6 +133,8 @@ export async function onRequestPut(context) {
   if (matchingExisting) {
     const availability = await imageManifestAvailability(bucket, existing.manifest);
     if (availability === true) {
+      const blocked = await checkLegacyDiagramWrite(context, access.teamId, sig, existing.manifest.version, seasonContext);
+      if (blocked) return blocked;
       return authJson(publicImageManifest(sig, existing.manifest, {
         idempotent: true,
         available: true,
@@ -106,9 +142,10 @@ export async function onRequestPut(context) {
     }
     if (availability === false) {
       // A D1 pointer may outlive a deleted R2 object. Restore only the exact
-      // same verified bytes at the exact existing immutable key; this cannot
-      // overwrite a newer diagram or silently advance the manifest.
+      // same verified bytes at the exact existing immutable key, provided no
+      // other writer restored it after the availability check.
       const restored = await bucket.put(existing.manifest.r2key, body, {
+        onlyIf: new Headers({ "If-None-Match": "*" }),
         httpMetadata: { contentType: existing.manifest.contentType },
         customMetadata: {
           teamId: access.teamId,
@@ -118,6 +155,12 @@ export async function onRequestPut(context) {
           restoredAt: new Date().toISOString(),
         },
       });
+      if (!restored) {
+        return authJson({
+          ok: false,
+          error: "The diagram file changed during recovery. Refresh it before trying again.",
+        }, { status: 409 });
+      }
       const verified = await verifyStoredDiagram(bucket, existing.manifest.r2key, {
         size: restored?.size || body.byteLength,
         teamId: access.teamId,
@@ -131,6 +174,8 @@ export async function onRequestPut(context) {
           error: "Diagram restore could not be verified yet. Retry safely from a device with the original diagram.",
         }, { status: 502 });
       }
+      const blocked = await checkLegacyDiagramWrite(context, access.teamId, sig, existing.manifest.version, seasonContext);
+      if (blocked) return blocked;
       return authJson(publicImageManifest(sig, existing.manifest, {
         idempotent: true,
         recovered: true,
@@ -206,8 +251,15 @@ export async function onRequestPut(context) {
     uploadedBy: access.session.username,
   };
   try {
-    const commit = await writeImageManifest(context.env, access.teamId, sig, manifest, { expectedVersion });
+    const commit = seasonContext
+      ? await writeSeasonImageManifest(context.env, access.teamId, sig, manifest, {
+        origin: { teamId: access.teamId, seasonId: seasonContext.seasonId },
+        expectedWorkspaceRevision: seasonContext.workspaceRevision, expectedVersion: expectedVersion || null,
+      })
+      : await writeImageManifest(context.env, access.teamId, sig, manifest, { expectedVersion });
     if (!commit.committed) {
+      const blocked = await checkLegacyDiagramWrite(context, access.teamId, sig, undefined, seasonContext);
+      if (blocked) return blocked;
       const current = await resolveImageManifest(context.env, bucket, access.teamId, sig);
       return authJson({
         ok: false,
@@ -215,21 +267,30 @@ export async function onRequestPut(context) {
         current: publicImageManifest(sig, current.manifest),
       }, { status: 409 });
     }
-  } catch (_err) {
+  } catch (error) {
+    const blocked = await checkLegacyDiagramWrite(context, access.teamId, sig, undefined, seasonContext);
+    if (blocked) return blocked;
+    console.error("Diagram manifest update failed:", error);
     return authJson({ ok: false, error: "Diagram saved but its cloud manifest could not be updated. Retry safely." }, { status: 502 });
   }
   return authJson(publicImageManifest(sig, manifest));
 }
 
-export async function onRequestDelete(context) {
+async function deleteImage(context) {
   if (!context.env?.CLIPS) return authJson({ ok: false, error: "Image storage is not configured." }, { status: 503 });
   const access = await getStaffWriteAccess(context.request, context.env);
   if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
   const sig = readSig(context.request);
   if (!validSig(sig)) return authJson({ ok: false, error: "A valid play media ID is required." }, { status: 400 });
+  const seasonContext = context.request.headers.has("X-BC-Expected-Workspace-Season")
+    ? await authorizeSeasonMediaWrite(context.request, context.env, access, sig) : null;
+  const seasonBlocked = await checkLegacyDiagramWrite(context, access.teamId, sig, undefined, seasonContext);
+  if (seasonBlocked) return seasonBlocked;
   const bucket = context.env.CLIPS;
   const current = await resolveImageManifest(context.env, bucket, access.teamId, sig);
   if (!current.manifest) {
+    const blocked = await checkLegacyDiagramWrite(context, access.teamId, sig, null, seasonContext);
+    if (blocked) return blocked;
     return authJson({ ok: true, sig, published: false, idempotent: true });
   }
   const expectedHeader = context.request.headers.get("X-BC-Expected-Version");
@@ -243,14 +304,29 @@ export async function onRequestDelete(context) {
   // Remove only the public pointer. The immutable R2 version stays available
   // to admin recovery/audit tooling until an explicit retention cleanup; a
   // diagram delete must never erase the last known-good binary inline.
-  const removed = await deleteImageManifest(context.env, access.teamId, sig, {
-    expectedVersion: current.manifest.version,
-  });
+  let removed;
+  try {
+    removed = seasonContext
+      ? await deleteSeasonImageManifest(context.env, access.teamId, sig, {
+        origin: { teamId: access.teamId, seasonId: seasonContext.seasonId },
+        expectedWorkspaceRevision: seasonContext.workspaceRevision, expectedVersion: current.manifest.version,
+      })
+      : await deleteImageManifest(context.env, access.teamId, sig, { expectedVersion: current.manifest.version });
+  } catch (error) {
+    const blocked = await checkLegacyDiagramWrite(context, access.teamId, sig, undefined, seasonContext);
+    if (blocked) return blocked;
+    console.error("Diagram manifest deletion failed:", error);
+    return authJson({ ok: false, error: "Diagram removal could not be completed. Retry safely." }, { status: 503 });
+  }
   if (!removed.committed) {
     const latest = await resolveImageManifest(context.env, bucket, access.teamId, sig);
     // Another delete already reached the desired final state. Treat it as an
     // idempotent success rather than forcing the coach through a conflict UI.
-    if (!latest.manifest) return authJson({ ok: true, sig, published: false, idempotent: true });
+    if (!latest.manifest) {
+      const blocked = await checkLegacyDiagramWrite(context, access.teamId, sig, null, seasonContext);
+      if (blocked) return blocked;
+      return authJson({ ok: true, sig, published: false, idempotent: true });
+    }
     return authJson({
       ok: false,
       error: "This diagram changed on another device. Refresh it before removing it.",
@@ -258,4 +334,21 @@ export async function onRequestDelete(context) {
     }, { status: 409 });
   }
   return authJson({ ok: true, sig, published: false, deletedVersion: current.manifest.version });
+}
+
+async function runDiagramMutation(context, operation) {
+  try {
+    return await operation(context);
+  } catch (error) {
+    if (!(error instanceof SeasonMediaError)) throw error;
+    return authJson({ ok: false, error: error.message, code: error.code }, { status: error.status });
+  }
+}
+
+export async function onRequestPut(context) {
+  return runDiagramMutation(context, putImage);
+}
+
+export async function onRequestDelete(context) {
+  return runDiagramMutation(context, deleteImage);
 }

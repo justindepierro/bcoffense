@@ -11,7 +11,8 @@ import {
   resolveSessionTeamId,
   teamClipManifestPrefix,
 } from "../_lib/team-context.js";
-import { readTeamClipManifest } from "../_lib/team-workspace.js";
+import { readLegacyTeamClipManifest, readTeamClipManifest } from "../_lib/team-workspace.js";
+import { listSeasonClipSigs, readSeasonMediaState } from "../_lib/season-media.js";
 
 const R2_PAGE_SIZE = 1000;
 const KV_PAGE_SIZE = 1000;
@@ -196,19 +197,20 @@ async function listManifestSigs(store, teamId, includeLegacy) {
   return { sigs: [...new Set(candidates)], truncated };
 }
 
-async function readManifests(store, env, teamId, sigs) {
+async function readManifests(store, env, teamId, sigs, retained = false) {
   const rows = [];
   let cursor = 0;
   async function worker() {
     while (cursor < sigs.length) {
       const sig = sigs[cursor++];
-      const resolved = await readTeamClipManifest(store, env, teamId, sig);
+      const resolved = await (retained ? readLegacyTeamClipManifest : readTeamClipManifest)(store, env, teamId, sig);
       const entries = Array.isArray(resolved.entries) ? resolved.entries : [];
       if (!entries.length) continue;
       rows.push({
         sig,
         kind: sig.startsWith("signals/") ? "signal" : "play",
         legacy: Boolean(resolved.legacy),
+        retained,
         clips: entries.map((entry) => ({
           id: String(entry?.id || ""),
           objectKey: String(entry?.r2key || (entry?.id ? `${LEGACY_CLIP_PREFIX}${entry.id}` : "")),
@@ -228,6 +230,7 @@ function publicManifest(row) {
     sig: row.sig,
     kind: row.kind,
     legacy: row.legacy,
+    retained: row.retained,
     clips: row.clips.map(({ objectKey: _objectKey, ...clip }) => clip),
   };
 }
@@ -255,7 +258,13 @@ export async function onRequestGet(context) {
       listR2(bucket, [clipPrefix, ...(includeLegacy ? [LEGACY_CLIP_PREFIX] : [])]),
       listManifestSigs(store, teamId, includeLegacy),
     ]);
-    const manifests = await readManifests(store, context.env, teamId, manifestList.sigs);
+    const state = await readSeasonMediaState(context.env, teamId);
+    const hasSeason = state.season_id !== null;
+    const manifests = await readManifests(store, context.env, teamId, manifestList.sigs, hasSeason);
+    if (hasSeason) {
+      manifests.push(...await readManifests(store, context.env, teamId,
+        await listSeasonClipSigs(context.env, teamId, state)));
+    }
     const diagrams = diagramList.objects.map((object) => {
       const key = String(object.key || "");
       const kind = classifyDiagramKey(key, diagramPrefix);
@@ -294,7 +303,8 @@ export async function onRequestGet(context) {
     return authJson({
       ok: true,
       generatedAt: new Date().toISOString(),
-      scope: { legacyIncluded: includeLegacy },
+      scope: { legacyIncluded: includeLegacy, legacyMediaRetained: hasSeason,
+        legacySnapshotComplete: false },
       diagrams: {
         objects: diagrams,
         counts: diagramCounts,
@@ -313,7 +323,8 @@ export async function onRequestGet(context) {
         truncated: clipList.truncated || manifestList.truncated,
       },
     });
-  } catch (_err) {
+  } catch (error) {
+    console.error("Cloud media inventory could not be read:", error);
     return authJson({ ok: false, error: "Cloud media inventory could not be read." }, { status: 502 });
   }
 }

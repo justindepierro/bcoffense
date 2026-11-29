@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -28,7 +31,7 @@ assert.match(workflow, /^permissions:\s*\n\s+contents:\s+read\s*$/m, "the workfl
 assert.match(workflow, /concurrency:\s*\n\s+group:\s+bcoffense-production-deploy\s*\n\s+cancel-in-progress:\s+false/, "production uploads are serialized without cancelling a live deployment");
 assert.match(deployJob, /needs:\s+verify/, "the protected deployment waits for the credential-free verification job");
 assert.match(deployJob, /environment:\s*\n\s+name:\s+production/, "the deployment job is protected by the GitHub production Environment");
-assert.doesNotMatch(verifyJob, /environment:|CLOUDFLARE_(?:ACCOUNT_ID|API_TOKEN)/, "the verification job cannot receive production environment credentials");
+assert.doesNotMatch(verifyJob, /environment:|CLOUDFLARE_(?:ACCOUNT_ID|API_TOKEN|MEDIA_WORKER_API_TOKEN)/, "the verification job cannot receive production environment credentials");
 assert.match(workflow, /uses:\s+actions\/checkout@[a-f0-9]{40}\s+#\s+v\d+\.\d+\.\d+[\s\S]*?fetch-depth:\s+0/, "checkout is pinned to an immutable release and preserves history for the exact-main guard");
 assert.match(workflow, /uses:\s+actions\/setup-node@[a-f0-9]{40}\s+#\s+v\d+\.\d+\.\d+[\s\S]*?node-version:\s+22/, "Node setup is pinned to an immutable release and uses the supported runtime");
 assert.doesNotMatch(workflow, /uses:\s+actions\/(?:checkout|setup-node)@v/, "the production workflow does not rely on mutable action tags");
@@ -39,7 +42,9 @@ assert.match(deployJob, /CLOUDFLARE_ACCOUNT_ID:\s*\$\{\{\s*secrets\.CLOUDFLARE_A
 assert.match(deployJob, /CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/, "the Cloudflare token is scoped to the protected deployment job");
 assert.match(deployJob, /if \[\[ -z "\$\{CLOUDFLARE_ACCOUNT_ID:-\}" \]\]; then/, "a missing production account ID fails before deployment");
 assert.match(deployJob, /if \[\[ -z "\$\{CLOUDFLARE_API_TOKEN:-\}" \]\]; then/, "a missing production token fails before deployment");
-assert.doesNotMatch(workflow, /(?:echo|printf)\b[^\n]*(?:\$\{CLOUDFLARE_API_TOKEN|\$CLOUDFLARE_API_TOKEN|\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN)/, "the workflow never writes the Cloudflare token to logs");
+assert.match(deployJob, /CLOUDFLARE_MEDIA_WORKER_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_MEDIA_WORKER_API_TOKEN\s*\}\}/, "the media Worker has its own protected credential");
+assert.match(deployJob, /if \[\[ -z "\$\{CLOUDFLARE_MEDIA_WORKER_API_TOKEN:-\}" \]\]; then/, "a missing media Worker token fails before deployment");
+assert.doesNotMatch(workflow, /(?:echo|printf)\b[^\n]*(?:\$\{CLOUDFLARE_(?:API_TOKEN|MEDIA_WORKER_API_TOKEN)|\$CLOUDFLARE_(?:API_TOKEN|MEDIA_WORKER_API_TOKEN)|\$\{\{\s*secrets\.CLOUDFLARE_(?:API_TOKEN|MEDIA_WORKER_API_TOKEN))/, "the workflow never writes Cloudflare tokens to logs");
 assert.match(deployJob, /run:\s+\.\/scripts\/deploy-cloudflare\.sh/, "the workflow delegates deployment to the canonical guarded script");
 assert.doesNotMatch(workflow, /wrangler\s+pages\s+deploy/, "the workflow does not bypass the guarded deployment script");
 
@@ -72,4 +77,121 @@ assert.match(qualityWorkflow, /run:\s+npm run release:quality/, "the PR/main qua
 assert.match(preflight, /--command "SELECT name FROM \$\{MIGRATIONS_TABLE\} ORDER BY id;"/, "the D1 preflight reads the migration ledger without applying migrations");
 assert.match(authRunbook, /AUTH_SESSION_SECRET\nAUTH_PRIMARY_TEAM_ID/, "the runbook lists every Pages secret the guarded deploy script requires");
 
-console.log("production deployment workflow contract: 39 assertions passed");
+const fixture = await mkdtemp(join(tmpdir(), "bcoffense-deploy-contract-"));
+try {
+  await mkdir(join(fixture, "scripts"));
+  await mkdir(join(fixture, "bin"));
+  const executable = (path, body) => writeFile(join(fixture, path), body, { mode: 0o700 });
+  await executable("scripts/deploy-cloudflare.sh", deployScript);
+  await executable("scripts/release-quality-gate.sh", `#!/usr/bin/env node
+const fs = require("node:fs");
+for (const name of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
+  "CLOUDFLARE_MEDIA_WORKER_API_TOKEN", "cloudflare_account_id",
+  "cloudflare_api_token", "media_worker_api_token"]) {
+  if (process.env[name]) throw new Error("Credential reached quality tests: " + name);
+}
+fs.appendFileSync(process.env.MOCK_LOG, "quality\\n");
+`);
+  await executable("scripts/cloudflare-preflight.sh", `#!/usr/bin/env node
+const fs = require("node:fs");
+if (process.env.CLOUDFLARE_API_TOKEN !== "test-only-pages-token") {
+  throw new Error("D1 preflight must use the Pages credential");
+}
+fs.appendFileSync(process.env.MOCK_LOG, "preflight\\n");
+`);
+  await executable("bin/git", `#!/usr/bin/env node
+const command = process.argv[2];
+if (command === "branch") console.log("main");
+else if (command === "rev-parse") console.log(process.env.MOCK_HEAD);
+else if (command === "log") console.log("feat: test release");
+else if (!["status", "fetch"].includes(command)) throw new Error("Unexpected git command");
+`);
+  await executable("bin/rsync", "#!/bin/sh\nexit 0\n");
+  await executable("bin/sleep", "#!/bin/sh\nexit 0\n");
+  await executable("bin/npx", `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+const record = (name) => fs.appendFileSync(process.env.MOCK_LOG, name + "\\n");
+if (args.includes("wrangler.media-health.toml")) {
+  if (process.env.MOCK_WORKER_AUTH === "token") {
+    if (process.env.CLOUDFLARE_API_TOKEN !== "test-only-worker-token" || args.includes("--profile")) {
+      throw new Error("Worker did not use its dedicated token");
+    }
+  } else if (process.env.CLOUDFLARE_API_TOKEN ||
+    args[args.indexOf("--profile") + 1] !== "bcoffense-media-health") {
+    throw new Error("Worker did not use its separate named login");
+  }
+  if (args.includes("deploy")) {
+    if (args[args.indexOf("--tag") + 1] !== process.env.MOCK_HEAD) {
+      throw new Error("Worker source tag is not the release commit");
+    }
+    record("worker-deploy");
+  } else if (args.includes("deployments")) {
+    console.log(JSON.stringify([
+      { created_on: "2020-01-01T00:00:00Z", versions: [{ version_id: "old-version", percentage: 100 }] },
+      { created_on: "2026-01-01T00:00:00Z", versions: [{ version_id: "current-version", percentage: 100 }] }
+    ]));
+  } else if (args.includes("versions")) {
+    if (args[args.indexOf("view") + 1] !== "current-version") throw new Error("Selected an old Worker deployment");
+    record("worker-verify");
+    console.log(JSON.stringify({
+      id: "current-version",
+      annotations: { "workers/tag": process.env.MOCK_WORKER_SOURCE }
+    }));
+  } else throw new Error("Unexpected Worker command");
+} else if (args.includes("pages")) {
+  if (process.env.CLOUDFLARE_API_TOKEN !== "test-only-pages-token" ||
+      process.env.CLOUDFLARE_MEDIA_WORKER_API_TOKEN) {
+    throw new Error("Pages did not retain its isolated credential");
+  }
+  if (args.includes("secret")) {
+    console.log("- AUTH_SESSION_SECRET:\\n- AUTH_PRIMARY_TEAM_ID:");
+  } else if (args.includes("deploy")) {
+    record("pages-deploy");
+  } else if (args.includes("deployment")) {
+    record("pages-verify");
+    console.log(JSON.stringify([{ Source: process.env.MOCK_HEAD.slice(0, 7) }]));
+  } else throw new Error("Unexpected Pages command");
+} else throw new Error("Unexpected Wrangler command");
+`);
+  const head = "1234567890abcdef1234567890abcdef12345678";
+  for (const scenario of ["token", "profile", "wrong-source"]) {
+    const log = join(fixture, `${scenario}.log`);
+    const env = {
+      PATH: `${join(fixture, "bin")}:${process.env.PATH}`,
+      HOME: fixture,
+      MOCK_LOG: log,
+      MOCK_HEAD: head,
+      MOCK_WORKER_AUTH: scenario === "profile" ? "profile" : "token",
+      MOCK_WORKER_SOURCE: scenario === "wrong-source" ? "older-commit" : head,
+      CLOUDFLARE_ACCOUNT_ID: "test-only-account",
+      CLOUDFLARE_API_TOKEN: "test-only-pages-token",
+      cloudflare_account_id: "inherited-export",
+      cloudflare_api_token: "inherited-export",
+      media_worker_api_token: "inherited-export",
+    };
+    if (scenario !== "profile") {
+      env.CLOUDFLARE_MEDIA_WORKER_API_TOKEN = "test-only-worker-token";
+    }
+    const result = spawnSync("bash", ["scripts/deploy-cloudflare.sh"], {
+      cwd: fixture, env, encoding: "utf8", timeout: 30_000,
+    });
+    assert.ifError(result.error);
+    const stages = (await readFile(log, "utf8")).trim().split("\n");
+    assert.deepEqual(stages.slice(0, 3), ["quality", "preflight", "worker-deploy"]);
+    if (scenario === "wrong-source") {
+      assert.notEqual(result.status, 0, "a mismatched Worker source blocks release");
+      assert(!stages.includes("pages-deploy"), "Pages cannot expose seasons before the matching Worker");
+      assert.match(result.stderr, /No Pages deployment was attempted/);
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(stages, ["quality", "preflight", "worker-deploy", "worker-verify", "pages-deploy", "pages-verify"]);
+      assert.match(result.stdout, /Verified media-health Worker source:/);
+      assert.match(result.stdout, /Verified Cloudflare production source:/);
+    }
+  }
+} finally {
+  await rm(fixture, { recursive: true, force: true });
+}
+
+console.log("production deployment workflow and media Worker guards passed");

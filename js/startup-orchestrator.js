@@ -56,10 +56,12 @@ const appStartup = (() => {
   }
 
   function shouldSuppressCloudAutoPush(key = "", reason = "") {
+    // A verified, explicit first play is not a startup backfill. It may queue
+    // after first paint, but never inside a critical restore.
     const suppress =
       criticalDepth > 0 ||
       !firstPaintReleased ||
-      _startupNow() < cloudSuppressUntil;
+      (_startupNow() < cloudSuppressUntil && !(key === "playbook" && reason === "first-season-play"));
     if (suppress) {
       _startupMark("cloud-autopush:suppressed", {
         key,

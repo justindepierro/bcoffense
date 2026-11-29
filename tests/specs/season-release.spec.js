@@ -1,0 +1,261 @@
+const { test, expect } = require("@playwright/test");
+const { readFileSync, readdirSync } = require("node:fs");
+const { createServer, request: httpRequest } = require("node:http");
+const { join } = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { DatabaseSync } = require("node:sqlite");
+const { dismissFirstUse } = require("./helpers");
+
+test.describe("new season release", () => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated loopback workspace.");
+
+  test("creates an empty season, preserves old tabs, imports selected plays, and uploads fresh media", async ({
+    browser, baseURL, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent,
+  }) => {
+    test.setTimeout(120000);
+    expect(new URL(baseURL).hostname).toBe("127.0.0.1");
+    const root = join(__dirname, "../..");
+    const load = (file) => import(pathToFileURL(join(root, file)).href);
+    const [auth, revisions, releases, seasons, workspace, clips, diagrams, clipIndex] = await Promise.all([
+      load("functions/_lib/auth.js"), load("functions/_lib/workspace-revisions.js"),
+      load("functions/_lib/player-release.js"), load("functions/workspace/seasons.js"),
+      load("functions/workspace/revision.js"), load("functions/clips/manifest.js"),
+      load("functions/images/file.js"), load("functions/clips/sigs.js"),
+    ]);
+    const db = new DatabaseSync(":memory:");
+    for (const name of readdirSync(join(root, "migrations")).filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort()) {
+      db.exec(readFileSync(join(root, "migrations", name), "utf8"));
+    }
+    db.exec("PRAGMA foreign_keys = ON; INSERT INTO teams(id, name) VALUES ('team-a', 'Team A')");
+    const DB = {
+      prepare(sql) {
+        return { bind(...values) { return {
+          sql, values,
+          async first() { return db.prepare(sql).get(...values) || null; },
+          async all() { return { success: true, results: db.prepare(sql).all(...values) }; },
+          async run() { return { success: true, meta: { changes: Number(db.prepare(sql).run(...values).changes) } }; },
+        }; } };
+      },
+      async batch(statements) {
+        db.exec("BEGIN");
+        try {
+          const result = statements.map(({ sql, values }) => ({
+            success: true, meta: { changes: Number(db.prepare(sql).run(...values).changes) },
+          }));
+          db.exec("COMMIT");
+          return result;
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      },
+    };
+    const objects = new Map();
+    const CLIPS = {
+      async get(key) { return objects.get(key) || null; },
+      async head(key) { return objects.get(key) || null; },
+      async put(key, value, options = {}) {
+        if (options.onlyIf?.get("If-None-Match") === "*" && objects.has(key)) return null;
+        const bytes = typeof value === "string" ? new TextEncoder().encode(value) : new Uint8Array(value);
+        const object = { size: bytes.byteLength, body: bytes, version: crypto.randomUUID(),
+          customMetadata: options.customMetadata || {}, httpMetadata: options.httpMetadata || {},
+          async text() { return new TextDecoder().decode(bytes); },
+          async arrayBuffer() { return bytes.slice().buffer; } };
+        objects.set(key, object);
+        return object;
+      },
+    };
+    const kv = new Map();
+    const env = { DB, CLIPS, AUTH_PRIMARY_TEAM_ID: "team-a", AUTH_SESSION_SECRET: "isolated-season-release-test",
+      SYNC_KV: {
+        async get(key, options) { const text = kv.get(key) ?? null; return options?.type === "json" && text ? JSON.parse(text) : text; },
+        async put(key, text) { kv.set(key, text); },
+        async list() { return { keys: [], list_complete: true }; },
+      } };
+    const cookies = {
+      admin: (await auth.createSessionCookie({ username: "admin", role: "admin" }, env)).split(";")[0],
+      coach: (await auth.createSessionCookie({ username: "coach", role: "coach" }, env)).split(";")[0],
+    };
+    const oldPlays = [
+      { id: "old", mediaId: "play:old", play: "Power", type: "Run", formation: "Trips", keyPlayerName1: "Former Player" },
+      { id: "leave", mediaId: "play:leave", play: "Counter", type: "Run", formation: "Doubles" },
+    ];
+    const oldWorkspace = { app: "BCOffense", playbook: JSON.stringify(oldPlays), teamName: JSON.stringify("Team A"),
+      teamRoster: JSON.stringify([{ id: "one", name: "Returning Player" }, { id: "two", name: "Former Player" }]) };
+    await revisions.commitWorkspaceAndPlayerRelease(env, CLIPS, {
+      teamId: "team-a", workspacePayload: JSON.stringify(oldWorkspace),
+      playerReleasePayload: releases.serializePlayerRelease(await releases.buildPlayerRelease(oldWorkspace, { teamId: "team-a" })).text,
+    });
+    const routes = {
+      "/workspace/seasons": { GET: seasons.onRequestGet, POST: seasons.onRequestPost },
+      "/workspace/revision": { GET: workspace.onRequestGet, PUT: workspace.onRequestPut },
+      "/clips/manifest": { GET: clips.onRequestGet, POST: clips.onRequestPost, DELETE: clips.onRequestDelete },
+      "/clips/sigs": { GET: clipIndex.onRequestGet },
+      "/images/file": { GET: diagrams.onRequestGet, PUT: diagrams.onRequestPut, DELETE: diagrams.onRequestDelete },
+    };
+    const requests = [];
+    const server = createServer(async (req, res) => {
+      const pathname = new URL(req.url, baseURL).pathname;
+      const role = req.headers["x-season-test-role"] === "coach" ? "coach" : "admin";
+      if (pathname === "/auth/me") {
+        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        res.end(JSON.stringify({ ok: true, user: { username: role, role, label: role, teamId: "team-a" } }));
+        return;
+      }
+      const handler = routes[pathname]?.[req.method];
+      if (handler) {
+        try {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const body = Buffer.concat(chunks);
+          const request = new Request(new URL(req.url, `http://${req.headers.host}`), {
+            method: req.method, headers: { ...req.headers, cookie: cookies[role] },
+            ...(body.length ? { body } : {}),
+          });
+          const response = await handler({ request, env });
+          requests.push({ path: pathname, method: req.method, status: response.status,
+            season: req.headers["x-bc-expected-workspace-season"] });
+          res.writeHead(response.status, Object.fromEntries(response.headers));
+          res.end(Buffer.from(await response.arrayBuffer()));
+        } catch (error) {
+          res.destroy(error);
+        }
+        return;
+      }
+      const upstream = httpRequest(`${baseURL}${req.url}`, { method: req.method, headers: req.headers }, (response) => {
+        res.writeHead(response.statusCode, response.headers);
+        response.pipe(res);
+      });
+      upstream.on("error", (error) => res.destroy(error));
+      req.pipe(upstream);
+    });
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    let context;
+    try {
+      context = await browser.browserType().launchPersistentContext("", {
+        baseURL: origin, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, serviceWorkers: "block",
+      });
+      await context.route(/https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) => route.fulfill({ status: 200, body: "" }));
+      const page = context.pages()[0] || await context.newPage();
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.goto(origin);
+      await expect.poll(() => page.evaluate(() => Array.isArray(plays) ? plays.length : -1)).toBe(2);
+      await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+      await dismissFirstUse(page);
+      await page.evaluate(async () => { await flushCloudAutoPush(); showUpload(); });
+      await page.getByRole("button", { name: "Create new season", exact: true }).click();
+      const form = page.getByRole("dialog", { name: "Create a new season" });
+      await form.getByLabel("Name for the season being archived").fill("Previous 2025");
+      await form.getByLabel("New season name").fill("Season 2026");
+      await form.getByRole("checkbox", { name: "Returning Player", exact: true }).check();
+      await form.getByRole("button", { name: "Review plan" }).click();
+      const review = page.getByRole("dialog", { name: "Review season plan" });
+      await expect(review).toContainText("Start with 0 plays and 1 of 2 roster players");
+      await review.getByRole("button", { name: "Create season", exact: true }).click();
+      const confirm = page.getByRole("dialog", { name: "Confirm new season" });
+      await confirm.getByRole("textbox").fill("Season 2026");
+      await confirm.getByRole("button", { name: "OK", exact: true }).click();
+      await expect(page).toHaveURL(/seasonId=/);
+      await page.waitForLoadState("domcontentloaded");
+      await page.waitForFunction(() => document.body.classList.contains("app-ready") && !document.body.classList.contains("app-booting"));
+      await expect.poll(() => page.evaluate(() => plays.length)).toBe(0);
+      await expect.poll(() => page.evaluate(() => storageManager.get(STORAGE_KEYS.TEAM_ROSTER, [])))
+        .toEqual([{ id: "one", name: "Returning Player" }]);
+      expect(db.prepare("SELECT COUNT(*) AS n FROM team_season_transitions").get().n).toBe(1);
+      await dismissFirstUse(page);
+
+      const coachContext = await browser.newContext({
+        baseURL: origin, viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, serviceWorkers: "block",
+        extraHTTPHeaders: { "X-Season-Test-Role": "coach" },
+      });
+      try {
+        await coachContext.route(/https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) => route.fulfill({ status: 200, body: "" }));
+        const coach = await coachContext.newPage();
+        coach.on("pageerror", (error) => errors.push(error.message));
+        await coach.goto(origin);
+        await expect(coach).toHaveURL(/seasonId=/);
+        await coach.waitForFunction(() => document.body.classList.contains("app-ready"));
+        expect(await coach.evaluate(() => _bootstrapIsConfirmedEmptySeason())).toBe(true);
+        await expect(coach.locator("#mainApp")).toBeVisible();
+        expect(await coach.evaluate(() => storageManager.getPlaybook())).toEqual([]);
+        expect(await coach.evaluate(() => storageManager.get(STORAGE_KEYS.TEAM_ROSTER, [])))
+          .toEqual([{ id: "one", name: "Returning Player" }]);
+      } finally {
+        await coachContext.close();
+      }
+
+      const stale = await context.newPage();
+      await stale.goto(`${origin}/offline.html`);
+      for (const file of ["utils", "lz-string.min", "workspace-scope", "workspace-tab-coordinator", "workspace-recovery-ledger", "storage"]) {
+        await stale.addScriptTag({ url: `${origin}/js/${file}.js` });
+      }
+      expect(await stale.evaluate(() => storageManager.getPlaybook())).toEqual(oldPlays);
+      expect(await stale.evaluate(() => storageManager.get(STORAGE_KEYS.TEAM_ROSTER, []))).toEqual([
+        { id: "one", name: "Returning Player" }, { id: "two", name: "Former Player" },
+      ]);
+      await stale.evaluate(async () => {
+        await storageManager.setPlaybook([{ id: "unsaved-old", play: "Old tab work" }]);
+        storageManager.set(STORAGE_KEYS.TEAM_ROSTER, [{ id: "old-only", name: "Old roster" }]);
+      });
+      expect(await page.evaluate(() => storageManager.getPlaybook())).toEqual([]);
+      expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.TEAM_ROSTER, []))).toEqual([{ id: "one", name: "Returning Player" }]);
+      await page.reload();
+      await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+      await expect.poll(() => page.evaluate(() => plays.length)).toBe(0);
+      await dismissFirstUse(page);
+      await page.evaluate(() => showUpload());
+      await page.getByRole("button", { name: "Import previous plays", exact: true }).click();
+      await page.getByRole("button", { name: "Previous 2025", exact: true }).click();
+      const importForm = page.getByRole("dialog", { name: "Import previous plays", exact: true });
+      await importForm.getByRole("checkbox", { name: /Power/ }).check();
+      await importForm.getByRole("button", { name: "Preview selected plays" }).click();
+      await page.getByRole("dialog", { name: "Import previous plays", exact: true })
+        .getByRole("button", { name: "Import plays", exact: true }).click();
+      await expect.poll(() => page.evaluate(() => plays.length)).toBe(1);
+      const imported = await page.evaluate(() => ({ ...plays[0] }));
+      expect(imported.id).not.toBe("old");
+      expect(imported.mediaId).not.toBe("play:old");
+      expect(imported.keyPlayerName1 || "").toBe("");
+      expect(imported.seasonImportOrigin.sourceId).toBe("old");
+
+      const uploaded = await page.evaluate(async () => {
+        const imageBytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+        const diagram = await playImages.pushRemote(plays[0], new Blob([imageBytes], { type: "image/png" }));
+        const video = await playClips.uploadPreparedWithRetryForSig(plays[0].mediaId,
+          { uploadFile: new Blob([new Uint8Array([1, 2, 3, 4])], { type: "video/mp4" }), uploadType: "video/mp4" }, "New season clip");
+        return { diagram, video, clips: await playClips.listForSig(plays[0].mediaId, { force: true }) };
+      });
+      expect(uploaded.diagram.ok, JSON.stringify(uploaded.diagram)).toBe(true);
+      expect(uploaded.diagram.queued, JSON.stringify(uploaded.diagram)).not.toBe(true);
+      expect(uploaded.video.ok, JSON.stringify(uploaded.video)).toBe(true);
+      expect(uploaded.video.queued, JSON.stringify(uploaded.video)).not.toBe(true);
+      expect(uploaded.clips).toHaveLength(1);
+      expect(requests.filter((request) => request.method === "PUT" && request.path === "/images/file")
+        .every((request) => request.status === 200 && Boolean(request.season))).toBe(true);
+      expect(await stale.evaluate(() => storageManager.getPlaybook())).toEqual([{ id: "unsaved-old", play: "Old tab work" }]);
+      if (!isMobile) {
+        const seasonUrl = page.url();
+        page.once("dialog", (dialog) => dialog.dismiss());
+        await page.evaluate(() => {
+          scriptDirty = true;
+          workspaceScope.enter(null);
+        });
+        await expect.poll(() => page.evaluate(() => workspaceScope.navigating)).toBe(false);
+        expect(page.url()).toBe(seasonUrl);
+        expect(await page.evaluate(() => { workspaceScope.assertWritable(); return plays.length; })).toBe(1);
+        await page.evaluate(() => { scriptDirty = false; });
+      }
+      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally {
+      if (context) await context.close();
+      await new Promise((resolve) => server.close(resolve));
+      db.close();
+    }
+  });
+});

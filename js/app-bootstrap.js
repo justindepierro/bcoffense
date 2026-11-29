@@ -1,6 +1,75 @@
 let mobileEmptyShellInitialized = false;
 let pendingRestoredStartupTab = "";
 let workspaceSurfaceReturnTab = "";
+let _bootstrapEmptySeason = null;
+
+function _bootstrapCurrentSeason() {
+  const user = window.getCurrentAuthUser?.();
+  if (!user?.teamId || !["admin", "coach", "assistant_coach"].includes(user.role)) return null;
+  const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, null, { throwOnError: true });
+  const origin = settings?.workspaceSeasonOrigin;
+  if (settings?.workspaceTeamId !== user.teamId || origin?.teamId !== user.teamId ||
+      !origin.seasonId || !/^[a-f0-9]{64}$/.test(settings.lastWorkspaceRevision)) return null;
+  if (user.role !== "admin" && !window.workspaceScope?.matches(origin)) return null;
+  return { teamId: user.teamId, seasonId: origin.seasonId, revision: settings.lastWorkspaceRevision,
+    session: _pbPlaybookWriteSession() };
+}
+
+function _bootstrapIsConfirmedEmptySeason(season = _bootstrapEmptySeason) {
+  if (!season) return false;
+  const current = _bootstrapCurrentSeason();
+  return current?.teamId === season.teamId && current.seasonId === season.seasonId &&
+    current.revision === season.revision && current.session === season.session;
+}
+
+async function _bootstrapCheckEmptySeason(season = _bootstrapEmptySeason) {
+  return _bootstrapIsConfirmedEmptySeason(season) && await storageManager.hasEditableSeasonCheckpoint(season) &&
+    _bootstrapIsConfirmedEmptySeason(season);
+}
+
+async function _bootstrapConfirmEmptySeason() {
+  const current = _bootstrapCurrentSeason();
+  _bootstrapEmptySeason = await _bootstrapCheckEmptySeason(current) ? current : null;
+  return Boolean(_bootstrapEmptySeason);
+}
+
+// Inactive startup preflight. It is not a substitute for gating the other
+// DOMContentLoaded handlers or for fencing older clients and other devices.
+async function _bootstrapCheckSeasonAdmission() {
+  const user = window.getCurrentAuthUser();
+  const generation = blockedArtifactReviewAuthGeneration;
+  const teamId = String(user?.teamId || "").trim();
+  const actorId = String(user?.d1UserId || user?.username || "").trim();
+  const role = String(user?.role || "");
+  const assertContext = () => {
+    const current = window.getCurrentAuthUser();
+    if (!user || !teamId || !actorId || !role || current !== user ||
+        String(current?.teamId || "").trim() !== teamId ||
+        String(current?.d1UserId || current?.username || "").trim() !== actorId ||
+        String(current?.role || "") !== role || blockedArtifactReviewAuthGeneration !== generation) {
+      throw new Error("The signed-in account changed during startup admission. Keep this device and sign in again.");
+    }
+  };
+  const assertLease = () => {
+    window.workspaceTabCoordinator.assertWorkspaceMutationReady();
+    window.workspaceTabCoordinator.assertNoBlockedWorkspaceWrites();
+  };
+  assertContext();
+  await window.workspaceTabCoordinator.startWorkspaceTabLease();
+  assertContext();
+  assertLease();
+  const hasRecovery = await storageManager.hasSeasonRecoveryRecords();
+  assertContext();
+  assertLease();
+  if (hasRecovery) {
+    const error = new Error("This device has season or editor recovery records that need review. Keep this device and do not replace its workspace.");
+    error.code = "BC_STARTUP_RECOVERY_REQUIRED";
+    throw error;
+  }
+  await window.workspaceTabCoordinator.revalidateWorkspaceTabLease();
+  assertContext();
+  assertLease();
+}
 
 function isRestorableWorkspaceSurfaceTab(tabName) {
   const tab = String(tabName || "").trim();
@@ -106,7 +175,7 @@ function isLocalWorkspacePreviewHost() {
 }
 
 function canReturnToEmptyWorkspaceShell() {
-  return isMobileStartupShell() || isLocalWorkspacePreviewHost();
+  return isMobileStartupShell() || isLocalWorkspacePreviewHost() || _bootstrapIsConfirmedEmptySeason();
 }
 
 function setWorkspaceSurface(surface, opts = {}) {
@@ -276,12 +345,8 @@ if (typeof window !== "undefined") {
   window.applyPendingRestoredStartupTab = applyPendingRestoredStartupTab;
 }
 
-function restoreStoredPlaybookSession(storedPlaybook) {
-  plays = storedPlaybook;
-  if (typeof ensurePlaybookPlayIds === "function") {
-    const changed = ensurePlaybookPlayIds(plays);
-    if (changed > 0) storageManager.setPlaybook(plays);
-  }
+async function restoreStoredPlaybookSession(storedPlaybook, hydrationContext) {
+  plays = await normalizeHydratedPlaybook(storedPlaybook, hydrationContext);
   // Backfill stable IDs on existing opponents (#34)
   if (typeof ensureOpponentIds === "function") {
     const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
@@ -378,6 +443,7 @@ function initTeamIdentityUi(runOptionalInit) {
 async function maybeShowFirstUseWalkthrough() {
   if (storageManager.get(STORAGE_KEYS.FIRST_USE_DISMISSED, false)) return;
   if (Array.isArray(plays) && plays.length > 0) return;
+  if (_bootstrapIsConfirmedEmptySeason()) return;
   // The local preview deliberately opens the blank Dashboard. Do not let the
   // production first-use import walkthrough move a localhost tester back to
   // the upload surface a moment later.

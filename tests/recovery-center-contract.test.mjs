@@ -28,6 +28,8 @@ assert.match(session, /cannot overwrite the current workspace/, "Recovery Center
 assert.match(session, /discardLegacyRecoveryCandidate/, "Recovery Center must support targeted discard.");
 assert.match(session, /discardAllLegacyRecoveryCandidates/, "Recovery Center must support bulk discard.");
 assert.match(cloudSync, /data-action="openRecoveryCenter"/, "Admin Recovery Tools must link to Recovery Center.");
+assert.match(session, /async function reviewBlockedEditorEvidence\(\)/, "Blocked editor copies must use the actor-scoped review flow.");
+assert.match(cloudSync, /data-action="reviewBlockedEditorEvidence"/, "Admin Recovery Tools must link to blocked editor review.");
 
 const scriptAutosave = getFunctionBody(scriptStorage, "scheduleScriptAutosave");
 assert.match(scriptAutosave, /discardDraftData\(STORAGE_KEYS\.SCRIPT_DRAFT/, "Script autosave retires a legacy recovery draft first.");

@@ -9,15 +9,13 @@
 import { authJson, getSessionFromRequest } from "../_lib/auth.js";
 import { getPrimaryTeamId, resolveSessionTeamId } from "../_lib/team-context.js";
 import { readTeamClipManifest, writeTeamClipManifest } from "../_lib/team-workspace.js";
+import { withLegacyClipWriter } from "../_lib/clip-legacy-writer.js";
+import { copyLegacyClip } from "../_lib/legacy-clip-copy.js";
 
 const LEGACY_PREFIX = "clips:signals/";
 const LEGACY_OBJECT_PREFIX = "clips/";
 const MAX_MIGRATIONS_PER_REQUEST = 8;
 const SAFE_ENTRY_ID = /^[a-z0-9_-]{1,160}$/i;
-
-function canonicalClipR2Key(teamId, id) {
-  return `media/teams/${encodeURIComponent(String(teamId || "").trim())}/clips/${encodeURIComponent(id)}`;
-}
 
 function isAdmin(session) {
   return String(session?.role || "") === "admin";
@@ -53,34 +51,15 @@ async function copyLegacyEntry(bucket, teamId, entry) {
   const id = cleanText(entry?.id, 160);
   const sourceKey = legacyEntrySourceKey(entry);
   if (!id || !sourceKey) throw new Error("Legacy signal clip entry is unsafe.");
-  const destinationKey = canonicalClipR2Key(teamId, id);
-  const source = await bucket.get(sourceKey);
-  if (!source?.body || !Number(source.size || 0)) throw new Error("Legacy signal bytes are unavailable.");
-
-  const existing = await bucket.head(destinationKey);
-  if (existing && Number(existing.size || 0) !== Number(source.size || 0)) {
-    throw new Error("Canonical signal destination does not match the verified legacy bytes.");
-  }
-  if (!existing) {
-    await bucket.put(destinationKey, source.body, {
-      httpMetadata: { contentType: source.httpMetadata?.contentType || cleanText(entry?.contentType, 160) || "video/mp4" },
-      customMetadata: {
-        migratedFrom: sourceKey,
-        legacyId: id,
-        kind: "signal-clip",
-      },
-    });
-  }
-  const verified = await bucket.head(destinationKey);
-  if (!verified || Number(verified.size || 0) !== Number(source.size || 0)) {
-    throw new Error("Canonical signal copy could not be verified.");
-  }
+  const copied = await copyLegacyClip(bucket, {
+    teamId, id, sourceKey, contentType: cleanText(entry?.contentType, 160), kind: "signal-clip",
+  });
   return {
     id,
-    r2key: destinationKey,
+    r2key: copied.r2key,
     label: cleanText(entry?.label, 120),
-    contentType: source.httpMetadata?.contentType || cleanText(entry?.contentType, 160) || "video/mp4",
-    size: Number(verified.size || 0),
+    contentType: copied.contentType,
+    size: copied.size,
     duration: Math.max(0, Number(entry?.duration || 0) || 0),
     uploadedAt: cleanText(entry?.uploadedAt, 80),
     uploadedBy: cleanText(entry?.uploadedBy, 160),
@@ -98,48 +77,57 @@ export async function onRequestPost(context) {
   }
   const store = context.env?.SYNC_KV;
   const bucket = context.env?.CLIPS;
-  if (!store || !bucket) return authJson({ ok: false, error: "Cloud media storage is not configured." }, { status: 503 });
+  if (!store || !bucket || !context.env?.DB) return authJson({ ok: false, error: "Cloud media storage is not configured." }, { status: 503 });
 
   try {
-    const sigs = await listLegacySignalSigs(store);
-    const migrated = [];
-    const skipped = [];
-    const failed = [];
-    for (const sig of sigs) {
-      if (migrated.length >= MAX_MIGRATIONS_PER_REQUEST) break;
-      const canonical = await readTeamClipManifest(store, context.env, teamId, sig);
-      // A canonical manifest (including a deletion tombstone) always wins and
-      // must never be overwritten by historic evidence.
-      if (!canonical.legacy) {
-        skipped.push(sig);
-        continue;
-      }
-      const legacyEntries = Array.isArray(canonical.entries) ? canonical.entries : [];
-      if (!legacyEntries.length) {
-        skipped.push(sig);
-        continue;
-      }
-      try {
-        const copied = [];
-        for (const entry of legacyEntries) copied.push(await copyLegacyEntry(bucket, teamId, entry));
-        await writeTeamClipManifest(store, teamId, sig, copied);
-        migrated.push(sig);
-      } catch (_err) {
-        // Keep the legacy manifest untouched and report only the stable signal
-        // key; raw error details can expose object topology unnecessarily.
-        failed.push(sig);
-      }
+    return await withLegacyClipWriter(context.env, teamId, "migrate-signal", (lease) =>
+      migrateLegacySignals(context.env, teamId, store, bucket, lease));
+  } catch (err) {
+    if (err?.code === "BC_CLIP_LEGACY_WRITE_FROZEN") {
+      return authJson({ ok: false, error: err.message, code: err.code }, { status: 409 });
     }
-    const remaining = sigs.filter((sig) => !migrated.includes(sig) && !skipped.includes(sig)).length;
-    return authJson({
-      ok: true,
-      migrated,
-      skipped: skipped.length,
-      failed,
-      remaining,
-      complete: remaining === 0,
-    });
-  } catch (_err) {
+    console.error("Legacy signal migration failed:", err);
     return authJson({ ok: false, error: "Legacy signal migration could not be completed." }, { status: 502 });
   }
+}
+
+async function migrateLegacySignals(env, teamId, store, bucket, lease) {
+  const sigs = await listLegacySignalSigs(store);
+  const migrated = [];
+  const skipped = [];
+  const failed = [];
+  for (const sig of sigs) {
+    if (migrated.length >= MAX_MIGRATIONS_PER_REQUEST) break;
+    const canonical = await readTeamClipManifest(store, env, teamId, sig);
+    // A canonical manifest (including a deletion tombstone) always wins and
+    // must never be overwritten by historic evidence.
+    if (!canonical.legacy) {
+      skipped.push(sig);
+      continue;
+    }
+    const legacyEntries = Array.isArray(canonical.entries) ? canonical.entries : [];
+    if (!legacyEntries.length) {
+      skipped.push(sig);
+      continue;
+    }
+    try {
+      const copied = [];
+      for (const entry of legacyEntries) copied.push(await copyLegacyEntry(bucket, teamId, entry));
+      await writeTeamClipManifest(store, teamId, sig, copied, lease);
+      migrated.push(sig);
+    } catch (_err) {
+      // Keep the legacy manifest untouched and report only the stable signal
+      // key; raw error details can expose object topology unnecessarily.
+      failed.push(sig);
+    }
+  }
+  const remaining = sigs.filter((sig) => !migrated.includes(sig) && !skipped.includes(sig)).length;
+  return authJson({
+    ok: true,
+    migrated,
+    skipped: skipped.length,
+    failed,
+    remaining,
+    complete: remaining === 0,
+  });
 }

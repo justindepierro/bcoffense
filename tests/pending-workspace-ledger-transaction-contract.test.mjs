@@ -1,16 +1,19 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { webcrypto } from "node:crypto";
+import vm from "node:vm";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const [storage, cloudSync] = await Promise.all([
+const [storage, cloudSync, recoveryLedger] = await Promise.all([
   readFile(new URL("js/storage.js", `file://${root}/`), "utf8"),
   readFile(new URL("js/cloud-sync.js", `file://${root}/`), "utf8"),
+  readFile(new URL("js/workspace-recovery-ledger.js", `file://${root}/`), "utf8"),
 ]);
 
 assert.match(
-  storage,
-  /const _WORKSPACE_SYNC_LEDGER_DB_NAME = "bcoffense-workspace-sync-ledger"[\s\S]*?const _WORKSPACE_SYNC_LEDGER_STORE = "pendingWorkspaceSync"/,
+  recoveryLedger,
+  /dbName: window\.workspaceScope\?\.databaseName\("bcoffense-workspace-sync-ledger"\)[\s\S]*?pendingStore: "pendingWorkspaceSync"/,
   "automatic team-sync intent has a dedicated device-only IndexedDB store",
 );
 assert.match(
@@ -25,7 +28,7 @@ assert.match(
 );
 assert.match(
   storage,
-  /clearPendingWorkspaceSyncLedger\(\) \{[\s\S]*?_clearWorkspaceSyncLedgerRecords\(\)/,
+  /clearPendingWorkspaceSyncLedger\(assertReady\) \{[\s\S]*?_clearWorkspaceSyncLedgerRecords\(assertReady\)/,
   "a full coach-device clear removes the device-only retry ledger as well",
 );
 
@@ -63,5 +66,796 @@ assert.match(
   /journalUnavailable[\s\S]*?Automatic team sync needs attention[\s\S]*?"error"/,
   "a journal failure is visible as attention-needed, never as a settled synced status",
 );
+
+function section(start, end) {
+  const first = cloudSync.indexOf(start);
+  const last = cloudSync.indexOf(end, first);
+  assert(first >= 0 && last > first, `missing section ${start}`);
+  return cloudSync.slice(first, last);
+}
+const runtime = vm.createContext({ crypto: webcrypto });
+const helpers = vm.runInContext(`
+  const CLOUD_AUTO_PUSH_KEYS = new Set(["playbook", "savedScripts"]);
+  const PENDING_WORKSPACE_SYNC_VERSION = 1;
+  const MAX_PENDING_WORKSPACE_SYNC_KEYS = 128;
+  ${section("  function normalizeWorkspaceSeasonOrigin", "  function getPendingWorkspaceSyncIntentTime")}
+  ${section("  function normalizeWorkspaceTeamId", "  function getWorkspaceAuthContext")}
+  ${section("  function _cloudCreateWorkspaceIntentId", "  function getPendingWorkspaceSyncLedgerTail")}
+  ({ normalizePendingWorkspaceSyncIntent, buildNextPendingWorkspaceSyncIntent, checkWorkspaceSeasonForPublish, checkWorkspaceRevisionForPublish })
+`, runtime);
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const initialSettings = {
+  lastWorkspaceRevision: "old-revision",
+  workspaceSeasonOrigin: { teamId: "team-a", seasonId: null },
+};
+let intent = plain(helpers.buildNextPendingWorkspaceSyncIntent(null, "team-a", "playbook", initialSettings));
+assert.match(intent.intentId, /^[0-9a-f]{32}$/);
+const originalIntentId = intent.intentId;
+assert.deepEqual(intent.seasonOrigin, { teamId: "team-a", seasonId: null }, "pre-season is distinct from an unknown origin");
+intent = plain(helpers.buildNextPendingWorkspaceSyncIntent(intent, "team-a", "savedScripts", initialSettings));
+assert.deepEqual(intent.seasonOrigin, { teamId: "team-a", seasonId: null }, "reload and further edits preserve the original identity");
+assert.equal(intent.seasonOriginConflict, false);
+assert.equal(intent.intentId, originalIntentId, "edits in the same journal lifetime retain their identity");
+assert.deepEqual(intent.keys, ["playbook", "savedScripts"]);
+const laterSettings = { workspaceSeasonOrigin: { teamId: "team-a", seasonId: "new-season" } };
+const mixed = plain(helpers.buildNextPendingWorkspaceSyncIntent(intent, "team-a", "playbook", laterSettings));
+assert.equal(mixed.seasonOriginConflict, true, "edits from a different season cannot be silently merged");
+assert.deepEqual(mixed.seasonOrigin, { teamId: "team-a", seasonId: null }, "a conflicting edit cannot replace the original identity");
+assert.equal(plain(helpers.normalizePendingWorkspaceSyncIntent(mixed)).seasonOriginConflict, true, "conflict survives a journal round trip");
+const legacy = { teamId: "team-a", keys: ["playbook"], generation: 1 };
+const upgraded = plain(helpers.buildNextPendingWorkspaceSyncIntent(legacy, "team-a", "savedScripts", laterSettings));
+assert.equal(upgraded.seasonOrigin, null, "an older untracked edit is not assigned the current season retroactively");
+const foreign = plain(helpers.buildNextPendingWorkspaceSyncIntent(null, "team-b", "playbook", laterSettings));
+assert.equal(foreign.seasonOrigin, null, "one team's workspace identity cannot be assigned to another");
+helpers.checkWorkspaceSeasonForPublish({ teamId: "team-a", seasonId: null }, { teamId: "team-a", seasonId: null });
+helpers.checkWorkspaceSeasonForPublish(null, { teamId: "team-a", seasonId: null });
+helpers.checkWorkspaceSeasonForPublish(null, null);
+for (const [origin, remote] of [
+  [{ teamId: "team-a", seasonId: null }, { teamId: "team-a", seasonId: "new-season" }],
+  [null, { teamId: "team-a", seasonId: "new-season" }],
+  [{ teamId: "team-a", seasonId: "old-season" }, null],
+  [{ teamId: "team-a", seasonId: "same" }, { teamId: "team-b", seasonId: "same" }],
+]) {
+  assert.throws(() => helpers.checkWorkspaceSeasonForPublish(origin, remote),
+    (error) => error.code === "BC_WORKSPACE_SEASON_ORIGIN_CONFLICT",
+    "a mismatched or unverified season cannot be rebased");
+}
+assert.match(cloudSync, /pendingIntentAtStart\?\.seasonOriginConflict[\s\S]*?workspacePendingReviewError\(pendingIntentAtStart\)/,
+  "a mixed-origin journal cannot be published");
+assert.match(cloudSync, /else if \(workspaceConflictNeedsReview\(err\)\)[\s\S]*?_cloudFailJob/,
+  "workspace conflicts require review instead of automatic retries");
+assert.match(cloudSync, /checkWorkspaceSeasonForPublish\([\s\S]*?remoteBeforePush\.seasonOrigin,[\s\S]*?rebaseCanonicalWorkspaceForAutoPush/,
+  "season identity is checked before any automatic rebase");
+assert.match(cloudSync, /async function applyCloudBackupImmediately[\s\S]*?saveCloudSyncSettingsObject\(\{ workspaceSeasonOrigin: null \}\)[\s\S]*?getCloudSyncSettings\(\)\.workspaceSeasonOrigin[\s\S]*?storageManager\.restoreAllData/,
+  "restore and rollback clear the old origin before replacing local data");
+const activeHead = { revision: "head", seasonOrigin: { teamId: "team-a", seasonId: "active" } };
+helpers.checkWorkspaceRevisionForPublish({ baseRevision: "head" }, activeHead);
+helpers.checkWorkspaceRevisionForPublish(null, activeHead, "head", false);
+helpers.checkWorkspaceRevisionForPublish({ baseRevision: "" }, { revision: "head", seasonOrigin: { teamId: "team-a", seasonId: null } });
+for (const [baseRevision, revision] of [["old", "head"], ["", "head"], ["head", ""]]) {
+  assert.throws(() => helpers.checkWorkspaceRevisionForPublish({ baseRevision }, { ...activeHead, revision }),
+    (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
+    "active-season pending edits with a changed or unknown base require review");
+}
+assert.throws(() => helpers.checkWorkspaceRevisionForPublish(null, activeHead, "", false),
+  (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW", "an unverified manual base requires review");
+assert.throws(() => helpers.checkWorkspaceRevisionForPublish(null, activeHead, "head", true),
+  (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW", "an unavailable journal blocks manual publish");
+
+let storedIntent = null;
+const ledgerRuntime = vm.createContext({
+  Date,
+  crypto: webcrypto,
+  getCurrentWorkspaceSyncTeamId: () => "team-a",
+  storageManager: {
+    async getPendingWorkspaceSyncLedger() { return storedIntent; },
+    async mutatePendingWorkspaceSyncLedger(_teamId, mutate) {
+      const next = mutate(storedIntent);
+      storedIntent = next;
+      return next;
+    },
+  },
+  ensurePendingWorkspaceSyncLedgerMigrated: async () => {},
+});
+const ledger = vm.runInContext(`
+  const CLOUD_AUTO_PUSH_KEYS = new Set(["playbook", "savedScripts"]);
+  const PENDING_WORKSPACE_SYNC_VERSION = 1;
+  const MAX_PENDING_WORKSPACE_SYNC_KEYS = 128;
+  const pendingWorkspaceSyncLedgerCache = new Map();
+  const pendingWorkspaceSyncLedgerMutationTails = new Map();
+  const pendingWorkspaceSyncLedgerErrors = new Map();
+  const pendingWorkspaceSyncUnjournaledErrors = new Map();
+  ${section("  function normalizeWorkspaceSeasonOrigin", "  function getPendingWorkspaceSyncIntentTime")}
+  ${section("  function normalizeWorkspaceTeamId", "  function getWorkspaceAuthContext")}
+  ${section("  function cachePendingWorkspaceSyncIntent", "  function getPendingWorkspaceSyncIntentForCurrentTeam")}
+  ${section("  async function clearPendingWorkspaceSyncIntentIfMatching", "  function getPendingWorkspaceSyncQueuedAt")}
+  ({
+    load: loadPendingWorkspaceSyncIntentForTeam,
+    mutate: queuePendingWorkspaceSyncLedgerMutation,
+    error: getPendingWorkspaceSyncLedgerError,
+    build: buildNextPendingWorkspaceSyncIntent,
+    clear: clearPendingWorkspaceSyncIntentIfMatching,
+    mark: markPendingWorkspaceSyncAttempt,
+    hold: markPendingWorkspaceSyncForReview,
+  })
+`, ledgerRuntime);
+for (const invalid of [
+  { teamId: "team-a", generation: 1, keys: [] },
+  { teamId: "team-b", generation: 1, keys: ["playbook"] },
+  { teamId: "team-a", generation: 1, keys: ["playbook", "futureField"] },
+  { teamId: "team-a", generation: 0, keys: ["playbook"] },
+  { teamId: "team-a", v: 2, generation: 1, keys: ["playbook"] },
+  { teamId: "team-a", intentId: "", generation: 1, keys: ["playbook"] },
+  { teamId: "team-a", intentId: 123, generation: 1, keys: ["playbook"] },
+  { teamId: "team-a", generation: 1, keys: ["playbook"], seasonOriginConflict: "true" },
+  { teamId: "team-a", generation: 1, keys: ["playbook"], reviewRequired: "true" },
+]) {
+  storedIntent = invalid;
+  await assert.rejects(ledger.load("team-a"), (error) => error.code === "BC_WORKSPACE_SYNC_LEDGER_INVALID");
+  assert(ledger.error("team-a"), "an invalid receipt remains visible as a journal error");
+  await assert.rejects(ledger.mutate("team-a", () => null), (error) => error.code === "BC_WORKSPACE_SYNC_LEDGER_INVALID");
+  assert.equal(storedIntent, invalid, "a clear must not discard an invalid receipt");
+  await assert.rejects(ledger.mutate("team-a", () => ({ teamId: "team-a", generation: 1, keys: ["playbook"] })),
+    (error) => error.code === "BC_WORKSPACE_SYNC_LEDGER_INVALID");
+  assert.equal(storedIntent, invalid, "a later edit must not replace an invalid receipt");
+}
+storedIntent = { teamId: "team-a", generation: 1, keys: ["playbook"] };
+const upgradedIntent = await ledger.load("team-a");
+assert.equal(upgradedIntent.generation, 1, "valid legacy journal records remain readable");
+assert.match(upgradedIntent.intentId, /^[0-9a-f]{32}$/, "legacy records are assigned a durable identity");
+assert.equal(storedIntent.intentId, upgradedIntent.intentId);
+assert.equal(ledger.error("team-a"), null);
+assert.equal(await ledger.clear({ teamId: "team-a", generation: 1, keys: ["playbook"] }), false,
+  "a legacy snapshot cannot clear an upgraded journal");
+assert.equal(await ledger.clear(upgradedIntent), true);
+assert.equal(storedIntent, null, "a valid record can still be cleared");
+storedIntent = ledger.build(null, "team-a", "savedScripts", initialSettings);
+assert.equal(storedIntent.generation, upgradedIntent.generation);
+assert.notEqual(storedIntent.intentId, upgradedIntent.intentId);
+const replacement = storedIntent;
+assert.equal(await ledger.clear(upgradedIntent), false,
+  "a delayed acknowledgement cannot clear a recreated generation");
+assert.equal(storedIntent.intentId, replacement.intentId);
+await ledger.mark(upgradedIntent);
+assert.equal(storedIntent.lastAttemptAt, "", "a delayed attempt cannot mark a recreated generation");
+assert.equal(await ledger.clear(replacement), true, "the current snapshot can be acknowledged");
+storedIntent = ledger.build(null, "team-a", "playbook", initialSettings);
+const beforeReview = structuredClone(storedIntent);
+const heldIntent = await ledger.hold("team-a");
+assert.equal(heldIntent.reviewRequired, true);
+assert.equal(heldIntent.generation, beforeReview.generation + 1);
+assert.equal(await ledger.clear(beforeReview), false, "an older acknowledgement cannot clear review work");
+assert.equal(await ledger.clear(heldIntent), false, "even an acknowledgement of the held generation cannot clear it");
+storedIntent = ledger.build(storedIntent, "team-a", "savedScripts", initialSettings);
+assert.equal(storedIntent.reviewRequired, true, "later edits preserve the durable review requirement");
+assert.equal((await ledger.hold("team-a")).generation, storedIntent.generation, "repeated review marking is idempotent");
+storedIntent = null;
+const emptyHold = await ledger.hold("team-a");
+assert.deepEqual(plain(emptyHold.keys), [], "a review-only record does not invent pending edits");
+assert.equal(emptyHold.reviewRequired, true);
+assert.match(emptyHold.intentId, /^[0-9a-f]{32}$/);
+assert.equal((await ledger.load("team-a")).intentId, emptyHold.intentId, "a review-only record survives reload");
+assert.equal(await ledger.clear(emptyHold), false, "an acknowledgement cannot clear a review-only record");
+const heldEdit = ledger.build(emptyHold, "team-a", "playbook", laterSettings);
+assert.equal(heldEdit.reviewRequired, true);
+assert.equal(heldEdit.seasonOrigin, null, "an edit cannot assign an unverified origin to the hold");
+assert.deepEqual(plain(heldEdit.keys), ["playbook"]);
+storedIntent = { teamId: "team-a", generation: 1, keys: ["playbook"] };
+ledgerRuntime.crypto = undefined;
+await assert.rejects(ledger.load("team-a"), /Secure random values/);
+assert.equal(storedIntent.intentId, undefined, "a failed identity upgrade preserves the legacy record");
+assert(ledger.error("team-a"), "identity generation failure remains visible");
+ledgerRuntime.crypto = webcrypto;
+assert.throws(() => ledger.build({ teamId: "team-a", generation: Number.MAX_SAFE_INTEGER, keys: ["playbook"] },
+  "team-a", "savedScripts", initialSettings), /generation is exhausted/);
+
+const network = vm.createContext({ Headers, encodeURIComponent, decodeURIComponent });
+const requests = [];
+network.workspaceFetchWithTimeout = async (_url, options) => {
+  requests.push(options);
+  if (options.method === "GET") {
+    return {
+      status: 304, ok: false,
+      headers: new Headers({
+        ETag: '"revision"',
+        "X-BC-Workspace-Season": encodeURIComponent(JSON.stringify("new-season")),
+        "X-BC-Workspace-Release": "release",
+      }),
+    };
+  }
+  return {
+    status: 409, ok: false,
+    json: async () => ({ error: "Season changed", code: "BC_WORKSPACE_SEASON_CONFLICT" }),
+    headers: new Headers(),
+  };
+};
+network.workspaceRequestId = () => "test-request";
+const request = vm.runInContext(`
+  ${section("  function normalizeWorkspaceSeasonOrigin", "  function normalizePendingWorkspaceSyncIntent")}
+  ${section("  function normalizeWorkspaceTeamId", "  function getWorkspaceAuthContext")}
+  ${section("  async function workspaceRevisionRequest", "  async function acquireCloudWorkspaceLease")}
+  workspaceRevisionRequest
+`, network);
+const revalidated = await request("GET", "", "", { ifNoneMatch: "revision", authContext: { teamId: "team-a" } });
+assert.deepEqual(plain(revalidated.seasonOrigin), { teamId: "team-a", seasonId: "new-season" },
+  "a 304 carries the current season even when the content revision is unchanged");
+assert.equal(revalidated.currentPlayerReleaseRevision, "release");
+await assert.rejects(request("PUT", "{}", "revision", {
+  authContext: { teamId: "team-a" },
+  seasonWrite: { seasonId: null, playerReleaseRevision: "release" },
+}), (error) => error.code === "BC_WORKSPACE_SEASON_ORIGIN_CONFLICT");
+assert.equal(JSON.parse(decodeURIComponent(requests[1].headers["X-BC-Expected-Workspace-Season"])), null);
+assert.equal(requests[1].headers["X-BC-Expected-Player-Release-Revision"], "release");
+
+const publishRuntime = vm.createContext({ window: {}, Blob });
+const pushCalls = [];
+const savedSettings = [];
+Object.assign(publishRuntime, {
+  getWorkspaceAuthContext: () => ({ teamId: "team-a" }),
+  assertWorkspaceAuthContext: () => {},
+  userCanPushCloudBackup: () => true,
+  setCloudSyncBusy: () => {},
+  buildCloudBackupPayload: async () => ({ app: "BCOffense" }),
+  acquireCloudWorkspaceLease: async () => null,
+  releaseCloudWorkspaceLease: () => {},
+  getCloudSyncSettings: () => ({
+    lastWorkspaceRevision: "same-hash",
+    workspaceSeasonOrigin: { teamId: "team-a", seasonId: "old-season" },
+  }),
+  fetchCanonicalWorkspace: async () => ({
+    notModified: true, revision: "same-hash", playerReleaseRevision: "release",
+    seasonOrigin: { teamId: "team-a", seasonId: "new-season" },
+  }),
+  getPayloadSize: (text) => text.length,
+  reducePayloadIfNeeded: async (backup, payloadText, payloadSize) => ({ backup, payloadText, payloadSize }),
+  workspaceRevisionRequest: async (...args) => { pushCalls.push(args); return { revision: "saved" }; },
+  getCloudBackupSummary: () => ({ itemCount: 1 }),
+  saveCloudSyncSettingsObject: (settings) => { savedSettings.push(settings); return {}; },
+  cloudAutoPushDirtyKeys: new Set(),
+});
+const push = vm.runInContext(`
+  ${section("  function normalizeWorkspaceSeasonOrigin", "  function normalizePendingWorkspaceSyncIntent")}
+  ${section("  function normalizeWorkspaceTeamId", "  function getWorkspaceAuthContext")}
+  ${section("  async function pushCloudBackupInternal", "  async function publishTeamWorkspace")}
+  pushCloudBackupInternal
+`, publishRuntime);
+const pushOpts = {
+  silent: true, auto: true, skipActivityLog: true,
+  assertReady: () => {},
+  pendingWorkspaceSyncIntent: { baseRevision: "same-hash", seasonOrigin: { teamId: "team-a", seasonId: "old-season" } },
+};
+await assert.rejects(push(pushOpts), (error) => error.code === "BC_WORKSPACE_SEASON_ORIGIN_CONFLICT",
+  "an equal workspace hash cannot hide a change of season");
+assert.equal(pushCalls.length, 0, "a stale device never sends its old payload");
+publishRuntime.fetchCanonicalWorkspace = async () => ({
+  notModified: true, revision: "newer-hash", playerReleaseRevision: "release",
+  seasonOrigin: { teamId: "team-a", seasonId: "old-season" },
+});
+await assert.rejects(push(pushOpts), (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
+  "a changed head requires review even when the shared device reports a 304");
+publishRuntime.fetchCanonicalWorkspace = async () => ({
+  backup: { app: "BCOffense" }, revision: "newer-hash", playerReleaseRevision: "release",
+  seasonOrigin: { teamId: "team-a", seasonId: "old-season" },
+});
+await assert.rejects(push(pushOpts), (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
+  "a changed head is rejected before the incoming workspace can be rebased");
+assert.equal(pushCalls.length, 0, "a mismatched base never sends a workspace");
+publishRuntime.fetchCanonicalWorkspace = async () => ({
+  notModified: true, revision: "same-hash", playerReleaseRevision: "release",
+  seasonOrigin: { teamId: "team-a", seasonId: "old-season" },
+});
+await assert.rejects(push({ ...pushOpts, pendingJournalUnavailable: true }),
+  (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW", "an unavailable journal cannot be bypassed");
+assert.equal(pushCalls.length, 0);
+await push(pushOpts);
+assert.equal(pushCalls.length, 1, "same-season work still publishes");
+assert.deepEqual(plain(pushCalls[0][3].seasonWrite), { seasonId: "old-season", playerReleaseRevision: "release" },
+  "the submitted season is the journal's origin and the submitted release is the observed head");
+assert.deepEqual(plain(savedSettings[0].workspaceSeasonOrigin), { teamId: "team-a", seasonId: "old-season" },
+  "a confirmed publish records the season of the locally published workspace");
+publishRuntime.getCloudSyncSettings = () => ({
+  lastWorkspaceRevision: "newer-hash",
+  workspaceSeasonOrigin: { teamId: "team-a", seasonId: null },
+});
+publishRuntime.fetchCanonicalWorkspace = async () => ({
+  notModified: true, revision: "newer-hash", playerReleaseRevision: "release",
+  seasonOrigin: { teamId: "team-a", seasonId: null },
+});
+await push({
+  ...pushOpts,
+  pendingWorkspaceSyncIntent: { baseRevision: "old-hash", seasonOrigin: { teamId: "team-a", seasonId: null } },
+});
+assert.equal(pushCalls.length, 2, "pre-season publishing still accepts an older recorded base");
+
+let manualPushOptions;
+const manualPublishRuntime = vm.createContext({
+  console: { warn() {}, error() {} },
+  window: {
+    workspaceSync: { withTeamWorkspaceWriteLock: async (operation) => operation() },
+    workspaceTabCoordinator: { trackWorkspaceWriter: async (operation) => operation(() => {}) },
+  },
+  getWorkspaceAuthContext: () => ({ teamId: "team-a" }),
+  isWorkspaceAuthContextCurrent: () => true,
+  isCloudAutoPushContextActive: () => false,
+  rememberWorkspaceReviewForSession: () => {},
+  normalizePendingWorkspaceSyncIntent: () => null,
+  getResumablePendingWorkspaceSyncIntent: () => null,
+  waitForPendingWorkspaceSyncLedger: async () => { throw new Error("journal unavailable"); },
+  _cloudQueueJob: () => "job",
+  _cloudStartJob: () => {},
+  _cloudFailJob: () => {},
+  pushCloudBackupInternal: async (options) => {
+    manualPushOptions = options;
+    const error = new Error("journal unavailable");
+    error.code = "BC_WORKSPACE_REVISION_REVIEW";
+    throw error;
+  },
+  workspaceConflictNeedsReview: (error) => error?.code === "BC_WORKSPACE_REVISION_REVIEW",
+  markPendingWorkspaceSyncForReview: async () => null,
+  recordPublishActivity: () => {},
+  getDirtyCloudKeyLabels: () => [],
+  cloudAutoPushDirtyKeys: new Set(),
+  updateCloudSyncModalStatus: () => {},
+});
+const manualPublish = vm.runInContext(`
+  ${section("  async function publishTeamWorkspace", "  async function pushCloudBackup")}
+  publishTeamWorkspace
+`, manualPublishRuntime);
+await assert.rejects(manualPublish({ silent: true, throwOnError: true }),
+  (error) => error.code === "BC_WORKSPACE_SYNC_LEDGER_UNAVAILABLE");
+assert.equal(manualPushOptions, undefined,
+  "manual publication never sends when a review hold cannot be checked");
+manualPushOptions = undefined;
+manualPublishRuntime.waitForPendingWorkspaceSyncLedger = async () => null;
+manualPublishRuntime.window.workspaceSync.withTeamWorkspaceWriteLock = async () => {
+  const error = new Error("locking unavailable");
+  error.code = "BC_WORKSPACE_LOCK_UNAVAILABLE";
+  throw error;
+};
+await assert.rejects(manualPublish({ silent: true, throwOnError: true }),
+  (error) => error.code === "BC_WORKSPACE_LOCK_UNAVAILABLE");
+assert.equal(manualPushOptions, undefined, "publication cannot build or send a workspace without coordination");
+
+let activeContext = { teamId: "team-a", role: "coach", user: { role: "coach" } };
+let settings = { workspaceTeamId: "team-a", workspaceSeasonOrigin: { teamId: "team-a", seasonId: null } };
+let pending = { teamId: "team-a", keys: ["playbook"], generation: 1, seasonOrigin: { teamId: "team-a", seasonId: null } };
+let ledgerError = false;
+let playbook = '["local play"]';
+let draft = { plays: ["draft play"] };
+let choice = "option1";
+let onChoice = () => {};
+let downloadBlob = null;
+let clicks = 0;
+const messages = [];
+const reviewRuntime = vm.createContext({
+  Blob,
+  Date,
+  console: { warn() {} },
+  STORAGE_KEYS: {
+    CLOUD_SYNC_SETTINGS: "settings", SCRIPT_DRAFT: "scriptDraft", WRISTBAND_DRAFT: "wristbandDraft",
+    CALLSHEET_DRAFT: "callsheetDraft", TENDENCIES_DRAFT: "tendenciesDraft",
+  },
+  storageManager: {
+    get(key, fallback, options) {
+      assert.equal(options.throwOnError, true);
+      if (key === "settings") return settings;
+      return key === "scriptDraft" ? draft : fallback;
+    },
+    async getAllData(options) {
+      assert.equal(options.requireReliableRead, true);
+      return { app: "BCOffense", exportDate: new Date().toISOString(), playbook };
+    },
+  },
+  waitForPendingWorkspaceSyncLedger: async () => {
+    if (ledgerError) throw new Error("ledger unavailable");
+    return pending;
+  },
+  buildCanonicalTeamWorkspace: (backup) => ({ ...backup }),
+  getWorkspaceAuthContext: () => activeContext,
+  getCurrentAuthUser: () => activeContext.user,
+  assertWorkspaceAuthContext: (context) => {
+    if (context !== activeContext) throw new Error("session changed");
+  },
+  userCanPushCloudBackup: () => ["admin", "coach", "assistant_coach"].includes(activeContext.role),
+  getDirtyCloudKeyLabels: (keys) => keys,
+  escapeHtml: (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+  escapeAttr: (value) => String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;"),
+  showChoice: async (message) => { messages.push(message); onChoice(); return choice; },
+  showModal: async (message) => { messages.push(message); },
+  showToast: (message) => { messages.push(message); },
+  URL: {
+    createObjectURL(blob) { downloadBlob = blob; return "blob:test"; },
+    revokeObjectURL() {},
+  },
+  document: {
+    createElement: () => ({ click() { clicks += 1; }, remove() {} }),
+    body: { appendChild() {} },
+  },
+  setTimeout() {},
+});
+const review = vm.runInContext(`
+  ${section("  function normalizeWorkspaceSeasonOrigin", "  function normalizePendingWorkspaceSyncIntent")}
+  ${section("  function normalizeWorkspaceTeamId", "  function getWorkspaceAuthContext")}
+  ${section("  async function _cloudCaptureLocalReview", "  async function applyCloudBackupImmediately")}
+  ({ capture: _cloudCaptureLocalReview, open: reviewLocalSeasonWork })
+`, reviewRuntime);
+let captured = plain(await review.capture(activeContext));
+assert.equal(captured.source.originStatus, "recorded");
+assert.equal(captured.source.seasonOrigin.seasonId, null, "pre-season remains distinct from an unknown origin");
+assert.deepEqual(captured.drafts.scriptDraft, draft);
+settings = { workspaceTeamId: "team-a", workspaceSeasonOrigin: { teamId: "team-b", seasonId: "old" } };
+captured = plain(await review.capture(activeContext));
+assert.equal(captured.source.originStatus, "unknown", "a foreign origin cannot be attributed to this team");
+settings = { workspaceTeamId: "team-b" };
+await assert.rejects(review.capture(activeContext), /belongs to another team/);
+settings = {};
+await assert.rejects(review.capture(activeContext), /team is unverified/,
+  "an unassigned shared-device cache cannot be exposed under the signed-in team");
+settings = { workspaceTeamId: "team-a", workspaceSeasonOrigin: { teamId: "team-a", seasonId: null } };
+ledgerError = true;
+captured = plain(await review.capture(activeContext));
+assert.equal(captured.source.originStatus, "unknown", "an unavailable journal cannot certify the origin");
+assert.equal(captured.source.journalAvailable, false);
+ledgerError = false;
+pending = { ...pending, seasonOriginConflict: true };
+captured = plain(await review.capture(activeContext));
+assert.equal(captured.source.originStatus, "unknown", "mixed-origin work is never labeled as one season");
+pending = { ...pending, seasonOriginConflict: false };
+settings = { workspaceTeamId: "team-a", workspaceSeasonOrigin: null };
+captured = plain(await review.capture(activeContext));
+assert.equal(captured.source.originStatus, "unknown", "a journal cannot retroactively identify an unverified local workspace");
+settings = { workspaceTeamId: "team-a", workspaceSeasonOrigin: { teamId: "team-a", seasonId: null } };
+await review.open();
+assert.equal(clicks, 1, "review explicitly downloads a local-only file");
+const reviewFile = JSON.parse(await downloadBlob.text());
+assert.equal(reviewFile.schema, "bcoffense.local-work-review/v1");
+assert.equal(reviewFile.workspace.playbook, playbook);
+assert.deepEqual(reviewFile.drafts.scriptDraft, draft);
+assert.equal(reviewFile.source.pendingIntent.generation, 1);
+assert.match(messages[0], /excludes unsaved screen edits, diagrams, videos, and upload queues/i);
+ledgerError = true;
+await review.open();
+assert.equal(clicks, 2, "a journal failure does not prevent an explicit local review download");
+const uncertainFile = JSON.parse(await downloadBlob.text());
+assert.equal(uncertainFile.source.journalAvailable, false);
+assert.equal(uncertainFile.source.originStatus, "unknown");
+assert.equal(uncertainFile.source.seasonOrigin, null);
+ledgerError = false;
+const getAllData = reviewRuntime.storageManager.getAllData;
+reviewRuntime.storageManager.getAllData = async () => { throw new Error("playbook read failed"); };
+await review.open();
+assert.equal(clicks, 2, "an unreadable playbook cannot be downloaded as a complete review file");
+assert.match(messages.at(-1), /playbook read failed/);
+reviewRuntime.storageManager.getAllData = getAllData;
+onChoice = () => { playbook = '["changed while reviewing"]'; };
+await review.open();
+assert.equal(clicks, 2, "work changed during review cannot download a stale snapshot");
+assert.match(messages.at(-1), /changed during review/);
+onChoice = () => { pending = { ...pending, generation: 2 }; };
+await review.open();
+assert.equal(clicks, 2, "a newer journal generation cannot download a stale snapshot");
+assert.match(messages.at(-1), /changed during review/);
+onChoice = () => { activeContext = { teamId: "team-b", role: "coach", user: { role: "coach" } }; };
+await review.open();
+assert.equal(clicks, 2, "an account switch cannot export the previous team's workspace");
+assert.match(messages.at(-1), /session changed/);
+activeContext = { teamId: "team-a", role: "player", user: { role: "player" } };
+await review.open();
+assert.equal(clicks, 2, "restricted users cannot export coach-local work");
+
+activeContext = { teamId: "team-a", role: "coach", user: { role: "coach" } };
+settings = { workspaceTeamId: "team-a" };
+const heldJob = {
+  id: "job-a", generation: "generation-a", kind: "clip", target: "play-a", state: "blocked",
+  originEvidence: { teamId: "team-a", seasonId: "old-season" },
+  blob: new Blob(["held bytes"], { type: "video/mp4" }),
+};
+let currentJob = heldJob;
+let offered = [];
+reviewRuntime.crypto = { randomUUID: () => "12345678-0000-4000-8000-000000000000" };
+reviewRuntime.window = {
+  mediaUploadOutbox: {
+    async list() {
+      return [
+        heldJob,
+        { ...heldJob, id: "foreign", originEvidence: { teamId: "team-b", seasonId: null } },
+        { ...heldJob, id: "unknown", originEvidence: null },
+      ];
+    },
+    async get() { return currentJob; },
+    sameOriginEvidence(a, b) {
+      return Boolean(a && b && typeof a.teamId === "string" && Object.hasOwn(a, "seasonId")
+        && a.teamId === b.teamId && a.seasonId === b.seasonId);
+    },
+  },
+};
+reviewRuntime.showListPicker = async (_message, items) => { offered = items; return "job-a"; };
+onChoice = () => {};
+choice = "option1";
+const openHeldMedia = vm.runInContext("reviewHeldLocalMedia", reviewRuntime);
+await openHeldMedia();
+assert.deepEqual(offered.map((item) => item.value), ["job-a"], "foreign and unknown-origin jobs are not exposed");
+assert.equal(clicks, 3, "held media is downloaded only after confirmation");
+assert.equal(await downloadBlob.text(), "held bytes");
+assert.match(messages.at(-2), /<video controls playsinline/, "a supported video is presented for visual review");
+assert.equal(heldJob.state, "blocked", "review does not remove or requeue the held media");
+reviewRuntime.window.mediaUploadOutbox.list = async () => Array.from({ length: 101 }, (_, index) => ({
+  ...heldJob, id: `job-${index}`, label: `Video ${index}`,
+}));
+currentJob = { ...heldJob, id: "job-100" };
+let pickerPage = 0;
+reviewRuntime.showListPicker = async (_message, items) => {
+  pickerPage += 1;
+  return pickerPage === 1 ? items.at(-1).value : items.find((item) => item.value === "job-100").value;
+};
+await openHeldMedia();
+assert.equal(pickerPage, 2, "held jobs beyond the first page remain accessible");
+assert.equal(clicks, 4);
+reviewRuntime.window.mediaUploadOutbox.list = async () => [heldJob];
+reviewRuntime.showListPicker = async () => "job-a";
+currentJob = { ...heldJob, generation: "new-generation" };
+await openHeldMedia();
+assert.equal(clicks, 4, "a replaced job cannot be downloaded using a stale selection");
+assert.match(messages.at(-1), /changed or is unavailable/);
+currentJob = heldJob;
+onChoice = () => { currentJob = { ...heldJob, state: "queued" }; };
+await openHeldMedia();
+assert.equal(clicks, 4, "a job changing state during preview cannot be downloaded as the selected job");
+assert.match(messages.at(-1), /changed or is unavailable/);
+currentJob = heldJob;
+onChoice = () => { activeContext = { teamId: "team-b", role: "coach", user: { role: "coach" } }; };
+await openHeldMedia();
+assert.equal(clicks, 4, "an account switch during confirmation cannot export media");
+assert.match(messages.at(-1), /session changed/);
+activeContext = { teamId: "team-a", role: "coach", user: { role: "coach" } };
+settings = { workspaceTeamId: "team-b" };
+onChoice = () => {};
+await openHeldMedia();
+assert.equal(clicks, 4, "a foreign device workspace cannot be reviewed");
+assert.match(messages.at(-1), /different or unverified/);
+
+let persisted = 0;
+let scheduled = 0;
+let queued = 0;
+const status = {};
+const states = [];
+const pauseRuntime = vm.createContext({
+  STORAGE_KEYS: { PLAYER_PUBLISH_STATUS: "publish" },
+  CLOUD_AUTO_PUSH_KEYS: new Set(["playbook", "publish"]),
+  CLOUD_AUTO_PUSH_MAX_RETRIES: 3,
+  CLOUD_AUTO_PUSH_DELAY_MS: 2500,
+  CLOUD_AUTO_PUSH_MAX_HOLD_MS: 30000,
+  CLOUD_AUTO_PUSH_CRITICAL_DELAY_MS: 1200,
+  document: { getElementById: () => status },
+  window: { setWorkspaceSyncStatus: (...args) => states.push(args) },
+  Date,
+  getCloudSyncSettings: () => ({}),
+  getWorkspaceAuthContext: () => ({ teamId: "team-a" }),
+  getPendingWorkspaceSyncLedgerError: () => null,
+  pendingWorkspaceSyncUnjournaledErrors: new Map(),
+  activateCloudAutoPushContext: () => true,
+  canAutoPushCloudBackup: () => true,
+  persistPendingWorkspaceSyncIntent: () => { persisted += 1; return { queuedAt: new Date().toISOString() }; },
+  _cloudQueueJob: () => { queued += 1; },
+  scheduleCloudAutoPushTimer: () => { scheduled += 1; },
+  getPendingWorkspaceSyncQueuedAt: () => Date.now(),
+});
+const pause = vm.runInContext(`
+  let cloudAutoPushSaving = false, cloudAutoPushPending = true, cloudAutoPushLastError = "Season changed";
+  let cloudAutoPushSeasonConflict = true, cloudAutoPushRetryCount = 1, cloudAutoPushServerUnavailableUntil = 0;
+  let cloudAutoPushSuppress = false, cloudAutoPushFirstQueuedAt = 0, cloudAutoPushCriticalTimer = null;
+  let cloudAutoPushContext = null, cloudAutoPushFlushPromise = null, cloudAutoPushFlushContext = null;
+  const cloudAutoPushDirtyKeys = new Set();
+  ${section("  function renderCloudSyncStatus()", "  function scheduleCloudAutoPushTimer(")}
+  ${section("  function queueCloudAutoPush(", "  async function flushCloudAutoPushInternal(")}
+  ({ queueCloudAutoPush, requestImmediateTeamPublish, flushCloudAutoPush,
+     resume() { cloudAutoPushSeasonConflict = false; } })
+`, pauseRuntime);
+assert.equal(pause.queueCloudAutoPush("playbook"), true);
+assert.equal(persisted, 1, "new edits are still journaled while a season conflict is paused");
+assert.equal(scheduled, 0, "new edits do not schedule repeated conflict requests");
+assert.equal(queued, 0, "the blocked job remains an error rather than becoming queued");
+assert.equal(status.textContent, "Workspace conflict — local work needs review.");
+assert.equal(states.at(-1)[1], "error", "the dock does not claim an automatic retry");
+assert.equal(pause.requestImmediateTeamPublish(), false);
+assert.equal(persisted, 2);
+assert.equal(await pause.flushCloudAutoPush(), false);
+assert.equal(scheduled, 0, "critical saves and flushes do not bypass the conflict pause");
+pause.resume();
+assert.equal(pause.queueCloudAutoPush("playbook"), true);
+assert.equal(scheduled, 1, "normal scheduling still works after the conflict is cleared");
+
+function createPublishRaceHarness() {
+  const control = {
+    journal: null,
+    publishes: [],
+    completedPlayers: 0,
+    active: true,
+    holdHydration: false,
+    holdClear: false,
+    resumeHydration: null,
+    resumeClear: null,
+    ledgerWaits: 0,
+    failLedgerWaitAt: 0,
+    warnings: [],
+  };
+  const context = { key: "team-a:coach", teamId: "team-a", user: { teamId: "team-a" } };
+  const testConsole = { warn: (...args) => control.warnings.push(args), error: (...args) => control.warnings.push(args) };
+  const sandbox = vm.createContext({
+    control, context, console: testConsole, Date, Set, Promise,
+    document: { addEventListener() {} },
+    window: { workspaceTabCoordinator: { trackWorkspaceWriter: async (operation) => operation(() => {}) } },
+  });
+  const api = vm.runInContext(`
+    const STORAGE_KEYS = { PLAYER_PUBLISH_STATUS: "publish" };
+    const CLOUD_AUTO_PUSH_KEYS = new Set(["playbook", "publish"]);
+    const CLOUD_AUTO_PUSH_DELAY_MS = 2500, CLOUD_AUTO_PUSH_MAX_HOLD_MS = 30000;
+    const CLOUD_AUTO_PUSH_CRITICAL_DELAY_MS = 1200, CLOUD_AUTO_PUSH_RETRY_MS = 60000;
+    const CLOUD_AUTO_PUSH_MAX_RETRIES = 3;
+    let cloudAutoPushSaving = false, cloudAutoPushPending = false, cloudAutoPushLastError = "";
+    let cloudAutoPushSeasonConflict = false, cloudAutoPushRetryCount = 0, cloudAutoPushServerUnavailableUntil = 0;
+    let cloudAutoPushSuppress = false, cloudAutoPushFirstQueuedAt = 0, cloudAutoPushCriticalTimer = null;
+    let cloudAutoPushTimer = null, cloudAutoPushContext = context;
+    let cloudAutoPushFlushPromise = null, cloudAutoPushFlushContext = null, cloudAutoPushDeferredContext = null;
+    const cloudAutoPushDirtyKeys = new Set();
+    window.completePlayerPublishJobs = () => { control.completedPlayers += 1; };
+    function shouldAutoPushCloudKey(key) { return CLOUD_AUTO_PUSH_KEYS.has(key); }
+    function getPendingWorkspaceSyncLedgerError() { return null; }
+    function getWorkspaceAuthContext() { return control.active ? context : null; }
+    function activateCloudAutoPushContext() { return control.active; }
+    function isCloudAutoPushContextActive() { return control.active; }
+    function canAutoPushCloudBackup() { return control.active; }
+    function renderCloudSyncStatus() {}
+    function _cloudQueueJob() { return "cloud:auto-push"; }
+    function _cloudStartJob() {}
+    function _cloudCompleteJob() {}
+    function _cloudFailJob() {}
+    function scheduleCloudAutoPushTimer() {}
+    function workspaceConflictNeedsReview() { return false; }
+    function getPendingWorkspaceSyncQueuedAt() { return Date.now(); }
+    function persistPendingWorkspaceSyncIntent(key) {
+      control.journal = { generation: (control.journal?.generation || 0) + 1, keys: [key] };
+      return control.journal;
+    }
+    async function hydratePendingWorkspaceSyncIntent() {
+      if (control.holdHydration) {
+        control.holdHydration = false;
+        await new Promise((resolve) => { control.resumeHydration = resolve; });
+      }
+      if (control.journal) cloudAutoPushPending = true;
+      return control.journal;
+    }
+    async function markPendingWorkspaceSyncAttempt() {}
+    function getResumablePendingWorkspaceSyncIntent() { return control.journal; }
+    async function clearPendingWorkspaceSyncIntentIfMatching(intent) {
+      if (control.holdClear) {
+        control.holdClear = false;
+        await new Promise((resolve) => { control.resumeClear = resolve; });
+      }
+      if (control.journal?.generation === intent.generation) control.journal = null;
+    }
+    async function waitForPendingWorkspaceSyncLedger() {
+      control.ledgerWaits += 1;
+      if (control.ledgerWaits === control.failLedgerWaitAt) throw new Error("journal unavailable");
+      return control.journal;
+    }
+    function getPlayerReleaseReceipt() { return { label: "Player release" }; }
+    function publishTeamWorkspace(opts) {
+      return new Promise((resolve, reject) => {
+        control.publishes.push({ generation: opts.pendingWorkspaceSyncIntent.generation, resolve, reject });
+      });
+    }
+    ${section("  function queueCloudAutoPush(", "  function hasCloudAutoPushWork()")}
+    ({ queueCloudAutoPush, requestImmediateTeamPublish, flushCloudAutoPush,
+       isPending() { return cloudAutoPushPending; } })
+  `, sandbox);
+  return { api, control };
+}
+
+async function waitFor(condition) {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    if (condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  assert.fail("Timed out waiting for the controlled publish step.");
+}
+
+{
+  const { api, control } = createPublishRaceHarness();
+  control.failLedgerWaitAt = 2;
+  api.queueCloudAutoPush("playbook");
+  const first = api.flushCloudAutoPush();
+  await waitFor(() => control.publishes.length === 1);
+  const handoff = api.requestImmediateTeamPublish("script", { awaitCompletion: true });
+  control.publishes[0].resolve({ release: { revision: "first" } });
+  assert.equal(await first, true);
+  assert.equal(await handoff, false, "an unreadable journal cannot confirm the later player handoff");
+  assert.equal(control.completedPlayers, 0);
+  assert.equal(control.publishes.length, 1);
+  assert.equal(control.journal.generation, 2, "journal verification failure preserves the pending intent");
+  assert.equal(control.warnings.length, 1, "journal verification failure is logged");
+}
+
+{
+  const { api, control } = createPublishRaceHarness();
+  api.queueCloudAutoPush("playbook");
+  const first = api.flushCloudAutoPush();
+  await waitFor(() => control.publishes.length === 1);
+  const handoff = api.requestImmediateTeamPublish("script", { awaitCompletion: true });
+  control.publishes[0].resolve({ release: { revision: "first" } });
+  assert.equal(await first, true);
+  await waitFor(() => control.publishes.length === 2);
+  control.publishes[1].reject(new Error("network unavailable"));
+  assert.equal(await handoff, false, "a failed follow-up cannot confirm the later player handoff");
+  assert.equal(control.completedPlayers, 0, "a failed follow-up cannot complete player receipts");
+  assert.equal(api.isPending(), true, "the failed follow-up remains pending");
+  assert.equal(control.journal.generation, 2, "the later journal survives for retry");
+}
+
+{
+  const { api, control } = createPublishRaceHarness();
+  api.queueCloudAutoPush("playbook");
+  const first = api.flushCloudAutoPush();
+  await waitFor(() => control.publishes.length === 1);
+  const handoff = api.requestImmediateTeamPublish("script", { awaitCompletion: true });
+  control.publishes[0].resolve({ release: { revision: "first" } });
+  assert.equal(await first, true, "the first snapshot finishes independently");
+  await waitFor(() => control.publishes.length === 2);
+  assert.equal(control.completedPlayers, 0, "the older snapshot cannot complete a newer player receipt");
+  assert.equal(control.publishes[1].generation, 2, "the player handoff publishes the later journal generation");
+  control.publishes[1].resolve({ release: { revision: "second" } });
+  assert.equal(await handoff, true, "the player handoff waits for its follow-up publish");
+  assert.equal(control.completedPlayers, 1, "player receipts complete only after the later snapshot");
+  assert.equal(control.journal, null, "the published follow-up clears its own journal");
+}
+
+{
+  const { api, control } = createPublishRaceHarness();
+  control.holdHydration = true;
+  api.queueCloudAutoPush("playbook");
+  const first = api.flushCloudAutoPush();
+  await waitFor(() => control.resumeHydration);
+  const handoff = api.requestImmediateTeamPublish("script", { awaitCompletion: true });
+  control.resumeHydration();
+  await waitFor(() => control.publishes.length === 1);
+  assert.equal(control.publishes[0].generation, 2, "the first snapshot can include an early handoff");
+  control.publishes[0].resolve({ release: { revision: "combined" } });
+  assert.equal(await first, true);
+  assert.equal(await handoff, true, "a handoff included in the first publish succeeds without a redundant publish");
+  assert.equal(control.publishes.length, 1);
+}
+
+{
+  const { api, control } = createPublishRaceHarness();
+  control.holdClear = true;
+  api.queueCloudAutoPush("playbook");
+  const first = api.flushCloudAutoPush();
+  await waitFor(() => control.publishes.length === 1);
+  control.publishes[0].resolve({ release: { revision: "first" } });
+  await waitFor(() => control.resumeClear);
+  const handoff = api.requestImmediateTeamPublish("script", { awaitCompletion: true });
+  control.resumeClear();
+  assert.equal(await first, true);
+  await waitFor(() => control.publishes.length === 2);
+  assert.equal(control.completedPlayers, 0, "a handoff queued during journal acknowledgement stays pending");
+  control.publishes[1].resolve({ release: { revision: "second" } });
+  assert.equal(await handoff, true);
+  assert.equal(control.completedPlayers, 1);
+}
+
+{
+  const { api, control } = createPublishRaceHarness();
+  api.queueCloudAutoPush("playbook");
+  const first = api.flushCloudAutoPush();
+  await waitFor(() => control.publishes.length === 1);
+  const handoff = api.requestImmediateTeamPublish("script", { awaitCompletion: true });
+  control.active = false;
+  control.publishes[0].resolve({ release: { revision: "first" } });
+  assert.equal(await first, false);
+  assert.equal(await handoff, false, "an account change prevents an old handoff from reporting success");
+  assert.equal(control.publishes.length, 1);
+  assert.equal(control.completedPlayers, 0);
+  assert.equal(control.journal.generation, 2, "the newer intent remains available for recovery");
+}
 
 console.log("pending workspace ledger transaction contract: all assertions passed");

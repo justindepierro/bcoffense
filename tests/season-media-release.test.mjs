@@ -1,0 +1,193 @@
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { createSessionCookie } from "../functions/_lib/auth.js";
+import { commitWorkspaceAndPlayerRelease, readCurrentWorkspacePointer } from "../functions/_lib/workspace-revisions.js";
+import { buildPlayerRelease, serializePlayerRelease } from "../functions/_lib/player-release.js";
+import { teamClipManifestKey } from "../functions/_lib/team-context.js";
+import { createSeasonTransition, onRequestPost as createPublicSeason } from "../functions/workspace/seasons.js";
+import { onRequestGet as listClips, onRequestPost as uploadClip, onRequestDelete as deleteClip } from "../functions/clips/manifest.js";
+import { onRequestPut as uploadDiagram, onRequestDelete as deleteDiagram } from "../functions/images/file.js";
+
+const db = new DatabaseSync(":memory:");
+const migrations = new URL("../migrations/", import.meta.url);
+for (const name of (await readdir(migrations)).filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort()) {
+  db.exec(await readFile(new URL(name, migrations), "utf8"));
+}
+db.exec("PRAGMA foreign_keys = ON; INSERT INTO teams(id, name) VALUES ('team', 'Team')");
+const DB = {
+  prepare(sql) {
+    return { bind(...values) { return {
+      sql, values,
+      async first() { return db.prepare(sql).get(...values) || null; },
+      async all() { return { success: true, results: db.prepare(sql).all(...values) }; },
+      async run() { return { success: true, meta: { changes: Number(db.prepare(sql).run(...values).changes) } }; },
+    }; } };
+  },
+  async batch(statements) {
+    db.exec("BEGIN");
+    try {
+      const results = statements.map(({ sql, values }) => ({
+        success: true, meta: { changes: Number(db.prepare(sql).run(...values).changes) },
+      }));
+      db.exec("COMMIT");
+      return results;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  },
+};
+const objects = new Map();
+let afterPut = null;
+const CLIPS = {
+  async head(key) { return objects.get(key) || null; },
+  async get(key) { return objects.get(key) || null; },
+  async put(key, body, options = {}) {
+    if (options.onlyIf?.get("If-None-Match") === "*" && objects.has(key)) return null;
+    const bytes = typeof body === "string" ? new TextEncoder().encode(body) : new Uint8Array(body);
+    const object = {
+      key, body: bytes, size: bytes.byteLength, version: crypto.randomUUID(),
+      customMetadata: options.customMetadata || {}, httpMetadata: options.httpMetadata || {},
+      async arrayBuffer() { return bytes.slice().buffer; },
+      async text() { return new TextDecoder().decode(bytes); },
+    };
+    objects.set(key, object);
+    if (afterPut) {
+      const hook = afterPut;
+      afterPut = null;
+      await hook();
+    }
+    return object;
+  },
+};
+const legacyKey = teamClipManifestKey("team", "play:new");
+const legacyVideo = "media/teams/team/clips/legacy";
+const kv = new Map([[legacyKey, JSON.stringify([{ id: "legacy", r2key: legacyVideo }])]]);
+objects.set(legacyVideo, { body: new Uint8Array([10]), size: 1 });
+let kvReads = 0;
+let kvWrites = 0;
+const env = {
+  DB, CLIPS, AUTH_PRIMARY_TEAM_ID: "team", AUTH_SESSION_SECRET: "isolated-season-media-release-secret",
+  SYNC_KV: {
+    async get(key, options) {
+      kvReads += 1;
+      const text = kv.get(key) ?? null;
+      return text && options?.type === "json" ? JSON.parse(text) : text;
+    },
+    async put(key, value) { kvWrites += 1; kv.set(key, value); },
+  },
+};
+const cookie = (await createSessionCookie({ username: "admin", role: "admin" }, env)).split(";")[0];
+const oldWorkspace = { app: "BCOffense", playbook: JSON.stringify([{ id: "old", mediaId: "play:old", play: "Power" }]),
+  teamRoster: JSON.stringify([{ id: "returning", name: "Returning Player" }]) };
+const initial = await commitWorkspaceAndPlayerRelease(env, CLIPS, {
+  teamId: "team", workspacePayload: JSON.stringify(oldWorkspace),
+  playerReleasePayload: serializePlayerRelease(await buildPlayerRelease(oldWorkspace, { teamId: "team" })).text,
+});
+const input = {
+  teamId: "team", actorId: null, actorSubject: "static:admin", transitionId: crypto.randomUUID(), expectedSeasonId: null,
+  expectedWorkspaceRevision: initial.workspace.revision, expectedPlayerReleaseRevision: initial.playerRelease.revision,
+  previousSeasonName: "Previous", nextSeasonName: "New", selectedPlayerIds: ["returning"],
+  mediaPolicy: "preserve-and-reattach",
+};
+
+db.exec("INSERT INTO team_clip_legacy_writers VALUES ('team', 'in-flight', 'upload', 1)");
+await assert.rejects(createSeasonTransition(env, input), /still in progress/);
+assert.equal(db.prepare("SELECT state FROM team_clip_legacy_write_controls").get().state, "open");
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM team_clip_catalogs").get().n, 0);
+assert.equal((await readCurrentWorkspacePointer(env, "team")).workspaceRevision, initial.workspace.revision);
+db.exec("DELETE FROM team_clip_legacy_writers");
+const { actorSubject: _actorSubject, ...publicInput } = input;
+const created = await createPublicSeason({ env, request: new Request("https://bcoffense.test/workspace/seasons", {
+  method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json",
+    "X-BC-Expected-Team": "team", "X-BC-Season-Workspace-Protocol": "season-v1" },
+  body: JSON.stringify({ ...publicInput, actorId: "admin" }),
+}) });
+assert.equal(created.status, 200, await created.clone().text());
+const transition = await created.json();
+assert.equal(transition.committed, true);
+assert.equal(db.prepare("SELECT state FROM team_clip_legacy_write_controls").get().state, "frozen");
+assert.equal(db.prepare("SELECT source_season_id FROM team_season_legacy_media_retention").get().source_season_id, transition.previousSeasonId);
+assert.equal(kvWrites, 0);
+assert.equal(objects.has(legacyVideo), true);
+assert.equal((await createSeasonTransition(env, input)).replayed, true);
+
+const workspace = { app: "BCOffense", playbook: JSON.stringify([{ id: "new", mediaId: "play:new", play: "Counter" }]),
+  signals: JSON.stringify([{ id: "formation:trips", componentType: "formation", compareKey: "trips", clipKey: "signals/formation/trips" }]) };
+const saved = await commitWorkspaceAndPlayerRelease(env, CLIPS, {
+  teamId: "team", expectedWorkspaceRevision: transition.workspace.revision,
+  seasonWrite: { expectedSeasonId: transition.nextSeasonId, expectedPlayerReleaseRevision: transition.playerRelease.revision },
+  workspacePayload: JSON.stringify(workspace),
+  playerReleasePayload: serializePlayerRelease(await buildPlayerRelease(workspace, { teamId: "team" })).text,
+});
+const headers = {
+  Cookie: cookie, "X-BC-Expected-Team": "team", "X-BC-Expected-Actor": "admin",
+  "X-BC-Expected-Workspace-Season": encodeURIComponent(JSON.stringify(transition.nextSeasonId)),
+  "X-BC-Expected-Workspace-Revision": saved.workspace.revision,
+};
+const request = (path, method = "GET", body, overrides = {}) => new Request(`https://bcoffense.test${path}`, {
+  method, headers: { ...headers, ...overrides }, ...(body ? { body } : {}),
+});
+const clipBody = new Uint8Array([1, 2, 3, 4]);
+const clipHeaders = { "Content-Type": "video/mp4", "X-BC-Idempotency-Key": "a".repeat(32) };
+const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1]);
+const list = () => listClips({ env, request: request("/clips/manifest?sig=play:new") });
+assert.deepEqual((await (await list()).json()).clips, [], "a new season never inherits the legacy KV association");
+assert.equal(kvReads, 0);
+
+const clip = await uploadClip({ env, request: request("/clips/manifest?sig=play:new", "POST", clipBody, clipHeaders) });
+assert.equal(clip.status, 200, await clip.clone().text());
+const uploadedClip = (await clip.json()).clip;
+assert.equal((await (await list()).json()).clips[0].id, uploadedClip.id);
+assert.equal(kvWrites, 0, "active-season uploads never modify retained legacy KV");
+const replay = await uploadClip({ env, request: request("/clips/manifest?sig=play:new", "POST", clipBody, clipHeaders) });
+assert.equal(replay.status, 200, await replay.clone().text());
+assert.equal((await replay.json()).idempotent, true);
+assert.equal((await uploadClip({ env, request: request("/clips/manifest?sig=play:new", "POST", clipBody, {
+  ...clipHeaders, "X-BC-Expected-Workspace-Season": encodeURIComponent("null"),
+}) })).status, 409);
+assert.equal((await uploadClip({ env, request: new Request("https://bcoffense.test/clips/manifest?sig=play:new", {
+  method: "POST", headers: { Cookie: cookie, ...clipHeaders }, body: clipBody,
+}) })).status, 428);
+assert.equal((await uploadClip({ env, request: request("/clips/manifest?sig=play:missing", "POST", clipBody, clipHeaders) })).status, 409);
+
+const diagram = await uploadDiagram({ env, request: request("/images/file?sig=play:new", "PUT", png, { "Content-Type": "image/png" }) });
+assert.equal(diagram.status, 200, await diagram.clone().text());
+const uploadedDiagram = await diagram.json();
+const diagramReplay = await uploadDiagram({ env, request: request("/images/file?sig=play:new", "PUT", png, { "Content-Type": "image/png" }) });
+assert.equal(diagramReplay.status, 200, await diagramReplay.clone().text());
+assert.equal((await diagramReplay.json()).idempotent, true);
+assert.equal((await deleteDiagram({ env, request: request("/images/file?sig=play:new", "DELETE", null, {
+  "X-BC-Expected-Version": uploadedDiagram.version,
+}) })).status, 200);
+assert.equal([...objects.values()].some((object) => object.customMetadata?.version === uploadedDiagram.version), true);
+
+const signal = await uploadClip({ env, request: request("/clips/manifest?sig=signals%2Fformation%2Ftrips", "POST", clipBody, {
+  ...clipHeaders, "X-BC-Idempotency-Key": "b".repeat(32),
+}) });
+assert.equal(signal.status, 200, await signal.clone().text());
+assert.equal((await deleteClip({ env, request: request(`/clips/manifest?sig=play:new&id=${uploadedClip.id}`, "DELETE") })).status, 200);
+assert.deepEqual((await (await list()).json()).clips, []);
+assert.equal(objects.has(`media/teams/team/clips/${uploadedClip.id}`), true, "removing a video retains its original bytes");
+
+let nextTransition;
+afterPut = async () => {
+  nextTransition = await createSeasonTransition(env, {
+    ...input, transitionId: crypto.randomUUID(), expectedSeasonId: transition.nextSeasonId,
+    expectedWorkspaceRevision: saved.workspace.revision, expectedPlayerReleaseRevision: saved.playerRelease.revision,
+    previousSeasonName: "New", nextSeasonName: "Next", selectedPlayerIds: [],
+  });
+};
+const raced = await uploadClip({ env, request: request("/clips/manifest?sig=play:new", "POST", clipBody, {
+  ...clipHeaders, "X-BC-Idempotency-Key": "c".repeat(32),
+}) });
+assert.equal(nextTransition.committed, true);
+assert.equal(raced.status, 409, "a season transition during R2 upload fences the D1 write");
+kv.set(legacyKey, JSON.stringify([{ id: "late-legacy", r2key: legacyVideo }]));
+assert.deepEqual((await (await list()).json()).clips, [], "a late old-deployment KV write cannot enter the new season");
+assert.equal(kvReads, 0);
+assert.equal(db.prepare("SELECT COUNT(*) AS n FROM team_season_legacy_media_retention").get().n, 1);
+assert.equal(db.prepare("PRAGMA foreign_key_check").all().length, 0);
+db.close();
+console.log("season media release: atomic legacy retention, normal uploads, idempotency, deletion retention, and transition races verified");

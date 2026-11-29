@@ -5,13 +5,14 @@ test.beforeEach(async ({ page }) => {
   await login(page, { role: "coach", username: "coach" });
   await dismissFirstUse(page);
   await goToTab(page, "playbook");
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     saveTeamRoster([
       { id: "p1", name: "Alex Smith", number: "1", primaryPosition: "RB" },
       { id: "p2", name: "Alex Smith", number: "2", primaryPosition: "WR" },
       { id: "p3", name: "<Player>", number: "3", primaryPosition: "QB" },
     ]);
     plays = [{ id: "play-1", formation: "Trips", play: "Power", keyPlayer1: "H", keyPlayerName1: "Former Player" }];
+    await storageManager.setPlaybook(plays);
     filteredPlays = plays.slice();
     openPlayEditor(0);
   });
@@ -47,6 +48,7 @@ test("unlinked names survive unrelated edits, but cleared names stay cleared", a
   expect(await page.evaluate(() => plays[0].keyPlayerName1)).toBe("Former Player");
   await page.locator("#pe-keyPlayerName1").selectOption({ label: "No player" });
   await page.locator("#playEditorOverlay [data-action='savePlayEditor']").click();
+  await expect(page.locator("#playEditorOverlay")).not.toBeVisible();
   expect(await page.evaluate(() => ({
     name: plays[0].keyPlayerName1, id: plays[0].keyPlayerRosterId1, position: plays[0].keyPlayer1,
   }))).toEqual({ name: "", id: "", position: "H" });
@@ -96,4 +98,688 @@ test("a new play stores roster identity and variants keep inherited key players 
   await page.locator("[data-personnel-variant-id='alt']").click();
   await expect(page.locator("#pe-keyPlayerName1")).toBeDisabled();
   await expect(page.locator("#pe-keyPlayer1")).toBeDisabled();
+});
+
+test("the editor waits for a confirmed save before closing", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.locator("#pe-play").fill("Confirmed Call");
+  await page.evaluate(() => {
+    const original = storageManager.setPlaybook;
+    storageManager.setPlaybook = (data, options) => new Promise((resolve, reject) => {
+      window.finishEditorSave = () => original.call(storageManager, data, options).then(resolve, reject);
+    });
+    window.editorSave = savePlayEditor();
+  });
+  await page.waitForFunction(() => typeof window.finishEditorSave === "function");
+  expect(await page.evaluate(() => document.getElementById("playEditorBody").inert)).toBe(true);
+  await page.evaluate(() => closePlayEditor());
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await page.evaluate(() => window.finishEditorSave());
+  expect(await page.evaluate(() => window.editorSave)).toBe(true);
+  await expect(page.locator("#playEditorOverlay")).not.toBeVisible();
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Confirmed Call");
+});
+
+test("a pending real playbook save blocks a protected operation", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(() => workspaceSync.startWorkspaceTabLease());
+  await page.locator("#pe-play").fill("Coordinated Call");
+  await page.evaluate(() => {
+    const original = window._idbSetPlaybookIfUnchanged;
+    window._idbSetPlaybookIfUnchanged = (...args) => new Promise((resolve, reject) => {
+      window.finishTrackedSave = () => original(...args).then(resolve, reject);
+    });
+    window.editorSave = savePlayEditor();
+  });
+  await page.waitForFunction(() => typeof window.finishTrackedSave === "function");
+  expect(await page.evaluate(async () => {
+    try {
+      await workspaceSync.withSingleWorkspaceTab(() => { window.protectedRan = true; });
+    } catch (error) {
+      return { code: error.code, retryable: error.retryable, ran: Boolean(window.protectedRan) };
+    }
+  })).toEqual({ code: "BC_TAB_WRITES_PENDING", retryable: true, ran: false });
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await page.evaluate(() => window.finishTrackedSave());
+  expect(await page.evaluate(() => window.editorSave)).toBe(true);
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Coordinated Call");
+  expect(await page.evaluate(() => workspaceSync.withSingleWorkspaceTab(() => "ready"))).toBe("ready");
+});
+
+test("the entire editor save blocks protected work before the storage write starts", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(async () => {
+    await workspaceSync.startWorkspaceTabLease();
+    const original = storageManager.setPlaybook;
+    storageManager.setPlaybook = (data, options) => new Promise((resolve, reject) => {
+      window.finishEditorSave = () => original.call(storageManager, data, options).then(resolve, reject);
+    });
+    window.editorSave = savePlayEditor();
+  });
+  await page.waitForFunction(() => typeof window.finishEditorSave === "function");
+  expect(await page.evaluate(async () => {
+    try { await workspaceSync.withSingleWorkspaceTab(() => "unexpected"); }
+    catch (error) { return error.code; }
+  })).toBe("BC_TAB_WRITES_PENDING");
+  await page.evaluate(() => window.finishEditorSave());
+  expect(await page.evaluate(() => window.editorSave)).toBe(true);
+  expect(await page.evaluate(() => workspaceSync.withSingleWorkspaceTab(() => "ready"))).toBe("ready");
+});
+
+test("admission does not interrupt a save that still needs its nested storage write", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(() => {
+    const original = storageManager.setPlaybook;
+    storageManager.setPlaybook = (data, options) => new Promise((resolve, reject) => {
+      window.finishEditorSave = () => original.call(storageManager, data, options).then(resolve, reject);
+    });
+    window.editorSave = savePlayEditor();
+  });
+  await page.waitForFunction(() => typeof window.finishEditorSave === "function");
+  expect(await page.evaluate(async () => {
+    try { await workspaceSync.startWorkspaceTabLease(); }
+    catch (error) { return error.code; }
+  })).toBe("BC_TAB_WRITES_PENDING");
+  await page.evaluate(() => window.finishEditorSave());
+  expect(await page.evaluate(() => window.editorSave)).toBe(true);
+  await page.evaluate(() => workspaceSync.startWorkspaceTabLease());
+  expect(await page.evaluate(() => workspaceSync.withSingleWorkspaceTab(() => "ready"))).toBe("ready");
+});
+
+test("a pending delete confirmation blocks protected work and cancellation keeps the play", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(async () => {
+    await workspaceSync.startWorkspaceTabLease();
+    showConfirm = () => new Promise((resolve) => { window.finishDeleteConfirm = resolve; });
+    window.editorDelete = deletePlayFromEditor();
+  });
+  await page.waitForFunction(() => typeof window.finishDeleteConfirm === "function");
+  expect(await page.evaluate(async () => {
+    try { await workspaceSync.withSingleWorkspaceTab(() => "unexpected"); }
+    catch (error) { return error.code; }
+  })).toBe("BC_TAB_WRITES_PENDING");
+  await page.evaluate(async () => { window.finishDeleteConfirm(false); await window.editorDelete; });
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Power");
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  expect(await page.evaluate(() => workspaceSync.withSingleWorkspaceTab(() => "ready"))).toBe("ready");
+});
+
+test("new-play media attachment remains tracked after the editor closes", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(async () => {
+    await workspaceSync.startWorkspaceTabLease();
+    closePlayEditor();
+    addNewPlay();
+    _pendingPlayEditorClips = [{ file: new Blob(["video"]), label: "Clip", originEvidence: null }];
+    window.playClips.upload = () => new Promise((resolve) => { window.finishClipUpload = resolve; });
+  });
+  await page.locator("#pe-play").fill("Play with media");
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+  await expect(page.locator("#playEditorOverlay")).not.toBeVisible();
+  await page.waitForFunction(() => typeof window.finishClipUpload === "function");
+  expect(await page.evaluate(async () => {
+    try { await workspaceSync.withSingleWorkspaceTab(() => "unexpected"); }
+    catch (error) { return error.code; }
+  })).toBe("BC_TAB_WRITES_PENDING");
+  await page.evaluate(() => window.finishClipUpload({ ok: true }));
+  await expect.poll(() => page.evaluate(async () => {
+    try { return await workspaceSync.withSingleWorkspaceTab(() => "ready"); }
+    catch (error) { return error.code; }
+  })).toBe("ready");
+});
+
+test("new-play media does not report success when its tab lock is lost", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated same-origin tabs.");
+  await page.evaluate(async () => {
+    await workspaceSync.startWorkspaceTabLease();
+    closePlayEditor();
+    addNewPlay();
+    _pendingPlayEditorClips = [{ file: new Blob(["video"]), label: "Clip", originEvidence: null }];
+    window.playClips.upload = () => new Promise((resolve) => { window.finishClipUpload = resolve; });
+    document.addEventListener("workspace-tab-lease-lost", () => { window.tabLockLost = true; });
+  });
+  await page.locator("#pe-play").fill("Play with media");
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+  const sibling = await page.context().newPage();
+  try {
+    await sibling.goto("/offline.html");
+    await sibling.evaluate(() => navigator.locks.request(
+      "bcoffense-workspace-tab-lifetime-v1", { steal: true }, () => {},
+    ));
+    await page.waitForFunction(() => window.tabLockLost);
+    await page.evaluate(() => window.finishClipUpload({ ok: true }));
+    await expect(page.locator(".toast-warning")).toContainText("Media attachment could not be confirmed");
+    await expect(page.locator(".toast-success").filter({ hasText: "Media attached to new play" })).toHaveCount(0);
+  } finally {
+    await sibling.close();
+  }
+});
+
+test("the editor keeps its changes when a protected operation is active", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(async () => {
+    await workspaceSync.startWorkspaceTabLease();
+    window.protectedOperation = workspaceSync.withSingleWorkspaceTab(async () => {
+      window.protectedStarted = true;
+      await new Promise((resolve) => { window.finishProtected = resolve; });
+    });
+  });
+  await page.waitForFunction(() => window.protectedStarted);
+  await page.locator("#pe-play").fill("Retained Call");
+  expect(await page.evaluate(() => savePlayEditor())).toBe(false);
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator("#pe-play")).toHaveValue("Retained Call");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Power");
+  await page.evaluate(async () => { window.finishProtected(); await window.protectedOperation; });
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Retained Call");
+});
+
+test("the editor retains its work and reports an uncertain save after lock loss", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated same-origin tabs.");
+  await page.evaluate(() => workspaceSync.startWorkspaceTabLease());
+  await page.locator("#pe-play").fill("Save after lock loss");
+  await page.evaluate(() => {
+    const original = window._idbSetPlaybookIfUnchanged;
+    window._idbSetPlaybookIfUnchanged = (...args) => new Promise((resolve, reject) => {
+      window.finishTrackedSave = () => original(...args).then(resolve, reject);
+    });
+    document.addEventListener("workspace-tab-lease-lost", () => { window.tabLockLost = true; });
+    window.editorSave = savePlayEditor();
+  });
+  await page.waitForFunction(() => typeof window.finishTrackedSave === "function");
+  const sibling = await page.context().newPage();
+  try {
+    await sibling.goto("/offline.html");
+    await sibling.evaluate(() => navigator.locks.request(
+      "bcoffense-workspace-tab-lifetime-v1", { steal: true }, () => {},
+    ));
+    await page.waitForFunction(() => window.tabLockLost);
+    await page.evaluate(() => window.finishTrackedSave());
+    expect(await page.evaluate(() => window.editorSave)).toBe(false);
+    await expect(page.locator("#playEditorOverlay")).toBeVisible();
+    await expect(page.locator("#pe-play")).toHaveValue("Save after lock loss");
+    await expect(page.locator(".toast-error")).toContainText("The save may have completed");
+    expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Power");
+    expect(await page.evaluate(() => plays[0].play)).toBe("Power");
+  } finally {
+    await sibling.close();
+  }
+});
+
+test("the editor reports an uncertain committed save without starting later sync work", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated same-origin tabs.");
+  await page.evaluate(() => workspaceSync.startWorkspaceTabLease());
+  await page.locator("#pe-play").fill("Committed call");
+  await page.evaluate(() => {
+    const original = window._idbSetPlaybookIfUnchanged;
+    window._idbSetPlaybookIfUnchanged = async (...args) => {
+      await original(...args);
+      await new Promise((resolve) => { window.finishCommittedSave = resolve; });
+    };
+    window.syncRequests = 0;
+    window.queueCloudAutoPush = () => { window.syncRequests++; };
+    document.addEventListener("workspace-tab-lease-lost", () => { window.tabLockLost = true; });
+    window.editorSave = savePlayEditor();
+  });
+  await page.waitForFunction(() => typeof window.finishCommittedSave === "function");
+  const sibling = await page.context().newPage();
+  try {
+    await sibling.goto("/offline.html");
+    await sibling.evaluate(() => navigator.locks.request(
+      "bcoffense-workspace-tab-lifetime-v1", { steal: true }, () => {},
+    ));
+    await page.waitForFunction(() => window.tabLockLost);
+    await page.evaluate(() => window.finishCommittedSave());
+    expect(await page.evaluate(() => window.editorSave)).toBe(false);
+    await expect(page.locator(".toast-error")).toContainText("The save may have completed");
+    expect(await page.evaluate(async () => ({
+      stored: (await storageManager.getPlaybook())[0].play,
+      local: plays[0].play,
+      syncRequests: window.syncRequests,
+    }))).toEqual({ stored: "Committed call", local: "Power", syncRequests: 0 });
+    await expect(page.locator("#pe-play")).toHaveValue("Committed call");
+  } finally { await sibling.close(); }
+});
+
+test("a failed new-play save keeps the editor and can be retried without a duplicate", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(() => { closePlayEditor(); addNewPlay(); });
+  await page.locator("#pe-play").fill("Retry Call");
+  const failed = await page.evaluate(async () => {
+    const original = storageManager.setPlaybook;
+    storageManager.setPlaybook = async () => false;
+    try { return await savePlayEditor(); }
+    finally { storageManager.setPlaybook = original; }
+  });
+  expect(failed).toBe(false);
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator("#pe-play")).toHaveValue("Retry Call");
+  await expect(page.locator(".toast-error")).toContainText("Could not confirm the playbook was saved");
+  expect(await page.evaluate(() => plays.length)).toBe(1);
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+  expect(await page.evaluate(() => plays.filter((play) => play.play === "Retry Call").length)).toBe(1);
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook()).filter((play) => play.play === "Retry Call").length)).toBe(1);
+});
+
+test("a failed pending save does not restore an older draft over newer edits", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.locator("#pe-play").fill("First edit");
+  await page.evaluate(() => {
+    storageManager.setPlaybook = () => new Promise((resolve) => { window.finishEditorSave = () => resolve(false); });
+    window.editorSave = savePlayEditor();
+  });
+  await page.waitForFunction(() => typeof window.finishEditorSave === "function");
+  await page.evaluate(() => {
+    document.getElementById("pe-play").value = "Newer edit";
+    document.getElementById("pe-keyPlayerName1").value = "roster:p2";
+    document.getElementById("pe-goodVsMan").checked = true;
+    window.finishEditorSave();
+  });
+  expect(await page.evaluate(() => window.editorSave)).toBe(false);
+  await expect(page.locator("#pe-play")).toHaveValue("Newer edit");
+  await expect(page.locator("#pe-keyPlayerName1")).toHaveValue("roster:p2");
+  await expect(page.locator("#pe-goodVsMan")).toBeChecked();
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+});
+
+test("cancelling a pending delete does not replace newer draft edits", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.locator("#pe-play").fill("Before confirmation");
+  await page.evaluate(() => {
+    window.showConfirm = () => new Promise((resolve) => { window.cancelDelete = () => resolve(false); });
+    window.editorDelete = deletePlayFromEditor();
+  });
+  await page.waitForFunction(() => typeof window.cancelDelete === "function");
+  await page.locator("#pe-play").fill("After confirmation opened");
+  await page.locator("#pe-keyPlayerName1").selectOption("roster:p2");
+  await page.evaluate(async () => { window.cancelDelete(); await window.editorDelete; });
+  await expect(page.locator("#pe-play")).toHaveValue("After confirmation opened");
+  await expect(page.locator("#pe-keyPlayerName1")).toHaveValue("roster:p2");
+  expect(await page.evaluate(() => plays[0].play)).toBe("Power");
+});
+
+test("an uncertain completed new-play save keeps its editor and draft visible", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(() => {
+    closePlayEditor();
+    addNewPlay();
+    const coordinator = window.workspaceTabCoordinator;
+    const original = coordinator.trackWorkspaceWriter;
+    let outer = true;
+    coordinator.trackWorkspaceWriter = (operation) => {
+      if (!outer) return original(operation);
+      outer = false;
+      return original(operation).then(() => {
+        throw Object.assign(new Error("lost after save"), { code: "BC_TAB_LOCK_LOST" });
+      });
+    };
+  });
+  await page.locator("#pe-play").fill("Uncertain new call");
+  expect(await page.evaluate(() => savePlayEditor({ keepOpen: true }))).toBe(false);
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator("#pe-play")).toHaveValue("Uncertain new call");
+  await expect(page.locator(".toast-error")).toContainText("The save may have completed");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook()).filter((play) => play.play === "Uncertain new call").length)).toBe(1);
+});
+
+test("an uncertain completed delete keeps the draft visible for review", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.locator("#pe-play").fill("Unsaved draft");
+  await page.evaluate(() => {
+    window.showConfirm = async () => true;
+    const coordinator = window.workspaceTabCoordinator;
+    const original = coordinator.trackWorkspaceWriter;
+    let outer = true;
+    coordinator.trackWorkspaceWriter = (operation) => {
+      if (!outer) return original(operation);
+      outer = false;
+      return original(operation).then(() => {
+        throw Object.assign(new Error("lost after delete"), { code: "BC_TAB_LOCK_LOST" });
+      });
+    };
+  });
+  await page.evaluate(() => deletePlayFromEditor());
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator("#pe-play")).toHaveValue("Unsaved draft");
+  await expect(page.locator(".toast-error")).toContainText("may have completed");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook()).length)).toBe(0);
+});
+
+test("a confirmed save does not close a re-rendered editor", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.locator("#pe-play").fill("Saved before rerender");
+  await page.evaluate(() => {
+    const original = storageManager.setPlaybook;
+    storageManager.setPlaybook = (data, options) => new Promise((resolve, reject) => {
+      window.finishEditorSave = () => original.call(storageManager, data, options).then(resolve, reject);
+    });
+    window.editorSave = savePlayEditor();
+  });
+  await page.waitForFunction(() => typeof window.finishEditorSave === "function");
+  await page.evaluate(() => {
+    _populateEditorForm(plays[0], false);
+    document.getElementById("pe-play").value = "New rendered draft";
+    window.finishEditorSave();
+  });
+  expect(await page.evaluate(() => window.editorSave)).toBe(false);
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator("#pe-play")).toHaveValue("New rendered draft");
+  await expect(page.locator(".toast-warning")).toContainText("newer editor changes");
+});
+
+test("a confirmed save leaves newer editor changes open for review", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.locator("#pe-play").fill("Saved version");
+  await page.evaluate(() => {
+    const original = storageManager.setPlaybook;
+    storageManager.setPlaybook = (data, options) => new Promise((resolve, reject) => {
+      window.finishEditorSave = () => original.call(storageManager, data, options).then(resolve, reject);
+    });
+    window.editorSave = savePlayEditor();
+  });
+  await page.waitForFunction(() => typeof window.finishEditorSave === "function");
+  await page.evaluate(() => {
+    document.getElementById("pe-play").value = "Newer unsaved version";
+    window.finishEditorSave();
+  });
+  expect(await page.evaluate(() => window.editorSave)).toBe(false);
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator("#pe-play")).toHaveValue("Newer unsaved version");
+  await expect(page.locator(".toast-warning")).toContainText("newer editor changes");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Saved version");
+});
+
+for (const kind of ["diagram", "clip"]) {
+  test(`new-play ${kind} preparation cannot be interrupted by save or editor changes`, async ({ page }) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+    await page.evaluate((kind) => {
+      closePlayEditor();
+      window.attachedMedia = [];
+      if (kind === "diagram") {
+        window.playImages.compress = () => new Promise((resolve) => {
+          window.finishMediaPreparation = () => resolve(new Blob(["diagram"], { type: "image/png" }));
+        });
+        window.playImages.set = async () => {};
+        window.playImages.pushRemote = async (play, blob) => {
+          window.attachedMedia.push({ play: play.play, bytes: await blob.text() });
+          return { ok: true };
+        };
+      } else {
+        window.playClips.canManage = () => true;
+        window.showPrompt = () => new Promise((resolve) => {
+          window.finishMediaPreparation = () => resolve("Film");
+        });
+        window.playClips.upload = async (play, file, label) => {
+          window.attachedMedia.push({ play: play.play, bytes: await file.text(), label });
+          return { ok: true };
+        };
+      }
+      addNewPlay();
+    }, kind);
+    await page.locator("#pe-play").fill("New Call");
+    await page.locator(kind === "diagram" ? "#peImageFile" : "#peClipFile").setInputFiles({
+      name: kind === "diagram" ? "image.png" : "clip.mp4",
+      mimeType: kind === "diagram" ? "image/png" : "video/mp4",
+      buffer: Buffer.from(kind === "diagram" ? "source" : "video"),
+    });
+    await page.waitForFunction(() => typeof window.finishMediaPreparation === "function");
+    expect(await page.evaluate(async () => {
+      const saved = await savePlayEditor();
+      closePlayEditor();
+      openPlayEditor(0);
+      addNewPlay();
+      return { saved, count: plays.length };
+    })).toEqual({ saved: false, count: 1 });
+    await expect(page.locator("#playEditorOverlay")).toBeVisible();
+    await expect(page.locator("#pe-play")).toHaveValue("New Call");
+    await page.evaluate(() => window.finishMediaPreparation());
+    await expect.poll(() => page.evaluate(() => _playEditorPreparingMedia)).toBe(false);
+    expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.attachedMedia)).toEqual([
+      kind === "diagram"
+        ? { play: "New Call", bytes: "diagram" }
+        : { play: "New Call", bytes: "video", label: "Film" },
+    ]);
+  });
+
+  test(`new-play ${kind} preparation releases the editor after ${kind === "clip" ? "cancellation" : "failure"}`, async ({ page }) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+    await page.evaluate((kind) => {
+      closePlayEditor();
+      if (kind === "diagram") {
+        window.playImages.compress = async () => { throw new Error("Preparation failed"); };
+      } else {
+        window.playClips.canManage = () => true;
+        window.showPrompt = async () => null;
+      }
+      addNewPlay();
+    }, kind);
+    await page.locator("#pe-play").fill("Without media");
+    await page.locator(kind === "diagram" ? "#peImageFile" : "#peClipFile").setInputFiles({
+      name: kind === "diagram" ? "image.png" : "clip.mp4",
+      mimeType: kind === "diagram" ? "image/png" : "video/mp4",
+      buffer: Buffer.from("source"),
+    });
+    await expect.poll(() => page.evaluate(() => _playEditorPreparingMedia)).toBe(false);
+    expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+    await expect(page.locator("#playEditorOverlay")).not.toBeVisible();
+  });
+
+  for (const originalEditor of ["new", "existing"]) {
+    test(`a late ${kind} file selection from an ${originalEditor} play cannot attach to another editor`, async ({ page }) => {
+      test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+      await page.evaluate(({ kind, originalEditor }) => {
+        closePlayEditor();
+        window.unexpectedMediaWork = 0;
+        window.playImages.compress = async () => { window.unexpectedMediaWork++; return new Blob(["image"]); };
+        window.playClips.canManage = () => true;
+        window.showPrompt = async () => { window.unexpectedMediaWork++; return "Clip"; };
+        if (originalEditor === "new") addNewPlay();
+        else openPlayEditor(0);
+        window.oldMediaInput = document.getElementById(kind === "diagram" ? "peImageFile" : "peClipFile");
+        closePlayEditor();
+        addNewPlay();
+        const selection = new DataTransfer();
+        selection.items.add(new File(["old file"], kind === "diagram" ? "old.png" : "old.mp4"));
+        window.oldMediaInput.files = selection.files;
+        window.oldMediaInput.dispatchEvent(new Event("change"));
+      }, { kind, originalEditor });
+      await expect(page.locator(".toast-warning")).toContainText("Keep the original file");
+      expect(await page.evaluate(() => ({
+        image: Boolean(_pendingPlayEditorImage),
+        clips: _pendingPlayEditorClips.length,
+        preparing: _playEditorPreparingMedia,
+        work: window.unexpectedMediaWork,
+      }))).toEqual({ image: false, clips: 0, preparing: false, work: 0 });
+    });
+  }
+}
+
+test("editor navigation waits for the current play to be saved", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(async () => {
+    plays.push({ id: "play-2", play: "Next Call" });
+    await storageManager.setPlaybook(plays);
+    filteredPlays = plays.slice();
+    openPlayEditor(0);
+    const original = storageManager.setPlaybook;
+    storageManager.setPlaybook = (data, options) => new Promise((resolve, reject) => {
+      window.finishEditorSave = () => original.call(storageManager, data, options).then(resolve, reject);
+    });
+  });
+  await page.locator("#pe-play").fill("Updated Call");
+  await page.evaluate(() => { window.editorNavigation = playEditorNext(); });
+  await page.waitForFunction(() => typeof window.finishEditorSave === "function");
+  await expect(page.locator("#pe-play")).toHaveValue("Updated Call");
+  await page.evaluate(() => window.finishEditorSave());
+  await page.evaluate(() => window.editorNavigation);
+  await expect(page.locator("#pe-play")).toHaveValue("Next Call");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Updated Call");
+});
+
+test("failed editor saves do not navigate or delete the current play", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(async () => {
+    plays.push({ id: "play-2", play: "Next Call" });
+    await storageManager.setPlaybook(plays);
+    filteredPlays = plays.slice();
+    openPlayEditor(0);
+    window.originalEditorSave = storageManager.setPlaybook;
+    window.originalEditorConfirm = showConfirm;
+    storageManager.setPlaybook = async () => false;
+    showConfirm = async () => true;
+  });
+  await page.locator("#pe-play").fill("Unconfirmed Call");
+  await page.evaluate(() => playEditorNext());
+  await expect(page.locator("#pe-play")).toHaveValue("Unconfirmed Call");
+  await expect(page.locator(".toast-error")).toContainText("Could not confirm the playbook was saved");
+  await page.evaluate(() => deletePlayFromEditor());
+  expect(await page.evaluate(() => plays.map((play) => play.id))).toEqual(["play-1", "play-2"]);
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await page.evaluate(() => {
+    storageManager.setPlaybook = window.originalEditorSave;
+    showConfirm = window.originalEditorConfirm;
+  });
+});
+
+test("deleting a play waits for the storage commit before closing", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(() => {
+    showConfirm = async () => true;
+    const original = storageManager.setPlaybook;
+    storageManager.setPlaybook = (data, options) => new Promise((resolve, reject) => {
+      window.finishEditorSave = () => original.call(storageManager, data, options).then(resolve, reject);
+    });
+    window.editorDelete = deletePlayFromEditor();
+  });
+  await page.waitForFunction(() => typeof window.finishEditorSave === "function");
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await page.evaluate(() => window.finishEditorSave());
+  await page.evaluate(() => window.editorDelete);
+  await expect(page.locator("#playEditorOverlay")).not.toBeVisible();
+  expect(await page.evaluate(() => storageManager.getPlaybook())).toEqual([]);
+});
+
+for (const action of ["save", "delete"]) {
+  test(`a stale editor cannot ${action} over another tab's saved playbook`, async ({ page }) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated same-origin tabs.");
+    const sibling = await page.context().newPage();
+    try {
+      await sibling.goto("/offline.html");
+      await sibling.addScriptTag({ url: "/js/utils.js" });
+      await sibling.addScriptTag({ url: "/js/workspace-tab-coordinator.js" });
+      await sibling.addScriptTag({ url: "/js/workspace-recovery-ledger.js" });
+      await sibling.addScriptTag({ url: "/js/storage.js" });
+      await sibling.evaluate(async () => {
+        const other = await storageManager.getPlaybook();
+        other[0].play = "Other tab";
+        if (!await storageManager.setPlaybook(other)) throw new Error("Could not save the competing playbook.");
+      });
+      await page.locator("#pe-play").fill("My unsaved edit");
+      const result = await page.evaluate(async (operation) => {
+        const sentinel = JSON.stringify([{ id: "legacy-copy" }]);
+        localStorage.setItem(STORAGE_KEYS.PLAYBOOK, sentinel);
+        let queued = 0;
+        const originalQueue = window.queueCloudAutoPush;
+        const originalConfirm = showConfirm;
+        window.queueCloudAutoPush = () => { queued += 1; };
+        showConfirm = async () => true;
+        try {
+          if (operation === "save") await savePlayEditor();
+          else await deletePlayFromEditor();
+          return {
+            stored: (await storageManager.getPlaybook())[0].play,
+            inMemory: plays[0].play,
+            legacy: localStorage.getItem(STORAGE_KEYS.PLAYBOOK),
+            queued,
+          };
+        } finally {
+          window.queueCloudAutoPush = originalQueue;
+          showConfirm = originalConfirm;
+        }
+      }, action);
+      expect(result).toEqual({
+        stored: "Other tab",
+        inMemory: "Power",
+        legacy: JSON.stringify([{ id: "legacy-copy" }]),
+        queued: 0,
+      });
+      await expect(page.locator("#playEditorOverlay")).toBeVisible();
+      await expect(page.locator("#pe-play")).toHaveValue("My unsaved edit");
+      await expect(page.locator(".toast-error")).toContainText("The playbook changed while this editor was open");
+    } finally {
+      await sibling.close();
+    }
+  });
+}
+
+test("simultaneous guarded playbook writes admit only one tab", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated same-origin tabs.");
+  const sibling = await page.context().newPage();
+  try {
+    await sibling.goto("/offline.html");
+    await sibling.addScriptTag({ url: "/js/utils.js" });
+    await sibling.addScriptTag({ url: "/js/workspace-tab-coordinator.js" });
+    await sibling.addScriptTag({ url: "/js/workspace-recovery-ledger.js" });
+    await sibling.addScriptTag({ url: "/js/storage.js" });
+    const expected = await page.evaluate(async () => JSON.stringify(await storageManager.getPlaybook()));
+    const attempt = (tab, label) => tab.evaluate(async ({ expectedJson, name }) => {
+      const candidate = JSON.parse(expectedJson);
+      candidate[0].play = name;
+      try {
+        return await storageManager.setPlaybook(candidate, { expectedPlaybookJson: expectedJson }) ? "saved" : "failed";
+      } catch (error) {
+        return error.code;
+      }
+    }, { expectedJson: expected, name: label });
+    const results = await Promise.all([attempt(page, "First"), attempt(sibling, "Second")]);
+    expect(results.sort()).toEqual(["BC_PLAYBOOK_WRITE_CONFLICT", "saved"]);
+    expect(["First", "Second"]).toContain(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play));
+  } finally {
+    await sibling.close();
+  }
+});
+
+test("a post-commit failure reports that the playbook was saved", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.locator("#pe-play").fill("Saved before sync error");
+  const result = await page.evaluate(async () => {
+    const original = window.queueCloudAutoPush;
+    window.queueCloudAutoPush = () => { throw new Error("Sync queue unavailable"); };
+    try {
+      return {
+        saved: await savePlayEditor(),
+        stored: (await storageManager.getPlaybook())[0].play,
+        inMemory: plays[0].play,
+      };
+    } finally {
+      window.queueCloudAutoPush = original;
+    }
+  });
+  expect(result).toEqual({ saved: false, stored: "Saved before sync error", inMemory: "Power" });
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator(".toast-error")).toContainText("was saved on this device");
+});
+
+test("a completed save does not overwrite in-memory changes made while it was pending", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.locator("#pe-play").fill("Editor change");
+  await page.evaluate(() => {
+    const original = storageManager.setPlaybook;
+    storageManager.setPlaybook = (data, options) => new Promise((resolve, reject) => {
+      window.finishEditorSave = () => original.call(storageManager, data, options).then(resolve, reject);
+    });
+    window.editorSave = savePlayEditor();
+  });
+  await page.waitForFunction(() => typeof window.finishEditorSave === "function");
+  await page.evaluate(() => {
+    plays[0].play = "Concurrent local change";
+    window.finishEditorSave();
+  });
+  expect(await page.evaluate(() => window.editorSave)).toBe(false);
+  expect(await page.evaluate(() => plays[0].play)).toBe("Concurrent local change");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Editor change");
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator(".toast-warning")).toContainText("local playbook changes occurred during the save");
 });

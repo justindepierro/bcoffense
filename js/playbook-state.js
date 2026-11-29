@@ -7,7 +7,39 @@ function savePlaybookState() {
     secondarySortColumn: secondarySortColumn,
     secondarySortDirection: secondarySortDirection,
   };
+  if (!state.gamePlanOnly && !state.jvOnly && !state.sortColumn && !state.secondarySortColumn &&
+      storageManager.get(STORAGE_KEYS.PLAYBOOK_STATE, null, { throwOnError: true }) === null) return;
   storageManager.set(STORAGE_KEYS.PLAYBOOK_STATE, state);
+}
+
+function _pbPlaybookWriteSession() {
+  const user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
+  return JSON.stringify([user?.teamId || "", user?.username || "", user?.role || "", user?.loginAt || ""]);
+}
+
+async function _pbCommitGuardedPlaybook(candidate, expectedJson, session, baseRefs) {
+  try {
+    if (await storageManager.setPlaybook(candidate, { expectedPlaybookJson: expectedJson }) !== true) return "failed";
+  } catch (error) {
+    if (error?.code === "BC_PLAYBOOK_WRITE_CONFLICT") return "conflict";
+    console.error("Guarded playbook save failed:", error);
+    if (error?.code === "BC_TAB_LOCK_LOST") return "uncertain";
+    return error?.code === "BC_PLAYBOOK_POST_SAVE_FAILED" ? "post-save-failed" : "failed";
+  }
+  try {
+    if (JSON.stringify(plays) !== expectedJson || _pbPlaybookWriteSession() !== session ||
+        plays.length !== baseRefs.length || plays.some((play, i) => play !== baseRefs[i])) return "local-changed";
+    candidate.forEach((savedPlay, i) => {
+      if (JSON.stringify(plays[i]) !== JSON.stringify(savedPlay)) {
+        Object.keys(plays[i]).forEach((key) => delete plays[i][key]);
+        Object.assign(plays[i], savedPlay);
+      }
+    });
+  } catch (error) {
+    console.error("Guarded playbook save could not update the local view:", error);
+    return "post-save-failed";
+  }
+  return "applied";
 }
 
 let _filterCache = null;

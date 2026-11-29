@@ -35,6 +35,8 @@ let _sigSelectorState = null;
 let _sigClipModalCache = new Map();
 let _sigPendingUpload = null;
 let _sigManifestReconcilePromise = null;
+let _sigManifestReconcileDeferred = null;
+let _sigAuthGeneration = 0;
 let _sigLegacyMigrationPromise = null;
 
 function _sigCanManage() {
@@ -119,12 +121,15 @@ let _sigRecordsCacheAt = 0;
 let _sigRecordsMapCache = null;
 const SIG_RECORDS_CACHE_TTL_MS = 1000;
 
-function _sigLoadRecords() {
-  if (_sigRecordsCache && Date.now() - _sigRecordsCacheAt < SIG_RECORDS_CACHE_TTL_MS) {
+function _sigLoadRecords(fresh = false) {
+  if (!fresh && _sigRecordsCache && Date.now() - _sigRecordsCacheAt < SIG_RECORDS_CACHE_TTL_MS) {
     return _sigRecordsCache;
   }
-  const raw = storageManager.get(_sigRecordsKey(), []);
-  _sigRecordsCache = Array.isArray(raw) ? raw.map(_sigNormalizeRecord).filter(Boolean) : [];
+  const raw = storageManager.get(_sigRecordsKey(), [], { throwOnError: fresh });
+  if (fresh && !Array.isArray(raw)) throw new Error("Signal records could not be read.");
+  const records = Array.isArray(raw) ? raw.map(_sigNormalizeRecord) : [];
+  if (fresh && records.some((record) => !record)) throw new Error("Signal records contain invalid entries.");
+  _sigRecordsCache = records.filter(Boolean);
   _sigRecordsCacheAt = Date.now();
   _sigRecordsMapCache = null;
   return _sigRecordsCache;
@@ -132,10 +137,29 @@ function _sigLoadRecords() {
 
 function _sigSaveRecords(records) {
   const normalized = records.map(_sigNormalizeRecord).filter(Boolean);
-  storageManager.set(_sigRecordsKey(), normalized);
+  if (!storageManager.set(_sigRecordsKey(), normalized)) return false;
   _sigRecordsCache = normalized;
   _sigRecordsCacheAt = Date.now();
   _sigRecordsMapCache = null;
+  return true;
+}
+
+function _sigReconcileAuthContext() {
+  const user = window.getCurrentAuthUser?.();
+  return JSON.stringify([_sigAuthGeneration, user?.teamId, user?.role, user?.d1UserId, user?.username, user?.loginAt, user?.expiresAt]);
+}
+
+window.addEventListener("bc-auth-context-changed", () => { _sigAuthGeneration += 1; });
+
+function _sigRequireLegacyReconcileOrigin(expected) {
+  const origin = window.mediaUploadOutbox.captureOriginEvidence();
+  if (!origin || origin.seasonId !== null
+      || (expected && !window.mediaUploadOutbox.sameOriginEvidence(expected, origin))) {
+    const error = new Error("Signal reconciliation is paused because this device's season is new or unverified. Review signal videos before reuse.");
+    error.code = "BC_SIGNAL_SEASON_REVIEW";
+    throw error;
+  }
+  return origin;
 }
 
 // Signal clips and their small workspace records are intentionally separate:
@@ -149,20 +173,31 @@ async function reconcilePublishedSignalRecords() {
   if (!_sigCanManage()) return false;
   if (_sigManifestReconcilePromise) return _sigManifestReconcilePromise;
   if (!window.playClips || typeof window.playClips.loadIndex !== "function") return false;
+  const authContext = _sigReconcileAuthContext();
 
-  _sigManifestReconcilePromise = (async () => {
-    const index = await window.playClips.loadIndex();
+  _sigManifestReconcilePromise = window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+    const origin = _sigRequireLegacyReconcileOrigin();
+    const guard = await window.mediaUploadOutbox.beginWorkspaceMediaWrite();
+    assertReady();
+    _sigRequireLegacyReconcileOrigin(origin);
+    const user = window.getCurrentAuthUser?.();
+    const actor = String(user?.d1UserId || user?.username || "").trim();
+    const index = await window.playClips.loadIndex(false, {
+      requireFresh: true, expectedTeam: origin.teamId, expectedActor: actor,
+    });
+    await guard.check();
+    assertReady();
+    _sigRequireLegacyReconcileOrigin(origin);
     const signalSigs = [...(index instanceof Set ? index : [])]
       .map((sig) => String(sig || "").trim())
       .filter((sig) => sig.startsWith("signals/"));
     if (!signalSigs.length) return false;
 
-    const records = _sigLoadRecords();
+    const records = _sigLoadRecords(true);
     const byId = _sigRecordsMap(records);
     const next = [...records];
     let changed = 0;
     const now = new Date().toISOString();
-    const user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
 
     signalSigs.forEach((sig) => {
       const [, componentType, ...keyParts] = sig.split("/");
@@ -199,14 +234,21 @@ async function reconcilePublishedSignalRecords() {
     });
 
     if (!changed) return false;
-    _sigSaveRecords(next);
+    assertReady();
+    if (!_sigSaveRecords(next)) throw new Error("Signal records could not be saved.");
     if (typeof recordPlayerPublishStatus === "function") {
-      recordPlayerPublishStatus("signals", {
+      await recordPlayerPublishStatus("signals", {
         label: `${changed} published signal ${changed === 1 ? "record" : "records"} restored from Cloudflare media`,
       });
+      await guard.check();
+      assertReady();
+      _sigRequireLegacyReconcileOrigin(origin);
     }
     return true;
-  })().catch(() => false).finally(() => {
+  }).catch((error) => {
+    if (error?.code === "BC_TAB_LOCK_BUSY") _sigManifestReconcileDeferred = authContext;
+    throw error;
+  }).finally(() => {
     _sigManifestReconcilePromise = null;
   });
   return _sigManifestReconcilePromise;
@@ -217,40 +259,80 @@ async function reconcilePublishedSignalRecords() {
 // bytes and only switches a signal to its canonical manifest after verifying
 // the copied object. Run quietly in bounded batches so opening the app never
 // turns into a long or noisy maintenance task.
+let _sigLegacyMigrationDeferred = false;
 async function _sigMigrateLegacySignalManifests() {
   if (typeof isAdminUser !== "function" || !isAdminUser()) return 0;
   if (_sigLegacyMigrationPromise) return _sigLegacyMigrationPromise;
-  _sigLegacyMigrationPromise = (async () => {
+  _sigLegacyMigrationPromise = window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
     let migrated = 0;
+    const guard = await window.mediaUploadOutbox.beginWorkspaceMediaWrite();
+    assertReady();
     for (let attempt = 0; attempt < 8; attempt += 1) {
-      const response = await fetch("/media/migrate-legacy-signal-manifests", {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: { Accept: "application/json", "X-BC-Auth-Mode": "json" },
-      });
+      await guard.check();
+      assertReady();
+      let response;
+      try {
+        response = await fetch("/media/migrate-legacy-signal-manifests", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { Accept: "application/json", "X-BC-Auth-Mode": "json" },
+        });
+      } catch (error) {
+        await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+        assertReady();
+        throw error;
+      }
+      await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+      assertReady();
       const data = await response.json().catch(() => null);
+      await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+      assertReady();
       if (!response.ok || !data?.ok) break;
       const count = Array.isArray(data.migrated) ? data.migrated.length : 0;
       migrated += count;
       if (data.complete || !count) break;
     }
     return migrated;
-  })().catch(() => 0).finally(() => {
+  }).catch((error) => {
+    if (error?.code === "BC_TAB_LOCK_BUSY") {
+      _sigLegacyMigrationDeferred = true;
+      throw error;
+    }
+    if (error?.code === "BC_TAB_LOCK_LOST") throw error;
+    console.warn("Legacy signal migration paused:", error);
+    return 0;
+  }).finally(() => {
     _sigLegacyMigrationPromise = null;
   });
   return _sigLegacyMigrationPromise;
 }
 
+document.addEventListener("workspace-tab-write-ready", () => {
+  if (_sigManifestReconcileDeferred) {
+    const context = _sigManifestReconcileDeferred;
+    _sigManifestReconcileDeferred = null;
+    if (context === _sigReconcileAuthContext()) _sigRunManifestReconciliation();
+    else console.warn("Deferred signal reconciliation was discarded after the account changed.");
+  }
+  if (_sigLegacyMigrationDeferred) {
+    _sigLegacyMigrationDeferred = false;
+    _sigMigrateLegacySignalManifests().catch((error) => console.warn("Legacy signal migration could not resume:", error));
+  }
+});
+
+function _sigRunManifestReconciliation() {
+  return reconcilePublishedSignalRecords().then((changed) => {
+    if (changed && document.getElementById("signals")?.classList.contains("active")) renderSignals();
+  }).catch((error) => console.warn("Signal media reconciliation failed:", error));
+}
+
 function _sigScheduleManifestReconciliation() {
   const start = () => {
-    // Let authentication and the normal clip-index warmup share the same
-    // request before this low-priority historical-repair pass runs.
+    // Let authentication and startup hydration settle before historical repair.
     setTimeout(() => {
-      reconcilePublishedSignalRecords().then(async (changed) => {
-        await _sigMigrateLegacySignalManifests();
-        if (changed && document.getElementById("signals")?.classList.contains("active")) renderSignals();
-      }).catch(() => { });
+      _sigRunManifestReconciliation().then(() =>
+        _sigMigrateLegacySignalManifests().catch((error) => console.warn("Legacy signal migration failed:", error)));
     }, 1100);
   };
   if (typeof window.whenAuthReady === "function") window.whenAuthReady().then(start).catch(() => { });
@@ -301,7 +383,7 @@ function _sigUpsertRecord(summary, patch = {}) {
   });
   if (index >= 0) records[index] = next;
   else records.push(next);
-  _sigSaveRecords(records);
+  if (!_sigSaveRecords(records)) throw new Error("The signal details could not be saved. Keep the original video and retry.");
   return next;
 }
 
@@ -1082,10 +1164,12 @@ async function openSignalUploadReviewModal(file) {
   closeSignalUploadModal();
   closeSignalUploadReviewModal();
   const sourceUrl = URL.createObjectURL(file);
+  const originEvidence = window.mediaUploadOutbox?.captureOriginEvidence?.() || null;
   _sigPendingUpload = {
     file,
     sourceUrl,
     summary,
+    originEvidence,
     duration: await _sigProbeDuration(file),
     stage: "source",
   };
@@ -1138,42 +1222,57 @@ async function confirmSignalReviewedUpload() {
   if (!_sigCanManage() || !state?.prepared || !state.summary) return;
   const summary = state.summary;
   try {
-    const sig = _sigClipKey(summary.componentType, summary.compareKey);
-    const label = `${summary.componentLabel}: ${summary.displayValue}`;
-    state.stage = "uploading";
-    _sigRenderUploadReviewModal();
-    const result = await window.playClips.uploadPreparedWithRetryForSig(sig, state.prepared, label, {
-      publishType: "signals",
-      replaceExisting: true,
-      outboxMetadata: {
-        signal: {
-          componentType: summary.componentType,
-          compareKey: summary.compareKey,
+    await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+      const sig = _sigClipKey(summary.componentType, summary.compareKey);
+      const label = `${summary.componentLabel}: ${summary.displayValue}`;
+      if (state.originEvidence?.seasonId) {
+        if (!window.mediaUploadOutbox.sameOriginEvidence(state.originEvidence, window.mediaUploadOutbox.captureOriginEvidence())) {
+          throw new Error("The season changed. Keep this signal file for review.");
+        }
+        if (!summary.record) _sigUpsertRecord(summary, { clipCount: 0, visibility: "draft" });
+      }
+      state.stage = "uploading";
+      _sigRenderUploadReviewModal();
+      const result = await window.playClips.uploadPreparedWithRetryForSig(sig, state.prepared, label, {
+        publishType: "signals",
+        replaceExisting: true,
+        originEvidence: state.originEvidence,
+        outboxMetadata: {
+          signal: {
+            componentType: summary.componentType,
+            compareKey: summary.compareKey,
+          },
         },
-      },
-    });
-    _sigSelected = { componentType: summary.componentType, compareKey: summary.compareKey };
-    if (result.queued) {
-      showToast("Signal clip is safely saved on this phone and will upload automatically when the connection is ready.", { type: "info", duration: 4200 });
+      });
+      assertReady();
+      _sigSelected = { componentType: summary.componentType, compareKey: summary.compareKey };
+      if (result.queued) {
+        if (result.ok === false) {
+          const status = result.retryable ? "publishing is paused" : "will not upload automatically";
+          showToast(`Signal clip saved on this device but ${status}. ${result.error || "Keep this device and the original file for review."}`, { type: "warning", duration: 7000 });
+        } else {
+          showToast("Signal clip is safely saved on this phone and will upload automatically when the connection is ready.", { type: "info", duration: 4200 });
+        }
+        closeSignalUploadReviewModal();
+        renderSignals();
+        return;
+      }
+      _sigUpsertRecord(summary, {
+        clipCount: 1,
+        durationMs: Number(result.clip?.duration || state.preparedDuration || 0) * 1000,
+        visibility: "published",
+        notes: summary.record?.notes || "",
+      });
+      if (typeof recordPlayerPublishStatus === "function") {
+        recordPlayerPublishStatus("signals", {
+          label: `Signal uploaded: ${summary.displayValue}`,
+        });
+      }
+      showToast("Signal clip uploaded", { type: "success", duration: 2200 });
       closeSignalUploadReviewModal();
       renderSignals();
-      return;
-    }
-    _sigUpsertRecord(summary, {
-      clipCount: 1,
-      durationMs: Number(result.clip?.duration || state.preparedDuration || 0) * 1000,
-      visibility: "published",
-      notes: summary.record?.notes || "",
+      openSignalUploadModal(`${summary.componentType}|${summary.compareKey}`);
     });
-    if (typeof recordPlayerPublishStatus === "function") {
-      recordPlayerPublishStatus("signals", {
-        label: `Signal uploaded: ${summary.displayValue}`,
-      });
-    }
-    showToast("Signal clip uploaded", { type: "success", duration: 2200 });
-    closeSignalUploadReviewModal();
-    renderSignals();
-    openSignalUploadModal(`${summary.componentType}|${summary.compareKey}`);
   } catch (err) {
     if (_sigPendingUpload === state) {
       state.stage = "ready";
@@ -1304,7 +1403,7 @@ function renderSignals() {
         <div class="signals-header-command">
           <div class="signals-stats">${_sigRenderStats(visibleSummaries, gamePlanSignalStatus)}</div>
           ${_sigCanManage() ? `
-          <button type="button" class="btn btn-sm btn-outline" id="sigRecompressBtn" data-action="recompressSignalClips" title="Re-encode older clips to a smaller, faster size for player phones">Optimize Clips</button>
+          <button type="button" class="btn btn-sm btn-outline" id="sigRecompressBtn" data-action="recompressSignalClips" title="Clip optimization is paused to protect existing videos">Optimize Clips (paused)</button>
           ` : ""}
         </div>
       </header>
@@ -1397,83 +1496,39 @@ async function deleteSignalClip(clipId) {
   if (!_sigCanManage() || !_sigSelected || !clipId) return;
   const summary = _sigFindSummary(_sigSelected.componentType, _sigSelected.compareKey);
   if (!summary) return;
-  const ok = await showConfirm(`Delete the signal clip for ${escapeHtml(summary.displayValue)}?`, {
-    title: "Delete Signal Clip",
-    icon: "🎬",
-    confirmText: "Delete Clip",
-    danger: true,
-  });
-  if (!ok) return;
   try {
-    const sig = _sigClipKey(summary.componentType, summary.compareKey);
-    const data = await window.playClips.removeForSig(sig, clipId, { publishType: "signals" });
-    const remaining = Array.isArray(data.clips) ? data.clips.length : 0;
-    if (remaining) {
-      _sigUpsertRecord(summary, { clipCount: remaining });
-    } else {
-      _sigDeleteRecordIfEmpty(_sigRecordId(summary.componentType, summary.compareKey), remaining);
-    }
-    showToast("Signal clip deleted", { type: "success", duration: 1800 });
-    renderSignals();
+    await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+      const ok = await showConfirm(`Delete the signal clip for ${escapeHtml(summary.displayValue)}?`, {
+        title: "Delete Signal Clip",
+        icon: "🎬",
+        confirmText: "Delete Clip",
+        danger: true,
+      });
+      assertReady();
+      if (!ok) return;
+      const sig = _sigClipKey(summary.componentType, summary.compareKey);
+      const data = await window.playClips.removeForSig(sig, clipId, { publishType: "signals" });
+      assertReady();
+      const remaining = Array.isArray(data.clips) ? data.clips.length : 0;
+      if (remaining) {
+        _sigUpsertRecord(summary, { clipCount: remaining });
+      } else {
+        _sigDeleteRecordIfEmpty(_sigRecordId(summary.componentType, summary.compareKey), remaining);
+      }
+      showToast("Signal clip deleted", { type: "success", duration: 1800 });
+      renderSignals();
+    });
   } catch (err) {
     showToast(err?.message || "Could not delete signal clip.", { type: "error", duration: 3500 });
   }
 }
 
-// Admin-only pass: re-encode every stored signal clip through the current
-// downscale + bitrate caps so clips uploaded before the resolution cap shrink
-// to the same fast, player-phone-friendly size as new uploads. Runs in this
-// tab (MediaRecorder re-encodes in real time), skips already-small clips, and
-// replaces each clip in place via the signals replace-only manifest.
 async function recompressSignalClips() {
   if (!_sigCanManage()) return;
-  if (!window.playClips || typeof window.playClips.recompressAllClips !== "function") {
-    showToast("Clip tools are unavailable right now.", { type: "error" });
-    return;
-  }
-  const records = _sigLoadRecords().filter((record) => Number(record.clipCount || 0) > 0);
-  if (!records.length) {
-    showModal("There are no signal clips to optimize yet.", {
-      title: "Optimize Clips",
-      icon: "🎬",
-    });
-    return;
-  }
-  const proceed = await showConfirm(
-    `Optimize ${records.length} signal clip${records.length === 1 ? "" : "s"}? Each clip is ` +
-    "re-encoded in this tab in real time (about its own length), so this can take a few minutes. " +
-    "Clips that are already small are skipped automatically — keep this tab open until it finishes.",
-    { title: "Optimize Signal Clips", icon: "🎬", confirmText: "Start", cancelText: "Not now" },
+  await showModal(
+    "Clip optimization is paused to protect existing videos. Viewing and ordinary uploads are not affected by this pause.",
+    { title: "Clip Optimization Paused", icon: "⚠️" },
   );
-  if (!proceed) return;
-
-  const btn = document.getElementById("sigRecompressBtn");
-  const setBtn = (text, disabled) => {
-    if (!btn) return;
-    btn.textContent = text;
-    btn.disabled = Boolean(disabled);
-  };
-  setBtn("Optimizing…", true);
-
-  let result;
-  try {
-    result = await window.playClips.recompressAllClips({
-      kind: "signals",
-      onProgress: (p) => setBtn(`Optimizing ${p.processedSigs}/${p.totalSigs}…`, true),
-    });
-  } catch (err) {
-    setBtn("Optimize Clips", false);
-    showToast(err?.message || "Could not optimize clips.", { type: "error", duration: 3500 });
-    return;
-  }
-
-  setBtn("Optimize Clips", false);
-  const savedMb = (result.bytesSaved / (1024 * 1024)).toFixed(1);
-  const summary = result.recompressed
-    ? `Optimized ${result.recompressed} clip${result.recompressed === 1 ? "" : "s"} and saved about ${savedMb} MB. ${result.skipped} already small, ${result.failed} failed.`
-    : `Nothing to shrink — ${result.skipped} clip${result.skipped === 1 ? " was" : "s were"} already small, ${result.failed} failed.`;
-  showModal(summary, { title: "Clips Optimized", icon: "✅" });
-  renderSignals();
 }
 
 function resolveSignalsForPlay(play, options = {}) {

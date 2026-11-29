@@ -3,7 +3,7 @@
   // replace team workspace keys without deleting the rollback point itself.
   // They intentionally contain only the canonical team workspace, never
   // diagrams, media blobs, auth/session state, drafts, or player-private data.
-  const DB_NAME = "bcoffense-staged-restore";
+  const DB_NAME = window.workspaceScope?.databaseName("bcoffense-staged-restore") || "bcoffense-staged-restore";
   const DB_VERSION = 1;
   const STORE_NAME = "snapshots";
   const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -14,6 +14,23 @@
     const user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
     const teamId = String(user?.teamId || "").trim();
     return teamId ? `team:${teamId}` : "team:unknown";
+  }
+
+  function getSessionIdentity() {
+    const user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
+    const teamId = String(user?.teamId || "").trim();
+    const role = String(user?.role || "").trim();
+    const subject = String(user?.d1UserId || user?.username || "").trim();
+    if (!teamId || !role || !subject) return "";
+    return JSON.stringify([teamId, role, subject, String(user?.loginAt || user?.expiresAt || "")]);
+  }
+
+  function assertLocalWorkspaceTeam(scope) {
+    const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {}, { throwOnError: true });
+    const workspaceTeamId = String(settings?.workspaceTeamId || "").trim();
+    if (workspaceTeamId && `team:${workspaceTeamId}` !== scope) {
+      throw new Error("This device's workspace belongs to another team. Sign in to that team to review its local work.");
+    }
   }
 
   function requestResult(request) {
@@ -161,21 +178,29 @@
       .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
   }
 
-  async function saveSnapshot(workspace, source = {}) {
+  async function saveSnapshot(workspace, source = {}, scope = getScope(), preserveId = "") {
+    if (scope === "team:unknown" || getScope() !== scope) {
+      throw new Error("The team session changed. No recovery snapshot was saved.");
+    }
     const validation = storageManager.validateBackup(workspace);
     if (!validation.valid) throw new Error(validation.errors.join(" "));
     const record = {
       id: generateId(),
-      scope: getScope(),
+      scope,
       createdAt: Date.now(),
       expiresAt: Date.now() + RETENTION_MS,
       state: "created",
       sourceExportDate: String(source.exportDate || ""),
       sourceUpdatedAt: String(source.updatedAt || ""),
+      purpose: source.purpose === "before-undo" || source.purpose === "before-portable-import"
+        ? source.purpose : "before-recovery",
       workspace,
     };
+    if (source.purpose === "before-portable-import") {
+      record.restoreKeys = source.restoreKeys;
+    }
     await withStore("readwrite", (store) => requestResult(store.put(record)));
-    await pruneSnapshots(record.scope);
+    await pruneSnapshots(record.scope, [record.id, preserveId]);
     return record;
   }
 
@@ -189,13 +214,17 @@
     });
   }
 
-  async function pruneSnapshots(scope = getScope()) {
+  async function pruneSnapshots(scope = getScope(), preserveIds = []) {
     const allSnapshots = await listAllSnapshots(scope);
     const liveSnapshots = allSnapshots
       .filter((record) => record && Number(record.expiresAt || 0) > Date.now())
       .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
-    const keep = liveSnapshots.slice(0, MAX_SNAPSHOTS_PER_TEAM);
-    const keepIds = new Set(keep.map((record) => record.id));
+    const required = new Set(preserveIds.filter(Boolean));
+    const keepIds = new Set(liveSnapshots.filter((record) => required.has(record.id)).map((record) => record.id));
+    for (const record of liveSnapshots) {
+      if (keepIds.size >= MAX_SNAPSHOTS_PER_TEAM) break;
+      keepIds.add(record.id);
+    }
     const stale = allSnapshots.filter((record) => !keepIds.has(record.id));
     if (!stale.length) return;
     await withStore("readwrite", async (store) => {
@@ -204,11 +233,58 @@
   }
 
   async function captureLocalWorkspace() {
-    const complete = await storageManager.getAllData();
+    const complete = await storageManager.getAllData({ requireReliableRead: true });
     return canonicalWorkspace(complete);
   }
 
+  async function savePortableImportSnapshot(backup, baseline, assertContext) {
+    const scope = getScope();
+    const sessionIdentity = getSessionIdentity();
+    const assertSnapshotContext = () => {
+      assertContext();
+      if (scope === "team:unknown" || !sessionIdentity ||
+          getScope() !== scope || getSessionIdentity() !== sessionIdentity) {
+        throw new Error("A stable team session is required to save a recovery snapshot. No import was attempted.");
+      }
+      assertLocalWorkspaceTeam(scope);
+    };
+    assertSnapshotContext();
+    const local = await captureLocalWorkspace();
+    assertSnapshotContext();
+    const keys = new Set(canonicalKeys());
+    const restoreKeys = [];
+    for (const key of Object.values(STORAGE_KEYS)) {
+      if (!Object.prototype.hasOwnProperty.call(backup, key)) continue;
+      if (!keys.has(key)) {
+        throw new Error(`The recovery snapshot cannot include ${key}. No import was attempted.`);
+      }
+      restoreKeys.push(key);
+      const expected = Object.prototype.hasOwnProperty.call(baseline, key) ? baseline[key] : undefined;
+      const actual = Object.prototype.hasOwnProperty.call(local, key) ? local[key] : undefined;
+      if (actual !== expected) {
+        throw new Error("The device workspace changed before its recovery snapshot. No import was attempted.");
+      }
+    }
+    const snapshotWorkspace = { ...local };
+    if (!Object.prototype.hasOwnProperty.call(snapshotWorkspace, STORAGE_KEYS.PLAYBOOK)) {
+      snapshotWorkspace[STORAGE_KEYS.PLAYBOOK] = "[]";
+    }
+    const snapshot = await saveSnapshot(snapshotWorkspace, { purpose: "before-portable-import", restoreKeys }, scope);
+    try {
+      assertSnapshotContext();
+      const current = await captureLocalWorkspace();
+      assertSnapshotContext();
+      if (workspaceChanges(local, current).length) {
+        throw new Error("The device workspace changed while saving the recovery snapshot. No import was attempted.");
+      }
+    } catch (error) {
+      throw new Error(`${error.message} The snapshot was kept in recovery history for the original team.`);
+    }
+    return snapshot;
+  }
+
   function closeModal(resolveValue = false) {
+    if (activeRestore?.applying) return;
     const overlay = document.getElementById("stagedRestoreOverlay");
     if (overlay) {
       overlay.classList.remove("visible");
@@ -239,7 +315,10 @@
 
     let body = "";
     let actions = "";
-    if (result === "applied") {
+    if (result === "uncertain") {
+      body = `<div class="staged-restore-result staged-restore-result-warn"><strong>Recovery needs review.</strong><span>Keep this device and its local recovery snapshots.</span></div>`;
+      actions = `<button type="button" class="btn custom-modal-btn custom-modal-cancel" data-action="closeStagedRestoreModal">Close</button>`;
+    } else if (result === "applied") {
       body = `
         <div class="staged-restore-result staged-restore-result-ok">
           <strong>Device workspace restored safely.</strong>
@@ -250,14 +329,18 @@
         <button type="button" class="btn btn-secondary custom-modal-btn" data-action="rollbackStagedRestore" ${applying ? "disabled" : ""}>Undo This Restore</button>
         <button type="button" class="btn btn-primary custom-modal-btn" data-action="closeStagedRestoreModal">Done</button>`;
     } else if (result === "rolled-back") {
-      body = `<div class="staged-restore-result staged-restore-result-ok"><strong>Restore undone.</strong><span>This device is back to its pre-recovery team workspace.</span></div>`;
+      body = `<div class="staged-restore-result staged-restore-result-ok"><strong>Restore undone.</strong><span>${snapshot?.purpose === "before-portable-import" && Array.isArray(snapshot.restoreKeys) ? "The imported team fields were restored to their pre-import state." : "This device is back to its pre-recovery team workspace."} A snapshot of the workspace before undo is available in recovery history.</span></div>`;
       actions = `<button type="button" class="btn btn-primary custom-modal-btn" data-action="closeStagedRestoreModal">Done</button>`;
     } else if (historyMode) {
       body = `
         <div class="staged-restore-result staged-restore-result-warn"><strong>Local recovery snapshot</strong><span>Created ${escapeHtml(formatDate(snapshot?.createdAt))}; expires ${escapeHtml(formatDate(snapshot?.expiresAt))}.</span></div>
-        <p>Undoing restores the canonical team workspace captured on this device before the recovery. It does not delete cloud media or alter the current server workspace.</p>`;
+        <p>${snapshot?.purpose === "before-portable-import" && Array.isArray(snapshot.restoreKeys)
+          ? snapshot.restoreKeys.length
+            ? "Undoing restores only the team fields included in that backup, including overwriting any later changes to those fields. Other team fields are kept."
+            : "This backup did not replace any team fields. Imported diagrams are kept and cannot be undone from this snapshot."
+          : "Undoing restores the canonical team workspace captured on this device before the recovery, including overwriting later team changes."} First, the current team workspace is saved as another local snapshot. This does not include drafts or media and does not change the server workspace.</p>`;
       actions = `
-        <button type="button" class="btn btn-secondary custom-modal-btn" data-action="rollbackStagedRestore" ${applying ? "disabled" : ""}>Undo This Restore</button>
+        <button type="button" class="btn btn-secondary custom-modal-btn" data-action="rollbackStagedRestore" ${applying || (snapshot?.purpose === "before-portable-import" && Array.isArray(snapshot.restoreKeys) && !snapshot.restoreKeys.length) ? "disabled" : ""}>Undo This Restore</button>
         <button type="button" class="btn custom-modal-btn custom-modal-cancel" data-action="closeStagedRestoreModal">Close</button>`;
     } else {
       body = `
@@ -270,8 +353,7 @@
           <strong>${changes.length ? `${changes.length} team-safe change${changes.length === 1 ? "" : "s"} detected` : "No team-safe differences detected"}</strong>
           ${changes.length ? `<ul>${visibleChanges}</ul>${moreChanges}` : "<p class=\"staged-restore-muted\">The cloud copy matches this device’s canonical team data.</p>"}
         </section>
-        <p class="staged-restore-note">Only server-approved team fields can change. Diagrams and videos remain separately versioned in Cloudflare; browser-only state stays on this device.</p>
-        ${error ? `<p class="staged-restore-error">${escapeHtml(error)}</p>` : ""}`;
+        <p class="staged-restore-note">Only server-approved team fields can change. Diagrams and videos remain separately versioned in Cloudflare; browser-only state stays on this device.</p>`;
       actions = `
         <button type="button" class="btn custom-modal-btn custom-modal-cancel" data-action="closeStagedRestoreModal" ${applying ? "disabled" : ""}>Cancel</button>
         <button type="button" class="btn btn-primary custom-modal-btn" data-action="confirmStagedRestore" ${applying ? "disabled" : ""}>${applying ? "Saving safety snapshot…" : "Save Snapshot & Restore"}</button>`;
@@ -280,25 +362,37 @@
     overlay.innerHTML = `
       <div class="custom-modal staged-restore-modal" role="document">
         <div class="custom-modal-header"><span class="custom-modal-icon">🛟</span><h2 class="custom-modal-title">${historyMode ? "Undo Device Recovery" : "Review Team Workspace Recovery"}</h2></div>
-        <div class="custom-modal-body">${body}</div>
+        <div class="custom-modal-body">${body}${error ? `<p class="staged-restore-error">${escapeHtml(error)}</p>` : ""}</div>
         <div class="custom-modal-actions">${actions}</div>
       </div>`;
   }
 
   function open(remote, opts = {}) {
+    if (activeRestore?.applying) {
+      showToast("Device recovery is still in progress.", { type: "warning" });
+      return Promise.resolve(false);
+    }
     if (activeRestore) closeModal(false);
     return new Promise(async (resolve) => {
       try {
+        const scope = getScope();
+        const sessionIdentity = getSessionIdentity();
+        if (scope === "team:unknown" || !sessionIdentity) throw new Error("A team session is required for device recovery.");
+        assertLocalWorkspaceTeam(scope);
         const incoming = canonicalWorkspace(remote?.backup || {});
         const validation = storageManager.validateBackup(incoming);
         if (!validation.valid) throw new Error(validation.errors.join(" "));
         const local = await captureLocalWorkspace();
+        if (getScope() !== scope || getSessionIdentity() !== sessionIdentity) throw new Error("The team session changed. Reopen recovery for the current team.");
+        assertLocalWorkspaceTeam(scope);
         activeRestore = {
           resolve,
           remote: { ...remote, backup: incoming },
           opts,
           incoming,
           local,
+          scope,
+          sessionIdentity,
           changes: workspaceChanges(local, incoming),
           applying: false,
           snapshot: null,
@@ -332,28 +426,70 @@
     state.applying = true;
     state.error = "";
     renderModal();
+    let restored = false;
+    let restoreAttempted = false;
     try {
-      const snapshot = await saveSnapshot(state.local, {
-        exportDate: state.remote?.summary?.exportDate,
-        updatedAt: state.remote?.updatedAt,
+      return await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertWriterReady) => {
+        const assertReady = () => {
+          assertWriterReady();
+          window.workspaceTabCoordinator.assertNoBlockedWorkspaceWrites();
+        };
+        assertReady();
+        if (getScope() !== state.scope || getSessionIdentity() !== state.sessionIdentity) throw new Error("The team session changed. Reopen recovery for the current team.");
+        assertLocalWorkspaceTeam(state.scope);
+        const local = await captureLocalWorkspace();
+        assertReady();
+        if (getScope() !== state.scope || getSessionIdentity() !== state.sessionIdentity) throw new Error("The team session changed. Reopen recovery for the current team.");
+        assertLocalWorkspaceTeam(state.scope);
+        if (workspaceChanges(state.local, local).length) {
+          throw new Error("The device workspace changed since this preview. Close recovery and review it again.");
+        }
+        const snapshot = await saveSnapshot(local, {
+          exportDate: state.remote?.summary?.exportDate,
+          updatedAt: state.remote?.updatedAt,
+        }, state.scope);
+        state.snapshot = snapshot;
+        assertReady();
+        const current = await captureLocalWorkspace();
+        assertReady();
+        if (getScope() !== state.scope || getSessionIdentity() !== state.sessionIdentity) throw new Error("The team session changed. The safety snapshot was kept; no restore was attempted.");
+        assertLocalWorkspaceTeam(state.scope);
+        if (workspaceChanges(local, current).length) {
+          throw new Error("The device workspace changed while saving the snapshot. Close recovery and review it again.");
+        }
+        restoreAttempted = true;
+        restored = await window.applyCloudBackupImmediately(state.remote, {
+          ...state.opts,
+          confirm: false,
+          staged: false,
+          reload: false,
+          notify: false,
+          expectedLocalWorkspace: current,
+          assertRestoreContext: () => {
+            assertReady();
+            if (getScope() !== state.scope || getSessionIdentity() !== state.sessionIdentity) {
+              throw new Error("The team session changed during recovery.");
+            }
+            assertLocalWorkspaceTeam(state.scope);
+          },
+        });
+        if (!restored) throw new Error("The workspace was not restored. Your safety snapshot is still available.");
+        assertReady();
+        await updateSnapshot(snapshot.id, { state: "applied", appliedAt: Date.now() });
+        assertReady();
+        state.applying = false;
+        state.result = "applied";
+        renderModal();
+        return true;
       });
-      state.snapshot = snapshot;
-      const restored = await window.applyCloudBackupImmediately(state.remote, {
-        ...state.opts,
-        confirm: false,
-        staged: false,
-        reload: false,
-        notify: false,
-      });
-      if (!restored) throw new Error("The workspace was not restored. Your safety snapshot is still available.");
-      await updateSnapshot(snapshot.id, { state: "applied", appliedAt: Date.now() });
-      state.applying = false;
-      state.result = "applied";
-      renderModal();
-      return true;
     } catch (err) {
       state.applying = false;
-      state.error = err.message || "Could not restore this device.";
+      if (["BC_TAB_LOCK_LOST", "BC_TAB_WRITE_CONFLICT"].includes(err?.code) && restoreAttempted) state.result = "uncertain";
+      state.error = ["BC_TAB_LOCK_LOST", "BC_TAB_WRITE_CONFLICT"].includes(err?.code) && restoreAttempted
+        ? "Recovery may have changed part of this device while workspace coordination was interrupted. Keep the safety snapshot and review this device before trying again."
+        : restored
+        ? `The workspace was restored, but the recovery snapshot status could not be updated: ${err.message}`
+        : err.message || "Could not restore this device.";
       renderModal();
       return false;
     }
@@ -361,36 +497,93 @@
 
   async function rollback() {
     const state = activeRestore;
-    if (!state?.snapshot || state.applying || state.result === "rolled-back") return false;
+    if (!state?.snapshot || state.applying || state.result === "rolled-back" || state.result === "uncertain") return false;
     state.applying = true;
     renderModal();
+    let restored = false;
+    let restoreAttempted = false;
     try {
-      const snapshotSummary = storageManager.validateBackup(state.snapshot.workspace);
-      if (!snapshotSummary.valid) throw new Error(snapshotSummary.errors.join(" "));
-      const restored = await window.applyCloudBackupImmediately({
-        backup: state.snapshot.workspace,
-        summary: {
-          ...snapshotSummary,
-          exportDate: state.snapshot.workspace.exportDate || "",
-        },
-        updatedAt: state.snapshot.createdAt ? new Date(state.snapshot.createdAt).toISOString() : "",
-        size: 0,
-      }, {
-        confirm: false,
-        staged: false,
-        reload: false,
-        notify: false,
-        localRollback: true,
+      return await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertWriterReady) => {
+        const assertReady = () => {
+          assertWriterReady();
+          window.workspaceTabCoordinator.assertNoBlockedWorkspaceWrites();
+        };
+        assertReady();
+        if (getScope() !== state.snapshot.scope || getScope() === "team:unknown" || getSessionIdentity() !== state.sessionIdentity) {
+          throw new Error("The team session changed. Reopen recovery for the current team.");
+        }
+        assertLocalWorkspaceTeam(state.snapshot.scope);
+        if (state.snapshot.purpose === "before-portable-import" &&
+            Object.prototype.hasOwnProperty.call(state.snapshot, "restoreKeys") &&
+            !Array.isArray(state.snapshot.restoreKeys)) {
+          throw new Error("The backup import snapshot has an invalid field selection. No undo was attempted.");
+        }
+        const restoreKeys = state.snapshot.purpose === "before-portable-import" &&
+          Array.isArray(state.snapshot.restoreKeys) ? state.snapshot.restoreKeys : null;
+        if (restoreKeys && !restoreKeys.length) {
+          throw new Error("This backup did not replace team fields. Imported diagrams cannot be undone from this snapshot.");
+        }
+        const snapshotSummary = storageManager.validateBackup(state.snapshot.workspace);
+        if (!snapshotSummary.valid) throw new Error(snapshotSummary.errors.join(" "));
+        const current = await captureLocalWorkspace();
+        assertReady();
+        if (getScope() !== state.snapshot.scope || getSessionIdentity() !== state.sessionIdentity) {
+          throw new Error("The team session changed. No undo was attempted.");
+        }
+        assertLocalWorkspaceTeam(state.snapshot.scope);
+        await saveSnapshot(current, { purpose: "before-undo" }, state.snapshot.scope, state.snapshot.id);
+        assertReady();
+        const checked = await captureLocalWorkspace();
+        assertReady();
+        if (getScope() !== state.snapshot.scope || getSessionIdentity() !== state.sessionIdentity) {
+          throw new Error("The team session changed. The safety snapshot was kept; no undo was attempted.");
+        }
+        assertLocalWorkspaceTeam(state.snapshot.scope);
+        if (workspaceChanges(current, checked).length) {
+          throw new Error("The device workspace changed while saving the undo snapshot. Close recovery and review it again.");
+        }
+        restoreAttempted = true;
+        restored = await window.applyCloudBackupImmediately({
+          backup: state.snapshot.workspace,
+          summary: {
+            ...snapshotSummary,
+            exportDate: state.snapshot.workspace.exportDate || "",
+          },
+          updatedAt: state.snapshot.createdAt ? new Date(state.snapshot.createdAt).toISOString() : "",
+          size: 0,
+        }, {
+          confirm: false,
+          staged: false,
+          reload: false,
+          notify: false,
+          localRollback: true,
+          ...(restoreKeys ? { restoreOnlyKeys: restoreKeys } : {}),
+          expectedLocalWorkspace: checked,
+          assertRestoreContext: () => {
+            assertReady();
+            if (getScope() !== state.snapshot.scope || getSessionIdentity() !== state.sessionIdentity) {
+              throw new Error("The team session changed during undo.");
+            }
+            assertLocalWorkspaceTeam(state.snapshot.scope);
+          },
+        });
+        if (!restored) throw new Error("The pre-recovery workspace could not be restored.");
+        assertReady();
+        await updateSnapshot(state.snapshot.id, { state: "rolled-back", rolledBackAt: Date.now() });
+        assertReady();
+        state.applying = false;
+        state.result = "rolled-back";
+        renderModal();
+        return true;
       });
-      if (!restored) throw new Error("The pre-recovery workspace could not be restored.");
-      await updateSnapshot(state.snapshot.id, { state: "rolled-back", rolledBackAt: Date.now() });
-      state.applying = false;
-      state.result = "rolled-back";
-      renderModal();
-      return true;
     } catch (err) {
       state.applying = false;
-      state.error = err.message || "Could not undo the restore.";
+      if (["BC_TAB_LOCK_LOST", "BC_TAB_WRITE_CONFLICT"].includes(err?.code) && restoreAttempted) state.result = "uncertain";
+      state.error = ["BC_TAB_LOCK_LOST", "BC_TAB_WRITE_CONFLICT"].includes(err?.code) && restoreAttempted
+        ? "Undo may have changed part of this device while workspace coordination was interrupted. Keep the safety snapshot and review this device before trying again."
+        : restored
+        ? `The workspace was restored, but the undo snapshot status could not be updated: ${err.message}`
+        : err.message || "Could not undo the restore.";
       renderModal();
       return false;
     }
@@ -399,10 +592,40 @@
   async function openHistory() {
     if (activeRestore) return;
     try {
-      const snapshot = (await listSnapshots()).find((record) => record.state === "applied" || record.state === "created");
-      if (!snapshot) {
+      const scope = getScope();
+      const sessionIdentity = getSessionIdentity();
+      if (scope === "team:unknown" || !sessionIdentity) throw new Error("A team session is required for device recovery.");
+      assertLocalWorkspaceTeam(scope);
+      const snapshots = (await listSnapshots(scope)).filter((record) => record.state === "applied" || record.state === "created");
+      if (getScope() !== scope || getSessionIdentity() !== sessionIdentity) throw new Error("The team session changed. Reopen recovery for the current team.");
+      assertLocalWorkspaceTeam(scope);
+      if (!snapshots.length) {
         showToast("No local recovery snapshot is available on this device.", { type: "info", duration: 4000 });
         return;
+      }
+      let snapshot = snapshots[0];
+      if (snapshots.length > 1) {
+        const selectedId = await showListPicker(
+          "Choose a local snapshot to restore. The current workspace will be saved first.",
+          snapshots.map((record) => ({
+            label: `${record.purpose === "before-undo" ? "Before undo" : record.purpose === "before-portable-import" ? "Before backup import" : "Before recovery"} — ${formatDate(record.createdAt)}`,
+            sublabel: `Available until ${formatDate(record.expiresAt)}`,
+            value: record.id,
+          })),
+          { title: "Device recovery history" },
+        );
+        if (getScope() !== scope || getSessionIdentity() !== sessionIdentity) {
+          throw new Error("The team session changed. Reopen recovery for the current team.");
+        }
+        assertLocalWorkspaceTeam(scope);
+        if (!selectedId) return;
+        snapshot = (await listSnapshots(scope)).find((record) => record.id === selectedId &&
+          (record.state === "applied" || record.state === "created"));
+        if (getScope() !== scope || getSessionIdentity() !== sessionIdentity) {
+          throw new Error("The team session changed. Reopen recovery for the current team.");
+        }
+        assertLocalWorkspaceTeam(scope);
+        if (!snapshot) throw new Error("This recovery snapshot is no longer available on this device.");
       }
       activeRestore = {
         resolve: null,
@@ -413,10 +636,12 @@
         changes: [],
         applying: false,
         snapshot,
+        sessionIdentity,
         result: "",
         error: "",
         historyMode: true,
       };
+      document.getElementById("stagedRestoreOverlay")?.remove();
       const overlay = document.createElement("div");
       overlay.id = "stagedRestoreOverlay";
       overlay.className = "custom-modal-overlay";
@@ -432,7 +657,7 @@
     }
   }
 
-  window.stagedRestore = { open, listSnapshots, captureLocalWorkspace };
+  window.stagedRestore = { open, listSnapshots, captureLocalWorkspace, savePortableImportSnapshot };
   window.openStagedRestorePreview = open;
   window.openStagedRestoreHistory = openHistory;
   window.confirmStagedRestore = confirm;

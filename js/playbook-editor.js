@@ -2,6 +2,10 @@
 let _editingMasterIdx = -1;
 let _pendingPlayEditorImage = null;
 let _pendingPlayEditorClips = [];
+let _playEditorSaving = false;
+let _playEditorPreparingMedia = false;
+let _playEditorMediaGeneration = 0;
+let _playEditorBaseSnapshot = null;
 
 /** Responsibility position columns for player wristband printing. */
 const RESP_POSITIONS = [
@@ -301,23 +305,35 @@ function _resolvePlayEditorMasterIndex(play) {
     : "";
   if (sourceId) {
     const sourceIndex = plays.findIndex((candidate) =>
+      (candidate?.seasonMediaIsolated === true) === (play.seasonMediaIsolated === true) &&
       String(candidate?.id || "").trim() === sourceId,
     );
     if (sourceIndex >= 0) return sourceIndex;
   }
   const directIndex = plays.indexOf(play);
   if (directIndex >= 0) return directIndex;
+  if (play.seasonMediaIsolated === true) return -1;
   return plays.findIndex((candidate) =>
-    typeof playsMatch === "function" ? playsMatch(candidate, play) : candidate === play,
+    candidate?.seasonMediaIsolated !== true &&
+    (typeof playsMatch === "function" ? playsMatch(candidate, play) : candidate === play),
   );
 }
 
 function _resetPendingPlayEditorMedia() {
+  _playEditorMediaGeneration++;
   if (_pendingPlayEditorImage?.url) {
     try { URL.revokeObjectURL(_pendingPlayEditorImage.url); } catch (_err) { /* ignore */ }
   }
   _pendingPlayEditorImage = null;
   _pendingPlayEditorClips = [];
+}
+
+function _playEditorWaitForMedia() {
+  if (!_playEditorPreparingMedia) return false;
+  showToast("Wait for the selected media to finish preparing before leaving or saving this play.", {
+    type: "warning", duration: 4000,
+  });
+  return true;
 }
 
 /**
@@ -814,6 +830,7 @@ function _buildPlayEditorLineupSection(play) {
 }
 
 function openPlayEditor(filteredIdx) {
+  if (_playEditorSaving || _playEditorWaitForMedia()) return;
   _resetPendingPlayEditorMedia();
   _pendingPlayEditorPersonnelVariants = null;
   _editingPersonnelVariantId = "base";
@@ -825,20 +842,34 @@ function openPlayEditor(filteredIdx) {
   if (_editingMasterIdx < 0) {
     _editingMasterIdx = plays.findIndex((candidate) => samePlayRef(candidate, play));
   }
+  _playEditorBaseSnapshot = JSON.stringify(plays);
   _populateEditorForm(play, false);
 }
 
-function addNewPlay() {
-  if (plays.length === 0) {
+async function _playEditorCheckFirstSeason() {
+  try {
+    if (await _bootstrapCheckEmptySeason()) return true;
+  } catch (error) {
+    console.error("Could not verify the new season for the play editor:", error);
+  }
+  showToast("The new season is not ready for editing. Review the workspace before saving this play.", { type: "error" });
+  return false;
+}
+
+async function addNewPlay() {
+  if (_playEditorSaving || _playEditorWaitForMedia()) return;
+  if (plays.length === 0 && !_bootstrapIsConfirmedEmptySeason()) {
     showToast("Import a playbook CSV first", { duration: 3000, type: "error" });
     return;
   }
+  if (!plays.length && (!await _playEditorCheckFirstSeason() || plays.length || _playEditorSaving)) return;
   _resetPendingPlayEditorMedia();
   _pendingPlayEditorPersonnelVariants = null;
   _editingPersonnelVariantId = "base";
   _editingMasterIdx = -1;
   _editingFilteredIdx = -1;
   _resetPlayEditorNavigation();
+  _playEditorBaseSnapshot = JSON.stringify(plays);
   const blank = {};
   _EDITOR_SECTIONS.forEach((section) =>
     section.fields.forEach((field) => {
@@ -1110,14 +1141,140 @@ function _populateEditorForm(play, isNew) {
   if (first) setTimeout(() => first.focus(), 100);
 }
 
-function savePlayEditor(opts = {}) {
-  const keepOpen = opts && opts.keepOpen === true;
+function _playEditorConflictNotice() {
+  showToast("The playbook changed while this editor was open. Keep this editor open and review your changes before reloading.", {
+    type: "error", duration: 10000,
+  });
+}
+
+async function _persistPlayEditorPlaybook(candidate, expectedJson) {
+  const body = document.getElementById("playEditorBody");
+  const wasInert = body?.inert;
+  _playEditorSaving = true;
+  if (body) body.inert = true;
+  let saved = false;
+  let conflict = false;
+  let postSaveFailure = false;
+  try {
+    const firstSeasonPlay = expectedJson === "[]" && candidate.length === 1;
+    if (firstSeasonPlay && !await _playEditorCheckFirstSeason()) return false;
+    const options = { expectedPlaybookJson: expectedJson };
+    if (firstSeasonPlay) options.assertFirstSeason = () => {
+      if (!_bootstrapIsConfirmedEmptySeason() || appStartup.shouldSuppressCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "first-season-play")) {
+        throw new Error("The new season or startup state changed before saving the first play.");
+      }
+    };
+    saved = await storageManager.setPlaybook(candidate, options) === true;
+  } catch (error) {
+    if (error?.code === "BC_PLAYBOOK_WRITE_CONFLICT") conflict = true;
+    else if (error?.code === "BC_TAB_LOCK_LOST") throw error;
+    else if (error?.code === "BC_PLAYBOOK_POST_SAVE_FAILED") {
+      postSaveFailure = true;
+      console.error("Play editor post-save processing failed:", error);
+    }
+    else console.error("Play editor could not save the playbook:", error);
+  } finally {
+    if (body) body.inert = wasInert;
+    _playEditorSaving = false;
+  }
+  if (conflict) {
+    _playEditorConflictNotice();
+  } else if (postSaveFailure) {
+    showToast("The playbook was saved on this device, but follow-up processing failed. Keep this editor open for review.", {
+      type: "error", duration: 10000,
+    });
+  } else if (!saved) {
+    showToast("Could not confirm the playbook was saved. Keep this editor open and retry.", {
+      type: "error", duration: 7000,
+    });
+  }
+  return saved;
+}
+
+async function savePlayEditor(opts = {}) {
+  opts = opts || {};
+  const draft = _capturePlayEditorDraftSnapshot();
+  const result = await _playEditorTrackWrite(() => _savePlayEditor(opts));
+  if (!result) return false;
+  if (!_playEditorDraftMatches(draft)) {
+    showToast("The play was saved, but newer editor changes or another editor are open. Review them before continuing. Pending media was not attached; keep the original files.", {
+      type: "warning", duration: 10000,
+    });
+    return false;
+  }
+  if (result.wasNew && result.savedPlay) _flushPendingPlayEditorMedia(result.savedPlay);
+  if (result.wasNew && !opts.suppressFeedback) {
+    showToast("➕ Play added to playbook", { duration: 2000, type: "success" });
+  }
+  if (opts.keepOpen === true && result.wasNew) {
+    addNewPlay();
+    const firstInput = document.querySelector("#playEditorBody [data-field]");
+    if (firstInput) firstInput.focus();
+  } else if (opts.keepOpen !== true) {
+    if (!result.wasNew && !opts.suppressFeedback) {
+      const scriptNote = result.refreshedScriptRows
+        ? ` · refreshed in ${result.refreshedScriptRows} script ${result.refreshedScriptRows === 1 ? "row" : "rows"}`
+        : "";
+      showToast(`✏️ Play updated${scriptNote}`, { duration: 2200, type: "success" });
+    }
+    closePlayEditor();
+  }
+  return true;
+}
+
+function _capturePlayEditorDraftSnapshot() {
+  const body = document.getElementById("playEditorBody");
+  if (!body) return null;
+  const fields = Array.from(body.querySelectorAll("[data-field],[data-bool-field],[data-player-slot],[data-key-player-slot],#pe-gameplan"))
+    .map((element) => ({
+      element,
+      value: element.value,
+      checked: element.type === "checkbox" || element.type === "radio" ? element.checked : null,
+    }));
+  return { body, fields };
+}
+
+function _playEditorDraftMatches(draft) {
+  const body = document.getElementById("playEditorBody");
+  const overlay = document.getElementById("playEditorOverlay");
+  if (!draft || body !== draft.body || !overlay?.classList.contains("visible")) return false;
+  const current = body.querySelectorAll("[data-field],[data-bool-field],[data-player-slot],[data-key-player-slot],#pe-gameplan");
+  return current.length === draft.fields.length && draft.fields.every((item, index) =>
+    current[index] === item.element &&
+    item.element.value === item.value &&
+    (item.checked === null || item.element.checked === item.checked)
+  );
+}
+
+async function _playEditorTrackWrite(operation) {
+  let started = false;
+  try {
+    return await window.workspaceTabCoordinator.trackWorkspaceWriter(() => {
+      started = true;
+      return operation();
+    });
+  } catch (error) {
+    if (error?.code !== "BC_TAB_LOCK_LOST" && error?.code !== "BC_TAB_LOCK_BUSY") throw error;
+    console.error("Play editor coordination failed:", error);
+    const message = error.code === "BC_TAB_LOCK_LOST"
+      ? "This tab lost its coordination lock. The save may have completed but may not be queued for team sync; keep this device and review the playbook before reloading."
+      : started
+        ? "The playbook operation could not be confirmed. Keep this device and review your changes."
+        : "A workspace operation is in progress. Keep this editor open and try again when it finishes.";
+    showToast(message, { type: "error", duration: 10000 });
+    return false;
+  }
+}
+
+async function _savePlayEditor(opts = {}) {
+  if (_playEditorSaving || _playEditorWaitForMedia()) return false;
   const suppressFeedback = opts && opts.suppressFeedback === true;
   const wasNew = _editingMasterIdx < 0;
   let refreshedScriptRows = 0;
   const body = document.getElementById("playEditorBody");
   const fields = body.querySelectorAll("[data-field]");
   const assignmentFields = body.querySelectorAll("[data-player-slot]");
+  const gamePlanChecked = body.querySelector("#pe-gameplan")?.checked;
   const data = {};
   fields.forEach((el) => {
     data[el.dataset.field] = (el.value || "").trim();
@@ -1172,11 +1329,24 @@ function savePlayEditor(opts = {}) {
     return false;
   }
 
+  const expectedJson = _playEditorBaseSnapshot;
+  if (typeof expectedJson !== "string" || JSON.stringify(plays) !== expectedJson) {
+    _playEditorConflictNotice();
+    return false;
+  }
+  let candidate;
+  try {
+    candidate = typeof structuredClone === "function" ? structuredClone(plays) : JSON.parse(expectedJson);
+  } catch (error) {
+    console.error("Play editor could not prepare the playbook:", error);
+    showToast("Could not prepare this play for saving. Keep the editor open.", { type: "error", duration: 7000 });
+    return false;
+  }
+  let savedIndex = _editingMasterIdx;
   if (_editingMasterIdx >= 0) {
-    const existing = plays[_editingMasterIdx];
+    const existing = candidate[_editingMasterIdx];
     if (!existing) {
       if (!suppressFeedback) showToast("Play no longer exists", { type: "error" });
-      closePlayEditor();
       return false;
     }
     if (_editingPersonnelVariantId !== "base") {
@@ -1228,7 +1398,6 @@ function savePlayEditor(opts = {}) {
       const u = getCurrentAuthUser();
       if (u && u.username) existing._lastEditedBy = u.username;
     }
-    _syncGamePlanCheckbox(existing);
   } else {
     const newPlay = {};
     _EDITOR_SECTIONS.forEach((section) =>
@@ -1244,8 +1413,7 @@ function savePlayEditor(opts = {}) {
     newPlay.respNotes = data.respNotes || "";
     newPlay.playerNotes = data.playerNotes || "";
     newPlay.playerHidden = !!data.playerHidden;
-    if (typeof createPlayId === "function") newPlay.id = createPlayId();
-    newPlay.createdAt = Date.now();
+    ensurePlaybookPlayIds([newPlay]);
     if (typeof getCurrentAuthUser === "function") {
       const u = getCurrentAuthUser();
       if (u && u.username) {
@@ -1254,53 +1422,58 @@ function savePlayEditor(opts = {}) {
       }
     }
     if (data.playerAssignments) newPlay.playerAssignments = data.playerAssignments;
-    plays.push(newPlay);
-    _syncGamePlanCheckbox(newPlay);
-    _editingMasterIdx = plays.length - 1;
-    if (!suppressFeedback) showToast("➕ Play added to playbook", { duration: 2000, type: "success" });
+    candidate.push(newPlay);
+    savedIndex = candidate.length - 1;
   }
 
-  storageManager.setPlaybook(plays);
-  const savedPlay = _editingMasterIdx >= 0 ? plays[_editingMasterIdx] : null;
+  if (!await _persistPlayEditorPlaybook(candidate, expectedJson)) return false;
+  if (JSON.stringify(plays) !== expectedJson) {
+    showToast("The play was saved, but local playbook changes occurred during the save. Keep this editor open and review them.", {
+      type: "warning", duration: 10000,
+    });
+    return false;
+  }
+  candidate.forEach((saved, index) => {
+    if (index >= plays.length) {
+      plays.push(saved);
+    } else if (JSON.stringify(plays[index]) !== JSON.stringify(saved)) {
+      Object.keys(plays[index]).forEach((key) => delete plays[index][key]);
+      Object.assign(plays[index], saved);
+    }
+  });
+  _editingMasterIdx = savedIndex;
+  _playEditorBaseSnapshot = JSON.stringify(plays);
+  const savedPlay = plays[savedIndex];
+  if (savedPlay) _syncGamePlanCheckbox(savedPlay, gamePlanChecked);
   if (!wasNew && savedPlay && typeof refreshLinkedScriptPlaysFromPlaybook === "function") {
     refreshedScriptRows = refreshLinkedScriptPlaysFromPlaybook(savedPlay);
-  }
-  if (wasNew && savedPlay) {
-    _flushPendingPlayEditorMedia(savedPlay);
   }
   invalidateFilterCache();
   filteredPlays = [...plays];
   filterPlays();
-  if (keepOpen && wasNew) {
-    // Reset the editor to a fresh blank new-play form, focus first field.
-    addNewPlay();
-    const firstInput = document.querySelector("#playEditorBody [data-field]");
-    if (firstInput) {
-      try { firstInput.focus(); } catch (_e) { /* ignore */ }
-    }
-    return true;
-  }
-  if (keepOpen) {
-    // Prev/Next uses this branch. The form was saved through the exact same
-    // variant-aware logic as the explicit Save button, but the overlay stays
-    // open so navigation can safely continue to the adjacent play.
-    return true;
-  }
-  if (!wasNew) {
-    const scriptNote = refreshedScriptRows
-      ? ` · refreshed in ${refreshedScriptRows} script ${refreshedScriptRows === 1 ? "row" : "rows"}`
-      : "";
-    if (!suppressFeedback) showToast(`✏️ Play updated${scriptNote}`, { duration: 2200, type: "success" });
-  }
-  closePlayEditor();
-  return true;
+  return { wasNew, savedPlay, refreshedScriptRows };
 }
 
 function savePlayEditorAndAddAnother() {
-  savePlayEditor({ keepOpen: true });
+  return savePlayEditor({ keepOpen: true });
 }
 
 async function deletePlayFromEditor() {
+  const draft = _capturePlayEditorDraftSnapshot();
+  const deleted = await _playEditorTrackWrite(_deletePlayFromEditor);
+  if (!deleted) return;
+  if (!_playEditorDraftMatches(draft)) {
+    showToast("The play was deleted, but the editor changed during deletion. Keep this editor open and review the playbook.", {
+      type: "warning", duration: 10000,
+    });
+    return;
+  }
+  closePlayEditor();
+  showToast("🗑️ Play deleted", { duration: 2000, type: "success" });
+}
+
+async function _deletePlayFromEditor() {
+  if (_playEditorSaving) return;
   if (_editingMasterIdx < 0) return;
   const play = plays[_editingMasterIdx];
   if (!play) { closePlayEditor(); return; }
@@ -1309,17 +1482,39 @@ async function deletePlayFromEditor() {
     { title: "Delete Play", icon: "🗑️", confirmText: "Delete", danger: true },
   );
   if (!ok) return;
+  if (_playEditorSaving || plays[_editingMasterIdx] !== play) return;
 
-  plays.splice(_editingMasterIdx, 1);
-  storageManager.setPlaybook(plays);
+  const index = _editingMasterIdx;
+  const expectedJson = _playEditorBaseSnapshot;
+  if (typeof expectedJson !== "string" || JSON.stringify(plays) !== expectedJson) {
+    _playEditorConflictNotice();
+    return;
+  }
+  let candidate;
+  try {
+    candidate = typeof structuredClone === "function" ? structuredClone(plays) : JSON.parse(expectedJson);
+  } catch (error) {
+    console.error("Play editor could not prepare the deletion:", error);
+    showToast("Could not prepare this play for deletion. Keep the editor open.", { type: "error", duration: 7000 });
+    return;
+  }
+  candidate.splice(index, 1);
+  if (!await _persistPlayEditorPlaybook(candidate, expectedJson)) return;
+  if (JSON.stringify(plays) !== expectedJson) {
+    showToast("The play was deleted from storage, but local playbook changes occurred during the save. Keep this editor open and review them.", {
+      type: "warning", duration: 10000,
+    });
+    return;
+  }
+  plays.splice(index, 1);
   invalidateFilterCache();
   filteredPlays = [...plays];
   filterPlays();
-  closePlayEditor();
-  showToast("🗑️ Play deleted", { duration: 2000, type: "success" });
+  return true;
 }
 
 function closePlayEditor(options = {}) {
+  if (_playEditorSaving || _playEditorWaitForMedia()) return;
   closePlayRuleInheritance({ returnFocus: false });
   const overlay = document.getElementById("playEditorOverlay");
   if (overlay) {
@@ -1330,6 +1525,7 @@ function closePlayEditor(options = {}) {
   }
   _editingMasterIdx = -1;
   _editingFilteredIdx = -1;
+  _playEditorBaseSnapshot = null;
   _editingPersonnelVariantId = "base";
   _pendingPlayEditorPersonnelVariants = null;
   _resetPlayEditorNavigation();
@@ -1338,6 +1534,7 @@ function closePlayEditor(options = {}) {
 
 // Open editor directly from a play object (e.g. from script row)
 function openPlayEditorForPlay(play, options = {}) {
+  if (_playEditorSaving || _playEditorWaitForMedia()) return;
   if (!play) return;
   _resetPendingPlayEditorMedia();
   _pendingPlayEditorPersonnelVariants = null;
@@ -1364,11 +1561,13 @@ function openPlayEditorForPlay(play, options = {}) {
         getStablePlaySourceId(candidate) === canonicalSourceId),
     )
     : -1;
+  _playEditorBaseSnapshot = JSON.stringify(plays);
   _populateEditorForm(_editingMasterIdx >= 0 ? plays[_editingMasterIdx] : play, false);
 }
 
 // From inside the play editor — jump to script readiness panel for this play
 function openReadinessFromPlayEditor() {
+  if (_playEditorSaving || _playEditorWaitForMedia()) return;
   const play = _editingMasterIdx >= 0 ? plays[_editingMasterIdx] : null;
   if (!play) return;
   const scriptIdx = Array.isArray(script)
@@ -1431,13 +1630,12 @@ function togglePlaybookGamePlan(filteredIdx) {
   renderPlaybook();
 }
 
-function _syncGamePlanCheckbox(play) {
-  const cb = document.getElementById("pe-gameplan");
-  if (!cb) return;
+function _syncGamePlanCheckbox(play, checked) {
+  if (typeof checked !== "boolean") return;
   const gw = getGameWeek();
   if (!gw.opponentName) return;
   const isTagged = isPlayTaggedForOpponent(play, gw.opponentName);
-  if (cb.checked !== isTagged) {
+  if (checked !== isTagged) {
     togglePlayGamePlanTag(play, gw.opponentName);
   }
 }
@@ -1450,6 +1648,34 @@ function _renderPlayEditorImagePreview(previewEl, url, alt = "Play diagram previ
   }
 }
 
+function _playEditorImageContext() {
+  const user = window.getCurrentAuthUser?.();
+  const evidence = window.mediaUploadOutbox?.captureDiagramContextEvidence?.();
+  return {
+    teamId: user?.teamId || "",
+    username: user?.username || "",
+    origin: evidence?.originEvidence || window.mediaUploadOutbox?.captureOriginEvidence?.() || null,
+    workspaceRevisionEvidence: evidence?.workspaceRevisionEvidence || null,
+  };
+}
+
+function _playEditorImageContextIsCurrent(context) {
+  const current = _playEditorImageContext();
+  if (context.teamId !== current.teamId || context.username !== current.username) return false;
+  if (!context.origin && !current.origin) return true;
+  return window.mediaUploadOutbox?.sameOriginEvidence?.(context.origin, current.origin) === true;
+}
+
+function _playEditorMediaFailure(error, fallback) {
+  if (error?.code === "BC_TAB_LOCK_LOST") {
+    return "This tab lost its coordination lock. The media change may have completed; keep this device and the original files and review the media before reloading.";
+  }
+  if (error?.code === "BC_TAB_LOCK_BUSY") {
+    return "A workspace operation is in progress. Keep the original file and try again when it finishes.";
+  }
+  return error?.message || fallback;
+}
+
 function _wirePlayEditorImage(play, isNew) {
   if (typeof window.playImages === "undefined") return;
   const fileInput = document.getElementById("peImageFile");
@@ -1457,6 +1683,7 @@ function _wirePlayEditorImage(play, isNew) {
   const previewEl = document.getElementById("peImagePreview");
   if (!fileInput || !previewEl) return;
 
+  const generation = _playEditorMediaGeneration;
   const trigger = previewEl.parentElement.querySelector('button[data-target="peImageFile"]');
   if (isNew) {
     const renderPending = () => {
@@ -1481,23 +1708,38 @@ function _wirePlayEditorImage(play, isNew) {
       const file = fileInput.files && fileInput.files[0];
       fileInput.value = "";
       if (!file) return;
+      if (generation !== _playEditorMediaGeneration || _playEditorSaving || _playEditorPreparingMedia) {
+        showToast("The selected image was not prepared. Keep the original file and select it again in the current editor.", {
+          type: "warning", duration: 5000,
+        });
+        return;
+      }
+      const context = _playEditorImageContext();
+      _playEditorPreparingMedia = true;
       try {
         previewEl.classList.add("is-loading");
         previewEl.setAttribute("aria-busy", "true");
         previewEl.innerHTML = `<div class="pb-editor-image-placeholder"><strong>Optimizing ${Math.round((file.size || 0) / 1024)} KB image...</strong></div>`;
         if (trigger) trigger.disabled = true;
-        const blob = await window.playImages.compress(file, {
-          maxDim: 2400,
-          quality: 0.92,
+        await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+          const blob = await window.playImages.compress(file, {
+            maxDim: 2400,
+            quality: 0.92,
+      });
+          assertReady();
+          if (!_playEditorImageContextIsCurrent(context)) {
+            throw new Error("The team, account, or season changed while preparing this image. Keep the original file and reopen the editor.");
+          }
+          if (_pendingPlayEditorImage?.url) {
+            try { URL.revokeObjectURL(_pendingPlayEditorImage.url); } catch (_err) { /* ignore */ }
+          }
+          _pendingPlayEditorImage = {
+            blob,
+            sourceFile: file,
+            context,
+            url: URL.createObjectURL(blob),
+          };
         });
-        if (_pendingPlayEditorImage?.url) {
-          try { URL.revokeObjectURL(_pendingPlayEditorImage.url); } catch (_err) { /* ignore */ }
-        }
-        _pendingPlayEditorImage = {
-          blob,
-          sourceFile: file,
-          url: URL.createObjectURL(blob),
-        };
         previewEl.classList.remove("is-loading");
         previewEl.removeAttribute("aria-busy");
         if (trigger) trigger.disabled = false;
@@ -1508,14 +1750,18 @@ function _wirePlayEditorImage(play, isNew) {
         previewEl.removeAttribute("aria-busy");
         if (trigger) trigger.disabled = false;
         renderPending();
-        showToast(err && err.message ? err.message : "Could not prepare that image.", {
+        console.warn("Image preparation failed:", err);
+        showToast(_playEditorMediaFailure(err, "Could not prepare that image."), {
           type: "error",
           duration: 4000,
         });
+      } finally {
+        _playEditorPreparingMedia = false;
       }
     });
     if (removeBtn) {
       removeBtn.addEventListener("click", () => {
+        if (_playEditorWaitForMedia()) return;
         if (_pendingPlayEditorImage?.url) {
           try { URL.revokeObjectURL(_pendingPlayEditorImage.url); } catch (_err) { /* ignore */ }
         }
@@ -1568,18 +1814,54 @@ function _wirePlayEditorImage(play, isNew) {
     const file = fileInput.files && fileInput.files[0];
     fileInput.value = "";
     if (!file) return;
+    if (generation !== _playEditorMediaGeneration) {
+      showToast("The selected image was not prepared. Keep the original file and select it again in the current editor.", {
+        type: "warning", duration: 5000,
+      });
+      return;
+    }
+    const context = _playEditorImageContext();
+    const previousPreview = Array.from(previewEl.childNodes, (node) => node.cloneNode(true));
     try {
       setImageBusy(`Optimizing ${Math.round((file.size || 0) / 1024)} KB image...`);
-      const blob = await window.playImages.compress(file, {
-        maxDim: 2400,
-        quality: 0.92,
-      });
-      await window.playImages.set(sig, blob);
-      let cloudResult = null;
-      if (window.playImages.pushRemote) {
-        cloudResult = await window.playImages.pushRemote(play, blob, { fresh: true });
-      }
-      await _refreshPreview();
+      const { blob, cloudResult } = await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+        try {
+          const blob = await window.playImages.compress(file, {
+            maxDim: 2400,
+            quality: 0.92,
+          });
+          assertReady();
+          if (!_playEditorImageContextIsCurrent(context)) {
+            throw new Error("The team, account, or season changed while preparing this image. Keep the original file and reopen the editor.");
+          }
+          await window.playImages.set(sig, blob);
+          assertReady();
+          if (!_playEditorImageContextIsCurrent(context)) {
+            throw new Error("The team, account, or season changed while saving this image. Keep the original file and review this device.");
+          }
+          let cloudResult = null;
+          if (window.playImages.pushRemote) {
+            cloudResult = await window.playImages.pushRemote(play, blob, {
+              fresh: true, originEvidence: context.origin,
+              workspaceRevisionEvidence: context.workspaceRevisionEvidence,
+            });
+          }
+          assertReady();
+          await _refreshPreview();
+          return { blob, cloudResult };
+        } catch (error) {
+          if (error?.code !== "BC_TAB_LOCK_LOST" && error?.code !== "BC_TAB_LOCK_BUSY") {
+            try {
+              assertReady();
+              await _refreshPreview();
+            } catch (refreshError) {
+              console.warn("Image preview could not be refreshed after attachment failure:", refreshError);
+              if (refreshError?.code === "BC_TAB_LOCK_LOST" || refreshError?.code === "BC_TAB_LOCK_BUSY") throw refreshError;
+            }
+          }
+          throw error;
+        }
+        });
       clearImageBusy();
       const summary =
         typeof window.playImages.describeCompression === "function"
@@ -1588,7 +1870,15 @@ function _wirePlayEditorImage(play, isNew) {
       const suffix = summary
         ? `${summary.dimensions ? `${summary.dimensions} • ` : ""}${summary.outputFormatted}${summary.savedPct ? `, ${summary.savedPct}% smaller` : ""}`
         : `${Math.round(blob.size / 1024)} KB`;
-      if (cloudResult && cloudResult.queued) {
+      if (cloudResult && cloudResult.blocked) {
+        showToast("Image saved locally but needs review. Keep this device; it will not upload automatically.", {
+          duration: 7000, type: "warning",
+        });
+      } else if (cloudResult && cloudResult.queued && cloudResult.ok === false) {
+        showToast(`Image saved locally but publishing is paused. ${cloudResult.error || "Keep this device and the original file."}`, {
+          duration: 7000, type: "warning",
+        });
+      } else if (cloudResult && cloudResult.queued) {
         showToast(`Image saved locally and will reach players when this device is online (${suffix})`, {
           duration: 4600, type: "warning",
         });
@@ -1611,8 +1901,10 @@ function _wirePlayEditorImage(play, isNew) {
       // eslint-disable-next-line no-console
       console.warn("Image attach failed:", err);
       clearImageBusy();
-      await _refreshPreview();
-      showToast(err && err.message ? err.message : "Could not attach that image.", {
+      if (err?.code === "BC_TAB_LOCK_LOST" || err?.code === "BC_TAB_LOCK_BUSY") {
+        previewEl.replaceChildren(...previousPreview);
+      }
+      showToast(_playEditorMediaFailure(err, "Could not attach that image."), {
         type: "error",
         duration: 4000,
       });
@@ -1621,18 +1913,29 @@ function _wirePlayEditorImage(play, isNew) {
 
   if (removeBtn) {
     removeBtn.addEventListener("click", async () => {
-      const ok = await showConfirm("Remove the image attached to this play?", {
-        title: "Remove Image", icon: "🗑️", confirmText: "Remove", danger: true,
-      });
-      if (!ok) return;
-      if (typeof window.deletePlayImage === "function") {
-        await window.deletePlayImage(play);
-      } else {
-        await window.playImages.delete(sig);
+      try {
+        const removed = await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+          const ok = await showConfirm("Remove the image attached to this play?", {
+            title: "Remove Image", icon: "🗑️", confirmText: "Remove", danger: true,
+          });
+          if (!ok) return false;
+          assertReady();
+          if (typeof window.deletePlayImage === "function") {
+            await window.deletePlayImage(play);
+          } else {
+            await window.playImages.delete(sig);
+          }
+          assertReady();
+          await _refreshPreview();
+          return true;
+        });
+        if (!removed) return;
+        showToast("Image removed", { duration: 2000 });
+        requestPlaybookRefresh();
+      } catch (error) {
+        console.warn("Image removal failed:", error);
+        showToast(_playEditorMediaFailure(error, "Could not remove the image."), { type: "error", duration: 5000 });
       }
-      await _refreshPreview();
-      showToast("Image removed", { duration: 2000 });
-      requestPlaybookRefresh();
     });
   }
 }
@@ -1645,6 +1948,7 @@ function _wirePlayEditorClips(play, isNew) {
   const countEl = document.getElementById("peClipsCount");
   const fileInput = document.getElementById("peClipFile");
   const canManage = window.playClips.canManage();
+  const generation = _playEditorMediaGeneration;
 
   const trigger = actionsEl
     ? actionsEl.querySelector('button[data-target="peClipFile"]')
@@ -1683,6 +1987,7 @@ function _wirePlayEditorClips(play, isNew) {
       }
       listEl.querySelectorAll("[data-pending-clip-remove]").forEach((btn) => {
         btn.addEventListener("click", () => {
+          if (_playEditorWaitForMedia()) return;
           const idx = Number(btn.getAttribute("data-pending-clip-remove"));
           if (Number.isInteger(idx)) _pendingPlayEditorClips.splice(idx, 1);
           renderPendingClips();
@@ -1695,6 +2000,13 @@ function _wirePlayEditorClips(play, isNew) {
         const file = fileInput.files && fileInput.files[0];
         fileInput.value = "";
         if (!file) return;
+        if (generation !== _playEditorMediaGeneration || _playEditorSaving || _playEditorPreparingMedia) {
+          showToast("The selected clip was not prepared. Keep the original file and select it again in the current editor.", {
+            type: "warning", duration: 5000,
+          });
+          return;
+        }
+        const originEvidence = window.mediaUploadOutbox?.captureOriginEvidence?.() || null;
         if (_pendingPlayEditorClips.length >= window.playClips.MAX_CLIPS) {
           showToast(`This play can have up to ${window.playClips.MAX_CLIPS} clips.`, {
             type: "error",
@@ -1702,15 +2014,28 @@ function _wirePlayEditorClips(play, isNew) {
           });
           return;
         }
-        const label = await showPrompt("Label this clip (optional):", "", {
-          title: "Add Clip",
-          icon: "🎬",
-          placeholder: "e.g. Form signal",
-        });
-        if (label === null) return;
-        _pendingPlayEditorClips.push({ file, label: String(label || "").trim() });
-        renderPendingClips();
-        showToast("Clip ready. Save the play to upload it.", { duration: 2200, type: "success" });
+        _playEditorPreparingMedia = true;
+        try {
+          const selected = await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+            const label = await showPrompt("Label this clip (optional):", "", {
+              title: "Add Clip",
+              icon: "🎬",
+              placeholder: "e.g. Form signal",
+            });
+            if (label === null) return false;
+            assertReady();
+            _pendingPlayEditorClips.push({ file, label: String(label || "").trim(), originEvidence });
+            return true;
+          });
+          if (!selected) return;
+          renderPendingClips();
+          showToast("Clip ready. Save the play to upload it.", { duration: 2200, type: "success" });
+        } catch (error) {
+          console.warn("Clip preparation failed:", error);
+          showToast(_playEditorMediaFailure(error, "Could not prepare that clip."), { type: "error", duration: 5000 });
+        } finally {
+          _playEditorPreparingMedia = false;
+        }
       });
     }
     return;
@@ -1769,22 +2094,27 @@ function _wirePlayEditorClips(play, isNew) {
       listEl.querySelectorAll("[data-clip-remove]").forEach((btn) => {
         btn.addEventListener("click", async () => {
           const id = btn.getAttribute("data-clip-remove");
-          const ok = await showConfirm("Remove this clip for everyone?", {
-            title: "Remove Clip",
-            icon: "🗑️",
-            confirmText: "Remove",
-            danger: true,
-          });
-          if (!ok) return;
           try {
-            btn.disabled = true;
-            const res = await window.playClips.remove(play, id);
+            const res = await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+              const ok = await showConfirm("Remove this clip for everyone?", {
+                title: "Remove Clip",
+                icon: "🗑️",
+                confirmText: "Remove",
+                danger: true,
+              });
+              if (!ok) return null;
+              assertReady();
+              btn.disabled = true;
+              return window.playClips.remove(play, id);
+            });
+            if (!res) return;
             render(res.clips || []);
             showToast("Clip removed", { duration: 1800 });
             requestPlaybookRefresh();
           } catch (err) {
             btn.disabled = false;
-            showToast(err && err.message ? err.message : "Could not remove clip.", {
+            console.warn("Clip removal failed:", err);
+            showToast(_playEditorMediaFailure(err, "Could not remove clip."), {
               type: "error",
               duration: 4000,
             });
@@ -1809,19 +2139,54 @@ function _wirePlayEditorClips(play, isNew) {
       const file = fileInput.files && fileInput.files[0];
       fileInput.value = "";
       if (!file) return;
-      const label = await showPrompt("Label this clip (optional):", "", {
-        title: "Add Clip",
-        icon: "🎬",
-        placeholder: "e.g. vs Cover 3",
-      });
-      if (label === null) return;
+      if (generation !== _playEditorMediaGeneration) {
+        showToast("The selected clip was not prepared. Keep the original file and select it again in the current editor.", {
+          type: "warning", duration: 5000,
+        });
+        return;
+      }
+      const originEvidence = window.mediaUploadOutbox?.captureOriginEvidence?.() || null;
       try {
-        if (trigger) {
-          trigger.disabled = true;
-          trigger.textContent = "Uploading…";
+        const outcome = await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+          const label = await showPrompt("Label this clip (optional):", "", {
+            title: "Add Clip",
+            icon: "🎬",
+            placeholder: "e.g. vs Cover 3",
+          });
+          if (label === null) return null;
+          assertReady();
+          if (trigger) {
+            trigger.disabled = true;
+            trigger.textContent = "Uploading…";
+          }
+          const result = await window.playClips.upload(play, file, label, { originEvidence });
+          assertReady();
+          if (!result || typeof result.ok !== "boolean" || result.queued || !result.ok) {
+            return { result, clips: null };
+          }
+          const clips = await window.playClips.list(play);
+          return { result, clips };
+        });
+        if (!outcome) return;
+        const { result, clips } = outcome;
+        if (!result || typeof result.ok !== "boolean") {
+          throw new Error("Clip upload status could not be confirmed. Keep the original file and review this device.");
         }
-        await window.playClips.upload(play, file, label);
-        render(await window.playClips.list(play));
+        if (result.queued) {
+          if (trigger) {
+            trigger.disabled = false;
+            trigger.textContent = "Add Clip…";
+          }
+          if (result.ok === false) {
+            const status = result.retryable ? "publishing is paused" : "will not upload automatically";
+            showToast(`Clip saved on this device but ${status}. ${result.error || "Keep this device and the original file for review."}`, { type: "warning", duration: 7000 });
+          } else {
+            showToast("Clip saved on this device and will upload when the connection is ready.", { type: "info", duration: 4200 });
+          }
+          return;
+        }
+        if (!result.ok) throw new Error(result.error || "Clip upload failed. Keep the original file.");
+        render(clips);
         showToast("Clip uploaded", { duration: 2000, type: "success" });
         requestPlaybookRefresh();
       } catch (err) {
@@ -1829,7 +2194,8 @@ function _wirePlayEditorClips(play, isNew) {
           trigger.disabled = false;
           trigger.textContent = "Add Clip…";
         }
-        showToast(err && err.message ? err.message : "Upload failed.", {
+        console.warn("Clip upload failed:", err);
+        showToast(_playEditorMediaFailure(err, "Upload failed."), {
           type: "error",
           duration: 4500,
         });
@@ -1839,47 +2205,74 @@ function _wirePlayEditorClips(play, isNew) {
 }
 
 function _flushPendingPlayEditorMedia(play) {
-  const tasks = [];
-  if (_pendingPlayEditorImage?.blob && typeof window.playImages !== "undefined") {
-    const imageBlob = _pendingPlayEditorImage.blob;
-    tasks.push((async () => {
-      const sig = (typeof playSignature === "function") ? playSignature(play) : "";
-      if (!sig) throw new Error("Image could not attach because this play has no stable signature.");
-      await window.playImages.set(sig, imageBlob);
-      if (window.playImages.pushRemote) {
-        const cloudResult = await window.playImages.pushRemote(play, imageBlob, { fresh: true });
-        if (cloudResult && cloudResult.ok === false && !cloudResult.skipped) {
-          throw new Error(`Image saved locally, but cloud upload failed: ${cloudResult.error || "Unknown error"}`);
+  window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) => {
+    const tasks = [];
+    if (_pendingPlayEditorImage?.blob && typeof window.playImages !== "undefined") {
+      const imageBlob = _pendingPlayEditorImage.blob;
+      const context = _pendingPlayEditorImage.context;
+      tasks.push((async () => {
+        if (!context || !_playEditorImageContextIsCurrent(context)) {
+          throw new Error("The team, account, or season changed before the image was attached.");
         }
-      }
-    })());
-  }
-  if (_pendingPlayEditorClips.length && typeof window.playClips !== "undefined") {
-    _pendingPlayEditorClips.forEach((clip) => {
-      tasks.push(window.playClips.upload(play, clip.file, clip.label));
-    });
-  }
-  if (!tasks.length) return;
-  Promise.allSettled(tasks).then((results) => {
+        const sig = (typeof playSignature === "function") ? playSignature(play) : "";
+        if (!sig) throw new Error("Image could not attach because this play has no stable signature.");
+        await window.playImages.set(sig, imageBlob);
+        assertReady();
+        if (!_playEditorImageContextIsCurrent(context)) {
+          throw new Error("The team, account, or season changed while saving the image.");
+        }
+        if (window.playImages.pushRemote) {
+          const cloudResult = await window.playImages.pushRemote(play, imageBlob, {
+            fresh: true, originEvidence: context.origin,
+            workspaceRevisionEvidence: context.workspaceRevisionEvidence,
+          });
+          if (cloudResult && cloudResult.ok === false && !cloudResult.skipped) {
+            throw new Error(`Image saved locally, but cloud upload failed: ${cloudResult.error || "Unknown error"}`);
+          }
+          return cloudResult;
+        }
+      })());
+    }
+    if (_pendingPlayEditorClips.length && typeof window.playClips !== "undefined") {
+      _pendingPlayEditorClips.forEach((clip) => {
+        tasks.push(window.playClips.upload(play, clip.file, clip.label, { originEvidence: clip.originEvidence }));
+      });
+    }
+    return Promise.allSettled(tasks);
+  }).then((results) => {
+    if (!results.length) return;
     const failed = results.filter((result) => result.status === "rejected");
+    const held = results.find((result) => result.status === "fulfilled" && result.value?.ok === false && !result.value?.skipped);
+    const queued = results.some((result) => result.status === "fulfilled" && result.value?.queued);
     if (failed.length) {
       const first = failed[0].reason;
-      showToast(first && first.message ? first.message : "Some media could not attach.", {
+      showToast(`Some media could not be attached or confirmed. Keep the original files and review this device.${first?.message ? ` ${first.message}` : ""}`, {
         type: "warning",
         duration: 7000,
       });
+    } else if (held) {
+      showToast(`Media saved on this device but needs review and will not upload automatically. ${held.value.error || "Keep this device and the original files."}`, {
+        type: "warning", duration: 7000,
+      });
+    } else if (queued) {
+      showToast("Media saved on this device and will upload when the connection is ready.", { type: "info", duration: 4200 });
     } else {
       showToast("Media attached to new play", { type: "success", duration: 2400 });
     }
     if (typeof requestRenderPlaybook === "function") requestRenderPlaybook();
     else if (typeof renderPlaybook === "function") renderPlaybook();
+  }).catch((error) => {
+    console.error("New-play media attachment could not be confirmed:", error);
+    showToast("Media attachment could not be confirmed. Keep the original files and review this device.", {
+      type: "warning", duration: 7000,
+    });
   });
 }
 
-function playEditorPrev() {
+async function playEditorPrev() {
   if (_hasScriptEditorNavigation()) {
     if (_editingScriptNavPosition <= 0) return;
-    if (!_autoSaveCurrentEditorFields()) return;
+    if (!await _autoSaveCurrentEditorFields()) return;
     const nextPosition = _editingScriptNavPosition - 1;
     const scriptIndex = _editingScriptNavIndexes[nextPosition];
     const scriptPlay = script?.[scriptIndex];
@@ -1891,14 +2284,14 @@ function playEditorPrev() {
     return;
   }
   if (_editingFilteredIdx <= 0) return;
-  if (!_autoSaveCurrentEditorFields()) return;
+  if (!await _autoSaveCurrentEditorFields()) return;
   openPlayEditor(_editingFilteredIdx - 1);
 }
 
-function playEditorNext() {
+async function playEditorNext() {
   if (_hasScriptEditorNavigation()) {
     if (_editingScriptNavPosition >= _editingScriptNavIndexes.length - 1) return;
-    if (!_autoSaveCurrentEditorFields()) return;
+    if (!await _autoSaveCurrentEditorFields()) return;
     const nextPosition = _editingScriptNavPosition + 1;
     const scriptIndex = _editingScriptNavIndexes[nextPosition];
     const scriptPlay = script?.[scriptIndex];
@@ -1910,15 +2303,15 @@ function playEditorNext() {
     return;
   }
   if (_editingFilteredIdx >= filteredPlays.length - 1) return;
-  if (!_autoSaveCurrentEditorFields()) return;
+  if (!await _autoSaveCurrentEditorFields()) return;
   openPlayEditor(_editingFilteredIdx + 1);
 }
 
-function _autoSaveCurrentEditorFields() {
+async function _autoSaveCurrentEditorFields() {
   if (_editingMasterIdx < 0 || !document.getElementById("playEditorBody")) return false;
   // Do not manually copy DOM values here. While editing a personnel variant,
   // those values are an effective display and may include inherited fields.
   // savePlayEditor owns the only write boundary and keeps those edits scoped
   // to the variant's override object.
-  return savePlayEditor({ keepOpen: true, suppressFeedback: true }) === true;
+  return await savePlayEditor({ keepOpen: true, suppressFeedback: true }) === true;
 }

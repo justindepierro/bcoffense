@@ -67,6 +67,12 @@ let _sanitizeFocus = null;
 let _sanitizeFilteredSnapshot = null;
 let _sanitizeHasPendingPlaybookRender = false;
 let _sanitizeHasPendingPersist = false;
+let _sanitizeBaseJson = null;
+let _sanitizeBaseRefs = null;
+let _sanitizeSession = "";
+let _sanitizeExpectedLocalJson = null;
+let _sanitizeSaving = false;
+let _sanitizeNeedsReview = false;
 
 // A filtered cleanup must operate on the exact review set that was visible
 // when the coach opened it. Metadata changes can legitimately alter a live
@@ -76,11 +82,261 @@ function _captureSanitizeFilteredSnapshot() {
   _sanitizeFilteredSnapshot = Array.isArray(filteredPlays) ? [...filteredPlays] : [];
 }
 
-function _persistSanitizeChanges() {
-  storageManager.setPlaybook(plays);
-  if (typeof invalidateFilterCache === "function") invalidateFilterCache();
-  _sanitizeHasPendingPersist = false;
-  _sanitizeHasPendingPlaybookRender = true;
+function hasUnsavedPlaybookCleanup() {
+  if (_sanitizeHasPendingPersist || _sanitizeSaving) return true;
+  const overlay = document.getElementById("playbookSanitizeOverlay");
+  const active = document.activeElement;
+  if (!overlay?.classList.contains("visible") || !overlay.contains(active) ||
+      !active.classList.contains("pb-sanitize-input")) return false;
+  const play = plays[Number.parseInt(active.dataset.masterIdx, 10)];
+  if (!play) return false;
+  const def = _sanitizeFieldDef(_sanitizeFieldKey);
+  const original = def.type === "boolean"
+    ? (typeof play[def.key] === "boolean" ? String(play[def.key]) : "")
+    : String(play[def.key] || "").trim();
+  return String(active.value || "").trim() !== original;
+}
+
+function _sanitizeDownloadReview() {
+  try {
+    if (_pbPlaybookWriteSession() !== _sanitizeSession) {
+      throw new Error("The cleanup review belongs to a different session.");
+    }
+    const data = {
+      kind: "bcoffense-playbook-cleanup-review",
+      exportedAt: new Date().toISOString(),
+      originalPlaybook: JSON.parse(_sanitizeBaseJson),
+      localPlaybook: plays,
+      visibleInputs: Array.from(document.querySelectorAll("#playbookSanitizeOverlay .pb-sanitize-input")).map((input) => ({
+        masterIndex: Number.parseInt(input.dataset.masterIdx, 10),
+        field: _sanitizeFieldKey,
+        value: input.value,
+      })),
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `playbook-cleanup-review-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showToast("Downloaded a local review file. It cannot be imported as a backup.", { type: "info", duration: 7000 });
+  } catch (error) {
+    console.error("Could not download cleanup review:", error);
+    showToast("Could not download the cleanup review. Keep this page open.", { type: "error", duration: 10000 });
+  }
+}
+
+function _sanitizeReviewNotice(message) {
+  const notice = document.getElementById("playbookSanitizeSaveNotice");
+  const download = document.getElementById("playbookSanitizeReviewDownload");
+  if (notice) {
+    notice.textContent = _sanitizeNeedsReview
+      ? `${message} Download your review if available, save other work, then reload to review the saved playbook. The review file cannot be imported as a backup.`
+      : `${message} The review file cannot be imported as a backup.`;
+    notice.hidden = false;
+  }
+  if (download) download.hidden = false;
+  if (_sanitizeNeedsReview) {
+    const overlay = document.getElementById("playbookSanitizeOverlay");
+    overlay?.querySelectorAll("button, select, input").forEach((control) => {
+      if (control.dataset.action === "closePlaybookSanitize" || control.dataset.action === "_sanitizeDownloadReview") return;
+      if (control.matches("input.pb-sanitize-input")) control.readOnly = true;
+      else control.disabled = true;
+    });
+  }
+  showToast(message, { type: "error", duration: 12000 });
+}
+
+function _sanitizeBeginPending() {
+  if (_sanitizeSaving) _sanitizeNeedsReview = true;
+  if (_sanitizeNeedsReview) {
+    return false;
+  }
+  if (!_sanitizeHasPendingPersist) {
+    try {
+      _sanitizeBaseJson = JSON.stringify(plays);
+      _sanitizeExpectedLocalJson = _sanitizeBaseJson;
+      _sanitizeBaseRefs = plays.slice();
+      _sanitizeSession = _pbPlaybookWriteSession();
+    } catch (error) {
+      console.error("Could not prepare cleanup changes:", error);
+      showToast("Could not prepare cleanup changes. Your playbook was not changed.", { type: "error", duration: 7000 });
+      return false;
+    }
+    _sanitizeHasPendingPersist = true;
+  } else {
+    try {
+      if (JSON.stringify(plays) !== _sanitizeExpectedLocalJson ||
+          _pbPlaybookWriteSession() !== _sanitizeSession ||
+          plays.length !== _sanitizeBaseRefs.length ||
+          plays.some((play, i) => play !== _sanitizeBaseRefs[i])) {
+        _sanitizeNeedsReview = true;
+        _sanitizeReviewNotice("The local playbook or team session changed. Cleanup changes are held for review.");
+        return false;
+      }
+    } catch (error) {
+      console.error("Could not verify local cleanup changes:", error);
+      _sanitizeNeedsReview = true;
+      _sanitizeReviewNotice("Could not verify cleanup changes. Keep this page open for review.");
+      return false;
+    }
+  }
+  return true;
+}
+
+function _sanitizeRecordMutation() {
+  try {
+    _sanitizeExpectedLocalJson = JSON.stringify(plays);
+    return true;
+  } catch (error) {
+    console.error("Could not record cleanup changes:", error);
+    _sanitizeNeedsReview = true;
+    _sanitizeReviewNotice("Could not prepare cleanup changes for saving. Keep this page open for review.");
+    return false;
+  }
+}
+
+function _sanitizeSchedulePersist() {
+  clearTimeout(_sanitizeAutosaveTimer);
+  _sanitizeAutosaveTimer = setTimeout(() => {
+    _sanitizeAutosaveTimer = null;
+    void _persistSanitizeChanges();
+  }, 500);
+}
+
+async function _sanitizeFlushBeforeAction() {
+  const overlay = document.getElementById("playbookSanitizeOverlay");
+  const active = document.activeElement;
+  if (overlay?.contains(active) && active.classList.contains("pb-sanitize-input")) {
+    _commitSanitizeInput(active);
+  }
+  if (_sanitizeHasPendingPersist) return _persistSanitizeChanges();
+  return !hasUnsavedPlaybookCleanup();
+}
+
+function _sanitizeConfirmationSnapshot() {
+  try {
+    return { json: JSON.stringify(plays), refs: plays.slice(), session: _pbPlaybookWriteSession() };
+  } catch (error) {
+    console.error("Could not prepare cleanup confirmation:", error);
+    showToast("Could not prepare cleanup changes. Review the playbook and try again.", { type: "error", duration: 7000 });
+    return null;
+  }
+}
+
+function _sanitizeConfirmationUnchanged(snapshot) {
+  try {
+    return JSON.stringify(plays) === snapshot.json && _pbPlaybookWriteSession() === snapshot.session &&
+      plays.length === snapshot.refs.length && plays.every((play, i) => play === snapshot.refs[i]);
+  } catch (error) {
+    console.error("Could not verify cleanup confirmation:", error);
+    return false;
+  }
+}
+
+async function _persistSanitizeChanges(options = {}) {
+  if (_sanitizeSaving) {
+    showToast("Cleanup changes are still saving. Please wait.", { type: "warning" });
+    return false;
+  }
+  if (!_sanitizeHasPendingPersist) return true;
+  if (_sanitizeNeedsReview) {
+    _sanitizeReviewNotice("Cleanup changes need review before continuing. Keep this page open or download a review file.");
+    return false;
+  }
+  const overlay = document.getElementById("playbookSanitizeOverlay");
+  const active = document.activeElement;
+  if (options.captureActive !== false && overlay?.contains(active) && active.classList.contains("pb-sanitize-input")) {
+    _commitSanitizeInput(active);
+  }
+  if (_sanitizeNeedsReview) return false;
+  clearTimeout(_sanitizeAutosaveTimer);
+  _sanitizeAutosaveTimer = null;
+  let candidate;
+  let candidateJson;
+  try {
+    if (JSON.stringify(plays) !== _sanitizeExpectedLocalJson ||
+        _pbPlaybookWriteSession() !== _sanitizeSession ||
+        plays.length !== _sanitizeBaseRefs.length ||
+        plays.some((play, i) => play !== _sanitizeBaseRefs[i])) {
+      _sanitizeNeedsReview = true;
+      _sanitizeReviewNotice("The playbook or team session changed. Cleanup changes are held for review.");
+      return false;
+    }
+    candidateJson = JSON.stringify(plays);
+    candidate = JSON.parse(candidateJson);
+  } catch (error) {
+    console.error("Could not prepare cleanup save:", error);
+    _sanitizeReviewNotice("Could not prepare cleanup changes for saving. Keep this page open and review them.");
+    return false;
+  }
+
+  const wasInert = overlay?.inert;
+  _sanitizeSaving = true;
+  if (overlay) overlay.inert = true;
+  let saved = false;
+  let errorCode = "";
+  try {
+    saved = await storageManager.setPlaybook(candidate, { expectedPlaybookJson: _sanitizeBaseJson }) === true;
+  } catch (error) {
+    errorCode = error?.code || "";
+    if (errorCode !== "BC_PLAYBOOK_WRITE_CONFLICT") console.error("Cleanup save failed:", error);
+  } finally {
+    if (overlay) overlay.inert = wasInert;
+    _sanitizeSaving = false;
+  }
+  if (!saved) {
+    if (errorCode === "BC_PLAYBOOK_WRITE_CONFLICT" || errorCode === "BC_PLAYBOOK_POST_SAVE_FAILED" ||
+        errorCode === "BC_TAB_LOCK_LOST") {
+      _sanitizeNeedsReview = true;
+    }
+    _sanitizeHideCompleted = false;
+    _renderSanitizePicker();
+    _renderSanitizeList();
+    const message = errorCode === "BC_PLAYBOOK_WRITE_CONFLICT"
+      ? "The playbook changed in another tab. Cleanup changes were not saved; keep this page open and review them."
+      : errorCode === "BC_PLAYBOOK_POST_SAVE_FAILED"
+        ? "Cleanup changes were saved on this device, but follow-up processing failed. Keep this page open and review them."
+        : errorCode === "BC_TAB_LOCK_LOST"
+          ? "Cleanup changes may have been saved after this tab lost its coordination lock, but may not be queued for team sync. Keep this page open and review them before retrying."
+        : "Could not confirm cleanup changes were saved. Keep this page open; choose Done to retry.";
+    _sanitizeReviewNotice(message);
+    return false;
+  }
+  try {
+    if (_sanitizeNeedsReview || JSON.stringify(plays) !== candidateJson || _pbPlaybookWriteSession() !== _sanitizeSession ||
+        plays.length !== _sanitizeBaseRefs.length ||
+        plays.some((play, i) => play !== _sanitizeBaseRefs[i])) {
+      _sanitizeNeedsReview = true;
+      _sanitizeReviewNotice("Cleanup changes were saved, but local playbook or session changes occurred during the save. Keep this page open for review.");
+      return false;
+    }
+    candidate.forEach((savedPlay, i) => {
+      if (JSON.stringify(plays[i]) !== JSON.stringify(savedPlay)) {
+        Object.keys(plays[i]).forEach((key) => delete plays[i][key]);
+        Object.assign(plays[i], savedPlay);
+      }
+    });
+    if (typeof invalidateFilterCache === "function") invalidateFilterCache();
+    _sanitizeHasPendingPlaybookRender = true;
+    _renderSanitizePicker();
+    _sanitizeHasPendingPersist = false;
+    _sanitizeBaseJson = null;
+    _sanitizeExpectedLocalJson = null;
+    _sanitizeBaseRefs = null;
+    _sanitizeSession = "";
+    const notice = document.getElementById("playbookSanitizeSaveNotice");
+    const download = document.getElementById("playbookSanitizeReviewDownload");
+    if (notice) notice.hidden = true;
+    if (download) download.hidden = true;
+    return true;
+  } catch (error) {
+    console.error("Cleanup was saved but could not refresh:", error);
+    _sanitizeNeedsReview = true;
+    _sanitizeReviewNotice("Cleanup changes were saved, but the playbook could not refresh. Keep this page open for review.");
+    return false;
+  }
 }
 
 // Returns the array of plays the cleanup tool should iterate over. When the
@@ -303,11 +559,13 @@ function _sanitizePlayContext(play) {
   return bits.join(" \u2022 ");
 }
 
-function openPlaybookSanitize(options = {}) {
+async function openPlaybookSanitize(options = {}) {
+  if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) return;
   if (!Array.isArray(plays) || plays.length === 0) {
     showToast("Import a playbook CSV first", { duration: 2500, type: "error" });
     return;
   }
+  if (options.fieldKey) _sanitizeFieldKey = options.fieldKey;
   if (!options.keepFocus) _sanitizeClearFocus();
   if (!options.keepFiltered) {
     _sanitizeUseFiltered = false;
@@ -322,7 +580,8 @@ function openPlaybookSanitize(options = {}) {
 
 // Open the cleanup tool scoped to the currently filtered plays.
 // If no subset filter is active, explicitly open the full-playbook scope.
-function openPlaybookSanitizeFiltered() {
+async function openPlaybookSanitizeFiltered() {
+  if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) return;
   if (!Array.isArray(plays) || plays.length === 0) {
     showToast("Import a playbook CSV first", { duration: 2500, type: "error" });
     return;
@@ -353,7 +612,8 @@ function openPlaybookSanitizeFiltered() {
   _renderSanitizeList();
 }
 
-function openPlaybookSanitizeFocused(fieldKey, values) {
+async function openPlaybookSanitizeFocused(fieldKey, values) {
+  if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) return;
   if (!_sanitizeFieldDef(fieldKey)) return;
   const cleanValues = (Array.isArray(values) ? values : [])
     .map(_sanitizeDisplayValue)
@@ -368,15 +628,20 @@ function openPlaybookSanitizeFocused(fieldKey, values) {
     fieldKey,
     values: cleanValues,
   };
-  openPlaybookSanitize({ keepFocus: true, keepFiltered: true });
+  await openPlaybookSanitize({ keepFocus: true, keepFiltered: true });
 }
 
-function setPlaybookSanitizeFiltered(eventOrValue) {
+async function setPlaybookSanitizeFiltered(eventOrValue) {
   let next;
   if (eventOrValue && eventOrValue.target && typeof eventOrValue.target.checked === "boolean") {
     next = eventOrValue.target.checked;
   } else {
     next = (eventOrValue === true || eventOrValue === "true");
+  }
+  if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) {
+    const cb = document.getElementById("playbookSanitizeFilteredToggle");
+    if (cb) cb.checked = _sanitizeUseFiltered;
+    return;
   }
   // If turning on but no filters are active, ignore and warn.
   if (
@@ -397,12 +662,12 @@ function setPlaybookSanitizeFiltered(eventOrValue) {
   _renderSanitizeList();
 }
 
-function closePlaybookSanitize() {
+async function closePlaybookSanitize() {
   const overlay = document.getElementById("playbookSanitizeOverlay");
   if (!overlay) return;
   clearTimeout(_sanitizeAutosaveTimer);
   _sanitizeAutosaveTimer = null;
-  if (_sanitizeHasPendingPersist) _persistSanitizeChanges();
+  if (!await _sanitizeFlushBeforeAction()) return;
   overlay.classList.remove("visible");
   _sanitizeFilteredSnapshot = null;
   if (_sanitizeHasPendingPlaybookRender) {
@@ -430,19 +695,30 @@ function _renderSanitizePicker() {
   if (filteredToggle) filteredToggle.checked = _sanitizeUseFiltered;
 }
 
-function setPlaybookSanitizeField(key) {
+async function setPlaybookSanitizeField(key) {
+  if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) {
+    const picker = document.getElementById("playbookSanitizeField");
+    if (picker) picker.value = _sanitizeFieldKey;
+    return;
+  }
   _sanitizeFieldKey = key;
   _sanitizeClearFocus();
   _renderSanitizePicker();
   _renderSanitizeList();
 }
 
-function setPlaybookSanitizeHide(eventOrValue) {
-  if (eventOrValue && eventOrValue.target && typeof eventOrValue.target.checked === "boolean") {
-    _sanitizeHideCompleted = eventOrValue.target.checked;
-  } else {
-    _sanitizeHideCompleted = (eventOrValue === true || eventOrValue === "true");
+async function setPlaybookSanitizeHide(eventOrValue) {
+  const next = eventOrValue && eventOrValue.target && typeof eventOrValue.target.checked === "boolean"
+    ? eventOrValue.target.checked
+    : (eventOrValue === true || eventOrValue === "true");
+  if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) {
+    const toggle = document.getElementById("playbookSanitizeHideToggle");
+    if (toggle) toggle.checked = _sanitizeHideCompleted;
+    return;
   }
+  _sanitizeHideCompleted = next;
+  const toggle = document.getElementById("playbookSanitizeHideToggle");
+  if (toggle) toggle.checked = next;
   _renderSanitizeList();
 }
 
@@ -688,6 +964,7 @@ function _bindSanitizeStandardizeHandlers(scope) {
 }
 
 async function applySanitizeStandardizeGroup(indexStr) {
+  if (!await _sanitizeFlushBeforeAction()) return;
   const index = parseInt(indexStr, 10);
   if (!Number.isInteger(index)) return;
   const def = _sanitizeFieldDef(_sanitizeFieldKey);
@@ -709,6 +986,8 @@ async function applySanitizeStandardizeGroup(indexStr) {
     .filter((variant) => variant.value !== target)
     .map((variant) => `${variant.value} (${variant.count})`)
     .join(", ");
+  const confirmation = _sanitizeConfirmationSnapshot();
+  if (!confirmation) return;
   const ok = await showConfirm(
     `Update ${changes.length} ${changes.length === 1 ? "row" : "rows"} so ${escapeHtml(def.label)} becomes <strong>${escapeHtml(target)}</strong>?<br><br><small>Changing: ${escapeHtml(variants)}</small>`,
     {
@@ -718,11 +997,16 @@ async function applySanitizeStandardizeGroup(indexStr) {
     },
   );
   if (!ok) return;
+  if (!_sanitizeConfirmationUnchanged(confirmation)) {
+    showToast("The playbook changed during confirmation. Review the cleanup and try again.", { type: "error", duration: 7000 });
+    return;
+  }
+  if (!_sanitizeBeginPending()) return;
   changes.forEach(({ play }) => {
     play[def.key] = target;
   });
   _sanitizeInvalidateVocab();
-  _persistSanitizeChanges();
+  if (!_sanitizeRecordMutation() || !await _persistSanitizeChanges({ captureActive: false })) return;
   showToast(`Standardized ${changes.length} ${changes.length === 1 ? "row" : "rows"}`, {
     duration: 2200,
     type: "success",
@@ -804,13 +1088,15 @@ function _bindSanitizeFocusHandlers() {
   });
 }
 
-function clearSanitizeFocus() {
+async function clearSanitizeFocus() {
+  if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) return;
   _sanitizeClearFocus();
   _renderSanitizePicker();
   _renderSanitizeList();
 }
 
 async function applySanitizeFocusedMerge() {
+  if (!await _sanitizeFlushBeforeAction()) return;
   const def = _sanitizeFieldDef(_sanitizeFieldKey);
   if (!_sanitizeFocusAppliesTo(def)) return;
   const targetEl = document.getElementById("pbSanitizeMergeTarget");
@@ -826,6 +1112,8 @@ async function applySanitizeFocusedMerge() {
     showToast("Nothing to merge", { duration: 1800, type: "info" });
     return;
   }
+  const confirmation = _sanitizeConfirmationSnapshot();
+  if (!confirmation) return;
   const ok = await showConfirm(
     `Update ${changes.length} ${changes.length === 1 ? "row" : "rows"} so ${escapeHtml(def.label)} becomes <strong>${escapeHtml(target)}</strong>?`,
     {
@@ -835,11 +1123,16 @@ async function applySanitizeFocusedMerge() {
     },
   );
   if (!ok) return;
+  if (!_sanitizeConfirmationUnchanged(confirmation)) {
+    showToast("The playbook changed during confirmation. Review the cleanup and try again.", { type: "error", duration: 7000 });
+    return;
+  }
+  if (!_sanitizeBeginPending()) return;
   changes.forEach(({ play }) => {
     play[def.key] = target;
   });
   _sanitizeInvalidateVocab();
-  _persistSanitizeChanges();
+  if (!_sanitizeRecordMutation() || !await _persistSanitizeChanges({ captureActive: false })) return;
   showToast(`Merged ${changes.length} ${changes.length === 1 ? "row" : "rows"}`, {
     duration: 2200,
     type: "success",
@@ -879,6 +1172,7 @@ function _commitSanitizeInput(el) {
     else if (raw === "false") next = false;
     else next = undefined;
     if (next === previous || (next === undefined && typeof previous !== "boolean")) return;
+    if (!_sanitizeBeginPending()) return;
     if (next === undefined) delete play[def.key];
     else play[def.key] = next;
 
@@ -888,17 +1182,11 @@ function _commitSanitizeInput(el) {
       else row.classList.remove("is-filled");
     }
 
-    clearTimeout(_sanitizeAutosaveTimer);
-    _sanitizeHasPendingPersist = true;
-    _sanitizeAutosaveTimer = setTimeout(() => {
-      _sanitizeAutosaveTimer = null;
-      _persistSanitizeChanges();
-      _renderSanitizePicker();
-    }, 500);
+    if (_sanitizeRecordMutation()) _sanitizeSchedulePersist();
 
     if (_sanitizeHideCompleted && typeof play[def.key] === "boolean" && row) {
       setTimeout(() => {
-        if (row.parentNode) {
+        if (row.isConnected && _sanitizeHideCompleted && !_sanitizeNeedsReview) {
           const status = document.getElementById("playbookSanitizeStatus");
           const def2 = _sanitizeFieldDef(_sanitizeFieldKey);
           const sourceEntries = _sanitizeSourceEntries();
@@ -906,6 +1194,7 @@ function _commitSanitizeInput(el) {
           if (status) status.textContent = `${missingCount} of ${sourceEntries.length} ${_sanitizeScopeLabel()} missing ${def2.label}`;
           row.classList.add("is-removing");
           setTimeout(() => {
+            if (!_sanitizeHideCompleted || _sanitizeNeedsReview || !row.isConnected) return;
             if (row.parentNode) row.parentNode.removeChild(row);
             const body = document.getElementById("playbookSanitizeBody");
             if (body && !body.querySelector(".pb-sanitize-row")) _renderSanitizeList();
@@ -926,6 +1215,7 @@ function _commitSanitizeInput(el) {
   }
 
   if (value === previous) return;
+  if (!_sanitizeBeginPending()) return;
   play[def.key] = value;
   _sanitizeInvalidateVocab();
 
@@ -937,13 +1227,7 @@ function _commitSanitizeInput(el) {
   }
 
   // Debounced persist + filter cache invalidation
-  clearTimeout(_sanitizeAutosaveTimer);
-  _sanitizeHasPendingPersist = true;
-  _sanitizeAutosaveTimer = setTimeout(() => {
-    _sanitizeAutosaveTimer = null;
-    _persistSanitizeChanges();
-    _renderSanitizePicker();
-  }, 500);
+  if (_sanitizeRecordMutation()) _sanitizeSchedulePersist();
 
   // If hide-completed is on AND there are no suggestions to review, fade +
   // remove the row after a brief delay so the user gets visual confirmation.
@@ -952,7 +1236,7 @@ function _commitSanitizeInput(el) {
   const hasSuggestions = suggestEl && !suggestEl.hidden;
   if (_sanitizeHideCompleted && value && row && !hasSuggestions) {
     setTimeout(() => {
-      if (row.parentNode) {
+      if (row.isConnected && _sanitizeHideCompleted && !_sanitizeNeedsReview) {
         const status = document.getElementById("playbookSanitizeStatus");
         const def2 = _sanitizeFieldDef(_sanitizeFieldKey);
         const sourceEntries = _sanitizeSourceEntries();
@@ -960,6 +1244,7 @@ function _commitSanitizeInput(el) {
         if (status) status.textContent = `${missingCount} of ${sourceEntries.length} ${_sanitizeScopeLabel()} missing ${def2.label}`;
         row.classList.add("is-removing");
         setTimeout(() => {
+          if (!_sanitizeHideCompleted || _sanitizeNeedsReview || !row.isConnected) return;
           if (row.parentNode) row.parentNode.removeChild(row);
           const body = document.getElementById("playbookSanitizeBody");
           if (body && !body.querySelector(".pb-sanitize-row")) _renderSanitizeList();
@@ -1030,13 +1315,14 @@ function escapeAttrIfAvailable(s) {
   return escapeHtml(String(s));
 }
 
-function applySanitizeSuggestion(arg) {
+async function applySanitizeSuggestion(arg) {
   const sep = String(arg || "").indexOf("|");
   if (sep < 0) return;
   const masterIdx = parseInt(String(arg).slice(0, sep), 10);
   const value = String(arg).slice(sep + 1);
   if (!Number.isFinite(masterIdx) || !plays[masterIdx]) return;
   const def = _sanitizeFieldDef(_sanitizeFieldKey);
+  if (!_sanitizeBeginPending()) return;
   const input = document.getElementById(`pbSanitizeInput-${masterIdx}`);
   if (input) input.value = value;
   plays[masterIdx][def.key] = value;
@@ -1044,13 +1330,14 @@ function applySanitizeSuggestion(arg) {
   const slot = document.getElementById(`pbSanitizeSuggest-${masterIdx}`);
   if (slot) { slot.hidden = true; slot.innerHTML = ""; }
   // Persist immediately on explicit suggestion accept.
-  _persistSanitizeChanges();
+  if (!_sanitizeRecordMutation() || !await _persistSanitizeChanges()) return;
   _renderSanitizePicker();
   // If hide-completed is on, remove the row.
   const row = document.querySelector(`.pb-sanitize-row[data-master-idx="${masterIdx}"]`);
   if (_sanitizeHideCompleted && row) {
     row.classList.add("is-removing");
     setTimeout(() => {
+      if (!_sanitizeHideCompleted || _sanitizeNeedsReview || !row.isConnected) return;
       if (row.parentNode) row.parentNode.removeChild(row);
       const body = document.getElementById("playbookSanitizeBody");
       if (body && !body.querySelector(".pb-sanitize-row")) _renderSanitizeList();
@@ -1067,6 +1354,7 @@ function keepSanitizeNewValue(masterIdxStr) {
   if (_sanitizeHideCompleted && row) {
     row.classList.add("is-removing");
     setTimeout(() => {
+      if (!_sanitizeHideCompleted || _sanitizeNeedsReview || !row.isConnected) return;
       if (row.parentNode) row.parentNode.removeChild(row);
       const body = document.getElementById("playbookSanitizeBody");
       if (body && !body.querySelector(".pb-sanitize-row")) _renderSanitizeList();
@@ -1100,7 +1388,8 @@ function _focusNextSanitizeInput(currentEl) {
   }
 }
 
-function openPlayEditorFromSanitize(masterIdxStr) {
+async function openPlayEditorFromSanitize(masterIdxStr) {
+  if (!await _sanitizeFlushBeforeAction()) return;
   const masterIdx = parseInt(masterIdxStr, 10);
   if (!Number.isFinite(masterIdx) || !plays[masterIdx]) return;
   const play = plays[masterIdx];

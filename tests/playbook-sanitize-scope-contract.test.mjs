@@ -17,12 +17,12 @@ assert.match(
 );
 assert.match(
   source,
-  /function _persistSanitizeChanges\(\)[\s\S]*?invalidateFilterCache[\s\S]*?_sanitizeHasPendingPlaybookRender = true;/,
+  /async function _persistSanitizeChanges\(options = \{\}\)[\s\S]*?invalidateFilterCache[\s\S]*?_sanitizeHasPendingPlaybookRender = true;/,
   "sanitation invalidates indexes without rerendering the live playbook mid-review",
 );
 assert.match(
   source,
-  /function closePlaybookSanitize\(\)[\s\S]*?_sanitizeHasPendingPersist[\s\S]*?_sanitizeHasPendingPlaybookRender[\s\S]*?filterPlays\(\)[\s\S]*?renderPlaybook\(\)/,
+  /async function closePlaybookSanitize\(\)[\s\S]*?_sanitizeFlushBeforeAction\(\)[\s\S]*?_sanitizeHasPendingPlaybookRender[\s\S]*?filterPlays\(\)[\s\S]*?renderPlaybook\(\)/,
   "closing sanitation flushes pending writes and refreshes the visible playbook once",
 );
 

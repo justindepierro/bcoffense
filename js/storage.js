@@ -182,6 +182,13 @@ const PLAYER_DEVICE_PRIVATE_STORAGE_KEYS = new Set([
   STORAGE_KEYS.PLAYER_LEADERBOARD_REMOTE,
 ]);
 
+function _playerDeviceOwnerIdentity(user) {
+  if (String(user?.role || "") !== "player") return null;
+  const teamId = String(user.teamId || "").trim();
+  const subject = String(user.d1UserId || user.username || "").trim();
+  return teamId && subject ? { owner: `${teamId}:${subject}`, teamId } : null;
+}
+
 // A player release is a distinct local data product. Keep its projected
 // values under a private browser prefix so signing in as a player on a shared
 // coach device cannot overwrite the editable coach workspace. The public
@@ -199,9 +206,9 @@ function _isPlayerReleaseStorageActive(key) {
 }
 
 function _localStorageKeyFor(key) {
-  return _isPlayerReleaseStorageActive(key)
-    ? `${PLAYER_RELEASE_STORAGE_PREFIX}${key}`
-    : key;
+  if (_isPlayerReleaseStorageActive(key)) return `${PLAYER_RELEASE_STORAGE_PREFIX}${key}`;
+  if (_isPlayerStorageRuntime() || key === STORAGE_KEYS.AUTH_SESSION) return key;
+  return window.workspaceScope?.key(key) ?? key;
 }
 
 function _clearPlayerReleaseStorageValues() {
@@ -259,12 +266,12 @@ const MIGRATIONS = {
   // Example: version 1 → 2 migration (no-op, initial schema)
   // 2: () => { /* transform data from v1 → v2 */ },
   3: () => {
-    const raw = localStorage.getItem(STORAGE_KEYS.PLAYBOOK);
+    const raw = localStorage.getItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK));
     const stored = safeJSONParse(raw, null);
     if (!Array.isArray(stored)) return;
     const changed = ensurePlaybookPlayIds(stored);
     if (changed > 0) {
-      localStorage.setItem(STORAGE_KEYS.PLAYBOOK, JSON.stringify(stored));
+      localStorage.setItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK), JSON.stringify(stored));
     }
   },
 };
@@ -552,15 +559,17 @@ function validateBackupPayload(backup) {
 }
 
 function runMigrations() {
-  const saved = parseInt(localStorage.getItem("_storageVersion") || "0", 10);
+  const versionKey = _localStorageKeyFor("_storageVersion");
+  const saved = parseInt(localStorage.getItem(versionKey) || "0", 10);
   if (saved >= STORAGE_VERSION) return true;
+  _storageAssertWriteReady();
   for (let v = saved + 1; v <= STORAGE_VERSION; v++) {
     try {
       if (typeof MIGRATIONS[v] === "function") {
         MIGRATIONS[v]();
         console.debug(`Storage migration v${v} applied`);
       }
-      localStorage.setItem("_storageVersion", String(v));
+      localStorage.setItem(versionKey, String(v));
     } catch (e) {
       console.error(`Storage migration v${v} failed:`, e);
       return false;
@@ -626,7 +635,7 @@ function _isDraftStorageKey(key) {
 // Moving it to IndexedDB removes it from the 5 MB quota entirely, with a
 // transparent localStorage fallback for private browsing or IDB errors.
 
-const _PB_DB_NAME = "bcoffense-playbook";
+const _PB_DB_NAME = window.workspaceScope?.databaseName("bcoffense-playbook") || "bcoffense-playbook";
 const _PB_DB_VERSION = 1;
 const _PB_STORE = "playbook";
 const _PB_KEY = "current";
@@ -641,12 +650,20 @@ let _pbEstimatedBytes = 0; // cached byte size for getStorageInfo()
 // independently transactioned record per team in this tiny IndexedDB database
 // instead. It is intentionally separate from the playbook database so this
 // safety upgrade cannot block or migrate the large editor store.
-const _WORKSPACE_SYNC_LEDGER_DB_NAME = "bcoffense-workspace-sync-ledger";
-const _WORKSPACE_SYNC_LEDGER_DB_VERSION = 1;
-const _WORKSPACE_SYNC_LEDGER_STORE = "pendingWorkspaceSync";
-const _WORKSPACE_SYNC_LEDGER_META_STORE = "metadata";
+const _WORKSPACE_SYNC_LEDGER_STORE = window.workspaceRecoveryLedger.config.pendingStore;
+const _WORKSPACE_SYNC_LEDGER_META_STORE = window.workspaceRecoveryLedger.config.metadataStore;
 const _WORKSPACE_SYNC_LEDGER_LEGACY_MIGRATION_KEY = "legacy-map-v1-migrated";
-let _workspaceSyncLedgerDbPromise = null;
+const _SEASON_TRANSITION_KEY_PREFIX = window.workspaceRecoveryLedger.config.transitionPrefix;
+const _SEASON_COMPLETED_KEY_PREFIX = "completed-season-transition-v1:";
+const _SEASON_IMPORT_KEY_PREFIX = window.workspaceRecoveryLedger.config.importPrefix;
+const _SEASON_VIDEO_COPY_KEY_PREFIX = window.workspaceRecoveryLedger.config.videoCopyPrefix;
+const _BLOCKED_EDITOR_EVIDENCE_KEY_PREFIX = window.workspaceRecoveryLedger.config.blockedEditorPrefix;
+const _BLOCKED_EDITOR_EVIDENCE_MAX_RECORDS = 100;
+const _BLOCKED_EDITOR_EVIDENCE_MAX_BYTES = 25 * 1024 * 1024;
+let _blockedEditorEvidenceAuthGeneration = 0;
+window.addEventListener("bc-auth-context-changed", () => {
+  _blockedEditorEvidenceAuthGeneration += 1;
+});
 
 // Player releases use a separate IDB database from the editable coach
 // workspace. A player-facing active pointer is advanced only after its exact
@@ -690,36 +707,7 @@ function _normalizeWorkspaceSyncLedgerTeamId(value) {
 }
 
 function _openWorkspaceSyncLedgerDB() {
-  if (_workspaceSyncLedgerDbPromise) return _workspaceSyncLedgerDbPromise;
-  _workspaceSyncLedgerDbPromise = new Promise((resolve, reject) => {
-    if (typeof indexedDB === "undefined") {
-      reject(new Error("IndexedDB is not available for the pending team-sync journal."));
-      return;
-    }
-    const req = indexedDB.open(_WORKSPACE_SYNC_LEDGER_DB_NAME, _WORKSPACE_SYNC_LEDGER_DB_VERSION);
-    req.onupgradeneeded = (event) => {
-      const db = event.target.result;
-      if (!db.objectStoreNames.contains(_WORKSPACE_SYNC_LEDGER_STORE)) {
-        db.createObjectStore(_WORKSPACE_SYNC_LEDGER_STORE, { keyPath: "teamId" });
-      }
-      if (!db.objectStoreNames.contains(_WORKSPACE_SYNC_LEDGER_META_STORE)) {
-        db.createObjectStore(_WORKSPACE_SYNC_LEDGER_META_STORE, { keyPath: "key" });
-      }
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      db.onversionchange = () => {
-        db.close();
-        _workspaceSyncLedgerDbPromise = null;
-      };
-      resolve(db);
-    };
-    req.onerror = () => {
-      _workspaceSyncLedgerDbPromise = null;
-      reject(req.error || new Error("Could not open the pending team-sync journal."));
-    };
-  });
-  return _workspaceSyncLedgerDbPromise;
+  return window.workspaceRecoveryLedger.open();
 }
 
 function _workspaceSyncLedgerError(message, cause = null) {
@@ -738,6 +726,13 @@ function _workspaceSyncLedgerClone(value) {
   }
 }
 
+function _workspaceSyncLedgerStoredRecord(value) {
+  if (value === undefined) return null;
+  const record = _workspaceSyncLedgerClone(value);
+  if (!record) throw new Error("The pending team-sync journal record is invalid.");
+  return record;
+}
+
 async function _getWorkspaceSyncLedgerRecord(teamId) {
   const normalizedTeamId = _normalizeWorkspaceSyncLedgerTeamId(teamId);
   if (!normalizedTeamId) return null;
@@ -747,7 +742,13 @@ async function _getWorkspaceSyncLedgerRecord(teamId) {
       const request = db.transaction(_WORKSPACE_SYNC_LEDGER_STORE, "readonly")
         .objectStore(_WORKSPACE_SYNC_LEDGER_STORE)
         .get(normalizedTeamId);
-      request.onsuccess = () => resolve(_workspaceSyncLedgerClone(request.result));
+      request.onsuccess = () => {
+        try {
+          resolve(_workspaceSyncLedgerStoredRecord(request.result));
+        } catch (err) {
+          reject(err);
+        }
+      };
       request.onerror = () => reject(request.error || new Error("Could not read the pending team-sync journal."));
     });
   } catch (err) {
@@ -768,7 +769,7 @@ async function _mutateWorkspaceSyncLedgerRecord(teamId, mutate) {
       const request = store.get(normalizedTeamId);
       request.onsuccess = () => {
         try {
-          const current = _workspaceSyncLedgerClone(request.result);
+          const current = _workspaceSyncLedgerStoredRecord(request.result);
           const next = mutate(current);
           if (next === null || next === undefined) {
             store.delete(normalizedTeamId);
@@ -863,22 +864,1327 @@ async function _migrateWorkspaceSyncLedgerRecords(legacyRecords = []) {
   }
 }
 
-async function _clearWorkspaceSyncLedgerRecords() {
+function _seasonTransitionRequest(input) {
+  const identifier = (value) => typeof value === "string" && value.length > 0 &&
+    value.length <= 512 && value === value.trim() && !/[\u0000-\u001f\u007f/\\]/.test(value) &&
+    !value.includes("..");
+  const revision = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+  const seasonName = (value) => typeof value === "string" && value.length > 0 &&
+    value.length <= 200 && value === value.trim() && !/[\u0000-\u001f\u007f]/.test(value);
+  const rosterId = (value) => typeof value === "string" && value.length > 0 && value === value.trim();
+  if (!input || !identifier(input.teamId) || !identifier(input.actorId) ||
+      _normalizeWorkspaceSyncLedgerTeamId(input.teamId) !== input.teamId ||
+      !revision(input.expectedWorkspaceRevision) || !revision(input.expectedPlayerReleaseRevision) ||
+      !Object.prototype.hasOwnProperty.call(input, "expectedSeasonId") ||
+      (input.expectedSeasonId !== null && !rosterId(input.expectedSeasonId)) ||
+      !seasonName(input.previousSeasonName) || !seasonName(input.nextSeasonName) ||
+      (input.mediaPolicy !== undefined && input.mediaPolicy !== "preserve-and-reattach") ||
+      !Array.isArray(input.selectedPlayerIds) || input.selectedPlayerIds.some((id) => !rosterId(id)) ||
+      new Set(input.selectedPlayerIds).size !== input.selectedPlayerIds.length) {
+    throw new Error("The season creation request is invalid.");
+  }
+  return {
+    teamId: input.teamId,
+    actorId: input.actorId,
+    expectedWorkspaceRevision: input.expectedWorkspaceRevision,
+    expectedPlayerReleaseRevision: input.expectedPlayerReleaseRevision,
+    expectedSeasonId: input.expectedSeasonId,
+    previousSeasonName: input.previousSeasonName,
+    nextSeasonName: input.nextSeasonName,
+    selectedPlayerIds: [...input.selectedPlayerIds].sort(),
+    ...(input.mediaPolicy === undefined ? {} : { mediaPolicy: input.mediaPolicy }),
+  };
+}
+
+function _seasonTransitionUuid(value) {
+  return typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+}
+
+function _seasonTransitionReceipt(value, transitionId, expectedSeasonId) {
+  if (!value || value.committed !== true || value.conflict !== false ||
+      value.transitionId !== transitionId ||
+      typeof value.previousSeasonId !== "string" || !value.previousSeasonId ||
+      typeof value.nextSeasonId !== "string" || !value.nextSeasonId ||
+      value.nextSeasonId === value.previousSeasonId ||
+      (expectedSeasonId !== null && value.previousSeasonId !== expectedSeasonId) ||
+      typeof value.workspace?.revision !== "string" || !/^[0-9a-f]{64}$/.test(value.workspace.revision) ||
+      typeof value.playerRelease?.revision !== "string" || !/^[0-9a-f]{64}$/.test(value.playerRelease.revision)) {
+    throw new Error("The season transition response is invalid. Keep this device and review the result.");
+  }
+  return {
+    transitionId,
+    previousSeasonId: value.previousSeasonId,
+    nextSeasonId: value.nextSeasonId,
+    workspaceRevision: value.workspace.revision,
+    playerReleaseRevision: value.playerRelease.revision,
+  };
+}
+
+function _seasonTransitionStoredRecord(record, teamId) {
+  if (record === undefined) return null;
+  if (!record || record.schema !== "bcoffense.season-transition-device/v1" ||
+      record.key !== _SEASON_TRANSITION_KEY_PREFIX + teamId || record.teamId !== teamId ||
+      !_seasonTransitionUuid(record.transitionId) ||
+      !/^[0-9a-f]{32}$/.test(record.holdIntentId || "") ||
+      !record.request || record.request.teamId !== teamId ||
+      JSON.stringify(_seasonTransitionRequest(record.request)) !== JSON.stringify(record.request)) {
+    throw new Error("The saved season transition is invalid. Keep this device for recovery.");
+  }
+  if (record.receipt !== null) {
+    const receipt = record.receipt;
+    const normalized = _seasonTransitionReceipt({
+      committed: true, conflict: false, transitionId: receipt?.transitionId,
+      previousSeasonId: receipt?.previousSeasonId, nextSeasonId: receipt?.nextSeasonId,
+      workspace: { revision: receipt?.workspaceRevision },
+      playerRelease: { revision: receipt?.playerReleaseRevision },
+    }, record.transitionId, record.request.expectedSeasonId);
+    if (JSON.stringify(normalized) !== JSON.stringify(receipt)) {
+      throw new Error("The saved season transition receipt is invalid. Keep this device for recovery.");
+    }
+  }
+  if (record.application !== undefined &&
+      (!record.receipt || !record.application ||
+       !["applying", "applied", "rollingBack", "rolledBack"].includes(record.application.phase) ||
+       !record.application.snapshot || typeof record.application.snapshot !== "object" ||
+       Array.isArray(record.application.snapshot) ||
+       (["rollingBack", "rolledBack"].includes(record.application.phase) &&
+        (!record.application.recoverySnapshot || typeof record.application.recoverySnapshot !== "object" ||
+         Array.isArray(record.application.recoverySnapshot))))) {
+    throw new Error("The saved season application is invalid. Keep this device for recovery.");
+  }
+  return record;
+}
+
+function _seasonImportStoredRecord(record, teamId) {
+  if (record === undefined) return null;
+  if (!record || record.schema !== "bcoffense.season-playbook-import/v1" ||
+      record.key !== _SEASON_IMPORT_KEY_PREFIX + teamId || record.teamId !== teamId ||
+      !_seasonTransitionUuid(record.importId) || !/^[0-9a-f]{32}$/.test(record.holdIntentId || "") ||
+      typeof record.actorId !== "string" || !record.actorId ||
+      typeof record.seasonId !== "string" || !record.seasonId ||
+      typeof record.archivedSeasonId !== "string" || !record.archivedSeasonId ||
+      !/^[0-9a-f]{64}$/.test(record.workspaceRevision || "") ||
+      !/^[0-9a-f]{64}$/.test(record.playerReleaseRevision || "") ||
+      !/^[0-9a-f]{64}$/.test(record.archiveRevision || "") ||
+      !Array.isArray(record.selectedIndices) ||
+      !Array.isArray(record.baseline) || !Array.isArray(record.added) ||
+      !["writing", "applied", "recovering", "rollingBack", "rolledBack"].includes(record.phase) ||
+      (["recovering", "rollingBack", "rolledBack"].includes(record.phase) &&
+       (!Array.isArray(record.recoverySnapshot) ||
+        record.recoveryDecision !== (record.phase === "recovering" ? "complete" : "undo")))) {
+    throw new Error("The saved season import is invalid. Keep this device for recovery.");
+  }
+  return record;
+}
+
+function _seasonVideoCopyRequest(input) {
+  const valid = (value, max = 512) => typeof value === "string" && value.length > 0 &&
+    value.length <= max && value === value.trim() && !/[\u0000-\u001f\u007f]/.test(value);
+  const hash = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+  const target = input?.target;
+  const review = input?.review;
+  if (input?.confirmed !== true || !valid(input.actorId) ||
+      !valid(target?.teamId) || _normalizeWorkspaceSyncLedgerTeamId(target.teamId) !== target.teamId ||
+      !valid(target.seasonId) || !hash(target.workspaceRevision) || !valid(target.mediaId, 400) ||
+      !valid(target.catalogEpoch) ||
+      !(target.expectedManifestRevision === null || valid(target.expectedManifestRevision)) ||
+      !hash(input.playerReleaseRevision) || !valid(review?.seasonId) ||
+      review.seasonId === target.seasonId || !hash(review.workspaceRevision) ||
+      !Number.isSafeInteger(review.sourceIndex) || review.sourceIndex < 0 ||
+      !valid(review.sourceId) || !valid(review.sourceMediaId, 400) ||
+      review.sourceMediaId === target.mediaId || !valid(review.sourceClipId, 160) ||
+      !valid(review.sourceManifestRevision) || !hash(review.checksum)) {
+    throw new Error("The confirmed season video review is invalid.");
+  }
+  return {
+    confirmed: true, actorId: input.actorId, playerReleaseRevision: input.playerReleaseRevision,
+    target: { teamId: target.teamId, seasonId: target.seasonId, workspaceRevision: target.workspaceRevision,
+      mediaId: target.mediaId, catalogEpoch: target.catalogEpoch, expectedManifestRevision: target.expectedManifestRevision },
+    review: { seasonId: review.seasonId, workspaceRevision: review.workspaceRevision, sourceIndex: review.sourceIndex,
+      sourceId: review.sourceId, sourceMediaId: review.sourceMediaId, sourceClipId: review.sourceClipId,
+      sourceManifestRevision: review.sourceManifestRevision, checksum: review.checksum },
+  };
+}
+
+function _seasonVideoCopyStoredRecord(record, teamId) {
+  if (record === undefined) return null;
+  if (!record || record.schema !== "bcoffense.season-video-copy/v1" ||
+      record.key !== _SEASON_VIDEO_COPY_KEY_PREFIX + teamId || record.teamId !== teamId ||
+      !_seasonTransitionUuid(record.writeId) || !/^[0-9a-f]{32}$/.test(record.holdIntentId || "") ||
+      typeof record.reviewedAt !== "string" || !Number.isFinite(Date.parse(record.reviewedAt)) ||
+      Date.parse(record.reviewedAt) < 0 || new Date(record.reviewedAt).toISOString() !== record.reviewedAt ||
+      record.request?.target?.teamId !== teamId ||
+      JSON.stringify(_seasonVideoCopyRequest(record.request)) !== JSON.stringify(record.request) ||
+      (record.receipt !== null && (!record.receipt || record.receipt.writeId !== record.writeId ||
+        typeof record.receipt.clipId !== "string" || !/^idem-[0-9a-f]{64}$/.test(record.receipt.clipId)))) {
+    throw new Error("The saved video review is invalid. Keep this device for recovery.");
+  }
+  return record;
+}
+
+// The transition intent and publish hold share one IDB transaction. This is
+// inactive until startup, writer draining, and explicit recovery are wired.
+async function _seasonTransitionTransaction(teamId, mutate, opts = {}) {
+  if (_normalizeWorkspaceSyncLedgerTeamId(teamId) !== teamId || typeof mutate !== "function") {
+    throw new Error("A valid team and season transition operation are required.");
+  }
+  const db = await _openWorkspaceSyncLedgerDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([_WORKSPACE_SYNC_LEDGER_STORE, _WORKSPACE_SYNC_LEDGER_META_STORE], "readwrite");
+    const intents = tx.objectStore(_WORKSPACE_SYNC_LEDGER_STORE);
+    const metadata = tx.objectStore(_WORKSPACE_SYNC_LEDGER_META_STORE);
+    const requests = [
+      metadata.get(_SEASON_TRANSITION_KEY_PREFIX + teamId),
+      intents.get(teamId),
+      metadata.get(_WORKSPACE_SYNC_LEDGER_LEGACY_MIGRATION_KEY),
+      metadata.get(_SEASON_IMPORT_KEY_PREFIX + teamId),
+      metadata.get(_SEASON_VIDEO_COPY_KEY_PREFIX + teamId),
+    ];
+    if (opts.finishTransitionId) requests.push(intents.getAllKeys(), metadata.getAllKeys());
+    let remaining = requests.length + (opts.blockOnEditorEvidence ? 1 : 0);
+    let result;
+    let failure;
+    function finishRead() {
+      remaining -= 1;
+      if (remaining) return;
+      try {
+        const current = _seasonTransitionStoredRecord(requests[0].result, teamId);
+        const journal = _workspaceSyncLedgerStoredRecord(requests[1].result);
+        const importRecord = _seasonImportStoredRecord(requests[3].result, teamId);
+        const videoRecord = _seasonVideoCopyStoredRecord(requests[4].result, teamId);
+        if (opts.finishTransitionId && (!current || current.transitionId !== opts.finishTransitionId ||
+            requests[5].result.length !== 1 || requests[5].result[0] !== teamId ||
+            requests[6].result.some((key) => key !== current.key && window.workspaceRecoveryLedger.isRecoveryKey(key)))) {
+          throw new Error("Other pending or recovery work on this device prevents finishing the season.");
+        }
+        const next = mutate(current, journal, Boolean(requests[2].result), importRecord, videoRecord);
+        if (next.completedHandoff === true) {
+          if (!opts.finishTransitionId || current?.application?.phase !== "applied") throw new Error("Unverified season completion.");
+          metadata.add({ key: _seasonHandoffCheckpointKey(teamId, current.receipt.nextSeasonId),
+            record: current, hold: journal });
+          metadata.delete(current.key);
+          intents.delete(teamId);
+        }
+        if (next.rejectedTransition === true) {
+          if (!current || current.receipt || current.request.mediaPolicy !== "preserve-and-reattach") {
+            throw new Error("Only an explicitly rejected, uncommitted season request can be released.");
+          }
+          metadata.put({ key: `season-transition-rejected:${current.transitionId}`, record: current });
+          metadata.delete(current.key);
+          intents.delete(teamId);
+        }
+        if (next.record) metadata.put(next.record);
+        if (next.importRecord) metadata.put(next.importRecord);
+        if (next.videoRecord) metadata.put(next.videoRecord);
+        if (next.journal) intents.put(next.journal);
+        result = next.result;
+      } catch (error) {
+        failure = error;
+        tx.abort();
+      }
+    }
+    for (const request of requests) {
+      request.onsuccess = finishRead;
+      request.onerror = () => { failure = request.error || new Error("Season transition read failed."); };
+    }
+    if (opts.blockOnEditorEvidence) {
+      const request = metadata.openCursor(IDBKeyRange.lowerBound(_BLOCKED_EDITOR_EVIDENCE_KEY_PREFIX));
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (cursor && typeof cursor.key === "string" && cursor.key.startsWith(_BLOCKED_EDITOR_EVIDENCE_KEY_PREFIX)) {
+          failure = new Error("Blocked editor evidence on this device needs review before continuing season work.");
+          tx.abort();
+          return;
+        }
+        finishRead();
+      };
+      request.onerror = () => { failure = request.error || new Error("Season recovery evidence read failed."); };
+    }
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = () => reject(failure || tx.error || new Error("Season transition transaction aborted."));
+    tx.onerror = () => reject(failure || tx.error || new Error("Season transition transaction failed."));
+  });
+}
+
+async function _prepareSeasonTransition(input) {
+  const request = _seasonTransitionRequest(input);
+  if (typeof globalThis.crypto?.randomUUID !== "function") throw new Error("Secure random IDs are required for season creation.");
+  const transitionId = crypto.randomUUID();
+  const holdIntentId = crypto.randomUUID().replace(/-/g, "");
+  if (!_seasonTransitionUuid(transitionId) || !/^[0-9a-f]{32}$/.test(holdIntentId)) {
+    throw new Error("Secure season transition IDs could not be created.");
+  }
+  return _seasonTransitionTransaction(request.teamId, (current, journal, migrated, importRecord, videoRecord) => {
+    if (!migrated) throw new Error("The pending team-sync journal must be migrated before season creation.");
+    if (importRecord) throw new Error("A season playbook import needs recovery before season creation.");
+    if (videoRecord) throw new Error("A season video review needs recovery before season creation.");
+    if (current) {
+      if (JSON.stringify(current.request) !== JSON.stringify(request)) {
+        throw new Error("Another season transition needs recovery before a new one can start.");
+      }
+      if (!journal || journal.teamId !== request.teamId || journal.intentId !== current.holdIntentId ||
+          journal.reviewRequired !== true || journal.generation !== 1 ||
+          !Array.isArray(journal.keys) || journal.keys.length !== 0 ||
+          journal.seasonOriginConflict || journal.baseRevision !== request.expectedWorkspaceRevision ||
+          journal.seasonOrigin?.teamId !== request.teamId ||
+          journal.seasonOrigin?.seasonId !== request.expectedSeasonId) {
+        throw new Error("The season transition hold is unavailable. Keep this device for recovery.");
+      }
+      return { result: current };
+    }
+    if (journal) throw new Error("Pending team work must be resolved before season creation.");
+    const now = new Date().toISOString();
+    const record = {
+      key: _SEASON_TRANSITION_KEY_PREFIX + request.teamId,
+      schema: "bcoffense.season-transition-device/v1",
+      teamId: request.teamId, transitionId, holdIntentId, request, receipt: null,
+    };
+    const hold = {
+      v: 1, teamId: request.teamId, baseRevision: request.expectedWorkspaceRevision,
+      seasonOrigin: { teamId: request.teamId, seasonId: request.expectedSeasonId },
+      seasonOriginConflict: false, reviewRequired: true, generation: 1,
+      intentId: holdIntentId, keys: [], queuedAt: now, updatedAt: now, lastAttemptAt: "",
+    };
+    return { record, journal: hold, result: record };
+  }, { blockOnEditorEvidence: true });
+}
+
+async function _recordSeasonTransitionReceipt(teamId, transitionId, response) {
+  return _seasonTransitionTransaction(teamId, (current, journal) => {
+    if (!current || current.transitionId !== transitionId || !journal ||
+        journal.teamId !== teamId || journal.intentId !== current.holdIntentId ||
+        journal.reviewRequired !== true) {
+      throw new Error("The season transition or its hold changed. Keep this device for recovery.");
+    }
+    const receipt = _seasonTransitionReceipt(response, transitionId, current.request.expectedSeasonId);
+    if (current.receipt && JSON.stringify(current.receipt) !== JSON.stringify(receipt)) {
+      throw new Error("The saved season transition receipt conflicts with the response.");
+    }
+    const record = { ...current, receipt };
+    return { record, result: record };
+  });
+}
+
+function _seasonTransitionAssertPreparedRecord(current, journal, record) {
+  if (!current || JSON.stringify(current) !== JSON.stringify(record) ||
+      !journal || journal.teamId !== record.teamId ||
+      journal.intentId !== record.holdIntentId || journal.reviewRequired !== true ||
+      journal.generation !== 1 || !Array.isArray(journal.keys) || journal.keys.length !== 0 ||
+      journal.seasonOriginConflict || journal.baseRevision !== record.request.expectedWorkspaceRevision ||
+      journal.seasonOrigin?.teamId !== record.teamId ||
+      journal.seasonOrigin?.seasonId !== record.request.expectedSeasonId) {
+    throw new Error("The season transition or its hold changed. Keep this device for recovery.");
+  }
+}
+
+// No network route invokes this yet. The future caller must authenticate,
+// drain writers, and supply session-checked transport and fresh head reads.
+async function _resumeSeasonTransition(input, { assertSession, submit, readHead } = {}) {
+  if (typeof assertSession !== "function" || typeof submit !== "function" || typeof readHead !== "function") {
+    throw new Error("Season transition recovery requires a checked session and transport.");
+  }
+  await assertSession();
+  let record = await _prepareSeasonTransition(input);
+  await assertSession();
+  if (!record.receipt) {
+    await _seasonTransitionTransaction(record.teamId, (current, journal) => {
+      _seasonTransitionAssertPreparedRecord(current, journal, record);
+      return { result: true };
+    }, { blockOnEditorEvidence: true });
+    await assertSession();
+    const response = await submit({ ...record.request, transitionId: record.transitionId });
+    if (response?.committed === false && response.conflict === true) {
+      await assertSession();
+      if (record.request.mediaPolicy === "preserve-and-reattach") {
+        await _seasonTransitionTransaction(record.teamId, (current, journal) => {
+          _seasonTransitionAssertPreparedRecord(current, journal, record);
+          return { rejectedTransition: true };
+        }, { blockOnEditorEvidence: true });
+        await assertSession();
+      }
+      return { committed: false, conflict: true, recoveryRequired: record.request.mediaPolicy !== "preserve-and-reattach" };
+    }
+    record = await _recordSeasonTransitionReceipt(record.teamId, record.transitionId, response);
+    await assertSession();
+  }
+  const head = await readHead();
+  await assertSession();
+  if (!head || head.teamId !== record.teamId ||
+      (head.seasonId !== null && (typeof head.seasonId !== "string" || !head.seasonId)) ||
+      typeof head.workspaceRevision !== "string" || !/^[0-9a-f]{64}$/.test(head.workspaceRevision) ||
+      typeof head.playerReleaseRevision !== "string" || !/^[0-9a-f]{64}$/.test(head.playerReleaseRevision)) {
+    throw new Error("The current team workspace could not be verified. Keep this device for recovery.");
+  }
+  await _seasonTransitionTransaction(record.teamId, (current, journal) => {
+    _seasonTransitionAssertPreparedRecord(current, journal, record);
+    return { result: true };
+  }, { blockOnEditorEvidence: true });
+  await assertSession();
+  return {
+    committed: true,
+    receipt: record.receipt,
+    currentHead: head,
+    receiptIsCurrent: head.seasonId === record.receipt.nextSeasonId &&
+      head.workspaceRevision === record.receipt.workspaceRevision &&
+      head.playerReleaseRevision === record.receipt.playerReleaseRevision,
+    recoveryRequired: true,
+  };
+}
+
+async function _getSeasonTransition(teamId) {
+  return _seasonTransitionTransaction(teamId, (current, journal) => {
+    if (current && (!journal || journal.teamId !== teamId ||
+        journal.intentId !== current.holdIntentId || journal.reviewRequired !== true)) {
+      throw new Error("The season transition hold is unavailable. Keep this device for recovery.");
+    }
+    return { result: current };
+  });
+}
+
+function _seasonTransitionAssertUnchangedHold(current, journal, transitionId) {
+  if (!current || current.transitionId !== transitionId || !current.receipt ||
+      !journal || journal.teamId !== current.teamId ||
+      journal.intentId !== current.holdIntentId || journal.reviewRequired !== true ||
+      journal.generation !== 1 || !Array.isArray(journal.keys) || journal.keys.length !== 0 ||
+      journal.v !== 1 || journal.seasonOriginConflict !== false ||
+      journal.baseRevision !== current.request.expectedWorkspaceRevision ||
+      journal.seasonOrigin?.teamId !== current.teamId ||
+      journal.seasonOrigin?.seasonId !== current.request.expectedSeasonId) {
+    throw new Error("The season transition or local work changed. Keep this device for recovery.");
+  }
+}
+
+function _seasonTransitionWorkspaceComparable(workspace) {
+  if (!workspace || typeof workspace !== "object" || Array.isArray(workspace) ||
+      typeof window.getCanonicalTeamWorkspaceKeys !== "function" ||
+      typeof window.buildCanonicalTeamWorkspace !== "function") {
+    throw new Error("The season workspace cannot be verified.");
+  }
+  const keys = window.getCanonicalTeamWorkspaceKeys();
+  if (!Array.isArray(keys) || Object.keys(workspace).some((key) => !keys.includes(key))) {
+    throw new Error("The season workspace contains unexpected fields.");
+  }
+  const validation = storageManager.validateBackup(workspace);
+  if (!validation.valid) throw new Error("The season workspace is invalid: " + validation.errors.join(" "));
+  const comparable = {};
+  for (const key of keys.filter((key) => !["app", "version", "exportDate"].includes(key)).sort()) {
+    if (!Object.prototype.hasOwnProperty.call(workspace, key)) continue;
+    const value = workspace[key];
+    comparable[key] = typeof value === "string" ? JSON.parse(value) : value;
+  }
+  return JSON.stringify(comparable);
+}
+
+function _seasonTransitionContextCheck(assertSession, assertDrained) {
+  if (typeof assertSession !== "function" || typeof assertDrained !== "function") {
+    throw new Error("Season recovery requires a checked session and drained writers.");
+  }
+  return () => {
+    for (const check of [assertSession, assertDrained]) {
+      const result = check();
+      if (result && typeof result.then === "function") {
+        throw new Error("Season recovery context checks must be synchronous.");
+      }
+      if (result === false) throw new Error("Season recovery context is no longer valid.");
+    }
+  };
+}
+
+function _seasonVideoCopyAssertHold(record, journal) {
+  if (!record || !journal || journal.teamId !== record.teamId ||
+      journal.intentId !== record.holdIntentId || journal.reviewRequired !== true ||
+      journal.generation !== 1 || !Array.isArray(journal.keys) || journal.keys.length !== 0 ||
+      journal.seasonOriginConflict || journal.baseRevision !== record.request.target.workspaceRevision ||
+      journal.seasonOrigin?.teamId !== record.teamId ||
+      journal.seasonOrigin?.seasonId !== record.request.target.seasonId) {
+    throw new Error("The video review or local work changed. Keep this device for recovery.");
+  }
+}
+
+async function _getSeasonVideoCopy(teamId) {
+  return _seasonTransitionTransaction(teamId, (transition, journal, migrated, imported, video) => {
+    if (video) _seasonVideoCopyAssertHold(video, journal);
+    return { result: video };
+  });
+}
+
+async function _prepareSeasonVideoCopy(input) {
+  const request = _seasonVideoCopyRequest(input);
+  if (typeof globalThis.crypto?.randomUUID !== "function") throw new Error("Secure random IDs are required for video review.");
+  const writeId = crypto.randomUUID();
+  const holdIntentId = crypto.randomUUID().replace(/-/g, "");
+  const teamId = request.target.teamId;
+  return _seasonTransitionTransaction(teamId, (transition, journal, migrated, imported, video) => {
+    if (!migrated) throw new Error("The team-sync journal must be migrated before video review.");
+    if (transition || imported) throw new Error("Season work needs recovery before video review.");
+    if (video) {
+      _seasonVideoCopyAssertHold(video, journal);
+      if (JSON.stringify(video.request) !== JSON.stringify(request)) {
+        throw new Error("Another video review needs recovery before a new one can start.");
+      }
+      return { result: video };
+    }
+    if (journal) throw new Error("Pending team work must be resolved before video review.");
+    const now = new Date().toISOString();
+    const record = {
+      key: _SEASON_VIDEO_COPY_KEY_PREFIX + teamId, schema: "bcoffense.season-video-copy/v1",
+      teamId, writeId, holdIntentId, reviewedAt: now, request, receipt: null,
+    };
+    _seasonVideoCopyStoredRecord(record, teamId);
+    return { videoRecord: record, journal: {
+      v: 1, teamId, baseRevision: request.target.workspaceRevision,
+      seasonOrigin: { teamId, seasonId: request.target.seasonId }, seasonOriginConflict: false,
+      reviewRequired: true, generation: 1, intentId: holdIntentId, keys: [],
+      queuedAt: now, updatedAt: now, lastAttemptAt: "",
+    }, result: record };
+  }, { blockOnEditorEvidence: true });
+}
+
+// Inactive: callers must supply an exclusive writer barrier, authenticated
+// transport, current-head reads, and an individual coach confirmation.
+async function _resumeSeasonVideoCopy(input, operations = {}) {
+  const { assertSession, assertDrained, readHead, submit } = operations;
+  const check = _seasonTransitionContextCheck(assertSession, assertDrained);
+  if (typeof readHead !== "function" || typeof submit !== "function") {
+    throw new Error("Video review requires authenticated transport and current-head reads.");
+  }
+  const request = _seasonVideoCopyRequest(input);
+  if (operations.actorId !== request.actorId) throw new Error("The video review does not match the current staff session.");
+  const teamId = request.target.teamId;
+  const verifyHead = (head) => {
+    if (!head || head.teamId !== teamId || head.seasonId !== request.target.seasonId ||
+        head.workspaceRevision !== request.target.workspaceRevision ||
+        head.playerReleaseRevision !== request.playerReleaseRevision ||
+        head.catalogEpoch !== request.target.catalogEpoch ||
+        !(head.manifestRevision === null || (typeof head.manifestRevision === "string" && head.manifestRevision))) {
+      throw new Error("The team workspace or video catalog changed. Keep this device for recovery.");
+    }
+  };
+  check();
+  const existing = await _getSeasonVideoCopy(teamId);
+  check();
+  if (!existing) {
+    const head = await readHead(request);
+    check();
+    verifyHead(head);
+    if (head.manifestRevision !== request.target.expectedManifestRevision) {
+      throw new Error("The video list changed. Review it again.");
+    }
+  }
+  let record = await _prepareSeasonVideoCopy(request);
+  check();
+  if (!record.receipt) {
+    const head = await readHead(request);
+    check();
+    verifyHead(head);
+    await _seasonTransitionTransaction(teamId, (transition, journal, migrated, imported, current) => {
+      _seasonVideoCopyAssertHold(current, journal);
+      if (transition || imported || JSON.stringify(current) !== JSON.stringify(record)) {
+        throw new Error("The video review changed. Keep this device for recovery.");
+      }
+      return { result: true };
+    }, { blockOnEditorEvidence: true });
+    check();
+    const response = await submit({
+      actorId: request.actorId, target: request.target,
+      review: { confirmation: "attach-reviewed-video", ...request.review,
+        writeId: record.writeId, reviewedAt: record.reviewedAt },
+    });
+    if (response?.committed === false && response.conflict === true) {
+      check();
+      return { committed: false, conflict: true, recoveryRequired: true };
+    }
+    if (!response || response.ok !== true || response.committed !== true ||
+        response.writeId !== record.writeId || typeof response.clipId !== "string" ||
+        !/^idem-[0-9a-f]{64}$/.test(response.clipId)) {
+      throw new Error("The video copy response is invalid. Keep this device for recovery.");
+    }
+    record = await _seasonTransitionTransaction(teamId, (transition, journal, migrated, imported, current) => {
+      _seasonVideoCopyAssertHold(current, journal);
+      if (!transition && !imported && current.receipt &&
+          JSON.stringify({ ...current, receipt: null }) === JSON.stringify(record) &&
+          current.receipt.writeId === response.writeId && current.receipt.clipId === response.clipId) {
+        return { result: current };
+      }
+      if (transition || imported || JSON.stringify(current) !== JSON.stringify(record)) {
+        throw new Error("The video review changed. Keep this device for recovery.");
+      }
+      const saved = { ...current, receipt: { writeId: response.writeId, clipId: response.clipId } };
+      return { videoRecord: saved, result: saved };
+    });
+    check();
+  }
+  const head = await readHead(request);
+  check();
+  await _seasonTransitionTransaction(teamId, (transition, journal, migrated, imported, current) => {
+    _seasonVideoCopyAssertHold(current, journal);
+    if (transition || imported || JSON.stringify(current) !== JSON.stringify(record)) {
+      throw new Error("The video review changed. Keep this device for recovery.");
+    }
+    return { result: true };
+  }, { blockOnEditorEvidence: true });
+  check();
+  return {
+    committed: true, receipt: record.receipt,
+    receiptIsCurrent: Boolean(head && head.teamId === teamId &&
+      head.seasonId === request.target.seasonId &&
+      head.workspaceRevision === request.target.workspaceRevision &&
+      head.playerReleaseRevision === request.playerReleaseRevision &&
+      head.catalogEpoch === request.target.catalogEpoch && head.manifestRevision === record.writeId),
+    recoveryRequired: true,
+  };
+}
+
+function _seasonImportAssertUnchangedHold(record, journal, importId) {
+  if (!record || record.importId !== importId || !journal ||
+      journal.teamId !== record.teamId || journal.intentId !== record.holdIntentId ||
+      journal.reviewRequired !== true || journal.generation !== 1 ||
+      !Array.isArray(journal.keys) || journal.keys.length !== 1 ||
+      journal.keys[0] !== STORAGE_KEYS.PLAYBOOK || journal.seasonOriginConflict ||
+      journal.baseRevision !== record.workspaceRevision ||
+      journal.seasonOrigin?.teamId !== record.teamId ||
+      journal.seasonOrigin?.seasonId !== record.seasonId) {
+    throw new Error("The season import or local work changed. Keep this device for recovery.");
+  }
+}
+
+async function _getSeasonPlaybookImport(teamId) {
+  return _seasonTransitionTransaction(teamId, (transition, journal, migrated, record) => {
+    if (record && (!journal || journal.teamId !== teamId ||
+        journal.intentId !== record.holdIntentId || journal.reviewRequired !== true)) {
+      throw new Error("The season import hold is unavailable. Keep this device for recovery.");
+    }
+    return { result: record };
+  });
+}
+
+// These helpers remain inactive until the caller holds an exclusive writer
+// barrier, displays the preview, and obtains explicit local-only consent.
+async function _previewSeasonPlaybookImportRecovery(teamId, operations = {}) {
+  const check = _seasonTransitionContextCheck(operations.assertSession, operations.assertDrained);
+  check();
+  const record = await _getSeasonPlaybookImport(teamId);
+  check();
+  if (!record) throw new Error("There is no season import to review.");
+  const current = await _idbGetPlaybook();
+  check();
+  if (!Array.isArray(current)) throw new Error("The local playbook could not be verified. Keep this device for recovery.");
+  const planned = record.baseline.concat(record.added);
+  const currentJson = JSON.stringify(current);
+  return {
+    teamId, record, currentPlaybook: current,
+    localState: currentJson === JSON.stringify(record.baseline) ? "baseline" :
+      currentJson === JSON.stringify(planned) ? "imported" : "diverged",
+  };
+}
+
+async function _recoverSeasonPlaybookImport(teamId, preview, decision, operations = {}) {
+  const { assertSession, assertDrained, readCurrent, confirmed, localOnly } = operations;
+  const check = _seasonTransitionContextCheck(assertSession, assertDrained);
+  if (confirmed !== true || localOnly !== true || typeof readCurrent !== "function" ||
+      !preview || preview.teamId !== teamId || !preview.record ||
+      !["complete", "undo"].includes(decision) ||
+      !["writing", "applied"].includes(preview.record.phase) ||
+      !["baseline", "imported"].includes(preview.localState) ||
+      !Array.isArray(preview.currentPlaybook)) {
+    throw new Error("Review and confirm the local import recovery; it will not publish or change the server season.");
+  }
+  check();
+  const record = await _seasonTransitionTransaction(teamId, (transition, journal, migrated, current) => {
+    _seasonImportAssertUnchangedHold(current, journal, preview.record.importId);
+    if (transition || JSON.stringify(current) !== JSON.stringify(preview.record)) {
+      throw new Error("The import recovery preview changed. Review it again.");
+    }
+    return { result: current };
+  }, { blockOnEditorEvidence: true });
+  check();
+  const expectedLocal = JSON.stringify(preview.currentPlaybook);
+  const baselineJson = JSON.stringify(record.baseline);
+  const planned = record.baseline.concat(record.added);
+  const plannedJson = JSON.stringify(planned);
+  if ((preview.localState === "baseline" && expectedLocal !== baselineJson) ||
+      (preview.localState === "imported" && expectedLocal !== plannedJson)) {
+    throw new Error("The import recovery preview is invalid. Review it again.");
+  }
+  const verifyHead = (remote) => {
+    if (!remote || remote.teamId !== teamId || remote.seasonId !== record.seasonId ||
+        remote.workspaceRevision !== record.workspaceRevision ||
+        remote.playerReleaseRevision !== record.playerReleaseRevision) {
+      throw new Error("The team workspace has moved. Keep this device for recovery.");
+    }
+    const comparable = _seasonTransitionWorkspaceComparable(remote.workspace);
+    const raw = remote.workspace[STORAGE_KEYS.PLAYBOOK];
+    const serverPlaybook = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!Array.isArray(serverPlaybook) || JSON.stringify(serverPlaybook) !== baselineJson) {
+      throw new Error("The server playbook does not match the import preimage. Keep this device for recovery.");
+    }
+    return comparable;
+  };
+  const remoteComparable = verifyHead(await readCurrent(record));
+  check();
+  const local = await _idbGetPlaybook();
+  check();
+  if (JSON.stringify(local) !== expectedLocal || typeof plays === "undefined" ||
+      JSON.stringify(plays) !== expectedLocal) {
+    throw new Error("The device playbook changed after review. Reload safely and review it again.");
+  }
+  const staged = await _seasonTransitionTransaction(teamId, (transition, journal, migrated, current) => {
+    _seasonImportAssertUnchangedHold(current, journal, record.importId);
+    if (transition || JSON.stringify(current) !== JSON.stringify(record)) {
+      throw new Error("The import recovery preview changed. Review it again.");
+    }
+    const next = { ...current, phase: decision === "complete" ? "recovering" : "rollingBack",
+      recoveryDecision: decision, recoverySnapshot: local };
+    return { importRecord: next, result: next };
+  }, { blockOnEditorEvidence: true });
+  check();
+  const latestComparable = verifyHead(await readCurrent(record));
+  check();
+  if (latestComparable !== remoteComparable || JSON.stringify(plays) !== expectedLocal) {
+    throw new Error("The workspace changed during recovery. Keep this device for review.");
+  }
+  const verifyStaged = (transition, journal, current) => {
+    _seasonImportAssertUnchangedHold(current, journal, record.importId);
+    if (transition || JSON.stringify(current) !== JSON.stringify(staged)) {
+      throw new Error("The import recovery snapshot changed. Keep this device for recovery.");
+    }
+  };
+  await _seasonTransitionTransaction(teamId, (transition, journal, migrated, current) => {
+    verifyStaged(transition, journal, current);
+    return { result: true };
+  }, { blockOnEditorEvidence: true });
+  check();
+  const target = decision === "complete" ? planned : record.baseline;
+  await _idbSetPlaybookIfUnchanged(target, expectedLocal);
+  check();
+  const stored = await _idbGetPlaybook();
+  check();
+  if (JSON.stringify(stored) !== JSON.stringify(target)) {
+    throw new Error("The recovered playbook could not be verified. Keep this device for recovery.");
+  }
+  const completed = await _seasonTransitionTransaction(teamId, (transition, journal, migrated, current) => {
+    verifyStaged(transition, journal, current);
+    const next = { ...current, phase: decision === "complete" ? "applied" : "rolledBack" };
+    return { importRecord: next, result: next };
+  }, { blockOnEditorEvidence: true });
+  check();
+  return completed;
+}
+
+async function _seasonTransitionRestoreWorkspace(workspace, baseline, assertContext) {
+  const keys = window.getCanonicalTeamWorkspaceKeys().filter((key) =>
+    Object.values(STORAGE_KEYS).includes(key));
+  const restored = await storageManager.restoreAllData(workspace, {
+    confirmOverwrite: false,
+    restoreOnlyKeys: keys,
+    replaceMissingKeys: keys,
+    expectedLocalWorkspace: baseline,
+    assertRestoreContext: assertContext,
+  });
+  if (!restored) throw new Error("The season workspace could not be restored. Keep this device for recovery.");
+  assertContext();
+  const actual = window.buildCanonicalTeamWorkspace(await storageManager.getAllData({ requireReliableRead: true }));
+  assertContext();
+  if (_seasonTransitionWorkspaceComparable(actual) !== _seasonTransitionWorkspaceComparable(workspace)) {
+    throw new Error("The restored season workspace could not be verified. Keep this device for recovery.");
+  }
+}
+
+// This remains inactive: the caller must establish exclusive, lossless writer
+// draining and provide authenticated, integrity-checked reads and session checks.
+async function _applyConfirmedSeasonTransition(teamId, operations = {}) {
+  const { assertSession, assertDrained, readArchive, readCurrent } = operations;
+  if ([assertSession, assertDrained, readArchive, readCurrent].some((fn) => typeof fn !== "function")) {
+    throw new Error("Season application requires a checked session, drained writers, and verified workspace reads.");
+  }
+  const assertContext = _seasonTransitionContextCheck(assertSession, assertDrained);
+  assertContext();
+  const record = await _seasonTransitionTransaction(teamId, (current, journal) => {
+    _seasonTransitionAssertUnchangedHold(current, journal, current?.transitionId);
+    if (current.application) {
+      throw new Error("A local season application needs recovery; it cannot be retried automatically.");
+    }
+    return { result: current };
+  }, { blockOnEditorEvidence: true });
+  assertContext();
+  const archive = await readArchive(record);
+  assertContext();
+  if (!archive || archive.teamId !== teamId ||
+      archive.seasonId !== record.receipt.previousSeasonId ||
+      archive.workspaceRevision !== record.request.expectedWorkspaceRevision) {
+    throw new Error("The archived workspace could not be verified. Keep this device for recovery.");
+  }
+  const archivedComparable = _seasonTransitionWorkspaceComparable(archive.workspace);
+  const remote = await readCurrent(record);
+  assertContext();
+  if (!remote || remote.teamId !== teamId || remote.seasonId !== record.receipt.nextSeasonId ||
+      remote.workspaceRevision !== record.receipt.workspaceRevision ||
+      remote.playerReleaseRevision !== record.receipt.playerReleaseRevision) {
+    throw new Error("The team workspace has moved since this transition. Keep this device for recovery.");
+  }
+  const targetComparable = _seasonTransitionWorkspaceComparable(remote.workspace);
+  const local = window.buildCanonicalTeamWorkspace(await storageManager.getAllData({ requireReliableRead: true }));
+  assertContext();
+  if (_seasonTransitionWorkspaceComparable(local) !== archivedComparable) {
+    throw new Error("This device has different local work. Keep it for review before changing seasons.");
+  }
+  const expectedRecord = JSON.stringify(record);
+  await _seasonTransitionTransaction(teamId, (current, journal) => {
+    _seasonTransitionAssertUnchangedHold(current, journal, record.transitionId);
+    if (JSON.stringify(current) !== expectedRecord) throw new Error("The season transition changed before local application.");
+    const next = { ...current, application: { phase: "applying", snapshot: local } };
+    return { record: next, result: next };
+  }, { blockOnEditorEvidence: true });
+  assertContext();
+  const latest = await readCurrent(record);
+  assertContext();
+  if (!latest || latest.teamId !== teamId || latest.seasonId !== remote.seasonId ||
+      latest.workspaceRevision !== remote.workspaceRevision ||
+      latest.playerReleaseRevision !== remote.playerReleaseRevision ||
+      _seasonTransitionWorkspaceComparable(latest.workspace) !== targetComparable) {
+    throw new Error("The team workspace changed before local application. Keep this device for recovery.");
+  }
+  await _seasonTransitionTransaction(teamId, (current, journal) => {
+    _seasonTransitionAssertUnchangedHold(current, journal, record.transitionId);
+    if (current.application?.phase !== "applying" ||
+        JSON.stringify(current.application.snapshot) !== JSON.stringify(local)) {
+      throw new Error("The season recovery snapshot changed. Keep this device for recovery.");
+    }
+    return { result: true };
+  }, { blockOnEditorEvidence: true });
+  assertContext();
+  await _seasonTransitionRestoreWorkspace(remote.workspace, local, assertContext);
+  return _seasonTransitionTransaction(teamId, (current, journal) => {
+    _seasonTransitionAssertUnchangedHold(current, journal, record.transitionId);
+    if (current.application?.phase !== "applying" ||
+        JSON.stringify(current.application.snapshot) !== JSON.stringify(local)) {
+      throw new Error("The season recovery snapshot changed. Keep this device for recovery.");
+    }
+    const next = { ...current, application: { ...current.application, phase: "applied" } };
+    return { record: next, result: next };
+  }, { blockOnEditorEvidence: true });
+}
+
+function _seasonHandoffCheckpointKey(teamId, seasonId) {
+  return _SEASON_COMPLETED_KEY_PREFIX + JSON.stringify([teamId, seasonId]);
+}
+
+function _seasonHandoffSettings(record) {
+  const { teamId, request, receipt } = record;
+  if (localStorage.getItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK)) !== null) {
+    throw new Error("Review the device's legacy playbook copy before finishing the season.");
+  }
+  const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, null, { throwOnError: true });
+  const origin = settings?.workspaceSeasonOrigin;
+  if (settings?.workspaceTeamId !== teamId || origin?.teamId !== teamId ||
+      !(origin.seasonId === request.expectedSeasonId && settings.lastWorkspaceRevision === request.expectedWorkspaceRevision ||
+        origin.seasonId === receipt.nextSeasonId && settings.lastWorkspaceRevision === receipt.workspaceRevision)) {
+    throw new Error("The device season markers do not match this transition. Keep the device for review.");
+  }
+  for (const key of Object.values(STORAGE_KEYS).filter(_isDraftStorageKey)) {
+    if (storageManager.get(key, null, { throwOnError: true }) !== null) {
+      throw new Error("Review the saved practice, wristband, call sheet, or scouting draft before switching seasons. The draft has not been removed.");
+    }
+  }
+  for (const key of [STORAGE_KEYS.DIAGRAM_UPLOAD_QUEUE, STORAGE_KEYS.CLIP_UPLOAD_QUEUE]) {
+    const queue = storageManager.get(key, [], { throwOnError: true });
+    if (!Array.isArray(queue) || queue.length) throw new Error("Review this device's pending media uploads before switching seasons.");
+  }
+  if (storageManager.get(STORAGE_KEYS.LEGACY_CLIP_MIGRATION_CONTINUATION, null, { throwOnError: true }) !== null) {
+    throw new Error("Finish reviewing the legacy clip migration before switching seasons.");
+  }
+  return settings;
+}
+
+// Only the isolated pre-shell adapter supplies completion. Preview never writes.
+async function _verifySeasonTransitionHandoff(teamId, operations, completion = null) {
+  const { assertSession, assertDrained, readCurrent } = operations;
+  if (typeof readCurrent !== "function") {
+    throw new Error("Season handoff requires a verified current workspace.");
+  }
+  const assertContext = _seasonTransitionContextCheck(assertSession, assertDrained);
+  if (completion && (location.hostname !== "127.0.0.1" || !_seasonTransitionUuid(completion.transitionId) ||
+      typeof completion.checkDevice !== "function" || typeof operations.readArchive !== "function")) {
+    throw new Error("Season completion is unavailable outside an isolated recovery workspace.");
+  }
+  assertContext();
+  const record = await _seasonTransitionTransaction(teamId, (current, journal, _migrated, imported, video) => {
+    assertContext();
+    _seasonTransitionAssertUnchangedHold(current, journal, current?.transitionId);
+    if (current.application?.phase !== "applied" || imported || video) {
+      throw new Error("The applied season is not ready to finish. Keep this device for recovery.");
+    }
+    if (completion && (!_migrated || current.transitionId !== completion.transitionId)) {
+      throw new Error("The selected season transition no longer matches this device.");
+    }
+    if (completion) _seasonHandoffSettings(current);
+    return { result: current };
+  }, { blockOnEditorEvidence: true });
+  assertContext();
+  const remote = await readCurrent(record);
+  assertContext();
+  if (!remote || remote.teamId !== teamId || remote.seasonId !== record.receipt.nextSeasonId ||
+      remote.workspaceRevision !== record.receipt.workspaceRevision ||
+      remote.playerReleaseRevision !== record.receipt.playerReleaseRevision) {
+    throw new Error("The team workspace moved before season completion. Keep this device for recovery.");
+  }
+  const expectedWorkspace = _seasonTransitionWorkspaceComparable(remote.workspace);
+  const local = window.buildCanonicalTeamWorkspace(await storageManager.getAllData({ requireReliableRead: true }));
+  assertContext();
+  if (_seasonTransitionWorkspaceComparable(local) !== expectedWorkspace) {
+    throw new Error("The device workspace changed before season completion. Keep it for review.");
+  }
+  const rawPlaybook = local[STORAGE_KEYS.PLAYBOOK];
+  const localPlaybook = typeof rawPlaybook === "string" ? JSON.parse(rawPlaybook) : rawPlaybook;
+  const assertLocalReady = () => {
+    assertContext();
+    if (completion) {
+      if (typeof plays !== "undefined" || document.getElementById("mainApp") || !Array.isArray(localPlaybook) || localPlaybook.length) {
+        throw new Error("Finish this transition from a fresh recovery page before opening the new playbook.");
+      }
+      _seasonHandoffSettings(record);
+      return;
+    }
+    const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, null, { throwOnError: true });
+    if (!settings || settings.workspaceTeamId !== teamId ||
+        settings.workspaceSeasonOrigin?.teamId !== teamId ||
+        settings.workspaceSeasonOrigin?.seasonId !== record.receipt.nextSeasonId ||
+        settings.lastWorkspaceRevision !== record.receipt.workspaceRevision) {
+      throw new Error("The device season markers are not ready. Keep the transition hold for recovery.");
+    }
+    if (!Array.isArray(localPlaybook) || typeof plays === "undefined" ||
+        JSON.stringify(plays) !== JSON.stringify(localPlaybook)) {
+      throw new Error("The open playbook is not ready for the new season. Keep the transition hold for recovery.");
+    }
+  };
+  assertLocalReady();
+  if (completion) {
+    const archive = await operations.readArchive(record);
+    assertLocalReady();
+    if (archive?.teamId !== teamId || archive.seasonId !== record.receipt.previousSeasonId ||
+        archive.workspaceRevision !== record.request.expectedWorkspaceRevision ||
+        _seasonTransitionWorkspaceComparable(archive.workspace) !== _seasonTransitionWorkspaceComparable(record.application.snapshot)) {
+      throw new Error("The previous workspace does not match the season archive. Keep the recovery copy on this device.");
+    }
+    await completion.checkDevice();
+    assertLocalReady();
+  }
+  const latest = await readCurrent(record);
+  assertLocalReady();
+  if (!latest || latest.teamId !== teamId || latest.seasonId !== record.receipt.nextSeasonId ||
+      latest.workspaceRevision !== record.receipt.workspaceRevision ||
+      latest.playerReleaseRevision !== record.receipt.playerReleaseRevision ||
+      _seasonTransitionWorkspaceComparable(latest.workspace) !== expectedWorkspace) {
+    throw new Error("The team workspace changed during season handoff review.");
+  }
+  const expectedRecord = JSON.stringify(record);
+  if (completion) {
+    const checked = window.buildCanonicalTeamWorkspace(await storageManager.getAllData({ requireReliableRead: true }));
+    assertLocalReady();
+    if (_seasonTransitionWorkspaceComparable(checked) !== expectedWorkspace) {
+      throw new Error("The device workspace changed during handoff. Keep the recovery copy.");
+    }
+    await completion.checkDevice();
+    assertLocalReady();
+  }
+  const preview = await _seasonTransitionTransaction(teamId, (current, journal, _migrated, imported, video) => {
+    assertLocalReady();
+    _seasonTransitionAssertUnchangedHold(current, journal, record.transitionId);
+    if (JSON.stringify(current) !== expectedRecord || imported || video) {
+      throw new Error("The season recovery record changed before completion.");
+    }
+    if (completion) {
+      if (!_migrated) throw new Error("The device sync journal is not ready.");
+      const settings = _seasonHandoffSettings(record);
+      if (settings.workspaceSeasonOrigin.seasonId !== record.receipt.nextSeasonId) {
+        // This is the protected operation's own device-only write; normal set()
+        // would start a competing writer. On IDB abort the hold survives, and
+        // retry accepts only the exact old or new marker pair.
+        const key = STORAGE_KEYS.CLOUD_SYNC_SETTINGS;
+        const updated = { ...settings, lastWorkspaceRevision: record.receipt.workspaceRevision,
+          workspaceSeasonOrigin: { teamId, seasonId: record.receipt.nextSeasonId } };
+        localStorage.setItem(_localStorageKeyFor(key), _storedJsonValue(updated));
+        if (JSON.stringify(storageManager.get(key, null, { throwOnError: true })) !== JSON.stringify(updated)) {
+          throw new Error("The new device season markers could not be verified.");
+        }
+      }
+      assertLocalReady();
+    }
+    return { completedHandoff: Boolean(completion), result: {
+      teamId, transitionId: current.transitionId, receipt: current.receipt,
+      previousWorkspace: current.application.snapshot,
+    } };
+  }, { blockOnEditorEvidence: true, finishTransitionId: completion?.transitionId });
+  assertContext();
+  return preview;
+}
+
+// Recovery is local only; it never reverses the server transition or releases
+// the publish hold. The caller must display the preview and obtain consent.
+async function _previewSeasonTransitionRollback(teamId, operations = {}) {
+  const assertContext = _seasonTransitionContextCheck(operations.assertSession, operations.assertDrained);
+  assertContext();
+  const record = await _getSeasonTransition(teamId);
+  assertContext();
+  if (!record?.application || !["applying", "applied"].includes(record.application.phase)) {
+    throw new Error("There is no season application available for local rollback.");
+  }
+  _seasonTransitionWorkspaceComparable(record.application.snapshot);
+  const currentWorkspace = window.buildCanonicalTeamWorkspace(await storageManager.getAllData({ requireReliableRead: true }));
+  assertContext();
+  _seasonTransitionWorkspaceComparable(currentWorkspace);
+  return {
+    teamId,
+    transitionId: record.transitionId,
+    phase: record.application.phase,
+    previousWorkspace: record.application.snapshot,
+    currentWorkspace,
+  };
+}
+
+async function _rollbackSeasonTransition(teamId, preview, operations = {}) {
+  const assertContext = _seasonTransitionContextCheck(operations.assertSession, operations.assertDrained);
+  if (operations.confirmed !== true || operations.serverTransitionRemains !== true ||
+      !preview || preview.teamId !== teamId || !_seasonTransitionUuid(preview.transitionId) ||
+      !["applying", "applied"].includes(preview.phase)) {
+    throw new Error("Review and confirm the local rollback; the server season will not change.");
+  }
+  const expectedPrevious = _seasonTransitionWorkspaceComparable(preview.previousWorkspace);
+  const expectedCurrent = _seasonTransitionWorkspaceComparable(preview.currentWorkspace);
+  assertContext();
+  const record = await _seasonTransitionTransaction(teamId, (current, journal) => {
+    _seasonTransitionAssertUnchangedHold(current, journal, preview.transitionId);
+    if (current.application?.phase !== preview.phase ||
+        _seasonTransitionWorkspaceComparable(current.application.snapshot) !== expectedPrevious) {
+      throw new Error("The season recovery preview changed. Review it again.");
+    }
+    return { result: current };
+  }, { blockOnEditorEvidence: true });
+  assertContext();
+  const local = window.buildCanonicalTeamWorkspace(await storageManager.getAllData({ requireReliableRead: true }));
+  assertContext();
+  if (_seasonTransitionWorkspaceComparable(local) !== expectedCurrent) {
+    throw new Error("The device workspace changed after review. Review it again.");
+  }
+  const expectedRecord = JSON.stringify(record);
+  await _seasonTransitionTransaction(teamId, (current, journal) => {
+    _seasonTransitionAssertUnchangedHold(current, journal, preview.transitionId);
+    if (JSON.stringify(current) !== expectedRecord) throw new Error("The season recovery preview changed. Review it again.");
+    const next = { ...current, application: {
+      ...current.application, phase: "rollingBack", recoverySnapshot: local,
+    } };
+    return { record: next, result: next };
+  }, { blockOnEditorEvidence: true });
+  assertContext();
+  const assertRollbackState = (current, journal) => {
+    _seasonTransitionAssertUnchangedHold(current, journal, preview.transitionId);
+    if (current.application?.phase !== "rollingBack" ||
+        JSON.stringify(current.application.snapshot) !== JSON.stringify(record.application.snapshot) ||
+        JSON.stringify(current.application.recoverySnapshot) !== JSON.stringify(local)) {
+      throw new Error("The season recovery snapshots changed. Keep this device for recovery.");
+    }
+  };
+  await _seasonTransitionTransaction(teamId, (current, journal) => {
+    assertRollbackState(current, journal);
+    return { result: true };
+  }, { blockOnEditorEvidence: true });
+  assertContext();
+  await _seasonTransitionRestoreWorkspace(record.application.snapshot, local, assertContext);
+  return _seasonTransitionTransaction(teamId, (current, journal) => {
+    assertRollbackState(current, journal);
+    const next = { ...current, application: { ...current.application, phase: "rolledBack" } };
+    return { record: next, result: next };
+  }, { blockOnEditorEvidence: true });
+}
+
+function _blockedEditorEvidenceOwner() {
+  const user = window.getCurrentAuthUser();
+  const teamId = _normalizeWorkspaceSyncLedgerTeamId(user?.teamId);
+  const actorId = String(user?.d1UserId || user?.username || "").trim();
+  const role = String(user?.role || "");
+  if (!teamId || !actorId || actorId.length > 160 || !["admin", "coach"].includes(role)) {
+    throw new Error("A signed-in team coach or admin is required for blocked editor evidence.");
+  }
+  return { user, teamId, actorId, role, generation: _blockedEditorEvidenceAuthGeneration };
+}
+
+function _blockedEditorEvidenceAssertOwner(owner) {
+  const current = _blockedEditorEvidenceOwner();
+  if (current.user !== owner.user || current.teamId !== owner.teamId ||
+      current.actorId !== owner.actorId || current.role !== owner.role ||
+      current.generation !== owner.generation) {
+    throw new Error("The signed-in account changed during blocked editor evidence access.");
+  }
+}
+
+function _blockedEditorEvidenceClone(value) {
+  const seen = new Set();
+  function validate(item) {
+    if (item === null || typeof item === "string" || typeof item === "boolean") return;
+    if (typeof item === "number" && Number.isFinite(item)) return;
+    if (!item || typeof item !== "object" || seen.has(item)) {
+      throw new Error("Blocked editor evidence must contain only JSON data.");
+    }
+    if (!Array.isArray(item) && Object.getPrototypeOf(item) !== Object.prototype &&
+        Object.getPrototypeOf(item) !== null) {
+      throw new Error("Blocked editor evidence must contain only JSON data.");
+    }
+    seen.add(item);
+    for (const key of Reflect.ownKeys(item)) {
+      if (Array.isArray(item) && key === "length") continue;
+      const descriptor = Object.getOwnPropertyDescriptor(item, key);
+      if (typeof key !== "string" || !descriptor?.enumerable || !("value" in descriptor) ||
+          (Array.isArray(item) && (!/^(0|[1-9]\d*)$/.test(key) || Number(key) >= item.length))) {
+        throw new Error("Blocked editor evidence must contain only JSON data.");
+      }
+    }
+    if (Array.isArray(item)) {
+      for (let index = 0; index < item.length; index += 1) {
+        if (!Object.prototype.hasOwnProperty.call(item, index)) throw new Error("Blocked editor evidence cannot contain sparse arrays.");
+        validate(item[index]);
+      }
+    } else {
+      Object.keys(item).forEach((key) => validate(item[key]));
+    }
+    seen.delete(item);
+  }
+  validate(value);
+  return JSON.parse(JSON.stringify(value));
+}
+
+function _blockedEditorEvidenceValidate(record) {
+  if (!record || record.schema !== "bcoffense.blocked-editor-evidence/v1" ||
+      !_seasonTransitionUuid(record.id) || record.key !== _BLOCKED_EDITOR_EVIDENCE_KEY_PREFIX + record.id ||
+      _normalizeWorkspaceSyncLedgerTeamId(record.teamId) !== record.teamId ||
+      typeof record.actorId !== "string" || !record.actorId.trim() || record.actorId !== record.actorId.trim() ||
+      record.actorId.length > 160 || !["admin", "coach"].includes(record.role) ||
+      !["script", "wristband"].includes(record.source) || record.provenance !== "unverified" ||
+      typeof record.capturedAt !== "string" || !Number.isFinite(Date.parse(record.capturedAt)) ||
+      !record.editor || typeof record.editor !== "object" || Array.isArray(record.editor) ||
+      (record.source === "script" && !Array.isArray(record.editor.plays)) ||
+      (record.source === "wristband" && !Array.isArray(record.editor.cards))) {
+    throw new Error("Blocked editor evidence is invalid. Keep this device for review.");
+  }
+  return _blockedEditorEvidenceClone(record);
+}
+
+function _blockedEditorEvidenceReviewText(record) {
+  const current = _blockedEditorEvidenceValidate(record);
+  return JSON.stringify({
+    schema: "bcoffense.blocked-editor-review/v1",
+    capturedAt: current.capturedAt,
+    source: current.source,
+    context: { teamId: current.teamId, actorId: current.actorId, role: current.role, provenance: current.provenance },
+    notice: "Review copy only. Not a complete backup; diagram and video files are not included. Do not automatically restore or publish.",
+    editor: current.editor,
+  }, null, 2);
+}
+
+async function _verifyBlockedEditorEvidenceFile(record, file, owner) {
+  const current = _blockedEditorEvidenceValidate(record);
+  if (current.teamId !== owner.teamId || current.actorId !== owner.actorId || current.role !== owner.role) {
+    throw new Error("This recorded copy belongs to a different account.");
+  }
+  const expected = new TextEncoder().encode(_blockedEditorEvidenceReviewText(current));
+  if (!(file instanceof Blob) || file.size !== expected.byteLength) {
+    throw new Error("The selected file does not match this recorded copy. Nothing was removed.");
+  }
+  const actual = new Uint8Array(await file.arrayBuffer());
+  _blockedEditorEvidenceAssertOwner(owner);
+  if (actual.length !== expected.length || actual.some((byte, index) => byte !== expected[index])) {
+    throw new Error("The selected file does not match this recorded copy. Nothing was removed.");
+  }
+}
+
+async function _removeVerifiedBlockedEditorEvidence(record, file) {
+  const owner = _blockedEditorEvidenceOwner();
+  const expected = _blockedEditorEvidenceValidate(record);
+  await _verifyBlockedEditorEvidenceFile(expected, file, owner);
+  _blockedEditorEvidenceAssertOwner(owner);
+  const db = await _openWorkspaceSyncLedgerDB();
+  _blockedEditorEvidenceAssertOwner(owner);
+  return new Promise((resolve, reject) => {
+    let failure = null;
+    const tx = db.transaction(_WORKSPACE_SYNC_LEDGER_META_STORE, "readwrite");
+    const store = tx.objectStore(_WORKSPACE_SYNC_LEDGER_META_STORE);
+    const request = store.get(expected.key);
+    request.onsuccess = () => {
+      try {
+        _blockedEditorEvidenceAssertOwner(owner);
+        const current = _blockedEditorEvidenceValidate(request.result);
+        if (JSON.stringify(current) !== JSON.stringify(expected)) {
+          throw new Error("The recorded copy changed or is unavailable. Nothing was removed.");
+        }
+        store.delete(expected.key);
+      } catch (error) {
+        failure = error;
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => {
+      try {
+        _blockedEditorEvidenceAssertOwner(owner);
+        resolve();
+      } catch (error) {
+        reject(new Error("The account changed after removal was issued. The copy may have been removed; keep the verified file and check this device.", { cause: error }));
+      }
+    };
+    tx.onabort = () => reject(failure || tx.error || new Error("The recorded copy could not be removed."));
+    tx.onerror = () => reject(failure || tx.error || new Error("The recorded copy could not be removed."));
+  });
+}
+
+async function _appendBlockedEditorEvidence(source, editor) {
+  const owner = _blockedEditorEvidenceOwner();
+  const id = crypto.randomUUID();
+  const record = _blockedEditorEvidenceValidate({
+    key: _BLOCKED_EDITOR_EVIDENCE_KEY_PREFIX + id,
+    schema: "bcoffense.blocked-editor-evidence/v1",
+    id,
+    teamId: owner.teamId,
+    actorId: owner.actorId,
+    role: owner.role,
+    source,
+    provenance: "unverified",
+    capturedAt: new Date().toISOString(),
+    editor: _blockedEditorEvidenceClone(editor),
+  });
+  const db = await _openWorkspaceSyncLedgerDB();
+  _blockedEditorEvidenceAssertOwner(owner);
+  const encoder = new TextEncoder();
+  const recordBytes = encoder.encode(JSON.stringify(record)).byteLength;
+  return new Promise((resolve, reject) => {
+    let failure = null;
+    let count = 0;
+    let bytes = 0;
+    const tx = db.transaction(_WORKSPACE_SYNC_LEDGER_META_STORE, "readwrite");
+    const store = tx.objectStore(_WORKSPACE_SYNC_LEDGER_META_STORE);
+    const range = IDBKeyRange.lowerBound(_BLOCKED_EDITOR_EVIDENCE_KEY_PREFIX);
+    const request = store.openCursor(range);
+    request.onsuccess = () => {
+      try {
+        _blockedEditorEvidenceAssertOwner(owner);
+        const cursor = request.result;
+        if (cursor && typeof cursor.key === "string" && cursor.key.startsWith(_BLOCKED_EDITOR_EVIDENCE_KEY_PREFIX)) {
+          const current = _blockedEditorEvidenceValidate(cursor.value);
+          count += 1;
+          bytes += encoder.encode(JSON.stringify(current)).byteLength;
+          cursor.continue();
+          return;
+        }
+        if (count >= _BLOCKED_EDITOR_EVIDENCE_MAX_RECORDS || bytes + recordBytes > _BLOCKED_EDITOR_EVIDENCE_MAX_BYTES) {
+          const error = new Error("This device's recovery-copy limit is full. Existing copies were kept; keep this tab open and download the latest work for review.");
+          error.code = "BC_EDITOR_EVIDENCE_FULL";
+          throw error;
+        }
+        store.add(record);
+      } catch (error) {
+        failure = error;
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => {
+      try {
+        _blockedEditorEvidenceAssertOwner(owner);
+        resolve(record);
+      } catch (error) {
+        reject(new Error("The account changed after the evidence write was issued. It may have been saved under the previous account; keep this device for review.", { cause: error }));
+      }
+    };
+    tx.onabort = () => reject(failure || tx.error || new Error("Blocked editor evidence could not be saved."));
+    tx.onerror = () => reject(failure || tx.error || new Error("Blocked editor evidence could not be saved."));
+  });
+}
+
+async function _listBlockedEditorEvidence() {
+  const owner = _blockedEditorEvidenceOwner();
+  const db = await _openWorkspaceSyncLedgerDB();
+  _blockedEditorEvidenceAssertOwner(owner);
+  return new Promise((resolve, reject) => {
+    const records = [];
+    let failure = null;
+    const tx = db.transaction(_WORKSPACE_SYNC_LEDGER_META_STORE, "readonly");
+    const range = IDBKeyRange.lowerBound(_BLOCKED_EDITOR_EVIDENCE_KEY_PREFIX);
+    const request = tx.objectStore(_WORKSPACE_SYNC_LEDGER_META_STORE).openCursor(range);
+    request.onsuccess = () => {
+      try {
+        _blockedEditorEvidenceAssertOwner(owner);
+        const cursor = request.result;
+        if (!cursor || typeof cursor.key !== "string" || !cursor.key.startsWith(_BLOCKED_EDITOR_EVIDENCE_KEY_PREFIX)) return;
+        const record = _blockedEditorEvidenceValidate(cursor.value);
+        if (record.teamId === owner.teamId && record.actorId === owner.actorId && record.role === owner.role) {
+          records.push(record);
+        }
+        cursor.continue();
+      } catch (error) {
+        failure = error;
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => {
+      try {
+        _blockedEditorEvidenceAssertOwner(owner);
+        resolve(records);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    tx.onerror = () => reject(failure || tx.error || new Error("Blocked editor evidence could not be read."));
+    tx.onabort = () => reject(failure || tx.error || new Error("Blocked editor evidence could not be read."));
+  });
+}
+
+function _seasonRecoveryPrefixes() {
+  return window.workspaceRecoveryLedger.recoveryPrefixes();
+}
+
+function _hasSeasonRecoveryRecords() {
+  return window.workspaceRecoveryLedger.hasRecoveryRecords();
+}
+
+async function _clearWorkspaceSyncLedgerRecords(assertReady) {
   try {
     const db = await _openWorkspaceSyncLedgerDB();
+    if (assertReady) assertReady();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(
         [_WORKSPACE_SYNC_LEDGER_STORE, _WORKSPACE_SYNC_LEDGER_META_STORE],
         "readwrite",
       );
-      tx.objectStore(_WORKSPACE_SYNC_LEDGER_STORE).clear();
-      tx.objectStore(_WORKSPACE_SYNC_LEDGER_META_STORE).clear();
+      const metadata = tx.objectStore(_WORKSPACE_SYNC_LEDGER_META_STORE);
+      const requests = _seasonRecoveryPrefixes().map((prefix) => metadata.openCursor(IDBKeyRange.lowerBound(prefix)));
+      let blocked = false;
+      let failure;
+      let remaining = requests.length;
+      requests.forEach((request) => {
+        request.onsuccess = () => {
+          try {
+            if (assertReady) assertReady();
+            if (request.result && window.workspaceRecoveryLedger.isRecoveryKey(request.result.key)) {
+              blocked = true;
+              tx.abort();
+              return;
+            }
+            if (--remaining === 0) {
+              tx.objectStore(_WORKSPACE_SYNC_LEDGER_STORE).clear();
+              metadata.clear();
+            }
+          } catch (error) {
+            failure = error;
+            tx.abort();
+          }
+        };
+      });
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error || new Error("Could not clear the pending team-sync journal."));
-      tx.onabort = () => reject(tx.error || new Error("Could not clear the pending team-sync journal."));
+      tx.onabort = () => reject(failure || (blocked
+        ? new Error("Season or blocked editor evidence needs recovery before the team-sync journal can be cleared.")
+        : tx.error || new Error("Could not clear the pending team-sync journal.")));
     });
     return true;
   } catch (err) {
+    if (err?.code === "BC_TAB_LOCK_LOST" || err?.code === "BC_TAB_LOCK_BUSY") throw err;
     throw _workspaceSyncLedgerError("This browser could not clear the pending team-sync journal.", err);
   }
 }
@@ -897,31 +2203,103 @@ function _idbGetPlaybook() {
   );
 }
 
-function _idbSetPlaybook(data) {
+function _idbSetPlaybook(data, assertReady) {
   return _openPlaybookDB().then(
-    (db) =>
-      new Promise((resolve, reject) => {
-        const req = db
-          .transaction(_PB_STORE, "readwrite")
-          .objectStore(_PB_STORE)
-          .put(data, _PB_KEY);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      }),
+    (db) => {
+      if (assertReady) assertReady();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(_PB_STORE, "readwrite");
+        const req = tx.objectStore(_PB_STORE).put(data, _PB_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error || req.error || new Error("Playbook transaction aborted"));
+      });
+    },
   );
 }
 
-function _idbClearPlaybook() {
+function _idbSetPlaybookIfUnchanged(data, expectedJson, assertReady) {
   return _openPlaybookDB().then(
-    (db) =>
-      new Promise((resolve, reject) => {
-        const req = db
-          .transaction(_PB_STORE, "readwrite")
-          .objectStore(_PB_STORE)
-          .delete(_PB_KEY);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      }),
+    (db) => {
+      if (assertReady) assertReady();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(_PB_STORE, "readwrite");
+        const store = tx.objectStore(_PB_STORE);
+        const request = store.get(_PB_KEY);
+        let failure;
+        request.onsuccess = () => {
+          try {
+            if (assertReady) assertReady();
+            const missing = request.result === undefined;
+            if ((!missing && !Array.isArray(request.result)) ||
+                JSON.stringify(missing ? null : request.result) !== expectedJson) {
+              failure = new Error("The saved playbook changed before this update.");
+              failure.code = "BC_PLAYBOOK_WRITE_CONFLICT";
+              tx.abort();
+              return;
+            }
+            store.put(data, _PB_KEY);
+          } catch (error) {
+            failure = error;
+            tx.abort();
+          }
+        };
+        request.onerror = () => {
+          failure = request.error || new Error("Could not check the saved playbook.");
+        };
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(failure || tx.error || new Error("Playbook transaction aborted"));
+      });
+    },
+  );
+}
+
+function _idbMigrateLegacyPlaybook(data, assertReady) {
+  return _openPlaybookDB().then(
+    (db) => {
+      if (assertReady) assertReady();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(_PB_STORE, "readwrite");
+        const store = tx.objectStore(_PB_STORE);
+        const request = store.get(_PB_KEY);
+        let result;
+        let failure;
+        request.onsuccess = () => {
+          try {
+            if (assertReady) assertReady();
+            if (request.result === undefined) {
+              store.put(data, _PB_KEY);
+              result = { data, migrated: true };
+            } else if (Array.isArray(request.result)) {
+              result = { data: request.result, migrated: false };
+            } else {
+              throw new Error("The stored playbook is invalid; the legacy copy was preserved.");
+            }
+          } catch (err) {
+            failure = err;
+            tx.abort();
+          }
+        };
+        request.onerror = () => {
+          failure = request.error || new Error("Could not check the stored playbook.");
+        };
+        tx.oncomplete = () => resolve(result);
+        tx.onabort = () => reject(failure || tx.error || new Error("Playbook migration transaction aborted"));
+      });
+    },
+  );
+}
+
+function _idbClearPlaybook(assertReady) {
+  return _openPlaybookDB().then(
+    (db) => {
+      if (assertReady) assertReady();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(_PB_STORE, "readwrite");
+        const req = tx.objectStore(_PB_STORE).delete(_PB_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error || req.error || new Error("Playbook clear transaction aborted"));
+      });
+    },
   );
 }
 
@@ -964,30 +2342,121 @@ function _idbGetPlayerReleasePlaybook(recordKey) {
   );
 }
 
-function _idbSetPlayerReleasePlaybook(recordKey, release) {
+function _idbSetPlayerReleasePlaybook(recordKey, release, assertReady) {
   return _openPlayerReleaseDB().then(
-    (db) => new Promise((resolve, reject) => {
-      const req = db.transaction(_PLAYER_RELEASE_STORE, "readwrite")
-        .objectStore(_PLAYER_RELEASE_STORE)
-        .put(release, recordKey);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    }),
+    (db) => {
+      if (assertReady) assertReady();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(_PLAYER_RELEASE_STORE, "readwrite");
+        const req = tx.objectStore(_PLAYER_RELEASE_STORE).put(release, recordKey);
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error || req.error || new Error("Player release transaction aborted"));
+      });
+    },
   );
 }
 
-function _idbClearPlayerReleasePlaybooks() {
+function _idbNormalizePlayerReleasePlaybook(recordKey, playbook, expectedJson, assertReady) {
   return _openPlayerReleaseDB().then(
-    (db) => new Promise((resolve, reject) => {
-      const req = db.transaction(_PLAYER_RELEASE_STORE, "readwrite")
-        .objectStore(_PLAYER_RELEASE_STORE)
-        .clear();
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    }),
+    (db) => {
+      if (assertReady) assertReady();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(_PLAYER_RELEASE_STORE, "readwrite");
+        const store = tx.objectStore(_PLAYER_RELEASE_STORE);
+        const request = store.get(recordKey);
+        let failure;
+        request.onsuccess = () => {
+          try {
+            if (assertReady) assertReady();
+            const record = request.result;
+            if (!Array.isArray(record?.playbook) || JSON.stringify(record.playbook) !== expectedJson) {
+              failure = new Error("The saved player release changed before normalization.");
+              failure.code = "BC_PLAYBOOK_WRITE_CONFLICT";
+              tx.abort();
+              return;
+            }
+            store.put({ ...record, playbook }, recordKey);
+          } catch (error) {
+            failure = error;
+            tx.abort();
+          }
+        };
+        request.onerror = () => { failure = request.error || new Error("Could not check the player release."); };
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(failure || tx.error || new Error("Player release transaction aborted"));
+      });
+    },
+  );
+}
+
+function _idbClearPlayerReleasePlaybooks(assertContext) {
+  return _openPlayerReleaseDB().then(
+    (db) => {
+      if (assertContext) assertContext();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(_PLAYER_RELEASE_STORE, "readwrite");
+        const req = tx.objectStore(_PLAYER_RELEASE_STORE).clear();
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error || req.error || new Error("Player release clear transaction aborted"));
+      });
+    },
   );
 }
 // ──────────────────────────────────────────────────────────────────────────
+
+let _storageWriteBlockedNoticeAt = 0;
+
+function _storageHandleBlockedAutosave(error, source) {
+  if (error?.code !== "BC_TAB_LOCK_BUSY" && error?.code !== "BC_TAB_LOCK_LOST") throw error;
+  console.warn(`The ${source} autosave remains unsaved after a coordination block.`, error);
+  if (typeof updateSaveStatus === "function") updateSaveStatus("unsaved", source);
+  _storageArtifactHeldForReview(source, true);
+}
+
+function _storageArtifactHeldForReview(source, notify = false) {
+  if (!window.workspaceTabCoordinator.hasBlockedWorkspaceWrites()) return false;
+  if (typeof updateSaveStatus === "function") updateSaveStatus("unsaved", source);
+  // Session helpers load after storage and can be unavailable during startup.
+  if (typeof _sessionScheduleBlockedEditorCapture === "function") _sessionScheduleBlockedEditorCapture(source);
+  if (notify || Date.now() - _storageWriteBlockedNoticeAt > 5000) {
+    _storageWriteBlockedNoticeAt = Date.now();
+    console.warn(`The ${source} save is paused pending workspace review.`);
+    if (typeof showToast === "function") {
+      const action = typeof createBlockedArtifactReviewDownload === "function"
+        ? createBlockedArtifactReviewDownload(source)
+        : null;
+      showToast("Saving is paused for workspace review. Keep this tab open; unsaved changes may be lost on reload.", {
+        type: "error", duration: 15000,
+        ...(action ? { actionLabel: "Download review copy", action } : {}),
+      });
+    }
+  }
+  return true;
+}
+
+function _storageAssertWriteReady(key) {
+  // Session changes must remain possible so a protected operation can detect
+  // logout or an account switch rather than trapping the old session.
+  if (key === STORAGE_KEYS.AUTH_SESSION) return;
+  window.workspaceScope?.assertWritable();
+  try {
+    window.workspaceTabCoordinator.assertWorkspaceMutationReady();
+  } catch (error) {
+    console.error("Local save blocked by workspace coordination:", error);
+    // Both editors can already be dirty when a different workspace write is blocked.
+    if (typeof _sessionScheduleBlockedEditorCapture === "function") {
+      _sessionScheduleBlockedEditorCapture("script");
+      _sessionScheduleBlockedEditorCapture("wristband");
+    }
+    if (Date.now() - _storageWriteBlockedNoticeAt > 5000 && typeof showToast === "function") {
+      _storageWriteBlockedNoticeAt = Date.now();
+      showToast("This save was blocked during workspace coordination. Keep this tab open and review your work before continuing.", {
+        type: "error", duration: 8000,
+      });
+    }
+    throw error;
+  }
+}
 
 const storageManager = {
   _lastPressureWarningAt: 0,
@@ -1011,30 +2480,106 @@ const storageManager = {
     return _migrateWorkspaceSyncLedgerRecords(legacyRecords);
   },
 
-  clearPendingWorkspaceSyncLedger() {
-    return _clearWorkspaceSyncLedgerRecords();
+  clearPendingWorkspaceSyncLedger(assertReady) {
+    return _clearWorkspaceSyncLedgerRecords(assertReady);
   },
 
-  get(key, defaultValue = null) {
+  hasSeasonRecoveryRecords() {
+    return _hasSeasonRecoveryRecords();
+  },
+
+  async hasEditableSeasonCheckpoint({ teamId, seasonId, revision }) {
+    const key = _seasonHandoffCheckpointKey(teamId, seasonId);
+    const db = await _openWorkspaceSyncLedgerDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([_WORKSPACE_SYNC_LEDGER_META_STORE, _WORKSPACE_SYNC_LEDGER_STORE], "readonly");
+      const meta = tx.objectStore(_WORKSPACE_SYNC_LEDGER_META_STORE);
+      const records = meta.getAllKeys();
+      const intent = tx.objectStore(_WORKSPACE_SYNC_LEDGER_STORE).get(teamId);
+      tx.oncomplete = () => {
+        const pending = intent.result;
+        resolve((records.result.includes(key) || window.workspaceScope?.matches({ teamId, seasonId })) &&
+          !records.result.some(window.workspaceRecoveryLedger.isRecoveryKey) &&
+          (!pending || (!pending.reviewRequired && !pending.seasonOriginConflict && pending.baseRevision === revision &&
+            pending.seasonOrigin?.teamId === teamId && pending.seasonOrigin.seasonId === seasonId)));
+      };
+      tx.onabort = () => reject(tx.error || new Error("Could not verify the new season on this device."));
+    });
+  },
+
+  cloneBlockedEditorData(value) {
+    return _blockedEditorEvidenceClone(value);
+  },
+
+  getBlockedEditorEvidenceReviewText(record) {
+    return _blockedEditorEvidenceReviewText(record);
+  },
+
+  verifyBlockedEditorEvidenceFile(record, file) {
+    return _verifyBlockedEditorEvidenceFile(record, file, _blockedEditorEvidenceOwner());
+  },
+
+  removeVerifiedBlockedEditorEvidence(record, file) {
+    return _removeVerifiedBlockedEditorEvidence(record, file);
+  },
+
+  appendBlockedEditorEvidence(source, editor) {
+    return _appendBlockedEditorEvidence(source, editor);
+  },
+
+  listBlockedEditorEvidence() {
+    return _listBlockedEditorEvidence();
+  },
+
+  resumeSeasonTransition(input, operations) {
+    return _resumeSeasonTransition(input, operations);
+  },
+
+  getPendingSeasonTransition(teamId) {
+    return _getSeasonTransition(teamId);
+  },
+
+  applyConfirmedSeasonTransition(teamId, operations) {
+    return _applyConfirmedSeasonTransition(teamId, operations);
+  },
+
+  previewSeasonTransitionHandoff(teamId, operations) {
+    return _verifySeasonTransitionHandoff(teamId, operations);
+  },
+
+  previewSeasonTransitionRollback(teamId, operations) {
+    return _previewSeasonTransitionRollback(teamId, operations);
+  },
+
+  rollbackSeasonTransition(teamId, preview, operations) {
+    return _rollbackSeasonTransition(teamId, preview, operations);
+  },
+
+  get(key, defaultValue = null, options = {}) {
     try {
       const raw = localStorage.getItem(_localStorageKeyFor(key));
       if (raw === null) return defaultValue;
       const value = _lzsDecompress(raw);
+      if (options.throwOnError && typeof value !== "string") {
+        throw new Error(`Could not decompress ${key}.`);
+      }
       return JSON.parse(value);
     } catch (e) {
       console.error(`Error reading ${key} from localStorage:`, e);
+      if (options.throwOnError) throw e;
       return defaultValue;
     }
   },
 
   set(key, value, options = {}) {
+    _storageAssertWriteReady(key);
     try {
       const serialized = _lzsCompress(JSON.stringify(value));
       const storageKey = _localStorageKeyFor(key);
       const playerReleaseValue = _isPlayerReleaseStorageActive(key);
       const previous = localStorage.getItem(storageKey);
       localStorage.setItem(storageKey, serialized);
-      this.maybeWarnStoragePressure();
+      if (key !== STORAGE_KEYS.AUTH_SESSION) this.maybeWarnStoragePressure();
       if (
         previous !== serialized &&
         !playerReleaseValue &&
@@ -1063,6 +2608,7 @@ const storageManager = {
   },
 
   remove(key) {
+    _storageAssertWriteReady(key);
     const storageKey = _localStorageKeyFor(key);
     const playerReleaseValue = _isPlayerReleaseStorageActive(key);
     const hadValue = localStorage.getItem(storageKey) !== null;
@@ -1080,7 +2626,7 @@ const storageManager = {
   // ── Playbook (IndexedDB) ────────────────────────────────────────────────
   // Reads the stored playbook. On first call after v517→v518 upgrade, auto-
   // migrates data from localStorage to IDB and removes the localStorage copy.
-  async getPlaybook() {
+  async getPlaybook(opts = {}) {
     const authUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
     if (authUser?.role === "player") {
       const state = this.get(STORAGE_KEYS.PLAYER_RELEASE_STATE, null);
@@ -1100,6 +2646,7 @@ const storageManager = {
         return await _idbGetPlayerReleasePlaybook(String(state.releaseKey));
       } catch (err) {
         console.error("getPlaybook player release IDB error:", err);
+        if (opts.requireReliableRead) throw err;
         return null;
       }
     }
@@ -1107,33 +2654,70 @@ const storageManager = {
       let data = await _idbGetPlaybook();
       if (data === null) {
         // First run or IDB empty — migrate from localStorage if data exists there.
-        const raw = localStorage.getItem(STORAGE_KEYS.PLAYBOOK);
+        const raw = localStorage.getItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK));
         if (raw !== null) {
           const json = _lzsDecompress(raw);
           const parsed = safeJSONParse(json, null);
           if (Array.isArray(parsed)) {
-            data = parsed;
-            await _idbSetPlaybook(data);
-            localStorage.removeItem(STORAGE_KEYS.PLAYBOOK);
-            _pbEstimatedBytes = new Blob([JSON.stringify(data)]).size;
-            console.debug(
-              `Playbook migrated to IndexedDB (${this.formatBytes(_pbEstimatedBytes)})`,
-            );
+            data = await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+              const migration = await _idbMigrateLegacyPlaybook(parsed, assertReady);
+              assertReady();
+              const migratedData = migration.data;
+              if (migration.migrated) {
+                const stored = await _idbGetPlaybook();
+                assertReady();
+                if (!Array.isArray(stored)) {
+                  throw new Error("The stored playbook could not be verified after migration; the legacy copy was preserved.");
+                }
+                if (JSON.stringify(parsed) === JSON.stringify(stored) &&
+                    localStorage.getItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK)) === raw) {
+                  localStorage.removeItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK));
+                } else {
+                  console.warn("Playbook migration preserved a legacy copy because local data changed during migration or verification.");
+                }
+                _pbEstimatedBytes = new Blob([JSON.stringify(stored)]).size;
+                console.debug(
+                  `Playbook migrated to IndexedDB (${this.formatBytes(_pbEstimatedBytes)})`,
+                );
+                return stored;
+              }
+              console.warn("Playbook migration preserved a legacy copy because local data changed during migration or verification.");
+              _pbEstimatedBytes = new Blob([JSON.stringify(migratedData)]).size;
+              return migratedData;
+            });
+          } else if (opts.requireReliableRead) {
+            throw new Error("The local playbook could not be read reliably.");
           }
         }
       } else {
+        if (!Array.isArray(data) && opts.requireReliableRead) {
+          throw new Error("The stored playbook is invalid.");
+        }
         _pbEstimatedBytes = new Blob([JSON.stringify(data)]).size;
       }
       return Array.isArray(data) ? data : null;
     } catch (err) {
-      console.error("getPlaybook IDB error, falling back to localStorage:", err);
+      const coordinationFailure = ["BC_TAB_LOCK_LOST", "BC_TAB_LOCK_BUSY", "BC_TAB_LOCK_UNAVAILABLE"].includes(err?.code);
+      console.error(opts.requireReliableRead || coordinationFailure
+        ? "getPlaybook could not read safely:"
+        : "getPlaybook IDB error, falling back to localStorage:", err);
+      if (opts.requireReliableRead || coordinationFailure) throw err;
       return this.get(STORAGE_KEYS.PLAYBOOK, null);
     }
   },
 
-  // Writes the playbook to IndexedDB asynchronously (fire-and-forget).
-  // Falls back to localStorage if IDB fails.
+  // Returns whether the IndexedDB transaction committed. Existing callers may
+  // ignore the promise; callers requiring confirmed persistence must await it.
   setPlaybook(data, opts = {}) {
+    try {
+      _storageAssertWriteReady(STORAGE_KEYS.PLAYBOOK);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) => this._setPlaybook(data, opts, assertReady));
+  },
+
+  _setPlaybook(data, opts, assertReady) {
     // Variant normalization is additive: legacy plays without the field are
     // untouched, while any present variant records are made safe before every
     // local, restore, and cloud-boundary write.
@@ -1153,35 +2737,92 @@ const storageManager = {
         console.warn("Blocked an attempted player write to the coach playbook store.");
         return false;
       }
-      _idbSetPlayerReleasePlaybook(String(playerState.releaseKey), {
-        playbook: Array.isArray(data) ? data : [],
-        teamId: playerState.teamId,
-        revision: playerState.revision,
-        stagedAt: new Date().toISOString(),
-      }).catch((err) => console.error("setPlaybook player release IDB error:", err));
-      return true;
+      const write = typeof opts.expectedPlaybookJson === "string"
+        ? _idbNormalizePlayerReleasePlaybook(String(playerState.releaseKey), data, opts.expectedPlaybookJson, assertReady)
+        : _idbSetPlayerReleasePlaybook(String(playerState.releaseKey), {
+          playbook: Array.isArray(data) ? data : [],
+          teamId: playerState.teamId,
+          revision: playerState.revision,
+          stagedAt: new Date().toISOString(),
+        }, assertReady);
+      return write.then(() => {
+        assertReady();
+        return true;
+      }).catch((err) => {
+        assertReady();
+        if (err?.code === "BC_PLAYBOOK_WRITE_CONFLICT") throw err;
+        console.error("setPlaybook player release IDB error:", err);
+        return false;
+      });
     }
     // All normal editor/import/restore writes invalidate the player-release
     // marker. The release applicator writes IDB directly, and the one
     // normalization path below opts in explicitly after it has already proved
     // its data came from the scoped server release.
-    if (opts.preservePlayerRelease !== true) {
+    const guardedWrite = typeof opts.expectedPlaybookJson === "string";
+    if (opts.preservePlayerRelease !== true && !guardedWrite) {
       localStorage.removeItem(STORAGE_KEYS.PLAYER_RELEASE_STATE);
     }
-    _pbEstimatedBytes = new Blob([JSON.stringify(data)]).size;
-    _idbSetPlaybook(data)
-      .then(() => {
-        // Remove legacy localStorage copy if still present.
-        if (localStorage.getItem(STORAGE_KEYS.PLAYBOOK) !== null) {
-          localStorage.removeItem(STORAGE_KEYS.PLAYBOOK);
+    if (!guardedWrite) _pbEstimatedBytes = new Blob([JSON.stringify(data)]).size;
+    const assertCommitReady = opts.assertFirstSeason ? () => { assertReady(); opts.assertFirstSeason(); } : assertReady;
+    const write = guardedWrite
+      ? _idbSetPlaybookIfUnchanged(data, opts.expectedPlaybookJson, assertCommitReady)
+      : _idbSetPlaybook(data, assertReady);
+    let committed = false;
+    return write
+      .then(async () => {
+        committed = true;
+        assertCommitReady();
+        if (guardedWrite) {
+          if (opts.preservePlayerRelease !== true) localStorage.removeItem(STORAGE_KEYS.PLAYER_RELEASE_STATE);
+          _pbEstimatedBytes = new Blob([JSON.stringify(data)]).size;
         }
-        if (typeof window.queueCloudAutoPush === "function") {
+        if (opts.assertFirstSeason) {
+          if (!window.queueCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "first-season-play")) {
+            throw new Error("The new-season play could not be queued for team sync.");
+          }
+        } else if (typeof window.queueCloudAutoPush === "function") {
           window.queueCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "set");
         }
+        const legacyRaw = localStorage.getItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK));
+        if (legacyRaw !== null) {
+          const legacy = safeJSONParse(_lzsDecompress(legacyRaw), null);
+          try {
+            const stored = await _idbGetPlaybook();
+            assertReady();
+            if (
+              Array.isArray(legacy) &&
+              JSON.stringify(legacy) === JSON.stringify(stored) &&
+              localStorage.getItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK)) === legacyRaw
+            ) {
+              localStorage.removeItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK));
+            } else {
+              console.warn("Playbook save preserved a different legacy copy for review.");
+            }
+          } catch (err) {
+            if (err?.code === "BC_TAB_LOCK_LOST") throw err;
+            console.warn("Playbook save could not verify the legacy copy; it was preserved:", err);
+          }
+        }
+        return true;
       })
       .catch((err) => {
+        assertReady();
+        if (guardedWrite) {
+          if (err?.code === "BC_PLAYBOOK_WRITE_CONFLICT") throw err;
+          if (committed) {
+            const failure = new Error("The playbook was saved, but post-save processing failed.");
+            failure.code = "BC_PLAYBOOK_POST_SAVE_FAILED";
+            failure.cause = err;
+            throw failure;
+          }
+          console.error("setPlaybook guarded IDB write failed; the saved playbook was not replaced:", err);
+          return false;
+        }
         console.error("setPlaybook IDB error, falling back to localStorage:", err);
         this.set(STORAGE_KEYS.PLAYBOOK, data);
+        // A stale IndexedDB copy may still take precedence over this fallback.
+        return false;
       });
   },
 
@@ -1216,11 +2857,16 @@ const storageManager = {
   // workspace is safe to reuse for a same-team player; only the private
   // progress/cache keys are cleared on an owner change.
   preparePlayerDeviceForUser(user) {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter(() =>
+      this._preparePlayerDeviceForUser(user),
+    );
+  },
+
+  _preparePlayerDeviceForUser(user) {
     if (!user || String(user.role || "") !== "player") return { changed: false };
-    const teamId = String(user.teamId || "").trim();
-    const subject = String(user.d1UserId || user.username || "").trim();
-    if (!teamId || !subject) return { changed: false, unresolved: true };
-    const owner = `${teamId}:${subject}`;
+    const identity = _playerDeviceOwnerIdentity(user);
+    if (!identity) return { changed: false, unresolved: true };
+    const { teamId, owner } = identity;
     const previous = this.get(STORAGE_KEYS.PLAYER_DEVICE_OWNER, null);
     const previousOwner = previous && typeof previous === "object" ? String(previous.owner || "") : "";
     const changed = Boolean(previousOwner && previousOwner !== owner);
@@ -1240,65 +2886,81 @@ const storageManager = {
   // device. This intentionally bypasses regular storageManager.set(), because
   // applying a server release must never queue a player-side cloud publish.
   async replacePlayerReleaseData(release) {
-    const source = release && typeof release === "object" ? release : null;
-    const teamId = String(source?.release?.teamId || "").trim();
-    const revision = String(source?.release?.revision || "").trim();
-    const playbook = Array.isArray(source?.playbook) ? source.playbook : null;
-    if (!source || source.schema !== "bcoffense.player-release/v1" || !teamId || !revision || !playbook) {
-      throw new Error("Player release is incomplete or invalid.");
-    }
+    return window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+      const source = release && typeof release === "object" ? release : null;
+      const teamId = String(source?.release?.teamId || "").trim();
+      const revision = String(source?.release?.revision || "").trim();
+      const playbook = Array.isArray(source?.playbook) ? source.playbook : null;
+      if (!source || source.schema !== "bcoffense.player-release/v1" || !teamId || !revision || !playbook) {
+        throw new Error("Player release is incomplete or invalid.");
+      }
 
-    const authUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
-    this.preparePlayerDeviceForUser(authUser);
+      const authUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
+      const playerIdentity = _playerDeviceOwnerIdentity(authUser);
+      if (!playerIdentity || playerIdentity.teamId !== teamId) {
+        const error = new Error("Player release does not match the signed-in player's team.");
+        error.code = "BC_PLAYER_RELEASE_TEAM_MISMATCH";
+        throw error;
+      }
+      this._preparePlayerDeviceForUser(authUser);
 
-    const team = source.team && typeof source.team === "object" ? source.team : {};
-    const settings = source.settings && typeof source.settings === "object" ? source.settings : {};
-    const releaseKey = _playerReleaseRecordKey(teamId, revision);
-    const releaseValues = {
-      [STORAGE_KEYS.SAVED_SCRIPTS]: Array.isArray(source.scripts) ? source.scripts : [],
-      [STORAGE_KEYS.TEAM_NAME]: String(team.name || ""),
-      [STORAGE_KEYS.MOTD]: String(team.motd || ""),
-      [STORAGE_KEYS.PLAYER_PORTAL_BRANDING]: team.branding && typeof team.branding === "object" ? team.branding : {},
-      [STORAGE_KEYS.PLAYER_QUIZ_SETTINGS]: settings.playerQuizSettings && typeof settings.playerQuizSettings === "object" ? settings.playerQuizSettings : {},
-      [STORAGE_KEYS.PLAYER_QUIZ_SOURCE_SETTINGS]: settings.playerQuizSourceSettings && typeof settings.playerQuizSourceSettings === "object" ? settings.playerQuizSourceSettings : {},
-      [STORAGE_KEYS.PLAYER_GAME_PLAN_QUIZ]: source.gamePlanQuiz && typeof source.gamePlanQuiz === "object" ? source.gamePlanQuiz : null,
-      [STORAGE_KEYS.PLAYER_SIGNAL_GAME_SETTINGS]: settings.playerSignalGameSettings && typeof settings.playerSignalGameSettings === "object" ? settings.playerSignalGameSettings : {},
-      [STORAGE_KEYS.PLAYER_PUBLISH_STATUS]: settings.playerPublishStatus && typeof settings.playerPublishStatus === "object" ? settings.playerPublishStatus : {},
-      [STORAGE_KEYS.PLAYER_HELMET_STICKER_TYPES]: Array.isArray(settings.playerHelmetStickerTypes) ? settings.playerHelmetStickerTypes : [],
-      [STORAGE_KEYS.SIGNALS]: Array.isArray(source.signals) ? source.signals : [],
-      [STORAGE_KEYS.PLAYER_RELEASE_STATE]: {
-        schema: source.schema,
+      const team = source.team && typeof source.team === "object" ? source.team : {};
+      const settings = source.settings && typeof source.settings === "object" ? source.settings : {};
+      const releaseKey = _playerReleaseRecordKey(teamId, revision);
+      const releaseValues = {
+        [STORAGE_KEYS.SAVED_SCRIPTS]: Array.isArray(source.scripts) ? source.scripts : [],
+        [STORAGE_KEYS.TEAM_NAME]: String(team.name || ""),
+        [STORAGE_KEYS.MOTD]: String(team.motd || ""),
+        [STORAGE_KEYS.PLAYER_PORTAL_BRANDING]: team.branding && typeof team.branding === "object" ? team.branding : {},
+        [STORAGE_KEYS.PLAYER_QUIZ_SETTINGS]: settings.playerQuizSettings && typeof settings.playerQuizSettings === "object" ? settings.playerQuizSettings : {},
+        [STORAGE_KEYS.PLAYER_QUIZ_SOURCE_SETTINGS]: settings.playerQuizSourceSettings && typeof settings.playerQuizSourceSettings === "object" ? settings.playerQuizSourceSettings : {},
+        [STORAGE_KEYS.PLAYER_GAME_PLAN_QUIZ]: source.gamePlanQuiz && typeof source.gamePlanQuiz === "object" ? source.gamePlanQuiz : null,
+        [STORAGE_KEYS.PLAYER_SIGNAL_GAME_SETTINGS]: settings.playerSignalGameSettings && typeof settings.playerSignalGameSettings === "object" ? settings.playerSignalGameSettings : {},
+        [STORAGE_KEYS.PLAYER_PUBLISH_STATUS]: settings.playerPublishStatus && typeof settings.playerPublishStatus === "object" ? settings.playerPublishStatus : {},
+        [STORAGE_KEYS.PLAYER_HELMET_STICKER_TYPES]: Array.isArray(settings.playerHelmetStickerTypes) ? settings.playerHelmetStickerTypes : [],
+        [STORAGE_KEYS.SIGNALS]: Array.isArray(source.signals) ? source.signals : [],
+        [STORAGE_KEYS.PLAYER_RELEASE_STATE]: {
+          schema: source.schema,
+          teamId,
+          revision,
+          releaseKey,
+          updatedAt: String(source.release?.updatedAt || ""),
+          diagramCount: Array.isArray(source.media?.diagramMediaIds) ? source.media.diagramMediaIds.length : 0,
+          appliedAt: new Date().toISOString(),
+        },
+      };
+
+      // Stage the immutable revision before moving the active pointer. Keep
+      // the lease check after IndexedDB completes and before localStorage moves.
+      await _idbSetPlayerReleasePlaybook(releaseKey, {
         teamId,
         revision,
-        releaseKey,
-        updatedAt: String(source.release?.updatedAt || ""),
-        diagramCount: Array.isArray(source.media?.diagramMediaIds) ? source.media.diagramMediaIds.length : 0,
-        appliedAt: new Date().toISOString(),
-      },
-    };
+        playbook,
+        stagedAt: new Date().toISOString(),
+      }, assertReady);
+      assertReady();
+      const currentIdentity = _playerDeviceOwnerIdentity(
+        typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null,
+      );
+      if (currentIdentity?.owner !== playerIdentity.owner) {
+        const error = new Error("The player account changed before the release could be applied.");
+        error.code = "BC_PLAYER_RELEASE_AUTH_CHANGED";
+        throw error;
+      }
+      Object.entries(releaseValues).forEach(([key, value]) => {
+        localStorage.setItem(_localStorageKeyFor(key), _storedJsonValue(value));
+      });
 
-    // Stage the entire immutable player revision before moving the active
-    // pointer in localStorage. A failed IDB write leaves the previous release
-    // active instead of showing a half-applied workspace.
-    await _idbSetPlayerReleasePlaybook(releaseKey, {
-      teamId,
-      revision,
-      playbook,
-      stagedAt: new Date().toISOString(),
+      // Do not scrub generic localStorage here. It can belong to a coach who
+      // later signs back into this shared browser; player release values are
+      // isolated by the prefix above and the player playbook/diagram caches use
+      // their own IndexedDB databases.
+      return releaseValues[STORAGE_KEYS.PLAYER_RELEASE_STATE];
     });
-    Object.entries(releaseValues).forEach(([key, value]) => {
-      localStorage.setItem(_localStorageKeyFor(key), _storedJsonValue(value));
-    });
-
-    // Do not scrub generic localStorage here. It can belong to a coach who
-    // later signs back into this shared browser; player release values are
-    // isolated by the prefix above and the player playbook/diagram caches use
-    // their own IndexedDB databases.
-    return releaseValues[STORAGE_KEYS.PLAYER_RELEASE_STATE];
   },
   // ──────────────────────────────────────────────────────────────────────────
 
-  async getAllData() {
+  async getAllData(opts = {}) {
     const data = {
       app: "BCOffense",
       version: STORAGE_VERSION,
@@ -1311,19 +2973,25 @@ const storageManager = {
       if (raw !== null) {
         // Always store decompressed JSON strings in backups for portability.
         // This ensures backups are readable and restorable on older app versions.
-        data[key] = _lzsDecompress(raw);
+        const value = _lzsDecompress(raw);
+        if (opts.requireReliableRead) {
+          if (typeof value !== "string") throw new Error(`Could not decompress ${key}.`);
+          JSON.parse(value);
+        }
+        data[key] = value;
       }
     });
 
     // Resolve through the active role-aware store. A player export can never
     // reach the separate editable coach database on a shared browser.
     try {
-      const pb = await this.getPlaybook();
+      const pb = await this.getPlaybook({ requireReliableRead: opts.requireReliableRead === true });
       if (Array.isArray(pb)) {
         data[STORAGE_KEYS.PLAYBOOK] = JSON.stringify(pb);
       }
     } catch (err) {
       console.warn("getAllData: could not read playbook from IDB:", err);
+      if (opts.requireReliableRead) throw err;
     }
 
     return data;
@@ -1333,6 +3001,41 @@ const storageManager = {
     return validateBackupPayload(backup);
   },
 
+  async confirmBackupRestore(backup, warning = "") {
+    const validation = this.validateBackup(backup);
+    if (!validation.valid) throw new Error(validation.errors.join(" "));
+    const warningText = validation.warnings.length
+      ? `\n\nWarnings:\n- ${validation.warnings.join("\n- ")}`
+      : "";
+    const msg = `This will replace your current data with the backup from ${backup.exportDate
+      ? new Date(backup.exportDate).toLocaleDateString()
+      : "unknown date"
+      }.\n\nItems: ${validation.itemCount}${validation.imageCount ? `\nImages: ${validation.imageCount}` : ""}${warningText}${warning ? `\n\n${warning}` : ""}\n\nContinue?`;
+    return showConfirm(msg, {
+      title: "Restore Backup",
+      icon: "📥",
+      confirmText: "Restore",
+    });
+  },
+
+  async captureRestoreBaseline(backup) {
+    const baseline = {};
+    Object.values(STORAGE_KEYS).forEach((key) => {
+      if (key === STORAGE_KEYS.PLAYBOOK || backup[key] === undefined) return;
+      const raw = localStorage.getItem(_localStorageKeyFor(key));
+      if (raw === null) return;
+      const value = _lzsDecompress(raw);
+      if (typeof value !== "string") throw new Error(`Could not read ${key} before restore.`);
+      JSON.parse(value);
+      baseline[key] = value;
+    });
+    if (backup[STORAGE_KEYS.PLAYBOOK] !== undefined) {
+      const playbook = await this.getPlaybook({ requireReliableRead: true });
+      if (playbook !== null) baseline[STORAGE_KEYS.PLAYBOOK] = JSON.stringify(playbook);
+    }
+    return baseline;
+  },
+
   async restoreAllData(backup, options = { confirmOverwrite: true }) {
     const validation = this.validateBackup(backup);
     if (!validation.valid) {
@@ -1340,101 +3043,199 @@ const storageManager = {
     }
 
     if (options.confirmOverwrite) {
-      const warningText = validation.warnings.length
-        ? `\n\nWarnings:\n- ${validation.warnings.join("\n- ")}`
-        : "";
-      const msg = `This will replace your current data with the backup from ${backup.exportDate
-        ? new Date(backup.exportDate).toLocaleDateString()
-        : "unknown date"
-        }.\n\nItems: ${validation.itemCount}${validation.imageCount ? `\nImages: ${validation.imageCount}` : ""}${warningText}\n\nContinue?`;
-      const ok = await showConfirm(msg, {
-        title: "Restore Backup",
-        icon: "📥",
-        confirmText: "Restore",
-      });
+      const ok = await this.confirmBackupRestore(backup, options.confirmWarning);
       if (!ok) return false;
     }
 
     const restoreWarnings = [...validation.warnings];
-
-    // A coach recovery snapshot is deliberately broader than a player
-    // release. Never leave a release marker behind that could bless its
-    // restored IndexedDB playbook on a shared device.
-    localStorage.removeItem(STORAGE_KEYS.PLAYER_RELEASE_STATE);
-    _clearPlayerReleaseStorageValues();
-    try {
-      await _idbClearPlayerReleasePlaybooks();
-    } catch (err) {
-      console.warn("restoreAllData: player release cache clear failed:", err);
-    }
-
-    // Recovery normally merges a portable browser backup, but a staged team
-    // workspace recovery needs exact replacement semantics for its explicitly
-    // allowlisted keys. This is what makes the pre-restore snapshot a real
-    // rollback point: data which exists only in the incoming workspace is
-    // removed again when rolling back to a snapshot that does not contain it.
     const replaceMissingKeys = Array.isArray(options.replaceMissingKeys)
       ? new Set(options.replaceMissingKeys.map((key) => String(key || "")).filter(Boolean))
       : null;
-    if (replaceMissingKeys) {
-      replaceMissingKeys.forEach((key) => {
-        if (key === STORAGE_KEYS.PLAYBOOK) return;
-        if (!Object.prototype.hasOwnProperty.call(backup, key)) {
-          localStorage.removeItem(_localStorageKeyFor(key));
+    let restoreOnlyKeys = null;
+    if (options.restoreOnlyKeys !== undefined) {
+      const knownKeys = new Set(Object.values(STORAGE_KEYS));
+      if (!Array.isArray(options.restoreOnlyKeys) || !options.restoreOnlyKeys.length ||
+          options.restoreOnlyKeys.some((key) => !knownKeys.has(key))) {
+        throw new Error("The recovery field selection is invalid. No restore was attempted.");
+      }
+      restoreOnlyKeys = new Set(options.restoreOnlyKeys);
+      if (replaceMissingKeys && [...replaceMissingKeys].some((key) => !restoreOnlyKeys.has(key))) {
+        throw new Error("The recovery field selection is inconsistent. No restore was attempted.");
+      }
+    }
+    const expectedWorkspace = options.expectedLocalWorkspace;
+    if (expectedWorkspace !== undefined &&
+        (!expectedWorkspace || typeof expectedWorkspace !== "object" || Array.isArray(expectedWorkspace))) {
+      throw new Error("The recovery workspace baseline is invalid. No restore was attempted.");
+    }
+    const guardedRestore = expectedWorkspace && typeof expectedWorkspace === "object" && !Array.isArray(expectedWorkspace);
+    if (restoreOnlyKeys && (!guardedRestore || typeof options.assertRestoreContext !== "function")) {
+      throw new Error("A guarded recovery context is required for selected fields. No restore was attempted.");
+    }
+    let guardedPlaybookCommitted = false;
+    let guardedWritesStarted = false;
+    let guardedPlaybookValue = null;
+    const assertRestoreUnchanged = () => {
+      if (typeof options.assertRestoreContext === "function") options.assertRestoreContext();
+      if (!guardedRestore) return;
+      Object.values(STORAGE_KEYS).forEach((key) => {
+        if ((restoreOnlyKeys && !restoreOnlyKeys.has(key)) || key === STORAGE_KEYS.PLAYBOOK ||
+            (backup[key] === undefined && !replaceMissingKeys?.has(key))) return;
+        const expected = Object.prototype.hasOwnProperty.call(expectedWorkspace, key)
+          ? expectedWorkspace[key] : null;
+        const raw = localStorage.getItem(_localStorageKeyFor(key));
+        const actual = raw === null ? null : _lzsDecompress(raw);
+        if (actual !== expected) {
+          throw new Error("The device workspace changed during recovery. Close recovery and review it again.");
         }
       });
+    };
+
+    if (guardedRestore) {
+      assertRestoreUnchanged();
+      const expectedRaw = expectedWorkspace[STORAGE_KEYS.PLAYBOOK];
+      const expected = expectedRaw === undefined ? null
+        : typeof expectedRaw === "string" ? JSON.parse(expectedRaw) : expectedRaw;
+      if (expected !== null && !Array.isArray(expected)) {
+        throw new Error("The recovery snapshot has an invalid playbook.");
+      }
+      if (typeof options.beforeGuardedRestore === "function") options.beforeGuardedRestore();
+      const raw = backup[STORAGE_KEYS.PLAYBOOK];
+      const hasPlaybook = (!restoreOnlyKeys || restoreOnlyKeys.has(STORAGE_KEYS.PLAYBOOK)) &&
+        (raw !== undefined || replaceMissingKeys?.has(STORAGE_KEYS.PLAYBOOK));
+      if (hasPlaybook) {
+        const parsed = raw === undefined ? [] : typeof raw === "string" ? JSON.parse(raw) : raw;
+        const normalized = normalizeBackupValueForRestore(STORAGE_KEYS.PLAYBOOK, parsed, restoreWarnings);
+        try {
+          await _idbSetPlaybookIfUnchanged(normalized.value, JSON.stringify(expected));
+        } catch (error) {
+          if (error?.code === "BC_PLAYBOOK_WRITE_CONFLICT") {
+            throw new Error("The saved playbook changed during recovery. No workspace fields were restored; close recovery and review it again.");
+          }
+          console.error("restoreAllData: guarded playbook write failed:", error);
+          throw new Error("The playbook could not be saved. No workspace fields were restored.");
+        }
+        guardedPlaybookCommitted = true;
+        guardedPlaybookValue = normalized.value;
+      }
+      try {
+        if (guardedPlaybookCommitted &&
+            JSON.stringify(await _idbGetPlaybook()) !== JSON.stringify(guardedPlaybookValue)) {
+          throw new Error("The saved playbook changed after recovery wrote it.");
+        }
+        if (guardedPlaybookCommitted) {
+          _pbEstimatedBytes = new Blob([JSON.stringify(guardedPlaybookValue)]).size;
+        }
+        assertRestoreUnchanged();
+      } catch (error) {
+        if (!guardedPlaybookCommitted) throw error;
+        throw new Error(`${error.message} The playbook was restored, but other workspace fields were not; review this device before trying again.`);
+      }
     }
 
-    Object.values(STORAGE_KEYS).forEach((key) => {
-      if (key === STORAGE_KEYS.PLAYBOOK) return; // stored in IDB below
-      if (backup[key] !== undefined) {
-        const value =
-          typeof backup[key] === "string"
-            ? safeJSONParse(backup[key], undefined)
-            : backup[key];
-        if (value !== undefined) {
-          const normalized = normalizeBackupValueForRestore(key, value, restoreWarnings);
-          localStorage.setItem(key, _storedJsonValue(normalized.value));
-        }
+    try {
+      if (typeof options.assertRestoreContext === "function") options.assertRestoreContext();
+      guardedWritesStarted = true;
+      // A coach recovery snapshot is deliberately broader than a player
+      // release. Never leave a release marker behind that could bless its
+      // restored IndexedDB playbook on a shared device.
+      localStorage.removeItem(STORAGE_KEYS.PLAYER_RELEASE_STATE);
+      _clearPlayerReleaseStorageValues();
+      // Recovery normally merges a portable browser backup, but a staged team
+      // workspace recovery needs exact replacement semantics for its explicitly
+      // allowlisted keys. This is what makes the pre-restore snapshot a real
+      // rollback point: data which exists only in the incoming workspace is
+      // removed again when rolling back to a snapshot that does not contain it.
+      if (replaceMissingKeys) {
+        replaceMissingKeys.forEach((key) => {
+          if (key === STORAGE_KEYS.PLAYBOOK) return;
+          if (!Object.prototype.hasOwnProperty.call(backup, key)) {
+            localStorage.removeItem(_localStorageKeyFor(key));
+          }
+        });
       }
-    });
 
-    // Restore playbook to IndexedDB.
-    if (backup[STORAGE_KEYS.PLAYBOOK] !== undefined) {
-      try {
-        const raw = backup[STORAGE_KEYS.PLAYBOOK];
-        const parsed = typeof raw === "string" ? safeJSONParse(raw, null) : raw;
-        const normalized = normalizeBackupValueForRestore(
-          STORAGE_KEYS.PLAYBOOK,
-          parsed,
-          restoreWarnings,
-        );
-        if (Array.isArray(normalized.value)) {
-          await _idbSetPlaybook(normalized.value);
-          _pbEstimatedBytes = new Blob([JSON.stringify(normalized.value)]).size;
-          localStorage.removeItem(STORAGE_KEYS.PLAYBOOK);
+      Object.values(STORAGE_KEYS).forEach((key) => {
+        if (key === STORAGE_KEYS.PLAYBOOK || (restoreOnlyKeys && !restoreOnlyKeys.has(key))) return;
+        if (backup[key] !== undefined) {
+          const value =
+            typeof backup[key] === "string"
+              ? safeJSONParse(backup[key], undefined)
+              : backup[key];
+          if (value !== undefined) {
+            const normalized = normalizeBackupValueForRestore(key, value, restoreWarnings);
+            localStorage.setItem(_localStorageKeyFor(key), _storedJsonValue(normalized.value));
+          }
         }
-      } catch (err) {
-        console.error("restoreAllData: IDB playbook write failed:", err);
-      }
-    } else if (replaceMissingKeys?.has(STORAGE_KEYS.PLAYBOOK)) {
-      try {
-        await _idbSetPlaybook([]);
-        _pbEstimatedBytes = 0;
-        localStorage.removeItem(STORAGE_KEYS.PLAYBOOK);
-      } catch (err) {
-        console.error("restoreAllData: IDB playbook clear failed:", err);
-      }
-    }
-
-    if (restoreWarnings.length && typeof appDiagnostics !== "undefined") {
-      appDiagnostics.mark("storage-restore:normalized", {
-        warningCount: restoreWarnings.length,
       });
-    }
 
-    this.compactLocalStorage({ removeExpiredDrafts: true });
-    return true;
+      // Restore playbook to IndexedDB.
+      if (guardedRestore && guardedPlaybookCommitted) {
+        const legacyRaw = localStorage.getItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK));
+        if (legacyRaw !== null) {
+          const legacy = safeJSONParse(_lzsDecompress(legacyRaw), null);
+          if (JSON.stringify(legacy) === JSON.stringify(guardedPlaybookValue) &&
+              localStorage.getItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK)) === legacyRaw) {
+            localStorage.removeItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK));
+          } else {
+            console.warn("Recovery preserved a different legacy playbook copy for review.");
+          }
+        }
+      } else if ((!restoreOnlyKeys || restoreOnlyKeys.has(STORAGE_KEYS.PLAYBOOK)) &&
+          backup[STORAGE_KEYS.PLAYBOOK] !== undefined) {
+        try {
+          if (typeof options.assertRestoreContext === "function") options.assertRestoreContext();
+          const raw = backup[STORAGE_KEYS.PLAYBOOK];
+          const parsed = typeof raw === "string" ? safeJSONParse(raw, null) : raw;
+          const normalized = normalizeBackupValueForRestore(
+            STORAGE_KEYS.PLAYBOOK,
+            parsed,
+            restoreWarnings,
+          );
+          if (Array.isArray(normalized.value)) {
+            await _idbSetPlaybook(normalized.value);
+            if (typeof options.assertRestoreContext === "function") options.assertRestoreContext();
+            _pbEstimatedBytes = new Blob([JSON.stringify(normalized.value)]).size;
+            localStorage.removeItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK));
+          }
+        } catch (err) {
+          console.error("restoreAllData: IDB playbook write failed:", err);
+          throw new Error("The playbook could not be saved. This device's workspace may be partially restored.");
+        }
+      } else if (replaceMissingKeys?.has(STORAGE_KEYS.PLAYBOOK)) {
+        try {
+          if (typeof options.assertRestoreContext === "function") options.assertRestoreContext();
+          await _idbSetPlaybook([]);
+          if (typeof options.assertRestoreContext === "function") options.assertRestoreContext();
+          _pbEstimatedBytes = 0;
+          localStorage.removeItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK));
+        } catch (err) {
+          console.error("restoreAllData: IDB playbook clear failed:", err);
+          throw new Error("The playbook could not be cleared. This device's workspace may be partially restored.");
+        }
+      }
+
+      try {
+        await _idbClearPlayerReleasePlaybooks(options.assertRestoreContext);
+      } catch (err) {
+        if (err?.code === "BC_TAB_LOCK_LOST") throw err;
+        console.warn("restoreAllData: player release cache clear failed:", err);
+      }
+      if (typeof options.assertRestoreContext === "function") options.assertRestoreContext();
+
+      if (restoreWarnings.length && typeof appDiagnostics !== "undefined") {
+        appDiagnostics.mark("storage-restore:normalized", {
+          warningCount: restoreWarnings.length,
+        });
+      }
+
+      if (!guardedRestore) this.compactLocalStorage({ removeExpiredDrafts: true });
+      return true;
+    } catch (error) {
+      if (!guardedPlaybookCommitted && !guardedWritesStarted) throw error;
+      console.error("restoreAllData: recovery stopped after workspace writes began:", error);
+      throw new Error(`${error.message} The workspace may be partially restored; review this device before trying again.`);
+    }
   },
 
   getStorageInfo() {
@@ -1473,6 +3274,7 @@ const storageManager = {
   },
 
   compactLocalStorage(opts = {}) {
+    _storageAssertWriteReady();
     const removeExpiredDrafts = opts.removeExpiredDrafts !== false;
     let beforeBytes = 0;
     let afterBytes = 0;
@@ -1567,7 +3369,18 @@ const storageManager = {
     return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + " " + sizes[i];
   },
 
-  async clearAll(confirmFirst = true) {
+  clearAll(confirmFirst = true) {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter((assertWriterReady) => {
+      const assertReady = () => {
+        assertWriterReady();
+        window.workspaceTabCoordinator.assertNoBlockedWorkspaceWrites();
+      };
+      assertReady();
+      return this._clearAll(confirmFirst, assertReady);
+    });
+  },
+
+  async _clearAll(confirmFirst, assertReady) {
     if (confirmFirst) {
       const ok = await showConfirm(
         "⚠️ This will delete ALL your saved data including playbook, scripts, wristbands, and settings. This cannot be undone!\n\nAre you sure?",
@@ -1582,37 +3395,62 @@ const storageManager = {
         return false;
       }
     }
+    assertReady();
 
+    if (!_isPlayerStorageRuntime()) {
+      try {
+        if (await _hasSeasonRecoveryRecords()) {
+          assertReady();
+          showToast("Season or blocked editor evidence needs recovery. Keep this device's data until it is resolved.", {
+            type: "error", duration: 8000,
+          });
+          return false;
+        }
+      } catch (error) {
+        assertReady();
+        console.error("clearAll: season recovery could not be checked:", error);
+        showToast("Could not check season recovery. No data was cleared.", { type: "error", duration: 8000 });
+        return false;
+      }
+    }
+
+    assertReady();
     if (_isPlayerStorageRuntime()) {
       _clearPlayerReleaseStorageValues();
       PLAYER_DEVICE_PRIVATE_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
     } else {
       Object.values(STORAGE_KEYS).forEach((key) => {
-        localStorage.removeItem(key);
+        localStorage.removeItem(_localStorageKeyFor(key));
       });
       _clearPlayerReleaseStorageValues();
     }
 
     // Also clear the playbook from IndexedDB.
     try {
-      await _idbClearPlaybook();
+      await _idbClearPlaybook(assertReady);
+      assertReady();
       _pbEstimatedBytes = 0;
     } catch (err) {
+      assertReady();
       console.error("clearAll: IDB playbook clear failed:", err);
+      throw new Error("The playbook could not be cleared; this device may be partially cleared.", { cause: err });
     }
     try {
-      await _idbClearPlayerReleasePlaybooks();
+      await _idbClearPlayerReleasePlaybooks(assertReady);
+      assertReady();
     } catch (err) {
+      assertReady();
       console.error("clearAll: player release IDB clear failed:", err);
+      throw new Error("The player cache could not be cleared; this device may be partially cleared.", { cause: err });
     }
     if (!_isPlayerStorageRuntime()) {
       try {
-        await this.clearPendingWorkspaceSyncLedger();
+        await this.clearPendingWorkspaceSyncLedger(assertReady);
+        assertReady();
       } catch (err) {
-        // Clear All should still remove the editable workspace even if a
-        // browser refuses the small device-only journal database. Surface the
-        // diagnostic rather than pretending the journal was removed.
+        assertReady();
         console.error("clearAll: pending team-sync journal clear failed:", err);
+        throw new Error("The team-sync journal could not be cleared; this device may be partially cleared.", { cause: err });
       }
     }
 
@@ -1628,7 +3466,7 @@ window.storageManager = storageManager;
 (function initCrossTabProtection() {
   let _crossTabToastShown = false;
   window.addEventListener("storage", (e) => {
-    if (!e.key || !Object.values(STORAGE_KEYS).includes(e.key)) return;
+    if (!e.key || !Object.values(STORAGE_KEYS).some((key) => _localStorageKeyFor(key) === e.key)) return;
     if (_crossTabToastShown) return;
     _crossTabToastShown = true;
     showToast("⚠️ Data changed in another tab.", {
@@ -1641,6 +3479,50 @@ window.storageManager = storageManager;
     }, 9000);
   });
 })();
+
+function _capturePlaybookHydrationContext() {
+  const user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
+  const isPlayer = user?.role === "player";
+  return {
+    session: _pbPlaybookWriteSession(),
+    isPlayer,
+    teamId: user?.teamId,
+    releaseState: isPlayer ? JSON.stringify(storageManager.get(STORAGE_KEYS.PLAYER_RELEASE_STATE, null)) : "",
+    previousJson: JSON.stringify(plays),
+    previousRefs: plays.slice(),
+  };
+}
+
+function _assertPlaybookHydrationContext(context) {
+  if (_pbPlaybookWriteSession() !== context.session ||
+      (context.isPlayer && JSON.stringify(storageManager.get(STORAGE_KEYS.PLAYER_RELEASE_STATE, null)) !== context.releaseState) ||
+      JSON.stringify(plays) !== context.previousJson ||
+      plays.length !== context.previousRefs.length || plays.some((play, i) => play !== context.previousRefs[i])) {
+    const error = new Error("The session or in-memory playbook changed during hydration.");
+    error.code = "BC_PLAYBOOK_HYDRATION_CONFLICT";
+    throw error;
+  }
+}
+
+async function normalizeHydratedPlaybook(storedPlaybook, context = _capturePlaybookHydrationContext()) {
+  _assertPlaybookHydrationContext(context);
+  const expectedJson = JSON.stringify(storedPlaybook);
+  const candidate = JSON.parse(expectedJson);
+  ensurePlaybookPlayIds(candidate);
+  if (JSON.stringify(candidate) !== expectedJson) {
+    if (context.isPlayer && !storageManager.hasPlayerReleaseCacheForTeam(context.teamId)) {
+      throw new Error("The player release changed before playbook normalization.");
+    }
+    if (await storageManager.setPlaybook(candidate, {
+      expectedPlaybookJson: expectedJson,
+      preservePlayerRelease: context.isPlayer,
+    }) !== true) {
+      throw new Error("The normalized playbook could not be saved.");
+    }
+  }
+  _assertPlaybookHydrationContext(context);
+  return candidate;
+}
 
 async function reloadAppFromStorage(opts = {}) {
   const run = () => _reloadAppFromStorageInternal(opts);
@@ -1656,7 +3538,7 @@ async function reloadAppFromStorage(opts = {}) {
 }
 
 async function _reloadAppFromStorageInternal(opts = {}) {
-  const runReloadStep = async (label, callback) => {
+  const runReloadStep = async (label, callback, required = false) => {
     const run = () => callback();
     try {
       return typeof appDiagnostics !== "undefined"
@@ -1670,31 +3552,24 @@ async function _reloadAppFromStorageInternal(opts = {}) {
           message: err?.message || String(err),
         });
       }
+      if (required) throw err;
       return null;
     }
   };
 
   if (typeof appDiagnostics !== "undefined") appDiagnostics.mark("storage-reload:start");
 
+  const hydrationContext = _capturePlaybookHydrationContext();
   const storedPlaybook = await runReloadStep("get-playbook", () =>
-    storageManager.getPlaybook(),
+    storageManager.getPlaybook({ requireReliableRead: true }), true,
   );
   await runReloadStep("playbook-state", async () => {
     if (Array.isArray(storedPlaybook)) {
-      plays = storedPlaybook;
-      if (typeof ensurePlaybookPlayIds === "function") {
-        const changed = ensurePlaybookPlayIds(plays);
-        if (changed > 0) {
-          const preservePlayerRelease = typeof getCurrentAuthUser === "function" &&
-            getCurrentAuthUser()?.role === "player" &&
-            storageManager.hasPlayerReleaseCacheForTeam(getCurrentAuthUser()?.teamId);
-          await storageManager.setPlaybook(plays, { preservePlayerRelease });
-        }
-      }
+      plays = await normalizeHydratedPlaybook(storedPlaybook, hydrationContext);
       if (typeof invalidatePlaybookRuntimeIndex === "function") invalidatePlaybookRuntimeIndex();
       filteredPlays = [...plays];
     }
-  });
+  }, true);
 
   await runReloadStep("module-state", () => {
     if (typeof savedSortPresets !== "undefined") {

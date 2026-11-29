@@ -167,6 +167,9 @@ async function writeBackup(context) {
   // moves; KV is no longer a player-facing commit source.
   try {
     const current = await readCurrentWorkspacePointer(context.env, teamId);
+    if (current?.seasonId != null) {
+      return authJson({ ok: false, code: "BC_SEASON_RECOVERY_REVIEW_REQUIRED", error: "Raw backup publishing is unavailable in an active season until season-aware recovery is ready. No workspace data was changed." }, { status: 409 });
+    }
     const release = await buildPlayerRelease(backup, { teamId, updatedAt, env: context.env });
     const releaseText = serializePlayerRelease(release).text;
     const committed = await commitWorkspaceAndPlayerRelease(context.env, context.env.CLIPS, {

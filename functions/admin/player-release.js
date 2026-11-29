@@ -12,6 +12,7 @@ import { readTeamWorkspace } from "../_lib/team-workspace.js";
 import {
   commitWorkspaceAndPlayerRelease,
   readCurrentWorkspaceRevision,
+  sha256Hex,
 } from "../_lib/workspace-revisions.js";
 
 export async function onRequestPost(context) {
@@ -32,13 +33,29 @@ export async function onRequestPost(context) {
     let workspace = null;
     let workspacePayload = "";
     let expectedWorkspaceRevision = "";
-    if (current?.pointer && current?.payload) {
+    if (current?.pointer) {
+      if (!current.metadata || !current.payload) {
+        return authJson({ ok: false, error: "The current workspace is unavailable. No player release was published." }, { status: 502 });
+      }
       workspacePayload = await current.payload.text();
+      if (await sha256Hex(workspacePayload) !== String(current.metadata.checksum || "").toLowerCase()) {
+        return authJson({ ok: false, error: "The current workspace failed its integrity check. No player release was published." }, { status: 502 });
+      }
       workspace = JSON.parse(workspacePayload);
       expectedWorkspaceRevision = current.pointer.workspaceRevision;
-    } else if (context.env?.SYNC_KV) {
-      workspace = await readTeamWorkspace(context.env.SYNC_KV, context.env, teamId);
-      workspacePayload = workspace ? JSON.stringify(workspace) : "";
+    } else {
+      const state = await context.env.DB.prepare(`
+        SELECT
+          EXISTS(SELECT 1 FROM team_workspace_current WHERE team_id = ?) AS has_current,
+          EXISTS(SELECT 1 FROM team_seasons WHERE team_id = ? AND archived_at IS NULL) AS has_active_season
+      `).bind(teamId, teamId).first();
+      if (!state || state.has_current || state.has_active_season) {
+        return authJson({ ok: false, error: "The current workspace is unavailable. No player release was published." }, { status: 502 });
+      }
+      if (context.env?.SYNC_KV) {
+        workspace = await readTeamWorkspace(context.env.SYNC_KV, context.env, teamId);
+        workspacePayload = workspace ? JSON.stringify(workspace) : "";
+      }
     }
     if (!workspace || typeof workspace !== "object") {
       return authJson({ ok: false, error: "No recoverable team workspace is available yet." }, { status: 404 });
@@ -51,6 +68,12 @@ export async function onRequestPost(context) {
     const committed = await commitWorkspaceAndPlayerRelease(context.env, context.env.CLIPS, {
       teamId,
       expectedWorkspaceRevision,
+      ...(current.pointer ? {
+        seasonWrite: {
+          expectedSeasonId: current.pointer.seasonId,
+          expectedPlayerReleaseRevision: current.pointer.playerReleaseRevision,
+        },
+      } : {}),
       workspacePayload,
       playerReleasePayload: serializePlayerRelease(release).text,
       actorId: session.d1UserId || null,
@@ -72,7 +95,8 @@ export async function onRequestPost(context) {
       workspaceRevision: committed.current.workspaceRevision,
       playerReleaseRevision: committed.current.playerReleaseRevision,
     });
-  } catch (_err) {
+  } catch (err) {
+    console.error("Player release rebuild failed", { teamId, error: err?.message || String(err) });
     return authJson({ ok: false, error: "The player release could not be rebuilt." }, { status: 502 });
   }
 }

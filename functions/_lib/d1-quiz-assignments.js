@@ -133,6 +133,7 @@ function mapInitialDispatch(row) {
 function safePlay(input) {
   if (!input || typeof input !== "object" || input.playerHidden === true) return null;
   const play = {};
+  if (input.seasonMediaIsolated === true) play.seasonMediaIsolated = true;
   for (const [key, value] of Object.entries(input)) {
     if ((!PLAY_FIELDS.has(key) && !/^resp[A-Z][A-Za-z0-9]*$/.test(key)) || typeof value !== "string") continue;
     play[key] = cleanText(value, 600);

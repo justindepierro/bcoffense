@@ -23,6 +23,9 @@ const SCRIPT_WRISTBAND_IDENTITY_FIELDS = [
 
 function _scriptIntegrationPlaySnapshot(scriptPlay) {
   const playbookPlays = typeof plays !== "undefined" && Array.isArray(plays) ? plays : [];
+  const fallbackPlays = scriptPlay?.seasonMediaIsolated === true
+    ? []
+    : playbookPlays.filter((candidate) => candidate?.seasonMediaIsolated !== true);
   const callKey = _scriptIntegrationCallIdentity(scriptPlay);
   const scriptPlayId =
     typeof getStablePlaySourceId === "function" ? getStablePlaySourceId(scriptPlay) : "";
@@ -33,25 +36,27 @@ function _scriptIntegrationPlaySnapshot(scriptPlay) {
   const playbookPlay =
     (scriptPlayId &&
       playbookPlays.find(
-        (candidate) => getStablePlaySourceId(candidate) === scriptPlayId,
+        (candidate) =>
+          (candidate?.seasonMediaIsolated === true) === (scriptPlay?.seasonMediaIsolated === true) &&
+          getStablePlaySourceId(candidate) === scriptPlayId,
       )) ||
-    playbookPlays.find(
+    fallbackPlays.find(
       (candidate) =>
         callKey && _scriptIntegrationCallIdentity(candidate) === callKey,
     ) ||
-    playbookPlays.find(
+    fallbackPlays.find(
       (candidate) =>
         tagKey &&
         getPlayIdentityKey(candidate, "tag", { trim: false }) === tagKey,
     ) ||
-    playbookPlays.find(
+    fallbackPlays.find(
       (candidate) =>
         tagKey &&
         typeof getPlayCompareKey === "function" &&
         getPlayCompareKey(candidate, "tag") ===
           normalizePlayCompareKey(tagKey),
     ) ||
-    playbookPlays.find(
+    fallbackPlays.find(
       (candidate) =>
         typeof playsMatch === "function" && playsMatch(candidate, scriptPlay),
     );

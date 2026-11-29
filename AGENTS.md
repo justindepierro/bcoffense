@@ -52,8 +52,11 @@ js/
   history.js            ← Shared undo/redo history manager
   dom-helpers.js        ← Shared DOM sanitization, context menu, long-press, and reorder helpers
   lz-string.min.js      ← Local LZ compression library used by storage.js
+  workspace-recovery-ledger.js ← Shared device journal connection and recovery-record scan
   storage.js            ← Storage keys, migrations, backup/restore, and draft persistence
   storage-ui.js         ← Storage-facing backup, restore, and storage info UI
+  workspace-scope.js    ← Immutable per-document team/season storage namespace
+  workspace-tab-coordinator.js ← Single-tab admission and workspace writer coordinator
   workspace-sync.js     ← Shared save/cloud/media/player publish queue and status dock
   media-upload-outbox.js ← Durable IndexedDB binary upload intents and server receipts
   play-images.js        ← IndexedDB play-image storage and backup image import/export
@@ -167,122 +170,125 @@ The startup shell uses `defer` and loads in this exact order from index.html. Ex
 6.   js/history.js
 7.   js/dom-helpers.js
 8.   js/lz-string.min.js
-9.   js/storage.js
-10.   js/storage-ui.js
-11.   js/workspace-sync.js
-12.   js/media-upload-outbox.js
-13.   js/play-images.js
-14.   js/cloud-sync.js
-15.   js/staged-restore.js
-16.   js/auth.js
-17.   js/play-clips.js
-18.   js/signals.js
-19.   js/vision.js
-20.   js/team-settings.js
-21.   js/players-admin.js
-22.   js/coach-access.js
-23.   js/discussion-outbox.js
-24.   js/play-discussion.js
-25.   js/discussion-media.js
-26.   js/playbook.js
-27.   js/playbook-collections.js
-28.   js/playbook-editor.js
-29.   js/playbook-import.js
-30.   js/playbook-export.js
-31.   js/playbook-chrome.js
-32.   js/playbook-state.js
-33.   js/playbook-filters.js
-34.   js/playbook-navigation.js
-35.   js/playbook-actions.js
-36.   js/playbook-render.js
-37.   js/script-state.js
-38.   js/script-shared.js
-39.   js/script-players.js
-40.   js/script-display-options.js
-41.   js/play-readiness.js
-42.   js/script-add.js
-43.   js/script-sort.js
-44.   js/script-export.js
-45.   js/script-available.js
-46.   js/script-selection.js
-47.   js/script-timeline.js
-48.   js/script-render.js
-49.   js/script-health.js
-50.   js/script-periods.js
-51.   js/script-period-sync.js
-52.   js/script-smart.js
-53.   js/script-storage.js
-54.   js/script-player.js
-55.   js/script-integrations.js
-56.   js/play-presentation.js
-57.   js/wristband.js
-58.   js/wristband-library.js
-59.   js/wristband-render.js
-60.   js/wristband-cards.js
-61.   js/wristband-export.js
-62.   js/wristband-chrome.js
-63.   js/wristband-logo.js
-64.   js/wristband-search.js
-65.   js/wristband-modals.js
-66.   js/wristband-cell-popup.js
-67.   js/wristband-cell-actions.js
-68.   js/wristband-sort.js
-69.   js/wristband-storage.js
-70.   js/wristband-runtime.js
-71.   js/callsheet-render.js
-72.   js/callsheet.js
-73.   js/callsheet-print.js
-74.   js/callsheet-sort.js
-75.   js/callsheet-filters.js
-76.   js/callsheet-smart.js
-77.   js/callsheet-export.js
-78.   js/callsheet-display.js
-79.   js/callsheet-categories.js
-80.   js/callsheet-metadata.js
-81.   js/callsheet-layout.js
-82.   js/callsheet-templates.js
-83.   js/callsheet-picker-runtime.js
-84.   js/callsheet-index-cards.js
-85.   js/callsheet-gameplan-drawer.js
-86.   js/constraints.js
-87.   js/constraints-ui.js
-88.   js/script-vision.js
-89.   js/tendencies-render.js
-90.   js/tendencies.js
-91.   js/tendencies-print.js
-92.   js/installation-render.js
-93.   js/installation.js
-94.   js/installation-print.js
-95.   js/identity.js
-96.   js/offensebuilder.js
-97.   js/help.js
-98.   js/dashboard-render.js
-99.   js/dashboard.js
-100.   js/gameplan.js
-101.   js/gameplan-render.js
-102.   js/gameplan-dnd.js
-103.   js/gameplan-actions.js
-104.   js/gameplan-smart.js
-105.   js/gameplan-health.js
-106.   js/gameplan-index-cards.js
-107.   js/gameplan-integrations.js
-108.   js/gameplan-snapshots.js
-109.   js/script-events.js
-110.   js/anchored-menu.js
-111.   js/app-events.js
-112.   js/app-command.js
-113.   js/page-actions.js
-114.   js/app-notifications.js
-115.   js/push-notifications.js
-116.   js/player-portal.js
-117.   js/dashboard-questions.js
-118.   js/app-shell.js
-119.   js/app-session.js
-120.   js/app-navigation.js
-121.   js/app-module-init.js
-122.   js/app-bootstrap.js
-123.   js/app-init.js
-124.   js/app.js
+9.   js/workspace-scope.js
+10.   js/workspace-tab-coordinator.js
+11.   js/workspace-recovery-ledger.js
+12.   js/storage.js
+13.   js/storage-ui.js
+14.   js/workspace-sync.js
+15.   js/media-upload-outbox.js
+16.   js/play-images.js
+17.   js/cloud-sync.js
+18.   js/staged-restore.js
+19.   js/auth.js
+20.   js/play-clips.js
+21.   js/signals.js
+22.   js/vision.js
+23.   js/team-settings.js
+24.   js/players-admin.js
+25.   js/coach-access.js
+26.   js/discussion-outbox.js
+27.   js/play-discussion.js
+28.   js/discussion-media.js
+29.   js/playbook.js
+30.   js/playbook-collections.js
+31.   js/playbook-editor.js
+32.   js/playbook-import.js
+33.   js/playbook-export.js
+34.   js/playbook-chrome.js
+35.   js/playbook-state.js
+36.   js/playbook-filters.js
+37.   js/playbook-navigation.js
+38.   js/playbook-actions.js
+39.   js/playbook-render.js
+40.   js/script-state.js
+41.   js/script-shared.js
+42.   js/script-players.js
+43.   js/script-display-options.js
+44.   js/play-readiness.js
+45.   js/script-add.js
+46.   js/script-sort.js
+47.   js/script-export.js
+48.   js/script-available.js
+49.   js/script-selection.js
+50.   js/script-timeline.js
+51.   js/script-render.js
+52.   js/script-health.js
+53.   js/script-periods.js
+54.   js/script-period-sync.js
+55.   js/script-smart.js
+56.   js/script-storage.js
+57.   js/script-player.js
+58.   js/script-integrations.js
+59.   js/play-presentation.js
+60.   js/wristband.js
+61.   js/wristband-library.js
+62.   js/wristband-render.js
+63.   js/wristband-cards.js
+64.   js/wristband-export.js
+65.   js/wristband-chrome.js
+66.   js/wristband-logo.js
+67.   js/wristband-search.js
+68.   js/wristband-modals.js
+69.   js/wristband-cell-popup.js
+70.   js/wristband-cell-actions.js
+71.   js/wristband-sort.js
+72.   js/wristband-storage.js
+73.   js/wristband-runtime.js
+74.   js/callsheet-render.js
+75.   js/callsheet.js
+76.   js/callsheet-print.js
+77.   js/callsheet-sort.js
+78.   js/callsheet-filters.js
+79.   js/callsheet-smart.js
+80.   js/callsheet-export.js
+81.   js/callsheet-display.js
+82.   js/callsheet-categories.js
+83.   js/callsheet-metadata.js
+84.   js/callsheet-layout.js
+85.   js/callsheet-templates.js
+86.   js/callsheet-picker-runtime.js
+87.   js/callsheet-index-cards.js
+88.   js/callsheet-gameplan-drawer.js
+89.   js/constraints.js
+90.   js/constraints-ui.js
+91.   js/script-vision.js
+92.   js/tendencies-render.js
+93.   js/tendencies.js
+94.   js/tendencies-print.js
+95.   js/installation-render.js
+96.   js/installation.js
+97.   js/installation-print.js
+98.   js/identity.js
+99.   js/offensebuilder.js
+100.   js/help.js
+101.   js/dashboard-render.js
+102.   js/dashboard.js
+103.   js/gameplan.js
+104.   js/gameplan-render.js
+105.   js/gameplan-dnd.js
+106.   js/gameplan-actions.js
+107.   js/gameplan-smart.js
+108.   js/gameplan-health.js
+109.   js/gameplan-index-cards.js
+110.   js/gameplan-integrations.js
+111.   js/gameplan-snapshots.js
+112.   js/script-events.js
+113.   js/anchored-menu.js
+114.   js/app-events.js
+115.   js/app-command.js
+116.   js/page-actions.js
+117.   js/app-notifications.js
+118.   js/push-notifications.js
+119.   js/player-portal.js
+120.   js/dashboard-questions.js
+121.   js/app-shell.js
+122.   js/app-session.js
+123.   js/app-navigation.js
+124.   js/app-module-init.js
+125.   js/app-bootstrap.js
+126.   js/app-init.js
+127.   js/app.js
 ```
 
 All files share the **global scope** — there are no modules, imports, or bundling. Any function or variable declared at the top level of any file is accessible from any other file, but only after that file's script has executed. If you create a new JS file, you must add it to both `index.html` (in the correct position) and the `LOCAL_ASSETS` array in `sw.js`.
@@ -359,6 +365,7 @@ window.closeSignalUploadReviewModal
 window.completeAuthoritativeQuiz
 window.completePlayerPublishJobs
 window.completeWorkspaceSyncJob
+window.createNewSeason
 window.confirmSignalReviewedUpload
 window.confirmStagedRestore
 window.closePlayDiagramHealth
@@ -410,10 +417,12 @@ window.openAboutBCOffense
 window.openAccountSecurity
 window.openBCOffenseTerms
 window.openCloudSyncModal
+window.openCurrentSeasonWorkspace
 window.openStagedRestoreHistory
 window.openStagedRestorePreview
 window.openLegacyDiagramRecoveryWizard
 window.openMediaInventoryReport
+window.openSeasonSetupPlan
 window.openSignalComponent
 window.openSignalComponentDetails
 window.openSignalClipModal
@@ -447,6 +456,8 @@ window.requestImmediateTeamPublish
 window.refreshPlayerCloudBackup
 window.refreshPlayerLeaderboardSummary
 window.refreshPlayerRelease
+window.reviewHeldLocalMedia
+window.reviewLocalSeasonWork
 window.renamePlayPersonnelVariant
 window.resetAnchoredMenu
 window.resetCloudSyncAutoPull
@@ -472,7 +483,10 @@ window.testCloudSyncConnection
 window.uploadSelectedSignalClip
 window.watchSignalUploadModalClip
 window.whenAuthReady
+window.workspaceRecoveryLedger
+window.workspaceScope
 window.workspaceSync
+window.workspaceTabCoordinator
 ```
 
 ---
@@ -1148,7 +1162,12 @@ refactor: Code restructuring, no behavior change
 - `history.js` owns the shared `historyManager` undo/redo runtime.
 - `dom-helpers.js` owns shared DOM sanitization, long-press, context menu, and reorder modal helpers.
 - `storage.js` owns storage keys, migrations, backup/restore state, storage info data, and draft persistence helpers.
+- `workspace-recovery-ledger.js` owns the shared journal connection, schema constants, and recovery-record scan.
 - `storage-ui.js` owns backup export/import UI and the storage info modal.
+- `workspace-scope.js` owns the immutable team/season namespace. Resolve local
+  keys, IndexedDB database names, upload caches and coordination locks through
+  it; never relabel an existing document's storage when a season changes.
+- `workspace-tab-coordinator.js` owns tab admission and workspace writer coordination.
 - `cloud-sync.js` owns Cloudflare-backed complete backup push/pull sync.
 - `auth.js` owns client-side role UI after Cloudflare `/auth/me` confirms the server session.
 - `functions/` owns Cloudflare Pages server-side login, signed session cookies, and route protection.

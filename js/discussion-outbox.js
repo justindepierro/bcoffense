@@ -3,7 +3,7 @@
    changes networks or the app closes, the same client post ID is retried later
    and the server returns the original post instead of creating a duplicate. */
 (function () {
-  const DB_NAME = "bcoffense-discussion-outbox";
+  const DB_NAME = window.workspaceScope?.databaseName("bcoffense-discussion-outbox") || "bcoffense-discussion-outbox";
   const STORE = "jobs";
   const VERSION = 1;
   const MAX_ATTEMPTS = 8;
@@ -204,7 +204,9 @@
     return (await _all()).filter((job) => job.owner === owner && job.state === "queued").length;
   }
 
-  window.discussionOutbox = { send, flush, pendingCount };
+  window.discussionOutbox = { send, flush, pendingCount,
+    hasDeviceJobs: async () => (await _store("readonly", (store) => _request(store.count()))) > 0,
+  };
   window.addEventListener("online", () => { flush().catch(() => {}); });
   window.addEventListener("DOMContentLoaded", () => {
     setTimeout(() => flush().catch(() => {}), 800);

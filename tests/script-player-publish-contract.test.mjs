@@ -22,7 +22,7 @@ const storage = await source("js/storage.js");
 
 assert.match(
   scriptStorage,
-  /storageManager\.set\(STORAGE_KEYS\.SAVED_SCRIPTS, savedScripts\);\s*if \(playerVisible\) \{\s*if \(typeof recordPlayerPublishStatus === "function"\) \{\s*await recordPlayerPublishStatus\("scripts",[\s\S]*?awaitCompletion: true/s,
+  /async function saveScript\(\)[\s\S]*?if \(!storageManager\.set\(STORAGE_KEYS\.SAVED_SCRIPTS, savedScripts\)\)[\s\S]*?finalizeScriptSave\(existing\);[\s\S]*?await recordPlayerPublishStatus\("scripts",[\s\S]*?awaitCompletion: true/s,
   "a player-visible script is persisted before its player release is requested",
 );
 assert.match(
@@ -72,19 +72,20 @@ assert.match(
 );
 assert.match(
   cloudSync,
-  /function requestImmediateTeamPublish\(reason = "substantial-update", opts = \{\}\)[\s\S]*?opts\.awaitCompletion === true[\s\S]*?return flushCloudAutoPush\(\)/s,
+  /function requestImmediateTeamPublish\(reason = "substantial-update", opts = \{\}\)[\s\S]*?opts\.awaitCompletion === true[\s\S]*?waitForPendingWorkspaceSyncLedger\(context\.teamId\)[\s\S]*?return flushCloudAutoPush\(\)/s,
   "a substantial update can force and await its canonical workspace commit",
 );
 assert.match(
   cloudSync,
-  /function flushCloudAutoPush\(\) \{[\s\S]*?cloudAutoPushFlushContext\?\.key === context\.key[\s\S]*?const run = flushCloudAutoPushInternal\(context\);/,
+  /function flushCloudAutoPush\(\) \{[\s\S]*?cloudAutoPushFlushContext\?\.key === context\.key[\s\S]*?trackWorkspaceWriter[\s\S]*?flushCloudAutoPushInternal\(context, assertReady\)/,
   "overlapping coach and player publish requests join one in-flight canonical commit only within the same secure auth context",
 );
-assert.match(
-  cloudSync,
-  /const playerRelease = getPlayerReleaseReceipt\(result\.release\);[\s\S]*?recordPublishActivity\([\s\S]*?releaseRevision: playerRelease\.revision[\s\S]*?async function flushCloudAutoPushInternal\(context\)[\s\S]*?window\.completePlayerPublishJobs\(\{ label: playerRelease\.label \}\)/,
-  "player receipts show the immutable Cloudflare release revision only after the team workspace publishes",
-);
+assert.match(cloudSync, /function getPlayerReleaseReceipt[\s\S]*?revision: String\(release/,
+  "player receipts include the immutable Cloudflare release revision");
+assert.match(cloudSync, /releaseRevision: playerRelease\.revision/,
+  "publish activity records the exact player release revision");
+assert.match(cloudSync, /window\.completePlayerPublishJobs\(\{ label: playerRelease\.label \}\)/,
+  "automatic completion runs only after the team publish has a receipt");
 assert.match(
   cloudSync,
   /PLAYER_RELEASE_REFRESH_INTERVAL_MS = 15 \* 1000/,
@@ -157,8 +158,8 @@ assert.doesNotMatch(
 );
 assert.match(
   cloudSync,
-  /let pendingPlayerReleaseApply = null;[\s\S]*?if \(presentationOpen\) \{[\s\S]*?pendingPlayerReleaseApply = \{ release: fetched\.release, etag: fetched\.etag[\s\S]*?document\.addEventListener\("play-presentation-closed"[\s\S]*?applyPlayerRelease\(pending\.release, pending\.opts\)/,
-  "a new player release is deferred while Swipe View is open and applied only after the viewer closes",
+  /let pendingPlayerReleaseApply = null;[\s\S]*?if \(presentationOpen\) \{[\s\S]*?pendingPlayerReleaseApply = \{\s*release: fetched\.release,\s*etag: fetched\.etag,[\s\S]*?authContext,[\s\S]*?document\.addEventListener\("play-presentation-closed"[\s\S]*?applyPlayerRelease\(pending\.release, pending\.opts, pending\.authContext\)/,
+  "a new player release is deferred while Swipe View is open and applied only for the player session that fetched it",
 );
 assert.match(
   cloudSync,

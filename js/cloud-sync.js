@@ -4,12 +4,13 @@
   // Version this guard whenever startup recovery semantics change. A previous
   // build set the old guard before its request and retained it after a 502,
   // which left that tab permanently unable to retry the canonical workspace.
-  const CLOUD_SYNC_AUTO_PULL_SESSION_KEY = "_bcCloudSyncAutoPullCheckedV3";
+  const CLOUD_SYNC_AUTO_PULL_SESSION_KEY = window.workspaceScope?.key("_bcCloudSyncAutoPullCheckedV3") || "_bcCloudSyncAutoPullCheckedV3";
   const CLOUD_SYNC_AUTO_PULL_APPLIED_KEY = "_bcCloudSyncAutoPullApplied";
   const CLOUD_SYNC_PULL_SUMMARY_KEY = "_bcCloudSyncLastPullSummary";
   const PLAYER_RELEASE_ETAG_KEY = "_bcPlayerReleaseEtag";
   const PLAYER_RELEASE_META_KEY = "_bcPlayerReleaseMeta";
   const MAX_KV_BACKUP_BYTES = 25 * 1024 * 1024;
+  const MAX_SEASON_PLAN_BYTES = 4 * 1024 * 1024;
   // Routine saves should feel effectively immediate on a staff sideline
   // device, while still giving rapid field edits one small batching window.
   // Local persistence happens before this timer; the timer only coalesces the
@@ -107,6 +108,7 @@
     // older team's durable retry is never replayed against another team's
     // newly-hydrated local values on a shared device.
     workspaceTeamId: "",
+    workspaceSeasonOrigin: null,
     // This is deliberately device-only. It records a local team edit that
     // has reached durable browser storage but has not yet received a matching
     // canonical workspace commit. It must never be included in the team
@@ -128,6 +130,76 @@
   const MAX_PENDING_WORKSPACE_SYNC_KEYS = 128;
   const MAX_PENDING_WORKSPACE_SYNC_TEAMS = 24;
 
+  function normalizeWorkspaceSeasonOrigin(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const teamId = normalizeWorkspaceTeamId(value.teamId);
+    if (!teamId || !Object.prototype.hasOwnProperty.call(value, "seasonId")) return null;
+    const seasonId = value.seasonId;
+    if (seasonId !== null && (
+      typeof seasonId !== "string" ||
+      !seasonId ||
+      seasonId !== seasonId.trim() ||
+      seasonId.length > 512 ||
+      /[\u0000-\u001f\u007f]/.test(seasonId)
+    )) return null;
+    return { teamId, seasonId };
+  }
+
+  function workspaceSeasonConflictError() {
+    const error = new Error("This device has work from a different or unverified season. A publish may have completed; keep this device and review its local work before publishing again.");
+    error.code = "BC_WORKSPACE_SEASON_ORIGIN_CONFLICT";
+    return error;
+  }
+
+  function workspaceReviewRequiredError() {
+    const error = new Error("This device has team work held for review. A publish may have completed; keep this device and review its local work before publishing again.");
+    error.code = "BC_WORKSPACE_REVISION_REVIEW";
+    return error;
+  }
+
+  function workspacePendingReviewError(intent) {
+    return intent?.seasonOriginConflict ? workspaceSeasonConflictError() : workspaceReviewRequiredError();
+  }
+
+  function workspaceSeasonOriginsMatch(left, right) {
+    return Boolean(left && right && left.teamId === right.teamId && left.seasonId === right.seasonId);
+  }
+
+  function checkWorkspaceSeasonForPublish(origin, remoteOrigin) {
+    if (!remoteOrigin) {
+      if (origin) throw workspaceSeasonConflictError();
+      return;
+    }
+    if (!origin) {
+      if (remoteOrigin.seasonId !== null) throw workspaceSeasonConflictError();
+      return;
+    }
+    if (origin.teamId !== remoteOrigin.teamId || origin.seasonId !== remoteOrigin.seasonId) {
+      throw workspaceSeasonConflictError();
+    }
+  }
+
+  function checkWorkspaceRevisionForPublish(intent, remote, localRevision, journalUnavailable) {
+    if (!remote?.seasonOrigin?.seasonId) return;
+    if (journalUnavailable) {
+      const error = new Error("The pending team-sync journal could not be verified. Your local work is preserved; review it before publishing.");
+      error.code = "BC_WORKSPACE_REVISION_REVIEW";
+      throw error;
+    }
+    const baseRevision = intent ? intent.baseRevision : localRevision;
+    if (!baseRevision || !remote.revision || baseRevision !== remote.revision) {
+      const error = new Error("The team workspace changed since these pending edits were recorded. Your local work is preserved; review it before publishing.");
+      error.code = "BC_WORKSPACE_REVISION_REVIEW";
+      throw error;
+    }
+  }
+
+  function workspaceConflictNeedsReview(error) {
+    return error?.code === "BC_WORKSPACE_SEASON_ORIGIN_CONFLICT" ||
+      error?.code === "BC_WORKSPACE_REVISION_REVIEW" ||
+      error?.code === "BC_WORKSPACE_SYNC_UNJOURNALED";
+  }
+
   function normalizePendingWorkspaceSyncIntent(value) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
     const teamId = normalizeWorkspaceTeamId(value.teamId);
@@ -139,13 +211,18 @@
     const generation = Math.max(1, Math.floor(Number(value.generation) || 0));
     if (
       !teamId ||
-      !keys.length
+      (!keys.length && value.reviewRequired !== true)
     ) return null;
+    const origin = normalizeWorkspaceSeasonOrigin(value.seasonOrigin);
     return {
       v: PENDING_WORKSPACE_SYNC_VERSION,
       teamId,
       baseRevision: String(value.baseRevision || "").slice(0, 512),
+      seasonOrigin: origin?.teamId === teamId ? origin : null,
+      seasonOriginConflict: value.seasonOriginConflict === true,
+      reviewRequired: value.reviewRequired === true,
       generation,
+      ...(typeof value.intentId === "string" && value.intentId ? { intentId: value.intentId } : {}),
       keys,
       queuedAt: String(value.queuedAt || ""),
       updatedAt: String(value.updatedAt || ""),
@@ -179,7 +256,9 @@
   let cloudAutoPushPending = false;
   let cloudAutoPushSaving = false;
   let cloudAutoPushFlushPromise = null;
+  let cloudAutoPushDeferredContext = null;
   let cloudAutoPushLastError = "";
+  let cloudAutoPushSeasonConflict = false;
   let cloudAutoPushRetryCount = 0;
   let cloudAutoPushServerUnavailableUntil = 0;
   let cloudAutoPushSuppress = false;
@@ -211,6 +290,7 @@
   const pendingWorkspaceSyncLedgerCache = new Map();
   const pendingWorkspaceSyncLedgerMutationTails = new Map();
   const pendingWorkspaceSyncLedgerErrors = new Map();
+  const pendingWorkspaceSyncUnjournaledErrors = new Map();
   let pendingWorkspaceSyncLedgerMigrationPromise = null;
 
   function normalizeWorkspaceTeamId(value) {
@@ -269,7 +349,9 @@
     cloudAutoPushSaving = false;
     cloudAutoPushFlushPromise = null;
     cloudAutoPushFlushContext = null;
+    cloudAutoPushDeferredContext = null;
     cloudAutoPushLastError = "";
+    cloudAutoPushSeasonConflict = false;
     cloudAutoPushRetryCount = 0;
     cloudAutoPushServerUnavailableUntil = 0;
     cloudAutoPushSuppress = false;
@@ -287,6 +369,13 @@
     }
     cloudAutoPushContext = context;
     return true;
+  }
+
+  function rememberWorkspaceReviewForSession(context, error) {
+    if (!activateCloudAutoPushContext(context)) return;
+    cloudAutoPushSeasonConflict = true;
+    cloudAutoPushLastError = error.message;
+    renderCloudSyncStatus();
   }
 
   function workspaceAuthContextChangedError(context, opts = {}) {
@@ -368,6 +457,7 @@
       lastRemoteSize: Number(source.lastRemoteSize || 0) || 0,
       lastWorkspaceRevision: String(source.lastWorkspaceRevision || ""),
       workspaceTeamId: normalizeWorkspaceTeamId(source.workspaceTeamId),
+      workspaceSeasonOrigin: normalizeWorkspaceSeasonOrigin(source.workspaceSeasonOrigin),
       // Keep the old property null after normalization. The next ordinary
       // settings write persists the map and removes the obsolete single slot.
       pendingWorkspaceSync: null,
@@ -383,6 +473,10 @@
     };
     safeSettings.lastRemoteSize = Number(safeSettings.lastRemoteSize || 0) || 0;
     safeSettings.workspaceTeamId = normalizeWorkspaceTeamId(safeSettings.workspaceTeamId);
+    safeSettings.workspaceSeasonOrigin = normalizeWorkspaceSeasonOrigin(safeSettings.workspaceSeasonOrigin);
+    if (safeSettings.workspaceSeasonOrigin?.teamId !== safeSettings.workspaceTeamId) {
+      safeSettings.workspaceSeasonOrigin = null;
+    }
     safeSettings.pendingWorkspaceSyncByTeam = normalizePendingWorkspaceSyncByTeam(
       safeSettings.pendingWorkspaceSyncByTeam,
     );
@@ -444,7 +538,14 @@
 
   function getPendingWorkspaceSyncLedgerError(teamId) {
     const normalizedTeamId = normalizeWorkspaceTeamId(teamId);
-    return normalizedTeamId ? pendingWorkspaceSyncLedgerErrors.get(normalizedTeamId) || null : null;
+    return normalizedTeamId
+      ? pendingWorkspaceSyncUnjournaledErrors.get(normalizedTeamId) || pendingWorkspaceSyncLedgerErrors.get(normalizedTeamId) || null
+      : null;
+  }
+
+  function assertNoUnjournaledWorkspaceEdit(teamId) {
+    const error = pendingWorkspaceSyncUnjournaledErrors.get(normalizeWorkspaceTeamId(teamId));
+    if (error) throw error;
   }
 
   function setPendingWorkspaceSyncLedgerError(teamId, error) {
@@ -454,21 +555,68 @@
     else pendingWorkspaceSyncLedgerErrors.delete(normalizedTeamId);
   }
 
+  function validateStoredPendingWorkspaceSyncIntent(value, teamId) {
+    if (value === null) return null;
+    const intent = normalizePendingWorkspaceSyncIntent(value);
+    if (
+      !intent || intent.teamId !== teamId ||
+      (value.v !== undefined && value.v !== PENDING_WORKSPACE_SYNC_VERSION) ||
+      !Number.isSafeInteger(value.generation) || value.generation < 1 ||
+      (value.intentId !== undefined && (
+        typeof value.intentId !== "string" || !/^[0-9a-f]{32}$/.test(value.intentId)
+      )) ||
+      (value.seasonOriginConflict !== undefined && typeof value.seasonOriginConflict !== "boolean") ||
+      (value.reviewRequired !== undefined && typeof value.reviewRequired !== "boolean") ||
+      !Array.isArray(value.keys) || value.keys.length > MAX_PENDING_WORKSPACE_SYNC_KEYS ||
+      value.keys.some((key) => typeof key !== "string" || !CLOUD_AUTO_PUSH_KEYS.has(key))
+    ) {
+      const error = new Error("The pending team-sync journal is invalid or from an unsupported app version. Keep this device and ask an administrator for help.");
+      error.code = "BC_WORKSPACE_SYNC_LEDGER_INVALID";
+      throw error;
+    }
+    return intent;
+  }
+
+  function _cloudCreateWorkspaceIntentId() {
+    if (typeof crypto === "undefined" || typeof crypto.getRandomValues !== "function") {
+      throw new Error("Secure random values are unavailable for the team-sync journal.");
+    }
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)))
+      .map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+
   function buildNextPendingWorkspaceSyncIntent(existing, teamId, key, settings = null) {
     const normalizedExisting = normalizePendingWorkspaceSyncIntent(existing);
     const normalizedKey = String(key || "").trim();
     if (!teamId || !CLOUD_AUTO_PUSH_KEYS.has(normalizedKey)) return null;
     const now = new Date().toISOString();
+    const workspaceOrigin = normalizeWorkspaceSeasonOrigin(settings?.workspaceSeasonOrigin);
+    const currentOrigin = workspaceOrigin?.teamId === teamId ? workspaceOrigin : null;
+    const existingOrigin = normalizedExisting?.seasonOrigin || null;
+    const seasonOriginConflict = Boolean(
+      normalizedExisting?.seasonOriginConflict ||
+      (normalizedExisting && existingOrigin && (
+        !currentOrigin ||
+        existingOrigin.teamId !== currentOrigin.teamId ||
+        existingOrigin.seasonId !== currentOrigin.seasonId
+      )),
+    );
     const keys = Array.from(new Set([
       ...(normalizedExisting?.keys || []),
       normalizedKey,
     ])).slice(0, MAX_PENDING_WORKSPACE_SYNC_KEYS);
     if (!keys.length) return null;
+    const generation = Math.max(0, Number(normalizedExisting?.generation || 0)) + 1;
+    if (!Number.isSafeInteger(generation)) throw new Error("The pending team-sync journal generation is exhausted.");
     return {
       v: PENDING_WORKSPACE_SYNC_VERSION,
       teamId,
       baseRevision: normalizedExisting?.baseRevision || settings?.lastWorkspaceRevision || "",
-      generation: Math.max(0, Number(normalizedExisting?.generation || 0)) + 1,
+      seasonOrigin: normalizedExisting ? existingOrigin : currentOrigin,
+      seasonOriginConflict,
+      reviewRequired: normalizedExisting?.reviewRequired === true,
+      generation,
+      intentId: normalizedExisting?.intentId || _cloudCreateWorkspaceIntentId(),
       keys,
       queuedAt: normalizedExisting?.queuedAt || now,
       updatedAt: now,
@@ -489,7 +637,7 @@
       .catch(() => null)
       .then(() => ensurePendingWorkspaceSyncLedgerMigrated())
       .then(() => storageManager.mutatePendingWorkspaceSyncLedger(normalizedTeamId, (current) => {
-        const normalizedCurrent = normalizePendingWorkspaceSyncIntent(current);
+        const normalizedCurrent = validateStoredPendingWorkspaceSyncIntent(current, normalizedTeamId);
         return mutate(normalizedCurrent);
       }))
       .then((intent) => {
@@ -512,19 +660,37 @@
   async function loadPendingWorkspaceSyncIntentForTeam(teamId) {
     const normalizedTeamId = normalizeWorkspaceTeamId(teamId);
     if (!normalizedTeamId) return null;
-    await ensurePendingWorkspaceSyncLedgerMigrated();
-    const tail = getPendingWorkspaceSyncLedgerTail(normalizedTeamId);
-    if (tail) await tail;
-    const intent = await storageManager.getPendingWorkspaceSyncLedger(normalizedTeamId);
-    setPendingWorkspaceSyncLedgerError(normalizedTeamId, null);
-    return cachePendingWorkspaceSyncIntent(normalizedTeamId, intent);
+    try {
+      assertNoUnjournaledWorkspaceEdit(normalizedTeamId);
+      await ensurePendingWorkspaceSyncLedgerMigrated();
+      const tail = getPendingWorkspaceSyncLedgerTail(normalizedTeamId);
+      if (tail) await tail;
+      const stored = await storageManager.getPendingWorkspaceSyncLedger(normalizedTeamId);
+      assertNoUnjournaledWorkspaceEdit(normalizedTeamId);
+      let intent = validateStoredPendingWorkspaceSyncIntent(stored, normalizedTeamId);
+      if (intent && !intent.intentId) {
+        intent = await queuePendingWorkspaceSyncLedgerMutation(normalizedTeamId, (current) => {
+          assertNoUnjournaledWorkspaceEdit(normalizedTeamId);
+          if (!current || current.intentId) return current;
+          return { ...current, intentId: _cloudCreateWorkspaceIntentId() };
+        });
+      }
+      assertNoUnjournaledWorkspaceEdit(normalizedTeamId);
+      setPendingWorkspaceSyncLedgerError(normalizedTeamId, null);
+      return cachePendingWorkspaceSyncIntent(normalizedTeamId, intent);
+    } catch (err) {
+      setPendingWorkspaceSyncLedgerError(normalizedTeamId, err);
+      throw err;
+    }
   }
 
   async function waitForPendingWorkspaceSyncLedger(teamId) {
     const normalizedTeamId = normalizeWorkspaceTeamId(teamId);
     if (!normalizedTeamId) return null;
+    assertNoUnjournaledWorkspaceEdit(normalizedTeamId);
     const tail = getPendingWorkspaceSyncLedgerTail(normalizedTeamId);
     if (tail) await tail;
+    assertNoUnjournaledWorkspaceEdit(normalizedTeamId);
     return loadPendingWorkspaceSyncIntentForTeam(normalizedTeamId);
   }
 
@@ -541,7 +707,8 @@
     const workspaceTeamId = getCloudSyncSettings().workspaceTeamId;
     // A durable A intent must survive a shared-device handoff, but it cannot
     // borrow Team B's current local cache when A later signs back in.
-    if (workspaceTeamId && workspaceTeamId !== authContext.teamId) return null;
+    if (workspaceTeamId && workspaceTeamId !== authContext.teamId &&
+        !intent.reviewRequired && !intent.seasonOriginConflict) return null;
     return intent;
   }
 
@@ -562,21 +729,60 @@
     if (!context || !isWorkspaceAuthContextCurrent(context) || !CLOUD_AUTO_PUSH_KEYS.has(normalizedKey)) return null;
 
     const settings = getCloudSyncSettings();
-    const optimistic = buildNextPendingWorkspaceSyncIntent(
-      getCachedPendingWorkspaceSyncIntent(teamId),
-      teamId,
-      normalizedKey,
-      settings,
-    );
+    const reviewAtQueueTime = isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict;
+    const holdIfNeeded = (intent) => intent && (
+      reviewAtQueueTime || pendingWorkspaceSyncUnjournaledErrors.has(teamId) ||
+      (isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict)
+    ) ? { ...intent, reviewRequired: true } : intent;
+    let optimistic = null;
+    try {
+      optimistic = holdIfNeeded(buildNextPendingWorkspaceSyncIntent(
+        getCachedPendingWorkspaceSyncIntent(teamId),
+        teamId,
+        normalizedKey,
+        settings,
+      ));
+    } catch (err) {
+      console.warn("Could not prepare an optimistic team-sync journal update:", err);
+    }
     if (optimistic) cachePendingWorkspaceSyncIntent(teamId, optimistic);
-    queuePendingWorkspaceSyncLedgerMutation(teamId, (current) => (
-      buildNextPendingWorkspaceSyncIntent(current, teamId, normalizedKey, settings)
-    )).catch((err) => {
-      if (!isWorkspaceAuthContextCurrent(context)) return;
-      cloudAutoPushLastError = "This browser could not secure the automatic team-sync journal. Your edit is still saved on this device.";
-      cloudAutoPushPending = true;
-      renderCloudSyncStatus();
+    const reportUnjournaledEdit = async (err) => {
+      if (!pendingWorkspaceSyncUnjournaledErrors.has(teamId)) {
+        const failure = new Error("An edit could not be recorded in the team-sync journal. Keep this tab and device open and review the local work before publishing.");
+        failure.code = "BC_WORKSPACE_SYNC_UNJOURNALED";
+        failure.cause = err;
+        pendingWorkspaceSyncUnjournaledErrors.set(teamId, failure);
+      }
+      // A later successful journal operation cannot prove what the failed
+      // write recorded. Persist a conservative hold if storage recovers.
+      const hold = markPendingWorkspaceSyncForReview(teamId);
+      if (isWorkspaceAuthContextCurrent(context)) {
+        cloudAutoPushLastError = pendingWorkspaceSyncUnjournaledErrors.get(teamId).message;
+        cloudAutoPushPending = true;
+        renderCloudSyncStatus();
+      }
       console.warn("Pending team-sync journal write failed:", err);
+      try {
+        await hold;
+      } catch (holdError) {
+        console.error("Could not persist a review hold for an unjournaled edit:", holdError);
+      }
+    };
+    window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+      try {
+        await queuePendingWorkspaceSyncLedgerMutation(teamId, (current) => {
+          assertReady();
+          return holdIfNeeded(buildNextPendingWorkspaceSyncIntent(current, teamId, normalizedKey, settings));
+        });
+        assertReady();
+      } catch (err) {
+        await reportUnjournaledEdit(err);
+        throw err;
+      }
+    }).catch((err) => {
+      if (!pendingWorkspaceSyncUnjournaledErrors.has(teamId)) {
+        void reportUnjournaledEdit(err);
+      }
     });
     // Preserve the shared-device cache marker without asking cloudSyncSettings
     // to carry the retry record itself.
@@ -586,24 +792,62 @@
 
   // A successful publish may only consume the journal snapshot it started
   // with. The conditional delete happens inside the same IDB transaction as
-  // the current-generation read, so another tab's newer local save survives.
-  async function clearPendingWorkspaceSyncIntentIfMatching(intent, user = null) {
+  // identity and generation read, so a deleted and recreated journal cannot
+  // be mistaken for an older snapshot with the same generation.
+  async function clearPendingWorkspaceSyncIntentIfMatching(intent, user = null, assertReady = null) {
     const teamId = getCurrentWorkspaceSyncTeamId(user);
     const snapshot = normalizePendingWorkspaceSyncIntent(intent);
-    if (!teamId || !snapshot || snapshot.teamId !== teamId) return false;
-    const next = await queuePendingWorkspaceSyncLedgerMutation(teamId, (current) => {
-      if (!current || current.generation !== snapshot.generation) return current;
-      return null;
-    });
+    if (!teamId || !snapshot || snapshot.teamId !== teamId || !snapshot.intentId) return false;
+    let next;
+    try {
+      assertNoUnjournaledWorkspaceEdit(teamId);
+      next = await queuePendingWorkspaceSyncLedgerMutation(teamId, (current) => {
+        assertNoUnjournaledWorkspaceEdit(teamId);
+        if (assertReady) assertReady();
+        if (!current || current.reviewRequired || current.seasonOriginConflict ||
+            current.intentId !== snapshot.intentId || current.generation !== snapshot.generation) return current;
+        return null;
+      });
+    } catch (error) {
+      assertNoUnjournaledWorkspaceEdit(teamId);
+      throw error;
+    }
     return !next;
   }
 
-  async function markPendingWorkspaceSyncAttempt(intent, user = null) {
+  async function markPendingWorkspaceSyncForReview(teamId) {
+    return queuePendingWorkspaceSyncLedgerMutation(teamId, (current) => {
+      if (!current) {
+        const now = new Date().toISOString();
+        return {
+          v: PENDING_WORKSPACE_SYNC_VERSION,
+          teamId,
+          baseRevision: "",
+          seasonOrigin: null,
+          seasonOriginConflict: false,
+          reviewRequired: true,
+          generation: 1,
+          intentId: _cloudCreateWorkspaceIntentId(),
+          keys: [],
+          queuedAt: now,
+          updatedAt: now,
+          lastAttemptAt: "",
+        };
+      }
+      if (current.reviewRequired) return current;
+      const generation = current.generation + 1;
+      if (!Number.isSafeInteger(generation)) throw new Error("The pending team-sync journal generation is exhausted.");
+      return { ...current, generation, reviewRequired: true, updatedAt: new Date().toISOString() };
+    });
+  }
+
+  async function markPendingWorkspaceSyncAttempt(intent, user = null, assertReady = null) {
     const teamId = getCurrentWorkspaceSyncTeamId(user);
     const snapshot = normalizePendingWorkspaceSyncIntent(intent);
-    if (!teamId || !snapshot || snapshot.teamId !== teamId) return null;
+    if (!teamId || !snapshot || snapshot.teamId !== teamId || !snapshot.intentId) return null;
     return queuePendingWorkspaceSyncLedgerMutation(teamId, (current) => {
-      if (!current || current.generation !== snapshot.generation) return current;
+      if (assertReady) assertReady();
+      if (!current || current.intentId !== snapshot.intentId || current.generation !== snapshot.generation) return current;
       return {
         ...current,
         lastAttemptAt: new Date().toISOString(),
@@ -1648,9 +1892,16 @@
     const authContext = opts.authContext || getWorkspaceAuthContext();
     assertWorkspaceAuthContext(authContext);
     const payload = JSON.stringify(remote.backup);
+    if (remote.seasonOrigin && !remote.playerReleaseRevision) {
+      throw new Error("The current player release identity is missing. Workspace repair was not attempted.");
+    }
     const result = await workspaceRevisionRequest("PUT", payload, remote.revision, {
       timeoutMs: opts.timeoutMs,
       authContext,
+      seasonWrite: remote.seasonOrigin ? {
+        seasonId: remote.seasonOrigin.seasonId,
+        playerReleaseRevision: remote.playerReleaseRevision,
+      } : null,
     });
     // The PUT may have committed under the prior cookie. Never let the new
     // principal consume that receipt or send a follow-up request.
@@ -1707,9 +1958,19 @@
       "X-BC-Request-Id": workspaceRequestId(method),
       "X-BC-Workspace-Transport": "gzip-base64-json-v1",
     };
+    if (opts.authContext) headers["X-BC-Expected-Team"] = opts.authContext.teamId;
+    if (method === "GET" && opts.readOnly === true) headers["X-BC-Workspace-Read-Only"] = "1";
+    if (method === "GET" && opts.requireEditor === true && opts.authContext) {
+      headers["X-BC-Expected-Actor"] = opts.authContext.subject;
+      headers["X-BC-Require-Edit-Workspace"] = "1";
+    }
     if (bodyText) headers["Content-Type"] = "application/json";
     if (method === "PUT" && expectedRevision !== undefined && expectedRevision !== null) {
       headers["X-BC-Expected-Workspace-Revision"] = String(expectedRevision || "");
+    }
+    if (method === "PUT" && opts.seasonWrite) {
+      headers["X-BC-Expected-Workspace-Season"] = encodeURIComponent(JSON.stringify(opts.seasonWrite.seasonId));
+      headers["X-BC-Expected-Player-Release-Revision"] = opts.seasonWrite.playerReleaseRevision;
     }
     if (method === "GET" && opts.ifNoneMatch) {
       headers["If-None-Match"] = String(opts.ifNoneMatch);
@@ -1731,10 +1992,34 @@
       // a transient workspace outage. auth.js owns the one clear re-login
       // transition; background freshness checks must never surface it again.
       if (response.status === 401) err.code = "BC_AUTH_SESSION_ENDED";
+      if (data.code === "BC_WORKSPACE_SEASON_CONFLICT" || data.code === "BC_WORKSPACE_SEASON_REQUIRED") {
+        err.code = "BC_WORKSPACE_SEASON_ORIGIN_CONFLICT";
+      }
       err.retryable = response.status === 429 || (response.status >= 500 && response.status < 600);
       throw err;
     }
-    return { ...data, etag: response.headers.get("ETag") || "" };
+    const seasonHeader = response.headers.get("X-BC-Workspace-Season");
+    if (seasonHeader !== null) {
+      let seasonId;
+      try {
+        seasonId = JSON.parse(decodeURIComponent(seasonHeader));
+      } catch (error) {
+        throw new Error("The workspace season identity is invalid.", { cause: error });
+      }
+      data.seasonOrigin = normalizeWorkspaceSeasonOrigin({
+        teamId: opts.authContext?.teamId,
+        seasonId,
+      });
+      if (opts.authContext && !data.seasonOrigin) {
+        throw new Error("The workspace season identity is invalid.");
+      }
+    }
+    return {
+      ...data,
+      etag: response.headers.get("ETag") || "",
+      currentPlayerReleaseRevision: response.headers.get("X-BC-Workspace-Release") || "",
+      storageScope: response.headers.get("X-BC-Workspace-Storage-Scope") || "",
+    };
   }
 
   async function acquireCloudWorkspaceLease(opts = {}) {
@@ -1764,12 +2049,16 @@
         ifNoneMatch: opts.ifNoneMatch || "",
         timeoutMs: opts.timeoutMs,
         authContext: opts.authContext,
+        readOnly: opts.readOnly,
+        requireEditor: opts.requireEditor,
       });
       if (data.notModified) {
         return {
           notModified: true,
           revision: String(data.etag || "").replace(/^"|"$/g, ""),
-          playerReleaseRevision: "",
+          playerReleaseRevision: data.currentPlayerReleaseRevision,
+          seasonOrigin: data.seasonOrigin || null,
+          storageScope: data.storageScope,
           updatedAt: "",
           size: 0,
         };
@@ -1794,7 +2083,12 @@
         backup: data.workspace,
         summary,
         revision: String(data.revision || ""),
-        playerReleaseRevision: String(data.playerReleaseRevision || ""),
+        playerReleaseRevision: String(data.playerReleaseRevision || data.currentPlayerReleaseRevision || ""),
+        seasonOrigin: data.seasonOrigin || normalizeWorkspaceSeasonOrigin({
+          teamId: opts.authContext?.teamId,
+          seasonId: data.seasonId,
+        }),
+        storageScope: data.storageScope,
         updatedAt: data.updatedAt || "",
         size: Number(data.size || 0) || 0,
         needsCanonicalRepair: data.needsCanonicalRepair === true,
@@ -1804,6 +2098,542 @@
       if (opts.allowMissing && err.status === 404) return null;
       throw err;
     }
+  }
+
+  function _cloudNeedsSeasonScope(remote) {
+    return remote?.storageScope === "season-v1" && remote.seasonOrigin?.seasonId &&
+      !window.workspaceScope.matches(remote.seasonOrigin);
+  }
+
+  async function openCurrentSeasonWorkspace() {
+    try {
+      const context = getWorkspaceAuthContext();
+      if (!context || context.role === "player") throw new Error("Sign in as a staff member to open the season workspace.");
+      const remote = await fetchCanonicalWorkspace({ authContext: context, readOnly: true });
+      assertWorkspaceAuthContext(context);
+      if (remote.storageScope !== "season-v1" || !remote.seasonOrigin?.seasonId) {
+        throw new Error("The team has not created a new season yet.");
+      }
+      await showModal(
+        `Your existing tab and saved local work stay intact. Open the current season in a separate tab:\n\n` +
+        `<a class="btn btn-primary" href="${escapeHtml(window.workspaceScope.address(remote.seasonOrigin))}" target="_blank" rel="noopener">Open current season</a>`,
+        { title: "Current season" },
+      );
+    } catch (error) {
+      console.warn("Could not open the current season:", error);
+      showToast(error.message, { type: "error", duration: 6000 });
+    }
+  }
+
+  async function _cloudResumeSeasonTransition(input, { assertDrained } = {}) {
+    const authContext = getWorkspaceAuthContext();
+    if (!authContext || !input || input.teamId !== authContext.teamId ||
+        input.actorId !== authContext.subject) {
+      throw new Error("The season request does not match the current session.");
+    }
+    const operations = _cloudSeasonImportOperations(input.teamId, assertDrained);
+    const assertSession = _seasonTransitionContextCheck(operations.assertSession, assertDrained);
+    assertSession();
+    return storageManager.resumeSeasonTransition(input, {
+      assertSession,
+      async submit(payload) {
+        assertSession();
+        const response = await workspaceFetchWithTimeout("/workspace/seasons", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            "X-BC-Auth-Mode": "json",
+            "X-BC-Expected-Team": authContext.teamId,
+            "X-BC-Season-Workspace-Protocol": "season-v1",
+          },
+          body: JSON.stringify(payload),
+        }, { authContext });
+        assertSession();
+        let data;
+        try {
+          data = await response.json();
+        } catch (error) {
+          throw new Error("The season response could not be verified. Keep this device and retry the same request.", { cause: error });
+        }
+        assertSession();
+        if (response.status === 409 && data?.committed === false && data?.conflict === true) return data;
+        if (!response.ok || data?.ok !== true) {
+          const error = new Error(data?.error || `Season request failed with ${response.status}.`);
+          error.status = response.status;
+          error.code = data?.code || "";
+          throw error;
+        }
+        return data;
+      },
+      async readHead() {
+        const remote = await operations.readCurrent();
+        assertSession();
+        return {
+          teamId: authContext.teamId,
+          seasonId: remote.seasonId,
+          workspaceRevision: remote.workspaceRevision,
+          playerReleaseRevision: remote.playerReleaseRevision,
+        };
+      },
+    });
+  }
+
+  async function _cloudReadSeasonPlanningWorkspace(authContext, knownRevision = "") {
+    assertWorkspaceAuthContext(authContext);
+    const remote = await fetchCanonicalWorkspace({ authContext, readOnly: true, requireEditor: true,
+      ifNoneMatch: knownRevision ? `"${knownRevision}"` : "" });
+    assertWorkspaceAuthContext(authContext);
+    const origin = normalizeWorkspaceSeasonOrigin(remote.seasonOrigin);
+    if (origin?.teamId !== authContext.teamId || remote.needsCanonicalRepair ||
+        !/^[0-9a-f]{64}$/.test(remote.revision) || !/^[0-9a-f]{64}$/.test(remote.playerReleaseRevision)) {
+      throw new Error("The current team workspace could not be verified. Keep this device for recovery.");
+    }
+    return { teamId: origin.teamId, seasonId: origin.seasonId, storageScope: remote.storageScope, workspaceRevision: remote.revision,
+      playerReleaseRevision: remote.playerReleaseRevision, workspace: remote.backup };
+  }
+
+  async function _cloudCreatePlannedSeason(request, context) {
+    await window.workspaceTabCoordinator.startWorkspaceTabLease();
+    const result = await window.workspaceTabCoordinator.withSingleWorkspaceTab((assertDrained) =>
+      window.workspaceSync.withTeamWorkspaceWriteLock(async () => {
+        const check = () => {
+          assertDrained();
+          assertWorkspaceAuthContext(context);
+          assertNoUnjournaledWorkspaceEdit(context.teamId);
+          if (cloudAutoPushSaving || scriptDirty || wristbandDirty) {
+            throw new Error("Save your script and wristband and wait for team publishing before creating a season.");
+          }
+        };
+        check();
+        return _cloudResumeSeasonTransition(request, { assertDrained: check });
+      }));
+    assertWorkspaceAuthContext(context);
+    if (!result.committed) {
+      await waitForPendingWorkspaceSyncLedger(context.teamId);
+      throw new Error("The published workspace changed. No season was created by this request. Review the latest workspace and try again.");
+    }
+    const current = await _cloudReadSeasonPlanningWorkspace(context);
+    if (current.storageScope !== "season-v1" || !current.seasonId) {
+      throw new Error("The season was created, but its new workspace could not be verified. Keep this device and retry.");
+    }
+    window.workspaceScope.enter({ teamId: context.teamId, seasonId: current.seasonId });
+  }
+
+  async function createNewSeason() {
+    return openSeasonSetupPlan(null, true);
+  }
+
+  let seasonPlanOpen = false;
+  async function openSeasonSetupPlan(event, create = false) {
+    const input = event?.target;
+    const file = input?.files?.[0];
+    if (input?.type === "file") {
+      input.value = "";
+      if (!file) return;
+    }
+    if (seasonPlanOpen) return;
+    const context = getWorkspaceAuthContext();
+    if (context?.role !== "admin") {
+      showToast("Sign in as a team administrator to plan a new season.", { type: "warning" });
+      return;
+    }
+    seasonPlanOpen = true;
+    const buttons = document.querySelectorAll('[data-action="openSeasonSetupPlan"], [data-action="createNewSeason"], [data-target="pbSeasonPlanFile"]');
+    const status = document.getElementById("pbSeasonPlanStatus");
+    const controller = new AbortController();
+    const changed = () => controller.abort();
+    window.addEventListener("bc-auth-context-changed", changed);
+    buttons.forEach((button) => { button.disabled = true; });
+    status.textContent = "Reading the published team workspace…";
+    try {
+      if (create) {
+        await waitForPendingWorkspaceSyncLedger(context.teamId);
+        const pending = await storageManager.getPendingSeasonTransition(context.teamId);
+        assertWorkspaceAuthContext(context);
+        if (pending) {
+          if (pending.request.actorId !== context.subject || pending.request.mediaPolicy !== "preserve-and-reattach") {
+            throw new Error("An earlier season request needs administrator recovery on this device.");
+          }
+          if (await showConfirm("Retry the saved season request? It uses the same request ID and cannot create a second season.", {
+            title: "Resume season creation", confirmText: "Resume",
+          })) await _cloudCreatePlannedSeason(pending.request, context);
+          return;
+        }
+        await flushCloudAutoPush();
+        assertWorkspaceAuthContext(context);
+      }
+      let saved;
+      if (file) {
+        if (file.size > MAX_SEASON_PLAN_BYTES) throw new Error("This season plan is too large to open.");
+        try {
+          saved = JSON.parse(await file.text());
+        } catch (error) {
+          throw new Error("The season plan file could not be read as JSON.", { cause: error });
+        }
+      }
+      const source = await _cloudReadSeasonPlanningWorkspace(context);
+      status.textContent = "";
+      const plan = await _pbReviewNewSeasonPlan(source, context.subject, controller.signal,
+        () => assertWorkspaceAuthContext(context), saved, create);
+      if (!plan) return;
+      status.textContent = "Checking the published revision…";
+      const latest = await _cloudReadSeasonPlanningWorkspace(context, source.workspaceRevision);
+      assertWorkspaceAuthContext(context);
+      if (latest.seasonId !== source.seasonId || latest.workspaceRevision !== source.workspaceRevision ||
+          latest.playerReleaseRevision !== source.playerReleaseRevision) {
+        throw new Error("The published workspace changed. Reopen the planner to review the latest roster and plays.");
+      }
+      if (create) {
+        const confirmation = await showPrompt(
+          "This archives the published season, opens an empty playbook, and clears the published practice workspace. Old media and this device's old saved workspace are retained.\n\nType the new season name to continue.",
+          "", { title: "Confirm new season", placeholder: plan.transition.nextSeasonName },
+        );
+        assertWorkspaceAuthContext(context);
+        if (confirmation === null) return;
+        if (confirmation.trim() !== plan.transition.nextSeasonName) throw new Error("The season name did not match. Nothing was changed.");
+        status.textContent = "Archiving the published season and opening the new workspace…";
+        await _cloudCreatePlannedSeason(plan.transition, context);
+        return;
+      }
+      const text = JSON.stringify(plan, null, 2);
+      if (new Blob([text]).size > MAX_SEASON_PLAN_BYTES) throw new Error("The plan is too large. Select fewer plays and try again.");
+      downloadFile(text, `bcoffense-season-plan-${new Date().toISOString().slice(0, 10)}.json`, "application/json");
+    } catch (error) {
+      console.warn("Season planning failed:", error.message);
+      showToast(error.status === 404 ? "Publish a team workspace before planning a new season." : error.message,
+        { type: "error", duration: 6000 });
+    } finally {
+      window.removeEventListener("bc-auth-context-changed", changed);
+      seasonPlanOpen = false;
+      buttons.forEach((button) => { button.disabled = false; });
+      status.textContent = "";
+    }
+  }
+
+  // Inactive until the supplied drain assertion is backed by an exclusive,
+  // lossless writer barrier. Reads bind team, actor, and edit permission.
+  function _cloudSeasonImportOperations(teamId, assertDrained) {
+    const authContext = getWorkspaceAuthContext();
+    if (!authContext || authContext.teamId !== teamId || typeof assertDrained !== "function") {
+      throw new Error("Season import requires the current team session and drained writers.");
+    }
+    const assertSession = () => {
+      assertWorkspaceAuthContext(authContext);
+      const user = getCurrentAuthUser();
+      if (user?.role !== "admin" &&
+          !(user?.role === "coach" && (user.managedCoach !== true ||
+            (Array.isArray(user.permissions) && user.permissions.includes("feature:edit_workspace"))))) {
+        throw new Error("Workspace edit access is required for season import.");
+      }
+    };
+    assertSession();
+    return {
+      actorId: authContext.subject,
+      assertSession,
+      assertDrained,
+      async readArchive(request) {
+        assertSession();
+        const response = await workspaceFetchWithTimeout(
+          `/workspace/seasons?seasonId=${encodeURIComponent(request.archivedSeasonId)}`,
+          { method: "GET", credentials: "same-origin", cache: "no-store", headers: {
+            Accept: "application/json", "X-BC-Auth-Mode": "json",
+            "X-BC-Expected-Team": teamId, "X-BC-Expected-Actor": authContext.subject,
+            "X-BC-Require-Edit-Workspace": "1",
+          } }, { authContext },
+        );
+        assertSession();
+        let data;
+        try {
+          data = await response.json();
+        } catch (error) {
+          throw new Error("The archived workspace response is invalid.", { cause: error });
+        }
+        assertSession();
+        if (!response.ok || data?.ok !== true) {
+          throw new Error(data?.error || `Archived workspace request failed with ${response.status}.`);
+        }
+        if (data.season?.id !== request.archivedSeasonId ||
+            data.season?.workspaceRevision !== request.archiveRevision ||
+            !data.workspace || typeof data.workspace !== "object" || Array.isArray(data.workspace)) {
+          throw new Error("The archived workspace could not be verified.");
+        }
+        return { teamId, seasonId: data.season.id,
+          workspaceRevision: data.season.workspaceRevision, workspace: data.workspace };
+      },
+      async readCurrent() {
+        assertSession();
+        const remote = await _cloudReadSeasonPlanningWorkspace(authContext);
+        assertSession();
+        return remote;
+      },
+    };
+  }
+
+  async function _cloudApplyConfirmedSeasonTransition(teamId, { assertDrained } = {}) {
+    const operations = _cloudSeasonImportOperations(teamId, assertDrained);
+    return storageManager.applyConfirmedSeasonTransition(teamId, {
+      ...operations,
+      async readArchive(record) {
+        if (record.request.teamId !== teamId || record.request.actorId !== operations.actorId) {
+          throw new Error("The season transition does not match the current session.");
+        }
+        return operations.readArchive({
+          archivedSeasonId: record.receipt.previousSeasonId,
+          archiveRevision: record.request.expectedWorkspaceRevision,
+        });
+      },
+    });
+  }
+
+  function _cloudSeasonHandoffOperations(teamId, assertDrained) {
+    const operations = _cloudSeasonImportOperations(teamId, assertDrained);
+    return {
+      ...operations,
+      assertSession() {
+        operations.assertSession();
+        assertNoUnjournaledWorkspaceEdit(teamId);
+      },
+      async readCurrent(record) {
+        if (record.request.teamId !== teamId || record.request.actorId !== operations.actorId) {
+          throw new Error("The season transition does not match the current session.");
+        }
+        return operations.readCurrent();
+      },
+      readArchive(record) {
+        return operations.readArchive({ archivedSeasonId: record.receipt.previousSeasonId,
+          archiveRevision: record.request.expectedWorkspaceRevision });
+      },
+    };
+  }
+
+  async function _cloudPreviewSeasonTransitionHandoff(teamId, { assertDrained } = {}) {
+    return storageManager.previewSeasonTransitionHandoff(teamId, _cloudSeasonHandoffOperations(teamId, assertDrained));
+  }
+
+  // Only a disposable, admission-controlled loopback origin can currently
+  // exclude legacy/unadmitted clients. No deployed route or action calls this.
+  async function _cloudFinishSeasonTransitionHandoff(teamId, transitionId, checkExclusiveClients) {
+    if (location.hostname !== "127.0.0.1" || typeof checkExclusiveClients !== "function" ||
+        !_seasonTransitionUuid(transitionId) || typeof plays !== "undefined" || document.getElementById("mainApp")) {
+      throw new Error("Season completion requires an isolated, unopened recovery workspace.");
+    }
+    const initiating = getWorkspaceAuthContext();
+    if (initiating?.role !== "admin" || initiating.teamId !== teamId) {
+      throw new Error("The original team administrator must finish this season.");
+    }
+    return window.workspaceTabCoordinator.withSingleWorkspaceTab((assertDrained) =>
+      window.workspaceSync.withTeamWorkspaceWriteLock(async () => {
+        const ops = _cloudSeasonHandoffOperations(teamId, assertDrained);
+        const check = () => {
+          assertWorkspaceAuthContext(initiating);
+          ops.assertSession();
+          assertDrained();
+          if (cloudAutoPushPending || cloudAutoPushSaving || cloudAutoPushFlushPromise || cloudAutoPushDirtyKeys.size ||
+              cloudAutoPushDeferredContext || pendingWorkspaceSyncLedgerMutationTails.size || pendingWorkspaceSyncLedgerErrors.size ||
+              pendingWorkspaceSyncUnjournaledErrors.size || window.hasWorkspaceSyncWork()) {
+            throw new Error("Pending device writes need review before finishing the season.");
+          }
+        };
+        const checkDevice = async () => {
+          check();
+          if (await checkExclusiveClients() !== true) throw new Error("Close other app or recovery tabs before finishing the season.");
+          check();
+          if (await window.mediaUploadOutbox.hasUnsettledJobs() || await window.discussionOutbox.hasDeviceJobs()) {
+            throw new Error("Pending uploads or messages need review before finishing the season.");
+          }
+          const legacyCache = "bcoffense-clip-upload-queue";
+          if (await caches.has(legacyCache) && (await (await caches.open(legacyCache)).keys()).length) {
+            throw new Error("Review the device's cached clip uploads before finishing the season.");
+          }
+          check();
+        };
+        return _verifySeasonTransitionHandoff(teamId, { ...ops, assertDrained: check }, { transitionId, checkDevice });
+      }));
+  }
+
+  async function _cloudApplyArchivedSeasonImport(input, { assertDrained } = {}) {
+    const operations = _cloudSeasonImportOperations(input?.teamId, assertDrained);
+    if (input.actorId !== operations.actorId) throw new Error("The season import does not match the current session.");
+    return _pbApplyArchivedSeasonImport(input, operations);
+  }
+
+  async function _cloudPreviewSeasonImportRecovery(teamId, { assertDrained } = {}) {
+    const operations = _cloudSeasonImportOperations(teamId, assertDrained);
+    return _previewSeasonPlaybookImportRecovery(teamId, operations);
+  }
+
+  async function _cloudRecoverSeasonPlaybookImport(teamId, preview, decision, options = {}) {
+    const operations = _cloudSeasonImportOperations(teamId, options.assertDrained);
+    return _recoverSeasonPlaybookImport(teamId, preview, decision, {
+      ...operations, confirmed: options.confirmed, localOnly: options.localOnly,
+    });
+  }
+
+  // Internal only: the supplied drain must become an exclusive, lossless
+  // writer barrier before any review or copy action is exposed.
+  function _cloudSeasonVideoCopyOperations(teamId, assertDrained) {
+    const authContext = getWorkspaceAuthContext();
+    if (!authContext || teamId !== authContext.teamId || typeof assertDrained !== "function") {
+      throw new Error("Video review requires the current staff session and drained writers.");
+    }
+    const importOperations = _cloudSeasonImportOperations(teamId, assertDrained);
+    if (importOperations.actorId !== authContext.subject) {
+      throw new Error("Video review requires the current staff session.");
+    }
+    const assertSession = () => {
+      assertWorkspaceAuthContext(authContext);
+      importOperations.assertSession();
+      const user = getCurrentAuthUser();
+      if (user?.role !== "admin" &&
+          !(user?.role === "coach" && (user.managedCoach !== true ||
+            (Array.isArray(user.permissions) && user.permissions.includes("feature:edit_workspace") &&
+             user.permissions.includes("feature:media_upload"))))) {
+        throw new Error("Workspace edit and media access are required for video review.");
+      }
+    };
+    const headers = {
+      Accept: "application/json", "X-BC-Auth-Mode": "json",
+      "X-BC-Expected-Team": authContext.teamId, "X-BC-Expected-Actor": authContext.subject,
+    };
+    const fetchReview = async (url, options) => {
+      assertSession();
+      const response = await workspaceFetchWithTimeout(url, {
+        credentials: "same-origin", cache: "no-store", ...options,
+        headers: { ...headers, ...options.headers },
+      }, { authContext });
+      assertSession();
+      return response;
+    };
+    const request = async (url, options) => {
+      const response = await fetchReview(url, options);
+      let data;
+      try { data = await response.json(); } catch (error) {
+        throw new Error("The video review response could not be verified. Keep this device for recovery.", { cause: error });
+      }
+      assertSession();
+      if (response.status === 409 && data?.committed === false && data?.conflict === true) return data;
+      if (!response.ok || data?.ok !== true) {
+        const error = new Error(data?.error || `Video review request failed with ${response.status}.`);
+        error.status = response.status;
+        error.code = data?.code || "";
+        throw error;
+      }
+      return data;
+    };
+    assertSession();
+    return {
+      actorId: authContext.subject, assertSession, assertDrained,
+      async readCurrent() {
+        assertSession();
+        const result = await importOperations.readCurrent();
+        assertSession();
+        return result;
+      },
+      async readArchive(input) {
+        assertSession();
+        const result = await importOperations.readArchive(input);
+        assertSession();
+        return result;
+      },
+      async listVideos(input) {
+        const query = new URLSearchParams({ seasonId: input.seasonId, sig: input.sourceMediaId });
+        return request(`/workspace/season-clip?${query}`, {
+          method: "GET", headers: { "X-BC-Require-Media-Edit": "1" },
+        });
+      },
+      async readVideo(input) {
+        const query = new URLSearchParams({
+          seasonId: input.seasonId, sig: input.sourceMediaId, id: input.clipId,
+        });
+        const response = await fetchReview(`/workspace/season-clip?${query}`, {
+          method: "GET", headers: { Accept: "video/*", "X-BC-Require-Media-Edit": "1" },
+        });
+        if (!response.ok) {
+          const error = new Error(`Archived video request failed with ${response.status}.`);
+          error.status = response.status;
+          throw error;
+        }
+        const sizeHeader = response.headers.get("Content-Length");
+        const size = Number(sizeHeader);
+        const contentType = response.headers.get("Content-Type") || "";
+        const checksum = response.headers.get("X-BC-Archive-Clip-Checksum") || "";
+        const revisionHeader = response.headers.get("X-BC-Archive-Manifest-Revision");
+        let manifestRevision;
+        try { manifestRevision = decodeURIComponent(revisionHeader || ""); } catch (error) {
+          throw new Error("The archived video revision is invalid.", { cause: error });
+        }
+        if (response.headers.get("X-BC-Archive-Ownership") !== "unverified" ||
+            !sizeHeader || !/^[1-9]\d*$/.test(sizeHeader) ||
+            !Number.isSafeInteger(size) || size > 25 * 1024 * 1024 ||
+            !/^video\/[a-z0-9.+-]+$/i.test(contentType) ||
+            !/^[0-9a-f]{64}$/.test(checksum) || !manifestRevision ||
+            manifestRevision.length > 512 || manifestRevision !== manifestRevision.trim() ||
+            /[\u0000-\u001f\u007f]/.test(manifestRevision) || !response.body) {
+          throw new Error("The archived video response is invalid.");
+        }
+        const reader = response.body.getReader();
+        const chunks = [];
+        let received = 0;
+        let finished = false;
+        let timedOut = false;
+        const timeout = setTimeout(() => {
+          timedOut = true;
+          reader.cancel().catch((error) => console.warn("Archived video stream cancellation failed:", error));
+        }, WORKSPACE_REVISION_REQUEST_TIMEOUT_MS);
+        try {
+          while (true) {
+            const part = await reader.read();
+            assertSession();
+            if (timedOut) throw new Error("The archived video download timed out.");
+            if (part.done) { finished = true; break; }
+            received += part.value.byteLength;
+            if (received > size) throw new Error("The archived video size is invalid.");
+            chunks.push(part.value);
+          }
+          if (received !== size) throw new Error("The archived video size is invalid.");
+          return { ownershipVerified: false, blob: new Blob(chunks, { type: contentType }),
+            checksum, manifestRevision };
+        } finally {
+          clearTimeout(timeout);
+          if (!finished) {
+            await reader.cancel().catch((error) => console.warn("Archived video stream cancellation failed:", error));
+          }
+          reader.releaseLock();
+        }
+      },
+      async readHead(currentRequest) {
+        const head = await request(`/workspace/season-clip-copy?mediaId=${encodeURIComponent(currentRequest.target.mediaId)}`, {
+          method: "GET",
+        });
+        if (head.teamId !== authContext.teamId || head.actorId !== authContext.subject ||
+            typeof head.seasonId !== "string" || !head.seasonId ||
+            !/^[0-9a-f]{64}$/.test(head.workspaceRevision || "") ||
+            !/^[0-9a-f]{64}$/.test(head.playerReleaseRevision || "") ||
+            typeof head.catalogEpoch !== "string" || !head.catalogEpoch ||
+            !(head.manifestRevision === null || (typeof head.manifestRevision === "string" && head.manifestRevision))) {
+          throw new Error("The current video review context is invalid. Keep this device for recovery.");
+        }
+        return head;
+      },
+      async submit(payload) {
+        return request("/workspace/season-clip-copy", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+        });
+      },
+    };
+  }
+
+  async function _cloudResumeSeasonVideoCopy(input, { assertDrained } = {}) {
+    const operations = _cloudSeasonVideoCopyOperations(input?.target?.teamId, assertDrained);
+    if (input.actorId !== operations.actorId) throw new Error("Video review requires the current staff session.");
+    return _resumeSeasonVideoCopy(input, operations);
+  }
+
+  async function _cloudReviewSeasonVideoCopy(teamId, { assertDrained } = {}) {
+    return _pbReviewSeasonVideoCopy(teamId, _cloudSeasonVideoCopyOperations(teamId, assertDrained));
   }
 
   function getPlayerReleaseSessionMeta() {
@@ -1856,18 +2686,46 @@
     );
   }
 
+  function playerReleaseAuthContextChangedError(context) {
+    const error = workspaceAuthContextChangedError(context);
+    error.message = "The player account changed before its practice update finished.";
+    error.code = "BC_PLAYER_RELEASE_AUTH_CHANGED";
+    return error;
+  }
+
+  function assertPlayerReleaseAuthContext(context, release = null) {
+    if (
+      !context ||
+      context.role !== "player" ||
+      !isWorkspaceAuthContextCurrent(context)
+    ) {
+      throw playerReleaseAuthContextChangedError(context);
+    }
+    if (
+      release &&
+      String(release.release?.teamId || "").trim() !== context.teamId
+    ) {
+      const error = new Error("The player release does not match the signed-in team.");
+      error.code = "BC_PLAYER_RELEASE_TEAM_MISMATCH";
+      throw error;
+    }
+  }
+
   async function fetchPlayerRelease(opts = {}) {
+    const authContext = opts.authContext || getWorkspaceAuthContext();
+    assertPlayerReleaseAuthContext(authContext);
     const meta = getPlayerReleaseSessionMeta();
-    const authUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
-    const activeTeamId = String(authUser?.teamId || "").trim();
+    const activeTeamId = authContext.teamId;
     const state = storageManager?.get?.(STORAGE_KEYS.PLAYER_RELEASE_STATE, null);
+    const cachedPlaybook = await storageManager.getPlaybook();
+    assertPlayerReleaseAuthContext(authContext);
     const localReleaseReady = Boolean(
       activeTeamId &&
       state &&
       state.schema === "bcoffense.player-release/v1" &&
       state.teamId === activeTeamId &&
       state.revision &&
-      Array.isArray(await storageManager.getPlaybook()),
+      Array.isArray(cachedPlaybook),
     );
     const canRevalidate = localReleaseReady && meta.teamId === activeTeamId && Boolean(meta.etag);
     if (!canRevalidate && meta.etag) {
@@ -1889,6 +2747,12 @@
       timedOut = true;
       controller.abort();
     }, PLAYER_RELEASE_REQUEST_TIMEOUT_MS) : 0;
+    const abortForAuthChange = () => {
+    if (controller && !isWorkspaceAuthContextCurrent(authContext)) {
+      controller.abort();
+    }
+    };
+    window.addEventListener("bc-auth-context-changed", abortForAuthChange);
     let response;
     try {
       response = await fetch("/player/release", {
@@ -1898,7 +2762,11 @@
         headers,
         signal: controller?.signal,
       });
+      assertPlayerReleaseAuthContext(authContext);
     } catch (err) {
+      if (!isWorkspaceAuthContextCurrent(authContext)) {
+        throw playerReleaseAuthContextChangedError(authContext);
+      }
       if (timedOut) {
         const timeoutError = new Error("Player update check timed out. It will retry when the app is active.");
         timeoutError.code = "PLAYER_RELEASE_TIMEOUT";
@@ -1908,12 +2776,15 @@
       throw err;
     } finally {
       if (timeoutId) window.clearTimeout(timeoutId);
+      window.removeEventListener("bc-auth-context-changed", abortForAuthChange);
     }
     if (response.status === 304) {
+      assertPlayerReleaseAuthContext(authContext);
       tracePlayerRelease("current", { status: 304 });
-      return { notModified: true, meta };
+      return { notModified: true, meta, authContext };
     }
     const data = await response.json().catch(() => ({}));
+    assertPlayerReleaseAuthContext(authContext);
     tracePlayerRelease("response", { status: response.status, ok: response.ok });
     if (!response.ok) {
       if (response.status === 401) {
@@ -1928,10 +2799,12 @@
     if (!data?.ok || !isValidPlayerRelease(data.release)) {
       throw new Error("Player release did not contain valid practice data.");
     }
+    assertPlayerReleaseAuthContext(authContext, data.release);
     return {
       notModified: false,
       release: data.release,
       etag: response.headers.get("ETag") || "",
+      authContext,
     };
   }
 
@@ -1953,18 +2826,21 @@
     return "dashboard";
   }
 
-  async function applyPlayerRelease(release, opts = {}) {
+  async function applyPlayerRelease(release, opts = {}, authContext = getWorkspaceAuthContext()) {
+    assertPlayerReleaseAuthContext(authContext, release);
     if (!storageManager || typeof storageManager.replacePlayerReleaseData !== "function") {
       throw new Error("This app version cannot safely apply the player release.");
     }
     tracePlayerRelease("apply-start", { revision: String(release?.release?.revision || "") });
     const state = await storageManager.replacePlayerReleaseData(release);
+    assertPlayerReleaseAuthContext(authContext, release);
     if (window.playImages) {
       if (typeof window.playImages.clearRemoteManifestCache === "function") {
         window.playImages.clearRemoteManifestCache();
       }
       if (typeof window.playImages.clearPlayerReleaseCache === "function") {
         await window.playImages.clearPlayerReleaseCache();
+        assertPlayerReleaseAuthContext(authContext, release);
       }
     }
     if (window.playClips && typeof window.playClips.resetReleaseCache === "function") {
@@ -1982,7 +2858,9 @@
     if (typeof playerScriptImageKeysLoaded !== "undefined") playerScriptImageKeysLoaded = false;
 
     const targetTab = getPlayerReleaseReloadTab(opts);
+    assertPlayerReleaseAuthContext(authContext, release);
     await reloadAppFromStorage(targetTab ? { targetTab } : {});
+    assertPlayerReleaseAuthContext(authContext, release);
     if (targetTab === "script" && typeof showPlayerPracticeLanding === "function") {
       showPlayerPracticeLanding();
     }
@@ -2041,37 +2919,63 @@
       });
       return false;
     }
+    let requestStarted = false;
+    let busy = false;
     try {
-      assertWorkspaceAuthContext(authContext);
-      setCloudSyncBusy(true);
-      updateCloudSyncModalStatus("Rebuilding the player release from recovery data...", "info");
-      const response = await workspaceFetchWithTimeout("/admin/player-release", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          Accept: "application/json",
-          "X-BC-Auth-Mode": "json",
-        },
-      }, { authContext });
-      const data = await response.json().catch(() => ({}));
-      assertWorkspaceAuthContext(authContext, { committed: response.ok && data?.ok === true });
-      if (!response.ok || !data?.ok) {
-        throw new Error(data?.error || `Player release rebuild failed (${response.status})`);
-      }
-      const release = data.release || {};
-      updateCloudSyncModalStatus(
-        `Player release rebuilt: ${Number(release.scriptCount || 0)} scripts and ${Number(release.diagramCount || 0)} diagram references are ready.`,
-        "ok",
-      );
-      showToast("Player release rebuilt", { type: "success", duration: 3500 });
-      return true;
+      return await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+        assertReady();
+        assertWorkspaceAuthContext(authContext);
+        setCloudSyncBusy(true);
+        busy = true;
+        updateCloudSyncModalStatus("Rebuilding the player release from recovery data...", "info");
+        requestStarted = true;
+        const response = await workspaceFetchWithTimeout("/admin/player-release", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            Accept: "application/json",
+            "X-BC-Auth-Mode": "json",
+          },
+        }, { authContext });
+        assertReady();
+        const data = await response.json().catch(() => ({}));
+        assertReady();
+        assertWorkspaceAuthContext(authContext, { committed: response.ok && data?.ok === true });
+        if (!response.ok || !data?.ok) {
+          throw new Error(data?.error || `Player release rebuild failed (${response.status})`);
+        }
+        const release = data.release || {};
+        updateCloudSyncModalStatus(
+          `Player release rebuilt: ${Number(release.scriptCount || 0)} scripts and ${Number(release.diagramCount || 0)} diagram references are ready.`,
+          "ok",
+        );
+        showToast("Player release rebuilt", { type: "success", duration: 3500 });
+        return true;
+      });
     } catch (err) {
+      if (err?.code === "BC_TAB_LOCK_LOST") {
+        const message = requestStarted
+          ? "The player release rebuild may have reached the server. Keep this device and review the release before retrying."
+          : "The tab coordination lock was lost. Keep this device and reload before rebuilding the player release.";
+        console.warn("Player release rebuild stopped after tab lock loss:", err);
+        if (isWorkspaceAuthContextCurrent(authContext)) {
+          updateCloudSyncModalStatus(message, "error");
+          showToast(message, { type: "warning", persistent: true });
+        }
+        return false;
+      }
+      if (err?.code === "BC_TAB_LOCK_BUSY") {
+        const message = "A protected operation is in progress. Try rebuilding the player release afterward.";
+        updateCloudSyncModalStatus(message, "error");
+        showToast(message, { type: "warning", duration: 5000 });
+        return false;
+      }
       if (err?.code === "BC_WORKSPACE_AUTH_CONTEXT_CHANGED") return false;
       updateCloudSyncModalStatus(err.message || "Player release rebuild failed.", "error");
       showToast(err.message || "Player release rebuild failed.", { type: "error", duration: 5000 });
       return false;
     } finally {
-      setCloudSyncBusy(false);
+      if (busy) setCloudSyncBusy(false);
     }
   }
 
@@ -2131,6 +3035,7 @@
   }
 
   async function pushCloudBackupInternal(opts = {}) {
+    const assertReady = opts.assertReady;
     const silent = opts.silent === true;
     const skipActivityLog = opts.skipActivityLog === true;
     const authContext = opts.authContext || getWorkspaceAuthContext();
@@ -2154,12 +3059,14 @@
       let diagramSyncResult = null;
       if (!silent) updateCloudSyncModalStatus("Preparing local data...", "info");
       let backup = await buildCloudBackupPayload({ interactive: !silent });
+      assertReady();
       assertWorkspaceAuthContext(authContext);
       // Coordinate competing tabs before the read/rebase/write section. A
       // device in another browser still relies on the server CAS below, but
       // tabs sharing this browser now serialize their expensive workspace
       // cycle and receive the finished revision immediately.
       workspaceLease = await acquireCloudWorkspaceLease({ auto: opts.auto === true });
+      assertReady();
       assertWorkspaceAuthContext(authContext);
       // Always read the current canonical head before an upload. The revision
       // CAS alone catches simultaneous writers, but cannot tell that this
@@ -2177,7 +3084,22 @@
         ifNoneMatch: localRevision,
         authContext,
       });
+      assertReady();
       assertWorkspaceAuthContext(authContext);
+      const localSettings = getCloudSyncSettings();
+      const pendingOrigin = opts.pendingWorkspaceSyncIntent?.seasonOrigin || null;
+      const localOrigin = localSettings.workspaceSeasonOrigin?.teamId === authContext.teamId
+        ? localSettings.workspaceSeasonOrigin : null;
+      if (pendingOrigin) checkWorkspaceSeasonForPublish(pendingOrigin, localOrigin);
+      if (remoteBeforePush) {
+        checkWorkspaceSeasonForPublish(
+          opts.pendingWorkspaceSyncIntent ? pendingOrigin : localOrigin,
+          remoteBeforePush.seasonOrigin,
+        );
+        checkWorkspaceRevisionForPublish(
+          opts.pendingWorkspaceSyncIntent, remoteBeforePush, localRevision, opts.pendingJournalUnavailable,
+        );
+      }
       if (remoteBeforePush?.backup) {
         preventEmptyPlaybookOverwrite(backup, remoteBeforePush.backup, opts);
         backup = opts.auto
@@ -2192,11 +3114,23 @@
         payloadSize,
         { interactive: !silent },
       ));
+      assertReady();
       assertWorkspaceAuthContext(authContext);
 
       if (!silent) updateCloudSyncModalStatus("Publishing team workspace...", "info");
       const knownRevision = remoteBeforePush?.revision || getCloudSyncSettings().lastWorkspaceRevision || "";
-      const data = await workspaceRevisionRequest("PUT", payloadText, knownRevision, { authContext });
+      let seasonWrite = null;
+      if (remoteBeforePush?.seasonOrigin) {
+        if (!remoteBeforePush.playerReleaseRevision) {
+          throw new Error("The current player release identity is missing. Your work remains on this device.");
+        }
+        seasonWrite = {
+          seasonId: (opts.pendingWorkspaceSyncIntent ? pendingOrigin : localOrigin)?.seasonId ?? remoteBeforePush.seasonOrigin.seasonId,
+          playerReleaseRevision: remoteBeforePush.playerReleaseRevision,
+        };
+      }
+      const data = await workspaceRevisionRequest("PUT", payloadText, knownRevision, { authContext, seasonWrite });
+      assertReady();
       // A request already accepted under the old cookie is safe for that old
       // team, but this new session must not inherit its revision/status or
       // continue into a second authenticated request.
@@ -2209,6 +3143,7 @@
         lastRemoteSize: payloadSize,
         lastWorkspaceRevision: data.revision || knownRevision,
         workspaceTeamId: authContext.teamId,
+        workspaceSeasonOrigin: remoteBeforePush?.seasonOrigin || null,
       });
       releaseCloudWorkspaceLease(workspaceLease);
       workspaceLease = null;
@@ -2230,6 +3165,7 @@
         // detached promise. The upload queue/dock remains responsive during
         // this await, and any failure flows into the same retry path.
         diagramSyncResult = await window.playImages.syncToRemote(_playsRef);
+        assertReady();
         assertWorkspaceAuthContext(authContext, { committed: true });
       }
       if (!silent) {
@@ -2279,6 +3215,7 @@
         diagramSyncResult,
       };
     } catch (err) {
+      assertReady();
       if (!skipActivityLog && err?.code !== "BC_WORKSPACE_AUTH_CONTEXT_CHANGED") {
         recordPublishActivity({
           result: "failed",
@@ -2296,28 +3233,67 @@
   }
 
   async function publishTeamWorkspace(opts = {}) {
+    try {
+      return await window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) =>
+        publishTeamWorkspaceTracked(opts, assertReady));
+    } catch (error) {
+      if (error?.code !== "BC_TAB_LOCK_BUSY" && error?.code !== "BC_TAB_LOCK_LOST") throw error;
+      if (opts.throwOnError === true) throw error;
+      const message = error.code === "BC_TAB_LOCK_LOST"
+        ? "The team update may have reached the server, but this tab lost its coordination lock. Keep this device and review its sync status before retrying."
+        : "A protected operation is in progress. Your local work is preserved; try publishing again afterward.";
+      updateCloudSyncModalStatus(message, "error");
+      showToast(message, { type: "warning", persistent: true });
+      return null;
+    }
+  }
+
+  async function publishTeamWorkspaceTracked(opts, assertReady) {
     const silent = opts.silent === true;
     const throwOnError = opts.throwOnError === true;
     const authContext = opts.authContext || getWorkspaceAuthContext();
     if (!authContext || !isWorkspaceAuthContextCurrent(authContext)) {
       return { authContextChanged: true, committed: false };
     }
+    if (isCloudAutoPushContextActive(authContext) && cloudAutoPushSeasonConflict) {
+      const error = workspaceReviewRequiredError();
+      if (throwOnError) throw error;
+      showToast(error.message, {
+        type: "warning", persistent: true,
+        actionLabel: "Review local work", action: "reviewLocalSeasonWork",
+      });
+      return null;
+    }
     let pendingIntentAtStart = normalizePendingWorkspaceSyncIntent(opts.pendingWorkspaceSyncIntent);
     if (!pendingIntentAtStart) {
       try {
         await waitForPendingWorkspaceSyncLedger(authContext.teamId);
+        assertReady();
         if (!isWorkspaceAuthContextCurrent(authContext)) {
           return { authContextChanged: true, committed: false };
         }
         pendingIntentAtStart = getResumablePendingWorkspaceSyncIntent(authContext.user, authContext);
       } catch (ledgerError) {
-        // An explicit recovery publish can still safely send the current
-        // workspace if this browser's optional automatic-retry journal is
-        // unavailable. Auto-publish callers surface this as a retryable save
-        // failure below instead of claiming their intent was protected.
+        if (ledgerError?.code === "BC_TAB_LOCK_LOST") throw ledgerError;
         if (opts.auto === true) throw ledgerError;
         console.warn("Pending team-sync journal was unavailable before manual publish:", ledgerError);
+        const error = new Error("This browser could not verify the team-sync journal. Publishing is paused; keep this device's local work and ask an administrator for help.");
+        error.code = "BC_WORKSPACE_SYNC_LEDGER_UNAVAILABLE";
+        error.cause = ledgerError;
+        if (throwOnError) throw error;
+        showToast(error.message, { type: "warning", persistent: true });
+        return null;
       }
+    }
+    if (pendingIntentAtStart?.seasonOriginConflict || pendingIntentAtStart?.reviewRequired) {
+      const error = workspacePendingReviewError(pendingIntentAtStart);
+      rememberWorkspaceReviewForSession(authContext, error);
+      if (throwOnError) throw error;
+      showToast(error.message, {
+        type: "warning", persistent: true,
+        actionLabel: "Review local work", action: "reviewLocalSeasonWork",
+      });
+      return null;
     }
     const jobId = opts.jobId || (opts.auto ? "auto-publish" : "team-publish");
     const publishJobKey = _cloudQueueJob("cloud", jobId, {
@@ -2328,19 +3304,36 @@
       retry: () => publishTeamWorkspace(opts),
     });
     _cloudStartJob(publishJobKey, { label: opts.runningLabel || "Publishing data..." });
+    let publishCommitted = false;
     try {
       if (!silent) updateCloudSyncModalStatus("Publishing team data...", "info");
-      const result = await pushCloudBackupInternal({
-        silent,
-        auto: opts.auto === true,
-        skipActivityLog: true,
-        syncDiagrams: opts.syncDiagrams === true,
-        authContext,
-        dirtyKeys: opts.dirtyKeys,
+      if (typeof window.workspaceSync?.withTeamWorkspaceWriteLock !== "function") {
+        throw new Error("Team update coordination is unavailable. Publishing is paused; keep this device's data.");
+      }
+      const result = await window.workspaceSync.withTeamWorkspaceWriteLock(async () => {
+        const currentIntent = await waitForPendingWorkspaceSyncLedger(authContext.teamId);
+        assertReady();
+        assertWorkspaceAuthContext(authContext);
+        if (currentIntent?.seasonOriginConflict || currentIntent?.reviewRequired) {
+          throw workspacePendingReviewError(currentIntent);
+        }
+        return pushCloudBackupInternal({
+          silent,
+          auto: opts.auto === true,
+          skipActivityLog: true,
+          syncDiagrams: opts.syncDiagrams === true,
+          authContext,
+          dirtyKeys: opts.dirtyKeys,
+          pendingWorkspaceSyncIntent: pendingIntentAtStart,
+          assertReady,
+        });
       });
+      publishCommitted = true;
+      assertReady();
       assertWorkspaceAuthContext(authContext, { committed: true });
       if (!silent) updateCloudSyncModalStatus("Checking player readiness...", "info");
       const readiness = await buildTeamPublishReadinessReport(result);
+      assertReady();
       assertWorkspaceAuthContext(authContext, { committed: true });
       const playerRelease = getPlayerReleaseReceipt(result.release);
       const hasIssues = publishReadinessHasIssues(readiness);
@@ -2349,32 +3342,29 @@
         readiness.items.find((item) => item.status === "warn") ||
         null;
       const timestamp = new Date().toISOString();
-      recordPublishActivity({
-        versionId: buildPublishVersionId(timestamp),
-        timestamp,
-        result: hasIssues ? "partial" : "success",
-        domains,
-        summary: `${playerRelease.label}. ${formatPublishReadinessSummary(readiness)}`,
-        failedDomain: hasIssues ? failedItem?.domain || "readiness" : "",
-        // Readiness gaps are content to review (such as a historic play that
-        // has no diagram), not failed transport work. Re-publishing cannot
-        // repair those gaps, so keep them in the audit instead of advertising
-        // a misleading Retry action in the workspace dock.
-        retryAction: hasIssues ? "Review the Media Inventory and complete only the listed content gaps." : "",
-        size: result.size,
-        releaseRevision: playerRelease.revision,
-        releaseScriptCount: playerRelease.scriptCount,
-        releaseDiagramCount: playerRelease.diagramCount,
-      });
+      if (isCloudAutoPushContextActive(authContext) && cloudAutoPushSeasonConflict) {
+        throw workspaceReviewRequiredError();
+      }
       if (isCloudAutoPushContextActive(authContext)) {
         cloudAutoPushLastError = "";
         cloudAutoPushRetryCount = 0;
       }
       if (!opts.auto) {
         if (pendingIntentAtStart) {
-          await clearPendingWorkspaceSyncIntentIfMatching(pendingIntentAtStart, authContext.user);
+          assertReady();
+          await clearPendingWorkspaceSyncIntentIfMatching(pendingIntentAtStart, authContext.user, () => {
+            assertReady();
+            assertWorkspaceAuthContext(authContext, { committed: true });
+          });
+          assertReady();
+          assertWorkspaceAuthContext(authContext, { committed: true });
         }
-        await waitForPendingWorkspaceSyncLedger(authContext.teamId);
+        const currentIntent = await waitForPendingWorkspaceSyncLedger(authContext.teamId);
+        assertReady();
+        assertWorkspaceAuthContext(authContext, { committed: true });
+        if (currentIntent?.seasonOriginConflict || currentIntent?.reviewRequired) {
+          throw workspacePendingReviewError(currentIntent);
+        }
         const remainingIntent = getResumablePendingWorkspaceSyncIntent(authContext.user, authContext);
         if (remainingIntent) {
           // A new local save can arrive while a coach is waiting on the
@@ -2382,19 +3372,45 @@
           // this request, so leave it queued rather than clearing the timer's
           // only durable recovery record.
           await hydratePendingWorkspaceSyncIntent(authContext.user);
+          assertReady();
+          assertWorkspaceAuthContext(authContext, { committed: true });
           cloudAutoPushFirstQueuedAt = getPendingWorkspaceSyncQueuedAt(remainingIntent);
           scheduleCloudAutoPushTimer(CLOUD_AUTO_PUSH_DELAY_MS, authContext);
         } else {
           cloudAutoPushPending = false;
           cloudAutoPushDirtyKeys.clear();
         }
+      } else {
+        const currentIntent = await waitForPendingWorkspaceSyncLedger(authContext.teamId);
+        assertReady();
+        assertWorkspaceAuthContext(authContext, { committed: true });
+        if (currentIntent?.seasonOriginConflict || currentIntent?.reviewRequired) {
+          throw workspacePendingReviewError(currentIntent);
+        }
       }
+      const publishActivity = {
+        versionId: buildPublishVersionId(timestamp),
+        timestamp,
+        result: hasIssues ? "partial" : "success",
+        domains,
+        summary: `${playerRelease.label}. ${formatPublishReadinessSummary(readiness)}`,
+        failedDomain: hasIssues ? failedItem?.domain || "readiness" : "",
+        // Readiness gaps are content to review, not failed transport work.
+        retryAction: hasIssues ? "Review the Media Inventory and complete only the listed content gaps." : "",
+        size: result.size,
+        releaseRevision: playerRelease.revision,
+        releaseScriptCount: playerRelease.scriptCount,
+        releaseDiagramCount: playerRelease.diagramCount,
+      };
       // The workspace did publish. A readiness warning must not become a
       // retryable publish failure: that permanently pins the red dock and
       // implies Retry will create media that simply does not exist yet.
-      _cloudCompleteJob(publishJobKey, {
-        label: hasIssues ? "Published; readiness reviewed" : "Ready for players",
-      });
+      if (!opts.auto) {
+        recordPublishActivity(publishActivity);
+        _cloudCompleteJob(publishJobKey, {
+          label: hasIssues ? "Published; readiness reviewed" : "Ready for players",
+        });
+      }
       if (!silent) {
         updateCloudSyncModalStatus(
           `${hasIssues ? "Published, but readiness needs attention." : "Published and ready for players."} ${formatPublishReadinessSummary(readiness)}`,
@@ -2410,17 +3426,48 @@
       } else {
         renderCloudSyncStatus();
       }
-      return { ...result, readiness };
+      return { ...result, readiness, publishActivity };
     } catch (err) {
+      try {
+        assertReady();
+      } catch (coordinationError) {
+        if (isWorkspaceAuthContextCurrent(authContext)) {
+          _cloudFailJob(publishJobKey, coordinationError, {
+            label: "Team update needs review — saved on this device", retry: null,
+          });
+        }
+        throw coordinationError;
+      }
+      if (!isWorkspaceAuthContextCurrent(authContext)) {
+        return { authContextChanged: true, committed: publishCommitted || err?.committed === true };
+      }
+      if (err?.code === "BC_TAB_LOCK_LOST" || err?.code === "BC_TAB_LOCK_BUSY") throw err;
       if (err?.code === "BC_WORKSPACE_AUTH_CONTEXT_CHANGED") {
         if (err.committed && pendingIntentAtStart) {
           try {
-            await clearPendingWorkspaceSyncIntentIfMatching(pendingIntentAtStart, authContext.user);
+            await clearPendingWorkspaceSyncIntentIfMatching(pendingIntentAtStart, authContext.user, assertReady);
           } catch (ledgerError) {
             console.warn("Published workspace could not clear its pending team-sync journal:", ledgerError);
           }
         }
         return { authContextChanged: true, committed: err.committed === true };
+      }
+      if (workspaceConflictNeedsReview(err)) {
+        rememberWorkspaceReviewForSession(authContext, err);
+        try {
+          const held = await markPendingWorkspaceSyncForReview(authContext.teamId);
+          if (!held) {
+            console.warn("Workspace conflict has no pending journal to hold for review.");
+            err.message += " The review hold could not be saved; keep this tab open and do not retry publishing.";
+          }
+        } catch (reviewError) {
+          console.error("Could not retain the workspace review requirement in the pending journal:", reviewError);
+          err.message += " The review hold could not be saved; keep this tab open and do not retry publishing.";
+        }
+        rememberWorkspaceReviewForSession(authContext, err);
+        if (!isWorkspaceAuthContextCurrent(authContext)) {
+          return { authContextChanged: true };
+        }
       }
       const deferredToOtherTab = err?.code === "BC_WORKSPACE_LEASE_BUSY";
       // Automatic work is retried by flushCloudAutoPush. Do not briefly pin
@@ -2429,8 +3476,11 @@
       // the transient network issue itself.
       if (!opts.auto) {
         _cloudFailJob(publishJobKey, err, {
-          label: "Publish needs attention — saved on this device",
-          retry: () => publishTeamWorkspace(opts),
+          label: workspaceConflictNeedsReview(err)
+            ? "Workspace conflict — local work needs review"
+            : "Publish needs attention — saved on this device",
+          retry: workspaceConflictNeedsReview(err)
+            ? null : () => publishTeamWorkspace(opts),
         });
       }
       if (!deferredToOtherTab) {
@@ -2439,10 +3489,14 @@
           domains: getDirtyCloudKeyLabels(opts.dirtyKeys),
           summary: err.message || "Publish failed",
           failedDomain: (opts.dirtyKeys instanceof Set ? opts.dirtyKeys : cloudAutoPushDirtyKeys).has("playImages") ? "media" : "workspace",
-          retryAction: silent ? "Use Retry from the save status chip." : "Open Recovery Tools and retry the local workspace republish.",
+          retryAction: workspaceConflictNeedsReview(err)
+            ? "Review local work before publishing."
+            : silent ? "Use Retry from the save status chip." : "Open Recovery Tools and retry the local workspace republish.",
         });
         updateCloudSyncModalStatus(err.message, "error");
-        if (!silent) showToast(err.message, { type: "error", duration: 6000 });
+        if (!silent) showToast(err.message, workspaceConflictNeedsReview(err)
+          ? { type: "warning", persistent: true, actionLabel: "Review local work", action: "reviewLocalSeasonWork" }
+          : { type: "error", duration: 6000 });
       }
       if (throwOnError) throw err;
       return null;
@@ -2453,131 +3507,512 @@
     return publishTeamWorkspace({ silent: false });
   }
 
-  async function applyCloudBackupImmediately(remote, opts = {}) {
-    const authContext = opts.authContext || getWorkspaceAuthContext();
-    const shouldConfirm = opts.confirm !== false;
-    const shouldReload = opts.reload !== false;
-    const shouldNotify = opts.notify !== false;
-    const requestedTargetTab = String(opts.targetTab || "").trim();
-    const targetTab =
-      opts.auto || opts.navigate === false
-        ? ""
-        : requestedTargetTab &&
-          (typeof canAccessTab !== "function" || canAccessTab(requestedTargetTab))
-          ? requestedTargetTab
-          : (typeof canAccessTab !== "function" || canAccessTab("dashboard"))
-            ? "dashboard"
-            : "";
-    // Recovery tooling may read an older retained object. Reapply the same
-    // strict team boundary here (including unattended empty-device recovery)
-    // rather than trusting a historic browser-shaped backup at restore time.
-    const backup = buildCanonicalTeamWorkspace(remote?.backup || {});
-    const summary = getCloudBackupSummary(backup);
-    if (!summary.valid) throw new Error(summary.errors.join(" "));
-    if (shouldConfirm) {
-      const pullRisks = getTeamWorkspacePullRisks(remote);
-      const riskLines = pullRisks.risks
-        .slice(0, 6)
-        .map((risk) => `- ${risk.label}: ${risk.detail}`)
-        .join("\n");
-      const overflowLine = pullRisks.risks.length > 6
-        ? `\n- ${pullRisks.risks.length - 6} more local item${pullRisks.risks.length - 6 === 1 ? "" : "s"}`
-        : "";
-      const riskText = pullRisks.hasRisk
-        ? `\n\nLocal work to review before updating:\n${riskLines}${overflowLine}\n\nUpdating anyway will replace this device's local workspace. Publish this device first if those changes should be kept.`
-        : "";
-      const ok = await showConfirm(
-        `Recover this device from the team workspace dated ${formatCloudDate(summary.exportDate)}?\n\nThis refreshes local practice data with the latest published workspace.\n\nItems: ${summary.itemCount}${summary.imageCount ? `\nDiagrams in backup: ${summary.imageCount}` : ""}${riskText}\n\nContinue?`,
-        {
-          title: pullRisks.hasRisk ? "Review Local Work Before Update" : "Update Team Workspace",
-          icon: pullRisks.hasRisk ? "⚠️" : "☁️",
-          confirmText: pullRisks.hasRisk ? "Update Anyway" : "Update Device",
-          danger: pullRisks.hasRisk,
-        },
-      );
-      if (!ok) return false;
-    }
-
-    if (authContext) assertWorkspaceAuthContext(authContext);
-
-    cloudAutoPushSuppress = true;
+  async function _cloudCaptureLocalReview(context) {
+    assertWorkspaceAuthContext(context);
+    const readSettings = () => {
+      const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {}, { throwOnError: true });
+      const teamId = normalizeWorkspaceTeamId(settings?.workspaceTeamId);
+      if (!teamId) {
+        throw new Error("This device's workspace team is unverified. Keep its local data and ask an administrator for help before exporting it.");
+      }
+      if (teamId !== context.teamId) {
+        throw new Error("This device's workspace belongs to another team. Sign in to that team to review it.");
+      }
+      return {
+        workspaceTeamId: teamId,
+        workspaceSeasonOrigin: normalizeWorkspaceSeasonOrigin(settings?.workspaceSeasonOrigin),
+      };
+    };
+    const settings = readSettings();
+    let intent = null;
+    let journalAvailable = true;
     try {
-      const canonicalKeys = Array.from(CANONICAL_TEAM_WORKSPACE_KEYS);
-      if (!(await storageManager.restoreAllData(backup, {
-        confirmOverwrite: false,
-        // A normal recovery source is a complete, server-allowlisted team
-        // workspace. Replace only those team fields; drafts, auth, uploads,
-        // browser caches, and player-private data stay local.
-        replaceMissingKeys: opts.replaceMissingKeys === false ? undefined : canonicalKeys,
-      }))) {
-        return false;
-      }
-      if (authContext) assertWorkspaceAuthContext(authContext);
+      intent = await waitForPendingWorkspaceSyncLedger(context.teamId);
+    } catch (err) {
+      journalAvailable = false;
+      console.warn("Local work review could not read the pending sync journal:", err);
+    }
+    assertWorkspaceAuthContext(context);
+    const backup = await storageManager.getAllData({ requireReliableRead: true });
+    const workspace = buildCanonicalTeamWorkspace(backup);
+    delete workspace.exportDate;
+    const drafts = {};
+    for (const key of [
+      STORAGE_KEYS.SCRIPT_DRAFT,
+      STORAGE_KEYS.WRISTBAND_DRAFT,
+      STORAGE_KEYS.CALLSHEET_DRAFT,
+      STORAGE_KEYS.TENDENCIES_DRAFT,
+    ]) {
+      const value = storageManager.get(key, null, { throwOnError: true });
+      if (value !== null) drafts[key] = value;
+    }
+    assertWorkspaceAuthContext(context);
+    if (JSON.stringify(readSettings()) !== JSON.stringify(settings)) {
+      throw new Error("The device workspace identity changed. Review local work again.");
+    }
+    const recordedOrigin = settings.workspaceTeamId === context.teamId &&
+      settings.workspaceSeasonOrigin?.teamId === context.teamId
+      ? settings.workspaceSeasonOrigin : null;
+    const originStatus = !journalAvailable || !recordedOrigin || intent?.seasonOriginConflict ||
+      (intent && !workspaceSeasonOriginsMatch(intent.seasonOrigin, recordedOrigin))
+      ? "unknown" : "recorded";
+    return {
+      source: {
+        signedInTeamId: context.teamId,
+        workspaceTeamId: settings.workspaceTeamId || null,
+        seasonOrigin: originStatus === "recorded" ? recordedOrigin : null,
+        originStatus,
+        journalAvailable,
+        pendingIntent: intent,
+      },
+      workspace,
+      drafts,
+    };
+  }
 
-      let restoredImages = 0;
-      let imageWarning = "";
-      if (Object.prototype.hasOwnProperty.call(backup, "playImages")) {
-        if (window.playImages && typeof window.playImages.importAll === "function") {
-          try {
-            restoredImages = await window.playImages.importAll(backup.playImages || {}, {
-              replace: true,
-              onProgress: getProgressReporter("Restoring play images"),
-            });
-            if (authContext) assertWorkspaceAuthContext(authContext);
-          } catch (err) {
-            if (err?.code === "BC_WORKSPACE_AUTH_CONTEXT_CHANGED") throw err;
-            console.warn("Cloud image import failed:", err);
-            imageWarning = "\nPlay images could not be restored.";
-          }
-        } else {
-          imageWarning = "\nPlay image storage is not available in this browser.";
+  async function reviewLocalSeasonWork() {
+    const context = getWorkspaceAuthContext();
+    if (!context || !userCanPushCloudBackup() || context.user?.managedCoach === true) {
+      showToast("Sign in as an editing coach or admin to review local work.", { type: "warning", duration: 6000 });
+      return;
+    }
+    try {
+      const preview = await _cloudCaptureLocalReview(context);
+      const journalText = preview.source.journalAvailable
+        ? (preview.source.pendingIntent
+          ? `${preview.source.pendingIntent.keys.length ? `Pending areas: ${getDirtyCloudKeyLabels(preview.source.pendingIntent.keys).join(", ")}.` : "No pending areas were recorded."}${preview.source.pendingIntent.reviewRequired ? " This device is held for review." : ""}`
+          : "No pending team-sync journal was found.")
+        : "The pending team-sync journal could not be read; its origin and pending areas are unverified.";
+      const originText = preview.source.originStatus === "recorded"
+        ? (preview.source.seasonOrigin.seasonId === null
+          ? "This device recorded the work as pre-season."
+          : "This device recorded a season for this work.")
+        : "The season or team origin of this work is unverified or mixed.";
+      const choice = await showChoice(
+        `${originText}\n${journalText}\n\nYou can download the saved team workspace and saved local drafts for later review. This does not publish or remove anything.\n\nThe file excludes unsaved screen edits, diagrams, videos, and upload queues. Keep this device and its local data until recovery is complete. Store the file securely; it contains team data. It cannot be imported as a normal backup.`,
+        { title: "Review Local Work", icon: "🛟", option1: "Download review file", option2: "Resolve review hold" },
+      );
+      if (choice !== "option1" && choice !== "option2") return;
+      assertWorkspaceAuthContext(context);
+      const current = await _cloudCaptureLocalReview(context);
+      if (JSON.stringify(current) !== JSON.stringify(preview)) {
+        throw new Error("The local workspace or sync journal changed during review. Review it again before downloading.");
+      }
+      assertWorkspaceAuthContext(context);
+      if (choice === "option2") {
+        if (!preview.source.journalAvailable) {
+          throw new Error("The pending sync journal could not be read. The hold was not cleared.");
         }
-      }
-
-      if (authContext) assertWorkspaceAuthContext(authContext);
-      if (!opts.localRollback) {
-        saveCloudSyncSettingsObject({
-          lastPullAt: new Date().toISOString(),
-          lastRemoteExportDate: summary.exportDate,
-          lastRemoteUpdatedAt: remote.updatedAt,
-          lastRemoteSize: remote.size,
-          workspaceTeamId: authContext?.teamId || getCurrentWorkspaceSyncTeamId(),
-        });
-        saveTeamWorkspacePullSummary({ ...remote, backup, summary }, { restoredImages, imageWarning });
-      }
-      if (authContext) assertWorkspaceAuthContext(authContext);
-      await reloadAppFromStorage(targetTab ? { targetTab } : {});
-      if (authContext) assertWorkspaceAuthContext(authContext);
-      if (targetTab && typeof setWorkspaceSurface === "function") {
-        setWorkspaceSurface("app", { initModules: false });
-      }
-
-      if (shouldReload) {
-        if (opts.auto) {
-          sessionStorage.setItem(
-            CLOUD_SYNC_AUTO_PULL_APPLIED_KEY,
-            summary.exportDate || remote.updatedAt || new Date().toISOString(),
-          );
-          return true;
+        if (!preview.source.pendingIntent ||
+            (!preview.source.pendingIntent.reviewRequired &&
+             !preview.source.pendingIntent.seasonOriginConflict)) {
+          throw new Error("This device does not have an active review hold. Nothing was changed.");
         }
-        if (shouldNotify) {
-          closeCloudSyncModal();
-          if (typeof showToast === "function" && imageWarning) {
-            showToast(`Team workspace updated.${imageWarning}`, { type: "warning", duration: 5000 });
-          }
+        if (pendingWorkspaceSyncUnjournaledErrors.has(context.teamId)) {
+          throw new Error("An edit was not durably journaled. The hold was not cleared; keep this device for recovery.");
         }
-        return true;
-      }
-
-      if (shouldNotify) {
-        showToast(
-          `Team workspace updated.${restoredImages ? ` Diagrams restored: ${restoredImages}.` : ""}${imageWarning}`,
-          { type: "success", duration: 4000 },
+        const confirmed = await showConfirm(
+          "Resolve this local review hold only after the saved workspace has been reviewed and preserved.\n\nThis removes the hold flags, but does not discard pending edits or clear the team-sync journal. The next publish will recheck the server season and revision.",
+          {
+            title: "Resolve Review Hold",
+            icon: "🛟",
+            confirmText: "Resolve Hold",
+            cancelText: "Keep Hold",
+          },
         );
+        if (!confirmed) return;
+        const reviewedAgain = await _cloudCaptureLocalReview(context);
+        if (JSON.stringify(reviewedAgain) !== JSON.stringify(preview)) {
+          throw new Error("The local workspace or sync journal changed while confirmation was open. The hold was not cleared.");
+        }
+        await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+          assertReady();
+          assertWorkspaceAuthContext(context);
+          const snapshot = preview.source.pendingIntent;
+          const resolved = await storageManager.mutatePendingWorkspaceSyncLedger(context.teamId, (existing) => {
+            assertReady();
+            if (!isWorkspaceAuthContextCurrent(context)) {
+              throw new Error("The team session changed during hold resolution.");
+            }
+            const normalized = validateStoredPendingWorkspaceSyncIntent(existing, context.teamId);
+            if (!normalized ||
+                normalized.intentId !== snapshot.intentId ||
+                normalized.generation !== snapshot.generation ||
+                (!normalized.reviewRequired && !normalized.seasonOriginConflict)) {
+              throw new Error("The review hold changed during resolution. Review it again; nothing was cleared.");
+            }
+            const generation = normalized.generation + 1;
+            if (!Number.isSafeInteger(generation)) {
+              throw new Error("The review hold generation is exhausted.");
+            }
+            return {
+              ...normalized,
+              generation,
+              reviewRequired: false,
+              seasonOriginConflict: false,
+              updatedAt: new Date().toISOString(),
+            };
+          });
+          assertReady();
+          assertWorkspaceAuthContext(context);
+          if (!resolved ||
+              resolved.reviewRequired ||
+              resolved.seasonOriginConflict ||
+              resolved.intentId !== snapshot.intentId) {
+            throw new Error("The review hold could not be verified as resolved.");
+          }
+          cachePendingWorkspaceSyncIntent(context.teamId, resolved);
+          cloudAutoPushSeasonConflict = false;
+          cloudAutoPushPending = true;
+          cloudAutoPushLastError = "";
+          renderCloudSyncStatus();
+        });
+        showToast("Review hold resolved. Pending edits remain intact; the next publish will recheck the server.", {
+          type: "success",
+          duration: 7000,
+        });
+        return;
       }
-      return true;
-    } finally {
-      cloudAutoPushSuppress = false;
+      const file = {
+        schema: "bcoffense.local-work-review/v1",
+        capturedAt: new Date().toISOString(),
+        ...current,
+      };
+      const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `bcoffense-local-work-review-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(link);
+        try { link.click(); } finally { link.remove(); }
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      showToast("Download started. Verify the file and keep this device until recovery is complete.", { type: "info", duration: 7000 });
+    } catch (err) {
+      console.warn("Local work review failed:", err);
+      await showModal(err?.message || "Local work could not be reviewed. Nothing was changed.", {
+        title: "Local Work Review", icon: "⚠️",
+      });
+    }
+  }
+
+  async function reviewHeldLocalMedia() {
+    const context = getWorkspaceAuthContext();
+    if (!context || !userCanPushCloudBackup() || context.user?.managedCoach === true) {
+      showToast("Sign in as an editing coach or admin to review held media.", { type: "warning", duration: 6000 });
+      return;
+    }
+    const assertReviewTeam = () => {
+      assertWorkspaceAuthContext(context);
+      if (!userCanPushCloudBackup() || getCurrentAuthUser()?.managedCoach === true) {
+        throw new Error("Editing access changed. Sign in again before reviewing held media.");
+      }
+      const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {}, { throwOnError: true });
+      if (normalizeWorkspaceTeamId(settings?.workspaceTeamId) !== context.teamId) {
+        throw new Error("This device's workspace team is different or unverified. Keep this device and ask an administrator for help.");
+      }
+    };
+    try {
+      assertReviewTeam();
+      const jobs = await window.mediaUploadOutbox.list({ states: ["queued", "blocked"] });
+      assertReviewTeam();
+      const eligible = jobs.filter((job) =>
+        ["diagram", "clip"].includes(job.kind)
+        && job.originEvidence?.teamId === context.teamId
+        && window.mediaUploadOutbox.sameOriginEvidence(job.originEvidence, job.originEvidence)
+      );
+      if (!eligible.length) {
+        await showModal("No pending files with this team's recorded origin are available in the current media outbox. Older files or files with an unknown origin are not shown. Keep this device and ask an administrator for help.", {
+          title: "Review Held Media", icon: "🛟",
+        });
+        return;
+      }
+      const pageSize = 100;
+      const pageCount = Math.ceil(eligible.length / pageSize);
+      let page = 0;
+      let id;
+      do {
+        const items = eligible.slice(page * pageSize, (page + 1) * pageSize).map((job) => ({
+          value: job.id,
+          label: `${job.kind === "diagram" ? "Diagram" : "Video"}${job.label ? `: ${job.label}` : ""}`,
+          sublabel: `Target: ${job.target} · ${job.originEvidence.seasonId === null ? "Recorded pre-season" : `Recorded season: ${job.originEvidence.seasonId}`}`,
+          meta: `${job.state === "blocked" ? "Needs review" : "Waiting to upload"}${job.queuedAt ? ` · ${job.queuedAt}` : ""}`,
+        }));
+        if (page > 0) items.unshift({ value: { page: page - 1 }, label: "Previous page" });
+        if (page + 1 < pageCount) items.push({ value: { page: page + 1 }, label: "Next page" });
+        id = await showListPicker(
+          `Choose a pending file to review (page ${page + 1} of ${pageCount}). This does not publish or remove it. The recorded origin is device evidence, not proof of ownership. Older or unverified files are not shown; keep this device.`,
+          items,
+          { title: "Review Held Media", icon: "🛟" },
+        );
+        assertReviewTeam();
+        if (id && typeof id === "object") page = id.page;
+      } while (id && typeof id === "object");
+      if (id === null) return;
+      assertReviewTeam();
+      const selected = eligible.find((job) => job.id === id);
+      if (!selected) throw new Error("The selected file is no longer available. Review held media again.");
+      const readSelected = async () => {
+        const current = await window.mediaUploadOutbox.get(id, { includeBlob: true });
+        assertReviewTeam();
+        if (!selected.generation || !current || current.state !== selected.state || current.kind !== selected.kind
+          || current.target !== selected.target || current.generation !== selected.generation
+          || !window.mediaUploadOutbox.sameOriginEvidence(current.originEvidence, selected.originEvidence)
+          || !(current.blob instanceof Blob) || !current.blob.size) {
+          throw new Error("The held file changed or is unavailable. Nothing was downloaded; review it again.");
+        }
+        return current;
+      };
+      const current = await readSelected();
+      const extension = {
+        "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp",
+        "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
+      }[current.blob.type] || "bin";
+      const url = URL.createObjectURL(current.blob);
+      let downloadStarted = false;
+      try {
+        const safeUrl = escapeAttr(url);
+        const preview = current.kind === "diagram" && ["image/png", "image/jpeg", "image/webp"].includes(current.blob.type)
+          ? `<img src="${safeUrl}" alt="Pending diagram for review">`
+          : current.kind === "clip" && ["video/mp4", "video/webm", "video/quicktime"].includes(current.blob.type)
+            ? `<video controls playsinline preload="metadata" src="${safeUrl}"></video>`
+            : "";
+        const recordedSeason = current.originEvidence.seasonId === null
+          ? "Pre-season" : current.originEvidence.seasonId;
+        const details = [
+          current.label ? `Label: ${escapeHtml(current.label)}` : "",
+          `Recorded target: ${escapeHtml(current.target)}`,
+          `Recorded season: ${escapeHtml(recordedSeason)}`,
+          current.lastError ? `Last upload message: ${escapeHtml(current.lastError)}` : "",
+        ].filter(Boolean).join("\n");
+        const choice = await showChoice(
+          `${details}\n\nReview this file before downloading. The recorded target and season are not proof of ownership. Downloading does not publish or remove the file; a waiting upload may still retry separately. Store the copy securely; it is not a complete backup. Verify the download and keep this device.${preview ? `\n<div class="workspace-media-review-preview">${preview}</div>` : "\nThis file type cannot be previewed here."}`,
+          { title: "Download Held Media", icon: "🛟", option1: "Download file", option2: "Keep on this device" },
+        );
+        if (choice !== "option1") return;
+        assertReviewTeam();
+        const latest = await readSelected();
+        if (latest.blob.size !== current.blob.size || latest.blob.type !== current.blob.type) {
+          throw new Error("The held file changed or is unavailable. Nothing was downloaded; review it again.");
+        }
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `bcoffense-held-${current.kind}-${crypto.randomUUID().slice(0, 8)}.${extension}`;
+        document.body.appendChild(link);
+        try {
+          link.click();
+          downloadStarted = true;
+        } finally { link.remove(); }
+      } finally {
+        if (downloadStarted) setTimeout(() => URL.revokeObjectURL(url), 1000);
+        else URL.revokeObjectURL(url);
+      }
+      showToast("Download started. Verify the file and keep this device.", { type: "info", duration: 7000 });
+    } catch (err) {
+      console.warn("Held media review failed:", err);
+      await showModal(err?.message || "Held media could not be reviewed. Nothing was changed.", {
+        title: "Review Held Media", icon: "⚠️",
+      });
+    }
+  }
+
+  async function applyCloudBackupImmediately(remote, opts = {}) {
+    if (_cloudNeedsSeasonScope(remote) ||
+        (window.workspaceScope?.origin && remote?.seasonOrigin &&
+          !window.workspaceScope.matches(remote.seasonOrigin))) {
+      showToast("A different season is current. This tab's work is preserved; open the new season separately.", {
+        type: "warning", persistent: true, actionLabel: "Open current season", action: "openCurrentSeasonWorkspace",
+      });
+      return false;
+    }
+    let restoreAttempted = false;
+    try {
+      return await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+        const authContext = opts.authContext || getWorkspaceAuthContext();
+        const assertRestoreContext = () => {
+          assertReady();
+          window.workspaceTabCoordinator.assertNoBlockedWorkspaceWrites();
+          if (authContext) assertWorkspaceAuthContext(authContext);
+          if (typeof opts.assertRestoreContext === "function") opts.assertRestoreContext();
+        };
+        assertRestoreContext();
+        const shouldConfirm = opts.confirm !== false;
+        const shouldReload = opts.reload !== false;
+        const shouldNotify = opts.notify !== false;
+        const requestedTargetTab = String(opts.targetTab || "").trim();
+        const targetTab =
+          opts.auto || opts.navigate === false
+            ? ""
+            : requestedTargetTab &&
+              (typeof canAccessTab !== "function" || canAccessTab(requestedTargetTab))
+              ? requestedTargetTab
+              : (typeof canAccessTab !== "function" || canAccessTab("dashboard"))
+                ? "dashboard"
+                : "";
+        // Recovery tooling may read an older retained object. Reapply the same
+        // strict team boundary here (including unattended empty-device recovery)
+        // rather than trusting a historic browser-shaped backup at restore time.
+        const backup = buildCanonicalTeamWorkspace(remote?.backup || {});
+        const summary = getCloudBackupSummary(backup);
+        if (!summary.valid) throw new Error(summary.errors.join(" "));
+        let restoreOnlyKeys;
+        if (opts.restoreOnlyKeys !== undefined) {
+          const storageKeys = new Set(Object.values(STORAGE_KEYS));
+          if (!opts.localRollback || !opts.expectedLocalWorkspace ||
+              typeof opts.assertRestoreContext !== "function" ||
+              !Array.isArray(opts.restoreOnlyKeys) || !opts.restoreOnlyKeys.length ||
+              opts.restoreOnlyKeys.some((key) => !storageKeys.has(key) || !CANONICAL_TEAM_WORKSPACE_KEYS.has(key))) {
+            throw new Error("The recovery field selection is invalid. No restore was attempted.");
+          }
+          restoreOnlyKeys = [...new Set(opts.restoreOnlyKeys)];
+        }
+        if (shouldConfirm) {
+          const pullRisks = getTeamWorkspacePullRisks(remote);
+          const riskLines = pullRisks.risks
+            .slice(0, 6)
+            .map((risk) => `- ${risk.label}: ${risk.detail}`)
+            .join("\n");
+          const overflowLine = pullRisks.risks.length > 6
+            ? `\n- ${pullRisks.risks.length - 6} more local item${pullRisks.risks.length - 6 === 1 ? "" : "s"}`
+            : "";
+          const riskText = pullRisks.hasRisk
+            ? `\n\nLocal work to review before updating:\n${riskLines}${overflowLine}\n\nUpdating anyway will replace this device's local workspace. Publish this device first if those changes should be kept.`
+            : "";
+          const ok = await showConfirm(
+            `Recover this device from the team workspace dated ${formatCloudDate(summary.exportDate)}?\n\nThis refreshes local practice data with the latest published workspace.\n\nItems: ${summary.itemCount}${summary.imageCount ? `\nDiagrams in backup: ${summary.imageCount}` : ""}${riskText}\n\nContinue?`,
+            {
+              title: pullRisks.hasRisk ? "Review Local Work Before Update" : "Update Team Workspace",
+              icon: pullRisks.hasRisk ? "⚠️" : "☁️",
+              confirmText: pullRisks.hasRisk ? "Update Anyway" : "Update Device",
+              danger: pullRisks.hasRisk,
+            },
+          );
+          if (!ok) return false;
+        }
+
+        assertRestoreContext();
+
+        if (typeof window.workspaceSync?.withTeamWorkspaceWriteLock !== "function") {
+          throw new Error("Team update coordination is unavailable. Recovery is paused; keep this device's data.");
+        }
+        return window.workspaceSync.withTeamWorkspaceWriteLock(async () => {
+          assertRestoreContext();
+          // A restore can be interrupted after replacing only part of the local
+          // workspace. Clear its old origin first so partial or rollback data can
+          // never inherit the season of the workspace it replaced.
+          restoreAttempted = true;
+          saveCloudSyncSettingsObject({ workspaceSeasonOrigin: null });
+          if (getCloudSyncSettings().workspaceSeasonOrigin) {
+            throw new Error("This device could not protect its workspace season. No restore was attempted.");
+          }
+          cloudAutoPushSuppress = true;
+          let workspaceRestored = false;
+          try {
+            const canonicalKeys = Array.from(CANONICAL_TEAM_WORKSPACE_KEYS);
+            if (!(await storageManager.restoreAllData(backup, {
+              confirmOverwrite: false,
+              // A normal recovery source is a complete, server-allowlisted team
+              // workspace. Replace only those team fields; drafts, auth, uploads,
+              // browser caches, and player-private data stay local.
+              replaceMissingKeys: opts.replaceMissingKeys === false ? undefined : (restoreOnlyKeys || canonicalKeys),
+              restoreOnlyKeys,
+              expectedLocalWorkspace: opts.expectedLocalWorkspace,
+              assertRestoreContext,
+            }))) {
+              return false;
+            }
+            workspaceRestored = true;
+            assertRestoreContext();
+
+            let restoredImages = 0;
+            let preservedImages = 0;
+            let imageWarning = "";
+            if (Object.prototype.hasOwnProperty.call(backup, "playImages")) {
+              if (window.playImages && typeof window.playImages.importAll === "function") {
+                try {
+                  restoredImages = await window.playImages.importAll(backup.playImages || {}, {
+                    preserveExisting: true,
+                    assertContext: assertRestoreContext,
+                    onPreserved: (count) => { preservedImages = count; },
+                    onProgress: getProgressReporter("Restoring play images"),
+                  });
+                  assertRestoreContext();
+                  if (preservedImages) imageWarning += `\nExisting images kept without comparison: ${preservedImages}.`;
+                } catch (err) {
+                  if (["BC_WORKSPACE_AUTH_CONTEXT_CHANGED", "BC_TAB_LOCK_LOST", "BC_TAB_WRITE_CONFLICT"].includes(err?.code)) throw err;
+                  console.warn("Cloud image import failed:", err);
+                  imageWarning = "\nPlay images could not be restored.";
+                }
+              } else {
+                imageWarning = "\nPlay image storage is not available in this browser.";
+              }
+            }
+
+            assertRestoreContext();
+            if (!opts.localRollback) {
+              saveCloudSyncSettingsObject({
+                lastPullAt: new Date().toISOString(),
+                lastRemoteExportDate: summary.exportDate,
+                lastRemoteUpdatedAt: remote.updatedAt,
+                lastRemoteSize: remote.size,
+                workspaceTeamId: authContext?.teamId || getCurrentWorkspaceSyncTeamId(),
+                workspaceSeasonOrigin: remote.seasonOrigin || null,
+              });
+              saveTeamWorkspacePullSummary({ ...remote, backup, summary }, { restoredImages, imageWarning });
+            }
+            assertRestoreContext();
+            await reloadAppFromStorage(targetTab ? { targetTab } : {});
+            assertRestoreContext();
+            if (targetTab && typeof setWorkspaceSurface === "function") {
+              setWorkspaceSurface("app", { initModules: false });
+            }
+
+            if (shouldReload) {
+              if (opts.auto) {
+                sessionStorage.setItem(
+                  CLOUD_SYNC_AUTO_PULL_APPLIED_KEY,
+                  summary.exportDate || remote.updatedAt || new Date().toISOString(),
+                );
+                return true;
+              }
+              if (shouldNotify) {
+                closeCloudSyncModal();
+                if (typeof showToast === "function" && imageWarning) {
+                  showToast(`Team workspace updated.${imageWarning}`, { type: "warning", duration: 5000 });
+                }
+              }
+              return true;
+            }
+
+            if (shouldNotify) {
+              showToast(
+                `Team workspace updated.${restoredImages ? ` Diagrams restored: ${restoredImages}.` : ""}${imageWarning}`,
+                { type: "success", duration: 4000 },
+              );
+            }
+            return true;
+          } catch (error) {
+            if (!workspaceRestored) throw error;
+            console.error("Team workspace was restored but follow-up processing failed:", error);
+            const failure = new Error(`The workspace was restored on this device, but follow-up processing failed: ${error.message}`);
+            failure.code = error?.code;
+            failure.status = error?.status;
+            failure.cause = error;
+            throw failure;
+          } finally {
+            cloudAutoPushSuppress = false;
+          }
+        });
+      });
+    } catch (error) {
+      if (["BC_TAB_LOCK_LOST", "BC_TAB_WRITE_CONFLICT"].includes(error?.code) && restoreAttempted) {
+        const uncertain = new Error("Recovery may have changed part of this device while workspace coordination was interrupted. Keep this device and review it before trying again.");
+        uncertain.code = error.code;
+        uncertain.cause = error;
+        throw uncertain;
+      }
+      throw error;
     }
   }
 
@@ -2622,9 +4057,17 @@
 
   async function refreshPlayerRelease(opts = {}) {
     try {
-      const fetched = await fetchPlayerRelease({ force: opts.skipIfCurrent === false || opts.force === true });
+      const authContext = getWorkspaceAuthContext();
+      assertPlayerReleaseAuthContext(authContext);
+      const fetched = await fetchPlayerRelease({
+        force: opts.skipIfCurrent === false || opts.force === true,
+        authContext,
+      });
+      assertPlayerReleaseAuthContext(authContext, fetched.release);
       if (fetched.notModified) {
         const state = storageManager.get(STORAGE_KEYS.PLAYER_RELEASE_STATE, {});
+        const playbook = await storageManager.getPlaybook();
+        assertPlayerReleaseAuthContext(authContext);
         const summary = playerReleaseSummary({
           release: {
             teamId: state.teamId || fetched.meta.teamId,
@@ -2633,7 +4076,7 @@
             diagramCount: Number(state.diagramCount || 0),
           },
           scripts: storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, []),
-          playbook: await storageManager.getPlaybook(),
+          playbook,
           media: { diagramMediaIds: [] },
         });
         return { ok: true, status: "current", ...summary, message: "Ready" };
@@ -2642,7 +4085,12 @@
       const summary = playerReleaseSummary(fetched.release);
       const presentationOpen = document.getElementById("playPresentationOverlay")?.classList.contains("is-open");
       if (presentationOpen) {
-        pendingPlayerReleaseApply = { release: fetched.release, etag: fetched.etag, opts: { ...opts } };
+        pendingPlayerReleaseApply = {
+          release: fetched.release,
+          etag: fetched.etag,
+          opts: { ...opts },
+          authContext,
+        };
         tracePlayerRelease("deferred", { revision: summary.revision, reason: "swipe-view-open" });
         document.dispatchEvent(new CustomEvent("player-release-deferred", {
           detail: { revision: summary.revision, updatedAt: summary.updatedAt },
@@ -2655,7 +4103,8 @@
         };
       }
 
-      await applyPlayerRelease(fetched.release, opts);
+      await applyPlayerRelease(fetched.release, opts, authContext);
+      assertPlayerReleaseAuthContext(authContext, fetched.release);
       savePlayerReleaseSessionMeta({
         etag: fetched.etag,
         revision: summary.revision,
@@ -2694,15 +4143,22 @@
       }
       return;
     }
-    if (cloudAutoPushLastError) {
-      const currentContext = getWorkspaceAuthContext();
-      const journalUnavailable = Boolean(
-        currentContext && getPendingWorkspaceSyncLedgerError(currentContext.teamId),
-      );
-      const retrying = !journalUnavailable && cloudAutoPushPending && cloudAutoPushRetryCount <= CLOUD_AUTO_PUSH_MAX_RETRIES;
-      const waitingForService = cloudAutoPushPending && Date.now() < cloudAutoPushServerUnavailableUntil;
-      statusEl.textContent = journalUnavailable
+    const currentContext = getWorkspaceAuthContext();
+    const journalUnavailable = Boolean(
+      currentContext && getPendingWorkspaceSyncLedgerError(currentContext.teamId),
+    );
+    const unjournaled = Boolean(
+      currentContext && pendingWorkspaceSyncUnjournaledErrors.has(currentContext.teamId),
+    );
+    if (cloudAutoPushLastError || journalUnavailable) {
+      const retrying = !cloudAutoPushSeasonConflict && !journalUnavailable && cloudAutoPushPending && cloudAutoPushRetryCount <= CLOUD_AUTO_PUSH_MAX_RETRIES;
+      const waitingForService = !cloudAutoPushSeasonConflict && cloudAutoPushPending && Date.now() < cloudAutoPushServerUnavailableUntil;
+      statusEl.textContent = unjournaled
+        ? "Automatic team sync needs attention — keep this tab open and review local work."
+        : journalUnavailable
         ? "Automatic team sync needs attention — this browser could not protect its local sync receipt."
+        : cloudAutoPushSeasonConflict
+        ? "Workspace conflict — local work needs review."
         : retrying
         ? "Team sync retrying automatically..."
         : waitingForService
@@ -2713,7 +4169,7 @@
         window.setWorkspaceSyncStatus(
           "cloud",
           retrying || waitingForService ? "queued" : "error",
-          { label: journalUnavailable ? "Automatic team sync needs attention" : retrying ? "Team sync retrying automatically" : waitingForService ? "Team service reconnecting — saved on this device" : "Publish needs attention — saved on this device" },
+          { label: unjournaled ? "Local work needs review — keep this tab open" : journalUnavailable ? "Automatic team sync needs attention" : cloudAutoPushSeasonConflict ? "Workspace conflict — local work needs review" : retrying ? "Team sync retrying automatically" : waitingForService ? "Team service reconnecting — saved on this device" : "Publish needs attention — saved on this device" },
         );
       }
       return;
@@ -2780,8 +4236,12 @@
     cloudAutoPushDirtyKeys.add(key);
     cloudAutoPushPending = true;
     const pendingIntent = persistPendingWorkspaceSyncIntent(key, context.user);
+    if (cloudAutoPushSeasonConflict) {
+      renderCloudSyncStatus();
+      return true;
+    }
     const serviceWaitMs = cloudAutoPushServerUnavailableUntil - Date.now();
-    if (serviceWaitMs <= 0) cloudAutoPushLastError = "";
+    if (serviceWaitMs <= 0 && !getPendingWorkspaceSyncLedgerError(context.teamId)) cloudAutoPushLastError = "";
     _cloudQueueJob("cloud", "auto-push", {
       queuedLabel: "Team update queued — saved here, publishing shortly",
       runningLabel: "Publishing team update...",
@@ -2825,11 +4285,31 @@
       `substantial:${String(reason || "update")}`,
     );
     if (!queued) return false;
+    if (cloudAutoPushSeasonConflict) return false;
     const context = cloudAutoPushContext;
     if (!context || !isCloudAutoPushContextActive(context)) return false;
     if (cloudAutoPushCriticalTimer) clearTimeout(cloudAutoPushCriticalTimer);
     if (opts.awaitCompletion === true) {
       cloudAutoPushCriticalTimer = null;
+      const joiningInFlight = Boolean(
+        cloudAutoPushFlushPromise && cloudAutoPushFlushContext?.key === context.key,
+      );
+      if (joiningInFlight) {
+        return (async () => {
+          if (!await flushCloudAutoPush() || !isCloudAutoPushContextActive(context)) return false;
+          try {
+            await waitForPendingWorkspaceSyncLedger(context.teamId);
+          } catch (error) {
+            console.warn("Could not verify the pending team-sync journal after publishing:", error);
+            return false;
+          }
+          if (!isCloudAutoPushContextActive(context)) return false;
+          if (cloudAutoPushPending || getResumablePendingWorkspaceSyncIntent(context.user, context)) {
+            return flushCloudAutoPush();
+          }
+          return true;
+        })();
+      }
       return flushCloudAutoPush();
     }
     cloudAutoPushCriticalTimer = setTimeout(() => {
@@ -2840,9 +4320,8 @@
     return true;
   }
 
-  // A player-visible save can land while a normal coach autosave is already
-  // publishing. Join that canonical commit instead of returning false to the
-  // second caller; both receipts describe the same immutable release.
+  // Concurrent callers share the current canonical commit; a player handoff
+  // that arrived later must also wait for any remaining journal generation.
   function flushCloudAutoPush() {
     const context = getWorkspaceAuthContext();
     if (!context || !activateCloudAutoPushContext(context)) {
@@ -2850,11 +4329,32 @@
       renderCloudSyncStatus();
       return Promise.resolve(false);
     }
+    if (cloudAutoPushSeasonConflict) {
+      renderCloudSyncStatus();
+      return Promise.resolve(false);
+    }
     if (
       cloudAutoPushFlushPromise &&
       cloudAutoPushFlushContext?.key === context.key
     ) return cloudAutoPushFlushPromise;
-    const run = flushCloudAutoPushInternal(context);
+    const run = window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) =>
+      flushCloudAutoPushInternal(context, assertReady)).catch((error) => {
+      if (error?.code === "BC_TAB_LOCK_BUSY") {
+        if (isCloudAutoPushContextActive(context)) cloudAutoPushDeferredContext = context;
+        return false;
+      }
+      if (error?.code === "BC_TAB_LOCK_LOST") {
+        if (isCloudAutoPushContextActive(context)) {
+          cloudAutoPushPending = true;
+          cloudAutoPushLastError = "Team update may have reached the server. Keep this device and review its sync status before retrying.";
+          _cloudFailJob("cloud:auto-push", error, { label: "Team update needs review — saved on this device", retry: null });
+          renderCloudSyncStatus();
+          showToast(cloudAutoPushLastError, { type: "warning", persistent: true });
+        }
+        return false;
+      }
+      throw error;
+    });
     cloudAutoPushFlushPromise = run;
     cloudAutoPushFlushContext = context;
     const clearInFlight = () => {
@@ -2867,7 +4367,7 @@
     return run;
   }
 
-  async function flushCloudAutoPushInternal(context) {
+  async function flushCloudAutoPushInternal(context, assertReady) {
     if (!isCloudAutoPushContextActive(context) || cloudAutoPushSuppress || !canAutoPushCloudBackup()) {
       renderCloudSyncStatus();
       return false;
@@ -2886,6 +4386,7 @@
       console.warn("Automatic team publish is waiting for its durable journal:", ledgerError);
       return false;
     }
+    assertReady();
     if (!isCloudAutoPushContextActive(context)) return false;
     if (!cloudAutoPushPending) {
       renderCloudSyncStatus();
@@ -2911,14 +4412,18 @@
       return false;
     }
     try {
-      await markPendingWorkspaceSyncAttempt(pendingIntentAtFlush, context.user);
+      assertReady();
+      await markPendingWorkspaceSyncAttempt(pendingIntentAtFlush, context.user, assertReady);
     } catch (ledgerError) {
+      assertReady();
+      if (ledgerError?.code === "BC_TAB_LOCK_LOST") throw ledgerError;
       cloudAutoPushPending = true;
       cloudAutoPushLastError = "This browser could not secure the automatic team-sync journal. Your edit is still saved on this device.";
       renderCloudSyncStatus();
       console.warn("Automatic team publish could not mark its durable journal:", ledgerError);
       return false;
     }
+    assertReady();
     if (!isCloudAutoPushContextActive(context)) return false;
     cloudAutoPushSaving = true;
     cloudAutoPushPending = false;
@@ -2945,13 +4450,21 @@
         dirtyKeys: dirtyKeysAtFlush,
         pendingWorkspaceSyncIntent: pendingIntentAtFlush,
       });
+      assertReady();
       if (!isCloudAutoPushContextActive(context) || result?.authContextChanged) return false;
       if (!result) throw new Error("Publish did not complete.");
+      if (cloudAutoPushSeasonConflict) throw workspaceReviewRequiredError();
       const playerRelease = getPlayerReleaseReceipt(result.release);
-      const moreChangesQueued = cloudAutoPushPending;
       try {
-        await clearPendingWorkspaceSyncIntentIfMatching(pendingIntentAtFlush, context.user);
+        assertReady();
+        await clearPendingWorkspaceSyncIntentIfMatching(pendingIntentAtFlush, context.user, () => {
+          assertReady();
+          assertWorkspaceAuthContext(context, { committed: true });
+        });
       } catch (ledgerError) {
+        assertReady();
+        if (!isCloudAutoPushContextActive(context)) return false;
+        if (ledgerError?.code === "BC_TAB_LOCK_LOST") throw ledgerError;
         // The workspace commit is already durable on the server, but do not
         // discard the local intent if its transactional acknowledgement could
         // not be written. A later retry may republish harmlessly; claiming it
@@ -2966,32 +4479,45 @@
         console.warn("Published workspace could not clear pending team-sync journal:", ledgerError);
         return false;
       }
+      assertReady();
       await waitForPendingWorkspaceSyncLedger(context.teamId);
+      assertReady();
       if (!isCloudAutoPushContextActive(context)) return false;
       const remainingIntent = getResumablePendingWorkspaceSyncIntent(context.user, context);
-      const needsFollowUpPublish = Boolean(moreChangesQueued || remainingIntent);
+      if (remainingIntent?.seasonOriginConflict || remainingIntent?.reviewRequired) {
+        throw workspacePendingReviewError(remainingIntent);
+      }
+      if (cloudAutoPushSeasonConflict) throw workspaceReviewRequiredError();
+      const needsFollowUpPublish = Boolean(cloudAutoPushPending || remainingIntent);
       cloudAutoPushLastError = "";
       cloudAutoPushRetryCount = 0;
       cloudAutoPushServerUnavailableUntil = 0;
-      _cloudCompleteJob(cloudJobKey, { label: "Team update published" });
-      if (typeof window.completePlayerPublishJobs === "function") {
-        window.completePlayerPublishJobs({ label: playerRelease.label });
-      }
       if (!needsFollowUpPublish) {
         cloudAutoPushDirtyKeys.clear();
       } else {
-        if (remainingIntent) await hydratePendingWorkspaceSyncIntent(context.user);
+        if (remainingIntent) {
+          await hydratePendingWorkspaceSyncIntent(context.user);
+          assertReady();
+        }
         else cloudAutoPushPending = true;
         cloudAutoPushFirstQueuedAt = remainingIntent
           ? getPendingWorkspaceSyncQueuedAt(remainingIntent)
           : Date.now();
         scheduleCloudAutoPushTimer(CLOUD_AUTO_PUSH_DELAY_MS, context);
       }
+      if (result.publishActivity) recordPublishActivity(result.publishActivity);
+      _cloudCompleteJob(cloudJobKey, { label: "Team update published" });
+      if (!needsFollowUpPublish && typeof window.completePlayerPublishJobs === "function") {
+        window.completePlayerPublishJobs({ label: playerRelease.label });
+      }
       return true;
     } catch (err) {
+      assertReady();
+      if (err?.code === "BC_TAB_LOCK_LOST" || err?.code === "BC_TAB_LOCK_BUSY") throw err;
       if (!isCloudAutoPushContextActive(context) || err?.code === "BC_WORKSPACE_AUTH_CONTEXT_CHANGED") {
         return false;
       }
+
       const leaseBusy = err?.code === "BC_WORKSPACE_LEASE_BUSY";
       const serviceUnavailable = Number(err?.status) === 503;
       cloudAutoPushPending = true;
@@ -3009,6 +4535,22 @@
           TEAM_WORKSPACE_LEASE_RETRY_MS,
           Number(err?.retryAfterMs || 0) || 0,
         )), context);
+      } else if (err?.code === "BC_WORKSPACE_LOCK_UNAVAILABLE") {
+        _cloudFailJob(cloudJobKey, err, { label: "Browser cannot coordinate updates — saved on this device", retry: null });
+        if (typeof window.failPlayerPublishJobs === "function") {
+          window.failPlayerPublishJobs(err, { label: "Browser cannot coordinate updates — saved on this device", retry: null });
+        }
+        showToast(err.message, { type: "warning", persistent: true });
+      } else if (workspaceConflictNeedsReview(err)) {
+        cloudAutoPushSeasonConflict = true;
+        _cloudFailJob(cloudJobKey, err, { label: "Workspace conflict — local work needs review", retry: null });
+        if (typeof window.failPlayerPublishJobs === "function") {
+          window.failPlayerPublishJobs(err, { label: "Workspace conflict — local work needs review", retry: null });
+        }
+        showToast(err.message, {
+          type: "warning", persistent: true,
+          actionLabel: "Review local work", action: "reviewLocalSeasonWork",
+        });
       } else if (serviceUnavailable) {
         // A 503 is a server-side availability signal, not a conflict that a
         // client retry can resolve. Retrying it three times turned one coach
@@ -3064,6 +4606,12 @@
       }
     }
   }
+
+  document.addEventListener("workspace-tab-write-ready", () => {
+    const context = cloudAutoPushDeferredContext;
+    cloudAutoPushDeferredContext = null;
+    if (context && isCloudAutoPushContextActive(context)) flushCloudAutoPush();
+  });
 
   function hasCloudAutoPushWork() {
     const context = getWorkspaceAuthContext();
@@ -3143,14 +4691,33 @@
       const settings = cacheBelongsToAnotherTeam
         ? { ...storedSettings, lastWorkspaceRevision: "" }
         : storedSettings;
-      const remote = await fetchCanonicalWorkspace({
+      let remote = await fetchCanonicalWorkspace({
         allowMissing: true,
         ifNoneMatch: settings.lastWorkspaceRevision || "",
         authContext,
       });
       if (authContext) assertWorkspaceAuthContext(authContext);
       window.workspaceSync?.recordBackgroundRequestSuccess?.("team-workspace-refresh");
-      if (!remote || remote.notModified || !remote.revision || remote.revision === settings.lastWorkspaceRevision) return remote;
+      if (_cloudNeedsSeasonScope(remote)) {
+        showToast("A new season is available. Your work in this tab stays in its original season.", {
+          type: "warning", persistent: true, actionLabel: "Open current season", action: "openCurrentSeasonWorkspace",
+        });
+        return remote;
+      }
+      const needsSeasonRead = remote?.notModified && remote.seasonOrigin && (
+        (settings.workspaceSeasonOrigin &&
+          !workspaceSeasonOriginsMatch(settings.workspaceSeasonOrigin, remote.seasonOrigin)) ||
+        (!settings.workspaceSeasonOrigin && remote.seasonOrigin.seasonId !== null)
+      );
+      if (needsSeasonRead) {
+        remote = await fetchCanonicalWorkspace({ allowMissing: true, authContext });
+        if (authContext) assertWorkspaceAuthContext(authContext);
+      }
+      const seasonChanged = Boolean(settings.workspaceSeasonOrigin && remote?.seasonOrigin &&
+        !workspaceSeasonOriginsMatch(settings.workspaceSeasonOrigin, remote.seasonOrigin));
+      if (!remote || remote.notModified || !remote.revision ||
+          (remote.revision === settings.lastWorkspaceRevision && !seasonChanged &&
+            !(remote.seasonOrigin?.seasonId != null && !settings.workspaceSeasonOrigin))) return remote;
 
       // A browser with no recorded canonical head may be an older offline
       // workspace, not an empty new device. Preserve that cautious first-run
@@ -3158,6 +4725,15 @@
       // replacing substantive untracked coach work in the background.
       const hasLocalWorkspace = await hasSubstantiveLocalTeamData();
       if (authContext) assertWorkspaceAuthContext(authContext);
+      if (!cacheBelongsToAnotherTeam && !settings.workspaceSeasonOrigin &&
+          remote.seasonOrigin?.seasonId != null && hasLocalWorkspace) {
+        console.warn("Team workspace refresh preserved local work with an unverified season.");
+        if (!opts.quiet) showToast("This device has work from an unverified season. Review it before updating.", {
+          type: "warning", persistent: true,
+          actionLabel: "Review local work", action: "reviewLocalSeasonWork",
+        });
+        return remote;
+      }
       if (!cacheBelongsToAnotherTeam && shouldProtectUntrackedLocalWorkspace(settings, hasLocalWorkspace)) {
         saveCloudSyncSettingsObject({
           lastRemoteExportDate: remote.summary?.exportDate || "",
@@ -3304,6 +4880,10 @@
         await resumePendingWorkspaceSync();
         return false;
       }
+      if (_cloudNeedsSeasonScope(remote)) {
+        window.workspaceScope.enter(remote.seasonOrigin);
+        return false;
+      }
 
       // Managed coaches are deliberately read-only. Their browser is a study
       // surface, not an independent team workspace, so always hydrate it from
@@ -3406,10 +4986,16 @@
       if (authContext) assertWorkspaceAuthContext(authContext);
       const hasLocalCoachContent = await hasLocalCoachWorkspaceContent();
       if (authContext) assertWorkspaceAuthContext(authContext);
+      const protectUnknownSeason = Boolean(
+        !cacheBelongsToAnotherTeam && !settings.workspaceSeasonOrigin &&
+        remote.seasonOrigin?.seasonId != null && hasLocalWorkspace,
+      );
       const remoteMatchesKnownRevision = hasKnownCanonicalWorkspaceRevision(settings) &&
-        remote.revision === settings.lastWorkspaceRevision;
+        remote.revision === settings.lastWorkspaceRevision &&
+        !(settings.workspaceSeasonOrigin && remote.seasonOrigin &&
+          !workspaceSeasonOriginsMatch(settings.workspaceSeasonOrigin, remote.seasonOrigin));
 
-      if (remoteMatchesKnownRevision) {
+      if (remoteMatchesKnownRevision && !protectUnknownSeason) {
         // A prior build could record that it had seen the remote workspace
         // without restoring it. Do not let that marker strand an otherwise
         // empty coach device on the upload screen. Revision identity—not a
@@ -3445,7 +5031,7 @@
       // the canonical head. Once a device has a known revision, however, it is
       // a managed team device and should automatically receive the newer team
       // revision instead of remaining stale until an admin opens Recovery.
-      if (!cacheBelongsToAnotherTeam && shouldProtectUntrackedLocalWorkspace(settings, hasLocalWorkspace) && hasLocalCoachContent) {
+      if (protectUnknownSeason || (!cacheBelongsToAnotherTeam && shouldProtectUntrackedLocalWorkspace(settings, hasLocalWorkspace) && hasLocalCoachContent)) {
         saveCloudSyncSettingsObject({
           lastRemoteExportDate: remote.summary.exportDate,
           lastRemoteUpdatedAt: remote.updatedAt,
@@ -3541,6 +5127,7 @@
           </section>
           <section class="cloud-sync-flow-grid" aria-label="Recovery choices">
             <div class="cloud-sync-flow-card"><span>Accidentally restored old work?</span><strong>Review old local drafts</strong><small>See and discard old browser-only drafts. They cannot replace current work.</small><button type="button" class="btn btn-secondary custom-modal-btn" data-action="openRecoveryCenter">Review old drafts</button></div>
+            <div class="cloud-sync-flow-card"><span>A save or tab conflict blocked editor work?</span><strong>Review blocked editor copies</strong><small>Download a device-recorded practice script or wristband copy, or remove it only after matching-file verification. Copies are never restored or published here.</small><button type="button" class="btn btn-secondary custom-modal-btn" data-action="reviewBlockedEditorEvidence">Review blocked copies</button></div>
             <div class="cloud-sync-flow-card"><span>This device is behind?</span><strong>Recover this device</strong><small>Replace this device with the latest published team workspace.</small><button type="button" class="btn btn-secondary custom-modal-btn" data-action="pullCloudBackup" data-cloud-sync-action="pull">Recover this device</button></div>
             <div class="cloud-sync-flow-card"><span>A recovery went wrong?</span><strong>Undo a device recovery</strong><small>Return this device to its protected pre-recovery snapshot.</small><button type="button" class="btn btn-secondary custom-modal-btn" data-action="openStagedRestoreHistory">Undo recovery</button></div>
           </section>
@@ -3584,6 +5171,7 @@
   // disk-backed per-team journal, but invalidate every heap-only timer, dirty
   // set, retry, and in-flight promise so the next account starts clean.
   window.addEventListener("bc-auth-context-changed", () => {
+    pendingPlayerReleaseApply = null;
     resetCloudAutoPushVolatileState({ bumpAuthGeneration: true });
   });
 
@@ -3606,8 +5194,9 @@
     if (!pending) return;
     pendingPlayerReleaseApply = null;
     tracePlayerRelease("deferred-apply", { revision: String(pending.release?.release?.revision || "") });
-    applyPlayerRelease(pending.release, pending.opts)
+    applyPlayerRelease(pending.release, pending.opts, pending.authContext)
       .then(() => {
+        assertPlayerReleaseAuthContext(pending.authContext, pending.release);
         const summary = playerReleaseSummary(pending.release);
         savePlayerReleaseSessionMeta({
           etag: pending.etag,
@@ -3674,7 +5263,112 @@
     e.returnValue = "";
   });
 
+  if (window.mediaUploadOutbox) window.mediaUploadOutbox.createWorkspaceMediaWriteGuard = async (options = {}) => {
+    const context = getWorkspaceAuthContext();
+    const origin = window.mediaUploadOutbox.captureOriginEvidence();
+    const check = async () => {
+      if (!context || !isWorkspaceAuthContextCurrent(context)) {
+        const error = new Error("The team session changed. Keep this media on this device and sign in again.");
+        error.code = "BC_MEDIA_TEAM_CONTEXT_CHANGED";
+        error.status = 409;
+        throw error;
+      }
+      if ((origin && !workspaceSeasonOriginsMatch(origin, window.mediaUploadOutbox.captureOriginEvidence())) ||
+          (options.originEvidence && !workspaceSeasonOriginsMatch(options.originEvidence, origin))) {
+        const error = new Error("This media belongs to a different season. Keep the original file for review.");
+        error.code = "BC_MEDIA_ORIGIN_CHANGED_BEFORE_UPLOAD";
+        error.status = 409;
+        throw error;
+      }
+      if (isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict) {
+        const error = workspaceReviewRequiredError();
+        error.status = 409;
+        throw error;
+      }
+      let intent;
+      try {
+        intent = await waitForPendingWorkspaceSyncLedger(context.teamId);
+      } catch (cause) {
+        const error = new Error("The team-sync journal could not be checked. Keep this media on this device and try again.");
+        error.code = "BC_MEDIA_JOURNAL_UNAVAILABLE";
+        error.status = 503;
+        error.cause = cause;
+        throw error;
+      }
+      if (!isWorkspaceAuthContextCurrent(context)) {
+        const error = new Error("The team session changed. Keep this media on this device and sign in again.");
+        error.code = "BC_MEDIA_TEAM_CONTEXT_CHANGED";
+        error.status = 409;
+        throw error;
+      }
+      if ((isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict) ||
+          intent?.reviewRequired || intent?.seasonOriginConflict) {
+        const error = workspacePendingReviewError(intent);
+        error.status = 409;
+        throw error;
+      }
+    };
+    await check();
+    const headers = { "X-BC-Expected-Team": context.teamId };
+    if (origin?.seasonId && options.target) {
+      await flushCloudAutoPush();
+      await check();
+      const pending = await waitForPendingWorkspaceSyncLedger(context.teamId);
+      if (pending) {
+        const error = new Error("The play or signal is saved on this device. Its workspace must finish publishing before media can upload.");
+        error.code = "BC_MEDIA_JOURNAL_UNAVAILABLE";
+        error.status = 503;
+        throw error;
+      }
+      const settings = getCloudSyncSettings();
+      const remote = await fetchCanonicalWorkspace({ authContext: context, readOnly: true, requireEditor: true,
+        ifNoneMatch: settings.lastWorkspaceRevision ? `"${settings.lastWorkspaceRevision}"` : "" });
+      await check();
+      if (!workspaceSeasonOriginsMatch(origin, remote.seasonOrigin)) {
+        const error = new Error("The published season changed. Keep this media on its original device for review.");
+        error.code = "BC_MEDIA_SEASON_CONFLICT";
+        error.status = 409;
+        throw error;
+      }
+      headers["X-BC-Expected-Actor"] = context.subject;
+      headers["X-BC-Expected-Workspace-Season"] = encodeURIComponent(JSON.stringify(origin.seasonId));
+      headers["X-BC-Expected-Workspace-Revision"] = remote.revision;
+    }
+    return { teamId: context.teamId, check, headers };
+  };
+
+  // This is a local consistency check, not proof of media ownership or a
+  // replacement for a server-side season fence.
+  if (window.mediaUploadOutbox) window.mediaUploadOutbox.checkWorkspaceJournal = async (origin) => {
+    const context = getWorkspaceAuthContext();
+    if (!context || !workspaceSeasonOriginsMatch(origin, normalizeWorkspaceSeasonOrigin(origin)) ||
+        origin.teamId !== context.teamId) return false;
+    if (isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict) return false;
+    const readOrigin = () => {
+      const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {}, { throwOnError: true });
+      return settings?.workspaceTeamId === context.teamId
+        ? normalizeWorkspaceSeasonOrigin(settings.workspaceSeasonOrigin) : null;
+    };
+    if (!workspaceSeasonOriginsMatch(origin, readOrigin())) return false;
+    await waitForPendingWorkspaceSyncLedger(context.teamId);
+    const rawIntent = await storageManager.getPendingWorkspaceSyncLedger(context.teamId);
+    const intent = validateStoredPendingWorkspaceSyncIntent(rawIntent, context.teamId);
+    if (!isWorkspaceAuthContextCurrent(context) || !workspaceSeasonOriginsMatch(origin, readOrigin())) return false;
+    if (isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict) return false;
+    if (rawIntent && (!intent || intent.teamId !== context.teamId)) return false;
+    return !intent || (!intent.seasonOriginConflict && !intent.reviewRequired &&
+      workspaceSeasonOriginsMatch(intent.seasonOrigin, origin));
+  };
+
   window.openCloudSyncModal = openCloudSyncModal;
+  // Settings can open the read-only planner, never the internal transition transport.
+  window.openSeasonSetupPlan = openSeasonSetupPlan;
+  window.createNewSeason = createNewSeason;
+  window.openCurrentSeasonWorkspace = openCurrentSeasonWorkspace;
+  // The sync warning and backup settings route both offer this local-only review.
+  window.reviewLocalSeasonWork = reviewLocalSeasonWork;
+  // Explicit local-only recovery of a selected held media blob.
+  window.reviewHeldLocalMedia = reviewHeldLocalMedia;
   window.closeCloudSyncModal = closeCloudSyncModal;
   window.saveCloudSyncSettings = saveCloudSyncSettings;
   window.testCloudSyncConnection = testCloudSyncConnection;

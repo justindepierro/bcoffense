@@ -102,6 +102,12 @@ function buildScenarioSource(body) {
       });
       return 0;
     }
+    async function normalizeHydratedPlaybook(playbook, context) {
+      if (context?.error) throw new Error(context.error);
+      const candidate = JSON.parse(JSON.stringify(playbook));
+      ensurePlaybookPlayIds(candidate);
+      return candidate;
+    }
     function ensureOpponentIds() { return 0; }
     function invalidatePlaybookRuntimeIndex() { calls.push(["invalidatePlaybookRuntimeIndex"]); }
     function initAllModules() { calls.push(["initAllModules"]); }
@@ -189,7 +195,7 @@ await runScenario(
   `
     const api = globalThis.__startupHarnessApi;
     api.storage[STORAGE_KEYS.LAST_ACTIVE_TAB] = "dashboard";
-    api.restoreStoredPlaybookSession([{ play: "Power" }, { play: "Counter" }]);
+    await api.restoreStoredPlaybookSession([{ play: "Power" }, { play: "Counter" }]);
 
     assert(api.plays.length === 2, "playbook was not restored");
     assert(api.filteredPlays.length === 2, "filtered plays were not hydrated");
@@ -212,7 +218,7 @@ await runScenario(
   `
     const api = globalThis.__startupHarnessApi;
     api.storage[STORAGE_KEYS.LAST_ACTIVE_TAB] = "gameplan";
-    api.restoreStoredPlaybookSession([{ play: "Mesh" }]);
+    await api.restoreStoredPlaybookSession([{ play: "Mesh" }]);
     await api.markAuthReady();
 
     assert(api.currentActiveTab === "gameplan", "game plan tab was not restored after auth");
@@ -227,7 +233,7 @@ await runScenario(
   `
     const api = globalThis.__startupHarnessApi;
     api.storage[STORAGE_KEYS.LAST_ACTIVE_TAB] = "script";
-    api.restoreStoredPlaybookSession([{ play: "Stick" }]);
+    await api.restoreStoredPlaybookSession([{ play: "Stick" }]);
     await api.markAuthReady();
 
     assert(api.currentActiveTab === "dashboard", "inaccessible saved tab did not fall back to default auth tab");
@@ -241,12 +247,29 @@ await runScenario(
   { allowedTabs: ["playbook"], defaultTab: "playbook" },
   `
     const api = globalThis.__startupHarnessApi;
-    api.restoreStoredPlaybookSession([{ play: "Duo" }]);
+    await api.restoreStoredPlaybookSession([{ play: "Duo" }]);
     await api.flushStartup();
 
     assert(api.currentActiveTab === "playbook", "active tab changed unexpectedly");
     assert(api.calls.some((call) => call[0] === "requestRenderPlaybook"), "playbook render was not queued without saved tab");
     assert(api.calls.some((call) => call[0] === "runDraftRestoreCheckForTab" && call[1] === "playbook"), "draft restore check was not run for default tab");
+  `,
+);
+
+await runScenario(
+  "failed normalization does not initialize the workspace",
+  {},
+  `
+    const api = globalThis.__startupHarnessApi;
+    let failure;
+    try {
+      await api.restoreStoredPlaybookSession([{ play: "Duo" }], { error: "normalization failed" });
+    } catch (error) {
+      failure = error;
+    }
+    assert(failure?.message === "normalization failed", "normalization failure was not propagated");
+    assert(api.plays.length === 0, "failed normalization changed the playbook");
+    assert(!api.calls.some((call) => call[0] === "initAllModules"), "modules initialized after normalization failed");
   `,
 );
 

@@ -659,6 +659,7 @@ function showPrompt(message, defaultValue = "", opts = {}) {
  */
 function showChoice(message, opts = {}) {
   return new Promise((resolve) => {
+    if (opts.signal?.aborted) return resolve(null);
     const previouslyFocused = document.activeElement;
     const title = opts.title || "Choose";
     const icon = opts.icon || "🔀";
@@ -707,28 +708,42 @@ function showChoice(message, opts = {}) {
         </div>
       </div>
     `;
+    if (opts.form) {
+      overlay.querySelector(".custom-modal-body").append(opts.form);
+      overlay.querySelector(".custom-modal").classList.add("custom-modal-wide");
+    }
     document.body.appendChild(overlay);
     _openCustomModalLayer(overlay, `custom-modal-${mid}`);
     requestAnimationFrame(() => overlay.classList.add("visible"));
 
     const firstBtn = overlay.querySelector("[data-choice-value]");
-    if (firstBtn) firstBtn.focus();
+    const firstInput = opts.form?.querySelector("input:not(:disabled)");
+    (firstInput || firstBtn)?.focus();
 
+    let closed = false;
+    const abort = () => close(null);
     function close(val) {
+      if (closed) return;
+      closed = true;
+      opts.signal?.removeEventListener("abort", abort);
       _closeCustomModalLayer(overlay);
       overlay.classList.remove("visible");
-      setTimeout(() => {
+      function finishClose() {
         overlay.remove();
-        if (previouslyFocused && previouslyFocused.focus)
+        if (document.activeElement === document.body && previouslyFocused?.isConnected)
           previouslyFocused.focus();
-      }, 200);
+      }
+      if (opts.signal?.aborted) finishClose();
+      else setTimeout(finishClose, 200);
       resolve(val === "__cancel__" ? null : val);
     }
+    opts.signal?.addEventListener("abort", abort, { once: true });
 
     // Attach click handlers to all choice buttons
     overlay.querySelectorAll("[data-choice-value]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const val = btn.getAttribute("data-choice-value");
+        if (opts.form && val !== "cancel" && val !== "__cancel__" && !opts.form.reportValidity()) return;
         close(val);
       });
     });
@@ -1798,6 +1813,36 @@ function getPlayFilterVariants(play) {
 
 function ensurePlaybookPlayIds(list) {
   if (!Array.isArray(list)) return 0;
+  const rejectIsolatedConflict = () => {
+    const error = new Error("An isolated season play has conflicting identity data. Preserve this device and use recovery tools.");
+    error.code = "BC_SEASON_PLAY_IDENTITY_CONFLICT";
+    throw error;
+  };
+  const isolatedMediaOwners = new Map();
+  const isolatedIdOwners = new Map();
+  list.forEach((play, index) => {
+    if (!play || play.seasonMediaIsolated !== true) return;
+    const id = play.id == null ? "" : String(play.id).trim();
+    const mediaId = play.mediaId == null ? "" : String(play.mediaId).trim();
+    if ((id && isolatedIdOwners.has(id)) || (mediaId && isolatedMediaOwners.has(mediaId))) {
+      rejectIsolatedConflict();
+    }
+    if (id) isolatedIdOwners.set(id, index);
+    if (mediaId) isolatedMediaOwners.set(mediaId, index);
+  });
+  list.forEach((play, index) => {
+    if (!play || typeof play !== "object") return;
+    const refs = [play.id, play.playbookId, play.sourcePlayId, play.originalPlayId, getPlayMediaId(play)];
+    if (refs.some((value) => {
+        const key = value == null ? "" : String(value).trim();
+        return key && (
+          (isolatedMediaOwners.has(key) && isolatedMediaOwners.get(key) !== index) ||
+          (isolatedIdOwners.has(key) && isolatedIdOwners.get(key) !== index)
+        );
+      })) {
+      rejectIsolatedConflict();
+    }
+  });
   const used = new Set();
   let changed = 0;
   list.forEach((play) => {
@@ -1809,7 +1854,7 @@ function ensurePlaybookPlayIds(list) {
       return;
     }
     let next = createPlayId();
-    while (used.has(next)) next = createPlayId();
+    while (used.has(next) || isolatedMediaOwners.has(next)) next = createPlayId();
     play.id = next;
     used.add(next);
     if (!play.createdAt) play.createdAt = Date.now();
@@ -1821,6 +1866,10 @@ function ensurePlaybookPlayIds(list) {
     const fallbackSourceId = String(play.id || sourceId || "").trim();
     const expectedMediaId = fallbackSourceId ? `play:${fallbackSourceId}` : "";
     const currentMediaId = play.mediaId == null ? "" : String(play.mediaId).trim();
+    if (!currentMediaId && play.seasonMediaIsolated === true) {
+      console.error("An isolated season play is missing its media ID; media lookup remains disabled.");
+      return;
+    }
     if (!currentMediaId && expectedMediaId) {
       play.mediaId = expectedMediaId;
       changed += 1;
@@ -1836,6 +1885,7 @@ function ensurePlaybookPlayIds(list) {
   list.forEach((play) => {
     if (!play || typeof play !== "object") return;
     const currentMediaId = play.mediaId == null ? "" : String(play.mediaId).trim();
+    if (!currentMediaId && play.seasonMediaIsolated === true) return;
     if (currentMediaId && !mediaOwners.has(currentMediaId)) {
       mediaOwners.add(currentMediaId);
       return;
@@ -1844,7 +1894,7 @@ function ensurePlaybookPlayIds(list) {
     if (!uniqueId) return;
     let replacement = `play:${uniqueId}`;
     let suffix = 2;
-    while (mediaOwners.has(replacement)) {
+    while (mediaOwners.has(replacement) || isolatedMediaOwners.has(replacement)) {
       replacement = `play:${uniqueId}:${suffix}`;
       suffix += 1;
     }
@@ -1859,6 +1909,9 @@ function ensurePlaybookPlayIds(list) {
 
 function getStablePlaySourceId(play) {
   if (!play || typeof play !== "object") return "";
+  if (play.seasonMediaIsolated === true) {
+    return play.mediaId == null ? "" : String(play.mediaId).trim();
+  }
   return [
     play.playbookId,
     play.sourcePlayId,
@@ -1875,6 +1928,7 @@ function getPlayMediaId(play) {
   if (!play || typeof play !== "object") return "";
   const existing = play.mediaId == null ? "" : String(play.mediaId).trim();
   if (existing) return existing;
+  if (play.seasonMediaIsolated === true) return "";
   const sourceId = getStablePlaySourceId(play);
   return sourceId ? `play:${sourceId}` : "";
 }
@@ -1887,9 +1941,12 @@ function getPlayMediaId(play) {
 // with the same call/formation as equal and misses renamed copies.
 function samePlayRef(a, b) {
   if (!a || !b) return false;
+  if (a === b) return true;
+  if ((a.seasonMediaIsolated === true) !== (b.seasonMediaIsolated === true)) return false;
   const idA = getStablePlaySourceId(a);
   const idB = getStablePlaySourceId(b);
   if (idA && idB) return idA === idB;
+  if (a.seasonMediaIsolated === true || b.seasonMediaIsolated === true) return false;
   return playsMatch(a, b);
 }
 
@@ -1908,6 +1965,20 @@ function copyPlayWithSourceIdentity(play, overrides = {}) {
     play.sourceGamePlanKey || getPlayIdentityKey(play, "gameplan", { trim: false });
   const copy = { ...play, ...overrides };
   const mediaId = getPlayMediaId(play);
+  if (play.seasonMediaIsolated === true) {
+    copy.seasonMediaIsolated = true;
+    if (mediaId) {
+      copy.mediaId = mediaId;
+      copy.playbookId = mediaId;
+      copy.sourcePlayId = mediaId;
+      copy.originalPlayId = mediaId;
+    } else {
+      delete copy.mediaId;
+      delete copy.playbookId;
+      delete copy.sourcePlayId;
+      delete copy.originalPlayId;
+    }
+  }
   if (sourceId) {
     copy.playbookId = sourceId;
     if (!copy.sourcePlayId) copy.sourcePlayId = sourceId;
@@ -1928,7 +1999,11 @@ function findPlaybookSourceForPlay(play, list) {
       : [];
   if (!sourceId || !sourceList.length) return null;
 
-  return sourceList.find((candidate) => candidate && String(candidate.id || "").trim() === sourceId) || null;
+  return sourceList.find((candidate) =>
+    candidate &&
+    (candidate.seasonMediaIsolated === true) === (play.seasonMediaIsolated === true) &&
+    String(candidate.id || "").trim() === sourceId,
+  ) || null;
 }
 
 function getPlaySourceStatus(play, list) {
@@ -2141,14 +2216,13 @@ function playsMatch(p1, p2) {
 }
 
 /**
- * Build an O(1) membership matcher equivalent to
- * `arr.some((a) => samePlayRef(a, play))`, for use in render hot paths that
- * would otherwise be O(rows × arr).
+ * Build an O(1) membership matcher for render hot paths that would otherwise
+ * be O(rows × arr).
  *
  * A play matches if it shares a canonical stable id with any indexed play, OR
  * (for legacy/manual copies without ids) if it matches under any of the five
- * pure playsMatch key strategies. Precomputing one Set per strategy plus a
- * stable-id Set makes each membership test O(1) and equivalent to samePlayRef.
+ * pure playsMatch key strategies. Isolated season plays never use content
+ * matching, even when the other play has no stable ID.
  * Empty keys/ids are never indexed, so empty never matches empty.
  *
  * @param {Array} arr - Plays to index (falsy entries skipped, like playsMatch).
@@ -2156,6 +2230,8 @@ function playsMatch(p1, p2) {
  */
 function buildPlaysMatchLookup(arr) {
   const stableIds = new Set();
+  const isolatedIds = new Set();
+  const isolatedRefs = new WeakSet();
   const coreId = new Set();
   const nameId = new Set();
   const nameIdCI = new Set();
@@ -2164,7 +2240,11 @@ function buildPlaysMatchLookup(arr) {
   (Array.isArray(arr) ? arr : []).forEach((p) => {
     if (!p) return;
     const stableId = getStablePlaySourceId(p);
-    if (stableId) stableIds.add(stableId);
+    if (stableId) (p.seasonMediaIsolated === true ? isolatedIds : stableIds).add(stableId);
+    if (p.seasonMediaIsolated === true) {
+      isolatedRefs.add(p);
+      return;
+    }
     coreId.add(getPlayIdentityKey(p, "core", { trim: false }));
     nameId.add(getPlayIdentityKey(p, "name", { trim: false }));
     nameIdCI.add(getPlayIdentityKey(p, "name", { normalizeCase: true }));
@@ -2174,7 +2254,8 @@ function buildPlaysMatchLookup(arr) {
   return function playMatchesIndexed(play) {
     if (!play) return false;
     const stableId = getStablePlaySourceId(play);
-    if (stableId && stableIds.has(stableId)) return true;
+    if (stableId && (play.seasonMediaIsolated === true ? isolatedIds : stableIds).has(stableId)) return true;
+    if (play.seasonMediaIsolated === true) return isolatedRefs.has(play);
     return (
       coreId.has(getPlayIdentityKey(play, "core", { trim: false })) ||
       nameId.has(getPlayIdentityKey(play, "name", { trim: false })) ||

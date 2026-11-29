@@ -643,7 +643,7 @@ async function loadGamePlanBoxIntoScript(boxId) {
 }
 
 async function compareScripts() {
-  const savedScripts = getSavedScripts();
+  const savedScripts = getSavedScripts({ repair: false });
 
   if (savedScripts.length < 2) {
     await showModal("Need at least 2 saved scripts to compare.", {
@@ -722,7 +722,7 @@ async function compareScripts() {
 }
 
 async function mergeFromScript() {
-  const savedScripts = getSavedScripts();
+  const savedScripts = getSavedScripts({ repair: false });
 
   if (savedScripts.length === 0) {
     await showModal("No saved scripts to merge from.", {

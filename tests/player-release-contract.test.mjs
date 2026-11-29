@@ -5,6 +5,7 @@ import {
   releaseAllowsDiagram,
 } from "../functions/_lib/player-release.js";
 import { readFile } from "node:fs/promises";
+import strictAssert from "node:assert/strict";
 
 const playerReleaseRoute = await readFile(new URL("../functions/player/release.js", import.meta.url), "utf8");
 
@@ -190,6 +191,31 @@ assert(!JSON.stringify(release).includes("never-release-this"), "does not pass a
 assert(release.playbook[0].notes === undefined, "does not expose generic coach notes");
 const missingVariant = projectPlayerPlay({ ...visiblePlay, scriptPersonnelVariantId: "missing-variant" });
 assert(missingVariant?.personnel === "10" && missingVariant?.personnelVariantId === "base", "an invalid selected variant safely falls back to the base play");
+const isolatedPlay = play({ id: "season-play-new", mediaId: "season-play-new", seasonMediaIsolated: true });
+const isolatedRelease = await buildPlayerRelease({
+  playbook: JSON.stringify([visiblePlay, isolatedPlay]),
+  savedScripts: JSON.stringify([{
+    id: "season-script", name: "Season", playerVisible: true,
+    plays: [{ ...isolatedPlay, id: "script-row", playbookId: visiblePlay.id }],
+  }]),
+}, { teamId: "team-1" });
+const isolatedRow = isolatedRelease.scripts[0].plays[0];
+assert(isolatedRow?.seasonMediaIsolated === true && isolatedRow.mediaId === isolatedPlay.mediaId,
+  "isolated script rows retain their own canonical media instead of an obsolete source reference");
+assert(!projectPlayerPlay({ ...isolatedPlay, mediaId: "" }).mediaId,
+  "an isolated play missing its media ID does not acquire an inferred fallback");
+for (const [source, row] of [
+  [visiblePlay, { ...isolatedPlay, mediaId: visiblePlay.mediaId }],
+  [visiblePlay, { ...isolatedPlay, mediaId: visiblePlay.id }],
+  [isolatedPlay, { ...visiblePlay, id: "script-row", playbookId: isolatedPlay.mediaId }],
+  [isolatedPlay, { ...visiblePlay, id: "script-row", mediaId: isolatedPlay.mediaId }],
+]) {
+  await strictAssert.rejects(() => buildPlayerRelease({
+    playbook: JSON.stringify([source]),
+    savedScripts: JSON.stringify([{ id: "collision", name: "Collision", playerVisible: true, plays: [row] }]),
+  }, { teamId: "team-1" }), /season play conflicts/i,
+  "release rejects cross-season source and media collisions rather than exposing the wrong media");
+}
 assert(releaseAllowsDiagram(release, "play:visible"), "allows an exact released diagram ID");
 assert(!releaseAllowsDiagram(release, "play:hidden"), "rejects a hidden diagram ID");
 assert(releaseAllowsClip(release, "play:script-only"), "allows canonical permanent play-video IDs");

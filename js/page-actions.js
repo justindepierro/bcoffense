@@ -599,7 +599,7 @@ function openScriptLoadView() {
   if (titleEl) titleEl.textContent = "Load practice script";
 
   const scripts =
-    typeof getSavedScripts === "function" ? getSavedScripts() : [];
+    typeof getSavedScripts === "function" ? getSavedScripts({ repair: false }) : [];
 
   let html =
     '<div class="page-actions-load-view"><button type="button" class="page-actions-back" data-action="pageActionsBack">← Back</button>';

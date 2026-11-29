@@ -211,7 +211,7 @@ function _getQuizPositionForItem(item) {
 }
 
 function _getPlayerQuizScriptOptions() {
-  const savedScripts = typeof getSavedScripts === "function" ? getSavedScripts() : [];
+  const savedScripts = typeof getSavedScripts === "function" ? getSavedScripts({ repair: false }) : [];
   return (Array.isArray(savedScripts) ? savedScripts : [])
     .filter((savedScript) => savedScript && savedScript.id)
     .map((savedScript) => {
@@ -246,7 +246,7 @@ function _getPlayerQuizScriptOptions() {
 
 function _getPlayerQuizSelectedScriptRecord() {
   const id = String(_playerQuizSelectedScriptId || "");
-  const savedScripts = typeof getSavedScripts === "function" ? getSavedScripts() : [];
+  const savedScripts = typeof getSavedScripts === "function" ? getSavedScripts({ repair: false }) : [];
   return (Array.isArray(savedScripts) ? savedScripts : []).find((savedScript) => String(savedScript?.id || "") === id) || null;
 }
 

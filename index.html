@@ -40,25 +40,25 @@
     href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Oswald:wght@500;600;700&display=swap"
     rel="stylesheet" />
   <!-- Modular CSS: base → layout → components → features → print → responsive -->
-  <link rel="stylesheet" href="css/base.css?v=1724" />
-  <link rel="stylesheet" href="css/layout.css?v=1724" />
-  <link rel="stylesheet" href="css/components.css?v=1724" />
-  <link rel="stylesheet" href="css/playbook.css?v=1724" />
-  <link rel="stylesheet" href="css/discussion.css?v=1724" />
-  <link rel="stylesheet" href="css/signals.css?v=1724" />
-  <link rel="stylesheet" href="css/script.css?v=1724" />
-  <link rel="stylesheet" href="css/script-quiz.css?v=1724" />
-  <link rel="stylesheet" href="css/play-presentation.css?v=1724" />
-  <link rel="stylesheet" href="css/wristband.css?v=1724" />
-  <link rel="stylesheet" href="css/callsheet.css?v=1724" />
-  <link rel="stylesheet" href="css/tendencies.css?v=1724" />
-  <link rel="stylesheet" href="css/offense-builder.css?v=1724" />
-  <link rel="stylesheet" href="css/dashboard.css?v=1724" />
-  <link rel="stylesheet" href="css/gameplan.css?v=1724" />
-  <link rel="stylesheet" href="css/installation.css?v=1724" />
-  <link rel="stylesheet" href="css/identity.css?v=1724" />
-  <link rel="stylesheet" href="css/print.css?v=1724" />
-  <link rel="stylesheet" href="css/responsive.css?v=1724" />
+  <link rel="stylesheet" href="css/base.css?v=1883" />
+  <link rel="stylesheet" href="css/layout.css?v=1883" />
+  <link rel="stylesheet" href="css/components.css?v=1883" />
+  <link rel="stylesheet" href="css/playbook.css?v=1883" />
+  <link rel="stylesheet" href="css/discussion.css?v=1883" />
+  <link rel="stylesheet" href="css/signals.css?v=1883" />
+  <link rel="stylesheet" href="css/script.css?v=1883" />
+  <link rel="stylesheet" href="css/script-quiz.css?v=1883" />
+  <link rel="stylesheet" href="css/play-presentation.css?v=1883" />
+  <link rel="stylesheet" href="css/wristband.css?v=1883" />
+  <link rel="stylesheet" href="css/callsheet.css?v=1883" />
+  <link rel="stylesheet" href="css/tendencies.css?v=1883" />
+  <link rel="stylesheet" href="css/offense-builder.css?v=1883" />
+  <link rel="stylesheet" href="css/dashboard.css?v=1883" />
+  <link rel="stylesheet" href="css/gameplan.css?v=1883" />
+  <link rel="stylesheet" href="css/installation.css?v=1883" />
+  <link rel="stylesheet" href="css/identity.css?v=1883" />
+  <link rel="stylesheet" href="css/print.css?v=1883" />
+  <link rel="stylesheet" href="css/responsive.css?v=1883" />
 </head>
 
 <body class="app-booting">
@@ -297,6 +297,12 @@
               <button class="btn btn-secondary" data-action="exportBackup" data-testid="export-backup">
                 ⬇️ Export Backup
               </button>
+              <button class="btn btn-secondary" data-action="reviewLocalSeasonWork">
+                Review local work
+              </button>
+              <button class="btn btn-secondary" data-action="reviewHeldLocalMedia">
+                Review held media
+              </button>
               <input type="file" id="backupFile" accept=".json" data-onchange="importBackup" data-pass="event"
                 class="hidden" />
               <button class="btn btn-secondary" data-action="triggerClick" data-target="backupFile">
@@ -305,6 +311,42 @@
             </div>
             <p id="cloudSyncStatus" class="cloud-sync-status cloud-sync-status-muted">Not connected</p>
             <p>Backup includes your roster, personnel packages, sub packages, package-specific slot labels, depth charts, and other saved team settings.</p>
+          </section>
+          <section class="backup-section" data-auth-player-hide="true" aria-labelledby="seasonSetupTitle">
+            <h3 id="seasonSetupTitle">Seasons &amp; playbook carryover</h3>
+            <p>Create an empty season with selected returning roster players, then import selected plays from an archive. Old media and saved device work are retained; media is not automatically reattached.</p>
+            <div class="backup-buttons">
+              <button class="btn btn-primary" data-action="createNewSeason" data-auth-admin-only="true">Create new season</button>
+              <button class="btn btn-secondary" data-action="openSeasonSetupPlan" data-auth-admin-only="true">Plan without changing data</button>
+              <input type="file" id="pbSeasonPlanFile" accept=".json,application/json" class="hidden"
+                aria-label="Open season plan file" data-onchange="openSeasonSetupPlan" data-pass="event" />
+              <button class="btn btn-secondary" data-action="triggerClick" data-target="pbSeasonPlanFile" data-auth-admin-only="true">Reopen saved plan</button>
+              <button class="btn btn-secondary" data-action="reviewArchivedSeasonPlays">Review archived plays</button>
+              <button class="btn btn-secondary" data-action="importArchivedSeasonPlays">Import previous plays</button>
+              <button class="btn btn-secondary" data-action="previewArchivedSeasonImport">Preview season import (read-only)</button>
+              <button class="btn btn-secondary" data-action="reviewArchivedSeasonDiagram">Review archived diagrams</button>
+              <button class="btn btn-secondary" data-action="reviewArchivedSeasonVideo">Review archived videos</button>
+            </div>
+            <span id="pbSeasonPlanStatus" role="status"></span>
+            <template id="pbSeasonPlanForm">
+              <form class="pb-season-plan">
+                <label data-season-archive-label>Name for the season being archived
+                  <input name="previousSeasonName" required pattern=".*\S.*" maxlength="200" autocomplete="off" />
+                </label>
+                <label>New season name
+                  <input name="nextSeasonName" required pattern=".*\S.*" maxlength="200" autocomplete="off" />
+                </label>
+                <fieldset name="roster"><legend>Returning players</legend></fieldset>
+                <fieldset name="plays"><legend>Plays to bring back after the reset</legend></fieldset>
+              </form>
+            </template>
+            <template id="pbSeasonPlanSelection">
+              <input type="search" placeholder="Filter this list" aria-label="Filter this list" />
+              <label><input type="checkbox" data-season-matches /> Select all matching</label>
+              <div class="pb-season-plan-list"></div>
+              <select aria-label="Results page"></select>
+              <small role="status"></small>
+            </template>
           </section>
           <section class="backup-section" data-auth-admin-only="true">
             <h3>🛟 Admin tools &amp; recovery</h3>
@@ -1417,7 +1459,9 @@
           </div>
         </div>
         <div class="pb-sanitize-list" id="playbookSanitizeBody"></div>
+        <p id="playbookSanitizeSaveNotice" class="hint" role="status" hidden></p>
         <div class="custom-modal-actions">
+          <button class="btn btn-secondary" id="playbookSanitizeReviewDownload" data-action="_sanitizeDownloadReview" hidden>Download Review</button>
           <button class="btn btn-primary" data-action="closePlaybookSanitize">Done</button>
         </div>
       </div>
@@ -1435,7 +1479,7 @@
           <div class="script-title-group page-header-field">
             <label class="script-label" for="scriptName">Practice Title</label>
             <input type="text" id="scriptName" class="script-name-input" value="Practice Script"
-              placeholder="e.g., Tuesday Team Install" />
+              placeholder="e.g., Tuesday Team Install" data-oninput="markScriptDirty;scheduleScriptAutosave" />
             <span id="scriptOpponentBadge" class="script-opp-badge" hidden></span>
             <!-- #137: GP sync status badge -->
             <span id="scriptGpSyncBadge" class="script-gp-sync-badge hidden"
@@ -1446,7 +1490,9 @@
           </div>
           <div class="script-date-group page-header-field">
             <label class="script-label" for="scriptDate">Date</label>
-            <input type="date" id="scriptDate" class="script-date-input" />
+            <input type="date" id="scriptDate" class="script-date-input"
+              data-oninput="markScriptDirty;scheduleScriptAutosave"
+              data-onchange="markScriptDirty;scheduleScriptAutosave" />
           </div>
         </div>
         <div class="script-workbench-controls toolbar-surface toolbar-surface--compact coach-grid-command-strip" data-auth-player-hide="true">
@@ -4491,130 +4537,133 @@
   </div>
 
   <!-- JavaScript Files -->
-  <script defer src="js/utils.js?v=1724"></script>
-  <script defer src="js/app-diagnostics.js?v=1724"></script>
-  <script defer src="js/perf-monitor.js?v=1724"></script>
-  <script defer src="js/feature-loader.js?v=1724"></script>
-  <script defer src="js/startup-orchestrator.js?v=1724"></script>
-  <script defer src="js/history.js?v=1724"></script>
-  <script defer src="js/dom-helpers.js?v=1724"></script>
-  <script defer src="js/lz-string.min.js?v=1724"></script>
-  <script defer src="js/storage.js?v=1724"></script>
-  <script defer src="js/storage-ui.js?v=1724"></script>
-  <script defer src="js/workspace-sync.js?v=1724"></script>
-  <script defer src="js/media-upload-outbox.js?v=1724"></script>
-  <script defer src="js/play-images.js?v=1724"></script>
-  <script defer src="js/cloud-sync.js?v=1724"></script>
-  <script defer src="js/staged-restore.js?v=1724"></script>
-  <script defer src="js/auth.js?v=1724"></script>
-  <script defer src="js/play-clips.js?v=1724"></script>
-  <script defer src="js/signals.js?v=1724"></script>
-  <script defer src="js/vision.js?v=1724"></script>
-  <script defer src="js/team-settings.js?v=1724"></script>
-  <script defer src="js/players-admin.js?v=1724"></script>
-  <script defer src="js/coach-access.js?v=1724"></script>
-  <script defer src="js/discussion-outbox.js?v=1724"></script>
-  <script defer src="js/play-discussion.js?v=1724"></script>
-  <script defer src="js/discussion-media.js?v=1724"></script>
-  <script defer src="js/playbook.js?v=1724"></script>
-  <script defer src="js/playbook-collections.js?v=1724"></script>
-  <script defer src="js/playbook-editor.js?v=1724"></script>
-  <script defer src="js/playbook-import.js?v=1724"></script>
-  <script defer src="js/playbook-export.js?v=1724"></script>
-  <script defer src="js/playbook-chrome.js?v=1724"></script>
-  <script defer src="js/playbook-state.js?v=1724"></script>
-  <script defer src="js/playbook-filters.js?v=1724"></script>
-  <script defer src="js/playbook-navigation.js?v=1724"></script>
-  <script defer src="js/playbook-actions.js?v=1724"></script>
-  <script defer src="js/playbook-render.js?v=1724"></script>
-  <script defer src="js/script-state.js?v=1724"></script>
-  <script defer src="js/script-shared.js?v=1724"></script>
-  <script defer src="js/script-players.js?v=1724"></script>
-  <script defer src="js/script-display-options.js?v=1724"></script>
-  <script defer src="js/play-readiness.js?v=1724"></script>
-  <script defer src="js/script-add.js?v=1724"></script>
-  <script defer src="js/script-sort.js?v=1724"></script>
-  <script defer src="js/script-export.js?v=1724"></script>
-  <script defer src="js/script-available.js?v=1724"></script>
-  <script defer src="js/script-selection.js?v=1724"></script>
-  <script defer src="js/script-timeline.js?v=1724"></script>
-  <script defer src="js/script-render.js?v=1724"></script>
-  <script defer src="js/script-health.js?v=1724"></script>
-  <script defer src="js/script-periods.js?v=1724"></script>
-  <script defer src="js/script-period-sync.js?v=1724"></script>
-  <script defer src="js/script-smart.js?v=1724"></script>
-  <script defer src="js/script-storage.js?v=1724"></script>
-  <script defer src="js/script-player.js?v=1724"></script>
-  <script defer src="js/script-integrations.js?v=1724"></script>
-  <script defer src="js/play-presentation.js?v=1724"></script>
-  <script defer src="js/wristband.js?v=1724"></script>
-  <script defer src="js/wristband-library.js?v=1724"></script>
-  <script defer src="js/wristband-render.js?v=1724"></script>
-  <script defer src="js/wristband-cards.js?v=1724"></script>
-  <script defer src="js/wristband-export.js?v=1724"></script>
-  <script defer src="js/wristband-chrome.js?v=1724"></script>
-  <script defer src="js/wristband-logo.js?v=1724"></script>
-  <script defer src="js/wristband-search.js?v=1724"></script>
-  <script defer src="js/wristband-modals.js?v=1724"></script>
-  <script defer src="js/wristband-cell-popup.js?v=1724"></script>
-  <script defer src="js/wristband-cell-actions.js?v=1724"></script>
-  <script defer src="js/wristband-sort.js?v=1724"></script>
-  <script defer src="js/wristband-storage.js?v=1724"></script>
-  <script defer src="js/wristband-runtime.js?v=1724"></script>
-  <script defer src="js/callsheet-render.js?v=1724"></script>
-  <script defer src="js/callsheet.js?v=1724"></script>
-  <script defer src="js/callsheet-print.js?v=1724"></script>
-  <script defer src="js/callsheet-sort.js?v=1724"></script>
-  <script defer src="js/callsheet-filters.js?v=1724"></script>
-  <script defer src="js/callsheet-smart.js?v=1724"></script>
-  <script defer src="js/callsheet-export.js?v=1724"></script>
-  <script defer src="js/callsheet-display.js?v=1724"></script>
-  <script defer src="js/callsheet-categories.js?v=1724"></script>
-  <script defer src="js/callsheet-metadata.js?v=1724"></script>
-  <script defer src="js/callsheet-layout.js?v=1724"></script>
-  <script defer src="js/callsheet-templates.js?v=1724"></script>
-  <script defer src="js/callsheet-picker-runtime.js?v=1724"></script>
-  <script defer src="js/callsheet-index-cards.js?v=1724"></script>
-  <script defer src="js/callsheet-gameplan-drawer.js?v=1724"></script>
-  <script defer src="js/constraints.js?v=1724"></script>
-  <script defer src="js/constraints-ui.js?v=1724"></script>
-  <script defer src="js/script-vision.js?v=1724"></script>
-  <script defer src="js/tendencies-render.js?v=1724"></script>
-  <script defer src="js/tendencies.js?v=1724"></script>
-  <script defer src="js/tendencies-print.js?v=1724"></script>
-  <script defer src="js/installation-render.js?v=1724"></script>
-  <script defer src="js/installation.js?v=1724"></script>
-  <script defer src="js/installation-print.js?v=1724"></script>
-  <script defer src="js/identity.js?v=1724"></script>
-  <script defer src="js/offensebuilder.js?v=1724"></script>
-  <script defer src="js/help.js?v=1724"></script>
-  <script defer src="js/dashboard-render.js?v=1724"></script>
-  <script defer src="js/dashboard.js?v=1724"></script>
-  <script defer src="js/gameplan.js?v=1724"></script>
-  <script defer src="js/gameplan-render.js?v=1724"></script>
-  <script defer src="js/gameplan-dnd.js?v=1724"></script>
-  <script defer src="js/gameplan-actions.js?v=1724"></script>
-  <script defer src="js/gameplan-smart.js?v=1724"></script>
-  <script defer src="js/gameplan-health.js?v=1724"></script>
-  <script defer src="js/gameplan-index-cards.js?v=1724"></script>
-  <script defer src="js/gameplan-integrations.js?v=1724"></script>
-  <script defer src="js/gameplan-snapshots.js?v=1724"></script>
-  <script defer src="js/script-events.js?v=1724"></script>
-  <script defer src="js/anchored-menu.js?v=1724"></script>
-  <script defer src="js/app-events.js?v=1724"></script>
-  <script defer src="js/app-command.js?v=1724"></script>
-  <script defer src="js/page-actions.js?v=1724"></script>
-  <script defer src="js/app-notifications.js?v=1724"></script>
-  <script defer src="js/push-notifications.js?v=1724"></script>
-  <script defer src="js/player-portal.js?v=1724"></script>
-  <script defer src="js/dashboard-questions.js?v=1724"></script>
-  <script defer src="js/app-shell.js?v=1724"></script>
-  <script defer src="js/app-session.js?v=1724"></script>
-  <script defer src="js/app-navigation.js?v=1724"></script>
-  <script defer src="js/app-module-init.js?v=1724"></script>
-  <script defer src="js/app-bootstrap.js?v=1724"></script>
-  <script defer src="js/app-init.js?v=1724"></script>
-  <script defer src="js/app.js?v=1724"></script>
+  <script defer src="js/utils.js?v=1883"></script>
+  <script defer src="js/app-diagnostics.js?v=1883"></script>
+  <script defer src="js/perf-monitor.js?v=1883"></script>
+  <script defer src="js/feature-loader.js?v=1883"></script>
+  <script defer src="js/startup-orchestrator.js?v=1883"></script>
+  <script defer src="js/history.js?v=1883"></script>
+  <script defer src="js/dom-helpers.js?v=1883"></script>
+  <script defer src="js/lz-string.min.js?v=1883"></script>
+  <script defer src="js/workspace-scope.js?v=1883"></script>
+  <script defer src="js/workspace-tab-coordinator.js?v=1883"></script>
+  <script defer src="js/workspace-recovery-ledger.js?v=1883"></script>
+  <script defer src="js/storage.js?v=1883"></script>
+  <script defer src="js/storage-ui.js?v=1883"></script>
+  <script defer src="js/workspace-sync.js?v=1883"></script>
+  <script defer src="js/media-upload-outbox.js?v=1883"></script>
+  <script defer src="js/play-images.js?v=1883"></script>
+  <script defer src="js/cloud-sync.js?v=1883"></script>
+  <script defer src="js/staged-restore.js?v=1883"></script>
+  <script defer src="js/auth.js?v=1883"></script>
+  <script defer src="js/play-clips.js?v=1883"></script>
+  <script defer src="js/signals.js?v=1883"></script>
+  <script defer src="js/vision.js?v=1883"></script>
+  <script defer src="js/team-settings.js?v=1883"></script>
+  <script defer src="js/players-admin.js?v=1883"></script>
+  <script defer src="js/coach-access.js?v=1883"></script>
+  <script defer src="js/discussion-outbox.js?v=1883"></script>
+  <script defer src="js/play-discussion.js?v=1883"></script>
+  <script defer src="js/discussion-media.js?v=1883"></script>
+  <script defer src="js/playbook.js?v=1883"></script>
+  <script defer src="js/playbook-collections.js?v=1883"></script>
+  <script defer src="js/playbook-editor.js?v=1883"></script>
+  <script defer src="js/playbook-import.js?v=1883"></script>
+  <script defer src="js/playbook-export.js?v=1883"></script>
+  <script defer src="js/playbook-chrome.js?v=1883"></script>
+  <script defer src="js/playbook-state.js?v=1883"></script>
+  <script defer src="js/playbook-filters.js?v=1883"></script>
+  <script defer src="js/playbook-navigation.js?v=1883"></script>
+  <script defer src="js/playbook-actions.js?v=1883"></script>
+  <script defer src="js/playbook-render.js?v=1883"></script>
+  <script defer src="js/script-state.js?v=1883"></script>
+  <script defer src="js/script-shared.js?v=1883"></script>
+  <script defer src="js/script-players.js?v=1883"></script>
+  <script defer src="js/script-display-options.js?v=1883"></script>
+  <script defer src="js/play-readiness.js?v=1883"></script>
+  <script defer src="js/script-add.js?v=1883"></script>
+  <script defer src="js/script-sort.js?v=1883"></script>
+  <script defer src="js/script-export.js?v=1883"></script>
+  <script defer src="js/script-available.js?v=1883"></script>
+  <script defer src="js/script-selection.js?v=1883"></script>
+  <script defer src="js/script-timeline.js?v=1883"></script>
+  <script defer src="js/script-render.js?v=1883"></script>
+  <script defer src="js/script-health.js?v=1883"></script>
+  <script defer src="js/script-periods.js?v=1883"></script>
+  <script defer src="js/script-period-sync.js?v=1883"></script>
+  <script defer src="js/script-smart.js?v=1883"></script>
+  <script defer src="js/script-storage.js?v=1883"></script>
+  <script defer src="js/script-player.js?v=1883"></script>
+  <script defer src="js/script-integrations.js?v=1883"></script>
+  <script defer src="js/play-presentation.js?v=1883"></script>
+  <script defer src="js/wristband.js?v=1883"></script>
+  <script defer src="js/wristband-library.js?v=1883"></script>
+  <script defer src="js/wristband-render.js?v=1883"></script>
+  <script defer src="js/wristband-cards.js?v=1883"></script>
+  <script defer src="js/wristband-export.js?v=1883"></script>
+  <script defer src="js/wristband-chrome.js?v=1883"></script>
+  <script defer src="js/wristband-logo.js?v=1883"></script>
+  <script defer src="js/wristband-search.js?v=1883"></script>
+  <script defer src="js/wristband-modals.js?v=1883"></script>
+  <script defer src="js/wristband-cell-popup.js?v=1883"></script>
+  <script defer src="js/wristband-cell-actions.js?v=1883"></script>
+  <script defer src="js/wristband-sort.js?v=1883"></script>
+  <script defer src="js/wristband-storage.js?v=1883"></script>
+  <script defer src="js/wristband-runtime.js?v=1883"></script>
+  <script defer src="js/callsheet-render.js?v=1883"></script>
+  <script defer src="js/callsheet.js?v=1883"></script>
+  <script defer src="js/callsheet-print.js?v=1883"></script>
+  <script defer src="js/callsheet-sort.js?v=1883"></script>
+  <script defer src="js/callsheet-filters.js?v=1883"></script>
+  <script defer src="js/callsheet-smart.js?v=1883"></script>
+  <script defer src="js/callsheet-export.js?v=1883"></script>
+  <script defer src="js/callsheet-display.js?v=1883"></script>
+  <script defer src="js/callsheet-categories.js?v=1883"></script>
+  <script defer src="js/callsheet-metadata.js?v=1883"></script>
+  <script defer src="js/callsheet-layout.js?v=1883"></script>
+  <script defer src="js/callsheet-templates.js?v=1883"></script>
+  <script defer src="js/callsheet-picker-runtime.js?v=1883"></script>
+  <script defer src="js/callsheet-index-cards.js?v=1883"></script>
+  <script defer src="js/callsheet-gameplan-drawer.js?v=1883"></script>
+  <script defer src="js/constraints.js?v=1883"></script>
+  <script defer src="js/constraints-ui.js?v=1883"></script>
+  <script defer src="js/script-vision.js?v=1883"></script>
+  <script defer src="js/tendencies-render.js?v=1883"></script>
+  <script defer src="js/tendencies.js?v=1883"></script>
+  <script defer src="js/tendencies-print.js?v=1883"></script>
+  <script defer src="js/installation-render.js?v=1883"></script>
+  <script defer src="js/installation.js?v=1883"></script>
+  <script defer src="js/installation-print.js?v=1883"></script>
+  <script defer src="js/identity.js?v=1883"></script>
+  <script defer src="js/offensebuilder.js?v=1883"></script>
+  <script defer src="js/help.js?v=1883"></script>
+  <script defer src="js/dashboard-render.js?v=1883"></script>
+  <script defer src="js/dashboard.js?v=1883"></script>
+  <script defer src="js/gameplan.js?v=1883"></script>
+  <script defer src="js/gameplan-render.js?v=1883"></script>
+  <script defer src="js/gameplan-dnd.js?v=1883"></script>
+  <script defer src="js/gameplan-actions.js?v=1883"></script>
+  <script defer src="js/gameplan-smart.js?v=1883"></script>
+  <script defer src="js/gameplan-health.js?v=1883"></script>
+  <script defer src="js/gameplan-index-cards.js?v=1883"></script>
+  <script defer src="js/gameplan-integrations.js?v=1883"></script>
+  <script defer src="js/gameplan-snapshots.js?v=1883"></script>
+  <script defer src="js/script-events.js?v=1883"></script>
+  <script defer src="js/anchored-menu.js?v=1883"></script>
+  <script defer src="js/app-events.js?v=1883"></script>
+  <script defer src="js/app-command.js?v=1883"></script>
+  <script defer src="js/page-actions.js?v=1883"></script>
+  <script defer src="js/app-notifications.js?v=1883"></script>
+  <script defer src="js/push-notifications.js?v=1883"></script>
+  <script defer src="js/player-portal.js?v=1883"></script>
+  <script defer src="js/dashboard-questions.js?v=1883"></script>
+  <script defer src="js/app-shell.js?v=1883"></script>
+  <script defer src="js/app-session.js?v=1883"></script>
+  <script defer src="js/app-navigation.js?v=1883"></script>
+  <script defer src="js/app-module-init.js?v=1883"></script>
+  <script defer src="js/app-bootstrap.js?v=1883"></script>
+  <script defer src="js/app-init.js?v=1883"></script>
+  <script defer src="js/app.js?v=1883"></script>
 
   <!-- Screen reader live region for toast announcements -->
   <div id="liveAnnouncer" class="sr-only" aria-live="polite" aria-atomic="true"></div>

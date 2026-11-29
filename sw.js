@@ -10,7 +10,7 @@
  *   - Stale-while-revalidate for other same-origin assets
  */
 
-const CACHE_NAME = "bcoffense-v1724";
+const CACHE_NAME = "bcoffense-v1883";
 
 const NETWORK_FIRST_PATTERNS = [
   /\/index\.html$/,
@@ -139,8 +139,11 @@ const LOCAL_ASSETS = [
   "./js/history.js",
   "./js/dom-helpers.js",
   "./js/lz-string.min.js",
+  "./js/workspace-scope.js",
+  "./js/workspace-recovery-ledger.js",
   "./js/storage.js",
   "./js/storage-ui.js",
+  "./js/workspace-tab-coordinator.js",
   "./js/workspace-sync.js",
   "./js/media-upload-outbox.js",
   "./js/play-images.js",

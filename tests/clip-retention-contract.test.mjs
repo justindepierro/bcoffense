@@ -130,6 +130,17 @@ function makeEnvironment(initial = {}) {
     env: {
       AUTH_SESSION_SECRET: "clip-retention-test-session-secret",
       AUTH_PRIMARY_TEAM_ID: TEAM_ID,
+      DB: {
+        prepare(sql) {
+          return { bind() { return {
+            async run() { return { success: true, meta: { changes: 1 } }; },
+            async first() {
+              nodeAssert.match(sql, /AS season_id/);
+              return { season_id: null, workspace_revision: null, catalog_epoch: null };
+            },
+          }; } };
+        },
+      },
       SYNC_KV: kv,
       CLIPS: bucket,
     },
@@ -155,6 +166,7 @@ async function makeStaffRequest(env, method, sig, id = "", opts = {}) {
       Cookie: sessionCookie.split(";")[0],
     },
   };
+  if (opts.expectedTeam) init.headers["X-BC-Expected-Team"] = opts.expectedTeam;
   if (method === "POST") {
     const body = opts.body || new Uint8Array([1, 2, 3, 4]);
     init.headers["Content-Type"] = "video/mp4";
@@ -184,6 +196,17 @@ function historyRecords(bucket) {
 }
 
 console.log("\n▸ Clip R2 retention contract");
+
+{
+  const { env, kv, bucket } = makeEnvironment();
+  const response = await onRequestPost({
+    request: await makeStaffRequest(env, "POST", "play/foreign-team", "", { expectedTeam: "team-b" }),
+    env,
+  });
+  assert(response.status === 409, "a queued upload cannot follow a changed team session");
+  assert((await response.json()).code === "BC_MEDIA_TEAM_CONTEXT_CHANGED", "the client can retain a rejected upload for review");
+  assert(kv.puts.length === 0 && bucket.puts.length === 0, "a foreign-team upload changes neither KV nor R2");
+}
 
 // A response can disappear after R2/KV committed the first upload. The retry
 // must return the original clip, not append another one or fail against the

@@ -5,7 +5,8 @@ import vm from "node:vm";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const source = (relativePath) => readFile(new URL(relativePath, `file://${root}/`), "utf8");
-const [workspaceSync, layout, responsive] = await Promise.all([
+const [tabCoordinator, workspaceSync, layout, responsive] = await Promise.all([
+  source("js/workspace-tab-coordinator.js"),
   source("js/workspace-sync.js"),
   source("css/layout.css"),
   source("css/responsive.css"),
@@ -115,6 +116,7 @@ const runtimeContext = {
   fetch: async () => ({ ok: true }),
 };
 runtimeContext.window.window = runtimeContext.window;
+vm.runInNewContext(tabCoordinator, runtimeContext);
 vm.runInNewContext(workspaceSync, runtimeContext);
 const runtimeSync = runtimeContext.window.workspaceSync;
 
@@ -136,5 +138,8 @@ const playerJob = runtimeSync.queue("player", "release", { doneLabel: "Player up
 runtimeSync.start(playerJob);
 runtimeSync.complete(playerJob);
 assert.equal(runtimeSync.getHeaderSummary().label, "Player ready", "a completed player job produces the player confirmation");
+const blockedJob = runtimeSync.queue("cloud", "season-conflict", { retry: () => { throw new Error("must not retry"); } });
+runtimeContext.window.failWorkspaceSyncJob(blockedJob, new Error("Season changed"), { retry: null });
+assert.equal(runtimeSync.retry(), false, "an explicit non-retryable conflict clears the old retry action");
 
 console.log("staff save-status contract: 25 assertions passed");

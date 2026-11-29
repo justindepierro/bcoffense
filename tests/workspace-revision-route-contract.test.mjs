@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const [source, cloudSync, storage, workspaceSync, auth, appInit, appShell, appSession, deployScript] = await Promise.all([
+const [source, cloudSync, storage, workspaceSync, auth, appInit, appShell, appSession, deployScript, recoveryLedger] = await Promise.all([
   readFile(new URL("functions/workspace/revision.js", `file://${root}/`), "utf8"),
   readFile(new URL("js/cloud-sync.js", `file://${root}/`), "utf8"),
   readFile(new URL("js/storage.js", `file://${root}/`), "utf8"),
@@ -13,6 +13,7 @@ const [source, cloudSync, storage, workspaceSync, auth, appInit, appShell, appSe
   readFile(new URL("js/app-shell.js", `file://${root}/`), "utf8"),
   readFile(new URL("js/app-session.js", `file://${root}/`), "utf8"),
   readFile(new URL("scripts/deploy-cloudflare.sh", `file://${root}/`), "utf8"),
+  readFile(new URL("js/workspace-recovery-ledger.js", `file://${root}/`), "utf8"),
 ]);
 
 assert.match(source, /commitWorkspaceAndPlayerRelease/, "daily workspace route uses the atomic D1\/R2 commit helper");
@@ -46,7 +47,7 @@ assert.match(cloudSync, /const CLOUD_AUTO_PUSH_CRITICAL_DELAY_MS = 1200;/, "play
 assert.match(cloudSync, /pendingWorkspaceSyncByTeam/, "the former cloudSyncSettings map remains a compatibility migration input rather than silently dropping existing retries");
 assert.match(cloudSync, /function normalizePendingWorkspaceSyncByTeam/, "legacy map input is bounded and sanitized before migration");
 assert.match(cloudSync, /legacyPendingWorkspaceSync[\s\S]*?source\.pendingWorkspaceSync[\s\S]*?pendingWorkspaceSyncByTeam\[legacyPendingWorkspaceSync\.teamId\]/, "a pre-map pending intent still reaches the compatibility map before transactional migration");
-assert.match(storage, /const _WORKSPACE_SYNC_LEDGER_DB_NAME = "bcoffense-workspace-sync-ledger"/, "pending automatic-save intent has its own device-only IndexedDB ledger");
+assert.match(recoveryLedger, /dbName: window\.workspaceScope\?\.databaseName\("bcoffense-workspace-sync-ledger"\)/, "pending automatic-save intent has its own season-scoped device-only IndexedDB ledger");
 assert.match(storage, /db\.transaction\(_WORKSPACE_SYNC_LEDGER_STORE, "readwrite"\)/, "a per-team ledger mutation runs in one IndexedDB readwrite transaction instead of a localStorage read-modify-write");
 assert.match(storage, /async function _mutateWorkspaceSyncLedgerRecord[\s\S]*?store\.get\(normalizedTeamId\)[\s\S]*?const next = mutate\(current\)[\s\S]*?store\.put\(result\)/, "the ledger reads, transforms, and writes one team record inside that transaction");
 assert.match(storage, /_WORKSPACE_SYNC_LEDGER_LEGACY_MIGRATION_KEY = "legacy-map-v1-migrated"/, "the v1 map migration has a durable marker so consumed old entries cannot resurrect later");
@@ -72,13 +73,13 @@ assert.match(auth, /function handleExpiredServerSession[\s\S]*?currentAuthUser =
 assert.match(cloudSync, /function getWorkspaceAuthContext\(user = null\)[\s\S]*?generation: cloudSyncAuthGeneration[\s\S]*?key: `\$\{teamId\}\|\$\{role\}\|\$\{subject\}\|\$\{session\}\|\$\{cloudSyncAuthGeneration\}`/, "each save captures team, subject, session, and a local auth generation");
 assert.match(cloudSync, /function scheduleCloudAutoPushTimer\(delay, context = cloudAutoPushContext\)[\s\S]*?isCloudAutoPushContextActive\(timerContext\)/, "a delayed Team A timer cannot become Team B's first publish");
 assert.match(cloudSync, /async function workspaceFetchWithTimeout\(resource, options = \{\}, opts = \{\}\)[\s\S]*?const authContext = opts\.authContext \|\| null;[\s\S]*?controller\.abort\(\)[\s\S]*?window\.addEventListener\("bc-auth-context-changed", abortForAuthChange\)[\s\S]*?workspaceAuthContextChangedError\(authContext\)/, "an in-flight workspace request is aborted and classified safely when the secure principal changes");
-assert.match(cloudSync, /function getResumablePendingWorkspaceSyncIntent[\s\S]*?workspaceTeamId && workspaceTeamId !== authContext\.teamId\) return null/, "a previous team's durable intent remains retained but cannot borrow another team's local cache");
+assert.match(cloudSync, /function getResumablePendingWorkspaceSyncIntent[\s\S]*?workspaceTeamId && workspaceTeamId !== authContext\.teamId &&\s*!intent\.reviewRequired && !intent\.seasonOriginConflict\) return null/, "a previous team's ordinary intent cannot borrow another team's cache, but its review hold remains visible");
 assert.match(cloudSync, /function canCurrentAuthUseLiveEditorDirtyState\(\)[\s\S]*?workspaceTeamId === currentTeamId/, "Team A's global editor-dirty flag cannot block Team B hydration");
 assert.match(cloudSync, /const cacheBelongsToAnotherTeam = Boolean\([\s\S]*?storedSettings\.workspaceTeamId !== authContext\.teamId,[\s\S]*?\{ \.\.\.storedSettings, lastWorkspaceRevision: "" \}/, "a prior team's ETag is never used as Team B's workspace identity");
-assert.match(cloudSync, /async function pushCloudBackupInternal\(opts = \{\}\)[\s\S]*?assertWorkspaceAuthContext\(authContext\);[\s\S]*?await buildCloudBackupPayload[\s\S]*?assertWorkspaceAuthContext\(authContext\);[\s\S]*?workspaceRevisionRequest\("PUT", payloadText, knownRevision, \{ authContext \}\);[\s\S]*?assertWorkspaceAuthContext\(authContext, \{ committed: true \}\);/, "an in-flight publish rechecks its captured context before and after the canonical PUT");
+assert.match(cloudSync, /async function pushCloudBackupInternal\(opts = \{\}\)[\s\S]*?assertWorkspaceAuthContext\(authContext\);[\s\S]*?await buildCloudBackupPayload[\s\S]*?assertWorkspaceAuthContext\(authContext\);[\s\S]*?workspaceRevisionRequest\("PUT", payloadText, knownRevision, \{ authContext, seasonWrite \}\);[\s\S]*?assertWorkspaceAuthContext\(authContext, \{ committed: true \}\);/, "an in-flight publish rechecks its captured context before and after the canonical PUT");
 assert.match(cloudSync, /async function repairCanonicalWorkspace\(remote, opts = \{\}\)[\s\S]*?assertWorkspaceAuthContext\(authContext\);[\s\S]*?workspaceRevisionRequest\("PUT", payload, remote\.revision[\s\S]*?assertWorkspaceAuthContext\(authContext, \{ committed: true \}\);/, "the startup repair PUT is fenced by the same auth context checks");
 assert.match(cloudSync, /async function rebuildPlayerRelease\(\)[\s\S]*?const authContext = getWorkspaceAuthContext\(\);[\s\S]*?assertWorkspaceAuthContext\(authContext\);[\s\S]*?workspaceFetchWithTimeout\("\/admin\/player-release"[\s\S]*?\{ authContext \}\);[\s\S]*?assertWorkspaceAuthContext\(authContext, \{ committed: response\.ok && data\?\.ok === true \}\);/, "the explicit player-release rebuild cannot carry an old admin session into a new team context");
-assert.match(cloudSync, /window\.addEventListener\("bc-auth-context-changed", \(\) => \{\s*resetCloudAutoPushVolatileState\(\{ bumpAuthGeneration: true \}\);\s*\}\);/, "an auth transition discards timers, live dirty keys, and errors without deleting the durable ledger");
+assert.match(cloudSync, /window\.addEventListener\("bc-auth-context-changed", \(\) => \{\s*pendingPlayerReleaseApply = null;\s*resetCloudAutoPushVolatileState\(\{ bumpAuthGeneration: true \}\);\s*\}\);/, "an auth transition discards deferred player data and volatile cloud work without deleting the durable ledger");
 const cloudVolatileReset = cloudSync.slice(
   cloudSync.indexOf("function resetCloudAutoPushVolatileState"),
   cloudSync.indexOf("function activateCloudAutoPushContext"),
@@ -118,6 +119,21 @@ assert.doesNotMatch(appInit, /whenAuthReady\(\),\s*new Promise\(\(resolve\) => s
 assert.match(appInit, /setStartupLoadingHold\(true\)/, "staff startup holds the loader while its canonical pull is in flight");
 assert.match(appInit, /autoPullLatestCloudBackup\(\{[\s\S]*timeoutMs: STAFF_WORKSPACE_STARTUP_TIMEOUT_MS/, "staff startup waits for the canonical pull with a bounded deadline instead of rendering a stale shell first");
 assert.doesNotMatch(appInit, /Promise\.race\(\[\s*autoPullLatestCloudBackup/, "staff startup does not release an empty UI while the canonical pull continues in the background");
+assert.match(appInit, /const trackStartupStorageWrite = \(operation\) =>\s*window\.workspaceTabCoordinator\.trackWorkspaceWriter\(operation\)/, "startup storage mutations register with the workspace writer coordinator");
+assert.match(appInit, /trackStartupStorageWrite\(\(\) => runMigrations\(\)\)/, "startup migrations run inside a tracked workspace writer");
+assert.match(appInit, /await appDiagnostics\.measure\("startup:migrations", runStartupMigrations\)/, "startup waits for the tracked migration boundary");
+assert.match(appInit, /trackStartupStorageWrite\(\(\) =>\s*storageManager\.compactLocalStorage/, "deferred startup compaction runs inside a tracked workspace writer");
+assert.match(appInit, /"compact-local-storage",\s*compactStartupStorage/, "the startup task queue awaits the tracked compaction boundary");
+assert.match(storage, /preparePlayerDeviceForUser\(user\)\s*\{\s*return window\.workspaceTabCoordinator\.trackWorkspaceWriter/, "player account changes register their device-private storage updates");
+assert.match(storage, /async replacePlayerReleaseData\(release\)\s*\{\s*return window\.workspaceTabCoordinator\.trackWorkspaceWriter\(async \(assertReady\)/, "player release application holds a writer boundary across IndexedDB staging and localStorage replacement");
+assert.match(storage, /await _idbSetPlayerReleasePlaybook\(releaseKey,[\s\S]*?\}, assertReady\);\s*assertReady\(\);[\s\S]*?currentIdentity\?\.owner !== playerIdentity\.owner[\s\S]*?Object\.entries\(releaseValues\)/, "release application revalidates the workspace lease and player identity before localStorage writes");
+assert.match(storage, /const playerIdentity = _playerDeviceOwnerIdentity\(authUser\)[\s\S]*?playerIdentity\.teamId !== teamId[\s\S]*?currentIdentity\?\.owner !== playerIdentity\.owner/, "release data is team-bound and cannot commit after a same-team player account switch");
+assert.match(cloudSync, /async function fetchPlayerRelease\(opts = \{\}\)[\s\S]*?assertPlayerReleaseAuthContext\(authContext\)[\s\S]*?abortForAuthChange[\s\S]*?assertPlayerReleaseAuthContext\(authContext, data\.release\)/, "player-release responses remain bound to the authenticated player context through parsing");
+assert.match(cloudSync, /async function refreshPlayerRelease\(opts = \{\}\)[\s\S]*?const authContext = getWorkspaceAuthContext\(\)[\s\S]*?await applyPlayerRelease\(fetched\.release, opts, authContext\)[\s\S]*?assertPlayerReleaseAuthContext\(authContext, fetched\.release\)/, "refresh applies and records a release only for the player session that requested it");
+assert.match(cloudSync, /window\.addEventListener\("bc-auth-context-changed", \(\) => \{\s*pendingPlayerReleaseApply = null;/, "a deferred release is discarded when the authenticated player changes");
+assert.match(appInit, /await storageManager\?\.preparePlayerDeviceForUser\?\.\(authUser\)/, "cold startup waits for tracked player account preparation");
+assert.match(auth, /await storageManager\?\.preparePlayerDeviceForUser\?\.\(user\)/, "interactive login waits for tracked player account preparation");
+assert.match(cloudSync, /async function applyCloudBackupImmediately[\s\S]*?trackWorkspaceWriter\(async \(assertReady\)/, "startup workspace restoration uses a tracked writer");
 assert.match(cloudSync, /timeoutMs: opts\.timeoutMs/, "the startup deadline reaches every canonical workspace request, including migration repair reads");
 assert.match(appShell, /function setStartupLoadingHold/, "the shared startup loader supports an explicit workspace hydration hold");
 assert.match(appShell, /!isStartupLoadingHeld\(\)/, "the generic startup fallback cannot dismiss an authoritative workspace load");

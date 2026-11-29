@@ -17,12 +17,12 @@ assert.match(
 );
 assert.match(
   source,
-  /function _persistCatCleanupChanges\(\)[\s\S]*?invalidateFilterCache[\s\S]*?_catCleanupHasPendingPlaybookRender = true;/,
+  /async function _persistCatCleanupChanges\(candidate, expectedJson, session, baseRefs\)[\s\S]*?invalidateFilterCache[\s\S]*?_catCleanupHasPendingPlaybookRender = true;/,
   "cleanup writes invalidate metadata indexes without immediately rerendering the playbook",
 );
 assert.match(
   source,
-  /function closePlaybookCategoryCleanup\(\)[\s\S]*?_catCleanupHasPendingPlaybookRender[\s\S]*?filterPlays\(\)[\s\S]*?renderPlaybook\(\)/,
+  /function closePlaybookCategoryCleanup\(options = \{\}\)[\s\S]*?_catCleanupHasPendingPlaybookRender[\s\S]*?filterPlays\(\)[\s\S]*?renderPlaybook\(\)/,
   "the visible playbook refreshes once after cleanup closes",
 );
 

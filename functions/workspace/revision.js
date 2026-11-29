@@ -7,11 +7,13 @@
 
 import { authJson, getSessionFromRequest, withSecurityHeaders } from "../_lib/auth.js";
 import { buildPlayerRelease, serializePlayerRelease } from "../_lib/player-release.js";
+import { canManagedCoachWrite } from "../_lib/staff-access.js";
 import { resolveSessionTeamId } from "../_lib/team-context.js";
 import {
   commitWorkspaceAndPlayerRelease,
   readCurrentWorkspacePointer,
   readCurrentWorkspaceRevision,
+  requireWorkspaceRevision,
   sha256Hex,
 } from "../_lib/workspace-revisions.js";
 
@@ -221,6 +223,41 @@ function pointerSummary(pointer) {
   };
 }
 
+function workspaceSeasonHeader(pointer) {
+  return encodeURIComponent(JSON.stringify(pointer.seasonId));
+}
+
+function workspacePointerHeaders(pointer) {
+  return {
+    "Cache-Control": "private, no-store",
+    "ETag": `"${pointer.workspaceRevision}"`,
+    "X-BC-Workspace-Season": workspaceSeasonHeader(pointer),
+    "X-BC-Workspace-Release": pointer.playerReleaseRevision,
+    "X-BC-Workspace-Storage-Scope": pointer.storageScope,
+    "Vary": "Cookie",
+  };
+}
+
+function requestSeasonWrite(request) {
+  const seasonHeader = request.headers.get("X-BC-Expected-Workspace-Season");
+  if (seasonHeader === null) return null;
+  let seasonId;
+  try { seasonId = JSON.parse(decodeURIComponent(seasonHeader)); } catch (_err) {
+    throw new Error("The expected workspace season is invalid.");
+  }
+  if (seasonId !== null && (typeof seasonId !== "string" || !seasonId ||
+      seasonId !== seasonId.trim() || seasonId.length > 512 || /[\u0000-\u001f\u007f]/.test(seasonId))) {
+    throw new Error("The expected workspace season is invalid.");
+  }
+  return {
+    expectedSeasonId: seasonId,
+    expectedPlayerReleaseRevision: requireWorkspaceRevision(
+      request.headers.get("X-BC-Expected-Player-Release-Revision"),
+      "expected player release revision",
+    ),
+  };
+}
+
 async function requireStaffContext(context) {
   const session = await getSessionFromRequest(context.request, context.env);
   if (!isStaff(session)) return { error: workspaceError("Coach access is required.", 403) };
@@ -251,6 +288,21 @@ async function requireStaffContext(context) {
       retryAfterSeconds: 15,
     }) };
   }
+  const expectedTeam = context.request.headers.get("X-BC-Expected-Team");
+  if (expectedTeam !== null && expectedTeam !== teamId) {
+    return { error: workspaceError("The team session changed. Refresh before accessing the workspace.", 409, {
+      code: "BC_TEAM_CONTEXT_CHANGED",
+    }) };
+  }
+  const expectedActor = context.request.headers.get("X-BC-Expected-Actor");
+  if (expectedActor !== null && expectedActor !== String(session.d1UserId || session.username || "").trim()) {
+    return { error: workspaceError("The staff session changed. Refresh before accessing the workspace.", 409, {
+      code: "BC_STAFF_CONTEXT_CHANGED",
+    }) };
+  }
+  if (context.request.headers.get("X-BC-Require-Edit-Workspace") === "1" && !canManagedCoachWrite(session)) {
+    return { error: workspaceError("Workspace edit access is required.", 403) };
+  }
   return { session, teamId };
 }
 
@@ -266,15 +318,22 @@ async function getWorkspace(context, opts = {}) {
     if (context.request.headers.get("If-None-Match") === pointerEtag) {
       return withSecurityHeaders(new Response(null, {
         status: 304,
-        headers: { "Cache-Control": "private, no-store", "ETag": pointerEtag, "Vary": "Cookie" },
+        headers: workspacePointerHeaders(pointer),
       }));
     }
     const current = await readCurrentWorkspaceRevision(context.env, context.env.CLIPS, principal.teamId);
     if (!current.pointer || !current.metadata || !current.payload) {
       return workspaceError("No canonical team workspace is available yet.", 404);
     }
+    if (current.metadata.revision !== current.pointer.workspaceRevision ||
+        String(current.metadata.checksum || "").toLowerCase() !== current.pointer.workspaceRevision ||
+        !Number.isSafeInteger(current.metadata.size) || current.metadata.size > MAX_WORKSPACE_BYTES ||
+        current.metadata.size < 0 || current.payload.size !== current.metadata.size) {
+      return workspaceError("The canonical workspace failed its integrity check.", 502);
+    }
     const text = await current.payload.text();
-    if (await sha256Hex(text) !== String(current.metadata.checksum || "").toLowerCase()) {
+    if (byteLength(text) !== current.metadata.size ||
+        await sha256Hex(text) !== current.pointer.workspaceRevision) {
       return workspaceError("The canonical workspace failed its integrity check.", 502);
     }
     let rawWorkspace = null;
@@ -299,6 +358,10 @@ async function getWorkspace(context, opts = {}) {
         const committed = await commitWorkspaceAndPlayerRelease(context.env, context.env.CLIPS, {
           teamId: principal.teamId,
           expectedWorkspaceRevision: current.pointer.workspaceRevision,
+          seasonWrite: {
+            expectedSeasonId: current.pointer.seasonId,
+            expectedPlayerReleaseRevision: current.pointer.playerReleaseRevision,
+          },
           workspacePayload: JSON.stringify(workspace),
           playerReleasePayload: serializePlayerRelease(release).text,
           actorId: principal.session.d1UserId || null,
@@ -325,7 +388,7 @@ async function getWorkspace(context, opts = {}) {
     if (context.request.headers.get("If-None-Match") === etag) {
       return withSecurityHeaders(new Response(null, {
         status: 304,
-        headers: { "Cache-Control": "private, no-store", "ETag": etag, "Vary": "Cookie" },
+        headers: workspacePointerHeaders(current.pointer),
       }));
     }
     return await workspaceJson(context, {
@@ -333,12 +396,13 @@ async function getWorkspace(context, opts = {}) {
       workspace,
       revision: current.pointer.workspaceRevision,
       playerReleaseRevision: current.pointer.playerReleaseRevision,
+      seasonId: current.pointer.seasonId,
       updatedAt: isoFromSeconds(current.pointer.updatedAt),
       size: current.metadata.size,
       summary: summarizeWorkspace(workspace),
       needsCanonicalRepair: normalized.omittedKeys.length > 0,
       omittedLegacyFieldCount: normalized.omittedKeys.length,
-    }, { headers: { "Cache-Control": "private, no-store", "ETag": etag, "Vary": "Cookie" } });
+    }, { headers: workspacePointerHeaders(current.pointer) });
   } catch (_err) {
     return workspaceError("The canonical workspace could not be loaded.", 502);
   }
@@ -371,6 +435,26 @@ async function putWorkspace(context) {
   }
   if (!current && expected.value) {
     return workspaceError("This device has an outdated workspace revision. Refresh before saving.", 409, { current: null });
+  }
+  let seasonWrite;
+  try { seasonWrite = requestSeasonWrite(context.request); } catch (err) {
+    return workspaceError(err.message);
+  }
+  if (current && current.seasonId !== null && !seasonWrite) {
+    return workspaceError("This device must update before saving season changes. Its local work is preserved.", 428, {
+      code: "BC_WORKSPACE_SEASON_REQUIRED",
+    });
+  }
+  if (seasonWrite && (!current || seasonWrite.expectedSeasonId !== current.seasonId)) {
+    return workspaceError("This device's season changed. Its local work is preserved; review it before saving.", 409, {
+      code: "BC_WORKSPACE_SEASON_CONFLICT",
+      current: pointerSummary(current),
+    });
+  }
+  if (seasonWrite && seasonWrite.expectedPlayerReleaseRevision !== current.playerReleaseRevision) {
+    return workspaceError("This workspace changed on another device. Refresh before saving.", 409, {
+      current: pointerSummary(current),
+    });
   }
 
   // Compare against the authoritative immutable payload, not just the D1
@@ -435,6 +519,7 @@ async function putWorkspace(context) {
     const committed = await commitWorkspaceAndPlayerRelease(context.env, context.env.CLIPS, {
       teamId: principal.teamId,
       expectedWorkspaceRevision: expected.value,
+      ...(seasonWrite ? { seasonWrite } : {}),
       workspacePayload: JSON.stringify(workspace),
       playerReleasePayload: releaseText,
       actorId: principal.session.d1UserId || null,
@@ -442,7 +527,10 @@ async function putWorkspace(context) {
       playerReleaseContentType: "application/json; charset=utf-8",
     });
     if (!committed.committed) {
-      return workspaceError("This workspace changed on another device. Refresh before saving.", 409, {
+      const seasonConflict = seasonWrite &&
+        (!committed.current || committed.current.seasonId !== seasonWrite.expectedSeasonId);
+      return workspaceError("This workspace or season changed on another device. Its local work is preserved.", 409, {
+        ...(seasonConflict ? { code: "BC_WORKSPACE_SEASON_CONFLICT" } : {}),
         current: pointerSummary(committed.current),
       });
     }
@@ -463,13 +551,19 @@ async function putWorkspace(context) {
       "ETag": `"${committed.current.workspaceRevision}"`,
       "Vary": "Cookie",
     } });
-  } catch (_err) {
+  } catch (err) {
+    console.error("Canonical workspace commit failed", {
+      teamId: principal.teamId,
+      error: err?.message || String(err),
+    });
     return workspaceError("Workspace bytes were not committed. Retry safely.", 502);
   }
 }
 
 export async function onRequestGet(context) {
-  return getWorkspace(context);
+  return getWorkspace(context, {
+    allowLegacyRepair: context.request.headers.get("X-BC-Workspace-Read-Only") !== "1",
+  });
 }
 
 export async function onRequestHead(context) {

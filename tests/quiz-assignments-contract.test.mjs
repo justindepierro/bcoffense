@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 let passed = 0;
 let failed = 0;
@@ -31,6 +32,16 @@ const [migration, migrationQuestionConfig, migrationLifecycle, migrationOutbox, 
   source("../js/feature-loader.js"),
 ]);
 const quiz = `${quizFoundation}\n${quizRuntime}`;
+const quizProjection = vm.runInNewContext(
+  `${helper.slice(helper.indexOf("const PLAY_FIELDS"), helper.indexOf("function cleanInt"))}
+   ${helper.slice(helper.indexOf("function safePlay"), helper.indexOf("function safeItems"))}
+   safePlay`,
+);
+const isolatedQuizPlay = quizProjection({ id: "fresh", play: "Power", seasonMediaIsolated: true });
+assert(isolatedQuizPlay.seasonMediaIsolated === true && !("mediaId" in isolatedQuizPlay),
+  "quiz projection retains isolation without synthesizing a missing media ID");
+assert(!("seasonMediaIsolated" in quizProjection({ id: "old", play: "Power", seasonMediaIsolated: "true" })),
+  "quiz projection only accepts the boolean isolation marker");
 
 assert(
   migration.includes("quiz_assignments") && migration.includes("quiz_assignment_recipients")

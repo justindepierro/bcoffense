@@ -611,6 +611,14 @@ body.is-mobile-screen .pb-signal-badge {
   max-height: 100%;
   object-fit: contain;
 }
+.pb-archive-diagram-preview img,
+.pb-archive-diagram-preview video {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  margin: 0 auto;
+  object-fit: contain;
+}
 .pb-editor-image-preview .smart-diagram-canvas {
   display: block;
   width: 100%;
@@ -7627,3 +7635,25 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
   }
 }
 /* End T-009 P1 Playbook authoring and cleanup touch targets. */
+.pb-season-plan,
+.pb-season-plan fieldset,
+.pb-season-plan-list {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+.pb-season-plan fieldset {
+  border: 1px solid var(--color-border);
+  padding: var(--space-sm);
+}
+.pb-season-plan-list {
+  max-height: 12rem;
+  overflow: auto;
+}
+.pb-season-plan label {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.pb-season-plan [hidden] {
+  display: none;
+}

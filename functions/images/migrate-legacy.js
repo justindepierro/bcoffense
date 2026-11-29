@@ -9,6 +9,7 @@ import {
   imageVersionedR2Key,
   normalizeImageContentType,
   readImageManifest,
+  readLegacyDiagramWriteState,
   sha256Hex,
   writeImageManifest,
 } from "../_lib/image-media.js";
@@ -51,6 +52,17 @@ export async function onRequestPost(context) {
   const body = await bodyJson(context.request);
   const requested = Array.isArray(body?.items) ? body.items.slice(0, MAX_ITEMS) : [];
   if (!requested.length) return authJson({ ok: false, error: "No legacy diagram mappings were provided." }, { status: 400 });
+
+  try {
+    const state = await readLegacyDiagramWriteState(context.env, teamId, "");
+    if (state.seasonId !== null) {
+      return authJson({ ok: false, code: "BC_DIAGRAM_SEASON_FENCE_REQUIRED",
+        error: "Archived diagram migration is paused until season-aware recovery is available." }, { status: 409 });
+    }
+  } catch (error) {
+    console.error("Legacy diagram migration season check failed:", error);
+    return authJson({ ok: false, error: "Diagram season safety could not be checked. Try again later." }, { status: 503 });
+  }
 
   const results = [];
   for (const item of requested) {
@@ -106,7 +118,8 @@ export async function onRequestPost(context) {
       results.push(commit.committed
         ? { mediaId, status: "migrated", sourceKey }
         : { mediaId, sourceKey, status: "conflict" });
-    } catch (_err) {
+    } catch (error) {
+      console.error("Legacy diagram migration failed:", error);
       results.push({ mediaId, sourceKey, status: "failed" });
     }
   }

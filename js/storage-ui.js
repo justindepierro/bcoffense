@@ -53,31 +53,145 @@ async function exportCompleteBackup() {
   );
 }
 
-function importCompleteBackup(event) {
+let _storageBackupImportInProgress = false;
+
+async function importCompleteBackup(event) {
   const file = event.target.files[0];
   if (!file) return;
-
-  const reader = new FileReader();
-  reader.onload = async function (e) {
-    try {
-      const backup = safeJSONParse(e.target.result, null);
+  event.target.value = "";
+  if (_storageBackupImportInProgress) {
+    showToast("A backup import is already in progress.", { type: "warning" });
+    return;
+  }
+  _storageBackupImportInProgress = true;
+  let restored = false;
+  let restoreAttempted = false;
+  let identityInvalidationAttempted = false;
+  let recoverySnapshotSaved = false;
+  try {
+    const successMessage = await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+      const user = getCurrentAuthUser();
+      const session = JSON.stringify([user?.teamId, user?.d1UserId, user?.username, user?.role, user?.loginAt, user?.expiresAt]);
+      const currentPlays = JSON.stringify(plays);
+      const playRefs = plays.slice();
+      const settingsKey = _localStorageKeyFor(STORAGE_KEYS.CLOUD_SYNC_SETTINGS);
+      let expectedSettings;
+      const assertSession = () => {
+        assertReady();
+        window.workspaceTabCoordinator.assertNoBlockedWorkspaceWrites();
+        const current = getCurrentAuthUser();
+        if (JSON.stringify([current?.teamId, current?.d1UserId, current?.username, current?.role, current?.loginAt, current?.expiresAt]) !== session) {
+          throw new Error("The session changed during import. Review this device before trying again.");
+        }
+      };
+      const assertContext = () => {
+        assertSession();
+        if ((typeof scriptDirty !== "undefined" && scriptDirty) ||
+            (typeof wristbandDirty !== "undefined" && wristbandDirty) ||
+            (typeof hasUnsavedPlaybookCleanup === "function" && hasUnsavedPlaybookCleanup())) {
+          throw new Error("Save or finish the unsaved script, wristband, or playbook cleanup before importing a backup.");
+        }
+        if ((typeof _playEditorBaseSnapshot !== "undefined" && _playEditorBaseSnapshot !== null) ||
+            (typeof _playEditorSaving !== "undefined" && _playEditorSaving) ||
+            (typeof tendenciesCurrentPlay !== "undefined" && tendenciesCurrentPlay !== null)) {
+          throw new Error("Save or close the open play editor or scouting play before importing a backup.");
+        }
+        if (JSON.stringify(plays) !== currentPlays ||
+            plays.length !== playRefs.length || plays.some((play, index) => play !== playRefs[index])) {
+          throw new Error("The open playbook changed during import. Review this device before trying again.");
+        }
+        if (expectedSettings !== undefined && localStorage.getItem(settingsKey) !== expectedSettings) {
+          throw new Error("The device's cloud sync settings changed during import. Review them before trying again.");
+        }
+      };
+      assertContext();
+      const text = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error || new Error("The backup file could not be read."));
+        reader.onabort = () => reject(new Error("Reading the backup file was interrupted."));
+        reader.readAsText(file);
+      });
+      const backup = safeJSONParse(text, null);
+      assertContext();
       if (!backup) throw new Error("Invalid JSON");
       const validation = storageManager.validateBackup(backup);
       if (!validation.valid) {
         throw new Error(validation.errors.join(" "));
       }
 
-      if (await storageManager.restoreAllData(backup)) {
+      const portableBackup = { ...backup };
+      const excludedFields = [...TEAM_BACKUP_EXCLUDED_KEYS].filter((key) =>
+        Object.prototype.hasOwnProperty.call(portableBackup, key) && portableBackup[key] !== undefined,
+      );
+      excludedFields.forEach((key) => { delete portableBackup[key]; });
+      const portableValidation = storageManager.validateBackup(portableBackup);
+      if (!portableValidation.valid) {
+        if (excludedFields.length && !portableValidation.itemCount && !portableValidation.imageCount) {
+          throw new Error("This file has no importable team data. It contains device-specific fields that cannot be imported automatically. Keep the original file for review.");
+        }
+        throw new Error(`${portableValidation.errors.join(" ")}${excludedFields.length ? " This file contains device-specific fields that cannot be imported automatically. Keep the original file for review." : ""}`);
+      }
+      expectedSettings = localStorage.getItem(settingsKey);
+      const baseline = await storageManager.captureRestoreBaseline(portableBackup);
+      assertContext();
+      const confirmed = await storageManager.confirmBackupRestore(portableBackup,
+        `Save your work and close other app tabs before continuing. This import cannot detect unsaved work in other tabs. A local team-workspace recovery snapshot will be saved before importing; it excludes diagrams, drafts, queues, and device settings and is not a complete backup. Existing diagrams will be kept; only missing diagrams will be imported. The backup's season and cloud sync identity cannot be verified. Existing cloud sync settings are kept, but the device's season and revision markers will be cleared. Review the restored work before publishing.${excludedFields.length ? `\n\nDevice-specific fields in this file will not be imported: ${excludedFields.join(", ")}. Keep the original backup file for review.` : ""}`);
+      assertReady();
+      if (!confirmed) return null;
+      if (typeof window.workspaceSync?.withTeamWorkspaceWriteLock !== "function") {
+        throw new Error("Team update coordination is unavailable. Backup import is paused; keep this device's data.");
+      }
+      const result = await window.workspaceSync.withTeamWorkspaceWriteLock(async () => {
+        assertContext();
+        if (typeof window.stagedRestore?.savePortableImportSnapshot !== "function") {
+          throw new Error("Device recovery snapshots are unavailable. No import was attempted.");
+        }
+        await window.stagedRestore.savePortableImportSnapshot(portableBackup, baseline, assertContext);
+        recoverySnapshotSaved = true;
+        assertContext();
+        restoreAttempted = true;
+        if (!(await storageManager.restoreAllData(portableBackup, {
+          confirmOverwrite: false,
+          expectedLocalWorkspace: baseline,
+          assertRestoreContext: assertContext,
+          beforeGuardedRestore: () => {
+            assertContext();
+            const settings = storageManager.get(settingsKey, {}, { throwOnError: true });
+            if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+              throw new Error("The device's cloud sync settings are invalid. No restore was attempted.");
+            }
+            identityInvalidationAttempted = true;
+            if (!storageManager.set(settingsKey, {
+              ...settings,
+              workspaceSeasonOrigin: null,
+              lastWorkspaceRevision: "",
+            }, { skipCloudAutoPush: true })) {
+              throw new Error("The device's season and revision identity could not be cleared. No workspace restore was attempted.");
+            }
+            const updated = storageManager.get(settingsKey, null, { throwOnError: true });
+            if (!updated || updated.workspaceSeasonOrigin !== null || updated.lastWorkspaceRevision !== "") {
+              throw new Error("The device's season and revision identity could not be verified. No workspace restore was attempted.");
+            }
+            expectedSettings = localStorage.getItem(settingsKey);
+          },
+        }))) throw new Error("The backup was not restored.");
+        restored = true;
+        assertContext();
         let restoredImages = 0;
+        let preservedImages = 0;
         let imageWarning = "";
         if (Object.prototype.hasOwnProperty.call(backup, "playImages")) {
           if (window.playImages && typeof window.playImages.importAll === "function") {
             try {
               restoredImages = await window.playImages.importAll(backup.playImages || {}, {
-                replace: true,
+                preserveExisting: true,
+                assertContext,
+                onPreserved: (count) => { preservedImages = count; },
                 onProgress: createStorageProgressReporter("Restoring play images"),
               });
             } catch (err) {
+              if (["BC_TAB_LOCK_LOST", "BC_TAB_WRITE_CONFLICT"].includes(err?.code)) throw err;
               console.warn("Image backup import failed:", err);
               imageWarning = "\nPlay images could not be restored.";
             }
@@ -85,22 +199,31 @@ function importCompleteBackup(event) {
             imageWarning = "\nPlay image storage is not available in this browser.";
           }
         }
+        assertContext();
         await reloadAppFromStorage();
-        await showModal(`Backup restored successfully!${restoredImages ? `\nImages restored: ${restoredImages}` : ""}${imageWarning}\nWorkspace updated.`, {
-          title: "Restored",
-          icon: "✅",
-        });
-      }
-    } catch (err) {
-      await showModal("Error reading backup file: " + err.message, {
-        title: "Import Error",
-        icon: "❌",
+        assertSession();
+        return { restoredImages, preservedImages, imageWarning };
       });
-    }
-  };
-  reader.readAsText(file);
-
-  event.target.value = "";
+      assertReady();
+      return `Backup restored successfully!${result.restoredImages ? `\nImages imported: ${result.restoredImages}` : ""}${result.preservedImages ? `\nExisting images kept without comparison: ${result.preservedImages}` : ""}${result.imageWarning}${excludedFields.length ? `\nDevice-specific fields not imported: ${excludedFields.join(", ")}. Keep the original backup file for review.` : ""}\nA local team-workspace snapshot is available in Recovery Tools; it does not include diagrams, drafts, queues, or device settings.\nWorkspace updated. Its season and sync identity is unverified; review it before publishing.`;
+    });
+    if (successMessage === null) return;
+    await showModal(successMessage, {
+      title: "Restored",
+      icon: "✅",
+    });
+  } catch (err) {
+    console.error("Backup import failed:", err);
+    const message = ["BC_TAB_LOCK_LOST", "BC_TAB_WRITE_CONFLICT"].includes(err?.code) && restoreAttempted
+      ? "The import may have changed part of this device while workspace coordination was interrupted. Review this device before trying again."
+      : err.message;
+    await showModal(`${restored ? "The workspace was restored, but follow-up processing failed: " : "Backup import stopped: "}${message}${identityInvalidationAttempted && !restored ? "\n\nThe device's season and revision identity may have changed; review its sync status." : ""}${recoverySnapshotSaved ? "\n\nA local team-workspace snapshot is available in Recovery Tools. It does not include diagrams, drafts, queues, or device settings." : ""}`, {
+      title: "Import Error",
+      icon: "❌",
+    });
+  } finally {
+    _storageBackupImportInProgress = false;
+  }
 }
 
 async function showStorageInfo() {
@@ -275,8 +398,15 @@ async function showStorageInfo() {
       .getElementById("siExportBtn")
       ?.addEventListener("click", () => exportBackup());
     document.getElementById("siClearBtn")?.addEventListener("click", async () => {
-      const cleared = await storageManager.clearAll();
-      if (cleared) location.reload();
+      try {
+        const cleared = await storageManager.clearAll();
+        if (cleared) location.reload();
+      } catch (error) {
+        console.error("Clear All was interrupted:", error);
+        showToast("Clear All was interrupted. Data may be partially cleared; keep this device and review it before continuing.", {
+          type: "error", duration: 9000,
+        });
+      }
     });
   }, 0);
 }

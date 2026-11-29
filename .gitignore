@@ -4,6 +4,7 @@ bcoffense-source-*.tar.gz
 .tmp_*.py
 .dev.vars
 .wrangler/
+.copilot-backups/
 .mobile-debug/
 .stress-audit/
 .stress-*/

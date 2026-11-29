@@ -15,13 +15,14 @@ const { getPlayerQuizAssignments } = await import("../functions/_lib/d1-quiz-ass
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const source = (path) => readFile(new URL(path, `file://${root}/`), "utf8");
-const [leaderboardHelper, syncRoute, awardsRoute, assignmentHelper, assignmentClient, authoritativeQuizMigration] = await Promise.all([
+const [leaderboardHelper, syncRoute, awardsRoute, assignmentHelper, assignmentClient, authoritativeQuizMigration, seasonHistoryMigration] = await Promise.all([
   source("functions/_lib/d1-leaderboard.js"),
   source("functions/api/leaderboard/sync.js"),
   source("functions/api/leaderboard/awards.js"),
   source("functions/_lib/d1-quiz-assignments.js"),
   source("js/script-quiz-assignments.js"),
   source("migrations/0028_authoritative_quiz_sessions.sql"),
+  source("migrations/0034_season_player_history_foundation.sql"),
 ]);
 
 assert.match(leaderboardHelper, /ON CONFLICT\(team_id, id\) DO NOTHING/, "staff record IDs are insert-only/idempotent");
@@ -50,6 +51,8 @@ function makeD1() {
     CREATE TABLE account_session_state (user_id TEXT PRIMARY KEY, invalid_before INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE account_session_epochs (user_id TEXT PRIMARY KEY, session_epoch TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE roster_players (id TEXT PRIMARY KEY, team_id TEXT NOT NULL, user_id TEXT, display_name TEXT, active INTEGER NOT NULL DEFAULT 1);
+    CREATE TABLE team_seasons (team_id TEXT NOT NULL, season_id TEXT NOT NULL, archived_at INTEGER, PRIMARY KEY (team_id, season_id));
+    CREATE TABLE authoritative_quiz_sessions (id TEXT PRIMARY KEY, team_id TEXT NOT NULL);
 
     CREATE TABLE player_quiz_attempts (
       id TEXT NOT NULL, team_id TEXT NOT NULL, user_id TEXT, player_name TEXT NOT NULL,
@@ -96,6 +99,7 @@ function makeD1() {
       created_at INTEGER NOT NULL
     );
   `);
+  raw.exec(seasonHistoryMigration);
 
   function run(statement, values) {
     const result = statement.run(...values);
@@ -420,6 +424,115 @@ assert.deepEqual(
   },
   { completedAt: null, bestPercent: 0, verificationState: "authoritative-session-required" },
   "historic client-trusted homework scores are hidden until authoritative quiz sessions exist",
+);
+
+const weekKey = storedSticker.week_key;
+db.raw.prepare(`INSERT INTO player_quiz_attempts
+  (id, team_id, user_id, player_name, total_points, week_key, updated_at, score_origin)
+  VALUES (?, ?, ?, ?, ?, ?, ?, 'server')`)
+  .run("old-verified-attempt", "team-a", "player-one", "Player One", 30, weekKey, 1);
+let seasonSummary = await getLeaderboardSummary(db, "team-a", { weekKey });
+assert.equal(seasonSummary.season.totals.quizPoints, 30, "unassigned verified history remains visible before seasons exist");
+assert.equal(seasonSummary.season.totals.rewardPoints, 40, "unassigned staff rewards remain visible before seasons exist");
+
+db.raw.exec(`
+  INSERT INTO team_seasons(team_id, season_id) VALUES ('team-a', 'season-old');
+  INSERT INTO team_season_quiz_attempts
+    SELECT team_id, id, 'season-old' FROM player_quiz_attempts WHERE team_id = 'team-a';
+  INSERT INTO team_season_reward_events
+    SELECT team_id, id, 'season-old' FROM player_reward_events WHERE team_id = 'team-a';
+  INSERT INTO team_season_helmet_stickers
+    SELECT team_id, id, 'season-old' FROM player_helmet_stickers WHERE team_id = 'team-a';
+  INSERT INTO authoritative_quiz_sessions(id, team_id) VALUES ('old-session', 'team-a');
+  UPDATE team_seasons SET archived_at = 1 WHERE team_id = 'team-a' AND season_id = 'season-old';
+  INSERT INTO team_seasons(team_id, season_id) VALUES ('team-a', 'season-new');
+`);
+db.raw.prepare(`INSERT INTO player_quiz_attempts
+  (id, team_id, user_id, player_name, total_points, week_key, updated_at, score_origin)
+  VALUES (?, ?, ?, ?, ?, ?, ?, 'server')`)
+  .run("new-verified-attempt", "team-a", "player-one", "Player One", 25, weekKey, 1);
+db.raw.prepare(`INSERT INTO player_quiz_attempts
+  (id, team_id, user_id, player_name, total_points, week_key, updated_at, score_origin, authoritative_session_id)
+  VALUES (?, ?, ?, ?, ?, ?, ?, 'server', ?)`)
+  .run("late-old-attempt", "team-a", "player-one", "Player One", 90, weekKey, 1, "old-session");
+assert.equal(
+  db.raw.prepare("SELECT season_id FROM team_season_quiz_attempts WHERE team_id = ? AND attempt_id = ?").get("team-a", "late-old-attempt").season_id,
+  "season-old",
+  "an attempt completing after rollover retains the quiz session's season",
+);
+assert.throws(
+  () => db.raw.prepare(`INSERT INTO player_quiz_attempts
+    (id, team_id, player_name, updated_at, authoritative_session_id) VALUES (?, ?, ?, ?, ?)`)
+    .run("missing-session", "team-a", "Player One", 1, "unattributed-session"),
+  /Quiz session has no season attribution/,
+  "an unattributed old quiz cannot silently award points to the new season",
+);
+const newReward = await mutateAward({
+  request: request("/api/leaderboard/awards", coachCookie, {
+    kind: "reward", action: "create", target: { name: "Player One" },
+    record: { id: "reward-new-0001", type: "gift", label: "New season", points: 15 },
+  }),
+  env,
+});
+assert.equal(newReward.status, 200, "a new-season reward can be created");
+const newSticker = await mutateAward({
+  request: request("/api/leaderboard/awards", coachCookie, {
+    kind: "sticker", action: "create", target: { name: "Player One" },
+    record: { id: "sticker-new-001", stickerKey: "new", label: "New", icon: "!", color: "gold" },
+  }),
+  env,
+});
+assert.equal(newSticker.status, 200, "a new-season sticker can be created");
+seasonSummary = await getLeaderboardSummary(db, "team-a", { weekKey });
+for (const period of ["week", "season"]) {
+  assert.equal(seasonSummary[period].totals.quizPoints, 25, `${period} leaderboard excludes previous-season attempts`);
+  assert.equal(seasonSummary[period].totals.rewardPoints, 15, `${period} leaderboard excludes previous-season rewards`);
+  assert.equal(seasonSummary[period].totals.stickers, 1, `${period} leaderboard shows only current-season stickers`);
+}
+const oldRevoke = await mutateAward({
+  request: request("/api/leaderboard/awards", coachCookie, {
+    kind: "reward", action: "revoke", record: { id: "reward-00000001" },
+  }),
+  env,
+});
+assert.equal(oldRevoke.status, 409, "an old-season reward cannot be revoked from the new season");
+assert.equal(db.raw.prepare("SELECT COUNT(*) AS count FROM player_reward_events WHERE id = ?").get("reward-00000001").count, 1, "the archived reward remains intact");
+const oldIdRetry = await mutateAward({
+  request: request("/api/leaderboard/awards", coachCookie, {
+    kind: "reward", action: "create", target: { name: "Player One" },
+    record: { id: "reward-00000001", type: "gift", label: "Retry", points: 40 },
+  }),
+  env,
+});
+assert.equal(oldIdRetry.status, 409, "an old-season ID cannot be reported as a successful current-season creation");
+
+let changedDuringSummary = false;
+const changingDb = {
+  prepare(sql) {
+    return {
+      bind(...values) {
+        const statement = db.prepare(sql).bind(...values);
+        return {
+          ...statement,
+          async all() {
+            if (!changedDuringSummary && sql.includes("FROM player_quiz_attempts")) {
+              changedDuringSummary = true;
+              db.raw.exec(`
+                UPDATE team_seasons SET archived_at = 2 WHERE team_id = 'team-a' AND season_id = 'season-new';
+                INSERT INTO team_seasons(team_id, season_id) VALUES ('team-a', 'season-third');
+              `);
+            }
+            return statement.all();
+          },
+        };
+      },
+    };
+  },
+};
+await assert.rejects(
+  getLeaderboardSummary(changingDb, "team-a", { weekKey }),
+  /season changed while loading/,
+  "a rollover during summary loading returns a conflict rather than mixed results",
 );
 
 console.log("leaderboard authority contract: runtime authorization, immutable IDs, and practice-only homework verified");

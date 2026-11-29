@@ -592,7 +592,7 @@ function getPlayerQuizSourceAvailability(kind, id, source = null) {
   let record = source && typeof source === "object" ? source : { id: sourceId };
 
   if (sourceKind === "script" && !Array.isArray(record?.plays)) {
-    const savedScripts = typeof getSavedScripts === "function" ? getSavedScripts() : [];
+    const savedScripts = typeof getSavedScripts === "function" ? getSavedScripts({ repair: false }) : [];
     record = (Array.isArray(savedScripts) ? savedScripts : [])
       .find((savedScript) => String(savedScript?.id || "") === sourceId) || record;
   }
@@ -2547,7 +2547,7 @@ function _getCoachQuizGamePlanSources() {
 }
 
 function _getCoachQuizScriptSources() {
-  return (typeof getSavedScripts === "function" ? getSavedScripts() : [])
+  return (typeof getSavedScripts === "function" ? getSavedScripts({ repair: false }) : [])
     .map((savedScript) => {
       const stats = typeof getSavedScriptStats === "function" ? getSavedScriptStats(savedScript) : {};
       return {
@@ -2571,7 +2571,9 @@ function _findCoachQuizPlaybookTarget(play) {
     : null;
   if (source) return { play: source, index: plays.indexOf(source), match: "source-id" };
 
-  const matchIdx = plays.findIndex((candidate) => candidate === play || (typeof playsMatch === "function" && playsMatch(candidate, play)));
+  const matchIdx = plays.findIndex((candidate) => candidate === play ||
+    (play.seasonMediaIsolated !== true && candidate?.seasonMediaIsolated !== true &&
+      typeof playsMatch === "function" && playsMatch(candidate, play)));
   if (matchIdx >= 0) return { play: plays[matchIdx], index: matchIdx, match: "call-match" };
   return { play: null, index: -1, match: "" };
 }

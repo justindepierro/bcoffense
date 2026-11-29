@@ -1935,7 +1935,7 @@ function _findMobileCoachCurrentSavedScript() {
   const name = (document.getElementById("scriptName")?.value || "").trim();
   if (!name) return null;
   const date = document.getElementById("scriptDate")?.value || "";
-  const saved = getSavedScripts();
+  const saved = getSavedScripts({ repair: false });
   const byName = saved.filter(
     (record) =>
       String(record?.name || "").trim().toLowerCase() === name.toLowerCase(),

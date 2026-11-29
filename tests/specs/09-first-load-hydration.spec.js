@@ -66,6 +66,158 @@ test.describe("Local first-load hydration", () => {
     await dismissFirstUse(page);
   });
 
+  test("saved-script readers avoid repairing or publishing during display", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      await window.loadQuizSuite();
+      const fixture = [
+        {
+          id: 101,
+          name: "Legacy practice",
+          date: "2026-09-01",
+          updatedAt: "2026-09-02T00:00:00.000Z",
+          playerVisible: false,
+          plays: [],
+        },
+        {
+          id: 100,
+          name: "Legacy practice",
+          date: "2026-09-01",
+          updatedAt: "2026-09-01T00:00:00.000Z",
+          playerVisible: true,
+          plays: [],
+        },
+      ];
+      storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, fixture);
+      const originalSet = storageManager.set;
+      const originalGetSavedScripts = window.getSavedScripts;
+      const originalSetTimeout = window.setTimeout;
+      const originalClearTimeout = window.clearTimeout;
+      const scriptNameInput = document.getElementById("scriptName");
+      const scriptDateInput = document.getElementById("scriptDate");
+      const originalScriptName = scriptNameInput?.value || "";
+      const originalScriptDate = scriptDateInput?.value || "";
+      const savedScriptWrites = [];
+      const readOptions = [];
+      const publishStatusTimers = [];
+      storageManager.set = function (key, value) {
+        if (key === STORAGE_KEYS.SAVED_SCRIPTS) savedScriptWrites.push(value);
+        return originalSet.call(this, key, value);
+      };
+      window.getSavedScripts = (options) => {
+        readOptions.push(options);
+        return originalGetSavedScripts(options);
+      };
+      window.setTimeout = function (callback, delay, ...args) {
+        const timer = originalSetTimeout.call(this, callback, delay, ...args);
+        if (
+          typeof callback === "function" &&
+          String(callback).includes("recordPlayerPublishStatus")
+        ) {
+          publishStatusTimers.push(timer);
+        }
+        return timer;
+      };
+      try {
+        if (scriptNameInput) scriptNameInput.value = fixture[0].name;
+        if (scriptDateInput) scriptDateInput.value = fixture[0].date;
+        renderAdminDiagnosticsTile();
+        _dashBuildActivityFeed({});
+        _dashBuildActionQueue(
+          { scriptCount: 0, wristbandCount: 0, callSheetCount: 0 },
+          {},
+        );
+        loadSavedScriptsList();
+        openSavedScriptsArchive();
+        openScriptLoadView();
+        getPlayUsageIndex();
+        _getPlayerQuizScriptOptions();
+        _getPlayerQuizSelectedScriptRecord();
+        getPlayerQuizSourceAvailability("script", "101");
+        _getCoachQuizScriptSources();
+        _getScriptPacketRecords();
+        _findMobileCoachCurrentSavedScript();
+        const dashboardWriteCount = savedScriptWrites.length;
+        const dashboardPublishStatusTimerCount = publishStatusTimers.length;
+        const repaired = originalGetSavedScripts();
+        return {
+          savedScriptWrites,
+          readOptions,
+          dashboardWriteCount,
+          dashboardPublishStatusTimerCount,
+          defaultRepairWriteCount:
+            savedScriptWrites.length - dashboardWriteCount,
+          defaultPublishStatusTimerCount:
+            publishStatusTimers.length - dashboardPublishStatusTimerCount,
+          repaired,
+          fixture,
+          stored: storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, []),
+        };
+      } finally {
+        closeSavedScriptsArchive();
+        publishStatusTimers.forEach((timer) =>
+          originalClearTimeout.call(window, timer),
+        );
+        storageManager.set = originalSet;
+        window.getSavedScripts = originalGetSavedScripts;
+        window.setTimeout = originalSetTimeout;
+        if (scriptNameInput) scriptNameInput.value = originalScriptName;
+        if (scriptDateInput) scriptDateInput.value = originalScriptDate;
+      }
+    });
+
+    expect(result.dashboardWriteCount).toBe(0);
+    expect(result.readOptions.length).toBeGreaterThan(3);
+    expect(result.readOptions.every((options) => options?.repair === false)).toBe(true);
+    expect(result.dashboardPublishStatusTimerCount).toBe(0);
+    expect(result.defaultRepairWriteCount).toBe(1);
+    expect(result.defaultPublishStatusTimerCount).toBe(1);
+    expect(result.stored).toEqual(result.repaired);
+    expect(result.stored).not.toEqual(result.fixture);
+  });
+
+  test("failed startup diagram-key scan is retained as a failed startup task", async ({ page }) => {
+    await page.waitForFunction(() => {
+      const state = appStartup.getState();
+      return state.firstPaintReleased &&
+        !state.running &&
+        !state.queued.includes("play-image-key-scan");
+    });
+    const failedTaskCount = await page.evaluate(() => appStartup.getState().failed.length);
+    await page.evaluate(() => {
+      window.originalStartupLoadPlayImageKeys = window.playImages.loadKeys;
+      window.playImages.loadKeys = () =>
+        Promise.reject(new Error("startup image key scan test failure"));
+      initAllModules();
+    });
+
+    try {
+      await page.waitForFunction((previousFailureCount) =>
+        appStartup.getState().failed
+          .slice(previousFailureCount)
+          .some((task) =>
+            task.name === "play-image-key-scan" &&
+            task.message === "startup image key scan test failure",
+          ),
+      failedTaskCount);
+      const failures = await page.evaluate(() =>
+        appStartup.getState().failed.filter((task) =>
+          task.name === "play-image-key-scan" &&
+          task.message === "startup image key scan test failure",
+        ),
+      );
+      const failure = failures[failures.length - 1];
+      expect(failure).toMatchObject({
+        name: "play-image-key-scan",
+        message: "startup image key scan test failure",
+      });
+    } finally {
+      await page.evaluate(() => {
+        window.playImages.loadKeys = window.originalStartupLoadPlayImageKeys;
+        delete window.originalStartupLoadPlayImageKeys;
+      });
+    }
+  });
+
   for (const target of HYDRATION_TABS) {
     test(`${target.tab} renders seeded data on first load`, async ({ page }) => {
       await seedHydrationFixture(page, target.tab);
@@ -79,9 +231,323 @@ test.describe("Local first-load hydration", () => {
       });
       await waitForHydratedTab(page, target.tab);
       await target.assert(page);
-      await assertRuntimeClean(page, { maxMainFrameNavigations: 1 });
+      await assertRuntimeClean(page, {
+        maxMainFrameNavigations: 1,
+        // WebKit reports this Chromium viewport extension as a console error.
+        ignorePatterns: [/^console Viewport argument key "interactive-widget" not recognized and ignored\.$/],
+      });
     });
   }
+
+  test("conflicting season identities stop hydration and preserve the saved playbook", async ({ page }) => {
+    const fixture = [
+      { id: "season-play-test", mediaId: "season-play-test", seasonMediaIsolated: true, formation: "Trips", play: "Power" },
+      { id: "legacy", mediaId: "season-play-test", formation: "Ace", play: "Counter" },
+    ];
+    await page.evaluate(async (data) => {
+      await storageManager.setPlaybook(data);
+    }, fixture);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.locator(".toast-error").filter({ hasText: "Conflicting season play identities" })).toBeVisible({ timeout: 15_000 });
+    expect(await page.evaluate(() => storageManager.getPlaybook())).toEqual(fixture);
+  });
+
+  for (const path of ["startup", "reload"]) {
+    test(`${path} normalization cannot overwrite a newer playbook`, async ({ page }) => {
+      const sibling = await page.context().newPage();
+      try {
+        await sibling.goto("/offline.html");
+        await sibling.addScriptTag({ url: "/js/utils.js" });
+        await sibling.addScriptTag({ url: "/js/workspace-tab-coordinator.js" });
+        await sibling.addScriptTag({ url: "/js/workspace-recovery-ledger.js" });
+        await sibling.addScriptTag({ url: "/js/storage.js" });
+        await page.evaluate(async (mode) => {
+          const legacy = [{ formation: "Trips", play: "Before" }];
+          await storageManager.setPlaybook(legacy);
+          const original = storageManager.setPlaybook;
+          storageManager.setPlaybook = (data, options) => new Promise((resolve, reject) => {
+            window.resumeNormalization = () => original.call(storageManager, data, options).then(resolve, reject);
+          });
+          window.normalizationResult = (mode === "startup"
+            ? restoreStoredPlaybookSession(legacy)
+            : reloadAppFromStorage()).then(() => "success", (error) => error.code || error.message);
+        }, path);
+        await page.waitForFunction(() => typeof window.resumeNormalization === "function");
+        const newer = [{ id: "newer", formation: "Ace", play: "Other tab" }];
+        expect(await sibling.evaluate((value) => storageManager.setPlaybook(value), newer)).toBe(true);
+        const result = await page.evaluate(async () => {
+          window.resumeNormalization();
+          return {
+            outcome: await window.normalizationResult,
+            stored: await storageManager.getPlaybook(),
+          };
+        });
+        expect(result).toEqual({ outcome: "BC_PLAYBOOK_WRITE_CONFLICT", stored: newer });
+      } finally {
+        await sibling.close();
+      }
+    });
+  }
+
+  test("normalization waits for a successful save and preserves concurrent local edits", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const legacy = [{ formation: "Trips", play: "Before" }];
+      await storageManager.setPlaybook(legacy);
+      plays = [{ id: "working", play: "Local work" }];
+      const original = storageManager.setPlaybook;
+      storageManager.setPlaybook = async (data, options) => {
+        const saved = await original.call(storageManager, data, options);
+        plays[0].play = "Concurrent local work";
+        return saved;
+      };
+      const outcome = await reloadAppFromStorage().then(() => "success", (error) => error.code || error.message);
+      return { outcome, local: plays[0].play, stored: await storageManager.getPlaybook() };
+    });
+    expect(result.outcome).toBe("BC_PLAYBOOK_HYDRATION_CONFLICT");
+    expect(result.local).toBe("Concurrent local work");
+    expect(result.stored[0].id).toBeTruthy();
+    expect(result.stored[0].play).toBe("Before");
+  });
+
+  test("reload notices local work changed while the playbook was being read", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      await storageManager.setPlaybook([{ play: "Stored" }]);
+      plays = [{ id: "working", play: "Local work" }];
+      const read = storageManager.getPlaybook;
+      storageManager.getPlaybook = async (...args) => {
+        const data = await read.apply(storageManager, args);
+        plays[0].play = "Concurrent local work";
+        return data;
+      };
+      const outcome = await reloadAppFromStorage().then(() => "success", (error) => error.code || error.message);
+      return { outcome, local: plays[0].play, stored: await read.call(storageManager) };
+    });
+    expect(result).toEqual({ outcome: "BC_PLAYBOOK_HYDRATION_CONFLICT", local: "Concurrent local work", stored: [{ play: "Stored" }] });
+  });
+
+  test("reload does not hydrate when normalization cannot be saved", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      await storageManager.setPlaybook([{ play: "Stored" }]);
+      plays = [{ id: "working", play: "Local work" }];
+      storageManager.setPlaybook = async () => false;
+      const outcome = await reloadAppFromStorage().then(() => "success", (error) => error.message);
+      return { outcome, local: plays[0].play, stored: await storageManager.getPlaybook() };
+    });
+    expect(result).toEqual({ outcome: "The normalized playbook could not be saved.", local: "Local work", stored: [{ play: "Stored" }] });
+  });
+
+  test("player hydration saves normalized IDs only to the scoped release", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const coach = [{ id: "coach", play: "Coach only" }];
+      await _idbSetPlaybook(coach);
+      getCurrentAuthUser = () => ({ role: "player", teamId: "test-team", username: "test-player" });
+      const state = { schema: "bcoffense.player-release/v1", teamId: "test-team", revision: "r1", releaseKey: "test-team:r1" };
+      storageManager.set(STORAGE_KEYS.PLAYER_RELEASE_STATE, state);
+      await _idbSetPlayerReleasePlaybook(state.releaseKey, { teamId: state.teamId, revision: state.revision, playbook: [{ play: "Player" }] });
+      await reloadAppFromStorage();
+      return { coach: await _idbGetPlaybook(), player: await _idbGetPlayerReleasePlaybook(state.releaseKey), local: plays };
+    });
+    expect(result.coach).toEqual([{ id: "coach", play: "Coach only" }]);
+    expect(result.player[0].id).toBeTruthy();
+    expect(result.local).toEqual(result.player);
+  });
+
+  test("player hydration rejects a release pointer change during its read", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      getCurrentAuthUser = () => ({ role: "player", teamId: "test-team", username: "test-player" });
+      const state = { schema: "bcoffense.player-release/v1", teamId: "test-team", revision: "r1", releaseKey: "test-team:r1" };
+      storageManager.set(STORAGE_KEYS.PLAYER_RELEASE_STATE, state);
+      await _idbSetPlayerReleasePlaybook(state.releaseKey, { playbook: [{ play: "Old release" }] });
+      const read = storageManager.getPlaybook;
+      storageManager.getPlaybook = async (...args) => {
+        const data = await read.apply(storageManager, args);
+        storageManager.set(STORAGE_KEYS.PLAYER_RELEASE_STATE, { ...state, revision: "r2", releaseKey: "test-team:r2" });
+        return data;
+      };
+      const outcome = await reloadAppFromStorage().then(() => "success", (error) => error.code || error.message);
+      return { outcome, original: await _idbGetPlayerReleasePlaybook(state.releaseKey) };
+    });
+    expect(result).toEqual({ outcome: "BC_PLAYBOOK_HYDRATION_CONFLICT", original: [{ play: "Old release" }] });
+  });
+
+  test("player release normalization compares the stored revision before writing", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const key = "test-team:test-revision";
+      const original = { teamId: "test-team", revision: "test-revision", playbook: [{ play: "Before" }], marker: "keep" };
+      const newer = { ...original, playbook: [{ play: "Newer" }] };
+      await _idbSetPlayerReleasePlaybook(key, original);
+      await _idbSetPlayerReleasePlaybook(key, newer);
+      const conflict = await _idbNormalizePlayerReleasePlaybook(key, [{ id: "assigned", play: "Before" }], JSON.stringify(original.playbook))
+        .then(() => "", (error) => error.code);
+      const afterConflict = await _idbGetPlayerReleasePlaybook(key);
+      await _idbNormalizePlayerReleasePlaybook(key, [{ id: "assigned", play: "Newer" }], JSON.stringify(newer.playbook));
+      const db = await _openPlayerReleaseDB();
+      const record = await new Promise((resolve, reject) => {
+        const request = db.transaction(_PLAYER_RELEASE_STORE, "readonly").objectStore(_PLAYER_RELEASE_STORE).get(key);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      return { conflict, afterConflict, record };
+    });
+    expect(result.conflict).toBe("BC_PLAYBOOK_WRITE_CONFLICT");
+    expect(result.afterConflict).toEqual([{ play: "Newer" }]);
+    expect(result.record).toEqual({ teamId: "test-team", revision: "test-revision", playbook: [{ id: "assigned", play: "Newer" }], marker: "keep" });
+  });
+
+  test("legacy migration cannot overwrite a playbook saved by another tab", async ({ page }) => {
+    const sibling = await page.context().newPage();
+    try {
+      await sibling.goto("/offline.html");
+      await sibling.addScriptTag({ url: "/js/utils.js" });
+      await sibling.addScriptTag({ url: "/js/workspace-tab-coordinator.js" });
+      await sibling.addScriptTag({ url: "/js/workspace-recovery-ledger.js" });
+      await sibling.addScriptTag({ url: "/js/storage.js" });
+      await page.evaluate(async () => {
+        await _idbClearPlaybook();
+        localStorage.setItem(STORAGE_KEYS.PLAYBOOK, JSON.stringify([{ id: "legacy" }]));
+        window.originalPlaybookRead = window._idbGetPlaybook;
+        window._idbGetPlaybook = async () => {
+          const value = await window.originalPlaybookRead();
+          window.readFinished = true;
+          await new Promise((resolve) => { window.resumeRead = resolve; });
+          return value;
+        };
+        window.migrationResult = storageManager.getPlaybook({ requireReliableRead: true });
+      });
+      await page.waitForFunction(() => window.readFinished === true);
+      expect(await sibling.evaluate(() => storageManager.setPlaybook([{ id: "newer" }]))).toBe(true);
+      const result = await page.evaluate(async () => {
+        window.resumeRead();
+        const data = await window.migrationResult;
+        window._idbGetPlaybook = window.originalPlaybookRead;
+        return {
+          data,
+          stored: await _idbGetPlaybook(),
+          legacy: JSON.parse(localStorage.getItem(STORAGE_KEYS.PLAYBOOK)),
+        };
+      });
+      expect(result).toEqual({
+        data: [{ id: "newer" }],
+        stored: [{ id: "newer" }],
+        legacy: [{ id: "legacy" }],
+      });
+    } finally {
+      await sibling.close();
+    }
+  });
+
+  test("migration keeps a legacy copy changed before its transaction settles", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      await _idbClearPlaybook();
+      localStorage.setItem(STORAGE_KEYS.PLAYBOOK, JSON.stringify([{ id: "old" }]));
+      const original = window._idbMigrateLegacyPlaybook;
+      window._idbMigrateLegacyPlaybook = async (data) => {
+        const migrated = await original(data);
+        localStorage.setItem(STORAGE_KEYS.PLAYBOOK, JSON.stringify([{ id: "later" }]));
+        return migrated;
+      };
+      try {
+        return {
+          data: await storageManager.getPlaybook({ requireReliableRead: true }),
+          legacy: JSON.parse(localStorage.getItem(STORAGE_KEYS.PLAYBOOK)),
+        };
+      } finally {
+        window._idbMigrateLegacyPlaybook = original;
+      }
+    });
+    expect(result).toEqual({ data: [{ id: "old" }], legacy: [{ id: "later" }] });
+  });
+
+  test("migration keeps its legacy copy when another tab saves after migration", async ({ page }) => {
+    const sibling = await page.context().newPage();
+    try {
+      await sibling.goto("/offline.html");
+      await sibling.addScriptTag({ url: "/js/utils.js" });
+      await sibling.addScriptTag({ url: "/js/workspace-tab-coordinator.js" });
+      await sibling.addScriptTag({ url: "/js/workspace-recovery-ledger.js" });
+      await sibling.addScriptTag({ url: "/js/storage.js" });
+      await page.evaluate(async () => {
+        await _idbClearPlaybook();
+        localStorage.setItem(STORAGE_KEYS.PLAYBOOK, JSON.stringify([{ id: "legacy" }]));
+        window.originalMigration = window._idbMigrateLegacyPlaybook;
+        window._idbMigrateLegacyPlaybook = async (data) => {
+          const result = await window.originalMigration(data);
+          window.migrationCommitted = true;
+          await new Promise((resolve) => { window.resumeMigration = resolve; });
+          return result;
+        };
+        window.migrationResult = storageManager.getPlaybook({ requireReliableRead: true });
+      });
+      await page.waitForFunction(() => window.migrationCommitted === true);
+      expect(await sibling.evaluate(() => storageManager.setPlaybook([{ id: "newer" }]))).toBe(true);
+      const result = await page.evaluate(async () => {
+        window.resumeMigration();
+        try {
+          return {
+            data: await window.migrationResult,
+            stored: await _idbGetPlaybook(),
+            legacy: JSON.parse(localStorage.getItem(STORAGE_KEYS.PLAYBOOK)),
+          };
+        } finally {
+          window._idbMigrateLegacyPlaybook = window.originalMigration;
+        }
+      });
+      expect(result).toEqual({
+        data: [{ id: "newer" }],
+        stored: [{ id: "newer" }],
+        legacy: [{ id: "legacy" }],
+      });
+    } finally {
+      await sibling.close();
+    }
+  });
+
+  test("migration preserves the legacy copy if the committed value cannot be verified", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      await _idbClearPlaybook();
+      localStorage.setItem(STORAGE_KEYS.PLAYBOOK, JSON.stringify([{ id: "legacy" }]));
+      const original = window._idbGetPlaybook;
+      let reads = 0;
+      window._idbGetPlaybook = async () => {
+        reads += 1;
+        if (reads === 2) throw new Error("readback unavailable");
+        return original();
+      };
+      try {
+        const message = await storageManager.getPlaybook({ requireReliableRead: true })
+          .then(() => "", (error) => error.message);
+        return {
+          message,
+          stored: await original(),
+          legacy: JSON.parse(localStorage.getItem(STORAGE_KEYS.PLAYBOOK)),
+        };
+      } finally {
+        window._idbGetPlaybook = original;
+      }
+    });
+    expect(result).toEqual({
+      message: "readback unavailable",
+      stored: [{ id: "legacy" }],
+      legacy: [{ id: "legacy" }],
+    });
+  });
+
+  test("migration does not replace an invalid IndexedDB record", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      await _idbSetPlaybook(null);
+      localStorage.setItem(STORAGE_KEYS.PLAYBOOK, JSON.stringify([{ id: "legacy" }]));
+      const message = await storageManager.getPlaybook({ requireReliableRead: true })
+        .then(() => "", (error) => error.message);
+      return {
+        message,
+        stored: await _idbGetPlaybook(),
+        legacy: JSON.parse(localStorage.getItem(STORAGE_KEYS.PLAYBOOK)),
+      };
+    });
+    expect(result.message).toMatch(/stored playbook is invalid/i);
+    expect(result.stored).toBeNull();
+    expect(result.legacy).toEqual([{ id: "legacy" }]);
+  });
 });
 
 async function waitForHydratedTab(page, tabName) {

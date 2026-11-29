@@ -49,6 +49,8 @@ function makeEnvironment(options = {}) {
         bind(...args) {
           return {
             async first() {
+              if (sql.includes("AS catalog_epoch")) return { season_id: null, workspace_revision: null, catalog_epoch: null };
+              if (sql.includes("AS pointer_version")) return { season_id: null, pointer_version: current?.version || null };
               if (sql.includes("checksum = ?")) return duplicateChecksumOwner;
               if (sql.includes("FROM team_media_manifests")) return current;
               return null;

@@ -10,6 +10,8 @@ const ATTEMPT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/;
 const REWARD_TYPES = new Set(["question", "answer", "gift"]);
 const STICKER_COLORS = new Set(["green", "blue", "red", "gold", "purple", "navy"]);
 
+export class LeaderboardSeasonConflict extends Error {}
+
 // The client stores rich review data with an attempt, so this must leave room
 // for a normal offline queue while still bounding a Function request body.
 export const MAX_LEADERBOARD_PAYLOAD_BYTES = 128 * 1024;
@@ -82,6 +84,16 @@ function currentWeekKey(date = new Date()) {
 function activeRewardClause() {
   return "(status IS NULL OR status = '' OR status = 'approved')";
 }
+
+function currentSeasonClause(table, association, recordColumn) {
+  return `(SELECT season_id FROM ${association}
+    WHERE team_id = ${table}.team_id AND ${recordColumn} = ${table}.id)
+    IS (SELECT season_id FROM team_seasons
+    WHERE team_id = ${table}.team_id AND archived_at IS NULL)`;
+}
+
+const REWARD_CURRENT_SEASON = currentSeasonClause("player_reward_events", "team_season_reward_events", "reward_id");
+const STICKER_CURRENT_SEASON = currentSeasonClause("player_helmet_stickers", "team_season_helmet_stickers", "sticker_id");
 
 export async function getLeaderboardTeamId(db, session) {
   return getTeamId(db, session);
@@ -297,13 +309,13 @@ function mapStickerRecord(row) {
 
 async function getTeamReward(db, teamId, id) {
   return db.prepare(
-    `SELECT * FROM player_reward_events WHERE team_id = ? AND id = ? LIMIT 1`,
+    `SELECT * FROM player_reward_events WHERE team_id = ? AND id = ? AND ${REWARD_CURRENT_SEASON} LIMIT 1`,
   ).bind(teamId, id).first();
 }
 
 async function getTeamSticker(db, teamId, id) {
   return db.prepare(
-    `SELECT * FROM player_helmet_stickers WHERE team_id = ? AND id = ? LIMIT 1`,
+    `SELECT * FROM player_helmet_stickers WHERE team_id = ? AND id = ? AND ${STICKER_CURRENT_SEASON} LIMIT 1`,
   ).bind(teamId, id).first();
 }
 
@@ -377,7 +389,9 @@ export async function mutateStaffLeaderboardRecord(db, teamId, session, payload 
       reward.awardedBy, reward.source, reward.sourcePostId, reward.sourcePlayId, reward.status,
       "staff", reward.dateKey, reward.weekKey, reward.createdAt, reward.approvedAt, reward.approvedBy, timestamp,
     ).run();
-    return { kind, action, record: mapRewardRecord(await getTeamReward(db, teamId, reward.id)) };
+    const saved = await getTeamReward(db, teamId, reward.id);
+    if (!saved) throw new LeaderboardSeasonConflict("Reward belongs to a different season or the season changed. Refresh and retry.");
+    return { kind, action, record: mapRewardRecord(saved) };
   }
 
   if (kind === "sticker" && action === "create") {
@@ -395,12 +409,18 @@ export async function mutateStaffLeaderboardRecord(db, teamId, session, payload 
       sticker.description, sticker.note, sticker.awardedBy, sticker.context, sticker.dateKey, sticker.weekKey,
       "staff", sticker.createdAt, timestamp,
     ).run();
-    return { kind, action, record: mapStickerRecord(await getTeamSticker(db, teamId, sticker.id)) };
+    const saved = await getTeamSticker(db, teamId, sticker.id);
+    if (!saved) throw new LeaderboardSeasonConflict("Sticker belongs to a different season or the season changed. Refresh and retry.");
+    return { kind, action, record: mapStickerRecord(saved) };
   }
 
   if (kind === "reward") {
     const reward = await getTeamReward(db, teamId, id);
-    if (!reward) return { kind, action, id, deleted: action === "revoke", record: null };
+    if (!reward) {
+      const exists = await db.prepare("SELECT id FROM player_reward_events WHERE team_id = ? AND id = ?").bind(teamId, id).first();
+      if (exists) throw new LeaderboardSeasonConflict("Reward belongs to a different season.");
+      return { kind, action, id, deleted: action === "revoke", record: null };
+    }
     await requireActiveRecordTarget(db, teamId, reward);
     if (action === "approve" && reward.status !== "approved") {
       const approvedPoints = record.points === undefined
@@ -409,22 +429,30 @@ export async function mutateStaffLeaderboardRecord(db, teamId, session, payload 
       await db.prepare(
         `UPDATE player_reward_events
             SET points = ?, status = 'approved', approved_at = ?, approved_by = ?, updated_at = ?
-          WHERE team_id = ? AND id = ?`,
+          WHERE team_id = ? AND id = ? AND ${REWARD_CURRENT_SEASON}`,
       ).bind(approvedPoints, timestamp, staffActorName(session), timestamp, teamId, id).run();
     }
     if (action === "revoke") {
-      await db.prepare("DELETE FROM player_reward_events WHERE team_id = ? AND id = ?")
+      const deleted = await db.prepare(`DELETE FROM player_reward_events WHERE team_id = ? AND id = ? AND ${REWARD_CURRENT_SEASON}`)
         .bind(teamId, id).run();
+      if (!Number(deleted?.meta?.changes || 0)) throw new LeaderboardSeasonConflict("Reward changed seasons. Refresh and retry.");
       return { kind, action, id, deleted: true, record: null };
     }
-    return { kind, action, record: mapRewardRecord(await getTeamReward(db, teamId, id)) };
+    const updated = await getTeamReward(db, teamId, id);
+    if (!updated) throw new LeaderboardSeasonConflict("Reward changed seasons. Refresh and retry.");
+    return { kind, action, record: mapRewardRecord(updated) };
   }
 
   const sticker = await getTeamSticker(db, teamId, id);
-  if (!sticker) return { kind, action, id, deleted: true, record: null };
+  if (!sticker) {
+    const exists = await db.prepare("SELECT id FROM player_helmet_stickers WHERE team_id = ? AND id = ?").bind(teamId, id).first();
+    if (exists) throw new LeaderboardSeasonConflict("Sticker belongs to a different season.");
+    return { kind, action, id, deleted: true, record: null };
+  }
   await requireActiveRecordTarget(db, teamId, sticker);
-  await db.prepare("DELETE FROM player_helmet_stickers WHERE team_id = ? AND id = ?")
+  const deleted = await db.prepare(`DELETE FROM player_helmet_stickers WHERE team_id = ? AND id = ? AND ${STICKER_CURRENT_SEASON}`)
     .bind(teamId, id).run();
+  if (!Number(deleted?.meta?.changes || 0)) throw new LeaderboardSeasonConflict("Sticker changed seasons. Refresh and retry.");
   return { kind, action, id, deleted: true, record: null };
 }
 
@@ -484,7 +512,7 @@ function mergeRows(attemptRows = [], rewardRows = [], stickerRows = []) {
     .map((row, index) => ({ ...row, rank: index + 1 }));
 }
 
-async function loadSummaryRows(db, teamId, weekKey = "", season = false) {
+async function loadSummaryRows(db, teamId, weekKey = "", season = false, seasonId = null) {
   // Historic browser-origin rows stay in D1 for audit/recovery, but never
   // contribute to verified standings. 0028 stamps the only eligible quiz rows
   // during authoritative completion and staff-created award records during the
@@ -492,15 +520,15 @@ async function loadSummaryRows(db, teamId, weekKey = "", season = false) {
   const attemptWhere = season
     ? "team_id = ? AND score_origin = 'server'"
     : "team_id = ? AND week_key = ? AND score_origin = 'server'";
-  const attemptBinds = season ? [teamId] : [teamId, weekKey];
+  const attemptBinds = season ? [teamId, seasonId] : [teamId, weekKey, seasonId];
   const rewardWhere = season
     ? `team_id = ? AND reward_origin = 'staff' AND ${activeRewardClause()}`
     : `team_id = ? AND week_key = ? AND reward_origin = 'staff' AND ${activeRewardClause()}`;
-  const rewardBinds = season ? [teamId] : [teamId, weekKey];
+  const rewardBinds = season ? [teamId, seasonId] : [teamId, weekKey, seasonId];
   const stickerWhere = season
     ? "team_id = ? AND sticker_origin = 'staff'"
     : "team_id = ? AND week_key = ? AND sticker_origin = 'staff'";
-  const stickerBinds = season ? [teamId] : [teamId, weekKey];
+  const stickerBinds = season ? [teamId, seasonId] : [teamId, weekKey, seasonId];
 
   const attempts = await db.prepare(
     `SELECT COALESCE(user_id, 'legacy:' || LOWER(player_name)) AS player_identity,
@@ -512,6 +540,8 @@ async function loadSummaryRows(db, teamId, weekKey = "", season = false) {
         SUM(wrong) AS wrong
      FROM player_quiz_attempts
      WHERE ${attemptWhere}
+       AND (SELECT season_id FROM team_season_quiz_attempts
+         WHERE team_id = player_quiz_attempts.team_id AND attempt_id = player_quiz_attempts.id) IS ?
      GROUP BY COALESCE(user_id, 'legacy:' || LOWER(player_name))`,
   ).bind(...attemptBinds).all();
 
@@ -524,6 +554,8 @@ async function loadSummaryRows(db, teamId, weekKey = "", season = false) {
         SUM(CASE WHEN type = 'gift' THEN points ELSE 0 END) AS gift_points
      FROM player_reward_events
      WHERE ${rewardWhere}
+       AND (SELECT season_id FROM team_season_reward_events
+         WHERE team_id = player_reward_events.team_id AND reward_id = player_reward_events.id) IS ?
      GROUP BY COALESCE(user_id, 'legacy:' || LOWER(player_name))`,
   ).bind(...rewardBinds).all();
 
@@ -532,6 +564,8 @@ async function loadSummaryRows(db, teamId, weekKey = "", season = false) {
         MAX(player_name) AS player_name, COUNT(*) AS stickers
      FROM player_helmet_stickers
      WHERE ${stickerWhere}
+       AND (SELECT season_id FROM team_season_helmet_stickers
+         WHERE team_id = player_helmet_stickers.team_id AND sticker_id = player_helmet_stickers.id) IS ?
      GROUP BY COALESCE(user_id, 'legacy:' || LOWER(player_name))`,
   ).bind(...stickerBinds).all();
 
@@ -569,8 +603,15 @@ function summarizeTotals(rows) {
 
 export async function getLeaderboardSummary(db, teamId, options = {}) {
   const weekKey = cleanText(options.weekKey, 20) || currentWeekKey();
-  const weekRows = await loadSummaryRows(db, teamId, weekKey, false);
-  const seasonRows = await loadSummaryRows(db, teamId, weekKey, true);
+  const currentSeason = async () => (await db.prepare(
+    "SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL",
+  ).bind(teamId).first())?.season_id ?? null;
+  const seasonId = await currentSeason();
+  const weekRows = await loadSummaryRows(db, teamId, weekKey, false, seasonId);
+  const seasonRows = await loadSummaryRows(db, teamId, weekKey, true, seasonId);
+  if (seasonId !== await currentSeason()) {
+    throw new LeaderboardSeasonConflict("The season changed while loading the leaderboard. Refresh and retry.");
+  }
   return {
     weekKey,
     updatedAt: new Date().toISOString(),

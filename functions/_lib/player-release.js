@@ -7,6 +7,7 @@
 
 import { readImageManifests } from "./image-media.js";
 import { readCurrentPlayerReleaseRevision } from "./workspace-revisions.js";
+import { mediaIdForPlay, stablePlaySourceId } from "./play-media-identity.js";
 
 export const PLAYER_RELEASE_SCHEMA = "bcoffense.player-release/v1";
 
@@ -25,6 +26,7 @@ const PLAY_FIELDS = [
   "sourcePlayId",
   "originalPlayId",
   "mediaId",
+  "seasonMediaIsolated",
   "sourceIdentityKey",
   "sourceGamePlanKey",
   "type",
@@ -182,19 +184,6 @@ function isHiddenFromPlayers(play) {
   return play?.playerHidden === true || play?.playerHidden === 1 ||
     play?.playerHidden === "true" || play?.hiddenFromPlayers === true ||
     play?.hiddenFromPlayers === 1 || play?.hiddenFromPlayers === "true";
-}
-
-function stablePlaySourceId(play) {
-  return [play?.playbookId, play?.sourcePlayId, play?.originalPlayId, play?.id]
-    .map((value) => cleanString(value, 512))
-    .find(Boolean) || "";
-}
-
-function mediaIdForPlay(play) {
-  const current = cleanString(play?.mediaId, 512);
-  if (current) return current;
-  const sourceId = stablePlaySourceId(play);
-  return sourceId ? `play:${sourceId}` : "";
 }
 
 function selectedPersonnelVariantId(play) {
@@ -435,9 +424,19 @@ function dedupePlays(plays) {
 }
 
 function sourceReferenceCandidates(play) {
+  if (play?.seasonMediaIsolated === true) {
+    const mediaId = cleanString(play.mediaId, 512);
+    return mediaId ? [mediaId] : [];
+  }
   return [play?.playbookId, play?.sourcePlayId, play?.originalPlayId, play?.id]
     .map((value) => cleanString(value, 512))
     .filter(Boolean);
+}
+
+function assertCompatibleSeasonMedia(play, source) {
+  if ((play?.seasonMediaIsolated === true) !== (source?.seasonMediaIsolated === true)) {
+    throw new Error("A season play conflicts with another play's media identity. Review the playbook before publishing.");
+  }
 }
 
 function buildCanonicalMediaResolver(sourcePlaybook) {
@@ -451,23 +450,29 @@ function buildCanonicalMediaResolver(sourcePlaybook) {
       throw new Error("Every player-visible source play needs a permanent media ID.");
     }
     const owner = mediaOwners.get(mediaId);
-    if (owner && owner !== stableSource) {
+    if (owner && (owner.stableSource !== stableSource ||
+      owner.seasonMediaIsolated !== (play.seasonMediaIsolated === true))) {
       throw new Error("Two source plays share a media ID. Refresh the playbook so their permanent media IDs can be repaired before saving.");
     }
-    mediaOwners.set(mediaId, stableSource);
+    mediaOwners.set(mediaId, { stableSource, seasonMediaIsolated: play.seasonMediaIsolated === true });
     sourceReferenceCandidates(play).forEach((reference) => {
       const existing = sourceToMedia.get(reference);
-      if (existing && existing !== mediaId) {
+      if (existing && (existing.mediaId !== mediaId ||
+        existing.seasonMediaIsolated !== (play.seasonMediaIsolated === true))) {
         throw new Error("Two source plays share a source reference. Repair the imported playbook before saving.");
       }
-      sourceToMedia.set(reference, mediaId);
+      sourceToMedia.set(reference, { mediaId, seasonMediaIsolated: play.seasonMediaIsolated === true });
     });
   });
   return (play) => {
+    const requestedMediaId = mediaIdForPlay(play);
+    const mediaOwner = mediaOwners.get(requestedMediaId);
+    if (mediaOwner) assertCompatibleSeasonMedia(play, mediaOwner);
     const linked = sourceReferenceCandidates(play)
       .map((reference) => sourceToMedia.get(reference))
       .find(Boolean);
-    return linked || mediaIdForPlay(play);
+    if (linked) assertCompatibleSeasonMedia(play, linked);
+    return linked?.mediaId || requestedMediaId;
   };
 }
 
@@ -479,9 +484,13 @@ function buildCanonicalPlayResolver(sourcePlaybook) {
       if (!byReference.has(reference)) byReference.set(reference, play);
     });
   });
-  return (play) => sourceReferenceCandidates(play)
-    .map((reference) => byReference.get(reference))
-    .find(Boolean) || play;
+  return (play) => {
+    const source = sourceReferenceCandidates(play)
+      .map((reference) => byReference.get(reference))
+      .find(Boolean);
+    if (source) assertCompatibleSeasonMedia(play, source);
+    return source || play;
+  };
 }
 
 function copyReleaseValue(value, depth = 0) {

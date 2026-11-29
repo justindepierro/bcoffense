@@ -150,6 +150,8 @@ function normalizeCurrentPointer(row, kind) {
     teamId: String(row.team_id || "").trim(),
     workspaceRevision: String(row.workspace_revision || "").trim(),
     playerReleaseRevision: String(row.player_release_revision || "").trim(),
+    seasonId: row.season_id == null ? null : String(row.season_id),
+    storageScope: row.season_scope_required === 1 ? "season-v1" : "",
     updatedAt: Number(row.updated_at || 0),
     updatedBy: row.updated_by ? String(row.updated_by) : "",
     kind,
@@ -176,6 +178,10 @@ function currentPointerQuery(table) {
       current.player_release_revision,
       current.updated_at,
       current.updated_by,
+      (SELECT season_id FROM team_seasons
+       WHERE team_id = current.team_id AND archived_at IS NULL) AS season_id,
+      EXISTS(SELECT 1 FROM team_season_legacy_media_retention
+       WHERE team_id = current.team_id) AS season_scope_required,
       workspace.r2_key AS workspace_r2_key,
       workspace.checksum AS workspace_checksum,
       workspace.size_bytes AS workspace_size_bytes,
@@ -344,6 +350,43 @@ function currentPointerCasStatement(db, {
   );
 }
 
+function seasonWorkspaceWriteStatement(db, {
+  teamId,
+  expectedSeasonId,
+  expectedWorkspaceRevision,
+  expectedPlayerReleaseRevision,
+  workspaceRevision,
+  playerReleaseRevision,
+  updatedAt,
+  actorId,
+}) {
+  return db.prepare(`
+    INSERT INTO team_season_workspace_writes (
+      team_id, write_id, expected_season_id, previous_workspace_revision,
+      previous_release_revision, next_workspace_revision, next_release_revision,
+      written_at, actor_id
+    )
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+    WHERE ? IS (
+      SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL
+    )
+    AND EXISTS (
+      SELECT 1 FROM team_workspace_current
+      WHERE team_id = ? AND workspace_revision = ? AND player_release_revision = ?
+    )
+    AND EXISTS (
+      SELECT 1 FROM team_player_release_current
+      WHERE team_id = ? AND workspace_revision = ? AND player_release_revision = ?
+    )
+  `).bind(
+    teamId, crypto.randomUUID(), expectedSeasonId, expectedWorkspaceRevision,
+    expectedPlayerReleaseRevision, workspaceRevision, playerReleaseRevision, updatedAt, actorId,
+    expectedSeasonId, teamId,
+    teamId, expectedWorkspaceRevision, expectedPlayerReleaseRevision,
+    teamId, expectedWorkspaceRevision, expectedPlayerReleaseRevision,
+  );
+}
+
 function publicDescriptor(descriptor) {
   return {
     revision: descriptor.revision,
@@ -355,13 +398,115 @@ function publicDescriptor(descriptor) {
   };
 }
 
+// Internal transaction primitive, not an authorization or writer-drain gate.
+// No request handler may use it until the season cutover is complete.
+export async function commitSeasonTransitionCandidate(env, bucket, input) {
+  const db = requireDatabase(env);
+  const writableBucket = requireWritableBucket(bucket);
+  const teamId = requireWorkspaceTeamId(input.teamId);
+  const previousWorkspaceRevision = requireWorkspaceRevision(input.previousWorkspaceRevision, "previous workspace revision");
+  const previousReleaseRevision = requireWorkspaceRevision(input.previousReleaseRevision, "previous player release revision");
+  const previousSeasonId = requireIdentifier(input.previousSeasonId, "previous season ID");
+  const nextSeasonId = requireIdentifier(input.nextSeasonId, "next season ID");
+  const transitionId = requireIdentifier(input.transitionId, "transition ID");
+  const intentChecksum = requireWorkspaceRevision(input.intentChecksum, "transition intent checksum");
+  const actorId = optionalActorId(input.actorId);
+  if (input.expectedSeasonId !== null && input.expectedSeasonId !== previousSeasonId) {
+    throw new Error("The originating season does not match the previous season.");
+  }
+  for (const name of [input.previousSeasonName, input.nextSeasonName]) {
+    if (typeof name !== "string" || !name.trim() || name !== name.trim() ||
+        name.length > 200 || CONTROL_CHARACTER.test(name)) {
+      throw new Error("A valid season name is required.");
+    }
+  }
+  if (!Number.isSafeInteger(input.transitionedAt) || input.transitionedAt < 0) {
+    throw new Error("A valid transition time is required.");
+  }
+  const [workspaceDraft, releaseDraft] = await Promise.all([
+    revisionDescriptor("workspace", teamId, input.workspacePayload),
+    revisionDescriptor("player-release", teamId, input.playerReleasePayload),
+  ]);
+  if (workspaceDraft.revision === previousWorkspaceRevision) {
+    throw new Error("The new season workspace must differ from the previous workspace.");
+  }
+  const workspace = await writeImmutablePayload(writableBucket, workspaceDraft);
+  const playerRelease = await writeImmutablePayload(writableBucket, releaseDraft);
+  for (const candidate of [workspace, playerRelease]) {
+    const stored = await writableBucket.get(candidate.r2Key);
+    if (!stored || stored.size !== candidate.size || typeof stored.arrayBuffer !== "function") {
+      throw new Error(`The new season ${candidate.kind} is unavailable.`);
+    }
+    const bytes = await stored.arrayBuffer();
+    if (bytes.byteLength !== candidate.size || await sha256Hex(bytes) !== candidate.checksum) {
+      throw new Error(`The new season ${candidate.kind} failed its integrity check.`);
+    }
+  }
+  const transition = db.prepare(`
+    INSERT INTO team_season_transitions (
+      team_id, transition_id, previous_season_id, previous_season_name,
+      next_season_id, next_season_name, previous_workspace_revision,
+      previous_release_revision, next_workspace_revision, next_release_revision,
+      transitioned_at, actor_id, intent_checksum
+    )
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    WHERE ? IS (
+      SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL
+    )
+    AND EXISTS (
+      SELECT 1 FROM team_workspace_current
+      WHERE team_id = ? AND workspace_revision = ? AND player_release_revision = ?
+    )
+    AND EXISTS (
+      SELECT 1 FROM team_player_release_current
+      WHERE team_id = ? AND workspace_revision = ? AND player_release_revision = ?
+    )
+  `).bind(
+    teamId, transitionId, previousSeasonId, input.previousSeasonName,
+    nextSeasonId, input.nextSeasonName, previousWorkspaceRevision,
+    previousReleaseRevision, workspace.revision, playerRelease.revision,
+    input.transitionedAt, actorId, intentChecksum,
+    input.expectedSeasonId, teamId,
+    teamId, previousWorkspaceRevision, previousReleaseRevision,
+    teamId, previousWorkspaceRevision, previousReleaseRevision,
+  );
+  const statements = [
+    insertWorkspaceRevisionStatement(db, workspace, input.transitionedAt, actorId),
+    insertPlayerReleaseRevisionStatement(db, playerRelease, input.transitionedAt, actorId),
+    insertCommitStatement(db, teamId, workspace.revision, playerRelease.revision, input.transitionedAt, actorId),
+  ];
+  if (input.preserveLegacyMedia === true) {
+    statements.push(db.prepare(`
+      INSERT INTO team_season_legacy_media_retention
+        (team_id, transition_id, source_season_id, workspace_revision,
+         player_release_revision, catalog_epoch, policy, retained_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'preserve-and-reattach', ?)
+    `).bind(teamId, transitionId, previousSeasonId, previousWorkspaceRevision,
+      previousReleaseRevision, crypto.randomUUID(), input.transitionedAt));
+  }
+  statements.push(transition);
+  const results = await db.batch(statements);
+  if (!Array.isArray(results) || results.length !== statements.length ||
+      results.some((result) => !result || result.success === false) ||
+      !Number.isFinite(Number(results.at(-1)?.meta?.changes ?? results.at(-1)?.changes))) {
+    throw new Error("The season transition result is uncertain. Preserve the device and review the current workspace.");
+  }
+  return {
+    committed: dbChanges(results?.[results.length - 1]) > 0,
+    workspace: publicDescriptor(workspace),
+    playerRelease: publicDescriptor(playerRelease),
+  };
+}
+
 /**
  * Store a prepared workspace snapshot and its already-built player release.
  *
  * R2 receives immutable bytes before D1 is touched. The final D1 statement is
  * a compare-and-swap of the workspace head, and its triggers advance the
- * player-release head in that same D1 transaction. A failed CAS intentionally
- * leaves the newly written immutable R2 objects (and their D1 revision rows)
+ * player-release head in that same D1 transaction. When seasonWrite is
+ * supplied, it checks the originating season and both previous heads instead;
+ * null explicitly identifies the pre-season workspace. A failed CAS
+ * intentionally leaves the immutable R2 objects and D1 revision rows
  * available for a later recovery decision.
  */
 export async function commitWorkspaceAndPlayerRelease(env, bucket, input = {}) {
@@ -370,6 +515,25 @@ export async function commitWorkspaceAndPlayerRelease(env, bucket, input = {}) {
   const teamId = requireWorkspaceTeamId(input.teamId);
   const expectedWorkspaceRevision = normalizeExpectedWorkspaceRevision(input.expectedWorkspaceRevision);
   const actorId = optionalActorId(input.actorId);
+  let seasonWrite = null;
+  if (Object.prototype.hasOwnProperty.call(input, "seasonWrite")) {
+    if (!input.seasonWrite || typeof input.seasonWrite !== "object" || Array.isArray(input.seasonWrite) ||
+        !Object.prototype.hasOwnProperty.call(input.seasonWrite, "expectedSeasonId")) {
+      throw new Error("An explicit originating season is required for a season-aware workspace write.");
+    }
+    const seasonId = input.seasonWrite.expectedSeasonId;
+    if (seasonId !== null && (
+      typeof seasonId !== "string" || !seasonId || seasonId !== seasonId.trim() ||
+      seasonId.length > IDENTIFIER_MAX_LENGTH || CONTROL_CHARACTER.test(seasonId)
+    )) {
+      throw new Error("The originating season must be a nonempty ID or null.");
+    }
+    if (!expectedWorkspaceRevision) throw new Error("A previous workspace head is required for a season-aware write.");
+    seasonWrite = {
+      expectedSeasonId: seasonId,
+      expectedPlayerReleaseRevision: requireWorkspaceRevision(input.seasonWrite.expectedPlayerReleaseRevision, "expected player release revision"),
+    };
+  }
   const updatedAt = Number.isFinite(Number(input.updatedAt))
     ? Math.max(0, Math.floor(Number(input.updatedAt)))
     : Math.floor(Date.now() / 1000);
@@ -388,9 +552,10 @@ export async function commitWorkspaceAndPlayerRelease(env, bucket, input = {}) {
     insertWorkspaceRevisionStatement(db, workspace, updatedAt, actorId),
     insertPlayerReleaseRevisionStatement(db, playerRelease, updatedAt, actorId),
     insertCommitStatement(db, teamId, workspace.revision, playerRelease.revision, updatedAt, actorId),
-    currentPointerCasStatement(db, {
+    (seasonWrite ? seasonWorkspaceWriteStatement : currentPointerCasStatement)(db, {
       teamId,
       expectedWorkspaceRevision,
+      ...seasonWrite,
       workspaceRevision: workspace.revision,
       playerReleaseRevision: playerRelease.revision,
       updatedAt,

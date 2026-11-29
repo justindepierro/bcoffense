@@ -15,16 +15,23 @@ assert.match(route, /isAdmin\(session\)/, "only admins can start the legacy play
 assert.match(route, /teamId !== primaryTeamId/, "legacy play clip migration is scoped to the configured primary team");
 assert.match(route, /readCurrentWorkspaceRevision/, "migration resolves matches from the current immutable workspace revision");
 assert.match(route, /target\.ambiguous/, "ambiguous historic keys are never guessed");
-assert.match(route, /await bucket\.get\(sourceKey\)/, "legacy clip bytes are read before a permanent manifest is committed");
-assert.match(route, /await bucket\.head\(destinationKey\)/, "the canonical play clip copy is verified before commit");
-assert.match(route, /existingSource !== sourceKey/, "a pre-existing destination must prove its exact archived source");
-assert.match(route, /existingEtag !== sourceEtag/, "a pre-existing destination must prove its archived object version");
-assert.match(route, /legacyEtag: sourceEtag/, "the copied object retains its verified source version evidence");
-assert.match(route, /await writeTeamClipManifest\(store, teamId, target\.mediaId, copied\)/, "migration commits to a permanent play media ID");
-assert.match(route, /await writeTeamClipManifest\(store, teamId, sig, \[\]\)/, "old tag manifests are tombstoned instead of deleted");
+assert.match(route, /await copyLegacyClip\(bucket/, "the shared copy verifies legacy bytes before commit");
+assert.match(route, /await writeTeamClipManifest\(store, teamId, target\.mediaId, copied, lease\)/, "migration commits to a permanent play media ID");
+assert.match(route, /await writeTeamClipManifest\(store, teamId, sig, \[\], lease\)/, "old tag manifests are tombstoned instead of deleted");
 assert.doesNotMatch(route, /bucket\.delete\(/, "legacy play migration never deletes recovery objects");
 assert.match(clips, /migrate-legacy-play-clip-manifests/, "admin startup invokes the dedicated play-clip migration route");
-function migrationFixture({ count = 0, inactive = false, playbook = [] } = {}) {
+const workspaceTargets = vm.runInNewContext(
+  `${route.slice(route.indexOf("function cleanText"), route.indexOf("async function readCurrentWorkspace"))}
+   targetsFromWorkspace`,
+);
+const legacyPlay = { id: "old", formation: "Trips", play: "Power", personnel: "11", type: "Run" };
+const isolatedPlay = { ...legacyPlay, id: "fresh", mediaId: "fresh", seasonMediaIsolated: true };
+for (const playbook of [[legacyPlay, isolatedPlay], [isolatedPlay, legacyPlay], [isolatedPlay]]) {
+  const target = workspaceTargets({ playbook }).get("Trips|Power|11|Run");
+  assert.equal(target.ambiguous, true, "isolated calls cannot claim a legacy clip, regardless of order");
+}
+
+function migrationFixture({ count = 0, inactive = false, playbook = [], frozen = false } = {}) {
   const teamId = "test-team";
   const keys = Array.from({ length: count }, (_, i) => `clips:legacy-${String(i).padStart(5, "0")}`);
   const canonical = new Map();
@@ -38,7 +45,12 @@ function migrationFixture({ count = 0, inactive = false, playbook = [] } = {}) {
     DB: {
       batch: async () => [],
       prepare(sql) {
-        return { bind() { return { async first() {
+        return { bind() { return { async run() {
+          return { success: true, meta: { changes: frozen && sql.includes("INSERT INTO team_clip_legacy_writers") ? 0 : 1 } };
+        }, async first() {
+          if (sql.includes("AS catalog_epoch")) {
+            return { season_id: null, workspace_revision: "a".repeat(64), catalog_epoch: null };
+          }
           if (sql.includes("FROM team_workspace_current")) {
             return { team_id: teamId, workspace_revision: "a".repeat(64), player_release_revision: "b".repeat(64) };
           }
@@ -88,6 +100,13 @@ function migrationFixture({ count = 0, inactive = false, playbook = [] } = {}) {
     },
   };
 }
+
+const frozen = migrationFixture({ count: 10, frozen: true });
+const rejected = await frozen.run();
+assert.equal(rejected.status, 409);
+assert.equal(rejected.data.code, "BC_CLIP_LEGACY_WRITE_FROZEN");
+assert.equal(rejected.listCalls, 0, "a frozen writer cannot scan or mutate legacy clips");
+assert.equal(frozen.writes.length, 0);
 
 const fixture = migrationFixture({ count: 10 });
 const bounded = await fixture.run();
@@ -172,8 +191,18 @@ assert.equal(oversize.listCalls, 0);
   assert(start >= 0 && end > start);
   const context = vm.createContext({
     isAdminUser: () => true,
+    window: {
+      mediaUploadOutbox: {
+        captureOriginEvidence: () => ({ seasonId: null }),
+        beginWorkspaceMediaWrite: async () => ({ check: async () => {} }),
+        checkWorkspaceMediaWriteAfterRequest: async () => {},
+      },
+      workspaceTabCoordinator: { trackWorkspaceWriter: (operation) => operation(() => {}) },
+    },
+    document: { addEventListener: () => {} },
     _legacyPlayMigrationPromise: null,
     _legacyPlayMigrationAttempted: false,
+    _legacyPlayMigrationDeferred: false,
     STORAGE_KEYS: { LEGACY_CLIP_MIGRATION_CONTINUATION: "continuation" },
     storageManager: {
       get: () => saved,

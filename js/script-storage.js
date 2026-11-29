@@ -44,12 +44,19 @@ function flushPendingScriptAutosaveBeforeWorkspaceChange() {
   const hadPendingTimer = Boolean(scriptAutosaveTimer);
   cancelScriptAutosave();
   if (!hadPendingTimer && !scriptDirty) return true;
+  if (_storageArtifactHeldForReview("script")) return false;
 
-  const destination = getActiveSavedScriptForAutosave();
-  if (!destination) return true;
-  const result = autosaveActiveSavedScript({
-    expectedId: scheduledId || destination.active.id,
-  });
+  let result;
+  try {
+    const destination = getActiveSavedScriptForAutosave();
+    if (!destination) return true;
+    result = autosaveActiveSavedScript({
+      expectedId: scheduledId || destination.active.id,
+    });
+  } catch (error) {
+    _storageHandleBlockedAutosave(error, "script");
+    return false;
+  }
   if (result === true) return true;
   if (typeof updateSaveStatus === "function") updateSaveStatus("unsaved", "script");
   return false;
@@ -255,11 +262,11 @@ function restoreSavedScriptVersion(id, versionId) {
 }
 
 function openSavedScriptsArchive(id = "") {
-  const records = getSavedScripts();
+  const records = getSavedScripts({ repair: false });
   const selected = id === "" || id === undefined || id === null
     ? null
     : records.find((item) => String(item?.id) === String(id));
-  const deleted = getDeletedSavedScripts();
+  const deleted = getDeletedSavedScripts({ repair: false });
   const title = selected ? `History: ${selected.name}` : "Script Trash & Recovery";
   const versionRows = selected && Array.isArray(selected.versions)
     ? selected.versions.map((version) => {
@@ -476,11 +483,28 @@ function scheduleScriptAutosave() {
   // Legacy full-editor drafts stay retired.  A named library record is the
   // only safe automatic destination: do not turn an unnamed working script
   // into a surprise library entry or revive a record that was deleted.
+  if (_storageArtifactHeldForReview("script")) {
+    cancelScriptAutosave();
+    return;
+  }
   if (typeof discardDraftData === "function") {
-    scriptAutosaveTimer = discardDraftData(STORAGE_KEYS.SCRIPT_DRAFT, scriptAutosaveTimer);
+    try {
+      scriptAutosaveTimer = discardDraftData(STORAGE_KEYS.SCRIPT_DRAFT, scriptAutosaveTimer);
+    } catch (error) {
+      cancelScriptAutosave();
+      _storageHandleBlockedAutosave(error, "script");
+      return;
+    }
   }
   scriptAutosaveTargetId = null;
-  const destination = getActiveSavedScriptForAutosave();
+  let destination;
+  try {
+    destination = getActiveSavedScriptForAutosave();
+  } catch (error) {
+    cancelScriptAutosave();
+    _storageHandleBlockedAutosave(error, "script");
+    return;
+  }
   if (!destination) {
     scriptAutosaveQueuedAt = 0;
     return;
@@ -501,7 +525,14 @@ function scheduleScriptAutosave() {
       const targetId = scriptAutosaveTargetId;
       scriptAutosaveTargetId = null;
       scriptAutosaveQueuedAt = 0;
-      const result = autosaveActiveSavedScript({ expectedId: targetId });
+      if (_storageArtifactHeldForReview("script")) return;
+      let result;
+      try {
+        result = autosaveActiveSavedScript({ expectedId: targetId });
+      } catch (error) {
+        _storageHandleBlockedAutosave(error, "script");
+        return;
+      }
       if (result === false && typeof updateSaveStatus === "function") {
         // A coach can briefly clear a title while renaming it, or another
         // action can remove the active record before the debounce fires. Keep
@@ -757,6 +788,8 @@ async function checkScriptDraft() {
 }
 
 async function saveScript() {
+  if (_storageArtifactHeldForReview("script", true)) return false;
+  let savedEditorRevision = null;
   try {
     const name = document.getElementById("scriptName").value;
     const date = document.getElementById("scriptDate").value;
@@ -797,7 +830,12 @@ async function saveScript() {
       if (playerVisible) {
         existing.playerPublishedAt = existing.savedAt;
       }
-      storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts);
+      if (!storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts)) {
+        throw new Error("Local storage did not confirm the script save.");
+      }
+      loadSavedScriptsList();
+      finalizeScriptSave(existing);
+      savedEditorRevision = scriptEditorRevision;
       if (playerVisible && typeof recordPlayerPublishStatus === "function") {
         await recordPlayerPublishStatus("scripts", {
           updatedAt: existing.playerPublishedAt,
@@ -805,8 +843,10 @@ async function saveScript() {
           id: existing.id || "",
         }, { awaitCompletion: true });
       }
-      loadSavedScriptsList();
-      finalizeScriptSave(existing);
+      if (savedEditorRevision !== scriptEditorRevision) {
+        showToast("An earlier version was saved. The current script changed while the player update was in progress.", { duration: 5000, type: "warning" });
+        return false;
+      }
       showToast(`✅ "${name}" saved.`);
       return true;
     }
@@ -826,14 +866,24 @@ async function saveScript() {
     };
 
     savedScripts.push(scriptData);
-    storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts);
+    if (!storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts)) {
+      throw new Error("Local storage did not confirm the script save.");
+    }
     loadSavedScriptsList();
     finalizeScriptSave(scriptData);
     showToast(`✅ "${name}" saved!`);
     return true;
   } catch (err) {
     console.error("saveScript error:", err);
-    showToast("❌ Error saving script.", { duration: 4000, type: "error" });
+    if (savedEditorRevision === null) {
+      markScriptDirty();
+    }
+    if ((err?.code === "BC_TAB_LOCK_BUSY" || err?.code === "BC_TAB_LOCK_LOST") &&
+        _storageArtifactHeldForReview("script", true)) return false;
+    const message = savedEditorRevision === null
+      ? "Could not confirm the script save. Keep this script open and check the library before retrying."
+      : "The script was saved locally, but its player update could not be confirmed. Check the sync status.";
+    showToast(message, { duration: 5000, type: "error" });
     return false;
   }
 }
@@ -853,6 +903,7 @@ function getUniqueSavedScriptCopyName(baseName, savedScripts = []) {
 }
 
 async function duplicateCurrentScript() {
+  if (_storageArtifactHeldForReview("script", true)) return false;
   const savedScripts = getSavedScripts();
   const source = savedScripts.find((record) => String(record.id) === String(activeScriptSaveId)) || null;
   const name = getUniqueSavedScriptCopyName(
@@ -876,7 +927,11 @@ async function duplicateCurrentScript() {
     versions: [],
   };
   savedScripts.push(copy);
-  storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts);
+  if (!storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts)) {
+    markScriptDirty();
+    showToast("Could not confirm the script copy. Keep this script open and check the library before retrying.", { duration: 5000, type: "error" });
+    return false;
+  }
   const nameInput = document.getElementById("scriptName");
   if (nameInput) nameInput.value = name;
   loadSavedScriptsList();
@@ -945,14 +1000,30 @@ async function renameSavedScript(id) {
 }
 
 async function overwriteSavedScript(id) {
-  const savedScripts = getSavedScripts();
-  const savedScript = savedScripts.find((candidate) => candidate.id === id);
-  if (!savedScript) return;
+  if (_storageArtifactHeldForReview("script", true)) return false;
+  const initial = getSavedScripts().find((candidate) => candidate.id === id);
+  if (!initial) return;
+  const editorRevision = scriptEditorRevision;
   const ok = await showConfirm(
-    `Overwrite "${savedScript.name}" with the current script?`,
+    `Overwrite "${initial.name}" with the current script?`,
     { title: "Overwrite", icon: "⚠️", confirmText: "Overwrite", danger: true },
   );
   if (!ok) return;
+  if (_storageArtifactHeldForReview("script", true)) return false;
+  if (editorRevision !== scriptEditorRevision) {
+    showToast("The current script changed while confirmation was open. Review it and try again.", { duration: 5000, type: "warning" });
+    return false;
+  }
+  const savedScripts = getSavedScripts();
+  const savedScript = savedScripts.find((candidate) => candidate.id === id && !candidate.deletedAt);
+  if (!savedScript) {
+    showToast("The saved script is no longer available. Review the library and try again.", { duration: 5000, type: "error" });
+    return false;
+  }
+  if (JSON.stringify(savedScript) !== JSON.stringify(initial)) {
+    showToast("The saved script changed while confirmation was open. Review it and try again.", { duration: 5000, type: "warning" });
+    return false;
+  }
 
   markSavedScriptUpdated(savedScript, "overwrite");
   savedScript.name = document.getElementById("scriptName").value || savedScript.name;
@@ -966,18 +1037,31 @@ async function overwriteSavedScript(id) {
   if (playerVisible) {
     savedScript.playerPublishedAt = savedScript.savedAt;
   }
-  storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts);
-  if (playerVisible) {
-    if (typeof recordPlayerPublishStatus === "function") {
+  if (!storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts)) {
+    markScriptDirty();
+    showToast("Could not confirm the script save. Keep this script open and check the library before retrying.", { duration: 5000, type: "error" });
+    return false;
+  }
+  loadSavedScriptsList();
+  finalizeScriptSave(savedScript);
+  const savedEditorRevision = scriptEditorRevision;
+  if (playerVisible && typeof recordPlayerPublishStatus === "function") {
+    try {
       await recordPlayerPublishStatus("scripts", {
         updatedAt: savedScript.playerPublishedAt,
         label: savedScript.name || "Practice script",
         id: savedScript.id || "",
       }, { awaitCompletion: true });
+    } catch (err) {
+      console.error("overwriteSavedScript player update error:", err);
+      showToast("The script was saved locally, but its player update could not be confirmed. Check the sync status.", { duration: 5000, type: "error" });
+      return false;
     }
   }
-  loadSavedScriptsList();
-  finalizeScriptSave(savedScript);
+  if (savedEditorRevision !== scriptEditorRevision) {
+    showToast("An earlier version was saved. The current script changed while the player update was in progress.", { duration: 5000, type: "warning" });
+    return false;
+  }
   showToast(`"${savedScript.name}" updated!`);
 }
 
@@ -1336,7 +1420,7 @@ function getPlayUsageIndex() {
   addRows(script, weekMap);
   addRows(script, seasonMap);
 
-  getSavedScripts().forEach((savedScript) => {
+  getSavedScripts({ repair: false }).forEach((savedScript) => {
     const sameCurrentDraft =
       currentName &&
       savedScript.name === currentName &&

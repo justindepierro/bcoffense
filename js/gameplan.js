@@ -687,7 +687,7 @@ function _gpEnsureBoard() {
   let changed = false;
   if (!all[key]) {
     all[key] = _gpCreateEmptyBoard();
-    changed = true;
+    changed = key !== "__unassigned__";
   } else {
     if (!all[key].assignments || typeof all[key].assignments !== "object") {
       all[key].assignments = {};
@@ -1524,6 +1524,9 @@ function initGamePlan() {
 // longer matches any master play is left as-is (could be a deleted play).
 function refreshGamePlanFromPlaybook() {
   if (!Array.isArray(plays) || plays.length === 0) return 0;
+  const boards = _gpLoadBoards();
+  const board = boards[_gpActiveOpponentKey()];
+  if (!board?.assignments) return 0;
   // Keep the display-signature map for legacy snapshots, but always prefer a
   // source ID when a Game Plan card was copied from the playbook. Editable
   // call fields may legitimately change after a card is placed; the source
@@ -1535,44 +1538,41 @@ function refreshGamePlanFromPlaybook() {
   );
   // Build signature→play map once (O(n)) as the compatibility fallback.
   const playBySignature = new Map(
-    plays.map((p) => [_gpPlaySignature(p), p])
+    plays.filter((p) => p?.seasonMediaIsolated !== true)
+      .map((p) => [_gpPlaySignature(p), p])
   );
   let updated = 0;
-  _gpUpdateBoard((board) => {
-    if (!board || !board.assignments) return;
-    Object.keys(board.assignments).forEach((boxId) => {
-      const arr = board.assignments[boxId];
-      if (!Array.isArray(arr)) return;
-      arr.forEach((snap, i) => {
-        const sourceId = typeof getStablePlaySourceId === "function"
-          ? getStablePlaySourceId(snap)
-          : String(snap?.playbookId || snap?.sourcePlayId || "").trim();
-        const fresh = (sourceId && playBySourceId.get(sourceId)) || playBySignature.get(_gpPlaySignature(snap));
-        if (fresh) {
-          // Preserve assignment metadata. The personnel variant is an
-          // assignment choice, not an editable master-play field; dropping it
-          // here silently turns a selected variant back into the primary call.
-          const preserved = {};
-          if (snap._gpFlags) preserved._gpFlags = { ...snap._gpFlags };
-          if (String(snap.gamePlanPersonnelOverride || "").trim()) {
-            preserved.gamePlanPersonnelOverride = String(snap.gamePlanPersonnelOverride).trim();
-          }
-          const requestedVariantId = _gpAssignmentVariantId(snap);
-          if (
-            requestedVariantId !== "base" &&
-            typeof getPlayPersonnelVariant === "function" &&
-            getPlayPersonnelVariant(fresh, requestedVariantId)
-          ) {
-            preserved.personnelVariantId = requestedVariantId;
-          }
-          arr[i] = typeof copyPlayWithSourceIdentity === "function"
-            ? copyPlayWithSourceIdentity(fresh, preserved)
-            : { ...fresh, ...preserved };
-          updated += 1;
-        }
-      });
+  for (const arr of Object.values(board.assignments)) {
+    if (!Array.isArray(arr)) continue;
+    arr.forEach((snap, i) => {
+      const sourceId = typeof getStablePlaySourceId === "function"
+        ? getStablePlaySourceId(snap)
+        : String(snap?.playbookId || snap?.sourcePlayId || "").trim();
+      const linked = sourceId && playBySourceId.get(sourceId);
+      const fresh = (linked && (linked.seasonMediaIsolated === true) === (snap?.seasonMediaIsolated === true) && linked) ||
+        (snap?.seasonMediaIsolated !== true && playBySignature.get(_gpPlaySignature(snap)));
+      if (!fresh) return;
+      // The variant and flags belong to this assignment, not the master play.
+      const preserved = {};
+      if (snap._gpFlags) preserved._gpFlags = { ...snap._gpFlags };
+      if (String(snap.gamePlanPersonnelOverride || "").trim()) {
+        preserved.gamePlanPersonnelOverride = String(snap.gamePlanPersonnelOverride).trim();
+      }
+      const requestedVariantId = _gpAssignmentVariantId(snap);
+      if (
+        requestedVariantId !== "base" &&
+        typeof getPlayPersonnelVariant === "function" &&
+        getPlayPersonnelVariant(fresh, requestedVariantId)
+      ) {
+        preserved.personnelVariantId = requestedVariantId;
+      }
+      arr[i] = typeof copyPlayWithSourceIdentity === "function"
+        ? copyPlayWithSourceIdentity(fresh, preserved)
+        : { ...fresh, ...preserved };
+      updated += 1;
     });
-  });
+  }
+  if (updated) _gpSaveBoards(boards);
   return updated;
 }
 

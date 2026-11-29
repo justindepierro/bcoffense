@@ -61,17 +61,19 @@ configuration compatibility. Each value hashes:
 username:password
 ~~~
 
-Generate a value locally. Enter the password only in the terminal:
+For an approved rotation, run the repository script from a terminal with
+direct TTY access. It prompts twice without echo and passes the password to
+the hashing process through a pipe, not as an argument or environment variable:
 
 ~~~bash
-read -s password
-node --input-type=module -e 'import { hashPassword } from "./functions/_lib/d1-auth.js"; const username = process.argv[1]; const password = process.argv[2]; console.log(await hashPassword(username + ":" + password));' admin "$password"
-unset password
+./scripts/rotate-static-staff-pbkdf2.sh admin
+./scripts/rotate-static-staff-pbkdf2.sh coach
 ~~~
 
-Run that once for each static staff username, then save the output in the
-matching Cloudflare secret. Do not leave legacy SHA-256 credentials in service
-once the season rotation is complete.
+This changes a production secret immediately. It does not enable shared staff
+login: `AUTH_LEGACY_STATIC_STAFF_ENABLED=false` disables both shared staff
+accounts regardless of password format. Prefer a named administrator account;
+do not re-enable shared access or rotate secrets without a recovery plan.
 
 Session cookies use the host-only __Host-bc_auth prefix. An auth/session rollout
 can sign out existing browsers once; that is expected.
@@ -216,7 +218,8 @@ wrangler pages deploy .
 workflow. It checks out the dispatched revision and delegates all release work
 to `./scripts/deploy-cloudflare.sh`; that script refuses any revision that is
 not the current tip of `origin/main`, then runs the canonical quality gate,
-read-only D1 migration preflight, Pages upload, and final source verification.
+read-only D1 migration preflight, media-health Worker deployment and source
+verification, Pages upload, and final source verification.
 The workflow first runs that quality gate in a credential-free verification
 job. The protected deployment job runs the guarded script again; the script
 does not export its Cloudflare credentials to its mandatory quality-test child
@@ -232,13 +235,41 @@ Settings → Environments**:
 3. Add `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` as environment
    secrets. Scope the token to only this Cloudflare account with **Cloudflare
    Pages: Edit** and **D1: Read** permissions; the release script deploys
-   Pages and reads only the D1 migration ledger.
+   Pages and reads the D1 migration ledger and physical schema.
+4. Add a separate `CLOUDFLARE_MEDIA_WORKER_API_TOKEN` environment secret,
+   scoped to this account with **Workers Scripts: Edit**. This credential is
+   used only for the media-health Worker, never Pages or the quality gate.
+   Do not broaden or replace the Pages token with Worker permissions.
 
 Run the workflow from the Actions tab on `main`. The token is passed only to
 the protected deployment job as an environment variable and is never printed
 by the workflow. Keep the Pages runtime secrets listed above in Cloudflare;
 they are not duplicated in GitHub because the guarded deploy script verifies
 their bindings remotely.
+
+### Local media-health authorization
+
+Local releases use the same guarded script. When no dedicated media Worker
+token is supplied, it explicitly selects the `bcoffense-media-health` Wrangler
+auth profile, without changing the default Pages login:
+
+~~~bash
+env -u CLOUDFLARE_API_TOKEN -u CF_API_TOKEN \
+  wrangler auth create bcoffense-media-health \
+  --scopes account:read user:read workers_scripts:write
+./scripts/deploy-cloudflare.sh
+~~~
+
+Keep Wrangler's default callback port **8976**. Changing `--callback-port`
+changes only the listener; Cloudflare still redirects to port 8976 unless a
+forwarder is configured. If consent has expired or already been used, start a
+fresh authorization flow rather than refreshing the old callback URL.
+
+The release deploys the media-health Worker first, tags its version with the
+full release commit, and verifies that version serves 100% of its deployment.
+If that check fails, Pages is not uploaded. Schema migrations remain a separate,
+intentional operation; the release script never applies them or starts a season.
+The notification Worker retains its independent deployment and credentials.
 
 ## Durable notification outbox Worker rollout
 

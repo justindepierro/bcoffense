@@ -89,7 +89,10 @@ async function makeFixture() {
         return {
           bind(...args) {
             return {
-              async first() { return { ...manifest }; },
+              async first() {
+                if (sql.includes("AS pointer_version")) return { season_id: null, pointer_version: manifest.version };
+                return { ...manifest };
+              },
               async all() {
                 reads.push({ sql, args });
                 if (failBatchRead) throw new Error("test database failure");
@@ -141,6 +144,7 @@ async function putRequest(fixture, bytes, options = {}) {
       "Content-Type": "image/png",
       "X-BC-Idempotency-Key": checksum,
       "X-BC-Expected-Version": VERSION,
+      ...(options.expectedTeam ? { "X-BC-Expected-Team": options.expectedTeam } : {}),
       ...(options.recoveryOnly ? { "X-BC-Recovery-Upload": "1" } : {}),
     },
     body: bytes,
@@ -148,6 +152,17 @@ async function putRequest(fixture, bytes, options = {}) {
 }
 
 console.log("\n▸ Diagram cloud availability and repair");
+
+{
+  const fixture = await makeFixture();
+  const response = await putDiagramFile({
+    env: fixture.env,
+    request: await putRequest(fixture, ORIGINAL_BYTES, { expectedTeam: "team-b" }),
+  });
+  assert.equal(response.status, 409);
+  assert.equal(fixture.env.CLIPS.calls.put.length, 0);
+  assert.equal(fixture.writes, 0);
+}
 
 const fixture = await makeFixture();
 
@@ -412,6 +427,10 @@ const imageRuntime = vm.createContext({
   console, setTimeout, clearTimeout, AbortController,
   location: { protocol: "https:" },
   getPlayMediaId: (play) => play.mediaId,
+  document: {
+    addEventListener() {},
+    getElementById() { return null; },
+  },
   window: {
     addEventListener() {},
     getCurrentAuthUser: () => ({ role: "player" }),

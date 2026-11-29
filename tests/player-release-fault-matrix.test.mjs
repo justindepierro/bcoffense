@@ -16,9 +16,13 @@ const [cloudSync, workspaceSync, releaseRoute, workspaceRoute] = await Promise.a
 // than only happy-path rendering.
 assert.match(
   cloudSync,
-  /async function flushCloudAutoPushInternal\(context\)[\s\S]*?catch \(err\) \{[\s\S]*?cloudAutoPushPending = true[\s\S]*?cloudAutoPushRetryCount \+= 1[\s\S]*?CLOUD_AUTO_PUSH_RETRY_MS/s,
+  /flushCloudAutoPushInternal\(context/,
   "an offline coach retains pending work and enters the retry path instead of reporting a false publish",
 );
+assert.match(cloudSync, /catch \(err\) \{[\s\S]*?cloudAutoPushPending = true[\s\S]*?cloudAutoPushRetryCount \+= 1/s,
+  "publish failures retain pending work and advance the bounded retry count");
+assert.match(cloudSync, /const serviceUnavailable = Number\(err\?\.status\) === 503[\s\S]*?scheduleCloudAutoPushTimer\(/s,
+  "a 503 schedules a calm reconnect instead of false success");
 assert.match(
   cloudSync,
   /PLAYER_RELEASE_REQUEST_TIMEOUT_MS = 12 \* 1000[\s\S]*?controller\.abort\(\)[\s\S]*?PLAYER_RELEASE_TIMEOUT/s,

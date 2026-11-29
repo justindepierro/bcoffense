@@ -149,6 +149,9 @@ export async function onRequestPost(context) {
     if (!current?.pointer || !current?.payload) {
       return authJson({ ok: false, error: "No current team workspace is available." }, { status: 404 });
     }
+    if (current.pointer.seasonId !== null) {
+      return authJson({ ok: false, code: "BC_SEASON_RECOVERY_REVIEW_REQUIRED", error: "Historical script restore is unavailable in an active season until season-aware recovery is ready. No workspace data was changed." }, { status: 409 });
+    }
     const rawCurrent = await parseWorkspacePayload(current.payload);
     const normalizedCurrent = sanitizeTeamWorkspace(rawCurrent);
     if (!normalizedCurrent.ok) {

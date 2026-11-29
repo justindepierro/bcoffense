@@ -69,7 +69,9 @@ function initAllModules() {
       // play media IDs. The normal cloud auto-publish path distributes any
       // repaired snapshot without requiring a separate coach action.
       if (typeof hydratePlayerScriptMediaIds === "function") {
-        hydratePlayerScriptMediaIds();
+        void hydratePlayerScriptMediaIds().catch((error) => {
+          console.error("Could not hydrate player-published script media IDs:", error);
+        });
       }
       initCollections();
       initPlaybookKeyboard();
@@ -104,7 +106,7 @@ function initAllModules() {
           ) {
             refreshPlayReadinessSurfaces("play-images");
           }
-        }).catch(() => { });
+        });
       };
       if (window.appStartup && typeof window.appStartup.queueTask === "function") {
         window.appStartup.queueTask("play-image-key-scan", runPlayImageKeyScan, {
@@ -112,7 +114,9 @@ function initAllModules() {
           priority: 80,
         });
       } else {
-        runPlayImageKeyScan();
+        void Promise.resolve(runPlayImageKeyScan()).catch((error) => {
+          console.warn("Could not warm local play-image keys:", error);
+        });
       }
     },
     { timeout: 2000 },

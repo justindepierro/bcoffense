@@ -1,7 +1,14 @@
 // App session state helpers: draft restore gating, dirty flags, and unload protection.
 
 let scriptDirty = false;
+let scriptEditorRevision = 0;
 let wristbandDirty = false;
+let blockedArtifactReviewAuthGeneration = 0;
+const blockedEditorCaptureQueues = new Map();
+const blockedEditorCaptureTimers = new Map();
+const BLOCKED_EDITOR_AUTO_CAPTURE_ENABLED = false;
+const BLOCKED_EDITOR_CAPTURE_DEBOUNCE_MS = 1000;
+const BLOCKED_EDITOR_CAPTURE_MAX_HOLD_MS = 5000;
 const draftRestoreChecksRun = new Set();
 const draftRestoreChecksPending = new Set();
 
@@ -165,12 +172,15 @@ function runDraftRestoreCheckForTab(tabName) {
 }
 
 function markScriptDirty() {
+  scriptEditorRevision += 1;
   scriptDirty = true;
   updateSaveStatus("unsaved", "script");
   if (typeof updateScriptArtifactStatus === "function") updateScriptArtifactStatus();
+  _sessionScheduleBlockedEditorCapture("script");
 }
 
 function markScriptClean() {
+  scriptEditorRevision += 1;
   scriptDirty = false;
   updateSaveStatus("saved", "script");
   if (typeof updateScriptArtifactStatus === "function") updateScriptArtifactStatus();
@@ -182,6 +192,7 @@ function markWristbandDirty() {
   if (typeof updateWristbandSaveChrome === "function") {
     updateWristbandSaveChrome();
   }
+  _sessionScheduleBlockedEditorCapture("wristband");
 }
 
 function markWristbandClean() {
@@ -198,13 +209,379 @@ function markWristbandClean() {
 // these volatile flags as well so Team B never inherits Team A's save warning
 // while its own workspace is being hydrated.
 window.addEventListener("bc-auth-context-changed", () => {
+  blockedArtifactReviewAuthGeneration += 1;
+  if (blockedEditorCaptureTimers.size) {
+    blockedEditorCaptureTimers.forEach((state) => clearTimeout(state.timer));
+    blockedEditorCaptureTimers.clear();
+    console.warn("An account change cancelled a pending blocked editor capture. Keep the previous device and review its work.");
+    showToast("An account change interrupted recovery capture. Previous unsaved work may not have been recorded; keep this device.", { type: "error", persistent: true });
+  }
   // A debounce belongs to the prior authenticated workspace. Never let its
   // callback write after a shared-device account or team transition.
   if (typeof resetActiveScriptIdentity === "function") resetActiveScriptIdentity();
   if (typeof resetActiveWristbandIdentity === "function") resetActiveWristbandIdentity();
+  scriptEditorRevision += 1;
   scriptDirty = false;
   wristbandDirty = false;
 });
+
+document.addEventListener("workspace-tab-lease-lost", () => {
+  _sessionScheduleBlockedEditorCapture("script");
+  _sessionScheduleBlockedEditorCapture("wristband");
+});
+
+function _sessionDownloadBlockedEditorCopy(file, filename) {
+  const text = typeof file === "string" ? file : JSON.stringify(file, null, 2);
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    try { link.click(); } finally { link.remove(); }
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+function _sessionBlockedEditorSnapshot(source) {
+  if (source !== "script" && source !== "wristband") {
+    throw new Error("A practice script or wristband is required.");
+  }
+  if (!window.workspaceTabCoordinator.hasBlockedWorkspaceWrites() ||
+      !(source === "script" ? scriptDirty : wristbandDirty)) {
+    throw new Error("There is no blocked unsaved work in this editor.");
+  }
+  if (source === "script") {
+    const plays = storageManager.cloneBlockedEditorData(script);
+    return storageManager.cloneBlockedEditorData({
+      activeSaveId: activeScriptSaveId,
+      name: document.getElementById("scriptName")?.value || "",
+      date: document.getElementById("scriptDate")?.value || "",
+      plays,
+      workspace: getScriptWorkspaceState(),
+    });
+  }
+  const record = buildWristbandSaveRecord(activeWristbandTitle, { clone: storageManager.cloneBlockedEditorData });
+  delete record.id;
+  delete record.savedAt;
+  return storageManager.cloneBlockedEditorData({ activeSaveId: activeWristbandSaveId, ...record });
+}
+
+// Inactive capture entry point: callers must treat the returned copy as a
+// snapshot, not confirmation that subsequent edits have been preserved.
+async function captureBlockedEditorEvidence(source) {
+  return storageManager.appendBlockedEditorEvidence(source, _sessionBlockedEditorSnapshot(source));
+}
+
+function _sessionBlockedCaptureOwner() {
+  const user = window.getCurrentAuthUser();
+  return {
+    user,
+    teamId: String(user?.teamId || "").trim(),
+    actorId: String(user?.d1UserId || user?.username || "").trim(),
+    role: user?.role,
+    generation: blockedArtifactReviewAuthGeneration,
+  };
+}
+
+function _sessionAssertBlockedCaptureOwner(owner) {
+  const current = _sessionBlockedCaptureOwner();
+  if (!owner.user || !owner.teamId || !owner.actorId || !["admin", "coach"].includes(owner.role) ||
+      current.user !== owner.user || current.teamId !== owner.teamId || current.actorId !== owner.actorId ||
+      current.role !== owner.role || current.generation !== owner.generation) {
+    throw new Error("The signed-in account changed before blocked editor capture completed. Keep this tab open.");
+  }
+}
+
+async function _sessionRunBlockedCapture(source, queue, task) {
+  try {
+    _sessionAssertBlockedCaptureOwner(task.owner);
+    const record = await storageManager.appendBlockedEditorEvidence(source, task.editor);
+    try {
+      _sessionAssertBlockedCaptureOwner(task.owner);
+    } catch (error) {
+      throw new Error("The account changed after capture was issued. The copy may have been saved under the previous account; keep this device for review.", { cause: error });
+    }
+    task.resolve({ status: "captured", record });
+  } catch (error) {
+    task.reject(error);
+  } finally {
+    const next = queue.pending;
+    queue.pending = null;
+    if (next) {
+      void _sessionRunBlockedCapture(source, queue, next);
+    } else {
+      blockedEditorCaptureQueues.delete(source);
+    }
+  }
+}
+
+// Inactive: callers must handle failures and "superseded" without treating
+// either as proof that a particular edit was saved.
+async function queueBlockedEditorEvidenceCapture(source) {
+  const owner = _sessionBlockedCaptureOwner();
+  _sessionAssertBlockedCaptureOwner(owner);
+  const editor = _sessionBlockedEditorSnapshot(source);
+  _sessionAssertBlockedCaptureOwner(owner);
+  return new Promise((resolve, reject) => {
+    const task = { owner, editor, resolve, reject };
+    const queue = blockedEditorCaptureQueues.get(source);
+    if (queue) {
+      if (queue.pending) queue.pending.resolve({ status: "superseded" });
+      queue.pending = task;
+      return;
+    }
+    const nextQueue = { pending: null };
+    blockedEditorCaptureQueues.set(source, nextQueue);
+    void _sessionRunBlockedCapture(source, nextQueue, task);
+  });
+}
+
+function _sessionScheduleBlockedEditorCapture(source) {
+  if (!BLOCKED_EDITOR_AUTO_CAPTURE_ENABLED ||
+      !["script", "wristband"].includes(source) ||
+      !window.workspaceTabCoordinator.hasBlockedWorkspaceWrites() ||
+      !(source === "script" ? scriptDirty : wristbandDirty)) return;
+  const owner = _sessionBlockedCaptureOwner();
+  const previous = blockedEditorCaptureTimers.get(source);
+  if (previous) {
+    try {
+      _sessionAssertBlockedCaptureOwner(previous.owner);
+    } catch (error) {
+      clearTimeout(previous.timer);
+      blockedEditorCaptureTimers.delete(source);
+      console.error("Blocked editor capture was cancelled after an account change:", error);
+      showToast("Recovery capture was interrupted by an account change. Previous unsaved work may not have been recorded; keep this device.", { type: "error", persistent: true });
+      return;
+    }
+    clearTimeout(previous.timer);
+  }
+  const startedAt = previous?.startedAt || Date.now();
+  const delay = Math.max(0, Math.min(
+    BLOCKED_EDITOR_CAPTURE_DEBOUNCE_MS,
+    BLOCKED_EDITOR_CAPTURE_MAX_HOLD_MS - Math.max(0, Date.now() - startedAt),
+  ));
+  const state = { owner, startedAt, timer: null };
+  state.timer = setTimeout(() => {
+    if (blockedEditorCaptureTimers.get(source) !== state) return;
+    blockedEditorCaptureTimers.delete(source);
+    try {
+      _sessionAssertBlockedCaptureOwner(state.owner);
+      void queueBlockedEditorEvidenceCapture(source).catch((error) => {
+        console.error(`Blocked ${source} editor capture failed:`, error);
+        try {
+          _sessionAssertBlockedCaptureOwner(state.owner);
+          const action = createBlockedArtifactReviewDownload(source);
+          const message = error?.code === "BC_EDITOR_EVIDENCE_FULL"
+            ? "The recovery-copy limit is full. Existing copies were kept. Keep this tab open and download a review copy of your latest work."
+            : "Recovery capture could not be confirmed. Keep this tab open and download a review copy of your latest work.";
+          showToast(message, {
+            type: "error", persistent: true,
+            ...(action ? { actionLabel: "Download review copy", action } : {}),
+          });
+        } catch (ownerError) {
+          console.error("The account changed during blocked editor capture:", ownerError);
+          showToast("An account change interrupted recovery capture. Previous unsaved work may not have been recorded; keep this device.", { type: "error", persistent: true });
+        }
+      });
+    } catch (error) {
+      console.error("Blocked editor capture could not start:", error);
+      showToast("Recovery capture could not start. Keep this tab open and review your latest work.", { type: "error", persistent: true });
+    }
+  }, delay);
+  blockedEditorCaptureTimers.set(source, state);
+}
+
+function createBlockedArtifactReviewDownload(source) {
+  if (source !== "script" && source !== "wristband") return null;
+  const user = window.getCurrentAuthUser();
+  if (!user || !["admin", "coach"].includes(user.role)) return null;
+  const generation = blockedArtifactReviewAuthGeneration;
+  const teamId = String(user.teamId || "");
+  const actorId = String(user.d1UserId || user.username || "");
+  const role = user.role;
+  return () => {
+    try {
+      if (generation !== blockedArtifactReviewAuthGeneration || window.getCurrentAuthUser() !== user ||
+          String(user.teamId || "") !== teamId || String(user.d1UserId || user.username || "") !== actorId ||
+          user.role !== role) {
+        throw new Error("The signed-in account changed. The previous editor cannot be downloaded from this session.");
+      }
+      const editor = _sessionBlockedEditorSnapshot(source);
+      const file = {
+        schema: "bcoffense.blocked-editor-review/v1",
+        capturedAt: new Date().toISOString(),
+        source,
+        context: {
+          teamId,
+          actorId,
+          role,
+          provenance: "unverified",
+        },
+        notice: "Review copy only. Not a complete backup; diagram and video files are not included. Do not automatically restore or publish.",
+        editor,
+      };
+      _sessionDownloadBlockedEditorCopy(file, `bcoffense-${source}-review-${new Date().toISOString().slice(0, 10)}.json`);
+      showToast("Download started. Verify the file; it is a review copy, not a complete backup.", { type: "info", duration: 7000 });
+    } catch (error) {
+      console.error("Could not download blocked editor review:", error);
+      showToast(error?.message || "Could not download the review copy. Keep this tab open.", { type: "error", duration: 8000 });
+    }
+  };
+}
+
+function _sessionChooseBlockedEvidenceFile() {
+  return new Promise((resolve) => {
+    const previouslyFocused = document.activeElement;
+    const mid = ++_modalIdCounter;
+    const overlay = document.createElement("div");
+    overlay.className = "custom-modal-overlay";
+    overlay.innerHTML = `
+      <div class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle${mid}">
+        <div class="custom-modal-header"><h3 class="custom-modal-title" id="modalTitle${mid}">Verify Downloaded Copy</h3></div>
+        <div class="custom-modal-body">
+          <p>Choose the exact JSON review copy downloaded for this record. Keep the file in a safe location; verification does not guarantee future access.</p>
+          <label for="blockedEvidenceFile${mid}">Downloaded review copy</label>
+          <input id="blockedEvidenceFile${mid}" type="file" accept=".json,application/json">
+        </div>
+        <div class="custom-modal-actions">
+          <button type="button" class="btn custom-modal-btn custom-modal-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary custom-modal-btn">Verify file</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    _openCustomModalLayer(overlay, `custom-modal-${mid}`);
+    requestAnimationFrame(() => overlay.classList.add("visible"));
+    const input = overlay.querySelector("input");
+    const cancel = overlay.querySelector(".custom-modal-cancel");
+    const verify = overlay.querySelector(".btn-primary");
+    let closed = false;
+    function close(file) {
+      if (closed) return;
+      closed = true;
+      window.removeEventListener("bc-auth-context-changed", accountChanged);
+      _closeCustomModalLayer(overlay);
+      overlay.classList.remove("visible");
+      overlay.style.pointerEvents = "none";
+      overlay.setAttribute("aria-hidden", "true");
+      setTimeout(() => {
+        overlay.remove();
+        if (previouslyFocused?.focus) previouslyFocused.focus();
+      }, 200);
+      resolve(file);
+    }
+    const accountChanged = () => close(null);
+    window.addEventListener("bc-auth-context-changed", accountChanged, { once: true });
+    cancel.addEventListener("click", () => close(null));
+    verify.addEventListener("click", () => {
+      if (!input.files?.length) {
+        showToast("Choose a downloaded review copy first.", { type: "warning", duration: 5000 });
+        return;
+      }
+      close(input.files[0]);
+    });
+    overlay.addEventListener("click", (event) => { if (event.target === overlay) close(null); });
+    overlay.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { event.preventDefault(); close(null); }
+    });
+    input.focus();
+  });
+}
+
+// Review and verified removal only; recorded evidence is never applied or published.
+async function reviewBlockedEditorEvidence() {
+  const user = window.getCurrentAuthUser();
+  const generation = blockedArtifactReviewAuthGeneration;
+  const teamId = String(user?.teamId || "").trim();
+  const actorId = String(user?.d1UserId || user?.username || "").trim();
+  const role = user?.role;
+  const assertOwner = () => {
+    const current = window.getCurrentAuthUser();
+    if (!user || !teamId || !actorId || !["admin", "coach"].includes(role) ||
+        generation !== blockedArtifactReviewAuthGeneration || current !== user ||
+        String(current?.teamId || "").trim() !== teamId ||
+        String(current?.d1UserId || current?.username || "").trim() !== actorId ||
+        current?.role !== role) {
+      throw new Error("The signed-in account changed or cannot review this work. Keep this device and sign in again.");
+    }
+  };
+  try {
+    assertOwner();
+    const records = await storageManager.listBlockedEditorEvidence();
+    assertOwner();
+    if (!records.length) {
+      await showModal("No recorded blocked editor copies are available for this account on this device. Other accounts, unrecorded edits, and media files are not included. Keep this device if work is missing.", {
+        title: "Blocked Editor Review", icon: "⚠️",
+      });
+      return;
+    }
+    const pageSize = 100;
+    let page = 0;
+    let selectedId;
+    do {
+      const items = records.slice(page * pageSize, (page + 1) * pageSize).map((record) => ({
+        value: record.id,
+        label: record.source === "script" ? "Practice script" : "Wristband",
+        sublabel: `Recorded ${record.capturedAt}`,
+        meta: "Device-recorded origin; not verified",
+      }));
+      if (page > 0) items.unshift({ value: { page: page - 1 }, label: "Previous page" });
+      if ((page + 1) * pageSize < records.length) items.push({ value: { page: page + 1 }, label: "Next page" });
+      selectedId = await showListPicker(
+        `Choose a recorded editor copy (page ${page + 1} of ${Math.ceil(records.length / pageSize)}). Downloading does not restore, publish, or remove it. Diagram and video files are not included.`,
+        items, { title: "Blocked Editor Review", icon: "⚠️" },
+      );
+      assertOwner();
+      if (selectedId && typeof selectedId === "object") page = selectedId.page;
+    } while (selectedId && typeof selectedId === "object");
+    if (selectedId === null) return;
+    const selected = records.find((record) => record.id === selectedId);
+    if (!selected) throw new Error("The selected copy is unavailable. Review it again.");
+    const count = selected.source === "script" ? selected.editor.plays.length : selected.editor.cards.length;
+    const choice = await showChoice(
+      `${selected.source === "script" ? "Practice script" : "Wristband"} recorded ${escapeHtml(selected.capturedAt)}\n${count} ${selected.source === "script" ? "plays" : "cards"}\n\nThe recorded origin is unverified. This copy is not a complete backup and does not contain diagram or video files. Downloading does not restore, publish, or remove it. Store the file securely, verify the download, and keep this device.`,
+      { title: "Download Editor Copy", icon: "⚠️", choices: [
+        { label: "Download review copy", value: "download" },
+        { label: "Verify file and remove device copy", value: "remove" },
+        { label: "Keep on this device", value: "cancel" },
+      ] },
+    );
+    assertOwner();
+    if (choice !== "download" && choice !== "remove") return;
+    const current = (await storageManager.listBlockedEditorEvidence()).find((record) => record.id === selected.id);
+    assertOwner();
+    if (!current || JSON.stringify(current) !== JSON.stringify(selected)) {
+      throw new Error("The recorded copy changed or is unavailable. Nothing was changed; review it again.");
+    }
+    if (choice === "remove") {
+      const file = await _sessionChooseBlockedEvidenceFile();
+      assertOwner();
+      if (!file) return;
+      await storageManager.verifyBlockedEditorEvidenceFile(current, file);
+      assertOwner();
+      const confirmed = await showConfirm(
+        "The selected file matches this device copy. Verification cannot guarantee that the file will remain accessible. Make sure it is safely stored elsewhere. This removes only this device copy; it does not restore or publish edits, include media files, or preserve later edits.",
+        { title: "Remove Device Copy", icon: "⚠️", confirmText: "Remove device copy", cancelText: "Keep device copy", danger: true },
+      );
+      assertOwner();
+      if (!confirmed) return;
+      await storageManager.removeVerifiedBlockedEditorEvidence(current, file);
+      assertOwner();
+      showToast("Device copy removed. Keep the verified file safe; it is not a complete backup.", { type: "info", duration: 7000 });
+      return;
+    }
+    const text = storageManager.getBlockedEditorEvidenceReviewText(current);
+    _sessionDownloadBlockedEditorCopy(text, `bcoffense-${current.source}-review-${current.id}.json`);
+    showToast("Download started. Verify the file and keep this device; the recorded copy remains here.", { type: "info", duration: 7000 });
+  } catch (error) {
+    console.error("Could not review blocked editor evidence:", error);
+    await showModal(escapeHtml(error?.message || "The recorded copy could not be reviewed. Nothing was changed; keep this device."), {
+      title: "Blocked Editor Review", icon: "⚠️",
+    });
+  }
+}
 
 // iPadOS can freeze or terminate a backgrounded page without a reliable
 // beforeunload turn. Named artifacts already have an exact local destination,
@@ -235,7 +612,10 @@ window.addEventListener("beforeunload", (e) => {
   const workspaceSyncPending =
     typeof window.hasWorkspaceSyncWork === "function" &&
     window.hasWorkspaceSyncWork();
-  if (scriptDirty || wristbandDirty || workspaceSyncPending) {
+  const cleanupPending =
+    typeof hasUnsavedPlaybookCleanup === "function" && hasUnsavedPlaybookCleanup();
+  const blockedWorkspaceWrites = window.workspaceTabCoordinator.hasBlockedWorkspaceWrites();
+  if (scriptDirty || wristbandDirty || workspaceSyncPending || cleanupPending || blockedWorkspaceWrites) {
     e.preventDefault();
     e.returnValue = "";
   }

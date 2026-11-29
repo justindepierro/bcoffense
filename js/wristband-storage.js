@@ -125,14 +125,15 @@ function hydrateWristbandState(source, opts = {}) {
 }
 
 function buildWristbandSaveRecord(title, opts = {}) {
+  const clone = opts.clone || safeDeepClone;
   return {
     id: opts.id ?? Date.now(),
     title,
     wristbandType: wristbandType || "classic",
     headerColor: wristbandHeaderColor,
-    cards: safeDeepClone(wristbandCards),
-    cellStyles: safeDeepClone(cellCustomizations),
-    favorites: safeDeepClone(wbFavorites),
+    cards: clone(wristbandCards),
+    cellStyles: clone(cellCustomizations),
+    favorites: clone(wbFavorites),
     displaySettings: getWristbandDisplayOptions(),
     currentCardIndex,
     savedAt: opts.savedAt || new Date().toISOString(),
@@ -247,12 +248,19 @@ function flushPendingWristbandAutosaveBeforeWorkspaceChange() {
     wristbandAutosaveTargetId = null;
   }
   if (!hadPendingTimer && !wristbandDirty) return true;
+  if (_storageArtifactHeldForReview("wristband")) return false;
 
-  const destination = getActiveSavedWristbandForAutosave();
-  if (!destination) return true;
-  const result = autosaveActiveSavedWristband({
-    expectedId: scheduledId || destination.active.id,
-  });
+  let result;
+  try {
+    const destination = getActiveSavedWristbandForAutosave();
+    if (!destination) return true;
+    result = autosaveActiveSavedWristband({
+      expectedId: scheduledId || destination.active.id,
+    });
+  } catch (error) {
+    _storageHandleBlockedAutosave(error, "wristband");
+    return false;
+  }
   if (result === true) return true;
   if (typeof updateSaveStatus === "function") updateSaveStatus("unsaved", "wristband");
   return false;
@@ -262,11 +270,33 @@ function scheduleActiveWristbandAutosave(existingTimer = null) {
   // Keep old per-tab recovery data quarantined; current work saves to its
   // named library destination rather than creating another browser draft.
   let timer = existingTimer;
+  if (_storageArtifactHeldForReview("wristband")) {
+    if (timer) clearTimeout(timer);
+    wristbandAutosaveTargetId = null;
+    wristbandAutosaveQueuedAt = 0;
+    return null;
+  }
   if (typeof discardDraftData === "function") {
-    timer = discardDraftData(STORAGE_KEYS.WRISTBAND_DRAFT, timer);
+    try {
+      timer = discardDraftData(STORAGE_KEYS.WRISTBAND_DRAFT, timer);
+    } catch (error) {
+      if (timer) clearTimeout(timer);
+      wristbandAutosaveTargetId = null;
+      wristbandAutosaveQueuedAt = 0;
+      _storageHandleBlockedAutosave(error, "wristband");
+      return null;
+    }
   }
   wristbandAutosaveTargetId = null;
-  const destination = getActiveSavedWristbandForAutosave();
+  let destination;
+  try {
+    destination = getActiveSavedWristbandForAutosave();
+  } catch (error) {
+    if (timer) clearTimeout(timer);
+    wristbandAutosaveQueuedAt = 0;
+    _storageHandleBlockedAutosave(error, "wristband");
+    return null;
+  }
   if (!destination) {
     wristbandAutosaveQueuedAt = 0;
     return timer;
@@ -288,7 +318,14 @@ function scheduleActiveWristbandAutosave(existingTimer = null) {
       const targetId = wristbandAutosaveTargetId;
       wristbandAutosaveTargetId = null;
       wristbandAutosaveQueuedAt = 0;
-      const result = autosaveActiveSavedWristband({ expectedId: targetId });
+      if (_storageArtifactHeldForReview("wristband")) return;
+      let result;
+      try {
+        result = autosaveActiveSavedWristband({ expectedId: targetId });
+      } catch (error) {
+        _storageHandleBlockedAutosave(error, "wristband");
+        return;
+      }
       if (result === false && typeof updateSaveStatus === "function") {
         updateSaveStatus("unsaved", "wristband");
       }
@@ -368,34 +405,44 @@ async function confirmEmptyWristbandSave() {
 }
 
 async function saveWristband() {
+  if (_storageArtifactHeldForReview("wristband", true)) return false;
   try {
-    if (!(await confirmEmptyWristbandSave())) return;
+    if (!(await confirmEmptyWristbandSave())) return false;
+    if (_storageArtifactHeldForReview("wristband", true)) return false;
 
     const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
     const active = saved.find(
       (record) => String(record.id) === String(activeWristbandSaveId),
     );
     if (!active) {
-      await saveWristbandAs({ skipEmptyCheck: true });
-      return;
+      return await saveWristbandAs({ skipEmptyCheck: true });
     }
 
     Object.assign(
       active,
       buildWristbandSaveRecord(active.title, { id: active.id }),
     );
-    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved);
+    if (!storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved)) {
+      throw new Error("Local storage did not confirm the wristband save.");
+    }
     finalizeWristbandSave(active);
     showToast(`"${active.title}" updated!`, { type: "success" });
+    return true;
   } catch (err) {
     console.error("saveWristband error:", err);
-    showToast("❌ Error saving wristband.", { duration: 4000, type: "error" });
+    markWristbandDirty();
+    if ((err?.code === "BC_TAB_LOCK_BUSY" || err?.code === "BC_TAB_LOCK_LOST") &&
+        _storageArtifactHeldForReview("wristband", true)) return false;
+    showToast("Could not confirm the wristband save. Keep this wristband open and check the library before retrying.", { duration: 5000, type: "error" });
+    return false;
   }
 }
 
 async function saveWristbandAs(opts = {}) {
+  if (_storageArtifactHeldForReview("wristband", true)) return false;
   try {
-    if (!opts.skipEmptyCheck && !(await confirmEmptyWristbandSave())) return;
+    if (!opts.skipEmptyCheck && !(await confirmEmptyWristbandSave())) return false;
+    if (_storageArtifactHeldForReview("wristband", true)) return false;
     const name = await showPrompt(
       "Name for this wristband set:",
       activeWristbandSaveId
@@ -403,7 +450,8 @@ async function saveWristbandAs(opts = {}) {
         : `Wristband Set ${new Date().toLocaleDateString()}`,
       { title: "Save Wristband As", icon: "💾" },
     );
-    if (!name) return;
+    if (!name) return false;
+    if (_storageArtifactHeldForReview("wristband", true)) return false;
     const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
 
     const existing = saved.find(
@@ -419,29 +467,39 @@ async function saveWristbandAs(opts = {}) {
           option2: "➕ Save as Copy",
         },
       );
+      if (_storageArtifactHeldForReview("wristband", true)) return false;
       if (choice === "option1") {
         Object.assign(
           existing,
           buildWristbandSaveRecord(name, { id: existing.id }),
         );
-        storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved);
+        if (!storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved)) {
+          throw new Error("Local storage did not confirm the wristband save.");
+        }
         finalizeWristbandSave(existing);
         showToast(`✅ "${name}" updated!`);
-        return;
+        return true;
       }
       if (choice !== "option2") {
-        return;
+        return false;
       }
     }
 
     const record = buildWristbandSaveRecord(name);
     saved.push(record);
-    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved);
+    if (!storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved)) {
+      throw new Error("Local storage did not confirm the wristband save.");
+    }
     finalizeWristbandSave(record);
     showToast(`✅ "${name}" saved!`);
+    return true;
   } catch (err) {
     console.error("saveWristbandAs error:", err);
-    showToast("❌ Error saving wristband.", { duration: 4000, type: "error" });
+    markWristbandDirty();
+    if ((err?.code === "BC_TAB_LOCK_BUSY" || err?.code === "BC_TAB_LOCK_LOST") &&
+        _storageArtifactHeldForReview("wristband", true)) return false;
+    showToast("Could not confirm the wristband save. Keep this wristband open and check the library before retrying.", { duration: 5000, type: "error" });
+    return false;
   }
 }
 
@@ -1049,6 +1107,7 @@ async function renameSavedWristband(id) {
 }
 
 async function overwriteSavedWristband(id) {
+  if (_storageArtifactHeldForReview("wristband", true)) return false;
   const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
   const wb = saved.find((s) => s.id === id);
   if (!wb) return;
@@ -1057,9 +1116,14 @@ async function overwriteSavedWristband(id) {
     { title: "Overwrite", icon: "⚠️", confirmText: "Overwrite", danger: true },
   );
   if (!ok) return;
+  if (_storageArtifactHeldForReview("wristband", true)) return false;
 
   Object.assign(wb, buildWristbandSaveRecord(wb.title, { id: wb.id }));
-  storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved);
+  if (!storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved)) {
+    markWristbandDirty();
+    showToast("Could not confirm the wristband save. Keep this wristband open and check the library before retrying.", { duration: 5000, type: "error" });
+    return false;
+  }
   finalizeWristbandSave(wb);
   showToast(`"${wb.title}" updated!`);
 }

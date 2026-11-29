@@ -12,7 +12,9 @@ cd "$(dirname "$0")/.."
 # need them.
 cloudflare_account_id="${CLOUDFLARE_ACCOUNT_ID:-}"
 cloudflare_api_token="${CLOUDFLARE_API_TOKEN:-}"
-unset CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN
+media_worker_api_token="${CLOUDFLARE_MEDIA_WORKER_API_TOKEN:-}"
+export -n cloudflare_account_id cloudflare_api_token media_worker_api_token
+unset CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_API_TOKEN CLOUDFLARE_MEDIA_WORKER_API_TOKEN
 
 # Production is only allowed to receive the exact, clean commit currently at
 # origin/main. This script deliberately never stages, commits, or pushes.
@@ -69,6 +71,65 @@ for required_secret in "${required_pages_secrets[@]}"; do
     exit 1
   fi
 done
+
+# Media retention must be deployed before Pages can expose season transitions.
+# Use a separate credential without changing the Pages token or default login.
+run_media_worker_wrangler() (
+  unset CLOUDFLARE_API_TOKEN CF_API_TOKEN CLOUDFLARE_API_KEY CF_API_KEY CLOUDFLARE_EMAIL CF_EMAIL
+  if [[ -n "$media_worker_api_token" ]]; then
+    export CLOUDFLARE_API_TOKEN="$media_worker_api_token"
+    "${WRANGLER[@]}" "$@" --config wrangler.media-health.toml
+  else
+    "${WRANGLER[@]}" "$@" --config wrangler.media-health.toml --profile bcoffense-media-health
+  fi
+)
+
+run_media_worker_wrangler deploy --tag "$head_commit" --message "BCOffense $head_commit"
+worker_source=""
+for attempt in {1..20}; do
+  worker_deployments="$(run_media_worker_wrangler deployments list --json)"
+  worker_version="$(
+    printf '%s' "$worker_deployments" | node -e '
+      const fs = require("node:fs");
+      const deployments = JSON.parse(fs.readFileSync(0, "utf8"));
+      if (!Array.isArray(deployments) || !deployments.length ||
+          deployments.some((item) => !Number.isFinite(Date.parse(item.created_on)))) {
+        throw new Error("Invalid media Worker deployment metadata");
+      }
+      const latest = deployments.sort((a, b) =>
+        Date.parse(b.created_on) - Date.parse(a.created_on))[0];
+      if (latest.versions?.length !== 1 ||
+          latest.versions[0].percentage !== 100 ||
+          !latest.versions[0].version_id) {
+        throw new Error("Media Worker must have one fully deployed version");
+      }
+      process.stdout.write(latest.versions[0].version_id);
+    '
+  )"
+  worker_metadata="$(run_media_worker_wrangler versions view "$worker_version" --json)"
+  worker_source="$(
+    printf '%s' "$worker_metadata" | node -e '
+      const fs = require("node:fs");
+      const version = JSON.parse(fs.readFileSync(0, "utf8"));
+      if (version.id !== process.argv[1]) {
+        throw new Error("Media Worker version metadata does not match deployment");
+      }
+      process.stdout.write(version.annotations?.["workers/tag"] || "");
+    ' "$worker_version"
+  )"
+  if [[ "$worker_source" == "$head_commit" ]]; then
+    printf 'Verified media-health Worker source: %s\n' "$worker_source"
+    break
+  fi
+  if (( attempt < 20 )); then
+    sleep 2
+  fi
+done
+if [[ "$worker_source" != "$head_commit" ]]; then
+  printf 'Media-health Worker source is %s; expected %s. No Pages deployment was attempted.\n' \
+    "${worker_source:-unknown}" "$head_commit" >&2
+  exit 1
+fi
 
 tmpdir="$(mktemp -d)"
 cleanup() {

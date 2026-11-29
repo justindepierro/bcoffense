@@ -7,6 +7,7 @@
  * rail and fixed workbench controls active behind it.
  */
 const { test, expect } = require("@playwright/test");
+const { readFile } = require("node:fs/promises");
 const { login, dismissFirstUse, goToTab } = require("./helpers");
 
 const IPAD_LANDSCAPE_VIEWPORTS = [
@@ -23,6 +24,7 @@ async function configureLandscapeIpad(page, viewport) {
         configurable: true,
         value: { type: "landscape-primary", angle: 90 },
       });
+
     } catch (_error) {}
     try {
       Object.defineProperty(window, "orientation", {
@@ -179,4 +181,119 @@ test.describe("staff Settings workspace surface", () => {
       }
     }
   });
+});
+
+test("staff can review and download saved local work without changing it", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1",
+    "This isolated recovery test uses a mock local team session.");
+  await login(page, { role: "admin", username: "admin", password: "password" });
+  await dismissFirstUse(page);
+  const before = await page.evaluate(async () => {
+    const user = window.getCurrentAuthUser();
+    window.getCurrentAuthUser = () => ({ ...user, teamId: "review-team" });
+    const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+    storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
+      ...settings, workspaceTeamId: "review-team",
+      workspaceSeasonOrigin: { teamId: "review-team", seasonId: null },
+    }, { skipCloudAutoPush: true });
+    storageManager.set(STORAGE_KEYS.SCRIPT_DRAFT, { plays: [{ play: "Saved draft" }] }, { skipCloudAutoPush: true });
+    await storageManager.clearPendingWorkspaceSyncLedger();
+    showUpload();
+    return await storageManager.getPlaybook();
+  });
+  await page.getByRole("button", { name: "Review local work", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Review Local Work" })).toContainText("excludes unsaved screen edits");
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download review file" }).click();
+  const download = await downloadPromise;
+  const file = JSON.parse(await readFile(await download.path(), "utf8"));
+  expect(file.schema).toBe("bcoffense.local-work-review/v1");
+  expect(file.source.seasonOrigin).toEqual({ teamId: "review-team", seasonId: null });
+  expect(JSON.parse(file.workspace.playbook)).toEqual(before);
+  expect(file.drafts.scriptDraft.plays[0].play).toBe("Saved draft");
+  expect(await page.evaluate(() => storageManager.getPlaybook())).toEqual(before);
+});
+
+test("staff can download a held same-team media file without changing the queue", async ({ page, browserName }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "This test uses a mock local team session.");
+  test.skip(browserName === "webkit", "Simulated WebKit cannot persist fixture Blobs in IndexedDB; verify this on a physical iPad.");
+  await login(page, { role: "admin", username: "admin", password: "password" });
+  await dismissFirstUse(page);
+  const jobId = await page.evaluate(async () => {
+    const user = window.getCurrentAuthUser();
+    window.getCurrentAuthUser = () => ({ ...user, teamId: "review-team" });
+    const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+    storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
+      ...settings, workspaceTeamId: "review-team",
+    }, { skipCloudAutoPush: true });
+    const enqueue = async (teamId, label) => {
+      const job = await window.mediaUploadOutbox.enqueue({
+        kind: "clip", target: label, label, blob: new Blob([label], { type: "video/mp4" }),
+        originEvidence: teamId ? { teamId, seasonId: null } : null,
+      });
+      await window.mediaUploadOutbox.markRetry(job.id, "Review", { terminal: true, generation: job.generation });
+      return job.id;
+    };
+    const id = await enqueue("review-team", "Our video");
+    await enqueue("other-team", "Other team's video");
+    await enqueue(null, "Unknown video");
+    showUpload();
+    return id;
+  });
+  await page.getByRole("button", { name: "Review held media" }).click();
+  const picker = page.getByRole("dialog", { name: "Review Held Media" });
+  await expect(picker).toContainText("Our video");
+  await expect(picker).not.toContainText("Other team's video");
+  await expect(picker).not.toContainText("Unknown video");
+  await picker.getByRole("button", { name: "Video: Our video" }).click();
+  const confirm = page.getByRole("dialog", { name: "Download Held Media" });
+  await expect(confirm).toContainText("not a complete backup");
+  await expect(confirm.locator("video[controls]")).toHaveCount(1);
+  const downloadPromise = page.waitForEvent("download");
+  await confirm.getByRole("button", { name: "Download file" }).click();
+  const download = await downloadPromise;
+  expect(await readFile(await download.path(), "utf8")).toBe("Our video");
+  expect(download.suggestedFilename()).toMatch(/^bcoffense-held-clip-.*\.mp4$/);
+  expect(await page.evaluate(async (id) => {
+    const job = await window.mediaUploadOutbox.get(id, { includeBlob: true });
+    return { state: job.state, bytes: await job.blob.text() };
+  }, jobId)).toEqual({ state: "blocked", bytes: "Our video" });
+});
+
+test("staff can preview a waiting diagram without changing its upload", async ({ page, browserName }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "This test uses a mock local team session.");
+  test.skip(browserName === "webkit", "Simulated WebKit cannot persist fixture Blobs in IndexedDB; verify this on a physical iPad.");
+  await login(page, { role: "admin", username: "admin", password: "password" });
+  await dismissFirstUse(page);
+  const jobId = await page.evaluate(async () => {
+    const user = window.getCurrentAuthUser();
+    window.getCurrentAuthUser = () => ({ ...user, teamId: "review-team" });
+    const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+    storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
+      ...settings, workspaceTeamId: "review-team",
+    }, { skipCloudAutoPush: true });
+    const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lWQAAAAASUVORK5CYII="), (char) => char.charCodeAt(0));
+    const job = await window.mediaUploadOutbox.enqueue({
+      kind: "diagram", target: "play:<img src=x onerror=alert(1)>", blob: new Blob([bytes], { type: "image/png" }),
+      originEvidence: { teamId: "review-team", seasonId: null },
+    });
+    showUpload();
+    return job.id;
+  });
+  await page.getByRole("button", { name: "Review held media" }).click();
+  const picker = page.getByRole("dialog", { name: "Review Held Media" });
+  await expect(picker).toContainText("Waiting to upload");
+  await picker.getByRole("button", { name: "Diagram" }).click();
+  const preview = page.getByRole("dialog", { name: "Download Held Media" });
+  const image = preview.locator("img[alt='Pending diagram for review']");
+  await expect(image).toBeVisible();
+  await expect(preview).toContainText("play:<img src=x onerror=alert(1)>");
+  await expect(preview.locator("img")).toHaveCount(1);
+  await expect.poll(() => image.evaluate((img) => img.naturalWidth)).toBe(1);
+  await expect(preview).toContainText("may still retry separately");
+  await preview.getByRole("button", { name: "Keep on this device" }).click();
+  expect(await page.evaluate(async (id) => {
+    const job = await window.mediaUploadOutbox.get(id, { includeBlob: true });
+    return { state: job.state, size: job.blob.size };
+  }, jobId)).toEqual({ state: "queued", size: 68 });
 });

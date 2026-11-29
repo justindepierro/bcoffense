@@ -62,6 +62,8 @@ async function initApp() {
       console.error(`initApp optional step failed: ${label}`, err);
     }
   };
+  const trackStartupStorageWrite = (operation) =>
+    window.workspaceTabCoordinator.trackWorkspaceWriter(operation);
 
   try {
     if (typeof appDiagnostics !== "undefined") appDiagnostics.mark("startup:init");
@@ -72,20 +74,28 @@ async function initApp() {
     // contain an old pre-release coach workspace; it is never safe to render
     // that data while we wait for the server-issued player release.
     const authUser = await waitForAuthStartup();
+    if (window.workspaceScope?.origin &&
+        (!authUser || authUser.role === "player" || authUser.teamId !== window.workspaceScope.origin.teamId)) {
+      window.workspaceScope.enter(null);
+      return;
+    }
     if (authUser?.role === "player") {
-      storageManager?.preparePlayerDeviceForUser?.(authUser);
+      await storageManager?.preparePlayerDeviceForUser?.(authUser);
     }
     const needsPlayerRelease = authUser?.role === "player" &&
       !(storageManager?.hasPlayerReleaseCacheForTeam?.(authUser.teamId));
     if (typeof setStartupLoadingMessage === "function") {
       setStartupLoadingMessage(needsPlayerRelease ? "Checking latest coach update..." : "Checking saved data...");
     }
+    const runStartupMigrations = () =>
+      trackStartupStorageWrite(() => runMigrations());
     if (typeof appDiagnostics !== "undefined") {
-      appDiagnostics.measure("startup:migrations", () => runMigrations());
+      await appDiagnostics.measure("startup:migrations", runStartupMigrations);
     } else {
-      runMigrations();
+      await runStartupMigrations();
     }
 
+    let hydrationContext = _capturePlaybookHydrationContext();
     let storedPlaybook = needsPlayerRelease
       ? null
       : typeof appDiagnostics !== "undefined"
@@ -98,18 +108,24 @@ async function initApp() {
       } else {
         await bootstrap();
       }
+      if (window.workspaceScope?.navigating) return;
+      hydrationContext = _capturePlaybookHydrationContext();
       storedPlaybook = await storageManager.getPlaybook();
     }
     // Storage compaction (LZ recompress + expired-draft cleanup) is opportunistic
     // maintenance; keep it off the first-paint critical path.
+    const compactStartupStorage = () =>
+      trackStartupStorageWrite(() =>
+        storageManager.compactLocalStorage({ removeExpiredDrafts: true }),
+      );
     if (window.appStartup && typeof window.appStartup.queueTask === "function") {
       window.appStartup.queueTask(
         "compact-local-storage",
-        () => storageManager.compactLocalStorage({ removeExpiredDrafts: true }),
+        compactStartupStorage,
         { delay: 1500, priority: 40 },
       );
     } else {
-      storageManager.compactLocalStorage({ removeExpiredDrafts: true });
+      await compactStartupStorage();
     }
     // Quiz surfaces (~346KB across nine files) are deferred off the eager
     // shell. Preload them after first paint so coach quiz tabs open instantly
@@ -123,16 +139,18 @@ async function initApp() {
     } else {
       void _preloadQuizSuite();
     }
-    if (hasUsableStoredPlaybook(storedPlaybook)) {
+    const confirmedEmptySeason = Array.isArray(storedPlaybook) && !storedPlaybook.length &&
+      await _bootstrapConfirmEmptySeason();
+    if (hasUsableStoredPlaybook(storedPlaybook) || confirmedEmptySeason) {
       if (typeof setStartupLoadingMessage === "function") {
         setStartupLoadingMessage("Restoring playbook...");
       }
       if (typeof appDiagnostics !== "undefined") {
-        appDiagnostics.measure("startup:restore-session", () =>
-          restoreStoredPlaybookSession(storedPlaybook),
+        await appDiagnostics.measure("startup:restore-session", () =>
+          restoreStoredPlaybookSession(storedPlaybook, hydrationContext),
         );
       } else {
-        restoreStoredPlaybookSession(storedPlaybook);
+        await restoreStoredPlaybookSession(storedPlaybook, hydrationContext);
       }
     } else if (typeof setStartupLoadingMessage === "function") {
       setStartupLoadingMessage("Preparing upload workspace...");
@@ -157,21 +175,31 @@ async function initApp() {
   } catch (err) {
     startupFailed = true;
     console.error("initApp error:", err);
-    showToast("❌ Error initializing app. Try refreshing.", {
-      duration: 5000,
+    const identityConflict = err?.code === "BC_SEASON_PLAY_IDENTITY_CONFLICT";
+    const playbookConflict = err?.code === "BC_PLAYBOOK_WRITE_CONFLICT" || err?.code === "BC_PLAYBOOK_HYDRATION_CONFLICT";
+    showToast(identityConflict
+      ? "❌ Conflicting season play identities. Keep this device and contact an administrator."
+      : playbookConflict
+        ? "❌ The playbook changed while loading. Keep this device and reload to review the saved data."
+        : "❌ Error initializing app. Try refreshing.", {
+      duration: identityConflict || playbookConflict ? 10000 : 5000,
       type: "error",
     });
   } finally {
     await waitForAuthStartup();
     await waitForPlayerBootstrapStartup();
-    if (typeof appDiagnostics !== "undefined") {
-      appDiagnostics.mark(startupFailed ? "startup:failed" : "startup:ready");
-    }
-    if (typeof finishStartupLoading === "function") {
-      finishStartupLoading({ error: startupFailed, delay: startupFailed ? 400 : 120 });
-    } else if (document.body) {
-      document.body.classList.remove("app-booting");
-      document.body.classList.add("app-ready");
+    if (window.workspaceScope?.navigating) {
+      setStartupLoadingMessage("Opening the current season...");
+    } else {
+      if (typeof appDiagnostics !== "undefined") {
+        appDiagnostics.mark(startupFailed ? "startup:failed" : "startup:ready");
+      }
+      if (typeof finishStartupLoading === "function") {
+        finishStartupLoading({ error: startupFailed, delay: startupFailed ? 400 : 120 });
+      } else if (document.body) {
+        document.body.classList.remove("app-booting");
+        document.body.classList.add("app-ready");
+      }
     }
   }
 }

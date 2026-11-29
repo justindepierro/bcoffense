@@ -9,6 +9,7 @@
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
 import {
+  LeaderboardSeasonConflict,
   getLeaderboardSummary,
   getLeaderboardTeamId,
   readLeaderboardPayload,
@@ -36,6 +37,9 @@ export async function onRequestPost(context) {
     const summary = await getLeaderboardSummary(env.DB, teamId, { weekKey: payload?.weekKey });
     return withSecurityHeaders(authJson({ ok: true, synced, summary }));
   } catch (err) {
+    if (err instanceof LeaderboardSeasonConflict) {
+      return authJson({ ok: false, error: err.message }, { status: 409 });
+    }
     if (isClientPayloadError(err)) {
       return authJson({ ok: false, error: "Invalid leaderboard submission." }, { status: 400 });
     }

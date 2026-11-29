@@ -18,7 +18,11 @@ import {
   isMatchingIdempotentClipObject,
 } from "../_lib/clip-identity.js";
 import { getMediaAccess, getStaffWriteAccess } from "../_lib/media-access.js";
+import { ClipWriterCoordinationError, withLegacyClipWriter } from "../_lib/clip-legacy-writer.js";
 import { readTeamClipManifest, writeTeamClipManifest } from "../_lib/team-workspace.js";
+import {
+  SeasonMediaError, assertSeasonMediaWriteCurrent, authorizeSeasonMediaWrite, commitSeasonClipManifest,
+} from "../_lib/season-media.js";
 
 const MAX_CLIP_BYTES = 25 * 1024 * 1024; // 25 MiB hard cap per clip
 const MAX_CLIPS_PER_PLAY = 3;
@@ -113,8 +117,13 @@ async function retainClipManifestBeforeRemoval(bucket, teamId, sig, entries, leg
   if (!stored) throw new Error("Clip manifest recovery evidence could not be saved.");
 }
 
-async function readManifest(store, env, teamId, sig) {
-  return readTeamClipManifest(store, env, teamId, sig);
+async function readManifest(store, env, teamId, sig, lease) {
+  const manifest = await readTeamClipManifest(store, env, teamId, sig);
+  if (lease?.seasonContext) {
+    if (manifest.revision === undefined) throw new SeasonMediaError("The video season changed during upload.");
+    lease.expectedClipRevision = manifest.revision;
+  }
+  return manifest;
 }
 
 function publicClip(entry) {
@@ -155,8 +164,12 @@ async function listClips(context) {
 
 async function uploadClip(context) {
   const access = await getStaffWriteAccess(context.request, context.env);
-  if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
+  if (!access.ok) return authJson({ ok: false, error: access.error, ...(access.code ? { code: access.code } : {}) }, { status: access.status });
+  return runClipMutation(context, access, "upload", (lease) =>
+    uploadClipWithLease(context, access, lease));
+}
 
+async function uploadClipWithLease(context, access, lease) {
   const url = new URL(context.request.url);
   const sig = normalizeSig(url.searchParams.get("sig"));
   if (!isValidSig(sig)) {
@@ -177,12 +190,12 @@ async function uploadClip(context) {
   }
 
   const idempotency = readIdempotencyKey(context.request);
-  if (!idempotency.valid) {
+  if (!idempotency.valid || (lease.seasonContext && !idempotency.key)) {
     return authJson({ ok: false, error: "Clip upload retry identity is invalid." }, { status: 400 });
   }
 
   const store = getManifestStore(context.env);
-  const { entries, legacy: legacyManifest } = await readManifest(store, context.env, access.teamId, sig);
+  const { entries, legacy: legacyManifest } = await readManifest(store, context.env, access.teamId, sig, lease);
   const replaceExisting = isReplaceOnlySig(sig);
   if (!idempotency.key && !replaceExisting && entries.length >= MAX_CLIPS_PER_PLAY) {
     return authJson(
@@ -231,7 +244,7 @@ async function uploadClip(context) {
     await bucket.put(r2key, buffer, {
       httpMetadata: { contentType },
     });
-    await writeTeamClipManifest(store, access.teamId, sig, replaceExisting ? [entry] : [...entries, entry]);
+    await writeTeamClipManifest(store, access.teamId, sig, replaceExisting ? [entry] : [...entries, entry], lease);
     return authJson({ ok: true, clip: publicClip(entry) });
   }
 
@@ -285,14 +298,14 @@ async function uploadClip(context) {
   }
 
   if (objectWrite.created) {
-    await writeTeamClipManifest(store, access.teamId, sig, replaceExisting ? [entry] : [...entries, entry]);
+    await writeTeamClipManifest(store, access.teamId, sig, replaceExisting ? [entry] : [...entries, entry], lease);
     return authJson({ ok: true, clip: publicClip(entry) });
   }
 
   // Another request created this exact object first. It may already have
   // committed the manifest, or it may have stopped after R2. Re-read once and
   // only publish the verified object when no newer incompatible change exists.
-  const latest = await readManifest(store, context.env, access.teamId, sig);
+  const latest = await readManifest(store, context.env, access.teamId, sig, lease);
   const latestPrior = latest.entries.find((item) => String(item?.idempotencyKey || "").trim() === idempotency.key);
   if (latestPrior) {
     if (!isMatchingIdempotentClipEntry(latestPrior, entry)) {
@@ -330,6 +343,7 @@ async function uploadClip(context) {
     access.teamId,
     sig,
     replaceExisting ? [entry] : [...latest.entries, entry],
+    lease,
   );
   return authJson({ ok: true, clip: publicClip(entry), idempotent: true, recovered: true });
 }
@@ -337,7 +351,11 @@ async function uploadClip(context) {
 async function deleteClip(context) {
   const access = await getStaffWriteAccess(context.request, context.env);
   if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
+  return runClipMutation(context, access, "delete", (lease) =>
+    deleteClipWithLease(context, access, lease));
+}
 
+async function deleteClipWithLease(context, access, lease) {
   const url = new URL(context.request.url);
   const sig = normalizeSig(url.searchParams.get("sig"));
   const id = normalizeSig(url.searchParams.get("id"));
@@ -346,7 +364,7 @@ async function deleteClip(context) {
   }
 
   const store = getManifestStore(context.env);
-  const { entries, legacy: legacyManifest } = await readManifest(store, context.env, access.teamId, sig);
+  const { entries, legacy: legacyManifest } = await readManifest(store, context.env, access.teamId, sig, lease);
   const target = entries.find((entry) => entry.id === id);
   if (!target) {
     return authJson({ ok: false, error: "Clip not found." }, { status: 404 });
@@ -355,12 +373,63 @@ async function deleteClip(context) {
   const remaining = entries.filter((entry) => entry.id !== id);
   const bucket = requireClipBucket(context.env);
   await retainClipManifestBeforeRemoval(bucket, access.teamId, sig, entries, legacyManifest);
-  await writeTeamClipManifest(store, access.teamId, sig, remaining);
+  await writeTeamClipManifest(store, access.teamId, sig, remaining, lease);
   return authJson({ ok: true, clips: remaining.map(publicClip) });
 }
 
+async function runClipMutation(context, access, operation, run) {
+  const { env, request } = context;
+  const teamId = access.teamId;
+  try {
+    const sig = normalizeSig(new URL(request.url).searchParams.get("sig"));
+    if (!isValidSig(sig)) return authJson({ ok: false, error: "A valid play signature is required." }, { status: 400 });
+    const seasonContext = await authorizeSeasonMediaWrite(request, env, access, sig);
+    if (seasonContext) {
+      const lease = {
+        active: true, teamId, writeId: crypto.randomUUID(), seasonContext,
+        expectedClipRevision: undefined,
+        async commit(target, entries) {
+          if (!lease.active || target !== sig || lease.expectedClipRevision === undefined) {
+            throw new SeasonMediaError("The video write is no longer active.");
+          }
+          lease.expectedClipRevision = await commitSeasonClipManifest(
+            env, seasonContext, sig, entries, lease.expectedClipRevision,
+          );
+        },
+      };
+      try {
+        const response = await run(lease);
+        if (response.ok) {
+          await assertSeasonMediaWriteCurrent(env, seasonContext, {
+            mediaId: sig, clipRevision: lease.expectedClipRevision,
+          });
+        }
+        return response;
+      } finally {
+        lease.active = false;
+      }
+    }
+    return await withLegacyClipWriter(env, teamId, operation, run);
+  } catch (error) {
+    if (error instanceof SeasonMediaError) {
+      return authJson({ ok: false, error: error.message, code: error.code }, { status: error.status });
+    }
+    if (error?.code === "BC_CLIP_LEGACY_WRITE_FROZEN") {
+      return authJson({ ok: false, error: error.message, code: error.code }, { status: 409 });
+    }
+    if (!(error instanceof ClipWriterCoordinationError)) throw error;
+    console.error("Clip write coordination failed:", error);
+    return authJson({ ok: false, error: "Video changes could not be saved. Keep this device and retry when the service is available." }, { status: 503 });
+  }
+}
+
 export async function onRequestGet(context) {
-  return listClips(context);
+  try {
+    return await listClips(context);
+  } catch (error) {
+    if (!(error instanceof SeasonMediaError)) throw error;
+    return authJson({ ok: false, error: error.message, code: error.code }, { status: error.status });
+  }
 }
 
 export async function onRequestPost(context) {

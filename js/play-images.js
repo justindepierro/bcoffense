@@ -29,7 +29,7 @@
   // IndexedDB store. A shared browser can switch roles without letting a
   // player render an old coach blob under a coincidentally matching media ID,
   // and a player release refresh must never erase a coach's local work.
-  const COACH_DB_NAME = "bcoffense-images";
+  const COACH_DB_NAME = window.workspaceScope?.databaseName("bcoffense-images") || "bcoffense-images";
   const PLAYER_DB_NAME = "bcoffense-player-images";
   const DB_VERSION = 1;
   const STORE = "playImages";
@@ -454,6 +454,14 @@
 
     if (runtimeIndex?.byPlay?.has(play)) return play;
 
+    if (play.seasonMediaIsolated === true) {
+      const mediaId = _normalizeSig(play.mediaId);
+      const indexed = mediaId && runtimeIndex?.byId?.get(mediaId)?.play;
+      return indexed?.seasonMediaIsolated === true && _normalizeSig(indexed.mediaId) === mediaId
+        ? indexed
+        : null;
+    }
+
     const sourceIds = [
       play.playbookId,
       play.sourcePlayId,
@@ -466,7 +474,6 @@
       const indexed = runtimeIndex?.byId?.get(sourceId);
       if (indexed?.play) return indexed.play;
     }
-
     const playbook = typeof plays !== "undefined" && Array.isArray(plays)
       ? plays
       : [];
@@ -481,6 +488,7 @@
       if (sourceKey) {
         const exact = playbook.find(
           (candidate) =>
+            candidate?.seasonMediaIsolated !== true &&
             getPlayIdentityKey(candidate, PLAY_IMAGE_SOURCE_FIELDS, {
               trim: false,
             }) === sourceKey,
@@ -490,7 +498,9 @@
     }
 
     if (typeof playsMatch === "function") {
-      return playbook.find((candidate) => playsMatch(candidate, play)) || null;
+      return playbook.find((candidate) =>
+        candidate?.seasonMediaIsolated !== true && playsMatch(candidate, play),
+      ) || null;
     }
     return null;
   }
@@ -505,6 +515,9 @@
     const mediaId = typeof getPlayMediaId === "function"
       ? getPlayMediaId(sourcePlay || play)
       : String(sourcePlay?.mediaId || play?.mediaId || "").trim();
+    if (play.seasonMediaIsolated === true || sourcePlay?.seasonMediaIsolated === true) {
+      return [_normalizeSig((sourcePlay || play).mediaId)].filter(Boolean);
+    }
     const candidates = [
       mediaId,
       play.playbookId,
@@ -537,6 +550,7 @@
       (candidate) => getPlayIdentityKey(candidate, mode) === key,
     );
     if (matches.length !== 1) return false;
+    if (matches[0]?.seasonMediaIsolated === true && matches[0] !== targetPlay) return false;
     if (!targetPlay) return true;
     return (
       matches[0] === targetPlay ||
@@ -571,6 +585,9 @@
     const mediaId = typeof getPlayMediaId === "function"
       ? getPlayMediaId(sourcePlay || play)
       : String(sourcePlay?.mediaId || play?.mediaId || "").trim();
+    if (play.seasonMediaIsolated === true || sourcePlay?.seasonMediaIsolated === true) {
+      return [_normalizeSig((sourcePlay || play).mediaId)].filter(Boolean);
+    }
     const exactCandidates = [
       mediaId,
       play.playbookId,
@@ -715,6 +732,9 @@
 
   function _remoteIdentityKey(play) {
     const sourcePlay = _findSourcePlay(play) || play;
+    if (play?.seasonMediaIsolated === true || sourcePlay?.seasonMediaIsolated === true) {
+      return _normalizeSig(sourcePlay?.mediaId);
+    }
     const mediaId = typeof getPlayMediaId === "function"
       ? getPlayMediaId(sourcePlay)
       : String(sourcePlay?.mediaId || "").trim();
@@ -773,6 +793,13 @@
 
   async function _putRemoteImage(identityKey, blob, options = {}) {
     const idempotencyKey = await _blobChecksum(blob);
+    let guard;
+    try {
+      guard = await window.mediaUploadOutbox.beginWorkspaceMediaWrite({ target: identityKey, originEvidence: options.originEvidence });
+    } catch (error) {
+      return { ok: false, status: error?.status || 503, code: error?.code || "BC_MEDIA_JOURNAL_UNAVAILABLE",
+        error: error?.message || "The team-sync journal could not be checked. Keep this diagram on this device." };
+    }
     const knownManifest = _getCachedRemoteManifest(identityKey);
     const headers = {
       Accept: "application/json",
@@ -789,29 +816,69 @@
         ? String(knownManifest.version || "")
         : "";
     }
+    headers["X-BC-Expected-Team"] = guard.teamId;
+    Object.assign(headers, guard.headers);
     // The admin-only Recovery Upload workflow is deliberately repair-only:
     // it may put back the exact missing immutable object, but it must not turn
     // an old browser copy into a silent replacement of the current diagram.
     if (options.recoveryOnly === true) headers["X-BC-Recovery-Upload"] = "1";
-    const response = await fetch(
-      `/images/file?sig=${encodeURIComponent(identityKey)}`,
-      {
-        method: "PUT",
-        credentials: "same-origin",
-        headers,
-        body: blob,
-      },
-    );
+    const currentOrigin = window.mediaUploadOutbox?.captureOriginEvidence?.() || null;
+    if (Object.prototype.hasOwnProperty.call(options, "originEvidence")
+      && (options.originEvidence || currentOrigin)
+      && !window.mediaUploadOutbox?.sameOriginEvidence?.(options.originEvidence, currentOrigin)) {
+      return {
+        ok: false,
+        status: 409,
+        code: "BC_MEDIA_ORIGIN_CHANGED_BEFORE_UPLOAD",
+        error: "The team or season changed before the diagram upload. Keep this device and review the file before retrying.",
+      };
+    }
+    options.assertWriterReady?.();
+    let response;
+    try {
+      response = await fetch(
+        `/images/file?sig=${encodeURIComponent(identityKey)}`,
+        {
+          method: "PUT",
+          credentials: "same-origin",
+          headers,
+          body: blob,
+        },
+      );
+    } catch (error) {
+      try {
+        await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+      } catch (uncertain) {
+        return { ok: false, status: uncertain.status, code: uncertain.code, error: uncertain.message };
+      }
+      throw error;
+    }
+    try {
+      await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+    } catch (uncertain) {
+      return { ok: false, status: uncertain.status, code: uncertain.code, error: uncertain.message };
+    }
     if (!response.ok) {
       const payload = await response.json().catch(() => null);
+      try {
+        await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+      } catch (uncertain) {
+        return { ok: false, status: uncertain.status, code: uncertain.code, error: uncertain.message };
+      }
       return {
         ok: false,
         status: response.status,
         error: payload?.error || await _remoteErrorMessage(response, "Play diagram upload failed."),
+        code: payload?.code || "",
         current: payload?.current || null,
       };
     }
     const manifest = await response.json().catch(() => null);
+    try {
+      await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+    } catch (uncertain) {
+      return { ok: false, status: uncertain.status, code: uncertain.code, error: uncertain.message };
+    }
     if (!manifest?.ok || !manifest.published || !manifest.version) {
       return {
         ok: false,
@@ -849,12 +916,27 @@
 
   function _writeDiagramUploadQueue(entries) {
     if (typeof storageManager === "undefined" || !STORAGE_KEYS?.DIAGRAM_UPLOAD_QUEUE) return;
-    storageManager.set(STORAGE_KEYS.DIAGRAM_UPLOAD_QUEUE, entries.slice(-DIAGRAM_UPLOAD_QUEUE_LIMIT));
+    let excess = Math.max(0, entries.length - DIAGRAM_UPLOAD_QUEUE_LIMIT);
+    // Unlinked legacy entries are the only retry metadata for their blobs.
+    const retained = entries.filter((entry) => {
+      if (excess > 0 && entry.outboxId) {
+        excess -= 1;
+        return false;
+      }
+      return true;
+    });
+    storageManager.set(STORAGE_KEYS.DIAGRAM_UPLOAD_QUEUE, retained);
   }
 
   async function _queueDiagramUpload(localSig, identityKey, error, opts = {}) {
     let outboxId = "";
+    let outboxGeneration = "";
+    let workspaceRevisionEvidence = opts.originEvidence && typeof opts.workspaceRevisionEvidence === "string"
+      && /^[a-f0-9]{64}$/.test(opts.workspaceRevisionEvidence) ? opts.workspaceRevisionEvidence : null;
+    let blocked = opts.blocked === true;
+    let queueError = String(error || "Network unavailable");
     const sourceBlob = opts.blob || await get(localSig).catch(() => null);
+    opts.assertWriterReady?.();
     if (sourceBlob && window.mediaUploadOutbox?.enqueue) {
       const job = await window.mediaUploadOutbox.enqueue({
         kind: "diagram",
@@ -863,56 +945,158 @@
         blob: sourceBlob,
         contentType: sourceBlob.type || "image/webp",
         checksum: opts.checksum || "",
+        originEvidence: opts.originEvidence || null,
+        workspaceRevisionEvidence,
+        preserveSeparate: opts.preserveSeparate === true,
+        blocked: opts.blocked === true,
+        lastError: error,
       });
+      opts.assertWriterReady?.();
       outboxId = job.id;
+      outboxGeneration = String(job.generation || "");
+      workspaceRevisionEvidence = job.workspaceRevisionEvidence || null;
+      blocked = job.state === "blocked";
+      if (blocked && job.lastError) queueError = job.lastError;
     }
-    const entries = _readDiagramUploadQueue().filter((entry) => entry.localSig !== localSig);
+    const entries = _readDiagramUploadQueue().filter((entry) =>
+      !(opts.replaceEntry && entry.localSig === opts.replaceEntry.localSig
+        && entry.identityKey === opts.replaceEntry.identityKey
+        && entry.outboxId === opts.replaceEntry.outboxId
+        && entry.queuedAt === opts.replaceEntry.queuedAt)
+      && !(outboxId && entry.outboxId === outboxId
+        && window.mediaUploadOutbox?.sameOriginEvidence?.(entry.originEvidence, opts.originEvidence))
+    );
     entries.push({
       localSig,
       identityKey,
       outboxId,
+      outboxGeneration,
+      originEvidence: opts.originEvidence || null,
+      workspaceRevisionEvidence,
       queuedAt: new Date().toISOString(),
-      lastError: String(error || "Network unavailable"),
-      blocked: opts.blocked === true,
+      lastError: queueError,
+      blocked,
     });
     _writeDiagramUploadQueue(entries);
     if (typeof window.queueWorkspaceSyncJob === "function") {
-      window.queueWorkspaceSyncJob("media", "diagram-auto-upload", {
+      const key = window.queueWorkspaceSyncJob("media", "diagram-auto-upload", {
         queuedLabel: "Diagram saving when online",
         runningLabel: "Saving diagram…",
         doneLabel: "Diagram saved for players",
         errorLabel: "Diagram upload needs attention",
         retry: () => flushQueuedDiagramUploads(),
       });
+      const needsReview = blocked || (window.mediaUploadOutbox?.pending
+        && (await window.mediaUploadOutbox.pending("diagram")).some((job) => job.state === "blocked"));
+      opts.assertWriterReady?.();
+      if (needsReview && typeof window.failWorkspaceSyncJob === "function") {
+        window.failWorkspaceSyncJob(key, new Error(queueError), {
+          label: "Diagram needs review — keep this device", retry: null,
+        });
+      }
+    }
+    return { blocked, error: queueError };
+  }
+
+  async function _removeQueuedDiagramUpload(localSig, identityKey = "", snapshot = null, assertReady) {
+    const candidates = snapshot || _readDiagramUploadQueue().filter((entry) => entry.localSig === localSig || (identityKey && entry.identityKey === identityKey));
+    const removed = [];
+    for (const entry of candidates) {
+      assertReady?.();
+      if (entry.blocked) continue;
+      if (entry.outboxId && window.mediaUploadOutbox?.remove) {
+        const deleted = await window.mediaUploadOutbox.remove(entry.outboxId, {
+          generation: String(entry.outboxGeneration || ""),
+          states: ["queued", "completed"],
+        });
+        assertReady?.();
+        if (!deleted) {
+          const current = await window.mediaUploadOutbox.get(entry.outboxId);
+          assertReady?.();
+          if (current) continue;
+        }
+      }
+      removed.push(entry);
+    }
+    _writeDiagramUploadQueue(_readDiagramUploadQueue().filter((entry) => !removed.some((old) =>
+      entry.localSig === old.localSig && entry.identityKey === old.identityKey
+      && entry.outboxId === old.outboxId && entry.queuedAt === old.queuedAt
+      && String(entry.outboxGeneration || "") === String(old.outboxGeneration || "")
+    )));
+  }
+
+  function _flagLegacyDiagramUploadForReview(entry, message) {
+    _writeDiagramUploadQueue(_readDiagramUploadQueue().map((current) =>
+      current.localSig === entry.localSig && current.identityKey === entry.identityKey &&
+      current.outboxId === entry.outboxId && current.queuedAt === entry.queuedAt
+        ? { ...current, blocked: true, lastError: message } : current
+    ));
+    if (typeof window.queueWorkspaceSyncJob === "function" && typeof window.failWorkspaceSyncJob === "function") {
+      const key = window.queueWorkspaceSyncJob("media", "diagram-auto-upload", {
+        errorLabel: "Diagram needs review — keep this device",
+      });
+      window.failWorkspaceSyncJob(key, new Error(message), {
+        label: "Diagram needs review — keep this device", retry: null,
+      });
     }
   }
 
-  async function _removeQueuedDiagramUpload(localSig, identityKey = "") {
-    const removed = _readDiagramUploadQueue().filter((entry) => entry.localSig === localSig || (identityKey && entry.identityKey === identityKey));
-    _writeDiagramUploadQueue(_readDiagramUploadQueue().filter((entry) => !removed.includes(entry)));
-    if (window.mediaUploadOutbox?.remove) {
-      await Promise.all(removed.map((entry) => entry.outboxId ? window.mediaUploadOutbox.remove(entry.outboxId) : null));
-    }
+  let _diagramRetryDeferredForTab = false;
+
+  function flushQueuedDiagramUploads() {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter(_flushQueuedDiagramUploads).catch((error) => {
+      if (error?.code === "BC_TAB_LOCK_BUSY") _diagramRetryDeferredForTab = true;
+      throw error;
+    });
   }
 
-  async function flushQueuedDiagramUploads() {
+  document.addEventListener("workspace-tab-write-ready", () => {
+    if (!_diagramRetryDeferredForTab) return;
+    _diagramRetryDeferredForTab = false;
+    flushQueuedDiagramUploads().catch((error) => console.warn("Queued diagram retry could not resume:", error));
+  });
+
+  async function _flushQueuedDiagramUploads(assertReady) {
     const entries = _readDiagramUploadQueue();
     if (!_remoteAvailable()) return { pushed: 0, pending: entries.length };
     const durableJobs = window.mediaUploadOutbox?.pending
       ? await window.mediaUploadOutbox.pending("diagram")
       : [];
+    assertReady();
     if (!entries.length && !durableJobs.length) return { pushed: 0, pending: 0 };
     let pushed = 0;
     let terminalFailure = false;
     if (durableJobs.length) {
       for (const job of durableJobs) {
-        if (job.state === "blocked" || (job.nextAttemptAt && Date.parse(job.nextAttemptAt) > Date.now())) continue;
+        assertReady();
+        if (job.state === "blocked") {
+          terminalFailure = true;
+          continue;
+        }
+        if (job.nextAttemptAt && Date.parse(job.nextAttemptAt) > Date.now()) continue;
         try {
+          const originCheck = await window.mediaUploadOutbox.checkLocalRetryOrigin(job.originEvidence);
+          assertReady();
+          if (!originCheck.ok) {
+            await window.mediaUploadOutbox.markRetry(job.id, originCheck.error, {
+              terminal: !originCheck.retryable, generation: String(job.generation || ""),
+            });
+            assertReady();
+            if (originCheck.retryable) break;
+            terminalFailure = true;
+            continue;
+          }
           const playerBlob = await _playerPublishBlob(job.blob);
-          const result = await _putRemoteImage(job.target, playerBlob);
+          assertReady();
+          const result = await _putRemoteImage(job.target, playerBlob, { originEvidence: job.originEvidence, assertWriterReady: assertReady });
+          assertReady();
           if (!result.ok) {
-            const blocked = Number(result.status) === 409;
-            await window.mediaUploadOutbox.markRetry(job.id, result.error || "Cloud upload failed.", { terminal: blocked });
+            const blocked = !_isRetryableUploadFailure(result);
+            const retried = await window.mediaUploadOutbox.markRetry(job.id, result.error || "Cloud upload failed.", {
+              terminal: blocked, generation: String(job.generation || ""),
+            });
+            assertReady();
+            if (!retried) continue;
             if (blocked) {
               terminalFailure = true;
               if (result.current) _applyRemoteManifest(job.target, result.current);
@@ -922,30 +1106,64 @@
             }
             break;
           }
-          await window.mediaUploadOutbox.markComplete(job.id, { manifest: result.manifest || null, uploadedAt: new Date().toISOString() });
-          _writeDiagramUploadQueue(_readDiagramUploadQueue().filter((entry) => entry.outboxId !== job.id));
-          if (job.localSig) await set(job.target, playerBlob);
+          const afterUpload = await window.mediaUploadOutbox.checkLocalRetryOrigin(job.originEvidence);
+          assertReady();
+          if (!afterUpload.ok) {
+            await window.mediaUploadOutbox.markRetry(job.id, afterUpload.error, {
+              terminal: true, generation: String(job.generation || ""),
+            });
+            assertReady();
+            terminalFailure = true;
+            continue;
+          }
+          const completed = await window.mediaUploadOutbox.markComplete(job.id, {
+            manifest: result.manifest || null, uploadedAt: new Date().toISOString(),
+          }, { generation: String(job.generation || "") });
+          assertReady();
+          if (!completed) continue;
+          _writeDiagramUploadQueue(_readDiagramUploadQueue().filter((entry) =>
+            entry.outboxId !== job.id || String(entry.outboxGeneration || "") !== String(job.generation || "")
+          ));
+          if (job.localSig && !_readDiagramUploadQueue().some((entry) => entry.identityKey === job.target)) {
+            await set(job.target, playerBlob);
+            assertReady();
+          }
           _applyRemoteManifest(job.target, result.manifest);
           pushed += 1;
         } catch (err) {
-          await window.mediaUploadOutbox.markRetry(job.id, err);
+          assertReady();
+          await window.mediaUploadOutbox.markRetry(job.id, err, { generation: String(job.generation || "") });
+          assertReady();
           break;
         }
       }
     }
     const legacyEntries = _readDiagramUploadQueue().filter((entry) => !entry.outboxId);
     for (const entry of legacyEntries) {
+      assertReady();
       if (entry?.blocked) {
         // A conflict needs an explicit coach decision; automatic retries must
         // never overwrite a newer diagram simply because connectivity returns.
+        _flagLegacyDiagramUploadForReview(entry, entry.lastError || "Diagram upload needs review.");
+        terminalFailure = true;
+        continue;
+      }
+      const originCheck = await window.mediaUploadOutbox.checkLocalRetryOrigin(entry.originEvidence);
+      assertReady();
+      if (!originCheck.ok) {
+        if (originCheck.retryable) break;
+        _flagLegacyDiagramUploadForReview(entry, originCheck.error);
         terminalFailure = true;
         continue;
       }
       const blob = await get(entry.localSig);
+      assertReady();
       if (!blob) continue;
       try {
         const playerBlob = await _playerPublishBlob(blob);
-        const result = await _putRemoteImage(entry.identityKey, playerBlob);
+        assertReady();
+        const result = await _putRemoteImage(entry.identityKey, playerBlob, { originEvidence: entry.originEvidence, assertWriterReady: assertReady });
+        assertReady();
         if (!result.ok) {
           if (_isRetryableUploadFailure(result)) throw new Error(result.error || "Cloud upload failed.");
           if (Number(result.status) === 409) {
@@ -954,8 +1172,9 @@
               entry.localSig,
               entry.identityKey,
               result.error || "This diagram changed on another device.",
-              { blocked: true },
+              { blocked: true, originEvidence: entry.originEvidence, workspaceRevisionEvidence: entry.workspaceRevisionEvidence, replaceEntry: entry, preserveSeparate: true, assertWriterReady: assertReady },
             );
+            assertReady();
             terminalFailure = true;
             if (typeof window.failWorkspaceSyncJob === "function") {
               window.failWorkspaceSyncJob("media:diagram-auto-upload", new Error(result.error || "Diagram conflict needs review"), {
@@ -964,7 +1183,18 @@
             }
             continue;
           }
-          await _removeQueuedDiagramUpload(entry.localSig, entry.identityKey);
+          const afterUpload = await window.mediaUploadOutbox.checkLocalRetryOrigin(entry.originEvidence);
+          assertReady();
+          if (!afterUpload.ok) {
+            _flagLegacyDiagramUploadForReview(entry, afterUpload.error);
+            terminalFailure = true;
+            continue;
+          }
+          await _queueDiagramUpload(entry.localSig, entry.identityKey, result.error || "Diagram upload needs attention", {
+            blocked: true, originEvidence: entry.originEvidence, workspaceRevisionEvidence: entry.workspaceRevisionEvidence, replaceEntry: entry, preserveSeparate: true,
+            assertWriterReady: assertReady,
+          });
+          assertReady();
           terminalFailure = true;
           if (typeof window.failWorkspaceSyncJob === "function") {
             window.failWorkspaceSyncJob("media:diagram-auto-upload", new Error(result.error || "Diagram upload needs attention"), {
@@ -973,14 +1203,29 @@
           }
           continue;
         }
-        await _removeQueuedDiagramUpload(entry.localSig, entry.identityKey);
+        await _removeQueuedDiagramUpload(entry.localSig, entry.identityKey, [entry], assertReady);
+        assertReady();
         await set(entry.identityKey, playerBlob);
+        assertReady();
         _applyRemoteManifest(entry.identityKey, result.manifest);
         pushed += 1;
       } catch (err) {
-        await _queueDiagramUpload(entry.localSig, entry.identityKey, err?.message || err);
+        assertReady();
+        await _queueDiagramUpload(entry.localSig, entry.identityKey, err?.message || err, {
+          originEvidence: entry.originEvidence,
+          workspaceRevisionEvidence: entry.workspaceRevisionEvidence,
+          replaceEntry: entry,
+          assertWriterReady: assertReady,
+        });
+        assertReady();
         break;
       }
+    }
+    if (terminalFailure && durableJobs.some((job) => job.state === "blocked")
+      && typeof window.failWorkspaceSyncJob === "function") {
+      window.failWorkspaceSyncJob("media:diagram-auto-upload", new Error("A diagram needs review."), {
+        label: "Diagram needs review — keep this device", retry: null,
+      });
     }
     if (!terminalFailure && !_readDiagramUploadQueue().length && typeof window.completeWorkspaceSyncJob === "function") {
       window.completeWorkspaceSyncJob("media:diagram-auto-upload", { label: "Diagram saved for players" });
@@ -997,7 +1242,10 @@
     const durablePending = window.mediaUploadOutbox?.pending
       ? (await window.mediaUploadOutbox.pending("diagram")).length
       : 0;
-    return { pushed, pending: Math.max(_readDiagramUploadQueue().length, durablePending) };
+    assertReady();
+    if (window.mediaUploadOutbox) await window.mediaUploadOutbox.refreshHealth();
+    assertReady();
+    return { pushed, pending: durablePending + _readDiagramUploadQueue().filter((entry) => !entry.outboxId).length };
   }
 
   async function _fetchRemoteForPlayResult(play) {
@@ -1362,7 +1610,11 @@
     return fallback;
   }
 
-  async function pushRemote(play, blob, options = {}) {
+  function pushRemote(play, blob, options = {}) {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) => _pushRemote(play, blob, options, assertReady));
+  }
+
+  async function _pushRemote(play, blob, options, assertReady) {
     if (!_remoteAvailable()) {
       return { ok: false, skipped: true, error: "Cloud media publish is not available on this page." };
     }
@@ -1373,44 +1625,91 @@
     if (!identityKey) {
       return { ok: false, skipped: true, error: "This play does not have a stable cloud image key." };
     }
+    const capturedContext = !Object.prototype.hasOwnProperty.call(options, "originEvidence")
+      ? window.mediaUploadOutbox?.captureDiagramContextEvidence?.() : null;
+    const originEvidence = Object.prototype.hasOwnProperty.call(options, "originEvidence")
+      ? options.originEvidence : (capturedContext?.originEvidence || window.mediaUploadOutbox?.captureOriginEvidence?.() || null);
+    const workspaceRevisionEvidence = Object.prototype.hasOwnProperty.call(options, "workspaceRevisionEvidence")
+      ? options.workspaceRevisionEvidence : (capturedContext?.workspaceRevisionEvidence || null);
+    let localSig;
+    let superseded;
+    let playerBlob;
+    let result;
     try {
       if (options.fresh === true) {
         await checkRemoteForPlay(play, { fresh: true });
+        assertReady();
       }
-      // This is an explicit coach action (attach/replace), so it supersedes a
-      // previously blocked offline conflict for the same local diagram.
-      await _removeQueuedDiagramUpload(storedDisplaySignatureForPlay(play) || identityKey, identityKey);
-      const playerBlob = await _playerPublishBlob(blob);
-      const result = await _putRemoteImage(identityKey, playerBlob);
-      if (!result.ok && Number(result.status) === 409 && result.current) {
-        _applyRemoteManifest(identityKey, result.current);
-      }
-      if (!result.ok && _isRetryableUploadFailure(result)) {
-        await _queueDiagramUpload(storedDisplaySignatureForPlay(play) || identityKey, identityKey, result.error || "Network unavailable", { blob: playerBlob });
-        return { ok: true, queued: true, error: result.error || "Saving when online" };
-      }
-      if (result.ok) {
-        await _removeQueuedDiagramUpload(storedDisplaySignatureForPlay(play) || identityKey, identityKey);
-        await set(identityKey, playerBlob);
-        _applyRemoteManifest(identityKey, result.manifest);
-      }
-      if (result.ok && typeof window.recordPlayerPublishStatus === "function") {
-        window.recordPlayerPublishStatus("diagrams", {
-          label: "Play diagram uploaded to player devices",
-        });
-      }
-      return result;
+      // Only remove the jobs observed by this action after its upload succeeds.
+      localSig = storedDisplaySignatureForPlay(play) || identityKey;
+      superseded = _readDiagramUploadQueue().filter((entry) =>
+        (entry.localSig === localSig || entry.identityKey === identityKey)
+        && window.mediaUploadOutbox?.sameOriginEvidence?.(entry.originEvidence, originEvidence)
+      );
+      playerBlob = await _playerPublishBlob(blob);
+      assertReady();
+      result = await _putRemoteImage(identityKey, playerBlob, { originEvidence, assertWriterReady: assertReady });
+      assertReady();
     } catch (err) {
-      await _queueDiagramUpload(storedDisplaySignatureForPlay(play) || identityKey, identityKey, err?.message || err, { blob });
+      assertReady();
+      const queued = await _queueDiagramUpload(storedDisplaySignatureForPlay(play) || identityKey, identityKey, err?.message || err, { blob, originEvidence, workspaceRevisionEvidence, assertWriterReady: assertReady });
+      assertReady();
+      if (queued.blocked) return { ok: false, queued: true, blocked: true, error: queued.error };
       return {
         ok: true,
         queued: true,
         error: err && err.message ? err.message : "Network error while uploading play diagram.",
       };
     }
+    if (result.code === "BC_DIAGRAM_SEASON_FENCE_REQUIRED" || result.code === "BC_MEDIA_SEASON_CONFLICT" ||
+      result.code === "BC_MEDIA_SEASON_REQUIRED" || result.code === "BC_MEDIA_ORIGIN_CHANGED_BEFORE_UPLOAD" ||
+      result.code === "BC_WORKSPACE_REVISION_REVIEW" || result.code === "BC_WORKSPACE_SEASON_ORIGIN_CONFLICT" ||
+      result.code === "BC_MEDIA_WRITE_UNCERTAIN" || result.code === "BC_MEDIA_TEAM_CONTEXT_CHANGED" ||
+      (originEvidence && ((result.ok || Number(result.status) === 409) && !window.mediaUploadOutbox.sameOriginEvidence(
+        originEvidence, window.mediaUploadOutbox.captureOriginEvidence(),
+      )))) {
+      const error = result.error || "The team or season changed during the diagram upload. Keep this device and review the result before retrying.";
+      await _queueDiagramUpload(localSig, identityKey, error, {
+        blob: result.code === "BC_MEDIA_ORIGIN_CHANGED_BEFORE_UPLOAD" ? blob : playerBlob,
+        originEvidence, workspaceRevisionEvidence, blocked: true, preserveSeparate: true, assertWriterReady: assertReady,
+      });
+      assertReady();
+      return { ok: false, status: 409, queued: true, blocked: true, error };
+    }
+    if (!result.ok && Number(result.status) === 409 && result.current) {
+      _applyRemoteManifest(identityKey, result.current);
+    }
+    if (!result.ok && _isRetryableUploadFailure(result)) {
+      const queued = await _queueDiagramUpload(storedDisplaySignatureForPlay(play) || identityKey, identityKey, result.error || "Network unavailable", { blob: playerBlob, originEvidence, workspaceRevisionEvidence, assertWriterReady: assertReady });
+      assertReady();
+      if (queued.blocked) return { ok: false, queued: true, blocked: true, error: queued.error };
+      if (result.code === "BC_MEDIA_JOURNAL_UNAVAILABLE") {
+        return { ok: false, queued: true, retryable: true, error: result.error };
+      }
+      return { ok: true, queued: true, error: result.error || "Saving when online" };
+    }
+    if (result.ok) {
+      await _removeQueuedDiagramUpload(localSig, identityKey, superseded, assertReady);
+      assertReady();
+      if (!_readDiagramUploadQueue().some((entry) => entry.identityKey === identityKey)) {
+        await set(identityKey, playerBlob);
+        assertReady();
+      }
+      _applyRemoteManifest(identityKey, result.manifest);
+    }
+    if (result.ok && typeof window.recordPlayerPublishStatus === "function") {
+      window.recordPlayerPublishStatus("diagrams", {
+        label: "Play diagram uploaded to player devices",
+      });
+    }
+    return result;
   }
 
-  async function deleteRemote(play) {
+  function deleteRemote(play) {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) => _deleteRemote(play, assertReady));
+  }
+
+  async function _deleteRemote(play, assertReady) {
     if (!_remoteAvailable() || !play) {
       return { ok: false, status: 0, error: "Cloud diagram removal is not available while this device is offline." };
     }
@@ -1419,34 +1718,66 @@
       return { ok: false, status: 400, error: "This play does not have a stable cloud image key." };
     }
     try {
+      const teamId = window.getCurrentAuthUser?.()?.teamId;
+      if (!teamId) {
+        return { ok: false, status: 0, error: "A verified team session is required to remove a diagram. Keep the local image and sign in again." };
+      }
+      const guard = await window.mediaUploadOutbox.beginWorkspaceMediaWrite({ target: identityKey });
+      assertReady();
+      if (guard.teamId !== teamId) {
+        return { ok: false, status: 409, error: "The team session changed. Keep the local image and check the diagram." };
+      }
+      const queued = _readDiagramUploadQueue().some((entry) => entry.identityKey === identityKey)
+        || (window.mediaUploadOutbox?.pending && (await window.mediaUploadOutbox.pending("diagram"))
+          .some((job) => job.target === identityKey));
+      assertReady();
+      if (queued) {
+        return { ok: false, status: 409, error: "This diagram has a pending upload. Keep this device and resolve the upload before removing it." };
+      }
+      if (window.getCurrentAuthUser?.()?.teamId !== teamId) {
+        return { ok: false, status: 409, error: "The team session changed. Keep the local image and check the diagram." };
+      }
       let current = _getCachedRemoteManifest(identityKey);
       if (!current) current = await checkRemoteForPlay(play);
-      if (!current?.published) {
-        _cacheRemoteManifest(identityKey, {
-          ok: true,
-          status: "unpublished",
-          published: false,
-          sig: identityKey,
-          version: "",
-        });
-        return { ok: true, status: 200, manifest: null, idempotent: true };
+      assertReady();
+      if (!current?.ok || (!current.published && current.status !== "unpublished")) {
+        return { ok: false, status: 0, error: "The cloud diagram could not be checked. Keep the local image and retry when connected." };
       }
-      if (!current.version) {
+      if (current.published && !current.version) {
         return { ok: false, status: 409, error: "This diagram needs a fresh cloud check before it can be removed." };
       }
-      const response = await fetch(`/images/file?sig=${encodeURIComponent(identityKey)}`, {
-        method: "DELETE",
-        credentials: "same-origin",
-        headers: {
-          Accept: "application/json",
-          "X-BC-Auth-Mode": "json",
-          "X-BC-Expected-Version": String(current.version),
-        },
-      });
+      const headers = { Accept: "application/json", "X-BC-Auth-Mode": "json" };
+      if (current.published) headers["X-BC-Expected-Version"] = String(current.version);
+      await guard.check();
+      assertReady();
+      headers["X-BC-Expected-Team"] = guard.teamId;
+      Object.assign(headers, guard.headers);
+      let response;
+      try {
+        response = await fetch(`/images/file?sig=${encodeURIComponent(identityKey)}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+          headers,
+        });
+      } catch (error) {
+        await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+        assertReady();
+        throw error;
+      }
+      await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+      assertReady();
       const payload = await response.json().catch(() => null);
+      await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+      assertReady();
+      if (window.getCurrentAuthUser?.()?.teamId !== teamId) {
+        return { ok: false, status: 409, error: "The team session changed. Cloud removal may have completed; keep this device and check the diagram." };
+      }
       if (!response.ok) {
         if (Number(response.status) === 409 && payload?.current) {
           _applyRemoteManifest(identityKey, payload.current);
+        }
+        if (payload?.ok !== true || payload.published !== false) {
+          return { ok: false, status: 502, error: "Cloud removal could not be confirmed. Keep the local image and check the diagram." };
         }
         return {
           ok: false,
@@ -1469,6 +1800,7 @@
       }
       return { ok: true, status: response.status, manifest: null, idempotent: Boolean(payload?.idempotent) };
     } catch (err) {
+      assertReady();
       return {
         ok: false,
         status: 0,
@@ -1483,7 +1815,11 @@
   // so coaches can avoid uploading old/orphaned diagrams.
   // Returns a detailed result so upload/auth/R2 errors are visible to coaches.
   let _remoteSyncDone = false;
-  async function syncToRemote(playsArray, opts = {}) {
+  function syncToRemote(playsArray, opts = {}) {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) => _syncToRemote(playsArray, opts, assertReady));
+  }
+
+  async function _syncToRemote(playsArray, opts, assertReady) {
     const result = {
       total: 0,
       attempted: 0,
@@ -1499,6 +1835,7 @@
     _remoteSyncDone = true;
 
     const allKeys = await loadKeys();
+    assertReady();
     const requestedKeys = Array.isArray(opts.keys)
       ? opts.keys.map(_normalizeSig).filter(Boolean)
       : allKeys;
@@ -1512,7 +1849,7 @@
       if (Array.isArray(playsArray)) {
         for (const play of playsArray) {
           const sigs = [...displaySignaturesForPlay(play), ...signaturesForPlay(play)];
-          const legacySourceKeys = [
+          const legacySourceKeys = play?.seasonMediaIsolated === true ? [] : [
             play?.sourceIdentityKey,
             _sourceIdentityKeyForPlay(play),
           ]
@@ -1568,6 +1905,7 @@
 
     await _withConcurrency(recoveryEntries, 2, async ({ localSig, identityKey }) => {
       try {
+        assertReady();
         if (!identityKey) {
           result.skipped += 1;
           if (result.errors.length < 5) {
@@ -1576,6 +1914,7 @@
           return;
         }
         const blob = await get(localSig);
+        assertReady();
         if (!blob) {
           result.skipped += 1;
           if (result.errors.length < 5) {
@@ -1590,11 +1929,15 @@
         const playerBlob = opts.recoveryOnly === true && localSig === identityKey
           ? blob
           : await _playerPublishBlob(blob);
+        assertReady();
         const uploaded = await _putRemoteImage(identityKey, playerBlob, {
           recoveryOnly: opts.recoveryOnly === true,
+          assertWriterReady: assertReady,
         });
+        assertReady();
         if (uploaded.ok) {
           await set(identityKey, playerBlob);
+          assertReady();
           _applyRemoteManifest(identityKey, uploaded.manifest);
           result.pushed += 1;
         } else {
@@ -1608,12 +1951,18 @@
           }
         }
       } catch (err) {
+        try {
+          assertReady();
+        } catch (_lockError) {
+          return;
+        }
         result.failed += 1;
         if (result.errors.length < 5) {
           result.errors.push({
             sig: localSig,
             error: err && err.message ? err.message : "Network error while uploading diagram.",
           });
+          assertReady();
         }
       }
     });
@@ -2074,6 +2423,7 @@
   // callers needing legacy content-key coverage should use hasDisplayForPlay.
   function hasDisplayForPlayFast(play) {
     if (!play || typeof play !== "object") return false;
+    if (play.seasonMediaIsolated === true) return has(play.mediaId);
     const mediaId = typeof getPlayMediaId === "function"
       ? getPlayMediaId(play)
       : String(play?.mediaId || "").trim();
@@ -2387,6 +2737,68 @@
 
   async function importAll(map, opts = {}) {
     if (!map || typeof map !== "object") return 0;
+    if (opts.preserveExisting === true) {
+      const databaseName = _ensureActiveDatabase();
+      const entries = Object.entries(map);
+      const prepared = new Array(entries.length);
+      const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
+      let done = 0;
+      if (onProgress) onProgress(0, entries.length);
+      await _withConcurrency(entries.entries(), IMPORT_CONCURRENCY, async ([index, [rawSig, dataURL]]) => {
+        const sig = _normalizeSig(rawSig);
+        const blob = await _dataURLToBlob(dataURL);
+        if (!sig || !blob || !blob.size) throw new Error("A backup diagram could not be read. No diagrams were imported.");
+        prepared[index] = [sig, blob];
+        done += 1;
+        if (onProgress) onProgress(done, entries.length);
+      });
+      if (typeof opts.assertContext === "function") opts.assertContext();
+      if (_databaseNameForCurrentRole() !== databaseName) {
+        throw new Error("The session changed while preparing diagrams. No diagrams were imported.");
+      }
+      const db = await _openDB();
+      if (typeof opts.assertContext === "function") opts.assertContext();
+      if (_databaseNameForCurrentRole() !== databaseName) {
+        throw new Error("The session changed while preparing diagrams. No diagrams were imported.");
+      }
+      const result = await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        const store = tx.objectStore(STORE);
+        const added = [];
+        let preserved = 0;
+        let failure;
+        prepared.forEach(([sig, blob]) => {
+          const request = store.getKey(sig);
+          request.onsuccess = () => {
+            try {
+              if (typeof opts.assertContext === "function") opts.assertContext();
+              if (request.result !== undefined) {
+                preserved += 1;
+              } else {
+                store.add(blob, sig);
+                added.push(sig);
+              }
+            } catch (error) {
+              failure = error;
+              tx.abort();
+            }
+          };
+        });
+        tx.oncomplete = () => resolve({ added, preserved });
+        tx.onabort = () => reject(failure || tx.error || new Error("The diagram import transaction was aborted."));
+      });
+      if (_ensureActiveDatabase() === databaseName) {
+        result.added.forEach((sig) => {
+          _revoke(sig);
+          _knownKeys.add(sig);
+        });
+        _keysPromise = null;
+        _keysLoaded = false;
+        if (result.added.length) _emitChange(null);
+      }
+      if (typeof opts.onPreserved === "function") opts.onPreserved(result.preserved);
+      return result.added.length;
+    }
     const replace = opts && opts.replace === true;
     if (replace) {
       await _clear();

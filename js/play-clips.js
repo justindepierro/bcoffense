@@ -41,7 +41,7 @@
   const SILENT_UPLOAD_MAX_BITRATE = 4_000_000; // hard ceiling, bps
   const MANIFEST_CACHE_TTL_MS = 30000;
   const MANIFEST_BATCH_CONCURRENCY = 6;
-  const CLIP_UPLOAD_QUEUE_CACHE = "bcoffense-clip-upload-queue";
+  const CLIP_UPLOAD_QUEUE_CACHE = window.workspaceScope?.databaseName("bcoffense-clip-upload-queue") || "bcoffense-clip-upload-queue";
   const CLIP_UPLOAD_QUEUE_LIMIT = 20;
 
   // Cached set of play signatures that have at least one clip, so the playbook
@@ -50,6 +50,7 @@
   let _indexPromise = null;
   let _legacyPlayMigrationPromise = null;
   let _legacyPlayMigrationAttempted = false;
+  let _legacyPlayMigrationDeferred = false;
   const _manifestCache = new Map();
   // A processed Blob can be retried directly by a caller before it reaches the
   // durable outbox. Keep its request identity in-memory too, so a lost POST
@@ -64,6 +65,10 @@
   // supported legacy-to-canonical transfer.
   function candidateSigs(play) {
     if (!play) return [];
+    if (play.seasonMediaIsolated === true) {
+      const mediaId = String(play.mediaId || "").trim();
+      return mediaId ? [mediaId] : [];
+    }
     const out = [];
     const push = (value) => {
       const v = value ? String(value) : "";
@@ -201,22 +206,49 @@
     window.perfMonitor.record(name, nowMs() - startedAt, meta);
   }
 
-  async function loadIndex(force) {
+  async function _requestClipIndex(opts = {}) {
+    const requireFresh = opts.requireFresh === true;
+    const headers = { Accept: "application/json" };
+    if (requireFresh) {
+      if (typeof opts.expectedTeam !== "string" || !opts.expectedTeam.trim()
+          || opts.expectedTeam !== opts.expectedTeam.trim()
+          || typeof opts.expectedActor !== "string" || !opts.expectedActor.trim()
+          || opts.expectedActor !== opts.expectedActor.trim()) {
+        throw new Error("A team and staff account are required to reconcile signal videos.");
+      }
+      headers["X-BC-Expected-Team"] = opts.expectedTeam;
+      headers["X-BC-Expected-Actor"] = opts.expectedActor;
+    }
+    const response = await fetch("/clips/sigs", {
+      credentials: "same-origin",
+      cache: "no-store",
+      headers,
+    });
+    if (!response.ok) {
+      if (requireFresh) throw new Error(`Signal clip index request failed (${response.status}).`);
+      return null;
+    }
+    const data = await response.json().catch((error) => {
+      if (requireFresh) throw error;
+      return null;
+    });
+    if (requireFresh && (!data || data.ok !== true || !Array.isArray(data.sigs)
+        || data.sigs.some((sig) => typeof sig !== "string")
+        || data.context?.teamId !== opts.expectedTeam || data.context?.actorId !== opts.expectedActor
+        || data.context?.season !== "legacy")) {
+      throw new Error("Signal clip index response is invalid.");
+    }
+    return new Set(data && Array.isArray(data.sigs) ? data.sigs : []);
+  }
+
+  async function loadIndex(force, opts = {}) {
+    if (opts.requireFresh === true) return _requestClipIndex(opts);
     if (_indexPromise && !force) return _indexPromise;
     _indexPromise = (async () => {
       try {
-        const response = await fetch("/clips/sigs", {
-          credentials: "same-origin",
-          cache: "no-store",
-          headers: { Accept: "application/json" },
-        });
-        if (!response.ok) {
-          _indexSet = _indexSet || new Set();
-          return _indexSet;
-        }
-        const data = await response.json().catch(() => null);
-        _indexSet = new Set(data && Array.isArray(data.sigs) ? data.sigs : []);
-      } catch (_err) {
+        _indexSet = await _requestClipIndex() || _indexSet || new Set();
+      } catch (error) {
+        console.warn("Clip index could not be loaded:", error);
         _indexSet = _indexSet || new Set();
       }
       return _indexSet;
@@ -251,25 +283,39 @@
   // Keep that maintenance quiet and bounded during an admin warmup.
   async function migrateLegacyPlayClipManifests() {
     if (typeof isAdminUser !== "function" || !isAdminUser()) return 0;
+    if (window.mediaUploadOutbox?.captureOriginEvidence()?.seasonId) return 0;
     if (_legacyPlayMigrationPromise) return _legacyPlayMigrationPromise;
     if (_legacyPlayMigrationAttempted) return 0;
-    _legacyPlayMigrationAttempted = true;
-    _legacyPlayMigrationPromise = (async () => {
-      const response = await fetch("/media/migrate-legacy-play-clip-manifests", {
-        method: "POST",
-        credentials: "same-origin",
-        cache: "no-store",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          "X-BC-Auth-Mode": "json",
-          "X-BC-Legacy-Migration-Mode": "bounded-v2",
-        },
-        body: JSON.stringify({
-          continuation: storageManager.get(STORAGE_KEYS.LEGACY_CLIP_MIGRATION_CONTINUATION, null),
-        }),
-      });
+    _legacyPlayMigrationPromise = window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+      _legacyPlayMigrationAttempted = true;
+      const guard = await window.mediaUploadOutbox.beginWorkspaceMediaWrite();
+      assertReady();
+      let response;
+      try {
+        response = await fetch("/media/migrate-legacy-play-clip-manifests", {
+          method: "POST",
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            "X-BC-Auth-Mode": "json",
+            "X-BC-Legacy-Migration-Mode": "bounded-v2",
+          },
+          body: JSON.stringify({
+            continuation: storageManager.get(STORAGE_KEYS.LEGACY_CLIP_MIGRATION_CONTINUATION, null),
+          }),
+        });
+      } catch (error) {
+        await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+        assertReady();
+        throw error;
+      }
+      await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+      assertReady();
       const data = await response.json().catch(() => null);
+      await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+      assertReady();
       if (!response.ok || !data?.ok) {
         console.warn("Legacy play-clip migration failed:", data?.error || response.status);
         return 0;
@@ -283,7 +329,12 @@
       }
       if (count) resetReleaseCache();
       return count;
-    })().catch((err) => {
+    }).catch((err) => {
+      if (err?.code === "BC_TAB_LOCK_BUSY") {
+        _legacyPlayMigrationDeferred = true;
+        throw err;
+      }
+      if (err?.code === "BC_TAB_LOCK_LOST") throw err;
       console.warn("Legacy play-clip migration failed:", err);
       return 0;
     }).finally(() => {
@@ -291,6 +342,12 @@
     });
     return _legacyPlayMigrationPromise;
   }
+
+  document.addEventListener("workspace-tab-write-ready", () => {
+    if (!_legacyPlayMigrationDeferred) return;
+    _legacyPlayMigrationDeferred = false;
+    migrateLegacyPlayClipManifests().catch((error) => console.warn("Legacy play-clip migration could not resume:", error));
+  });
 
   function silentMimeType() {
     if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return "";
@@ -722,7 +779,14 @@
     };
   }
 
-  async function uploadPreparedForSig(sig, prepared, label, opts = {}) {
+  function uploadPreparedForSig(sig, prepared, label, opts = {}) {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) =>
+      _uploadPreparedForSig(sig, prepared, label, {
+        ...opts, assertWriterReady: () => { assertReady(); opts.assertWriterReady?.(); },
+      }));
+  }
+
+  async function _uploadPreparedForSig(sig, prepared, label, opts) {
     if (!canManage()) {
       throw new Error("Only admin or coach can upload clips.");
     }
@@ -740,6 +804,7 @@
     }
     if (!opts.skipExistingCheck && !opts.replaceExisting && !isReplaceOnlySig(sig)) {
       const existing = await listForSig(sig, { force: true });
+      opts.assertWriterReady();
       if (existing.length >= MAX_CLIPS) {
         throw new Error(`This play already has the maximum of ${MAX_CLIPS} clips.`);
       }
@@ -751,16 +816,50 @@
     if (label) headers["X-Clip-Label"] = encodeURIComponent(String(label));
     if (uploadDuration) headers["X-Clip-Duration"] = String(Math.round(uploadDuration));
     headers["X-BC-Idempotency-Key"] = idempotencyKey;
+    const guard = await window.mediaUploadOutbox.beginWorkspaceMediaWrite({ target: sig, originEvidence: opts.originEvidence });
+    opts.assertWriterReady();
+    headers["X-BC-Expected-Team"] = guard.teamId;
+    Object.assign(headers, guard.headers);
 
-    const response = await fetch(manifestUrl(sig), {
-      method: "POST",
-      credentials: "same-origin",
-      headers,
-      body: uploadFile,
-    });
+    if (opts.originEvidence && !window.mediaUploadOutbox?.sameOriginEvidence?.(
+      opts.originEvidence, window.mediaUploadOutbox?.captureOriginEvidence?.(),
+    )) {
+      const error = new Error("The team or season changed before the video upload. Keep this device and review the file before retrying.");
+      error.status = 409;
+      error.code = "BC_MEDIA_ORIGIN_CHANGED_BEFORE_UPLOAD";
+      throw error;
+    }
+    opts.assertWriterReady?.();
+    let response;
+    try {
+      response = await fetch(manifestUrl(sig), {
+        method: "POST",
+        credentials: "same-origin",
+        headers,
+        body: uploadFile,
+      });
+    } catch (error) {
+      await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+      throw error;
+    }
+    await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+    opts.assertWriterReady?.();
     const data = await response.json().catch(() => null);
+    await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+    opts.assertWriterReady?.();
     if (!response.ok || !data || !data.ok) {
-      throw new Error((data && data.error) || `Upload failed (${response.status}).`);
+      const error = new Error((data && data.error) || `Upload failed (${response.status}).`);
+      error.status = response.status;
+      error.code = data?.code || "";
+      throw error;
+    }
+    if (opts.originEvidence && !window.mediaUploadOutbox.sameOriginEvidence(
+      opts.originEvidence, window.mediaUploadOutbox.captureOriginEvidence(),
+    )) {
+      const error = new Error("The team or season changed during the video upload. Keep this device and review the result before retrying.");
+      error.status = 409;
+      error.code = "BC_MEDIA_ORIGIN_CHANGED_AFTER_UPLOAD";
+      throw error;
     }
     if (_indexSet) _indexSet.add(sig);
     invalidateManifestCache(sig);
@@ -782,7 +881,15 @@
   }
 
   function _writeClipUploadQueue(entries) {
-    storageManager.set(STORAGE_KEYS.CLIP_UPLOAD_QUEUE, entries.slice(-CLIP_UPLOAD_QUEUE_LIMIT));
+    let excess = Math.max(0, entries.length - CLIP_UPLOAD_QUEUE_LIMIT);
+    const retained = entries.filter((entry) => {
+      if (excess > 0 && entry.outboxId) {
+        excess -= 1;
+        return false;
+      }
+      return true;
+    });
+    storageManager.set(STORAGE_KEYS.CLIP_UPLOAD_QUEUE, retained);
   }
 
   function _clipQueueRequest(id) {
@@ -794,6 +901,7 @@
     const id = crypto.randomUUID();
     const idempotencyKey = _resolveClipIdempotencyKey(prepared || uploadFile, opts.idempotencyKey);
     let outboxId = "";
+    let outboxGeneration = "";
     if (window.mediaUploadOutbox?.enqueue) {
       const job = await window.mediaUploadOutbox.enqueue({
         kind: "clip",
@@ -802,6 +910,9 @@
         contentType: uploadFile.type || prepared?.uploadType || "video/mp4",
         label,
         duration: Number(prepared?.uploadDuration || 0),
+        originEvidence: opts.originEvidence || null,
+        blocked: opts.blocked === true,
+        lastError: error,
         metadata: {
           ...(opts.outboxMetadata && typeof opts.outboxMetadata === "object"
             ? opts.outboxMetadata
@@ -809,17 +920,21 @@
           idempotencyKey,
         },
       });
+      opts.assertWriterReady?.();
       outboxId = job.id;
+      outboxGeneration = String(job.generation || "");
     } else {
       // Compatibility only for an older cached app shell. New uploads always
       // keep their blob and intent together in the IndexedDB media outbox.
       const cache = await caches.open(CLIP_UPLOAD_QUEUE_CACHE);
+      opts.assertWriterReady?.();
       await cache.put(_clipQueueRequest(id), new Response(uploadFile, {
         headers: { "Content-Type": uploadFile.type || prepared?.uploadType || "video/mp4" },
       }));
+      opts.assertWriterReady?.();
     }
     const entries = _readClipUploadQueue();
-    entries.push({ id, outboxId, idempotencyKey, sig, label: String(label || ""), uploadDuration: Number(prepared?.uploadDuration || 0), uploadType: uploadFile.type || "video/mp4", queuedAt: new Date().toISOString(), lastError: String(error || "Network unavailable") });
+    entries.push({ id, outboxId, outboxGeneration, originEvidence: opts.originEvidence || null, idempotencyKey, sig, label: String(label || ""), uploadDuration: Number(prepared?.uploadDuration || 0), uploadType: uploadFile.type || "video/mp4", queuedAt: new Date().toISOString(), lastError: String(error || "Network unavailable"), blocked: opts.blocked === true });
     _writeClipUploadQueue(entries);
     if (typeof window.queueWorkspaceSyncJob === "function") {
       window.queueWorkspaceSyncJob("media", "clip-auto-upload", {
@@ -828,15 +943,57 @@
     }
   }
 
-  async function flushQueuedClipUploads() {
+  function _flagLegacyClipUploadForReview(entry, message) {
+    _writeClipUploadQueue(_readClipUploadQueue().map((current) =>
+      current.id === entry.id && !current.outboxId
+        ? { ...current, blocked: true, lastError: message } : current
+    ));
+    if (typeof window.queueWorkspaceSyncJob === "function" && typeof window.failWorkspaceSyncJob === "function") {
+      const key = window.queueWorkspaceSyncJob("media", "clip-auto-upload", {
+        errorLabel: "Video needs review — keep this device",
+      });
+      window.failWorkspaceSyncJob(key, new Error(message), {
+        label: "Video needs review — keep this device", retry: null,
+      });
+    }
+  }
+
+  let _clipRetryDeferredForTab = false;
+
+  function flushQueuedClipUploads() {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter(_flushQueuedClipUploads).catch((error) => {
+      if (error?.code === "BC_TAB_LOCK_BUSY") _clipRetryDeferredForTab = true;
+      throw error;
+    });
+  }
+
+  document.addEventListener("workspace-tab-write-ready", () => {
+    if (!_clipRetryDeferredForTab) return;
+    _clipRetryDeferredForTab = false;
+    flushQueuedClipUploads().catch((error) => console.warn("Queued video retry could not resume:", error));
+  });
+
+  async function _flushQueuedClipUploads(assertReady) {
     const entries = _readClipUploadQueue();
     if (!navigator.onLine) return { pushed: 0, pending: entries.length };
     let pushed = 0;
     if (window.mediaUploadOutbox?.pending) {
       const durableJobs = await window.mediaUploadOutbox.pending("clip");
+      assertReady();
       for (const job of durableJobs) {
+        assertReady();
         if (job.state === "blocked" || (job.nextAttemptAt && Date.parse(job.nextAttemptAt) > Date.now())) continue;
         try {
+          const originCheck = await window.mediaUploadOutbox.checkLocalRetryOrigin(job.originEvidence);
+          assertReady();
+          if (!originCheck.ok) {
+            await window.mediaUploadOutbox.markRetry(job.id, originCheck.error, {
+              terminal: !originCheck.retryable, generation: String(job.generation || ""),
+            });
+            assertReady();
+            if (originCheck.retryable) break;
+            continue;
+          }
           const receipt = await uploadPreparedForSig(job.target, {
             uploadFile: job.blob,
             uploadDuration: Number(job.duration || 0),
@@ -846,9 +1003,27 @@
             // New durable jobs retain the original preflight key. A job made
             // by an earlier app shell safely falls back to its durable ID.
             idempotencyKey: _normalizeClipIdempotencyKey(job.metadata?.idempotencyKey) || job.id,
+            originEvidence: job.originEvidence,
+            assertWriterReady: assertReady,
           });
-          await window.mediaUploadOutbox.markComplete(job.id, { clip: receipt?.clip || null, uploadedAt: new Date().toISOString() });
-          _writeClipUploadQueue(_readClipUploadQueue().filter((item) => item.outboxId !== job.id));
+          assertReady();
+          const afterUpload = await window.mediaUploadOutbox.checkLocalRetryOrigin(job.originEvidence);
+          assertReady();
+          if (!afterUpload.ok) {
+            await window.mediaUploadOutbox.markRetry(job.id, afterUpload.error, {
+              terminal: true, generation: String(job.generation || ""),
+            });
+            assertReady();
+            continue;
+          }
+          const completed = await window.mediaUploadOutbox.markComplete(job.id, {
+            clip: receipt?.clip || null, uploadedAt: new Date().toISOString(),
+          }, { generation: String(job.generation || "") });
+          assertReady();
+          if (!completed) continue;
+          _writeClipUploadQueue(_readClipUploadQueue().filter((item) =>
+            item.outboxId !== job.id || String(item.outboxGeneration || "") !== String(job.generation || "")
+          ));
           try {
             window.dispatchEvent(new CustomEvent("play-clip-uploaded", {
               detail: { sig: job.target, clip: receipt?.clip || null, metadata: job.metadata || {}, queued: true },
@@ -856,7 +1031,19 @@
           } catch (_err) { /* non-critical UI update */ }
           pushed += 1;
         } catch (err) {
-          await window.mediaUploadOutbox.markRetry(job.id, err);
+          assertReady();
+          const status = Number(err?.status || 0);
+          const blocked = status >= 400 && status < 500 && ![408, 425, 429].includes(status);
+          const retried = await window.mediaUploadOutbox.markRetry(job.id, err, {
+            terminal: blocked, generation: String(job.generation || ""),
+          });
+          assertReady();
+          if (blocked && retried) {
+            if (typeof window.failWorkspaceSyncJob === "function") {
+              window.failWorkspaceSyncJob("media:clip-auto-upload", err, { label: "Video upload needs review" });
+            }
+            continue;
+          }
           break;
         }
       }
@@ -866,238 +1053,205 @@
       const pending = window.mediaUploadOutbox?.pending
         ? (await window.mediaUploadOutbox.pending("clip")).length
         : 0;
+      assertReady();
       if (!pending && typeof window.completeWorkspaceSyncJob === "function") {
         window.completeWorkspaceSyncJob("media:clip-auto-upload", { label: "Video saved for players" });
       }
+      if (window.mediaUploadOutbox) await window.mediaUploadOutbox.refreshHealth();
+      assertReady();
       return { pushed, pending };
     }
     const cache = await caches.open(CLIP_UPLOAD_QUEUE_CACHE);
+    assertReady();
     for (const entry of legacyEntries) {
+      assertReady();
+      if (entry.blocked) {
+        _flagLegacyClipUploadForReview(entry, entry.lastError || "Video upload needs review.");
+        continue;
+      }
+      const originCheck = await window.mediaUploadOutbox.checkLocalRetryOrigin(entry.originEvidence);
+      assertReady();
+      if (!originCheck.ok) {
+        if (originCheck.retryable) break;
+        _flagLegacyClipUploadForReview(entry, originCheck.error);
+        continue;
+      }
       const response = await cache.match(_clipQueueRequest(entry.id));
+      assertReady();
       if (!response) continue;
       try {
         const blob = await response.blob();
+        assertReady();
         await uploadPreparedForSig(entry.sig, { uploadFile: blob, uploadDuration: entry.uploadDuration, uploadType: entry.uploadType }, entry.label, {
           skipExistingCheck: true,
           idempotencyKey: _normalizeClipIdempotencyKey(entry.idempotencyKey) || entry.id,
+          originEvidence: entry.originEvidence,
+          assertWriterReady: assertReady,
         });
+        assertReady();
+        const afterUpload = await window.mediaUploadOutbox.checkLocalRetryOrigin(entry.originEvidence);
+        assertReady();
+        if (!afterUpload.ok) {
+          _flagLegacyClipUploadForReview(entry, afterUpload.error);
+          continue;
+        }
         await cache.delete(_clipQueueRequest(entry.id));
+        assertReady();
         _writeClipUploadQueue(_readClipUploadQueue().filter((item) => item.id !== entry.id));
         pushed += 1;
-      } catch (_err) { break; }
+      } catch (err) {
+        assertReady();
+        const status = Number(err?.status || 0);
+        if (status >= 400 && status < 500 && ![408, 425, 429].includes(status)) {
+          _flagLegacyClipUploadForReview(entry, String(err.message || "Video upload needs review"));
+          continue;
+        }
+        break;
+      }
     }
-    const pending = window.mediaUploadOutbox?.pending
-      ? (await window.mediaUploadOutbox.pending("clip")).length
-      : _readClipUploadQueue().length;
+    const pending = (window.mediaUploadOutbox?.pending
+      ? (await window.mediaUploadOutbox.pending("clip")).length : 0)
+      + _readClipUploadQueue().filter((entry) => !entry.outboxId).length;
+    assertReady();
     if (!pending && !_readClipUploadQueue().length && typeof window.completeWorkspaceSyncJob === "function") {
       window.completeWorkspaceSyncJob("media:clip-auto-upload", { label: "Video saved for players" });
     }
+    if (window.mediaUploadOutbox) await window.mediaUploadOutbox.refreshHealth();
+    assertReady();
     return { pushed, pending };
   }
 
   function _isRetryableUploadError(err) {
     const message = String(err?.message || err || "").toLowerCase();
+    const status = Number(err?.status || 0);
     return navigator.onLine === false
+      || status >= 500
+      || [408, 425, 429].includes(status)
       || /network|fetch|failed to fetch|upload failed|timeout|temporar|\b5\d\d\b/.test(message);
   }
 
-  async function uploadPreparedWithRetryForSig(sig, prepared, label, opts = {}) {
+  function uploadPreparedWithRetryForSig(sig, prepared, label, opts = {}) {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) =>
+      _uploadPreparedWithRetryForSig(sig, prepared, label, {
+        ...opts, assertWriterReady: () => { assertReady(); opts.assertWriterReady?.(); },
+      }));
+  }
+
+  async function _uploadPreparedWithRetryForSig(sig, prepared, label, opts) {
     // Create this before the first POST, then preserve it in the durable
     // record if the network drops after the server commits the manifest.
     const idempotencyKey = _resolveClipIdempotencyKey(prepared, opts.idempotencyKey);
+    const originEvidence = Object.prototype.hasOwnProperty.call(opts, "originEvidence")
+      ? opts.originEvidence
+      : window.mediaUploadOutbox?.captureOriginEvidence?.() || null;
     try {
       return await uploadPreparedForSig(sig, prepared, label, {
         ...opts,
         skipExistingCheck: true,
         idempotencyKey,
+        originEvidence,
       });
     } catch (err) {
-      if (!_isRetryableUploadError(err)) throw err;
+      opts.assertWriterReady();
+      const needsReview = err?.code === "BC_MEDIA_ORIGIN_CHANGED_BEFORE_UPLOAD"
+        || err?.code === "BC_MEDIA_ORIGIN_CHANGED_AFTER_UPLOAD"
+        || err?.code === "BC_MEDIA_TEAM_CONTEXT_CHANGED"
+        || err?.code === "BC_MEDIA_WRITE_UNCERTAIN"
+        || err?.code === "BC_MEDIA_SEASON_CONFLICT"
+        || err?.code === "BC_MEDIA_SEASON_REQUIRED"
+        || err?.code === "BC_WORKSPACE_REVISION_REVIEW"
+        || err?.code === "BC_WORKSPACE_SEASON_ORIGIN_CONFLICT"
+        || err?.code === "BC_CLIP_LEGACY_WRITE_FROZEN";
+      if (!needsReview && !_isRetryableUploadError(err)) throw err;
       await _queuePreparedClip(sig, prepared, label, err?.message || err, {
         ...opts,
         idempotencyKey,
+        originEvidence,
+        blocked: needsReview,
       });
-      return { ok: true, queued: true };
+      opts.assertWriterReady();
+      return needsReview
+        ? { ok: false, queued: true, error: err.message }
+        : err?.code === "BC_MEDIA_JOURNAL_UNAVAILABLE"
+          ? { ok: false, queued: true, retryable: true, error: err.message }
+          : { ok: true, queued: true };
     }
   }
 
-  async function uploadForSig(sig, file, label, opts = {}) {
+  function uploadForSig(sig, file, label, opts = {}) {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) =>
+      _uploadForSig(sig, file, label, {
+        ...opts, assertWriterReady: () => { assertReady(); opts.assertWriterReady?.(); },
+      }));
+  }
+
+  async function _uploadForSig(sig, file, label, opts) {
     if (!sig) {
       throw new Error("Missing stable clip signature.");
     }
+    const originEvidence = Object.prototype.hasOwnProperty.call(opts, "originEvidence")
+      ? opts.originEvidence
+      : window.mediaUploadOutbox?.captureOriginEvidence?.() || null;
     if (!opts.replaceExisting && !isReplaceOnlySig(sig)) {
       const existing = await listForSig(sig, { force: true });
+      opts.assertWriterReady();
       if (existing.length >= MAX_CLIPS) {
         throw new Error(`This play already has the maximum of ${MAX_CLIPS} clips.`);
       }
     }
     const prepared = await prepareSilentVideoUpload(file, opts);
-    return uploadPreparedWithRetryForSig(sig, prepared, label, opts);
+    opts.assertWriterReady();
+    return uploadPreparedWithRetryForSig(sig, prepared, label, { ...opts, originEvidence });
   }
 
   async function upload(play, file, label, opts = {}) {
     return uploadForSig(sigForPlay(play), file, label, opts);
   }
 
-  // Probe a video blob's intrinsic dimensions + duration without playing it.
-  function _probeVideoDimensions(blob) {
-    return new Promise((resolve) => {
-      let settled = false;
-      const objectUrl = URL.createObjectURL(blob);
-      const finish = (value) => {
-        if (settled) return;
-        settled = true;
-        try { URL.revokeObjectURL(objectUrl); } catch (_err) { /* ignore */ }
-        resolve(value);
-      };
-      const video = document.createElement("video");
-      video.preload = "metadata";
-      video.muted = true;
-      video.onloadedmetadata = () => finish({
-        width: video.videoWidth || 0,
-        height: video.videoHeight || 0,
-        duration: Number.isFinite(video.duration) ? video.duration : 0,
-      });
-      video.onerror = () => finish(null);
-      setTimeout(() => finish(null), 6000);
-      video.src = objectUrl;
-    });
+  // KV manifests do not support the conditional replacement needed to keep
+  // concurrent changes and failed optimizations from hiding existing clips.
+  async function recompressClipForSig() {
+    throw new Error(
+      "Clip optimization is paused to protect existing videos. Viewing and ordinary uploads are not affected by this pause.",
+    );
   }
 
-  // Re-download one existing clip, re-encode it through the current downscale +
-  // bitrate caps, and replace it in place. Used by the admin "optimize existing
-  // clips" pass so clips uploaded before the resolution cap shrink to the same
-  // fast, player-phone-friendly size as new uploads. Returns a status object;
-  // never throws for "nothing to do" cases (already small / no size win).
-  async function recompressClipForSig(sig, clip, opts = {}) {
-    if (!canManage()) throw new Error("Only admin or coach can re-compress clips.");
-    if (!sig || !clip || !clip.id) throw new Error("Missing clip reference.");
-    const response = await fetch(fileUrlForSig(sig, clip.id), { credentials: "same-origin" });
-    if (!response.ok) throw new Error(`Could not download clip (${response.status}).`);
-    const blob = await response.blob();
-    const originalSize = blob.size || Number(clip.size || 0);
-    const dims = await _probeVideoDimensions(blob);
-    const longEdge = dims ? Math.max(dims.width, dims.height) : 0;
-    if (!opts.force && longEdge && longEdge <= SILENT_UPLOAD_MAX_EDGE) {
-      return { status: "skipped", reason: "already-optimized", originalSize, longEdge };
-    }
-    const sourceType = (blob.type || clip.contentType || "video/mp4").toLowerCase();
-    const ext = sourceType.includes("webm") ? "webm" : "mp4";
-    const sourceFile = new File([blob], `clip-${clip.id}.${ext}`, { type: sourceType });
-    const targetDuration = Number(clip.duration || dims?.duration || 0);
-    const uploadFile = await createSilentVideoFile(sourceFile, targetDuration);
-    const newSize = uploadFile.size || 0;
-    if (!opts.force && (!newSize || newSize >= originalSize)) {
-      return { status: "skipped", reason: "no-gain", originalSize, newSize, longEdge };
-    }
-    const prepared = {
-      uploadFile,
-      duration: targetDuration,
-      uploadDuration: targetDuration,
-      uploadType: (uploadFile.type || sourceType).toLowerCase(),
-    };
-    if (isReplaceOnlySig(sig)) {
-      // Signal clips replace in place on POST — a single, atomic swap.
-      await uploadPreparedForSig(sig, prepared, clip.label || "", {
-        replaceExisting: true,
-        skipExistingCheck: true,
-        publishType: opts.publishType || "signals",
-      });
-    } else {
-      // Play clips APPEND on POST, and a play may already be at the clip cap, so
-      // delete the old clip first to make room, then upload the smaller one. If
-      // the replacement upload fails, roll back by re-uploading the original.
-      await removeForSig(sig, clip.id, { publishType: opts.publishType || "clips" });
-      try {
-        await uploadPreparedForSig(sig, prepared, clip.label || "", {
-          replaceExisting: true,
-          skipExistingCheck: true,
-          publishType: opts.publishType || "clips",
-        });
-      } catch (uploadErr) {
-        const originalFile = new File([blob], `clip-${clip.id}.${ext}`, { type: sourceType });
-        await uploadPreparedForSig(sig, {
-          uploadFile: originalFile,
-          duration: targetDuration,
-          uploadDuration: targetDuration,
-          uploadType: sourceType,
-        }, clip.label || "", {
-          replaceExisting: true,
-          skipExistingCheck: true,
-          publishType: opts.publishType || "clips",
-        }).catch(() => { });
-        throw uploadErr;
-      }
-    }
-    return { status: "recompressed", originalSize, newSize, longEdge };
+  async function recompressAllClips() {
+    return recompressClipForSig();
   }
 
-  // Batch pass: re-compress every stored clip of a given kind. Enumerates the
-  // clip index (all sigs that have clips), then re-compresses each clip in
-  // place. kind: "signals" (signals/* sigs), "playbook" (play clips), or "all".
-  // Reports running totals via opts.onProgress and returns the final tally.
-  async function recompressAllClips(opts = {}) {
-    if (!canManage()) throw new Error("Only admin or coach can re-compress clips.");
-    const kind = String(opts.kind || "all");
-    const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
-    const force = opts.force === true;
-    await loadIndex(true);
-    const allSigs = _indexSet ? [..._indexSet] : [];
-    const sigs = allSigs.filter((sig) => {
-      const isSignal = isReplaceOnlySig(sig);
-      if (kind === "signals") return isSignal;
-      if (kind === "playbook") return !isSignal;
-      return true;
-    });
-    const totals = {
-      totalSigs: sigs.length,
-      processedSigs: 0,
-      recompressed: 0,
-      skipped: 0,
-      failed: 0,
-      bytesSaved: 0,
-    };
-    for (const sig of sigs) {
-      let clips = [];
-      try {
-        clips = await listForSig(sig, { force: true });
-      } catch (_err) {
-        clips = [];
-      }
-      for (const clip of clips) {
-        try {
-          const result = await recompressClipForSig(sig, clip, {
-            force,
-            publishType: isReplaceOnlySig(sig) ? "signals" : "clips",
-          });
-          if (result?.status === "recompressed") {
-            totals.recompressed += 1;
-            totals.bytesSaved += Math.max(0, (result.originalSize || 0) - (result.newSize || 0));
-          } else {
-            totals.skipped += 1;
-          }
-        } catch (_err) {
-          totals.failed += 1;
-        }
-      }
-      totals.processedSigs += 1;
-      if (onProgress) onProgress({ ...totals });
-    }
-    return totals;
+  function removeForSig(sig, id, opts = {}) {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) =>
+      _removeForSig(sig, id, opts, assertReady));
   }
 
-  async function removeForSig(sig, id, opts = {}) {
+  async function _removeForSig(sig, id, opts, assertReady) {
     if (!canManage()) {
       throw new Error("Only admin or coach can delete clips.");
     }
     if (!sig || !id) {
       throw new Error("Missing clip reference.");
     }
-    const response = await fetch(
-      manifestUrl(sig, `&id=${encodeURIComponent(id)}`),
-      { method: "DELETE", credentials: "same-origin", headers: { Accept: "application/json" } },
-    );
+    const guard = await window.mediaUploadOutbox.beginWorkspaceMediaWrite({ target: sig });
+    assertReady();
+    let response;
+    try {
+      response = await fetch(
+        manifestUrl(sig, `&id=${encodeURIComponent(id)}`),
+        { method: "DELETE", credentials: "same-origin", headers: {
+          Accept: "application/json", "X-BC-Expected-Team": guard.teamId, ...guard.headers,
+        } },
+      );
+    } catch (error) {
+      await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+      assertReady();
+      throw error;
+    }
+    await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+    assertReady();
     const data = await response.json().catch(() => null);
+    await window.mediaUploadOutbox.checkWorkspaceMediaWriteAfterRequest(guard);
+    assertReady();
     if (!response.ok || !data || !data.ok) {
       throw new Error((data && data.error) || "Delete failed.");
     }
@@ -1391,7 +1545,12 @@
     if (typeof window.whenAuthReady === "function") {
       await window.whenAuthReady().catch(() => null);
     }
-    await migrateLegacyPlayClipManifests();
+    try {
+      await migrateLegacyPlayClipManifests();
+    } catch (error) {
+      if (error?.code !== "BC_TAB_LOCK_BUSY") throw error;
+      // The write-ready event reschedules migration; index reads can proceed.
+    }
     return loadIndex().then(() => {
       if (typeof requestRenderPlaybook === "function") requestRenderPlaybook();
       else if (typeof renderPlaybook === "function") renderPlaybook();
@@ -1411,7 +1570,7 @@
       });
       return;
     }
-    _initClipIndex();
+    _initClipIndex().catch((error) => console.warn("Clip index warmup failed:", error));
   }
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", _scheduleClipIndexWarmup, { once: true });

@@ -34,8 +34,8 @@ assert.match(
 );
 assert.match(
   cloudSource,
-  /if \(remoteMatchesKnownRevision\) \{[\s\S]*?if \(!hasLocalCoachContent\) \{[\s\S]*?restoreCloudBackup\(remote/,
-  "known remote revisions still rehydrate a default-only or empty local shell",
+  /if \(remoteMatchesKnownRevision && !protectUnknownSeason\) \{[\s\S]*?if \(!hasLocalCoachContent\) \{[\s\S]*?restoreCloudBackup\(remote/,
+  "known remote revisions rehydrate an empty local shell when its season is not ambiguous",
 );
 assert.match(
   cloudSource,

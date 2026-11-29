@@ -637,7 +637,9 @@ function checkMigrationRetry() {
     return;
   }
 
-  const values = new Map([["_storageVersion", "0"]]);
+  const scopePrefix = "_bc:season-v1:team-a:season-a:";
+  const versionKey = `${scopePrefix}_storageVersion`;
+  const values = new Map([["_storageVersion", "3"], [versionKey, "0"]]);
   const localStorage = {
     getItem: (key) => values.get(key) ?? null,
     setItem: (key, value) => values.set(key, String(value)),
@@ -652,21 +654,23 @@ function checkMigrationRetry() {
     "localStorage",
     "MIGRATIONS",
     "STORAGE_VERSION",
+    "_storageAssertWriteReady",
+    "_localStorageKeyFor",
     `${source}; return runMigrations;`,
   );
-  const run = build(localStorage, migrations, 3);
+  const run = build(localStorage, migrations, 3, () => {}, (key) => scopePrefix + key);
   const originalConsoleError = console.error;
   console.error = () => { };
   const failed = run();
   console.error = originalConsoleError;
-  if (failed !== false || values.get("_storageVersion") !== "1") {
+  if (failed !== false || values.get(versionKey) !== "1" || values.get("_storageVersion") !== "3") {
     fail("failed migrations advance the stored schema version");
     return;
   }
 
   shouldFail = false;
   const retried = run();
-  if (retried !== true || values.get("_storageVersion") !== "3") {
+  if (retried !== true || values.get(versionKey) !== "3" || values.get("_storageVersion") !== "3") {
     fail("failed migrations are not retried from the last successful version");
     return;
   }
@@ -1776,7 +1780,7 @@ function checkPlayPresentationContracts() {
     !/async function _putRemoteImage\(identityKey, blob(?:, options = \{\})?\)/.test(playImages) ||
     !/function _remoteIdentityKey\(play\)[\s\S]*getStablePlaySourceId\(sourcePlay\)[\s\S]*play:\$\{sourceId\}/.test(playImages) ||
     !/function _remoteIdentityKeysForPlay\(play\)[\s\S]*canonical-only[\s\S]*return \[_remoteIdentityKey\(play\)\]/.test(playImages) ||
-    !/legacySourceKeys = \[\s*[\s\S]*play\?\.sourceIdentityKey,[\s\S]*_sourceIdentityKeyForPlay\(play\),/.test(playImages) ||
+    !/legacySourceKeys = play\?\.seasonMediaIsolated === true \? \[\] : \[\s*play\?\.sourceIdentityKey,\s*_sourceIdentityKeyForPlay\(play\),/.test(playImages) ||
     !/const identityKeys = _remoteIdentityKeysForPlay\(play\)/.test(playImages) ||
     !/_isSourceIdentityKey\(localSig\)/.test(playImages) ||
     !/"X-BC-Auth-Mode": "json"/.test(playImages) ||
@@ -4602,6 +4606,7 @@ function checkPlayerDiagramReadinessContracts() {
   const imageMedia = read("functions/_lib/image-media.js");
   const mediaAccess = read("functions/_lib/media-access.js");
   const playerRelease = read("functions/_lib/player-release.js");
+  const playMediaIdentity = read("functions/_lib/play-media-identity.js");
   const playerReleaseRoute = read("functions/player/release.js");
   const playerReleaseAdminRoute = read("functions/admin/player-release.js");
   const rawWorkspaceRoute = read("functions/sync/backup.js");
@@ -4649,14 +4654,15 @@ function checkPlayerDiagramReadinessContracts() {
     /export async function resolveImageManifest\([\s\S]*?\n\}/,
   )?.[0] || "";
   const imageDeleteRoute = imageFile.match(
-    /export async function onRequestDelete\([\s\S]*?\n\}/,
+    /async function deleteImage\([\s\S]*?\n\}/,
   )?.[0] || "";
   if (
     !/function imageManifestKey\(teamId, mediaId\)/.test(imageMedia) ||
     !/function imageVersionedR2Key\(teamId, mediaId, version\)/.test(imageMedia) ||
     !/team_media_manifests WHERE team_id = \? AND media_id = \? AND kind = 'diagram'/.test(imageMedia) ||
-    !/ON CONFLICT\(team_id, media_id, kind\) DO UPDATE SET/.test(imageMedia) ||
-    !/WHERE team_media_manifests\.version = \?/.test(imageMedia) ||
+    !/ON CONFLICT\(team_id, media_id, kind\) DO NOTHING/.test(imageMedia) ||
+    !/WHERE team_id = \? AND media_id = \? AND kind = 'diagram' AND version = \?/.test(imageMedia) ||
+    !/AND version IS \? AND r2_key IS \? AND size IS \? AND content_type IS \? AND checksum IS \? AND uploaded_at IS \? AND uploaded_by IS \?/.test(imageMedia) ||
     !/return \{ committed: changes > 0, changes \}/.test(imageMedia) ||
     !/return \{ manifest: null, legacy: false \}/.test(imageManifestResolver) ||
     /legacyImageR2Key\(|bucket\.get\(/.test(imageManifestResolver)
@@ -4668,6 +4674,8 @@ function checkPlayerDiagramReadinessContracts() {
     !/X-BC-Expected-Version/.test(imageFile) ||
     !/imageVersionedR2Key\(access\.teamId, sig, version\)/.test(imageFile) ||
     !/writeImageManifest\(context\.env, access\.teamId, sig, manifest, \{ expectedVersion \}\)/.test(imageFile) ||
+    !/writeSeasonImageManifest\(context\.env, access\.teamId, sig, manifest, \{/.test(imageFile) ||
+    !/authorizeSeasonMediaWrite\(context\.request, context\.env, access, sig\)/.test(imageFile) ||
     !/status: 409/.test(imageFile) ||
     !/deleteImageManifest\(context\.env, access\.teamId, sig, \{/.test(imageDeleteRoute) ||
     /bucket\.delete\(/.test(imageDeleteRoute)
@@ -4697,7 +4705,7 @@ function checkPlayerDiagramReadinessContracts() {
   }
 
   if (
-    !/const COACH_DB_NAME = "bcoffense-images"/.test(playImages) ||
+    !/const COACH_DB_NAME = window\.workspaceScope\?\.databaseName\("bcoffense-images"\)/.test(playImages) ||
     !/const PLAYER_DB_NAME = "bcoffense-player-images"/.test(playImages) ||
     !/return user\?\.role === "player" \? PLAYER_DB_NAME : COACH_DB_NAME/.test(playImages) ||
     !/function clearPlayerReleaseCache\(\)/.test(playImages) ||
@@ -4715,8 +4723,9 @@ function checkPlayerDiagramReadinessContracts() {
 
   if (
     !/export const PLAYER_RELEASE_SCHEMA = "bcoffense\.player-release\/v1"/.test(playerRelease) ||
-    !/function mediaIdForPlay\(play\)/.test(playerRelease) ||
-    !/return sourceId \? `play:\$\{sourceId\}` : ""/.test(playerRelease) ||
+    !/import \{ mediaIdForPlay, stablePlaySourceId \} from "\.\/play-media-identity\.js"/.test(playerRelease) ||
+    !/function mediaIdForPlay\(play\)/.test(playMediaIdentity) ||
+    !/return sourceId \? `play:\$\{sourceId\}` : ""/.test(playMediaIdentity) ||
     !/const diagramMediaIds = \[\.\.\.new Set\(playbook\.map\(\(play\) => cleanString\(play\.mediaId, 512\)\)\.filter\(Boolean\)\)\]\.sort\(\)/.test(playerRelease) ||
     !/Authorization is the permanent media ID/.test(playerRelease) ||
     !/readImageManifests\(opts\.env, teamId, diagramMediaIds\)/.test(playerRelease) ||
@@ -4762,7 +4771,8 @@ function checkPlayerDiagramReadinessContracts() {
     !/const LEGACY_TEAM_WORKSPACE_KEY = "team-backup"/.test(teamWorkspace) ||
     !/if \(!\(await canReadLegacyForTeam\(env, teamId\)\)\) return/.test(teamWorkspace) ||
     !/writeTeamWorkspace\(store, teamId, value/.test(teamWorkspace) ||
-    !/writeTeamClipManifest\(store, teamId, sig, entries\)/.test(teamWorkspace)
+    !/writeTeamClipManifest\(store, teamId, sig, entries, lease\)/.test(teamWorkspace) ||
+    !/!lease\?\.active \|\| lease\.teamId !== teamId \|\| !lease\.writeId/.test(teamWorkspace)
   ) {
     fail("team workspace or clip manifests can bypass the explicit tenant boundary");
   }
@@ -4775,8 +4785,8 @@ function checkPlayerDiagramReadinessContracts() {
     !/status: 404/.test(mediaAccess) ||
     !/getStaffWriteAccess\(request, env\)/.test(mediaAccess) ||
     !/getMediaAccess\(context\.request, context\.env, "clip", sig\)/.test(clipManifest) ||
-    !/async function readManifest\(store, env, teamId, sig\)/.test(clipManifest) ||
-    !/return readTeamClipManifest\(store, env, teamId, sig\)/.test(clipManifest) ||
+    !/async function readManifest\(store, env, teamId, sig, lease\)/.test(clipManifest) ||
+    !/const manifest = await readTeamClipManifest\(store, env, teamId, sig\)/.test(clipManifest) ||
     !/readManifest\(store, context\.env, access\.teamId, sig\)/.test(clipManifest) ||
     !/canonicalClipR2Key\(access\.teamId, id\)/.test(clipManifest) ||
     !/writeTeamClipManifest\(store, access\.teamId, sig/.test(clipManifest) ||
@@ -4849,17 +4859,17 @@ function checkPlayerDiagramReadinessContracts() {
     !/function isStaff\(session\)/.test(cloudMediaInventoryRoute) ||
     !/function teamMediaPrefix\(teamId\)/.test(cloudMediaInventoryRoute) ||
     !/teamClipManifestPrefix\(teamId\)/.test(cloudMediaInventoryRoute) ||
-    !/readTeamClipManifest\(store, env, teamId, sig\)/.test(cloudMediaInventoryRoute) ||
+    !/\(retained \? readLegacyTeamClipManifest : readTeamClipManifest\)\(store, env, teamId, sig\)/.test(cloudMediaInventoryRoute) ||
     !/const includeLegacy = await canInspectLegacyForTeam\(context\.env, teamId\)/.test(cloudMediaInventoryRoute) ||
     !/listManifestSigs\(store, teamId, includeLegacy\)/.test(cloudMediaInventoryRoute) ||
-    !/readManifests\(store, context\.env, teamId, manifestList\.sigs\)/.test(cloudMediaInventoryRoute) ||
+    !/readManifests\(store, context\.env, teamId, manifestList\.sigs, hasSeason\)/.test(cloudMediaInventoryRoute) ||
     !/function publicManifest\(row\)/.test(cloudMediaInventoryRoute) ||
     !/objectKey: _objectKey/.test(cloudMediaInventoryRoute) ||
     !/async function readCurrentDiagramPointers\(env, teamId\)/.test(cloudMediaInventoryRoute) ||
     !/function diagramPointerIntegrity\(pointerResult, objects, canonicalPrefix, truncated\)/.test(cloudMediaInventoryRoute) ||
     !/team_media_manifests WHERE team_id = \? AND kind = 'diagram'/.test(cloudMediaInventoryRoute) ||
     !/integrity: diagramIntegrity/.test(cloudMediaInventoryRoute) ||
-    !/scope: \{ legacyIncluded: includeLegacy \}/.test(cloudMediaInventoryRoute) ||
+    !/scope: \{ legacyIncluded: includeLegacy, legacyMediaRetained: hasSeason,[\s\S]*?legacySnapshotComplete: false \}/.test(cloudMediaInventoryRoute) ||
     !/signalClipCount/.test(cloudMediaInventoryRoute) ||
     !/orphanObjectCount/.test(cloudMediaInventoryRoute) ||
     !/fetch\("\/media\/inventory"/.test(mediaInventory) ||
@@ -6132,6 +6142,7 @@ function checkFunctionShadows() {
 
 function checkPlayerPlaybookVisibilityContracts() {
   const actions = read("js/playbook-actions.js");
+  const state = read("js/playbook-state.js");
   const filters = read("js/playbook-filters.js");
   const clips = read("js/play-clips.js");
   const clipSigsRoute = read("functions/clips/sigs.js");
@@ -6144,7 +6155,8 @@ function checkPlayerPlaybookVisibilityContracts() {
     !/function isPlayHiddenFromPlayers\(play\)/.test(actions) ||
     !/function togglePlayPlayerVisibility\(filteredIdx\)/.test(actions) ||
     !/target\.playerHidden = nextHidden/.test(actions) ||
-    !/storageManager\.setPlaybook\(plays\)/.test(actions)
+    !/await _pbCommitGuardedPlaybook\(candidate, expectedJson, session, baseRefs\)/.test(actions) ||
+    !/storageManager\.setPlaybook\(candidate, \{ expectedPlaybookJson: expectedJson \}\)/.test(state)
   ) {
     fail("player playbook visibility toggle contract is missing");
   }

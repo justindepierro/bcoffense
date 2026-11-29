@@ -45,5 +45,9 @@ export async function getStaffWriteAccess(request, env) {
   if (!isStaffSession(session)) return { ok: false, status: 403, error: "Only coaches may change media." };
   const teamId = await resolveSessionTeamId(session, env);
   if (!teamId) return { ok: false, status: 503, error: "Team access is not configured for this account." };
+  const expectedTeam = request.headers.get("X-BC-Expected-Team");
+  if (expectedTeam !== null && expectedTeam !== teamId) {
+    return { ok: false, status: 409, code: "BC_MEDIA_TEAM_CONTEXT_CHANGED", error: "The team session changed. This media remains on the original device for review." };
+  }
   return { ok: true, session, teamId };
 }
