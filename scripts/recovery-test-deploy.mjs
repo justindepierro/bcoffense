@@ -65,7 +65,7 @@ export function preparePackage(directory, commit) {
   return { configPath, migrations };
 }
 
-function verifyTeam(configPath, directory) {
+export function verifyTeam(configPath, directory) {
   const query = (sql) => parseD1ExecuteJson(readWranglerJson([
     "d1", "execute", RECOVERY_TEST.database, "--config", configPath, "--remote", "--json",
     "--command", sql,

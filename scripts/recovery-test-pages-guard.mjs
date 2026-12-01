@@ -97,6 +97,22 @@ export function assertReadyRecoveryTestProject(project) {
   assertEnvironment(project.deployment_configs.production, { env_vars: secretBindings() });
 }
 
+export function inspectRecoveryTestCredentials(project) {
+  assertProjectIdentity(project);
+  assertNoDeployments(project);
+  const variables = project.deployment_configs.production.env_vars;
+  assert.ok(variables == null || isRecord(variables), "Invalid test credential metadata");
+  const names = Object.keys(variables || {});
+  assert.ok(names.every((name) => REQUIRED_SECRETS.includes(name)),
+    "Unexpected test project credential");
+  const expected = Object.fromEntries(names.map((name) => [name, secretBindings()[name]]));
+  assertEnvironment(project.deployment_configs.production, names.length ? { env_vars: expected } : {});
+  return {
+    admin: names.includes("AUTH_ADMIN_PASSWORD_SHA256"),
+    session: names.includes("AUTH_SESSION_SECRET"),
+  };
+}
+
 export function assertDeployedRecoveryTestProject(project, commit) {
   assertProjectIdentity(project);
   assert.ok(/^[a-f0-9]{40}$/.test(commit), "Invalid deployed candidate commit");

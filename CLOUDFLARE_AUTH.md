@@ -40,6 +40,15 @@ verifies that the isolated database is eligible for team setup. The matching
 primary-team pointer. It refuses existing users or any other team and can
 resume after a partial setup without replacing data. It creates no accounts.
 
+For the isolated pilot only, `bash scripts/setup-recovery-test-credentials.sh`
+runs in a private interactive terminal. It verifies the clean candidate,
+test project, resources, schema, team, and empty users table before creating
+the missing test secrets. Enter a new temporary admin password privately; it
+is never printed, written to disk, or passed as an argument. A random session
+secret is generated in memory. The script will not overwrite existing secrets;
+if interrupted, re-run it to set only missing ones after reviewing any error.
+This does not create user accounts or modify production.
+
 The initial test deployment uses `node scripts/recovery-test-deploy.mjs
 --deploy` from that clean candidate. It requires the isolated team's primary
 pointer, an empty users table, and separate test-only session and static-admin

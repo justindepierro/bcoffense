@@ -3,6 +3,7 @@ import {
   assertFreshRecoveryTestProject,
   assertReadyRecoveryTestProject,
   assertDeployedRecoveryTestProject,
+  inspectRecoveryTestCredentials,
   fetchRecoveryTestProject,
   readWranglerBearerToken,
 } from "../scripts/recovery-test-pages-guard.mjs";
@@ -46,6 +47,21 @@ ready.deployment_configs.production.env_vars = {
   AUTH_ADMIN_PASSWORD_SHA256: { type: "secret_text" },
 };
 assertReadyRecoveryTestProject(ready);
+assert.deepStrictEqual(inspectRecoveryTestCredentials(project), { admin: false, session: false });
+assert.deepStrictEqual(inspectRecoveryTestCredentials(ready), { admin: true, session: true });
+const partiallyReady = structuredClone(ready);
+delete partiallyReady.deployment_configs.production.env_vars.AUTH_SESSION_SECRET;
+assert.deepStrictEqual(inspectRecoveryTestCredentials(partiallyReady), { admin: true, session: false });
+for (const mutate of [
+  (value) => { value.deployment_configs.production.env_vars.OTHER = { type: "secret_text" }; },
+  (value) => { value.deployment_configs.production.env_vars.AUTH_SESSION_SECRET.type = "plain_text"; },
+  (value) => { value.deployment_configs.production.services = { OTHER: { service: "bcoffense" } }; },
+  (value) => { value.latest_deployment = {}; },
+]) {
+  const changed = structuredClone(ready);
+  mutate(changed);
+  assert.throws(() => inspectRecoveryTestCredentials(changed));
+}
 assert.throws(() => assertFreshRecoveryTestProject(ready));
 for (const mutate of [
   (value) => { delete value.deployment_configs.production.env_vars.AUTH_SESSION_SECRET; },
