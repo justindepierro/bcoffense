@@ -9,6 +9,9 @@ async function savePlayCollection() {
       return;
     }
 
+    const session = _pbPlaybookWriteSession();
+    const selection = JSON.stringify(filteredPlays);
+    const filters = JSON.stringify(_captureFilterState());
     const name = await showPrompt(
       `Save ${filteredPlays.length} filtered plays as a collection:`,
       "",
@@ -20,8 +23,13 @@ async function savePlayCollection() {
       },
     );
     if (!name || !name.trim()) return;
+    if (_pbPlaybookWriteSession() !== session || JSON.stringify(filteredPlays) !== selection ||
+        JSON.stringify(_captureFilterState()) !== filters) {
+      showToast("The playbook selection or session changed. Review it before saving the collection.", { type: "warning", duration: 7000 });
+      return;
+    }
 
-    const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, []);
+    const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [], { throwOnError: true });
     const filterState = _captureFilterState();
     const playKeys = filteredPlays.map((play) => ({
       formation: play.formation || "",
@@ -38,7 +46,10 @@ async function savePlayCollection() {
       created: new Date().toISOString(),
     });
 
-    storageManager.set(STORAGE_KEYS.PLAY_COLLECTIONS, collections);
+    if (!storageManager.set(STORAGE_KEYS.PLAY_COLLECTIONS, collections)) {
+      showToast("Could not confirm the collection was saved. Please review the list.", { type: "error", duration: 7000 });
+      return;
+    }
     updateCollectionsBadge();
     renderCollectionsPanel();
     showToast(`Saved "${name.trim()}" (${filteredPlays.length} plays)`, {
@@ -135,23 +146,37 @@ function _loadCollectionByKeys(coll) {
 }
 
 async function deleteCollection(index) {
-  const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, []);
-  const coll = collections[index];
-  if (!coll) return;
-
-  const ok = await showConfirm(`Delete collection "${coll.name}"?`, {
-    title: "Delete Collection",
-    icon: "🗑️",
-    confirmText: "Delete",
-    danger: true,
-  });
-  if (!ok) return;
-
-  collections.splice(index, 1);
-  storageManager.set(STORAGE_KEYS.PLAY_COLLECTIONS, collections);
-  updateCollectionsBadge();
-  renderCollectionsPanel();
-  showToast(`Deleted "${coll.name}"`);
+  try {
+    const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [], { throwOnError: true });
+    const coll = collections[index];
+    if (!coll) return;
+    const before = JSON.stringify(collections);
+    const session = _pbPlaybookWriteSession();
+    const ok = await showConfirm(`Delete collection "${coll.name}"?`, {
+      title: "Delete Collection",
+      icon: "🗑️",
+      confirmText: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
+    if (_pbPlaybookWriteSession() !== session ||
+        JSON.stringify(storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [], { throwOnError: true })) !== before) {
+      showToast("Collections or the session changed. Review the list before deleting.", { type: "warning", duration: 7000 });
+      renderCollectionsPanel();
+      return;
+    }
+    collections.splice(index, 1);
+    if (!storageManager.set(STORAGE_KEYS.PLAY_COLLECTIONS, collections)) {
+      showToast("Could not confirm the collection was deleted. Please review the list.", { type: "error", duration: 7000 });
+      return;
+    }
+    updateCollectionsBadge();
+    renderCollectionsPanel();
+    showToast(`Deleted "${coll.name}"`);
+  } catch (err) {
+    console.error("deleteCollection error:", err);
+    showToast("Could not delete the collection. Please review the list.", { type: "error", duration: 7000 });
+  }
 }
 
 async function sendCollectionToScript(index) {

@@ -182,35 +182,58 @@ function renderPbSortPresetDropdown() {
 }
 
 async function pbSaveSortPreset() {
+  const session = _pbPlaybookWriteSession();
   const name = await showPrompt("Name for this sort preset:", "", {
     title: "Save Sort Preset",
     icon: "💾",
     placeholder: "e.g. By Formation",
   });
   if (!name || !name.trim()) return;
-  const key = name.trim();
-  const all = storageManager.get(STORAGE_KEYS.SORT_PRESETS, {});
-  if (all[key] && all[key].type === "playbook") {
-    const ok = await showConfirm(`Overwrite preset "${key}"?`, {
-      title: "Overwrite Preset",
-      icon: "⚠️",
-      confirmText: "Overwrite",
-      danger: true,
-    });
-    if (!ok) return;
+  if (_pbPlaybookWriteSession() !== session) {
+    showToast("The session changed. Review the sort preset before saving.", { type: "warning", duration: 7000 });
+    return;
   }
-  all[key] = {
-    type: "playbook",
-    primary: currentSortColumn || "",
-    primaryDir: currentSortDirection,
-    secondary: secondarySortColumn || "",
-    secondaryDir: secondarySortDirection,
-  };
-  storageManager.set(STORAGE_KEYS.SORT_PRESETS, all);
-  renderPbSortPresetDropdown();
-  const dropdown = document.getElementById("pbSortPresetSelect");
-  if (dropdown) dropdown.value = key;
-  showToast(`Sort preset "${key}" saved`);
+  const key = name.trim();
+  try {
+    const all = storageManager.get(STORAGE_KEYS.SORT_PRESETS, {}, { throwOnError: true });
+    if (all[key] && all[key].type !== "playbook") {
+      showToast("That name is used by another sort preset. Choose a different name.", { type: "warning", duration: 7000 });
+      return;
+    }
+    if (all[key] && all[key].type === "playbook") {
+      const before = JSON.stringify(all);
+      const ok = await showConfirm(`Overwrite preset "${key}"?`, {
+        title: "Overwrite Preset",
+        icon: "⚠️",
+        confirmText: "Overwrite",
+        danger: true,
+      });
+      if (!ok) return;
+      if (_pbPlaybookWriteSession() !== session ||
+          JSON.stringify(storageManager.get(STORAGE_KEYS.SORT_PRESETS, {}, { throwOnError: true })) !== before) {
+        showToast("Sort presets or the session changed. Review them before saving.", { type: "warning", duration: 7000 });
+        return;
+      }
+    }
+    all[key] = {
+      type: "playbook",
+      primary: currentSortColumn || "",
+      primaryDir: currentSortDirection,
+      secondary: secondarySortColumn || "",
+      secondaryDir: secondarySortDirection,
+    };
+    if (!storageManager.set(STORAGE_KEYS.SORT_PRESETS, all)) {
+      showToast("Could not confirm the sort preset was saved. Please review the presets.", { type: "error", duration: 7000 });
+      return;
+    }
+    renderPbSortPresetDropdown();
+    const dropdown = document.getElementById("pbSortPresetSelect");
+    if (dropdown) dropdown.value = key;
+    showToast(`Sort preset "${key}" saved`);
+  } catch (err) {
+    console.error("pbSaveSortPreset error:", err);
+    showToast("Could not save the sort preset. Please review and try again.", { type: "error", duration: 7000 });
+  }
 }
 
 function pbLoadSortPreset() {
@@ -237,18 +260,37 @@ async function pbDeleteSortPreset() {
     return;
   }
   const key = dropdown.value;
-  const ok = await showConfirm(`Delete sort preset "${key}"?`, {
-    title: "Delete Preset",
-    icon: "🗑️",
-    confirmText: "Delete",
-    danger: true,
-  });
-  if (!ok) return;
-  const all = storageManager.get(STORAGE_KEYS.SORT_PRESETS, {});
-  delete all[key];
-  storageManager.set(STORAGE_KEYS.SORT_PRESETS, all);
-  renderPbSortPresetDropdown();
-  showToast(`Preset "${key}" deleted`);
+  try {
+    const all = storageManager.get(STORAGE_KEYS.SORT_PRESETS, {}, { throwOnError: true });
+    if (!all[key] || all[key].type !== "playbook") {
+      showToast("That playbook sort preset is no longer available.", { type: "warning" });
+      return;
+    }
+    const before = JSON.stringify(all);
+    const session = _pbPlaybookWriteSession();
+    const ok = await showConfirm(`Delete sort preset "${key}"?`, {
+      title: "Delete Preset",
+      icon: "🗑️",
+      confirmText: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
+    if (_pbPlaybookWriteSession() !== session ||
+        JSON.stringify(storageManager.get(STORAGE_KEYS.SORT_PRESETS, {}, { throwOnError: true })) !== before) {
+      showToast("Sort presets or the session changed. Review them before deleting.", { type: "warning", duration: 7000 });
+      return;
+    }
+    delete all[key];
+    if (!storageManager.set(STORAGE_KEYS.SORT_PRESETS, all)) {
+      showToast("Could not confirm the sort preset was deleted. Please review the presets.", { type: "error", duration: 7000 });
+      return;
+    }
+    renderPbSortPresetDropdown();
+    showToast(`Preset "${key}" deleted`);
+  } catch (err) {
+    console.error("pbDeleteSortPreset error:", err);
+    showToast("Could not delete the sort preset. Please review and try again.", { type: "error", duration: 7000 });
+  }
 }
 
 // ── Chip Filters ──

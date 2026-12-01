@@ -11,6 +11,7 @@ node tests/critical-d1-schema-contract.test.mjs
 node tests/season-archive-route.test.mjs
 node tests/season-diagram-archive.test.mjs
 node tests/playbook-storage-transaction.test.mjs
+node tests/playbook-saved-options-contract.test.mjs
 node tests/season-playbook-import.test.mjs
 node tests/season-transition-transaction.test.mjs
 node tests/season-media-retention.test.mjs
