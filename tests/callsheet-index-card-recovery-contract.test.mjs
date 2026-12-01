@@ -1,24 +1,33 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { webcrypto } from "node:crypto";
+import { createSessionCookie } from "../functions/_lib/auth.js";
+import { onRequestGet, onRequestPost } from "../functions/admin/callsheet-index-card-recovery.js";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
-const [route, cards] = await Promise.all([
-  readFile(new URL("functions/admin/callsheet-index-card-recovery.js", `file://${root}/`), "utf8"),
-  readFile(new URL("js/callsheet-index-cards.js", `file://${root}/`), "utf8"),
-]);
+globalThis.crypto ||= webcrypto;
+const env = {
+  AUTH_SESSION_SECRET: "index-card-recovery-test-secret",
+  AUTH_PRIMARY_TEAM_ID: "test-team",
+  DB: { prepare() { throw new Error("Recovery must not access workspace data"); } },
+  CLIPS: { get() { throw new Error("Recovery must not access cloud objects"); } },
+};
+const admin = (await createSessionCookie({ username: "admin", role: "admin" }, env)).split(";")[0];
+const coach = (await createSessionCookie({ username: "coach", role: "coach" }, env)).split(";")[0];
+for (const [handler, method] of [[onRequestGet, "GET"], [onRequestPost, "POST"]]) {
+  const request = (cookie) => new Request("https://bcoffense.example/admin/callsheet-index-card-recovery?cardId=card", {
+    method,
+    headers: cookie ? { Cookie: cookie } : {},
+    ...(method === "POST" ? { body: JSON.stringify({ cardId: "card", sourceRevision: "a".repeat(64) }) } : {}),
+  });
+  for (const cookie of ["", coach]) {
+    const response = await handler({ request: request(cookie), env });
+    assert.equal(response.status, 403, `${method} remains admin-only`);
+  }
+  const response = await handler({ request: request(admin), env });
+  const body = await response.json();
+  assert.equal(response.status, 409);
+  assert.equal(body.code, "BC_INDEX_CARD_RECOVERY_PAUSED");
+  assert.match(body.error, /temporarily unavailable/i);
+  assert.match(response.headers.get("Cache-Control"), /no-store/);
+}
 
-assert.match(route, /Admin-only, record-scoped Index Card recovery/, "cloud recovery is explicitly record scoped");
-assert.match(route, /session\.role !== "admin"/, "only an admin can access Index Card recovery");
-assert.match(route, /readWorkspaceRevision/, "recovery reads immutable cloud history");
-assert.match(route, /cards\[targetIndex\] = nextCard; else cards\.push\(nextCard\)/, "recovery replaces or restores only the requested card");
-assert.match(route, /workspace\.callSheetSettings =/, "recovery changes the Call Sheet settings record rather than replacing the whole workspace");
-assert.match(route, /expectedWorkspaceRevision: current\.pointer\.workspaceRevision/, "recovery uses compare-and-swap protection against concurrent workspace edits");
-assert.match(route, /restoredCard: nextCard/, "recovery returns the restored card so the active device can replace its stale local copy");
-assert.match(cards, /data-action="recoverCallSheetIndexCard"/, "the active card exposes a deliberate cloud-history action");
-assert.match(cards, /Only this card will change; the rest of the workspace stays current/, "the recovery UI explains its narrow scope");
-assert.match(cards, /confirmText: "Restore card"/, "restoring a historical card requires an explicit confirmation");
-assert.match(cards, /callSheetSettings\.indexCards = cards;/, "the recovery UI replaces the active device's local card immediately");
-assert.match(cards, /response\.status !== 503 \|\| attempt === 2/, "cloud history search tolerates transient wake-up responses without retrying a restore write");
-
-console.log("call sheet index-card recovery contract: passed");
+console.log("call sheet index-card recovery pause: passed");

@@ -451,6 +451,33 @@ test("stale Index Card actions cannot modify or delete another card", async ({ p
   expect(result.message).toContain("changed");
 });
 
+test("paused Index Card cloud recovery does not modify or request data", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const card = _csNewCard("Keep");
+    card.front.push({ id: "keep", label: "Keep" });
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    saveCallSheetSettings();
+    const before = JSON.stringify(callSheetSettings);
+    const originalFetch = window.fetch;
+    let requested = false;
+    window.fetch = () => { requested = true; throw new Error("Unexpected request"); };
+    try {
+      recoverCallSheetIndexCard();
+      return {
+        unchanged: before === JSON.stringify(callSheetSettings),
+        requested,
+        message: document.querySelector(".toast")?.textContent,
+      };
+    } finally {
+      window.fetch = originalFetch;
+    }
+  });
+  expect(result.unchanged).toBe(true);
+  expect(result.requested).toBe(false);
+  expect(result.message).toContain("temporarily paused");
+});
+
 test("play menu escapes category names and rejects a replaced call", async ({ page }) => {
   const result = await page.evaluate(() => {
     const original = { play: "Original" };

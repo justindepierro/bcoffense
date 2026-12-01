@@ -325,7 +325,6 @@ function bucket() {
   databaseAdapter.batch = batch;
   for (const [handler, url, body] of [
     [recoverScript, "/admin/script-recovery", { sourceRevision: rebuilt.workspaceRevision, scriptId: "old-script" }],
-    [recoverCard, "/admin/callsheet-index-card-recovery", { sourceRevision: rebuilt.workspaceRevision, cardId: "old-card" }],
     [writeBackup, "/sync/backup", { app: "BCOffense", playbook: [] }],
   ]) {
     const response = await handler({
@@ -339,6 +338,16 @@ function bucket() {
     assert.equal(response.status, 409, `${url} must not restore unscoped historical data into an active season`);
     assert.equal((await response.json()).code, "BC_SEASON_RECOVERY_REVIEW_REQUIRED");
   }
+  const pausedCard = await recoverCard({
+    request: new Request("https://bcoffense.example/admin/callsheet-index-card-recovery", {
+      method: "POST",
+      headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ sourceRevision: rebuilt.workspaceRevision, cardId: "old-card" }),
+    }),
+    env,
+  });
+  assert.equal(pausedCard.status, 409);
+  assert.equal((await pausedCard.json()).code, "BC_INDEX_CARD_RECOVERY_PAUSED");
   assert.equal((await readCurrentWorkspacePointer(env, "route-team")).workspaceRevision, rebuilt.workspaceRevision);
   db.exec(`
     INSERT INTO teams(id, name) VALUES ('bootstrap-team', 'Bootstrap'), ('active-empty-team', 'Active');

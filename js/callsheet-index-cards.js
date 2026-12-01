@@ -6,7 +6,6 @@ let _csIndexPickerBucketId = "";
 let _csIndexPickerAddingKey = "";
 let _csIndexDraggingBucketId = "";
 let _csIndexDraggingPlay = null;
-let _csIndexRecoverySearchInFlight = false;
 let _csIndexBucketDragBound = false;
 let _csIndexPlayDragBound = false;
 
@@ -1221,7 +1220,7 @@ function renderCallSheetIndexToolbarContext() {
   const cards = _csCards(); const card = _csActiveCard();
   if (!card) return "";
   const saveLabel = card.libraryId ? "💾 Save linked card now" : "💾 Save & link to card library";
-  const moreMenu = `<div class="tool-menu cs-index-main-more-menu" data-action="removeParentOpen"><button data-action="saveCallSheetIndexCardToLibrary">${saveLabel}</button><button data-action="openCallSheetIndexCardLibrary">🗃️ Open card library</button><button data-action="renameCallSheetIndexCard">✏️ Rename card</button><button data-action="recoverCallSheetIndexCard">☁️ Recover from cloud history</button><button data-action="toggleCallSheetIndexCardHeader">${card.hideHeader ? "Show title band" : "Hide title band"}</button><button data-action="removeEmptyCallSheetIndexBuckets">Remove empty</button><button class="tool-menu-danger" data-action="deleteCallSheetIndexCard">🗑️ Delete card</button></div>`;
+  const moreMenu = `<div class="tool-menu cs-index-main-more-menu" data-action="removeParentOpen"><button data-action="saveCallSheetIndexCardToLibrary">${saveLabel}</button><button data-action="openCallSheetIndexCardLibrary">🗃️ Open card library</button><button data-action="renameCallSheetIndexCard">✏️ Rename card</button><button data-action="recoverCallSheetIndexCard">☁️ Cloud recovery paused</button><button data-action="toggleCallSheetIndexCardHeader">${card.hideHeader ? "Show title band" : "Hide title band"}</button><button data-action="removeEmptyCallSheetIndexBuckets">Remove empty</button><button class="tool-menu-danger" data-action="deleteCallSheetIndexCard">🗑️ Delete card</button></div>`;
   return `<div class="cs-index-main-tabs" aria-label="Index cards">${cards.map((item, index) => `<button class="btn btn-sm ${item.id === card.id ? "btn-primary" : "btn-outline"}" data-action="selectCallSheetIndexCard" data-arg="${escapeAttr(item.id)}" title="${escapeAttr(item.name || `Card ${index + 1}`)}">${escapeHtml(item.name || `Card ${index + 1}`)}</button>`).join("")}</div><div class="cs-index-main-sides" aria-label="Card side"><span class="cs-index-side-label">Side</span><button class="btn btn-sm ${_csIndexSide === "front" ? "btn-primary" : "btn-outline"}" data-action="setCallSheetIndexCardSide" data-arg="front">Front</button><button class="btn btn-sm ${_csIndexSide === "back" ? "btn-primary" : "btn-outline"}" data-action="setCallSheetIndexCardSide" data-arg="back">Back</button><div class="tool-menu-wrap cs-index-main-more"><button class="cs-index-main-more-trigger" type="button" data-action="toggleParentOpen" title="More card actions" aria-label="More card actions" aria-expanded="false">⋯</button>${moreMenu}</div></div>`;
 }
 
@@ -1296,49 +1295,8 @@ async function deleteCallSheetIndexCard() {
   _csIndexSide = "front";
   _csPersistCards({ syncLibrary: false });
 }
-async function recoverCallSheetIndexCard() {
-  const card = _csActiveCard();
-  if (!card || _csIndexRecoverySearchInFlight) return;
-  _csIndexRecoverySearchInFlight = true;
-  try {
-    let response;
-    // Cloud history is a recovery tool, not a destructive action. A short
-    // retry handles an occasional waking 503 without ever retrying the POST
-    // that actually restores a card.
-    for (let attempt = 0; attempt < 3; attempt++) {
-      response = await fetch(`/admin/callsheet-index-card-recovery?cardId=${encodeURIComponent(card.id)}`, { credentials: "same-origin", headers: { Accept: "application/json" } });
-      if (response.status !== 503 || attempt === 2) break;
-      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
-    }
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result?.ok) throw new Error(result?.error || "Cloud history could not be searched.");
-    const candidates = (result.candidates || []).filter((item) => Number(item.backBuckets || 0) > 0);
-    if (!candidates.length) { showToast("No older cloud copy with Back-side buckets was found.", { type: "info" }); return; }
-    const selected = await showListPicker("Choose the saved card version to restore. Only this card will change; the rest of the workspace stays current.", candidates.map((item) => ({ value: item.sourceRevision, label: `${new Date(Number(item.historicalRevisionAt || 0) * 1000).toLocaleString()} — Front ${item.frontBuckets}, Back ${item.backBuckets}` })), { title: "Cloud Index Card History", icon: "☁️" });
-    if (!selected) return;
-    const confirmed = await showConfirm("Restore this Index Card's saved Front and Back configuration? Current Call Sheet plays and every other workspace record will remain untouched.", { title: "Restore this card only?", icon: "🛟", confirmText: "Restore card" });
-    if (!confirmed) return;
-    const restoreResponse = await fetch("/admin/callsheet-index-card-recovery", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ sourceRevision: selected, cardId: card.id }) });
-    const restored = await restoreResponse.json().catch(() => ({}));
-    if (!restoreResponse.ok || !restored?.ok) throw new Error(restored?.error || "The Index Card could not be restored.");
-    const restoredCard = restored?.restoredCard;
-    if (!restoredCard || typeof restoredCard !== "object" || String(restoredCard.id || "") !== String(card.id)) {
-      throw new Error("The cloud restored the card, but this device did not receive its updated copy. Please retry safely.");
-    }
-    const cards = _csCards();
-    const targetIndex = cards.findIndex((item) => String(item?.id || "") === String(card.id));
-    if (targetIndex >= 0) cards[targetIndex] = restoredCard;
-    else cards.push(restoredCard);
-    callSheetSettings.indexCards = cards;
-    _csIndexCardId = restoredCard.id;
-    _csIndexSide = "front";
-    _csPersistCards();
-    if (!hasUnsavedCallSheetWrites()) showToast("Index Card recovered from cloud history — Front and Back are now restored on this device.", { type: "success", duration: 4500 });
-  } catch (err) {
-    showToast(err?.message || "The Index Card could not be restored.", { type: "error", duration: 6000 });
-  } finally {
-    _csIndexRecoverySearchInFlight = false;
-  }
+function recoverCallSheetIndexCard() {
+  showToast("Cloud Index Card recovery is temporarily paused to protect newer work. Your saved cards and Call Sheet have not been changed.", { type: "warning", duration: 7000 });
 }
 function moveCallSheetIndexBucket(arg) {
   const [id, rawDirection] = String(arg || "").split("|");

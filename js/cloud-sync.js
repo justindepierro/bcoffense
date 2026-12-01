@@ -5223,7 +5223,7 @@
         </div>
           <div class="custom-modal-actions cloud-sync-actions">
           <button type="button" class="btn custom-modal-btn custom-modal-cancel" data-action="closeCloudSyncModal">Close</button>
-          <span class="cloud-sync-meta">For a missing Index Card, use that card’s ⋯ menu → Recover from cloud history.</span>
+          <span class="cloud-sync-meta">Cloud Index Card history recovery is temporarily paused to protect newer work. Saved cards remain in the Index Card Library.</span>
         </div>
       </div>
     `;
