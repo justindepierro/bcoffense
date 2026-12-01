@@ -67,7 +67,7 @@ assert.match(
 );
 
 assert.match(index, /id="playEditorOverlay"[\s\S]*?class="[^"]*pb-editor-nav[^"]*"[\s\S]*?id="playbookSanitizeOverlay"[\s\S]*?class="pb-sanitize-close-btn"/, "the persistent editor and Data Cleanup targets remain live DOM controls");
-assert.match(editor, /function openPlayEditor\(filteredIdx\)[\s\S]*?_populateEditorForm\(play, false\)/, "the editor test uses the production editor flow");
+assert.match(editor, /function openPlayEditor\(filteredIdx\)[\s\S]*?_populateEditorForm\(plays\[masterIndex\], false\)/, "the editor test uses the canonical play editor flow");
 assert.match(sanitize, /function openPlaybookSanitize\(options = \{\}\)[\s\S]*?overlay\.classList\.add\("visible"\)[\s\S]*?_renderSanitizePicker\(\)[\s\S]*?_renderSanitizeList\(\)/, "the cleanup test uses the production cleanup flow");
 assert.match(identity, /function openPlaybookCategoryCleanup\(\)[\s\S]*?overlay\.id = "playbookCatCleanupOverlay"[\s\S]*?cat-cleanup-search-clear[\s\S]*?cat-cleanup-bulk/, "the category-cleanup test uses its live generated controls");
 
