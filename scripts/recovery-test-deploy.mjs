@@ -30,14 +30,12 @@ import {
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const ASSETS = ["index.html", "manifest.json", "sw.js", "offline.html", "_routes.json", "_headers", "css", "js", "icons"];
-const UPDATE_BASE = "149f343c5e1c032ceeea07e1c8afb5722ad44118";
+const UPDATE_BASE = "867a05ea662cff9d498a8ec0dd56b95cf5eab921";
 const UPDATE_FILES = new Set([
   "index.html",
-  "js/players-admin.js",
-  "js/storage.js",
+  "js/callsheet-index-cards.js",
   "sw.js",
-  "tests/specs/09-first-load-hydration.spec.js",
-  "tests/specs/34-staff-account-task-surfaces.spec.js",
+  "tests/specs/36-callsheet-save-safety.spec.js",
   "scripts/recovery-test-deploy.mjs",
   "tests/recovery-test-deploy.test.mjs",
   "CLOUDFLARE_AUTH.md",
@@ -328,8 +326,8 @@ async function updateMain(expectedCommit, deploy) {
       runQualityGate() {
         const env = runQualityGate();
         runFocusedBrowserTests(env,
-          ["tests/specs/09-first-load-hydration.spec.js", "tests/specs/34-staff-account-task-surfaces.spec.js"],
-          "empty import tab offers|existing persistent safety notice|confirming reload opens|invitation results remain|generated invitation available|second invitation");
+          ["tests/specs/36-callsheet-save-safety.spec.js"],
+          "read-only Index Card revision diagnostic");
       },
       checkPackage() {
         assert.ok(fingerprintPackage(directory) === packageFingerprint,

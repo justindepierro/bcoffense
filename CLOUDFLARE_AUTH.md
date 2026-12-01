@@ -59,13 +59,13 @@ After upload it checks the actual project bindings and deployed source again.
 If that final verification fails, the upload may already exist; do not use
 the site until it is reviewed. This script never deploys production.
 
-For the first update to the populated pilot, the same script supports
+For the read-only revision diagnostic update to the populated pilot, the same script supports
 `--check-update <full-candidate-commit>`. This read-only preflight accepts only
 the isolated branch, a clean checkout at the supplied commit, and changes in
-the narrow allowlist for the empty-tab and player-invitation fixes. It requires
-the pilot still to be on its verified initial commit, checks the exact project,
+the narrow allowlist for the diagnostic. It requires
+the pilot still to be on its verified previous commit, checks the exact project,
 bindings and resources, verifies the unchanged migration ledger and critical
-schema, and runs the release gate and focused recovery, hydration, and account
+schema, and runs the release gate and focused recovery and diagnostic
 tests. It also checks that the archived app, Functions, and configuration did
 not change during preflight. It checks the team identity, matching workspace
 and player-release heads, and account count again before finishing. It does
@@ -82,8 +82,16 @@ These checks do **not** lock the site or prove all data is unchanged: they do
 not capture unsaved browser work, every D1 record, KV contents, or R2 media.
 Before any update, have all pilot users stop editing, preserve any work, and
 review the relevant data and recovery plan. Do not resume the pilot merely
-because preflight passed. The allowlist and initial-commit pin intentionally
+because preflight passed. The allowlist and previous-commit pin intentionally
 reject other changes and later updates; those require a new review and guard.
+
+On the isolated origin only, an admin can use **Test stale revision (read-only)**
+from an Index Card's actions. It checks a historical card against the current
+workspace revision, checks that a deliberately older revision returns the
+specific conflict, and confirms the current revision did not change during the
+test. It sends GET requests only and does not restore a card or exercise the
+post-apply review-hold and receipt paths. Remove this temporary diagnostic after
+the pilot.
 
 ## Current release status
 

@@ -521,6 +521,71 @@ test("recovery pilot origin alone enables the protected flow", async ({ page }) 
   expect(result.result).toBe("protected");
 });
 
+for (const mode of ["success", "wrong-conflict", "stale-accepted", "head-changed", "outside-pilot"]) {
+  test(`read-only Index Card revision diagnostic ${mode}`, async ({ page }) => {
+    const result = await page.evaluate(async (scenario) => {
+      const card = _csNewCard("Diagnostic");
+      card.front.push({ id: "keep", label: "Keep" });
+      callSheetSettings.indexCards = [card];
+      _csIndexCardId = card.id;
+      const original = {
+        enabled: window._csIndexRecoveryPilotEnabled,
+        user: window.getCurrentAuthUser,
+        fetch: window.fetch,
+        modal: window.showModal,
+        toast: window.showToast,
+      };
+      const before = JSON.stringify(callSheetSettings);
+      const current = "a".repeat(64);
+      const old = "b".repeat(64);
+      const requests = [];
+      let message = "";
+      window._csIndexRecoveryPilotEnabled = () => scenario !== "outside-pilot";
+      window.getCurrentAuthUser = () => ({ teamId: "test-team", username: "admin", role: "admin" });
+      window.showModal = async (text) => { message = text; };
+      window.showToast = (text) => { message = text; };
+      window.fetch = async (url, options) => {
+        requests.push({ url: String(url), method: options?.method || "GET", headers: options?.headers });
+        const query = new URL(String(url), location.origin).searchParams;
+        const expected = query.get("expectedRevision");
+        let body = { ok: true, workspaceRevision: current, candidates: [{ sourceRevision: old }] };
+        let status = 200;
+        if (expected === current) body = { ok: true, workspaceRevision: current, card: safeDeepClone(card) };
+        if (expected === old) {
+          if (scenario === "stale-accepted") body = { ok: true, workspaceRevision: current, card: safeDeepClone(card) };
+          else {
+            status = 409;
+            body = { ok: false, error: scenario === "wrong-conflict" ? "The team or staff session changed." : "The team workspace changed. Search cloud history again." };
+          }
+        }
+        if (scenario === "head-changed" && requests.length === 4) body.workspaceRevision = "c".repeat(64);
+        return new Response(JSON.stringify(body), { status });
+      };
+      try {
+        await testCallSheetIndexCardRevision();
+        return { requests, message, unchanged: JSON.stringify(callSheetSettings) === before };
+      } finally {
+        window._csIndexRecoveryPilotEnabled = original.enabled;
+        window.getCurrentAuthUser = original.user;
+        window.fetch = original.fetch;
+        window.showModal = original.modal;
+        window.showToast = original.toast;
+      }
+    }, mode);
+    expect(result.unchanged).toBe(true);
+    if (mode === "outside-pilot") {
+      expect(result.requests).toHaveLength(0);
+      expect(result.message).toContain("only in the recovery pilot");
+      return;
+    }
+    expect(result.requests.map((request) => request.method)).toEqual(Array(result.requests.length).fill("GET"));
+    expect(result.requests.every((request) => request.headers["X-BC-Expected-Team"] === "test-team" && request.headers["X-BC-Expected-Actor"] === "admin")).toBe(true);
+    expect(result.requests).toHaveLength(mode === "success" || mode === "head-changed" ? 4 : 3);
+    expect(result.message).toContain(mode === "success" ? "rejected the older revision with HTTP 409" :
+      mode === "head-changed" ? "workspace changed during the test" : "unexpected response");
+  });
+}
+
 for (const mode of ["success", "concurrent", "save-failure", "linked", "same-content", "auth-change", "library-failure", "library-concurrent"]) {
   test(`Index Card cloud recovery ${mode}`, async ({ page }) => {
     const result = await page.evaluate(async (scenario) => {

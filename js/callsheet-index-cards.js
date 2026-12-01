@@ -1221,7 +1221,8 @@ function renderCallSheetIndexToolbarContext() {
   const cards = _csCards(); const card = _csActiveCard();
   if (!card) return "";
   const saveLabel = card.libraryId ? "💾 Save linked card now" : "💾 Save & link to card library";
-  const moreMenu = `<div class="tool-menu cs-index-main-more-menu" data-action="removeParentOpen"><button data-action="saveCallSheetIndexCardToLibrary">${saveLabel}</button><button data-action="openCallSheetIndexCardLibrary">🗃️ Open card library</button><button data-action="renameCallSheetIndexCard">✏️ Rename card</button><button data-action="recoverCallSheetIndexCard">${_csIndexRecoveryPilotEnabled() ? "☁️ Test cloud recovery" : "☁️ Cloud recovery paused"}</button><button data-action="toggleCallSheetIndexCardHeader">${card.hideHeader ? "Show title band" : "Hide title band"}</button><button data-action="removeEmptyCallSheetIndexBuckets">Remove empty</button><button class="tool-menu-danger" data-action="deleteCallSheetIndexCard">🗑️ Delete card</button></div>`;
+  const diagnostic = _csIndexRecoveryPilotEnabled() ? `<button data-action="testCallSheetIndexCardRevision">🧪 Test stale revision (read-only)</button>` : "";
+  const moreMenu = `<div class="tool-menu cs-index-main-more-menu" data-action="removeParentOpen"><button data-action="saveCallSheetIndexCardToLibrary">${saveLabel}</button><button data-action="openCallSheetIndexCardLibrary">🗃️ Open card library</button><button data-action="renameCallSheetIndexCard">✏️ Rename card</button><button data-action="recoverCallSheetIndexCard">${_csIndexRecoveryPilotEnabled() ? "☁️ Test cloud recovery" : "☁️ Cloud recovery paused"}</button>${diagnostic}<button data-action="toggleCallSheetIndexCardHeader">${card.hideHeader ? "Show title band" : "Hide title band"}</button><button data-action="removeEmptyCallSheetIndexBuckets">Remove empty</button><button class="tool-menu-danger" data-action="deleteCallSheetIndexCard">🗑️ Delete card</button></div>`;
   return `<div class="cs-index-main-tabs" aria-label="Index cards">${cards.map((item, index) => `<button class="btn btn-sm ${item.id === card.id ? "btn-primary" : "btn-outline"}" data-action="selectCallSheetIndexCard" data-arg="${escapeAttr(item.id)}" title="${escapeAttr(item.name || `Card ${index + 1}`)}">${escapeHtml(item.name || `Card ${index + 1}`)}</button>`).join("")}</div><div class="cs-index-main-sides" aria-label="Card side"><span class="cs-index-side-label">Side</span><button class="btn btn-sm ${_csIndexSide === "front" ? "btn-primary" : "btn-outline"}" data-action="setCallSheetIndexCardSide" data-arg="front">Front</button><button class="btn btn-sm ${_csIndexSide === "back" ? "btn-primary" : "btn-outline"}" data-action="setCallSheetIndexCardSide" data-arg="back">Back</button><div class="tool-menu-wrap cs-index-main-more"><button class="cs-index-main-more-trigger" type="button" data-action="toggleParentOpen" title="More card actions" aria-label="More card actions" aria-expanded="false">⋯</button>${moreMenu}</div></div>`;
 }
 
@@ -1303,6 +1304,73 @@ function _csIndexRecoveryPilotEnabled(origin = window.location.origin) {
 function recoverCallSheetIndexCard() {
   if (_csIndexRecoveryPilotEnabled()) return _csRecoverCallSheetIndexCardProtected();
   showToast("Cloud Index Card recovery is temporarily paused to protect newer work. Your saved cards and Call Sheet have not been changed.", { type: "warning", duration: 7000 });
+}
+
+async function testCallSheetIndexCardRevision() {
+  if (!_csIndexRecoveryPilotEnabled()) {
+    showToast("The read-only revision test is available only in the recovery pilot.", { type: "warning" });
+    return;
+  }
+  const card = _csActiveCard();
+  if (!card || _csIndexRecoverySearchInFlight) return;
+  const user = getCurrentAuthUser();
+  const teamId = String(user?.teamId || "").trim();
+  const actor = String(user?.d1UserId || user?.username || "").trim();
+  const session = String(user?.loginAt || user?.expiresAt || "").trim();
+  if (user?.role !== "admin" || !teamId || !actor) {
+    showToast("Sign in as an administrator to test Index Card history.", { type: "warning" });
+    return;
+  }
+  const generation = _csAuthGeneration;
+  const assertCurrent = () => {
+    const currentUser = getCurrentAuthUser();
+    if (generation !== _csAuthGeneration || _csActiveCard() !== card ||
+        currentUser?.role !== "admin" ||
+        String(currentUser?.teamId || "").trim() !== teamId ||
+        String(currentUser?.d1UserId || currentUser?.username || "").trim() !== actor ||
+        String(currentUser?.loginAt || currentUser?.expiresAt || "").trim() !== session) {
+      throw new Error("The card or staff session changed. Run the revision test again.");
+    }
+  };
+  _csIndexRecoverySearchInFlight = true;
+  try {
+    const url = `/admin/callsheet-index-card-recovery?cardId=${encodeURIComponent(card.id)}`;
+    const headers = { Accept: "application/json", "X-BC-Expected-Team": teamId, "X-BC-Expected-Actor": actor };
+    const read = async (target) => {
+      const response = await fetch(target, { credentials: "same-origin", headers });
+      const body = await response.json();
+      assertCurrent();
+      return { response, body };
+    };
+    const history = await read(url);
+    if (!history.response.ok || !history.body?.ok) throw new Error(history.body?.error || "Cloud history could not be searched.");
+    const current = history.body.workspaceRevision;
+    const revisionPattern = /^[a-f0-9]{64}$/i;
+    const source = Array.isArray(history.body.candidates) && history.body.candidates.find((item) =>
+      revisionPattern.test(item?.sourceRevision || "") && item.sourceRevision !== current);
+    if (!revisionPattern.test(current || "") || !source) throw new Error("A current revision and an older card copy are required for this test.");
+    const selectedUrl = `${url}&sourceRevision=${encodeURIComponent(source.sourceRevision)}`;
+    const control = await read(`${selectedUrl}&expectedRevision=${encodeURIComponent(current)}`);
+    if (!control.response.ok || !control.body?.ok || control.body.workspaceRevision !== current ||
+        String(control.body.card?.id || "") !== String(card.id) ||
+        !Array.isArray(control.body.card?.front) || !Array.isArray(control.body.card?.back)) {
+      throw new Error(control.body?.error || "The current-revision control failed.");
+    }
+    const stale = await read(`${selectedUrl}&expectedRevision=${encodeURIComponent(source.sourceRevision)}`);
+    if (stale.response.status !== 409 || stale.body?.ok !== false ||
+        stale.body?.error !== "The team workspace changed. Search cloud history again.") {
+      throw new Error(`The stale-revision check returned an unexpected response (HTTP ${stale.response.status}). No card was restored.`);
+    }
+    const after = await read(url);
+    if (!after.response.ok || !after.body?.ok || after.body.workspaceRevision !== current) {
+      throw new Error("The workspace changed during the test. Run it again.");
+    }
+    await showModal("The server accepted the current revision and rejected the older revision with HTTP 409. No card was restored.", { title: "Read-only revision test passed", icon: "🧪" });
+  } catch (error) {
+    showToast(error?.message || "The read-only revision test failed.", { type: "error", duration: 7000 });
+  } finally {
+    _csIndexRecoverySearchInFlight = false;
+  }
 }
 
 async function _csRecoverCallSheetIndexCardProtected() {
