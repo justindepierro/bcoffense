@@ -64,8 +64,7 @@ export function assertRecoveryTestBucket(bucket) {
   assert.equal(bucket?.name, RECOVERY_TEST.bucket, "Unexpected test media bucket");
 }
 
-// Accept only Wrangler's generated representation of an unconfigured project.
-// Any additional setting, including an unexpected binding or environment, stops setup.
+// Wrangler's download omits some binding types; this is only a partial check.
 export function assertEmptyRecoveryTestProjectConfig(text) {
   const lines = text.split(/\r?\n/).map((line) => line.trim())
     .filter((line) => line && !line.startsWith("#"));
@@ -94,20 +93,20 @@ export function assertEmptyRecoveryTestSecrets(output) {
   assert.ok(lines.slice(headingIndex + 1).every((line) => !line.trim()), "Test Pages project contains secrets");
 }
 
-function runWrangler(args, cwd = process.cwd()) {
+export function runWrangler(args, cwd = process.cwd(), extraEnv = {}) {
   return execFileSync("wrangler", args, {
     encoding: "utf8",
     cwd,
-    env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: RECOVERY_TEST.accountId, NO_COLOR: "1" },
+    env: { ...process.env, ...extraEnv, CLOUDFLARE_ACCOUNT_ID: RECOVERY_TEST.accountId, NO_COLOR: "1" },
     stdio: ["ignore", "pipe", "inherit"],
   });
 }
 
-function readWranglerJson(args, cwd) {
+export function readWranglerJson(args, cwd) {
   return JSON.parse(runWrangler(args, cwd));
 }
 
-function verifyResourceIdentities() {
+export function verifyResourceIdentities() {
   assertRecoveryTestConfig(recoveryTestConfig());
   assertRecoveryTestDatabase(readWranglerJson(["d1", "info", RECOVERY_TEST.database, "--json"]));
   assertRecoveryTestNamespace(readWranglerJson(["kv", "namespace", "list"]));
@@ -115,7 +114,7 @@ function verifyResourceIdentities() {
   assertRecoveryTestProject(readWranglerJson(["pages", "project", "list", "--json"]));
 }
 
-function verifyEmptyProject() {
+export function verifyEmptyProject() {
   const temporaryDirectory = mkdtempSync(join(tmpdir(), "bcoffense-recovery-check-"));
   try {
     const projectDirectory = join(temporaryDirectory, "project");
@@ -151,7 +150,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     verifyResourceIdentities();
     if (process.argv[2] === "--verify-empty-project") {
       verifyEmptyProject();
-      console.log("Test resource identities match; Pages configuration, deployments, production secrets, and application D1 schema are empty. No changes were made.");
+      console.log("Test resource identities match; Wrangler's downloaded configuration, deployment history, production secret list, and application D1 schema are empty. Wrangler does not include every binding type; this is not a deployment guard. No changes were made.");
     } else {
       console.log("Test resource identities match the allowlist. Project bindings and deployment were not checked.");
     }

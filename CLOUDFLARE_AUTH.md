@@ -10,10 +10,29 @@ deploy the application. Before initial setup,
 `node scripts/recovery-test-isolation.mjs --verify-empty-project` also checks
 the downloaded Pages configuration, deployment history, production secret
 names, and application D1 schema are empty. It is read-only and intentionally
-fails once the project is configured; it does not inspect preview secrets or
-verify that a later deployment is safe. Do not use production resources or
-credentials for the pilot. A guarded staging deployment and test accounts are
-still required.
+fails once the project is configured. Wrangler's downloaded configuration omits
+some binding types; this check also does not inspect preview secrets or verify
+that a later deployment is safe. Do not use production resources or credentials
+for the pilot. A guarded staging deployment and test accounts are still required.
+
+The read-only `node scripts/recovery-test-pages-guard.mjs --verify-fresh`
+queries the full Pages project API, including preview and production bindings
+that Wrangler's download omits. It uses the current Wrangler OAuth or API
+token in memory, with Wrangler credential logging disabled. Never paste tokens
+into chat, source files, or command arguments. The check rejects any existing
+binding, secret, Git integration, deployment, unexpected domain, or production
+branch other than `staging`. It does not initialize D1 or deploy the application.
+
+The one-time `node scripts/recovery-test-schema.mjs --initialize` is restricted
+to a clean, committed `recovery-pilot-local` candidate based on the deployed
+release. It verifies both Pages environments and the isolated resource IDs,
+requires an empty test project and database, runs fresh-schema tests, applies
+only the candidate's archived migrations to the allowlisted D1 database, and
+verifies the resulting ledger and critical schema. It refuses to rerun on a
+partially initialized database; investigate failures before retrying. It does
+not create the test team, accounts, or deploy Pages.
+Use `node scripts/recovery-test-schema.mjs --check` to run the same preflight
+without applying migrations.
 
 ## Current release status
 
