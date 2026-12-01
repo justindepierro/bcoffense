@@ -6,6 +6,8 @@ let _playEditorSaving = false;
 let _playEditorPreparingMedia = false;
 let _playEditorMediaGeneration = 0;
 let _playEditorBaseSnapshot = null;
+let _playEditorFormSnapshot = null;
+let _playEditorOpponent = "";
 
 /** Responsibility position columns for player wristband printing. */
 const RESP_POSITIONS = [
@@ -92,7 +94,7 @@ function _renderPlayEditorPersonnelVariants(play, isNew) {
   }).join("");
   const context = selected?.isBase
     ? "Editing base play — changes apply to every inherited variant unless that variant overrides the field."
-    : `Editing ${escapeHtml(selected?.personnel || "variant")} variant — inherited values are marked and only your changes are saved on this variant.`;
+    : `Editing ${escapeHtml(selected?.personnel || "variant")} variant — inherited values are marked. Fields that cannot be customized are read-only; edit them on the base play.`;
   return `<div class="pb-editor-section pb-editor-personnel-variants${selected?.isBase ? "" : " is-variant-editing"}">
     <div class="pb-editor-section-title">Personnel variants</div>
     <p class="pb-editor-hint pb-personnel-variant-context">${context}</p>
@@ -176,13 +178,17 @@ function choosePlayPersonnelVariant(play) {
 }
 
 async function addPlayPersonnelVariant() {
+  if (!_playEditorVariantActionReady()) return;
   const basePlay = plays?.[_editingMasterIdx];
   const play = _getPlayEditorVariantSource(basePlay);
   if (!play) {
     showToast("Could not find the source play for this editor session. Close and reopen the play, then try again.", { type: "error", duration: 4200 });
     return;
   }
+  const context = _playEditorVariantActionContext(basePlay);
   const value = await choosePlayPersonnelVariant(play);
+  if (!value) return;
+  if (!_playEditorVariantActionIsCurrent(context)) return;
   const personnel = typeof normalizePersonnelVariantText === "function"
     ? normalizePersonnelVariantText(value)
     : String(value || "").trim();
@@ -195,9 +201,14 @@ async function addPlayPersonnelVariant() {
   // A deliberately entered personnel label is a team vocabulary decision,
   // not disposable text on this one play. Persist it before staging the
   // variant so it is immediately available to every personnel-aware tool.
-  const addedTeamPackage = typeof ensureTeamPersonnelPackage === "function"
-    ? ensureTeamPersonnelPackage(personnel)
-    : false;
+  let addedTeamPackage;
+  try {
+    addedTeamPackage = ensureTeamPersonnelPackage(personnel);
+  } catch (error) {
+    console.error("Could not confirm the personnel package save:", error);
+    showToast("Could not confirm the team personnel package was saved. Review Team Settings before trying again; the play variant was not added.", { type: "error", duration: 8000 });
+    return;
+  }
   const variants = Array.isArray(play.personnelVariants) ? [...play.personnelVariants] : [];
   variants.push({ personnel, overrides: {} });
   const staged = { ...basePlay, personnelVariants: variants };
@@ -215,13 +226,17 @@ async function addPlayPersonnelVariant() {
 }
 
 async function renamePlayPersonnelVariant() {
+  if (!_playEditorVariantActionReady()) return;
   const basePlay = plays?.[_editingMasterIdx];
   const play = _getPlayEditorVariantSource(basePlay);
   const selected = _getEditingPersonnelVariant(play);
   if (!play || !selected || selected.isBase) return;
+  const context = _playEditorVariantActionContext(basePlay);
   const value = await showPrompt("Rename this approved personnel variant.", selected.personnel, {
     title: "Rename Personnel Variant", icon: "✏️",
   });
+  if (!value) return;
+  if (!_playEditorVariantActionIsCurrent(context)) return;
   const personnel = typeof normalizePersonnelVariantText === "function"
     ? normalizePersonnelVariantText(value)
     : String(value || "").trim();
@@ -242,15 +257,18 @@ async function renamePlayPersonnelVariant() {
 }
 
 async function removePlayPersonnelVariant() {
+  if (!_playEditorVariantActionReady()) return;
   const basePlay = plays?.[_editingMasterIdx];
   const play = _getPlayEditorVariantSource(basePlay);
   const selected = _getEditingPersonnelVariant(play);
   if (!play || !selected || selected.isBase) return;
+  const context = _playEditorVariantActionContext(basePlay);
   const confirmed = await showConfirm(
     `Remove <strong>${escapeHtml(selected.personnel)}</strong> as an approved variant? Base play data will not change.`,
     { title: "Remove Personnel Variant", icon: "🗑️", confirmText: "Remove", danger: true },
   );
   if (!confirmed) return;
+  if (!_playEditorVariantActionIsCurrent(context)) return;
   const variants = (play.personnelVariants || []).filter((variant) => variant.id !== selected.id);
   _setPendingPlayEditorPersonnelVariants(variants);
   _editingPersonnelVariantId = "base";
@@ -258,6 +276,7 @@ async function removePlayPersonnelVariant() {
 }
 
 function resetPlayPersonnelVariantOverrides() {
+  if (!_playEditorVariantActionReady()) return;
   const basePlay = plays?.[_editingMasterIdx];
   const play = _getPlayEditorVariantSource(basePlay);
   const selected = _getEditingPersonnelVariant(play);
@@ -939,6 +958,7 @@ function _populateEditorForm(play, isNew) {
 
   let html = "";
   const gw = getGameWeek();
+  _playEditorOpponent = gw.opponentName || "";
   if (!isNew && gw.opponentName) {
     const isTagged = isPlayTaggedForOpponent(play, gw.opponentName);
     html += `<div class="pb-editor-section pb-editor-gameplan">
@@ -957,7 +977,7 @@ function _populateEditorForm(play, isNew) {
   html += `<div class="pb-editor-section pb-editor-player-access">
     <div class="pb-editor-section-title">👁️ Player Access</div>
     <label class="pb-player-access-toggle" for="pe-playerHidden">
-      <input type="checkbox" id="pe-playerHidden" data-bool-field="playerHidden" ${isPlayerHidden ? "checked" : ""} />
+      <input type="checkbox" id="pe-playerHidden" data-bool-field="playerHidden" ${isPlayerHidden ? "checked" : ""}${editingVariant ? " disabled" : ""} />
       <span>Hide this play from the player playbook</span>
     </label>
     <p class="pb-editor-hint">Use this for old installs or archived calls you still want coaches to keep in the master playbook.</p>
@@ -968,15 +988,15 @@ function _populateEditorForm(play, isNew) {
     <div class="pb-editor-section-title">🛡️ Defensive Match-ups</div>
     <div class="pb-editor-matchup-grid">
       <label class="pb-matchup-toggle" for="pe-goodVsMan">
-        <input type="checkbox" id="pe-goodVsMan" data-bool-field="goodVsMan" ${play.goodVsMan ? "checked" : ""} />
+        <input type="checkbox" id="pe-goodVsMan" data-bool-field="goodVsMan" ${play.goodVsMan ? "checked" : ""}${editingVariant ? " disabled" : ""} />
         <span>✅ Good vs. <strong>Man</strong></span>
       </label>
       <label class="pb-matchup-toggle" for="pe-goodVsBear">
-        <input type="checkbox" id="pe-goodVsBear" data-bool-field="goodVsBear" ${play.goodVsBear ? "checked" : ""} />
+        <input type="checkbox" id="pe-goodVsBear" data-bool-field="goodVsBear" ${play.goodVsBear ? "checked" : ""}${editingVariant ? " disabled" : ""} />
         <span>🐻 Good vs. <strong>Bear</strong></span>
       </label>
       <label class="pb-matchup-toggle" for="pe-goodVsOkie">
-        <input type="checkbox" id="pe-goodVsOkie" data-bool-field="goodVsOkie" ${play.goodVsOkie ? "checked" : ""} />
+        <input type="checkbox" id="pe-goodVsOkie" data-bool-field="goodVsOkie" ${play.goodVsOkie ? "checked" : ""}${editingVariant ? " disabled" : ""} />
         <span>🤠 Good vs. <strong>Okie</strong></span>
       </label>
     </div>
@@ -1034,6 +1054,7 @@ function _populateEditorForm(play, isNew) {
       const wideClass = field.wide ? " pb-editor-field-wide" : "";
       const inherited = editingVariant && !Object.prototype.hasOwnProperty.call(selectedVariant.overrides || {}, field.key);
       const personnelVariantField = editingVariant && field.key === "personnel";
+      const readOnly = editingVariant && !PLAY_PERSONNEL_VARIANT_OVERRIDE_FIELDS.includes(field.key);
       html += `<div class="pb-editor-field${wideClass}${inherited ? " is-inherited" : ""}">`;
       html += `<label for="pe-${field.key}">${escapeHtml(personnelVariantField ? "Variant Personnel" : field.key === "personnel" ? "Primary Personnel" : field.label)}${inherited ? ' <span class="pb-editor-inherited">Inherited</span>' : ""}</label>`;
 
@@ -1043,7 +1064,7 @@ function _populateEditorForm(play, isNew) {
       } else if (field.type === "select") {
         const opts = field.optionsFn ? field.optionsFn() : field.options || [];
         const valInList = opts.some((option) => option === val);
-        html += `<select id="pe-${field.key}" data-field="${field.key}"${field.canAddNew ? ' data-can-add-new="1"' : ""}${personnelVariantField ? " disabled" : ""}>`;
+        html += `<select id="pe-${field.key}" data-field="${field.key}"${field.canAddNew ? ' data-can-add-new="1"' : ""}${readOnly ? " disabled" : ""}>`;
         if (!valInList && val) {
           html += `<option value="${escapeHtml(val)}" selected>${escapeHtml(val)}</option>`;
         }
@@ -1057,10 +1078,9 @@ function _populateEditorForm(play, isNew) {
         }
         html += `</select>`;
       } else if (field.type === "textarea") {
-        html += `<textarea id="pe-${field.key}" data-field="${field.key}" rows="3">${escapeHtml(val)}</textarea>`;
+        html += `<textarea id="pe-${field.key}" data-field="${field.key}" rows="3"${readOnly ? " disabled" : ""}>${escapeHtml(val)}</textarea>`;
       } else {
-        const keyPosition = /^keyPlayer[123]$/.test(field.key);
-        html += `<input type="text" id="pe-${field.key}" data-field="${field.key}" value="${escapeHtml(val)}"${personnelVariantField || (editingVariant && keyPosition) ? " disabled" : ""}>`;
+        html += `<input type="text" id="pe-${field.key}" data-field="${field.key}" value="${escapeHtml(val)}"${readOnly ? " disabled" : ""}>`;
       }
       html += `</div>`;
     });
@@ -1095,6 +1115,7 @@ function _populateEditorForm(play, isNew) {
     button.addEventListener("click", () => {
       const nextId = String(button.dataset.personnelVariantId || "base");
       if (!nextId || nextId === _editingPersonnelVariantId) return;
+      if (!_playEditorVariantActionReady()) return;
       _editingPersonnelVariantId = nextId;
       const master = plays?.[_editingMasterIdx];
       if (master) _populateEditorForm(master, false);
@@ -1139,6 +1160,7 @@ function _populateEditorForm(play, isNew) {
 
   const first = body.querySelector("input, select, textarea");
   if (first) setTimeout(() => first.focus(), 100);
+  _playEditorFormSnapshot = _capturePlayEditorDraftSnapshot();
 }
 
 function _playEditorConflictNotice() {
@@ -1202,6 +1224,8 @@ async function savePlayEditor(opts = {}) {
     });
     return false;
   }
+  if (!result.gamePlanSaveConfirmed) return false;
+  _playEditorFormSnapshot = _capturePlayEditorDraftSnapshot();
   if (result.wasNew && result.savedPlay) _flushPendingPlayEditorMedia(result.savedPlay);
   if (result.wasNew && !opts.suppressFeedback) {
     showToast("➕ Play added to playbook", { duration: 2000, type: "success" });
@@ -1244,6 +1268,31 @@ function _playEditorDraftMatches(draft) {
     item.element.value === item.value &&
     (item.checked === null || item.element.checked === item.checked)
   );
+}
+
+function _playEditorVariantActionReady() {
+  if (_playEditorSaving || _playEditorWaitForMedia()) return false;
+  if (_playEditorDraftMatches(_playEditorFormSnapshot)) return true;
+  showToast("Save your current play edits before changing personnel variants.", { type: "warning", duration: 6000 });
+  return false;
+}
+
+function _playEditorVariantActionContext(play) {
+  return {
+    draft: _capturePlayEditorDraftSnapshot(),
+    session: _pbPlaybookWriteSession(),
+    play,
+    variantId: _editingPersonnelVariantId,
+  };
+}
+
+function _playEditorVariantActionIsCurrent(context) {
+  if (_playEditorDraftMatches(context.draft) &&
+      _pbPlaybookWriteSession() === context.session &&
+      plays?.[_editingMasterIdx] === context.play &&
+      _editingPersonnelVariantId === context.variantId) return true;
+  showToast("The editor or session changed. Review the current play before changing its personnel variants.", { type: "warning", duration: 7000 });
+  return false;
 }
 
 async function _playEditorTrackWrite(operation) {
@@ -1413,6 +1462,9 @@ async function _savePlayEditor(opts = {}) {
     newPlay.respNotes = data.respNotes || "";
     newPlay.playerNotes = data.playerNotes || "";
     newPlay.playerHidden = !!data.playerHidden;
+    newPlay.goodVsMan = !!data.goodVsMan;
+    newPlay.goodVsBear = !!data.goodVsBear;
+    newPlay.goodVsOkie = !!data.goodVsOkie;
     ensurePlaybookPlayIds([newPlay]);
     if (typeof getCurrentAuthUser === "function") {
       const u = getCurrentAuthUser();
@@ -1444,14 +1496,14 @@ async function _savePlayEditor(opts = {}) {
   _editingMasterIdx = savedIndex;
   _playEditorBaseSnapshot = JSON.stringify(plays);
   const savedPlay = plays[savedIndex];
-  if (savedPlay) _syncGamePlanCheckbox(savedPlay, gamePlanChecked);
+  const gamePlanSaveConfirmed = !savedPlay || _syncGamePlanCheckbox(savedPlay, gamePlanChecked);
   if (!wasNew && savedPlay && typeof refreshLinkedScriptPlaysFromPlaybook === "function") {
     refreshedScriptRows = refreshLinkedScriptPlaysFromPlaybook(savedPlay);
   }
   invalidateFilterCache();
   filteredPlays = [...plays];
   filterPlays();
-  return { wasNew, savedPlay, refreshedScriptRows };
+  return { wasNew, savedPlay, refreshedScriptRows, gamePlanSaveConfirmed };
 }
 
 function savePlayEditorAndAddAnother() {
@@ -1526,6 +1578,8 @@ function closePlayEditor(options = {}) {
   _editingMasterIdx = -1;
   _editingFilteredIdx = -1;
   _playEditorBaseSnapshot = null;
+  _playEditorFormSnapshot = null;
+  _playEditorOpponent = "";
   _editingPersonnelVariantId = "base";
   _pendingPlayEditorPersonnelVariants = null;
   _resetPlayEditorNavigation();
@@ -1599,7 +1653,15 @@ function togglePlaybookGamePlan(filteredIdx) {
     });
     return;
   }
-  const nowTagged = togglePlayGamePlanTag(play, gw.opponentName);
+  let nowTagged;
+  try {
+    nowTagged = togglePlayGamePlanTag(play, gw.opponentName);
+    if (nowTagged === null) throw new Error("The game plan tag save could not be confirmed.");
+  } catch (error) {
+    console.error("Could not save the playbook game plan tag:", error);
+    showToast("Could not confirm the game plan change. Review the play before trying again.", { type: "error", duration: 7000 });
+    return;
+  }
   if (nowTagged) {
     // Drop the play straight into the Game Plan "Holding" bucket so it is ready
     // to sort on the Game Plan board — no separate "send to game plan" step.
@@ -1631,12 +1693,21 @@ function togglePlaybookGamePlan(filteredIdx) {
 }
 
 function _syncGamePlanCheckbox(play, checked) {
-  if (typeof checked !== "boolean") return;
-  const gw = getGameWeek();
-  if (!gw.opponentName) return;
-  const isTagged = isPlayTaggedForOpponent(play, gw.opponentName);
-  if (checked !== isTagged) {
-    togglePlayGamePlanTag(play, gw.opponentName);
+  if (typeof checked !== "boolean") return true;
+  try {
+    const gw = getGameWeek();
+    if (!gw.opponentName || gw.opponentName !== _playEditorOpponent) {
+      throw new Error("The game week opponent changed while the editor was open.");
+    }
+    const isTagged = isPlayTaggedForOpponent(play, gw.opponentName, { throwOnError: true });
+    if (checked !== isTagged && togglePlayGamePlanTag(play, gw.opponentName) === null) {
+      throw new Error("The game plan tag save could not be confirmed.");
+    }
+    return true;
+  } catch (error) {
+    console.error("Play saved but its game plan change could not be confirmed:", error);
+    showToast("The play was saved, but its game plan change could not be confirmed. Keep the editor open and review the game week before retrying.", { type: "error", duration: 10000 });
+    return false;
   }
 }
 

@@ -2758,37 +2758,37 @@ function playSignature(play) {
 /**
  * Get all game plan tags: { opponentName: [sig1, sig2, ...], ... }
  */
-function getGamePlanTags() {
-  return storageManager.get(STORAGE_KEYS.GAME_PLAN_TAGS, {});
+function getGamePlanTags(options = {}) {
+  return storageManager.get(STORAGE_KEYS.GAME_PLAN_TAGS, {}, options);
 }
 
 /**
  * Check if a play is tagged for the given opponent
  */
-function isPlayTaggedForOpponent(play, opponentName) {
+function isPlayTaggedForOpponent(play, opponentName, options = {}) {
   if (!opponentName) return false;
-  const tags = getGamePlanTags();
+  const tags = getGamePlanTags(options);
   const sigs = tags[opponentName] || [];
   return sigs.includes(playSignature(play));
 }
 
 /**
  * Toggle a play's game plan tag for an opponent
- * @returns {boolean} new tagged state
+ * @returns {boolean|null} new tagged state, or null when the write could not be confirmed
  */
 function togglePlayGamePlanTag(play, opponentName) {
   if (!opponentName) return false;
-  const tags = getGamePlanTags();
+  const tags = getGamePlanTags({ throwOnError: true });
   if (!tags[opponentName]) tags[opponentName] = [];
   const sig = playSignature(play);
   const idx = tags[opponentName].indexOf(sig);
   if (idx >= 0) {
     tags[opponentName].splice(idx, 1);
-    storageManager.set(STORAGE_KEYS.GAME_PLAN_TAGS, tags);
+    if (!storageManager.set(STORAGE_KEYS.GAME_PLAN_TAGS, tags)) return null;
     return false;
   } else {
     tags[opponentName].push(sig);
-    storageManager.set(STORAGE_KEYS.GAME_PLAN_TAGS, tags);
+    if (!storageManager.set(STORAGE_KEYS.GAME_PLAN_TAGS, tags)) return null;
     return true;
   }
 }

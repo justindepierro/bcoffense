@@ -100,6 +100,144 @@ test("a new play stores roster identity and variants keep inherited key players 
   await expect(page.locator("#pe-keyPlayer1")).toBeDisabled();
 });
 
+test("new plays retain defensive matchup choices after reload", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(() => { closePlayEditor(); return addNewPlay(); });
+  await page.locator("#pe-play").fill("Matchup Call");
+  await page.locator("#pe-goodVsMan").check();
+  await page.locator("#pe-goodVsBear").check();
+  await page.locator("#pe-goodVsOkie").check();
+  await page.locator("#playEditorOverlay [data-action='savePlayEditor']").click();
+  await expect(page.locator("#playEditorOverlay")).not.toBeVisible();
+  expect(await page.evaluate(async () => {
+    const play = (await storageManager.getPlaybook()).find((item) => item.play === "Matchup Call");
+    return [play.goodVsMan, play.goodVsBear, play.goodVsOkie];
+  })).toEqual([true, true, true]);
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  await page.evaluate(() => {
+    filteredPlays = plays.slice();
+    openPlayEditor(filteredPlays.findIndex((play) => play.play === "Matchup Call"));
+  });
+  await expect(page.locator("#pe-goodVsMan")).toBeChecked();
+  await expect(page.locator("#pe-goodVsBear")).toBeChecked();
+  await expect(page.locator("#pe-goodVsOkie")).toBeChecked();
+});
+
+test("variant changes preserve unsaved fields and inherited fields are read-only", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(async () => {
+    closePlayEditor();
+    plays[0].personnel = "11";
+    plays[0].personnelVariants = [{ id: "alt", personnel: "10", overrides: {} }];
+    await storageManager.setPlaybook(plays);
+    filteredPlays = plays.slice();
+    openPlayEditor(0);
+  });
+  await page.locator("#pe-notes").fill("Unsaved base note");
+  await page.locator("[data-personnel-variant-id='alt']").click();
+  await expect(page.locator("#pe-notes")).toHaveValue("Unsaved base note");
+  await expect(page.locator(".toast-warning")).toContainText("Save your current play edits");
+  await page.locator("#playEditorOverlay [data-action='addPlayPersonnelVariant']").click();
+  await expect(page.locator(".pb-personnel-picker-overlay")).toHaveCount(0);
+  expect(await page.evaluate(() => savePlayEditor({ keepOpen: true }))).toBe(true);
+  await page.locator("[data-personnel-variant-id='alt']").click();
+  await expect(page.locator("#pe-play")).toBeDisabled();
+  await expect(page.locator("#pe-type")).toBeDisabled();
+  await expect(page.locator("#pe-preferredDown")).toBeDisabled();
+  await expect(page.locator("#pe-goodVsMan")).toBeDisabled();
+  await expect(page.locator("#pe-playerHidden")).toBeDisabled();
+  await expect(page.locator("#pe-formation")).toBeEnabled();
+  await page.locator("#pe-formation").fill("Variant formation");
+  await page.locator("[data-personnel-variant-id='base']").click();
+  await expect(page.locator("#pe-formation")).toHaveValue("Variant formation");
+  await expect(page.locator(".toast-warning")).toContainText("Save your current play edits");
+  expect(await page.evaluate(() => savePlayEditor({ keepOpen: true }))).toBe(true);
+  await page.locator("[data-personnel-variant-id='base']").click();
+  expect(await page.evaluate(async () => {
+    const play = (await storageManager.getPlaybook())[0];
+    return { note: play.notes, formation: play.formation, variant: play.personnelVariants[0].overrides.formation };
+  })).toEqual({ note: "Unsaved base note", formation: "Trips", variant: "Variant formation" });
+});
+
+test("a personnel picker cannot change a different editor after it opens", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.locator("#playEditorOverlay [data-action='addPlayPersonnelVariant']").click();
+  await expect(page.locator(".pb-personnel-picker-overlay")).toBeVisible();
+  await page.evaluate(() => { closePlayEditor(); addNewPlay(); });
+  await page.locator("#pbPersonnelVariantCustom").fill("New Group");
+  await page.locator(".pb-personnel-picker-overlay [data-action='custom']").click();
+  await expect(page.locator(".toast-warning")).toContainText("The editor or session changed");
+  expect(await page.evaluate(() => ({
+    pending: _pendingPlayEditorPersonnelVariants,
+    packageCreated: getTeamPersonnelPackages().some((pkg) => pkg.personnel === "New Group"),
+  }))).toEqual({ pending: null, packageCreated: false });
+});
+
+test("a failed team package save does not claim or stage a new variant", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(() => {
+    const original = storageManager.set;
+    storageManager.set = function (key, value, options) {
+      if (key === STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES) return false;
+      return original.call(this, key, value, options);
+    };
+  });
+  await page.locator("#playEditorOverlay [data-action='addPlayPersonnelVariant']").click();
+  await page.locator("#pbPersonnelVariantCustom").fill("New Group");
+  await page.locator(".pb-personnel-picker-overlay [data-action='custom']").click();
+  await expect(page.locator(".toast-error")).toContainText("team personnel package");
+  expect(await page.evaluate(() => ({
+    pending: _pendingPlayEditorPersonnelVariants,
+    packageCreated: getTeamPersonnelPackages().some((pkg) => pkg.personnel === "New Group"),
+  }))).toEqual({ pending: null, packageCreated: false });
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+});
+
+test("a failed game plan tag save keeps the saved play editor open for retry", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(() => {
+    closePlayEditor();
+    storageManager.set(STORAGE_KEYS.GAME_WEEK, { opponentName: "Rivals" });
+    filteredPlays = plays.slice();
+    openPlayEditor(0);
+    window.originalGamePlanSet = storageManager.set;
+    storageManager.set = function (key, value, options) {
+      if (key === STORAGE_KEYS.GAME_PLAN_TAGS) return false;
+      return window.originalGamePlanSet.call(this, key, value, options);
+    };
+  });
+  await page.locator("#pe-notes").fill("Saved play note");
+  await page.locator("#pe-gameplan").check();
+  expect(await page.evaluate(() => savePlayEditor())).toBe(false);
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator(".toast-error")).toContainText("play was saved, but its game plan change");
+  expect(await page.evaluate(async () => ({
+    note: (await storageManager.getPlaybook())[0].notes,
+    tagged: isPlayTaggedForOpponent(plays[0], "Rivals"),
+  }))).toEqual({ note: "Saved play note", tagged: false });
+  await page.evaluate(() => { storageManager.set = window.originalGamePlanSet; });
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+  expect(await page.evaluate(() => isPlayTaggedForOpponent(plays[0], "Rivals"))).toBe(true);
+});
+
+test("an editor cannot apply a game plan checkbox to a different opponent", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(() => {
+    closePlayEditor();
+    storageManager.set(STORAGE_KEYS.GAME_WEEK, { opponentName: "Rivals" });
+    filteredPlays = plays.slice();
+    openPlayEditor(0);
+  });
+  await page.locator("#pe-gameplan").check();
+  await page.evaluate(() => storageManager.set(STORAGE_KEYS.GAME_WEEK, { opponentName: "Other" }));
+  expect(await page.evaluate(() => savePlayEditor())).toBe(false);
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator(".toast-error")).toContainText("game plan change could not be confirmed");
+  expect(await page.evaluate(() => getGamePlanTags())).toEqual({});
+});
+
 test("the editor waits for a confirmed save before closing", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
   await page.locator("#pe-play").fill("Confirmed Call");

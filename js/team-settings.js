@@ -944,10 +944,9 @@ function addTeamPersonnelPackage() {
 function ensureTeamPersonnelPackage(personnel) {
   const normalizedPersonnel = String(personnel || "").trim().replace(/\s+/g, " ");
   if (!normalizedPersonnel) return false;
-  const stored = _teamCachedRawGet(STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES, []);
-  const packages = Array.isArray(stored)
-    ? stored.map((pkg) => normalizePersonnelPackage(pkg)).filter((pkg) => pkg.personnel)
-    : [];
+  const stored = storageManager.get(STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES, [], { throwOnError: true });
+  if (!Array.isArray(stored)) throw new Error("Stored personnel packages are invalid.");
+  const packages = stored.map((pkg) => normalizePersonnelPackage(pkg)).filter((pkg) => pkg.personnel);
   if (packages.some((pkg) => pkg.personnel.toLowerCase() === normalizedPersonnel.toLowerCase())) {
     return false;
   }
@@ -956,7 +955,9 @@ function ensureTeamPersonnelPackage(personnel) {
     assignments: {},
     labels: getTeamAssignmentLabelMap(normalizedPersonnel),
   }));
-  saveTeamPersonnelPackages(packages);
+  if (saveTeamPersonnelPackages(packages) === false) {
+    throw new Error("The personnel package save could not be confirmed.");
+  }
   if (typeof invalidateFilterCache === "function") invalidateFilterCache();
   return true;
 }
@@ -1595,8 +1596,9 @@ function saveTeamPersonnelPackages(packages) {
       .map((pkg) => normalizePersonnelPackage(pkg))
       .filter((pkg) => pkg.personnel)
     : [];
-  storageManager.set(STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES, normalized);
+  const saved = storageManager.set(STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES, normalized);
   _teamInvalidateReadCache(STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES);
+  if (!saved) return false;
   updateTeamSettingsAutosaveStatus();
   return normalized;
 }
