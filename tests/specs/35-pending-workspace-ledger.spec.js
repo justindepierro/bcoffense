@@ -1716,7 +1716,7 @@ test.describe("pending workspace sync ledger", () => {
       ${anchor}
     `);
     const team = `ledger-no-review-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const sibling = await page.context().newPage();
+    let sibling = null;
     const setup = async (tab) => {
       await tab.goto("/offline.html");
       await tab.addScriptTag({ url: "/js/utils.js" });
@@ -1754,6 +1754,7 @@ test.describe("pending workspace sync ledger", () => {
       const held = await page.evaluate((teamId) => storageManager.getPendingWorkspaceSyncLedger(teamId), team);
       expect(held).toMatchObject({ reviewRequired: true, keys: [], generation: 1, seasonOrigin: null });
 
+      sibling = await page.context().newPage();
       await setup(sibling);
       await sibling.evaluate(() => storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
         workspaceTeamId: "another-team",
@@ -1767,6 +1768,8 @@ test.describe("pending workspace sync ledger", () => {
       expect(siblingResult.publish).toBe("BC_WORKSPACE_REVISION_REVIEW");
       expect(siblingResult.media.ok).toBe(false);
       expect(siblingResult.pushes).toBe(0);
+      await sibling.close();
+      sibling = null;
 
       await setup(page);
       await page.evaluate((teamId) => storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
@@ -1779,7 +1782,7 @@ test.describe("pending workspace sync ledger", () => {
         .toMatchObject({ reviewRequired: true, keys: ["playbook"], intentId: held.intentId, seasonOrigin: null });
     } finally {
       await page.evaluate((teamId) => storageManager.mutatePendingWorkspaceSyncLedger(teamId, () => null), team);
-      await sibling.close();
+      if (sibling) await sibling.close();
     }
   });
 
