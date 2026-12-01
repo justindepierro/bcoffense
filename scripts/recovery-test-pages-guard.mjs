@@ -35,19 +35,30 @@ function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function assertFreshEnvironment(environment) {
+const REQUIRED_SECRETS = ["AUTH_ADMIN_PASSWORD_SHA256", "AUTH_SESSION_SECRET"];
+
+function assertEnvironment(environment, expectedBindings = {}) {
   assert.ok(isRecord(environment), "Pages environment configuration is missing");
+  for (const [field, expected] of Object.entries(expectedBindings)) {
+    const actual = environment[field];
+    assert.ok(isRecord(actual) && Object.keys(actual).length === Object.keys(expected).length,
+      "Pages environment is missing required bindings");
+    for (const [name, validate] of Object.entries(expected)) {
+      assert.ok(Object.hasOwn(actual, name) && validate(actual[name]),
+        "Pages environment has an unexpected binding");
+    }
+  }
   for (const [field, value] of Object.entries(environment)) {
     assert.ok(METADATA_FIELDS.has(field) || BINDING_FIELDS.has(field),
       "Pages environment contains an unrecognized configuration field");
-    if (BINDING_FIELDS.has(field)) {
+    if (BINDING_FIELDS.has(field) && !Object.hasOwn(expectedBindings, field)) {
       assert.ok(value == null || (isRecord(value) && Object.keys(value).length === 0),
         "Pages environment contains a binding or secret");
     }
   }
 }
 
-export function assertFreshRecoveryTestProject(project) {
+function assertProjectIdentity(project) {
   assert.ok(isRecord(project), "Invalid Pages project response");
   assert.ok(typeof project.id === "string" && project.id.length > 0, "Pages project ID is missing");
   assert.ok(project.name === RECOVERY_TEST.project, "Unexpected Pages project");
@@ -56,15 +67,63 @@ export function assertFreshRecoveryTestProject(project) {
   assert.ok(Array.isArray(project.domains) && project.domains.length === 1 &&
     project.domains[0] === `${RECOVERY_TEST.project}.pages.dev`,
   "Unexpected Pages project domains");
-  assert.ok(project.canonical_deployment == null && project.latest_deployment == null,
-    "Pages project already has a deployment");
   assert.ok(isRecord(project.deployment_configs) &&
     Object.keys(project.deployment_configs).length === 2 &&
     Object.hasOwn(project.deployment_configs, "preview") &&
     Object.hasOwn(project.deployment_configs, "production"),
   "Unexpected Pages environments");
-  assertFreshEnvironment(project.deployment_configs.preview);
-  assertFreshEnvironment(project.deployment_configs.production);
+  assertEnvironment(project.deployment_configs.preview);
+}
+
+function assertNoDeployments(project) {
+  assert.ok(project.canonical_deployment == null && project.latest_deployment == null,
+    "Pages project already has a deployment");
+}
+
+function secretBindings() {
+  return Object.fromEntries(REQUIRED_SECRETS.map((name) =>
+    [name, (value) => isRecord(value) && value.type === "secret_text"]));
+}
+
+export function assertFreshRecoveryTestProject(project) {
+  assertProjectIdentity(project);
+  assertNoDeployments(project);
+  assertEnvironment(project.deployment_configs.production);
+}
+
+export function assertReadyRecoveryTestProject(project) {
+  assertProjectIdentity(project);
+  assertNoDeployments(project);
+  assertEnvironment(project.deployment_configs.production, { env_vars: secretBindings() });
+}
+
+export function assertDeployedRecoveryTestProject(project, commit) {
+  assertProjectIdentity(project);
+  assert.ok(/^[a-f0-9]{40}$/.test(commit), "Invalid deployed candidate commit");
+  const deployment = project.canonical_deployment;
+  assert.ok(isRecord(deployment) && deployment.id &&
+    project.latest_deployment?.id === deployment.id &&
+    deployment.environment === "production" &&
+    deployment.uses_functions === true &&
+    deployment.latest_stage?.status === "success" &&
+    deployment.deployment_trigger?.metadata?.branch === "staging" &&
+    deployment.deployment_trigger?.metadata?.commit_hash === commit &&
+    deployment.deployment_trigger?.metadata?.commit_dirty === false,
+  "Test Pages deployment is not the expected successful candidate");
+  const plain = (value) => (entry) => isRecord(entry) && entry.type === "plain_text" && entry.value === value;
+  const exact = (key, value, allowed) => (entry) => isRecord(entry) &&
+    entry[key] === value && Object.keys(entry).every((field) => allowed.includes(field)) &&
+    (entry.jurisdiction == null || entry.jurisdiction === "");
+  assertEnvironment(project.deployment_configs.production, {
+    env_vars: {
+      ...secretBindings(),
+      AUTH_PRIMARY_TEAM_ID: plain(RECOVERY_TEST.teamId),
+      AUTH_LEGACY_STATIC_PLAYER_ENABLED: plain("false"),
+    },
+    d1_databases: { DB: exact("id", RECOVERY_TEST.databaseId, ["id"]) },
+    kv_namespaces: { SYNC_KV: exact("namespace_id", RECOVERY_TEST.kvId, ["namespace_id"]) },
+    r2_buckets: { CLIPS: exact("name", RECOVERY_TEST.bucket, ["name", "jurisdiction"]) },
+  });
 }
 
 export function readWranglerBearerToken(run = spawnSync) {

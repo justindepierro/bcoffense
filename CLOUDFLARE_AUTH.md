@@ -34,6 +34,22 @@ not create the test team, accounts, or deploy Pages.
 Use `node scripts/recovery-test-schema.mjs --check` to run the same preflight
 without applying migrations.
 
+After schema verification, `node scripts/recovery-test-team.mjs --check`
+verifies that the isolated database is eligible for team setup. The matching
+`--initialize` command creates only the designated disposable team and its
+primary-team pointer. It refuses existing users or any other team and can
+resume after a partial setup without replacing data. It creates no accounts.
+
+The initial test deployment uses `node scripts/recovery-test-deploy.mjs
+--deploy` from that clean candidate. It requires the isolated team's primary
+pointer, an empty users table, and separate test-only session and static-admin
+secrets. It checks the full Pages API, resource IDs, migration ledger and
+critical schema, runs the release gate and targeted recovery browser tests,
+and packages only tracked app assets and Functions from the candidate commit.
+After upload it checks the actual project bindings and deployed source again.
+If that final verification fails, the upload may already exist; do not use
+the site until it is reviewed. This script never deploys production.
+
 ## Current release status
 
 This repository contains a Cloudflare canonical release. On July 19, 2026,

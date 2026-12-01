@@ -42,7 +42,7 @@ export function assertCandidateState(state) {
   assert.ok(/^[a-f0-9]{40}$/.test(state.commit), "Invalid candidate commit");
 }
 
-function candidateState() {
+export function candidateState() {
   const ancestry = spawnSync("git", ["merge-base", "--is-ancestor", BASE_COMMIT, "HEAD"], { cwd: REPO });
   if (ancestry.error || ![0, 1].includes(ancestry.status)) {
     throw new Error("Could not verify the candidate's release ancestry");
@@ -70,7 +70,7 @@ function runSchemaTests() {
   }
 }
 
-function archiveMigrations(directory, commit) {
+export function archiveMigrations(directory, commit) {
   const files = git(["ls-tree", "-r", commit, "--", "migrations"]);
   assert.ok(files && !files.split("\n").some((line) => !line.startsWith("100644 blob ")),
     "Candidate migrations must be tracked regular files");
@@ -83,7 +83,7 @@ function archiveMigrations(directory, commit) {
   return names;
 }
 
-function verifyInitializedSchema(configPath, directory, migrations) {
+export function verifyInitializedSchema(configPath, directory, migrations) {
   const query = (sql) => parseD1ExecuteJson(readWranglerJson([
     "d1", "execute", RECOVERY_TEST.database, "--config", configPath, "--remote", "--json",
     "--command", sql,

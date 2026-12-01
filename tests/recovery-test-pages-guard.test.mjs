@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {
   assertFreshRecoveryTestProject,
+  assertReadyRecoveryTestProject,
+  assertDeployedRecoveryTestProject,
   fetchRecoveryTestProject,
   readWranglerBearerToken,
 } from "../scripts/recovery-test-pages-guard.mjs";
@@ -36,6 +38,61 @@ for (const mutate of [
   const changed = structuredClone(project);
   mutate(changed);
   assert.throws(() => assertFreshRecoveryTestProject(changed));
+}
+
+const ready = structuredClone(project);
+ready.deployment_configs.production.env_vars = {
+  AUTH_SESSION_SECRET: { type: "secret_text" },
+  AUTH_ADMIN_PASSWORD_SHA256: { type: "secret_text" },
+};
+assertReadyRecoveryTestProject(ready);
+assert.throws(() => assertFreshRecoveryTestProject(ready));
+for (const mutate of [
+  (value) => { delete value.deployment_configs.production.env_vars.AUTH_SESSION_SECRET; },
+  (value) => { value.deployment_configs.production.env_vars.OTHER = { type: "secret_text" }; },
+  (value) => { value.deployment_configs.production.env_vars.AUTH_SESSION_SECRET.type = "plain_text"; },
+  (value) => { value.deployment_configs.preview.services = { OTHER: { service: "bcoffense" } }; },
+]) {
+  const changed = structuredClone(ready);
+  mutate(changed);
+  assert.throws(() => assertReadyRecoveryTestProject(changed));
+}
+const commit = "a".repeat(40);
+const deployed = structuredClone(ready);
+deployed.canonical_deployment = {
+  id: "deployment",
+  environment: "production",
+  uses_functions: true,
+  latest_stage: { status: "success" },
+  deployment_trigger: { metadata: { branch: "staging", commit_hash: commit, commit_dirty: false } },
+};
+deployed.latest_deployment = { id: "deployment" };
+Object.assign(deployed.deployment_configs.production, {
+  env_vars: {
+    ...deployed.deployment_configs.production.env_vars,
+    AUTH_PRIMARY_TEAM_ID: { type: "plain_text", value: RECOVERY_TEST.teamId },
+    AUTH_LEGACY_STATIC_PLAYER_ENABLED: { type: "plain_text", value: "false" },
+  },
+  d1_databases: { DB: { id: RECOVERY_TEST.databaseId } },
+  kv_namespaces: { SYNC_KV: { namespace_id: RECOVERY_TEST.kvId } },
+  r2_buckets: { CLIPS: { name: RECOVERY_TEST.bucket } },
+});
+assertDeployedRecoveryTestProject(deployed, commit);
+for (const mutate of [
+  (value) => { value.canonical_deployment.deployment_trigger.metadata.commit_hash = "b".repeat(40); },
+  (value) => { value.canonical_deployment.latest_stage.status = "failure"; },
+  (value) => { value.canonical_deployment.uses_functions = false; },
+  (value) => { value.latest_deployment.id = "different"; },
+  (value) => { value.deployment_configs.production.d1_databases.DB.id = "production"; },
+  (value) => { value.deployment_configs.production.kv_namespaces.SYNC_KV.namespace_id = "production"; },
+  (value) => { value.deployment_configs.production.r2_buckets.CLIPS.name = "bcoffense-clips"; },
+  (value) => { value.deployment_configs.production.r2_buckets.CLIPS.jurisdiction = "eu"; },
+  (value) => { value.deployment_configs.production.env_vars.AUTH_PRIMARY_TEAM_ID.value = "real-team"; },
+  (value) => { value.deployment_configs.preview.d1_databases = { DB: { id: "production" } }; },
+]) {
+  const changed = structuredClone(deployed);
+  mutate(changed);
+  assert.throws(() => assertDeployedRecoveryTestProject(changed, commit));
 }
 
 assert.equal(readWranglerBearerToken((command, args, options) => {

@@ -497,6 +497,30 @@ test("Index Card cloud recovery stays paused while the protected flow is incompl
   expect(result.message).toContain("temporarily paused");
 });
 
+test("recovery pilot origin alone enables the protected flow", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const matches = [
+      _csIndexRecoveryPilotEnabled("https://bcoffense-recovery-test.pages.dev"),
+      _csIndexRecoveryPilotEnabled("http://bcoffense-recovery-test.pages.dev"),
+      _csIndexRecoveryPilotEnabled("https://bcoffense-recovery-test.pages.dev:8443"),
+      _csIndexRecoveryPilotEnabled("https://bcoffense.pages.dev"),
+      _csIndexRecoveryPilotEnabled("https://example-bcoffense-recovery-test.pages.dev"),
+    ];
+    const originalEnabled = window._csIndexRecoveryPilotEnabled;
+    const originalProtected = window._csRecoverCallSheetIndexCardProtected;
+    try {
+      window._csIndexRecoveryPilotEnabled = () => true;
+      window._csRecoverCallSheetIndexCardProtected = () => "protected";
+      return { matches, result: recoverCallSheetIndexCard() };
+    } finally {
+      window._csIndexRecoveryPilotEnabled = originalEnabled;
+      window._csRecoverCallSheetIndexCardProtected = originalProtected;
+    }
+  });
+  expect(result.matches).toEqual([true, false, false, false, false]);
+  expect(result.result).toBe("protected");
+});
+
 for (const mode of ["success", "concurrent", "save-failure", "linked", "same-content", "auth-change", "library-failure", "library-concurrent"]) {
   test(`Index Card cloud recovery ${mode}`, async ({ page }) => {
     const result = await page.evaluate(async (scenario) => {

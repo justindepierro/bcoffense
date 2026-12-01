@@ -5405,7 +5405,7 @@
         </div>
           <div class="custom-modal-actions cloud-sync-actions">
           <button type="button" class="btn custom-modal-btn custom-modal-cancel" data-action="closeCloudSyncModal">Close</button>
-          <span class="cloud-sync-meta">Cloud Index Card history recovery is temporarily paused to protect newer work. Saved cards remain in the Index Card Library.</span>
+          <span class="cloud-sync-meta">${_csIndexRecoveryPilotEnabled() ? "Cloud Index Card history recovery is available in this test workspace only." : "Cloud Index Card history recovery is temporarily paused to protect newer work. Saved cards remain in the Index Card Library."}</span>
         </div>
       </div>
     `;

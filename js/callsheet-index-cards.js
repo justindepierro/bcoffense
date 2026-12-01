@@ -1221,7 +1221,7 @@ function renderCallSheetIndexToolbarContext() {
   const cards = _csCards(); const card = _csActiveCard();
   if (!card) return "";
   const saveLabel = card.libraryId ? "💾 Save linked card now" : "💾 Save & link to card library";
-  const moreMenu = `<div class="tool-menu cs-index-main-more-menu" data-action="removeParentOpen"><button data-action="saveCallSheetIndexCardToLibrary">${saveLabel}</button><button data-action="openCallSheetIndexCardLibrary">🗃️ Open card library</button><button data-action="renameCallSheetIndexCard">✏️ Rename card</button><button data-action="recoverCallSheetIndexCard">☁️ Cloud recovery paused</button><button data-action="toggleCallSheetIndexCardHeader">${card.hideHeader ? "Show title band" : "Hide title band"}</button><button data-action="removeEmptyCallSheetIndexBuckets">Remove empty</button><button class="tool-menu-danger" data-action="deleteCallSheetIndexCard">🗑️ Delete card</button></div>`;
+  const moreMenu = `<div class="tool-menu cs-index-main-more-menu" data-action="removeParentOpen"><button data-action="saveCallSheetIndexCardToLibrary">${saveLabel}</button><button data-action="openCallSheetIndexCardLibrary">🗃️ Open card library</button><button data-action="renameCallSheetIndexCard">✏️ Rename card</button><button data-action="recoverCallSheetIndexCard">${_csIndexRecoveryPilotEnabled() ? "☁️ Test cloud recovery" : "☁️ Cloud recovery paused"}</button><button data-action="toggleCallSheetIndexCardHeader">${card.hideHeader ? "Show title band" : "Hide title band"}</button><button data-action="removeEmptyCallSheetIndexBuckets">Remove empty</button><button class="tool-menu-danger" data-action="deleteCallSheetIndexCard">🗑️ Delete card</button></div>`;
   return `<div class="cs-index-main-tabs" aria-label="Index cards">${cards.map((item, index) => `<button class="btn btn-sm ${item.id === card.id ? "btn-primary" : "btn-outline"}" data-action="selectCallSheetIndexCard" data-arg="${escapeAttr(item.id)}" title="${escapeAttr(item.name || `Card ${index + 1}`)}">${escapeHtml(item.name || `Card ${index + 1}`)}</button>`).join("")}</div><div class="cs-index-main-sides" aria-label="Card side"><span class="cs-index-side-label">Side</span><button class="btn btn-sm ${_csIndexSide === "front" ? "btn-primary" : "btn-outline"}" data-action="setCallSheetIndexCardSide" data-arg="front">Front</button><button class="btn btn-sm ${_csIndexSide === "back" ? "btn-primary" : "btn-outline"}" data-action="setCallSheetIndexCardSide" data-arg="back">Back</button><div class="tool-menu-wrap cs-index-main-more"><button class="cs-index-main-more-trigger" type="button" data-action="toggleParentOpen" title="More card actions" aria-label="More card actions" aria-expanded="false">⋯</button>${moreMenu}</div></div>`;
 }
 
@@ -1296,7 +1296,12 @@ async function deleteCallSheetIndexCard() {
   _csIndexSide = "front";
   _csPersistCards({ syncLibrary: false });
 }
+function _csIndexRecoveryPilotEnabled(origin = window.location.origin) {
+  return origin === "https://bcoffense-recovery-test.pages.dev";
+}
+
 function recoverCallSheetIndexCard() {
+  if (_csIndexRecoveryPilotEnabled()) return _csRecoverCallSheetIndexCardProtected();
   showToast("Cloud Index Card recovery is temporarily paused to protect newer work. Your saved cards and Call Sheet have not been changed.", { type: "warning", duration: 7000 });
 }
 
