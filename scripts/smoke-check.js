@@ -281,7 +281,7 @@ function checkPageStyleContracts() {
     !/\.cs-toolbar-left\s*\{[\s\S]*display:\s*grid[\s\S]*grid-template-columns:[\s\S]*minmax\(132px,\s*max-content\)[\s\S]*minmax\(96px,\s*max-content\)/.test(callsheetCss) ||
     !/\.cs-toolbar-right\s*\{[\s\S]*display:\s*grid[\s\S]*grid-template-columns:[\s\S]*minmax\(44px,\s*max-content\)[\s\S]*minmax\(88px,\s*max-content\)/.test(callsheetCss) ||
     !/\.cs-toolbar \.btn\s*\{[\s\S]*white-space:\s*normal[\s\S]*overflow-wrap:\s*anywhere/.test(callsheetCss) ||
-    !/@media \(max-width:\s*1180px\)[\s\S]*#callsheet \.cs-toolbar\s*\{[\s\S]*grid-template-columns:\s*1fr[\s\S]*#callsheet \.cs-toolbar-left,[\s\S]*#callsheet \.cs-toolbar-right\s*\{[\s\S]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(96px,\s*1fr\)\)/.test(callsheetCss)
+    !/@media \(max-width:\s*1180px\)[\s\S]*#callsheet \.cs-toolbar\s*\{[\s\S]*grid-template-columns:\s*1fr[\s\S]*#callsheet \.cs-toolbar-left,[\s\S]*#callsheet \.cs-toolbar-right\s*\{[^}]*display:\s*flex[^}]*flex-wrap:\s*wrap/.test(callsheetCss)
   ) {
     fail("Call Sheet toolbar is missing overflow-safe command hierarchy rules");
   }
