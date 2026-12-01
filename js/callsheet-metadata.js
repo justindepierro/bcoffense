@@ -4,18 +4,22 @@ function editCategoryNote(categoryId) {
 
   const current = csNotes[categoryId] || "";
   const catEl = document.querySelector(
-    `.callsheet-category[data-category="${categoryId}"]`,
+    `.callsheet-category[data-category="${categoryId}"], .cs-mobile-situation-card[data-category="${categoryId}"]`,
   );
   if (!catEl) return;
 
-  let noteEl = catEl.querySelector(".cs-cat-note");
+  const mobileTitle = catEl.querySelector(".cs-mobile-card-title");
+  let noteEl = mobileTitle?.querySelector("p") || catEl.querySelector(".cs-cat-note");
   if (!noteEl) {
-    noteEl = document.createElement("div");
-    noteEl.className = "cs-cat-note";
-    const header = catEl.querySelector(".category-header");
-    header.after(noteEl);
+    noteEl = document.createElement(mobileTitle ? "p" : "div");
+    if (mobileTitle) mobileTitle.appendChild(noteEl);
+    else {
+      noteEl.className = "cs-cat-note";
+      catEl.querySelector(".category-header").after(noteEl);
+    }
   }
 
+  const originalGeneration = _csAuthGeneration;
   const input = document.createElement("input");
   input.type = "text";
   input.value = current;
@@ -30,6 +34,12 @@ function editCategoryNote(categoryId) {
   let cancelled = false;
   const finish = () => {
     if (cancelled) return;
+    if (originalGeneration !== _csAuthGeneration || (csNotes[categoryId] || "") !== current ||
+        !CALLSHEET_CATEGORIES.some((candidate) => candidate.id === categoryId)) {
+      showToast("The category note changed. Review it before editing again.", { type: "warning" });
+      scheduleRenderCallSheet();
+      return;
+    }
     const val = input.value.trim();
     if (val) {
       csNotes[categoryId] = val;
@@ -197,7 +207,8 @@ function removeCallSheetBlankRows(categoryId) {
 }
 
 function clearCategory(categoryId) {
-  callSheet[categoryId] = { left: [], right: [] };
+  if (!callSheet[categoryId]) return;
+  _csClearCategoryPlays(categoryId);
   scheduleRenderCallSheet();
-  if (saveCallSheet()) showToast("🗑️ Category cleared");
+  if (saveCallSheet()) showToast("🗑️ Category cleared. Use Undo to restore it.");
 }

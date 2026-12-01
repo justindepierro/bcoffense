@@ -182,6 +182,33 @@ test("cancelled category note and rename do not persist", async ({ page }) => {
   expect(result).toEqual({ note: "Original", name: "" });
 });
 
+test("category editors do not overwrite newer names or notes", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const id = "1st-down";
+    switchCallSheetPage("back");
+    renderCallSheet();
+    editCategoryNote(id);
+    const note = document.querySelector(".cs-note-input");
+    note.value = "Old edit";
+    csNotes[id] = "New note";
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+    note.blur();
+    await new Promise(requestAnimationFrame);
+    editCategoryName(id);
+    const name = document.querySelector(".cs-rename-input");
+    name.value = "Old name";
+    callSheetSettings.customNames[id] = "New name";
+    saveCallSheetSettings();
+    name.blur();
+    await new Promise(requestAnimationFrame);
+    return {
+      note: storageManager.get(STORAGE_KEYS.CALLSHEET_NOTES)[id],
+      name: storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS).customNames[id],
+    };
+  });
+  expect(result).toEqual({ note: "New note", name: "New name" });
+});
+
 test("a stale load confirmation cannot replace newer edits", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const template = buildCallSheetTemplate("Saved", { id: "saved-sheet" });
@@ -197,6 +224,184 @@ test("a stale load confirmation cannot replace newer edits", async ({ page }) =>
     return callSheet["1st-down"].left.map((play) => play.play);
   });
   expect(result).toContain("Newer");
+});
+
+test("auto-populate rejects stale confirmations and preserves newer edits", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    callSheet["1st-down"].left = [{ play: "Before" }];
+    saveCallSheet();
+    const originalConfirm = window.showConfirm;
+    window.showConfirm = async () => {
+      callSheet["1st-down"].left.push({ play: "Newer" });
+      saveCallSheet();
+      return true;
+    };
+    try {
+      await autoPopulateCallSheet();
+      return {
+        plays: callSheet["1st-down"].left.map((play) => play.play),
+        saved: storageManager.get(STORAGE_KEYS.CALL_SHEET)["1st-down"].left.map((play) => play.play),
+        message: document.querySelector(".toast")?.textContent,
+      };
+    } finally {
+      window.showConfirm = originalConfirm;
+    }
+  });
+  expect(result.plays).toEqual(["Before", "Newer"]);
+  expect(result.saved).toEqual(["Before", "Newer"]);
+  expect(result.message).toContain("changed");
+});
+
+test("auto-populate retains its final Vision result for retry without a success toast", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const originalSet = storageManager.set;
+    const originalConfirm = window.showConfirm;
+    const originalVision = window.isVisionMode;
+    const originalPicture = window.getPlayPicture;
+    const originalMatch = window.findMatchingCategories;
+    const originalTargets = window.buildPlayerCategoryAutoFillTargets;
+    window.showConfirm = async () => true;
+    window.isVisionMode = () => true;
+    window.getPlayPicture = () => null;
+    window.findMatchingCategories = () => ["2nd-medium"];
+    window.buildPlayerCategoryAutoFillTargets = () => [];
+    plays = Array.from({ length: 14 }, (_, index) => ({ play: `Play ${index}`, formation: "Trips", preferredHash: "left" }));
+    storageManager.set = function (key, value, options) {
+      if (key === STORAGE_KEYS.CALL_SHEET) return false;
+      return originalSet.call(this, key, value, options);
+    };
+    try {
+      await autoPopulateCallSheet();
+      const count = callSheet["2nd-medium"].left.length + callSheet["2nd-medium"].right.length;
+      const pending = hasUnsavedCallSheetWrites();
+      const message = document.querySelector(".toast")?.textContent;
+      storageManager.set = originalSet;
+      const retried = retryCallSheetWrites();
+      const stored = storageManager.get(STORAGE_KEYS.CALL_SHEET)["2nd-medium"];
+      return { count, pending, message, retried, savedCount: stored.left.length + stored.right.length };
+    } finally {
+      storageManager.set = originalSet;
+      window.showConfirm = originalConfirm;
+      window.isVisionMode = originalVision;
+      window.getPlayPicture = originalPicture;
+      window.findMatchingCategories = originalMatch;
+      window.buildPlayerCategoryAutoFillTargets = originalTargets;
+    }
+  });
+  expect(result.count).toBe(10);
+  expect(result.pending).toBe(true);
+  expect(result.message).toContain("could not be saved");
+  expect(result.retried).toBe(true);
+  expect(result.savedCount).toBe(10);
+});
+
+test("Vision auto-populate is undone in a single step", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    callSheet["2nd-medium"].left = [{ play: "Before" }];
+    saveCallSheet();
+    const originalConfirm = window.showConfirm;
+    const originalVision = window.isVisionMode;
+    const originalPicture = window.getPlayPicture;
+    const originalMatch = window.findMatchingCategories;
+    const originalTargets = window.buildPlayerCategoryAutoFillTargets;
+    window.showConfirm = async () => true;
+    window.isVisionMode = () => true;
+    window.getPlayPicture = () => null;
+    window.findMatchingCategories = () => ["2nd-medium"];
+    window.buildPlayerCategoryAutoFillTargets = () => [];
+    plays = Array.from({ length: 14 }, (_, index) => ({ play: `Play ${index}`, formation: "Trips", preferredHash: "left" }));
+    try {
+      await autoPopulateCallSheet();
+      const count = callSheet["2nd-medium"].left.length;
+      undoCallSheet();
+      return { count, restored: callSheet["2nd-medium"].left.map((play) => play.play) };
+    } finally {
+      window.showConfirm = originalConfirm;
+      window.isVisionMode = originalVision;
+      window.getPlayPicture = originalPicture;
+      window.findMatchingCategories = originalMatch;
+      window.buildPlayerCategoryAutoFillTargets = originalTargets;
+    }
+  });
+  expect(result).toEqual({ count: 10, restored: ["Before"] });
+});
+
+test("clear sheet undo never overwrites newer work", async ({ page }) => {
+  await page.evaluate(async () => {
+    callSheet["1st-down"] = { left: [{ play: "Before" }], right: [], customName: "Kept" };
+    saveCallSheet();
+    await clearCallSheet();
+    callSheet["1st-down"].left.push({ play: "Newer" });
+    saveCallSheet();
+  });
+  await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+  const result = await page.evaluate(() => ({
+    category: callSheet["1st-down"],
+    saved: storageManager.get(STORAGE_KEYS.CALL_SHEET)["1st-down"],
+    message: document.querySelector(".toast")?.textContent,
+  }));
+  expect(result.category.left.map((play) => play.play)).toEqual(["Newer"]);
+  expect(result.saved).toEqual(result.category);
+  expect(result.category.customName).toBe("Kept");
+  expect(result.message).toContain("changed");
+});
+
+test("clear sheet undo restores the sheet and reports a failed restore", async ({ page }) => {
+  await page.evaluate(async () => {
+    callSheet["1st-down"] = { left: [{ play: "Before" }], right: [], customName: "Kept" };
+    saveCallSheet();
+    await clearCallSheet();
+  });
+  await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+  expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.CALL_SHEET)["1st-down"])).toEqual({
+    left: [{ play: "Before" }], right: [], customName: "Kept",
+  });
+  await page.evaluate(async () => {
+    await clearCallSheet();
+    const originalSet = storageManager.set;
+    storageManager.set = function (key, value, options) {
+      if (key === STORAGE_KEYS.CALL_SHEET) return false;
+      return originalSet.call(this, key, value, options);
+    };
+  });
+  await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator(".toast")).toContainText("could not be saved");
+  expect(await page.evaluate(() => ({
+    pending: hasUnsavedCallSheetWrites(),
+    plays: callSheet["1st-down"].left.map((play) => play.play),
+  }))).toEqual({ pending: true, plays: ["Before"] });
+});
+
+test("category clear retains category metadata and can be undone", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    callSheet["1st-down"] = { left: [{ play: "Before" }], right: [], customName: "Kept" };
+    saveCallSheet();
+    clearCategory("1st-down");
+    const cleared = safeDeepClone(storageManager.get(STORAGE_KEYS.CALL_SHEET)["1st-down"]);
+    undoCallSheet();
+    return { cleared, restored: storageManager.get(STORAGE_KEYS.CALL_SHEET)["1st-down"] };
+  });
+  expect(result.cleared).toEqual({ left: [], right: [], customName: "Kept" });
+  expect(result.restored).toEqual({ left: [{ play: "Before" }], right: [], customName: "Kept" });
+});
+
+test("phone category menu edits name and note and saves them", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "iphone", "Phone category cards.");
+  const category = page.locator('.cs-mobile-situation-card[data-category="2nd-medium"]');
+  await category.locator('[data-action="openCategoryMenu"]').click();
+  await page.locator('.cs-context-menu [data-action="editCategoryName"]').click();
+  await category.locator(".cs-rename-input").fill("Third and special");
+  await category.locator(".cs-rename-input").press("Enter");
+  await expect(category.locator("h3")).toHaveText("Third and special");
+  await category.locator('[data-action="openCategoryMenu"]').click();
+  await page.locator('.cs-context-menu [data-action="editCategoryNote"]').click();
+  await category.locator(".cs-note-input").fill("Watch pressure");
+  await category.locator(".cs-note-input").press("Enter");
+  await expect(category.locator(".cs-mobile-card-title p")).toHaveText("Watch pressure");
+  await page.reload();
+  await goToTab(page, "callsheet");
+  await expect(category.locator("h3")).toHaveText("Third and special");
+  await expect(category.locator(".cs-mobile-card-title p")).toHaveText("Watch pressure");
 });
 
 test("undo and redo keep failed changes visible until retry", async ({ page }) => {

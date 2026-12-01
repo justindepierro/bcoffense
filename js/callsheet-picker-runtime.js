@@ -585,7 +585,7 @@ function syncLoadedWristbandToCallSheetCategory(
       return true;
     });
 
-  callSheet[categoryId] = { left: [], right: [] };
+  _csClearCategoryPlays(categoryId);
   passingPlays.forEach((play) => {
     const entry = typeof copyPlayForCallSheet === "function"
       ? copyPlayForCallSheet(play, { wristbandNumber: play.wristbandNumber || null })
@@ -702,7 +702,7 @@ function clearLoadedWristband() {
   callSheetSettings.loadedWristbandId = "";
   callSheetSettings.loadedWristbandPlays = [];
   if (autoCategoryId && callSheet[autoCategoryId]) {
-    callSheet[autoCategoryId] = { left: [], right: [] };
+    _csClearCategoryPlays(autoCategoryId);
   }
   saveCallSheetSettings();
   refreshWristbandNumbers();

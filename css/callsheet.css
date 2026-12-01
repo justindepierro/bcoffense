@@ -838,6 +838,13 @@ body.shell-phone #callSheetGrid.callsheet-phone-cards {
   opacity: 0.84;
 }
 
+.cs-mobile-card-title :is(.cs-rename-input, .cs-note-input) {
+  width: 100%;
+  min-height: 44px;
+  font-size: var(--font-size-base);
+  text-align: left;
+}
+
 .cs-mobile-card-header .cs-play-count {
   align-self: center;
   min-width: 34px;

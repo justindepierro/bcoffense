@@ -12,10 +12,11 @@ function editCategoryName(categoryId) {
 
   const currentName = getCategoryDisplayName(cat);
   const headerEl = document.querySelector(
-    `.callsheet-category[data-category="${categoryId}"] .category-header`,
+    `.callsheet-category[data-category="${categoryId}"] .category-header, .cs-mobile-situation-card[data-category="${categoryId}"] .cs-mobile-card-title h3`,
   );
   if (!headerEl) return;
 
+  const originalGeneration = _csAuthGeneration;
   const input = document.createElement("input");
   input.type = "text";
   input.value = currentName;
@@ -31,6 +32,12 @@ function editCategoryName(categoryId) {
   let cancelled = false;
   const finishRename = () => {
     if (cancelled) return;
+    const currentCat = CALLSHEET_CATEGORIES.find((candidate) => candidate.id === categoryId);
+    if (originalGeneration !== _csAuthGeneration || !currentCat || getCategoryDisplayName(currentCat) !== currentName) {
+      showToast("The category name changed. Review it before renaming again.", { type: "warning" });
+      scheduleRenderCallSheet();
+      return;
+    }
     const newName = input.value.trim();
     if (newName && newName !== currentName) {
       callSheetSettings.customNames[categoryId] = newName;

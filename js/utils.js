@@ -60,7 +60,7 @@ const UI_COLORS = {
 /**
  * Show an undo toast for destructive actions (replaces confirm + delete pattern)
  * @param {string} message - What happened (e.g. "Script cleared")
- * @param {Function} undoCallback - Called if user clicks Undo within the window
+ * @param {Function} undoCallback - Called on Undo; return false when undo fails or is refused
  * @param {number|object} duration - Time window in ms (default 5000), or options
  */
 function showUndoToast(message, undoCallback, duration) {
@@ -106,9 +106,9 @@ function showUndoToast(message, undoCallback, duration) {
   let undone = false;
   undoButton.addEventListener("click", () => {
     undone = true;
-    undoCallback();
+    const result = undoCallback();
     toast.remove();
-    showToast("↩️ Action undone");
+    if (result !== false) showToast("↩️ Action undone");
   });
 
   setTimeout(() => {

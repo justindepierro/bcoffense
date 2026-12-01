@@ -511,6 +511,9 @@ function initCallSheet() {
  */
 async function autoPopulateCallSheet() {
   try {
+    const originalGeneration = _csAuthGeneration;
+    const originalState = JSON.stringify([callSheet, callSheetSettings, CALLSHEET_CATEGORIES, plays]);
+    const originalVision = typeof isVisionMode === "function" && isVisionMode();
     const ok = await showConfirm(
       "This will clear the current call sheet and repopulate from your playbook based on preferred fields and play types. Continue?",
       {
@@ -520,10 +523,16 @@ async function autoPopulateCallSheet() {
       },
     );
     if (!ok) return;
+    if (originalGeneration !== _csAuthGeneration ||
+        originalState !== JSON.stringify([callSheet, callSheetSettings, CALLSHEET_CATEGORIES, plays]) ||
+        originalVision !== (typeof isVisionMode === "function" && isVisionMode())) {
+      showToast("The Call Sheet or playbook changed. Review it before auto-populating.", { type: "warning" });
+      return;
+    }
 
     // Clear existing
     CALLSHEET_CATEGORIES.forEach((cat) => {
-      callSheet[cat.id] = { left: [], right: [] };
+      _csClearCategoryPlays(cat.id);
     });
 
     // Track which plays go where for dedup per category
@@ -585,9 +594,6 @@ async function autoPopulateCallSheet() {
         : 0;
     totalPlaced += wristbandSynced;
 
-    renderCallSheet();
-    saveCallSheet();
-
     const eligibleCount = plays.length - excluded;
     let msg = `⚡ Placed ${totalPlaced} entries from ${eligibleCount} eligible plays`;
     if (unmatched > 0) {
@@ -641,11 +647,10 @@ async function autoPopulateCallSheet() {
           }
         }
       });
-      renderCallSheet();
-      saveCallSheet();
       msg += ` • 🎯 Vision: prioritized by Picture${trimmed > 0 ? `, trimmed ${trimmed} over target` : ""}`;
     }
-    showToast(msg);
+    renderCallSheet();
+    if (saveCallSheet()) showToast(msg);
   } catch (err) {
     console.error("autoPopulateCallSheet error:", err);
     showToast("❌ Error auto-populating call sheet.", {
@@ -1266,6 +1271,10 @@ function redoCallSheet() {
   }
 }
 
+function _csClearCategoryPlays(categoryId) {
+  callSheet[categoryId] = { ...callSheet[categoryId], left: [], right: [] };
+}
+
 /**
  * Clear call sheet
  */
@@ -1279,17 +1288,23 @@ async function clearCallSheet() {
 
   // Snapshot for undo
   const snapshot = safeDeepClone(callSheet);
+  const generation = _csAuthGeneration;
 
   CALLSHEET_CATEGORIES.forEach((cat) => {
-    callSheet[cat.id] = { left: [], right: [] };
+    _csClearCategoryPlays(cat.id);
   });
   renderCallSheet();
   const saved = saveCallSheet();
+  const clearedState = JSON.stringify([callSheet, callSheetSettings]);
 
   if (saved) showUndoToast("🗑️ Call sheet cleared", () => {
+    if (generation !== _csAuthGeneration || clearedState !== JSON.stringify([callSheet, callSheetSettings])) {
+      showToast("The Call Sheet changed. Use the Undo button to review recent changes.", { type: "warning" });
+      return false;
+    }
     Object.assign(callSheet, snapshot);
     renderCallSheet();
-    saveCallSheet();
+    return saveCallSheet();
   });
 }
 
