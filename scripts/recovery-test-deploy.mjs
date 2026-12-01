@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -29,6 +30,18 @@ import {
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const ASSETS = ["index.html", "manifest.json", "sw.js", "offline.html", "_routes.json", "_headers", "css", "js", "icons"];
+const UPDATE_BASE = "149f343c5e1c032ceeea07e1c8afb5722ad44118";
+const UPDATE_FILES = new Set([
+  "index.html",
+  "js/players-admin.js",
+  "js/storage.js",
+  "sw.js",
+  "tests/specs/09-first-load-hydration.spec.js",
+  "tests/specs/34-staff-account-task-surfaces.spec.js",
+  "scripts/recovery-test-deploy.mjs",
+  "tests/recovery-test-deploy.test.mjs",
+  "CLOUDFLARE_AUTH.md",
+]);
 
 export function assertPilotRecoverySource(source) {
   assert.ok(source.includes('return origin === "https://bcoffense-recovery-test.pages.dev";') &&
@@ -65,6 +78,23 @@ export function preparePackage(directory, commit) {
   return { configPath, migrations };
 }
 
+export function fingerprintPackage(directory) {
+  const hash = createHash("sha256");
+  function visit(relative) {
+    const path = relative ? join(directory, relative) : directory;
+    const stat = lstatSync(path);
+    assert.ok(stat.isDirectory() || stat.isFile(), "Pilot package contains an unexpected file type");
+    hash.update(JSON.stringify([relative, stat.isDirectory() ? "directory" : "file", stat.size]));
+    if (stat.isDirectory()) {
+      for (const name of readdirSync(path).sort()) visit(relative ? `${relative}/${name}` : name);
+    } else {
+      hash.update(readFileSync(path));
+    }
+  }
+  for (const name of ["public", "functions", "wrangler.json"]) visit(name);
+  return hash.digest("hex");
+}
+
 export function verifyTeam(configPath, directory) {
   const query = (sql) => parseD1ExecuteJson(readWranglerJson([
     "d1", "execute", RECOVERY_TEST.database, "--config", configPath, "--remote", "--json",
@@ -79,16 +109,61 @@ export function verifyTeam(configPath, directory) {
   "Test D1 must contain only the designated empty pilot team and no users");
 }
 
-function runQualityGate() {
-  const env = { ...process.env };
-  for (const key of [
-    "CLOUDFLARE_API_TOKEN", "CF_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
-    "CLOUDFLARE_MEDIA_WORKER_API_TOKEN", "CLOUDFLARE_API_KEY", "CF_API_KEY",
-    "CLOUDFLARE_EMAIL", "CF_EMAIL",
-    "BASE_URL", "BCOFFENSE_E2E_PORT", "BCOFFENSE_E2E_LOCAL",
-    "BCOFFENSE_USER", "BCOFFENSE_PASS",
-  ]) delete env[key];
-  execFileSync("bash", ["scripts/release-quality-gate.sh"], { cwd: REPO, env, stdio: "inherit" });
+export function assertUpdateChanges(changes) {
+  assert.ok(Array.isArray(changes) && changes.length > 0 && changes.length % 2 === 0 &&
+    changes.every((value, index) => index % 2 === 0 ? value === "M" : UPDATE_FILES.has(value)),
+  "Candidate contains changes outside the reviewed pilot update scope");
+}
+
+function assertUpdateCandidate(expectedCommit) {
+  assert.ok(/^[a-f0-9]{40}$/.test(expectedCommit), "A full candidate commit is required");
+  const state = candidateState();
+  assertCandidateState(state);
+  assert.equal(state.commit, expectedCommit, "Candidate does not match the approved commit");
+  const ancestry = spawnSync("git", ["merge-base", "--is-ancestor", UPDATE_BASE, state.commit], { cwd: REPO });
+  assert.ok(!ancestry.error && ancestry.status === 0 && state.commit !== UPDATE_BASE,
+    "Candidate must descend from the verified pilot deployment");
+  const changed = execFileSync("git", ["diff", "--name-status", "-z", "--no-renames", UPDATE_BASE, state.commit], {
+    cwd: REPO, encoding: "utf8",
+  }).split("\0").filter(Boolean);
+  assertUpdateChanges(changed);
+  return state.commit;
+}
+
+export function assertPopulatedPilotState(teams, settings, workspace, release, users) {
+  assert.ok([teams, settings, workspace, release, users].every(Array.isArray) &&
+    teams.length === 1 && teams[0].id === RECOVERY_TEST.teamId &&
+    settings.length === 1 && settings[0].setting_value === RECOVERY_TEST.teamId &&
+    workspace.length === 1 && release.length === 1 &&
+    typeof workspace[0].workspace_revision === "string" && workspace[0].workspace_revision &&
+    typeof workspace[0].player_release_revision === "string" && workspace[0].player_release_revision &&
+    workspace[0].workspace_revision === release[0].workspace_revision &&
+    workspace[0].player_release_revision === release[0].player_release_revision &&
+    users.length === 1 && Number.isSafeInteger(users[0].count) && users[0].count >= 0,
+  "Test team identity or workspace and player-release heads could not be verified");
+  return { workspace: workspace[0], release: release[0], userCount: users[0].count };
+}
+
+function readPopulatedPilotState(configPath, directory) {
+  const query = (sql) => parseD1ExecuteJson(readWranglerJson([
+    "d1", "execute", RECOVERY_TEST.database, "--config", configPath, "--remote", "--json",
+    "--command", sql,
+  ], directory));
+  return assertPopulatedPilotState(
+    query("SELECT id FROM teams"),
+    query("SELECT setting_value FROM app_settings WHERE setting_key = 'primary_team_id'"),
+    query("SELECT workspace_revision, player_release_revision FROM team_workspace_current WHERE team_id = 'recovery-test-team'"),
+    query("SELECT workspace_revision, player_release_revision FROM team_player_release_current WHERE team_id = 'recovery-test-team'"),
+    query("SELECT COUNT(*) AS count FROM users"),
+  );
+}
+
+function assertSamePilotState(first, next) {
+  assert.ok(JSON.stringify(first) === JSON.stringify(next),
+    "Pilot workspace, release head, or account count changed during the check");
+}
+
+function runFocusedBrowserTests(env, specs, grep) {
   const port = execFileSync(process.execPath, ["-e", `
     const server = require("node:net").createServer();
     server.listen(0, "127.0.0.1", () => {
@@ -101,12 +176,27 @@ function runQualityGate() {
     "tests/node_modules/@playwright/test/cli.js", "test",
     "--config=tests/playwright.config.js", "--project=chromium-desktop",
     "--project=ipad-portrait", "--workers=1", "--retries=0", "--reporter=line",
-    "--grep", "recovery publish|resolving a recovery hold|Index Card cloud recovery|Index Card history selection|recovery pilot origin",
-    "tests/specs/35-pending-workspace-ledger.spec.js", "tests/specs/36-callsheet-save-safety.spec.js",
+    "--grep", grep, ...specs,
   ], {
     cwd: REPO, stdio: "inherit",
     env: { ...env, BCOFFENSE_E2E_LOCAL: "1", BCOFFENSE_E2E_PORT: port, BASE_URL: `http://127.0.0.1:${port}` },
   });
+}
+
+function runQualityGate() {
+  const env = { ...process.env };
+  for (const key of [
+    "CLOUDFLARE_API_TOKEN", "CF_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID",
+    "CLOUDFLARE_MEDIA_WORKER_API_TOKEN", "CLOUDFLARE_API_KEY", "CF_API_KEY",
+    "CLOUDFLARE_EMAIL", "CF_EMAIL",
+    "BASE_URL", "BCOFFENSE_E2E_PORT", "BCOFFENSE_E2E_LOCAL",
+    "BCOFFENSE_USER", "BCOFFENSE_PASS",
+  ]) delete env[key];
+  execFileSync("bash", ["scripts/release-quality-gate.sh"], { cwd: REPO, env, stdio: "inherit" });
+  runFocusedBrowserTests(env,
+    ["tests/specs/35-pending-workspace-ledger.spec.js", "tests/specs/36-callsheet-save-safety.spec.js"],
+    "recovery publish|resolving a recovery hold|Index Card cloud recovery|Index Card history selection|recovery pilot origin");
+  return env;
 }
 
 export async function deployRecoveryTest(steps) {
@@ -120,6 +210,26 @@ export async function deployRecoveryTest(steps) {
   await steps.checkSchemaAndTeam();
   await steps.deploy(commit);
   await steps.verifyDeployment(commit);
+}
+
+export async function checkRecoveryTestUpdate(steps, deploy = false) {
+  const commit = await steps.checkCandidate();
+  const deploymentId = await steps.checkProjectAndResources();
+  assert.ok(typeof deploymentId === "string" && deploymentId.length > 0,
+    "Pilot deployment identity is missing");
+  await steps.preparePackage(commit);
+  const state = await steps.checkSchemaAndTeam();
+  await steps.runQualityGate();
+  await steps.checkCandidate(commit);
+  assertSamePilotState(state, await steps.checkSchemaAndTeam());
+  assert.equal(await steps.checkProjectAndResources(), deploymentId,
+    "Pilot deployment changed during the check");
+  await steps.checkCandidate(commit);
+  await steps.checkPackage();
+  if (!deploy) return;
+  await steps.deploy(commit);
+  await steps.verifyDeployment(commit, deploymentId);
+  assertSamePilotState(state, await steps.checkSchemaAndTeam());
 }
 
 async function main() {
@@ -186,11 +296,95 @@ async function main() {
   }
 }
 
+async function updateMain(expectedCommit, deploy) {
+  const directory = mkdtempSync(join(tmpdir(), "bcoffense-recovery-update-"));
+  let packageInfo;
+  let packageFingerprint;
+  let deploymentAttempted = false;
+  try {
+    await checkRecoveryTestUpdate({
+      checkCandidate(expected) {
+        const commit = assertUpdateCandidate(expectedCommit);
+        if (expected) assert.equal(commit, expected, "Candidate changed during the preflight");
+        return commit;
+      },
+      async checkProjectAndResources() {
+        assert.ok(runWrangler(["--version"]).trim() === "4.112.0", "Wrangler 4.112.0 is required");
+        verifyResourceIdentities();
+        const project = await fetchRecoveryTestProject(readWranglerBearerToken());
+        assertDeployedRecoveryTestProject(project, UPDATE_BASE);
+        return project.canonical_deployment.id;
+      },
+      preparePackage(commit) {
+        packageInfo = preparePackage(directory, commit);
+        packageFingerprint = fingerprintPackage(directory);
+      },
+      checkSchemaAndTeam() {
+        assertRecoveryTestConfig(JSON.parse(readFileSync(packageInfo.configPath, "utf8")));
+        assertRecoveryTestDatabase(readWranglerJson(["d1", "info", RECOVERY_TEST.database, "--json"], directory));
+        verifyInitializedSchema(packageInfo.configPath, directory, packageInfo.migrations);
+        return readPopulatedPilotState(packageInfo.configPath, directory);
+      },
+      runQualityGate() {
+        const env = runQualityGate();
+        runFocusedBrowserTests(env,
+          ["tests/specs/09-first-load-hydration.spec.js", "tests/specs/34-staff-account-task-surfaces.spec.js"],
+          "empty import tab offers|existing persistent safety notice|confirming reload opens|invitation results remain|generated invitation available|second invitation");
+      },
+      checkPackage() {
+        assert.ok(fingerprintPackage(directory) === packageFingerprint,
+          "Pilot package changed during the preflight");
+      },
+      deploy(commit) {
+        assertRecoveryTestConfig(JSON.parse(readFileSync(packageInfo.configPath, "utf8")));
+        deploymentAttempted = true;
+        runWrangler([
+          "pages", "deploy", "./public", "--project-name", RECOVERY_TEST.project,
+          "--branch", "staging", "--commit-hash", commit,
+          "--commit-message", "Isolated recovery pilot update", "--commit-dirty=false",
+        ], directory);
+      },
+      async verifyDeployment(commit, previousDeploymentId) {
+        verifyResourceIdentities();
+        const token = readWranglerBearerToken();
+        let lastError;
+        for (let attempt = 0; attempt < 20; attempt++) {
+          try {
+            const project = await fetchRecoveryTestProject(token);
+            assertDeployedRecoveryTestProject(project, commit);
+            assert.notEqual(project.canonical_deployment.id, previousDeploymentId,
+              "Pilot deployment did not change");
+            return;
+          } catch (error) {
+            lastError = error;
+            if (attempt < 19) await new Promise((resolve) => setTimeout(resolve, 2000));
+          }
+        }
+        throw lastError;
+      },
+    }, deploy);
+    console.log(deploy
+      ? "Isolated pilot update, source, bindings, schema, and checked heads verified."
+      : "Isolated pilot update preflight passed. No deployment or remote data changes were made.");
+  } catch (error) {
+    if (deploymentAttempted) {
+      console.error("A test Pages update was attempted but could not be fully verified. Do not use the test site until its deployment, bindings, and data have been reviewed.");
+    }
+    throw error;
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length !== 3 || process.argv[2] !== "--deploy") {
-    console.error("Usage: node scripts/recovery-test-deploy.mjs --deploy");
-    process.exitCode = 2;
-  } else {
+  if (process.argv.length === 3 && process.argv[2] === "--deploy") {
     await main();
+  } else if (process.argv.length === 4 &&
+      ["--check-update", "--deploy-update"].includes(process.argv[2]) &&
+      /^[a-f0-9]{40}$/.test(process.argv[3])) {
+    await updateMain(process.argv[3], process.argv[2] === "--deploy-update");
+  } else {
+    console.error("Usage: node scripts/recovery-test-deploy.mjs --deploy | --check-update <full-candidate-commit> | --deploy-update <full-candidate-commit>");
+    process.exitCode = 2;
   }
 }

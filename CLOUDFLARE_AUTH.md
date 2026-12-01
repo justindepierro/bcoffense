@@ -59,6 +59,32 @@ After upload it checks the actual project bindings and deployed source again.
 If that final verification fails, the upload may already exist; do not use
 the site until it is reviewed. This script never deploys production.
 
+For the first update to the populated pilot, the same script supports
+`--check-update <full-candidate-commit>`. This read-only preflight accepts only
+the isolated branch, a clean checkout at the supplied commit, and changes in
+the narrow allowlist for the empty-tab and player-invitation fixes. It requires
+the pilot still to be on its verified initial commit, checks the exact project,
+bindings and resources, verifies the unchanged migration ledger and critical
+schema, and runs the release gate and focused recovery, hydration, and account
+tests. It also checks that the archived app, Functions, and configuration did
+not change during preflight. It checks the team identity, matching workspace
+and player-release heads, and account count again before finishing. It does
+not write to D1, KV, R2, or Pages.
+
+An update may be attempted with `--deploy-update <full-candidate-commit>` only
+after a separate review and explicit approval. It repeats the same checks,
+uploads only the archived candidate to the isolated Pages project, and checks
+the deployment, bindings, schema and recorded heads afterward. Stop and review
+the pilot if the upload is attempted but final checks fail; do not assume it
+failed or automatically roll it back.
+
+These checks do **not** lock the site or prove all data is unchanged: they do
+not capture unsaved browser work, every D1 record, KV contents, or R2 media.
+Before any update, have all pilot users stop editing, preserve any work, and
+review the relevant data and recovery plan. Do not resume the pilot merely
+because preflight passed. The allowlist and initial-commit pin intentionally
+reject other changes and later updates; those require a new review and guard.
+
 ## Current release status
 
 This repository contains a Cloudflare canonical release. On July 19, 2026,
