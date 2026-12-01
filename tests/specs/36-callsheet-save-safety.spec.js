@@ -7,6 +7,36 @@ test.beforeEach(async ({ page }) => {
   await goToTab(page, "callsheet");
 });
 
+test("desktop WebKit category headers and controls retain layout after a reload", async ({ playwright }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop" || process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local desktop WebKit regression.");
+  const browser = await playwright.webkit.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1179, height: 780 } });
+    await login(page, { role: "coach", username: "coach" });
+    await dismissFirstUse(page);
+    await goToTab(page, "callsheet");
+    await page.reload();
+    await goToTab(page, "callsheet");
+    const categories = await page.locator(".callsheet-category").evaluateAll((items) => items.map((item) => {
+      const header = item.querySelector(".category-header");
+      const add = item.querySelector('[data-action="openCallSheetPlayPicker"]');
+      return {
+        headerWidth: header?.getBoundingClientRect().width || 0,
+        headerHeight: header?.getBoundingClientRect().height || 0,
+        addWidth: add?.getBoundingClientRect().width || 0,
+      };
+    }));
+    expect(categories.length).toBeGreaterThan(0);
+    for (const category of categories) {
+      expect(category.headerWidth).toBeGreaterThan(0);
+      expect(category.headerHeight).toBeGreaterThan(0);
+      expect(category.addWidth).toBeGreaterThan(0);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test("category actions work with a keyboard and preserve collapse state", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "chromium-desktop", "Desktop category grid.");
   const category = page.locator('.callsheet-category[data-category="2nd-medium"]');
