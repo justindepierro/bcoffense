@@ -66,6 +66,133 @@ test.describe("Local first-load hydration", () => {
     await dismissFirstUse(page);
   });
 
+  test("an empty import tab offers review or reload when another tab updates the shared revision", async ({ page }) => {
+    const sibling = await page.context().newPage();
+    try {
+      await sibling.goto("/offline.html");
+      await sibling.addScriptTag({ url: "/js/workspace-scope.js" });
+      await sibling.addScriptTag({ url: "/js/workspace-tab-coordinator.js" });
+      await sibling.addScriptTag({ url: "/js/workspace-sync.js" });
+      const update = await page.evaluate(async () => {
+        await _idbSetPlaybook([{ id: "shared", play: "Other tab play" }]);
+        plays = [];
+        script = [{ play: "Unsaved local edit" }];
+        scriptDirty = true;
+        setWorkspaceSurface("upload");
+        // The loopback preview normally allows returning to an empty shell.
+        document.getElementById("backToAppBtn").classList.add("hidden");
+        document.querySelector(".toast")?.remove();
+        window.reviewLocalSeasonWork = async () => { window.reviewRequested = true; };
+        window.siblingRevision = "";
+        document.addEventListener("workspace-sync-remote-update", (event) => {
+          window.siblingRevision = event.detail.revision;
+        });
+        window.workspaceSync.announceTeamWorkspacePublished({ revision: "receiver-ready" });
+        const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+        return {
+          key: _localStorageKeyFor(STORAGE_KEYS.CLOUD_SYNC_SETTINGS),
+          value: _lzsCompress(JSON.stringify({ ...settings, lastWorkspaceRevision: "sibling-revision" })),
+        };
+      });
+      await sibling.evaluate(({ key, value }) => {
+        localStorage.setItem(key, value);
+        window.workspaceSync.announceTeamWorkspacePublished({ revision: "sibling-revision" });
+      }, update);
+
+      const notice = page.locator('.toast[data-persistent="true"]');
+      await expect(notice).toContainText("This page may be out of date");
+      await expect.poll(() => page.evaluate(() => window.siblingRevision)).toBe("sibling-revision");
+      expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {}).lastWorkspaceRevision)).toBe("sibling-revision");
+      expect(await page.evaluate(() => ({ plays, script, scriptDirty, surface: document.body.dataset.workspaceSurface }))).toEqual({
+        plays: [], script: [{ play: "Unsaved local edit" }], scriptDirty: true, surface: "upload",
+      });
+
+      await notice.getByRole("button", { name: "Review or reload" }).click();
+      await page.getByRole("button", { name: "Reload page", exact: true }).click();
+      await expect(page.getByText("Reloading can discard unsaved screen edits.")).toBeVisible();
+      await page.getByRole("button", { name: "Keep page open" }).click();
+      await expect(notice).toBeVisible();
+      await notice.getByRole("button", { name: "Review or reload" }).click();
+      await page.getByRole("button", { name: "Reload page", exact: true }).click();
+      const dialog = page.waitForEvent("dialog").then(async (unload) => {
+        expect(unload.type()).toBe("beforeunload");
+        await unload.dismiss();
+      });
+      await page.getByRole("button", { name: "Reload", exact: true }).click();
+      await dialog;
+      await expect(notice).toBeVisible();
+      await notice.getByRole("button", { name: "Review or reload" }).click();
+      await page.getByRole("dialog", { name: "Workspace Changed in Another Tab" }).getByRole("button", { name: "Review local work" }).click();
+      await expect.poll(() => page.evaluate(() => window.reviewRequested)).toBe(true);
+      expect(await page.evaluate(async () => ({ script, scriptDirty, stored: await storageManager.getPlaybook() }))).toEqual({
+        script: [{ play: "Unsaved local edit" }], scriptDirty: true, stored: [{ id: "shared", play: "Other tab play" }],
+      });
+    } finally {
+      await page.evaluate(() => { scriptDirty = false; });
+      await sibling.close();
+    }
+  });
+
+  test("an existing persistent safety notice is not replaced by a cross-tab notice", async ({ page }) => {
+    const sibling = await page.context().newPage();
+    try {
+      await sibling.goto("/offline.html");
+      const update = await page.evaluate(() => {
+        plays = [];
+        setWorkspaceSurface("upload");
+        document.getElementById("backToAppBtn").classList.add("hidden");
+        showToast("Existing safety notice", { persistent: true, type: "error" });
+        window.seenSettingsChange = false;
+        window.addEventListener("storage", (event) => {
+          if (event.key === _localStorageKeyFor(STORAGE_KEYS.CLOUD_SYNC_SETTINGS)) window.seenSettingsChange = true;
+        });
+        return {
+          key: _localStorageKeyFor(STORAGE_KEYS.CLOUD_SYNC_SETTINGS),
+          value: _lzsCompress(JSON.stringify({ lastWorkspaceRevision: "other-revision" })),
+        };
+      });
+      await sibling.evaluate(({ key, value }) => localStorage.setItem(key, value), update);
+      await expect.poll(() => page.evaluate(() => window.seenSettingsChange)).toBe(true);
+      await expect(page.locator('.toast[data-persistent="true"]')).toContainText("Existing safety notice");
+      await page.locator('.toast[data-persistent="true"] .toast-dismiss').click();
+      await expect(page.locator('.toast[data-persistent="true"]')).toContainText("This page may be out of date");
+    } finally {
+      await sibling.close();
+    }
+  });
+
+  test("confirming reload opens the saved playbook from an empty import tab", async ({ page }) => {
+    const sibling = await page.context().newPage();
+    try {
+      await sibling.goto("/offline.html");
+      const update = await page.evaluate(async () => {
+        await _idbSetPlaybook([{ id: "shared", formation: "Trips", play: "Other tab play" }]);
+        plays = [];
+        setWorkspaceSurface("upload");
+        document.getElementById("backToAppBtn").classList.add("hidden");
+        document.querySelector(".toast")?.remove();
+        const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+        return {
+          key: _localStorageKeyFor(STORAGE_KEYS.CLOUD_SYNC_SETTINGS),
+          value: _lzsCompress(JSON.stringify({ ...settings, lastWorkspaceRevision: "reload-revision" })),
+        };
+      });
+      await sibling.evaluate(({ key, value }) => localStorage.setItem(key, value), update);
+      await page.locator('.toast[data-persistent="true"]').getByRole("button", { name: "Review or reload" }).click();
+      await page.getByRole("button", { name: "Reload page", exact: true }).click();
+      const loaded = page.waitForEvent("load");
+      await page.getByRole("button", { name: "Reload", exact: true }).click();
+      await loaded;
+      await expect.poll(() => page.evaluate(() => ({
+        surface: document.body.dataset.workspaceSurface,
+        calls: plays.map((play) => play.play),
+      })), { timeout: 15_000 }).toEqual({ surface: "app", calls: ["Other tab play"] });
+      await expect(page.locator("#mainApp")).toBeVisible();
+    } finally {
+      await sibling.close();
+    }
+  });
+
   test("saved-script readers avoid repairing or publishing during display", async ({ page }) => {
     const result = await page.evaluate(async () => {
       await window.loadQuizSuite();
