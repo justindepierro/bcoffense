@@ -768,9 +768,10 @@ Rules:
 - Call Sheet working-record write failures remain unsaved in memory until
   retried. Keep the tab open; publishing and automatic workspace refresh must
   wait, and recovery drafts must not be retired while those writes are pending.
-- Cloud Index Card history recovery is paused on both client and server. Do not
-  re-enable it without durable coordination for concurrent local edits and
-  uncertain cloud responses, preserving conflicting work for review.
+- Cloud Index Card recovery remains paused in the UI and direct server restores
+  remain disabled. The history endpoint is read-only. Do not enable the
+  protected client flow until concurrent edits and interrupted or uncertain
+  cloud publication are durably held for review, including after a crash.
 
 ### Undo/Redo (historyManager)
 

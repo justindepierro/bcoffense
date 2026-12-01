@@ -22,12 +22,17 @@ for (const [handler, method] of [[onRequestGet, "GET"], [onRequestPost, "POST"]]
     const response = await handler({ request: request(cookie), env });
     assert.equal(response.status, 403, `${method} remains admin-only`);
   }
-  const response = await handler({ request: request(admin), env });
-  const body = await response.json();
-  assert.equal(response.status, 409);
-  assert.equal(body.code, "BC_INDEX_CARD_RECOVERY_PAUSED");
-  assert.match(body.error, /temporarily unavailable/i);
-  assert.match(response.headers.get("Cache-Control"), /no-store/);
+  if (method === "GET") {
+    const response = await handler({ request: request(admin), env });
+    assert.equal(response.status, 409, "history reads require a bound team and staff session");
+  }
+  if (method === "POST") {
+    const response = await handler({ request: request(admin), env });
+    const body = await response.json();
+    assert.equal(response.status, 409);
+    assert.equal(body.code, "BC_INDEX_CARD_RECOVERY_PAUSED");
+    assert.match(response.headers.get("Cache-Control"), /no-store/);
+  }
 }
 
-console.log("call sheet index-card recovery pause: passed");
+console.log("call sheet index-card recovery authorization and legacy write guard: passed");

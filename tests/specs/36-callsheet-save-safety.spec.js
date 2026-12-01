@@ -481,31 +481,192 @@ test("stale Index Card actions cannot modify or delete another card", async ({ p
   expect(result.message).toContain("changed");
 });
 
-test("paused Index Card cloud recovery does not modify or request data", async ({ page }) => {
+test("Index Card cloud recovery stays paused while the protected flow is incomplete", async ({ page }) => {
   const result = await page.evaluate(() => {
-    const card = _csNewCard("Keep");
-    card.front.push({ id: "keep", label: "Keep" });
-    callSheetSettings.indexCards = [card];
-    _csIndexCardId = card.id;
-    saveCallSheetSettings();
-    const before = JSON.stringify(callSheetSettings);
     const originalFetch = window.fetch;
-    let requested = false;
-    window.fetch = () => { requested = true; throw new Error("Unexpected request"); };
+    let requests = 0;
+    window.fetch = () => { requests++; throw new Error("Unexpected recovery request"); };
     try {
       recoverCallSheetIndexCard();
-      return {
-        unchanged: before === JSON.stringify(callSheetSettings),
-        requested,
-        message: document.querySelector(".toast")?.textContent,
-      };
+      return { requests, message: document.querySelector(".toast")?.textContent };
     } finally {
       window.fetch = originalFetch;
     }
   });
-  expect(result.unchanged).toBe(true);
-  expect(result.requested).toBe(false);
+  expect(result.requests).toBe(0);
   expect(result.message).toContain("temporarily paused");
+});
+
+for (const mode of ["success", "concurrent", "save-failure", "linked", "same-content", "auth-change", "library-failure", "library-concurrent"]) {
+  test(`Index Card cloud recovery ${mode}`, async ({ page }) => {
+    const result = await page.evaluate(async (scenario) => {
+      const teamId = `card-recovery-${crypto.randomUUID()}`;
+      const revision = "a".repeat(64);
+      const user = { teamId, username: "admin", role: "admin" };
+      window.getCurrentAuthUser = () => user;
+      storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
+        workspaceTeamId: teamId, lastWorkspaceRevision: revision,
+        workspaceSeasonOrigin: { teamId, seasonId: null },
+      });
+      const card = _csNewCard("Keep");
+      card.front.push({ id: "keep", label: "Current" });
+      if (["linked", "library-failure", "library-concurrent"].includes(scenario)) {
+        card.libraryId = "library-a";
+        card.libraryName = "Keep";
+        storageManager.set(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{
+          id: "library-a", name: "Keep", card: _csSnapshotIndexCard(card),
+        }], { skipCloudAutoPush: true });
+      }
+      callSheetSettings.indexCards = [card];
+      _csIndexCardId = card.id;
+      _csIndexSide = "front";
+      storageManager.set(STORAGE_KEYS.CALL_SHEET_SETTINGS, callSheetSettings, { skipCloudAutoPush: true });
+      const originalFetch = window.fetch;
+      const originalList = window.showListPicker;
+      const originalConfirm = window.showConfirm;
+      const originalGet = storageManager.getPendingWorkspaceSyncLedger;
+      const originalSet = storageManager.set;
+      const originalSuppress = window.appStartup.shouldSuppressCloudAutoPush;
+      window.appStartup.shouldSuppressCloudAutoPush = () => false;
+      let ledgerReads = 0;
+      const requests = [];
+      window.showListPicker = async () => "b".repeat(64);
+      window.showConfirm = async () => true;
+      window.fetch = async (url, options) => {
+        requests.push({ url: String(url), method: options?.method || "GET", headers: options?.headers });
+        const preview = String(url).includes("sourceRevision=");
+        return new Response(JSON.stringify(preview
+          ? { ok: true, workspaceRevision: revision, card: scenario === "same-content" ? safeDeepClone(card) : { ...card, libraryId: "historical-link", front: [{ id: "old", label: "Recovered" }] } }
+          : { ok: true, workspaceRevision: revision, candidates: [{ sourceRevision: "b".repeat(64), historicalRevisionAt: 1, frontBuckets: 1, backBuckets: 0 }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } });
+      };
+      storageManager.getPendingWorkspaceSyncLedger = function (id) {
+        ledgerReads++;
+        if (scenario === "concurrent" && ledgerReads === 2) {
+          callSheetSettings.indexCards[0].front[0].label = "Newer";
+          saveCallSheetSettings();
+        }
+        if (scenario === "auth-change" && ledgerReads === 2) user.username = "other-admin";
+        if (scenario === "library-concurrent" && ledgerReads === 2) {
+          originalSet.call(storageManager, STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{
+            id: "library-a", name: "Newer library", card: _csSnapshotIndexCard(card),
+          }], { skipCloudAutoPush: true });
+        }
+        return originalGet.call(this, id);
+      };
+      storageManager.set = function (key, value, options) {
+        if (scenario === "save-failure" && key === STORAGE_KEYS.CALL_SHEET_SETTINGS) return false;
+        if (scenario === "library-failure" && key === STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY) return false;
+        return originalSet.call(this, key, value, options);
+      };
+      try {
+        await _csRecoverCallSheetIndexCardProtected();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return {
+          card: safeDeepClone(callSheetSettings.indexCards[0]),
+          saved: storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS).indexCards[0],
+          journal: await originalGet.call(storageManager, teamId),
+          library: storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, []),
+          requests, message: document.querySelector(".toast")?.textContent,
+        };
+      } finally {
+        window.fetch = originalFetch;
+        window.showListPicker = originalList;
+        window.showConfirm = originalConfirm;
+        storageManager.getPendingWorkspaceSyncLedger = originalGet;
+        storageManager.set = originalSet;
+        window.appStartup.shouldSuppressCloudAutoPush = originalSuppress;
+      }
+    }, mode);
+    expect(result.requests.map((request) => request.method)).toEqual(["GET", "GET"]);
+    for (const request of result.requests) {
+      expect(request.headers["X-BC-Expected-Actor"]).toBe("admin");
+      expect(request.headers["X-BC-Expected-Team"]).toMatch(/^card-recovery-/);
+    }
+    const success = ["success", "linked", "same-content"].includes(mode);
+    expect(result.card.front[0].label).toBe(mode === "concurrent" ? "Newer" : mode === "same-content" ? "Current" : "Recovered");
+    expect(result.saved.front[0].label).toBe(["save-failure", "same-content"].includes(mode) ? "Current" : mode === "concurrent" ? "Newer" : "Recovered");
+    if (mode === "same-content") {
+      expect(result.journal).toBeNull();
+    } else {
+      expect(result.journal, JSON.stringify(result)).toMatchObject({ v: 2, baseRevision: "a".repeat(64), reviewRequired: !success });
+      if (mode !== "save-failure") expect(result.journal.keys).toContain("callSheetSettings");
+    }
+    if (["linked", "library-failure", "library-concurrent"].includes(mode)) {
+      expect(result.card.libraryId).toBe("library-a");
+      if (mode === "linked") {
+        expect(result.library[0].card.front[0].label).toBe("Recovered");
+        expect(result.journal.keys).toContain("callSheetIndexCardLibrary");
+      }
+      if (mode === "library-concurrent") expect(result.library[0].name).toBe("Newer library");
+    } else {
+      expect(result.card.libraryId).toBeUndefined();
+    }
+    expect(result.message.toLowerCase()).toContain(mode === "same-content" ? "already matches" : success ? "recovered" : "review");
+  });
+}
+
+test("Index Card history selection rejects a newer edit before changing anything", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const card = _csNewCard("Before");
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    const originalFetch = window.fetch;
+    const originalPicker = window.showListPicker;
+    const originalUser = window.getCurrentAuthUser;
+    window.getCurrentAuthUser = () => ({ teamId: "team", username: "admin", role: "admin" });
+    const requests = [];
+    window.fetch = async (url) => {
+      requests.push(String(url));
+      return new Response(JSON.stringify({ ok: true, workspaceRevision: "a".repeat(64), candidates: [{ sourceRevision: "b".repeat(64) }] }));
+    };
+    window.showListPicker = async () => { card.name = "Newer"; return "b".repeat(64); };
+    try {
+      await _csRecoverCallSheetIndexCardProtected();
+      return { name: card.name, requests: requests.length, message: document.querySelector(".toast")?.textContent };
+    } finally {
+      window.fetch = originalFetch;
+      window.showListPicker = originalPicker;
+      window.getCurrentAuthUser = originalUser;
+    }
+  });
+  expect(result.name).toBe("Newer");
+  expect(result.requests).toBe(1);
+  expect(result.message).toContain("changed");
+});
+
+test("Index Card history selection rejects a newer library edit", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const card = _csNewCard("Before");
+    card.libraryId = "library-a";
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    storageManager.set(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{ id: "library-a", name: "Before", card: _csSnapshotIndexCard(card) }]);
+    const originalFetch = window.fetch;
+    const originalPicker = window.showListPicker;
+    const originalUser = window.getCurrentAuthUser;
+    window.getCurrentAuthUser = () => ({ teamId: "team", username: "admin", role: "admin" });
+    let requests = 0;
+    window.fetch = async () => {
+      requests++;
+      return new Response(JSON.stringify({ ok: true, workspaceRevision: "a".repeat(64), candidates: [{ sourceRevision: "b".repeat(64) }] }));
+    };
+    window.showListPicker = async () => {
+      storageManager.set(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{ id: "library-a", name: "Newer", card: _csSnapshotIndexCard(card) }]);
+      return "b".repeat(64);
+    };
+    try {
+      await _csRecoverCallSheetIndexCardProtected();
+      return { requests, library: _csIndexCardLibrary(), message: document.querySelector(".toast")?.textContent };
+    } finally {
+      window.fetch = originalFetch;
+      window.showListPicker = originalPicker;
+      window.getCurrentAuthUser = originalUser;
+    }
+  });
+  expect(result.requests).toBe(1);
+  expect(result.library[0].name).toBe("Newer");
+  expect(result.message).toContain("changed");
 });
 
 test("play menu escapes category names and rejects a replaced call", async ({ page }) => {

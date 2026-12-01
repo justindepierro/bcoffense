@@ -1,5 +1,20 @@
 # Cloudflare Authentication, Media, and Deployment Runbook
 
+## Recovery pilot resources
+
+The recovery pilot uses a separate Pages project, D1 database, KV namespace,
+and private R2 bucket. Run `node scripts/recovery-test-isolation.mjs --verify`
+to check their identities without changing them. This is not a deployment
+preflight: it does not inspect project bindings, initialize the database, or
+deploy the application. Before initial setup,
+`node scripts/recovery-test-isolation.mjs --verify-empty-project` also checks
+the downloaded Pages configuration, deployment history, production secret
+names, and application D1 schema are empty. It is read-only and intentionally
+fails once the project is configured; it does not inspect preview secrets or
+verify that a later deployment is safe. Do not use production resources or
+credentials for the pilot. A guarded staging deployment and test accounts are
+still required.
+
 ## Current release status
 
 This repository contains a Cloudflare canonical release. On July 19, 2026,

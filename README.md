@@ -56,6 +56,34 @@ Data authority is deliberately split:
 There is no build step. Use the local server for auth, service-worker, and
 Playwright checks.
 
+### Local practice workspace
+
+To try the app without changing your real team, run:
+
+```sh
+node scripts/e2e-local-server.mjs --practice-workspace --port=4292
+```
+
+Open `http://127.0.0.1:4292/`. Sign in as `admin`, `coach`, `player-one`, or
+`player-two` with any nonempty practice password. These are mock accounts for
+one local practice team, not real player accounts. Use separate browser
+profiles or private windows to keep their sessions separate.
+
+On an empty workspace, sign in as `admin`, open **Import / Export**, and choose
+`tests/fixtures/local-practice-playbook.csv` as the CSV file. Confirm the import,
+then return to the Playbook or Call Sheet. Importing requires the mock admin;
+the mock coach can edit once the playbook is loaded. Each browser profile needs
+its own sample import because there is no shared cloud workspace.
+
+The practice workspace saves local edits in that browser. Its cloud workspace
+and write APIs are unavailable; mock players do not receive a coach's published
+practice. Sessions end when the server stops, but local browser data remains
+until cleared. Use only sample data. Stop the server with Ctrl+C.
+
+This is useful for interface and local-save checks. It does **not** test real
+invitations, passwords, cloud publishing, player delivery, or physical-device
+behavior, and does not replace the live release checks in `AGENTS.md`.
+
 ```sh
 node scripts/cleanup-audit.mjs
 node scripts/smoke-check.js

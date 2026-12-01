@@ -6,6 +6,7 @@ let _csIndexPickerBucketId = "";
 let _csIndexPickerAddingKey = "";
 let _csIndexDraggingBucketId = "";
 let _csIndexDraggingPlay = null;
+let _csIndexRecoverySearchInFlight = false;
 let _csIndexBucketDragBound = false;
 let _csIndexPlayDragBound = false;
 
@@ -1297,6 +1298,110 @@ async function deleteCallSheetIndexCard() {
 }
 function recoverCallSheetIndexCard() {
   showToast("Cloud Index Card recovery is temporarily paused to protect newer work. Your saved cards and Call Sheet have not been changed.", { type: "warning", duration: 7000 });
+}
+
+async function _csRecoverCallSheetIndexCardProtected() {
+  const card = _csActiveCard();
+  if (!card || _csIndexRecoverySearchInFlight) return;
+  const user = getCurrentAuthUser();
+  const teamId = String(user?.teamId || "").trim();
+  const actor = String(user?.d1UserId || user?.username || "").trim();
+  const session = String(user?.loginAt || user?.expiresAt || "").trim();
+  if (user?.role !== "admin" || !teamId || !actor) {
+    showToast("Sign in as an administrator to search Index Card history.", { type: "warning" });
+    return;
+  }
+  const generation = _csAuthGeneration;
+  const settingsState = JSON.stringify(callSheetSettings);
+  const libraryState = JSON.stringify(_csIndexCardLibrary());
+  const side = _csIndexSide;
+  const assertCurrent = () => {
+    const currentUser = getCurrentAuthUser();
+    if (generation !== _csAuthGeneration || _csActiveCard() !== card ||
+        side !== _csIndexSide || settingsState !== JSON.stringify(callSheetSettings) ||
+        libraryState !== JSON.stringify(_csIndexCardLibrary()) || currentUser?.role !== "admin" ||
+        String(currentUser?.teamId || "").trim() !== teamId ||
+        String(currentUser?.d1UserId || currentUser?.username || "").trim() !== actor ||
+        String(currentUser?.loginAt || currentUser?.expiresAt || "").trim() !== session) {
+      throw new Error("The Index Card changed. Review it and search cloud history again.");
+    }
+  };
+  _csIndexRecoverySearchInFlight = true;
+  try {
+    const url = `/admin/callsheet-index-card-recovery?cardId=${encodeURIComponent(card.id)}`;
+    const headers = { Accept: "application/json", "X-BC-Expected-Team": teamId, "X-BC-Expected-Actor": actor };
+    const response = await fetch(url, { credentials: "same-origin", headers });
+    const result = await response.json();
+    assertCurrent();
+    if (!response.ok || !result?.ok) throw new Error(result?.error || "Cloud history could not be searched.");
+    const candidates = Array.isArray(result.candidates) ? result.candidates : [];
+    if (!candidates.length) {
+      showToast("No older cloud copy of this Index Card was found.", { type: "info" });
+      return;
+    }
+    const selected = await showListPicker("Choose an older configuration for this Index Card.", candidates.map((item) => ({
+      value: item.sourceRevision,
+      label: `${new Date(Number(item.historicalRevisionAt || 0) * 1000).toLocaleString()} — Front ${item.frontBuckets}, Back ${item.backBuckets}`,
+    })), { title: "Cloud Index Card History", icon: "☁️" });
+    if (!selected) return;
+    assertCurrent();
+    const confirmed = await showConfirm("Restore this card's saved configuration? It will be saved on this device and published only if the team workspace has not changed. Conflicts are held for review.", { title: "Recover Index Card", icon: "🛟", confirmText: "Restore card" });
+    if (!confirmed) return;
+    assertCurrent();
+    const previewResponse = await fetch(`${url}&sourceRevision=${encodeURIComponent(selected)}&expectedRevision=${encodeURIComponent(result.workspaceRevision)}`, { credentials: "same-origin", headers });
+    const preview = await previewResponse.json();
+    assertCurrent();
+    if (!previewResponse.ok || !preview?.ok) throw new Error(preview?.error || "The selected cloud card could not be read.");
+    if (preview.workspaceRevision !== result.workspaceRevision || String(preview.card?.id || "") !== String(card.id) ||
+        !Array.isArray(preview.card?.front) || !Array.isArray(preview.card?.back)) {
+      throw new Error("The selected cloud card could not be verified. No card was changed.");
+    }
+    let cardChanged = false;
+    await window.workspaceSync.protectedIndexCardRecovery(result.workspaceRevision, () => {
+      assertCurrent();
+      const restored = safeDeepClone(preview.card);
+      if (card.libraryId) {
+        restored.libraryId = card.libraryId;
+        restored.libraryName = card.libraryName;
+      } else {
+        delete restored.libraryId;
+        delete restored.libraryName;
+      }
+      const changed = JSON.stringify(restored) !== JSON.stringify(card);
+      if (!changed) {
+        return {
+          changed: false,
+          isCurrent: () => generation === _csAuthGeneration && _csActiveCard() === card &&
+            side === _csIndexSide && settingsState === JSON.stringify(callSheetSettings) &&
+            libraryState === JSON.stringify(_csIndexCardLibrary()),
+        };
+      }
+      cardChanged = true;
+      const index = _csCards().indexOf(card);
+      if (index < 0) throw new Error("The Index Card changed. Search cloud history again.");
+      callSheetSettings.indexCards[index] = restored;
+      _csPersistCards();
+      const appliedState = JSON.stringify(callSheetSettings);
+      const appliedLibraryState = JSON.stringify(_csIndexCardLibrary());
+      return {
+        changed,
+        isCurrent: () => generation === _csAuthGeneration && _csActiveCard() === restored &&
+          side === _csIndexSide && appliedState === JSON.stringify(callSheetSettings) &&
+          appliedLibraryState === JSON.stringify(_csIndexCardLibrary()),
+      };
+    });
+    if (!hasUnsavedCallSheetWrites()) showToast(cardChanged
+      ? "Index Card recovered on this device. Team publication will check for conflicts."
+      : "This Index Card already matches the selected cloud copy.", { type: "success", duration: 5000 });
+  } catch (error) {
+    if (error?.code === "BC_INDEX_CARD_RECOVERY_REVIEW") {
+      showToast(error.message, { type: "warning", persistent: true, actionLabel: "Review local work", action: "reviewLocalSeasonWork" });
+    } else {
+      showToast(error?.message || "The Index Card could not be recovered.", { type: "error", duration: 6000 });
+    }
+  } finally {
+    _csIndexRecoverySearchInFlight = false;
+  }
 }
 function moveCallSheetIndexBucket(arg) {
   const [id, rawDirection] = String(arg || "").split("|");
