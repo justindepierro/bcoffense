@@ -36,7 +36,7 @@ function setCsLayoutActiveDrop(page, beforeCategoryId = "") {
 
 function persistCallSheetCategoryOrder() {
   csCategoryOrder = normalizeCallSheetCategoryOrder(csCategoryOrder);
-  storageManager.set(STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER, csCategoryOrder);
+  return _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER, csCategoryOrder);
 }
 
 function handleCatDragStart(event, categoryId) {
@@ -408,11 +408,11 @@ function saveCallSheetLayoutModal() {
   if (!csLayoutDraft) return;
   csCategoryOrder = normalizeCallSheetCategoryOrder(csLayoutDraft);
   callSheetSettings.customColors = { ...(csLayoutColorDraft || {}) };
-  persistCallSheetCategoryOrder();
-  saveCallSheetSettings();
+  const orderSaved = persistCallSheetCategoryOrder();
+  const settingsSaved = saveCallSheetSettings();
   closeCallSheetLayoutModal();
   scheduleRenderCallSheet();
-  showToast("🗂️ Call sheet layout updated");
+  if (orderSaved && settingsSaved) showToast("🗂️ Call sheet layout updated");
 }
 
 function handleCsLayoutDragStart(event, categoryId, page) {

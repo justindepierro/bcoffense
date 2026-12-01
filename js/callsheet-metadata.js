@@ -27,14 +27,16 @@ function editCategoryNote(categoryId) {
   input.focus();
   input.select();
 
+  let cancelled = false;
   const finish = () => {
+    if (cancelled) return;
     const val = input.value.trim();
     if (val) {
       csNotes[categoryId] = val;
     } else {
       delete csNotes[categoryId];
     }
-    storageManager.set(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
     scheduleRenderCallSheet();
   };
 
@@ -45,6 +47,7 @@ function editCategoryNote(categoryId) {
       input.blur();
     }
     if (e.key === "Escape") {
+      cancelled = true;
       scheduleRenderCallSheet();
     }
   });
@@ -98,14 +101,14 @@ function setCategoryTarget(categoryId) {
     } else {
       delete csTargets[categoryId];
     }
-    storageManager.set(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
     close();
     scheduleRenderCallSheet();
   });
 
   overlay.querySelector(".cs-target-clear").addEventListener("click", () => {
     delete csTargets[categoryId];
-    storageManager.set(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
     close();
     scheduleRenderCallSheet();
   });
@@ -171,13 +174,11 @@ function removeCallSheetBlankRows(categoryId) {
   });
   if (!removed) return;
   scheduleRenderCallSheet();
-  saveCallSheet();
-  showToast(`Removed ${removed} spacer${removed === 1 ? "" : "s"}`);
+  if (saveCallSheet()) showToast(`Removed ${removed} spacer${removed === 1 ? "" : "s"}`);
 }
 
 function clearCategory(categoryId) {
   callSheet[categoryId] = { left: [], right: [] };
   scheduleRenderCallSheet();
-  saveCallSheet();
-  showToast("🗑️ Category cleared");
+  if (saveCallSheet()) showToast("🗑️ Category cleared");
 }

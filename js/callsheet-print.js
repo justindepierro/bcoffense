@@ -46,13 +46,14 @@ function normalizeCallSheetPrintOptions(opts = {}) {
 }
 
 function getCallSheetPrintOptions() {
-  const stored = storageManager.get(STORAGE_KEYS.CALLSHEET_PRINT_OPTIONS, {});
+  const stored = _csFailedWrites.get(STORAGE_KEYS.CALLSHEET_PRINT_OPTIONS)
+    || storageManager.get(STORAGE_KEYS.CALLSHEET_PRINT_OPTIONS, {});
   return normalizeCallSheetPrintOptions(stored);
 }
 
 function setCallSheetPrintOptions(opts) {
   const merged = normalizeCallSheetPrintOptions(opts);
-  storageManager.set(STORAGE_KEYS.CALLSHEET_PRINT_OPTIONS, merged);
+  _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_PRINT_OPTIONS, merged);
   return merged;
 }
 

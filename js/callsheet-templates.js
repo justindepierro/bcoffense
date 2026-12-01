@@ -160,20 +160,20 @@ function hasAmbiguousCurrentCallSheetName(templates) {
 function setCurrentCallSheetSaveTarget(template) {
   callSheetSettings.activeSavedCallSheetId = String(template?.id || "");
   callSheetSettings.activeSavedCallSheetName = String(template?.name || "").trim();
-  saveCallSheetSettings();
+  return saveCallSheetSettings();
 }
 
 function clearCurrentCallSheetSaveTarget() {
   callSheetSettings.activeSavedCallSheetId = "";
   callSheetSettings.activeSavedCallSheetName = "";
-  saveCallSheetSettings();
+  return saveCallSheetSettings();
 }
 
 function saveCurrentCallSheet() {
   try {
     // Persist the working state first; the library snapshot is an additional
     // recovery point and should never gate a coach's ordinary Save action.
-    saveCallSheet();
+    if (!retryCallSheetWrites() || !saveCallSheet()) return false;
     const templates = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []);
     if (hasAmbiguousCurrentCallSheetName(templates)) {
       showToast("⚠️ More than one saved call sheet has this name. Load the intended sheet before saving.", { type: "warning", duration: 5000 });
@@ -187,8 +187,11 @@ function saveCurrentCallSheet() {
     const replacement = buildCallSheetTemplate(name, { includePlays: true, id });
     if (existing) Object.assign(existing, replacement);
     else templates.unshift(replacement);
-    storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, templates);
-    setCurrentCallSheetSaveTarget(replacement);
+    if (!storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, templates)) {
+      showToast("Could not save the Call Sheet library copy. Your working sheet remains open.", { type: "error", duration: 6000 });
+      return false;
+    }
+    if (!setCurrentCallSheetSaveTarget(replacement)) return false;
     showToast(`💾 Saved ${name}`);
     return true;
   } catch (err) {
@@ -200,6 +203,9 @@ function saveCurrentCallSheet() {
 
 async function saveCallSheetTemplate() {
   try {
+    if (!retryCallSheetWrites()) return;
+    const originalState = JSON.stringify([callSheet, callSheetSettings, csNotes, csTargets, csCategoryOrder, [...csCollapsed], captureCallSheetDisplayState(), getCallSheetPrintOptions()]);
+    const originalGeneration = _csAuthGeneration;
     const totalPlays = getCallSheetPlayCount();
     let includePlays = true;
     if (totalPlays > 0) {
@@ -259,11 +265,21 @@ async function saveCallSheetTemplate() {
         },
       );
 
+      const currentTemplates = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []);
+      if (JSON.stringify(currentTemplates) !== JSON.stringify(templates) ||
+          originalGeneration !== _csAuthGeneration ||
+          originalState !== JSON.stringify([callSheet, callSheetSettings, csNotes, csTargets, csCategoryOrder, [...csCollapsed], captureCallSheetDisplayState(), getCallSheetPrintOptions()])) {
+        showToast("The Call Sheet or saved copies changed. Try saving again.", { type: "warning" });
+        return;
+      }
       if (choice === "option1") {
         const replacement = buildCallSheetTemplate(name, { includePlays, id: existing.id });
         Object.assign(existing, replacement);
-        storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, templates);
-        if (includePlays) setCurrentCallSheetSaveTarget(existing);
+        if (!storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, templates)) {
+          showToast("Could not update the saved Call Sheet.", { type: "error", duration: 6000 });
+          return;
+        }
+        if (includePlays && !setCurrentCallSheetSaveTarget(existing)) return;
         if (document.getElementById("csTemplateOverlay")) {
           closeTemplateModal();
           openTemplatesModal();
@@ -277,10 +293,18 @@ async function saveCallSheetTemplate() {
       }
     }
 
+    if (originalGeneration !== _csAuthGeneration ||
+        originalState !== JSON.stringify([callSheet, callSheetSettings, csNotes, csTargets, csCategoryOrder, [...csCollapsed], captureCallSheetDisplayState(), getCallSheetPrintOptions()])) {
+      showToast("The Call Sheet changed. Try saving again.", { type: "warning" });
+      return;
+    }
     const created = buildCallSheetTemplate(name, { includePlays });
     templates.unshift(created);
-    storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, templates);
-    if (includePlays) setCurrentCallSheetSaveTarget(created);
+    if (!storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, templates)) {
+      showToast("Could not save the Call Sheet copy.", { type: "error", duration: 6000 });
+      return;
+    }
+    if (includePlays && !setCurrentCallSheetSaveTarget(created)) return;
 
     if (document.getElementById("csTemplateOverlay")) {
       closeTemplateModal();
@@ -455,6 +479,13 @@ async function loadBuiltInCallSheetTemplate(templateId) {
 }
 
 async function applyCallSheetTemplate(template) {
+  if (hasUnsavedCallSheetWrites()) {
+    showToast("Save or retry the pending Call Sheet changes before loading another sheet.", { type: "error", duration: 6000 });
+    return;
+  }
+  const originalState = JSON.stringify([callSheet, callSheetSettings, csNotes, csTargets, csCategoryOrder, [...csCollapsed]]);
+  const originalGeneration = _csAuthGeneration;
+  const originalUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
   const isStructure =
     template.includePlays === false || template.templateKind === "structure";
   const preservedWristband = template.builtIn
@@ -470,7 +501,16 @@ async function applyCallSheetTemplate(template) {
       { title: "Load Template", icon: "📁", confirmText: isStructure ? "Load Structure" : "Load" },
     );
     if (!ok) return;
+    const currentState = JSON.stringify([callSheet, callSheetSettings, csNotes, csTargets, csCategoryOrder, [...csCollapsed]]);
+    const currentUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
+    const currentTemplate = template.builtIn ? template : storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []).find((item) => item.id === template.id);
+    if (originalGeneration !== _csAuthGeneration || originalUser !== currentUser || originalState !== currentState ||
+        JSON.stringify(template) !== JSON.stringify(currentTemplate) || hasUnsavedCallSheetWrites()) {
+      showToast("The Call Sheet or saved copy changed. Reopen it and try again.", { type: "warning", duration: 5000 });
+      return;
+    }
 
+    _csHoldDraftRetirement = true;
     callSheet = safeDeepClone(template.callSheet || {});
     callSheetSettings = normalizeCallSheetSettings({
       ...getDefaultCallSheetSettings(),
@@ -497,7 +537,7 @@ async function applyCallSheetTemplate(template) {
 
     if (template.displayState) {
       applyCallSheetDisplayState(template.displayState);
-      storageManager.set(
+      _csWriteWorkingRecord(
         STORAGE_KEYS.CALLSHEET_DISPLAY_OPTIONS,
         template.displayState,
       );
@@ -516,20 +556,24 @@ async function applyCallSheetTemplate(template) {
     resetCallSheetHistoryBaseline();
     saveCallSheet();
     saveCallSheetSettings();
-    storageManager.set(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
-    storageManager.set(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
-    storageManager.set(STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER, csCategoryOrder);
-    storageManager.set(STORAGE_KEYS.CALLSHEET_COLLAPSED, [...csCollapsed]);
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER, csCategoryOrder);
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_COLLAPSED, [...csCollapsed]);
+    _csHoldDraftRetirement = false;
+    if (!hasUnsavedCallSheetWrites()) retireCallSheetRecoveryDraft();
 
     renderCallSheet();
     closeTemplateModal();
-    showToast(
+    if (!hasUnsavedCallSheetWrites()) showToast(
       `📁 Loaded ${isStructure ? "structure" : "call sheet"} "${template.name}"` +
       (wristbandSynced > 0 ? ` · synced ${wristbandSynced} wristband passes` : ""),
     );
   } catch (err) {
     console.error("applyCallSheetTemplate error:", err);
     throw err;
+  } finally {
+    _csHoldDraftRetirement = false;
   }
 }
 
@@ -537,6 +581,7 @@ async function deleteTemplate(idx) {
   const templates = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []);
   const template = templates[idx];
   const name = template?.name || "template";
+  const originalGeneration = _csAuthGeneration;
   const ok = await showConfirm(`Delete "${name}"?`, {
     title: "Delete Template",
     icon: "🗑️",
@@ -545,10 +590,19 @@ async function deleteTemplate(idx) {
   });
   if (!ok) return;
 
-  templates.splice(idx, 1);
-  storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, templates);
+  const currentTemplates = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []);
+  const currentIndex = currentTemplates.findIndex((entry) => entry.id === template?.id);
+  if (originalGeneration !== _csAuthGeneration || currentIndex < 0 || JSON.stringify(currentTemplates[currentIndex]) !== JSON.stringify(template)) {
+    showToast("The saved Call Sheet changed. Reopen the list and try again.", { type: "warning" });
+    return;
+  }
+  currentTemplates.splice(currentIndex, 1);
+  if (!storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, currentTemplates)) {
+    showToast("Could not delete the saved Call Sheet.", { type: "error", duration: 6000 });
+    return;
+  }
   if (String(template?.id || "") === String(callSheetSettings.activeSavedCallSheetId || "")) {
-    clearCurrentCallSheetSaveTarget();
+    if (!clearCurrentCallSheetSaveTarget()) return;
   }
   closeTemplateModal();
   openTemplatesModal(csTemplateModalMode);

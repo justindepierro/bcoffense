@@ -45,6 +45,7 @@ const REQUIRED_SPECS = [
   "specs/35-playbook-actions-concurrency.spec.js",
   "specs/35-playbook-key-player-roster.spec.js",
   "specs/35-pending-workspace-ledger.spec.js",
+  "specs/36-callsheet-save-safety.spec.js",
 ];
 const SMOKE_BATCHES = REQUIRED_SPECS.map((spec) => [spec]);
 const WEBKIT_PROCESS_SETTLE_MS = 1_000;

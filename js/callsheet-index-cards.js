@@ -1016,7 +1016,8 @@ function printCallSheetIndexCards() { openCallSheetIndexCardPrintModal(); }
 // call identities. It deliberately never copies the full Call Sheet or its
 // plays, so loading an item cannot replace a coach's active sheet.
 function _csIndexCardLibrary() {
-  const library = storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, []);
+  const library = _csFailedWrites.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY)
+    || storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, []);
   return Array.isArray(library) ? library.filter((item) => item && typeof item === "object" && item.card && typeof item.card === "object") : [];
 }
 function _csNewIndexLibraryId() {
@@ -1067,8 +1068,7 @@ function _csSyncActiveIndexCardToLibrary() {
     savedAt: new Date().toISOString(),
     card: _csSnapshotIndexCard(active, name),
   };
-  storageManager.set(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, library);
-  return true;
+  return _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, library);
 }
 function _csIndexLibrarySummary(item) {
   const card = item?.card || {};
@@ -1109,11 +1109,21 @@ async function saveCallSheetIndexCardToLibrary() {
   const library = _csIndexCardLibrary();
   const linked = library.find((item) => String(item.id) === String(active.libraryId || "")) || null;
   const sameName = linked ? [] : library.filter((item) => String(item.name || "").trim().toLowerCase() === name.toLowerCase());
+  const originalCard = JSON.stringify(active);
+  const originalLibrary = JSON.stringify(library);
+  const originalUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
+  const originalGeneration = _csAuthGeneration;
   let replace = null;
   if (sameName.length) {
     const choice = await showChoice(`“${name}” is already in the Index Card Library.`, { title: "Save Index Card", icon: "🗃️", option1: "Update saved copy", option2: "Keep both" });
     if (!choice) return;
     replace = choice === "option1" ? sameName[0] : null;
+  }
+  if (originalGeneration !== _csAuthGeneration || _csActiveCard() !== active || JSON.stringify(active) !== originalCard ||
+      JSON.stringify(_csIndexCardLibrary()) !== originalLibrary ||
+      (typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null) !== originalUser) {
+    showToast("The Index Card or library changed. Try saving again.", { type: "warning" });
+    return;
   }
   const savedId = linked?.id || replace?.id || _csNewIndexLibraryId();
   active.name = name;
@@ -1121,8 +1131,9 @@ async function saveCallSheetIndexCardToLibrary() {
   active.libraryName = name;
   const saved = { id: savedId, name, savedAt: new Date().toISOString(), card: _csSnapshotIndexCard(active, name) };
   const next = (linked || replace) ? library.map((item) => item.id === savedId ? saved : item) : [saved, ...library];
-  storageManager.set(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, next);
+  const librarySaved = _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, next);
   _csPersistCards({ syncLibrary: false });
+  if (!librarySaved || hasUnsavedCallSheetWrites()) return;
   closeCallSheetIndexCardLibrary();
   showToast(linked ? `💾 Updated linked card “${name}”.` : `💾 Saved and linked “${name}”.`);
 }
@@ -1135,15 +1146,22 @@ function loadCallSheetIndexCardFromLibrary(id) {
   _csIndexSide = "front";
   _csPersistCards({ syncLibrary: false });
   closeCallSheetIndexCardLibrary();
-  showToast(`🗂️ Loaded and linked “${card.name}”. Future edits auto-save to this library card.`);
+  if (!hasUnsavedCallSheetWrites()) showToast(`🗂️ Loaded and linked “${card.name}”. Future edits auto-save to this library card.`);
 }
 async function deleteCallSheetIndexCardLibraryItem(id) {
   const library = _csIndexCardLibrary();
   const item = library.find((entry) => String(entry.id) === String(id));
   if (!item) return;
+  const originalGeneration = _csAuthGeneration;
   const confirmed = await showConfirm(`Delete “${item.name || "this saved card"}” from the Index Card Library? Existing Call Sheets and cards will not change.`, { title: "Delete saved card", icon: "🗑️", confirmText: "Delete" });
   if (!confirmed) return;
-  storageManager.set(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, library.filter((entry) => entry.id !== item.id));
+  const currentLibrary = _csIndexCardLibrary();
+  const current = currentLibrary.find((entry) => entry.id === item.id);
+  if (originalGeneration !== _csAuthGeneration || JSON.stringify(current) !== JSON.stringify(item)) {
+    showToast("The saved Index Card changed. Reopen the library and try again.", { type: "warning" });
+    return;
+  }
+  _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, currentLibrary.filter((entry) => entry.id !== item.id));
   _csCards().forEach((card) => {
     if (String(card?.libraryId || "") === String(item.id)) {
       delete card.libraryId;

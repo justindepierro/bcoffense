@@ -20,7 +20,7 @@ assert.match(callsheet, /activeSavedCallSheetId/, "Call Sheet settings retain th
 assert.match(templates, /function saveCurrentCallSheet\(\)/, "Call Sheet has a prompt-free current-sheet save path");
 assert.match(templates, /function getCurrentCallSheetSaveTarget/, "normal save resolves an existing sheet before creating one");
 assert.match(templates, /function setCurrentCallSheetSaveTarget\(template\)/, "all full-sheet save flows share one active-sheet identity update");
-assert.match(templates, /if \(includePlays\) setCurrentCallSheetSaveTarget\(created\)/, "saving a full sheet makes that exact saved record the next Save target");
+assert.match(templates, /if \(includePlays && !setCurrentCallSheetSaveTarget\(created\)\) return;/, "saving a full sheet makes that exact saved record the next Save target and checks the settings write");
 assert.match(templates, /clearCurrentCallSheetSaveTarget\(\)/, "deleting the active saved sheet clears its stale save identity");
 assert.doesNotMatch(templates, /renderCallSheet\(\);\s*if \(typeof updateLoadedWristbandDisplay/, "template loading relies on the shared render lifecycle instead of refreshing wristband state twice");
 assert.match(templates, /function hasAmbiguousCurrentCallSheetName/, "a duplicate display name cannot silently choose a saved Call Sheet");

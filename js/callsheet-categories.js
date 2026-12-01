@@ -28,12 +28,13 @@ function editCategoryName(categoryId) {
   input.focus();
   input.select();
 
+  let cancelled = false;
   const finishRename = () => {
+    if (cancelled) return;
     const newName = input.value.trim();
     if (newName && newName !== currentName) {
       callSheetSettings.customNames[categoryId] = newName;
-      saveCallSheetSettings();
-      showToast(`✏️ Renamed to "${newName}"`);
+      if (saveCallSheetSettings()) showToast(`✏️ Renamed to "${newName}"`);
     }
     scheduleRenderCallSheet();
   };
@@ -45,6 +46,7 @@ function editCategoryName(categoryId) {
       input.blur();
     }
     if (e.key === "Escape") {
+      cancelled = true;
       headerEl.innerHTML = originalHTML;
     }
   });
@@ -170,17 +172,19 @@ function saveNewCallSheetCategory() {
     [page]: [...(csCategoryOrder?.[page] || []), newCategory.id],
   });
 
-  saveCallSheetSettings();
-  persistCallSheetCategoryOrder();
-  saveCallSheet();
+  const settingsSaved = saveCallSheetSettings();
+  const orderSaved = persistCallSheetCategoryOrder();
+  const sheetSaved = saveCallSheet();
   closeAddCallSheetCategoryModal();
   scheduleRenderCallSheet();
-  showToast(`➕ Added ${name}`);
+  if (settingsSaved && orderSaved && sheetSaved) showToast(`➕ Added ${name}`);
 }
 
 async function deleteCustomCallSheetCategory(categoryId) {
   const cat = CALLSHEET_CATEGORIES.find((candidate) => candidate.id === categoryId);
   if (!cat?.custom) return;
+  const originalState = JSON.stringify([callSheet[categoryId], callSheetSettings, csNotes, csTargets, csCategoryOrder, [...csCollapsed]]);
+  const originalGeneration = _csAuthGeneration;
 
   const ok = await showConfirm(
     `Delete "${getCategoryDisplayName(cat)}"? Plays in this custom category will be removed from the sheet.`,
@@ -192,6 +196,11 @@ async function deleteCustomCallSheetCategory(categoryId) {
     },
   );
   if (!ok) return;
+  if (originalGeneration !== _csAuthGeneration ||
+      originalState !== JSON.stringify([callSheet[categoryId], callSheetSettings, csNotes, csTargets, csCategoryOrder, [...csCollapsed]])) {
+    showToast("The category changed. Review it before deleting.", { type: "warning" });
+    return;
+  }
 
   const customCategories = getCustomCallSheetCategoriesFromSettings();
   customCategories.front = customCategories.front.filter((item) => item.id !== categoryId);
@@ -212,10 +221,10 @@ async function deleteCustomCallSheetCategory(categoryId) {
   rebuildCallSheetCategoryRegistry();
   saveCallSheetSettings();
   persistCallSheetCategoryOrder();
-  storageManager.set(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
-  storageManager.set(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
-  storageManager.set(STORAGE_KEYS.CALLSHEET_COLLAPSED, [...csCollapsed]);
+  _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+  _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
+  _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_COLLAPSED, [...csCollapsed]);
   saveCallSheet();
   scheduleRenderCallSheet();
-  showToast("🗑️ Category deleted");
+  if (!hasUnsavedCallSheetWrites()) showToast("🗑️ Category deleted");
 }

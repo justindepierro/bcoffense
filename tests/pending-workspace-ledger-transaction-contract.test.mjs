@@ -294,6 +294,8 @@ Object.assign(publishRuntime, {
   getWorkspaceAuthContext: () => ({ teamId: "team-a" }),
   assertWorkspaceAuthContext: () => {},
   userCanPushCloudBackup: () => true,
+  canCurrentAuthUseLiveEditorDirtyState: () => true,
+  hasUnsavedCallSheetWrites: () => false,
   setCloudSyncBusy: () => {},
   buildCloudBackupPayload: async () => ({ app: "BCOffense" }),
   acquireCloudWorkspaceLease: async () => null,
@@ -316,6 +318,7 @@ Object.assign(publishRuntime, {
 const push = vm.runInContext(`
   ${section("  function normalizeWorkspaceSeasonOrigin", "  function normalizePendingWorkspaceSyncIntent")}
   ${section("  function normalizeWorkspaceTeamId", "  function getWorkspaceAuthContext")}
+  ${section("  function hasPendingCallSheetWritesForWorkspace", "  function hasLocalTeamEditInProgress")}
   ${section("  async function pushCloudBackupInternal", "  async function publishTeamWorkspace")}
   pushCloudBackupInternal
 `, publishRuntime);
@@ -366,6 +369,21 @@ await push({
   pendingWorkspaceSyncIntent: { baseRevision: "old-hash", seasonOrigin: { teamId: "team-a", seasonId: null } },
 });
 assert.equal(pushCalls.length, 2, "pre-season publishing still accepts an older recorded base");
+publishRuntime.hasUnsavedCallSheetWrites = () => true;
+await assert.rejects(push(pushOpts), (error) => error.code === "BC_CALLSHEET_UNSAVED",
+  "unsaved Call Sheet writes block a workspace publish");
+assert.equal(pushCalls.length, 2);
+publishRuntime.hasUnsavedCallSheetWrites = () => false;
+publishRuntime.reducePayloadIfNeeded = async (backup, payloadText, payloadSize) => {
+  publishRuntime.hasUnsavedCallSheetWrites = () => true;
+  return { backup, payloadText, payloadSize };
+};
+await assert.rejects(push({
+  ...pushOpts,
+  pendingWorkspaceSyncIntent: { baseRevision: "newer-hash", seasonOrigin: { teamId: "team-a", seasonId: null } },
+}), (error) => error.code === "BC_CALLSHEET_UNSAVED",
+  "a local failure during preparation is checked again before the remote write");
+assert.equal(pushCalls.length, 2);
 
 let manualPushOptions;
 const manualPublishRuntime = vm.createContext({
@@ -377,6 +395,7 @@ const manualPublishRuntime = vm.createContext({
   getWorkspaceAuthContext: () => ({ teamId: "team-a" }),
   isWorkspaceAuthContextCurrent: () => true,
   isCloudAutoPushContextActive: () => false,
+  hasPendingCallSheetWritesForWorkspace: () => false,
   rememberWorkspaceReviewForSession: () => {},
   normalizePendingWorkspaceSyncIntent: () => null,
   getResumablePendingWorkspaceSyncIntent: () => null,
@@ -705,6 +724,7 @@ function createPublishRaceHarness() {
     function activateCloudAutoPushContext() { return control.active; }
     function isCloudAutoPushContextActive() { return control.active; }
     function canAutoPushCloudBackup() { return control.active; }
+    function hasPendingCallSheetWritesForWorkspace() { return Boolean(control.callSheetUnsaved); }
     function renderCloudSyncStatus() {}
     function _cloudQueueJob() { return "cloud:auto-push"; }
     function _cloudStartJob() {}
@@ -758,6 +778,19 @@ async function waitFor(condition) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
   assert.fail("Timed out waiting for the controlled publish step.");
+}
+
+{
+  const { api, control } = createPublishRaceHarness();
+  control.callSheetUnsaved = true;
+  api.queueCloudAutoPush("playbook");
+  assert.equal(await api.flushCloudAutoPush(), false);
+  assert.equal(control.publishes.length, 0, "automatic publish waits for the Call Sheet local save");
+  control.callSheetUnsaved = false;
+  const resumed = api.flushCloudAutoPush();
+  await waitFor(() => control.publishes.length === 1);
+  control.publishes[0].resolve({ release: { revision: "saved" } });
+  assert.equal(await resumed, true, "automatic publish resumes after the local save succeeds");
 }
 
 {

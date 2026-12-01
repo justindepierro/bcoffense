@@ -1616,6 +1616,10 @@
     if (typeof flushActiveArtifactAutosavesForLifecycle === "function") {
       flushActiveArtifactAutosavesForLifecycle();
     }
+    if (typeof hasUnsavedCallSheetWrites === "function" &&
+        hasUnsavedCallSheetWrites() && !retryCallSheetWrites()) {
+      return false;
+    }
     try {
       const response = await fetch("/auth/logout", {
         method: "POST",

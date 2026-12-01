@@ -26,7 +26,7 @@ assert.match(
 );
 assert.match(
   callSheet,
-  /function saveCallSheet\(\)[\s\S]*?storageManager\.set\(STORAGE_KEYS\.CALL_SHEET, callSheet\);[\s\S]*?retireCallSheetRecoveryDraft\(\);/,
+  /function saveCallSheet\(\)[\s\S]*?if \(!_csWriteWorkingRecord\(STORAGE_KEYS\.CALL_SHEET, callSheet\)\) return false;[\s\S]*?retireCallSheetRecoveryDraft\(\);/,
   "a canonical Call Sheet save retires an older recovery draft",
 );
 assert.doesNotMatch(
@@ -36,7 +36,7 @@ assert.doesNotMatch(
 );
 assert.match(
   render,
-  /function saveCallSheetSettings\(\)[\s\S]*?storageManager\.set\(STORAGE_KEYS\.CALL_SHEET_SETTINGS, callSheetSettings\);[\s\S]*?retireCallSheetRecoveryDraft\(\);/,
+  /function saveCallSheetSettings\(\)[\s\S]*?if \(!_csWriteWorkingRecord\(STORAGE_KEYS\.CALL_SHEET_SETTINGS, callSheetSettings\)\) return false;[\s\S]*?retireCallSheetRecoveryDraft\(\);/,
   "a settings-only save cannot leave an old draft eligible to overwrite Index Card state",
 );
 

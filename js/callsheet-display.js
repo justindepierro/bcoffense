@@ -390,7 +390,10 @@ function saveDisplayPreset() {
     );
     const key = `user_${Date.now()}`;
     presets.push({ key, name, opts, savedAt: new Date().toISOString() });
-    storageManager.set(STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS, presets);
+    if (!storageManager.set(STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS, presets)) {
+      showToast("Could not save the display preset.", { type: "error", duration: 6000 });
+      return;
+    }
 
     refreshPresetDropdown();
     close();
@@ -528,7 +531,10 @@ function deleteDisplayPreset(idx) {
   );
   const name = presets[idx]?.name || "preset";
   presets.splice(idx, 1);
-  storageManager.set(STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS, presets);
+  if (!storageManager.set(STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS, presets)) {
+    showToast("Could not delete the display preset.", { type: "error", duration: 6000 });
+    return;
+  }
   refreshPresetDropdown();
   // Refresh the manage modal
   const overlay = document.getElementById("csManagePresetsOverlay");
@@ -543,7 +549,7 @@ function deleteDisplayPreset(idx) {
  * Save call sheet display option states to localStorage
  */
 function saveCallSheetDisplayOptions() {
-  storageManager.set(
+  return _csWriteWorkingRecord(
     STORAGE_KEYS.CALLSHEET_DISPLAY_OPTIONS,
     captureCallSheetDisplayState(),
   );

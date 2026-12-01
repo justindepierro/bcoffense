@@ -765,6 +765,9 @@ Rules:
   and load-error states. Avoid generic "ask coach to sync diagrams" copy.
 - Exit guards must include both local dirty flags and `hasWorkspaceSyncWork()`
   so pending or failed cloud/media/player work cannot be missed.
+- Call Sheet working-record write failures remain unsaved in memory until
+  retried. Keep the tab open; publishing and automatic workspace refresh must
+  wait, and recovery drafts must not be retired while those writes are pending.
 
 ### Undo/Redo (historyManager)
 

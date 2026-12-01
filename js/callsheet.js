@@ -208,9 +208,9 @@ function toggleCallSheetCategoryColumns(categoryId) {
   }
   if (nextMode === "single") callSheetSettings.categoryColumnModes[categoryId] = "single";
   else delete callSheetSettings.categoryColumnModes[categoryId];
-  saveCallSheetSettings();
+  const saved = saveCallSheetSettings();
   renderCallSheet();
-  showToast(nextMode === "single" ? "One-column sequence enabled" : "Left/right hash columns enabled", { type: "success" });
+  if (saved) showToast(nextMode === "single" ? "One-column sequence enabled" : "Left/right hash columns enabled", { type: "success" });
 }
 
 // Custom category ordering (array of category IDs per page)
@@ -464,7 +464,7 @@ function initCallSheet() {
     if (savedOrder) {
       csCategoryOrder = normalizeCallSheetCategoryOrder(savedOrder);
       if (JSON.stringify(savedOrder) !== JSON.stringify(csCategoryOrder)) {
-        storageManager.set(
+        _csWriteWorkingRecord(
           STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER,
           csCategoryOrder,
         );
@@ -1128,6 +1128,64 @@ function togglePlayHighlight(categoryId, hash, index) {
  * Save call sheet to localStorage
  */
 let _csUndoInProgress = false;
+const _csFailedWrites = new Map();
+let _csHoldDraftRetirement = false;
+let _csAuthGeneration = 0;
+let _csFailureToast = null;
+
+function hasUnsavedCallSheetWrites() {
+  return _csFailedWrites.size > 0;
+}
+
+function _csWriteWorkingRecord(key, value) {
+  let saved = false;
+  try {
+    saved = storageManager.set(key, value) === true;
+  } catch (error) {
+    console.error(`Call Sheet write failed for ${key}:`, error);
+  }
+  if (saved) {
+    _csFailedWrites.delete(key);
+    if (!hasUnsavedCallSheetWrites() && _csFailureToast) {
+      _csFailureToast.remove();
+      _csFailureToast = null;
+    }
+  } else {
+    _csFailedWrites.set(key, safeDeepClone(value));
+  }
+  if (typeof updateSaveStatus === "function") {
+    updateSaveStatus(hasUnsavedCallSheetWrites() ? "unsaved" : "saved", "callsheet");
+  }
+  if (!saved) {
+    _csFailureToast = showToast("Call Sheet changes could not be saved. Keep this page open and retry.", {
+      type: "error", persistent: true, actionLabel: "Retry", action: retryCallSheetWrites,
+    });
+  }
+  return saved;
+}
+
+function retryCallSheetWrites() {
+  if (!hasUnsavedCallSheetWrites()) return true;
+  for (const [key, value] of [..._csFailedWrites]) {
+    if (key === STORAGE_KEYS.CALL_SHEET) saveCallSheet();
+    else if (key === STORAGE_KEYS.CALL_SHEET_SETTINGS) saveCallSheetSettings();
+    else _csWriteWorkingRecord(key, value);
+  }
+  if (!hasUnsavedCallSheetWrites()) {
+    retireCallSheetRecoveryDraft();
+    return true;
+  }
+  return false;
+}
+
+window.addEventListener("bc-auth-context-changed", () => {
+  _csAuthGeneration += 1;
+  if (_csFailedWrites.size) {
+    console.warn("Account change interrupted unsaved Call Sheet writes.");
+    showToast("Account change interrupted unsaved Call Sheet changes. Keep the previous workspace open for review.", { type: "error", persistent: true });
+    _csFailedWrites.clear();
+  }
+});
 
 function resetCallSheetHistoryBaseline() {
   callSheetHistoryBaseline = safeDeepClone(callSheet);
@@ -1157,9 +1215,8 @@ function saveCallSheetState() {
 
 function saveCallSheet() {
   saveCallSheetState();
-  storageManager.set(STORAGE_KEYS.CALL_SHEET, callSheet);
-  if (typeof updateSaveStatus === "function") updateSaveStatus("saved");
-  retireCallSheetRecoveryDraft();
+  if (!_csWriteWorkingRecord(STORAGE_KEYS.CALL_SHEET, callSheet)) return false;
+  if (!hasUnsavedCallSheetWrites() && !_csHoldDraftRetirement) retireCallSheetRecoveryDraft();
   // Persist constraints snapshot alongside call sheet
   if (typeof saveConstraintsSnapshot === "function") saveConstraintsSnapshot();
   // Record artifact modified timestamp (#38)
@@ -1168,6 +1225,7 @@ function saveCallSheet() {
   if (typeof refreshCallSheetGamePlanDrawer === "function") {
     refreshCallSheetGamePlanDrawer();
   }
+  return true;
 }
 
 function getCallSheetPlayCoverageValues(play) {
@@ -1189,9 +1247,7 @@ function undoCallSheet() {
     callSheet = prev;
     callSheetHistoryBaseline = safeDeepClone(callSheet);
     callSheetHistoryBaselineJson = JSON.stringify(callSheetHistoryBaseline);
-    storageManager.set(STORAGE_KEYS.CALL_SHEET, callSheet);
-    retireCallSheetRecoveryDraft();
-    if (typeof saveConstraintsSnapshot === "function") saveConstraintsSnapshot();
+    saveCallSheet();
     renderCallSheet();
     _csUndoInProgress = false;
   }
@@ -1204,9 +1260,7 @@ function redoCallSheet() {
     callSheet = next;
     callSheetHistoryBaseline = safeDeepClone(callSheet);
     callSheetHistoryBaselineJson = JSON.stringify(callSheetHistoryBaseline);
-    storageManager.set(STORAGE_KEYS.CALL_SHEET, callSheet);
-    retireCallSheetRecoveryDraft();
-    if (typeof saveConstraintsSnapshot === "function") saveConstraintsSnapshot();
+    saveCallSheet();
     renderCallSheet();
     _csUndoInProgress = false;
   }
@@ -1230,9 +1284,9 @@ async function clearCallSheet() {
     callSheet[cat.id] = { left: [], right: [] };
   });
   renderCallSheet();
-  saveCallSheet();
+  const saved = saveCallSheet();
 
-  showUndoToast("🗑️ Call sheet cleared", () => {
+  if (saved) showUndoToast("🗑️ Call sheet cleared", () => {
     Object.assign(callSheet, snapshot);
     renderCallSheet();
     saveCallSheet();
@@ -1450,13 +1504,13 @@ function toggleCategoryCollapse(categoryId) {
   } else {
     csCollapsed.add(categoryId);
   }
-  storageManager.set(STORAGE_KEYS.CALLSHEET_COLLAPSED, [...csCollapsed]);
+  _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_COLLAPSED, [...csCollapsed]);
   renderCallSheet();
 }
 
 function expandAllCategories() {
   csCollapsed.clear();
-  storageManager.set(STORAGE_KEYS.CALLSHEET_COLLAPSED, []);
+  _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_COLLAPSED, []);
   renderCallSheet();
 }
 
@@ -1464,7 +1518,7 @@ function collapseAllCategories() {
   const page = callSheetSettings.currentPage;
   const cats = getCallSheetCategoriesForPage(page);
   cats.forEach((c) => csCollapsed.add(c.id));
-  storageManager.set(STORAGE_KEYS.CALLSHEET_COLLAPSED, [...csCollapsed]);
+  _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_COLLAPSED, [...csCollapsed]);
   renderCallSheet();
 }
 
@@ -2005,7 +2059,10 @@ async function finalizeWeek() {
   });
   // Keep last 10 snapshots
   while (snaps.length > 10) snaps.shift();
-  storageManager.set(STORAGE_KEYS.CALLSHEET_SNAPSHOTS, snaps);
+  if (!storageManager.set(STORAGE_KEYS.CALLSHEET_SNAPSHOTS, snaps)) {
+    showToast("Could not save the game-day snapshot.", { type: "error", duration: 6000 });
+    return;
+  }
 
   showToast(`📸 Snapshot saved: ${snapName}`, { duration: 4000, type: "success" });
   updateCSSourceBar();

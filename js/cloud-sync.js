@@ -1249,6 +1249,13 @@
         timestamp: Date.now(),
       });
     }
+    if (canUseLiveEditorDirtyState && typeof hasUnsavedCallSheetWrites === "function" && hasUnsavedCallSheetWrites()) {
+      risks.push({
+        label: "Unsaved call sheet",
+        detail: "Call Sheet changes have not been saved on this device.",
+        timestamp: Date.now(),
+      });
+    }
     if (typeof window.hasWorkspaceSyncWork === "function" && window.hasWorkspaceSyncWork()) {
       risks.push({
         label: "Pending workspace work",
@@ -3063,6 +3070,7 @@
     if (!userCanPushCloudBackup()) {
       throw new Error("Coach access is required to save the team workspace.");
     }
+    assertCallSheetWritesSaved();
 
     let workspaceLease = null;
     try {
@@ -3127,6 +3135,7 @@
       ));
       assertReady();
       assertWorkspaceAuthContext(authContext);
+      assertCallSheetWritesSaved();
 
       if (!silent) updateCloudSyncModalStatus("Publishing team workspace...", "info");
       const knownRevision = remoteBeforePush?.revision || getCloudSyncSettings().lastWorkspaceRevision || "";
@@ -3266,6 +3275,13 @@
     const authContext = opts.authContext || getWorkspaceAuthContext();
     if (!authContext || !isWorkspaceAuthContextCurrent(authContext)) {
       return { authContextChanged: true, committed: false };
+    }
+    if (hasPendingCallSheetWritesForWorkspace()) {
+      const error = new Error("Call Sheet changes are not saved on this device. Retry the local save before publishing.");
+      error.code = "BC_CALLSHEET_UNSAVED";
+      if (throwOnError) throw error;
+      showToast(error.message, { type: "error", duration: 6000 });
+      return null;
     }
     if (isCloudAutoPushContextActive(authContext) && cloudAutoPushSeasonConflict) {
       const error = workspaceReviewRequiredError();
@@ -3488,7 +3504,7 @@
       // the transient network issue itself.
       if (!opts.auto) {
         _cloudFailJob(publishJobKey, err, {
-          label: workspaceConflictNeedsReview(err)
+          label: err?.code === "BC_CALLSHEET_UNSAVED" ? "Call Sheet changes are not saved" : workspaceConflictNeedsReview(err)
             ? "Workspace conflict — local work needs review"
             : "Publish needs attention — saved on this device",
           retry: workspaceConflictNeedsReview(err)
@@ -4414,6 +4430,10 @@
       renderCloudSyncStatus();
       return false;
     }
+    if (hasPendingCallSheetWritesForWorkspace()) {
+      scheduleCloudAutoPushTimer(CLOUD_AUTO_PUSH_RETRY_MS, context);
+      return false;
+    }
     // Another tab on the same shared device can advance this team's durable
     // generation while this tab is idle. Rehydrate through the transactional
     // ledger on every attempt so a retry/rebase uses the current full key set
@@ -4561,11 +4581,19 @@
       }
 
       const leaseBusy = err?.code === "BC_WORKSPACE_LEASE_BUSY";
+      const callSheetUnsaved = err?.code === "BC_CALLSHEET_UNSAVED";
       const serviceUnavailable = Number(err?.status) === 503;
       cloudAutoPushPending = true;
-      cloudAutoPushLastError = leaseBusy ? "" : (err.message || "Unknown error");
-      if (!leaseBusy) cloudAutoPushRetryCount += 1;
-      if (leaseBusy) {
+      cloudAutoPushLastError = leaseBusy || callSheetUnsaved ? "" : (err.message || "Unknown error");
+      if (!leaseBusy && !callSheetUnsaved) cloudAutoPushRetryCount += 1;
+      if (callSheetUnsaved) {
+        _cloudQueueJob("cloud", "auto-push", {
+          queuedLabel: "Waiting for Call Sheet local save",
+          runningLabel: "Publishing team update...",
+          errorLabel: "Call Sheet changes are not saved",
+        });
+        scheduleCloudAutoPushTimer(CLOUD_AUTO_PUSH_RETRY_MS, context);
+      } else if (leaseBusy) {
         cloudAutoPushFirstQueuedAt = Date.now();
         _cloudQueueJob("cloud", "auto-push", {
           queuedLabel: "Another tab is finishing the team update",
@@ -4679,12 +4707,25 @@
     return !workspaceTeamId || Boolean(currentTeamId && workspaceTeamId === currentTeamId);
   }
 
+  function hasPendingCallSheetWritesForWorkspace() {
+    return canCurrentAuthUseLiveEditorDirtyState() &&
+      typeof hasUnsavedCallSheetWrites === "function" && hasUnsavedCallSheetWrites();
+  }
+
+  function assertCallSheetWritesSaved() {
+    if (!hasPendingCallSheetWritesForWorkspace()) return;
+    const error = new Error("Call Sheet changes are not saved on this device. Retry the local save before publishing.");
+    error.code = "BC_CALLSHEET_UNSAVED";
+    throw error;
+  }
+
   function hasLocalTeamEditInProgress() {
     const canUseLiveEditorDirtyState = canCurrentAuthUseLiveEditorDirtyState();
     return Boolean(
       hasCloudAutoPushWork() ||
       (canUseLiveEditorDirtyState && typeof scriptDirty !== "undefined" && scriptDirty) ||
-      (canUseLiveEditorDirtyState && typeof wristbandDirty !== "undefined" && wristbandDirty)
+      (canUseLiveEditorDirtyState && typeof wristbandDirty !== "undefined" && wristbandDirty) ||
+      hasPendingCallSheetWritesForWorkspace()
     );
   }
 

@@ -615,7 +615,8 @@ window.addEventListener("beforeunload", (e) => {
   const cleanupPending =
     typeof hasUnsavedPlaybookCleanup === "function" && hasUnsavedPlaybookCleanup();
   const blockedWorkspaceWrites = window.workspaceTabCoordinator.hasBlockedWorkspaceWrites();
-  if (scriptDirty || wristbandDirty || workspaceSyncPending || cleanupPending || blockedWorkspaceWrites) {
+  const callSheetPending = typeof hasUnsavedCallSheetWrites === "function" && hasUnsavedCallSheetWrites();
+  if (scriptDirty || wristbandDirty || workspaceSyncPending || callSheetPending || cleanupPending || blockedWorkspaceWrites) {
     e.preventDefault();
     e.returnValue = "";
   }

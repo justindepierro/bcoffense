@@ -23,10 +23,11 @@ function toggleScoutingOverlay() {
     return;
   }
   csScoutingOverlayOn = !csScoutingOverlayOn;
-  storageManager.set(STORAGE_KEYS.CS_SCOUTING_OVERLAY, csScoutingOverlayOn);
+  const saved = _csWriteWorkingRecord(STORAGE_KEYS.CS_SCOUTING_OVERLAY, csScoutingOverlayOn);
   const btn = document.getElementById("csScoutingToggle");
   if (btn) btn.classList.toggle("cs-scouting-active", csScoutingOverlayOn);
   renderCallSheet();
+  if (!saved) return;
   if (csScoutingOverlayOn) {
     showToast(`🎯 Scouting overlay ON — showing ${opp.name} tendencies`);
   } else {

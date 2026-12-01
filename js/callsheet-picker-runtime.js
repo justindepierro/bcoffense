@@ -650,7 +650,7 @@ function loadWristbandToCallSheet() {
   updateLoadedWristbandDisplay();
 
   closeLoadWristbandModal();
-  showToast(
+  if (!hasUnsavedCallSheetWrites()) showToast(
     `📋 Loaded "${wristbandData.title}" (${wristbandPlays.length} plays)` +
     (syncedCount > 0 ? ` · synced ${syncedCount} passing plays` : ""),
   );
@@ -707,7 +707,7 @@ function clearLoadedWristband() {
   saveCallSheetSettings();
   refreshWristbandNumbers();
   updateLoadedWristbandDisplay();
-  showToast("🗑️ Wristband unloaded");
+  if (!hasUnsavedCallSheetWrites()) showToast("🗑️ Wristband unloaded");
 }
 
 function removeCallSheetPlay(categoryId, hash, index) {
@@ -929,7 +929,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (stored === true && qaBtn) toggleCollapsiblePanel(qaBtn);
     if (qaBtn) {
       const obs = new MutationObserver(() => {
-        storageManager.set(
+        _csWriteWorkingRecord(
           STORAGE_KEYS.CALLSHEET_QUICK_ACTIONS_OPEN,
           qaBtn.getAttribute("aria-expanded") === "true",
         );

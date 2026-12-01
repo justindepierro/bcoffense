@@ -1354,11 +1354,12 @@ document.addEventListener("keydown", (e) => {
 const localArtifactSaveStates = {
   script: "idle",
   wristband: "idle",
+  callsheet: "idle",
   generic: "idle",
 };
 
 function getLocalArtifactSaveSource(source = "generic") {
-  return source === "script" || source === "wristband" ? source : "generic";
+  return ["script", "wristband", "callsheet"].includes(source) ? source : "generic";
 }
 
 function getAggregateLocalSaveState() {
