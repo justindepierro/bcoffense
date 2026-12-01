@@ -160,7 +160,26 @@ function openCategoryMenu(event, categoryId) {
     </button>
   `;
 
-  showContextMenu(event, menu);
+  const keyboardActivation = event.detail === 0;
+  const trigger = event.target.closest('[data-action="openCategoryMenu"]');
+  if (keyboardActivation && trigger) {
+    const rect = trigger.getBoundingClientRect();
+    showContextMenu({
+      preventDefault: () => event.preventDefault(),
+      clientX: rect.left,
+      clientY: rect.bottom,
+    }, menu);
+    requestAnimationFrame(() => menu.querySelector("button")?.focus());
+    menu.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      menu.remove();
+      trigger.focus({ preventScroll: true });
+    });
+  } else {
+    showContextMenu(event, menu);
+  }
 }
 
 function removeCallSheetBlankRows(categoryId) {

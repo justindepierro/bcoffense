@@ -1499,6 +1499,8 @@ function swapPlayHash(categoryId, fromHash, index) {
 // ============ Collapse / Expand ============
 
 function toggleCategoryCollapse(categoryId) {
+  const focusedToggle = document.activeElement?.dataset.action === "toggleCategoryCollapse"
+    && document.activeElement.dataset.arg === categoryId;
   if (csCollapsed.has(categoryId)) {
     csCollapsed.delete(categoryId);
   } else {
@@ -1506,6 +1508,11 @@ function toggleCategoryCollapse(categoryId) {
   }
   _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_COLLAPSED, [...csCollapsed]);
   renderCallSheet();
+  if (focusedToggle) {
+    const toggle = [...document.querySelectorAll('[data-action="toggleCategoryCollapse"]')]
+      .find((element) => element.dataset.arg === categoryId);
+    toggle?.focus({ preventScroll: true });
+  }
 }
 
 function expandAllCategories() {

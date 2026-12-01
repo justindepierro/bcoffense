@@ -7,6 +7,34 @@ test.beforeEach(async ({ page }) => {
   await goToTab(page, "callsheet");
 });
 
+test("category actions work with a keyboard and preserve collapse state", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Desktop category grid.");
+  const category = page.locator('.callsheet-category[data-category="2nd-medium"]');
+  const collapse = category.locator('[data-action="toggleCategoryCollapse"]');
+  await collapse.focus();
+  await page.keyboard.press("Enter");
+  await expect(collapse).toHaveAttribute("aria-expanded", "false");
+  await expect(collapse).toBeFocused();
+  await page.reload();
+  await goToTab(page, "callsheet");
+  await expect(collapse).toHaveAttribute("aria-expanded", "false");
+  await collapse.focus();
+  await page.keyboard.press("Space");
+  await expect(collapse).toHaveAttribute("aria-expanded", "true");
+
+  const menu = category.locator('[data-action="openCategoryMenu"]');
+  await menu.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".cs-context-menu button").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cs-context-menu")).toHaveCount(0);
+  await expect(menu).toBeFocused();
+
+  await category.locator('[data-action="openCallSheetPlayPicker"][data-hash="left"]').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#callSheetPickerOverlay")).toBeVisible();
+});
+
 test("failed sheet and settings writes retain recovery and retry the latest edits", async ({ page }) => {
   const result = await page.evaluate(() => {
     const originalSet = storageManager.set;

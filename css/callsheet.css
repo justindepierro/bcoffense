@@ -567,13 +567,19 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
 /* Footer row holding +Add and +blank buttons */
 .cs-col-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   margin-top: 2px;
 }
 .cs-col-footer .callsheet-dropzone {
-  flex: 1;
+  flex: 1 1 auto;
   margin-top: 0;
+  border-style: solid;
+  background: transparent;
+  color: var(--color-primary);
+  font-family: inherit;
+  font-weight: 600;
 }
 .cs-add-blank-btn,
 .cs-add-divider-btn {
@@ -754,16 +760,24 @@ body.shell-phone #callsheet .cs-toggle {
   min-height: 44px;
 }
 
-/* The compact page toggle has two short, known labels. Let them use the full
-   half-width instead of wrapping character-by-character on narrow phones. */
+body.shell-phone #callsheet .cs-toggle-group.page-toggle {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
 body.shell-phone #callsheet .cs-toggle-group.page-toggle .cs-toggle {
+  flex: 1 1 0;
   min-width: 0;
-  width: 50%;
+  width: auto;
   padding-inline: 4px;
   white-space: nowrap;
   overflow: hidden;
   overflow-wrap: normal;
   text-overflow: ellipsis;
+}
+
+body.shell-phone #callsheet .cs-toolbar-right .btn {
+  flex: 1 1 auto;
 }
 
 body.shell-phone #callsheet .orientation-toggle {
@@ -2676,9 +2690,23 @@ body.shell-phone #callsheet .cs-empty-cat {
 }
 .cs-cat-header .header-text {
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+.cs-cat-header :is(.cs-collapse-btn, .cs-sort-btn, .cs-cat-menu-btn) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  opacity: 0.9;
+}
+@media (min-width: 821px) {
+  body.shell-desktop #callsheet .cs-cat-header :is(.cs-collapse-btn, .cs-sort-btn, .cs-cat-menu-btn) {
+    min-width: 28px;
+    min-height: 28px;
+  }
 }
 .cs-cat-menu-btn {
   display: inline-flex;
@@ -3669,7 +3697,7 @@ body.shell-phone #callsheet .cs-empty-cat {
   justify-content: center;
   min-height: 56px;
   padding: 10px 8px;
-  border: 2px dashed var(--color-border);
+  border: 1px dashed var(--color-border);
   border-radius: var(--radius-md);
   color: var(--color-text-placeholder);
   font-size: var(--font-size-sm);
@@ -4957,22 +4985,19 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
 
   #callsheet .cs-toolbar-left,
   #callsheet .cs-toolbar-right {
+    display: flex;
+    flex-wrap: wrap;
     width: 100%;
     margin-left: 0;
-    justify-content: stretch;
-    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-  }
-
-  #callsheet .cs-title {
-    grid-column: 1 / -1;
+    justify-content: flex-start;
   }
 
   #callsheet .cs-toggle-group {
-    width: 100%;
+    width: auto;
   }
 
   #callsheet .cs-toggle {
-    flex: 1 1 0;
+    flex: 1 0 auto;
   }
 
   #callsheet .cs-toolbar-divider {

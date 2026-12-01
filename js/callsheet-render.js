@@ -1224,7 +1224,7 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
   }
   const sortBtn =
     playCount > 1
-      ? `<span class="cs-sort-btn" title="Sort plays" data-action="openCsSortModal" data-arg="${cat.id}">⇅</span>`
+      ? `<button type="button" class="cs-sort-btn" title="Sort plays" aria-label="Sort plays in ${escapeHtml(displayName)}" data-action="openCsSortModal" data-arg="${cat.id}">⇅</button>`
       : "";
   const collapseIcon = isCollapsed ? "▶" : "▼";
 
@@ -1234,13 +1234,13 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
         <div class="category-header cs-cat-header" style="background: ${headerColor}; color: ${textColor};"
           role="heading" aria-level="3">
         <span class="cs-cat-drag-handle" draggable="true" data-drag="catDrag" data-cat="${cat.id}" title="Drag category to reorder" aria-label="Drag ${escapeHtml(displayName)} category to reorder">⠿</span>
-        <span class="cs-collapse-btn" data-action="toggleCategoryCollapse" data-arg="${cat.id}" title="Collapse/Expand" aria-expanded="${!isCollapsed}">${collapseIcon}</span>
+        <button type="button" class="cs-collapse-btn" data-action="toggleCategoryCollapse" data-arg="${cat.id}" title="Collapse/Expand" aria-label="${isCollapsed ? "Expand" : "Collapse"} ${escapeHtml(displayName)}" aria-expanded="${!isCollapsed}">${collapseIcon}</button>
         <span class="header-text" data-dblaction="editCategoryName" data-cat="${cat.id}">${escapeHtml(displayName)}</span>
         ${countDisplay}
         ${sortBtn}
         <button type="button" class="cs-column-mode-btn" data-action="toggleCallSheetCategoryColumns" data-arg="${cat.id}" title="${columnMode === "single" ? "Use left/right hash columns" : "Use one full-width sequence column"}">${columnMode === "single" ? "▤" : "▥"}</button>
         ${isPlayerSpecific ? '<span class="edit-hint" title="Double-click to rename">✏️</span>' : ""}
-        <span class="cs-cat-menu-btn" data-action="openCategoryMenu" data-arg="${cat.id}" title="Category options">⋯</span>
+        <button type="button" class="cs-cat-menu-btn" data-action="openCategoryMenu" data-arg="${cat.id}" title="Category options" aria-label="${escapeHtml(displayName)} category options">⋯</button>
         ${csScoutingOverlayOn ? `<button class="cs-suggest-btn" data-action="openSmartSuggestionsModal" data-arg="${cat.id}" title="Smart play suggestions">💡</button>` : ""}
       </div>`;
 
@@ -1279,7 +1279,7 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
       html += `<div class="cs-empty-cat">Drop plays here</div>`;
     }
     html += `<div class="cs-col-footer">
-      <div class="callsheet-dropzone" data-action="openCallSheetPlayPicker" data-cat="${cat.id}" data-hash="left" role="button" aria-label="Add play to left hash">+ Add</div>
+      <button type="button" class="callsheet-dropzone" data-action="openCallSheetPlayPicker" data-cat="${cat.id}" data-hash="left" aria-label="Add play to left hash">+ Add</button>
       <button class="cs-add-blank-btn" data-action="addCsBlankRow" data-arg="${cat.id}:left" title="Insert blank spacer row" aria-label="Add blank spacer row">+ blank</button>
       <button class="cs-add-divider-btn" data-action="addCsDivider" data-arg="${cat.id}:left" title="Insert labeled divider row" aria-label="Add labeled divider row">+ divider</button>
     </div>`;
@@ -1302,7 +1302,7 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
       html += `<div class="cs-empty-cat">Drop plays here</div>`;
     }
     html += `<div class="cs-col-footer">
-      <div class="callsheet-dropzone" data-action="openCallSheetPlayPicker" data-cat="${cat.id}" data-hash="right" role="button" aria-label="Add play to right hash">+ Add</div>
+      <button type="button" class="callsheet-dropzone" data-action="openCallSheetPlayPicker" data-cat="${cat.id}" data-hash="right" aria-label="Add play to right hash">+ Add</button>
       <button class="cs-add-blank-btn" data-action="addCsBlankRow" data-arg="${cat.id}:right" title="Insert blank spacer row" aria-label="Add blank spacer row">+ blank</button>
       <button class="cs-add-divider-btn" data-action="addCsDivider" data-arg="${cat.id}:right" title="Insert labeled divider row" aria-label="Add labeled divider row">+ divider</button>
     </div>`;

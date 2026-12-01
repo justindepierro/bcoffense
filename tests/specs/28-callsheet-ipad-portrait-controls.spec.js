@@ -134,9 +134,59 @@ test.describe("Call Sheet iPad portrait control geometry", () => {
     await openCallSheetAt(page, { width: 1024, height: 768 });
     const state = await getCallSheetControlGeometry(page);
 
+    expect(state.intersections).toEqual([]);
+    for (const control of state.controls) {
+      expect(control.visible, control.id).toBe(true);
+      expect(control.scrollWidth, `${control.id} label fits`).toBeLessThanOrEqual(control.clientWidth);
+    }
     expect(state.drawerVisible, "landscape retains the existing pull-tab").toBe(true);
     expect(state.drawerFinalizeArea, "landscape pull-tab stays clear of Finalize").toBe(0);
     expect(state.finalizeReceivesHit, "Finalize receives its center hit").toBe(true);
+    await assertNoHorizontalOverflow(page);
+  });
+
+  test("desktop page controls remain readable in sheet and card modes", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "chromium-desktop", "Desktop geometry regression.");
+
+    await openCallSheetAt(page, { width: 1024, height: 768 });
+    for (const width of [1024, 1280, 1600]) {
+      await page.setViewportSize({ width, height: 768 });
+      for (const id of ["callsheetFrontBtn", "callsheetIndexCardsBtn"]) {
+        await page.locator(`#${id}`).click();
+        const state = await getCallSheetControlGeometry(page);
+        expect(state.intersections, `${width}px ${id}`).toEqual([]);
+        const visibleControls = id === "callsheetIndexCardsBtn" ? state.controls.slice(0, 4) : state.controls;
+        for (const control of visibleControls) {
+          expect(control.visible, control.id).toBe(true);
+          expect(control.scrollWidth, `${width}px ${control.id} label fits`).toBeLessThanOrEqual(control.clientWidth);
+        }
+      }
+    }
+  });
+
+  test("phone exposes all four page choices without clipping", async ({ page }, testInfo) => {
+    test.skip(!["iphone", "phone-narrow"].includes(testInfo.project.name), "Phone geometry regression.");
+
+    await login(page, { role: "coach", username: "coach" });
+    await dismissFirstUse(page);
+    await goToTab(page, "callsheet");
+    const buttons = page.locator(".page-toggle .cs-toggle");
+    for (let i = 0; i < 4; i += 1) {
+      const button = buttons.nth(i);
+      await expect(button).toBeVisible();
+      const geometry = await button.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const parent = element.parentElement.getBoundingClientRect();
+        return { width: box.width, height: box.height, left: box.left, right: box.right, parentLeft: parent.left, parentRight: parent.right, client: element.clientWidth, scroll: element.scrollWidth };
+      });
+      expect(geometry.width).toBeGreaterThanOrEqual(44);
+      expect(geometry.height).toBeGreaterThanOrEqual(44);
+      expect(geometry.left).toBeGreaterThanOrEqual(geometry.parentLeft);
+      expect(geometry.right).toBeLessThanOrEqual(geometry.parentRight);
+      expect(geometry.scroll).toBeLessThanOrEqual(geometry.client);
+      await button.click();
+      await expect(button).toHaveAttribute("aria-pressed", "true");
+    }
     await assertNoHorizontalOverflow(page);
   });
 });
