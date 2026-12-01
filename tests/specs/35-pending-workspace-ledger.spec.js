@@ -1872,7 +1872,7 @@ test.describe("pending workspace sync ledger", () => {
     }
   });
 
-  for (const outcome of ["success", "lost-response", "interrupted", "concurrent-edit", "stale-head", "journal-failure", "receipt-failure", "auto-success", "auto-concurrent-edit"]) {
+  for (const outcome of ["success", "lost-response", "interrupted", "interrupted-other-team", "concurrent-edit", "stale-head", "journal-failure", "receipt-failure", "auto-success", "auto-concurrent-edit"]) {
     test(`recovery publish ${outcome} protects its durable receipt`, async ({ page }) => {
       const source = readFileSync(join(__dirname, "../../js/cloud-sync.js"), "utf8");
       const anchor = "  window.openCloudSyncModal = openCloudSyncModal;";
@@ -1889,7 +1889,7 @@ test.describe("pending workspace sync ledger", () => {
           window.testRequests++;
           window.testAttemptAtRequest = await storageManager.getPendingWorkspaceSyncLedger(window.testTeam);
           if (window.testOutcome === "lost-response") throw new Error("response lost");
-          if (window.testOutcome === "interrupted") return new Promise(() => {});
+          if (window.testOutcome.startsWith("interrupted")) return new Promise(() => {});
           if (window.testOutcome.endsWith("concurrent-edit")) {
             await storageManager.mutatePendingWorkspaceSyncLedger(window.testTeam, (current) => ({
               ...current, generation: current.generation + 1, keys: [...current.keys, "savedScripts"],
@@ -1972,8 +1972,13 @@ test.describe("pending workspace sync ledger", () => {
         await page.waitForFunction(() => window.testAttemptAtRequest);
         const attempted = await page.evaluate(() => window.testAttemptAtRequest);
         expect(attempted.recoveryAttemptId).toMatch(/^[a-f0-9]{32}$/);
-        if (outcome === "interrupted") {
+        if (outcome.startsWith("interrupted")) {
           await setup();
+          if (outcome === "interrupted-other-team") {
+            await page.evaluate(() => storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
+              workspaceTeamId: "another-team",
+            }));
+          }
           const result = await page.evaluate(async () => {
             const code = await publishTeamWorkspace({ silent: true, throwOnError: true })
               .then(() => "success", (error) => error.code);
