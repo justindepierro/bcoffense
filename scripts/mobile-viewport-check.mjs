@@ -227,6 +227,11 @@ function serveStatic(port) {
       }));
       return;
     }
+    if (parsed.pathname.startsWith("/api/plays/") && parsed.pathname.endsWith("/like")) {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: true, liked: false, count: 0 }));
+      return;
+    }
     if (parsed.pathname === "/api/threads/batch-counts") {
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({ ok: true, counts: {} }));
