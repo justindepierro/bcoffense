@@ -6,6 +6,7 @@ let _playEditorSaving = false;
 let _playEditorPreparingMedia = false;
 let _playEditorMediaGeneration = 0;
 let _playEditorBaseSnapshot = null;
+let _playEditorBaseSession = null;
 let _playEditorFormSnapshot = null;
 let _playEditorOpponent = "";
 
@@ -850,19 +851,22 @@ function _buildPlayEditorLineupSection(play) {
 
 function openPlayEditor(filteredIdx) {
   if (_playEditorSaving || _playEditorWaitForMedia()) return;
+  const play = filteredPlays[filteredIdx];
+  if (!play) return;
+  const masterIndex = _resolvePlayEditorMasterIndex(play);
+  if (masterIndex < 0) {
+    showToast("This play is no longer in the playbook. Refresh the list before editing.", { type: "warning", duration: 7000 });
+    return;
+  }
   _resetPendingPlayEditorMedia();
   _pendingPlayEditorPersonnelVariants = null;
   _editingPersonnelVariantId = "base";
-  const play = filteredPlays[filteredIdx];
-  if (!play) return;
   _resetPlayEditorNavigation();
   _editingFilteredIdx = filteredIdx;
-  _editingMasterIdx = plays.indexOf(play);
-  if (_editingMasterIdx < 0) {
-    _editingMasterIdx = plays.findIndex((candidate) => samePlayRef(candidate, play));
-  }
+  _editingMasterIdx = masterIndex;
   _playEditorBaseSnapshot = JSON.stringify(plays);
-  _populateEditorForm(play, false);
+  _playEditorBaseSession = _pbPlaybookWriteSession();
+  _populateEditorForm(plays[masterIndex], false);
 }
 
 async function _playEditorCheckFirstSeason() {
@@ -889,6 +893,7 @@ async function addNewPlay() {
   _editingFilteredIdx = -1;
   _resetPlayEditorNavigation();
   _playEditorBaseSnapshot = JSON.stringify(plays);
+  _playEditorBaseSession = _pbPlaybookWriteSession();
   const blank = {};
   _EDITOR_SECTIONS.forEach((section) =>
     section.fields.forEach((field) => {
@@ -1129,7 +1134,7 @@ function _populateEditorForm(play, isNew) {
       id: "playEditorOverlay",
       scrollElement: body || overlay,
       blocking: true,
-      onEscape: () => closePlayEditor(),
+      onEscape: () => requestClosePlayEditor(),
     });
   }
 
@@ -1379,7 +1384,10 @@ async function _savePlayEditor(opts = {}) {
   }
 
   const expectedJson = _playEditorBaseSnapshot;
-  if (typeof expectedJson !== "string" || JSON.stringify(plays) !== expectedJson) {
+  const session = _playEditorBaseSession;
+  const baseRefs = plays.slice();
+  if (typeof expectedJson !== "string" || JSON.stringify(plays) !== expectedJson ||
+      _pbPlaybookWriteSession() !== session) {
     _playEditorConflictNotice();
     return false;
   }
@@ -1479,8 +1487,9 @@ async function _savePlayEditor(opts = {}) {
   }
 
   if (!await _persistPlayEditorPlaybook(candidate, expectedJson)) return false;
-  if (JSON.stringify(plays) !== expectedJson) {
-    showToast("The play was saved, but local playbook changes occurred during the save. Keep this editor open and review them.", {
+  if (JSON.stringify(plays) !== expectedJson || _pbPlaybookWriteSession() !== session ||
+      plays.length !== baseRefs.length || plays.some((play, index) => play !== baseRefs[index])) {
+    showToast("The play was saved, but local playbook changes occurred during the save or the session changed. Keep this editor open and review them.", {
       type: "warning", duration: 10000,
     });
     return false;
@@ -1496,6 +1505,7 @@ async function _savePlayEditor(opts = {}) {
   _editingMasterIdx = savedIndex;
   _playEditorBaseSnapshot = JSON.stringify(plays);
   const savedPlay = plays[savedIndex];
+  _pendingPlayEditorPersonnelVariants = null;
   const gamePlanSaveConfirmed = !savedPlay || _syncGamePlanCheckbox(savedPlay, gamePlanChecked);
   if (!wasNew && savedPlay && typeof refreshLinkedScriptPlaysFromPlaybook === "function") {
     refreshedScriptRows = refreshLinkedScriptPlaysFromPlaybook(savedPlay);
@@ -1538,7 +1548,10 @@ async function _deletePlayFromEditor() {
 
   const index = _editingMasterIdx;
   const expectedJson = _playEditorBaseSnapshot;
-  if (typeof expectedJson !== "string" || JSON.stringify(plays) !== expectedJson) {
+  const session = _playEditorBaseSession;
+  const baseRefs = plays.slice();
+  if (typeof expectedJson !== "string" || JSON.stringify(plays) !== expectedJson ||
+      _pbPlaybookWriteSession() !== session) {
     _playEditorConflictNotice();
     return;
   }
@@ -1552,8 +1565,9 @@ async function _deletePlayFromEditor() {
   }
   candidate.splice(index, 1);
   if (!await _persistPlayEditorPlaybook(candidate, expectedJson)) return;
-  if (JSON.stringify(plays) !== expectedJson) {
-    showToast("The play was deleted from storage, but local playbook changes occurred during the save. Keep this editor open and review them.", {
+  if (JSON.stringify(plays) !== expectedJson || _pbPlaybookWriteSession() !== session ||
+      plays.length !== baseRefs.length || plays.some((item, i) => item !== baseRefs[i])) {
+    showToast("The play was deleted from storage, but local playbook changes occurred during the save or the session changed. Keep this editor open and review them.", {
       type: "warning", duration: 10000,
     });
     return;
@@ -1578,6 +1592,7 @@ function closePlayEditor(options = {}) {
   _editingMasterIdx = -1;
   _editingFilteredIdx = -1;
   _playEditorBaseSnapshot = null;
+  _playEditorBaseSession = null;
   _playEditorFormSnapshot = null;
   _playEditorOpponent = "";
   _editingPersonnelVariantId = "base";
@@ -1586,10 +1601,50 @@ function closePlayEditor(options = {}) {
   _resetPendingPlayEditorMedia();
 }
 
+function _playEditorHasUnsavedChanges() {
+  return !_playEditorDraftMatches(_playEditorFormSnapshot) ||
+    _pendingPlayEditorPersonnelVariants !== null ||
+    Boolean(_pendingPlayEditorImage) || _pendingPlayEditorClips.length > 0;
+}
+
+async function requestClosePlayEditor() {
+  if (_playEditorSaving || _playEditorWaitForMedia()) return;
+  const overlay = document.getElementById("playEditorOverlay");
+  if (!overlay?.classList.contains("visible")) return;
+  if (!_playEditorHasUnsavedChanges()) {
+    closePlayEditor();
+    return;
+  }
+  const draft = _capturePlayEditorDraftSnapshot();
+  const session = _pbPlaybookWriteSession();
+  const generation = _playEditorMediaGeneration;
+  const variants = JSON.stringify(_pendingPlayEditorPersonnelVariants);
+  const image = _pendingPlayEditorImage;
+  const clips = _pendingPlayEditorClips.slice();
+  const confirmed = await showConfirm("Discard unsaved play edits and pending media?", {
+    title: "Discard Play Changes", confirmText: "Discard", danger: true,
+  });
+  if (!confirmed) return;
+  if (_playEditorSaving || _playEditorPreparingMedia || !_playEditorDraftMatches(draft) ||
+      _pbPlaybookWriteSession() !== session || _playEditorMediaGeneration !== generation ||
+      JSON.stringify(_pendingPlayEditorPersonnelVariants) !== variants ||
+      _pendingPlayEditorImage !== image || _pendingPlayEditorClips.length !== clips.length ||
+      _pendingPlayEditorClips.some((clip, index) => clip !== clips[index])) {
+    showToast("The editor or session changed. Review the current play before discarding changes.", { type: "warning", duration: 7000 });
+    return;
+  }
+  closePlayEditor();
+}
+
 // Open editor directly from a play object (e.g. from script row)
 function openPlayEditorForPlay(play, options = {}) {
   if (_playEditorSaving || _playEditorWaitForMedia()) return;
   if (!play) return;
+  const masterIndex = _resolvePlayEditorMasterIndex(play);
+  if (masterIndex < 0) {
+    showToast("This play is no longer in the playbook. The script copy was not added as a new play.", { type: "warning", duration: 7000 });
+    return;
+  }
   _resetPendingPlayEditorMedia();
   _pendingPlayEditorPersonnelVariants = null;
   _editingPersonnelVariantId = "base";
@@ -1603,7 +1658,7 @@ function openPlayEditorForPlay(play, options = {}) {
   } else {
     _resetPlayEditorNavigation();
   }
-  _editingMasterIdx = _resolvePlayEditorMasterIndex(play);
+  _editingMasterIdx = masterIndex;
   const canonicalPlay = _editingMasterIdx >= 0 ? plays[_editingMasterIdx] : null;
   const canonicalSourceId = typeof getStablePlaySourceId === "function"
     ? getStablePlaySourceId(canonicalPlay || play)
@@ -1616,12 +1671,17 @@ function openPlayEditorForPlay(play, options = {}) {
     )
     : -1;
   _playEditorBaseSnapshot = JSON.stringify(plays);
-  _populateEditorForm(_editingMasterIdx >= 0 ? plays[_editingMasterIdx] : play, false);
+  _playEditorBaseSession = _pbPlaybookWriteSession();
+  _populateEditorForm(canonicalPlay, false);
 }
 
 // From inside the play editor — jump to script readiness panel for this play
 function openReadinessFromPlayEditor() {
   if (_playEditorSaving || _playEditorWaitForMedia()) return;
+  if (_playEditorHasUnsavedChanges()) {
+    showToast("Save your play edits before opening readiness.", { type: "warning", duration: 5000 });
+    return;
+  }
   const play = _editingMasterIdx >= 0 ? plays[_editingMasterIdx] : null;
   if (!play) return;
   const scriptIdx = Array.isArray(script)
@@ -2354,9 +2414,16 @@ async function playEditorPrev() {
     });
     return;
   }
-  if (_editingFilteredIdx <= 0) return;
+  const currentIndex = filteredPlays.indexOf(plays[_editingMasterIdx]);
+  if (currentIndex <= 0) return;
+  const nextPlay = filteredPlays[currentIndex - 1];
   if (!await _autoSaveCurrentEditorFields()) return;
-  openPlayEditor(_editingFilteredIdx - 1);
+  const nextIndex = filteredPlays.indexOf(nextPlay);
+  if (nextIndex < 0) {
+    showToast("The previous play is no longer in the filtered list. Review the playbook before navigating.", { type: "warning" });
+    return;
+  }
+  openPlayEditor(nextIndex);
 }
 
 async function playEditorNext() {
@@ -2373,9 +2440,16 @@ async function playEditorNext() {
     });
     return;
   }
-  if (_editingFilteredIdx >= filteredPlays.length - 1) return;
+  const currentIndex = filteredPlays.indexOf(plays[_editingMasterIdx]);
+  if (currentIndex < 0 || currentIndex >= filteredPlays.length - 1) return;
+  const nextPlay = filteredPlays[currentIndex + 1];
   if (!await _autoSaveCurrentEditorFields()) return;
-  openPlayEditor(_editingFilteredIdx + 1);
+  const nextIndex = filteredPlays.indexOf(nextPlay);
+  if (nextIndex < 0) {
+    showToast("The next play is no longer in the filtered list. Review the playbook before navigating.", { type: "warning" });
+    return;
+  }
+  openPlayEditor(nextIndex);
 }
 
 async function _autoSaveCurrentEditorFields() {

@@ -1103,35 +1103,47 @@ function _showScriptPlayContextMenu(e, idx) {
 function _showPlaybookRowContextMenu(e, filteredIdx) {
   const play = filteredPlays[filteredIdx];
   if (!play) return;
-  const masterIdx = plays.indexOf(play);
+  const session = _pbPlaybookWriteSession();
+  const resolveIndex = (list) => {
+    const index = _pbPlaybookWriteSession() === session ? list.indexOf(play) : -1;
+    if (index < 0) showToast("The play or session changed. Refresh the playbook and try again.", { type: "warning", duration: 7000 });
+    return index;
+  };
   const canEditPlaybook = typeof isAdminUser !== "function" || isAdminUser();
   const menu = [
     {
       label: "▶ Present Play",
-      action: () => openPlaybookPresentation(filteredIdx),
+      action: () => {
+        const index = resolveIndex(filteredPlays);
+        if (index >= 0) openPlaybookPresentation(index);
+      },
     },
     { label: "📋 Copy Play Name", action: () => copyPlayName(play.play) },
   ];
 
   if (canEditPlaybook && typeof openPlayEditor === "function") {
-    menu.unshift({ label: "✏️ Edit Play", action: () => openPlayEditor(filteredIdx) });
+    menu.unshift({ label: "✏️ Edit Play", action: () => {
+      const index = resolveIndex(filteredPlays);
+      if (index >= 0) openPlayEditor(index);
+    } });
   }
 
   if (canEditPlaybook && typeof addToScript === "function") {
     menu.push({
       label: "📝 Add to Script",
-      action: () => {
-        if (masterIdx >= 0) {
-          addToScript(masterIdx);
-          showToast("Added to script");
-        }
+      action: async () => {
+        const index = resolveIndex(plays);
+        if (index >= 0 && await addToScript(index)) showToast("Added to script");
       },
     });
   }
   if (canEditPlaybook && typeof togglePlaybookGamePlan === "function") {
     menu.push({
       label: play.opponent ? "⭐ Remove from Game Plan" : "⭐ Add to Game Plan",
-      action: () => togglePlaybookGamePlan(filteredIdx),
+      action: () => {
+        const index = resolveIndex(filteredPlays);
+        if (index >= 0) togglePlaybookGamePlan(index);
+      },
     });
   }
   showContextMenu(e, menu);

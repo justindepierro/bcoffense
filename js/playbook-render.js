@@ -954,7 +954,8 @@ async function addPlayToWeek(idx) {
       ? filteredPlays[filteredIdx]
       : null;
   if (!play) return;
-  const masterIdx = Array.isArray(plays) ? plays.indexOf(play) : -1;
+  const session = _pbPlaybookWriteSession();
+  const playSnapshot = JSON.stringify(play);
   const playLabel = play.play || play.formation || "this play";
   const destinations = [
     { label: "🎯 Game Plan", value: "gameplan" },
@@ -967,6 +968,11 @@ async function addPlayToWeek(idx) {
     icon: "⊕",
   });
   if (!dest) return;
+  const masterIdx = Array.isArray(plays) ? plays.indexOf(play) : -1;
+  if (masterIdx < 0 || _pbPlaybookWriteSession() !== session || JSON.stringify(play) !== playSnapshot) {
+    showToast("The play or session changed. Review the playbook before adding it to the week.", { type: "warning", duration: 7000 });
+    return;
+  }
   if (dest === "gameplan") {
     if (typeof showTab === "function") showTab("gameplan");
     showToast("Drag or use ⊕ on a box to add this play", { duration: 3000 });
@@ -1406,29 +1412,55 @@ function openPlayWorkflowPanel(idx) {
 // ── Play Like (Phase 10) ──────────────────────────────────────────────────────
 
 let _wfCurrentLikePlayId = null;  // playId of the play currently in the panel
+let _wfLikeGeneration = 0;
+let _wfLikeSession = null;
+const _wfLikePending = new Map();
 
 async function _wfLoadLikeState(play) {
   const btn = document.getElementById("pbWfLikeBtn");
   if (!btn) return;
-  if (!window.currentAuthUser) { btn.hidden = true; return; }
+  const generation = ++_wfLikeGeneration;
+  _wfCurrentLikePlayId = null;
+  _wfLikeSession = null;
+  btn.hidden = true;
+  btn.disabled = true;
+  if (!getCurrentAuthUser()) return;
 
   const playId = typeof getPlayThreadId === "function" ? getPlayThreadId(play) : null;
   if (!playId) { btn.hidden = true; return; }
   _wfCurrentLikePlayId = playId;
+  _wfLikeSession = _pbPlaybookWriteSession();
 
   btn.hidden = false;
-  btn.disabled = true;
-
   try {
+    const pending = _wfLikePending.get(JSON.stringify([_wfLikeSession, playId]));
+    if (pending) {
+      await pending;
+      if (generation !== _wfLikeGeneration) return;
+      if (_pbPlaybookWriteSession() !== _wfLikeSession) {
+        btn.hidden = true;
+        _wfCurrentLikePlayId = null;
+        return;
+      }
+    }
     const res = await fetch(`/api/plays/${encodeURIComponent(playId)}/like`);
     if (!res.ok) throw new Error("Like fetch failed");
     const data = await res.json();
+    if (generation !== _wfLikeGeneration) return;
+    if (_pbPlaybookWriteSession() !== _wfLikeSession) {
+      btn.hidden = true;
+      _wfCurrentLikePlayId = null;
+      return;
+    }
+    if (!data.ok) throw new Error(data.error || "Like fetch failed");
     _wfUpdateLikeBtn(btn, data.liked, data.count);
-  } catch (_) {
+  } catch (error) {
+    if (generation !== _wfLikeGeneration) return;
+    console.warn("Could not load play like state:", error);
     btn.hidden = true;
+    showToast("Could not load this play's like status.", { type: "warning", duration: 4000 });
   }
-
-  btn.disabled = false;
+  if (generation === _wfLikeGeneration) btn.disabled = false;
 }
 
 function _wfUpdateLikeBtn(btn, liked, count) {
@@ -1444,6 +1476,19 @@ async function togglePlayLike() {
   if (!_wfCurrentLikePlayId) return;
   const btn = document.getElementById("pbWfLikeBtn");
   if (!btn || btn.disabled) return;
+  if (_pbPlaybookWriteSession() !== _wfLikeSession) {
+    btn.hidden = true;
+    _wfCurrentLikePlayId = null;
+    showToast("Your session changed. Reopen this play before updating its like.", { type: "warning", duration: 5000 });
+    return;
+  }
+  const playId = _wfCurrentLikePlayId;
+  const generation = _wfLikeGeneration;
+  const session = _wfLikeSession;
+  const pendingKey = JSON.stringify([session, playId]);
+  if (_wfLikePending.has(pendingKey)) return;
+  let finishPending;
+  _wfLikePending.set(pendingKey, new Promise((resolve) => { finishPending = resolve; }));
 
   btn.disabled = true;
   // Optimistic toggle
@@ -1453,27 +1498,52 @@ async function togglePlayLike() {
   _wfUpdateLikeBtn(btn, !wasLiked, wasLiked ? Math.max(0, prevCount - 1) : prevCount + 1);
 
   try {
-    const res = await fetch(`/api/plays/${encodeURIComponent(_wfCurrentLikePlayId)}/like`, {
+    const res = await fetch(`/api/plays/${encodeURIComponent(playId)}/like`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });
     const data = await res.json();
-    if (data.ok) {
+    if (generation !== _wfLikeGeneration || _pbPlaybookWriteSession() !== session) {
+      if (generation === _wfLikeGeneration) {
+        btn.hidden = true;
+        _wfCurrentLikePlayId = null;
+      }
+      if (!res.ok || !data.ok) {
+        showToast("A previous play's like could not be updated.", { duration: 4000, type: "error" });
+      }
+      return;
+    }
+    if (res.ok && data.ok) {
       _wfUpdateLikeBtn(btn, data.liked, data.count);
     } else {
       // Revert on error
       _wfUpdateLikeBtn(btn, wasLiked, prevCount);
       showToast(data.error || "Failed to update like.", { duration: 3000, type: "error" });
     }
-  } catch (_) {
+  } catch (error) {
+    console.warn("Could not update play like:", error);
+    if (generation !== _wfLikeGeneration || _pbPlaybookWriteSession() !== session) {
+      if (generation === _wfLikeGeneration) {
+        btn.hidden = true;
+        _wfCurrentLikePlayId = null;
+      }
+      showToast("A previous play's like could not be updated. Check your connection and try again.", { duration: 4000, type: "error" });
+      return;
+    }
     _wfUpdateLikeBtn(btn, wasLiked, prevCount);
-    showToast("Network error — try again.", { duration: 3000, type: "error" });
+    showToast("The like update could not be confirmed. Reopen the play to check its status.", { duration: 5000, type: "error" });
+  } finally {
+    _wfLikePending.delete(pendingKey);
+    finishPending();
   }
 
   btn.disabled = false;
 }
 
 function closePlayWorkflowPanel(options = {}) {
+  _wfLikeGeneration++;
+  _wfCurrentLikePlayId = null;
+  _wfLikeSession = null;
   const panel = document.getElementById("pbWorkflowPanel");
   if (!panel) return;
   if (typeof closeLayer === "function") {

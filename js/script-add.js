@@ -410,7 +410,11 @@ function flashScriptPlayAtIndex(scriptIndex) {
 }
 
 async function addToScript(playIndex, targetSeparatorIndex = null) {
-  if (!plays[playIndex]) return;
+  const play = plays[playIndex];
+  if (!play) return false;
+  const playSnapshot = JSON.stringify(play);
+  const session = _pbPlaybookWriteSession();
+  const variantId = getAvailablePersonnelVariantId(playIndex);
 
   let resolvedTargetIndex = Number.isInteger(targetSeparatorIndex)
     ? targetSeparatorIndex
@@ -420,16 +424,30 @@ async function addToScript(playIndex, targetSeparatorIndex = null) {
     !Number.isInteger(resolvedTargetIndex) ||
     !script[resolvedTargetIndex]?.isSeparator
   ) {
+    ensureFirstPeriod();
+    const scriptSnapshot = JSON.stringify(script);
+    const scriptRefs = script.slice();
     resolvedTargetIndex = await pickTargetPeriodForAdd(1);
+    if (resolvedTargetIndex !== null &&
+        (JSON.stringify(script) !== scriptSnapshot || script.length !== scriptRefs.length ||
+         script.some((item, index) => item !== scriptRefs[index]))) {
+      showToast("The script changed while choosing a period. Review it before adding this play.", { type: "warning", duration: 7000 });
+      return false;
+    }
   }
-  if (resolvedTargetIndex === null) return;
+  if (resolvedTargetIndex === null) return false;
+  if (_pbPlaybookWriteSession() !== session || !plays.includes(play) || JSON.stringify(play) !== playSnapshot ||
+      !script[resolvedTargetIndex]?.isSeparator) {
+    showToast("The play, script, or session changed. Review them before adding this play.", { type: "warning", duration: 7000 });
+    return false;
+  }
 
   lastScriptTargetPeriodId =
     script[resolvedTargetIndex]?.id || lastScriptTargetPeriodId;
 
   saveScriptState();
   const insertedIndices = insertPlaysIntoPeriod(resolvedTargetIndex, [
-    createScriptPlayFromAvailableLibrary(playIndex),
+    createScriptPlayFromPlaybook(play, { personnelVariantId: variantId }),
   ]);
   maybeAutoCollapseScriptPlayRail();
   renderScriptSoon(() => flashScriptPlayAtIndex(insertedIndices[0]));
@@ -438,6 +456,7 @@ async function addToScript(playIndex, targetSeparatorIndex = null) {
     "success",
     AUTOSAVE_DEBOUNCE_MS,
   );
+  return true;
 }
 
 async function addAllFilteredToScript() {

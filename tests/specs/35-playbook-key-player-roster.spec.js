@@ -756,6 +756,72 @@ test("editor navigation waits for the current play to be saved", async ({ page }
   expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Updated Call");
 });
 
+test("editor navigation keeps its original destination when saving changes sort order", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(async () => {
+    plays = [{ id: "a", play: "Alpha" }, { id: "b", play: "Bravo" }, { id: "c", play: "Charlie" }];
+    await storageManager.setPlaybook(plays);
+    currentSortColumn = "play";
+    currentSortDirection = "asc";
+    filterPlays();
+    openPlayEditor(0);
+  });
+  await page.locator("#pe-play").fill("Zulu");
+  await page.evaluate(() => playEditorNext());
+  await expect(page.locator("#pe-play")).toHaveValue("Bravo");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Zulu");
+});
+
+test("an orphaned script play cannot be saved as an accidental new play", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(() => {
+    closePlayEditor();
+    openPlayEditorForPlay({ id: "missing", seasonMediaIsolated: true, play: "Missing" });
+  });
+  await expect(page.locator("#playEditorOverlay")).not.toBeVisible();
+  await expect(page.locator(".toast-warning")).toContainText("script copy was not added");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook()).map((play) => play.id))).toEqual(["play-1"]);
+});
+
+test("cancelling an edited play requires confirmation and protects newer editor changes", async ({ page }) => {
+  await page.locator("#pe-notes").fill("Unsaved work");
+  await page.evaluate(() => {
+    showConfirm = () => new Promise((resolve) => { window.finishDiscard = resolve; });
+  });
+  await page.locator("#playEditorOverlay [data-action='requestClosePlayEditor']").click();
+  await page.waitForFunction(() => typeof window.finishDiscard === "function");
+  await page.evaluate(() => window.finishDiscard(false));
+  await expect(page.locator("#pe-notes")).toHaveValue("Unsaved work");
+  await page.locator("#playEditorOverlay [data-action='requestClosePlayEditor']").click();
+  await page.locator("#pe-notes").fill("Newer work");
+  await page.evaluate(() => window.finishDiscard(true));
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator("#pe-notes")).toHaveValue("Newer work");
+  await expect(page.locator(".toast-warning")).toContainText("editor or session changed");
+  await page.locator("#playEditorOverlay [data-action='requestClosePlayEditor']").click();
+  await page.evaluate(() => window.finishDiscard(true));
+  await expect(page.locator("#playEditorOverlay")).not.toBeVisible();
+});
+
+test("a session change during a play save does not update the new session's in-memory playbook", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await page.evaluate(() => {
+    const originalSave = storageManager.setPlaybook;
+    const originalUser = window.getCurrentAuthUser;
+    storageManager.setPlaybook = async (...args) => {
+      const saved = await originalSave.apply(storageManager, args);
+      window.getCurrentAuthUser = () => ({ ...originalUser(), username: "other-coach" });
+      return saved;
+    };
+  });
+  await page.locator("#pe-play").fill("Saved before session change");
+  expect(await page.evaluate(() => savePlayEditor())).toBe(false);
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator(".toast-warning")).toContainText("session changed");
+  expect(await page.evaluate(() => plays[0].play)).toBe("Power");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Saved before session change");
+});
+
 test("failed editor saves do not navigate or delete the current play", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
   await page.evaluate(async () => {

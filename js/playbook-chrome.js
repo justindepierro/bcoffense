@@ -46,9 +46,21 @@ function _toggleColumnCells(column, hidden) {
 }
 
 function toggleColumn(column) {
-  columnVisibility[column] = !columnVisibility[column];
+  if (!PLAYBOOK_COLUMNS.includes(column)) return;
+  const next = { ...columnVisibility, [column]: !columnVisibility[column] };
+  try {
+    if (!storageManager.set(STORAGE_KEYS.COLUMN_VISIBILITY, next)) {
+      throw new Error("Column preference write was not confirmed.");
+    }
+  } catch (error) {
+    console.error("Could not save playbook column preferences:", error);
+    const checkbox = document.querySelector(`#columnMenu input[data-arg="${column}"]`);
+    if (checkbox) checkbox.checked = columnVisibility[column];
+    showToast("Could not confirm the column preference was saved. Review your columns and try again.", { type: "error", duration: 7000 });
+    return;
+  }
+  Object.assign(columnVisibility, next);
   applyColumnVisibility();
-  storageManager.set(STORAGE_KEYS.COLUMN_VISIBILITY, columnVisibility);
 }
 
 function applyColumnVisibility() {
@@ -77,10 +89,16 @@ function restoreColumnVisibility() {
 }
 
 function resetColumnVisibility() {
+  try {
+    storageManager.remove(STORAGE_KEYS.COLUMN_VISIBILITY);
+  } catch (error) {
+    console.error("Could not reset playbook column preferences:", error);
+    showToast("Could not confirm the columns were reset. Review your columns before trying again.", { type: "error", duration: 7000 });
+    return;
+  }
   PLAYBOOK_COLUMNS.forEach((col) => {
     columnVisibility[col] = true;
   });
-  storageManager.remove(STORAGE_KEYS.COLUMN_VISIBILITY);
   applyColumnVisibility();
   const menu = document.getElementById("columnMenu");
   if (menu) {
@@ -359,6 +377,15 @@ function hidePlayPreview() {
 async function bulkAddFilteredToWeek() {
   const count = Array.isArray(filteredPlays) ? filteredPlays.length : 0;
   if (!count) { showToast("No plays in current filter to add", { type: "warning" }); return; }
+  const selected = filteredPlays.slice();
+  const selectedSnapshot = JSON.stringify(selected);
+  const session = _pbPlaybookWriteSession();
+  const selectionIsCurrent = () =>
+    _pbPlaybookWriteSession() === session &&
+    selected.every((play) => plays.includes(play)) &&
+    JSON.stringify(selected) === selectedSnapshot &&
+    filteredPlays.length === selected.length &&
+    filteredPlays.every((play, index) => play === selected[index]);
   const destinations = [
     { label: `📋 Practice Script (${count} plays)`, value: "script" },
     { label: `🎯 Game Plan (${count} plays)`, value: "gameplan" },
@@ -370,18 +397,37 @@ async function bulkAddFilteredToWeek() {
     icon: "⊕",
   });
   if (!dest) return;
+  if (!selectionIsCurrent()) {
+    showToast("The filtered plays or session changed. Review the playbook before adding them.", { type: "warning", duration: 7000 });
+    return;
+  }
   if (dest === "script") {
-    if (typeof addToScript !== "function") {
+    if (typeof pickTargetPeriodForAdd !== "function") {
       if (typeof showTab === "function") showTab("script");
       showToast("Use Available Plays to add them to the script");
       return;
     }
-    let added = 0;
-    for (const play of filteredPlays) {
-      const idx = Array.isArray(plays) ? plays.indexOf(play) : -1;
-      if (idx >= 0) { await addToScript(idx); added++; }
+    const variants = selected.map((play) => getAvailablePersonnelVariantId(plays.indexOf(play)));
+    ensureFirstPeriod();
+    const scriptSnapshot = JSON.stringify(script);
+    const scriptRefs = script.slice();
+    const targetIndex = await pickTargetPeriodForAdd(count);
+    if (targetIndex === null) return;
+    if (!selectionIsCurrent() || JSON.stringify(script) !== scriptSnapshot ||
+        script.length !== scriptRefs.length || script.some((item, index) => item !== scriptRefs[index]) ||
+        !script[targetIndex]?.isSeparator) {
+      showToast("The playbook, script, or session changed. Review them before adding these plays.", { type: "warning", duration: 7000 });
+      return;
     }
-    showToast(`${added} play${added === 1 ? "" : "s"} added to Script`, {
+    const copies = selected.map((play, index) =>
+      createScriptPlayFromPlaybook(play, { personnelVariantId: variants[index] }),
+    );
+    saveScriptState();
+    insertPlaysIntoPeriod(targetIndex, copies);
+    maybeAutoCollapseScriptPlayRail();
+    renderScriptSoon();
+    setScriptToolbarStatus(`Added ${count} plays to ${script[targetIndex]?.label || "selected period"}`, "success", AUTOSAVE_DEBOUNCE_MS);
+    showToast(`${count} play${count === 1 ? "" : "s"} added to Script`, {
       type: "success", duration: 3500,
       actionLabel: "→ Script", action: () => typeof showTab === "function" && showTab("script"),
     });
