@@ -669,6 +669,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
   const otherHash = hash === "left" ? "right" : "left";
   const play = callSheet[categoryId]?.[hash]?.[index];
   if (!play) return;
+  const menuGeneration = _csAuthGeneration;
 
   const borderColors = [
     { name: "None", value: "", swatch: "⬜" },
@@ -858,7 +859,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
   categories.forEach((cat) => {
     if (cat.id === categoryId) return;
     const name = getCategoryDisplayName(cat);
-    menuHtml += `<button class="cs-ctx-cat-btn" data-action="copy" data-cat="${cat.id}">${name}</button>`;
+    menuHtml += `<button class="cs-ctx-cat-btn" data-action="copy" data-cat="${escapeHtml(cat.id)}">${escapeHtml(name)}</button>`;
   });
   menuHtml += `</div></div>`;
 
@@ -888,8 +889,9 @@ function showPlayContextMenu(event, categoryId, hash, index) {
     e.stopPropagation();
     const action = btn.dataset.action;
     const p = callSheet[categoryId]?.[hash]?.[index];
-    if (!p) {
+    if (p !== play || menuGeneration !== _csAuthGeneration) {
       menu.remove();
+      showToast("The call changed. Reopen its menu before editing.", { type: "warning" });
       return;
     }
 
@@ -940,8 +942,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
         return;
       }
       renderCallSheet();
-      saveCallSheet();
-      showToast(`Applied ${preset.label} display preset`);
+      if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(`Applied ${preset.label} display preset`);
       reopenMenu();
     } else if (action === "fontSize") {
       p.cellFontSize = btn.dataset.size || undefined;
@@ -953,10 +954,10 @@ function showPlayContextMenu(event, categoryId, hash, index) {
       const val = (input?.value || "").trim();
       p.cellNote = val || undefined;
       renderCallSheet();
-      saveCallSheet();
-      showToast(val ? "📝 Note saved" : "📝 Note removed");
+      if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(val ? "📝 Note saved" : "📝 Note removed");
       reopenMenu();
     } else if (action === "editFormationTags") {
+      const originalState = JSON.stringify(p);
       showCustomTagEditorModal({
         title: "Call Sheet Formation Tags",
         icon: "🏷️",
@@ -965,14 +966,18 @@ function showPlayContextMenu(event, categoryId, hash, index) {
         initialEntries: p.cellFormationTags,
       }).then((entries) => {
         if (entries === null) return;
+        if (menuGeneration !== _csAuthGeneration || callSheet[categoryId]?.[hash]?.[index] !== p || JSON.stringify(p) !== originalState) {
+          showToast("The call changed. Reopen its tag editor.", { type: "warning" });
+          return;
+        }
         p.cellFormationTags = entries.length ? entries : undefined;
         renderCallSheet();
-        saveCallSheet();
-        showToast(entries.length ? "Formation tags saved" : "Formation tags removed");
+        if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(entries.length ? "Formation tags saved" : "Formation tags removed");
       });
       menu.remove();
       return;
     } else if (action === "editBackTags") {
+      const originalState = JSON.stringify(p);
       showCustomTagEditorModal({
         title: "Call Sheet Back Tags",
         icon: "🏷️",
@@ -981,10 +986,13 @@ function showPlayContextMenu(event, categoryId, hash, index) {
         initialEntries: p.cellBackTags,
       }).then((entries) => {
         if (entries === null) return;
+        if (menuGeneration !== _csAuthGeneration || callSheet[categoryId]?.[hash]?.[index] !== p || JSON.stringify(p) !== originalState) {
+          showToast("The call changed. Reopen its tag editor.", { type: "warning" });
+          return;
+        }
         p.cellBackTags = entries.length ? entries : undefined;
         renderCallSheet();
-        saveCallSheet();
-        showToast(entries.length ? "Back tags saved" : "Back tags removed");
+        if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(entries.length ? "Back tags saved" : "Back tags removed");
       });
       menu.remove();
       return;
@@ -996,8 +1004,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
         .join("; ");
       p.cellFormationTags = val || undefined;
       renderCallSheet();
-      saveCallSheet();
-      showToast(val ? "Formation tags saved" : "Formation tags removed");
+      if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(val ? "Formation tags saved" : "Formation tags removed");
       reopenMenu();
     } else if (action === "saveBackTags") {
       const input = menu.querySelector(".cs-ctx-back-tag-input");
@@ -1007,20 +1014,17 @@ function showPlayContextMenu(event, categoryId, hash, index) {
         .join("; ");
       p.cellBackTags = val || undefined;
       renderCallSheet();
-      saveCallSheet();
-      showToast(val ? "Back tags saved" : "Back tags removed");
+      if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(val ? "Back tags saved" : "Back tags removed");
       reopenMenu();
     } else if (action === "clearFormationTags") {
       delete p.cellFormationTags;
       renderCallSheet();
-      saveCallSheet();
-      showToast("Formation tags removed");
+      if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast("Formation tags removed");
       reopenMenu();
     } else if (action === "clearBackTags") {
       delete p.cellBackTags;
       renderCallSheet();
-      saveCallSheet();
-      showToast("Back tags removed");
+      if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast("Back tags removed");
       reopenMenu();
     } else if (action === "clearFormat") {
       delete p.highlightColor;
@@ -1038,14 +1042,19 @@ function showPlayContextMenu(event, categoryId, hash, index) {
       delete p.cellFormationTags;
       delete p.cellBackTags;
       renderCallSheet();
-      saveCallSheet();
-      showToast("✖ Formatting cleared");
+      if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast("✖ Formatting cleared");
       reopenMenu();
     } else if (action === "swap") {
       swapPlayHash(categoryId, hash, index);
       menu.remove();
     } else if (action === "copy") {
       const targetCat = btn.dataset.cat;
+      const targetCategory = CALLSHEET_CATEGORIES.find((c) => c.id === targetCat);
+      if (!targetCategory) {
+        menu.remove();
+        showToast("The destination category changed. Reopen the menu.", { type: "warning" });
+        return;
+      }
       const copy = { ...p };
       const targetData = callSheet[targetCat] || { left: [], right: [] };
       if (!Array.isArray(targetData.left)) targetData.left = [];
@@ -1057,9 +1066,8 @@ function showPlayContextMenu(event, categoryId, hash, index) {
         targetData.right.push(copy);
       }
       renderCallSheet();
-      saveCallSheet();
-      showToast(
-        `📋 Copied to ${getCategoryDisplayName(CALLSHEET_CATEGORIES.find((c) => c.id === targetCat))}`,
+      if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(
+        `📋 Copied to ${getCategoryDisplayName(targetCategory)}`,
       );
       menu.remove();
     }
@@ -1080,18 +1088,27 @@ function showPlayContextMenu(event, categoryId, hash, index) {
   const personnelVariantSelect = menu.querySelector("#csPersonnelVariant");
   if (personnelVariantSelect) {
     personnelVariantSelect.addEventListener("change", () => {
+      if (menuGeneration !== _csAuthGeneration || callSheet[categoryId]?.[hash]?.[index] !== play) {
+        menu.remove();
+        showToast("The call changed. Reopen its menu before editing.", { type: "warning" });
+        return;
+      }
       const selectedId = String(personnelVariantSelect.value || "base").trim() || "base";
       if (selectedId === "base") delete play.personnelVariantId;
       else play.personnelVariantId = selectedId;
       renderCallSheet();
-      saveCallSheet();
-      showToast(selectedId === "base" ? "Call Sheet cell restored to primary personnel" : "Call Sheet personnel updated");
+      if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(selectedId === "base" ? "Call Sheet cell restored to primary personnel" : "Call Sheet personnel updated");
       menu.remove();
     });
   }
 
   menu.querySelectorAll("[data-cs-display-variant]").forEach((input) => {
     input.addEventListener("change", () => {
+      if (menuGeneration !== _csAuthGeneration || callSheet[categoryId]?.[hash]?.[index] !== play) {
+        menu.remove();
+        showToast("The call changed. Reopen its menu before editing.", { type: "warning" });
+        return;
+      }
       const id = String(input.dataset.csDisplayVariant || "").trim();
       if (!id) return;
       const current = Array.isArray(play.personnelDisplayVariantIds)
@@ -1544,9 +1561,19 @@ function collapseAllCategories() {
   renderCallSheet();
 }
 
+function _csCategoryEditIsCurrent(categoryId, category, state, generation) {
+  if (generation === _csAuthGeneration && callSheet[categoryId] === category &&
+      JSON.stringify(category) === state && CALLSHEET_CATEGORIES.some((item) => item.id === categoryId)) return true;
+  showToast("The category changed. Reopen its display options.", { type: "warning" });
+  return false;
+}
+
 async function applyCategoryDisplayPreset(categoryId) {
   const cat = CALLSHEET_CATEGORIES.find((item) => item.id === categoryId);
   if (!cat) return;
+  const category = callSheet[categoryId];
+  const state = JSON.stringify(category);
+  const generation = _csAuthGeneration;
 
   const scope = await showListPicker(
     `Choose where to apply a display preset for ${getCategoryDisplayName(cat)}.`,
@@ -1570,6 +1597,7 @@ async function applyCategoryDisplayPreset(categoryId) {
     { title: "Bulk Display Scope", icon: "🧩" },
   );
   if (!scope) return;
+  if (!_csCategoryEditIsCurrent(categoryId, category, state, generation)) return;
 
   const targetPlays = getCallSheetScopePlays(categoryId, scope);
   if (!targetPlays.length) {
@@ -1587,8 +1615,13 @@ async function applyCategoryDisplayPreset(categoryId) {
     { title: "Display Preset", icon: "🎛️" },
   );
   if (!presetId) return;
+  if (!_csCategoryEditIsCurrent(categoryId, category, state, generation)) return;
 
   const preset = getCallSheetCellDisplayPreset(presetId);
+  if (!preset) {
+    showToast("That display preset is no longer available.", { type: "warning" });
+    return;
+  }
   let appliedCount = 0;
   targetPlays.forEach((play) => {
     if (applyCallSheetCellDisplayPreset(play, presetId)) appliedCount += 1;
@@ -1603,8 +1636,7 @@ async function applyCategoryDisplayPreset(categoryId) {
   }
 
   renderCallSheet();
-  saveCallSheet();
-  showToast(
+  if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(
     `${preset.label} applied to ${appliedCount} play${appliedCount === 1 ? "" : "s"} on ${getCallSheetScopeLabel(scope)}`,
   );
 }
@@ -1612,6 +1644,9 @@ async function applyCategoryDisplayPreset(categoryId) {
 async function clearCategoryDisplayOverrides(categoryId) {
   const cat = CALLSHEET_CATEGORIES.find((item) => item.id === categoryId);
   if (!cat) return;
+  const category = callSheet[categoryId];
+  const state = JSON.stringify(category);
+  const generation = _csAuthGeneration;
 
   const scope = await showListPicker(
     `Choose where to clear cell display overrides for ${getCategoryDisplayName(cat)}.`,
@@ -1635,6 +1670,7 @@ async function clearCategoryDisplayOverrides(categoryId) {
     { title: "Clear Display Overrides", icon: "🧹" },
   );
   if (!scope) return;
+  if (!_csCategoryEditIsCurrent(categoryId, category, state, generation)) return;
 
   const targetPlays = getCallSheetScopePlays(categoryId, scope);
   let clearedCount = 0;
@@ -1651,8 +1687,7 @@ async function clearCategoryDisplayOverrides(categoryId) {
   }
 
   renderCallSheet();
-  saveCallSheet();
-  showToast(
+  if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(
     `Cleared display overrides on ${clearedCount} play${clearedCount === 1 ? "" : "s"} in ${getCallSheetScopeLabel(scope)}`,
   );
 }

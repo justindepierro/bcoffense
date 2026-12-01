@@ -241,11 +241,11 @@ function addSuggestionToSheet(categoryId, hash, suggestionIdx) {
     };
 
   callSheet[categoryId][hash].push(csPlay);
-  saveCallSheet();
+  const saved = saveCallSheet();
   renderCallSheet();
 
   // Refresh the modal
   closeCsSuggest({ returnFocus: false });
   openSmartSuggestionsModal(categoryId);
-  showToast(`💡 Added to ${hash} hash`);
+  if (saved && !hasUnsavedCallSheetWrites()) showToast(`💡 Added to ${hash} hash`);
 }

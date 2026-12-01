@@ -12,6 +12,16 @@ let _csIndexPlayDragBound = false;
 
 function _csCards() { return Array.isArray(callSheetSettings.indexCards) ? callSheetSettings.indexCards : []; }
 function _csActiveCard() { const cards = _csCards(); const card = cards.find((item) => item.id === _csIndexCardId) || cards[0] || null; if (card) _csIndexCardId = card.id; return card; }
+function _csIndexEditContext() {
+  const card = _csActiveCard();
+  return { card, side: _csIndexSide, generation: _csAuthGeneration, state: JSON.stringify(card) };
+}
+function _csIndexEditIsCurrent(context) {
+  if (context.generation === _csAuthGeneration && context.card && _csActiveCard() === context.card &&
+      _csIndexSide === context.side && JSON.stringify(context.card) === context.state) return true;
+  showToast("The Index Card changed. Reopen the action and try again.", { type: "warning" });
+  return false;
+}
 function _csNewCard(name) { return { id: `cs-index-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, front: [], back: [] }; }
 function _csName(id) { const category = CALLSHEET_CATEGORIES.find((item) => item.id === id); return category ? getCategoryDisplayName(category) : "Unlinked"; }
 function _csPersistCards(options = {}) {
@@ -361,6 +371,9 @@ function _csOpenIndexCardPlayEditor(bucket, row) {
 async function openCallSheetIndexCardPlayActions(arg) {
   const { bucket, row } = _csIndexRowFromArg(arg);
   if (!bucket || !row) return;
+  const context = _csIndexEditContext();
+  const source = callSheet[bucket.categoryId];
+  const sourceState = JSON.stringify(source);
   const rows = _csBucketRows(bucket);
   const rowIndex = rows.findIndex((item) => item.key === row.key);
   const family = _csIndexFamily(bucket, row);
@@ -385,6 +398,12 @@ async function openCallSheetIndexCardPlayActions(arg) {
       { value: "cancel", label: "Cancel" },
     ],
   });
+  if (!action || action === "cancel") return;
+  if (!_csIndexEditIsCurrent(context)) return;
+  if (callSheet[bucket.categoryId] !== source || JSON.stringify(source) !== sourceState) {
+    showToast("The Call Sheet situation changed. Reopen the call action.", { type: "warning" });
+    return;
+  }
   const identity = _csIndexIdentity(row.play);
   if (action === "up" || action === "down") {
     moveCallSheetIndexCardPlay(`${bucket.id}|${identity}|${action}`);
@@ -566,6 +585,7 @@ function openCallSheetIndexCards() { switchCallSheetPage("index"); }
 async function openCallSheetIndexCardBucketPicker(id) {
   const bucket = _csIndexBucketFromArg(id);
   if (!bucket || typeof openCallSheetPlayPicker !== "function") return;
+  const context = _csIndexEditContext();
   const addType = await showChoice(`Add to <strong>${escapeHtml(bucket.label)}</strong>.`, {
     title: "Add to Index Card",
     icon: "＋",
@@ -576,6 +596,8 @@ async function openCallSheetIndexCardBucketPicker(id) {
       { value: "cancel", label: "Cancel" },
     ],
   });
+  if (!addType || addType === "cancel") return;
+  if (!_csIndexEditIsCurrent(context)) return;
   if (addType === "divider" || addType === "writein") {
     await addCallSheetIndexManualRow(`${bucket.id}|${addType}`);
     return;
@@ -593,6 +615,11 @@ async function openCallSheetIndexCardBucketPicker(id) {
       { value: "right", label: "Right column" },
     ], { title: "Source column", icon: "↔" });
     if (!hash) return;
+    if (!_csIndexEditIsCurrent(context)) return;
+    if (!CALLSHEET_CATEGORIES.some((category) => category.id === categoryId) || !callSheet[categoryId]) {
+      showToast("The Call Sheet situation changed. Choose it again.", { type: "warning" });
+      return;
+    }
     bucket.categoryId = categoryId;
     bucket.hash = hash;
     bucket.targetHash = hash;
@@ -653,20 +680,33 @@ function onCallSheetIndexCardMovedPlay(play, sourceBucketId, targetBucketId) {
   saveCallSheetSettings();
 }
 async function _csAddBucket() {
+  const context = _csIndexEditContext();
+  if (!context.card) return;
   const categoryId = await showListPicker("Pick the Call Sheet situation for this mini-card bucket.", [{ value: "", label: "Blank custom bucket" }, ...CALLSHEET_CATEGORIES.map((category) => ({ value: category.id, label: _csName(category.id), sublabel: `${_csSafeList(callSheet?.[category.id]?.left).length + _csSafeList(callSheet?.[category.id]?.right).length} calls` }))], { title: "Add call-sheet bucket", icon: "＋" });
   if (categoryId === null) return;
   const hash = categoryId ? await showListPicker("Show calls from which normal Call Sheet column?", [{ value: "both", label: "Both columns (one card list)" }, { value: "left", label: "Left column" }, { value: "right", label: "Right column" }], { title: "Source calls", icon: "↔" }) : "both";
   if (hash === null) return;
   const label = await showPrompt("Bucket label:", categoryId ? _csName(categoryId) : "Must Haves", { title: "Name bucket", icon: "🗂️" });
   if (!label?.trim()) return;
-  _csActiveCard()[_csIndexSide].push({ id: `bucket-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, label: label.trim(), categoryId, hash, targetHash: hash === "right" ? "right" : "left", family: {}, ...(categoryId ? {} : { playKeys: [], excludedPlayKeys: [] }) });
+  if (!_csIndexEditIsCurrent(context)) return;
+  if (categoryId && !CALLSHEET_CATEGORIES.some((category) => category.id === categoryId)) {
+    showToast("The Call Sheet situation changed. Choose it again.", { type: "warning" });
+    return;
+  }
+  context.card[context.side].push({ id: `bucket-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, label: label.trim(), categoryId, hash, targetHash: hash === "right" ? "right" : "left", family: {}, ...(categoryId ? {} : { playKeys: [], excludedPlayKeys: [] }) });
   _csPersistCards();
 }
 async function _csChangeSource(id) {
   const bucket = _csActiveCard()?.[_csIndexSide]?.find((item) => item.id === id);
   if (!bucket) return;
+  const context = _csIndexEditContext();
   const categoryId = await showListPicker("Choose the Call Sheet category.", [{ value: "", label: "Leave blank" }, ...CALLSHEET_CATEGORIES.map((category) => ({ value: category.id, label: _csName(category.id) }))], { title: "Change source", icon: "↻" });
   if (categoryId === null) return;
+  if (!_csIndexEditIsCurrent(context)) return;
+  if (categoryId && !CALLSHEET_CATEGORIES.some((category) => category.id === categoryId)) {
+    showToast("The Call Sheet situation changed. Choose it again.", { type: "warning" });
+    return;
+  }
   bucket.categoryId = categoryId;
   bucket.family = {};
   _csPersistCards();
@@ -685,11 +725,13 @@ async function addCallSheetIndexManualRow(arg) {
   const [bucketId, kind] = String(arg || "").split("|");
   const bucket = _csIndexBucketFromArg(bucketId);
   if (!bucket || !["divider", "writein"].includes(kind)) return;
+  const context = _csIndexEditContext();
   const label = await showPrompt(kind === "divider" ? "Divider label:" : "Write-in text (leave blank for a blank row):", kind === "divider" ? "Divider" : "", {
     title: kind === "divider" ? "Add divider" : "Add write-in row",
     icon: kind === "divider" ? "—" : "✎",
   });
   if (label === null) return;
+  if (!_csIndexEditIsCurrent(context)) return;
   bucket.manualRows = _csSafeList(bucket.manualRows);
   bucket.manualRows.push({ id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, kind, label: String(label).trim() });
   _csPersistCards();
@@ -699,11 +741,13 @@ async function editCallSheetIndexManualRow(arg) {
   const bucket = _csIndexBucketFromArg(bucketId);
   const row = _csSafeList(bucket?.manualRows).find((item) => item.id === manualId);
   if (!bucket || !row) return;
+  const context = _csIndexEditContext();
   const label = await showPrompt(row.kind === "divider" ? "Divider label:" : "Write-in text (leave blank for a blank row):", row.label || "", {
     title: row.kind === "divider" ? "Edit divider" : "Edit write-in row",
     icon: row.kind === "divider" ? "—" : "✎",
   });
   if (label === null) return;
+  if (!_csIndexEditIsCurrent(context)) return;
   row.label = String(label).trim();
   _csPersistCards();
 }
@@ -1216,20 +1260,37 @@ function toggleCallSheetIndexCardHeader() { const card = _csActiveCard(); if (!c
 function addCallSheetIndexCardBucket() { return _csAddBucket(); }
 function changeCallSheetIndexCardSource(id) { return _csChangeSource(id); }
 function removeCallSheetIndexCardBucket(id) { const card = _csActiveCard(); if (!card) return; card[_csIndexSide] = card[_csIndexSide].filter((item) => item.id !== id); _csPersistCards(); }
-async function newCallSheetIndexCard() { const name = await showPrompt("Card name:", `Game Day Call Card ${_csCards().length + 1}`, { title: "New index card", icon: "🗂️" }); if (!name?.trim()) return; const card = _csNewCard(name.trim()); callSheetSettings.indexCards.push(card); _csIndexCardId = card.id; _csPersistCards(); }
+async function newCallSheetIndexCard() {
+  const generation = _csAuthGeneration;
+  const cards = JSON.stringify(_csCards());
+  const name = await showPrompt("Card name:", `Game Day Call Card ${_csCards().length + 1}`, { title: "New index card", icon: "🗂️" });
+  if (!name?.trim()) return;
+  if (generation !== _csAuthGeneration || cards !== JSON.stringify(_csCards())) {
+    showToast("The Index Cards changed. Try creating the card again.", { type: "warning" });
+    return;
+  }
+  const card = _csNewCard(name.trim());
+  callSheetSettings.indexCards.push(card);
+  _csIndexCardId = card.id;
+  _csPersistCards();
+}
 async function renameCallSheetIndexCard() {
   const card = _csActiveCard();
   if (!card) return;
+  const context = _csIndexEditContext();
   const name = await showPrompt("Card name:", card.name || "Game Day Call Card", { title: "Rename index card", icon: "✏️" });
   if (!name?.trim()) return;
+  if (!_csIndexEditIsCurrent(context)) return;
   card.name = name.trim();
   _csPersistCards();
 }
 async function deleteCallSheetIndexCard() {
   const card = _csActiveCard();
   if (!card) return;
+  const context = _csIndexEditContext();
   const ok = await showConfirm(`Delete “${card.name || "this Index Card"}”? Its Call Sheet plays will stay untouched.`, { title: "Delete index card", icon: "🗑️", confirmText: "Delete" });
   if (!ok) return;
+  if (!_csIndexEditIsCurrent(context)) return;
   callSheetSettings.indexCards = _csCards().filter((item) => item.id !== card.id);
   _csIndexCardId = callSheetSettings.indexCards[0]?.id || "";
   _csIndexSide = "front";
@@ -1272,7 +1333,7 @@ async function recoverCallSheetIndexCard() {
     _csIndexCardId = restoredCard.id;
     _csIndexSide = "front";
     _csPersistCards();
-    showToast("Index Card recovered from cloud history — Front and Back are now restored on this device.", { type: "success", duration: 4500 });
+    if (!hasUnsavedCallSheetWrites()) showToast("Index Card recovered from cloud history — Front and Back are now restored on this device.", { type: "success", duration: 4500 });
   } catch (err) {
     showToast(err?.message || "The Index Card could not be restored.", { type: "error", duration: 6000 });
   } finally {
@@ -1315,6 +1376,7 @@ function removeEmptyCallSheetIndexBuckets() {
 async function setCallSheetIndexBucketColor(id) {
   const bucket = _csIndexBucketFromArg(id);
   if (!bucket) return;
+  const context = _csIndexEditContext();
   const palette = [
     ["", "Auto — linked Call Sheet category"],
     ["#173768", "Navy"], ["#4b5563", "Slate"], ["#6c757d", "Gray"],
@@ -1329,6 +1391,7 @@ async function setCallSheetIndexBucketColor(id) {
   ];
   const color = await showListPicker("Choose the situation header color for this Index Card only.", palette.map(([value, label]) => ({ value, label })), { title: "Situation color", icon: "🎨" });
   if (color === null) return;
+  if (!_csIndexEditIsCurrent(context)) return;
   if (color) bucket.color = color;
   else delete bucket.color;
   _csPersistCards();
@@ -1337,6 +1400,7 @@ async function manageCallSheetIndexCardBucket(id) {
   const bucket = _csIndexBucketFromArg(id);
   const card = _csActiveCard();
   if (!bucket || !card) return;
+  const context = _csIndexEditContext();
   const buckets = Array.isArray(card[_csIndexSide]) ? card[_csIndexSide] : [];
   const bucketIndex = buckets.findIndex((item) => item.id === bucket.id);
   const action = await showChoice(`Manage <strong>${escapeHtml(bucket.label)}</strong>. Calls remain linked to the live Call Sheet.`, {
@@ -1362,13 +1426,15 @@ async function manageCallSheetIndexCardBucket(id) {
       { value: "cancel", label: "Cancel" },
     ],
   });
+  if (!action || action === "cancel") return;
+  if (!_csIndexEditIsCurrent(context)) return;
   if (action === "move-up") {
     moveCallSheetIndexBucket(`${id}|-1`);
   } else if (action === "move-down") {
     moveCallSheetIndexBucket(`${id}|1`);
   } else if (action === "rename") {
     const name = await showPrompt("Situation label:", bucket.label || _csName(bucket.categoryId), { title: "Rename situation", icon: "✏️" });
-    if (name?.trim()) { bucket.label = name.trim(); _csPersistCards(); }
+    if (name?.trim() && _csIndexEditIsCurrent(context)) { bucket.label = name.trim(); _csPersistCards(); }
   } else if (action === "source") {
     await _csChangeSource(id);
   } else if (action === "add-divider" || action === "add-writein") {

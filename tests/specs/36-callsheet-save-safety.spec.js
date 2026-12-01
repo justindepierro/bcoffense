@@ -385,6 +385,157 @@ test("category clear retains category metadata and can be undone", async ({ page
   expect(result.restored).toEqual({ left: [{ play: "Before" }], right: [], customName: "Kept" });
 });
 
+test("divider prompts cannot edit a replaced or reordered row", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const category = callSheet["2nd-medium"];
+    category.left = [{ _divider: true, id: "original", label: "Original" }, { play: "Keep" }];
+    saveCallSheet();
+    const originalPrompt = window.showPrompt;
+    try {
+      window.showPrompt = async () => {
+        category.left.reverse();
+        return "";
+      };
+      await editCallSheetDivider("2nd-medium|left|0");
+      window.showPrompt = async () => {
+        category.left.push({ play: "Newer" });
+        return "Divider";
+      };
+      await addCsDivider("2nd-medium:left");
+      return { rows: category.left, message: document.querySelector(".toast")?.textContent };
+    } finally {
+      window.showPrompt = originalPrompt;
+    }
+  });
+  expect(result.rows).toEqual([{ play: "Keep" }, { _divider: true, id: "original", label: "Original" }, { play: "Newer" }]);
+  expect(result.message).toContain("changed");
+});
+
+test("stale Index Card actions cannot modify or delete another card", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const first = _csNewCard("First");
+    const second = _csNewCard("Second");
+    first.front.push({ id: "same", label: "First bucket", categoryId: "", hash: "both", family: {} });
+    second.front.push({ id: "same", label: "Second bucket", categoryId: "", hash: "both", family: {} });
+    callSheetSettings.indexCards = [first, second];
+    _csIndexCardId = first.id;
+    _csIndexSide = "front";
+    saveCallSheetSettings();
+    const originalChoice = window.showChoice;
+    const originalPrompt = window.showPrompt;
+    const originalConfirm = window.showConfirm;
+    const originalList = window.showListPicker;
+    try {
+      window.showChoice = async () => { _csIndexCardId = second.id; return "delete"; };
+      await manageCallSheetIndexCardBucket("same");
+      _csIndexCardId = first.id;
+      window.showPrompt = async () => { _csIndexCardId = second.id; return "Unexpected"; };
+      await addCallSheetIndexManualRow("same|writein");
+      _csIndexCardId = first.id;
+      window.showListPicker = async () => "";
+      await _csAddBucket();
+      _csIndexCardId = first.id;
+      window.showConfirm = async () => { first.name = "Newer"; return true; };
+      await deleteCallSheetIndexCard();
+      return { cards: safeDeepClone(callSheetSettings.indexCards), message: document.querySelector(".toast")?.textContent };
+    } finally {
+      window.showChoice = originalChoice;
+      window.showPrompt = originalPrompt;
+      window.showConfirm = originalConfirm;
+      window.showListPicker = originalList;
+    }
+  });
+  expect(result.cards.map((card) => card.name)).toEqual(["Newer", "Second"]);
+  expect(result.cards.map((card) => card.front.map((bucket) => bucket.label))).toEqual([["First bucket"], ["Second bucket"]]);
+  expect(result.cards[0].front[0].manualRows).toBeUndefined();
+  expect(result.message).toContain("changed");
+});
+
+test("play menu escapes category names and rejects a replaced call", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const original = { play: "Original" };
+    callSheet["2nd-medium"].left = [original];
+    callSheetSettings.customNames["2nd-long"] = '<img src=x onerror="window.csInjected=1">';
+    showPlayContextMenu({ preventDefault() {}, clientX: 20, clientY: 20 }, "2nd-medium", "left", 0);
+    const menu = document.querySelector(".cs-context-menu");
+    const injected = menu.querySelector("img");
+    const name = menu.querySelector('[data-action="copy"][data-cat="2nd-long"]').textContent;
+    callSheet["2nd-medium"].left[0] = { play: "Replacement" };
+    menu.querySelector('[data-action="clearFormat"]').click();
+    return { injected: Boolean(injected), name, play: callSheet["2nd-medium"].left[0], message: document.querySelector(".toast")?.textContent };
+  });
+  expect(result.injected).toBe(false);
+  expect(result.name).toContain("<img");
+  expect(result.play).toEqual({ play: "Replacement" });
+  expect(result.message).toContain("changed");
+});
+
+test("tag editors and Game Plan routing reject newer work", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const play = { play: "Original" };
+    callSheet["2nd-medium"].left = [play];
+    const originalEditor = window.showCustomTagEditorModal;
+    const originalConfirm = window.showConfirm;
+    try {
+      window.showCustomTagEditorModal = async () => {
+        play.cellNote = "Newer note";
+        return ["Stale tag"];
+      };
+      showPlayContextMenu({ preventDefault() {}, clientX: 20, clientY: 20 }, "2nd-medium", "left", 0);
+      document.querySelector('.cs-context-menu [data-action="editFormationTags"]').click();
+      await Promise.resolve();
+      const tagMessage = document.querySelector(".toast")?.textContent;
+      window._gpDrawerVisiblePlays = [{ play: "Route", type: "Run" }];
+      window.showConfirm = async () => {
+        callSheet["2nd-medium"].right.push({ play: "Newer call" });
+        return true;
+      };
+      await autoRouteGameplanDrawerPlays();
+      return { play: safeDeepClone(play), right: safeDeepClone(callSheet["2nd-medium"].right), tagMessage, routeMessage: document.querySelector(".toast")?.textContent };
+    } finally {
+      window.showCustomTagEditorModal = originalEditor;
+      window.showConfirm = originalConfirm;
+    }
+  });
+  expect(result.play).toEqual({ play: "Original", cellNote: "Newer note" });
+  expect(result.right).toEqual([{ play: "Newer call" }]);
+  expect(result.tagMessage).toContain("changed");
+  expect(result.routeMessage).toContain("changed");
+});
+
+test("save failures remain visible after cell, sort, and layout actions", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const originalSet = storageManager.set;
+    const failedKeys = new Set([STORAGE_KEYS.CALL_SHEET, STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER]);
+    callSheet["2nd-medium"].left = [{ play: "B" }, { play: "A" }];
+    saveCallSheet();
+    storageManager.set = function (key, value, options) {
+      if (failedKeys.has(key)) return false;
+      return originalSet.call(this, key, value, options);
+    };
+    try {
+      showPlayContextMenu({ preventDefault() {}, clientX: 20, clientY: 20 }, "2nd-medium", "left", 0);
+      document.querySelector(".cs-ctx-note-input").value = "Pressure";
+      document.querySelector('.cs-context-menu [data-action="saveNote"]').click();
+      const cellMessage = document.querySelector(".toast")?.textContent;
+      applyCsSort("2nd-medium");
+      const sortMessage = document.querySelector(".toast")?.textContent;
+      resetCategoryOrder();
+      const layoutMessage = document.querySelector(".toast")?.textContent;
+      storageManager.set = originalSet;
+      const retried = retryCallSheetWrites();
+      return { cellMessage, sortMessage, layoutMessage, retried, pending: hasUnsavedCallSheetWrites() };
+    } finally {
+      storageManager.set = originalSet;
+    }
+  });
+  expect(result.cellMessage).toContain("could not be saved");
+  expect(result.sortMessage).toContain("could not be saved");
+  expect(result.layoutMessage).toContain("could not be saved");
+  expect(result.retried).toBe(true);
+  expect(result.pending).toBe(false);
+});
+
 test("phone category menu edits name and note and saves them", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "iphone", "Phone category cards.");
   const category = page.locator('.cs-mobile-situation-card[data-category="2nd-medium"]');

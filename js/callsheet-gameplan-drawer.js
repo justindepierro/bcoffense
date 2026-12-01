@@ -558,11 +558,20 @@ async function autoRouteGameplanDrawerPlays() {
     return;
   }
 
+  const generation = _csAuthGeneration;
+  const state = JSON.stringify([visible, callSheet, callSheetSettings]);
   const ok = await showConfirm(
     `Auto-route the ${visible.length} currently shown Game Plan play${visible.length === 1 ? "" : "s"}? Existing calls stay in place; only missing calls will be added to their matching situations.`,
     { title: "Auto-route Game Plan", icon: "⚡", confirmText: "Auto-route" },
   );
   if (!ok) return;
+  const currentVisible = Array.isArray(window._gpDrawerVisiblePlays)
+    ? window._gpDrawerVisiblePlays.filter((play) => play && !play._blank)
+    : [];
+  if (generation !== _csAuthGeneration || state !== JSON.stringify([currentVisible, callSheet, callSheetSettings])) {
+    showToast("The Game Plan or Call Sheet changed. Review the shown calls before routing.", { type: "warning" });
+    return;
+  }
 
   let added = 0;
   let alreadyThere = 0;
@@ -597,12 +606,12 @@ async function autoRouteGameplanDrawerPlays() {
     return;
   }
   if (typeof renderCallSheet === "function") renderCallSheet();
-  if (typeof saveCallSheet === "function") saveCallSheet();
+  const saved = saveCallSheet();
   _gpDrawerRender();
   const parts = [`Added ${added} call${added === 1 ? "" : "s"} to ${routedCategories.size} situation${routedCategories.size === 1 ? "" : "s"}`];
   if (alreadyThere) parts.push(`${alreadyThere} already placed`);
   if (unmatched) parts.push(`${unmatched} need routing details`);
-  showToast(parts.join(" · "), { type: "success", duration: 4200 });
+  if (saved && !hasUnsavedCallSheetWrites()) showToast(parts.join(" · "), { type: "success", duration: 4200 });
 }
 
 /* ---------- Boot ----------------------------------------------------------- */
@@ -791,10 +800,10 @@ document.addEventListener("DOMContentLoaded", () => {
       _gpClearHighlights();
 
       if (typeof renderCallSheet === "function") renderCallSheet();
-      if (typeof saveCallSheet === "function") saveCallSheet();
+      const saved = saveCallSheet();
 
       // Quick toast so the user gets confirmation
-      if (typeof showToast === "function") {
+      if (saved && !hasUnsavedCallSheetWrites()) {
         const cat = (Array.isArray(CALLSHEET_CATEGORIES) ? CALLSHEET_CATEGORIES : [])
           .find((c) => c.id === targetCat);
         const name = cat

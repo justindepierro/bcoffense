@@ -362,7 +362,7 @@ function applyCsSort(originCategoryId) {
   });
 
   // Save and re-render
-  saveCallSheet();
+  const saved = saveCallSheet();
   renderCallSheet();
 
   // Close modal
@@ -374,7 +374,7 @@ function applyCsSort(originCategoryId) {
       : scope === "page"
         ? "current page"
         : "all categories";
-  showToast(
+  if (saved && !hasUnsavedCallSheetWrites()) showToast(
     `⇅ Sorted ${totalSorted} ${totalSorted === 1 ? "category" : "categories"} (${scopeLabel})`,
   );
 }

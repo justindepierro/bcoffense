@@ -412,7 +412,7 @@ function saveCallSheetLayoutModal() {
   const settingsSaved = saveCallSheetSettings();
   closeCallSheetLayoutModal();
   scheduleRenderCallSheet();
-  if (orderSaved && settingsSaved) showToast("🗂️ Call sheet layout updated");
+  if (orderSaved && settingsSaved && !hasUnsavedCallSheetWrites()) showToast("🗂️ Call sheet layout updated");
 }
 
 function handleCsLayoutDragStart(event, categoryId, page) {
@@ -521,14 +521,14 @@ function smartReorderCategories() {
   }
 
   csCategoryOrder[page] = newOrder;
-  persistCallSheetCategoryOrder();
+  const saved = persistCallSheetCategoryOrder();
   renderCallSheet();
-  showToast("🧩 Categories reordered for best layout");
+  if (saved && !hasUnsavedCallSheetWrites()) showToast("🧩 Categories reordered for best layout");
 }
 
 function resetCategoryOrder() {
   csCategoryOrder = getDefaultCallSheetCategoryOrder();
-  persistCallSheetCategoryOrder();
+  const saved = persistCallSheetCategoryOrder();
   renderCallSheet();
-  showToast("↩️ Call sheet layout reset to default");
+  if (saved && !hasUnsavedCallSheetWrites()) showToast("↩️ Call sheet layout reset to default");
 }

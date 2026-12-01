@@ -747,9 +747,16 @@ function addCsBlankRow(arg) {
 
 async function addCsDivider(arg) {
   const [catId, hash] = String(arg || "").split(":");
-  if (!catId || !hash || !callSheet?.[catId]) return;
+  if (!catId || !["left", "right"].includes(hash) || !callSheet?.[catId]) return;
+  const category = callSheet[catId];
+  const originalState = JSON.stringify(category);
+  const originalGeneration = _csAuthGeneration;
   const label = await showPrompt("Divider text:", "", { title: "Add call-sheet divider", icon: "—" });
   if (label === null || !label.trim()) return;
+  if (originalGeneration !== _csAuthGeneration || callSheet[catId] !== category || JSON.stringify(category) !== originalState) {
+    showToast("The category changed. Reopen it before adding a divider.", { type: "warning" });
+    return;
+  }
   if (!Array.isArray(callSheet[catId][hash])) callSheet[catId][hash] = [];
   callSheet[catId][hash].push({ _divider: true, id: `cs-divider-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, label: label.trim() });
   renderCallSheet();
@@ -758,12 +765,22 @@ async function addCsDivider(arg) {
 
 async function editCallSheetDivider(arg) {
   const [catId, hash, rawIndex] = String(arg || "").split("|");
-  const divider = callSheet?.[catId]?.[hash]?.[Number(rawIndex)];
+  const index = Number(rawIndex);
+  if (!["left", "right"].includes(hash) || !Number.isInteger(index) || index < 0) return;
+  const items = callSheet?.[catId]?.[hash];
+  const divider = items?.[index];
   if (!divider?._divider) return;
+  const originalState = JSON.stringify(divider);
+  const originalGeneration = _csAuthGeneration;
   const label = await showPrompt("Divider text:", divider.label || "", { title: "Edit call-sheet divider", icon: "—" });
   if (label === null) return;
+  if (originalGeneration !== _csAuthGeneration || callSheet?.[catId]?.[hash] !== items ||
+      items[index] !== divider || JSON.stringify(divider) !== originalState) {
+    showToast("The divider changed. Reopen it before editing.", { type: "warning" });
+    return;
+  }
   if (!label.trim()) {
-    callSheet[catId][hash].splice(Number(rawIndex), 1);
+    items.splice(index, 1);
   } else {
     divider.label = label.trim();
   }
