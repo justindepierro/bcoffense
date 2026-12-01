@@ -155,8 +155,8 @@ function _catApplyMetadata(play, cat) {
     const already = slots.some((k) => (play[k] || "").toLowerCase().trim() === norm);
     if (!already) {
       const empty = slots.find((k) => !play[k] || !String(play[k]).trim());
-      if (empty) { play[empty] = dn; changed = true; }
-      else { play.keyPlayerName3 = dn; changed = true; }
+      if (empty) { setPlayFieldPreservingRosterIdentity(play, empty, dn); changed = true; }
+      else { setPlayFieldPreservingRosterIdentity(play, "keyPlayerName3", dn); changed = true; }
     }
     return changed;
   }
@@ -179,7 +179,10 @@ function _catRemoveMetadata(play, cat) {
     const norm = (_catCategoryDisplayName(cat) || "").toLowerCase().trim();
     if (!norm) return false;
     ["keyPlayerName1", "keyPlayerName2", "keyPlayerName3"].forEach((k) => {
-      if ((play[k] || "").toLowerCase().trim() === norm) { play[k] = ""; changed = true; }
+      if ((play[k] || "").toLowerCase().trim() === norm) {
+        setPlayFieldPreservingRosterIdentity(play, k, "");
+        changed = true;
+      }
     });
     return changed;
   }

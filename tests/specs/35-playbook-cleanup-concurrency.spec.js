@@ -46,6 +46,65 @@ test("debounced changes are saved together and closing flushes an active input",
   expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].notes)).toBe("Final edit");
 });
 
+test("cleanup preserves an existing multi-value select when leaving the field", async ({ page }) => {
+  await page.evaluate(async () => {
+    await closePlaybookSanitize();
+    plays[0].preferredDown = "1,2";
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Fixture save failed.");
+    await openPlaybookSanitize();
+    await setPlaybookSanitizeHide(false);
+    await setPlaybookSanitizeField("preferredDown");
+  });
+  await expect(page.locator("#pbSanitizeInput-0")).toHaveValue("1,2");
+  await page.locator("#pbSanitizeInput-0").focus();
+  await page.evaluate(() => closePlaybookSanitize());
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].preferredDown)).toBe("1,2");
+  await page.evaluate(async () => {
+    await openPlaybookSanitize();
+    await setPlaybookSanitizeHide(false);
+    await setPlaybookSanitizeField("preferredDown");
+  });
+  await page.locator("#pbSanitizeInput-0").selectOption("3");
+  await expect.poll(() => page.evaluate(async () => (await storageManager.getPlaybook())[0].preferredDown)).toBe("3");
+});
+
+test("changing a key player name in cleanup clears its old roster link", async ({ page }) => {
+  await page.evaluate(async () => {
+    await closePlaybookSanitize();
+    saveTeamRoster([{ id: "roster-a", name: "Alex", primaryPosition: "RB" }]);
+    Object.assign(plays[0], { keyPlayerName1: "Alex", keyPlayerRosterId1: "roster-a" });
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Fixture save failed.");
+    await openPlaybookSanitize();
+    await setPlaybookSanitizeHide(false);
+    await setPlaybookSanitizeField("keyPlayerName1");
+  });
+  await page.locator("#pbSanitizeInput-0").fill("Taylor");
+  await page.locator("#pbSanitizeInput-0").dispatchEvent("change");
+  await expect.poll(() => page.evaluate(() => hasUnsavedPlaybookCleanup())).toBe(false);
+  expect(await page.evaluate(async () => {
+    const play = (await storageManager.getPlaybook())[0];
+    return { name: play.keyPlayerName1, id: play.keyPlayerRosterId1 || "" };
+  })).toEqual({ name: "Taylor", id: "" });
+  await page.evaluate(async () => { await closePlaybookSanitize(); filteredPlays = plays.slice(); openPlayEditor(0); });
+  await expect(page.locator("#pe-keyPlayerName1 option:checked")).toHaveText("Taylor (not linked)");
+});
+
+test("bulk name cleanup unlinks changed names but keeps unchanged roster links", async ({ page }) => {
+  await page.evaluate(async () => {
+    await closePlaybookSanitize();
+    Object.assign(plays[0], { keyPlayerName1: "Alex", keyPlayerRosterId1: "roster-a" });
+    Object.assign(plays[1], { keyPlayerName1: "alex", keyPlayerRosterId1: "roster-b" });
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Fixture save failed.");
+    await openPlaybookSanitizeFocused("keyPlayerName1", ["Alex", "alex"]);
+    document.getElementById("pbSanitizeMergeTarget").value = "Alex";
+    showConfirm = async () => true;
+    await applySanitizeFocusedMerge();
+  });
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook()).map((play) => ({
+    name: play.keyPlayerName1, id: play.keyPlayerRosterId1 || "",
+  })))).toEqual([{ name: "Alex", id: "roster-a" }, { name: "Alex", id: "" }]);
+});
+
 test("stale cleanup preserves edits for review without overwriting another tab", async ({ page }) => {
   const sibling = await page.context().newPage();
   try {

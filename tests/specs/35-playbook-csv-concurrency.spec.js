@@ -112,6 +112,77 @@ test("a successful merge updates references only after the playbook commit", asy
   }))).toEqual({ stored: "New", local: "New", wristband: "New" });
 });
 
+test("smart merge preserves omitted columns and unlinks changed roster names", async ({ page }) => {
+  await page.evaluate(async () => {
+    Object.assign(plays[0], {
+      motion: "Jet", oneWord: "Old word", notes: "Keep notes",
+      keyPlayerName1: "Alex", keyPlayerRosterId1: "roster-a",
+      keyPlayerName2: "Jordan", keyPlayerRosterId2: "roster-b",
+    });
+    await storageManager.setPlaybook(plays);
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [{ cards: [{ data: [{ ...plays[0] }] }] }]);
+    storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [{ id: "s1", name: "Practice", plays: [{ ...plays[0] }] }]);
+    storageManager.set(STORAGE_KEYS.CALL_SHEET, { "base-run": { left: [{ ...plays[0] }], right: [] } });
+    const csv = "PlayType,Personnel,Formation,Play,BasePlay,OneWord,KeyPlayerName1,KeyPlayerName2\nRun,11,Trips,Power,New,,Taylor,Jordan";
+    handleFileUpload({ target: { files: [new File([csv], "plays.csv", { type: "text/csv" })] } });
+  });
+  await page.waitForFunction(() => typeof window.finishCsvChoice === "function");
+  await page.evaluate(() => window.finishCsvChoice("merge"));
+  await expect.poll(() => page.evaluate(() => window.csvModalTitle)).toBe("Merge Complete");
+  const result = await page.evaluate(async () => {
+    const values = [
+      (await storageManager.getPlaybook())[0],
+      storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, [])[0].cards[0].data[0],
+      getSavedScripts({ repair: false })[0].plays[0],
+      storageManager.get(STORAGE_KEYS.CALL_SHEET, null)["base-run"].left[0],
+    ];
+    return values.map((play) => ({
+      base: play.basePlay, motion: play.motion, word: play.oneWord,
+      first: play.keyPlayerName1, firstId: play.keyPlayerRosterId1 || "",
+      second: play.keyPlayerName2, secondId: play.keyPlayerRosterId2,
+    }));
+  });
+  expect(result).toEqual(Array(4).fill({
+    base: "New", motion: "Jet", word: "", first: "Taylor", firstId: "",
+    second: "Jordan", secondId: "roster-b",
+  }));
+  expect((await page.evaluate(() => storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, [])[0].cards[0].data[0].notes))).toBe("Keep notes");
+});
+
+test("positional CSV tracks available fields per valid row", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const row = (name, base) => {
+      const values = ["Run", "11", "Trips", "", "", "", "", "", "", "", "", name];
+      if (base !== undefined) values.push("", "", base);
+      return values.join(",");
+    };
+    const parsed = parseCSV([row("Power"), "invalid,row", row("Counter", "")].join("\n"));
+    const existing = [
+      { type: "Run", personnel: "11", formation: "Trips", play: "Power", basePlay: "Keep" },
+      { type: "Run", personnel: "11", formation: "Trips", play: "Counter", basePlay: "Clear" },
+    ];
+    const merged = _smartMerge(existing, parsed.plays, parsed.fieldMapping.presentFields).merged;
+    return { skipped: parsed.skipped.length, bases: merged.map((play) => play.basePlay) };
+  });
+  expect(result).toEqual({ skipped: 1, bases: ["Keep", ""] });
+});
+
+test("an unreadable linked library is reported as a partial merge", async ({ page }) => {
+  await page.evaluate(() => {
+    const original = storageManager.get;
+    storageManager.get = function (key, fallback, options) {
+      if (key === STORAGE_KEYS.SAVED_WRISTBANDS && options?.throwOnError) throw new Error("Unreadable wristbands");
+      return original.call(this, key, fallback, options);
+    };
+  });
+  await startCsv(page);
+  await page.waitForFunction(() => typeof window.finishCsvChoice === "function");
+  await page.evaluate(() => window.finishCsvChoice("merge"));
+  await expect(page.locator(".toast-error")).toContainText("Playbook saved, but some linked");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].basePlay)).toBe("New");
+  expect(await page.evaluate(() => window.csvModalTitle || "")).toBe("");
+});
+
 test("a confirmed full replacement keeps existing linked play data", async ({ page }) => {
   await startCsv(page);
   await page.waitForFunction(() => typeof window.finishCsvChoice === "function");

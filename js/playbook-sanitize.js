@@ -788,7 +788,10 @@ function _renderSanitizeList() {
     }
     if (def.type === "select" && !def.canAddNew) {
       const optList = def.options || (def.optionsFn ? def.optionsFn() : [""]);
-      const options = optList.map((o) => {
+      const currentOption = value && !optList.includes(value)
+        ? `<option value="${escapeHtml(value)}" selected>${escapeHtml(value)}</option>`
+        : "";
+      const options = currentOption + optList.map((o) => {
         const sel = o === value ? "selected" : "";
         const label = o === "" ? "—" : o;
         return `<option value="${escapeHtml(o)}" ${sel}>${escapeHtml(label)}</option>`;
@@ -1003,7 +1006,7 @@ async function applySanitizeStandardizeGroup(indexStr) {
   }
   if (!_sanitizeBeginPending()) return;
   changes.forEach(({ play }) => {
-    play[def.key] = target;
+    setPlayFieldPreservingRosterIdentity(play, def.key, target);
   });
   _sanitizeInvalidateVocab();
   if (!_sanitizeRecordMutation() || !await _persistSanitizeChanges({ captureActive: false })) return;
@@ -1129,7 +1132,7 @@ async function applySanitizeFocusedMerge() {
   }
   if (!_sanitizeBeginPending()) return;
   changes.forEach(({ play }) => {
-    play[def.key] = target;
+    setPlayFieldPreservingRosterIdentity(play, def.key, target);
   });
   _sanitizeInvalidateVocab();
   if (!_sanitizeRecordMutation() || !await _persistSanitizeChanges({ captureActive: false })) return;
@@ -1216,7 +1219,7 @@ function _commitSanitizeInput(el) {
 
   if (value === previous) return;
   if (!_sanitizeBeginPending()) return;
-  play[def.key] = value;
+  setPlayFieldPreservingRosterIdentity(play, def.key, value);
   _sanitizeInvalidateVocab();
 
   // Update row visual state
@@ -1325,7 +1328,7 @@ async function applySanitizeSuggestion(arg) {
   if (!_sanitizeBeginPending()) return;
   const input = document.getElementById(`pbSanitizeInput-${masterIdx}`);
   if (input) input.value = value;
-  plays[masterIdx][def.key] = value;
+  setPlayFieldPreservingRosterIdentity(plays[masterIdx], def.key, value);
   _sanitizeInvalidateVocab();
   const slot = document.getElementById(`pbSanitizeSuggest-${masterIdx}`);
   if (slot) { slot.hidden = true; slot.innerHTML = ""; }

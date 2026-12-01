@@ -2755,6 +2755,14 @@ function playSignature(play) {
   return getPlayIdentityKey(play, "tag");
 }
 
+function setPlayFieldPreservingRosterIdentity(play, field, value) {
+  const keyPlayer = /^keyPlayerName([123])$/.exec(field);
+  if (keyPlayer && String(play[field] || "").trim() !== String(value || "").trim()) {
+    delete play[`keyPlayerRosterId${keyPlayer[1]}`];
+  }
+  play[field] = value;
+}
+
 /**
  * Get all game plan tags: { opponentName: [sig1, sig2, ...], ... }
  */

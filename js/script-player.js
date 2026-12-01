@@ -155,7 +155,10 @@ function normalizeSavedScriptRecord(record, index = 0) {
 }
 
 function getSavedScripts(options = {}) {
-  const stored = storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, []);
+  const stored = storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, [], { throwOnError: options.throwOnError === true });
+  if (options.throwOnError && (!stored || typeof stored !== "object")) {
+    throw new Error("Saved scripts are invalid.");
+  }
   const rawScripts = Array.isArray(stored)
     ? stored
     : stored && typeof stored === "object"

@@ -1205,6 +1205,7 @@ function parseCSV(text) {
 
   const result = [];
   const skippedRows = [];
+  const presentFields = [];
 
   for (let lineIndex = startLine; lineIndex < lines.length; lineIndex++) {
     const line = lines[lineIndex];
@@ -1244,6 +1245,9 @@ function parseCSV(text) {
       continue;
     }
     result.push(play);
+    presentFields.push(headerMap
+      ? [...new Set(Object.values(headerMap))]
+      : _CSV_POS_KEYS.slice(0, values.length));
   }
 
   if (skippedRows.length > 0) {
@@ -1255,6 +1259,7 @@ function parseCSV(text) {
     recognized: [],
     unrecognized: [],
     usedHeaders: useHeaders,
+    presentFields,
   };
   if (useHeaders) {
     norm.forEach((h) => {
@@ -1350,7 +1355,7 @@ function _mFullKey(play) {
   );
 }
 
-function _smartMerge(existing, incoming) {
+function _smartMerge(existing, incoming, presentFields = null) {
   const eMatched = new Uint8Array(existing.length);
   const nMatched = new Uint8Array(incoming.length);
   const pairs = [];
@@ -1403,14 +1408,17 @@ function _smartMerge(existing, incoming) {
     const oldPlay = existing[pair.ei];
     const newPlay = incoming[pair.ni];
     const changes = [];
-    for (const field of _MERGE_FIELDS) {
+    const fields = Array.isArray(presentFields?.[pair.ni])
+      ? _MERGE_FIELDS.filter((field) => presentFields[pair.ni].includes(field))
+      : _MERGE_FIELDS;
+    for (const field of fields) {
       const oldValue = (oldPlay[field] || "").trim();
       const newValue = (newPlay[field] || "").trim();
       if (oldValue !== newValue) {
         changes.push({ field, from: oldValue, to: newValue });
       }
     }
-    (changes.length ? updated : unchanged).push({ ...pair, changes });
+    (changes.length ? updated : unchanged).push({ ...pair, changes, fields });
   }
 
   const added = [];
@@ -1426,7 +1434,9 @@ function _smartMerge(existing, incoming) {
   for (const update of updated) {
     const target = merged[update.ei];
     const source = incoming[update.ni];
-    for (const field of _MERGE_FIELDS) target[field] = source[field] || "";
+    for (const { field } of update.changes) {
+      setPlayFieldPreservingRosterIdentity(target, field, source[field] || "");
+    }
   }
   const addedPlays = added.map((index) => ({ ...incoming[index] }));
   merged.push(...addedPlays);
@@ -1455,6 +1465,7 @@ function _mergeUpdateRefs(existing, incoming, report) {
   const updates = report.updated.map((update) => ({
     old: existing[update.ei],
     nw: incoming[update.ni],
+    fields: update.fields || _MERGE_FIELDS,
   }));
   const updatesByKey = new Map();
   for (const update of updates) {
@@ -1477,7 +1488,9 @@ function _mergeUpdateRefs(existing, incoming, report) {
     if (!candidates) return false;
     for (const candidate of candidates) {
       if (matchesUpdate(ref, candidate.old)) {
-        for (const field of _MERGE_FIELDS) ref[field] = candidate.nw[field] || "";
+        for (const field of candidate.fields) {
+          setPlayFieldPreservingRosterIdentity(ref, field, candidate.nw[field] || "");
+        }
         return true;
       }
     }
@@ -1490,8 +1503,10 @@ function _mergeUpdateRefs(existing, incoming, report) {
     if (!candidates) return false;
     for (const candidate of candidates) {
       if (matchesUpdate(ref, candidate.old)) {
-        for (const field of _MERGE_FIELDS) {
-          if (!_MERGE_KEEP.has(field)) ref[field] = candidate.nw[field] || "";
+        for (const field of candidate.fields) {
+          if (!_MERGE_KEEP.has(field)) {
+            setPlayFieldPreservingRosterIdentity(ref, field, candidate.nw[field] || "");
+          }
         }
         return true;
       }
@@ -1499,7 +1514,7 @@ function _mergeUpdateRefs(existing, incoming, report) {
     return false;
   }
 
-  const savedWristbands = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
+  const savedWristbands = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, [], { throwOnError: true });
   let wristbandsDirty = false;
   for (const wristband of savedWristbands) {
     if (!wristband.cards) continue;
@@ -1530,7 +1545,7 @@ function _mergeUpdateRefs(existing, incoming, report) {
     }
   }
 
-  const savedScripts = getSavedScripts();
+  const savedScripts = getSavedScripts({ repair: false, throwOnError: true });
   let scriptsDirty = false;
   for (const savedScript of savedScripts) {
     if (!savedScript.plays) continue;
@@ -1555,7 +1570,7 @@ function _mergeUpdateRefs(existing, incoming, report) {
     }
   }
 
-  const savedCallSheet = storageManager.get(STORAGE_KEYS.CALL_SHEET, null);
+  const savedCallSheet = storageManager.get(STORAGE_KEYS.CALL_SHEET, null, { throwOnError: true });
   let callSheetDirty = false;
   if (savedCallSheet) {
     for (const categoryId of Object.keys(savedCallSheet)) {
@@ -1766,7 +1781,7 @@ function handleFileUpload(event) {
             `Current playbook has <strong>${plays.length}</strong> plays.<br><br>` +
             `<em>Sample:</em><br>${sample}${parsed.length > 3 ? "<br>…" : ""}<br><br>` +
             `<strong>🔄 Smart Merge</strong> — Matches plays by name, updates changed fields, adds new plays. ` +
-            `Keeps your wristband, script, and call sheet references in sync.<br><br>` +
+            `Only columns included in the CSV are updated; blank cells clear those fields. Keeps your wristband, script, and call sheet references in sync.<br><br>` +
             `<strong>🔁 Full Replace</strong> — Replaces entire playbook. Saved wristbands, scripts, and call sheets keep their old play data.`;
 
           const choice = await showChoice(choiceMsg, {
@@ -1785,7 +1800,7 @@ function handleFileUpload(event) {
 
           if (choice === "merge") {
             const preMerge = JSON.parse(baseJson);
-            const { merged, report } = _smartMerge(preMerge, parsed);
+            const { merged, report } = _smartMerge(preMerge, parsed, fieldMapping.presentFields);
             if (typeof ensurePlaybookPlayIds === "function") ensurePlaybookPlayIds(merged);
             await _pbCommitCsvImport(merged, baseJson, expectedJson, session);
             playbookSaved = true;
