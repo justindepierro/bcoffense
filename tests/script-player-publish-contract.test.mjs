@@ -273,7 +273,7 @@ assert.match(
 );
 assert.match(
   dashboardRender,
-  /function _dashRenderPlayerRefreshAction\(\)[\s\S]*?Release \$\{releaseRevision\.slice\(0, 12\)\}[\s\S]*?Practice is current[\s\S]*?data-action="refreshPlayerTeamApp"/,
+  /function _dashRenderPlayerRefreshAction\(featuredScript, loadedScript\)[\s\S]*?Release \$\{releaseRevision\.slice\(0, 12\)\}[\s\S]*?Practice is current[\s\S]*?data-action="refreshPlayerTeamApp"/,
   "the player Home shows a confirmed release revision, script count, and deliberate update check—not only errors",
 );
 assert.match(

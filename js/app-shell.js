@@ -2597,6 +2597,24 @@ function _refreshPlayerTeamSurfaces() {
 
 let playerTeamUpdateCheckStarted = false;
 let playerTeamRefreshPromise = null;
+let playerBackgroundReleaseSequence = 0;
+let playerBackgroundReleaseResult = null;
+
+window.addEventListener("bc-auth-context-changed", () => {
+  playerBackgroundReleaseSequence = 0;
+  playerBackgroundReleaseResult = null;
+});
+
+document.addEventListener("player-release-background-checked", (event) => {
+  playerBackgroundReleaseResult = event.detail;
+  playerBackgroundReleaseSequence++;
+  const state = window.playerTeamRefreshState;
+  if (!state?.result || state.busy) return;
+  _setPlayerTeamRefreshState({
+    ...state,
+    result: { ...state.result, data: playerBackgroundReleaseResult },
+  });
+});
 
 function _setPlayerBootstrapProgress(result, key, status, opts = {}) {
   _setPlayerBootstrapStep(result, key, status, opts.detail || "");
@@ -2704,6 +2722,11 @@ function _getPlayerBootstrapNotificationFreshness(notificationResult = null) {
 }
 
 function _finishPlayerBootstrapState(result, opts = {}) {
+  if (result.backgroundReleaseSequence !== undefined &&
+      result.backgroundReleaseSequence !== playerBackgroundReleaseSequence &&
+      playerBackgroundReleaseResult) {
+    result.data = playerBackgroundReleaseResult;
+  }
   const ok = _isPlayerBootstrapOk(result);
   const title = ok
     ? "Updates checked"
@@ -2792,10 +2815,14 @@ async function runPlayerTeamBootstrap(opts = {}) {
       const refresh = typeof window.refreshPlayerRelease === "function"
         ? window.refreshPlayerRelease
         : window.refreshPlayerCloudBackup;
+      result.backgroundReleaseSequence = playerBackgroundReleaseSequence;
       result.data = await refresh({
         navigate: !quietStartup,
         skipIfCurrent: true,
       });
+      if (["current", "refreshed"].includes(result.data?.status)) {
+        result.backgroundReleaseSequence = playerBackgroundReleaseSequence;
+      }
     }
     _setPlayerBootstrapStep(
       result,

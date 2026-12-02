@@ -236,7 +236,7 @@ function _dashRenderPlayerFreshnessStrip(featuredScript, publishedScripts = []) 
   </section>`;
 }
 
-function _dashRenderPlayerRefreshAction() {
+function _dashRenderPlayerRefreshAction(featuredScript, loadedScript) {
   const state = window.playerTeamRefreshState || {};
   const tone = state.tone || "idle";
   const busy = Boolean(state.busy);
@@ -276,7 +276,9 @@ function _dashRenderPlayerRefreshAction() {
   const body = busy
     ? "Refreshing your latest practice and quiz state."
     : waitingForPractice
-      ? "No practice is published to your team yet. Check again after your coach posts it."
+      ? featuredScript || loadedScript
+        ? "No current coach release was found at the last check. Previously loaded practice is still available on this device."
+        : "No practice is published to your team yet. Check again after your coach posts it."
     : needsRetry
       ? tone === "offline"
         ? "Your loaded practice still works. Reconnect when you want the newest alerts."
@@ -1647,7 +1649,7 @@ function renderPlayerDashboardHome() {
   // The compact delivery card below owns normal ready/checking/offline state.
   // Do not stack the old multi-step loader above it during routine refreshes.
   const freshnessMarkup = "";
-  const refreshMarkup = _dashRenderPlayerRefreshAction();
+  const refreshMarkup = _dashRenderPlayerRefreshAction(featuredScript, loadedScript);
   const homeworkMarkup = typeof renderPlayerQuizHomeworkDashboard === "function"
     ? renderPlayerQuizHomeworkDashboard()
     : "";

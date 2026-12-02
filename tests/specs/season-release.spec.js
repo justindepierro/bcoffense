@@ -317,6 +317,95 @@ test.describe("new season release", () => {
     }
   });
 
+  test("a background release updates the waiting message on Player Home", async ({ page }) => {
+    const user = { username: "player", role: "player", teamId: "team-a" };
+    const release = {
+      schema: "bcoffense.player-release/v1",
+      release: { teamId: user.teamId, revision: "r1" },
+      seasonName: null,
+      team: { name: "Team A" },
+      playbook: [{ id: "p1", play: "Power" }],
+      scripts: [{ id: "s1", name: "Practice", playerVisible: true, plays: [{ id: "p1", play: "Power" }] }],
+      media: { diagramMediaIds: [], diagrams: [], clipSigs: [] },
+    };
+    let published = false;
+    let holdNextRelease = false;
+    let releaseHeldRequest;
+    let notifyHeldRequest;
+    const heldRequestStarted = new Promise((resolve) => { notifyHeldRequest = resolve; });
+    const heldRequest = new Promise((resolve) => { releaseHeldRequest = resolve; });
+    await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user } }));
+    await page.route("**/player/release", async (route) => {
+      if (holdNextRelease) {
+        holdNextRelease = false;
+        notifyHeldRequest();
+        await heldRequest;
+        return route.fulfill({ status: 404, json: { error: "No release" } });
+      }
+      return published
+        ? route.fulfill({ json: { ok: true, release } })
+        : route.fulfill({ status: 404, json: { error: "No release" } });
+    });
+    await page.goto("/");
+    await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+    await expect(page.locator(".player-home-refresh")).toContainText("No practice is published");
+    await page.evaluate(() => {
+      window.refreshNotificationStatus = () => new Promise((resolve) => {
+        window.finishNotificationCheck = resolve;
+      });
+      window.pendingPlayerCheck = refreshPlayerTeamApp({ quiet: true });
+    });
+    await page.waitForFunction(() => typeof window.finishNotificationCheck === "function");
+    published = true;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect.poll(() => page.evaluate(() =>
+      storageManager.get(STORAGE_KEYS.PLAYER_RELEASE_STATE, {})?.revision,
+    )).toBe("r1");
+    await page.evaluate(async () => {
+      window.finishNotificationCheck({ ok: true });
+      await window.pendingPlayerCheck;
+    });
+    await expect(page.locator("#playerDashboardHome")).toContainText("Practice");
+    await expect(page.locator(".player-home-refresh")).toHaveCount(0);
+
+    published = false;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.locator(".player-home-refresh")).toContainText("No current coach release was found");
+    await expect(page.locator(".player-home-refresh")).toContainText("Previously loaded practice");
+
+    await page.evaluate(() => {
+      openPlaybookPresentation(0);
+      window.releaseDeferred = new Promise((resolve) => {
+        document.addEventListener("player-release-deferred", resolve, { once: true });
+      });
+    });
+    release.release.revision = "r2";
+    published = true;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.evaluate(() => window.releaseDeferred);
+    expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.PLAYER_RELEASE_STATE, {})?.revision)).toBe("r1");
+    await page.evaluate(() => closePlayPresentation());
+    await expect.poll(() => page.evaluate(() =>
+      storageManager.get(STORAGE_KEYS.PLAYER_RELEASE_STATE, {})?.revision,
+    )).toBe("r2");
+    await expect(page.locator(".player-home-refresh")).toHaveCount(0);
+
+    holdNextRelease = true;
+    await page.evaluate(() => {
+      window.refreshNotificationStatus = async () => ({ ok: true });
+      window.backgroundChecked = new Promise((resolve) => {
+        document.addEventListener("player-release-background-checked", resolve, { once: true });
+      });
+      window.pendingPlayerCheck = refreshPlayerTeamApp({ quiet: true });
+    });
+    await heldRequestStarted;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.evaluate(() => window.backgroundChecked);
+    releaseHeldRequest();
+    await page.evaluate(() => window.pendingPlayerCheck);
+    await expect(page.locator(".player-home-refresh")).toHaveCount(0);
+  });
+
   test("player header keeps the applied season until a newer practice is shown", async ({ page }) => {
     const user = { username: "player", role: "player", teamId: "team-a" };
     const release = {

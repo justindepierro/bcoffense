@@ -4750,7 +4750,12 @@
       if (!currentUser) return null;
       const authContext = getWorkspaceAuthContext(currentUser);
       if (currentUser.role === "player") {
-        return refreshPlayerRelease({ force: false, navigate: false });
+        const result = await refreshPlayerRelease({ force: false, navigate: false });
+        assertPlayerReleaseAuthContext(authContext);
+        if (["current", "refreshed", "waiting"].includes(result.status)) {
+          document.dispatchEvent(new CustomEvent("player-release-background-checked", { detail: result }));
+        }
+        return result;
       }
       const canReadTeamWorkspace = ["admin", "coach", "assistant_coach"].includes(String(currentUser.role || ""));
       if (!canReadTeamWorkspace || hasLocalTeamEditInProgress()) return null;
@@ -5294,6 +5299,9 @@
           updatedAt: summary.updatedAt,
           teamId: summary.teamId,
         });
+        document.dispatchEvent(new CustomEvent("player-release-background-checked", {
+          detail: { ok: true, status: "refreshed", ...summary },
+        }));
         if (typeof renderPlayerDashboardHome === "function") renderPlayerDashboardHome();
       })
       .catch((err) => {
