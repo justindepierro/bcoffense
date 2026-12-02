@@ -350,7 +350,7 @@ function getCallSheetCellDisplaySummary(play) {
 
   if (play.cellUseOneWord) {
     tokens.push("1W");
-    titleParts.push("One-word only");
+    titleParts.push("One-word call with play name");
   }
   if (play.cellDisableOneWord) {
     tokens.push("-1W");
@@ -782,7 +782,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
 
   if (play.oneWord && String(play.oneWord).trim()) {
     menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Display Mode</span><div class="cs-ctx-styles">`;
-    menuHtml += `<button class="cs-style-btn${play.cellUseOneWord ? " active" : ""}" data-action="toggleStyle" data-prop="cellUseOneWord" title="Show one-word call only">1W</button>`;
+    menuHtml += `<button class="cs-style-btn${play.cellUseOneWord ? " active" : ""}" data-action="toggleStyle" data-prop="cellUseOneWord" title="Show one-word call with play name">1W</button>`;
     menuHtml += `<button class="cs-style-btn${play.cellDisableOneWord ? " active" : ""}" data-action="toggleStyle" data-prop="cellDisableOneWord" title="Force full call even when global one-word is on">Full</button>`;
     menuHtml += `</div></div>`;
   }

@@ -247,6 +247,8 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
 .cs-print-preview-pages .print-play--compact { font-size: 7px; }
 .cs-print-preview-pages .print-play--dense { font-size: 6.7px; }
 .cs-print-preview-pages .print-play--micro { font-size: 6.35px; }
+.cs-print-preview-pages .print-play.tempo-huddle { background: var(--color-accent-light); }
+.cs-print-preview-pages .print-play.tempo-candy { background: var(--color-danger-light); }
 .cs-print-preview-pages .print-play--blank { min-height: 1em; }
 .print-play--divider { min-height: 1.6em; margin: 2px 0; padding: 2px 4px; border-top: 1px solid currentColor; border-bottom: 1px solid currentColor; color: var(--color-primary); font-size: .84em; font-weight: 900; letter-spacing: .06em; text-align: center; text-transform: uppercase; }
 .cs-print-preview-pages .print-landscape .print-play { font-size: 7.95px; }
@@ -457,7 +459,7 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
 
 .cs-one-word-full-call {
   color: #1f2937 !important;
-  font-weight: 600;
+  font-weight: var(--cs-cell-font-weight, 600);
   opacity: 1;
 }
 
@@ -2236,7 +2238,19 @@ body.shell-phone #callsheet .cs-empty-cat {
 
 .cs-one-word-call {
   color: var(--color-royal-blue);
-  font-weight: 700;
+  font-weight: var(--cs-cell-font-weight, 700);
+}
+
+/* Explicit cell text colors override component-specific colors. */
+.cs-cell-custom-text .cs-one-word-call,
+.cs-cell-custom-text .cs-one-word-full-call,
+.cs-cell-custom-text .cs-line-call,
+.cs-cell-custom-text .cs-red-text {
+  color: var(--cs-cell-text-color) !important;
+}
+
+.cs-cell-custom-text .cs-line-call {
+  opacity: 1;
 }
 
 /* Border color picker popup */

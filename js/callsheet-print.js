@@ -596,9 +596,15 @@ function renderPrintPlay(play, options, printJob) {
   }
   if (!isHighlighted && play.cellBg) styles.push(`background: ${play.cellBg};`);
   if (borderColor) styles.push(`border: 2px solid ${borderColor};`);
-  if (play.cellTextColor) styles.push(`color: ${play.cellTextColor};`);
+  if (play.cellTextColor) {
+    styles.push(`color: ${play.cellTextColor};`);
+    styles.push(`--cs-cell-text-color: ${play.cellTextColor};`);
+  }
   if (play.cellFontSize) styles.push(`font-size: ${play.cellFontSize};`);
-  if (play.cellBold) styles.push("font-weight: 800;");
+  if (play.cellBold) {
+    styles.push("font-weight: 800;");
+    styles.push("--cs-cell-font-weight: 800;");
+  }
   if (play.cellItalic) styles.push("font-style: italic;");
   let textDeco = [];
   if (play.cellUnderline) textDeco.push("underline");
@@ -628,7 +634,7 @@ function renderPrintPlay(play, options, printJob) {
     : "";
 
   return `
-    <div class="print-play ${highlightClass} ${tempoClass} ${densityClass}" style="${styles.join(" ")}">
+    <div class="print-play ${highlightClass} ${tempoClass} ${densityClass}${play.cellTextColor ? " cs-cell-custom-text" : ""}" style="${styles.join(" ")}">
       <span class="print-play-text">${wristbandHtml}${personnelHtml}${additionalPersonnelHtml}${playText.trim()}${noteHtml}</span>
     </div>
   `;

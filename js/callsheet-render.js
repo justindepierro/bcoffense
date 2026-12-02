@@ -626,7 +626,7 @@ const CALLSHEET_CELL_DISPLAY_PRESETS = [
   {
     id: "one-word",
     label: "One Word",
-    sublabel: "Show only the one-word call in royal blue when available.",
+    sublabel: "Show the one-word call with the play name; hide Play to omit the name.",
     requiresOneWord: true,
     overrides: {
       cellUseOneWord: true,
@@ -1101,7 +1101,7 @@ function renderPersonnelCallSheetPlay(play, options) {
       : null
   );
   const wristband = display.showNumbers && wristbandNumber ? `<span class="cs-wristband-number">#${escapeHtml(wristbandNumber)}</span>` : "";
-  const text = buildCallSheetPlayParts(play, display).join(" ") || escapeHtml(play.play || "Play");
+  const text = getCallSheetVisiblePlayText(play, display, "Play");
   return `<div class="cs-personnel-play">${wristband}<span>${text}</span>${renderCallSheetAdditionalPersonnel(play, "cs-personnel-play-options")}</div>`;
 }
 
@@ -1709,14 +1709,7 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
   } else {
     displayOptions = getCallSheetPlayDisplayOptions(play, options);
     displaySummary = getCallSheetCellDisplaySummary(play);
-    const playParts = buildCallSheetPlayParts(play, displayOptions);
-    const playText = playParts.join(" ");
-    const fallbackPlayText = escapeHtml(
-      [play.formation, play.protection, play.play].filter(Boolean).join(" ").trim() ||
-      play.type ||
-      "Play",
-    );
-    visiblePlayText = playText.trim() || fallbackPlayText;
+    visiblePlayText = getCallSheetVisiblePlayText(play, displayOptions, play.type || "Play");
     textMeta = { displayOptions, displaySummary, visiblePlayText };
     if (textMemo && play && typeof play === "object") textMemo.set(play, textMeta);
   }
@@ -1775,7 +1768,7 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
   const discWarn = discPlayId ? `<span class="cs-disc-warning hidden" title="Open player questions">❓</span>` : "";
 
   return `
-    <div class="callsheet-play ${highlightClass} ${tempoClass}${noteText ? " cs-play-has-note" : ""}${deadVsBadgeHtml ? " cs-play-has-warning" : ""}" draggable="true"
+    <div class="callsheet-play ${highlightClass} ${tempoClass}${play.cellTextColor ? " cs-cell-custom-text" : ""}${noteText ? " cs-play-has-note" : ""}${deadVsBadgeHtml ? " cs-play-has-warning" : ""}" draggable="true"
          style="${cellStyleStr}"
          role="row" aria-label="${escapeHtml(playLabel.trim())}"
          data-category="${categoryId}" data-hash="${hash}" data-index="${index}"${discAttr}>
@@ -1809,6 +1802,18 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
 
 // ============ Play Text Builder ============
 
+function getCallSheetVisiblePlayText(play, options, emptyLabel) {
+  const text = buildCallSheetPlayParts(play, options).join(" ");
+  if (text.trim()) return text;
+  const hasCallContent = [
+    "formation", "formTag1", "formTag2", "back", "shift", "motion",
+    "protection", "play", "playTag1", "playTag2", "lineCall", "oneWord",
+  ].some((field) => String(play[field] || "").trim()) ||
+    getCallSheetCustomTagValues(play.cellFormationTags).length > 0 ||
+    getCallSheetCustomTagValues(play.cellBackTags).length > 0;
+  return hasCallContent ? "" : escapeHtml(emptyLabel);
+}
+
 /**
  * Build play text parts (shared by screen render and print render)
  */
@@ -1829,8 +1834,9 @@ function buildCallSheetPlayParts(play, options) {
     .map((value) => formatTagText(value));
 
   if (options.showOneWordOnly && oneWordCall) {
-    const fullPlayName = formatTagText(play.play);
+    const fullPlayName = options.showPlayName ? formatTagText(play.play) : "";
     return [
+      play.cellForceUnderCenter ? "🍑" : "",
       `<span class="cs-one-word-call">${oneWordCall}</span>`,
       fullPlayName ? `<span class="cs-one-word-full-call">(${fullPlayName})</span>` : "",
     ].filter(Boolean);
@@ -1857,7 +1863,7 @@ function buildCallSheetPlayParts(play, options) {
       playParts.push(personnelMarker);
     }
   }
-  if (options.underEmoji && hasUnder) {
+  if (play.cellForceUnderCenter || (options.underEmoji && hasUnder)) {
     playParts.push("🍑");
   }
 

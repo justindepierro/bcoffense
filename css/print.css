@@ -1116,15 +1116,13 @@
   }
 
   .print-play.tempo-huddle {
-    background: var(--color-accent-light) !important;
-    border-color: var(--color-accent) !important;
+    background: var(--color-accent-light);
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
   .print-play.tempo-candy {
-    background: var(--color-danger-light) !important;
-    border-color: var(--color-danger) !important;
+    background: var(--color-danger-light);
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }

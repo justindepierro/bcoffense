@@ -310,6 +310,167 @@ test("cell formatting affects the visible call and survives reload and print", a
   })).toEqual([undefined, undefined, undefined, undefined, undefined]);
 });
 
+test("cell hide choices and forced under-center indicator work across views", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ id: "display", formation: "Trips", play: "Power", oneWord: "GO" }];
+    document.getElementById("callsheetUnderEmoji").checked = false;
+    renderCallSheet();
+  });
+  const row = page.locator('.callsheet-play[data-category="2nd-medium"][data-hash="left"]').first();
+  await row.evaluate((element) => scrollElementWithinPanel(element, { block: "center", behavior: "auto" }));
+  await row.locator('[data-action="openCallSheetCellMenu"]').click();
+  await page.locator('.cs-context-menu [data-prop="cellForceUnderCenter"]').click();
+  await expect(row.locator(".play-text")).toContainText("🍑");
+  await page.locator('.cs-context-menu [data-prop="cellUseOneWord"]').click();
+  await page.locator('.cs-context-menu [data-prop="cellHidePlayName"]').click();
+  await expect(row.locator(".play-text")).toContainText("🍑");
+  await expect(row.locator(".play-text")).toContainText("GO");
+  await expect(row.locator(".play-text")).not.toContainText("Power");
+  const outputs = await page.evaluate(() => {
+    const play = callSheet["2nd-medium"].left[0];
+    return {
+      print: renderPrintPlay(play, getCallSheetDisplayOptions(), {}),
+      card: _csIndexBucketMarkup({ categoryId: "2nd-medium", hash: "left", label: "Test" }, false),
+    };
+  });
+  for (const html of Object.values(outputs)) {
+    expect(html).toContain("🍑");
+    expect(html).toContain("GO");
+    expect(html).not.toContain("Power");
+  }
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  await expect(row.locator(".play-text")).toContainText("🍑");
+  await expect(row.locator(".play-text")).not.toContainText("Power");
+});
+
+test("hiding all populated call components does not restore hidden text", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  const result = await page.evaluate(() => {
+    const play = { formation: "Secret formation", play: "Secret play", cellHideFormation: true, cellHidePlayName: true };
+    const options = getCallSheetDisplayOptions();
+    callSheet["2nd-medium"].left = [play];
+    const grid = document.createElement("div");
+    grid.innerHTML = renderCallSheetPlay(play, "2nd-medium", "left", 0, {}, options);
+    const card = document.createElement("div");
+    card.innerHTML = _csIndexBucketMarkup({ categoryId: "2nd-medium", hash: "left", label: "Test" }, false);
+    const print = document.createElement("div");
+    print.innerHTML = renderPrintPlay(play, options, {});
+    return {
+      grid: grid.querySelector(".play-text").textContent,
+      card: card.querySelector("li").textContent,
+      print: print.querySelector(".print-play-text").textContent,
+    };
+  });
+  expect(result).toEqual({ grid: "", card: "", print: "" });
+});
+
+test("explicit cell background, highlight, and border take priority over tempo in print", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.emulateMedia({ media: "print" });
+  const styles = await page.evaluate(() => {
+    const options = { ...getCallSheetDisplayOptions(), highlightHuddle: true };
+    const host = document.createElement("div");
+    host.innerHTML = [
+      renderPrintPlay({ play: "A", tempo: "huddle", cellBg: "#c8e6c9", borderColor: CS_COLORS.red }, options, {}),
+      renderPrintPlay({ play: "B", tempo: "huddle", highlightColor: "cyan", borderColor: CS_COLORS.red }, options, {}),
+    ].join("");
+    document.body.appendChild(host);
+    const result = [...host.children].map((element) => {
+      const style = getComputedStyle(element);
+      return { background: style.backgroundColor, border: style.borderTopColor };
+    });
+    host.remove();
+    return result;
+  });
+  expect(styles).toEqual([
+    { background: "rgb(200, 230, 201)", border: "rgb(220, 53, 69)" },
+    { background: "rgb(178, 235, 242)", border: "rgb(220, 53, 69)" },
+  ]);
+});
+
+test("tempo colors match between print preview and printed output when no cell color is set", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    const options = { ...getCallSheetDisplayOptions(), highlightHuddle: true, highlightCandy: true };
+    const host = document.createElement("div");
+    host.className = "cs-print-preview-pages";
+    host.id = "testTempoPreview";
+    host.innerHTML = [
+      renderPrintPlay({ play: "A", tempo: "huddle" }, options, {}),
+      renderPrintPlay({ play: "B", tempo: "candy" }, options, {}),
+    ].join("");
+    document.body.appendChild(host);
+  });
+  const colors = () => page.locator("#testTempoPreview .print-play").evaluateAll((elements) =>
+    elements.map((element) => getComputedStyle(element).backgroundColor),
+  );
+  const preview = await colors();
+  await page.emulateMedia({ media: "print" });
+  expect(await colors()).toEqual(preview);
+  expect(preview.every((color) => color !== "rgba(0, 0, 0, 0)")).toBe(true);
+});
+
+test("cell text color applies to one-word and line-call text across views", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  const colors = await page.evaluate(() => {
+    const options = { ...getCallSheetDisplayOptions(), showLineCall: true };
+    const play = {
+      play: "Power", oneWord: "GO", lineCall: "Mike", cellTextColor: CS_COLORS.red,
+      cellUseOneWord: true,
+    };
+    callSheet["2nd-medium"].left = [play];
+    const host = document.createElement("div");
+    const colorsFor = (markup, selector) => {
+      host.innerHTML = markup;
+      return [...host.querySelectorAll(selector)].map((element) => getComputedStyle(element).color);
+    };
+    document.body.appendChild(host);
+    const grid = colorsFor(renderCallSheetPlay(play, "2nd-medium", "left", 0, {}, options), ".cs-one-word-call, .cs-one-word-full-call");
+    const print = colorsFor(renderPrintPlay(play, options, {}), ".cs-one-word-call, .cs-one-word-full-call");
+    const card = colorsFor(_csIndexBucketMarkup({ categoryId: "2nd-medium", hash: "left", label: "Test" }, false), ".cs-one-word-call, .cs-one-word-full-call");
+    delete play.cellUseOneWord;
+    const line = colorsFor(renderCallSheetPlay(play, "2nd-medium", "left", 0, {}, options), ".cs-line-call");
+    host.remove();
+    return { grid, print, card, line };
+  });
+  expect(colors).toEqual({
+    grid: ["rgb(220, 53, 69)", "rgb(220, 53, 69)"],
+    print: ["rgb(220, 53, 69)", "rgb(220, 53, 69)"],
+    card: ["rgb(220, 53, 69)", "rgb(220, 53, 69)"],
+    line: ["rgb(220, 53, 69)"],
+  });
+});
+
+test("cell bold applies to one-word text across views", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  const weights = await page.evaluate(() => {
+    const options = getCallSheetDisplayOptions();
+    const play = { play: "Power", oneWord: "GO", cellBold: true, cellUseOneWord: true };
+    callSheet["2nd-medium"].left = [play];
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const weightsFor = (markup) => {
+      host.innerHTML = markup;
+      return [...host.querySelectorAll(".cs-one-word-call, .cs-one-word-full-call")]
+        .map((element) => getComputedStyle(element).fontWeight);
+    };
+    const grid = weightsFor(renderCallSheetPlay(play, "2nd-medium", "left", 0, {}, options));
+    const print = weightsFor(renderPrintPlay(play, options, {}));
+    const card = weightsFor(_csIndexBucketMarkup({ categoryId: "2nd-medium", hash: "left", label: "Test" }, false));
+    delete play.cellBold;
+    const defaults = weightsFor(renderCallSheetPlay(play, "2nd-medium", "left", 0, {}, options));
+    host.remove();
+    return { grid, print, card, defaults };
+  });
+  expect(weights).toEqual({
+    grid: ["800", "800"], print: ["800", "800"], card: ["800", "800"],
+    defaults: ["700", "600"],
+  });
+});
+
 test("view switching preserves the working sheet and template loads require confirmation", async ({ page }) => {
   await goToTab(page, "callsheet");
   await page.evaluate(() => {
