@@ -25,7 +25,7 @@ function _csPickerBuildRefreshContext({ gamePlanOnly = false, jvOnly = false } =
     const data = callSheet?.[category.id];
     ["left", "right"].forEach((hash) => {
       (data?.[hash] || []).forEach((play) => {
-        if (!play || play._blank || typeof csPlayKey !== "function") return;
+        if (!play || play._blank || play._divider || typeof csPlayKey !== "function") return;
         const key = csPlayKey(play);
         const location = `${getCategoryDisplayName(category)} - ${hash === "left" ? "Left" : "Right"}`;
         const locations = locationsByKey.get(key) || [];

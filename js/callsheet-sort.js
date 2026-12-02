@@ -35,7 +35,7 @@ function getCsSortUniqueValues(field, categoryId) {
     const data = callSheet[catId];
     if (!data) return;
     [...(data.left || []), ...(data.right || [])].forEach((play) => {
-      if (play && play[field]) {
+      if (play && !play._blank && !play._divider && play[field]) {
         values.add(String(play[field]).trim());
       }
     });
@@ -101,7 +101,7 @@ function openCsSortModal(categoryId) {
             <div class="cs-sort-scope-options">
               <label class="cs-sort-radio">
                 <input type="radio" name="csSortScope" value="category" checked>
-                This category only <span class="cs-sort-scope-name">(${displayName})</span>
+                This category only <span class="cs-sort-scope-name">(${escapeHtml(displayName)})</span>
               </label>
               <label class="cs-sort-radio">
                 <input type="radio" name="csSortScope" value="page">
@@ -116,10 +116,15 @@ function openCsSortModal(categoryId) {
 
           <div class="cs-sort-hash-option">
             <label>
-              <input type="checkbox" id="csSortIndependently" checked>
+              <input type="checkbox" id="csSortKeepPairs" checked data-onchange="updateCsSortMode">
+              Keep opposite hash rows together
+            </label>
+            <p class="cs-sort-hash-hint">Sort by the left call (or right when left is blank). Dividers stay in place; missing cells may become blank spacers.</p>
+            <label>
+              <input type="checkbox" id="csSortIndependently" checked disabled>
               Sort left &amp; right hashes independently
             </label>
-            <p class="cs-sort-hash-hint">Uncheck to merge both hashes, sort together, then redistribute evenly.</p>
+            <p class="cs-sort-hash-hint">When pairs are not kept together, uncheck to merge and redistribute. Either option may separate opposite calls and move spacers.</p>
           </div>
         </div>
 
@@ -301,6 +306,11 @@ function openCsCustomOrderModal(field) {
   });
 }
 
+function updateCsSortMode() {
+  const keepPairs = document.getElementById("csSortKeepPairs").checked;
+  document.getElementById("csSortIndependently").disabled = keepPairs;
+}
+
 // ============ Apply Sort ============
 
 /**
@@ -316,6 +326,7 @@ function applyCsSort(originCategoryId) {
   const scope = scopeRadio ? scopeRadio.value : "category";
   const sortIndependently =
     document.getElementById("csSortIndependently")?.checked ?? true;
+  const keepPairs = document.getElementById("csSortKeepPairs")?.checked ?? true;
 
   // Determine which category IDs to sort
   let targetCategoryIds = [];
@@ -341,7 +352,11 @@ function applyCsSort(originCategoryId) {
 
     if (leftPlays.length + rightPlays.length === 0) return;
 
-    if (sortIndependently) {
+    if (keepPairs && getCallSheetCategoryColumnMode(catId) !== "single") {
+      const sorted = sortCallSheetHashPairs(leftPlays, rightPlays);
+      data.left = sorted.left;
+      data.right = sorted.right;
+    } else if (sortIndependently) {
       // Sort each hash column independently
       if (leftPlays.length > 1) {
         data.left = sortPlaysByCriteria(leftPlays);
@@ -383,13 +398,46 @@ function applyCsSort(originCategoryId) {
  * Sort an array of plays using the current sort criteria
  */
 function sortPlaysByCriteria(plays) {
-  return [...plays].sort((a, b) => {
-    for (const criteria of csSortCriteria) {
-      const valA = String(a[criteria.field] || "").trim();
-      const valB = String(b[criteria.field] || "").trim();
-      const cmp = csSortCompare(valA, valB, criteria.field, criteria.direction);
-      if (cmp !== 0) return cmp;
+  return [...plays].sort(csComparePlays);
+}
+
+function csComparePlays(a, b) {
+  for (const criteria of csSortCriteria) {
+    const valA = String(a?.[criteria.field] || "").trim();
+    const valB = String(b?.[criteria.field] || "").trim();
+    const cmp = csSortCompare(valA, valB, criteria.field, criteria.direction);
+    if (cmp !== 0) return cmp;
+  }
+  return 0;
+}
+
+function sortCallSheetHashPairs(left, right) {
+  const rows = Array.from({ length: Math.max(left.length, right.length) }, (_, index) => ({
+    left: left[index],
+    right: right[index],
+  }));
+  const sorted = [];
+  let segment = [];
+  const sortPlay = (row) => row.left && !row.left._blank ? row.left : row.right;
+  const flush = () => {
+    sorted.push(...segment.sort((a, b) => csComparePlays(sortPlay(a), sortPlay(b))));
+    segment = [];
+  };
+  rows.forEach((row) => {
+    const leftEmpty = !row.left || row.left._blank;
+    const rightEmpty = !row.right || row.right._blank;
+    if (row.left?._divider || row.right?._divider || (leftEmpty && rightEmpty)) {
+      flush();
+      sorted.push(row);
+    } else {
+      segment.push(row);
     }
-    return 0;
   });
+  flush();
+  const column = (hash) => {
+    const result = sorted.map((row) => row[hash]);
+    while (result.length && result[result.length - 1] === undefined) result.pop();
+    return result.map((row) => row === undefined ? { _blank: true } : row);
+  };
+  return { left: column("left"), right: column("right") };
 }

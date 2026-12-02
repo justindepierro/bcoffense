@@ -13,7 +13,7 @@
 function isPlayOnCallSheet(play, categoryId) {
   const data = callSheet[categoryId];
   if (!data) return false;
-  const checkArr = (arr) => arr.some((p) => samePlayRef(p, play));
+  const checkArr = (arr) => arr.some((p) => p && !p._blank && !p._divider && samePlayRef(p, play));
   return checkArr(data.left || []) || checkArr(data.right || []);
 }
 
@@ -24,10 +24,10 @@ function getCallSheetPlayLocations(play) {
     const data = callSheet[cat.id];
     if (!data) return;
 
-    if ((data.left || []).some((entry) => samePlayRef(entry, play))) {
+    if ((data.left || []).some((entry) => entry && !entry._blank && !entry._divider && samePlayRef(entry, play))) {
       locations.push(`${getCategoryDisplayName(cat)} - Left`);
     }
-    if ((data.right || []).some((entry) => samePlayRef(entry, play))) {
+    if ((data.right || []).some((entry) => entry && !entry._blank && !entry._divider && samePlayRef(entry, play))) {
       locations.push(`${getCategoryDisplayName(cat)} - Right`);
     }
   });
@@ -41,7 +41,9 @@ function getCallSheetPlayLocations(play) {
 function exportCallSheetCSV() {
   const hasPlays = CALLSHEET_CATEGORIES.some((cat) => {
     const bucket = callSheet[cat.id];
-    return bucket && (bucket.left?.length || bucket.right?.length);
+    return bucket && ["left", "right"].some((side) =>
+      (bucket[side] || []).some((play) => play && !play._blank && !play._divider),
+    );
   });
   if (!hasPlays) {
     showToast("Call sheet is empty — nothing to export.", { type: "error" });

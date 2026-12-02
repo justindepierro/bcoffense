@@ -657,3 +657,122 @@ test("team publish waits for failed local Call Sheet writes", async ({ page }) =
   });
   expect(result).toEqual({ published: null, pending: true, retried: true });
 });
+
+test("sorting keeps opposite hash pairs together and preserves divider boundaries", async ({ page }) => {
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [
+      { play: "Zulu" }, { _blank: true }, { _divider: true, label: "Section" },
+      { play: "Gamma" }, { play: "Alpha" },
+    ];
+    callSheet["2nd-medium"].right = [
+      { play: "Zulu R" }, { play: "Alpha R" }, { _divider: true, label: "Section" },
+      { play: "Gamma R" },
+    ];
+    csSortCriteria = [{ field: "play", direction: "asc" }];
+    openCsSortModal("2nd-medium");
+  });
+  await page.locator('#csSortOverlay [data-action="applyCsSort"]').click();
+  const expected = {
+    left: ["blank", "Zulu", "divider", "Alpha", "Gamma"],
+    right: ["Alpha R", "Zulu R", "divider", "blank", "Gamma R"],
+  };
+  const current = async () => page.evaluate(() => {
+    const bucket = callSheet["2nd-medium"];
+    const names = (rows) => rows.map((row) => row._blank ? "blank" : row._divider ? "divider" : row.play);
+    return { left: names(bucket.left), right: names(bucket.right) };
+  });
+  expect(await current()).toEqual(expected);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await current()).toEqual(expected);
+});
+
+test("paired sorting respects one-sided dividers and two-blank boundaries", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    csSortCriteria = [{ field: "play", direction: "asc" }];
+    return sortCallSheetHashPairs(
+      [{ play: "Z" }, { play: "A" }, { _divider: true }, { play: "Y" }, { _blank: true }, { play: "B" }, { play: "A" }],
+      [{ play: "Z R" }, { play: "A R" }, { play: "Boundary" }, { play: "Y R" }, { _blank: true }, { play: "B R" }, { play: "A R" }],
+    );
+  });
+  expect(result.left).toEqual([
+    { play: "A" }, { play: "Z" }, { _divider: true }, { play: "Y" },
+    { _blank: true }, { play: "A" }, { play: "B" },
+  ]);
+  expect(result.right).toEqual([
+    { play: "A R" }, { play: "Z R" }, { play: "Boundary" }, { play: "Y R" },
+    { _blank: true }, { play: "A R" }, { play: "B R" },
+  ]);
+});
+
+test("refresh never replaces structural rows with a legacy empty play", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    plays = [{ id: "legacy-empty" }];
+    callSheet["2nd-medium"].left = [{ _blank: true }, { _divider: true, label: "Section" }, { playbookId: "legacy-empty" }];
+    const updated = refreshCallSheetFromPlaybook();
+    return { updated, rows: callSheet["2nd-medium"].left };
+  });
+  expect(result.updated).toBe(1);
+  expect(result.rows[0]).toEqual({ _blank: true });
+  expect(result.rows[1]).toEqual({ _divider: true, label: "Section" });
+});
+
+test("sorting can still explicitly use independent hashes", async ({ page }) => {
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ play: "Zulu" }, { play: "Alpha" }];
+    callSheet["2nd-medium"].right = [{ play: "Bravo" }, { play: "Charlie" }];
+    csSortCriteria = [{ field: "play", direction: "asc" }];
+    openCsSortModal("2nd-medium");
+  });
+  await expect(page.locator("#csSortIndependently")).toBeDisabled();
+  await page.locator("#csSortKeepPairs").uncheck();
+  await expect(page.locator("#csSortIndependently")).toBeEnabled();
+  await page.locator('#csSortOverlay [data-action="applyCsSort"]').click();
+  expect(await page.evaluate(() => ({
+    left: callSheet["2nd-medium"].left.map((row) => row.play),
+    right: callSheet["2nd-medium"].right.map((row) => row.play),
+  }))).toEqual({ left: ["Alpha", "Zulu"], right: ["Bravo", "Charlie"] });
+});
+
+test("structural rows are excluded from play-use and duplicate indexes", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ _blank: true }, { _divider: true, label: "A" }];
+    callSheet["2nd-long"].left = [{ _divider: true, label: "B" }];
+    callSheet["2nd-medium"].right = [{ play: "Real call" }];
+    const emptyKey = csPlayKey({});
+    return {
+      used: getCallSheetUsedPlayKeys().has(emptyKey),
+      duplicate: buildDuplicateMap()[emptyKey] || 0,
+      pickerLocations: _csPickerBuildRefreshContext().locationsByKey.has(emptyKey),
+      onSheet: isPlayOnCallSheet({}, "2nd-medium"),
+      locations: getCallSheetPlayLocations({}),
+      realOnSheet: isPlayOnCallSheet({ play: "Real call" }, "2nd-medium"),
+      realLocations: getCallSheetPlayLocations({ play: "Real call" }).length,
+    };
+  });
+  expect(result).toEqual({
+    used: false, duplicate: 0, pickerLocations: false, onSheet: false,
+    locations: [], realOnSheet: true, realLocations: 1,
+  });
+});
+
+test("CSV export rejects a sheet containing only layout rows", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    callSheet = { "2nd-medium": { left: [{ _blank: true }, { _divider: true, label: "Section" }], right: [] } };
+    const originalToast = window.showToast;
+    const originalCreate = URL.createObjectURL;
+    let message = "";
+    let downloads = 0;
+    window.showToast = (text) => { message = text; };
+    URL.createObjectURL = () => { downloads += 1; return "blob:test"; };
+    try {
+      exportCallSheetCSV();
+      return { message, downloads };
+    } finally {
+      window.showToast = originalToast;
+      URL.createObjectURL = originalCreate;
+    }
+  });
+  expect(result.downloads).toBe(0);
+  expect(result.message).toContain("nothing to export");
+});

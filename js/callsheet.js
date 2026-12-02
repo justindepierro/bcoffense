@@ -1437,7 +1437,7 @@ function getCallSheetUsedPlayKeys() {
     ["left", "right"].forEach((side) => {
       const list = Array.isArray(bucket[side]) ? bucket[side] : [];
       list.forEach((play) => {
-        if (play && !play._blank) used.add(csPlayKey(play));
+        if (play && !play._blank && !play._divider) used.add(csPlayKey(play));
       });
     });
   });
@@ -1494,6 +1494,7 @@ function refreshCallSheetFromPlaybook() {
       const arr = data[side];
       if (!Array.isArray(arr)) return;
       arr.forEach((snap, i) => {
+        if (!snap || snap._blank || snap._divider) return;
         const sourceId = typeof getStablePlaySourceId === "function"
           ? getStablePlaySourceId(snap)
           : String(snap?.playbookId || snap?.sourcePlayId || "").trim();
@@ -1520,7 +1521,7 @@ function buildDuplicateMap() {
     const data = callSheet[cat.id];
     if (!data) return;
     [...(data.left || []), ...(data.right || [])].forEach((play) => {
-      if (!play || play._blank) return;
+      if (!play || play._blank || play._divider) return;
       const key = csPlayKey(play);
       if (!playCategories[key]) playCategories[key] = new Set();
       playCategories[key].add(cat.id);
