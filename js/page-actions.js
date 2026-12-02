@@ -85,7 +85,7 @@ const PAGE_ACTIONS_CONFIG = {
         label: "Layout",
         items: [
           { icon: "➕", label: "Add Category", run: () => _paCall("openAddCallSheetCategoryModal") },
-          { icon: "🧩", label: "Smart Layout", run: () => _paCall("smartReorderCategories") },
+          { icon: "🧩", label: "Smart Layout", sublabel: "Balance Front or Back in three columns", run: () => _paCall("smartReorderCategories") },
           { icon: "🗂️", label: "Reorder Categories", run: () => _paCall("openCallSheetLayoutModal") },
           { icon: "↩️", label: "Reset Layout", run: () => _paCall("resetCategoryOrder") },
           { icon: "▼", label: "Expand All", run: () => _paCall("expandAllCategories") },

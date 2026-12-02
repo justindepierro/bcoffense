@@ -390,7 +390,7 @@ function getHelpDataForTab(tab) {
             { key: "📊 Stats", desc: "Quick stats panel" },
             { key: "🔍 Not On Sheet", desc: "Find plays not on sheet" },
             { key: "📁 Templates", desc: "Save/load full sheets or structure-only templates" },
-            { key: "🧩 Smart Layout", desc: "Auto-arrange for print" },
+            { key: "🧩 Smart Layout", desc: "Balance the Front or Back three-column layout" },
             {
               key: "🎯 Scouting Intel",
               desc: "Toggle opponent tendency overlay on all categories",

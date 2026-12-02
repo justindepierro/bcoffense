@@ -5,6 +5,15 @@ let csLayoutDragged = null;
 let csLayoutColorDraft = null;
 let csLayoutActiveDropKey = null;
 let csLayoutPickedCategoryId = null;
+let csLayoutBaseline = null;
+
+function _csLayoutSnapshot() {
+  return JSON.stringify([
+    normalizeCallSheetCategoryOrder(csCategoryOrder),
+    callSheetSettings.customColors || {},
+    CALLSHEET_CATEGORIES.map((cat) => [cat.id, cat.color]),
+  ]);
+}
 
 function clearCsLayoutActiveDrop() {
   document
@@ -186,6 +195,12 @@ function openCallSheetLayoutModal() {
   csLayoutDraft = normalizeCallSheetCategoryOrder(csCategoryOrder);
   csLayoutColorDraft = { ...(callSheetSettings.customColors || {}) };
   csLayoutPickedCategoryId = null;
+  csLayoutBaseline = {
+    generation: _csAuthGeneration,
+    sheet: callSheet,
+    settings: callSheetSettings,
+    layout: _csLayoutSnapshot(),
+  };
 
   const modalHtml = `
     <div id="csLayoutOverlay" class="modal-overlay show" data-action="closeCallSheetLayoutModalOverlay">
@@ -294,6 +309,7 @@ function closeCallSheetLayoutModal() {
   csLayoutDraft = null;
   csLayoutDragged = null;
   csLayoutColorDraft = null;
+  csLayoutBaseline = null;
   clearCsLayoutActiveDrop();
   csLayoutPickedCategoryId = null;
 }
@@ -405,7 +421,14 @@ function resetCallSheetLayoutModal() {
 }
 
 function saveCallSheetLayoutModal() {
-  if (!csLayoutDraft) return;
+  if (!csLayoutDraft || !csLayoutBaseline) return;
+  if (csLayoutBaseline.generation !== _csAuthGeneration ||
+      csLayoutBaseline.sheet !== callSheet ||
+      csLayoutBaseline.settings !== callSheetSettings ||
+      csLayoutBaseline.layout !== _csLayoutSnapshot()) {
+    showToast("The layout changed. Cancel and reopen it before applying your changes.", { type: "warning" });
+    return;
+  }
   csCategoryOrder = normalizeCallSheetCategoryOrder(csLayoutDraft);
   callSheetSettings.customColors = { ...(csLayoutColorDraft || {}) };
   const orderSaved = persistCallSheetCategoryOrder();
@@ -476,15 +499,20 @@ function handleCsLayoutDragEnd(event) {
  */
 function smartReorderCategories() {
   const page = callSheetSettings.currentPage;
+  if (page !== "front" && page !== "back") {
+    showToast("Select Front or Back before using Smart Layout.", { type: "warning" });
+    return;
+  }
   const baseCats = getCallSheetCategoriesForPage(page);
 
   // Calculate "height" of each category (header + plays)
   const catHeights = baseCats.map((cat) => {
     const data = callSheet[cat.id] || { left: [], right: [] };
-    const playCount = Math.max(
-      (data.left || []).length,
-      (data.right || []).length,
-    );
+    const leftCount = (data.left || []).length;
+    const rightCount = (data.right || []).length;
+    const playCount = getCallSheetCategoryColumnMode(cat.id) === "single"
+      ? leftCount + rightCount
+      : Math.max(leftCount, rightCount);
     // Approximate: header=2, note=1, subheader=1, each play row=1, dropzone=1
     const noteH = csNotes[cat.id] ? 1 : 0;
     return { id: cat.id, height: 2 + noteH + 1 + Math.max(playCount, 1) + 1 };
@@ -496,31 +524,20 @@ function smartReorderCategories() {
   // Greedy assignment to 3 columns (like bin-packing)
   const columns = [[], [], []];
   const colHeights = [0, 0, 0];
+  const capacities = buildCallSheetColumns(baseCats, 3).map((column) => column.length);
 
   catHeights.forEach((cat) => {
-    // Find the shortest column
-    let minIdx = 0;
-    if (colHeights[1] < colHeights[minIdx]) minIdx = 1;
-    if (colHeights[2] < colHeights[minIdx]) minIdx = 2;
+    let minIdx = -1;
+    for (let index = 0; index < columns.length; index++) {
+      if (columns[index].length >= capacities[index]) continue;
+      if (minIdx === -1 || colHeights[index] < colHeights[minIdx]) minIdx = index;
+    }
 
     columns[minIdx].push(cat.id);
     colHeights[minIdx] += cat.height;
   });
 
-  // Rebuild a flat order: col0[0], col1[0], col2[0], col0[1], col1[1], col2[1], ...
-  const maxLen = Math.max(
-    columns[0].length,
-    columns[1].length,
-    columns[2].length,
-  );
-  const newOrder = [];
-  for (let row = 0; row < maxLen; row++) {
-    if (columns[0][row]) newOrder.push(columns[0][row]);
-    if (columns[1][row]) newOrder.push(columns[1][row]);
-    if (columns[2][row]) newOrder.push(columns[2][row]);
-  }
-
-  csCategoryOrder[page] = newOrder;
+  csCategoryOrder[page] = columns.flat();
   const saved = persistCallSheetCategoryOrder();
   renderCallSheet();
   if (saved && !hasUnsavedCallSheetWrites()) showToast("🧩 Categories reordered for best layout");

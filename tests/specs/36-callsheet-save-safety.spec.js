@@ -443,6 +443,159 @@ test("an edited category target is not discarded by an outside click", async ({ 
   expect(await page.evaluate(() => csTargets["1st-down"])).toBeUndefined();
 });
 
+test("smart layout balances tall categories in the actual rendered columns", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    switchCallSheetPage("front");
+    const categories = getCallSheetCategoriesForPage("front");
+    const tallIds = categories.slice(0, 3).map((cat) => cat.id);
+    for (const id of tallIds) {
+      callSheet[id].left = Array.from({ length: 25 }, (_, index) => ({ play: `${id}-${index}` }));
+    }
+    saveCallSheet();
+    const backOrder = [...csCategoryOrder.back];
+    smartReorderCategories();
+    return {
+      tallIds,
+      columns: [...document.querySelectorAll("#callSheetGrid .callsheet-column")].map((column) =>
+        [...column.querySelectorAll(".callsheet-category")].map((category) => category.dataset.category),
+      ),
+      count: categories.length,
+      backOrder,
+      newBackOrder: csCategoryOrder.back,
+      savedOrder: storageManager.get(STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER).front,
+    };
+  });
+  expect(result.columns).toHaveLength(3);
+  for (const column of result.columns) {
+    expect(column.filter((id) => result.tallIds.includes(id))).toHaveLength(1);
+  }
+  const estimatedHeights = result.columns.map((column) =>
+    column.reduce((height, id) => height + (result.tallIds.includes(id) ? 29 : 5), 0),
+  );
+  expect(Math.max(...estimatedHeights) - Math.min(...estimatedHeights)).toBeLessThanOrEqual(5);
+  const flattened = result.columns.flat();
+  expect(flattened).toHaveLength(result.count);
+  expect(new Set(flattened).size).toBe(result.count);
+  expect(flattened).toEqual(result.savedOrder);
+  expect(result.newBackOrder).toEqual(result.backOrder);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => csCategoryOrder.front)).toEqual(result.savedOrder);
+});
+
+test("smart layout counts both hashes in a single-column category", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    switchCallSheetPage("front");
+    const ids = getCallSheetCategoriesForPage("front").slice(0, 4).map((cat) => cat.id);
+    const makePlays = (length) => Array.from({ length }, (_, index) => ({ play: `Play ${index}` }));
+    callSheetSettings.categoryColumnModes[ids[0]] = "single";
+    callSheet[ids[0]].left = makePlays(20);
+    callSheet[ids[0]].right = makePlays(20);
+    callSheet[ids[1]].left = makePlays(30);
+    callSheet[ids[2]].left = makePlays(30);
+    callSheet[ids[3]].left = makePlays(21);
+    smartReorderCategories();
+    return {
+      singleId: ids[0],
+      mediumId: ids[3],
+      columns: buildCallSheetColumns(getCallSheetCategoriesForPage("front"), 3)
+        .map((column) => column.map((cat) => cat.id)),
+    };
+  });
+  const singleColumn = result.columns.find((column) => column.includes(result.singleId));
+  expect(singleColumn).not.toContain(result.mediumId);
+});
+
+test("smart layout does not modify a sheet from Index Cards or Personnel", async ({ page }) => {
+  for (const currentPage of ["index", "personnel"]) {
+    const result = await page.evaluate((view) => {
+      callSheetSettings.currentPage = view;
+      const before = JSON.stringify(csCategoryOrder);
+      smartReorderCategories();
+      return { before, after: JSON.stringify(csCategoryOrder) };
+    }, currentPage);
+    expect(result.after).toBe(result.before);
+    await expect(page.locator(".toast").last()).toContainText("Front or Back");
+  }
+});
+
+test("layout editor refuses to overwrite a newer layout or colors", async ({ page }) => {
+  await page.evaluate(() => {
+    openCallSheetLayoutModal();
+    nudgeCallSheetCategory(`${csLayoutDraft.front[1]}|up`);
+    csCategoryOrder.front.reverse();
+    persistCallSheetCategoryOrder();
+    callSheetSettings.customColors["2nd-medium"] = CS_COLORS.red;
+    saveCallSheetSettings();
+  });
+  const newer = await page.evaluate(() => ({
+    order: storageManager.get(STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER),
+    color: storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS).customColors["2nd-medium"],
+  }));
+  await page.locator('#csLayoutOverlay [data-action="saveCallSheetLayoutModal"]').click();
+  await expect(page.locator("#csLayoutOverlay")).toBeVisible();
+  await expect(page.locator(".toast").last()).toContainText("layout changed");
+  expect(await page.evaluate(() => ({
+    order: storageManager.get(STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER),
+    color: storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS).customColors["2nd-medium"],
+  }))).toEqual(newer);
+  await page.locator('#csLayoutOverlay [data-action="closeCallSheetLayoutModal"]').last().click();
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => ({
+    order: csCategoryOrder,
+    color: callSheetSettings.customColors["2nd-medium"],
+  }))).toEqual(newer);
+
+  await page.evaluate(() => {
+    openCallSheetLayoutModal();
+    callSheetSettings.customColors["2nd-medium"] = CS_COLORS.blue;
+    saveCallSheetSettings();
+  });
+  await page.locator('#csLayoutOverlay [data-action="saveCallSheetLayoutModal"]').click();
+  await expect(page.locator("#csLayoutOverlay")).toBeVisible();
+  expect(await page.evaluate(() => callSheetSettings.customColors["2nd-medium"])).toBe(await page.evaluate(() => CS_COLORS.blue));
+  await page.locator('#csLayoutOverlay [data-action="closeCallSheetLayoutModal"]').last().click();
+
+  await page.evaluate(() => {
+    openCallSheetLayoutModal();
+    callSheet = safeDeepClone(callSheet);
+  });
+  await page.locator('#csLayoutOverlay [data-action="saveCallSheetLayoutModal"]').click();
+  await expect(page.locator("#csLayoutOverlay")).toBeVisible();
+  await page.locator('#csLayoutOverlay [data-action="closeCallSheetLayoutModal"]').last().click();
+});
+
+test("layout edits and colors persist after a failed order write is retried", async ({ page }) => {
+  await page.evaluate(() => {
+    openCallSheetLayoutModal();
+    nudgeCallSheetCategory(`${csLayoutDraft.front[1]}|up`);
+    setCallSheetLayoutDraftColor("2nd-medium", CS_COLORS.blue);
+    const originalSet = storageManager.set;
+    storageManager.set = function (key, value, options) {
+      if (key === STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER) return false;
+      return originalSet.call(this, key, value, options);
+    };
+    window.__testRestoreLayoutStorage = () => { storageManager.set = originalSet; };
+  });
+  const intended = await page.evaluate(() => ({ order: [...csLayoutDraft.front], color: csLayoutColorDraft["2nd-medium"] }));
+  await page.locator('#csLayoutOverlay [data-action="saveCallSheetLayoutModal"]').click();
+  await expect(page.locator("#csLayoutOverlay")).toHaveCount(0);
+  await expect(page.locator(".toast").last()).toContainText("could not be saved");
+  expect(await page.evaluate(() => hasUnsavedCallSheetWrites())).toBe(true);
+  expect(await page.evaluate(() => {
+    window.__testRestoreLayoutStorage();
+    delete window.__testRestoreLayoutStorage;
+    return retryCallSheetWrites();
+  })).toBe(true);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => ({
+    order: csCategoryOrder.front,
+    color: callSheetSettings.customColors["2nd-medium"],
+  }))).toEqual(intended);
+});
+
 test("a stale load confirmation cannot replace newer edits", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const template = buildCallSheetTemplate("Saved", { id: "saved-sheet" });
