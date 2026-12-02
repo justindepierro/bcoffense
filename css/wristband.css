@@ -879,6 +879,14 @@ body.app-ready:not(.is-mobile-screen)
   gap: 0.01in;
 }
 
+.wb-print-preview-canvas .line-call {
+  font-size: 0.82em;
+}
+
+.wb-print-preview-canvas .line-call-only {
+  font-size: 1em;
+}
+
 .wb-print-preview-canvas[data-wb-print-size="flag"]
   .wristband-card.wb-print-preview-classic-card {
   transform: scale(0.82);

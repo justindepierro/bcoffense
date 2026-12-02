@@ -43,6 +43,86 @@ test("wristband component formatting applies independently on screen and in prin
   expect(printed[1]).not.toContain("Shft");
 });
 
+async function checkWristbandLineCallPrintSize(page) {
+  await goToTab(page, "wristband");
+  await page.evaluate(() => {
+    const data = Array(CELLS_PER_CARD).fill(null);
+    data[0] = { formation: "Rex", play: "Counter", lineCall: "Mike" };
+    wristbandCards = [{ id: "line-test", name: "Line Test", data }];
+    currentCardIndex = 0;
+    cellCustomizations = {};
+    document.getElementById("wbShowLineCall").checked = true;
+    startClassicWristband();
+    openWristbandPrintPreview("classic");
+    const timeout = window.setTimeout;
+    window.setTimeout = () => 0;
+    try {
+      _executeClassicWristbandPrint([0], "one-per-page");
+    } finally {
+      window.setTimeout = timeout;
+    }
+    const printedCard = document.querySelector("#wristbandPrint .wristband-card");
+    const playerCard = _buildPlayerPrintCard(wristbandCards[0], 0, "respQ", getWristbandDisplayOptions());
+    const playerHost = document.createElement("div");
+    playerHost.id = "testPlayerPrint";
+    playerHost.innerHTML = playerCard;
+    document.body.appendChild(playerHost);
+    const preview = document.createElement("div");
+    preview.id = "testWbPrintPreview";
+    preview.className = "wb-print-preview-canvas";
+    const classic = printedCard.cloneNode(true);
+    classic.classList.add("wb-print-preview-classic-card");
+    preview.appendChild(classic);
+    preview.insertAdjacentHTML("beforeend", playerCard);
+    document.body.appendChild(preview);
+    for (const host of [document.getElementById("wristbandPrint"), playerHost, preview]) {
+      host.querySelectorAll(".cell-play").forEach((cell) => {
+        if (!cell.querySelector(".line-call")) return;
+        const only = cell.cloneNode(true);
+        only.innerHTML = renderWristbandCellCall(data[0], {}, { ...getWristbandDisplayOptions(), lineCallOnly: true });
+        cell.after(only);
+      });
+    }
+  });
+  const ratios = (selector) => page.evaluate((hostSelector) => [...document.querySelectorAll(`${hostSelector} .line-call`)].map((line) => ({
+    only: line.classList.contains("line-call-only"),
+    ratio: parseFloat(getComputedStyle(line).fontSize) / parseFloat(getComputedStyle(line.closest(".cell-play")).fontSize),
+  })), selector);
+  for (const profile of ["standard", "flag"]) {
+    await page.emulateMedia({ media: "screen" });
+    await page.evaluate((size) => {
+      document.body.dataset.wbPrintSize = size;
+      document.getElementById("testWbPrintPreview").dataset.wbPrintSize = size;
+    }, profile);
+    const preview = await ratios("#testWbPrintPreview");
+    const realPreview = await ratios("#wbPrintPreviewCanvas");
+    expect(realPreview.length).toBeGreaterThan(0);
+    for (const item of realPreview) expect(item.ratio).toBeCloseTo(0.82, 2);
+    await page.emulateMedia({ media: "print" });
+    for (const layout of [preview, await ratios("#wristbandPrint"), await ratios("#testPlayerPrint")]) {
+      expect(layout.length).toBeGreaterThanOrEqual(2);
+      for (const item of layout) expect(item.ratio).toBeCloseTo(item.only ? 1 : 0.82, 2);
+    }
+  }
+}
+
+test("wristband line calls remain proportional in print and preview", async ({ page }) => {
+  await checkWristbandLineCallPrintSize(page);
+});
+
+test("desktop WebKit wristband line calls remain proportional in print", async ({ playwright }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop" || process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local desktop WebKit regression.");
+  const browser = await playwright.webkit.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1179, height: 780 } });
+    await login(page, { role: "coach", username: "coach" });
+    await dismissFirstUse(page);
+    await checkWristbandLineCallPrintSize(page);
+  } finally {
+    await browser.close();
+  }
+});
+
 test("wristband variant, line-call and bulk ordering retain cell choices", async ({ page }) => {
   await goToTab(page, "wristband");
   const result = await page.evaluate(async () => {

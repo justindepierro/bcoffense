@@ -198,6 +198,14 @@
   .wristband-print .cell-write-in {
     color: inherit !important;
   }
+  .wristband-print .line-call,
+  .pc-print-card-wrap .line-call {
+    font-size: 0.82em !important;
+  }
+  .wristband-print .line-call-only,
+  .pc-print-card-wrap .line-call-only {
+    font-size: 1em !important;
+  }
 
   /* Playbook print mode — numbered list */
   body[data-print-mode="playbook"] {
