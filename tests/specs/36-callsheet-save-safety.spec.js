@@ -526,7 +526,7 @@ test("recovery pilot origin alone enables the protected flow", async ({ page }) 
 for (const changed of [false, true]) {
   test(`recovery after applying ${changed ? "holds a concurrent edit" : "releases unchanged work"}`, async ({ page }) => {
     const source = readFileSync(join(__dirname, "../../js/cloud-sync.js"), "utf8");
-    const anchor = "          const expected = getCachedPendingWorkspaceSyncIntent(context.teamId);";
+    const anchor = "          const released = await queuePendingWorkspaceSyncLedgerMutation(context.teamId, (current) => {";
     expect(source.split(anchor)).toHaveLength(2);
     await page.addScriptTag({ content: source.replace(anchor, `
       await new Promise((resolve) => { window.resumeTestRecovery = resolve; });
