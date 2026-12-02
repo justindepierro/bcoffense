@@ -145,8 +145,9 @@ function buildCallSheetTemplate(name, options = {}) {
 function getCurrentCallSheetSaveTarget(templates) {
   const activeId = String(callSheetSettings?.activeSavedCallSheetId || "");
   const activeName = String(callSheetSettings?.activeSavedCallSheetName || "").trim();
-  const byId = templates.find((template) => String(template?.id || "") === activeId);
-  if (byId) return byId;
+  if (activeId) {
+    return templates.find((template) => String(template?.id || "") === activeId) || null;
+  }
   const nameMatches = templates.filter((template) => activeName && String(template?.name || "").trim().toLowerCase() === activeName.toLowerCase());
   return nameMatches.length === 1 ? nameMatches[0] : null;
 }
@@ -182,6 +183,10 @@ function saveCurrentCallSheet() {
       return false;
     }
     const existing = getCurrentCallSheetSaveTarget(templates);
+    if (callSheetSettings.activeSavedCallSheetId && !existing) {
+      showToast("The saved Call Sheet is no longer available. Your working sheet is saved; load a saved sheet or use Save As Copy.", { type: "warning", duration: 6000 });
+      return false;
+    }
     const defaultName = `Call Sheet ${new Date().toLocaleDateString()}`;
     const name = String(existing?.name || callSheetSettings?.activeSavedCallSheetName || defaultName).trim() || defaultName;
     const id = String(existing?.id || callSheetSettings?.activeSavedCallSheetId || (typeof createPlayId === "function" ? createPlayId("callsheet") : `callsheet-${Date.now()}`));

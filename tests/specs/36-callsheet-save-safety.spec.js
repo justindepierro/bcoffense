@@ -164,6 +164,85 @@ test("failed library save does not claim a current sheet copy was saved", async 
   expect(result.message).toContain("Could not save");
 });
 
+test("saving never replaces a same-named sheet when the active identity is missing", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    callSheet["1st-down"].left = [{ play: "Working call" }];
+    callSheetSettings.activeSavedCallSheetId = "missing-sheet";
+    callSheetSettings.activeSavedCallSheetName = "Friday";
+    const other = buildCallSheetTemplate("Friday", { id: "other-sheet" });
+    other.callSheet["1st-down"].left = [{ play: "Other saved call" }];
+    storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, [other]);
+    const saved = saveCurrentCallSheet();
+    return {
+      saved,
+      savedSheets: storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES).map((sheet) => ({
+        id: sheet.id, play: sheet.callSheet["1st-down"].left[0].play,
+      })),
+      workingPlay: storageManager.get(STORAGE_KEYS.CALL_SHEET)["1st-down"].left[0].play,
+      activeId: callSheetSettings.activeSavedCallSheetId,
+      message: document.querySelector(".toast")?.textContent,
+    };
+  });
+  expect(result.saved).toBe(false);
+  expect(result.savedSheets).toEqual([{ id: "other-sheet", play: "Other saved call" }]);
+  expect(result.workingPlay).toBe("Working call");
+  expect(result.activeId).toBe("missing-sheet");
+  expect(result.message).toContain("no longer available");
+});
+
+test("current Save respects saved identities and legacy name-only sheets", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    callSheet["1st-down"].left = [{ play: "Updated" }];
+    const first = buildCallSheetTemplate("Friday", { id: "first" });
+    const second = buildCallSheetTemplate("Friday", { id: "second" });
+    first.callSheet["1st-down"].left = [{ play: "First" }];
+    second.callSheet["1st-down"].left = [{ play: "Second" }];
+    storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, [first, second]);
+    callSheetSettings.activeSavedCallSheetId = "second";
+    callSheetSettings.activeSavedCallSheetName = "Friday";
+    const savedById = saveCurrentCallSheet();
+    const byId = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES).map((sheet) => sheet.callSheet["1st-down"].left[0].play);
+
+    callSheetSettings.activeSavedCallSheetId = "";
+    const ambiguous = saveCurrentCallSheet();
+    storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, [first]);
+    const legacy = saveCurrentCallSheet();
+    const legacyId = callSheetSettings.activeSavedCallSheetId;
+
+    storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, [{ name: "Old unrelated", callSheet: {} }]);
+    callSheetSettings.activeSavedCallSheetId = "";
+    callSheetSettings.activeSavedCallSheetName = "";
+    const created = saveCurrentCallSheet();
+    const names = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES).map((sheet) => sheet.name);
+    return { savedById, byId, ambiguous, legacy, legacyId, created, names };
+  });
+  expect(result.savedById).toBe(true);
+  expect(result.byId).toEqual(["First", "Updated"]);
+  expect(result.ambiguous).toBe(false);
+  expect(result.legacy).toBe(true);
+  expect(result.legacyId).toBe("first");
+  expect(result.created).toBe(true);
+  expect(result.names).toHaveLength(2);
+  expect(result.names).toContain("Old unrelated");
+});
+
+test("selected Full Sheet orientation survives reload and Index Card switching", async ({ page }) => {
+  await page.locator("#callsheetPortraitBtn").click();
+  await expect(page.locator("#callsheetPortraitBtn")).toHaveClass(/active/);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  await expect(page.locator("#callsheetPortraitBtn")).toHaveClass(/active/);
+  expect(await page.evaluate(() => callSheetSettings.orientation)).toBe("portrait");
+  await page.locator("#callsheetIndexCardsBtn").click();
+  await page.locator("#callsheetFullSheetBtn").click();
+  await expect(page.locator("#callsheetPortraitBtn")).toHaveClass(/active/);
+  await page.locator("#callsheetLandscapeBtn").click();
+  await page.reload();
+  await goToTab(page, "callsheet");
+  await expect(page.locator("#callsheetLandscapeBtn")).toHaveClass(/active/);
+  expect(await page.evaluate(() => callSheetSettings.orientation)).toBe("landscape");
+});
+
 test("loading a saved sheet preserves draft and retries partial writes", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const template = buildCallSheetTemplate("Saved", { id: "saved-sheet" });

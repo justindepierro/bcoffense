@@ -428,15 +428,11 @@ function initCallSheet() {
     } else {
       callSheetSettings = normalizeCallSheetSettings(callSheetSettings);
     }
-    let settingsRepaired = Boolean(
+    const settingsRepaired = Boolean(
       savedSettings &&
       (savedSettings.currentPage !== callSheetSettings.currentPage ||
         savedSettings.orientation !== callSheetSettings.orientation),
     );
-    if (callSheetSettings.orientation !== "landscape") {
-      callSheetSettings.orientation = "landscape";
-      settingsRepaired = true;
-    }
     if (settingsRepaired) {
       saveCallSheetSettings();
     }
