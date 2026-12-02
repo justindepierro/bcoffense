@@ -78,10 +78,19 @@ function slugifyCallSheetCategoryName(name) {
 
 function buildUniqueCallSheetCategoryId(name) {
   const base = slugifyCallSheetCategoryName(name) || "custom-category";
+  const savedCards = _csIndexCardLibrary().map((item) => item.card);
+  const workingCards = Array.isArray(callSheetSettings.indexCards) ? callSheetSettings.indexCards : [];
   let candidate = base;
   let counter = 2;
 
-  while (CALLSHEET_CATEGORIES.some((cat) => cat.id === candidate)) {
+  while (CALLSHEET_CATEGORIES.some((cat) => cat.id === candidate) ||
+      Object.prototype.hasOwnProperty.call(callSheet, candidate) ||
+      csCollapsed.has(candidate) ||
+      [callSheetSettings.customNames, callSheetSettings.customColors, csNotes, csTargets]
+        .some((record) => record && Object.prototype.hasOwnProperty.call(record, candidate)) ||
+      [...workingCards, ...savedCards].some((card) =>
+        [card?.front, card?.back].some((side) =>
+          Array.isArray(side) && side.some((bucket) => bucket?.categoryId === candidate)))) {
     candidate = `${base}-${counter}`;
     counter += 1;
   }

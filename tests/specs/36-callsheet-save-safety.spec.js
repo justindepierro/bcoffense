@@ -874,6 +874,49 @@ test("the normal Call Sheet custom category form still saves and reloads", async
   })).toEqual({ exists: true, sheet: true, order: true });
 });
 
+test("a new custom category does not adopt orphaned Call Sheet data", async ({ page }) => {
+  await page.evaluate(() => {
+    callSheet["special-calls"] = { left: [{ play: "Recovered call" }], right: [] };
+    callSheet["special-calls-2"] = { left: [{ play: "Another call" }], right: [] };
+    callSheetSettings.indexCards = [{ id: "card", front: [{ id: "bucket", categoryId: "special-calls-3" }], back: [] }];
+    csNotes["special-calls-4"] = "Recovered note";
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{
+      id: "saved-card", card: { front: [{ categoryId: "special-calls-5" }], back: [] },
+    }]);
+    csCollapsed.add("special-calls-6");
+    saveCallSheet();
+    saveCallSheetSettings();
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_COLLAPSED, [...csCollapsed]);
+    openAddCallSheetCategoryModal();
+  });
+  await page.locator("#csAddCategoryName").fill("Special Calls");
+  await page.locator('#csAddCategoryOverlay [data-action="saveNewCallSheetCategory"]').click();
+  const expected = {
+    id: "special-calls-7",
+    newCalls: [],
+    recovered: ["Recovered call"],
+    other: ["Another call"],
+    linkedSource: "special-calls-3",
+    note: "Recovered note",
+  };
+  const read = () => {
+    const category = callSheetSettings.customCategories.front.find((item) => item.name === "Special Calls");
+    return {
+      id: category?.id,
+      newCalls: callSheet[category?.id]?.left.map((play) => play.play),
+      recovered: callSheet["special-calls"].left.map((play) => play.play),
+      other: callSheet["special-calls-2"].left.map((play) => play.play),
+      linkedSource: callSheetSettings.indexCards[0].front[0].categoryId,
+      note: csNotes["special-calls-4"],
+    };
+  };
+  expect(await page.evaluate(read)).toEqual(expected);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(read)).toEqual(expected);
+});
+
 test("failed library save does not claim a current sheet copy was saved", async ({ page }) => {
   const result = await page.evaluate(() => {
     const originalSet = storageManager.set;
