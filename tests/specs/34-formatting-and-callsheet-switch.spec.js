@@ -391,6 +391,73 @@ test("explicit cell background, highlight, and border take priority over tempo i
   ]);
 });
 
+test("Call Sheet print preview uses the selected paper proportions", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  for (const [paperSize, orientation, expectedRatio] of [
+    ["letter", "portrait", 8.5 / 11],
+    ["letter", "landscape", 11 / 8.5],
+    ["legal", "portrait", 8.5 / 14],
+    ["legal", "landscape", 14 / 8.5],
+    ["tabloid", "portrait", 11 / 17],
+    ["tabloid", "landscape", 17 / 11],
+  ]) {
+    const ratios = await page.evaluate(({ paperSize, orientation }) => {
+      openCallSheetPrintPreview({ paperSize, orientation, pages: "front", columns: 3 });
+      const sheet = document.querySelector(".cs-print-preview-overlay .cs-print-page");
+      const [width, height] = getComputedStyle(sheet).aspectRatio.split("/").map(Number);
+      const rect = sheet.getBoundingClientRect();
+      return { style: width / height, rendered: rect.width / rect.height };
+    }, { paperSize, orientation });
+    expect(ratios.style).toBeCloseTo(expectedRatio, 4);
+    expect(ratios.rendered).toBeCloseTo(expectedRatio, 2);
+    await page.locator('.cs-print-preview-overlay [data-cs-preview-action="close"]').click();
+    await expect(page.locator(".cs-print-preview-overlay")).toHaveCount(0);
+  }
+});
+
+test("a print failure after preparation restores the sheet and reports the error", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    window.print = () => { throw new Error("Print unavailable"); };
+    _csRunPrint({ pages: "front" });
+  });
+  await expect(page.locator(".toast")).toContainText("Error printing call sheet");
+  await expect(page.locator("#callSheetPrint")).toHaveClass(/hidden/);
+  expect(await page.evaluate(() => document.body.dataset.printMode)).toBeUndefined();
+  await page.evaluate(() => {
+    window.print = () => {
+      document.body.dataset.testPrintPages = String(document.querySelectorAll("#callSheetPrintContent .cs-print-page").length);
+      window.dispatchEvent(new Event("afterprint"));
+    };
+    _csRunPrint({ pages: "both" });
+  });
+  await expect(page.locator("body")).toHaveAttribute("data-test-print-pages", "2");
+  await expect(page.locator("#callSheetPrint")).toHaveClass(/hidden/);
+  expect(await page.evaluate(() => document.body.dataset.printMode)).toBeUndefined();
+});
+
+test("printing from preview keeps the chosen paper, side, and columns", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    window.print = () => {
+      const printed = document.querySelector("#callSheetPrintContent .cs-print-page");
+      document.body.dataset.testPrintJob = JSON.stringify({
+        paper: document.getElementById("appPrintStyle").textContent,
+        page: printed.dataset.csPrintPage,
+        columns: printed.classList.contains("print-cs-cols-2"),
+      });
+      window.dispatchEvent(new Event("afterprint"));
+    };
+    openCallSheetPrintPreview({ paperSize: "legal", orientation: "landscape", pages: "back", columns: 2 });
+  });
+  await page.locator('.cs-print-preview-overlay [data-cs-preview-action="print"]').click();
+  await expect(page.locator("body")).toHaveAttribute("data-test-print-job", /legal landscape/);
+  const job = await page.evaluate(() => JSON.parse(document.body.dataset.testPrintJob));
+  expect(job.paper).toContain("size: legal landscape");
+  expect(job.page).toBe("back");
+  expect(job.columns).toBe(true);
+});
+
 test("tempo colors match between print preview and printed output when no cell color is set", async ({ page }) => {
   await goToTab(page, "callsheet");
   await page.evaluate(() => {

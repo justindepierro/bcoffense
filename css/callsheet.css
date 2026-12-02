@@ -148,6 +148,8 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
 .cs-print-preview-meta strong { color: var(--color-text); }
 
 .cs-print-preview-pages {
+  --cs-preview-paper-width: 8.5;
+  --cs-preview-paper-height: 11;
   display: grid;
   gap: 18px;
   max-height: min(calc(var(--app-vh, 1vh) * 68), 710px);
@@ -156,6 +158,8 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
   overscroll-behavior: contain;
   background: var(--color-bg-dark, #334155);
 }
+.cs-print-preview-pages[data-cs-preview-paper="legal"] { --cs-preview-paper-height: 14; }
+.cs-print-preview-pages[data-cs-preview-paper="tabloid"] { --cs-preview-paper-width: 11; --cs-preview-paper-height: 17; }
 
 .cs-print-preview-pages .cs-print-page {
   width: min(100%, 900px);
@@ -167,8 +171,8 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
   overflow: hidden;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.3);
 }
-.cs-print-preview-pages[data-cs-preview-orientation="portrait"] .cs-print-page { aspect-ratio: 8.5 / 11; }
-.cs-print-preview-pages[data-cs-preview-orientation="landscape"] .cs-print-page { aspect-ratio: 11 / 8.5; }
+.cs-print-preview-pages[data-cs-preview-orientation="portrait"] .cs-print-page { aspect-ratio: var(--cs-preview-paper-width) / var(--cs-preview-paper-height); }
+.cs-print-preview-pages[data-cs-preview-orientation="landscape"] .cs-print-page { aspect-ratio: var(--cs-preview-paper-height) / var(--cs-preview-paper-width); }
 
 .cs-print-preview-pages .print-callsheet-grid {
   display: flex;

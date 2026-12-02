@@ -306,7 +306,7 @@ function openCallSheetPrintPreview(opts = {}) {
         <strong>${escapeHtml(summary.title)}</strong>
         <span>${escapeHtml(summary.detail)}</span>
       </div>
-      <div class="cs-print-preview-pages" data-cs-preview-orientation="${orientation}">
+      <div class="cs-print-preview-pages" data-cs-preview-orientation="${orientation}" data-cs-preview-paper="${printJob.paperSize}">
         ${pagesHtml}
       </div>
       <div class="custom-modal-actions">
@@ -390,28 +390,32 @@ function _csRunPrint(opts) {
     );
 
     setTimeout(() => {
-      const pageLabel = pagesToPrint.join("-").replace(/\b\w/g, (letter) => letter.toUpperCase());
-      const restoreTitle = setPrintTitle("Call Sheet", pageLabel);
       let cleaned = false;
+      let restoreTitle = null;
       const cleanup = () => {
         if (cleaned) return;
         cleaned = true;
         try {
-          restoreTitle();
+          if (restoreTitle) restoreTitle();
         } catch (_) { /* benign: title already restored */ }
         container.classList.add("hidden");
         delete document.body.dataset.printMode;
         window.removeEventListener("afterprint", cleanup);
       };
-      window.addEventListener("afterprint", cleanup);
-      // Safety net: if the browser never fires afterprint (older browsers,
-      // or the user cancels in a way that suppresses it), restore after 60s.
-      setTimeout(cleanup, 60000);
       try {
+        const pageLabel = pagesToPrint.join("-").replace(/\b\w/g, (letter) => letter.toUpperCase());
+        restoreTitle = setPrintTitle("Call Sheet", pageLabel);
+        window.addEventListener("afterprint", cleanup);
+        // Safety net for browsers that never fire afterprint.
+        setTimeout(cleanup, 60000);
         window.print();
       } catch (e) {
         cleanup();
-        throw e;
+        console.error("printCallSheet error:", e);
+        showToast("❌ Error printing call sheet.", {
+          duration: 4000,
+          type: "error",
+        });
       }
     }, 100);
   } catch (err) {

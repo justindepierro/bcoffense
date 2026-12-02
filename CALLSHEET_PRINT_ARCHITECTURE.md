@@ -12,7 +12,7 @@ the renderer. It guarantees these values:
 
 - paper: Letter, Legal, or Tabloid
 - orientation: portrait or landscape
-- pages: both, current, front, or back
+- pages: both, all, current, front, back, or personnel
 - columns: 2, 3, or 4
 - margin: tight, normal, or wide
 
@@ -23,6 +23,7 @@ orientation rather than the live Call Sheet screen state.
 `openCallSheetPrintPreview()` uses that same job and the same page renderer in
 an in-app proof view. Preview is not a parallel print implementation: its
 Print action passes the exact previewed job to `_csRunPrint()`.
+The preview page uses the selected paper's proportions in either orientation.
 
 ## Boundaries
 
