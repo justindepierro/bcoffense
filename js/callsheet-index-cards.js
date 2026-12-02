@@ -40,6 +40,96 @@ function _csIndexIdentity(play) {
   if (typeof getPlayIdentityKey === "function") return getPlayIdentityKey(play, "callsheet-index", { trim: false });
   return [play?.personnel, play?.formation, play?.protection, play?.play, play?.personnelVariantId || "base"].map((value) => String(value || "").trim()).join("|");
 }
+function _csIndexBucketIdentity(bucket, play) {
+  const identity = _csIndexIdentity(play);
+  const sourceId = getStablePlaySourceId(play);
+  if (!sourceId) return identity;
+  const matches = _csSafeList(bucket?.identityAliases).filter((entry) =>
+    typeof entry?.key === "string" && entry.sourceId === sourceId &&
+    Boolean(entry.seasonMediaIsolated) === (play?.seasonMediaIsolated === true) &&
+    _csSafeList(entry.identities).includes(identity),
+  );
+  return matches.length === 1 ? matches[0].key : identity;
+}
+function _csReconcileIndexCardRefresh(changes) {
+  const identityChanges = changes.filter(({ oldPlay, newPlay }) => _csIndexIdentity(oldPlay) !== _csIndexIdentity(newPlay));
+  if (!identityChanges.length) return;
+  const replacements = new Map(identityChanges.map(({ oldPlay, newPlay }) => [oldPlay, newPlay]));
+  let ambiguous = false;
+  const updateCard = (card) => {
+    let changed = false;
+    [..._csSafeList(card?.front), ..._csSafeList(card?.back)].forEach((bucket) => {
+      const source = callSheet?.[bucket?.categoryId];
+      if (!source) return;
+      const hashes = _csBucketHash(bucket) === "both" ? ["left", "right"] : [_csBucketHash(bucket)];
+      const rows = hashes.flatMap((hash) => _csSafeList(source[hash]))
+        .filter((play) => play && !play._blank && !play._divider);
+      const visibleRows = _csBucketRows(bucket);
+      const groups = new Map();
+      const destinations = new Map();
+      rows.forEach((play) => {
+        const key = _csIndexBucketIdentity(bucket, play);
+        const next = replacements.get(play) || play;
+        const nextIdentity = _csIndexIdentity(next);
+        const sourceId = getStablePlaySourceId(play);
+        const sourceKey = `${play.seasonMediaIsolated === true ? "isolated" : "normal"}:${sourceId}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push({ play, next, nextIdentity, sourceId, sourceKey });
+        if (!destinations.has(nextIdentity)) destinations.set(nextIdentity, new Set());
+        destinations.get(nextIdentity).add(key);
+      });
+      groups.forEach((items, key) => {
+        const changedItems = items.filter((item) => item.next !== item.play && _csIndexIdentity(item.play) !== item.nextIdentity);
+        if (!changedItems.length) return;
+        const sourceKeys = new Set(items.map((item) => item.sourceKey));
+        const nextIdentities = new Set(items.map((item) => item.nextIdentity));
+        const first = changedItems[0];
+        const visibleRow = visibleRows.find((row) => row.play === first.play);
+        const family = visibleRow ? _csIndexFamilyValue(bucket, visibleRow) : null;
+        if (!_csSafeList(bucket.playKeys).includes(key) && !_csSafeList(bucket.excludedPlayKeys).includes(key) &&
+            !(family && Object.keys(family).length)) return;
+        const conflicts = _csSafeList(bucket.identityAliases).some((entry) =>
+          entry?.key !== key && entry?.sourceId === first.sourceId &&
+          Boolean(entry.seasonMediaIsolated) === (first.play.seasonMediaIsolated === true) &&
+          _csSafeList(entry.identities).includes(first.nextIdentity));
+        if (!first.sourceId || sourceKeys.size !== 1 || nextIdentities.size !== 1 ||
+            getStablePlaySourceId(first.next) !== first.sourceId ||
+            (first.next.seasonMediaIsolated === true) !== (first.play.seasonMediaIsolated === true) ||
+            destinations.get(first.nextIdentity).size !== 1 || conflicts) {
+          ambiguous = true;
+          return;
+        }
+        const aliases = _csSafeList(bucket.identityAliases);
+        let alias = aliases.find((entry) => entry?.key === key && entry.sourceId === first.sourceId &&
+          Boolean(entry.seasonMediaIsolated) === (first.play.seasonMediaIsolated === true));
+        if (!alias) {
+          alias = { key, sourceId: first.sourceId, seasonMediaIsolated: first.play.seasonMediaIsolated === true, identities: [] };
+          aliases.push(alias);
+        }
+        // Keep prior signatures so Call Sheet undo can still resolve the same card entry.
+        const identities = new Set([..._csSafeList(alias.identities), ...items.map((item) => _csIndexIdentity(item.play)), first.nextIdentity]);
+        alias.identities = [...identities];
+        bucket.identityAliases = aliases;
+        if (family && Object.keys(family).length && !Object.prototype.hasOwnProperty.call(bucket.family, `play:${key}`)) {
+          bucket.family[`play:${key}`] = { ...family };
+          delete bucket.family[`play:${key}`]._stableKey;
+        }
+        changed = true;
+      });
+    });
+    return changed;
+  };
+  const cards = _csCards();
+  if (cards.map(updateCard).some(Boolean)) saveCallSheetSettings();
+  const linkedIds = new Set(cards.map((card) => String(card?.libraryId || "")).filter(Boolean));
+  const library = _csIndexCardLibrary();
+  if (library.map((item) => linkedIds.has(String(item.id)) && updateCard(item.card)).some(Boolean)) {
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, library);
+  }
+  if (ambiguous) {
+    showToast("Some Index Card calls could not be matched after the Playbook changed. Review those cards.", { type: "warning", persistent: true });
+  }
+}
 function _csBucketRows(bucket) {
   const data = callSheet?.[bucket?.categoryId] || {};
   const hash = _csBucketHash(bucket);
@@ -51,7 +141,7 @@ function _csBucketRows(bucket) {
   const keys = hasScopedKeys ? new Set(bucket.playKeys) : null;
   const excluded = new Set(Array.isArray(bucket?.excludedPlayKeys) ? bucket.excludedPlayKeys : []);
   const scoped = hasScopedKeys
-    ? rows.filter((row) => row.play?._divider || row.play?._blank || keys.has(_csIndexIdentity(row.play)))
+    ? rows.filter((row) => row.play?._divider || row.play?._blank || keys.has(_csIndexBucketIdentity(bucket, row.play)))
     : rows;
   // A scoped bucket represents a call, not every accidental duplicate copy of
   // that call in the full Call Sheet. Keep the first canonical occurrence so
@@ -59,7 +149,7 @@ function _csBucketRows(bucket) {
   const seen = new Set();
   const uniqueRows = scoped.filter((row) => {
     if (row.play?._divider || row.play?._blank) return true;
-    const identity = _csIndexIdentity(row.play);
+    const identity = _csIndexBucketIdentity(bucket, row.play);
     if (excluded.has(identity) || seen.has(identity)) return false;
     seen.add(identity);
     return true;
@@ -70,7 +160,7 @@ function _csBucketRows(bucket) {
     .filter((row) => row && (row.kind === "divider" || row.kind === "writein"))
     .map((manualRow, index) => ({ manualRow, key: `manual:${manualRow.id || index}`, hash: "", index }));
   if (!hasScopedKeys) return [...uniqueRows, ...manualRows];
-  const rowsByIdentity = new Map(uniqueRows.filter((row) => !row.play?._divider && !row.play?._blank).map((row) => [_csIndexIdentity(row.play), row]));
+  const rowsByIdentity = new Map(uniqueRows.filter((row) => !row.play?._divider && !row.play?._blank).map((row) => [_csIndexBucketIdentity(bucket, row.play), row]));
   const ordered = bucket.playKeys.map((identity) => rowsByIdentity.get(identity)).filter(Boolean);
   let insertedLayoutRows = 0;
   uniqueRows.filter((row) => row.play?._divider || row.play?._blank).forEach((layoutRow) => {
@@ -84,7 +174,7 @@ function _csIndexLegacyFamilyKey(bucket, row) {
   const family = bucket?.family || {};
   const prefix = row.key.slice(0, row.key.lastIndexOf("|") + 1);
   const matches = Object.keys(family).filter((key) => key.startsWith(prefix) && /^\d+$/.test(key.slice(prefix.length)));
-  const stableKey = `play:${_csIndexIdentity(row.play)}`;
+  const stableKey = `play:${_csIndexBucketIdentity(bucket, row.play)}`;
   if (Object.prototype.hasOwnProperty.call(family, stableKey)) {
     return matches.find((key) => family[key]?._stableKey === stableKey) || "";
   }
@@ -97,7 +187,7 @@ function _csIndexLegacyFamilyKey(bucket, row) {
 }
 function _csIndexFamilyValue(bucket, row) {
   const family = bucket?.family || {};
-  const key = `play:${_csIndexIdentity(row.play)}`;
+  const key = `play:${_csIndexBucketIdentity(bucket, row.play)}`;
   if (Object.prototype.hasOwnProperty.call(family, key)) return family[key];
   return family[_csIndexLegacyFamilyKey(bucket, row)] || {};
 }
@@ -108,7 +198,7 @@ function _csIndexSetFamily(bucket, row, prop) {
   bucket.family = bucket.family && typeof bucket.family === "object" ? bucket.family : {};
   const value = { ..._csIndexFamilyValue(bucket, row) };
   const legacyKey = _csIndexLegacyFamilyKey(bucket, row);
-  const stableKey = `play:${_csIndexIdentity(row.play)}`;
+  const stableKey = `play:${_csIndexBucketIdentity(bucket, row.play)}`;
   const previousStableKey = legacyKey && bucket.family[legacyKey]?._stableKey;
   if (previousStableKey && previousStableKey !== stableKey) delete bucket.family[previousStableKey];
   delete value._stableKey;
@@ -200,7 +290,7 @@ function _csIndexBucketMarkup(bucket, editable) {
     if (!editable) return `<li class="${family ? "cs-index-play--family" : ""}${hlClass}${tempoClass}${textColorClass}"${styleAttr}>${text}</li>`;
     const label = escapeHtml([row.play?.formation, row.play?.play].filter(Boolean).join(" ") || "Call Sheet play");
     const rowActionArg = `${bucket.id}|${row.key}`;
-    return `<li class="cs-index-play callsheet-play${family ? " cs-index-play--family" : ""}${hlClass}${tempoClass}${textColorClass}"${styleAttr} data-category="${escapeAttr(bucket.categoryId || "")}" data-hash="${row.hash}" data-index="${row.index}" data-cs-card-bucket="${escapeAttr(bucket.id)}" data-cs-index-play-key="${escapeAttr(_csIndexIdentity(row.play))}" aria-label="${label}"><span class="cs-index-play-grip" draggable="true" title="Drag to reorder this play" aria-label="Drag ${label} to reorder">⠿</span><span class="cs-index-play-text">${text}</span><button type="button" class="cs-index-play-touch-action" data-action="openCallSheetIndexCardPlayActions" data-arg="${escapeAttr(rowActionArg)}" aria-label="Actions for ${label}">Actions</button><span class="cs-index-play-actions"><button data-action="moveCallSheetIndexCardPlay" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(_csIndexIdentity(row.play))}|up" title="Move play up" aria-label="Move ${label} up">↑</button><button data-action="moveCallSheetIndexCardPlay" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(_csIndexIdentity(row.play))}|down" title="Move play down" aria-label="Move ${label} down">↓</button><button data-action="toggleCallSheetIndexFamily" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(row.key)}" title="${family ? "Make this a normal row" : "Indent beneath the call above"}" aria-label="${family ? "Remove family indent" : "Indent as a related family call"}">↳</button><button data-action="toggleCallSheetIndexCompact" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(row.key)}" ${family ? "" : "disabled"} title="${compact ? "Show repeated components" : "Hide components shared with the call above"}" aria-label="${compact ? "Show repeated components" : "Hide repeated components"}">≈</button><button data-action="removeCallSheetIndexPlay" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(row.key)}" title="Remove from this Index Card bucket only" aria-label="Remove ${label} from this Index Card bucket">×</button><button data-action="openCallSheetIndexPlayMenu" title="Edit this Call Sheet play" aria-label="Edit ${label}">⋯</button></span></li>`;
+    return `<li class="cs-index-play callsheet-play${family ? " cs-index-play--family" : ""}${hlClass}${tempoClass}${textColorClass}"${styleAttr} data-category="${escapeAttr(bucket.categoryId || "")}" data-hash="${row.hash}" data-index="${row.index}" data-cs-card-bucket="${escapeAttr(bucket.id)}" data-cs-index-play-key="${escapeAttr(_csIndexBucketIdentity(bucket, row.play))}" aria-label="${label}"><span class="cs-index-play-grip" draggable="true" title="Drag to reorder this play" aria-label="Drag ${label} to reorder">⠿</span><span class="cs-index-play-text">${text}</span><button type="button" class="cs-index-play-touch-action" data-action="openCallSheetIndexCardPlayActions" data-arg="${escapeAttr(rowActionArg)}" aria-label="Actions for ${label}">Actions</button><span class="cs-index-play-actions"><button data-action="moveCallSheetIndexCardPlay" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(_csIndexBucketIdentity(bucket, row.play))}|up" title="Move play up" aria-label="Move ${label} up">↑</button><button data-action="moveCallSheetIndexCardPlay" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(_csIndexBucketIdentity(bucket, row.play))}|down" title="Move play down" aria-label="Move ${label} down">↓</button><button data-action="toggleCallSheetIndexFamily" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(row.key)}" title="${family ? "Make this a normal row" : "Indent beneath the call above"}" aria-label="${family ? "Remove family indent" : "Indent as a related family call"}">↳</button><button data-action="toggleCallSheetIndexCompact" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(row.key)}" ${family ? "" : "disabled"} title="${compact ? "Show repeated components" : "Hide components shared with the call above"}" aria-label="${compact ? "Show repeated components" : "Hide repeated components"}">≈</button><button data-action="removeCallSheetIndexPlay" data-arg="${escapeAttr(bucket.id)}|${escapeAttr(row.key)}" title="Remove from this Index Card bucket only" aria-label="Remove ${label} from this Index Card bucket">×</button><button data-action="openCallSheetIndexPlayMenu" title="Edit this Call Sheet play" aria-label="Edit ${label}">⋯</button></span></li>`;
   }).join("") || (editable
     ? `<li class="cs-index-no-calls"><button class="cs-index-empty-add" data-action="openCallSheetIndexCardBucketPicker" data-arg="${escapeAttr(bucket.id)}">＋ Add play, divider, or write-in row</button></li>`
     : "<li class=\"cs-index-no-calls\">Drop or add plays here</li>");
@@ -292,7 +382,7 @@ document.addEventListener("DOMContentLoaded", _csBindIndexBucketDragAndDrop);
 function _csIndexPlayKeys(bucket) {
   if (!bucket) return [];
   if (Array.isArray(bucket.playKeys)) return [...bucket.playKeys];
-  return _csBucketRows(bucket).filter((row) => row.play && !row.play._divider && !row.play._blank).map((row) => _csIndexIdentity(row.play)).filter(Boolean);
+  return _csBucketRows(bucket).filter((row) => row.play && !row.play._divider && !row.play._blank).map((row) => _csIndexBucketIdentity(bucket, row.play)).filter(Boolean);
 }
 function _csClearIndexPlayDragFeedback() {
   document.querySelectorAll(".cs-index-play--dragging, .cs-index-play--drop-before, .cs-index-play--drop-after, .cs-index-bucket--play-drop-end")
@@ -401,7 +491,7 @@ function _csOpenIndexCardPlayEditor(bucket, row) {
   const rowElement = [...document.querySelectorAll(".cs-index-card--editor .cs-index-play[data-cs-index-play-key]")]
     .find((element) =>
       element.dataset.csCardBucket === String(bucket.id) &&
-      element.dataset.csIndexPlayKey === _csIndexIdentity(row.play),
+      element.dataset.csIndexPlayKey === _csIndexBucketIdentity(bucket, row.play),
     );
   const rect = rowElement?.getBoundingClientRect();
   showPlayContextMenu({
@@ -446,7 +536,7 @@ async function openCallSheetIndexCardPlayActions(arg) {
     showToast("The Call Sheet situation changed. Reopen the call action.", { type: "warning" });
     return;
   }
-  const identity = _csIndexIdentity(row.play);
+  const identity = _csIndexBucketIdentity(bucket, row.play);
   if (action === "up" || action === "down") {
     moveCallSheetIndexCardPlay(`${bucket.id}|${identity}|${action}`);
   } else if (action === "indent") {
@@ -709,7 +799,7 @@ function resolveCallSheetIndexCardPickerPlay(play, categoryId, hash) {
 function onCallSheetIndexCardPickerPlayAdded(play) {
   const bucket = _csIndexBucketFromArg(_csIndexPickerBucketId);
   if (!bucket) return;
-  const identity = _csIndexIdentity(play);
+  const identity = _csIndexBucketIdentity(bucket, play);
   // A picker row is delegated through a few historical Call Sheet surfaces.
   // Claim the selected play here as a second guard so one click cannot add it
   // to the compact card more than once while the picker closes and rerenders.
@@ -729,7 +819,7 @@ function onCallSheetIndexCardPickerClosed() { _csIndexPickerBucketId = ""; _csIn
 function onCallSheetIndexCardDroppedPlay(play, bucketId) {
   const bucket = _csIndexBucketFromArg(bucketId);
   if (!bucket || !play) return;
-  const identity = _csIndexIdentity(play);
+  const identity = _csIndexBucketIdentity(bucket, play);
   if (!identity) return;
   let changed = false;
   if (Array.isArray(bucket.playKeys) && !bucket.playKeys.includes(identity)) {
@@ -746,7 +836,7 @@ function onCallSheetIndexCardDroppedPlay(play, bucketId) {
 function onCallSheetIndexCardMovedPlay(play, sourceBucketId, targetBucketId) {
   if (!sourceBucketId || sourceBucketId === targetBucketId || !play) return;
   const source = _csIndexBucketFromArg(sourceBucketId);
-  const identity = _csIndexIdentity(play);
+  const identity = _csIndexBucketIdentity(source, play);
   if (!source || !identity) return;
   if (Array.isArray(source.playKeys)) source.playKeys = source.playKeys.filter((key) => key !== identity);
   else {
@@ -789,6 +879,7 @@ async function _csChangeSource(id) {
   if (categoryId === (bucket.categoryId || "")) return;
   bucket.categoryId = categoryId;
   delete bucket.indexCardSource;
+  delete bucket.identityAliases;
   bucket.family = {};
   _csPersistCards();
 }
@@ -843,7 +934,7 @@ function removeCallSheetIndexManualRow(arg) {
 function removeCallSheetIndexPlay(arg) {
   const { bucket, row } = _csIndexRowFromArg(arg);
   if (!bucket || !row) return;
-  const identity = _csIndexIdentity(row.play);
+  const identity = _csIndexBucketIdentity(bucket, row.play);
   if (!identity) return;
   if (Array.isArray(bucket.playKeys)) {
     bucket.playKeys = bucket.playKeys.filter((key) => key !== identity);

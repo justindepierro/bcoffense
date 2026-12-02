@@ -1867,6 +1867,165 @@ test("refresh preserves per-cell display choices and persists the refreshed play
   });
 });
 
+test("Playbook refresh keeps scoped calls, exclusions and formatting through undo and reload", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const first = { playbookId: "first", formation: "Trips", play: "One" };
+    const oldPlay = { playbookId: "linked-play", formation: "Trips", play: "Power", notes: "Before" };
+    const hidden = { playbookId: "hidden", formation: "Trips", play: "Hidden", notes: "Before" };
+    callSheet["2nd-medium"].left = [first, oldPlay, hidden];
+    const card = _csNewCard("Scoped");
+    const bucket = { id: "scoped", categoryId: "2nd-medium", hash: "left", playKeys: [_csIndexIdentity(first), _csIndexIdentity(oldPlay)], family: {} };
+    const unscoped = { id: "unscoped", categoryId: "2nd-medium", hash: "left", excludedPlayKeys: [_csIndexIdentity(hidden)], family: {} };
+    card.front = [bucket, unscoped];
+    card.libraryId = "linked-card";
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    _csIndexSetFamily(bucket, _csBucketRows(bucket)[1], "indent");
+    _csIndexSetFamily(bucket, _csBucketRows(bucket)[1], "compact");
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [
+      { id: card.libraryId, name: card.name, card: _csSnapshotIndexCard(card) },
+      { id: "unlinked-card", name: card.name, card: _csSnapshotIndexCard(card) },
+    ]);
+    saveCallSheetSettings();
+    saveCallSheet();
+    resetCallSheetHistoryBaseline();
+    plays = [
+      { id: "first", formation: "Trips", play: "One" },
+      { id: "linked-play", formation: "Trips", play: "Power Updated", notes: "After" },
+      { id: "hidden", formation: "Trips", play: "Hidden", notes: "After" },
+    ];
+    refreshCallSheetFromPlaybook();
+    const inspect = () => {
+      const rows = _csBucketRows(bucket);
+      return {
+        calls: rows.map((row) => row.play.play),
+        format: [_csIndexFamily(bucket, rows[1]), _csIndexCompact(bucket, rows[1])],
+        unscoped: _csBucketRows(unscoped).map((row) => row.play.play),
+      };
+    };
+    const refreshed = inspect();
+    undoCallSheet();
+    const undone = inspect();
+    redoCallSheet();
+    const redone = inspect();
+    plays[1].play = "Power Final";
+    refreshCallSheetFromPlaybook();
+    const refreshedAgain = inspect();
+    undoCallSheet();
+    const undoneAgain = inspect();
+    redoCallSheet();
+    const savedCards = storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY);
+    return {
+      refreshed, undone, redone, refreshedAgain, undoneAgain,
+      library: _csBucketRows(savedCards[0].card.front[0]).map((row) => row.play.play),
+      unlinkedAliases: savedCards[1].card.front[0].identityAliases || [],
+    };
+  });
+  expect(result).toEqual({
+    refreshed: { calls: ["One", "Power Updated"], format: [true, true], unscoped: ["One", "Power Updated"] },
+    undone: { calls: ["One", "Power"], format: [true, true], unscoped: ["One", "Power"] },
+    redone: { calls: ["One", "Power Updated"], format: [true, true], unscoped: ["One", "Power Updated"] },
+    refreshedAgain: { calls: ["One", "Power Final"], format: [true, true], unscoped: ["One", "Power Final"] },
+    undoneAgain: { calls: ["One", "Power Updated"], format: [true, true], unscoped: ["One", "Power Updated"] },
+    library: ["One", "Power Final"],
+    unlinkedAliases: [],
+  });
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => {
+    const bucket = callSheetSettings.indexCards[0].front[0];
+    const rows = _csBucketRows(bucket);
+    return { calls: rows.map((row) => row.play.play), format: [_csIndexFamily(bucket, rows[1]), _csIndexCompact(bucket, rows[1])], unscoped: _csBucketRows(callSheetSettings.indexCards[0].front[1]).map((row) => row.play.play) };
+  })).toEqual({ calls: ["One", "Power Final"], format: [true, true], unscoped: ["One", "Power Final"] });
+});
+
+test("Index Card refresh aliases remain retryable after settings and library writes fail", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const oldPlay = { playbookId: "linked-play", play: "Before" };
+    callSheet["2nd-medium"].left = [oldPlay];
+    const card = _csNewCard("Card");
+    card.front = [{ id: "bucket", categoryId: "2nd-medium", hash: "left", playKeys: [_csIndexIdentity(oldPlay)] }];
+    card.libraryId = "linked-card";
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{ id: card.libraryId, name: card.name, card: _csSnapshotIndexCard(card) }]);
+    const originalSet = storageManager.set;
+    const blocked = new Set([STORAGE_KEYS.CALL_SHEET_SETTINGS, STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY]);
+    storageManager.set = function (key, value, options) {
+      return blocked.has(key) ? false : originalSet.call(this, key, value, options);
+    };
+    try {
+      plays = [{ id: "linked-play", play: "After" }];
+      refreshCallSheetFromPlaybook();
+      const visible = _csBucketRows(card.front[0]).map((row) => row.play.play);
+      const pending = hasUnsavedCallSheetWrites();
+      blocked.clear();
+      const retried = retryCallSheetWrites();
+      const library = storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY)[0].card;
+      return { visible, pending, retried, savedLibrary: _csBucketRows(library.front[0]).map((row) => row.play.play) };
+    } finally {
+      storageManager.set = originalSet;
+    }
+  });
+  expect(result).toEqual({ visible: ["After"], pending: true, retried: true, savedLibrary: ["After"] });
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => _csBucketRows(callSheetSettings.indexCards[0].front[0]).map((row) => row.play.play))).toEqual(["After"]);
+});
+
+test("a refreshed scoped call can be removed and re-added without duplication", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const oldPlay = { playbookId: "linked-play", play: "Before" };
+    callSheet["2nd-medium"].left = [oldPlay];
+    const card = _csNewCard("Card");
+    const bucket = { id: "bucket", label: "Calls", categoryId: "2nd-medium", hash: "left", playKeys: [_csIndexIdentity(oldPlay)] };
+    card.front = [bucket];
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    plays = [{ id: "linked-play", play: "After" }];
+    refreshCallSheetFromPlaybook();
+    removeCallSheetIndexPlay(`${bucket.id}|${_csBucketRows(bucket)[0].key}`);
+    const removed = _csBucketRows(bucket).length;
+    const originalChoice = window.showChoice;
+    try {
+      window.showChoice = async () => "play";
+      await openCallSheetIndexCardBucketPicker(bucket.id);
+      addCallSheetPlayFromPicker(plays[0]);
+    } finally {
+      window.showChoice = originalChoice;
+    }
+    return {
+      removed,
+      visible: _csBucketRows(bucket).map((row) => row.play.play),
+      sheet: callSheet["2nd-medium"].left.map((play) => play.play),
+    };
+  });
+  expect(result).toEqual({ removed: 0, visible: ["After"], sheet: ["After"] });
+});
+
+test("ambiguous refreshed Index Card identities are not reassigned to another play", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const first = { playbookId: "first", formation: "Trips", play: "Power" };
+    const second = { playbookId: "second", formation: "Trips", play: "Power" };
+    callSheet["2nd-medium"].left = [first, second];
+    const card = _csNewCard("Card");
+    card.front = [{ id: "bucket", categoryId: "2nd-medium", hash: "left", playKeys: [_csIndexIdentity(first)] }];
+    callSheetSettings.indexCards = [card];
+    plays = [{ id: "first", formation: "Trips", play: "Power A" }, { id: "second", formation: "Trips", play: "Power B" }];
+    refreshCallSheetFromPlaybook();
+    return {
+      aliases: card.front[0].identityAliases || [],
+      calls: _csBucketRows(card.front[0]).map((row) => row.play.play),
+      message: document.querySelector(".toast:last-child")?.textContent,
+    };
+  });
+  expect(result.aliases).toEqual([]);
+  expect(result.calls).toEqual([]);
+  expect(result.message).toContain("could not be matched");
+});
+
 test("personnel variants retain cell display choices over source values", async ({ page }) => {
   const effective = await page.evaluate(() => {
     plays = [{

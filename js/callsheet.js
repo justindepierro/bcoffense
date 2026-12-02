@@ -1530,7 +1530,7 @@ function refreshCallSheetFromPlaybook() {
       return overrides;
     }, {});
   };
-  let updated = 0;
+  const changes = [];
   Object.keys(callSheet).forEach((catId) => {
     const data = callSheet[catId];
     if (!data) return;
@@ -1546,14 +1546,17 @@ function refreshCallSheetFromPlaybook() {
         const fresh = (linked && (linked.seasonMediaIsolated === true) === (snap?.seasonMediaIsolated === true) && linked) ||
           (snap?.seasonMediaIsolated !== true && byKey.get(csPlayKey(snap)));
         if (fresh) {
-          arr[i] = copyPlayForCallSheet(fresh, getLocalOverrides(snap));
-          updated += 1;
+          changes.push({ array: arr, index: i, oldPlay: snap, newPlay: copyPlayForCallSheet(fresh, getLocalOverrides(snap)) });
         }
       });
     });
   });
-  if (updated > 0) saveCallSheet();
-  return updated;
+  if (changes.length > 0) {
+    _csReconcileIndexCardRefresh(changes);
+    changes.forEach(({ array, index, newPlay }) => { array[index] = newPlay; });
+    saveCallSheet();
+  }
+  return changes.length;
 }
 
 /**
