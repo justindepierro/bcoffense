@@ -179,6 +179,57 @@ test("failed sheet and settings writes retain recovery and retry the latest edit
   expect(await page.evaluate(() => callSheet["1st-down"].left.map((play) => play.play))).toEqual(["First", "Latest"]);
 });
 
+test("an expired session retries pending Call Sheet writes before locking", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const originalSet = storageManager.set;
+    let fail = true;
+    storageManager.set = function (key, value, options) {
+      return key === STORAGE_KEYS.CALL_SHEET && fail
+        ? false
+        : originalSet.call(this, key, value, options);
+    };
+    try {
+      callSheet["1st-down"].left = [{ play: "Session recovery" }];
+      saveCallSheet();
+      fail = false;
+      window.dispatchEvent(new CustomEvent("bc-auth-session-required"));
+      return {
+        saved: storageManager.get(STORAGE_KEYS.CALL_SHEET, {})["1st-down"]?.left[0]?.play,
+        user: getCurrentAuthUser(),
+        pending: hasUnsavedCallSheetWrites(),
+        overlay: Boolean(document.getElementById("authLoginOverlay")),
+      };
+    } finally {
+      storageManager.set = originalSet;
+    }
+  });
+  expect(result).toEqual({ saved: "Session recovery", user: null, pending: false, overlay: true });
+});
+
+test("an expired session warns on the login screen when Call Sheet retry fails", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const originalSet = storageManager.set;
+    storageManager.set = function (key, value, options) {
+      return key === STORAGE_KEYS.CALL_SHEET ? false : originalSet.call(this, key, value, options);
+    };
+    try {
+      callSheet["1st-down"].left = [{ play: "Unsaved call" }];
+      saveCallSheet();
+      window.dispatchEvent(new CustomEvent("bc-auth-session-required"));
+      return {
+        user: getCurrentAuthUser(),
+        message: document.getElementById("authLoginOverlay")?.textContent,
+        pending: hasUnsavedCallSheetWrites(),
+      };
+    } finally {
+      storageManager.set = originalSet;
+    }
+  });
+  expect(result.user).toBeNull();
+  expect(result.pending).toBe(false);
+  expect(result.message).toContain("Call Sheet changes could not be saved");
+});
+
 test("reinitializing the Call Sheet preserves pending writes until retry and reload", async ({ page }) => {
   const result = await page.evaluate(() => {
     callSheet["1st-down"].left = [{ play: "Previously saved" }];

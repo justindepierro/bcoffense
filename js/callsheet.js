@@ -1271,7 +1271,7 @@ window.addEventListener("bc-auth-context-changed", () => {
   _csAuthGeneration += 1;
   if (_csFailedWrites.size) {
     console.warn("Account change interrupted unsaved Call Sheet writes.");
-    showToast("Account change interrupted unsaved Call Sheet changes. Keep the previous workspace open for review.", { type: "error", persistent: true });
+    showToast("Account change interrupted unsaved Call Sheet changes. Those changes could not be saved and may be lost.", { type: "error", persistent: true });
     _csFailedWrites.clear();
   }
 });

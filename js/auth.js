@@ -1678,6 +1678,15 @@
     if (typeof capturePlayPresentationResume === "function") {
       capturePlayPresentationResume();
     }
+    let callSheetSaveFailed = false;
+    if (typeof hasUnsavedCallSheetWrites === "function" && hasUnsavedCallSheetWrites()) {
+      try {
+        callSheetSaveFailed = !retryCallSheetWrites();
+      } catch (error) {
+        console.error("Could not retry Call Sheet changes before session expiration:", error);
+        callSheetSaveFailed = true;
+      }
+    }
     currentAuthUser = null;
     announceAuthContextChange();
     clearStoredAuthUser();
@@ -1685,7 +1694,10 @@
       resetCloudSyncAutoPull();
     }
     applyRoleUi();
-    showLoginOverlay("", { statusMsg: message, messageIsStatus: true });
+    const statusMsg = callSheetSaveFailed
+      ? `${message} Call Sheet changes could not be saved and may be lost.`
+      : message;
+    showLoginOverlay("", { statusMsg, messageIsStatus: true });
   }
 
   window.addEventListener("bc-auth-session-required", (event) => {
