@@ -390,6 +390,7 @@ function getHelpDataForTab(tab) {
             { key: "📊 Stats", desc: "Quick stats panel" },
             { key: "🔍 Not On Sheet", desc: "Find plays not on sheet" },
             { key: "📁 Templates", desc: "Save/load full sheets or structure-only templates" },
+            { key: "Index Card custom bucket", desc: "Creates a matching Call Sheet category; add plays directly with the picker" },
             { key: "🧩 Smart Layout", desc: "Balance the Front or Back three-column layout" },
             {
               key: "🎯 Scouting Intel",

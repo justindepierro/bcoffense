@@ -150,6 +150,18 @@ function closeAddCallSheetCategoryModal() {
   overlay?.remove();
 }
 
+function _csRegisterCustomCategory(category, page) {
+  const customCategories = getCustomCallSheetCategoriesFromSettings();
+  customCategories[page].push(category);
+  callSheetSettings.customCategories = customCategories;
+  rebuildCallSheetCategoryRegistry();
+  syncCallSheetCategoryData();
+  csCategoryOrder = normalizeCallSheetCategoryOrder({
+    ...csCategoryOrder,
+    [page]: [...(csCategoryOrder?.[page] || []), category.id],
+  });
+}
+
 function saveNewCallSheetCategory() {
   const name = document.getElementById("csAddCategoryName")?.value.trim();
   const page = document.getElementById("csAddCategoryPage")?.value || "front";
@@ -168,16 +180,7 @@ function saveNewCallSheetCategory() {
     custom: true,
   };
 
-  const customCategories = getCustomCallSheetCategoriesFromSettings();
-  customCategories[page].push(newCategory);
-  callSheetSettings.customCategories = customCategories;
-
-  rebuildCallSheetCategoryRegistry();
-  syncCallSheetCategoryData();
-  csCategoryOrder = normalizeCallSheetCategoryOrder({
-    ...csCategoryOrder,
-    [page]: [...(csCategoryOrder?.[page] || []), newCategory.id],
-  });
+  _csRegisterCustomCategory(newCategory, page);
 
   const settingsSaved = saveCallSheetSettings();
   const orderSaved = persistCallSheetCategoryOrder();

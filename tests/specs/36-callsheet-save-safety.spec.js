@@ -561,6 +561,248 @@ test("smart Index Card creation fails explicitly if Call Sheet integration is mi
   expect(result.message).toContain("integration is unavailable");
 });
 
+test("a custom Index Card bucket creates its Call Sheet category and opens the play picker directly", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const card = _csNewCard("Card");
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "back";
+    const originalList = window.showListPicker;
+    const originalPrompt = window.showPrompt;
+    const originalChoice = window.showChoice;
+    let listCalls = 0;
+    try {
+      window.showListPicker = async () => { listCalls += 1; return ""; };
+      window.showPrompt = async () => "Wildcat";
+      await _csAddBucket();
+      const bucket = card.back[0];
+      const categoryId = bucket.categoryId;
+      window.showChoice = async () => "play";
+      window.showListPicker = async () => { throw new Error("Unexpected source picker"); };
+      await openCallSheetIndexCardBucketPicker(bucket.id);
+      const pickerOpen = !document.getElementById("callSheetPickerOverlay").classList.contains("hidden");
+      addCallSheetPlayFromPicker({ formation: "Trips", play: "Power" });
+      callSheet[categoryId].right.push({ formation: "Trips", play: "Counter" });
+      saveCallSheet();
+      return {
+        categoryId, listCalls, pickerOpen,
+        category: callSheetSettings.customCategories.back.find((item) => item.id === categoryId)?.name,
+        sheetCalls: callSheet[categoryId].left.map((play) => play.play),
+        cardCalls: _csBucketRows(bucket).map((row) => row.play.play),
+      };
+    } finally {
+      window.showListPicker = originalList;
+      window.showPrompt = originalPrompt;
+      window.showChoice = originalChoice;
+    }
+  });
+  expect(result.categoryId).toBeTruthy();
+  expect(result).toMatchObject({ listCalls: 1, pickerOpen: true, category: "Wildcat", sheetCalls: ["Power"], cardCalls: ["Power", "Counter"] });
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate((id) => ({
+    category: callSheetSettings.customCategories.back.find((item) => item.id === id)?.name,
+    cardCalls: _csBucketRows(callSheetSettings.indexCards[0].back[0]).map((row) => row.play.play),
+    sheetCalls: callSheet[id].left.map((play) => play.play),
+  }), result.categoryId)).toEqual({ category: "Wildcat", cardCalls: ["Power", "Counter"], sheetCalls: ["Power"] });
+});
+
+test("an older blank Index Card bucket adds plays without a source picker", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const card = _csNewCard("Legacy");
+    const bucket = { id: "blank", label: "Trick Plays", categoryId: "", hash: "both", playKeys: [], manualRows: [{ id: "note", kind: "writein", label: "Keep" }] };
+    card.front = [bucket];
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    const originalChoice = window.showChoice;
+    const originalList = window.showListPicker;
+    try {
+      window.showChoice = async () => "play";
+      window.showListPicker = async () => { throw new Error("Unexpected source picker"); };
+      await openCallSheetIndexCardBucketPicker(bucket.id);
+      const pickerOpen = !document.getElementById("callSheetPickerOverlay").classList.contains("hidden");
+      addCallSheetPlayFromPicker({ formation: "Trips", play: "Reverse" });
+      return {
+        pickerOpen,
+        name: callSheetSettings.customCategories.front.find((item) => item.id === bucket.categoryId)?.name,
+        plays: callSheet[bucket.categoryId].left.map((play) => play.play),
+        manualRows: bucket.manualRows,
+      };
+    } finally {
+      window.showChoice = originalChoice;
+      window.showListPicker = originalList;
+    }
+  });
+  expect(result).toEqual({ pickerOpen: true, name: "Trick Plays", plays: ["Reverse"], manualRows: [{ id: "note", kind: "writein", label: "Keep" }] });
+});
+
+test("custom Index Card buckets can be created and filled through the visible controls", async ({ page }) => {
+  await page.evaluate(() => {
+    plays = [{ id: "custom-play", formation: "Trips", play: "Reverse", type: "Run" }];
+    invalidatePlaybookRuntimeIndex();
+    const card = _csNewCard("Card");
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    switchCallSheetPage("index");
+  });
+  await page.locator(".cs-index-add").click();
+  await page.getByRole("button", { name: "Blank custom bucket" }).click();
+  await page.locator(".custom-modal-overlay.visible .custom-modal-input").fill("Trick Plays");
+  await page.locator('.custom-modal-overlay.visible button[id^="modalConfirmBtn"]').click();
+  const bucket = page.locator(".cs-index-bucket").filter({ hasText: "Trick Plays" });
+  await bucket.locator(".cs-index-bucket-add").click();
+  await page.locator('.custom-modal-overlay.visible [data-choice-value="play"]').click();
+  await expect(page.locator("#callSheetPickerOverlay")).toBeVisible();
+  await page.locator('#callSheetPickerOverlay [data-action="csPickerAddPlay"]').filter({ hasText: "Reverse" }).click();
+  await expect(bucket.locator(".cs-index-play")).toContainText("Reverse");
+  await page.locator("#callsheetFullSheetBtn").click();
+  await expect(page.locator(".callsheet-category").filter({ hasText: "Trick Plays" })).toContainText("Reverse");
+  expect(await page.evaluate(() => {
+    const categoryId = callSheetSettings.indexCards[0].front[0].categoryId;
+    return { name: callSheetSettings.customCategories.front.find((item) => item.id === categoryId)?.name, calls: callSheet[categoryId].left.map((play) => play.play) };
+  })).toEqual({ name: "Trick Plays", calls: ["Reverse"] });
+});
+
+test("loading a saved custom Index Card into another sheet restores its linked category", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const card = _csNewCard("Card");
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    const originalList = window.showListPicker;
+    const originalPrompt = window.showPrompt;
+    try {
+      window.showListPicker = async () => "";
+      window.showPrompt = async () => "Wildcat";
+      await _csAddBucket();
+    } finally {
+      window.showListPicker = originalList;
+      window.showPrompt = originalPrompt;
+    }
+    const sourceId = card.front[0].categoryId;
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{
+      id: "saved-card", name: card.name, card: _csSnapshotIndexCard(card),
+    }]);
+    callSheetSettings = getDefaultCallSheetSettings();
+    callSheet = {};
+    rebuildCallSheetCategoryRegistry();
+    syncCallSheetCategoryData();
+    csCategoryOrder = getDefaultCallSheetCategoryOrder();
+    saveCallSheet();
+    saveCallSheetSettings();
+    loadCallSheetIndexCardFromLibrary("saved-card");
+    const bucket = callSheetSettings.indexCards[0].front[0];
+    return {
+      sourceId, bucketSource: bucket.categoryId,
+      categoryName: callSheetSettings.customCategories.front.find((item) => item.id === sourceId)?.name,
+      sheetExists: Boolean(callSheet[sourceId]),
+    };
+  });
+  expect(result).toMatchObject({ bucketSource: result.sourceId, categoryName: "Wildcat", sheetExists: true });
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate((id) => ({
+    category: callSheetSettings.customCategories.front.find((item) => item.id === id)?.name,
+    source: callSheetSettings.indexCards[0].front[0].categoryId,
+    sheetExists: Boolean(callSheet[id]),
+  }), result.sourceId)).toEqual({ category: "Wildcat", source: result.sourceId, sheetExists: true });
+});
+
+test("failed custom bucket category saves remain retryable", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const card = _csNewCard("Card");
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    const originalList = window.showListPicker;
+    const originalPrompt = window.showPrompt;
+    const originalSet = storageManager.set;
+    const failures = new Set([STORAGE_KEYS.CALL_SHEET, STORAGE_KEYS.CALL_SHEET_SETTINGS, STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER]);
+    try {
+      window.showListPicker = async () => "";
+      window.showPrompt = async () => "Wildcat";
+      storageManager.set = function (key, value, options) {
+        return failures.has(key) ? false : originalSet.call(this, key, value, options);
+      };
+      await _csAddBucket();
+      const sourceId = card.front[0].categoryId;
+      const pending = hasUnsavedCallSheetWrites();
+      failures.clear();
+      const retried = retryCallSheetWrites();
+      return {
+        sourceId, pending, retried,
+        savedCardSource: storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS).indexCards[0].front[0].categoryId,
+        categoryName: storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS).customCategories.front.find((item) => item.id === sourceId)?.name,
+        savedSheet: Boolean(storageManager.get(STORAGE_KEYS.CALL_SHEET)[sourceId]),
+        savedOrder: storageManager.get(STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER).front.includes(sourceId),
+      };
+    } finally {
+      window.showListPicker = originalList;
+      window.showPrompt = originalPrompt;
+      storageManager.set = originalSet;
+    }
+  });
+  expect(result).toMatchObject({ pending: true, retried: true, savedCardSource: result.sourceId, categoryName: "Wildcat", savedSheet: true, savedOrder: true });
+});
+
+test("cancelling a custom Index Card bucket does not create a category", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const card = _csNewCard("Card");
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    const before = JSON.stringify([callSheet, callSheetSettings.customCategories, csCategoryOrder]);
+    const originalList = window.showListPicker;
+    const originalPrompt = window.showPrompt;
+    try {
+      window.showListPicker = async () => "";
+      window.showPrompt = async () => null;
+      await _csAddBucket();
+      return { changed: before !== JSON.stringify([callSheet, callSheetSettings.customCategories, csCategoryOrder]), buckets: card.front.length };
+    } finally {
+      window.showListPicker = originalList;
+      window.showPrompt = originalPrompt;
+    }
+  });
+  expect(result).toEqual({ changed: false, buckets: 0 });
+});
+
+test("a conflicting saved custom Index Card source does not overwrite an existing category", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const card = _csNewCard("Card");
+    card.front = [{
+      id: "bucket", label: "Other", categoryId: "2nd-medium", hash: "both",
+      indexCardSource: { id: "2nd-medium", name: "Other", page: "front" },
+    }];
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{
+      id: "conflict", name: card.name, card: _csSnapshotIndexCard(card),
+    }]);
+    const before = JSON.stringify([callSheet, callSheetSettings, csCategoryOrder]);
+    loadCallSheetIndexCardFromLibrary("conflict");
+    return {
+      changed: before !== JSON.stringify([callSheet, callSheetSettings, csCategoryOrder]),
+      message: document.querySelector(".toast:last-child")?.textContent,
+    };
+  });
+  expect(result.changed).toBe(false);
+  expect(result.message).toContain("conflicts");
+});
+
+test("the normal Call Sheet custom category form still saves and reloads", async ({ page }) => {
+  await page.evaluate(() => openAddCallSheetCategoryModal());
+  await page.locator("#csAddCategoryName").fill("Special Calls");
+  await page.locator("#csAddCategoryPage").selectOption("back");
+  await page.locator('#csAddCategoryOverlay [data-action="saveNewCallSheetCategory"]').click();
+  await expect(page.locator("#csAddCategoryOverlay")).toHaveCount(0);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => {
+    const category = callSheetSettings.customCategories.back.find((item) => item.name === "Special Calls");
+    return { exists: Boolean(category), sheet: Boolean(callSheet[category?.id]), order: csCategoryOrder.back.includes(category?.id) };
+  })).toEqual({ exists: true, sheet: true, order: true });
+});
+
 test("failed library save does not claim a current sheet copy was saved", async ({ page }) => {
   const result = await page.evaluate(() => {
     const originalSet = storageManager.set;

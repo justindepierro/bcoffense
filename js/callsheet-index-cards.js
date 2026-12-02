@@ -629,6 +629,40 @@ function createSmartCallSheetIndexCard(entries, options = {}) {
 }
 
 function openCallSheetIndexCards() { switchCallSheetPage("index"); }
+
+function _csIndexSourceConflict(bucket) {
+  const source = bucket?.indexCardSource;
+  if (!source) return false;
+  if (typeof source.id !== "string" || !source.id) return true;
+  const category = CALLSHEET_CATEGORIES.find((item) => item.id === source.id);
+  return bucket.categoryId !== source.id || Boolean(category && category.indexCardSource !== source.id);
+}
+
+function _csIndexEnsureBucketSource(bucket, side) {
+  if (!bucket.categoryId && !bucket.indexCardSource) {
+    let id;
+    do { id = createPlayId("index-card-category"); }
+    while (CALLSHEET_CATEGORIES.some((category) => category.id === id) || Object.prototype.hasOwnProperty.call(callSheet, id));
+    bucket.categoryId = id;
+    bucket.indexCardSource = { id, name: String(bucket.label || "Custom situation").trim() || "Custom situation", page: side === "back" ? "back" : "front" };
+    bucket.hash = "both";
+    bucket.targetHash = "left";
+    if (Array.isArray(bucket.playKeys) && !bucket.playKeys.length) delete bucket.playKeys;
+  }
+  const source = bucket.indexCardSource;
+  if (!source || CALLSHEET_CATEGORIES.some((category) => category.id === source.id)) return false;
+  _csRegisterCustomCategory({
+    id: source.id, name: source.name, color: CS_COLORS.teal,
+    manual: true, custom: true, indexCardSource: source.id,
+  }, source.page === "back" ? "back" : "front");
+  return true;
+}
+
+function _csSaveIndexBucketSources() {
+  saveCallSheet();
+  persistCallSheetCategoryOrder();
+}
+
 async function openCallSheetIndexCardBucketPicker(id) {
   const bucket = _csIndexBucketFromArg(id);
   if (!bucket || typeof openCallSheetPlayPicker !== "function") return;
@@ -650,29 +684,17 @@ async function openCallSheetIndexCardBucketPicker(id) {
     return;
   }
   if (addType !== "play") return;
-  if (!bucket.categoryId) {
-    const categoryId = await showListPicker("Choose the Call Sheet situation to draw plays from. Your custom bucket keeps its own title and only includes the plays you add.", CALLSHEET_CATEGORIES.map((category) => ({
-      value: category.id,
-      label: _csName(category.id),
-      sublabel: `${_csSafeList(callSheet?.[category.id]?.left).length + _csSafeList(callSheet?.[category.id]?.right).length} calls`,
-    })), { title: "Add plays to custom bucket", icon: "＋" });
-    if (!categoryId) return;
-    const hash = await showListPicker("Which Call Sheet column should this custom bucket draw from?", [
-      { value: "left", label: "Left column" },
-      { value: "right", label: "Right column" },
-    ], { title: "Source column", icon: "↔" });
-    if (!hash) return;
-    if (!_csIndexEditIsCurrent(context)) return;
-    if (!CALLSHEET_CATEGORIES.some((category) => category.id === categoryId) || !callSheet[categoryId]) {
-      showToast("The Call Sheet situation changed. Choose it again.", { type: "warning" });
-      return;
-    }
-    bucket.categoryId = categoryId;
-    bucket.hash = hash;
-    bucket.targetHash = hash;
-    bucket.playKeys = Array.isArray(bucket.playKeys) ? bucket.playKeys : [];
-    bucket.excludedPlayKeys = [];
-    _csPersistCards();
+  if (_csIndexSourceConflict(bucket)) {
+    showToast("This custom situation conflicts with another Call Sheet category. Change its source before adding plays.", { type: "warning" });
+    return;
+  }
+  if (_csIndexEnsureBucketSource(bucket, _csIndexSide)) {
+    _csSaveIndexBucketSources();
+    _csPersistCards({ render: false });
+  }
+  if (!callSheet[bucket.categoryId]) {
+    showToast("The Call Sheet situation is no longer available. Change its source before adding plays.", { type: "warning" });
+    return;
   }
   _csIndexPickerBucketId = bucket.id;
   _csIndexPickerAddingKey = "";
@@ -737,7 +759,7 @@ function onCallSheetIndexCardMovedPlay(play, sourceBucketId, targetBucketId) {
 async function _csAddBucket() {
   const context = _csIndexEditContext();
   if (!context.card) return;
-  const categoryId = await showListPicker("Pick the Call Sheet situation for this mini-card bucket.", [{ value: "", label: "Blank custom bucket" }, ...CALLSHEET_CATEGORIES.map((category) => ({ value: category.id, label: _csName(category.id), sublabel: `${_csSafeList(callSheet?.[category.id]?.left).length + _csSafeList(callSheet?.[category.id]?.right).length} calls` }))], { title: "Add call-sheet bucket", icon: "＋" });
+  const categoryId = await showListPicker("Pick the Call Sheet situation for this mini-card bucket.", [{ value: "", label: "Blank custom bucket", sublabel: "Creates a matching Call Sheet category" }, ...CALLSHEET_CATEGORIES.map((category) => ({ value: category.id, label: _csName(category.id), sublabel: `${_csSafeList(callSheet?.[category.id]?.left).length + _csSafeList(callSheet?.[category.id]?.right).length} calls` }))], { title: "Add call-sheet bucket", icon: "＋" });
   if (categoryId === null) return;
   const hash = categoryId ? await showListPicker("Show calls from which normal Call Sheet column?", [{ value: "both", label: "Both columns (one card list)" }, { value: "left", label: "Left column" }, { value: "right", label: "Right column" }], { title: "Source calls", icon: "↔" }) : "both";
   if (hash === null) return;
@@ -748,7 +770,9 @@ async function _csAddBucket() {
     showToast("The Call Sheet situation changed. Choose it again.", { type: "warning" });
     return;
   }
-  context.card[context.side].push({ id: `bucket-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, label: label.trim(), categoryId, hash, targetHash: hash === "right" ? "right" : "left", family: {}, ...(categoryId ? {} : { playKeys: [], excludedPlayKeys: [] }) });
+  const bucket = { id: `bucket-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, label: label.trim(), categoryId, hash, targetHash: hash === "right" ? "right" : "left", family: {}, ...(categoryId ? {} : { excludedPlayKeys: [] }) };
+  if (!categoryId && _csIndexEnsureBucketSource(bucket, context.side)) _csSaveIndexBucketSources();
+  context.card[context.side].push(bucket);
   _csPersistCards();
 }
 async function _csChangeSource(id) {
@@ -764,6 +788,7 @@ async function _csChangeSource(id) {
   }
   if (categoryId === (bucket.categoryId || "")) return;
   bucket.categoryId = categoryId;
+  delete bucket.indexCardSource;
   bucket.family = {};
   _csPersistCards();
 }
@@ -1250,6 +1275,14 @@ function loadCallSheetIndexCardFromLibrary(id) {
   const item = _csIndexCardLibrary().find((entry) => String(entry.id) === String(id));
   if (!item) { showToast("That saved Index Card is no longer available.", { type: "warning" }); return; }
   const card = _csCloneIndexCard(item.card, item.name || item.card?.name, item.id);
+  const buckets = [...card.front, ...card.back];
+  if (buckets.some(_csIndexSourceConflict)) {
+    showToast("This saved card has a custom situation that conflicts with another Call Sheet category.", { type: "warning" });
+    return;
+  }
+  const createdSources = buckets.reduce((created, bucket) =>
+    bucket.indexCardSource ? _csIndexEnsureBucketSource(bucket, bucket.indexCardSource.page) || created : created, false);
+  if (createdSources) _csSaveIndexBucketSources();
   callSheetSettings.indexCards = [..._csCards(), card];
   _csIndexCardId = card.id;
   _csIndexSide = "front";
