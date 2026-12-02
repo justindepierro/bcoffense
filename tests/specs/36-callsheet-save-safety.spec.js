@@ -147,6 +147,110 @@ test("failed metadata and linked Index Card library writes remain retryable", as
   expect(result.savedLink).toBeTruthy();
 });
 
+test("Index Card picker and moves update the linked library", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const card = _csNewCard("Linked");
+    const source = { id: "source", categoryId: "2nd-medium", hash: "left", targetHash: "left", label: "Source", playKeys: [] };
+    const target = { id: "target", categoryId: "2nd-medium", hash: "left", targetHash: "left", label: "Target", playKeys: [] };
+    card.front = [source, target];
+    card.libraryId = "library-card";
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{
+      id: card.libraryId, name: card.name, card: _csSnapshotIndexCard(card),
+    }]);
+    saveCallSheetSettings();
+    const play = { id: "source-play", formation: "Trips", play: "Power" };
+    callSheet["2nd-medium"].left = [];
+    const identity = _csIndexIdentity(play);
+    openCallSheetPlayPicker("2nd-medium", "left");
+    _csIndexPickerBucketId = source.id;
+    addCallSheetPlayFromPicker(play);
+    const afterPicker = safeDeepClone(storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY)[0].card);
+    onCallSheetIndexCardDroppedPlay(play, target.id);
+    onCallSheetIndexCardMovedPlay(play, source.id, target.id);
+    const afterMove = safeDeepClone(storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY)[0].card);
+    return { identity, afterPicker, afterMove };
+  });
+  expect(result.afterPicker.front[0].playKeys).toEqual([result.identity]);
+  expect(result.afterMove.front[0].playKeys).toEqual([]);
+  expect(result.afterMove.front[1].playKeys).toEqual([result.identity]);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  const reloaded = await page.evaluate(() => ({
+    library: storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY)[0].card.front.map((bucket) => bucket.playKeys),
+    working: callSheetSettings.indexCards[0].front.map((bucket) => bucket.playKeys),
+    calls: callSheet["2nd-medium"].left.map((play) => play.play),
+  }));
+  expect(reloaded.library).toEqual([[], [result.identity]]);
+  expect(reloaded.working).toEqual(reloaded.library);
+  expect(reloaded.calls).toEqual(["Power"]);
+});
+
+test("dropping a previously hidden call restores it to an unscoped Index Card bucket", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const card = _csNewCard("Linked");
+    const play = { id: "play", formation: "Trips", play: "Power" };
+    const identity = _csIndexIdentity(play);
+    const bucket = { id: "target", categoryId: "2nd-medium", hash: "left", targetHash: "left", label: "Target", excludedPlayKeys: [identity] };
+    card.front = [bucket];
+    card.libraryId = "library-card";
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    callSheet["2nd-medium"].left = [play];
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{
+      id: card.libraryId, name: card.name, card: _csSnapshotIndexCard(card),
+    }]);
+    onCallSheetIndexCardDroppedPlay(play, bucket.id);
+    return {
+      rows: _csBucketRows(bucket).map((row) => row.play.play),
+      excluded: storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY)[0].card.front[0].excludedPlayKeys,
+    };
+  });
+  expect(result).toEqual({ rows: ["Power"], excluded: [] });
+});
+
+test("failed linked library updates from card moves retain the latest membership for retry", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const card = _csNewCard("Linked");
+    const play = { formation: "Trips", play: "Power" };
+    const identity = _csIndexIdentity(play);
+    card.front = [
+      { id: "source", categoryId: "2nd-medium", hash: "left", playKeys: [identity] },
+      { id: "target", categoryId: "2nd-medium", hash: "left", playKeys: [] },
+    ];
+    card.libraryId = "library-card";
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{
+      id: card.libraryId, name: card.name, card: _csSnapshotIndexCard(card),
+    }]);
+    const originalSet = storageManager.set;
+    try {
+      storageManager.set = function (key, value, options) {
+        return key === STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY ? false : originalSet.call(this, key, value, options);
+      };
+      onCallSheetIndexCardDroppedPlay(play, "target");
+      onCallSheetIndexCardMovedPlay(play, "source", "target");
+      const pending = hasUnsavedCallSheetWrites();
+      storageManager.set = originalSet;
+      const retried = retryCallSheetWrites();
+      return {
+        identity, pending, retried,
+        membership: storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY)[0].card.front.map((bucket) => bucket.playKeys),
+      };
+    } finally {
+      storageManager.set = originalSet;
+    }
+  });
+  expect(result.pending).toBe(true);
+  expect(result.retried).toBe(true);
+  expect(result.membership).toEqual([[], [result.identity]]);
+});
+
 test("failed library save does not claim a current sheet copy was saved", async ({ page }) => {
   const result = await page.evaluate(() => {
     const originalSet = storageManager.set;

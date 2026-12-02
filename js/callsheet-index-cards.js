@@ -28,7 +28,7 @@ function _csPersistCards(options = {}) {
   // Call Sheet: editing the working card updates its one saved record.
   if (options.syncLibrary !== false) _csSyncActiveIndexCardToLibrary();
   saveCallSheetSettings();
-  if (typeof renderCallSheet === "function") renderCallSheet();
+  if (options.render !== false && typeof renderCallSheet === "function") renderCallSheet();
 }
 function _csSafeList(value) { return Array.isArray(value) ? value : []; }
 function _csBucketHash(bucket) { return bucket?.hash === "right" ? "right" : bucket?.hash === "both" ? "both" : "left"; }
@@ -656,7 +656,7 @@ function onCallSheetIndexCardPickerPlayAdded(play) {
     changed = changed || nextExcluded.length !== bucket.excludedPlayKeys.length;
     bucket.excludedPlayKeys = nextExcluded;
   }
-  if (changed) saveCallSheetSettings();
+  if (changed) _csPersistCards({ render: false });
   _csIndexPickerBucketId = "";
 }
 function onCallSheetIndexCardPickerClosed() { _csIndexPickerBucketId = ""; _csIndexPickerAddingKey = ""; }
@@ -664,10 +664,18 @@ function onCallSheetIndexCardDroppedPlay(play, bucketId) {
   const bucket = _csIndexBucketFromArg(bucketId);
   if (!bucket || !play) return;
   const identity = _csIndexIdentity(play);
-  if (identity && Array.isArray(bucket.playKeys) && !bucket.playKeys.includes(identity)) {
+  if (!identity) return;
+  let changed = false;
+  if (Array.isArray(bucket.playKeys) && !bucket.playKeys.includes(identity)) {
     bucket.playKeys.push(identity);
-    saveCallSheetSettings();
+    changed = true;
   }
+  if (Array.isArray(bucket.excludedPlayKeys)) {
+    const nextExcluded = bucket.excludedPlayKeys.filter((key) => key !== identity);
+    changed = changed || nextExcluded.length !== bucket.excludedPlayKeys.length;
+    bucket.excludedPlayKeys = nextExcluded;
+  }
+  if (changed) _csPersistCards({ render: false });
 }
 function onCallSheetIndexCardMovedPlay(play, sourceBucketId, targetBucketId) {
   if (!sourceBucketId || sourceBucketId === targetBucketId || !play) return;
@@ -680,7 +688,7 @@ function onCallSheetIndexCardMovedPlay(play, sourceBucketId, targetBucketId) {
     hidden.add(identity);
     source.excludedPlayKeys = [...hidden];
   }
-  saveCallSheetSettings();
+  _csPersistCards({ render: false });
 }
 async function _csAddBucket() {
   const context = _csIndexEditContext();
@@ -802,10 +810,10 @@ function _csIndexManualDuplexPrompt(job) {
   overlay.className = "custom-modal-overlay cs-index-manual-duplex-overlay";
   overlay.innerHTML = `
     <div class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="csIndexManualDuplexTitle">
-      <div class="custom-modal-header"><span class="custom-modal-icon">🗂️</span><h3 class="custom-modal-title" id="csIndexManualDuplexTitle">Fronts are ready</h3></div>
+      <div class="custom-modal-header"><span class="custom-modal-icon">🗂️</span><h3 class="custom-modal-title" id="csIndexManualDuplexTitle">Front print dialog closed</h3></div>
       <div class="custom-modal-body">
-        <p>Your <strong>front</strong> pass was sent as ${escapeHtml(_csIndexPrintSummary({ ...job, sides: "front" }).detail)}.</p>
-        <p>After those cards finish, put them back in the same feed in the orientation your printer requires, then print the back pass. Start with one card if you have not tested the feed direction yet.</p>
+        <p>The <strong>front</strong> pass was prepared as ${escapeHtml(_csIndexPrintSummary({ ...job, sides: "front" }).detail)}.</p>
+        <p>If those cards printed, put them back in the same feed in the orientation your printer requires, then print the back pass. Otherwise, choose Done for now. Start with one card if you have not tested the feed direction yet.</p>
         <p class="cs-print-hint">This is the reliable route for 4 × 6 cards on printers that cannot automatically duplex photo media.</p>
       </div>
       <div class="custom-modal-actions"><button type="button" class="btn custom-modal-btn custom-modal-cancel" data-index-manual-duplex="done">Done for now</button><button type="button" class="btn btn-primary custom-modal-btn" data-index-manual-duplex="backs">Print backs</button></div>
@@ -1007,7 +1015,11 @@ function openCallSheetIndexCardPrintPreview(options = {}) {
     overlay.querySelector('[data-index-preview="back"]')?.focus({ preventScroll: true });
   });
   overlay.querySelector('[data-index-preview="back"]').addEventListener("click", close);
-  overlay.querySelector('[data-index-preview="print"]').addEventListener("click", () => { close(); _runCallSheetIndexCardsPrint(job); });
+  overlay.querySelector('[data-index-preview="print"]').addEventListener("click", () => {
+    close();
+    if (job.delivery === "manual" && job.sides === "both") _csIndexStartManualDuplex(job);
+    else _runCallSheetIndexCardsPrint(job);
+  });
   overlay.addEventListener("click", (event) => { if (event.target === overlay) close(); });
   overlay.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); close(); } });
 }
@@ -1036,21 +1048,26 @@ function _runCallSheetIndexCardsPrint(options = {}, onComplete = null) {
   if (typeof setupPrintPageStyle === "function") setupPrintPageStyle("@media print { @page { size: 4in 6in; margin: .08in; } }");
   const restoreTitle = typeof setPrintTitle === "function" ? setPrintTitle("Call Sheet Index Cards") : () => {};
   let cleaned = false;
-  const cleanup = () => {
+  const cleanup = (completed) => {
     if (cleaned) return;
     cleaned = true;
+    clearTimeout(timeout);
     document.body.classList.remove("cs-index-printing");
     try { restoreTitle(); } catch (_) { /* title was already restored */ }
-    window.removeEventListener("afterprint", cleanup);
-    if (typeof onComplete === "function") setTimeout(onComplete, 0);
+    window.removeEventListener("afterprint", afterPrint);
+    if (completed && typeof onComplete === "function") setTimeout(onComplete, 0);
   };
-  window.addEventListener("afterprint", cleanup);
-  setTimeout(cleanup, 60000);
+  const afterPrint = () => cleanup(true);
+  window.addEventListener("afterprint", afterPrint);
+  const timeout = setTimeout(() => {
+    cleanup(false);
+    if (typeof onComplete === "function") showToast("Could not detect the end of the front print pass. Open Print options to print backs if needed.", { type: "warning" });
+  }, 60000);
   // Let the isolated 4×6 root receive two paint frames before print opens.
   // This is especially important in Chromium after a modal has just closed.
   requestAnimationFrame(() => requestAnimationFrame(() => {
     try { window.print(); } catch (error) {
-      cleanup();
+      cleanup(false);
       console.error("Index Card print could not open:", error);
       showToast("Could not open the print dialog. Your Index Card is still saved.", { type: "error" });
     }

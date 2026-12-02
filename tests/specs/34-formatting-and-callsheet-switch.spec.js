@@ -500,6 +500,66 @@ test("printing from preview keeps the chosen paper, side, and columns", async ({
   expect(job.columns).toBe(true);
 });
 
+test("Index Card preview preserves manual duplex and prints separate sides", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheetSettings.indexCards = [_csNewCard("First"), _csNewCard("Second")];
+    _csIndexCardId = callSheetSettings.indexCards[0].id;
+    window.__testIndexPrintJobs = [];
+    window.print = () => {
+      window.__testIndexPrintJobs.push([...document.querySelectorAll("#csIndexCardPrintRoot .cs-index-print-page")]
+        .map((item) => item.dataset.cardSide));
+      window.dispatchEvent(new Event("afterprint"));
+    };
+    openCallSheetIndexCardPrintPreview({ cards: "all", sides: "both", copies: 1, delivery: "manual" });
+  });
+  await page.locator('.cs-index-print-preview-overlay [data-index-preview="print"]').click();
+  const prompt = page.locator(".cs-index-manual-duplex-overlay");
+  await expect(prompt).toBeVisible();
+  expect(await page.evaluate(() => window.__testIndexPrintJobs)).toEqual([["front", "front"]]);
+  await prompt.locator('[data-index-manual-duplex="backs"]').click();
+  await expect.poll(() => page.evaluate(() => window.__testIndexPrintJobs.length)).toBe(2);
+  expect(await page.evaluate(() => window.__testIndexPrintJobs)).toEqual([["front", "front"], ["back", "back"]]);
+});
+
+test("failed Index Card front printing does not prompt for backs", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheetSettings.indexCards = [_csNewCard("First")];
+    window.print = () => { throw new Error("Print unavailable"); };
+    _csIndexStartManualDuplex({ cards: "all", sides: "both", copies: 1, delivery: "manual" });
+  });
+  await expect(page.locator(".toast").last()).toContainText("Could not open the print dialog");
+  await expect(page.locator(".cs-index-manual-duplex-overlay")).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.classList.contains("cs-index-printing"))).toBe(false);
+});
+
+test("an undetected front print completion warns instead of prompting for backs", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheetSettings.indexCards = [_csNewCard("First")];
+    const originalTimeout = window.setTimeout;
+    window.setTimeout = (callback, delay, ...args) => {
+      if (delay === 60000) {
+        window.__testIndexPrintTimeout = callback;
+        return originalTimeout(() => {}, delay);
+      }
+      return originalTimeout(callback, delay, ...args);
+    };
+    window.print = () => { window.__testIndexPrintOpened = true; };
+    try {
+      _csIndexStartManualDuplex({ cards: "all", sides: "both", copies: 1, delivery: "manual" });
+    } finally {
+      window.setTimeout = originalTimeout;
+    }
+  });
+  await page.waitForFunction(() => window.__testIndexPrintOpened);
+  await page.evaluate(() => window.__testIndexPrintTimeout());
+  await expect(page.locator(".toast").last()).toContainText("Could not detect the end");
+  await expect(page.locator(".cs-index-manual-duplex-overlay")).toHaveCount(0);
+  expect(await page.evaluate(() => document.body.classList.contains("cs-index-printing"))).toBe(false);
+});
+
 test("tempo colors match between print preview and printed output when no cell color is set", async ({ page }) => {
   await goToTab(page, "callsheet");
   await page.evaluate(() => {

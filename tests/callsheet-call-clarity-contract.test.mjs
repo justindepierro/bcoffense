@@ -52,7 +52,7 @@ assert.match(callSheetRender, /"callsheetShowCellNotes"/, "Call Sheet display pr
 assert.match(callSheetRender, /showCellNotes:[\s\S]*?callsheetShowCellNotes/, "Call Sheet renderer reads the cell-note display choice");
 assert.match(callSheetRender, /cs-cell-note[\s\S]*?displayOptions\.showCellNotes/, "Call Sheet displays note text only when the coach requests it");
 assert.match(indexCards, /options\.showCellNotes[\s\S]*?cs-index-cell-note/, "Index Cards share the Call Sheet cell-note visibility setting");
-assert.match(indexCards, /function onCallSheetIndexCardPickerPlayAdded\(play\)[\s\S]*?bucket\.playKeys\.push\(identity\)[\s\S]*?saveCallSheetSettings\(\)/, "new picker calls are persisted in smart Index Card bucket scopes");
+assert.match(indexCards, /function onCallSheetIndexCardPickerPlayAdded\(play\)[\s\S]*?bucket\.playKeys\.push\(identity\)[\s\S]*?_csPersistCards\(\{ render: false \}\)/, "new picker calls are persisted in smart Index Card bucket scopes");
 assert.match(indexCards, /const seen = new Set\(\);[\s\S]*?seen\.has\(identity\)/, "scoped Index Card buckets render one row per play identity even if the source Call Sheet has duplicates");
 assert.match(indexCards, /function resolveCallSheetIndexCardPickerPlay\(play, categoryId, hash\)[\s\S]*?find\(\(candidate\)/, "Index Card picker additions re-use an existing canonical call when available");
 assert.match(await readFile(new URL("js/callsheet-picker-runtime.js", `file://${root}/`), "utf8"), /onCallSheetIndexCardPickerPlayAdded\(selectedPlay, editingCategory, editingHash\)/, "the shared Call Sheet picker reports the canonical selected call to the active Index Card bucket");
