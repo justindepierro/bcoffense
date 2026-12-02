@@ -490,6 +490,34 @@ test("cell formatting menu keeps its scroll position and keyboard focus after a 
   expect(await page.evaluate(() => callSheet["2nd-medium"].left[0].cellFontSize)).toBe("14px");
 });
 
+test("editing another cell setting preserves an unsaved note until it is saved or cleared", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ id: "note-draft", play: "Power" }];
+    saveCallSheet();
+    showPlayContextMenu({ preventDefault() {}, clientX: 120, clientY: 100 }, "2nd-medium", "left", 0);
+  });
+  const menu = page.locator(".cs-context-menu");
+  const note = menu.locator("#csCellNote");
+  await note.fill("Only from left hash");
+  await menu.getByRole("button", { name: "Bold", exact: true }).click();
+  await expect(note).toHaveValue("Only from left hash");
+  await note.press("Enter");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left[0].cellNote)).toBe("Only from left hash");
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => showPlayContextMenu({ preventDefault() {}, clientX: 120, clientY: 100 }, "2nd-medium", "left", 0));
+  await expect(note).toHaveValue("Only from left hash");
+  await note.fill("Unsaved replacement");
+  await menu.locator('[data-action="clearFormat"]').click();
+  await expect(note).toHaveValue("");
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left[0].cellNote)).toBeUndefined();
+});
+
 test("cell formatting controls have usable touch targets", async ({ page }, testInfo) => {
   test.skip(!testInfo.project.use.hasTouch, "Touch-device layout.");
   await goToTab(page, "callsheet");
@@ -497,7 +525,7 @@ test("cell formatting controls have usable touch targets", async ({ page }, test
     callSheet["2nd-medium"].left = [{ play: "Power" }];
     showPlayContextMenu({ preventDefault() {}, clientX: 120, clientY: 100 }, "2nd-medium", "left", 0);
   });
-  const targets = await page.locator('.cs-context-menu [data-action="cellBg"], .cs-context-menu [data-action="toggleStyle"], .cs-context-menu [data-action="fontSize"]').evaluateAll((buttons) =>
+  const targets = await page.locator('.cs-context-menu [data-action="cellBg"], .cs-context-menu [data-action="toggleStyle"], .cs-context-menu [data-action="fontSize"], .cs-context-menu .cs-ctx-note-input, .cs-context-menu .cs-ctx-note-save, .cs-context-menu .cs-ctx-note-clear, .cs-context-menu .cs-ctx-item, .cs-context-menu .cs-ctx-cat-btn').evaluateAll((buttons) =>
     buttons.map((button) => ({ width: button.getBoundingClientRect().width, height: button.getBoundingClientRect().height })),
   );
   expect(targets.length).toBeGreaterThan(0);
@@ -514,6 +542,17 @@ test("cell formatting controls have usable touch targets", async ({ page }, test
   await expect(size).toHaveAttribute("aria-pressed", "true");
   expect(await menu.evaluate((element) => element.scrollTop)).toBeGreaterThanOrEqual(before - 2);
   expect(await page.evaluate(() => callSheet["2nd-medium"].left[0].cellFontSize)).toBe("14px");
+  await menu.locator("#csCellNote").fill("Left hash only");
+  const save = menu.getByRole("button", { name: "Save cell note" });
+  await save.scrollIntoViewIfNeeded();
+  const saveBox = await save.boundingBox();
+  await page.touchscreen.tap(saveBox.x + saveBox.width / 2, saveBox.y + saveBox.height / 2);
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left[0].cellNote)).toBe("Left hash only");
+  const copy = menu.locator('[data-action="copy"][data-cat="3rd-medium"]');
+  await copy.scrollIntoViewIfNeeded();
+  const copyBox = await copy.boundingBox();
+  await page.touchscreen.tap(copyBox.x + copyBox.width / 2, copyBox.y + copyBox.height / 2);
+  expect(await page.evaluate(() => callSheet["3rd-medium"].left[0].cellNote)).toBe("Left hash only");
 });
 
 test("cell formatting controls expose their names and selected states", async ({ page }) => {

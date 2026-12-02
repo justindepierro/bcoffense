@@ -838,18 +838,18 @@ function showPlayContextMenu(event, categoryId, hash, index) {
   const noteVal = escapeHtml(play.cellNote || "");
   menuHtml += `<div class="cs-ctx-section"><label class="cs-ctx-label" for="csCellNote">Cell Note</label>`;
   menuHtml += `<div class="cs-ctx-note-row"><input type="text" id="csCellNote" name="cellNote" class="cs-ctx-note-input" value="${noteVal}" placeholder="Add a note..." maxlength="60" />`;
-  menuHtml += `<button class="cs-ctx-note-save" data-action="saveNote" title="Save note">✓</button></div></div>`;
+  menuHtml += `<button class="cs-ctx-note-save" data-action="saveNote" title="Save note" aria-label="Save cell note">✓</button></div><div class="cs-ctx-helper">Save the note before closing this menu.</div></div>`;
 
   menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Custom Formation Tags</span>`;
   menuHtml += `<div class="cs-ctx-helper">${getCallSheetCustomTagValues(play.cellFormationTags).length || 0} tag(s) configured.</div>`;
-  menuHtml += `<div class="cs-ctx-tag-actions"><button class="cs-ctx-note-save" data-action="editFormationTags" title="Edit formation tags">Edit</button>`;
-  menuHtml += `<button class="cs-ctx-note-clear" data-action="clearFormationTags" title="Clear formation tags">✕</button></div>`;
+  menuHtml += `<div class="cs-ctx-tag-actions"><button class="cs-ctx-note-save" data-action="editFormationTags" title="Edit formation tags" aria-label="Edit formation tags">Edit</button>`;
+  menuHtml += `<button class="cs-ctx-note-clear" data-action="clearFormationTags" title="Clear formation tags" aria-label="Clear formation tags">✕</button></div>`;
   menuHtml += `<div class="cs-ctx-helper">Set each tag to Full, NV, or 1L.</div></div>`;
 
   menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Custom Back Tags</span>`;
   menuHtml += `<div class="cs-ctx-helper">${getCallSheetCustomTagValues(play.cellBackTags).length || 0} tag(s) configured.</div>`;
-  menuHtml += `<div class="cs-ctx-tag-actions"><button class="cs-ctx-note-save" data-action="editBackTags" title="Edit back tags">Edit</button>`;
-  menuHtml += `<button class="cs-ctx-note-clear" data-action="clearBackTags" title="Clear back tags">✕</button></div>`;
+  menuHtml += `<div class="cs-ctx-tag-actions"><button class="cs-ctx-note-save" data-action="editBackTags" title="Edit back tags" aria-label="Edit back tags">Edit</button>`;
+  menuHtml += `<button class="cs-ctx-note-clear" data-action="clearBackTags" title="Clear back tags" aria-label="Clear back tags">✕</button></div>`;
   menuHtml += `<div class="cs-ctx-helper">Set each tag to Full, NV, or 1L.</div></div>`;
 
   menuHtml += `<div class="cs-ctx-divider"></div>`;
@@ -869,9 +869,10 @@ function showPlayContextMenu(event, categoryId, hash, index) {
 
   menu.innerHTML = menuHtml;
 
-  const reopenMenu = () => {
+  const reopenMenu = ({ preserveNote = true } = {}) => {
     const rect = menu.getBoundingClientRect();
     const scrollTop = menu.scrollTop;
+    const noteDraft = menu.querySelector(".cs-ctx-note-input")?.value;
     const controls = [...menu.querySelectorAll("button, input, select")];
     const focusIndex = controls.indexOf(document.activeElement);
     const reopened = showPlayContextMenu(
@@ -885,6 +886,8 @@ function showPlayContextMenu(event, categoryId, hash, index) {
       index,
     );
     if (!reopened) return;
+    const reopenedNote = reopened.querySelector(".cs-ctx-note-input");
+    if (preserveNote && reopenedNote && noteDraft !== undefined) reopenedNote.value = noteDraft;
     reopened.scrollTop = scrollTop;
     if (focusIndex >= 0) {
       requestAnimationFrame(() => {
@@ -975,7 +978,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
       p.cellNote = val || undefined;
       renderCallSheet();
       if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(val ? "📝 Note saved" : "📝 Note removed");
-      reopenMenu();
+      reopenMenu({ preserveNote: false });
     } else if (action === "editFormationTags") {
       const originalState = JSON.stringify(p);
       showCustomTagEditorModal({
@@ -1063,7 +1066,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
       delete p.cellBackTags;
       renderCallSheet();
       if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast("✖ Formatting cleared");
-      reopenMenu();
+      reopenMenu({ preserveNote: false });
     } else if (action === "swap") {
       swapPlayHash(categoryId, hash, index);
       menu.remove();
