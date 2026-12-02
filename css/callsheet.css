@@ -334,6 +334,27 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
   border-right: none;
 }
 
+@supports (grid-template-rows: subgrid) {
+  .callsheet-category:not(.cs-single-column) .category-content {
+    grid-template-rows: repeat(var(--cs-hash-row-count), auto);
+    row-gap: 2px;
+    align-items: stretch;
+  }
+  .callsheet-category:not(.cs-single-column) .hash-column {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: 1 / span var(--cs-hash-row-count);
+  }
+  .cs-print-preview-pages .print-category:not(.print-category--single) .print-plays-grid {
+    grid-template-rows: repeat(var(--cs-hash-row-count), auto);
+  }
+  .cs-print-preview-pages .print-category:not(.print-category--single) .print-hash-column {
+    display: grid;
+    grid-template-rows: subgrid;
+    grid-row: 1 / span var(--cs-hash-row-count);
+  }
+}
+
 .callsheet-category.cs-single-column .category-subheader,
 .callsheet-category.cs-single-column .category-content {
   grid-template-columns: 1fr;

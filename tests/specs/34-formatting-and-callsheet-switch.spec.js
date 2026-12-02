@@ -341,6 +341,8 @@ test("grid spacers can be dragged and persist in the chosen position", async ({ 
   });
   const category = page.locator('.callsheet-category[data-category="2nd-medium"]');
   await category.locator('[data-action="addCsBlankRow"][data-arg="2nd-medium:left"]').click();
+  await category.locator(".cs-blank-row").click({ button: "right" });
+  await expect(page.locator(".cs-context-menu")).toHaveCount(0);
   await category.locator(".cs-blank-row").dragTo(category.locator('.callsheet-play[data-hash="left"]').first(), { targetPosition: { x: 5, y: 1 } });
   expect(await page.evaluate(() => callSheet["2nd-medium"].left.map((row) => row._blank ? "blank" : row.play))).toEqual(["blank", "First", "Second"]);
   await page.evaluate(() => {
@@ -354,6 +356,109 @@ test("grid spacers can be dragged and persist in the chosen position", async ({ 
   await dismissFirstUse(page);
   await goToTab(page, "callsheet");
   expect(await page.evaluate(() => callSheet["2nd-medium"].left.map((row) => row._blank ? "blank" : row._divider ? "divider" : row.play))).toEqual(["blank", "divider", "First", "Second"]);
+  await category.locator(".cs-blank-row").dragTo(category.locator(".hash-column.right .cs-alignment-placeholder").first());
+  expect(await page.evaluate(() => callSheet["2nd-medium"].right.map((row) => Boolean(row._blank)))).toEqual([true]);
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].right.map((row) => Boolean(row._blank)))).toEqual([true]);
+});
+
+test("hash rows and blank spacers stay aligned when the opposite call is taller", async ({ page }, testInfo) => {
+  test.skip(!["chromium-desktop", "ipad-portrait"].includes(testInfo.project.name), "Full Sheet grid geometry.");
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [
+      { formation: "Trips", play: "Very Long Directional Call With Many Words And Tags", cellFontSize: "14px" },
+      { _blank: true },
+      { play: "Left Next" },
+      { play: "Left Only" },
+    ];
+    callSheet["2nd-medium"].right = [
+      { _blank: true },
+      { formation: "Doubles", play: "A Different Very Long Call In The Opposite Direction", cellFontSize: "14px" },
+      { play: "Right Next" },
+    ];
+    saveCallSheet();
+    switchCallSheetPage("front");
+  });
+  const category = page.locator('.callsheet-category[data-category="2nd-medium"]');
+  const geometry = async () => category.evaluate((element) => {
+    const left = element.querySelectorAll(".hash-column.left > .callsheet-play, .hash-column.left > .cs-blank-row");
+    const right = element.querySelectorAll(".hash-column.right > .callsheet-play, .hash-column.right > .cs-blank-row");
+    return [0, 1, 2].map((index) => ({
+      leftTop: left[index].getBoundingClientRect().top,
+      rightTop: right[index].getBoundingClientRect().top,
+      leftHeight: left[index].getBoundingClientRect().height,
+      rightHeight: right[index].getBoundingClientRect().height,
+    }));
+  });
+  const assertAligned = (rows) => rows.forEach((row) => {
+    expect(Math.abs(row.leftTop - row.rightTop)).toBeLessThan(1);
+    expect(Math.abs(row.leftHeight - row.rightHeight)).toBeLessThan(1);
+  });
+  assertAligned(await geometry());
+  const footerGeometry = await category.evaluate((element) => {
+    const left = element.querySelector(".hash-column.left .cs-col-footer").getBoundingClientRect();
+    const right = element.querySelector(".hash-column.right .cs-col-footer").getBoundingClientRect();
+    return Math.abs(left.top - right.top);
+  });
+  expect(footerGeometry).toBeLessThan(1);
+  const printGeometry = async (preview) => page.evaluate((isPreview) => {
+    const cat = getCallSheetCategoriesForPage("front").find((item) => item.id === "2nd-medium");
+    const host = document.createElement("div");
+    host.className = isPreview ? "cs-print-preview-pages" : "callsheet-print";
+    host.style.width = "220px";
+    host.innerHTML = renderPrintCategory(cat, callSheet[cat.id], getCallSheetDisplayOptions(), {});
+    document.body.appendChild(host);
+    const cols = host.querySelectorAll(".print-hash-column");
+    const result = [0, 1, 2].map((index) => {
+      const left = cols[0].children[index].getBoundingClientRect();
+      const right = cols[1].children[index].getBoundingClientRect();
+      return { leftTop: left.top, rightTop: right.top, leftHeight: left.height, rightHeight: right.height };
+    });
+    host.remove();
+    return result;
+  }, preview);
+  assertAligned(await printGeometry(true));
+  await page.emulateMedia({ media: "print" });
+  assertAligned(await printGeometry(false));
+  await page.emulateMedia({ media: "screen" });
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  assertAligned(await geometry());
+  await page.evaluate(() => toggleCallSheetCategoryColumns("2nd-medium"));
+  await expect(category).toHaveClass(/cs-single-column/);
+  await expect(category.locator(".cs-alignment-placeholder")).toHaveCount(0);
+  const singlePrint = await page.evaluate(() => {
+    const cat = getCallSheetCategoriesForPage("front").find((item) => item.id === "2nd-medium");
+    const host = document.createElement("div");
+    host.innerHTML = renderPrintCategory(cat, callSheet[cat.id], getCallSheetDisplayOptions(), {});
+    return { columns: host.querySelectorAll(".print-hash-column").length, placeholders: host.querySelectorAll(".cs-alignment-placeholder").length };
+  });
+  expect(singlePrint).toEqual({ columns: 1, placeholders: 0 });
+});
+
+test("iPad move controls position a spacer beside a one-sided call", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "ipad-portrait", "Requires iPad touch controls.");
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ play: "One sided" }, { play: "Left paired" }];
+    callSheet["2nd-medium"].right = [{ play: "Right paired" }, { _blank: true }];
+    saveCallSheet();
+    switchCallSheetPage("front");
+  });
+  const spacer = page.locator('.hash-column.right .cs-blank-row[data-category="2nd-medium"]');
+  await spacer.evaluate((element) => scrollElementWithinPanel(element, { block: "center", behavior: "auto" }));
+  const moveUp = spacer.locator('[data-action="moveCallSheetPlay"][data-arg$="|-1"]');
+  const box = await moveUp.boundingBox();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  expect(await page.evaluate(() => callSheet["2nd-medium"].right.map((row) => row._blank ? "blank" : row.play))).toEqual(["blank", "Right paired"]);
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].right.map((row) => row._blank ? "blank" : row.play))).toEqual(["blank", "Right paired"]);
 });
 
 test("Index Card blank rows remain blank and distinct in print", async ({ page }) => {

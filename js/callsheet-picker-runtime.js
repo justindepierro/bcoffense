@@ -967,7 +967,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     grid.addEventListener("contextmenu", (event) => {
-      const play = event.target.closest(".callsheet-play, .cs-blank-row, .cs-divider-row");
+      const play = event.target.closest(".callsheet-play:not(.cs-index-divider)");
       if (!play) return;
       const { category, hash, index } = play.dataset;
       if (category && hash && index !== undefined) {

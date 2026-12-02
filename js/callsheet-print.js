@@ -496,24 +496,27 @@ function renderPrintCategory(cat, data, options, printJob) {
     return `${html}</div></div></div>`;
   }
 
+  const hashRowCount = Math.max(leftPlays.length, rightPlays.length, 1);
   html += `
       <div class="print-hash-headers">
         <div>Left Hash</div>
         <div>Right Hash</div>
       </div>
-      <div class="print-plays-grid">
+      <div class="print-plays-grid" style="--cs-hash-row-count: ${hashRowCount}">
         <div class="print-hash-column">
   `;
 
   leftPlays.forEach((play) => {
     html += renderPrintPlay(play, options, printJob);
   });
+  html += '<div class="cs-alignment-placeholder" aria-hidden="true"></div>'.repeat(hashRowCount - leftPlays.length);
 
   html += '</div><div class="print-hash-column">';
 
   rightPlays.forEach((play) => {
     html += renderPrintPlay(play, options, printJob);
   });
+  html += '<div class="cs-alignment-placeholder" aria-hidden="true"></div>'.repeat(hashRowCount - rightPlays.length);
 
   html += "</div></div></div>";
 

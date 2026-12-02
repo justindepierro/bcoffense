@@ -993,6 +993,17 @@
     border-right: none;
   }
 
+  @supports (grid-template-rows: subgrid) {
+    .print-category:not(.print-category--single) .print-plays-grid {
+      grid-template-rows: repeat(var(--cs-hash-row-count), auto);
+    }
+    .print-category:not(.print-category--single) .print-hash-column {
+      display: grid;
+      grid-template-rows: subgrid;
+      grid-row: 1 / span var(--cs-hash-row-count);
+    }
+  }
+
   .print-category--single .print-hash-headers,
   .print-category--single .print-plays-grid {
     grid-template-columns: minmax(0, 1fr);

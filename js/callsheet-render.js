@@ -1215,6 +1215,7 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
   const columnMode = typeof getCallSheetCategoryColumnMode === "function"
     ? getCallSheetCategoryColumnMode(cat.id)
     : "hashes";
+  const hashRowCount = Math.max(leftPlays.length, rightPlays.length, 1);
 
   const headerColor = getCategoryColor(cat);
   const textColor = getCategoryHeaderTextColor(headerColor);
@@ -1274,7 +1275,7 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
     ? '<div class="hash-header" role="columnheader">Scripted Calls</div>'
     : '<div class="hash-header" role="columnheader">Left Hash</div><div class="hash-header" role="columnheader">Right Hash</div>'}
       </div>
-      <div class="category-content" role="grid" aria-label="${escapeHtml(displayName)} plays">
+      <div class="category-content" role="grid" aria-label="${escapeHtml(displayName)} plays"${columnMode === "hashes" ? ` style="--cs-hash-row-count: ${hashRowCount + 1}"` : ""}>
         <div class="hash-column left" data-drop="csHashDrop" data-cat="${cat.id}" data-hash="left" role="rowgroup" aria-label="Left hash">`;
 
     leftPlays.forEach((play, idx) => {
@@ -1289,6 +1290,9 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
     });
     if (leftPlays.length === 0) {
       html += `<div class="cs-empty-cat">Drop plays here</div>`;
+    }
+    if (columnMode === "hashes") {
+      html += '<div class="cs-alignment-placeholder" aria-hidden="true"></div>'.repeat(hashRowCount - Math.max(leftPlays.length, 1));
     }
     html += `<div class="cs-col-footer">
       <button type="button" class="callsheet-dropzone" data-action="openCallSheetPlayPicker" data-cat="${cat.id}" data-hash="left" aria-label="Add play to left hash">+ Add</button>
@@ -1312,6 +1316,9 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
     });
     if (rightPlays.length === 0) {
       html += `<div class="cs-empty-cat">Drop plays here</div>`;
+    }
+    if (columnMode === "hashes") {
+      html += '<div class="cs-alignment-placeholder" aria-hidden="true"></div>'.repeat(hashRowCount - Math.max(rightPlays.length, 1));
     }
     html += `<div class="cs-col-footer">
       <button type="button" class="callsheet-dropzone" data-action="openCallSheetPlayPicker" data-cat="${cat.id}" data-hash="right" aria-label="Add play to right hash">+ Add</button>
