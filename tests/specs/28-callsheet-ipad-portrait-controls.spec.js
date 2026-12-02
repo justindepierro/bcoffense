@@ -16,6 +16,7 @@ const {
 } = require("./helpers");
 
 const PAGE_CONTROL_IDS = [
+  "callsheetFullSheetBtn",
   "callsheetFrontBtn",
   "callsheetBackBtn",
   "callsheetPersonnelBtn",
@@ -70,6 +71,7 @@ async function getCallSheetControlGeometry(page) {
     const intersections = [];
     for (let i = 0; i < controls.length; i += 1) {
       for (let j = i + 1; j < controls.length; j += 1) {
+        if (!controls[i].visible || !controls[j].visible) continue;
         const area = overlapArea(controls[i].rect, controls[j].rect);
         if (area > 0) intersections.push({ first: controls[i].id, second: controls[j].id, area });
       }
@@ -151,11 +153,12 @@ test.describe("Call Sheet iPad portrait control geometry", () => {
     await openCallSheetAt(page, { width: 1024, height: 768 });
     for (const width of [1024, 1280, 1600]) {
       await page.setViewportSize({ width, height: 768 });
-      for (const id of ["callsheetFrontBtn", "callsheetIndexCardsBtn"]) {
+      for (const id of ["callsheetFullSheetBtn", "callsheetIndexCardsBtn"]) {
         await page.locator(`#${id}`).click();
         const state = await getCallSheetControlGeometry(page);
         expect(state.intersections, `${width}px ${id}`).toEqual([]);
-        const visibleControls = id === "callsheetIndexCardsBtn" ? state.controls.slice(0, 4) : state.controls;
+        const visibleControls = state.controls.filter((control) => control.visible);
+        expect(visibleControls.length).toBe(id === "callsheetIndexCardsBtn" ? 2 : PAGE_CONTROL_IDS.length);
         for (const control of visibleControls) {
           expect(control.visible, control.id).toBe(true);
           expect(control.scrollWidth, `${width}px ${control.id} label fits`).toBeLessThanOrEqual(control.clientWidth);
@@ -164,15 +167,14 @@ test.describe("Call Sheet iPad portrait control geometry", () => {
     }
   });
 
-  test("phone exposes all four page choices without clipping", async ({ page }, testInfo) => {
+  test("phone exposes view and sheet-page choices without clipping", async ({ page }, testInfo) => {
     test.skip(!["iphone", "phone-narrow"].includes(testInfo.project.name), "Phone geometry regression.");
 
     await login(page, { role: "coach", username: "coach" });
     await dismissFirstUse(page);
     await goToTab(page, "callsheet");
-    const buttons = page.locator(".page-toggle .cs-toggle");
-    for (let i = 0; i < 4; i += 1) {
-      const button = buttons.nth(i);
+    for (const id of ["callsheetFullSheetBtn", "callsheetFrontBtn", "callsheetBackBtn", "callsheetPersonnelBtn", "callsheetIndexCardsBtn"]) {
+      const button = page.locator(`#${id}`);
       await expect(button).toBeVisible();
       const geometry = await button.evaluate((element) => {
         const box = element.getBoundingClientRect();

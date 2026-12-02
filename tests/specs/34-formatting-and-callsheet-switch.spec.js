@@ -190,7 +190,7 @@ test("index cards share call-sheet formats and return to the last sheet page", a
   const row = page.locator("#callSheetGrid .cs-index-bucket .cs-index-play").first();
   await expect(row).toContainText("Doubles");
   await expect(row).toHaveClass(/tempo-huddle/);
-  await expect(row).toHaveCSS("font-weight", "700");
+  await expect(row).toHaveCSS("font-weight", "800");
   const styles = await row.evaluate((el) => ({ border: el.style.borderColor, background: getComputedStyle(el).backgroundColor }));
   expect(styles.border).not.toBe("");
   expect(styles.background).not.toBe("rgba(0, 0, 0, 0)");
@@ -208,8 +208,10 @@ test("index cards share call-sheet formats and return to the last sheet page", a
   expect(printed.tempo).toBe(true);
   expect(printed.background).not.toBe("rgba(0, 0, 0, 0)");
   await expect(page.locator("#callsheetIndexCardsBtn")).toHaveAttribute("aria-pressed", "true");
-  await page.locator(".cs-index-close-editor").click();
+  await expect(page.locator(".cs-sheet-page-toggle")).toBeHidden();
+  await page.locator("#callsheetFullSheetBtn").click();
   await expect(page.locator("#callsheetBackBtn")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".cs-sheet-page-toggle")).toBeVisible();
   expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS, {}).lastGridPage)).toBe("back");
   expect(await page.evaluate(() => document.getElementById("mainApp").scrollTop)).toBe(0);
   await page.reload();
@@ -241,4 +243,138 @@ test("index cards share call-sheet formats and return to the last sheet page", a
     }
   });
   expect(staleScrolls).toBe(0);
+});
+
+test("cell formatting affects the visible call and survives reload and print", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ id: "format", formation: "Trips", play: "Power" }];
+    saveCallSheet();
+    switchCallSheetPage("front");
+  });
+  const row = page.locator('.callsheet-play[data-category="2nd-medium"][data-hash="left"]').first();
+  await row.evaluate((element) => scrollElementWithinPanel(element, { block: "center", behavior: "auto" }));
+  const formatButton = row.locator('[data-action="openCallSheetCellMenu"]');
+  if (await page.evaluate(() => document.body.classList.contains("is-touch-screen"))) {
+    const box = await formatButton.boundingBox();
+    expect(await formatButton.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === element;
+    })).toBe(true);
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  } else {
+    await formatButton.click();
+  }
+  await page.locator('.cs-context-menu [data-action="cellTextColor"][title="Red"]').click();
+  await page.locator('.cs-context-menu [data-action="fontSize"][title="XL"]').click();
+  await page.locator('.cs-context-menu [data-action="toggleStyle"][title="Bold"]').click();
+  await page.locator('.cs-context-menu [data-action="highlight"][title="Cyan"]').click();
+  const text = row.locator(".play-text");
+  await expect(text).toHaveCSS("color", "rgb(220, 53, 69)");
+  await expect(text).toHaveCSS("font-size", "14px");
+  await expect(text).toHaveCSS("font-weight", "800");
+  await expect(row).toHaveCSS("background-color", "rgb(178, 235, 242)");
+  await page.locator('.cs-context-menu [data-action="cellBg"][title="Green"]').click();
+  await expect(row).not.toHaveClass(/highlighted/);
+  await expect(row).not.toHaveCSS("background-color", "rgb(178, 235, 242)");
+  await page.locator('.cs-context-menu [data-action="highlight"][title="Cyan"]').click();
+  await expect(row).toHaveCSS("background-color", "rgb(178, 235, 242)");
+  await page.locator('.cs-context-menu [data-action="highlight"][title="None"]').click();
+  await expect(row).toHaveCSS("background-color", "rgb(200, 230, 201)");
+  await page.locator('.cs-context-menu [data-action="highlight"][title="Cyan"]').click();
+  const printed = await page.evaluate(() => renderPrintPlay(callSheet["2nd-medium"].left[0], getCallSheetDisplayOptions(), {}));
+  expect(printed).toContain("font-size: 14px");
+  expect(printed).toContain("--cs-highlight-bg: #b2ebf2");
+  const indexStyles = await page.evaluate(() => {
+    const host = document.createElement("div");
+    host.innerHTML = _csIndexBucketMarkup({ categoryId: "2nd-medium", hash: "left", label: "Test" }, false);
+    document.body.appendChild(host);
+    const style = getComputedStyle(host.querySelector("li"));
+    const result = { color: style.color, size: style.fontSize, weight: style.fontWeight, background: style.backgroundColor };
+    host.remove();
+    return result;
+  });
+  expect(indexStyles).toEqual({ color: "rgb(220, 53, 69)", size: "14px", weight: "800", background: "rgb(178, 235, 242)" });
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  await expect(row.locator(".play-text")).toHaveCSS("font-size", "14px");
+  await expect(row).toHaveCSS("background-color", "rgb(178, 235, 242)");
+  await page.evaluate(() => showPlayContextMenu({ preventDefault() {}, clientX: 250, clientY: 100 }, "2nd-medium", "left", 0));
+  await page.locator('.cs-context-menu [data-action="clearFormat"]').click();
+  await expect(row.locator(".play-text")).toHaveCSS("font-weight", "700");
+  await expect(row).not.toHaveClass(/highlighted/);
+  expect(await page.evaluate(() => {
+    const play = callSheet["2nd-medium"].left[0];
+    return [play.cellFontSize, play.cellTextColor, play.cellBg, play.highlightColor, play.cellBold];
+  })).toEqual([undefined, undefined, undefined, undefined, undefined]);
+});
+
+test("view switching preserves the working sheet and template loads require confirmation", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ id: "keep", play: "Keep me" }];
+    saveCallSheet();
+    switchCallSheetPage("back");
+  });
+  await page.locator("#callsheetIndexCardsBtn").click();
+  await expect(page.locator("#callsheetFullSheetBtn")).toHaveAttribute("aria-pressed", "false");
+  await page.locator(".cs-template-open-btn").click();
+  await expect(page.locator("#csTemplateOverlay")).toBeVisible();
+  await expect(page.locator("#csTemplateOverlay")).toContainText("Save Current Call Sheet");
+  await page.evaluate(() => { window.showConfirm = async () => false; });
+  await page.locator('#csTemplateOverlay [data-action="loadBuiltInCallSheetTemplate"]').first().click();
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left[0].play)).toBe("Keep me");
+  await page.locator("#csTemplateOverlay [data-action='closeTemplateModal']").first().click();
+  await page.locator("#callsheetFullSheetBtn").click();
+  await expect(page.locator("#callsheetBackBtn")).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left[0].play)).toBe("Keep me");
+});
+
+test("grid spacers can be dragged and persist in the chosen position", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Desktop native drag regression.");
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ play: "First" }, { play: "Second" }];
+    saveCallSheet();
+    switchCallSheetPage("front");
+  });
+  const category = page.locator('.callsheet-category[data-category="2nd-medium"]');
+  await category.locator('[data-action="addCsBlankRow"][data-arg="2nd-medium:left"]').click();
+  await category.locator(".cs-blank-row").dragTo(category.locator('.callsheet-play[data-hash="left"]').first(), { targetPosition: { x: 5, y: 1 } });
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left.map((row) => row._blank ? "blank" : row.play))).toEqual(["blank", "First", "Second"]);
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left.push({ _divider: true, label: "Section" });
+    saveCallSheet();
+    renderCallSheet();
+  });
+  await category.locator(".cs-divider-row").dragTo(category.locator('.callsheet-play[data-hash="left"]').first(), { targetPosition: { x: 5, y: 1 } });
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left.map((row) => row._blank ? "blank" : row._divider ? "divider" : row.play))).toEqual(["blank", "divider", "First", "Second"]);
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left.map((row) => row._blank ? "blank" : row._divider ? "divider" : row.play))).toEqual(["blank", "divider", "First", "Second"]);
+});
+
+test("Index Card blank rows remain blank and distinct in print", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  const result = await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ play: "First" }, { play: "First" }, { _blank: true }, { _blank: true }, { play: "Second" }];
+    const bucket = {
+      id: "bucket", label: "Situations", categoryId: "2nd-medium", hash: "left",
+      manualRows: [{ id: "manual", kind: "writein", label: "" }],
+    };
+    const host = document.createElement("div");
+    host.innerHTML = _csIndexBucketMarkup(bucket, false);
+    const rows = Array.from(host.querySelectorAll("ol > li")).map((item) => item.textContent.trim());
+    return { rows, count: host.querySelector(".cs-index-bucket-count").textContent };
+  });
+  expect(result.rows).toEqual(["First", "", "", "Second", ""]);
+  expect(result.count).toBe("2");
+  const scopedRows = await page.evaluate(() => {
+    const bucket = { categoryId: "2nd-medium", hash: "left" };
+    _csIndexEnsurePlayKeys(bucket);
+    return { keys: bucket.playKeys.length, rows: _csBucketRows(bucket).map((row) => row.play._blank ? "blank" : row.play.play) };
+  });
+  expect(scopedRows).toEqual({ keys: 2, rows: ["First", "blank", "blank", "Second"] });
 });

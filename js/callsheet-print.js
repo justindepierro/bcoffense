@@ -595,7 +595,7 @@ function renderPrintPlay(play, options, printJob) {
   if (borderColor) styles.push(`border: 2px solid ${borderColor};`);
   if (play.cellTextColor) styles.push(`color: ${play.cellTextColor};`);
   if (play.cellFontSize) styles.push(`font-size: ${play.cellFontSize};`);
-  if (play.cellBold) styles.push("font-weight: bold;");
+  if (play.cellBold) styles.push("font-weight: 800;");
   if (play.cellItalic) styles.push("font-style: italic;");
   let textDeco = [];
   if (play.cellUnderline) textDeco.push("underline");

@@ -732,7 +732,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
   menuHtml += `</div></div>`;
 
   // ─── Highlighter ───
-  menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Highlighter</span><div class="cs-ctx-colors">`;
+  menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Highlighter (over background)</span><div class="cs-ctx-colors">`;
   CALLSHEET_HIGHLIGHT_SWATCHES.forEach((c) => {
     const sel = activeHighlightKey === c.key ? " cs-swatch-active" : "";
     menuHtml += `<button class="cs-color-swatch${sel}" data-action="highlight" data-color="${c.key}" style="background:${c.css};" title="${c.name}"></button>`;
@@ -913,6 +913,10 @@ function showPlayContextMenu(event, categoryId, hash, index) {
       reopenMenu();
     } else if (action === "cellBg") {
       p.cellBg = btn.dataset.color || undefined;
+      if (p.cellBg) {
+        delete p.highlightColor;
+        delete p.highlighted;
+      }
       renderCallSheet();
       saveCallSheet();
       reopenMenu();
@@ -1125,6 +1129,17 @@ function showPlayContextMenu(event, categoryId, hash, index) {
   });
 
   showContextMenu(event, menu);
+}
+
+function openCallSheetCellMenu(button) {
+  const row = button.closest(".callsheet-play");
+  const rect = button.getBoundingClientRect();
+  showPlayContextMenu(
+    { preventDefault() {}, clientX: rect.left, clientY: rect.bottom },
+    row.dataset.category,
+    row.dataset.hash,
+    parseInt(row.dataset.index, 10),
+  );
 }
 
 /**

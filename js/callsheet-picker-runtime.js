@@ -991,7 +991,7 @@ document.addEventListener("DOMContentLoaded", () => {
         handleCatDragStart(event, catDrag.dataset.cat);
         return;
       }
-      const play = event.target.closest(".callsheet-play");
+      const play = event.target.closest(".callsheet-play, .cs-blank-row, .cs-divider-row");
       if (!play) return;
       // Index Cards own their compact ordering. Their dedicated drag handler
       // has already claimed this event in capture phase; never turn that drag

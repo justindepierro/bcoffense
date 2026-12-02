@@ -51,14 +51,14 @@ function _csBucketRows(bucket) {
   const keys = hasScopedKeys ? new Set(bucket.playKeys) : null;
   const excluded = new Set(Array.isArray(bucket?.excludedPlayKeys) ? bucket.excludedPlayKeys : []);
   const scoped = hasScopedKeys
-    ? rows.filter((row) => row.play?._divider || keys.has(_csIndexIdentity(row.play)))
+    ? rows.filter((row) => row.play?._divider || row.play?._blank || keys.has(_csIndexIdentity(row.play)))
     : rows;
   // A scoped bucket represents a call, not every accidental duplicate copy of
   // that call in the full Call Sheet. Keep the first canonical occurrence so
   // one picker selection always occupies one row on the compact card.
   const seen = new Set();
   const uniqueRows = scoped.filter((row) => {
-    if (row.play?._divider) return true;
+    if (row.play?._divider || row.play?._blank) return true;
     const identity = _csIndexIdentity(row.play);
     if (excluded.has(identity) || seen.has(identity)) return false;
     seen.add(identity);
@@ -70,13 +70,13 @@ function _csBucketRows(bucket) {
     .filter((row) => row && (row.kind === "divider" || row.kind === "writein"))
     .map((manualRow, index) => ({ manualRow, key: `manual:${manualRow.id || index}`, hash: "", index }));
   if (!hasScopedKeys) return [...uniqueRows, ...manualRows];
-  const rowsByIdentity = new Map(uniqueRows.filter((row) => !row.play?._divider).map((row) => [_csIndexIdentity(row.play), row]));
+  const rowsByIdentity = new Map(uniqueRows.filter((row) => !row.play?._divider && !row.play?._blank).map((row) => [_csIndexIdentity(row.play), row]));
   const ordered = bucket.playKeys.map((identity) => rowsByIdentity.get(identity)).filter(Boolean);
-  // Keep an authored divider near the same calls even when this card has its
-  // own manual call order. Dividers are layout metadata, never card members.
-  uniqueRows.filter((row) => row.play?._divider).forEach((divider) => {
-    const before = rows.slice(0, rows.indexOf(divider)).filter((row) => !row.play?._divider && keys.has(_csIndexIdentity(row.play))).length;
-    ordered.splice(Math.min(before, ordered.length), 0, divider);
+  let insertedLayoutRows = 0;
+  uniqueRows.filter((row) => row.play?._divider || row.play?._blank).forEach((layoutRow) => {
+    const before = uniqueRows.slice(0, uniqueRows.indexOf(layoutRow)).filter((row) => !row.play?._divider && !row.play?._blank).length;
+    ordered.splice(Math.min(before + insertedLayoutRows, ordered.length), 0, layoutRow);
+    insertedLayoutRows += 1;
   });
   return [...ordered, ...manualRows];
 }
@@ -138,16 +138,20 @@ function _csIndexBucketMarkup(bucket, editable) {
   const plays = rows.map((row) => {
     if (row.manualRow) {
       const manual = row.manualRow;
-      const text = escapeHtml(manual.label || (manual.kind === "writein" ? "Write in…" : "Divider"));
+      const text = escapeHtml(manual.label || (manual.kind === "writein" ? (editable ? "Blank spacer" : "") : "Divider"));
       const actionArg = `${bucket.id}|${manual.id}`;
       const className = manual.kind === "divider" ? "cs-index-divider cs-index-manual-row" : "cs-index-writein cs-index-manual-row";
-      if (!editable) return `<li class="${className}">${text}</li>`;
+      if (!editable) return `<li class="${className}${text ? "" : " cs-index-blank"}">${text || "&nbsp;"}</li>`;
       return `<li class="${className}"><button type="button" class="cs-index-manual-row-label" data-action="editCallSheetIndexManualRow" data-arg="${escapeAttr(actionArg)}" title="Edit ${manual.kind === "divider" ? "divider" : "write-in row"}">${text}</button><button type="button" class="cs-index-play-touch-action" data-action="editCallSheetIndexManualRow" data-arg="${escapeAttr(actionArg)}">Edit</button><button type="button" class="cs-index-manual-row-remove" data-action="removeCallSheetIndexManualRow" data-arg="${escapeAttr(actionArg)}" aria-label="Remove ${manual.kind === "divider" ? "divider" : "write-in row"}">×</button></li>`;
     }
     if (row.play?._divider) {
       const text = escapeHtml(row.play.label || "Divider");
       if (!editable) return `<li class="cs-index-divider">${text}</li>`;
       return `<li class="cs-index-divider callsheet-play" data-category="${escapeAttr(bucket.categoryId || "")}" data-hash="${row.hash}" data-index="${row.index}"><span class="cs-index-play-grip" draggable="true" aria-hidden="true">⠿</span><button type="button" class="cs-index-divider-label" data-action="editCallSheetDivider" data-arg="${escapeAttr(bucket.categoryId || "")}|${row.hash}|${row.index}" title="Edit divider">${text}</button><button type="button" class="cs-index-play-touch-action" data-action="editCallSheetDivider" data-arg="${escapeAttr(bucket.categoryId || "")}|${row.hash}|${row.index}">Edit</button></li>`;
+    }
+    if (row.play?._blank) {
+      if (!editable) return '<li class="cs-index-blank" aria-hidden="true">&nbsp;</li>';
+      return `<li class="cs-index-blank" aria-label="Call Sheet spacer">Blank spacer</li>`;
     }
     const family = _csIndexFamily(bucket, row);
     const compact = family && _csIndexCompact(bucket, row);
@@ -257,7 +261,7 @@ document.addEventListener("DOMContentLoaded", _csBindIndexBucketDragAndDrop);
 function _csIndexEnsurePlayKeys(bucket) {
   if (!bucket) return [];
   if (!Array.isArray(bucket.playKeys)) {
-    bucket.playKeys = _csBucketRows(bucket).map((row) => _csIndexIdentity(row.play)).filter(Boolean);
+    bucket.playKeys = _csBucketRows(bucket).filter((row) => row.play && !row.play._divider && !row.play._blank).map((row) => _csIndexIdentity(row.play)).filter(Boolean);
   }
   return bucket.playKeys;
 }

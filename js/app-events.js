@@ -111,6 +111,7 @@ const _ELEMENT_FNS = new Set([
   "moveInstallItemUp",
   "moveInstallItemDown",
   "toggleIdentityCard",
+  "openCallSheetCellMenu",
   "openCallSheetIndexPlayMenu",
   "openGamePlanPlayActionMenu",
   "openPlayersAdmin",

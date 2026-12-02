@@ -484,9 +484,9 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
 .callsheet-play .play-text {
   flex: 1;
   min-width: 0;
-  font-size: var(--font-size-sm);
-  font-weight: 700;
-  color: var(--color-text);
+  font-size: var(--cs-cell-font-size, var(--font-size-sm));
+  font-weight: var(--cs-cell-font-weight, 700);
+  color: var(--cs-cell-text-color, var(--color-text));
   line-height: 1.35;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -921,6 +921,16 @@ body.shell-phone #callSheetGrid.callsheet-phone-cards {
    them on their own action row. display: contents preserves the desktop/print-like
    grid's existing child layout until a tablet shell explicitly opts in. */
 .cs-play-touch-actions { display: contents; }
+.cs-cell-menu-btn {
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-weight: 700;
+}
+.cs-cell-menu-btn:hover, .cs-cell-menu-btn:focus-visible {
+  background: var(--color-bg-hover-row);
+}
 
 /* This follows the default display declaration above so editor controls cannot
    enter the screen-independent Call Sheet print layout. */
@@ -951,11 +961,12 @@ body.shell-phone #callsheet .callsheet-play {
 }
 
 body.shell-phone #callsheet .callsheet-play .play-text {
-  font-size: var(--font-size-sm);
+  font-size: var(--cs-cell-font-size, var(--font-size-sm));
 }
 
 body.shell-phone #callsheet .callsheet-play .remove-play,
-body.shell-phone #callsheet .callsheet-play .cs-hash-swap {
+body.shell-phone #callsheet .callsheet-play .cs-hash-swap,
+body.shell-phone #callsheet .callsheet-play .cs-cell-menu-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1010,6 +1021,8 @@ body.shell-phone #callsheet .cs-divider-row .cs-divider-remove { display: inline
     .cs-play-touch-actions {
     display: flex;
     flex: 0 0 100%;
+    min-width: 0;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
     gap: var(--coach-grid-gap);
@@ -1030,6 +1043,9 @@ body.shell-phone #callsheet .cs-divider-row .cs-divider-remove { display: inline
   body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
     #callsheet
     .cs-mobile-reorder-controls button,
+  body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
+    #callsheet
+    .cs-cell-menu-btn,
   body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
     #callsheet
     .cs-hash-swap,
@@ -1098,20 +1114,16 @@ body.shell-phone #callsheet .cs-empty-cat {
   overflow: clip;
 }
 .cs-toolbar-left {
-  display: grid;
-  grid-template-columns:
-    minmax(132px, max-content) minmax(116px, max-content)
-    minmax(96px, max-content) minmax(106px, max-content);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: start;
   gap: 8px;
   min-width: 0;
 }
 .cs-toolbar-right {
-  display: grid;
-  grid-template-columns:
-    minmax(44px, max-content) minmax(44px, max-content)
-    minmax(132px, max-content) minmax(88px, max-content);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: end;
   gap: 6px;
@@ -1136,7 +1148,7 @@ body.shell-phone #callsheet .cs-empty-cat {
   overflow: visible;
 }
 .callsheet-index-mode .cs-toolbar-left,
-.callsheet-index-mode .cs-toolbar-right { display: flex; grid-template-columns: none; flex-wrap: nowrap; gap: 6px; }
+.callsheet-index-mode .cs-toolbar-right { display: flex; grid-template-columns: none; flex-wrap: wrap; gap: 6px; }
 .callsheet-index-mode .cs-toolbar-left { min-width: 0; overflow: visible; }
 .callsheet-index-mode .cs-toolbar-right { flex: 0 0 auto; }
 .callsheet-index-mode .cs-source-bar { display: none; }
@@ -1169,6 +1181,7 @@ body.shell-phone #callsheet .cs-empty-cat {
 .cs-toggle-group.page-toggle {
   border: 1px solid var(--color-primary);
 }
+#callsheet .cs-sheet-page-toggle[hidden] { display: none; }
 .cs-toggle-group.orientation-toggle {
   border: 1px solid var(--color-primary);
 }
@@ -2685,14 +2698,13 @@ body.shell-phone #callsheet .cs-empty-cat {
   }
 }
 
-/* Staff tablet portrait uses document scrolling, unlike the landscape
-   workbench panel. Its sticky category headers must clear the measured app
-   header and tabs even on 834px+ iPads outside the old <=820px media query. */
+/* Portrait's grid is the sticky containing block; a shell-height offset here
+   pushes headers over their own calls even before the grid scrolls. */
 @media screen {
   body.shell-tablet.is-mobile-screen.is-portrait-screen.is-staff-mobile-shell
     #callsheet
     .cs-cat-header {
-    top: calc(var(--app-header-height) + var(--app-tabs-height));
+    top: 0;
   }
 }
 .cs-cat-header .header-text {
@@ -5645,7 +5657,7 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
   }
 
   body:not(.is-mobile-screen):not([data-auth-role="player"]) #callsheet .callsheet-play .play-text {
-    font-size: var(--font-size-xs);
+    font-size: var(--cs-cell-font-size, var(--font-size-xs));
     line-height: 1.25;
   }
 
@@ -5747,6 +5759,7 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
 .cs-index-play--family { margin-left: 13px !important; padding-left: 5px !important; border-left: 2px solid #6f83a6; list-style: none; }
 .cs-index-play--family .cs-index-play-text::before { content: "↳ "; color: #506789; font-weight: 800; }
 .cs-index-no-calls { color: #64748b; font-style: italic; }
+.cs-index-blank { min-height: 1em; list-style: none; }
 .cs-index-empty-add { width: 100%; padding: 4px; border: 1px dashed #7587a6; border-radius: 3px; background: #f6f8fc; color: #162c59; font: inherit; font-style: italic; cursor: pointer; }
 .cs-index-bucket.cs-drop-target { outline: 3px solid var(--color-primary); outline-offset: 2px; background: color-mix(in srgb, var(--color-primary) 10%, white); }
 .cs-index-bucket.cs-drop-target::after { content: "Drop play into this situation"; display: block; padding: 4px 6px; color: var(--color-primary); font-size: 10px; font-weight: 800; text-align: center; }

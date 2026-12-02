@@ -923,10 +923,18 @@ function renderCallSheetPhoneCards(categories, dupeMap, displayOptions) {
  * Update page toggle button states
  */
 function updatePageToggle() {
+  const fullSheetBtn = document.getElementById("callsheetFullSheetBtn");
   const frontBtn = document.getElementById("callsheetFrontBtn");
   const backBtn = document.getElementById("callsheetBackBtn");
   const personnelBtn = document.getElementById("callsheetPersonnelBtn");
   const indexCardsBtn = document.getElementById("callsheetIndexCardsBtn");
+  const isIndex = callSheetSettings.currentPage === "index";
+  if (fullSheetBtn) {
+    fullSheetBtn.classList.toggle("active", !isIndex);
+    fullSheetBtn.setAttribute("aria-pressed", String(!isIndex));
+  }
+  const sheetPages = document.querySelector(".cs-sheet-page-toggle");
+  if (sheetPages) sheetPages.hidden = isIndex;
   if (frontBtn && backBtn) {
     [[frontBtn, "front"], [backBtn, "back"], [personnelBtn, "personnel"], [indexCardsBtn, "index"]]
       .forEach(([button, page]) => {
@@ -1162,6 +1170,10 @@ function switchCallSheetPage(page) {
 function returnToCallSheetFromIndex() {
   const page = callSheetSettings.lastGridPage;
   switchCallSheetPage(["front", "back", "personnel"].includes(page) ? page : "front");
+}
+
+function switchToCallSheetView() {
+  if (callSheetSettings.currentPage === "index") returnToCallSheetFromIndex();
 }
 
 /**
@@ -1602,13 +1614,22 @@ function csBuildPlayCellStyle(play, options = {}) {
   }
   if (borderColor) cellStyles.push(`border: 2px solid ${borderColor}`);
   if (play.cellBg && !isHighlighted) cellStyles.push(`background: ${play.cellBg}`);
-  if (play.cellTextColor) cellStyles.push(`color: ${play.cellTextColor}`);
-  if (play.cellFontSize) cellStyles.push(`font-size: ${play.cellFontSize}`);
+  if (play.cellTextColor) {
+    cellStyles.push(`color: ${play.cellTextColor}`);
+    cellStyles.push(`--cs-cell-text-color: ${play.cellTextColor}`);
+  }
+  if (play.cellFontSize) {
+    cellStyles.push(`font-size: ${play.cellFontSize}`);
+    cellStyles.push(`--cs-cell-font-size: ${play.cellFontSize}`);
+  }
   const textDeco = [];
   if (play.cellUnderline) textDeco.push("underline");
   if (play.cellStrikethrough) textDeco.push("line-through");
   if (textDeco.length) cellStyles.push(`text-decoration: ${textDeco.join(" ")}`);
-  if (play.cellBold) cellStyles.push("font-weight: bold");
+  if (play.cellBold) {
+    cellStyles.push("font-weight: 800");
+    cellStyles.push("--cs-cell-font-weight: 800");
+  }
   if (play.cellItalic) cellStyles.push("font-style: italic");
   const hasFormat = Boolean(
     highlightConfig ||
@@ -1764,6 +1785,8 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
       ${deadVsBadgeHtml}
       ${discWarn}
       <span class="cs-play-touch-actions">
+        <button type="button" class="cs-cell-menu-btn" data-action="openCallSheetCellMenu"
+          aria-label="Format ${escapeHtml(playLabel.trim())}" title="Format and actions">⋯</button>
         <span class="cs-mobile-reorder-controls" aria-label="Move ${escapeHtml(playLabel.trim())}">
           <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|-1" aria-label="Move ${escapeHtml(playLabel.trim())} up">↑</button>
           <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|1" aria-label="Move ${escapeHtml(playLabel.trim())} down">↓</button>
