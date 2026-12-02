@@ -717,6 +717,108 @@ test("refresh never replaces structural rows with a legacy empty play", async ({
   expect(result.rows[1]).toEqual({ _divider: true, label: "Section" });
 });
 
+test("refresh preserves per-cell display choices and persists the refreshed play", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    plays = [{ id: "linked-play", formation: "New formation", play: "Updated call", oneWord: "GO" }];
+    callSheet["2nd-medium"].left = [{
+      playbookId: "linked-play", formation: "Old formation", play: "Old call",
+      cellHideFormation: true, cellForceUnderCenter: true, cellUseOneWord: true,
+      cellBold: true, cellNote: "Coach note",
+    }];
+    refreshCallSheetFromPlaybook();
+    return callSheet["2nd-medium"].left[0];
+  });
+  expect(result).toMatchObject({
+    formation: "New formation", play: "Updated call", cellHideFormation: true,
+    cellForceUnderCenter: true, cellUseOneWord: true, cellBold: true, cellNote: "Coach note",
+  });
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left[0])).toMatchObject({
+    play: "Updated call", cellHideFormation: true, cellForceUnderCenter: true,
+    cellUseOneWord: true, cellBold: true, cellNote: "Coach note",
+  });
+});
+
+test("personnel variants retain cell display choices over source values", async ({ page }) => {
+  const effective = await page.evaluate(() => {
+    plays = [{
+      id: "variant-play", play: "Call", personnel: "11", cellHideFormation: false,
+      personnelVariants: [{ id: "heavy", personnel: "12", overrides: {} }],
+    }];
+    return getCallSheetEffectivePlay({
+      playbookId: "variant-play", play: "Call", personnelVariantId: "heavy",
+      cellHideFormation: true,
+    });
+  });
+  expect(effective).toMatchObject({ personnel: "12", cellHideFormation: true });
+});
+
+test("saved-sheet play count excludes layout rows without dropping spacer-only sheets", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    callSheet["2nd-medium"].left = [{ _blank: true }, { _divider: true, label: "Section" }];
+    callSheet["2nd-medium"].right = [];
+    const originalChoice = window.showChoice;
+    const originalPrompt = window.showPrompt;
+    const originalConfirm = window.showConfirm;
+    let choiceAsked = false;
+    window.showChoice = async () => { choiceAsked = true; return "option1"; };
+    window.showPrompt = async () => "Spacer sheet";
+    window.showConfirm = async () => true;
+    try {
+      await saveCallSheetTemplate();
+      const saved = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []).find((item) => item.name === "Spacer sheet");
+      callSheet["2nd-medium"].left = [{ play: "Temporary" }];
+      saveCallSheet();
+      await applyCallSheetTemplate(saved);
+      return { choiceAsked, saved, restored: callSheet["2nd-medium"].left };
+    } finally {
+      window.showChoice = originalChoice;
+      window.showPrompt = originalPrompt;
+      window.showConfirm = originalConfirm;
+    }
+  });
+  expect(result.choiceAsked).toBe(true);
+  expect(result.saved).toMatchObject({
+    includePlays: true, playCount: 0,
+    callSheet: { "2nd-medium": { left: [{ _blank: true }, { _divider: true, label: "Section" }] } },
+  });
+  expect(result.restored).toEqual([{ _blank: true }, { _divider: true, label: "Section" }]);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left)).toEqual([
+    { _blank: true }, { _divider: true, label: "Section" },
+  ]);
+});
+
+test("saved-sheet library corrects older counts that included spacers", async ({ page }) => {
+  await page.evaluate(() => {
+    const saved = buildCallSheetTemplate("Old sheet");
+    saved.callSheet["2nd-medium"].left = [{ _blank: true }, { _divider: true }, { play: "A" }];
+    saved.playCount = 3;
+    storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, [saved]);
+    openTemplatesModal();
+  });
+  const savedSheet = page.locator(".cs-template-item").filter({ hasText: "Old sheet" });
+  await expect(savedSheet).toContainText("1 play");
+  await expect(savedSheet).not.toContainText("3 plays");
+});
+
+test("refreshing wristband numbers leaves spacers and dividers unchanged", async ({ page }) => {
+  const rows = await page.evaluate(() => {
+    callSheetSettings.loadedWristbandPlays = [{ play: "Real call", wristbandNumber: 7 }];
+    callSheet["2nd-medium"].left = [
+      { _blank: true }, { _divider: true, label: "Section" }, { play: "Real call" },
+    ];
+    refreshWristbandNumbers();
+    return callSheet["2nd-medium"].left;
+  });
+  expect(rows).toEqual([
+    { _blank: true }, { _divider: true, label: "Section" },
+    { play: "Real call", wristbandNumber: 7 },
+  ]);
+});
+
 test("sorting can still explicitly use independent hashes", async ({ page }) => {
   await page.evaluate(() => {
     callSheet["2nd-medium"].left = [{ play: "Zulu" }, { play: "Alpha" }];

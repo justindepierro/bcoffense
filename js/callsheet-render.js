@@ -1032,6 +1032,7 @@ function getCallSheetEffectivePlay(play) {
     "cellBg", "cellTextColor", "cellBold", "cellItalic", "cellUnderline",
     "cellStrikethrough", "cellFontSize", "cellNote", "cellFormationTags",
     "cellBackTags", "personnelVariantId", "personnelDisplayVariantIds",
+    ...CALLSHEET_CELL_DISPLAY_OVERRIDE_PROPS,
   ];
   const local = localFields.reduce((result, field) => {
     if (Object.prototype.hasOwnProperty.call(play, field)) result[field] = play[field];

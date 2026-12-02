@@ -96,12 +96,14 @@ function getBuiltInCallSheetTemplates() {
   ];
 }
 
-function getCallSheetPlayCount() {
+function getCallSheetPlayCount(sheet = callSheet) {
   let playCount = 0;
-  CALLSHEET_CATEGORIES.forEach((cat) => {
-    const data = callSheet[cat.id];
+  Object.values(sheet || {}).forEach((data) => {
     if (!data) return;
-    playCount += (data.left || []).length + (data.right || []).length;
+    ["left", "right"].forEach((side) => {
+      const rows = Array.isArray(data[side]) ? data[side] : [];
+      playCount += rows.filter((play) => play && !play._blank && !play._divider).length;
+    });
   });
   return playCount;
 }
@@ -208,9 +210,14 @@ async function saveCallSheetTemplate() {
     const originalGeneration = _csAuthGeneration;
     const totalPlays = getCallSheetPlayCount();
     let includePlays = true;
-    if (totalPlays > 0) {
+    const hasLayoutRows = Object.values(callSheet).some((bucket) =>
+      ["left", "right"].some((side) =>
+        Array.isArray(bucket?.[side]) && bucket[side].some((row) => row?._blank || row?._divider),
+      ),
+    );
+    if (totalPlays > 0 || hasLayoutRows) {
       const contentChoice = await showChoice(
-        "Save the full call sheet with plays, or save only the reusable structure?",
+        "Save the full call sheet with plays and layout rows, or save only the reusable structure?",
         {
           title: "Template Contents",
           icon: "📁",
@@ -361,10 +368,13 @@ function openTemplatesModal(mode = "manage") {
           const date = new Date(t.savedAt).toLocaleDateString();
           const isStructure = t.includePlays === false || t.templateKind === "structure";
           const kind = isStructure ? "Structure only" : "Full sheet";
+          const playCount = t.callSheet && typeof t.callSheet === "object"
+            ? getCallSheetPlayCount(t.callSheet)
+            : Number.isFinite(t.playCount) ? t.playCount : 0;
           return `<div class="cs-template-item">
           <div class="cs-template-info">
             <strong>${escapeHtml(t.name)}</strong>
-            <span class="cs-template-date">${date} · ${escapeHtml(kind)} · ${t.playCount || 0} plays</span>
+            <span class="cs-template-date">${date} · ${escapeHtml(kind)} · ${playCount} play${playCount === 1 ? "" : "s"}</span>
           </div>
           <div class="cs-template-actions">
             <button class="btn btn-sm btn-primary" data-action="loadTemplate" data-idx="${idx}">${isLoadMode ? `Load ${isStructure ? "Structure" : "Call Sheet"}` : "Load"}</button>

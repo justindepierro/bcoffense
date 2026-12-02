@@ -662,6 +662,7 @@ function refreshWristbandNumbers() {
     ["left", "right"].forEach((hash) => {
       if (!callSheet[cat.id][hash]) return;
       callSheet[cat.id][hash].forEach((play) => {
+        if (!play || play._blank || play._divider) return;
         play.wristbandNumber = getWristbandNumberForPlay(play);
       });
     });

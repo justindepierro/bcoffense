@@ -1478,6 +1478,7 @@ function refreshCallSheetFromPlaybook() {
       "cellUnderline", "cellStrikethrough", "cellFontSize", "cellNote",
       "cellFormationTags", "cellBackTags", "personnelVariantId",
       "personnelDisplayVariantIds",
+      ...CALLSHEET_CELL_DISPLAY_OVERRIDE_PROPS,
     ];
     return fields.reduce((overrides, field) => {
       if (Object.prototype.hasOwnProperty.call(snapshot || {}, field)) {
