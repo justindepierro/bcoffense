@@ -279,7 +279,7 @@ function _csBindIndexBucketDragAndDrop() {
     const moved = _csReorderIndexBuckets(_csIndexDraggingBucketId, target.dataset.csCardBucket, event.clientY > rect.top + rect.height / 2);
     _csIndexDraggingBucketId = "";
     _csClearIndexBucketDragFeedback();
-    if (moved) showToast("Situation reordered", { type: "success", duration: 1200 });
+    if (moved && !hasUnsavedCallSheetWrites()) showToast("Situation reordered", { type: "success", duration: 1200 });
   }, true);
   document.addEventListener("dragend", () => {
     _csIndexDraggingBucketId = "";
@@ -289,12 +289,10 @@ function _csBindIndexBucketDragAndDrop() {
 
 document.addEventListener("DOMContentLoaded", _csBindIndexBucketDragAndDrop);
 
-function _csIndexEnsurePlayKeys(bucket) {
+function _csIndexPlayKeys(bucket) {
   if (!bucket) return [];
-  if (!Array.isArray(bucket.playKeys)) {
-    bucket.playKeys = _csBucketRows(bucket).filter((row) => row.play && !row.play._divider && !row.play._blank).map((row) => _csIndexIdentity(row.play)).filter(Boolean);
-  }
-  return bucket.playKeys;
+  if (Array.isArray(bucket.playKeys)) return [...bucket.playKeys];
+  return _csBucketRows(bucket).filter((row) => row.play && !row.play._divider && !row.play._blank).map((row) => _csIndexIdentity(row.play)).filter(Boolean);
 }
 function _csClearIndexPlayDragFeedback() {
   document.querySelectorAll(".cs-index-play--dragging, .cs-index-play--drop-before, .cs-index-play--drop-after, .cs-index-bucket--play-drop-end")
@@ -303,9 +301,14 @@ function _csClearIndexPlayDragFeedback() {
 function _csReorderIndexBucketPlay(bucketId, sourceKey, targetKey, placeAfter) {
   const bucket = _csIndexBucketFromArg(bucketId);
   if (!bucket || !sourceKey) return false;
-  const keys = _csIndexEnsurePlayKeys(bucket);
+  if (sourceKey === targetKey) return false;
+  const keys = _csIndexPlayKeys(bucket);
   const sourceIndex = keys.indexOf(sourceKey);
-  if (sourceIndex < 0) return false;
+  if (sourceIndex < 0 || (targetKey && !keys.includes(targetKey))) {
+    showToast("The Index Card calls changed. Try reordering again.", { type: "warning" });
+    return false;
+  }
+  const previous = [...keys];
   keys.splice(sourceIndex, 1);
   let insertIndex = keys.length;
   if (targetKey) {
@@ -313,6 +316,8 @@ function _csReorderIndexBucketPlay(bucketId, sourceKey, targetKey, placeAfter) {
     if (targetIndex >= 0) insertIndex = placeAfter ? targetIndex + 1 : targetIndex;
   }
   keys.splice(insertIndex, 0, sourceKey);
+  if (keys.every((key, index) => key === previous[index])) return false;
+  bucket.playKeys = keys;
   _csPersistCards();
   return true;
 }
@@ -344,10 +349,11 @@ function _csBindIndexPlayDragAndDrop() {
     if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
     _csClearIndexPlayDragFeedback();
     const target = _csIndexDropTarget(event, ".cs-index-play[data-cs-index-play-key]");
-    if (!target || target.dataset.csIndexPlayKey === _csIndexDraggingPlay.key) {
+    if (!target) {
       bucket.classList.add("cs-index-bucket--play-drop-end");
       return;
     }
+    if (target.dataset.csIndexPlayKey === _csIndexDraggingPlay.key) return;
     const bounds = target.getBoundingClientRect();
     target.classList.add(event.clientY > bounds.top + bounds.height / 2 ? "cs-index-play--drop-after" : "cs-index-play--drop-before");
   }, true);
@@ -367,7 +373,7 @@ function _csBindIndexPlayDragAndDrop() {
     );
     _csIndexDraggingPlay = null;
     _csClearIndexPlayDragFeedback();
-    if (moved) showToast("Play reordered", { type: "success", duration: 1200 });
+    if (moved && !hasUnsavedCallSheetWrites()) showToast("Play reordered", { type: "success", duration: 1200 });
   }, true);
   document.addEventListener("dragend", () => {
     _csIndexDraggingPlay = null;
@@ -381,11 +387,13 @@ function moveCallSheetIndexCardPlay(arg) {
   const direction = parts.pop();
   const key = parts.join("|");
   const bucket = _csIndexBucketFromArg(bucketId);
-  const keys = _csIndexEnsurePlayKeys(bucket);
+  if (!bucket || !["up", "down"].includes(direction)) return;
+  const keys = _csIndexPlayKeys(bucket);
   const index = keys.indexOf(key);
   const nextIndex = direction === "up" ? index - 1 : index + 1;
   if (index < 0 || nextIndex < 0 || nextIndex >= keys.length) return;
   [keys[index], keys[nextIndex]] = [keys[nextIndex], keys[index]];
+  bucket.playKeys = keys;
   _csPersistCards();
 }
 function _csOpenIndexCardPlayEditor(bucket, row) {
@@ -594,9 +602,14 @@ function createSmartCallSheetIndexCard(entries, options = {}) {
     showToast("No usable calls were found for this Index Card.", { type: "warning" });
     return null;
   }
+  if (typeof _gpPushPlayIntoCategory !== "function") {
+    console.error("Index Card builder cannot add calls: Call Sheet integration is unavailable.");
+    showToast("Could not build the Index Card because the Call Sheet integration is unavailable.", { type: "error" });
+    return null;
+  }
   plan.groups.forEach(([categoryId, plays]) => {
     plays.forEach((play) => {
-      if (typeof _gpPushPlayIntoCategory === "function") _gpPushPlayIntoCategory(play, categoryId);
+      _gpPushPlayIntoCategory(play, categoryId);
     });
   });
   const name = String(options.name || "Game Day Call Card").trim() || "Game Day Call Card";
@@ -611,7 +624,7 @@ function createSmartCallSheetIndexCard(entries, options = {}) {
   _csPersistCards();
   if (typeof showTab === "function") showTab("callsheet");
   if (typeof switchCallSheetPage === "function") switchCallSheetPage("index");
-  showToast(`Built ${name}: ${plan.playCount} calls in ${plan.groups.length} compact groups.`, { type: "success", duration: 4500 });
+  if (!hasUnsavedCallSheetWrites()) showToast(`Built ${name}: ${plan.playCount} calls in ${plan.groups.length} compact groups.`, { type: "success", duration: 4500 });
   return card;
 }
 

@@ -1089,7 +1089,7 @@ test("Index Card blank rows remain blank and distinct in print", async ({ page }
   expect(result.count).toBe("2");
   const scopedRows = await page.evaluate(() => {
     const bucket = { categoryId: "2nd-medium", hash: "left" };
-    _csIndexEnsurePlayKeys(bucket);
+    bucket.playKeys = _csIndexPlayKeys(bucket);
     return { keys: bucket.playKeys.length, rows: _csBucketRows(bucket).map((row) => row.play._blank ? "blank" : row.play.play) };
   });
   expect(scopedRows).toEqual({ keys: 2, rows: ["First", "blank", "blank", "Second"] });

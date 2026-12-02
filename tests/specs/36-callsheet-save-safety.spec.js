@@ -397,6 +397,170 @@ test("choosing an Index Card's existing source preserves its family formatting",
   expect(result).toEqual({ existing: { indent: true, compact: true } });
 });
 
+test("no-op and stale Index Card moves do not freeze an unscoped bucket", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const calls = [
+      { formation: "Trips", play: "One" },
+      { formation: "Trips", play: "Two" },
+    ];
+    callSheet["2nd-medium"].left = calls;
+    const card = _csNewCard("Card");
+    const bucket = { id: "bucket", label: "Calls", categoryId: "2nd-medium", hash: "left" };
+    card.front = [bucket];
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    const first = _csIndexIdentity(calls[0]);
+    const last = _csIndexIdentity(calls[1]);
+    const selfDrop = _csReorderIndexBucketPlay(bucket.id, first, first, false);
+    const staleDrop = _csReorderIndexBucketPlay(bucket.id, first, "missing-target", false);
+    moveCallSheetIndexCardPlay(`${bucket.id}|${first}|up`);
+    moveCallSheetIndexCardPlay(`${bucket.id}|${last}|down`);
+    const scoped = Object.prototype.hasOwnProperty.call(bucket, "playKeys");
+    calls.push({ formation: "Trips", play: "Three" });
+    return { selfDrop, staleDrop, scoped, visible: _csBucketRows(bucket).map((row) => row.play.play) };
+  });
+  expect(result).toEqual({ selfDrop: false, staleDrop: false, scoped: false, visible: ["One", "Two", "Three"] });
+});
+
+test("Index Card reorder persists the intended order and linked library", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const calls = [
+      { formation: "Trips", play: "One" },
+      { formation: "Trips", play: "Two" },
+      { formation: "Trips", play: "Three" },
+    ];
+    callSheet["2nd-medium"].left = calls;
+    const card = _csNewCard("Card");
+    const bucket = { id: "bucket", label: "Calls", categoryId: "2nd-medium", hash: "left" };
+    card.front = [bucket];
+    card.libraryId = "library-card";
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{
+      id: card.libraryId, name: card.name, card: _csSnapshotIndexCard(card),
+    }]);
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    const moved = _csReorderIndexBucketPlay(bucket.id, _csIndexIdentity(calls[2]), _csIndexIdentity(calls[0]), false);
+    saveCallSheet();
+    return { moved, order: _csBucketRows(bucket).map((row) => row.play.play) };
+  });
+  expect(result).toEqual({ moved: true, order: ["Three", "One", "Two"] });
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => {
+    const working = callSheetSettings.indexCards[0].front[0];
+    const library = storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY)[0].card.front[0];
+    return [_csBucketRows(working).map((row) => row.play.play), _csBucketRows(library).map((row) => row.play.play)];
+  })).toEqual([["Three", "One", "Two"], ["Three", "One", "Two"]]);
+});
+
+test("failed Index Card drag saves do not announce successful reorders", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [
+      { formation: "Trips", play: "One" },
+      { formation: "Trips", play: "Two" },
+    ];
+    const card = _csNewCard("Card");
+    card.front = [
+      { id: "first", label: "First", categoryId: "2nd-medium", hash: "left" },
+      { id: "second", label: "Second", categoryId: "3rd-medium", hash: "left" },
+    ];
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    switchCallSheetPage("index");
+    const originalSet = storageManager.set;
+    const originalToast = window.showToast;
+    const messages = [];
+    try {
+      storageManager.set = function (key, value, options) {
+        return key === STORAGE_KEYS.CALL_SHEET_SETTINGS ? false : originalSet.call(this, key, value, options);
+      };
+      window.showToast = function (message, options) {
+        messages.push({ message, type: options?.type });
+        return originalToast(message, options);
+      };
+      const transfer = new DataTransfer();
+      const rows = [...document.querySelectorAll('.cs-index-bucket[data-cs-card-bucket="first"] .cs-index-play')];
+      rows[0].querySelector(".cs-index-play-grip").dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: transfer }));
+      const bounds = rows[1].getBoundingClientRect();
+      rows[1].dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer, clientY: bounds.bottom - 1 }));
+      const playOrder = _csBucketRows(card.front[0]).map((row) => row.play.play);
+      const headers = [...document.querySelectorAll(".cs-index-card--editor .cs-index-bucket header")];
+      headers[0].dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: new DataTransfer() }));
+      const target = headers[1].closest(".cs-index-bucket");
+      target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, clientY: target.getBoundingClientRect().bottom - 1 }));
+      const bucketOrder = card.front.map((bucket) => bucket.id);
+      const pending = hasUnsavedCallSheetWrites();
+      storageManager.set = originalSet;
+      const retried = retryCallSheetWrites();
+      return { messages, pending, retried, playOrder, bucketOrder };
+    } finally {
+      storageManager.set = originalSet;
+      window.showToast = originalToast;
+    }
+  });
+  expect(result.pending).toBe(true);
+  expect(result.retried).toBe(true);
+  expect(result.playOrder).toEqual(["Two", "One"]);
+  expect(result.bucketOrder).toEqual(["second", "first"]);
+  expect(result.messages.some((item) => item.message.includes("could not be saved"))).toBe(true);
+  expect(result.messages.some((item) => item.type === "success" && item.message.includes("reordered"))).toBe(false);
+});
+
+test("smart Index Card creation does not claim success when a save fails", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const originalSet = storageManager.set;
+    const originalToast = window.showToast;
+    const messages = [];
+    try {
+      storageManager.set = function (key, value, options) {
+        return key === STORAGE_KEYS.CALL_SHEET ? false : originalSet.call(this, key, value, options);
+      };
+      window.showToast = function (message, options) {
+        messages.push({ message, type: options?.type });
+        return originalToast(message, options);
+      };
+      const card = createSmartCallSheetIndexCard([{ formation: "Trips", play: "Power", type: "Run" }], { name: "Test" });
+      const pending = hasUnsavedCallSheetWrites();
+      const visible = [...card.front, ...card.back].flatMap((bucket) => _csBucketRows(bucket).map((row) => row.play.play));
+      storageManager.set = originalSet;
+      const retried = retryCallSheetWrites();
+      return { pending, retried, visible, messages };
+    } finally {
+      storageManager.set = originalSet;
+      window.showToast = originalToast;
+    }
+  });
+  expect(result.pending).toBe(true);
+  expect(result.retried).toBe(true);
+  expect(result.visible).toEqual(["Power"]);
+  expect(result.messages.some((item) => item.message.includes("could not be saved"))).toBe(true);
+  expect(result.messages.some((item) => item.type === "success" && item.message.includes("Built Test"))).toBe(false);
+});
+
+test("smart Index Card creation fails explicitly if Call Sheet integration is missing", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const originalPush = window._gpPushPlayIntoCategory;
+    const before = JSON.stringify({ sheet: callSheet, cards: callSheetSettings.indexCards });
+    try {
+      window._gpPushPlayIntoCategory = undefined;
+      const card = createSmartCallSheetIndexCard([{ formation: "Trips", play: "Power", type: "Run" }]);
+      return {
+        card,
+        changed: before !== JSON.stringify({ sheet: callSheet, cards: callSheetSettings.indexCards }),
+        message: document.querySelector(".toast:last-child")?.textContent,
+      };
+    } finally {
+      window._gpPushPlayIntoCategory = originalPush;
+    }
+  });
+  expect(result.card).toBeNull();
+  expect(result.changed).toBe(false);
+  expect(result.message).toContain("integration is unavailable");
+});
+
 test("failed library save does not claim a current sheet copy was saved", async ({ page }) => {
   const result = await page.evaluate(() => {
     const originalSet = storageManager.set;
