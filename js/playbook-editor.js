@@ -1164,7 +1164,13 @@ function _populateEditorForm(play, isNew) {
   });
 
   const first = body.querySelector("input, select, textarea");
-  if (first) setTimeout(() => first.focus(), 100);
+  const initialFocus = document.activeElement;
+  if (first) setTimeout(() => {
+    if (!overlay.classList.contains("visible") || !body.contains(first) ||
+        document.activeElement !== initialFocus) return;
+    if (typeof getActiveLayerState === "function" && getActiveLayerState()?.element !== overlay) return;
+    first.focus();
+  }, 100);
   _playEditorFormSnapshot = _capturePlayEditorDraftSnapshot();
 }
 

@@ -18,6 +18,26 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test("the editor does not steal focus after the coach selects another field", async ({ page }) => {
+  await page.evaluate(() => {
+    closePlayEditor();
+    openPlayEditor(0);
+    document.getElementById("pe-keyPlayer1").focus();
+  });
+  await page.locator("#pe-keyPlayer1").fill("X");
+  await page.waitForTimeout(200);
+  await expect(page.locator("#pe-keyPlayer1")).toBeFocused();
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+  expect(await page.evaluate(() => plays[0].keyPlayer1)).toBe("X");
+});
+
+test("the editor still focuses its first control when focus has not moved", async ({ page }) => {
+  await page.evaluate(() => { closePlayEditor(); openPlayEditor(0); });
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => document.activeElement ===
+    document.querySelector("#playEditorBody input, #playEditorBody select, #playEditorBody textarea"))).toBe(true);
+});
+
 test("key-player names come from the roster and retain the selected identity", async ({ page }) => {
   const player = page.locator("#pe-keyPlayerName1");
   await expect(player).toHaveValue("legacy");
