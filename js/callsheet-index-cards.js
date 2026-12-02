@@ -593,18 +593,25 @@ function _csUpdateIndexCardFitStatus() {
   document.body.appendChild(probe);
   const grid = probe.querySelector(".cs-index-grid");
   if (!grid) { probe.remove(); return; }
-  const usedPercent = Math.round((grid.scrollHeight / Math.max(grid.clientHeight, 1)) * 100);
-  const overflowPixels = Math.max(0, grid.scrollHeight - grid.clientHeight);
-  const lineHeight = Math.max(12, parseFloat(getComputedStyle(grid).fontSize || "12") * 1.35);
+  const top = grid.getBoundingClientRect().top + grid.clientTop;
+  const usedHeight = [...grid.querySelectorAll(".cs-index-column .cs-index-bucket, .cs-index-column .cs-index-bucket header, .cs-index-column .cs-index-bucket ol, .cs-index-column .cs-index-bucket li")]
+    .reduce((height, element) => element.getClientRects().length
+      ? Math.max(height, element.getBoundingClientRect().bottom - top)
+      : height, 0);
+  const availableHeight = Math.max(grid.clientHeight, 1);
+  const overflowPixels = Math.max(0, usedHeight - availableHeight);
+  const lineStyle = getComputedStyle(grid.querySelector(".cs-index-column li:not(.cs-index-no-calls)") || grid);
+  const lineHeight = (parseFloat(lineStyle.lineHeight) || parseFloat(lineStyle.fontSize) * 1.2) + (parseFloat(lineStyle.marginBottom) || 0);
   const overflowLines = Math.max(1, Math.ceil(overflowPixels / lineHeight));
   const overflow = overflowPixels > 2;
+  const usedPercent = overflow ? Math.ceil((usedHeight / availableHeight) * 100) : Math.round((usedHeight / availableHeight) * 100);
   editorCard.classList.toggle("cs-index-card--overfull", overflow);
-  editorCard.style.setProperty("--cs-index-fill", `${Math.min(usedPercent, 100)}%`);
+  status.style.setProperty("--cs-index-fill", `${Math.min(usedPercent, 100)}%`);
   probe.remove();
   status.classList.toggle("is-overfull", overflow);
   status.innerHTML = overflow
-    ? `<strong>⚠️ ${usedPercent}% full</strong><span>Over the 4 × 6 print area by about ${overflowLines} line${overflowLines === 1 ? "" : "s"}.</span>`
-    : `<strong>✓ ${usedPercent}% full</strong><span>Fits inside the 4 × 6 print area.</span>`;
+    ? `<strong>⚠️ ${usedPercent}% of available height</strong><span>Over the 4 × 6 print area by about ${overflowLines} line${overflowLines === 1 ? "" : "s"}.</span>`
+    : `<strong>✓ ${usedPercent}% of available height</strong><span>Fits vertically inside the 4 × 6 print area.</span>`;
 }
 
 const CS_INDEX_SMART_CATEGORY_PRIORITY = [

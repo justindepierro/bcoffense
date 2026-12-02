@@ -678,6 +678,110 @@ test("a custom Index Card bucket creates its Call Sheet category and opens the p
   }), result.categoryId)).toEqual({ category: "Wildcat", cardCalls: ["Power", "Counter"], sheetCalls: ["Power"] });
 });
 
+test("Index Card print capacity distinguishes sparse, filled and overflowing columns", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const card = _csNewCard("Capacity");
+    card.front = [
+      { id: "left", label: "Left", categoryId: "2nd-medium", hash: "left", printColumn: "left" },
+      { id: "right", label: "Right", categoryId: "3rd-medium", hash: "left", printColumn: "right" },
+    ];
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    switchCallSheetPage("index");
+    const measure = (count, rightCount = 1) => {
+      callSheet["2nd-medium"].left = Array.from({ length: count }, (_, index) => ({ play: `Call ${index}` }));
+      callSheet["3rd-medium"].left = Array.from({ length: rightCount }, (_, index) => ({ play: `Short ${index}` }));
+      _csUpdateIndexCardFitStatus();
+      const status = document.getElementById("csIndexCardFitStatus");
+      return {
+        percent: Number(status.textContent.match(/(\d+)%/)?.[1]),
+        fill: parseFloat(getComputedStyle(status).getPropertyValue("--cs-index-fill")),
+        overfull: status.classList.contains("is-overfull"),
+      };
+    };
+    return { empty: measure(0, 0), sparse: measure(1), moderate: measure(15), overflow: measure(100) };
+  });
+  expect(result.empty.overfull).toBe(false);
+  expect(result.empty.percent).toBeLessThan(100);
+  expect(result.sparse.overfull).toBe(false);
+  expect(result.sparse.fill).toBe(result.sparse.percent);
+  expect(result.moderate.overfull).toBe(false);
+  expect(result.sparse.percent).toBeLessThan(result.moderate.percent);
+  expect(result.moderate.percent).toBeLessThan(100);
+  expect(result.overflow.percent).toBeGreaterThan(100);
+  expect(result.overflow.fill).toBe(100);
+  expect(result.overflow.overfull).toBe(true);
+});
+
+test("Index Card fit status matches the physical print layout", async ({ page }) => {
+  const cases = [
+    { count: 0 },
+    { count: 15 },
+    { count: 100 },
+    { count: 1, fill: true },
+    { count: 30, right: true, long: true },
+  ];
+  for (const scenario of cases) {
+    await page.emulateMedia({ media: "screen" });
+    const estimated = await page.evaluate(({ count, fill, right, long }) => {
+      const card = _csNewCard("Print");
+      card.front = [
+        { id: "bucket", label: "Calls", categoryId: "2nd-medium", hash: "left", printColumn: "left", ...(fill ? { printHeight: "fill" } : {}) },
+        ...(right ? [{ id: "right", label: "Right", categoryId: "3rd-medium", hash: "left", printColumn: "right" }] : []),
+      ];
+      callSheetSettings.indexCards = [card];
+      _csIndexCardId = card.id;
+      _csIndexSide = "front";
+      const calls = Array.from({ length: count }, (_, index) => ({ play: long ? `Long wrapped offensive call number ${index} with multiple descriptive words` : `Call ${index}` }));
+      callSheet["2nd-medium"].left = right ? [{ play: "Short" }] : calls;
+      if (right) callSheet["3rd-medium"].left = calls;
+      switchCallSheetPage("index");
+      _csUpdateIndexCardFitStatus();
+      const status = document.getElementById("csIndexCardFitStatus");
+      const percent = Number(status.textContent.match(/(\d+)%/)?.[1]);
+      let root = document.getElementById("csIndexCardPrintRoot");
+      if (!root) {
+        root = document.createElement("div");
+        root.id = "csIndexCardPrintRoot";
+        document.body.appendChild(root);
+      }
+      root.innerHTML = renderCallSheetIndexCardPrintPages({ cards: "current", sides: "front", copies: 1 });
+      document.body.classList.add("cs-index-printing");
+      return {
+        percent,
+        overfull: status.classList.contains("is-overfull"),
+        overflowLines: Number(status.textContent.match(/about (\d+) line/)?.[1] || 0),
+      };
+    }, scenario);
+    await page.emulateMedia({ media: "print" });
+    const actual = await page.evaluate(() => {
+      const grid = document.querySelector("#csIndexCardPrintRoot .cs-index-grid");
+      const top = grid.getBoundingClientRect().top + grid.clientTop;
+      const bottom = top + grid.clientHeight;
+      const nodes = [...grid.querySelectorAll(".cs-index-bucket, .cs-index-bucket header, .cs-index-bucket ol, .cs-index-bucket li")];
+      const contentBottom = nodes.reduce((value, element) => element.getClientRects().length ? Math.max(value, element.getBoundingClientRect().bottom) : value, top);
+      const sample = grid.querySelector("li:not(.cs-index-no-calls)");
+      const style = sample && getComputedStyle(sample);
+      const lineHeight = style ? parseFloat(style.lineHeight) + parseFloat(style.marginBottom) : 1;
+      return {
+        percent: Math.round(((contentBottom - top) / grid.clientHeight) * 100),
+        overfull: contentBottom - bottom > 2,
+        overflowLines: contentBottom - bottom > 2 ? Math.ceil((contentBottom - bottom) / lineHeight) : 0,
+      };
+    });
+    expect(estimated.overfull).toBe(actual.overfull);
+    expect(Math.abs(estimated.percent - actual.percent)).toBeLessThanOrEqual(2);
+    expect(Math.abs(estimated.overflowLines - actual.overflowLines)).toBeLessThanOrEqual(1);
+    if (scenario.fill) expect(estimated.percent).toBeGreaterThanOrEqual(99);
+    await page.evaluate(() => {
+      document.body.classList.remove("cs-index-printing");
+      document.getElementById("csIndexCardPrintRoot").remove();
+    });
+  }
+  await page.emulateMedia({ media: "screen" });
+});
+
 test("an older blank Index Card bucket adds plays without a source picker", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const card = _csNewCard("Legacy");
