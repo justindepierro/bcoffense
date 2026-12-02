@@ -1803,6 +1803,135 @@ test("an offline diagram retains the workspace revision captured before preparat
   expect(result).toEqual({ queued: true, revision: "a".repeat(64), queueRevision: "a".repeat(64), bytes: "diagram" });
 });
 
+test("a 502 diagram upload preserves the file and server error in the retry queue", async ({ page, browserName }) => {
+  test.skip(browserName === "webkit", "Playwright WebKit cannot persist blobs in this environment.");
+  await page.addScriptTag({ url: "/js/utils.js" });
+  await page.evaluate(() => {
+    const data = {
+      cloud: { workspaceTeamId: "team", workspaceSeasonOrigin: { teamId: "team", seasonId: null } },
+    };
+    window.STORAGE_KEYS = { DIAGRAM_UPLOAD_QUEUE: "diagramQueue", CLOUD_SYNC_SETTINGS: "cloud" };
+    window.storageManager = {
+      get: (key, fallback) => data[key] || fallback,
+      set: (key, value) => { data[key] = value; },
+    };
+    window.getCurrentAuthUser = () => ({ teamId: "team", role: "coach" });
+    window.fetch = async (url, options) => {
+      if (String(url).startsWith("/images/file") && options?.method === "PUT") {
+        return new Response(JSON.stringify({ error: "Diagram upload could not be verified yet." }), {
+          status: 502, headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true, published: false }), {
+        status: 200, headers: { "Content-Type": "application/json" },
+      });
+    };
+  });
+  await page.addScriptTag({ url: "/js/play-images.js" });
+  const result = await page.evaluate(async () => {
+    const upload = await window.playImages.pushRemote(
+      { id: "local", mediaId: "play:502" },
+      new Blob(["original diagram"], { type: "image/png" }),
+    );
+    const [job] = await window.mediaUploadOutbox.pending("diagram");
+    const queue = window.storageManager.get("diagramQueue", []);
+    return { upload, bytes: await job.blob.text(), error: queue[0].lastError };
+  });
+  expect(result.upload).toMatchObject({
+    ok: true, queued: true, error: "Diagram upload could not be verified yet.",
+  });
+  expect(result.bytes).toBe("original diagram");
+  expect(result.error).toBe("Diagram upload could not be verified yet.");
+});
+
+for (const manifestStatus of ["unavailable", "unpublished"]) {
+test(`a replacement square diagram previews locally when the cloud is ${manifestStatus}`, async ({ page, browserName }) => {
+  await page.addScriptTag({ url: "/js/utils.js" });
+  await page.addScriptTag({ url: "/js/play-images.js" });
+  await page.addScriptTag({ url: "/js/playbook-editor.js" });
+  await page.evaluate(async ({ manifestStatus, browserName }) => {
+    document.body.innerHTML = `<div><div id="peImagePreview" style="width:160px;height:120px"></div>
+      <button data-target="peImageFile"></button><button id="peImageRemoveBtn"></button></div>
+      <input id="peImageFile" type="file">`;
+    window.getCurrentAuthUser = () => ({ teamId: "team", username: "coach", role: "coach" });
+    window.mediaUploadOutbox.captureOriginEvidence = () => ({ teamId: "team", seasonId: "s1" });
+    window.mediaUploadOutbox.sameOriginEvidence = (a, b) =>
+      Boolean(a && b && a.teamId === b.teamId && a.seasonId === b.seasonId);
+    window.toasts = [];
+    window.showToast = (message) => window.toasts.push(message);
+    window.fetch = async () => manifestStatus === "unavailable"
+      ? new Response("unavailable", { status: 503 })
+      : new Response(JSON.stringify({ ok: true, published: false }), {
+        status: 200, headers: { "Content-Type": "application/json" },
+      });
+    window.playImages.pushRemote = async () => ({
+      ok: true, queued: true, error: "Diagram upload could not be verified yet.",
+    });
+    if (browserName === "webkit") {
+      // Playwright WebKit in this environment cannot persist blobs in IndexedDB.
+      const blobs = new Map();
+      window.playImages.set = async (sig, blob) => { blobs.set(sig, blob); };
+      window.playImages.get = async (sig) => blobs.get(sig);
+      window.playImages.ensureUrlForPlay = async (play) =>
+        blobs.has(play.mediaId) ? URL.createObjectURL(blobs.get(play.mediaId)) : null;
+    }
+    const makeImage = async (color) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 702;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    };
+    const play = { id: "local-play", mediaId: "play:canonical", play: "Test" };
+    await window.playImages.set(play.mediaId, await makeImage("red"));
+    if (browserName !== "webkit") await window.playImages.ensureDisplayReadinessForPlay(play);
+    _wirePlayEditorImage(play, false);
+    window.selectReplacementImage = async () => {
+      const blob = await makeImage("blue");
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([blob], "square.png", { type: "image/png" }));
+      const input = document.getElementById("peImageFile");
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+  }, { manifestStatus, browserName });
+  await expect(page.locator("#peImagePreview canvas")).toHaveCount(1);
+  await page.evaluate(() => window.selectReplacementImage());
+  await expect.poll(() => page.evaluate(() => window.toasts.at(-1))).toContain("Image saved locally");
+  expect(await page.evaluate(() => window.toasts.at(-1))).toContain("Diagram upload could not be verified yet.");
+  await expect.poll(() => page.evaluate(() => {
+    const canvas = document.querySelector("#peImagePreview canvas");
+    if (!canvas) return "";
+    const pixel = canvas.getContext("2d").getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1).data;
+    return pixel[2] > pixel[0] ? "blue" : "not-blue";
+  })).toBe("blue");
+  expect(await page.evaluate(async () => {
+    const image = await window.playImages.get("play:canonical");
+    const url = URL.createObjectURL(image);
+    const decoded = new Image();
+    decoded.src = url;
+    await decoded.decode();
+    URL.revokeObjectURL(url);
+    return [decoded.naturalWidth, decoded.naturalHeight];
+  })).toEqual([702, 702]);
+});
+}
+
+test("the image editor explains when an isolated play has no media ID", async ({ page }) => {
+  await page.addScriptTag({ url: "/js/utils.js" });
+  await page.addScriptTag({ url: "/js/playbook-editor.js" });
+  await page.evaluate(() => {
+    document.body.innerHTML = `<div><div id="peImagePreview"></div>
+      <button data-target="peImageFile"></button><button id="peImageRemoveBtn"></button></div>
+      <input id="peImageFile" type="file">`;
+    window.playImages = {};
+    _wirePlayEditorImage({ id: "legacy-id", seasonMediaIsolated: true }, false);
+  });
+  await expect(page.locator("#peImagePreview")).toContainText("stable media ID");
+  await expect(page.locator('[data-target="peImageFile"]')).toBeDisabled();
+});
+
 for (const isNew of [false, true]) {
   test(`play editor ${isNew ? "new" : "existing"} image rejects a context change during preparation`, async ({ page }) => {
     await page.addScriptTag({ url: "/js/utils.js" });
@@ -1942,12 +2071,12 @@ for (const isNew of [false, true]) {
       });
       window.mediaUploadOutbox.sameOriginEvidence = (a, b) =>
         Boolean(a && b && a.teamId === b.teamId && a.seasonId === b.seasonId);
-      window.playSignature = () => "play";
+      window.playSignature = () => "legacy-play";
       window.toasts = [];
       window.showToast = (message) => window.toasts.push(message);
       window.playImages = {
         compress: async () => new Blob(["image"], { type: "image/png" }),
-        set: async () => { window.imageWrites = (window.imageWrites || 0) + 1; },
+        set: async (sig) => { window.imageWriteSig = sig; window.imageWrites = (window.imageWrites || 0) + 1; },
         pushRemote: async (_play, _blob, options) => {
           window.uploadOrigin = options.originEvidence;
           window.uploadRevision = options.workspaceRevisionEvidence;
@@ -1969,6 +2098,7 @@ for (const isNew of [false, true]) {
     await expect.poll(() => page.evaluate(() => window.uploadOrigin)).toEqual({ teamId: "team", seasonId: "s1" });
     expect(await page.evaluate(() => window.uploadRevision)).toBe("a".repeat(64));
     expect(await page.evaluate(() => window.imageWrites)).toBe(1);
+    expect(await page.evaluate(() => window.imageWriteSig)).toBe("play");
   });
 }
 
@@ -2046,7 +2176,7 @@ for (const kind of ["diagram", "clip"]) {
       window.toasts = [];
       window.showToast = (message) => window.toasts.push(message);
       window.showConfirm = () => new Promise((resolve) => { window.finishConfirmation = () => resolve(true); });
-      window.playImages = {};
+      window.playImages = { ensureUrlForPlay: async () => "data:image/png;base64," };
       window.ensurePlayImageUrl = async () => "data:image/png;base64,";
       window.deletePlayImage = async () => { window.mediaDeletes++; };
       window.playClips = {
@@ -3022,6 +3152,7 @@ for (const knownOrigin of [true, false]) {
 }
 
 test("the editor tells coaches that a held diagram will not retry automatically", async ({ page }) => {
+  await page.addScriptTag({ url: "/js/utils.js" });
   await page.evaluate(() => {
     document.body.innerHTML = '<div><input id="peImageFile" type="file"><div id="peImagePreview"></div><button id="peImageRemoveBtn"></button></div>';
     window.toasts = [];
@@ -3043,6 +3174,7 @@ test("the editor tells coaches that a held diagram will not retry automatically"
 });
 
 test("the editor shows a diagram removal failure", async ({ page }) => {
+  await page.addScriptTag({ url: "/js/utils.js" });
   await page.evaluate(() => {
     document.body.innerHTML = '<div><input id="peImageFile" type="file"><div id="peImagePreview"></div><button id="peImageRemoveBtn">Remove</button></div>';
     window.toasts = [];
@@ -3051,7 +3183,7 @@ test("the editor shows a diagram removal failure", async ({ page }) => {
     window.playSignature = () => "play";
     window.escapeHtml = (value) => String(value);
     window.ensurePlayImageUrl = async () => "data:image/png;base64,";
-    window.playImages = {};
+    window.playImages = { ensureUrlForPlay: async () => "data:image/png;base64," };
     window.deletePlayImage = async () => { throw new Error("Keep the local image."); };
   });
   await page.addScriptTag({ url: "/js/playbook-editor.js" });

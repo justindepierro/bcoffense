@@ -1907,8 +1907,14 @@ function _wirePlayEditorImage(play, isNew) {
     return;
   }
 
-  const sig = (typeof playSignature === "function") ? playSignature(play) : "";
-  if (!sig) return;
+  const sig = getPlayMediaId(play) || (play.seasonMediaIsolated ? "" : playSignature(play));
+  if (!sig) {
+    previewEl.textContent = "This play needs a stable media ID before an image can be attached.";
+    if (trigger) trigger.disabled = true;
+    if (removeBtn) removeBtn.disabled = true;
+    console.warn("Play image editor unavailable: missing media identity.");
+    return;
+  }
   const setImageBusy = (message) => {
     previewEl.classList.add("is-loading");
     previewEl.setAttribute("aria-busy", "true");
@@ -1930,8 +1936,8 @@ function _wirePlayEditorImage(play, isNew) {
     }
   };
   const _refreshPreview = async () => {
-    const url = (typeof ensurePlayImageUrl === "function")
-      ? await ensurePlayImageUrl(play)
+    const url = (typeof window.playImages.ensureUrlForPlay === "function")
+      ? await window.playImages.ensureUrlForPlay(play)
       : ((typeof getPlayImageUrl === "function") ? getPlayImageUrl(play) : null);
     if (url) {
       _renderPlayEditorImagePreview(previewEl, url, "Play diagram preview");
@@ -2014,8 +2020,8 @@ function _wirePlayEditorImage(play, isNew) {
           duration: 7000, type: "warning",
         });
       } else if (cloudResult && cloudResult.queued) {
-        showToast(`Image saved locally and will reach players when this device is online (${suffix})`, {
-          duration: 4600, type: "warning",
+        showToast(`Image saved locally; cloud publishing will retry. ${cloudResult.error || "Keep this device online until publishing completes."} (${suffix})`, {
+          duration: 7000, type: "warning",
         });
       } else if (cloudResult && cloudResult.ok === false && !cloudResult.skipped) {
         showToast(
@@ -2349,7 +2355,7 @@ function _flushPendingPlayEditorMedia(play) {
         if (!context || !_playEditorImageContextIsCurrent(context)) {
           throw new Error("The team, account, or season changed before the image was attached.");
         }
-        const sig = (typeof playSignature === "function") ? playSignature(play) : "";
+        const sig = getPlayMediaId(play) || (play.seasonMediaIsolated ? "" : playSignature(play));
         if (!sig) throw new Error("Image could not attach because this play has no stable signature.");
         await window.playImages.set(sig, imageBlob);
         assertReady();
