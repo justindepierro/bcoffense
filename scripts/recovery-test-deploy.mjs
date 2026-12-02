@@ -30,11 +30,13 @@ import {
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const ASSETS = ["index.html", "manifest.json", "sw.js", "offline.html", "_routes.json", "_headers", "css", "js", "icons"];
-const UPDATE_BASE = "867a05ea662cff9d498a8ec0dd56b95cf5eab921";
+const UPDATE_BASE = "8190d9bf148fcfe98a6f33f00f112d29bc3dc95a";
 const UPDATE_FILES = new Set([
   "index.html",
   "js/callsheet-index-cards.js",
+  "js/cloud-sync.js",
   "sw.js",
+  "tests/specs/35-pending-workspace-ledger.spec.js",
   "tests/specs/36-callsheet-save-safety.spec.js",
   "scripts/recovery-test-deploy.mjs",
   "tests/recovery-test-deploy.test.mjs",
@@ -326,8 +328,8 @@ async function updateMain(expectedCommit, deploy) {
       runQualityGate() {
         const env = runQualityGate();
         runFocusedBrowserTests(env,
-          ["tests/specs/36-callsheet-save-safety.spec.js"],
-          "read-only Index Card revision diagnostic");
+          ["tests/specs/35-pending-workspace-ledger.spec.js", "tests/specs/36-callsheet-save-safety.spec.js"],
+          "read-only Index Card revision diagnostic|pilot recovery control|pilot after-apply pause|pilot publish pause|recovery publish pilot-interrupted");
       },
       checkPackage() {
         assert.ok(fingerprintPackage(directory) === packageFingerprint,

@@ -59,13 +59,13 @@ After upload it checks the actual project bindings and deployed source again.
 If that final verification fails, the upload may already exist; do not use
 the site until it is reviewed. This script never deploys production.
 
-For the read-only revision diagnostic update to the populated pilot, the same script supports
+For the recovery-control update to the populated pilot, the same script supports
 `--check-update <full-candidate-commit>`. This read-only preflight accepts only
 the isolated branch, a clean checkout at the supplied commit, and changes in
-the narrow allowlist for the diagnostic. It requires
+the narrow allowlist for the controls. It requires
 the pilot still to be on its verified previous commit, checks the exact project,
 bindings and resources, verifies the unchanged migration ledger and critical
-schema, and runs the release gate and focused recovery and diagnostic
+schema, and runs the release gate and focused recovery and control
 tests. It also checks that the archived app, Functions, and configuration did
 not change during preflight. It checks the team identity, matching workspace
 and player-release heads, and account count again before finishing. It does
@@ -92,6 +92,40 @@ specific conflict, and confirms the current revision did not change during the
 test. It sends GET requests only and does not restore a card or exercise the
 post-apply review-hold and receipt paths. Remove this temporary diagnostic after
 the pilot.
+
+The local candidate also contains two temporary, administrator-only controls
+for `recovery-test-team` on the exact isolated origin. They are not approved
+for deployment or live use merely because they exist in the candidate. Their
+deployment requires a newly reviewed update guard and separate approval; the
+restores and synthetic edit below also require explicit approval.
+
+Before either test, stop pilot editing and preserve the test card, browser
+work, current workspace and player-release heads. Verify both browser sessions
+are on the isolated origin and the intended team, with no pending work.
+Record the selected historical card and current card before restoring.
+
+* **Post-apply conflict:** start the corresponding test in one browser and
+  confirm the historical restore. The control pauses after saving the card
+  locally while the durable review hold is still set. Publish one approved
+  synthetic edit from the other browser, verify the cloud head advanced, and
+  continue the paused browser. Verify publication is held for review, the
+  local restored card remains available, and the newer cloud head is not
+  overwritten. Reopen only after preserving local work and verify the hold
+  persists.
+* **Interrupted publish:** independently prepare a clean pilot state and
+  start the corresponding test. It pauses only after a recovery publish
+  returns a valid server revision but before the local acknowledgement.
+  Record the cloud head, close and reopen that pilot tab, and verify the
+  durable attempt record results in a review hold rather than a silent retry.
+  Confirm the published head and local work are preserved.
+
+The pause controls are single-use and bound to the initiating team session and
+recovery journal. Cancelled or unchanged recoveries do not arm a publish
+pause. If a pause, head, card, session, or hold is not as expected, stop:
+keep the browser data and do not retry, resolve the hold, or restore another
+copy until reviewed. These tests are separate from the earlier read-only
+revision check and do not establish media or full player-release readiness.
+Remove the controls after the pilot.
 
 ## Current release status
 
