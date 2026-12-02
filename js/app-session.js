@@ -616,7 +616,8 @@ window.addEventListener("beforeunload", (e) => {
     typeof hasUnsavedPlaybookCleanup === "function" && hasUnsavedPlaybookCleanup();
   const blockedWorkspaceWrites = window.workspaceTabCoordinator.hasBlockedWorkspaceWrites();
   const callSheetPending = typeof hasUnsavedCallSheetWrites === "function" && hasUnsavedCallSheetWrites();
-  if (scriptDirty || wristbandDirty || workspaceSyncPending || callSheetPending || cleanupPending || blockedWorkspaceWrites) {
+  const callSheetNoteDraft = typeof hasUnsavedCallSheetNoteDraft === "function" && hasUnsavedCallSheetNoteDraft();
+  if (scriptDirty || wristbandDirty || workspaceSyncPending || callSheetPending || callSheetNoteDraft || cleanupPending || blockedWorkspaceWrites) {
     e.preventDefault();
     e.returnValue = "";
   }

@@ -660,9 +660,20 @@ function addLongPress(element, callback, duration) {
   });
 }
 
-function showContextMenu(event, menu, selector = ".cs-context-menu") {
+const _contextMenuDismissGuards = new WeakMap();
+const _contextMenuCleanup = new WeakMap();
+
+function showContextMenu(event, menu, selector = ".cs-context-menu", options = {}) {
   event.preventDefault();
-  document.querySelector(selector)?.remove();
+  const previous = document.querySelector(selector);
+  if (previous && previous !== options.replaceMenu) {
+    const canDismiss = _contextMenuDismissGuards.get(previous);
+    if (canDismiss && !canDismiss()) return false;
+  }
+  if (previous) _contextMenuCleanup.get(previous)?.();
+  previous?.remove();
+
+  if (options.canDismiss) _contextMenuDismissGuards.set(menu, options.canDismiss);
 
   menu.style.position = "fixed";
   menu.style.left = `${event.clientX}px`;
@@ -682,12 +693,28 @@ function showContextMenu(event, menu, selector = ".cs-context-menu") {
   });
 
   const closeHandler = (e) => {
+    if (!menu.isConnected) {
+      document.removeEventListener("click", closeHandler, Boolean(options.canDismiss));
+      return;
+    }
     if (!menu.contains(e.target)) {
+      if (options.canDismiss && !options.canDismiss()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       menu.remove();
-      document.removeEventListener("click", closeHandler);
+      document.removeEventListener("click", closeHandler, Boolean(options.canDismiss));
     }
   };
-  setTimeout(() => document.addEventListener("click", closeHandler), 0);
+  const timer = setTimeout(() => {
+    if (menu.isConnected) document.addEventListener("click", closeHandler, Boolean(options.canDismiss));
+  }, 0);
+  _contextMenuCleanup.set(menu, () => {
+    clearTimeout(timer);
+    document.removeEventListener("click", closeHandler, Boolean(options.canDismiss));
+  });
+  return true;
 }
 
 let _reorderDraggedIdx = null;

@@ -656,10 +656,15 @@ async function autoPopulateCallSheet() {
   }
 }
 
+function hasUnsavedCallSheetNoteDraft() {
+  const input = document.querySelector(".cs-context-menu .cs-ctx-note-input");
+  return Boolean(input && input.value.trim() !== input.defaultValue.trim());
+}
+
 /**
  * Show context menu for play (border color, copy to category, move)
  */
-function showPlayContextMenu(event, categoryId, hash, index) {
+function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = null) {
   const play = callSheet[categoryId]?.[hash]?.[index];
   if (!play || play._blank || play._divider) return;
   const page = CALLSHEET_BACK.some((category) => category.id === categoryId) ? "back" : "front";
@@ -834,7 +839,8 @@ function showPlayContextMenu(event, categoryId, hash, index) {
   const noteVal = escapeHtml(play.cellNote || "");
   menuHtml += `<div class="cs-ctx-section"><label class="cs-ctx-label" for="csCellNote">Cell Note</label>`;
   menuHtml += `<div class="cs-ctx-note-row"><input type="text" id="csCellNote" name="cellNote" class="cs-ctx-note-input" value="${noteVal}" placeholder="Add a note..." maxlength="60" />`;
-  menuHtml += `<button class="cs-ctx-note-save" data-action="saveNote" title="Save note" aria-label="Save cell note">✓</button></div><div class="cs-ctx-helper">Save the note before closing, moving, copying, or editing tags.</div></div>`;
+  menuHtml += `<button class="cs-ctx-note-save" data-action="saveNote" title="Save note" aria-label="Save cell note">✓</button>`;
+  menuHtml += `<button class="cs-ctx-note-clear" data-action="discardNote" title="Discard note changes" aria-label="Discard cell note changes">✕</button></div><div class="cs-ctx-helper">Save or discard note changes before closing, moving, copying, or editing tags.</div></div>`;
 
   menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Custom Formation Tags</span>`;
   menuHtml += `<div class="cs-ctx-helper">${getCallSheetCustomTagValues(play.cellFormationTags).length || 0} tag(s) configured.</div>`;
@@ -880,6 +886,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
       categoryId,
       hash,
       index,
+      menu,
     );
     if (!reopened) return;
     const reopenedNote = reopened.querySelector(".cs-ctx-note-input");
@@ -912,7 +919,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
     if (["editFormationTags", "editBackTags", "swap", "copy"].includes(action)) {
       const noteInput = menu.querySelector(".cs-ctx-note-input");
       if (noteInput && noteInput.value.trim() !== String(p.cellNote || "").trim()) {
-        showToast("Save the cell note before continuing.", { type: "warning" });
+        showToast("Save or discard the cell note before continuing.", { type: "warning" });
         noteInput.focus();
         return;
       }
@@ -983,6 +990,9 @@ function showPlayContextMenu(event, categoryId, hash, index) {
       renderCallSheet();
       if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(val ? "📝 Note saved" : "📝 Note removed");
       reopenMenu({ preserveNote: false });
+    } else if (action === "discardNote") {
+      const input = menu.querySelector(".cs-ctx-note-input");
+      if (input) input.value = p.cellNote || "";
     } else if (action === "editFormationTags") {
       const originalState = JSON.stringify(p);
       showCustomTagEditorModal({
@@ -1151,8 +1161,17 @@ function showPlayContextMenu(event, categoryId, hash, index) {
     });
   });
 
-  showContextMenu(event, menu);
-  return menu;
+  const canDismiss = () => {
+    const input = menu.querySelector(".cs-ctx-note-input");
+    if (!input || input.value.trim() === String(play.cellNote || "").trim()) return true;
+    showToast("Save or discard the cell note before continuing.", { type: "warning" });
+    input.focus({ preventScroll: true });
+    return false;
+  };
+  return showContextMenu(event, menu, ".cs-context-menu", {
+    canDismiss,
+    replaceMenu: replacingMenu,
+  }) ? menu : null;
 }
 
 function openCallSheetCellMenu(button) {

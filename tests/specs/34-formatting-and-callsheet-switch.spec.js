@@ -699,6 +699,60 @@ test("cell actions that close the formatter require an unsaved note to be saved 
   expect(await page.evaluate(() => callSheet["2nd-medium"].right[0].cellNote)).toBeUndefined();
 });
 
+test("dismissing or replacing a cell formatter protects a changed note", async ({ page }, testInfo) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [
+      { play: "Power", cellNote: "Saved note" },
+      { play: "Counter" },
+    ];
+    saveCallSheet();
+    const outside = document.createElement("button");
+    outside.id = "testOutsideCellMenu";
+    outside.textContent = "Outside";
+    outside.style.cssText = "position:fixed;top:0;left:0;z-index:1000000";
+    outside.addEventListener("click", () => { document.body.dataset.testOutsideClicked = "yes"; });
+    document.body.appendChild(outside);
+    showPlayContextMenu({ preventDefault() {}, clientX: 120, clientY: 100 }, "2nd-medium", "left", 0);
+  });
+  const menu = page.locator(".cs-context-menu");
+  const note = menu.locator("#csCellNote");
+  await note.fill("Changed draft");
+  await menu.getByRole("button", { name: "Bold", exact: true }).click();
+  await expect(note).toHaveValue("Changed draft");
+  expect(await page.evaluate(() => {
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    return hasUnsavedCallSheetNoteDraft() && event.defaultPrevented;
+  })).toBe(true);
+  const clickOutside = async () => {
+    const outside = page.locator("#testOutsideCellMenu");
+    if (testInfo.project.use.hasTouch) {
+      const box = await outside.boundingBox();
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    } else {
+      await outside.click();
+    }
+  };
+  await clickOutside();
+  await expect(note).toHaveValue("Changed draft");
+  expect(await page.locator("body").getAttribute("data-test-outside-clicked")).toBeNull();
+  await page.evaluate(() => {
+    showPlayContextMenu({ preventDefault() {}, clientX: 120, clientY: 100 }, "2nd-medium", "left", 1);
+  });
+  await expect(note).toHaveValue("Changed draft");
+  await menu.getByRole("button", { name: "Discard cell note changes" }).click();
+  await expect(note).toHaveValue("Saved note");
+  expect(await page.evaluate(() => hasUnsavedCallSheetNoteDraft())).toBe(false);
+  await clickOutside();
+  await expect(menu).toHaveCount(0);
+  expect(await page.locator("body").getAttribute("data-test-outside-clicked")).toBe("yes");
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left[0].cellNote)).toBe("Saved note");
+});
+
 test("cell formatting controls have usable touch targets", async ({ page }, testInfo) => {
   test.skip(!testInfo.project.use.hasTouch, "Touch-device layout.");
   await goToTab(page, "callsheet");
