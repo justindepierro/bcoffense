@@ -52,7 +52,7 @@ const unverified = steps(order.indexOf("verifyDeployment"));
 await assert.rejects(() => deployRecoveryTest(unverified.handlers), /preflight failed/);
 assert.ok(unverified.calls.includes("deploy"));
 
-assertUpdateChanges(["M", "js/callsheet-index-cards.js", "M", "js/cloud-sync.js", "M", "tests/specs/35-pending-workspace-ledger.spec.js", "M", "sw.js", "M", "index.html"]);
+assertUpdateChanges(["M", "js/callsheet-index-cards.js", "M", "js/cloud-sync.js", "M", "tests/specs/35-pending-workspace-ledger.spec.js", "M", "tests/pending-workspace-ledger-transaction-contract.test.mjs", "M", "sw.js", "M", "index.html"]);
 for (const changes of [[], ["M", "functions/auth/players.js"], ["A", "migrations/0044.sql"],
   ["M", "js/storage.js"], ["M", "js/callsheet-index-cards.js", "M", "css/layout.css"],
   ["D", "js/callsheet-index-cards.js"], ["M"]]) {

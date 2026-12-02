@@ -38,6 +38,7 @@ const UPDATE_FILES = new Set([
   "sw.js",
   "tests/specs/35-pending-workspace-ledger.spec.js",
   "tests/specs/36-callsheet-save-safety.spec.js",
+  "tests/pending-workspace-ledger-transaction-contract.test.mjs",
   "scripts/recovery-test-deploy.mjs",
   "tests/recovery-test-deploy.test.mjs",
   "CLOUDFLARE_AUTH.md",
