@@ -1231,6 +1231,22 @@
     font-size: 5.9px;
   }
 
+  .cs-print-wrap-calls .print-play {
+    white-space: normal;
+  }
+  .cs-print-wrap-calls .print-play-text {
+    box-sizing: border-box;
+    width: auto;
+    padding-left: 1em;
+    text-indent: -1em;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    transform: none;
+  }
+  .cs-print-wrap-calls .print-play .cs-line-call {
+    white-space: normal;
+  }
+
   @page {
     margin: 0.16in;
   }

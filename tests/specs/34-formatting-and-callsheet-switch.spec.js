@@ -457,6 +457,191 @@ test("Call Sheet preview uses the same call text sizing as print", async ({ page
   expect(preview).toEqual(printed);
 });
 
+test("Call Sheet print offers persistent indented wrapping and warns about compact clipping", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => { void printCallSheet(); });
+  const modal = page.locator(".cs-print-modal-overlay");
+  await expect(modal.locator("#csPrintCallLayout")).toHaveValue("compact");
+  await expect(modal.locator("#csPrintPreviewSummary")).toContainText("cut off long calls");
+  await modal.locator("#csPrintCallLayout").selectOption("wrap");
+  await expect(modal.locator("#csPrintPreviewSummary")).toContainText("increase page count");
+  await modal.locator("#csPrintPreview").click();
+  const preview = page.locator(".cs-print-preview-overlay");
+  await expect(preview.locator(".cs-print-wrap-calls").first()).toBeVisible();
+  await expect(preview.locator(".cs-print-preview-meta")).toContainText("increase page count");
+  await page.evaluate(() => {
+    window.print = () => {
+      document.body.dataset.testWrappedPrint = String(Boolean(document.querySelector("#callSheetPrintContent .cs-print-wrap-calls")));
+      window.dispatchEvent(new Event("afterprint"));
+    };
+  });
+  await preview.locator('[data-cs-preview-action="print"]').click();
+  await expect(page.locator("body")).toHaveAttribute("data-test-wrapped-print", "true");
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => { void printCallSheet(); });
+  await expect(page.locator("#csPrintCallLayout")).toHaveValue("wrap");
+  await page.locator("#csPrintCallLayout").selectOption("compact");
+  await page.evaluate(() => {
+    window.print = () => {
+      document.body.dataset.testCompactPrint = String(!document.querySelector("#callSheetPrintContent .cs-print-wrap-calls"));
+      window.dispatchEvent(new Event("afterprint"));
+    };
+  });
+  await page.locator("#csPrintConfirm").click();
+  await expect(page.locator("body")).toHaveAttribute("data-test-compact-print", "true");
+  expect(await page.evaluate(() => normalizeCallSheetPrintOptions({}).callLayout)).toBe("compact");
+});
+
+test("wrapped print calls indent continuation lines and align opposite hashes", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.setViewportSize({ width: 785, height: 1055 });
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [
+      { play: "Counter Trey with an exceptionally long descriptive offensive call that needs multiple lines", lineCall: "MIKEIDENTIFICATIONWITHANEXCEPTIONALLYLONGUNBROKENLINECALL" },
+      { play: "Next Left" },
+    ];
+    callSheet["2nd-medium"].right = [{ _blank: true }, { play: "Next Right" }];
+    const options = { ...getCallSheetDisplayOptions(), showLineCall: true };
+    const root = document.getElementById("callSheetPrint");
+    const content = document.getElementById("callSheetPrintContent");
+    content.innerHTML = [2, 3, 4].map((columns) => renderCallSheetPrintPage("front", {
+      columns, orientClass: "print-portrait", colsClass: `print-cs-cols-${columns}`, printOptions: options,
+      printJob: { columns, callLayout: "wrap" },
+    })).join("");
+    root.classList.remove("hidden");
+    document.body.dataset.printMode = "callsheet";
+  });
+  await page.emulateMedia({ media: "print" });
+  const layouts = await page.evaluate(() => [...document.querySelectorAll("#callSheetPrintContent .cs-print-page")].map((sheet) => {
+    const text = [...sheet.querySelectorAll(".print-play-text")].find((item) => item.textContent.includes("exceptionally long"));
+    const range = document.createRange();
+    range.selectNodeContents(text.firstChild);
+    const lines = [...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => ({ left: rect.left, top: rect.top }));
+    const category = text.closest(".print-category");
+    const columns = category.querySelectorAll(".print-hash-column");
+    const left = columns[0].querySelectorAll(".print-play")[1].getBoundingClientRect();
+    const right = columns[1].querySelectorAll(".print-play")[1].getBoundingClientRect();
+    return {
+      lines, fontSize: parseFloat(getComputedStyle(text).fontSize),
+      clientWidth: text.clientWidth, scrollWidth: text.scrollWidth,
+      leftTop: left.top, rightTop: right.top,
+      lineCallFont: parseFloat(getComputedStyle(text.querySelector(".cs-line-call")).fontSize),
+    };
+  }));
+  for (const layout of layouts) {
+    expect(layout.lines.length).toBeGreaterThan(1);
+    expect(layout.lines[1].left - layout.lines[0].left).toBeGreaterThan(layout.fontSize * 0.8);
+    expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth + 1);
+    expect(Math.abs(layout.leftTop - layout.rightTop)).toBeLessThan(1);
+    expect(layout.lineCallFont / layout.fontSize).toBeCloseTo(0.76, 2);
+  }
+});
+
+test("printed Call Sheet line calls match preview size", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    const markup = renderPrintPlay({ play: "Power", lineCall: "Mike" }, { ...getCallSheetDisplayOptions(), showLineCall: true }, {});
+    for (const [id, className] of [["line-preview", "cs-print-preview-pages"], ["line-print", ""]]) {
+      const host = document.createElement("div");
+      host.id = id;
+      host.className = className;
+      host.innerHTML = `<section class="cs-print-page print-portrait print-cs-cols-3">${markup}</section>`;
+      document.body.appendChild(host);
+    }
+  });
+  const sizes = (id) => page.evaluate((hostId) => {
+    const host = document.getElementById(hostId);
+    return {
+      call: parseFloat(getComputedStyle(host.querySelector(".print-play")).fontSize),
+      line: parseFloat(getComputedStyle(host.querySelector(".cs-line-call")).fontSize),
+    };
+  }, id);
+  const preview = await sizes("line-preview");
+  await page.emulateMedia({ media: "print" });
+  const printed = await sizes("line-print");
+  expect(printed.line).toBeCloseTo(preview.line, 2);
+  expect(printed.line / printed.call).toBeCloseTo(0.76, 2);
+});
+
+test("Index Card line-call size stays proportional in preview and print", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    document.getElementById("callsheetShowLineCall").checked = true;
+    callSheet["2nd-medium"].left = [{ play: "Power", lineCall: "Mike" }];
+    const card = _csNewCard("Line Calls");
+    card.front = [{ id: "bucket", label: "Calls", categoryId: "2nd-medium", hash: "left", printColumn: "left" }];
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    const preview = document.createElement("div");
+    preview.id = "testIndexLinePreview";
+    preview.className = "cs-index-print-preview-pages";
+    preview.innerHTML = _csCardMarkup(card, "front", false, true);
+    document.body.appendChild(preview);
+    const root = document.createElement("div");
+    root.id = "csIndexCardPrintRoot";
+    root.innerHTML = renderCallSheetIndexCardPrintPages({ cards: "current", sides: "front", copies: 1 });
+    document.body.appendChild(root);
+  });
+  const sizes = (id) => page.evaluate((hostId) => {
+    const host = document.getElementById(hostId);
+    const line = host.querySelector(".cs-line-call");
+    return {
+      call: parseFloat(getComputedStyle(line.closest("li")).fontSize),
+      line: parseFloat(getComputedStyle(line).fontSize),
+    };
+  }, id);
+  const preview = await sizes("testIndexLinePreview");
+  await page.evaluate(() => document.body.classList.add("cs-index-printing"));
+  await page.emulateMedia({ media: "print" });
+  const printed = await sizes("csIndexCardPrintRoot");
+  expect(printed.line).toBeCloseTo(preview.line, 2);
+  expect(printed.line / printed.call).toBeCloseTo(0.82, 2);
+});
+
+test("desktop WebKit preserves wrapped print indentation and line-call proportions", async ({ playwright }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop" || process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local desktop WebKit regression.");
+  const browser = await playwright.webkit.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 785, height: 1055 } });
+    await login(page, { role: "coach", username: "coach" });
+    await dismissFirstUse(page);
+    await goToTab(page, "callsheet");
+    await page.evaluate(() => {
+      callSheet["2nd-medium"].left = [{
+        play: "Counter Trey with an exceptionally long descriptive offensive call that needs multiple lines",
+        lineCall: "Mike identification",
+      }];
+      const options = { ...getCallSheetDisplayOptions(), showLineCall: true };
+      document.getElementById("callSheetPrintContent").innerHTML = renderCallSheetPrintPage("front", {
+        columns: 3, orientClass: "print-portrait", colsClass: "print-cs-cols-3", printOptions: options,
+        printJob: { columns: 3, callLayout: "wrap" },
+      });
+      document.getElementById("callSheetPrint").classList.remove("hidden");
+      document.body.dataset.printMode = "callsheet";
+    });
+    await page.emulateMedia({ media: "print" });
+    const geometry = await page.evaluate(() => {
+      const text = [...document.querySelectorAll("#callSheetPrintContent .print-play-text")].find((item) => item.textContent.includes("exceptionally long"));
+      const range = document.createRange();
+      range.selectNodeContents(text.firstChild);
+      const lines = [...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => rect.left);
+      return {
+        lines, fontSize: parseFloat(getComputedStyle(text).fontSize),
+        lineFont: parseFloat(getComputedStyle(text.querySelector(".cs-line-call")).fontSize),
+        clientWidth: text.clientWidth, scrollWidth: text.scrollWidth,
+      };
+    });
+    expect(geometry.lines.length).toBeGreaterThan(1);
+    expect(geometry.lines[1] - geometry.lines[0]).toBeGreaterThan(geometry.fontSize * 0.8);
+    expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
+    expect(geometry.lineFont / geometry.fontSize).toBeCloseTo(0.76, 2);
+  } finally {
+    await browser.close();
+  }
+});
+
 test("a print failure after preparation restores the sheet and reports the error", async ({ page }) => {
   await goToTab(page, "callsheet");
   await page.evaluate(() => {

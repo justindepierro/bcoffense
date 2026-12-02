@@ -30,6 +30,7 @@ const CS_PRINT_DEFAULTS = {
   pages: "both",             // "both" | "all" | "current" | "front" | "back" | "personnel"
   columns: 3,                // 2 | 3 | 4
   margin: "normal",          // "tight" | "normal" | "wide"
+  callLayout: "compact",     // "compact" | "wrap"
 };
 
 /* A print job has its own authority. Screen layout state can inform the
@@ -42,6 +43,7 @@ function normalizeCallSheetPrintOptions(opts = {}) {
     pages: _csNormalizePrintPages(raw.pages),
     columns: [2, 3, 4].includes(Number(raw.columns)) ? Number(raw.columns) : CS_PRINT_DEFAULTS.columns,
     margin: ["tight", "normal", "wide"].includes(raw.margin) ? raw.margin : CS_PRINT_DEFAULTS.margin,
+    callLayout: raw.callLayout === "wrap" ? "wrap" : "compact",
   };
 }
 
@@ -64,6 +66,7 @@ function _csApplyPrintSmartDefaults() {
     pages: "both",
     columns: 2,
     margin: "normal",
+    callLayout: "compact",
   });
 }
 
@@ -120,8 +123,14 @@ function _csDescribePrintSelection(opts = {}) {
   return {
     pages,
     title: pageLabel,
-    detail: `${paper} ${orientation} · ${columns} columns · ${margin}`,
+    detail: `${paper} ${orientation} · ${columns} columns · ${margin} · ${printJob.callLayout === "wrap" ? "wrapped calls" : "compact calls"}`,
   };
+}
+
+function _csPrintLayoutWarning(printJob) {
+  return printJob.callLayout === "wrap"
+    ? "Wrapped calls can increase page count. Check the browser print preview, especially before two-sided printing."
+    : "Compact printing can cut off long calls. Choose Wrap calls to print the full call.";
 }
 
 async function openCallSheetPrintModal() {
@@ -179,6 +188,13 @@ async function openCallSheetPrintModal() {
                 <option value="wide" ${o.margin === "wide" ? "selected" : ""}>Wide</option>
               </select>
             </div>
+            <div class="gp-print-row">
+              <label for="csPrintCallLayout">Call layout</label>
+              <select id="csPrintCallLayout" name="callLayout">
+                <option value="compact" ${o.callLayout === "compact" ? "selected" : ""}>Compact (one line)</option>
+                <option value="wrap" ${o.callLayout === "wrap" ? "selected" : ""}>Wrap calls (indented)</option>
+              </select>
+            </div>
             <p class="cs-print-hint" style="margin:10px 0 0;font-size:12px;color:var(--color-text-muted);">
               💡 <strong>Front + Back</strong> prints two pages in order. Choose the three-page option when you also want the Personnel reference sheet.
             </p>
@@ -231,6 +247,7 @@ async function openCallSheetPrintModal() {
         pages: overlay.querySelector("#csPrintPages").value,
         columns: parseInt(overlay.querySelector("#csPrintColumns").value, 10) || 3,
         margin: overlay.querySelector("#csPrintMargin").value,
+        callLayout: overlay.querySelector("#csPrintCallLayout").value,
       });
       close(opts);
     });
@@ -240,6 +257,7 @@ async function openCallSheetPrintModal() {
       pages: overlay.querySelector("#csPrintPages")?.value || o.pages,
       columns: parseInt(overlay.querySelector("#csPrintColumns")?.value, 10) || o.columns,
       margin: overlay.querySelector("#csPrintMargin")?.value || o.margin,
+      callLayout: overlay.querySelector("#csPrintCallLayout")?.value || o.callLayout,
     });
     overlay.querySelector("#csPrintPreview").addEventListener("click", () => {
       const previewJob = setCallSheetPrintOptions(readModalOptions());
@@ -254,16 +272,18 @@ async function openCallSheetPrintModal() {
       }, 50);
     });
     const updateSummary = () => {
-      const summary = _csDescribePrintSelection(readModalOptions());
+      const printJob = normalizeCallSheetPrintOptions(readModalOptions());
+      const summary = _csDescribePrintSelection(printJob);
       const target = overlay.querySelector("#csPrintPreviewSummary");
       if (!target) return;
       target.innerHTML = `
         <strong>${escapeHtml(summary.title)}</strong>
         <span>${escapeHtml(summary.detail)}</span>
+        ${summary.pages !== "personnel" ? `<small>${escapeHtml(_csPrintLayoutWarning(printJob))}</small>` : ""}
         ${summary.pages === "both" ? "<small>Set the browser print dialog to two-sided if you want one laminated sheet.</small>" : ""}
       `;
     };
-    overlay.querySelectorAll("#csPrintPaper, #csPrintOrientation, #csPrintPages, #csPrintColumns, #csPrintMargin").forEach((select) => {
+    overlay.querySelectorAll("#csPrintPaper, #csPrintOrientation, #csPrintPages, #csPrintColumns, #csPrintMargin, #csPrintCallLayout").forEach((select) => {
       select.addEventListener("change", updateSummary);
     });
     updateSummary();
@@ -305,6 +325,7 @@ function openCallSheetPrintPreview(opts = {}) {
       <div class="cs-print-preview-meta">
         <strong>${escapeHtml(summary.title)}</strong>
         <span>${escapeHtml(summary.detail)}</span>
+        ${summary.pages !== "personnel" ? `<span>${escapeHtml(_csPrintLayoutWarning(printJob))}</span>` : ""}
       </div>
       <div class="cs-print-preview-pages" data-cs-preview-orientation="${orientation}" data-cs-preview-paper="${printJob.paperSize}">
         ${pagesHtml}
@@ -445,7 +466,8 @@ function renderCallSheetPrintPage(page, opts) {
   const fontKey = typeof getCallSheetFontKey === "function"
     ? getCallSheetFontKey(opts.printOptions?.font)
     : "standard";
-  let html = `<section class="cs-print-page ${opts.orientClass} ${opts.colsClass}" data-cs-print-page="${safePage}" data-callsheet-font="${fontKey}">`;
+  const wrapClass = normalizeCallSheetPrintOptions(opts.printJob).callLayout === "wrap" ? " cs-print-wrap-calls" : "";
+  let html = `<section class="cs-print-page ${opts.orientClass} ${opts.colsClass}${wrapClass}" data-cs-print-page="${safePage}" data-callsheet-font="${fontKey}">`;
 
   html += '<div class="print-callsheet-grid">';
 

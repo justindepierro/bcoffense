@@ -245,6 +245,18 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
   transform-origin: left center;
   width: 106.4%;
 }
+.cs-print-preview-pages .print-play .cs-line-call { font-size: 0.76em; opacity: 0.85; }
+.cs-print-preview-pages .cs-print-wrap-calls .print-play { white-space: normal; }
+.cs-print-preview-pages .cs-print-wrap-calls .print-play-text {
+  box-sizing: border-box;
+  width: auto;
+  padding-left: 1em;
+  text-indent: -1em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transform: none;
+}
+.cs-print-preview-pages .cs-print-wrap-calls .print-play .cs-line-call { white-space: normal; }
 .cs-print-preview-pages .print-inline-code {
   display: inline-block;
   margin-right: 2px;
@@ -270,6 +282,7 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
 .cs-print-preview-pages .print-cs-cols-2 .print-play--dense { font-size: 8.8px; }
 .cs-print-preview-pages .print-cs-cols-2 .print-play--micro { font-size: 8.2px; }
 .cs-print-preview-pages .print-cs-cols-2 .print-play-text { transform: scaleX(0.97); width: 103.1%; }
+.cs-print-preview-pages .cs-print-wrap-calls.print-cs-cols-2 .print-play-text { transform: none; width: auto; }
 .cs-print-preview-pages .print-cs-cols-2.print-landscape .print-category-header { font-size: 12.5px; }
 .cs-print-preview-pages .print-cs-cols-2.print-landscape .print-play { font-size: 11px; }
 .cs-print-preview-pages .print-cs-cols-4 .print-category-header { font-size: 7.6px; }

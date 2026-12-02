@@ -15,6 +15,7 @@ the renderer. It guarantees these values:
 - pages: both, all, current, front, back, or personnel
 - columns: 2, 3, or 4
 - margin: tight, normal, or wide
+- calls: compact one-line calls or wrapped calls with indented continuation lines
 
 `_csRunPrint()` creates that job once and passes it into each rendered page,
 category, and play. Density decisions therefore use the actual selected paper
@@ -26,6 +27,9 @@ Print action passes the exact previewed job to `_csRunPrint()`.
 The preview page uses the selected paper's proportions in either orientation.
 Call text uses the same font and density sizing as the print stylesheet;
 preview dimensions are responsive and are not an exact paper-scale proof.
+Compact calls can be clipped; both the print dialog and preview warn about
+this. Wrapped calls can increase the page count, so check the browser print
+preview before printing, especially for two-sided jobs.
 
 ## Boundaries
 
