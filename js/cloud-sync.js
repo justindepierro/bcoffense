@@ -1429,7 +1429,7 @@
     // the startup cloud pull runs. Those values must not make the device look
     // like it contains a competing workspace.
     try {
-      const playbook = await storageManager.getPlaybook();
+      const playbook = await storageManager.getPlaybook({ requireReliableRead: true });
       if (Array.isArray(playbook) && playbook.length > 0) return true;
 
       const savedCollectionKeys = [
@@ -1457,7 +1457,7 @@
       // Preserve the recovery safeguard if this browser cannot reliably read
       // its existing local workspace.
       console.warn("Could not inspect local workspace before cloud auto-pull:", err);
-      return true;
+      throw err;
     }
   }
 
@@ -1468,7 +1468,7 @@
     // football workspace. Only authored/operational content deserves the
     // conservative "do not overwrite" path.
     try {
-      const playbook = await storageManager.getPlaybook();
+      const playbook = await storageManager.getPlaybook({ requireReliableRead: true });
       if (Array.isArray(playbook) && playbook.length > 0) return true;
 
       const authoredKeys = [
@@ -1490,7 +1490,7 @@
     } catch (err) {
       // If we cannot inspect existing authoring data safely, preserve it.
       console.warn("Could not inspect local coach content before cloud auto-pull:", err);
-      return true;
+      throw err;
     }
   }
 

@@ -42,6 +42,36 @@ test.describe("workspace publish coordination", () => {
         wait: waitForPendingWorkspaceSyncLedger,
         error: getPendingWorkspaceSyncLedgerError,
       };
+      window.testWorkspaceReadFailure = async (mode, revision, failureAt) => {
+        fetchCanonicalWorkspace = async () => ({
+          revision: "remote", summary: { exportDate: "" }, updatedAt: "", size: 0,
+          seasonOrigin: { teamId: window.user.teamId, seasonId: null },
+        });
+        getCloudSyncSettings = () => ({
+          workspaceTeamId: window.user.teamId,
+          workspaceSeasonOrigin: { teamId: window.user.teamId, seasonId: null },
+          lastWorkspaceRevision: revision,
+        });
+        saveCloudSyncSettingsObject = () => {};
+        _cloudNeedsSeasonScope = () => false;
+        hasLocalTeamEditInProgress = () => false;
+        hydratePendingWorkspaceSyncIntent = async () => null;
+        let restores = 0;
+        restoreCloudBackup = async () => { restores++; return true; };
+        const read = window._idbGetPlaybook;
+        let reads = 0;
+        window._idbGetPlaybook = () => ++reads === failureAt
+          ? Promise.reject(new Error("simulated playbook read failure"))
+          : read();
+        try {
+          const result = mode === "startup"
+            ? await autoPullLatestCloudBackup()
+            : await refreshTeamWorkspaceOnForeground({ force: true });
+          return { result, restores, reads };
+        } finally {
+          window._idbGetPlaybook = read;
+        }
+      };
       ${anchor}
     `);
     await page.goto("/offline.html");
@@ -72,6 +102,48 @@ test.describe("workspace publish coordination", () => {
       }));
       await workspaceTabCoordinator.startWorkspaceTabLease();
     });
+  });
+
+  for (const scenario of [
+    { mode: "startup", revision: "remote", failureAt: 1 },
+    { mode: "startup", revision: "remote", failureAt: 2 },
+    { mode: "startup", revision: "previous", failureAt: 1 },
+    { mode: "foreground", revision: "previous", failureAt: 1 },
+  ]) {
+    test(`unreadable playbook blocks ${scenario.mode} restore at read ${scenario.failureAt} (${scenario.revision})`, async ({ page }) => {
+      await page.evaluate(() => _idbSetPlaybook([{ id: "local", play: "Keep me" }]));
+      const result = await page.evaluate((input) => window.testWorkspaceReadFailure(input.mode, input.revision, input.failureAt), scenario);
+      expect(result.restores).toBe(0);
+      expect(result.reads).toBe(scenario.failureAt);
+      expect(result.result).toBe(scenario.mode === "startup" ? false : null);
+      expect(await page.evaluate(() => _idbGetPlaybook())).toEqual([{ id: "local", play: "Keep me" }]);
+      if (scenario.mode === "startup") {
+        expect(await page.evaluate(() => window.messages)).toContain("Team workspace update failed: simulated playbook read failure");
+      }
+    });
+  }
+
+  test("a reliable empty playbook still permits startup restore", async ({ page }) => {
+    await page.evaluate(() => _idbSetPlaybook([]));
+    const result = await page.evaluate(() => window.testWorkspaceReadFailure("startup", "remote", 0));
+    expect(result.restores).toBe(1);
+    expect(result.result).toBe(true);
+  });
+
+  test("a reliable existing playbook at the current revision is not replaced", async ({ page }) => {
+    await page.evaluate(() => _idbSetPlaybook([{ id: "local", play: "Keep me" }]));
+    const result = await page.evaluate(() => window.testWorkspaceReadFailure("startup", "remote", 0));
+    expect(result.restores).toBe(0);
+    expect(result.result).toBe(false);
+  });
+
+  test("startup can retry after the playbook becomes readable", async ({ page }) => {
+    await page.evaluate(() => _idbSetPlaybook([]));
+    const first = await page.evaluate(() => window.testWorkspaceReadFailure("startup", "remote", 1));
+    const retry = await page.evaluate(() => window.testWorkspaceReadFailure("startup", "remote", 0));
+    expect(first.restores).toBe(0);
+    expect(retry.restores).toBe(1);
+    expect(retry.result).toBe(true);
   });
 
   test("manual publish holds the gate until its journal is acknowledged", async ({ page }) => {
