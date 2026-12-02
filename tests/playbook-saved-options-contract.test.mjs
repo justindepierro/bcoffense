@@ -30,6 +30,9 @@ const context = vm.createContext({
   activeTypeChips: new Set(),
   activePersonnelChips: new Set(),
   activePictureChips: new Set(),
+  playbookMediaFilters: new Set(),
+  playerPlaybookStudyFilters: new Set(),
+  getStablePlaySourceId: (play) => play.id || "",
   document: { getElementById: (id) => id === "pbSortPresetSelect" ? dropdown : null },
   _pbPlaybookWriteSession: () => session,
   showPrompt: async () => promptAction(),
@@ -100,3 +103,144 @@ await context.pbDeleteSortPreset();
 assert.equal(data.presets.Existing, undefined);
 assert.match(messages.at(-1).message, /deleted/);
 console.log("Playbook saved-option contracts passed.");
+
+const fields = Object.fromEntries(
+  ["pbGamePlanFilter", "pbJvFilter", "pbScoutFilter", "pbInWeekFilter", "pbUnusedFilter"]
+    .map((id) => [id, { checked: false }]),
+);
+const transferMessages = [];
+const first = { id: "a", formation: "Trips", play: "Mesh", type: "Pass", personnel: "11" };
+const second = { id: "b", formation: "Trips", play: "Mesh", type: "Pass", personnel: "12" };
+let transferSession = "coach";
+let transferConfirm = () => true;
+let periodPicker = () => 0;
+let sheetSave = true;
+const transferContext = vm.createContext({
+  STORAGE_KEYS: { PLAY_COLLECTIONS: "collections" },
+  storageManager: {
+    get: () => structuredClone(data.collections),
+    set: (_, value) => { data.collections = structuredClone(value); return true; },
+  },
+  plays: [first, second],
+  filteredPlays: [first],
+  script: [{ isSeparator: true, id: "period" }],
+  callSheet: { category: { left: [], right: [] } },
+  CALLSHEET_CATEGORIES: [{ id: "category" }],
+  activeTypeChips: new Set(),
+  activePersonnelChips: new Set(),
+  activePictureChips: new Set(),
+  playbookMediaFilters: new Set(["hasClips"]),
+  playerPlaybookStudyFilters: new Set(["notes"]),
+  document: {
+    getElementById: (id) => fields[id] || null,
+    querySelectorAll: () => [],
+  },
+  _pbPlaybookWriteSession: () => transferSession,
+  getStablePlaySourceId: (play) => play.id || "",
+  showPrompt: async () => "Filtered",
+  showConfirm: async () => transferConfirm(),
+  showToast: (message, options) => transferMessages.push({ message, options }),
+  buildFilterChips() {},
+  filterPlays() {},
+  _setVal() {},
+  updateCollectionsBadge() {},
+  renderCollectionsPanel() {},
+  ensureFirstPeriod() {},
+  pickTargetPeriodForAdd: async () => periodPicker(),
+  saveScriptState() {},
+  createScriptPlayFromPlaybook: (play) => ({ ...play }),
+  insertPlaysIntoPeriod(index, additions) {
+    transferContext.script.splice(index + 1, 0, ...additions);
+    return additions.map((_, i) => index + 1 + i);
+  },
+  renderScriptSoon() {},
+  findMatchingCategories: () => ["category"],
+  saveCallSheet: () => sheetSave,
+  hasUnsavedCallSheetWrites: () => !sheetSave,
+  scheduleRenderCallSheet() {},
+  console,
+});
+vm.runInContext(collectionsSource, transferContext);
+fields.pbGamePlanFilter.checked = true;
+fields.pbUnusedFilter.checked = true;
+data.collections = [];
+await transferContext.savePlayCollection();
+assert.equal(data.collections[0].filterState.gamePlanOnly, true);
+assert.equal(data.collections[0].filterState.unusedOnly, true);
+assert.deepEqual(data.collections[0].filterState.mediaFilters, ["hasClips"]);
+assert.deepEqual(data.collections[0].filterState.studyFilters, ["notes"]);
+fields.pbGamePlanFilter.checked = false;
+fields.pbUnusedFilter.checked = false;
+transferContext.playbookMediaFilters.clear();
+transferContext.playerPlaybookStudyFilters.clear();
+transferContext.loadCollection(0);
+assert.equal(fields.pbGamePlanFilter.checked, true);
+assert.equal(fields.pbUnusedFilter.checked, true);
+assert.equal(transferContext.playbookMediaFilters.has("hasClips"), true);
+assert.equal(transferContext.playerPlaybookStudyFilters.has("notes"), true);
+assert.deepEqual(Array.from(transferContext._resolveCollectionPlays(data.collections[0])), [first]);
+first.formation = "Renamed";
+assert.deepEqual(Array.from(transferContext._resolveCollectionPlays(data.collections[0])), [first]);
+assert.deepEqual(
+  Array.from(transferContext._resolveCollectionPlays({ playKeys: [{ formation: "Trips", play: "Mesh", type: "Pass", personnel: "12" }] })),
+  [second],
+);
+
+transferConfirm = () => { transferSession = "other"; return true; };
+await transferContext.sendCollectionToScript(0);
+assert.equal(transferContext.script.length, 1);
+assert.match(transferMessages.at(-1).message, /changed/i);
+transferSession = "coach";
+transferConfirm = () => true;
+await transferContext.sendCollectionToScript(0);
+assert.equal(transferContext.script[1].id, "a");
+transferContext.script.splice(1);
+periodPicker = () => { transferContext.script[0].label = "Changed"; return 0; };
+await transferContext.sendFilteredToScript();
+assert.equal(transferContext.script.length, 1);
+assert.match(transferMessages.at(-1).message, /changed/i);
+periodPicker = () => 0;
+await transferContext.sendFilteredToScript();
+assert.equal(transferContext.script[1].id, "a");
+sheetSave = false;
+const messagesBeforeSheet = transferMessages.length;
+await transferContext.sendFilteredToCallSheet();
+assert.equal(transferContext.callSheet.category.left.length, 1);
+assert.equal(transferMessages.length, messagesBeforeSheet);
+sheetSave = true;
+transferConfirm = () => {
+  transferContext.callSheet.category.right.push({ play: "Other" });
+  return true;
+};
+await transferContext.sendFilteredToCallSheet();
+assert.equal(transferContext.callSheet.category.left.length, 1);
+assert.match(transferMessages.at(-1).message, /changed/i);
+console.log("Playbook collection transfer contracts passed.");
+
+const stateSource = await readFile(new URL("../js/playbook-state.js", import.meta.url), "utf8");
+let viewReadFails = true;
+let viewWriteFails = false;
+const stateMessages = [];
+const stateContext = vm.createContext({
+  document: { getElementById: () => null },
+  currentSortColumn: null, currentSortDirection: "asc",
+  secondarySortColumn: null, secondarySortDirection: "asc",
+  STORAGE_KEYS: { PLAYBOOK_STATE: "view" },
+  storageManager: {
+    get() { if (viewReadFails) throw new Error("unreadable"); return {}; },
+    set() { return !viewWriteFails; },
+  },
+  showToast: (message) => stateMessages.push(message),
+  console: { error() {} },
+});
+vm.runInContext(stateSource, stateContext);
+assert.equal(stateContext.savePlaybookState(), false);
+assert.match(stateMessages.at(-1), /could not be saved/i);
+stateContext.savePlaybookState();
+assert.equal(stateMessages.length, 1);
+viewReadFails = false;
+assert.equal(stateContext.savePlaybookState(), true);
+viewWriteFails = true;
+assert.equal(stateContext.savePlaybookState(), false);
+assert.equal(stateMessages.length, 2);
+console.log("Playbook view save failure contracts passed.");

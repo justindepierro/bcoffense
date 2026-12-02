@@ -32,6 +32,7 @@ async function savePlayCollection() {
     const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [], { throwOnError: true });
     const filterState = _captureFilterState();
     const playKeys = filteredPlays.map((play) => ({
+      sourceId: getStablePlaySourceId(play),
       formation: play.formation || "",
       play: play.play || "",
       type: play.type || "",
@@ -66,6 +67,13 @@ function _captureFilterState() {
     activeTypes: [...activeTypeChips],
     activePersonnel: [...activePersonnelChips],
     activePictures: [...activePictureChips],
+    mediaFilters: [...playbookMediaFilters],
+    studyFilters: [...playerPlaybookStudyFilters],
+    gamePlanOnly: document.getElementById("pbGamePlanFilter")?.checked || false,
+    jvOnly: document.getElementById("pbJvFilter")?.checked || false,
+    scoutOnly: document.getElementById("pbScoutFilter")?.checked || false,
+    inWeekOnly: document.getElementById("pbInWeekFilter")?.checked || false,
+    unusedOnly: document.getElementById("pbUnusedFilter")?.checked || false,
     filterFormation: document.getElementById("filterFormation")?.value || "",
     filterBasePlay: document.getElementById("filterBasePlay")?.value || "",
     filterBack: document.getElementById("pbFilterBack")?.value || "",
@@ -75,6 +83,26 @@ function _captureFilterState() {
     filterTempo: document.getElementById("pbFilterTempo")?.value || "",
     searchPlay: document.getElementById("searchPlay")?.value || "",
   };
+}
+
+function _pbRestoreCollectionExtraFilters(state) {
+  playbookMediaFilters.clear();
+  (state.mediaFilters || []).forEach((value) => playbookMediaFilters.add(value));
+  playerPlaybookStudyFilters.clear();
+  (state.studyFilters || []).forEach((value) => playerPlaybookStudyFilters.add(value));
+  [
+    ["pbGamePlanFilter", "gamePlanOnly"],
+    ["pbJvFilter", "jvOnly"],
+    ["pbScoutFilter", "scoutOnly"],
+    ["pbInWeekFilter", "inWeekOnly"],
+    ["pbUnusedFilter", "unusedOnly"],
+  ].forEach(([id, key]) => {
+    const input = document.getElementById(id);
+    if (input) input.checked = !!state[key];
+  });
+  document.querySelectorAll("[data-pb-media-filter]").forEach((button) => {
+    button.classList.toggle("active", playbookMediaFilters.has(button.dataset.pbMediaFilter));
+  });
 }
 
 function loadCollection(index) {
@@ -87,6 +115,7 @@ function loadCollection(index) {
     activeTypeChips = new Set(state.activeTypes || []);
     activePersonnelChips = new Set(state.activePersonnel || []);
     activePictureChips = new Set(state.activePictures || []);
+    _pbRestoreCollectionExtraFilters(state);
     buildFilterChips();
 
     _setVal("filterFormation", state.filterFormation || "");
@@ -117,7 +146,7 @@ function loadCollection(index) {
     _loadCollectionByKeys(coll);
   }
 
-  showToast(`Loaded "${coll.name}" (${coll.count} plays)`);
+  showToast(`Loaded "${coll.name}" (${filteredPlays.length} plays)`);
 }
 
 function _loadCollectionByKeys(coll) {
@@ -125,6 +154,7 @@ function _loadCollectionByKeys(coll) {
   activeTypeChips.clear();
   activePersonnelChips.clear();
   activePictureChips.clear();
+  _pbRestoreCollectionExtraFilters({});
   buildFilterChips();
   [
     "filterFormation",
@@ -136,11 +166,7 @@ function _loadCollectionByKeys(coll) {
     "searchPlay",
   ].forEach((id) => _setVal(id, ""));
 
-  filteredPlays = plays.filter((play) =>
-    coll.playKeys.some(
-      (key) => key.formation === play.formation && key.play === play.play,
-    ),
-  );
+  filteredPlays = _resolveCollectionPlays(coll);
   selectedRowIndex = selectedPlay ? filteredPlays.indexOf(selectedPlay) : -1;
   applyCurrentSort();
   renderPlaybook();
@@ -194,11 +220,19 @@ async function sendCollectionToScript(index) {
     return;
   }
 
+  const transfer = _pbCollectionTransferSnapshot(matchedPlays, index, coll);
+  const scriptRef = script;
+  const scriptState = JSON.stringify(script);
   const ok = await showConfirm(
     `Add ${matchedPlays.length} plays from "${coll.name}" to the practice script?`,
     { title: "Send to Script", icon: "📋", confirmText: "Add All" },
   );
   if (!ok) return;
+  if (!_pbCollectionTransferIsCurrent(transfer) || script !== scriptRef ||
+      JSON.stringify(script) !== scriptState) {
+    showToast("The playbook, collection, script, or session changed. Review them before adding plays.", { type: "warning", duration: 7000 });
+    return;
+  }
 
   _addPlaysToScript(matchedPlays);
   showToast(`Added ${matchedPlays.length} plays to script`, {
@@ -219,22 +253,60 @@ async function sendCollectionToCallSheet(index) {
     return;
   }
 
+  const transfer = _pbCollectionTransferSnapshot(matchedPlays, index, coll);
+  const sheetRef = callSheet;
+  const sheetState = JSON.stringify(callSheet);
   const ok = await showConfirm(
     `Auto-place ${matchedPlays.length} plays from "${coll.name}" onto the call sheet based on their preferred fields?\n\nExisting call sheet plays will NOT be removed.`,
     { title: "Send to Call Sheet", icon: "📊", confirmText: "Place Plays" },
   );
   if (!ok) return;
+  if (!_pbCollectionTransferIsCurrent(transfer) || callSheet !== sheetRef ||
+      JSON.stringify(callSheet) !== sheetState) {
+    showToast("The playbook, collection, call sheet, or session changed. Review them before placing plays.", { type: "warning", duration: 7000 });
+    return;
+  }
 
   const placed = _addPlaysToCallSheet(matchedPlays);
-  showToast(`Placed ${placed} entries on call sheet`, { type: "success" });
+  if (placed !== null) showToast(`Placed ${placed} entries on call sheet`, { type: "success" });
 }
 
 function _resolveCollectionPlays(coll) {
   return plays.filter((play) =>
-    coll.playKeys.some(
-      (key) => key.formation === play.formation && key.play === play.play,
-    ),
+    (coll.playKeys || []).some((key) => {
+      if (key.sourceId) return key.sourceId === getStablePlaySourceId(play);
+      return ["formation", "play", "type", "personnel"].every((field) =>
+        !Object.prototype.hasOwnProperty.call(key, field) ||
+        (key[field] || "") === (play[field] || ""),
+      );
+    }),
   );
+}
+
+function _pbCollectionTransferSnapshot(selected, index = null, collection = null) {
+  return {
+    session: _pbPlaybookWriteSession(),
+    selected: selected.slice(),
+    state: JSON.stringify(selected),
+    index,
+    collection: collection ? JSON.stringify(collection) : null,
+  };
+}
+
+function _pbCollectionTransferIsCurrent(snapshot, filtered = false) {
+  if (_pbPlaybookWriteSession() !== snapshot.session ||
+      snapshot.selected.some((play) => !plays.includes(play)) ||
+      JSON.stringify(snapshot.selected) !== snapshot.state ||
+      (filtered && (filteredPlays.length !== snapshot.selected.length ||
+        filteredPlays.some((play, index) => play !== snapshot.selected[index])))) return false;
+  if (snapshot.index === null) return true;
+  try {
+    const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [], { throwOnError: true });
+    return JSON.stringify(collections[snapshot.index]) === snapshot.collection;
+  } catch (error) {
+    console.error("Could not verify collection before transfer:", error);
+    return false;
+  }
 }
 
 async function sendFilteredToScript() {
@@ -243,30 +315,37 @@ async function sendFilteredToScript() {
     return;
   }
 
+  const transfer = _pbCollectionTransferSnapshot(filteredPlays);
+  const scriptRef = script;
+  const scriptState = JSON.stringify(script);
   const ok = await showConfirm(
-    `Add ${filteredPlays.length} filtered plays to the practice script?`,
+    `Add ${transfer.selected.length} filtered plays to the practice script?`,
     { title: "Send to Script", icon: "📋", confirmText: "Add All" },
   );
   if (!ok) return;
 
-  const targetSeparatorIndex = await pickTargetPeriodForAdd(filteredPlays.length);
+  if (!_pbCollectionTransferIsCurrent(transfer, true) || script !== scriptRef ||
+      JSON.stringify(script) !== scriptState) {
+    showToast("The filtered plays, script, or session changed. Review them before adding plays.", { type: "warning", duration: 7000 });
+    return;
+  }
+  ensureFirstPeriod();
+  const periodScriptRef = script;
+  const periodScriptState = JSON.stringify(script);
+  const periodRefs = script.slice();
+  const targetSeparatorIndex = await pickTargetPeriodForAdd(transfer.selected.length);
   if (targetSeparatorIndex === null) return;
+  if (!_pbCollectionTransferIsCurrent(transfer, true) || script !== periodScriptRef ||
+      JSON.stringify(script) !== periodScriptState || script.length !== periodRefs.length ||
+      script.some((item, index) => item !== periodRefs[index]) ||
+      !script[targetSeparatorIndex]?.isSeparator) {
+    showToast("The filtered plays, script, or session changed. Review them before adding plays.", { type: "warning", duration: 7000 });
+    return;
+  }
 
-  if (typeof saveScriptState === "function") saveScriptState();
-  const playsToInsert = filteredPlays.map((play) => ({
-    ...play,
-    reps: 1,
-    notes: "",
-    hash: "",
-    defFront: "",
-    defCoverage: "",
-    defStunt: "",
-    defBlitz: "",
-    id: Date.now() + Math.random(),
-  }));
-  const inserted = typeof insertPlaysIntoPeriod === "function"
-    ? insertPlaysIntoPeriod(targetSeparatorIndex, playsToInsert)
-    : [];
+  saveScriptState();
+  const playsToInsert = transfer.selected.map((play) => createScriptPlayFromPlaybook(play));
+  const inserted = insertPlaysIntoPeriod(targetSeparatorIndex, playsToInsert);
 
   if (typeof renderScriptSoon === "function") {
     renderScriptSoon(() => {
@@ -278,7 +357,7 @@ async function sendFilteredToScript() {
     renderScript();
   }
 
-  showToast(`Added ${filteredPlays.length} plays to script`, {
+  showToast(`Added ${inserted.length} plays to script`, {
     type: "success",
   });
 }
@@ -289,37 +368,30 @@ async function sendFilteredToCallSheet() {
     return;
   }
 
+  const transfer = _pbCollectionTransferSnapshot(filteredPlays);
+  const sheetRef = callSheet;
+  const sheetState = JSON.stringify(callSheet);
   const ok = await showConfirm(
-    `Auto-place ${filteredPlays.length} filtered plays onto the call sheet based on their preferred fields?\n\nExisting call sheet plays will NOT be removed.`,
+    `Auto-place ${transfer.selected.length} filtered plays onto the call sheet based on their preferred fields?\n\nExisting call sheet plays will NOT be removed.`,
     { title: "Send to Call Sheet", icon: "📊", confirmText: "Place Plays" },
   );
   if (!ok) return;
+  if (!_pbCollectionTransferIsCurrent(transfer, true) || callSheet !== sheetRef ||
+      JSON.stringify(callSheet) !== sheetState) {
+    showToast("The filtered plays, call sheet, or session changed. Review them before placing plays.", { type: "warning", duration: 7000 });
+    return;
+  }
 
-  const placed = _addPlaysToCallSheet(filteredPlays);
-  showToast(`Placed ${placed} entries on call sheet`, { type: "success" });
+  const placed = _addPlaysToCallSheet(transfer.selected);
+  if (placed !== null) showToast(`Placed ${placed} entries on call sheet`, { type: "success" });
 }
 
 function _addPlaysToScript(playList) {
-  if (typeof saveScriptState === "function") saveScriptState();
-  if (typeof ensureFirstPeriod === "function") ensureFirstPeriod();
+  saveScriptState();
+  ensureFirstPeriod();
 
   playList.forEach((play) => {
-    const index = plays.findIndex(
-      (item) => item.play === play.play && item.formation === play.formation,
-    );
-    if (index >= 0) {
-      script.push({
-        ...plays[index],
-        reps: 1,
-        notes: "",
-        hash: "",
-        defFront: "",
-        defCoverage: "",
-        defStunt: "",
-        defBlitz: "",
-        id: Date.now() + Math.random(),
-      });
-    }
+    script.push(createScriptPlayFromPlaybook(play));
   });
 
   if (typeof renderScript === "function") renderScript();
@@ -382,7 +454,7 @@ function _addPlaysToCallSheet(playList) {
   } else if (typeof renderCallSheet === "function") {
     renderCallSheet();
   }
-  if (typeof saveCallSheet === "function") saveCallSheet();
+  if (!saveCallSheet() || hasUnsavedCallSheetWrites()) return null;
   return totalPlaced;
 }
 

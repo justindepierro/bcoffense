@@ -128,6 +128,52 @@ test("loading a saved collection does not select a different play", async ({ pag
   expect(result).toEqual({ selectedRowIndex: -1, visible: ["Bravo"] });
 });
 
+test("saved collections restore advanced filters after a reload", async ({ page }) => {
+  await page.evaluate(async () => {
+    document.getElementById("pbUnusedFilter").checked = true;
+    playbookMediaFilters.add("hasClips");
+    showPrompt = async () => "Advanced collection";
+    await savePlayCollection();
+  });
+  await page.reload();
+  await login(page, { role: "coach", username: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  const result = await page.evaluate(() => {
+    const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, []);
+    const index = collections.findIndex((item) => item.name === "Advanced collection");
+    if (index < 0) throw new Error("Saved collection did not survive reload");
+    loadCollection(index);
+    return {
+      unused: document.getElementById("pbUnusedFilter").checked,
+      clips: playbookMediaFilters.has("hasClips"),
+      id: collections[index].playKeys[0].sourceId,
+    };
+  });
+  expect(result).toEqual({ unused: true, clips: true, id: "a" });
+});
+
+test("collection transfers retain the selected play identity and mark the script dirty", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    plays = [
+      { id: "a", formation: "Trips", play: "Mesh", personnel: "11" },
+      { id: "b", formation: "Trips", play: "Mesh", personnel: "12" },
+    ];
+    filteredPlays = [plays[1]];
+    script = [{ isSeparator: true, id: "period", label: "Team" }];
+    showPrompt = async () => "Personnel";
+    await savePlayCollection();
+    showConfirm = async () => true;
+    await sendCollectionToScript(0);
+    return {
+      playbookId: script[1]?.playbookId,
+      personnel: script[1]?.personnel,
+      dirty: scriptDirty,
+    };
+  });
+  expect(result).toEqual({ playbookId: "b", personnel: "12", dirty: true });
+});
+
 test("saving a filtered play keeps the selected play and persists its edit", async ({ page }) => {
   await page.evaluate(() => {
     document.getElementById("searchPlay").value = "Bravo";

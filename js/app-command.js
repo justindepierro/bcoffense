@@ -505,6 +505,7 @@ function _commandAddPlayToCallSheet(play) {
   }
 
   const placed = _addPlaysToCallSheet([play]);
+  if (placed === null) return;
   if (placed > 0) {
     showToast(`Placed ${placed} call sheet entr${placed === 1 ? "y" : "ies"}`, {
       type: "success",

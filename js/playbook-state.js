@@ -1,3 +1,5 @@
+let _pbViewSaveErrorReported = false;
+
 function savePlaybookState() {
   const state = {
     gamePlanOnly: document.getElementById("pbGamePlanFilter")?.checked || false,
@@ -7,9 +9,24 @@ function savePlaybookState() {
     secondarySortColumn: secondarySortColumn,
     secondarySortDirection: secondarySortDirection,
   };
-  if (!state.gamePlanOnly && !state.jvOnly && !state.sortColumn && !state.secondarySortColumn &&
-      storageManager.get(STORAGE_KEYS.PLAYBOOK_STATE, null, { throwOnError: true }) === null) return;
-  storageManager.set(STORAGE_KEYS.PLAYBOOK_STATE, state);
+  try {
+    if (!state.gamePlanOnly && !state.jvOnly && !state.sortColumn && !state.secondarySortColumn &&
+        storageManager.get(STORAGE_KEYS.PLAYBOOK_STATE, null, { throwOnError: true }) === null) {
+      _pbViewSaveErrorReported = false;
+      return true;
+    }
+    if (storageManager.set(STORAGE_KEYS.PLAYBOOK_STATE, state)) {
+      _pbViewSaveErrorReported = false;
+      return true;
+    }
+  } catch (error) {
+    console.error("Could not save playbook view settings:", error);
+  }
+  if (!_pbViewSaveErrorReported) {
+    showToast("Playbook view settings could not be saved. Check storage and try again.", { type: "error", duration: 7000 });
+    _pbViewSaveErrorReported = true;
+  }
+  return false;
 }
 
 function _pbPlaybookWriteSession() {
