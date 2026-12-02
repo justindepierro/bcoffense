@@ -80,15 +80,46 @@ function _csBucketRows(bucket) {
   });
   return [...ordered, ...manualRows];
 }
-function _csIndexFamily(bucket, row) { return Boolean(bucket?.family?.[row.key]?.indent); }
-function _csIndexCompact(bucket, row) { return Boolean(bucket?.family?.[row.key]?.compact); }
+function _csIndexLegacyFamilyKey(bucket, row) {
+  const family = bucket?.family || {};
+  const prefix = row.key.slice(0, row.key.lastIndexOf("|") + 1);
+  const matches = Object.keys(family).filter((key) => key.startsWith(prefix) && /^\d+$/.test(key.slice(prefix.length)));
+  const stableKey = `play:${_csIndexIdentity(row.play)}`;
+  if (Object.prototype.hasOwnProperty.call(family, stableKey)) {
+    return matches.find((key) => family[key]?._stableKey === stableKey) || "";
+  }
+  if (Object.prototype.hasOwnProperty.call(family, row.key) && !family[row.key]?._stableKey) return row.key;
+  if (matches.length !== 1) return "";
+  const matchingRows = _csBucketRows(bucket).filter((item) =>
+    item.key.startsWith(prefix) && /^\d+$/.test(item.key.slice(prefix.length)),
+  );
+  return matchingRows.length === 1 ? matches[0] : "";
+}
+function _csIndexFamilyValue(bucket, row) {
+  const family = bucket?.family || {};
+  const key = `play:${_csIndexIdentity(row.play)}`;
+  if (Object.prototype.hasOwnProperty.call(family, key)) return family[key];
+  return family[_csIndexLegacyFamilyKey(bucket, row)] || {};
+}
+function _csIndexFamily(bucket, row) { return Boolean(_csIndexFamilyValue(bucket, row).indent); }
+function _csIndexCompact(bucket, row) { return Boolean(_csIndexFamilyValue(bucket, row).compact); }
 function _csIndexSetFamily(bucket, row, prop) {
   if (!bucket || !row?.key) return;
   bucket.family = bucket.family && typeof bucket.family === "object" ? bucket.family : {};
-  const value = { ...(bucket.family[row.key] || {}) };
+  const value = { ..._csIndexFamilyValue(bucket, row) };
+  const legacyKey = _csIndexLegacyFamilyKey(bucket, row);
+  const stableKey = `play:${_csIndexIdentity(row.play)}`;
+  const previousStableKey = legacyKey && bucket.family[legacyKey]?._stableKey;
+  if (previousStableKey && previousStableKey !== stableKey) delete bucket.family[previousStableKey];
+  delete value._stableKey;
+  if (legacyKey) delete bucket.family[legacyKey];
   value[prop] = !value[prop];
-  if (!value.indent && !value.compact) delete bucket.family[row.key];
-  else bucket.family[row.key] = value;
+  bucket.family[stableKey] = value;
+  // Keep the older row key as an alias when an unrelated play field changes.
+  const aliasKey = legacyKey || row.key;
+  if ((value.indent || value.compact) && !Object.prototype.hasOwnProperty.call(bucket.family, aliasKey)) {
+    bucket.family[aliasKey] = { ...value, _stableKey: stableKey };
+  }
 }
 function _csIndexComparable(value) { return String(value || "").trim().toLowerCase(); }
 function _csIndexDisplayPlay(play, previous, compact) {
@@ -718,6 +749,7 @@ async function _csChangeSource(id) {
     showToast("The Call Sheet situation changed. Choose it again.", { type: "warning" });
     return;
   }
+  if (categoryId === (bucket.categoryId || "")) return;
   bucket.categoryId = categoryId;
   bucket.family = {};
   _csPersistCards();

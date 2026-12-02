@@ -251,6 +251,152 @@ test("failed linked library updates from card moves retain the latest membership
   expect(result.membership).toEqual([[], [result.identity]]);
 });
 
+test("Index Card family formatting follows calls through canonical reorder and reload", async ({ page }) => {
+  const expected = await page.evaluate(() => {
+    const calls = [
+      { id: "a", formation: "Trips", play: "One" },
+      { id: "b", formation: "Trips", play: "Two" },
+      { id: "c", formation: "Trips", play: "Three", wristbandNumber: 3 },
+    ];
+    callSheet["2nd-medium"].left = calls;
+    const card = _csNewCard("Family");
+    const bucket = { id: "family", label: "Family", categoryId: "2nd-medium", hash: "left", family: {} };
+    card.front = [bucket];
+    card.libraryId = "family-library";
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{
+      id: card.libraryId, name: card.name, card: _csSnapshotIndexCard(card),
+    }]);
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    let row = _csBucketRows(bucket).find((item) => item.play.id === "c");
+    _csIndexSetFamily(bucket, row, "indent");
+    _csIndexSetFamily(bucket, row, "compact");
+    _csPersistCards();
+    callSheet["2nd-medium"].left = [calls[0], calls[2], calls[1]];
+    calls[2].wristbandNumber = 9;
+    saveCallSheet();
+    row = _csBucketRows(bucket).find((item) => item.play.id === "c");
+    return { family: _csIndexFamily(bucket, row), compact: _csIndexCompact(bucket, row) };
+  });
+  expect(expected).toEqual({ family: true, compact: true });
+  await page.reload();
+  await goToTab(page, "callsheet");
+  const after = await page.evaluate(() => {
+    const bucket = callSheetSettings.indexCards[0].front[0];
+    const libraryBucket = storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY)[0].card.front[0];
+    const row = _csBucketRows(bucket).find((item) => item.play.id === "c");
+    const markup = _csIndexBucketMarkup(bucket, false);
+    return {
+      family: _csIndexFamily(bucket, row),
+      compact: _csIndexCompact(bucket, row),
+      libraryFamily: _csIndexFamily(libraryBucket, row),
+      libraryCompact: _csIndexCompact(libraryBucket, row),
+      printedFamilyRows: (markup.match(/cs-index-play--family/g) || []).length,
+    };
+  });
+  expect(after).toEqual({ family: true, compact: true, libraryFamily: true, libraryCompact: true, printedFamilyRows: 1 });
+});
+
+test("existing Index Card family formatting survives source reordering and remains editable", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const calls = [
+      { id: "a", formation: "Trips", play: "One" },
+      { id: "b", formation: "Trips", play: "Two" },
+      { id: "c", formation: "Trips", play: "Three" },
+    ];
+    callSheet["2nd-medium"].left = calls;
+    const card = _csNewCard("Legacy");
+    const bucket = { id: "family", label: "Family", categoryId: "2nd-medium", hash: "left", family: {} };
+    card.front = [bucket];
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    const oldKey = _csBucketRows(bucket)[2].key;
+    bucket.family[oldKey] = { indent: true, compact: true };
+    callSheet["2nd-medium"].left = [calls[0], calls[2], calls[1]];
+    const row = _csBucketRows(bucket).find((item) => item.play.id === "c");
+    const before = [_csIndexFamily(bucket, row), _csIndexCompact(bucket, row)];
+    _csIndexSetFamily(bucket, row, "compact");
+    const after = [_csIndexFamily(bucket, row), _csIndexCompact(bucket, row)];
+    return { before, after };
+  });
+  expect(result.before).toEqual([true, true]);
+  expect(result.after).toEqual([true, false]);
+});
+
+test("editing a source play's notes keeps its Index Card formatting", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [
+      { id: "a", formation: "Trips", play: "One" },
+      { id: "b", formation: "Trips", play: "Two", notes: "Before" },
+    ];
+    const bucket = { id: "family", categoryId: "2nd-medium", hash: "left", family: {} };
+    const row = _csBucketRows(bucket)[1];
+    _csIndexSetFamily(bucket, row, "indent");
+    _csIndexSetFamily(bucket, row, "compact");
+    row.play.notes = "After";
+    const updated = _csBucketRows(bucket)[1];
+    const before = [_csIndexFamily(bucket, updated), _csIndexCompact(bucket, updated)];
+    _csIndexSetFamily(bucket, updated, "compact");
+    _csIndexSetFamily(bucket, updated, "indent");
+    row.play.notes = "Before";
+    const reverted = _csBucketRows(bucket)[1];
+    return { before, after: [_csIndexFamily(bucket, reverted), _csIndexCompact(bucket, reverted)] };
+  });
+  expect(result).toEqual({ before: [true, true], after: [false, false] });
+});
+
+test("ambiguous legacy formatting is not reassigned after a source reorder", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const first = { id: "same", formation: "Trips", play: "Power", playTag1: "A" };
+    const second = { id: "same", formation: "Trips", play: "Power", playTag1: "B" };
+    callSheet["2nd-medium"].left = [{ play: "Other" }, { play: "Another" }, second];
+    const bucket = { id: "family", categoryId: "2nd-medium", hash: "left", family: {} };
+    bucket.family[_csBucketRows(bucket)[2].key] = { indent: true };
+    callSheet["2nd-medium"].left = [first, second];
+    return _csBucketRows(bucket).map((row) => _csIndexFamily(bucket, row));
+  });
+  expect(result).toEqual([false, false]);
+});
+
+test("editing one reordered variant does not remove another variant's formatting", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const first = { id: "same", formation: "Trips", play: "Power", playTag1: "A" };
+    const second = { id: "same", formation: "Trips", play: "Power", playTag1: "B" };
+    callSheet["2nd-medium"].left = [first, second];
+    const bucket = { id: "family", categoryId: "2nd-medium", hash: "left", family: {} };
+    const rows = _csBucketRows(bucket);
+    rows.forEach((row) => _csIndexSetFamily(bucket, row, "indent"));
+    _csIndexSetFamily(bucket, rows[1], "compact");
+    callSheet["2nd-medium"].left = [second, first];
+    const movedRows = _csBucketRows(bucket);
+    _csIndexSetFamily(bucket, movedRows[1], "indent");
+    return movedRows.map((row) => [_csIndexFamily(bucket, row), _csIndexCompact(bucket, row)]);
+  });
+  expect(result).toEqual([[true, true], [false, false]]);
+});
+
+test("choosing an Index Card's existing source preserves its family formatting", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const card = _csNewCard("Card");
+    const bucket = { id: "bucket", categoryId: "2nd-medium", hash: "left", family: { existing: { indent: true, compact: true } } };
+    card.front = [bucket];
+    callSheetSettings.indexCards = [card];
+    _csIndexCardId = card.id;
+    _csIndexSide = "front";
+    const original = window.showListPicker;
+    try {
+      window.showListPicker = async () => "2nd-medium";
+      await _csChangeSource(bucket.id);
+      return bucket.family;
+    } finally {
+      window.showListPicker = original;
+    }
+  });
+  expect(result).toEqual({ existing: { indent: true, compact: true } });
+});
+
 test("failed library save does not claim a current sheet copy was saved", async ({ page }) => {
   const result = await page.evaluate(() => {
     const originalSet = storageManager.set;
