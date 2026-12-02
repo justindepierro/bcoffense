@@ -415,6 +415,48 @@ test("Call Sheet print preview uses the selected paper proportions", async ({ pa
   }
 });
 
+test("Call Sheet preview uses the same call text sizing as print", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    for (const columns of [2, 3, 4]) {
+      for (const orientation of ["portrait", "landscape"]) {
+        for (const font of ["standard", "condensed", "sideline", "playbook"]) {
+          const hosts = [document.createElement("div"), document.createElement("div")];
+          hosts[0].className = "cs-print-preview-pages";
+          hosts.forEach((host, index) => {
+            host.dataset.testPrintSizing = `${columns}-${orientation}-${font}-${index}`;
+          });
+          const markup = `<section class="cs-print-page print-${orientation} print-cs-cols-${columns}" data-callsheet-font="${font}">${
+            ["", "compact", "dense", "micro"].map((density) =>
+              `<div class="print-play ${density ? `print-play--${density}` : ""}"><span class="print-play-text">A long call</span></div>`,
+            ).join("")
+          }</section>`;
+          hosts.forEach((host) => {
+            host.innerHTML = markup;
+            document.body.appendChild(host);
+          });
+        }
+      }
+    }
+  });
+  const readSizes = (index) => page.evaluate((hostIndex) => {
+    return [...document.querySelectorAll(`[data-test-print-sizing$="-${hostIndex}"]`)].map((host) => ({
+      job: host.dataset.testPrintSizing.slice(0, -2),
+      styles: [...host.querySelectorAll(".print-play")].map((play) => ({
+        fontSize: getComputedStyle(play).fontSize,
+        fontFamily: getComputedStyle(play).fontFamily,
+        fontStretch: getComputedStyle(play).fontStretch,
+        lineHeight: getComputedStyle(play).lineHeight,
+        textTransform: getComputedStyle(play.querySelector(".print-play-text")).transform,
+      })),
+    }));
+  }, index);
+  const preview = await readSizes(0);
+  await page.emulateMedia({ media: "print" });
+  const printed = await readSizes(1);
+  expect(preview).toEqual(printed);
+});
+
 test("a print failure after preparation restores the sheet and reports the error", async ({ page }) => {
   await goToTab(page, "callsheet");
   await page.evaluate(() => {

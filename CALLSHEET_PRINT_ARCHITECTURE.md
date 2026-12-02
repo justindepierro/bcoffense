@@ -24,6 +24,8 @@ orientation rather than the live Call Sheet screen state.
 an in-app proof view. Preview is not a parallel print implementation: its
 Print action passes the exact previewed job to `_csRunPrint()`.
 The preview page uses the selected paper's proportions in either orientation.
+Call text uses the same font and density sizing as the print stylesheet;
+preview dimensions are responsive and are not an exact paper-scale proof.
 
 ## Boundaries
 
