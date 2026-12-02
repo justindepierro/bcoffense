@@ -3446,6 +3446,9 @@ body.shell-tablet .pb-drawer-close {
     transform 0.1s;
   position: relative;
 }
+[data-theme="dark"] .pb-card {
+  background: var(--color-surface);
+}
 .pb-card.selected,
 .pb-card:focus {
   outline: 2px solid var(--color-primary);

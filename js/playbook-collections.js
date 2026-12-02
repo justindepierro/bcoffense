@@ -121,6 +121,7 @@ function loadCollection(index) {
 }
 
 function _loadCollectionByKeys(coll) {
+  const selectedPlay = filteredPlays[selectedRowIndex];
   activeTypeChips.clear();
   activePersonnelChips.clear();
   activePictureChips.clear();
@@ -140,6 +141,7 @@ function _loadCollectionByKeys(coll) {
       (key) => key.formation === play.formation && key.play === play.play,
     ),
   );
+  selectedRowIndex = selectedPlay ? filteredPlays.indexOf(selectedPlay) : -1;
   applyCurrentSort();
   renderPlaybook();
   updateActiveFilterBar();

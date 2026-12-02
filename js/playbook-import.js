@@ -864,6 +864,7 @@ async function previewArchivedSeasonImport(importSelected = false) {
       await _pbCommitCsvImport(candidate, originalPlaybook, originalPlaybook, session, options);
       plays = candidate;
       filteredPlays = [...plays];
+      selectedRowIndex = -1;
       invalidateFilterCache();
       filterPlays();
       showToast(`${plan.added.length} plays imported. Assign current roster players and attach media before use.`, {
@@ -1806,6 +1807,7 @@ function handleFileUpload(event) {
             playbookSaved = true;
             plays = merged;
             filteredPlays = [...plays];
+            selectedRowIndex = -1;
             let refCounts;
             let referenceError = null;
             try {
@@ -1889,6 +1891,7 @@ function handleFileUpload(event) {
         playbookSaved = true;
         plays = parsed;
         filteredPlays = [...plays];
+        selectedRowIndex = -1;
         invalidateFilterCache();
         if (typeof renderTeamSettings === "function") renderTeamSettings();
 

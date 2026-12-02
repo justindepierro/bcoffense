@@ -361,8 +361,9 @@ async function restoreStoredPlaybookSession(storedPlaybook, hydrationContext) {
       storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, opponents);
     }
   }
-  if (typeof invalidatePlaybookRuntimeIndex === "function") invalidatePlaybookRuntimeIndex();
+  invalidateFilterCache();
   filteredPlays = [...plays];
+  selectedRowIndex = -1;
   setWorkspaceSurface("app");
 
   initAllModules();

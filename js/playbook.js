@@ -57,6 +57,7 @@ function _sortCmp(a, b, dir) {
  */
 function applyCurrentSort() {
   if (!currentSortColumn) return;
+  const selectedPlay = filteredPlays[selectedRowIndex];
   filteredPlays.sort((a, b) => {
     const cmp1 = _sortCmp(
       _sortVal(a, currentSortColumn),
@@ -70,6 +71,7 @@ function applyCurrentSort() {
       secondarySortDirection,
     );
   });
+  selectedRowIndex = selectedPlay ? filteredPlays.indexOf(selectedPlay) : -1;
 }
 
 /**

@@ -1517,7 +1517,6 @@ async function _savePlayEditor(opts = {}) {
     refreshedScriptRows = refreshLinkedScriptPlaysFromPlaybook(savedPlay);
   }
   invalidateFilterCache();
-  filteredPlays = [...plays];
   filterPlays();
   return { wasNew, savedPlay, refreshedScriptRows, gamePlanSaveConfirmed };
 }
@@ -1580,7 +1579,6 @@ async function _deletePlayFromEditor() {
   }
   plays.splice(index, 1);
   invalidateFilterCache();
-  filteredPlays = [...plays];
   filterPlays();
   return true;
 }

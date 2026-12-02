@@ -13,6 +13,137 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test("restoring a playbook refreshes counts and available filters", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const restored = [{ id: "restored", play: "Restored Play", type: "Pass", personnel: "11" }];
+    if (!await storageManager.setPlaybook(restored)) throw new Error("Fixture save failed.");
+    plays = [];
+    filteredPlays = [];
+    selectedRowIndex = 0;
+    invalidateFilterCache();
+    updateStatsBar();
+    getFilterCache();
+    await restoreStoredPlaybookSession(restored);
+    return {
+      types: getFilterCache().types,
+      personnel: getFilterCache().personnels,
+      selectedRowIndex,
+    };
+  });
+  expect(result).toEqual({ types: ["Pass"], personnel: ["11"], selectedRowIndex: -1 });
+  await expect(page.locator("#statsBar .stat-item--total .stat-count")).toHaveText("1");
+});
+
+test("reloading stored workspace data refreshes playbook counts and filters", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    const restored = [{ id: "restored", play: "Restored Play", type: "Pass", personnel: "11" }];
+    if (!await storageManager.setPlaybook(restored)) throw new Error("Fixture save failed.");
+    plays = [];
+    filteredPlays = [];
+    selectedRowIndex = 0;
+    invalidateFilterCache();
+    updateStatsBar();
+    getFilterCache();
+    await reloadAppFromStorage();
+    return {
+      types: getFilterCache().types,
+      personnel: getFilterCache().personnels,
+      selectedRowIndex,
+    };
+  });
+  expect(result).toEqual({ types: ["Pass"], personnel: ["11"], selectedRowIndex: -1 });
+  await expect(page.locator("#statsBar .stat-item--total .stat-count")).toHaveText("1");
+});
+
+test("dark playbook cards retain readable text contrast", async ({ page }) => {
+  await page.setViewportSize({ width: 703, height: 597 });
+  const colors = await page.evaluate(() => {
+    document.documentElement.dataset.theme = "dark";
+    filteredPlays = plays.slice();
+    renderPlaybook();
+    const card = document.querySelector(".pb-card");
+    const text = card.querySelector(".pb-card-play");
+    const style = getComputedStyle(card);
+    return {
+      background: style.backgroundColor,
+      backgroundImage: style.backgroundImage,
+      foreground: getComputedStyle(text).color,
+    };
+  });
+  expect(colors.backgroundImage).toBe("none");
+  const luminance = (color) => {
+    const channels = color.match(/\d+/g).slice(0, 3).map((channel) => Number(channel) / 255);
+    const linear = channels.map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  };
+  const values = [luminance(colors.background), luminance(colors.foreground)].sort((a, b) => b - a);
+  expect((values[0] + 0.05) / (values[1] + 0.05)).toBeGreaterThanOrEqual(4.5);
+});
+
+test("the playbook toolbar remains compact in a short landscape window", async ({ page }) => {
+  await page.setViewportSize({ width: 703, height: 597 });
+  await expect(page.locator("body")).toHaveClass(/shell-tablet/);
+  const sizes = await page.evaluate(() => ({
+    toolbar: document.querySelector(".pb-top-row").getBoundingClientRect().height,
+    search: document.querySelector(".pb-search-wrap").getBoundingClientRect().height,
+  }));
+  expect(sizes.toolbar).toBeLessThan(160);
+  expect(sizes.search).toBeLessThan(60);
+});
+
+test("sorting keeps the selected play instead of selecting the new row occupant", async ({ page }) => {
+  const selected = await page.evaluate(() => {
+    selectPlaybookRow(1);
+    currentSortColumn = "play";
+    currentSortDirection = "desc";
+    applyCurrentSort();
+    return filteredPlays[selectedRowIndex]?.play;
+  });
+  expect(selected).toBe("Bravo");
+});
+
+test("filtering preserves the selected play when visible and clears it when excluded", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    selectPlaybookRow(1);
+    document.getElementById("searchPlay").value = "Bravo";
+    filterPlays();
+    const retained = { selectedRowIndex, play: filteredPlays[selectedRowIndex]?.play };
+    document.getElementById("searchPlay").value = "Alpha";
+    filterPlays();
+    return { retained, selectedRowIndex, visible: filteredPlays.map((play) => play.play) };
+  });
+  expect(result).toEqual({
+    retained: { selectedRowIndex: 0, play: "Bravo" },
+    selectedRowIndex: -1,
+    visible: ["Alpha"],
+  });
+});
+
+test("loading a saved collection does not select a different play", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    selectPlaybookRow(0);
+    _loadCollectionByKeys({ playKeys: [{ formation: undefined, play: "Bravo" }] });
+    return { selectedRowIndex, visible: filteredPlays.map((play) => play.play) };
+  });
+  expect(result).toEqual({ selectedRowIndex: -1, visible: ["Bravo"] });
+});
+
+test("saving a filtered play keeps the selected play and persists its edit", async ({ page }) => {
+  await page.evaluate(() => {
+    document.getElementById("searchPlay").value = "Bravo";
+    filterPlays();
+    selectPlaybookRow(0);
+    openPlayEditor(0);
+  });
+  await page.locator("#pe-notes").fill("Updated note");
+  expect(await page.evaluate(() => savePlayEditor())).toBe(true);
+  const result = await page.evaluate(async () => ({
+    selected: filteredPlays[selectedRowIndex]?.play,
+    saved: (await storageManager.getPlaybook()).find((play) => play.play === "Bravo")?.notes,
+  }));
+  expect(result).toEqual({ selected: "Bravo", saved: "Updated note" });
+});
+
 test("Add to Week keeps the chosen play across playbook reordering", async ({ page }) => {
   await page.evaluate(() => {
     script = [{ isSeparator: true, id: "period", label: "Team" }];

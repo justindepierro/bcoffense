@@ -300,6 +300,7 @@ function _isPlayerPlaybookViewer() {
 }
 
 function filterPlays() {
+  const selectedPlay = filteredPlays[selectedRowIndex];
   const activeTypes = activeTypeChips;
   const activePersonnel = activePersonnelChips;
 
@@ -459,6 +460,7 @@ function filterPlays() {
     return true;
   });
 
+  selectedRowIndex = selectedPlay ? filteredPlays.indexOf(selectedPlay) : -1;
   applyCurrentSort();
   requestRenderPlaybook();
   savePlaybookState();

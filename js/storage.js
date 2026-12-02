@@ -3641,8 +3641,13 @@ async function _reloadAppFromStorageInternal(opts = {}) {
   await runReloadStep("playbook-state", async () => {
     if (Array.isArray(storedPlaybook)) {
       plays = await normalizeHydratedPlaybook(storedPlaybook, hydrationContext);
-      if (typeof invalidatePlaybookRuntimeIndex === "function") invalidatePlaybookRuntimeIndex();
+      if (typeof invalidateFilterCache === "function") {
+        invalidateFilterCache();
+      } else if (typeof invalidatePlaybookRuntimeIndex === "function") {
+        invalidatePlaybookRuntimeIndex();
+      }
       filteredPlays = [...plays];
+      selectedRowIndex = -1;
     }
   }, true);
 

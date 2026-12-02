@@ -102,6 +102,7 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen #quickTools {
    utility + action buttons sit right) so it reads as one clean toolbar. */
 body.shell-tablet.is-staff-mobile-shell.is-landscape-screen #playbook .pb-top-row {
   display: flex;
+  flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;

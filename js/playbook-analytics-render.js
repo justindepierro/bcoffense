@@ -536,7 +536,9 @@ function openPlaybookHealthEdit(masterIdx) {
   const play = plays[masterIdx];
   let filteredIdx = Array.isArray(filteredPlays) ? filteredPlays.indexOf(play) : -1;
   if (filteredIdx < 0) {
+    const selectedPlay = Array.isArray(filteredPlays) ? filteredPlays[selectedRowIndex] : null;
     filteredPlays = [...plays];
+    selectedRowIndex = selectedPlay ? filteredPlays.indexOf(selectedPlay) : -1;
     filteredIdx = masterIdx;
     if (typeof PLAYS_PER_PAGE !== "undefined") {
       currentPage = Math.floor(masterIdx / PLAYS_PER_PAGE);

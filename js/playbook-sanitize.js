@@ -1401,7 +1401,9 @@ async function openPlayEditorFromSanitize(masterIdxStr) {
   // open without disrupting the user's playbook view.
   let filteredIdx = filteredPlays.indexOf(play);
   if (filteredIdx < 0) {
+    const selectedPlay = filteredPlays[selectedRowIndex];
     filteredPlays = [...plays];
+    selectedRowIndex = selectedPlay ? filteredPlays.indexOf(selectedPlay) : -1;
     filteredIdx = filteredPlays.indexOf(play);
   }
   if (filteredIdx < 0 || typeof openPlayEditor !== "function") return;
