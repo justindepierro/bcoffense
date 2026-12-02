@@ -179,6 +179,82 @@ test("failed sheet and settings writes retain recovery and retry the latest edit
   expect(await page.evaluate(() => callSheet["1st-down"].left.map((play) => play.play))).toEqual(["First", "Latest"]);
 });
 
+test("reinitializing the Call Sheet preserves pending writes until retry and reload", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    callSheet["1st-down"].left = [{ play: "Previously saved" }];
+    callSheetSettings.customNames["1st-down"] = "Old name";
+    csNotes["1st-down"] = "Old note";
+    csTargets["1st-down"] = 1;
+    saveCallSheet();
+    saveCallSheetSettings();
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
+    persistCallSheetCategoryOrder();
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_COLLAPSED, []);
+    document.getElementById("callsheetShowFormation").checked = true;
+    saveCallSheetDisplayOptions();
+
+    const originalSet = storageManager.set;
+    const failures = new Set([
+      STORAGE_KEYS.CALL_SHEET, STORAGE_KEYS.CALL_SHEET_SETTINGS,
+      STORAGE_KEYS.CALLSHEET_NOTES, STORAGE_KEYS.CALLSHEET_TARGETS,
+      STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER,
+      STORAGE_KEYS.CALLSHEET_COLLAPSED, STORAGE_KEYS.CALLSHEET_DISPLAY_OPTIONS,
+    ]);
+    storageManager.set = function (key, value, options) {
+      return failures.has(key) ? false : originalSet.call(this, key, value, options);
+    };
+    try {
+      callSheet["1st-down"].left = [{ play: "Pending call" }];
+      callSheetSettings.customNames["1st-down"] = "Pending name";
+      csNotes["1st-down"] = "Pending note";
+      csTargets["1st-down"] = 9;
+      csCategoryOrder.front.reverse();
+      csCollapsed.add("1st-down");
+      document.getElementById("callsheetShowFormation").checked = false;
+      saveCallSheet();
+      saveCallSheetSettings();
+      _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+      _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
+      persistCallSheetCategoryOrder();
+      _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_COLLAPSED, [...csCollapsed]);
+      saveCallSheetDisplayOptions();
+
+      callSheetNeedsInit = true;
+      ensureCallSheetReady();
+      const current = {
+        play: callSheet["1st-down"].left[0].play,
+        name: callSheetSettings.customNames["1st-down"],
+        note: csNotes["1st-down"],
+        target: csTargets["1st-down"],
+        firstCategory: csCategoryOrder.front[0],
+        collapsed: csCollapsed.has("1st-down"),
+        formation: document.getElementById("callsheetShowFormation").checked,
+        pending: hasUnsavedCallSheetWrites(),
+      };
+      failures.clear();
+      return { current, retried: retryCallSheetWrites() };
+    } finally {
+      storageManager.set = originalSet;
+    }
+  });
+  expect(result).toEqual({
+    current: { play: "Pending call", name: "Pending name", note: "Pending note", target: 9, firstCategory: "must-haves", collapsed: true, formation: false, pending: true },
+    retried: true,
+  });
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => ({
+    play: callSheet["1st-down"].left[0].play,
+    name: callSheetSettings.customNames["1st-down"],
+    note: csNotes["1st-down"],
+    target: csTargets["1st-down"],
+    firstCategory: csCategoryOrder.front[0],
+    collapsed: csCollapsed.has("1st-down"),
+    formation: document.getElementById("callsheetShowFormation").checked,
+  }))).toEqual({ play: "Pending call", name: "Pending name", note: "Pending note", target: 9, firstCategory: "must-haves", collapsed: true, formation: false });
+});
+
 test("failed metadata and linked Index Card library writes remain retryable", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const originalSet = storageManager.set;

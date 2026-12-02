@@ -419,7 +419,7 @@ function getCallSheetScopePlays(categoryId, scope) {
 function initCallSheet() {
   try {
     // Load settings
-    const savedSettings = storageManager.get(
+    const savedSettings = _csReadWorkingRecord(
       STORAGE_KEYS.CALL_SHEET_SETTINGS,
       null,
     );
@@ -440,7 +440,7 @@ function initCallSheet() {
     rebuildCallSheetCategoryRegistry();
 
     // Load saved call sheet data
-    const savedCallSheet = storageManager.get(STORAGE_KEYS.CALL_SHEET, null);
+    const savedCallSheet = _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET, null);
     if (savedCallSheet) {
       callSheet = savedCallSheet;
     }
@@ -453,7 +453,7 @@ function initCallSheet() {
     });
 
     // Load category order
-    const savedOrder = storageManager.get(
+    const savedOrder = _csReadWorkingRecord(
       STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER,
       null,
     );
@@ -468,20 +468,22 @@ function initCallSheet() {
     }
 
     // Load notes
-    csNotes = storageManager.get(STORAGE_KEYS.CALLSHEET_NOTES, {});
+    csNotes = _csReadWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, {});
 
     // Load targets
-    csTargets = storageManager.get(STORAGE_KEYS.CALLSHEET_TARGETS, {});
+    csTargets = _csReadWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, {});
 
     // Load collapsed
-    const savedCollapsed = storageManager.get(
+    const savedCollapsed = _csReadWorkingRecord(
       STORAGE_KEYS.CALLSHEET_COLLAPSED,
       [],
     );
     csCollapsed = new Set(savedCollapsed);
 
     // Restore display option checkbox states
-    restoreCallSheetDisplayOptions();
+    restoreCallSheetDisplayOptions(
+      _csReadWorkingRecord(STORAGE_KEYS.CALLSHEET_DISPLAY_OPTIONS, null),
+    );
 
     // Populate user presets in dropdown
     refreshPresetDropdown();
@@ -1215,6 +1217,13 @@ let _csFailureToast = null;
 
 function hasUnsavedCallSheetWrites() {
   return _csFailedWrites.size > 0;
+}
+
+function _csReadWorkingRecord(key, fallback) {
+  // Pending writes are newer than storage and must not be mutated by readers.
+  return _csFailedWrites.has(key)
+    ? safeDeepClone(_csFailedWrites.get(key))
+    : storageManager.get(key, fallback);
 }
 
 function _csWriteWorkingRecord(key, value) {

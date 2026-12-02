@@ -558,8 +558,9 @@ function saveCallSheetDisplayOptions() {
 /**
  * Restore call sheet display option states from localStorage
  */
-function restoreCallSheetDisplayOptions() {
-  const opts = storageManager.get(STORAGE_KEYS.CALLSHEET_DISPLAY_OPTIONS, null);
+function restoreCallSheetDisplayOptions(
+  opts = storageManager.get(STORAGE_KEYS.CALLSHEET_DISPLAY_OPTIONS, null),
+) {
   applyCallSheetDisplayState(opts);
 }
 
