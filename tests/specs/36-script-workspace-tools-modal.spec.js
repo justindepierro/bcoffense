@@ -8,6 +8,31 @@ function boxIsCentered(box, viewport) {
 }
 
 test.describe("Script Workspace Tools modal", () => {
+  test("keeps the header above page chrome when saved scripts are present", async ({ page }, testInfo) => {
+    test.skip(!["chromium-desktop", "ipad-landscape"].includes(testInfo.project.name));
+    await login(page, { role: "coach", username: "coach", password: "password" });
+    await dismissFirstUse(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await goToTab(page, "script");
+    await page.evaluate(() => {
+      storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [{ id: "s1", name: "Practice", plays: [] }], { skipCloudAutoPush: true });
+      loadSavedScriptsList();
+    });
+    await page.locator("#script .page-actions-open-btn").click();
+    await page.locator("#pageActionsSheet").getByRole("button", { name: /Workspace Tools/i }).click();
+
+    const close = page.locator("#scriptToolsDrawer .script-tools-drawer-close");
+    await expect(close).toBeVisible();
+    await expect.poll(() => close.evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return hit === button || button.contains(hit);
+    })).toBe(true);
+    await expect.poll(() => page.evaluate(() => document.elementFromPoint(10, 10)?.id)).toBe("scriptToolsBackdrop");
+    await close.click();
+    await expect(page.locator("#scriptToolsDrawer")).toHaveAttribute("aria-hidden", "true");
+  });
+
   test("opens as a focused centered modal without squeezing the Script workspace", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "ipad-landscape", "Exercises the roomy staff iPad workspace.");
 

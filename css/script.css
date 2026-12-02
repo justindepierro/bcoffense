@@ -8586,6 +8586,12 @@ body:not(.is-mobile-screen) #script.panel.active .script-container {
   background: rgba(15, 23, 42, 0.34);
 }
 
+/* The panel's opacity animation otherwise traps the fixed modal below the tab bar. */
+#script.panel.active:has(.script-tools-drawer.open) {
+  animation: none;
+  will-change: auto;
+}
+
 .script-tools-drawer {
   position: fixed;
   top: 50%;

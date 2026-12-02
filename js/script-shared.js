@@ -244,7 +244,8 @@ function setScriptToolsDrawerOpen(isOpen) {
       onEscape: closeScriptToolsDrawer,
     });
     requestAnimationFrame(() => {
-      if (getActiveLayerState()?.element !== drawer || document.activeElement !== previousFocus) return;
+      if (getActiveLayerState()?.element !== drawer ||
+          (document.activeElement !== previousFocus && document.activeElement !== drawer)) return;
       if (!focusInitialLayerTarget(drawer, closeButton)) {
         console.warn("Could not focus Script Workspace Tools.");
       }
