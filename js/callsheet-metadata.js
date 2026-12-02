@@ -63,15 +63,23 @@ function editCategoryNote(categoryId) {
   });
 }
 
+function hasUnsavedCallSheetTargetDraft() {
+  const input = document.querySelector(".cs-target-popup .cs-target-input");
+  return Boolean(input && (input.value !== input.defaultValue || input.validity.badInput));
+}
+
 function setCategoryTarget(categoryId) {
   const cat = CALLSHEET_CATEGORIES.find((c) => c.id === categoryId);
   if (!cat) return;
   const current = csTargets[categoryId] || "";
+  const originalTarget = csTargets[categoryId];
+  const originalCategory = callSheet[categoryId];
+  const originalGeneration = _csAuthGeneration;
 
   const overlay = document.createElement("div");
   overlay.className = "cs-target-popup";
   overlay.innerHTML = `
-    <label for="csTargetPlayCount">Target play count for <strong>${escapeHtml(getCategoryDisplayName(cat))}</strong>:</label>
+    <label for="csTargetPlayCount">Target play count for <strong>${escapeHtml(getCategoryDisplayName(cat))}</strong> (0-50; 0 clears):</label>
     <input type="number" id="csTargetPlayCount" name="targetPlayCount" min="0" max="50" value="${current}" class="cs-target-input" placeholder="e.g. 6">
     <div class="cs-target-actions">
       <button class="btn btn-sm btn-primary cs-target-save">Save</button>
@@ -82,30 +90,68 @@ function setCategoryTarget(categoryId) {
 
   document.body.appendChild(overlay);
   const input = overlay.querySelector("input");
+  const initialInput = input.value;
   input.focus();
   input.select();
 
   let closed = false;
+  const hasDraft = () => input.value !== initialInput || input.validity.badInput;
   const close = () => {
     if (closed) return;
     closed = true;
     document.removeEventListener("mousedown", onOutside, true);
+    document.removeEventListener("click", onOutsideClick, true);
     document.removeEventListener("keydown", onEscKey, true);
     overlay.remove();
   };
   const onOutside = (e) => {
-    if (!overlay.contains(e.target)) close();
+    if (overlay.contains(e.target)) return;
+    if (hasDraft()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+    close();
+  };
+  const onOutsideClick = (e) => {
+    if (overlay.contains(e.target) || !hasDraft()) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    showToast("Save or cancel the target change before continuing.", { type: "warning" });
+    input.focus({ preventScroll: true });
   };
   const onEscKey = (e) => {
-    if (e.key === "Escape") close();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
   };
   setTimeout(() => {
+    if (closed) return;
     document.addEventListener("mousedown", onOutside, true);
+    document.addEventListener("click", onOutsideClick, true);
     document.addEventListener("keydown", onEscKey, true);
   }, 0);
 
+  const canUpdate = () => {
+    if (originalGeneration === _csAuthGeneration &&
+        originalTarget === csTargets[categoryId] &&
+        originalCategory === callSheet[categoryId] &&
+        CALLSHEET_CATEGORIES.some((candidate) => candidate.id === categoryId)) return true;
+    close();
+    showToast("The category target or sheet changed. Review it before editing again.", { type: "warning" });
+    return false;
+  };
+
   overlay.querySelector(".cs-target-save").addEventListener("click", () => {
-    const val = parseInt(input.value, 10);
+    if (!canUpdate()) return;
+    const val = input.value === "" ? 0 : Number(input.value);
+    if (!input.validity.valid || !Number.isInteger(val) || val < 0 || val > 50) {
+      showToast("Enter a whole number from 0 to 50.", { type: "warning" });
+      input.focus();
+      return;
+    }
     if (val > 0) {
       csTargets[categoryId] = val;
     } else {
@@ -117,6 +163,7 @@ function setCategoryTarget(categoryId) {
   });
 
   overlay.querySelector(".cs-target-clear").addEventListener("click", () => {
+    if (!canUpdate()) return;
     delete csTargets[categoryId];
     _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
     close();

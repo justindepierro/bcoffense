@@ -617,7 +617,8 @@ window.addEventListener("beforeunload", (e) => {
   const blockedWorkspaceWrites = window.workspaceTabCoordinator.hasBlockedWorkspaceWrites();
   const callSheetPending = typeof hasUnsavedCallSheetWrites === "function" && hasUnsavedCallSheetWrites();
   const callSheetNoteDraft = typeof hasUnsavedCallSheetNoteDraft === "function" && hasUnsavedCallSheetNoteDraft();
-  if (scriptDirty || wristbandDirty || workspaceSyncPending || callSheetPending || callSheetNoteDraft || cleanupPending || blockedWorkspaceWrites) {
+  const callSheetTargetDraft = typeof hasUnsavedCallSheetTargetDraft === "function" && hasUnsavedCallSheetTargetDraft();
+  if (scriptDirty || wristbandDirty || workspaceSyncPending || callSheetPending || callSheetNoteDraft || callSheetTargetDraft || cleanupPending || blockedWorkspaceWrites) {
     e.preventDefault();
     e.returnValue = "";
   }

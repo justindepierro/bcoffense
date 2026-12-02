@@ -318,6 +318,131 @@ test("category editors do not overwrite newer names or notes", async ({ page }) 
   expect(result).toEqual({ note: "New note", name: "New name" });
 });
 
+test("category target validates its range and persists valid edits", async ({ page }) => {
+  await page.evaluate(() => {
+    csTargets["1st-down"] = 6;
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
+    setCategoryTarget("1st-down");
+  });
+  const popup = page.locator(".cs-target-popup");
+  const input = popup.locator("input");
+  for (const invalid of ["51", "-1", "2.5"]) {
+    await input.fill(invalid);
+    await popup.locator(".cs-target-save").click();
+    await expect(popup).toBeVisible();
+    expect(await page.evaluate(() => csTargets["1st-down"])).toBe(6);
+  }
+  await input.fill("50");
+  await popup.locator(".cs-target-save").click();
+  await expect(popup).toHaveCount(0);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => csTargets["1st-down"])).toBe(50);
+  await page.evaluate(() => setCategoryTarget("1st-down"));
+  await popup.locator("input").fill("0");
+  await popup.locator(".cs-target-save").click();
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => csTargets["1st-down"])).toBeUndefined();
+});
+
+test("stale category target editors do not overwrite newer work", async ({ page }) => {
+  await page.evaluate(() => {
+    csTargets["1st-down"] = 6;
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
+    setCategoryTarget("1st-down");
+    csTargets["1st-down"] = 9;
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_TARGETS, csTargets);
+  });
+  let popup = page.locator(".cs-target-popup");
+  await popup.locator("input").fill("3");
+  await popup.locator(".cs-target-save").click();
+  await expect(popup).toHaveCount(0);
+  expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.CALLSHEET_TARGETS)["1st-down"])).toBe(9);
+
+  await page.evaluate(() => {
+    setCategoryTarget("1st-down");
+    callSheet["1st-down"] = { left: [{ play: "New sheet" }], right: [] };
+  });
+  popup = page.locator(".cs-target-popup");
+  await popup.locator(".cs-target-clear").click();
+  await expect(popup).toHaveCount(0);
+  expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.CALLSHEET_TARGETS)["1st-down"])).toBe(9);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => csTargets["1st-down"])).toBe(9);
+});
+
+test("a failed category target save remains visible and retryable", async ({ page }) => {
+  await page.evaluate(() => {
+    const originalSet = storageManager.set;
+    storageManager.set = function (key, value, options) {
+      if (key === STORAGE_KEYS.CALLSHEET_TARGETS) return false;
+      return originalSet.call(this, key, value, options);
+    };
+    window.__testRestoreTargetStorage = () => { storageManager.set = originalSet; };
+    setCategoryTarget("1st-down");
+  });
+  const popup = page.locator(".cs-target-popup");
+  await popup.locator("input").fill("12");
+  await popup.locator(".cs-target-save").click();
+  await expect(page.locator(".toast")).toContainText("could not be saved");
+  expect(await page.evaluate(() => ({
+    target: csTargets["1st-down"],
+    pending: hasUnsavedCallSheetWrites(),
+  }))).toEqual({ target: 12, pending: true });
+  expect(await page.evaluate(() => {
+    window.__testRestoreTargetStorage();
+    delete window.__testRestoreTargetStorage;
+    return retryCallSheetWrites();
+  })).toBe(true);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => csTargets["1st-down"])).toBe(12);
+});
+
+test("an edited category target is not discarded by an outside click", async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    const outside = document.createElement("button");
+    outside.id = "testOutsideTarget";
+    outside.textContent = "Outside";
+    outside.style.cssText = "position:fixed;top:0;left:0;z-index:1000000";
+    outside.addEventListener("click", () => { document.body.dataset.testTargetOutside = "yes"; });
+    document.body.appendChild(outside);
+    setCategoryTarget("1st-down");
+  });
+  const popup = page.locator(".cs-target-popup");
+  await popup.locator("input").fill("8");
+  expect(await page.evaluate(() => {
+    const input = document.querySelector(".cs-target-popup input");
+    const draft = input.value;
+    input.value = input.defaultValue;
+    const cleanEvent = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(cleanEvent);
+    input.value = draft;
+    const dirtyEvent = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(dirtyEvent);
+    return { clean: cleanEvent.defaultPrevented, dirty: dirtyEvent.defaultPrevented };
+  })).toEqual({ clean: false, dirty: true });
+  const outside = page.locator("#testOutsideTarget");
+  const clickOutside = async () => {
+    if (testInfo.project.use.hasTouch) {
+      const box = await outside.boundingBox();
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    } else {
+      await outside.click();
+    }
+  };
+  await clickOutside();
+  await expect(popup.locator("input")).toHaveValue("8");
+  expect(await page.locator("body").getAttribute("data-test-target-outside")).toBeNull();
+  await popup.locator(".cs-target-cancel").click();
+  expect(await page.evaluate(() => hasUnsavedCallSheetTargetDraft())).toBe(false);
+  await clickOutside();
+  expect(await page.locator("body").getAttribute("data-test-target-outside")).toBe("yes");
+  expect(await page.evaluate(() => csTargets["1st-down"])).toBeUndefined();
+});
+
 test("a stale load confirmation cannot replace newer edits", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const template = buildCallSheetTemplate("Saved", { id: "saved-sheet" });
