@@ -234,12 +234,20 @@ function setScriptToolsDrawerOpen(isOpen) {
   if (backdrop) backdrop.hidden = !open;
 
   if (open) {
+    const previousFocus = document.activeElement;
+    const closeButton = drawer.querySelector(".script-tools-drawer-close");
     openLayer(drawer, {
       id: "scriptToolsWorkspaceModal",
       blocking: true,
       scrollElement: drawer.querySelector(".script-tools-drawer-body"),
-      initialFocus: drawer.querySelector(".script-tools-drawer-close"),
+      initialFocus: closeButton,
       onEscape: closeScriptToolsDrawer,
+    });
+    requestAnimationFrame(() => {
+      if (getActiveLayerState()?.element !== drawer || document.activeElement !== previousFocus) return;
+      if (!focusInitialLayerTarget(drawer, closeButton)) {
+        console.warn("Could not focus Script Workspace Tools.");
+      }
     });
   } else {
     closeLayer("scriptToolsWorkspaceModal");
