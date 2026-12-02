@@ -65,6 +65,77 @@ test("category actions work with a keyboard and preserve collapse state", async 
   await expect(page.locator("#callSheetPickerOverlay")).toBeVisible();
 });
 
+test("a stale play picker cannot add a call to a replaced or deleted category", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const categoryId = "2nd-medium";
+    openCallSheetPlayPicker(categoryId, "left");
+    callSheet[categoryId] = { left: [{ play: "Newer call" }], right: [] };
+    addCallSheetPlayFromPicker({ formation: "Trips", play: "Stale call" });
+    const replaced = callSheet[categoryId].left.map((play) => play.play);
+    const firstWarning = document.querySelector(".toast:last-child")?.textContent;
+    openCallSheetPlayPicker(categoryId, "left");
+    delete callSheet[categoryId];
+    let error = "";
+    try {
+      addCallSheetPlayFromPicker({ formation: "Trips", play: "Stale call" });
+    } catch (err) {
+      error = String(err);
+    }
+    return {
+      replaced, firstWarning, error,
+      deleted: !Object.prototype.hasOwnProperty.call(callSheet, categoryId),
+      pickerClosed: document.getElementById("callSheetPickerOverlay").classList.contains("hidden"),
+      warning: document.querySelector(".toast:last-child")?.textContent,
+    };
+  });
+  expect(result.replaced).toEqual(["Newer call"]);
+  expect(result.firstWarning).toContain("changed");
+  expect(result.error).toBe("");
+  expect(result.deleted).toBe(true);
+  expect(result.pickerClosed).toBe(true);
+  expect(result.warning).toContain("changed");
+});
+
+test("a stale picker selection warns and leaves the newer sheet intact after reload", async ({ page }) => {
+  await page.evaluate(() => {
+    plays = [{ id: "picker-play", formation: "Trips", play: "Stale call" }];
+    invalidatePlaybookRuntimeIndex();
+    openCallSheetPlayPicker("2nd-medium", "left");
+    callSheet["2nd-medium"] = { left: [{ play: "Newer call" }], right: [] };
+    saveCallSheet();
+  });
+  await page.locator('#callSheetPickerOverlay [data-action="csPickerAddPlay"]').filter({ hasText: "Stale call" }).click();
+  await expect(page.locator("#callSheetPickerOverlay")).toBeHidden();
+  await expect(page.locator(".toast").last()).toContainText("category changed");
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left.map((play) => play.play))).toEqual(["Newer call"]);
+});
+
+test("play picker rows support keyboard selection and persist calls", async ({ page }) => {
+  await page.evaluate(() => {
+    plays = [
+      { id: "keyboard-one", formation: "Trips", play: "Power" },
+      { id: "keyboard-two", formation: "Trips", play: "Counter" },
+    ];
+    invalidatePlaybookRuntimeIndex();
+    openCallSheetPlayPicker("2nd-medium", "left");
+  });
+  const picker = page.locator("#callSheetPickerOverlay");
+  const power = picker.getByRole("button", { name: /Power/ });
+  await power.focus();
+  await page.keyboard.press("Enter");
+  await expect(picker).toBeHidden();
+  await page.evaluate(() => openCallSheetPlayPicker("2nd-medium", "left"));
+  const counter = picker.getByRole("button", { name: /Counter/ });
+  await counter.focus();
+  await page.keyboard.press("Space");
+  await expect(picker).toBeHidden();
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left.map((play) => play.play))).toEqual(["Power", "Counter"]);
+});
+
 test("failed sheet and settings writes retain recovery and retry the latest edits", async ({ page }) => {
   const result = await page.evaluate(() => {
     const originalSet = storageManager.set;

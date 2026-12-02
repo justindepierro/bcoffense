@@ -1,6 +1,7 @@
 let _csPickerFiltered = [];
 let draggedCallSheetPlay = null;
 let _csPickerSelectionInFlight = false;
+let _csPickerTarget = null;
 
 function _csPickerWristbandKey(play) {
   return [play?.formation, play?.play, play?.personnel]
@@ -79,6 +80,12 @@ function openCallSheetPlayPicker(categoryId, hash) {
   editingCategory = categoryId;
   editingHash = hash;
   _csPickerSelectionInFlight = false;
+  _csPickerTarget = {
+    sheet: callSheet,
+    category: callSheet?.[categoryId],
+    column: callSheet?.[categoryId]?.[hash],
+    generation: _csAuthGeneration,
+  };
 
   document.getElementById("callSheetPlaySearch").value = "";
   [
@@ -253,6 +260,7 @@ function closeCallSheetPicker(eventOrOptions) {
   const event = eventOrOptions?.target ? eventOrOptions : null;
   if (event && event.target !== event.currentTarget) return;
   _csPickerSaveFilters();
+  _csPickerTarget = null;
   if (typeof onCallSheetIndexCardPickerClosed === "function") onCallSheetIndexCardPickerClosed();
   if (typeof closeLayer === "function") {
     closeLayer("callSheetPickerOverlay", eventOrOptions?.returnFocus === false ? { returnFocus: false } : {});
@@ -468,12 +476,12 @@ function populateCallSheetPlayList() {
         : "";
 
       return `
-      <div class="picker-play cs-picker-row app-library-row" data-action="csPickerAddPlay" data-idx="${index}">
+      <button type="button" class="picker-play cs-picker-row app-library-row" data-action="csPickerAddPlay" data-idx="${index}">
         ${wristbandNum}
         ${personnelMarkup}
         <span class="cs-picker-play-text">${escapeHtml(play.formation || "")} ${escapeHtml(play.protection || "")} <strong>${escapeHtml(play.play || "")}</strong></span>
         ${chipHtml}
-      </div>
+      </button>
     `;
     })
     .join("");
@@ -489,6 +497,14 @@ function addCallSheetPlayFromPicker(playData) {
   // bubbling handler in an older cached shell. Claim the selection before any
   // data mutation so one coach click can only ever create one call.
   if (!editingCategory || !editingHash || _csPickerSelectionInFlight) return;
+  if (!_csPickerTarget || _csPickerTarget.generation !== _csAuthGeneration ||
+      _csPickerTarget.sheet !== callSheet || _csPickerTarget.category !== callSheet?.[editingCategory] ||
+      !Array.isArray(_csPickerTarget.column) || _csPickerTarget.column !== callSheet?.[editingCategory]?.[editingHash] ||
+      !CALLSHEET_CATEGORIES.some((category) => category.id === editingCategory)) {
+    closeCallSheetPicker();
+    showToast("The Call Sheet category changed. Reopen the play picker and try again.", { type: "warning" });
+    return;
+  }
   _csPickerSelectionInFlight = true;
 
   const play = typeof copyPlayForCallSheet === "function"
