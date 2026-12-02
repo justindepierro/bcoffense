@@ -664,11 +664,11 @@ async function autoPopulateCallSheet() {
  * Show context menu for play (border color, copy to category, move)
  */
 function showPlayContextMenu(event, categoryId, hash, index) {
-  const page = callSheetSettings.currentPage;
+  const play = callSheet[categoryId]?.[hash]?.[index];
+  if (!play || play._blank || play._divider) return;
+  const page = CALLSHEET_BACK.some((category) => category.id === categoryId) ? "back" : "front";
   const categories = getCallSheetCategoriesForPage(page);
   const otherHash = hash === "left" ? "right" : "left";
-  const play = callSheet[categoryId]?.[hash]?.[index];
-  if (!play) return;
   const menuGeneration = _csAuthGeneration;
 
   const borderColors = [
@@ -709,33 +709,36 @@ function showPlayContextMenu(event, categoryId, hash, index) {
   // ─── Border Color ───
   let menuHtml = `<div class="cs-ctx-section"><span class="cs-ctx-label">Border Color</span><div class="cs-ctx-colors">`;
   borderColors.forEach((c) => {
-    const sel = (play.borderColor || "") === c.value ? " cs-swatch-active" : "";
-    menuHtml += `<button class="cs-border-swatch${sel}" data-action="border" data-color="${c.value}" title="${c.name}">${c.swatch}</button>`;
+    const active = (play.borderColor || "") === c.value;
+    const sel = active ? " cs-swatch-active" : "";
+    menuHtml += `<button class="cs-border-swatch${sel}" data-action="border" data-color="${c.value}" title="${c.name}" aria-label="Border color: ${c.name}" aria-pressed="${active}">${c.swatch}</button>`;
   });
   menuHtml += `</div></div>`;
 
   // ─── Background Color ───
   menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Background Color</span><div class="cs-ctx-colors">`;
   bgColors.forEach((c) => {
-    const sel = (play.cellBg || "") === c.value ? " cs-swatch-active" : "";
-    menuHtml += `<button class="cs-color-swatch${sel}" data-action="cellBg" data-color="${c.value}" style="background:${c.css};" title="${c.name}"></button>`;
+    const active = (play.cellBg || "") === c.value;
+    const sel = active ? " cs-swatch-active" : "";
+    menuHtml += `<button class="cs-color-swatch${sel}" data-action="cellBg" data-color="${c.value}" style="background:${c.css};" title="${c.name}" aria-label="Background color: ${c.name}" aria-pressed="${active}"></button>`;
   });
   menuHtml += `</div></div>`;
 
   // ─── Text Color ───
   menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Text Color</span><div class="cs-ctx-colors">`;
   textColors.forEach((c) => {
-    const sel =
-      (play.cellTextColor || "") === c.value ? " cs-swatch-active" : "";
-    menuHtml += `<button class="cs-color-swatch${sel}" data-action="cellTextColor" data-color="${c.value}" style="background:${c.css};" title="${c.name}"></button>`;
+    const active = (play.cellTextColor || "") === c.value;
+    const sel = active ? " cs-swatch-active" : "";
+    menuHtml += `<button class="cs-color-swatch${sel}" data-action="cellTextColor" data-color="${c.value}" style="background:${c.css};" title="${c.name}" aria-label="Text color: ${c.name}" aria-pressed="${active}"></button>`;
   });
   menuHtml += `</div></div>`;
 
   // ─── Highlighter ───
   menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Highlighter (over background)</span><div class="cs-ctx-colors">`;
   CALLSHEET_HIGHLIGHT_SWATCHES.forEach((c) => {
-    const sel = activeHighlightKey === c.key ? " cs-swatch-active" : "";
-    menuHtml += `<button class="cs-color-swatch${sel}" data-action="highlight" data-color="${c.key}" style="background:${c.css};" title="${c.name}"></button>`;
+    const active = activeHighlightKey === c.key;
+    const sel = active ? " cs-swatch-active" : "";
+    menuHtml += `<button class="cs-color-swatch${sel}" data-action="highlight" data-color="${c.key}" style="background:${c.css};" title="${c.name}" aria-label="Highlighter: ${c.name}" aria-pressed="${active}"></button>`;
   });
   menuHtml += `</div></div>`;
 
@@ -743,14 +746,13 @@ function showPlayContextMenu(event, categoryId, hash, index) {
 
   // ─── Text Style ───
   menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Text Style</span><div class="cs-ctx-styles">`;
-  menuHtml += `<button class="cs-style-btn${play.cellBold ? " active" : ""}" data-action="toggleStyle" data-prop="cellBold" title="Bold"><b>B</b></button>`;
-  menuHtml += `<button class="cs-style-btn${play.cellItalic ? " active" : ""}" data-action="toggleStyle" data-prop="cellItalic" title="Italic"><i>I</i></button>`;
-  menuHtml += `<button class="cs-style-btn${play.cellUnderline ? " active" : ""}" data-action="toggleStyle" data-prop="cellUnderline" title="Underline"><u>U</u></button>`;
-  menuHtml += `<button class="cs-style-btn${play.cellStrikethrough ? " active" : ""}" data-action="toggleStyle" data-prop="cellStrikethrough" title="Strikethrough"><s>S</s></button>`;
+  menuHtml += `<button class="cs-style-btn${play.cellBold ? " active" : ""}" data-action="toggleStyle" data-prop="cellBold" title="Bold" aria-label="Bold" aria-pressed="${Boolean(play.cellBold)}"><b>B</b></button>`;
+  menuHtml += `<button class="cs-style-btn${play.cellItalic ? " active" : ""}" data-action="toggleStyle" data-prop="cellItalic" title="Italic" aria-label="Italic" aria-pressed="${Boolean(play.cellItalic)}"><i>I</i></button>`;
+  menuHtml += `<button class="cs-style-btn${play.cellUnderline ? " active" : ""}" data-action="toggleStyle" data-prop="cellUnderline" title="Underline" aria-label="Underline" aria-pressed="${Boolean(play.cellUnderline)}"><u>U</u></button>`;
+  menuHtml += `<button class="cs-style-btn${play.cellStrikethrough ? " active" : ""}" data-action="toggleStyle" data-prop="cellStrikethrough" title="Strikethrough" aria-label="Strikethrough" aria-pressed="${Boolean(play.cellStrikethrough)}"><s>S</s></button>`;
   menuHtml += `</div></div>`;
 
   const displayOverrideButtons = [
-    { prop: "cellForceUnderCenter", label: "🍑", title: "Force under-center peach indicator" },
     { prop: "cellHideWristband", label: "#", title: "Hide wristband number" },
     { prop: "cellHidePersonnel", label: "Pers", title: "Hide personnel badge" },
     { prop: "cellHideFormation", label: "Form", title: "Hide formation" },
@@ -763,9 +765,10 @@ function showPlayContextMenu(event, categoryId, hash, index) {
     { prop: "cellHidePlayTags", label: "PTag", title: "Hide play tags" },
     { prop: "cellHideLineCall", label: "LC", title: "Hide line call" },
   ];
+  menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Call Indicator</span><div class="cs-ctx-styles"><button class="cs-style-btn cs-style-btn--text${play.cellForceUnderCenter ? " active" : ""}" data-action="toggleStyle" data-prop="cellForceUnderCenter" title="Force under-center peach indicator" aria-label="Force under-center peach indicator" aria-pressed="${Boolean(play.cellForceUnderCenter)}">🍑</button></div></div>`;
   menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Hide In This Cell</span><div class="cs-ctx-styles cs-ctx-styles--wrap">`;
   displayOverrideButtons.forEach((item) => {
-    menuHtml += `<button class="cs-style-btn cs-style-btn--text${play[item.prop] ? " active" : ""}" data-action="toggleStyle" data-prop="${item.prop}" title="${item.title}">${item.label}</button>`;
+    menuHtml += `<button class="cs-style-btn cs-style-btn--text${play[item.prop] ? " active" : ""}" data-action="toggleStyle" data-prop="${item.prop}" title="${item.title}" aria-label="${item.title}" aria-pressed="${Boolean(play[item.prop])}">${item.label}</button>`;
   });
   menuHtml += `</div></div>`;
 
@@ -776,14 +779,14 @@ function showPlayContextMenu(event, categoryId, hash, index) {
   menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Quick Presets</span><div class="cs-ctx-styles cs-ctx-styles--wrap">`;
   displayPresetButtons.forEach((preset) => {
     const isActive = isCallSheetCellDisplayPresetActive(play, preset.id);
-    menuHtml += `<button class="cs-style-btn cs-style-btn--text${isActive ? " active" : ""}" data-action="applyPreset" data-preset="${preset.id}" title="${preset.sublabel}">${preset.label}</button>`;
+    menuHtml += `<button class="cs-style-btn cs-style-btn--text${isActive ? " active" : ""}" data-action="applyPreset" data-preset="${preset.id}" title="${preset.sublabel}" aria-pressed="${isActive}">${preset.label}</button>`;
   });
   menuHtml += `</div></div>`;
 
   if (play.oneWord && String(play.oneWord).trim()) {
     menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Display Mode</span><div class="cs-ctx-styles">`;
-    menuHtml += `<button class="cs-style-btn${play.cellUseOneWord ? " active" : ""}" data-action="toggleStyle" data-prop="cellUseOneWord" title="Show one-word call with play name">1W</button>`;
-    menuHtml += `<button class="cs-style-btn${play.cellDisableOneWord ? " active" : ""}" data-action="toggleStyle" data-prop="cellDisableOneWord" title="Force full call even when global one-word is on">Full</button>`;
+    menuHtml += `<button class="cs-style-btn${play.cellUseOneWord ? " active" : ""}" data-action="toggleStyle" data-prop="cellUseOneWord" title="Show one-word call with play name" aria-label="Show one-word call with play name" aria-pressed="${Boolean(play.cellUseOneWord)}">1W</button>`;
+    menuHtml += `<button class="cs-style-btn${play.cellDisableOneWord ? " active" : ""}" data-action="toggleStyle" data-prop="cellDisableOneWord" title="Force full call even when global one-word is on" aria-label="Force full call even when global one-word is on" aria-pressed="${Boolean(play.cellDisableOneWord)}">Full</button>`;
     menuHtml += `</div></div>`;
   }
 
@@ -823,8 +826,9 @@ function showPlayContextMenu(event, categoryId, hash, index) {
     { label: "L", value: "12px" },
     { label: "XL", value: "14px" },
   ].forEach((s) => {
-    const sel = curSize === s.value ? " active" : "";
-    menuHtml += `<button class="cs-size-btn${sel}" data-action="fontSize" data-size="${s.value}" title="${s.label}">${s.label}</button>`;
+    const active = curSize === s.value;
+    const sel = active ? " active" : "";
+    menuHtml += `<button class="cs-size-btn${sel}" data-action="fontSize" data-size="${s.value}" title="${s.label}" aria-label="Font size: ${s.label}" aria-pressed="${active}">${s.label}</button>`;
   });
   menuHtml += `</div></div>`;
 
@@ -867,16 +871,28 @@ function showPlayContextMenu(event, categoryId, hash, index) {
 
   const reopenMenu = () => {
     const rect = menu.getBoundingClientRect();
-    showPlayContextMenu(
+    const scrollTop = menu.scrollTop;
+    const controls = [...menu.querySelectorAll("button, input, select")];
+    const focusIndex = controls.indexOf(document.activeElement);
+    const reopened = showPlayContextMenu(
       {
         preventDefault() { },
-        clientX: Math.max(8, rect.left + 6),
-        clientY: Math.max(8, rect.top + 6),
+        clientX: Math.max(8, rect.left),
+        clientY: Math.max(8, rect.top),
       },
       categoryId,
       hash,
       index,
     );
+    if (!reopened) return;
+    reopened.scrollTop = scrollTop;
+    if (focusIndex >= 0) {
+      requestAnimationFrame(() => {
+        if (reopened.isConnected) {
+          reopened.querySelectorAll("button, input, select")[focusIndex]?.focus({ preventScroll: true });
+        }
+      });
+    }
   };
 
   // ─── Event handlers ───
@@ -1129,6 +1145,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
   });
 
   showContextMenu(event, menu);
+  return menu;
 }
 
 function openCallSheetCellMenu(button) {

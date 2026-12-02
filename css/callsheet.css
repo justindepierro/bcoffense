@@ -3035,6 +3035,22 @@ body.shell-phone #callsheet .cs-empty-cat {
   color: var(--color-text-inverse);
   border-color: var(--color-primary);
 }
+
+body.is-mobile-screen .cs-context-menu :is(.cs-border-swatch, .cs-color-swatch, .cs-style-btn, .cs-size-btn) {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+@media (pointer: coarse), (max-width: 1100px) {
+  .cs-context-menu .cs-border-swatch,
+  .cs-context-menu .cs-color-swatch,
+  .cs-context-menu .cs-style-btn,
+  .cs-context-menu .cs-size-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
 /* Note input */
 .cs-ctx-note-row {
   display: flex;

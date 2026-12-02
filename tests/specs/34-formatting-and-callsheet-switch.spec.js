@@ -471,6 +471,122 @@ test("cell bold applies to one-word text across views", async ({ page }) => {
   });
 });
 
+test("cell formatting menu keeps its scroll position and keyboard focus after a change", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 500 });
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ formation: "Trips", play: "Power" }];
+    showPlayContextMenu({ preventDefault() {}, clientX: 120, clientY: 100 }, "2nd-medium", "left", 0);
+  });
+  const menu = page.locator(".cs-context-menu");
+  const control = menu.locator('[data-action="fontSize"][title="XL"]');
+  await expect(menu).toBeVisible();
+  await control.focus();
+  const before = await menu.evaluate((element) => element.scrollTop);
+  expect(before).toBeGreaterThan(0);
+  await page.keyboard.press("Enter");
+  await expect(control).toBeFocused();
+  expect(await menu.evaluate((element) => element.scrollTop)).toBeGreaterThanOrEqual(before - 2);
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left[0].cellFontSize)).toBe("14px");
+});
+
+test("cell formatting controls have usable touch targets", async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.use.hasTouch, "Touch-device layout.");
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ play: "Power" }];
+    showPlayContextMenu({ preventDefault() {}, clientX: 120, clientY: 100 }, "2nd-medium", "left", 0);
+  });
+  const targets = await page.locator('.cs-context-menu [data-action="cellBg"], .cs-context-menu [data-action="toggleStyle"], .cs-context-menu [data-action="fontSize"]').evaluateAll((buttons) =>
+    buttons.map((button) => ({ width: button.getBoundingClientRect().width, height: button.getBoundingClientRect().height })),
+  );
+  expect(targets.length).toBeGreaterThan(0);
+  for (const target of targets) {
+    expect(target.width).toBeGreaterThanOrEqual(44);
+    expect(target.height).toBeGreaterThanOrEqual(44);
+  }
+  const menu = page.locator(".cs-context-menu");
+  const size = menu.getByRole("button", { name: "Font size: XL" });
+  await size.scrollIntoViewIfNeeded();
+  const before = await menu.evaluate((element) => element.scrollTop);
+  const box = await size.boundingBox();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(size).toHaveAttribute("aria-pressed", "true");
+  expect(await menu.evaluate((element) => element.scrollTop)).toBeGreaterThanOrEqual(before - 2);
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left[0].cellFontSize)).toBe("14px");
+});
+
+test("cell formatting controls expose their names and selected states", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ play: "Power" }];
+    showPlayContextMenu({ preventDefault() {}, clientX: 120, clientY: 100 }, "2nd-medium", "left", 0);
+  });
+  const menu = page.locator(".cs-context-menu");
+  const textRed = menu.getByRole("button", { name: "Text color: Red" });
+  const bold = menu.getByRole("button", { name: "Bold", exact: true });
+  const hideFormation = menu.getByRole("button", { name: "Hide formation", exact: true });
+  await expect(textRed).toHaveAttribute("aria-pressed", "false");
+  await expect(bold).toHaveAttribute("aria-pressed", "false");
+  await textRed.click();
+  await bold.click();
+  await hideFormation.click();
+  await expect(textRed).toHaveAttribute("aria-pressed", "true");
+  await expect(bold).toHaveAttribute("aria-pressed", "true");
+  await expect(hideFormation).toHaveAttribute("aria-pressed", "true");
+});
+
+test("index card cell actions use the source category page and reject layout rows", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  const result = await page.evaluate(() => {
+    callSheet["base-run"].left = [{ play: "Power" }, { _divider: true, label: "Section" }, { _blank: true }];
+    callSheetSettings.currentPage = "index";
+    showPlayContextMenu({ preventDefault() {}, clientX: 100, clientY: 100 }, "base-run", "left", 0);
+    const categories = [...document.querySelectorAll('.cs-context-menu [data-action="copy"]')].map((button) => button.dataset.cat);
+    document.querySelector(".cs-context-menu")?.remove();
+    showPlayContextMenu({ preventDefault() {}, clientX: 100, clientY: 100 }, "base-run", "left", 1);
+    const dividerMenu = Boolean(document.querySelector(".cs-context-menu"));
+    document.querySelector(".cs-context-menu")?.remove();
+    showPlayContextMenu({ preventDefault() {}, clientX: 100, clientY: 100 }, "base-run", "left", 2);
+    return { categories, dividerMenu, blankMenu: Boolean(document.querySelector(".cs-context-menu")) };
+  });
+  expect(result.categories).toContain("base-pass");
+  expect(result.categories).not.toContain("2nd-medium");
+  expect(result.dividerMenu).toBe(false);
+  expect(result.blankMenu).toBe(false);
+});
+
+test("editing a cell from an Index Card updates and copies the live call", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.use.hasTouch, "Desktop Index Card action controls.");
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["base-run"].left = [{ id: "index-format", formation: "Trips", play: "Power" }];
+    callSheetSettings.indexCards = [{
+      id: "format-card", name: "Format", front: [{ id: "runs", categoryId: "base-run", label: "Runs", hash: "left" }], back: [],
+    }];
+    saveCallSheet();
+    switchCallSheetPage("back");
+    switchCallSheetPage("index");
+  });
+  const indexRow = page.locator(".cs-index-card--editor .cs-index-play").first();
+  await indexRow.hover();
+  await indexRow.locator('[data-action="openCallSheetIndexPlayMenu"]').click();
+  await page.locator('.cs-context-menu [data-action="cellTextColor"][title="Red"]').click();
+  await expect(indexRow.locator(".cs-index-play-text")).toHaveCSS("color", "rgb(220, 53, 69)");
+  await page.locator('.cs-context-menu [data-action="copy"][data-cat="base-pass"]').click();
+  const copies = await page.evaluate(() => ({
+    original: callSheet["base-run"].left[0],
+    copied: callSheet["base-pass"].left[0],
+  }));
+  expect(copies.original).toMatchObject({ play: "Power", cellTextColor: "#dc3545" });
+  expect(copies.copied).toMatchObject({ play: "Power", cellTextColor: "#dc3545" });
+  await page.locator("#callsheetFullSheetBtn").click();
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => callSheet["base-pass"].left[0])).toMatchObject({ play: "Power", cellTextColor: "#dc3545" });
+});
+
 test("view switching preserves the working sheet and template loads require confirmation", async ({ page }) => {
   await goToTab(page, "callsheet");
   await page.evaluate(() => {
