@@ -77,6 +77,102 @@ async function getSurfaceState(page, overlayId) {
 }
 
 test.describe("Staff account task surfaces", () => {
+  test("invitation results remain visible after refreshing the account list", async ({ page }) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local E2E server.");
+    await login(page, { role: "admin" });
+    await dismissFirstUse(page);
+    let response = {};
+    await page.route(/\/auth\/players(?:\?.*)?$/, async (route) => {
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify(route.request().method() === "POST"
+          ? { ok: true, ...response }
+          : { ok: true, players: STAFF_ACCOUNTS }),
+      });
+    });
+    await openFromFocusedTrigger(page, "players");
+    const body = page.locator("#playersAdminBody");
+    await expect(body.locator("#paInviteEmail")).toBeVisible();
+    const inviteUrl = new URL("/auth/accept-invite?token=synthetic-test", page.url()).href;
+    for (const result of [
+      { response: { inviteUrl }, expected: "Invite link (email not configured):" },
+      { response: {}, expected: "Invite sent to player@example.test!" },
+      { response: { inviteUrl: "https://example.test/unsafe" }, expected: "link could not be displayed" },
+    ]) {
+      response = result.response;
+      await body.locator("#paInviteEmail").fill("player@example.test");
+      await body.locator("#paInviteName").fill("Test Player");
+      await body.locator('[data-action="submitPlayerInvite"]').click();
+      const status = body.locator("#paInviteStatus");
+      await expect(status).toContainText(result.expected);
+      if (result.response.inviteUrl === inviteUrl) {
+        await expect(status.locator("a")).toHaveAttribute("href", inviteUrl);
+      } else {
+        await expect(status.locator("a")).toHaveCount(0);
+      }
+      await expect(body.locator(".pa-row")).toHaveCount(STAFF_ACCOUNTS.length);
+    }
+  });
+
+  test("keeps a generated invitation available if the account list refresh fails", async ({ page }) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local E2E server.");
+    await login(page, { role: "admin" });
+    await dismissFirstUse(page);
+    const inviteUrl = new URL("/auth/accept-invite?token=synthetic-test", page.url()).href;
+    let invited = false;
+    await page.route(/\/auth\/players(?:\?.*)?$/, async (route) => {
+      if (route.request().method() === "POST") {
+        invited = true;
+        await route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, inviteUrl }) });
+      } else if (invited) {
+        await route.fulfill({ status: 503, body: "unavailable" });
+      } else {
+        await route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, players: STAFF_ACCOUNTS }) });
+      }
+    });
+    await openFromFocusedTrigger(page, "players");
+    const body = page.locator("#playersAdminBody");
+    await body.locator("#paInviteEmail").fill("player@example.test");
+    await body.locator("#paInviteName").fill("Test Player");
+    await body.locator('[data-action="submitPlayerInvite"]').click();
+    await expect(body.locator(".pa-error")).toContainText("Failed to load players");
+    await expect(page.getByRole("dialog", { name: "Player Invitation" })).toContainText(inviteUrl);
+  });
+
+  test("does not send a second invitation while an uncertain request is pending", async ({ page }) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local E2E server.");
+    await login(page, { role: "admin" });
+    await dismissFirstUse(page);
+    let postCount = 0;
+    let releasePost;
+    const pending = new Promise((resolve) => { releasePost = resolve; });
+    await page.route(/\/auth\/players(?:\?.*)?$/, async (route) => {
+      if (route.request().method() === "POST") {
+        postCount++;
+        await pending;
+        await route.abort("failed");
+      } else {
+        await route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, players: STAFF_ACCOUNTS }) });
+      }
+    });
+    try {
+      await openFromFocusedTrigger(page, "players");
+      const body = page.locator("#playersAdminBody");
+      await body.locator("#paInviteEmail").fill("player@example.test");
+      await body.locator("#paInviteName").fill("Test Player");
+      const button = body.locator('[data-action="submitPlayerInvite"]');
+      await button.click();
+      await expect(button).toBeDisabled();
+      await page.evaluate(() => submitPlayerInvite());
+      expect(postCount).toBe(1);
+      releasePost();
+      await expect(body.locator("#paInviteStatus")).toContainText("Check Player Accounts before retrying");
+      await expect(button).toBeEnabled();
+    } finally {
+      releasePost();
+    }
+  });
+
   test("keeps Accounts and Coach Access focused and reachable on both iPad orientations", async ({ page }, testInfo) => {
     test.skip(!["ipad-portrait", "ipad-landscape"].includes(testInfo.project.name), "Requires WebKit iPad projects.");
     await page.setViewportSize(testInfo.project.name === "ipad-landscape" ? { width: 1024, height: 768 } : { width: 768, height: 1024 });

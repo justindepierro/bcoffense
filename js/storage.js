@@ -3464,10 +3464,84 @@ const storageManager = {
 window.STORAGE_KEYS = STORAGE_KEYS;
 window.storageManager = storageManager;
 
+async function storageReviewCrossTabWorkspaceChange() {
+  const session = _pbPlaybookWriteSession();
+  const choice = await showChoice(
+    "This page may not show the latest workspace. Review saved local work and any unsaved screen edits before reloading. The review file does not include unsaved screen edits or media.",
+    {
+      title: "Workspace Changed in Another Tab",
+      option1: "Review local work",
+      option2: "Reload page",
+    },
+  );
+  if (_pbPlaybookWriteSession() !== session) {
+    await showModal("The signed-in session changed. Review your work again before reloading.", {
+      title: "Workspace Changed",
+    });
+    return;
+  }
+  if (choice === "option1") {
+    const user = getCurrentAuthUser();
+    if (!user || !["admin", "coach", "assistant_coach"].includes(user.role) || user.managedCoach === true) {
+      await showModal("Local work review is available to an editing coach or admin. Keep this page open and ask an administrator for help.", {
+        title: "Review Local Work",
+      });
+      return;
+    }
+    document.querySelector('.toast[data-persistent="true"] [data-action="storageReviewCrossTabWorkspaceChange"]')?.closest(".toast")?.remove();
+    await window.reviewLocalSeasonWork();
+  } else if (choice === "option2") {
+    const confirmed = await showConfirm(
+      "Reloading can discard unsaved screen edits. Save or review your work first. Continue only if you are ready to reload this page.",
+      { title: "Reload Page", confirmText: "Reload", cancelText: "Keep page open", danger: true },
+    );
+    if (confirmed && _pbPlaybookWriteSession() !== session) {
+      await showModal("The signed-in session changed. Review your work again before reloading.", {
+        title: "Workspace Changed",
+      });
+      return;
+    }
+    if (confirmed) location.reload();
+  }
+}
+
 (function initCrossTabProtection() {
   let _crossTabToastShown = false;
+  let _crossTabNoticeObserver = null;
+  function showEmptyWorkspaceCrossTabNotice() {
+    if (document.body?.dataset.workspaceSurface !== "upload" ||
+        !document.getElementById("backToAppBtn")?.classList.contains("hidden")) {
+      _crossTabNoticeObserver?.disconnect();
+      _crossTabNoticeObserver = null;
+      return;
+    }
+    if (document.querySelector('.toast [data-action="storageReviewCrossTabWorkspaceChange"]')) return;
+    if (document.querySelector('.toast[data-persistent="true"]')) {
+      if (!_crossTabNoticeObserver) {
+        _crossTabNoticeObserver = new MutationObserver(showEmptyWorkspaceCrossTabNotice);
+        _crossTabNoticeObserver.observe(document.body, { childList: true, subtree: true });
+      }
+      return;
+    }
+    _crossTabNoticeObserver?.disconnect();
+    _crossTabNoticeObserver = null;
+    showToast("Team workspace status changed in another tab. This page may be out of date.", {
+      type: "warning",
+      persistent: true,
+      actionLabel: "Review or reload",
+      action: "storageReviewCrossTabWorkspaceChange",
+    });
+  }
+
   window.addEventListener("storage", (e) => {
     if (!e.key || !Object.values(STORAGE_KEYS).some((key) => _localStorageKeyFor(key) === e.key)) return;
+    if (e.key === _localStorageKeyFor(STORAGE_KEYS.CLOUD_SYNC_SETTINGS) &&
+        e.newValue !== null &&
+        document.body?.dataset.workspaceSurface === "upload" &&
+        document.getElementById("backToAppBtn")?.classList.contains("hidden")) {
+      showEmptyWorkspaceCrossTabNotice();
+      return;
+    }
     if (_crossTabToastShown) return;
     _crossTabToastShown = true;
     showToast("⚠️ Data changed in another tab.", {

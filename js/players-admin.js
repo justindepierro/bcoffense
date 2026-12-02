@@ -11,6 +11,7 @@
 let _paPlayers = [];
 let _paLoadController = null;
 let _paRosterFocusId = "";
+let _paInviteInFlight = false;
 
 function normalizePlayerAccountEmail(value = "") {
   return String(value || "").trim().toLowerCase();
@@ -394,7 +395,12 @@ async function submitPlayerInvite() {
   const emailEl = document.getElementById("paInviteEmail");
   const nameEl = document.getElementById("paInviteName");
   const statusEl = document.getElementById("paInviteStatus");
+  const overlay = document.getElementById("playersAdminOverlay");
   if (!emailEl || !nameEl || !statusEl) return;
+  if (_paInviteInFlight) {
+    showToast("An invitation is already being sent.", { type: "warning" });
+    return;
+  }
 
   const email = emailEl.value.trim();
   const displayName = nameEl.value.trim();
@@ -412,7 +418,10 @@ async function submitPlayerInvite() {
 
   statusEl.textContent = "Sending…";
   statusEl.className = "pa-invite-status";
-
+  const button = emailEl.closest(".pa-invite-form")?.querySelector('[data-action="submitPlayerInvite"]');
+  if (button) button.disabled = true;
+  const session = _pbPlaybookWriteSession();
+  _paInviteInFlight = true;
   try {
     const res = await fetch("/auth/players", {
       method: "POST",
@@ -421,27 +430,62 @@ async function submitPlayerInvite() {
     });
     const data = await res.json();
 
+    if (_pbPlaybookWriteSession() !== session) {
+      showToast("Sign-in changed during the invitation. Check Player Accounts before retrying.", { type: "warning", duration: 6000 });
+      return;
+    }
     if (!data.ok) {
       statusEl.textContent = data.error || "Failed to invite player.";
       statusEl.className = "pa-invite-status pa-invite-status--error";
+      if (!statusEl.isConnected || !overlay?.classList.contains("visible")) {
+        showToast(statusEl.textContent, { type: "error", duration: 6000 });
+      }
       return;
     }
 
     emailEl.value = "";
     nameEl.value = "";
+    const inviteUrl = data.inviteUrl ? getSafeAdminBootstrapInviteUrl(data.inviteUrl) : "";
+    const message = data.inviteUrl
+      ? (inviteUrl ? `Invite link (email not configured): ${inviteUrl}` : "Invite created, but its link could not be displayed. Use Copy Link from Player Accounts.")
+      : `Invite sent to ${email}!`;
 
-    if (data.inviteUrl) {
-      // Email not configured — show copyable link
-      statusEl.innerHTML = `Invite link (email not configured): <a href="${escapeHtml(data.inviteUrl)}" target="_blank" rel="noopener">${escapeHtml(data.inviteUrl)}</a>`;
-    } else {
-      statusEl.textContent = `Invite sent to ${email}!`;
+    if (!overlay?.classList.contains("visible")) {
+      showToast("Invitation created. Open Player Accounts to check its status.", { type: "info", duration: 6000 });
+      return;
     }
-    statusEl.className = "pa-invite-status pa-invite-status--success";
-
-    await loadPlayersAdminList();
+    if (statusEl.isConnected) await loadPlayersAdminList();
+    if (_pbPlaybookWriteSession() !== session) {
+      showToast("Sign-in changed during the invitation. Check Player Accounts before retrying.", { type: "warning", duration: 6000 });
+      return;
+    }
+    if (!overlay.classList.contains("visible")) {
+      showToast("Invitation created. Open Player Accounts to check its status.", { type: "info", duration: 6000 });
+      return;
+    }
+    const currentStatus = document.getElementById("paInviteStatus");
+    if (!currentStatus) {
+      await showModal(escapeHtml(message), { title: "Player Invitation", icon: "📨" });
+      return;
+    }
+    if (inviteUrl) {
+      currentStatus.innerHTML = `Invite link (email not configured): <a href="${escapeHtml(inviteUrl)}" target="_blank" rel="noopener">${escapeHtml(inviteUrl)}</a>`;
+    } else {
+      currentStatus.textContent = message;
+    }
+    currentStatus.className = data.inviteUrl && !inviteUrl
+      ? "pa-invite-status pa-invite-status--error"
+      : "pa-invite-status pa-invite-status--success";
   } catch (err) {
-    statusEl.textContent = "Network error — try again.";
+    console.error("Could not confirm player invitation:", err);
+    statusEl.textContent = "Could not confirm the invitation. Check Player Accounts before retrying.";
     statusEl.className = "pa-invite-status pa-invite-status--error";
+    if (!statusEl.isConnected || !overlay?.classList.contains("visible")) {
+      showToast("Could not confirm the invitation. Check Player Accounts before retrying.", { type: "warning", duration: 6000 });
+    }
+  } finally {
+    _paInviteInFlight = false;
+    if (button?.isConnected) button.disabled = false;
   }
 }
 
