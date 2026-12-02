@@ -1875,11 +1875,19 @@ test.describe("pending workspace sync ledger", () => {
     }
   });
 
-  for (const outcome of ["success", "lost-response", "interrupted", "interrupted-other-team", "concurrent-edit", "stale-head", "journal-failure", "receipt-failure", "auto-success", "auto-concurrent-edit", "pilot-interrupted"]) {
+  for (const outcome of ["success", "lost-response", "interrupted", "interrupted-other-team", "accepted-interrupted", "concurrent-edit", "stale-head", "journal-failure", "receipt-failure", "auto-success", "auto-concurrent-edit"]) {
     test(`recovery publish ${outcome} protects its durable receipt`, async ({ page }) => {
       const source = readFileSync(join(__dirname, "../../js/cloud-sync.js"), "utf8");
       const anchor = "  window.openCloudSyncModal = openCloudSyncModal;";
-      const instrumented = source.replace(anchor, `
+      const receiptAnchor = "\n      const summary = getCloudBackupSummary(backup);";
+      expect(source.split(receiptAnchor)).toHaveLength(2);
+      const instrumented = source.replace(receiptAnchor, `
+        if (window.testOutcome === "accepted-interrupted" && recoveryAttemptId) {
+          window.testAfterAccepted = true;
+          await new Promise(() => {});
+        }
+        const summary = getCloudBackupSummary(backup);
+      `).replace(anchor, `
         buildCloudBackupPayload = async () => ({ app: "BCOffense" });
         acquireCloudWorkspaceLease = async () => null;
         releaseCloudWorkspaceLease = () => {};
@@ -1913,20 +1921,9 @@ test.describe("pending workspace sync ledger", () => {
         formatPublishReadinessSummary = () => "";
         recordPublishActivity = () => {};
         updateCloudSyncModalStatus = () => {};
-        if (window.testOutcome === "pilot-interrupted") {
-          const realPilotAllowed = recoveryPilotControlAllowed;
-          recoveryPilotControlAllowed = (context) => realPilotAllowed(context, "https://bcoffense-recovery-test.pages.dev");
-          window.armPilotPause = (intent) => {
-            recoveryPilotPublishPause = { intentId: intent.intentId, generation: intent.generation, contextKey: getWorkspaceAuthContext().key };
-          };
-          window.showModal = async () => {
-            window.testPilotPaused = true;
-            return new Promise(() => {});
-          };
-        }
         ${anchor}
       `);
-      const team = outcome === "pilot-interrupted" ? "recovery-test-team" : `ledger-recovery-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const team = `ledger-recovery-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const setup = async () => {
         await page.goto("/offline.html");
         await page.addScriptTag({ url: "/js/utils.js" });
@@ -1960,9 +1957,6 @@ test.describe("pending workspace sync ledger", () => {
             window.restoreTestJournal = () => { storageManager.mutatePendingWorkspaceSyncLedger = original; };
           });
         }
-        if (outcome === "pilot-interrupted") {
-          await page.evaluate(async (teamId) => window.armPilotPause(await storageManager.getPendingWorkspaceSyncLedger(teamId)), team);
-        }
         await page.evaluate(() => {
           window.testPublish = window.testOutcome.startsWith("auto-")
             ? flushCloudAutoPush().then((ok) => ok ? "success" : "BC_WORKSPACE_REVISION_REVIEW")
@@ -1989,11 +1983,11 @@ test.describe("pending workspace sync ledger", () => {
         await page.waitForFunction(() => window.testAttemptAtRequest);
         const attempted = await page.evaluate(() => window.testAttemptAtRequest);
         expect(attempted.recoveryAttemptId).toMatch(/^[a-f0-9]{32}$/);
-        if (outcome === "pilot-interrupted") {
-          await page.waitForFunction(() => window.testPilotPaused);
+        if (outcome === "accepted-interrupted") {
+          await page.waitForFunction(() => window.testAfterAccepted);
           expect(await page.evaluate(() => window.testRequests)).toBe(1);
         }
-        if (outcome.startsWith("interrupted") || outcome === "pilot-interrupted") {
+        if (outcome.startsWith("interrupted") || outcome === "accepted-interrupted") {
           await setup();
           if (outcome === "interrupted-other-team") {
             await page.evaluate(() => storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {

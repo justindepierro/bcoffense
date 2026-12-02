@@ -354,11 +354,9 @@ Object.assign(publishRuntime, {
   cloudAutoPushDirtyKeys: new Set(),
 });
 const push = vm.runInContext(`
-  let recoveryPilotPublishPause = null;
   ${section("  function normalizeWorkspaceSeasonOrigin", "  function normalizePendingWorkspaceSyncIntent")}
   ${section("  function normalizeWorkspaceTeamId", "  function getWorkspaceAuthContext")}
   ${section("  function hasPendingCallSheetWritesForWorkspace", "  function hasLocalTeamEditInProgress")}
-  ${section("  function recoveryPilotControlAllowed", "  async function protectedIndexCardRecovery")}
   ${section("  async function pushCloudBackupInternal", "  async function publishTeamWorkspace")}
   pushCloudBackupInternal
 `, publishRuntime);

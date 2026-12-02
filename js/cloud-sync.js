@@ -54,7 +54,6 @@
   const WORKSPACE_REVISION_REQUEST_TIMEOUT_MS = 30 * 1000;
   const TEAM_WORKSPACE_LEASE_WAIT_MS = 12 * 1000;
   const TEAM_WORKSPACE_LEASE_RETRY_MS = 1200;
-  let recoveryPilotPublishPause = null;
 
   // Daily workspace commits are deliberately narrower than a complete browser
   // backup. Keep this list aligned with the server allowlist in
@@ -871,19 +870,10 @@
 
   // A v2 journal is intentionally unreadable by older clients. It keeps
   // recovery publication revision-bound even in pre-season workspaces.
-  function recoveryPilotControlAllowed(context, origin = window.location.origin) {
-    return origin === "https://bcoffense-recovery-test.pages.dev" &&
-      context?.teamId === "recovery-test-team" && context.role === "admin";
-  }
-
-  async function protectedIndexCardRecovery(baseRevision, apply, pilotMode = "") {
+  async function protectedIndexCardRecovery(baseRevision, apply) {
     const context = getWorkspaceAuthContext();
     if (!context || context.role !== "admin" || typeof apply !== "function") {
       throw new Error("An administrator session is required for Index Card recovery.");
-    }
-    if (pilotMode && (!recoveryPilotControlAllowed(context) ||
-        !["after-apply", "after-publish"].includes(pilotMode))) {
-      throw new Error("This recovery test is available only to the isolated pilot administrator.");
     }
     if (!/^[a-f0-9]{64}$/i.test(baseRevision)) throw new Error("The cloud workspace revision is invalid.");
     if (!window.workspaceSync?.withTeamWorkspaceWriteLock) throw new Error("Recovery coordination is unavailable. No card was changed.");
@@ -935,11 +925,6 @@
           if (applied.changed && !journal.keys.includes(STORAGE_KEYS.CALL_SHEET_SETTINGS)) {
             throw new Error("The recovered card was not queued for team sync. Keep this device and review its local work.");
           }
-          if (pilotMode === "after-apply" && applied.changed) {
-            await showModal("The test card is saved locally and held for review. Advance the isolated pilot workspace from the other browser, then continue here. Do not edit this tab while paused.", { title: "Pilot: recovery paused after apply", icon: "🧪" });
-            assertReady();
-            assertWorkspaceAuthContext(context);
-          }
           const released = await queuePendingWorkspaceSyncLedgerMutation(context.teamId, (current) => {
             assertReady();
             assertWorkspaceAuthContext(context);
@@ -960,9 +945,6 @@
           cloudAutoPushSeasonConflict = false;
           cloudAutoPushLastError = "";
           if (released) {
-            if (pilotMode === "after-publish" && applied.changed) {
-              recoveryPilotPublishPause = { intentId: released.intentId, generation: released.generation, contextKey: context.key };
-            }
             cloudAutoPushPending = true;
             scheduleCloudAutoPushTimer(CLOUD_AUTO_PUSH_DELAY_MS, context);
           }
@@ -3201,10 +3183,6 @@
     const silent = opts.silent === true;
     const skipActivityLog = opts.skipActivityLog === true;
     const authContext = opts.authContext || getWorkspaceAuthContext();
-    const pilotPause = recoveryPilotPublishPause?.intentId === opts.pendingWorkspaceSyncIntent?.intentId &&
-      recoveryPilotPublishPause?.generation === opts.pendingWorkspaceSyncIntent?.generation &&
-      recoveryPilotPublishPause?.contextKey === authContext?.key ? recoveryPilotPublishPause : null;
-    if (pilotPause) recoveryPilotPublishPause = null;
     const dirtyKeys = opts.dirtyKeys instanceof Set
       ? new Set(opts.dirtyKeys)
       : new Set(cloudAutoPushDirtyKeys);
@@ -3316,11 +3294,6 @@
         assertWorkspaceAuthContext(authContext, { committed: true });
         if (recoveryAttemptId && !/^[a-f0-9]{64}$/i.test(String(data.revision || ""))) {
           throw new Error("The recovered workspace publish receipt is invalid.");
-        }
-        if (recoveryAttemptId && pilotPause && recoveryPilotControlAllowed(authContext)) {
-          await showModal("The isolated server accepted this recovery publish. The local acknowledgement is paused. To test interruption, close this pilot tab and reopen it; do not retry or resolve the hold before reviewing it.", { title: "Pilot: publish accepted", icon: "🧪" });
-          assertReady();
-          assertWorkspaceAuthContext(authContext, { committed: true });
         }
       } catch (error) {
         if (opts.pendingWorkspaceSyncIntent?.v === 2) {

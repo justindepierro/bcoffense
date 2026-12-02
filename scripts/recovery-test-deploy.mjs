@@ -30,7 +30,8 @@ import {
 
 const REPO = fileURLToPath(new URL("..", import.meta.url));
 const ASSETS = ["index.html", "manifest.json", "sw.js", "offline.html", "_routes.json", "_headers", "css", "js", "icons"];
-const UPDATE_BASE = "8190d9bf148fcfe98a6f33f00f112d29bc3dc95a";
+const UPDATE_BASE = "e0eb20338b76ac39bcc9da077fde615eef854ac0";
+const UPDATE_BRANCH = "recovery-release-local";
 const UPDATE_FILES = new Set([
   "index.html",
   "js/callsheet-index-cards.js",
@@ -39,8 +40,11 @@ const UPDATE_FILES = new Set([
   "tests/specs/35-pending-workspace-ledger.spec.js",
   "tests/specs/36-callsheet-save-safety.spec.js",
   "tests/pending-workspace-ledger-transaction-contract.test.mjs",
+  "tests/season-transition-transaction.test.mjs",
   "scripts/recovery-test-deploy.mjs",
+  "scripts/recovery-test-schema.mjs",
   "tests/recovery-test-deploy.test.mjs",
+  "tests/recovery-test-schema.test.mjs",
   "CLOUDFLARE_AUTH.md",
 ]);
 
@@ -50,7 +54,19 @@ export function assertPilotRecoverySource(source) {
   "Candidate must enable protected Index Card recovery only on the test origin");
 }
 
-export function preparePackage(directory, commit) {
+export function assertReleaseUpdateSource(cardSource, cloudSource) {
+  assertPilotRecoverySource(cardSource);
+  for (const control of ["testCallSheetIndexCardRevision", "testCallSheetIndexCardRecovery", "pilotMode"]) {
+    assert.ok(!cardSource.includes(control), `Pilot control must not be in the release update: ${control}`);
+  }
+  for (const control of ["recoveryPilotPublishPause", "recoveryPilotControlAllowed", "pilotMode"]) {
+    assert.ok(!cloudSource.includes(control), `Pilot control must not be in the release update: ${control}`);
+  }
+  assert.ok(cloudSource.includes("async function protectedIndexCardRecovery(") &&
+    cloudSource.includes("recoveryAttemptId"), "Protected recovery and its durable receipt must remain present");
+}
+
+export function preparePackage(directory, commit, releaseUpdate = false) {
   const paths = [...ASSETS, "functions"];
   const files = execFileSync("git", ["ls-tree", "-r", commit, "--", ...paths], {
     cwd: REPO, encoding: "utf8",
@@ -68,7 +84,12 @@ export function preparePackage(directory, commit) {
     assert.ok(existsSync(join(source, asset)), "Pilot package is missing a required asset");
     renameSync(join(source, asset), join(directory, "public", asset));
   }
-  assertPilotRecoverySource(readFileSync(join(directory, "public", "js", "callsheet-index-cards.js"), "utf8"));
+  const cardSource = readFileSync(join(directory, "public", "js", "callsheet-index-cards.js"), "utf8");
+  if (releaseUpdate) {
+    assertReleaseUpdateSource(cardSource, readFileSync(join(directory, "public", "js", "cloud-sync.js"), "utf8"));
+  } else {
+    assertPilotRecoverySource(cardSource);
+  }
   assert.ok(existsSync(join(source, "functions")), "Pilot package is missing Pages Functions");
   renameSync(join(source, "functions"), join(directory, "functions"));
   const migrations = archiveMigrations(directory, commit);
@@ -119,7 +140,7 @@ export function assertUpdateChanges(changes) {
 function assertUpdateCandidate(expectedCommit) {
   assert.ok(/^[a-f0-9]{40}$/.test(expectedCommit), "A full candidate commit is required");
   const state = candidateState();
-  assertCandidateState(state);
+  assertCandidateState(state, UPDATE_BRANCH);
   assert.equal(state.commit, expectedCommit, "Candidate does not match the approved commit");
   const ancestry = spawnSync("git", ["merge-base", "--is-ancestor", UPDATE_BASE, state.commit], { cwd: REPO });
   assert.ok(!ancestry.error && ancestry.status === 0 && state.commit !== UPDATE_BASE,
@@ -196,7 +217,7 @@ function runQualityGate() {
   execFileSync("bash", ["scripts/release-quality-gate.sh"], { cwd: REPO, env, stdio: "inherit" });
   runFocusedBrowserTests(env,
     ["tests/specs/35-pending-workspace-ledger.spec.js", "tests/specs/36-callsheet-save-safety.spec.js"],
-    "recovery publish|resolving a recovery hold|Index Card cloud recovery|Index Card history selection|recovery pilot origin");
+    "recovery publish|resolving a recovery hold|Index Card cloud recovery|Index Card history selection|recovery pilot origin|recovery after applying");
   return env;
 }
 
@@ -317,7 +338,7 @@ async function updateMain(expectedCommit, deploy) {
         return project.canonical_deployment.id;
       },
       preparePackage(commit) {
-        packageInfo = preparePackage(directory, commit);
+        packageInfo = preparePackage(directory, commit, true);
         packageFingerprint = fingerprintPackage(directory);
       },
       checkSchemaAndTeam() {
@@ -326,12 +347,7 @@ async function updateMain(expectedCommit, deploy) {
         verifyInitializedSchema(packageInfo.configPath, directory, packageInfo.migrations);
         return readPopulatedPilotState(packageInfo.configPath, directory);
       },
-      runQualityGate() {
-        const env = runQualityGate();
-        runFocusedBrowserTests(env,
-          ["tests/specs/35-pending-workspace-ledger.spec.js", "tests/specs/36-callsheet-save-safety.spec.js"],
-          "read-only Index Card revision diagnostic|pilot recovery control|pilot after-apply pause|pilot publish pause|recovery publish pilot-interrupted");
-      },
+      runQualityGate,
       checkPackage() {
         assert.ok(fingerprintPackage(directory) === packageFingerprint,
           "Pilot package changed during the preflight");

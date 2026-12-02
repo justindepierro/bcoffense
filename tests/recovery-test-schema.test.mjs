@@ -8,6 +8,8 @@ const candidate = {
   commit: "a".repeat(40),
 };
 assertCandidateState(candidate);
+assertCandidateState({ ...candidate, branch: "recovery-release-local" }, "recovery-release-local");
+assert.throws(() => assertCandidateState(candidate, "recovery-release-local"));
 for (const change of [
   { branch: "main" },
   { clean: false },

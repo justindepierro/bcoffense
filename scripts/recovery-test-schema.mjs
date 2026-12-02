@@ -34,8 +34,8 @@ function git(args, options = {}) {
   return execFileSync("git", args, { cwd: REPO, encoding: "utf8", ...options }).trim();
 }
 
-export function assertCandidateState(state) {
-  assert.ok(state.branch === BRANCH, "Test schema initialization requires the isolated recovery candidate branch");
+export function assertCandidateState(state, expectedBranch = BRANCH) {
+  assert.ok(state.branch === expectedBranch, "Test operations require the designated isolated recovery candidate branch");
   assert.ok(state.clean === true, "Test schema initialization requires a clean candidate checkout");
   assert.ok(state.baseIsAncestor === true && state.commit !== BASE_COMMIT,
     "Test schema initialization requires a committed candidate based on the deployed release");

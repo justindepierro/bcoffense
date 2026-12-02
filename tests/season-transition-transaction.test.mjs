@@ -166,6 +166,24 @@ function bucket() {
   assert.equal((await read(`cardId=other&sourceRevision=${historical.current.workspaceRevision}&expectedRevision=${current.current.workspaceRevision}`)).status, 404);
   assert.equal((await read("cardId=card-1", "another-team")).status, 409);
   assert.equal((await read("cardId=card-1", "card-team", "another-admin")).status, 409);
+  const originalGet = objects.get;
+  for (const failure of ["unavailable", "corrupt"]) {
+    objects.get = async (key) => {
+      if (key.endsWith(`/${historical.current.workspaceRevision}.json`)) {
+        if (failure === "unavailable") throw new Error("Injected historical object read failure");
+        return { text: async () => "{invalid JSON" };
+      }
+      return originalGet(key);
+    };
+    const response = await read("cardId=card-1");
+    const body = await response.json();
+    assert.equal(response.status, 502);
+    assert.equal(body.ok, false);
+    assert.equal(body.candidates, undefined, "a partial history must not be reported as complete");
+    assert.match(response.headers.get("Cache-Control"), /no-store/);
+    assert.equal((await readCurrentWorkspacePointer(env, "card-team")).workspaceRevision, current.current.workspaceRevision);
+  }
+  objects.get = originalGet;
   assert.equal((await readCurrentWorkspacePointer(env, "card-team")).workspaceRevision, current.current.workspaceRevision, "history reads do not commit a workspace");
   db.close();
 }

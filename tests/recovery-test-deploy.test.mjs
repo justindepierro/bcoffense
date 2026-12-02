@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   assertPilotRecoverySource,
+  assertReleaseUpdateSource,
   assertPopulatedPilotState,
   assertUpdateChanges,
   checkRecoveryTestUpdate,
@@ -19,6 +20,16 @@ if (_csIndexRecoveryPilotEnabled()) return _csRecoverCallSheetIndexCardProtected
 assertPilotRecoverySource(pilotSource);
 assert.throws(() => assertPilotRecoverySource(pilotSource.replace("bcoffense-recovery-test.pages.dev", "bcoffense.pages.dev")));
 assert.throws(() => assertPilotRecoverySource("function recoverCallSheetIndexCard() { showToast('paused'); }"));
+const releaseCloudSource = "async function protectedIndexCardRecovery() {} const recoveryAttemptId = '';";
+assertReleaseUpdateSource(pilotSource, releaseCloudSource);
+for (const control of ["testCallSheetIndexCardRevision", "testCallSheetIndexCardRecovery", "pilotMode"]) {
+  assert.throws(() => assertReleaseUpdateSource(`${pilotSource}\n${control}`, releaseCloudSource));
+}
+for (const control of ["recoveryPilotPublishPause", "recoveryPilotControlAllowed", "pilotMode"]) {
+  assert.throws(() => assertReleaseUpdateSource(pilotSource, `${releaseCloudSource}\n${control}`));
+}
+assert.throws(() => assertReleaseUpdateSource(pilotSource, "async function protectedIndexCardRecovery() {}"));
+assert.throws(() => assertReleaseUpdateSource(pilotSource, "const recoveryAttemptId = '';"));
 
 const commit = "a".repeat(40);
 const order = [
@@ -52,7 +63,7 @@ const unverified = steps(order.indexOf("verifyDeployment"));
 await assert.rejects(() => deployRecoveryTest(unverified.handlers), /preflight failed/);
 assert.ok(unverified.calls.includes("deploy"));
 
-assertUpdateChanges(["M", "js/callsheet-index-cards.js", "M", "js/cloud-sync.js", "M", "tests/specs/35-pending-workspace-ledger.spec.js", "M", "tests/pending-workspace-ledger-transaction-contract.test.mjs", "M", "sw.js", "M", "index.html"]);
+assertUpdateChanges(["M", "js/callsheet-index-cards.js", "M", "js/cloud-sync.js", "M", "tests/specs/35-pending-workspace-ledger.spec.js", "M", "tests/pending-workspace-ledger-transaction-contract.test.mjs", "M", "tests/season-transition-transaction.test.mjs", "M", "scripts/recovery-test-schema.mjs", "M", "sw.js", "M", "index.html"]);
 for (const changes of [[], ["M", "functions/auth/players.js"], ["A", "migrations/0044.sql"],
   ["M", "js/storage.js"], ["M", "js/callsheet-index-cards.js", "M", "css/layout.css"],
   ["D", "js/callsheet-index-cards.js"], ["M"]]) {

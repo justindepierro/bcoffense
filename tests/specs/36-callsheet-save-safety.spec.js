@@ -523,137 +523,25 @@ test("recovery pilot origin alone enables the protected flow", async ({ page }) 
   expect(result.result).toBe("protected");
 });
 
-for (const mode of ["success", "wrong-conflict", "stale-accepted", "head-changed", "outside-pilot"]) {
-  test(`read-only Index Card revision diagnostic ${mode}`, async ({ page }) => {
-    const result = await page.evaluate(async (scenario) => {
-      const card = _csNewCard("Diagnostic");
-      card.front.push({ id: "keep", label: "Keep" });
-      callSheetSettings.indexCards = [card];
-      _csIndexCardId = card.id;
-      const original = {
-        enabled: window._csIndexRecoveryPilotEnabled,
-        user: window.getCurrentAuthUser,
-        fetch: window.fetch,
-        modal: window.showModal,
-        toast: window.showToast,
-      };
-      const before = JSON.stringify(callSheetSettings);
-      const current = "a".repeat(64);
-      const old = "b".repeat(64);
-      const requests = [];
-      let message = "";
-      window._csIndexRecoveryPilotEnabled = () => scenario !== "outside-pilot";
-      window.getCurrentAuthUser = () => ({ teamId: "test-team", username: "admin", role: "admin" });
-      window.showModal = async (text) => { message = text; };
-      window.showToast = (text) => { message = text; };
-      window.fetch = async (url, options) => {
-        requests.push({ url: String(url), method: options?.method || "GET", headers: options?.headers });
-        const query = new URL(String(url), location.origin).searchParams;
-        const expected = query.get("expectedRevision");
-        let body = { ok: true, workspaceRevision: current, candidates: [{ sourceRevision: old }] };
-        let status = 200;
-        if (expected === current) body = { ok: true, workspaceRevision: current, card: safeDeepClone(card) };
-        if (expected === old) {
-          if (scenario === "stale-accepted") body = { ok: true, workspaceRevision: current, card: safeDeepClone(card) };
-          else {
-            status = 409;
-            body = { ok: false, error: scenario === "wrong-conflict" ? "The team or staff session changed." : "The team workspace changed. Search cloud history again." };
-          }
-        }
-        if (scenario === "head-changed" && requests.length === 4) body.workspaceRevision = "c".repeat(64);
-        return new Response(JSON.stringify(body), { status });
-      };
-      try {
-        await testCallSheetIndexCardRevision();
-        return { requests, message, unchanged: JSON.stringify(callSheetSettings) === before };
-      } finally {
-        window._csIndexRecoveryPilotEnabled = original.enabled;
-        window.getCurrentAuthUser = original.user;
-        window.fetch = original.fetch;
-        window.showModal = original.modal;
-        window.showToast = original.toast;
-      }
-    }, mode);
-    expect(result.unchanged).toBe(true);
-    if (mode === "outside-pilot") {
-      expect(result.requests).toHaveLength(0);
-      expect(result.message).toContain("only in the recovery pilot");
-      return;
-    }
-    expect(result.requests.map((request) => request.method)).toEqual(Array(result.requests.length).fill("GET"));
-    expect(result.requests.every((request) => request.headers["X-BC-Expected-Team"] === "test-team" && request.headers["X-BC-Expected-Actor"] === "admin")).toBe(true);
-    expect(result.requests).toHaveLength(mode === "success" || mode === "head-changed" ? 4 : 3);
-    expect(result.message).toContain(mode === "success" ? "rejected the older revision with HTTP 409" :
-      mode === "head-changed" ? "workspace changed during the test" : "unexpected response");
-  });
-}
-
-test("pilot recovery controls reject other origins and teams before applying", async ({ page }) => {
-  const outsideOrigin = await page.evaluate(async () => {
-    let applied = false;
-    window.getCurrentAuthUser = () => ({ teamId: "recovery-test-team", username: "admin", role: "admin" });
-    const message = await window.workspaceSync.protectedIndexCardRecovery("a".repeat(64), () => {
-      applied = true;
-    }, "after-apply").then(() => "", (error) => error.message);
-    return { applied, message };
-  });
-  expect(outsideOrigin.applied).toBe(false);
-  expect(outsideOrigin.message).toContain("only to the isolated pilot administrator");
-  const source = readFileSync(join(__dirname, "../../js/cloud-sync.js"), "utf8").replace(
-    'origin === "https://bcoffense-recovery-test.pages.dev"',
-    '(origin === "https://bcoffense-recovery-test.pages.dev" || origin === window.location.origin)',
-  );
-  await page.addScriptTag({ content: source });
-  const outsideTeam = await page.evaluate(async () => {
-    let applied = false;
-    window.getCurrentAuthUser = () => ({ teamId: "another-team", username: "admin", role: "admin" });
-    const message = await window.workspaceSync.protectedIndexCardRecovery("a".repeat(64), () => {
-      applied = true;
-    }, "after-publish").then(() => "", (error) => error.message);
-    return { applied, message };
-  });
-  expect(outsideTeam.applied).toBe(false);
-  expect(outsideTeam.message).toContain("only to the isolated pilot administrator");
-});
-
-test("pilot recovery control requires confirmation and an unchanged session", async ({ page }) => {
-  const result = await page.evaluate(async () => {
-    const user = { teamId: "recovery-test-team", username: "admin", role: "admin", loginAt: "first" };
-    const card = _csNewCard("Pilot");
-    callSheetSettings.indexCards = [card];
-    _csIndexCardId = card.id;
-    window.getCurrentAuthUser = () => user;
-    window._csIndexRecoveryPilotEnabled = () => true;
-    const modes = [];
-    window._csRecoverCallSheetIndexCardProtected = (mode) => modes.push(mode);
-    window.showConfirm = async () => false;
-    await testCallSheetIndexCardRecovery("after-apply");
-    window.showConfirm = async () => { user.loginAt = "second"; return true; };
-    await testCallSheetIndexCardRecovery("after-apply");
-    window.showConfirm = async () => true;
-    await testCallSheetIndexCardRecovery("after-publish");
-    return modes;
-  });
-  expect(result).toEqual(["after-publish"]);
-});
-
 for (const changed of [false, true]) {
-  test(`pilot after-apply pause ${changed ? "retains a changed card for review" : "releases an unmodified recovery"}`, async ({ page }) => {
-    const source = readFileSync(join(__dirname, "../../js/cloud-sync.js"), "utf8").replace(
-      'origin === "https://bcoffense-recovery-test.pages.dev"',
-      '(origin === "https://bcoffense-recovery-test.pages.dev" || origin === window.location.origin)',
-    );
-    await page.addScriptTag({ content: source });
+  test(`recovery after applying ${changed ? "holds a concurrent edit" : "releases unchanged work"}`, async ({ page }) => {
+    const source = readFileSync(join(__dirname, "../../js/cloud-sync.js"), "utf8");
+    const anchor = "          const expected = getCachedPendingWorkspaceSyncIntent(context.teamId);";
+    expect(source.split(anchor)).toHaveLength(2);
+    await page.addScriptTag({ content: source.replace(anchor, `
+      await new Promise((resolve) => { window.resumeTestRecovery = resolve; });
+${anchor}`) });
     await page.evaluate(() => {
-      const teamId = "recovery-test-team";
+      const teamId = `recovery-test-${crypto.randomUUID()}`;
       const revision = "a".repeat(64);
+      window.testRecoveryTeam = teamId;
       window.getCurrentAuthUser = () => ({ teamId, username: "admin", role: "admin" });
       window.appStartup.shouldSuppressCloudAutoPush = () => false;
       storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
         workspaceTeamId: teamId, lastWorkspaceRevision: revision,
         workspaceSeasonOrigin: { teamId, seasonId: null },
       });
-      const card = _csNewCard("Pilot");
+      const card = _csNewCard("Test");
       card.front.push({ id: "current", label: "Current" });
       callSheetSettings.indexCards = [card];
       _csIndexCardId = card.id;
@@ -661,19 +549,16 @@ for (const changed of [false, true]) {
       storageManager.set(STORAGE_KEYS.CALL_SHEET_SETTINGS, callSheetSettings, { skipCloudAutoPush: true });
       window.showListPicker = async () => "b".repeat(64);
       window.showConfirm = async () => true;
-      window.showModal = () => new Promise((resolve) => {
-        window.resumePilotRecovery = resolve;
-      });
       window.fetch = async (url) => new Response(JSON.stringify(String(url).includes("sourceRevision=")
         ? { ok: true, workspaceRevision: revision, card: { ...card, front: [{ id: "old", label: "Recovered" }] } }
         : { ok: true, workspaceRevision: revision, candidates: [{ sourceRevision: "b".repeat(64), historicalRevisionAt: 1 }] }),
       { status: 200, headers: { "Content-Type": "application/json" } });
-      window.pilotRecoveryResult = _csRecoverCallSheetIndexCardProtected("after-apply");
+      window.testRecoveryResult = _csRecoverCallSheetIndexCardProtected();
     });
-    await page.waitForFunction(() => window.resumePilotRecovery);
+    await page.waitForFunction(() => window.resumeTestRecovery);
     const held = await page.evaluate(async () => ({
       card: callSheetSettings.indexCards[0].front[0].label,
-      journal: await storageManager.getPendingWorkspaceSyncLedger("recovery-test-team"),
+      journal: await storageManager.getPendingWorkspaceSyncLedger(window.testRecoveryTeam),
     }));
     expect(held.card).toBe("Recovered");
     expect(held.journal).toMatchObject({ v: 2, reviewRequired: true });
@@ -683,55 +568,17 @@ for (const changed of [false, true]) {
         callSheetSettings.indexCards[0].front[0].label = "Newer";
         saveCallSheetSettings();
       }
-      window.resumePilotRecovery();
-      await window.pilotRecoveryResult;
+      window.resumeTestRecovery();
+      await window.testRecoveryResult;
       return {
         card: callSheetSettings.indexCards[0].front[0].label,
-        journal: await storageManager.getPendingWorkspaceSyncLedger("recovery-test-team"),
+        journal: await storageManager.getPendingWorkspaceSyncLedger(window.testRecoveryTeam),
       };
     }, changed);
     expect(result.card).toBe(changed ? "Newer" : "Recovered");
     expect(result.journal.reviewRequired).toBe(changed);
   });
 }
-
-test("pilot publish pause is armed only for the recovered journal", async ({ page }) => {
-  const source = readFileSync(join(__dirname, "../../js/cloud-sync.js"), "utf8")
-    .replace('origin === "https://bcoffense-recovery-test.pages.dev"',
-      '(origin === "https://bcoffense-recovery-test.pages.dev" || origin === window.location.origin)')
-    .replace("  window.openCloudSyncModal = openCloudSyncModal;",
-      "  window.inspectPilotPause = () => recoveryPilotPublishPause;\n  window.openCloudSyncModal = openCloudSyncModal;");
-  await page.addScriptTag({ content: source });
-  const result = await page.evaluate(async () => {
-    const teamId = "recovery-test-team";
-    const revision = "a".repeat(64);
-    window.getCurrentAuthUser = () => ({ teamId, username: "admin", role: "admin" });
-    window.appStartup.shouldSuppressCloudAutoPush = () => false;
-    storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
-      workspaceTeamId: teamId, lastWorkspaceRevision: revision,
-      workspaceSeasonOrigin: { teamId, seasonId: null },
-    });
-    const card = _csNewCard("Pilot");
-    card.front.push({ id: "current", label: "Current" });
-    callSheetSettings.indexCards = [card];
-    _csIndexCardId = card.id;
-    _csIndexSide = "front";
-    storageManager.set(STORAGE_KEYS.CALL_SHEET_SETTINGS, callSheetSettings, { skipCloudAutoPush: true });
-    window.showListPicker = async () => "b".repeat(64);
-    window.showConfirm = async () => true;
-    window.fetch = async (url) => new Response(JSON.stringify(String(url).includes("sourceRevision=")
-      ? { ok: true, workspaceRevision: revision, card: { ...card, front: [{ id: "old", label: "Recovered" }] } }
-      : { ok: true, workspaceRevision: revision, candidates: [{ sourceRevision: "b".repeat(64), historicalRevisionAt: 1 }] }),
-    { status: 200, headers: { "Content-Type": "application/json" } });
-    await _csRecoverCallSheetIndexCardProtected("after-publish");
-    return {
-      pause: window.inspectPilotPause(),
-      journal: await storageManager.getPendingWorkspaceSyncLedger(teamId),
-    };
-  });
-  expect(result.journal).toMatchObject({ v: 2, reviewRequired: false });
-  expect(result.pause).toMatchObject({ intentId: result.journal.intentId, generation: result.journal.generation });
-});
 
 for (const mode of ["success", "concurrent", "save-failure", "linked", "same-content", "auth-change", "library-failure", "library-concurrent"]) {
   test(`Index Card cloud recovery ${mode}`, async ({ page }) => {

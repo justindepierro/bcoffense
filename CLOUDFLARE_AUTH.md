@@ -2,6 +2,9 @@
 
 ## Recovery pilot resources
 
+The diagnostics and pause controls described below refer to the deployed
+historical pilot, not the release staging source.
+
 The recovery pilot uses a separate Pages project, D1 database, KV namespace,
 and private R2 bucket. Run `node scripts/recovery-test-isolation.mjs --verify`
 to check their identities without changing them. This is not a deployment
@@ -59,14 +62,15 @@ After upload it checks the actual project bindings and deployed source again.
 If that final verification fails, the upload may already exist; do not use
 the site until it is reviewed. This script never deploys production.
 
-For the recovery-control update to the populated pilot, the same script supports
+For the control-removal update to the populated pilot, the same script supports
 `--check-update <full-candidate-commit>`. This read-only preflight accepts only
-the isolated branch, a clean checkout at the supplied commit, and changes in
-the narrow allowlist for the controls. It requires
-the pilot still to be on its verified previous commit, checks the exact project,
+the clean `recovery-release-local` branch at the supplied commit and changes
+in the narrow control-removal allowlist. It requires the pilot still to be at
+`e0eb20338b76ac39bcc9da077fde615eef854ac0`, checks the exact project,
 bindings and resources, verifies the unchanged migration ledger and critical
-schema, and runs the release gate and focused recovery and control
-tests. It also checks that the archived app, Functions, and configuration did
+schema, verifies the pilot-only diagnostic and pause controls are absent, and
+runs the release gate and focused recovery tests. It checks that the archived
+app, Functions, and configuration did
 not change during preflight. It checks the team identity, matching workspace
 and player-release heads, and account count again before finishing. It does
 not write to D1, KV, R2, or Pages.
@@ -93,11 +97,11 @@ test. It sends GET requests only and does not restore a card or exercise the
 post-apply review-hold and receipt paths. Remove this temporary diagnostic after
 the pilot.
 
-The local candidate also contains two temporary, administrator-only controls
-for `recovery-test-team` on the exact isolated origin. They are not approved
-for deployment or live use merely because they exist in the candidate. Their
-deployment requires a newly reviewed update guard and separate approval; the
-restores and synthetic edit below also require explicit approval.
+The deployed historical pilot contains two temporary, administrator-only
+controls for `recovery-test-team` on the exact isolated origin. These were
+used only with separate approval. The control-removal candidate does not
+contain them; the historical procedure below is not authorization to repeat
+the restores or synthetic edit.
 
 Before either test, stop pilot editing and preserve the test card, browser
 work, current workspace and player-release heads. Verify both browser sessions
@@ -125,7 +129,8 @@ pause. If a pause, head, card, session, or hold is not as expected, stop:
 keep the browser data and do not retry, resolve the hold, or restore another
 copy until reviewed. These tests are separate from the earlier read-only
 revision check and do not establish media or full player-release readiness.
-Remove the controls after the pilot.
+Keep existing review holds intact until a separate preservation and cleanup
+plan is approved.
 
 ## Current release status
 
