@@ -353,7 +353,7 @@ function getHelpDataForTab(tab) {
               desc: "Bold, Italic, Underline, Strikethrough",
             },
             { key: "Font Size", desc: "XS, S, M, L, XL" },
-            { key: "Cell Note", desc: "Short annotation (shows 📝 badge)" },
+            { key: "Cell Note", desc: "Save the annotation before closing, moving, copying, or editing tags (shows 📝 badge)" },
             { key: "✖ Clear", desc: "Remove all formatting" },
           ],
         },

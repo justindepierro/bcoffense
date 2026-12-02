@@ -838,7 +838,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
   const noteVal = escapeHtml(play.cellNote || "");
   menuHtml += `<div class="cs-ctx-section"><label class="cs-ctx-label" for="csCellNote">Cell Note</label>`;
   menuHtml += `<div class="cs-ctx-note-row"><input type="text" id="csCellNote" name="cellNote" class="cs-ctx-note-input" value="${noteVal}" placeholder="Add a note..." maxlength="60" />`;
-  menuHtml += `<button class="cs-ctx-note-save" data-action="saveNote" title="Save note" aria-label="Save cell note">✓</button></div><div class="cs-ctx-helper">Save the note before closing this menu.</div></div>`;
+  menuHtml += `<button class="cs-ctx-note-save" data-action="saveNote" title="Save note" aria-label="Save cell note">✓</button></div><div class="cs-ctx-helper">Save the note before closing, moving, copying, or editing tags.</div></div>`;
 
   menuHtml += `<div class="cs-ctx-section"><span class="cs-ctx-label">Custom Formation Tags</span>`;
   menuHtml += `<div class="cs-ctx-helper">${getCallSheetCustomTagValues(play.cellFormationTags).length || 0} tag(s) configured.</div>`;
@@ -912,6 +912,14 @@ function showPlayContextMenu(event, categoryId, hash, index) {
       menu.remove();
       showToast("The call changed. Reopen its menu before editing.", { type: "warning" });
       return;
+    }
+    if (["editFormationTags", "editBackTags", "swap", "copy"].includes(action)) {
+      const noteInput = menu.querySelector(".cs-ctx-note-input");
+      if (noteInput && noteInput.value.trim() !== String(p.cellNote || "").trim()) {
+        showToast("Save the cell note before continuing.", { type: "warning" });
+        noteInput.focus();
+        return;
+      }
     }
 
     if (action === "border") {
@@ -1121,7 +1129,7 @@ function showPlayContextMenu(event, categoryId, hash, index) {
       else play.personnelVariantId = selectedId;
       renderCallSheet();
       if (saveCallSheet() && !hasUnsavedCallSheetWrites()) showToast(selectedId === "base" ? "Call Sheet cell restored to primary personnel" : "Call Sheet personnel updated");
-      menu.remove();
+      reopenMenu();
     });
   }
 

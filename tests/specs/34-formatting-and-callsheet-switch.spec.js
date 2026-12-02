@@ -518,6 +518,78 @@ test("editing another cell setting preserves an unsaved note until it is saved o
   expect(await page.evaluate(() => callSheet["2nd-medium"].left[0].cellNote)).toBeUndefined();
 });
 
+test("changing approved personnel keeps the cell note draft and persists both choices", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    const source = {
+      id: "note-personnel", personnel: "11", formation: "Trips", play: "Power",
+      personnelVariants: [{ id: "heavy", personnel: "12", overrides: { formation: "Heavy" } }],
+    };
+    plays = [source];
+    invalidatePlaybookRuntimeIndex();
+    callSheet["2nd-medium"].left = [{ ...source }];
+    saveCallSheet();
+    showPlayContextMenu({ preventDefault() {}, clientX: 120, clientY: 100 }, "2nd-medium", "left", 0);
+  });
+  const menu = page.locator(".cs-context-menu");
+  const note = menu.locator("#csCellNote");
+  await note.fill("Only from left hash");
+  await menu.locator("#csPersonnelVariant").selectOption("heavy");
+  await expect(note).toHaveValue("Only from left hash");
+  await expect(menu.locator("#csPersonnelVariant")).toHaveValue("heavy");
+  await note.press("Enter");
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => {
+    const play = callSheet["2nd-medium"].left[0];
+    return { variant: play.personnelVariantId, note: play.cellNote };
+  })).toEqual({ variant: "heavy", note: "Only from left hash" });
+});
+
+test("cell actions that close the formatter require an unsaved note to be saved first", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ play: "Power" }];
+    saveCallSheet();
+    showPlayContextMenu({ preventDefault() {}, clientX: 120, clientY: 100 }, "2nd-medium", "left", 0);
+  });
+  const menu = page.locator(".cs-context-menu");
+  const note = menu.locator("#csCellNote");
+  await note.fill("One sided");
+  await menu.locator('[data-action="editFormationTags"]').click();
+  await expect(note).toHaveValue("One sided");
+  await expect(page.locator(".custom-tag-editor-modal")).toHaveCount(0);
+  await menu.locator('[data-action="editBackTags"]').click();
+  await expect(note).toHaveValue("One sided");
+  await expect(page.locator(".custom-tag-editor-modal")).toHaveCount(0);
+  await menu.locator('[data-action="swap"]').click();
+  await expect(note).toHaveValue("One sided");
+  await menu.locator('[data-action="copy"][data-cat="3rd-medium"]').click();
+  await expect(note).toHaveValue("One sided");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left.length)).toBe(1);
+  expect(await page.evaluate(() => callSheet["3rd-medium"]?.left.length || 0)).toBe(0);
+  await note.press("Enter");
+  await menu.locator('[data-action="copy"][data-cat="3rd-medium"]').click();
+  expect(await page.evaluate(() => callSheet["3rd-medium"].left[0].cellNote)).toBe("One sided");
+  await page.evaluate(() => showPlayContextMenu({ preventDefault() {}, clientX: 120, clientY: 100 }, "2nd-medium", "left", 0));
+  await menu.locator('[data-action="editBackTags"]').click();
+  await expect(page.locator(".custom-tag-editor-modal")).toBeVisible();
+  await page.locator(".custom-tag-editor-modal .custom-modal-cancel").click();
+  await page.evaluate(() => showPlayContextMenu({ preventDefault() {}, clientX: 120, clientY: 100 }, "2nd-medium", "left", 0));
+  await note.fill("");
+  await menu.locator('[data-action="swap"]').click();
+  await expect(note).toHaveValue("");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left.length)).toBe(1);
+  await note.press("Enter");
+  await menu.locator('[data-action="swap"]').click();
+  expect(await page.evaluate(() => callSheet["2nd-medium"].right[0].cellNote)).toBeUndefined();
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].right[0].cellNote)).toBeUndefined();
+});
+
 test("cell formatting controls have usable touch targets", async ({ page }, testInfo) => {
   test.skip(!testInfo.project.use.hasTouch, "Touch-device layout.");
   await goToTab(page, "callsheet");
