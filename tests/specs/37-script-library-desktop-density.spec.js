@@ -14,17 +14,11 @@ test("desktop Script library keeps advanced filters compact", async ({ page }, t
   await expect(page.locator("#scriptFiltersContainer")).toHaveClass(/collapsed/);
   await expect(page.locator("#availablePlays .script-library-row").first()).toBeVisible();
 
-  const stats = page.locator("#scriptStatsDetails");
-  await expect(stats).not.toHaveAttribute("open", "");
-  await expect(stats.locator("summary")).toBeVisible();
-  await stats.locator("summary").click();
-  await expect(stats).toHaveAttribute("open", "");
-
-  const tools = page.locator(".script-command-more");
+  // Stats and sort/search controls are no longer behind <details> disclosures;
+  // the compact command strip exposes search and sort directly.
+  await expect(page.locator("#scriptStatsDetails")).toHaveCount(0);
+  await expect(page.locator(".script-command-more")).toHaveCount(0);
   await expect(page.locator("#scriptSearchBox")).toBeVisible();
-  await expect(tools).not.toHaveAttribute("open", "");
-  await tools.locator("summary").click();
-  await expect(tools).toHaveAttribute("open", "");
   await expect(page.locator("#scriptSortField")).toBeVisible();
 
   const commandGeometry = await page.locator("#script .script-toolbar").evaluate((toolbar) => {

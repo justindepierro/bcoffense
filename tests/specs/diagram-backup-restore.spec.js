@@ -97,6 +97,15 @@ test("portable backup reports retained diagram conflicts", async ({ page, browse
   await login(page, { role: "admin" });
   await dismissFirstUse(page);
   const result = await page.evaluate(async () => {
+    // The local E2E session has no team; portable imports need a stable team
+    // session to save the pre-import recovery snapshot.
+    const currentUser = getCurrentAuthUser();
+    window.getCurrentAuthUser = () => ({ ...currentUser, teamId: "test-team" });
+    storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
+      workspaceTeamId: "test-team",
+      workspaceSeasonOrigin: { teamId: "test-team", seasonId: "current-season" },
+      lastWorkspaceRevision: "current-revision",
+    });
     await playImages.set("existing", new Blob(["existing"], { type: "image/png" }));
     showConfirm = async () => true;
     showModal = async (message) => { window.resultMessage = message; };
