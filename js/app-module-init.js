@@ -19,15 +19,21 @@ function ensureTendenciesReady(force = false) {
 }
 
 function ensureCallSheetReady(force = false) {
-  if (typeof initCallSheet !== "function") return;
+  if (typeof initCallSheet !== "function") {
+    console.error("Call Sheet initialization is unavailable.");
+    showToast("Call Sheet initialization is unavailable.", { type: "error" });
+    return false;
+  }
   const hasCallSheetData =
     typeof callSheet !== "undefined" &&
     callSheet &&
     Object.keys(callSheet).length > 0;
-  if (!force && !callSheetNeedsInit && hasCallSheetData) return;
+  if (!force && !callSheetNeedsInit && hasCallSheetData) return true;
 
-  initCallSheet();
+  callSheetNeedsInit = true;
+  if (!initCallSheet()) return false;
   callSheetNeedsInit = false;
+  return true;
 }
 
 function initAllModules() {

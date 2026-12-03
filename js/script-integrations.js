@@ -461,6 +461,11 @@ async function sendScriptToCallSheet() {
     return;
   }
 
+  const sheetTransfer = _csPrepareTransfer();
+  if (!sheetTransfer) return;
+  const scriptRef = script;
+  const sourceState = JSON.stringify([script, bulkSelectedIndices]);
+  const boardState = JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()]);
   const fanOut = source.plays.map((play) => ({ play, targets: _gpComputeCallSheetTargets(play, play.type || "") }));
   const byCat = {};
   fanOut.forEach(({ targets }) => targets.forEach((id) => { byCat[id] = (byCat[id] || 0) + 1; }));
@@ -487,6 +492,12 @@ async function sendScriptToCallSheet() {
     { title: "Send Script to Call Sheet", icon: "📄", option1: "Append to existing", option2: "Replace categories" }
   );
   if (!choice) return;
+  if (!_csTransferIsCurrent(sheetTransfer) || script !== scriptRef ||
+      sourceState !== JSON.stringify([script, bulkSelectedIndices]) ||
+      boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
+    _csTransferChanged();
+    return;
+  }
 
   const csPreSnapshot = safeDeepClone(callSheet);
   if (choice === "option2") {
@@ -502,18 +513,13 @@ async function sendScriptToCallSheet() {
     targets.forEach((id) => { if (_gpPushPlayIntoCategory(play, id)) pushed++; })
   );
 
-  if (typeof saveCallSheet === "function") saveCallSheet();
+  const saved = saveCallSheet();
   if (typeof renderCallSheet === "function") renderCallSheet();
 
-  showUndoToast(
+  const expected = _csTransferSnapshot();
+  if (saved && !hasUnsavedCallSheetWrites()) showUndoToast(
     `${pushed} entr${pushed !== 1 ? "ies" : "y"} sent to ${filledCatIds.length} call sheet categor${filledCatIds.length !== 1 ? "ies" : "y"}`,
-    () => {
-      Object.assign(callSheet, csPreSnapshot);
-      Object.keys(callSheet).forEach((k) => { if (!(k in csPreSnapshot)) delete callSheet[k]; });
-      if (typeof saveCallSheet === "function") saveCallSheet();
-      if (typeof renderCallSheet === "function") renderCallSheet();
-      showToast("Script → Call Sheet undone", { type: "info" });
-    },
+    () => _csUndoTransfer(csPreSnapshot, expected, "Script → Call Sheet undone"),
     8000
   );
   if (pushed > 0 && typeof showTab === "function") showTab("callsheet");

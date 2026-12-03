@@ -219,6 +219,10 @@ async function autoFillDefenseFromTendencies() {
 }
 
 async function pushPeriodToCallSheet(separatorIndex) {
+  if (!script[separatorIndex]?.isSeparator) {
+    showToast("That period is no longer available.", { type: "warning" });
+    return;
+  }
   const periodPlays = [];
   for (let index = separatorIndex + 1; index < script.length; index++) {
     if (script[index].isSeparator) break;
@@ -230,18 +234,19 @@ async function pushPeriodToCallSheet(separatorIndex) {
   }
 
   const periodLabel = script[separatorIndex].label || "Period";
+  const sheetTransfer = _csPrepareTransfer();
+  if (!sheetTransfer) return;
+  const scriptRef = script;
+  const scriptState = JSON.stringify(script);
 
   const ok = await showConfirm(
-    `Push ${periodPlays.length} play(s) from <b>${periodLabel}</b> to matching call sheet categories?\n\nPlays will be placed using their preferred metadata (down, distance, situation, hash). Plays already on the sheet will be skipped.`,
+    `Push ${periodPlays.length} play(s) from <b>${escapeHtml(periodLabel)}</b> to matching call sheet categories?\n\nPlays will be placed using their preferred metadata (down, distance, situation, hash). Plays already on the sheet will be skipped.`,
     { title: "📋 Push to Call Sheet", icon: "📋", confirmText: "Push" },
   );
   if (!ok) return;
-
-  if (
-    typeof initCallSheet === "function" &&
-    Object.keys(callSheet).length === 0
-  ) {
-    initCallSheet();
+  if (!_csTransferIsCurrent(sheetTransfer) || script !== scriptRef || JSON.stringify(script) !== scriptState) {
+    _csTransferChanged();
+    return;
   }
 
   let placed = 0;
@@ -270,8 +275,8 @@ async function pushPeriodToCallSheet(separatorIndex) {
         return;
       }
 
-      const hash = (play.hash || play.preferredHash || "").toUpperCase();
-      const side = hash === "R" ? "right" : "left";
+      const hash = (play.hash || play.preferredHash || "").trim().toUpperCase();
+      const side = hash === "R" || hash === "RIGHT" ? "right" : "left";
 
       const csPlay = typeof copyPlayForCallSheet === "function"
         ? copyPlayForCallSheet(play)
@@ -296,8 +301,8 @@ async function pushPeriodToCallSheet(separatorIndex) {
     });
   });
 
-  if (typeof saveCallSheet === "function") saveCallSheet();
-  showToast(
+  const saved = saveCallSheet();
+  if (saved && !hasUnsavedCallSheetWrites()) showToast(
     `📋 Pushed from ${periodLabel}: ${placed} placed, ${skipped} already on sheet, ${noMatch} no match`,
   );
 }

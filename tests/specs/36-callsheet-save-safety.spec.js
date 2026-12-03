@@ -137,6 +137,362 @@ test("play picker rows support keyboard selection and persist calls", async ({ p
   expect(await page.evaluate(() => callSheet["2nd-medium"].left.map((play) => play.play))).toEqual(["Power", "Counter"]);
 });
 
+for (const route of ["script", "period", "gameplan", "box", "filtered", "collection", "command"]) {
+  test(`${route} handoff loads the existing Call Sheet before adding calls`, async ({ page }) => {
+    const result = await page.evaluate(async (kind) => {
+      callSheet["must-haves"].left = [{ play: "Existing call" }];
+      saveCallSheet();
+      callSheet = { "must-haves": { left: [{ play: "Stale memory" }], right: [] } };
+      callSheetNeedsInit = true;
+      const play = { id: "handoff-play", formation: "Trips", play: "New call", type: "Run", preferredDown: "1", preferredHash: "Right" };
+      plays = [play];
+      filteredPlays = [play];
+      storageManager.set(STORAGE_KEYS.PLAY_COLLECTIONS, [{ name: "Test", playKeys: [{ formation: "Trips", play: "New call" }] }]);
+      script = [{ isSeparator: true, label: "Period" }, play];
+      bulkSelectedIndices = [];
+      _gpUpdateBoard((board) => { board.assignments.Run = [play]; });
+      const oldChoice = window.showChoice;
+      const oldConfirm = window.showConfirm;
+      const oldPermission = window._canUseMutatingCommand;
+      window.showChoice = async () => "option1";
+      window.showConfirm = async () => true;
+      if (kind === "command") window._canUseMutatingCommand = () => true;
+      try {
+        if (kind === "script") await sendScriptToCallSheet();
+        if (kind === "period") await pushPeriodToCallSheet(0);
+        if (kind === "gameplan") await pushGamePlanToCallSheet();
+        if (kind === "box") await pushGamePlanBoxToCallSheet("Run");
+        if (kind === "filtered") await sendFilteredToCallSheet();
+        if (kind === "collection") await sendCollectionToCallSheet(0);
+        if (kind === "command") _commandAddPlayToCallSheet(play);
+        return {
+          existing: callSheet["must-haves"]?.left.map((row) => row.play),
+          persisted: storageManager.get(STORAGE_KEYS.CALL_SHEET, {})["must-haves"]?.left.map((row) => row.play),
+          placed: Object.values(callSheet).some((bucket) => [...(bucket.left || []), ...(bucket.right || [])].some((row) => row.play === "New call")),
+          persistedPlaced: Object.values(storageManager.get(STORAGE_KEYS.CALL_SHEET, {})).some((bucket) => [...(bucket.left || []), ...(bucket.right || [])].some((row) => row.play === "New call")),
+          right: callSheet["1st-down"]?.right.some((row) => row.play === "New call"),
+        };
+      } finally {
+        window.showChoice = oldChoice;
+        window.showConfirm = oldConfirm;
+        window._canUseMutatingCommand = oldPermission;
+      }
+    }, route);
+    expect(result.existing).toEqual(["Existing call"]);
+    expect(result.persisted).toEqual(["Existing call"]);
+    expect(result.placed).toBe(true);
+    expect(result.persistedPlaced).toBe(true);
+    if (route === "period") expect(result.right).toBe(true);
+    await page.reload();
+    await goToTab(page, "callsheet");
+    const restored = await page.evaluate(() => ({
+      existing: callSheet["must-haves"].left.map((row) => row.play),
+      placed: Object.values(callSheet).some((bucket) => [...(bucket.left || []), ...(bucket.right || [])].some((row) => row.play === "New call")),
+    }));
+    expect(restored).toEqual({ existing: ["Existing call"], placed: true });
+  });
+}
+
+for (const route of ["script", "period", "gameplan", "box", "filtered", "collection"]) {
+  test(`${route} handoff keeps the save-failure warning visible`, async ({ page }) => {
+    const result = await page.evaluate(async (kind) => {
+      const play = { id: "handoff-play", formation: "Trips", play: "New call", type: "Run", preferredDown: "1" };
+      plays = [play];
+      filteredPlays = [play];
+      script = [{ isSeparator: true, label: "Period" }, play];
+      bulkSelectedIndices = [];
+      storageManager.set(STORAGE_KEYS.PLAY_COLLECTIONS, [{ name: "Test", playKeys: [{ formation: "Trips", play: "New call" }] }]);
+      _gpUpdateBoard((board) => { board.assignments.Run = [play]; });
+      const oldSet = storageManager.set;
+      const oldChoice = window.showChoice;
+      const oldConfirm = window.showConfirm;
+      storageManager.set = function (key, ...args) {
+        return key === STORAGE_KEYS.CALL_SHEET ? false : oldSet.call(this, key, ...args);
+      };
+      window.showChoice = async () => "option1";
+      window.showConfirm = async () => true;
+      try {
+        if (kind === "script") await sendScriptToCallSheet();
+        if (kind === "period") await pushPeriodToCallSheet(0);
+        if (kind === "gameplan") await pushGamePlanToCallSheet();
+        if (kind === "box") await pushGamePlanBoxToCallSheet("Run");
+        if (kind === "filtered") await sendFilteredToCallSheet();
+        if (kind === "collection") await sendCollectionToCallSheet(0);
+        return {
+          pending: hasUnsavedCallSheetWrites(),
+          message: document.querySelector(".toast")?.textContent,
+          receipt: storageManager.get("_gpPushReceipt_callsheet", null),
+        };
+      } finally {
+        storageManager.set = oldSet;
+        window.showChoice = oldChoice;
+        window.showConfirm = oldConfirm;
+      }
+    }, route);
+    expect(result.pending).toBe(true);
+    expect(result.message).toContain("could not be saved");
+    expect(result.message).not.toContain("Undo");
+    if (route === "gameplan") expect(result.receipt).toBeNull();
+  });
+}
+
+for (const route of ["script", "period", "gameplan", "box"]) {
+  test(`${route} handoff refuses changed source or account`, async ({ page }) => {
+    for (const change of ["source", "account"]) {
+      const result = await page.evaluate(async ({ kind, change }) => {
+        const play = { id: "handoff-play", formation: "Trips", play: "Old source", type: "Run", preferredDown: "1" };
+        script = [{ isSeparator: true, label: "Period" }, play];
+        bulkSelectedIndices = [];
+        _gpUpdateBoard((board) => { board.assignments.Run = [play]; });
+        const alter = () => {
+          if (change === "account") window.dispatchEvent(new Event("bc-auth-context-changed"));
+          else if (kind === "gameplan" || kind === "box") _gpUpdateBoard((board) => { board.assignments.Run[0].play = "Changed source"; });
+          else script[1].play = "Changed source";
+        };
+        const oldChoice = window.showChoice;
+        const oldConfirm = window.showConfirm;
+        window.showChoice = async () => { alter(); return "option2"; };
+        window.showConfirm = async () => { alter(); return true; };
+        try {
+          if (kind === "script") await sendScriptToCallSheet();
+          if (kind === "period") await pushPeriodToCallSheet(0);
+          if (kind === "gameplan") await pushGamePlanToCallSheet();
+          if (kind === "box") await pushGamePlanBoxToCallSheet("Run");
+          return {
+            rows: callSheet["1st-down"].left.map((row) => row.play),
+            message: document.querySelector(".toast")?.textContent,
+          };
+        } finally {
+          window.showChoice = oldChoice;
+          window.showConfirm = oldConfirm;
+        }
+      }, { kind: route, change });
+      expect(result.rows).toEqual([]);
+      expect(result.message).toContain("changed");
+    }
+  });
+}
+
+test("handoff refuses unreadable stored Call Sheet data", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    callSheet["must-haves"].left = [{ play: "Existing call" }];
+    saveCallSheet();
+    callSheetNeedsInit = true;
+    script = [{ isSeparator: true, label: "Period" }, { play: "New call", type: "Run", preferredDown: "1" }];
+    const oldGet = storageManager.get;
+    storageManager.get = function (key, ...args) {
+      if (key === STORAGE_KEYS.CALL_SHEET) throw new Error("read failed");
+      return oldGet.call(this, key, ...args);
+    };
+    try {
+      await sendScriptToCallSheet();
+      return { needsInit: callSheetNeedsInit, message: document.querySelector(".toast")?.textContent };
+    } finally { storageManager.get = oldGet; }
+  });
+  expect(result.needsInit).toBe(true);
+  expect(result.message).toContain("Error initializing");
+  expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.CALL_SHEET)["must-haves"].left[0].play)).toBe("Existing call");
+});
+
+test("handoff does not carry an old in-memory sheet into an empty workspace", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    callSheet["must-haves"].left = [{ play: "Old workspace" }];
+    storageManager.remove(STORAGE_KEYS.CALL_SHEET);
+    storageManager.remove(STORAGE_KEYS.CALL_SHEET_SETTINGS);
+    callSheetNeedsInit = true;
+    script = [{ isSeparator: true, label: "Period" }, { play: "New call", type: "Run", preferredDown: "1" }];
+    const original = window.showChoice;
+    window.showChoice = async () => "option1";
+    try {
+      await sendScriptToCallSheet();
+      return storageManager.get(STORAGE_KEYS.CALL_SHEET)["must-haves"].left;
+    } finally { window.showChoice = original; }
+  });
+  expect(result).toEqual([]);
+});
+
+test("pending Call Sheet writes block a handoff without hiding retry", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    script = [{ isSeparator: true, label: "Period" }, { play: "New call", type: "Run", preferredDown: "1" }];
+    const oldSet = storageManager.set;
+    const oldChoice = window.showChoice;
+    let prompted = false;
+    storageManager.set = function (key, ...args) {
+      return key === STORAGE_KEYS.CALL_SHEET ? false : oldSet.call(this, key, ...args);
+    };
+    window.showChoice = async () => { prompted = true; return "option1"; };
+    try {
+      callSheet["must-haves"].left = [{ play: "Unsaved call" }];
+      saveCallSheet();
+      await sendScriptToCallSheet();
+      return { prompted, rows: callSheet["must-haves"].left.map((row) => row.play), message: document.querySelector(".toast")?.textContent };
+    } finally {
+      storageManager.set = oldSet;
+      window.showChoice = oldChoice;
+    }
+  });
+  expect(result.prompted).toBe(false);
+  expect(result.rows).toEqual(["Unsaved call"]);
+  expect(result.message).toContain("retry");
+});
+
+test("a save failure during confirmation blocks the handoff and keeps retry visible", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    script = [{ isSeparator: true, label: "Period" }, { play: "Sent call", type: "Run", preferredDown: "1" }];
+    const oldSet = storageManager.set;
+    const oldChoice = window.showChoice;
+    window.showChoice = async () => {
+      storageManager.set = function (key, ...args) {
+        return key === STORAGE_KEYS.CALL_SHEET ? false : oldSet.call(this, key, ...args);
+      };
+      callSheet["1st-down"].left = [{ play: "Unsaved call" }];
+      saveCallSheet();
+      return "option2";
+    };
+    try {
+      await sendScriptToCallSheet();
+      return {
+        rows: callSheet["1st-down"].left.map((row) => row.play),
+        pending: hasUnsavedCallSheetWrites(),
+        message: document.querySelector(".toast")?.textContent,
+      };
+    } finally {
+      storageManager.set = oldSet;
+      window.showChoice = oldChoice;
+    }
+  });
+  expect(result.rows).toEqual(["Unsaved call"]);
+  expect(result.pending).toBe(true);
+  expect(result.message).toContain("retry");
+});
+
+test("period handoff escapes its label in the confirmation", async ({ page }) => {
+  const message = await page.evaluate(async () => {
+    script = [{ isSeparator: true, label: '<img src=x onerror=alert(1)>' }, { play: "Call", type: "Run" }];
+    const original = window.showConfirm;
+    let text;
+    window.showConfirm = async (value) => { text = value; return false; };
+    try { await pushPeriodToCallSheet(0); } finally { window.showConfirm = original; }
+    return text;
+  });
+  expect(message).toContain("&lt;img");
+  expect(message).not.toContain("<img");
+});
+
+for (const route of ["script", "period", "gameplan", "box"]) {
+  test(`${route} handoff refuses a stale confirmation`, async ({ page }) => {
+    const result = await page.evaluate(async (kind) => {
+      const play = { id: "handoff-play", formation: "Trips", play: "Old source", type: "Run", preferredDown: "1" };
+      script = [{ isSeparator: true, label: "Period" }, play];
+      bulkSelectedIndices = [];
+      _gpUpdateBoard((board) => { board.assignments.Run = [play]; });
+      const changeSheet = () => {
+        callSheet["1st-down"].left = [{ play: "Newer call" }];
+        saveCallSheet();
+      };
+      const oldChoice = window.showChoice;
+      const oldConfirm = window.showConfirm;
+      window.showChoice = async () => { changeSheet(); return "option2"; };
+      window.showConfirm = async () => { changeSheet(); return true; };
+      try {
+        if (kind === "script") await sendScriptToCallSheet();
+        if (kind === "period") await pushPeriodToCallSheet(0);
+        if (kind === "gameplan") await pushGamePlanToCallSheet();
+        if (kind === "box") await pushGamePlanBoxToCallSheet("Run");
+        return {
+          rows: callSheet["1st-down"].left.map((row) => row.play),
+          message: document.querySelector(".toast")?.textContent,
+        };
+      } finally {
+        window.showChoice = oldChoice;
+        window.showConfirm = oldConfirm;
+      }
+    }, route);
+    expect(result.rows).toEqual(["Newer call"]);
+    expect(result.message).toContain("changed");
+  });
+}
+
+for (const route of ["script", "gameplan"]) {
+  test(`${route} handoff Undo persists when the sheet has not changed`, async ({ page }) => {
+    await page.evaluate(async (kind) => {
+      const play = { id: "handoff-play", formation: "Trips", play: "Sent call", type: "Run", preferredDown: "1" };
+      callSheet["must-haves"].left = [{ play: "Existing call" }];
+      saveCallSheet();
+      script = [{ isSeparator: true, label: "Period" }, play];
+      bulkSelectedIndices = [];
+      _gpUpdateBoard((board) => { board.assignments.Run = [play]; });
+      const original = window.showChoice;
+      window.showChoice = async () => "option1";
+      try {
+        if (kind === "script") await sendScriptToCallSheet();
+        else await pushGamePlanToCallSheet();
+      } finally { window.showChoice = original; }
+    }, route);
+    await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+    expect(await page.evaluate(() => ({
+      rows: storageManager.get(STORAGE_KEYS.CALL_SHEET)["1st-down"].left,
+      existing: storageManager.get(STORAGE_KEYS.CALL_SHEET)["must-haves"].left.map((row) => row.play),
+    }))).toEqual({ rows: [], existing: ["Existing call"] });
+  });
+
+  test(`${route} handoff Undo does not replace newer Call Sheet work`, async ({ page }) => {
+    await page.evaluate(async (kind) => {
+      const play = { id: "handoff-play", formation: "Trips", play: "Sent call", type: "Run", preferredDown: "1" };
+      script = [{ isSeparator: true, label: "Period" }, play];
+      bulkSelectedIndices = [];
+      _gpUpdateBoard((board) => { board.assignments.Run = [play]; });
+      const original = window.showChoice;
+      window.showChoice = async () => "option1";
+      try {
+        if (kind === "script") await sendScriptToCallSheet();
+        else await pushGamePlanToCallSheet();
+      } finally { window.showChoice = original; }
+      callSheet["1st-down"].left.push({ play: "Newer call" });
+      saveCallSheet();
+    }, route);
+    await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+    expect(await page.evaluate(() => callSheet["1st-down"].left.map((row) => row.play))).toContain("Newer call");
+    await expect(page.locator(".toast")).toContainText("changed");
+  });
+}
+
+test("handoff Undo rejects an account change and reports a failed undo save", async ({ page }) => {
+  for (const mode of ["account", "failed-save"]) {
+    await page.evaluate(async () => {
+      script = [{ isSeparator: true, label: "Period" }, { play: "Sent call", type: "Run", preferredDown: "1" }];
+      const original = window.showChoice;
+      window.showChoice = async () => "option1";
+      try { await sendScriptToCallSheet(); } finally { window.showChoice = original; }
+    });
+    const result = await page.evaluate((kind) => {
+      if (kind === "account") window.dispatchEvent(new Event("bc-auth-context-changed"));
+      const original = storageManager.set;
+      if (kind === "failed-save") {
+        storageManager.set = function (key, ...args) {
+          return key === STORAGE_KEYS.CALL_SHEET ? false : original.call(this, key, ...args);
+        };
+      }
+      try {
+        document.querySelector(".toast button").click();
+        return {
+          message: document.querySelector(".toast")?.textContent,
+          pending: hasUnsavedCallSheetWrites(),
+          rows: callSheet["1st-down"].left.map((row) => row.play),
+        };
+      } finally { storageManager.set = original; }
+    }, mode);
+    if (mode === "account") {
+      expect(result.message).toContain("changed");
+      expect(result.rows).toContain("Sent call");
+      await page.evaluate(() => { callSheet["1st-down"].left = []; saveCallSheet(); });
+    } else {
+      expect(result.message).toContain("could not be saved");
+      expect(result.pending).toBe(true);
+    }
+  }
+});
+
 test("failed sheet and settings writes retain recovery and retry the latest edits", async ({ page }) => {
   const result = await page.evaluate(() => {
     const originalSet = storageManager.set;

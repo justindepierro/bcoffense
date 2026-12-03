@@ -253,17 +253,16 @@ async function sendCollectionToCallSheet(index) {
     return;
   }
 
+  const sheetTransfer = _csPrepareTransfer();
+  if (!sheetTransfer) return;
   const transfer = _pbCollectionTransferSnapshot(matchedPlays, index, coll);
-  const sheetRef = callSheet;
-  const sheetState = JSON.stringify(callSheet);
   const ok = await showConfirm(
     `Auto-place ${matchedPlays.length} plays from "${coll.name}" onto the call sheet based on their preferred fields?\n\nExisting call sheet plays will NOT be removed.`,
     { title: "Send to Call Sheet", icon: "📊", confirmText: "Place Plays" },
   );
   if (!ok) return;
-  if (!_pbCollectionTransferIsCurrent(transfer) || callSheet !== sheetRef ||
-      JSON.stringify(callSheet) !== sheetState) {
-    showToast("The playbook, collection, call sheet, or session changed. Review them before placing plays.", { type: "warning", duration: 7000 });
+  if (!_pbCollectionTransferIsCurrent(transfer) || !_csTransferIsCurrent(sheetTransfer)) {
+    _csTransferChanged();
     return;
   }
 
@@ -368,17 +367,16 @@ async function sendFilteredToCallSheet() {
     return;
   }
 
+  const sheetTransfer = _csPrepareTransfer();
+  if (!sheetTransfer) return;
   const transfer = _pbCollectionTransferSnapshot(filteredPlays);
-  const sheetRef = callSheet;
-  const sheetState = JSON.stringify(callSheet);
   const ok = await showConfirm(
     `Auto-place ${transfer.selected.length} filtered plays onto the call sheet based on their preferred fields?\n\nExisting call sheet plays will NOT be removed.`,
     { title: "Send to Call Sheet", icon: "📊", confirmText: "Place Plays" },
   );
   if (!ok) return;
-  if (!_pbCollectionTransferIsCurrent(transfer, true) || callSheet !== sheetRef ||
-      JSON.stringify(callSheet) !== sheetState) {
-    showToast("The filtered plays, call sheet, or session changed. Review them before placing plays.", { type: "warning", duration: 7000 });
+  if (!_pbCollectionTransferIsCurrent(transfer, true) || !_csTransferIsCurrent(sheetTransfer)) {
+    _csTransferChanged();
     return;
   }
 
@@ -398,7 +396,11 @@ function _addPlaysToScript(playList) {
 }
 
 function _addPlaysToCallSheet(playList) {
-  if (typeof findMatchingCategories !== "function") return 0;
+  if (!_csPrepareTransfer()) return null;
+  if (typeof findMatchingCategories !== "function") {
+    showToast("Call Sheet matching is unavailable.", { type: "error" });
+    return null;
+  }
 
   const existing = {};
   const playKey = (play) =>

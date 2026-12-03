@@ -496,9 +496,6 @@ function _commandAddPlayToGamePlan(play) {
 
 function _commandAddPlayToCallSheet(play) {
   if (!_canUseMutatingCommand()) return;
-  if (typeof initCallSheet === "function" && (!callSheet || Object.keys(callSheet).length === 0)) {
-    initCallSheet();
-  }
   if (typeof _addPlaysToCallSheet !== "function") {
     showToast("Call sheet tools are not ready yet.", { type: "error" });
     return;

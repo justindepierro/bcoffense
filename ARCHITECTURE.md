@@ -847,6 +847,11 @@ them for their recorded actor; the normal verified-removal and season
 transition safeguards still apply. Capture is asynchronous and can fail, be
 interrupted, or miss later changes, so the warning keeps the save retry
 available and never treats evidence as a successful save.
+Script, Game Plan, and Playbook sends initialize the saved Call Sheet before
+building their confirmation and refuse the transfer if the destination has
+pending writes. Confirmation rechecks the source, sheet, and account; transfer
+Undo refuses to replace later edits. Failed writes retain their retry warning
+instead of reporting a successful transfer.
 A review flow lists the current actor's recorded copies with
 type, capture time, and item count, and can download one as a review-only JSON
 file. It rechecks the account across prompts and verifies that the record

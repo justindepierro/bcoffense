@@ -426,7 +426,7 @@ function initCallSheet() {
     if (savedSettings) {
       callSheetSettings = normalizeCallSheetSettings(savedSettings);
     } else {
-      callSheetSettings = normalizeCallSheetSettings(callSheetSettings);
+      callSheetSettings = getDefaultCallSheetSettings();
     }
     const settingsRepaired = Boolean(
       savedSettings &&
@@ -441,9 +441,7 @@ function initCallSheet() {
 
     // Load saved call sheet data
     const savedCallSheet = _csReadWorkingRecord(STORAGE_KEYS.CALL_SHEET, null);
-    if (savedCallSheet) {
-      callSheet = savedCallSheet;
-    }
+    callSheet = savedCallSheet || {};
 
     // Initialize empty data structure for any missing categories
     CALLSHEET_CATEGORIES.forEach((cat) => {
@@ -465,6 +463,8 @@ function initCallSheet() {
           csCategoryOrder,
         );
       }
+    } else {
+      csCategoryOrder = getDefaultCallSheetCategoryOrder();
     }
 
     // Load notes
@@ -494,13 +494,14 @@ function initCallSheet() {
 
     resetCallSheetHistoryBaseline();
     renderCallSheet();
-
+    return true;
   } catch (err) {
     console.error("initCallSheet error:", err);
     showToast("❌ Error initializing call sheet.", {
       duration: 4000,
       type: "error",
     });
+    return false;
   }
 }
 
@@ -1219,11 +1220,62 @@ function hasUnsavedCallSheetWrites() {
   return _csFailedWrites.size > 0;
 }
 
+function _csTransferSnapshot() {
+  return {
+    generation: _csAuthGeneration,
+    sheet: callSheet,
+    settings: callSheetSettings,
+    state: JSON.stringify([callSheet, callSheetSettings, CALLSHEET_CATEGORIES, csCategoryOrder]),
+  };
+}
+
+function _csTransferIsCurrent(snapshot) {
+  return snapshot.generation === _csAuthGeneration &&
+    !callSheetNeedsInit && !hasUnsavedCallSheetWrites() &&
+    snapshot.sheet === callSheet && snapshot.settings === callSheetSettings &&
+    snapshot.state === JSON.stringify([callSheet, callSheetSettings, CALLSHEET_CATEGORIES, csCategoryOrder]);
+}
+
+function _csPrepareTransfer() {
+  if (hasUnsavedCallSheetWrites()) {
+    _csShowRecoveryCaptureStatus("Call Sheet changes could not be saved. Keep this page open and retry before sending plays.");
+    return null;
+  }
+  if (!ensureCallSheetReady()) return null;
+  if (hasUnsavedCallSheetWrites()) {
+    _csShowRecoveryCaptureStatus("Call Sheet changes could not be saved. Keep this page open and retry before sending plays.");
+    return null;
+  }
+  return _csTransferSnapshot();
+}
+
+function _csTransferChanged() {
+  if (hasUnsavedCallSheetWrites()) {
+    _csShowRecoveryCaptureStatus("Call Sheet changes could not be saved. Keep this page open and retry before sending plays.");
+  } else {
+    showToast("The source, Call Sheet, or session changed. Review it before sending plays.", { type: "warning", duration: 7000 });
+  }
+}
+
+function _csUndoTransfer(previous, expected, message) {
+  if (!_csTransferIsCurrent(expected)) {
+    if (hasUnsavedCallSheetWrites()) _csShowRecoveryCaptureStatus("Call Sheet changes could not be saved. Keep this page open and retry.");
+    else showToast("The Call Sheet changed. Use the Undo button to review recent changes.", { type: "warning" });
+    return false;
+  }
+  Object.keys(callSheet).forEach((key) => { delete callSheet[key]; });
+  Object.assign(callSheet, previous);
+  const saved = saveCallSheet();
+  renderCallSheet();
+  if (saved && !hasUnsavedCallSheetWrites()) showToast(message, { type: "info" });
+  return saved;
+}
+
 function _csReadWorkingRecord(key, fallback) {
   // Pending writes are newer than storage and must not be mutated by readers.
   return _csFailedWrites.has(key)
     ? safeDeepClone(_csFailedWrites.get(key))
-    : storageManager.get(key, fallback);
+    : storageManager.get(key, fallback, { throwOnError: true });
 }
 
 function _csWriteWorkingRecord(key, value) {

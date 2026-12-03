@@ -116,6 +116,9 @@ async function pushGamePlanToCallSheet() {
     return;
   }
 
+  const sheetTransfer = _csPrepareTransfer();
+  if (!sheetTransfer) return;
+  const boardState = JSON.stringify([_gpActiveOpponentKey(), board]);
   // Fan-out: per play, compute target category set
   const playerTargets =
     typeof buildPlayerCategoryAutoFillTargets === "function"
@@ -171,6 +174,11 @@ async function pushGamePlanToCallSheet() {
     },
   );
   if (!choice) return;
+  if (!_csTransferIsCurrent(sheetTransfer) ||
+      boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
+    _csTransferChanged();
+    return;
+  }
   const replace = choice === "option2";
 
   // #127: snapshot for undo
@@ -192,27 +200,22 @@ async function pushGamePlanToCallSheet() {
     });
   });
 
-  if (typeof saveCallSheet === "function") saveCallSheet();
+  const saved = saveCallSheet();
   if (typeof scheduleRenderCallSheet === "function") {
     scheduleRenderCallSheet();
   } else if (typeof renderCallSheet === "function") {
     renderCallSheet();
   }
 
-  _gpStorePushReceipt("callsheet", pushed, 0);
-
-  // #126 + #127: counts in undo toast
-  showUndoToast(
-    `${pushed} entr${pushed === 1 ? "y" : "ies"} pushed to ${filledCount} Call Sheet categor${filledCount === 1 ? "y" : "ies"}`,
-    () => {
-      Object.assign(callSheet, csPreSnapshot);
-      Object.keys(callSheet).forEach((k) => { if (!(k in csPreSnapshot)) delete callSheet[k]; });
-      if (typeof saveCallSheet === "function") saveCallSheet();
-      if (typeof renderCallSheet === "function") renderCallSheet();
-      showToast("Call sheet push undone", { type: "info", duration: 2000 });
-    },
-    8000,
-  );
+  const expected = _csTransferSnapshot();
+  if (saved && !hasUnsavedCallSheetWrites()) {
+    _gpStorePushReceipt("callsheet", pushed, 0);
+    showUndoToast(
+      `${pushed} entr${pushed === 1 ? "y" : "ies"} pushed to ${filledCount} Call Sheet categor${filledCount === 1 ? "y" : "ies"}`,
+      () => _csUndoTransfer(csPreSnapshot, expected, "Call sheet push undone"),
+      8000,
+    );
+  }
   if (pushed > 0 && typeof showTab === "function") showTab("callsheet");
 }
 
@@ -348,6 +351,9 @@ async function pushGamePlanBoxToCallSheet(boxId) {
     return;
   }
 
+  const sheetTransfer = _csPrepareTransfer();
+  if (!sheetTransfer) return;
+  const boardState = JSON.stringify([_gpActiveOpponentKey(), board]);
   // Fan-out: per play, compute target category set
   const playerTargets =
     typeof buildPlayerCategoryAutoFillTargets === "function"
@@ -397,6 +403,11 @@ async function pushGamePlanBoxToCallSheet(boxId) {
     },
   );
   if (!choice) return;
+  if (!_csTransferIsCurrent(sheetTransfer) ||
+      boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
+    _csTransferChanged();
+    return;
+  }
   const replace = choice === "option2";
 
   if (replace) {
@@ -414,13 +425,13 @@ async function pushGamePlanBoxToCallSheet(boxId) {
     });
   });
 
-  if (typeof saveCallSheet === "function") saveCallSheet();
+  const saved = saveCallSheet();
   if (typeof scheduleRenderCallSheet === "function") {
     scheduleRenderCallSheet();
   } else if (typeof renderCallSheet === "function") {
     renderCallSheet();
   }
-  showToast(
+  if (saved && !hasUnsavedCallSheetWrites()) showToast(
     `Pushed ${pushed} entr${pushed === 1 ? "y" : "ies"} into ${filledCatIds.length} Call Sheet categor${filledCatIds.length === 1 ? "y" : "ies"}`,
     { type: "success", duration: 4000, actionLabel: "→ Call Sheet", action: () => showTab("callsheet") },
   );
