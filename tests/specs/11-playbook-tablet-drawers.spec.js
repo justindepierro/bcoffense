@@ -14,6 +14,9 @@ const TABLET_LANDSCAPE_VIEWPORTS = [
   { width: 1366, height: 768 },
 ];
 
+// WebKit reports a 44px CSS target as 43.9999 after fractional layout rounding.
+const TAP_TARGET_MIN = 43.99;
+
 test.describe("Playbook tablet drawers", () => {
   test("coach filter rail clears the iPad navigation rail at standard landscape widths", async ({ page }, testInfo) => {
     test.skip(
@@ -75,10 +78,10 @@ test.describe("Playbook tablet drawers", () => {
       expect(geometry.drawer?.bottom).toBeLessThanOrEqual(geometry.viewport.height);
       expect(geometry.overlapsRail).toBe(false);
       expect(geometry.overflow).toBe(false);
-      expect(geometry.close?.width).toBeGreaterThanOrEqual(44);
-      expect(geometry.close?.height).toBeGreaterThanOrEqual(44);
-      expect(geometry.printClose?.width).toBeGreaterThanOrEqual(44);
-      expect(geometry.collectionsClose?.height).toBeGreaterThanOrEqual(44);
+      expect(geometry.close?.width).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
+      expect(geometry.close?.height).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
+      expect(geometry.printClose?.width).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
+      expect(geometry.collectionsClose?.height).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
       // The iPad filter rail is contextual, not a phone-style modal sheet.
       expect(geometry.layerOpen).toBe(false);
       expect(geometry.bodyLocked).toBe(false);
@@ -135,8 +138,8 @@ test.describe("Playbook tablet drawers", () => {
     expect(openState.layerId).toBe("pb-filter-drawer");
     expect(openState.layerOpen).toBe(true);
     expect(openState.bodyLocked).toBe(true);
-    expect(openState.close?.width).toBeGreaterThanOrEqual(44);
-    expect(openState.close?.height).toBeGreaterThanOrEqual(44);
+    expect(openState.close?.width).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
+    expect(openState.close?.height).toBeGreaterThanOrEqual(TAP_TARGET_MIN);
 
     await close.press("Escape");
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
