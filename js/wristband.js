@@ -17,8 +17,39 @@ const PLAYER_WRISTBAND_POSITION_KEYS = new Set(
   PLAYER_WRISTBAND_POSITIONS.map((position) => position.key),
 );
 
+// A classic card is WB_ROWS rows by two or three paired columns (40 or 60
+// plays). Player cards always use the two-column data shape.
+let wbClassicColumns = 2;
+const WB_CLASSIC_COLUMN_OPTIONS = Object.freeze([2, 3]);
+
+function normalizeWristbandColumns(value) {
+  return Number(value) === 3 ? 3 : 2;
+}
+
+function getWristbandColumnCount() {
+  return wbPlayerCardMode ? 2 : normalizeWristbandColumns(wbClassicColumns);
+}
+
 function getActiveWristbandCellCount() {
-  return wbPlayerCardMode ? WB_ROWS : CELLS_PER_CARD;
+  return wbPlayerCardMode ? WB_ROWS : WB_ROWS * getWristbandColumnCount();
+}
+
+// Length of a card's data array. Player cards keep the long-standing 40-slot
+// shape (only the first WB_ROWS are shown); classic cards hold exactly their
+// capacity.
+function getWristbandCardDataLength() {
+  return wbPlayerCardMode ? CELLS_PER_CARD : getActiveWristbandCellCount();
+}
+
+function createEmptyWristbandCardData() {
+  return Array(getWristbandCardDataLength()).fill(null);
+}
+
+// Older saved cards hold 40 slots; a 3-column wristband needs 60. Never
+// shrink: a card that already holds plays beyond the new capacity keeps them.
+function padWristbandCardData(data, length = getWristbandCardDataLength()) {
+  const source = Array.isArray(data) ? data : [];
+  return source.length >= length ? source : [...source, ...Array(length - source.length).fill(null)];
 }
 let wbSelectedTempos = [];
 let wbSelectedPersonnel = [];
@@ -598,6 +629,79 @@ function normalizeWbComponentNoVowels(ids) {
     : [];
 }
 
+// Word-by-word display rules for one cell. Each rule targets a single word of
+// one play field, identified by its token, its position, and its text; if the
+// play is edited so the word moves or changes, the rule simply stops applying
+// instead of hiding the wrong word.
+const WB_WORD_RULE_TOKEN_FIELDS = Object.freeze({
+  formation: "formation", "form-tag-1": "formTag1", "form-tag-2": "formTag2",
+  under: "under", back: "back", shift: "shift", motion: "motion",
+  protection: "protection", play: "play", "play-tag-1": "playTag1",
+  "play-tag-2": "playTag2", "line-call": "lineCall",
+});
+const WB_WORD_RULE_ACTIONS = new Set(["hide", "vowels"]);
+const WB_WORD_RULE_LIMIT = 80;
+
+function normalizeWbWordRules(rules) {
+  if (!Array.isArray(rules)) return [];
+  const seen = new Set();
+  const normalized = [];
+  rules.forEach((rule) => {
+    const token = String(rule?.t || "");
+    const index = Number(rule?.i);
+    const word = String(rule?.w ?? "").trim();
+    const action = String(rule?.a || "");
+    if (!WB_WORD_RULE_TOKEN_FIELDS[token] || !Number.isInteger(index) || index < 0 ||
+        !word || !WB_WORD_RULE_ACTIONS.has(action)) return;
+    const key = `${token}:${index}`;
+    if (seen.has(key) || normalized.length >= WB_WORD_RULE_LIMIT) return;
+    seen.add(key);
+    normalized.push({ t: token, i: index, w: word.slice(0, 80), a: action });
+  });
+  return normalized;
+}
+
+function splitWbWords(value) {
+  return String(value ?? "").trim().split(/\s+/).filter(Boolean);
+}
+
+function applyWbWordRules(tokenId, value, custom) {
+  if (value === null || value === undefined || value === "") return value;
+  const rules = Array.isArray(custom?.wordRules)
+    ? custom.wordRules.filter((rule) => rule.t === tokenId)
+    : [];
+  if (!rules.length) return value;
+  const kept = [];
+  splitWbWords(value).forEach((word, index) => {
+    const rule = rules.find((candidate) => candidate.i === index && candidate.w === word);
+    if (!rule) kept.push(word);
+    else if (rule.a === "vowels") kept.push(removeVowels(word) || word.charAt(0));
+  });
+  return kept.join(" ");
+}
+
+// The words a coach can individually hide or shorten in the cell editor, in
+// the order the call reads. Uses the same play resolution as the renderer so
+// personnel variants show their own words.
+function getWristbandCellWordSources(play, custom = {}) {
+  if (!play) return [];
+  let source = typeof findPlaybookSourceForPlay === "function"
+    ? findPlaybookSourceForPlay(play) || play
+    : play;
+  const variantId = String(custom?.personnelVariantId || "base").trim() || "base";
+  if (variantId !== "base" && typeof getEffectivePlayVariant === "function") {
+    source = getEffectivePlayVariant(source, variantId) || source;
+  }
+  return WB_CELL_TOKEN_IDS
+    .filter((id) => WB_WORD_RULE_TOKEN_FIELDS[id])
+    .map((id) => ({
+      token: id,
+      label: WB_CELL_TOKEN_LABELS[id] || id,
+      words: splitWbWords(source?.[WB_WORD_RULE_TOKEN_FIELDS[id]]),
+    }))
+    .filter((group) => group.words.length);
+}
+
 function buildWristbandCellTokens(play, custom = {}, opts = {}) {
   // Saved wristbands intentionally retain a play snapshot for offline safety,
   // but variant choices must always come from the current canonical Playbook
@@ -618,11 +722,12 @@ function buildWristbandCellTokens(play, custom = {}, opts = {}) {
     redShifts = false,
     italicMotions = false,
     redMotions = false,
-    noVowels = false,
+    noVowels: displayNoVowels = false,
     forceUppercase = false,
     showLineCall = true,
     hideProtection = false,
   } = opts;
+  const noVowels = Boolean(displayNoVowels || custom?.noVowelsAll === true);
   const shortenedComponents = new Set([
     ...normalizeWbComponentNoVowels(opts?.componentNoVowels),
     ...normalizeWbComponentNoVowels(custom?.componentNoVowels),
@@ -636,7 +741,9 @@ function buildWristbandCellTokens(play, custom = {}, opts = {}) {
 
   const txt = (value, tokenId = "") => {
     if (value === null || value === undefined || value === "") return "";
-    return escapeHtml(formatPlayCallText(value, { ...textOptions, noVowels: noVowels || shortenedComponents.has(tokenId) }));
+    const worded = applyWbWordRules(tokenId, value, custom);
+    if (!worded) return "";
+    return escapeHtml(formatPlayCallText(worded, { ...textOptions, noVowels: noVowels || shortenedComponents.has(tokenId) }));
   };
 
   // Markers
@@ -806,7 +913,7 @@ function renderWristbandCellWriteIn(custom = {}, { forceStandalone = false, disp
   ].includes("write-in");
   const text = formatPlayCallText(String(custom.customWriteIn).trim(), {
     ...displayOptions,
-    noVowels: Boolean(displayOptions.noVowels || shortened),
+    noVowels: Boolean(displayOptions.noVowels || shortened || custom.noVowelsAll === true),
   });
   return `<span class="cell-write-in">${escapeHtml(text)}</span>`;
 }
@@ -1056,7 +1163,7 @@ function getLineCallOnlyDisplay(play, opts, custom = null) {
   }
   const cadencePre = custom ? getCadencePrefix(custom, opts) : "";
   const cadencePost = custom ? getCadencePostfix(custom, opts) : "";
-  const rawLineCall = String(play.lineCall || "").trim();
+  const rawLineCall = String(applyWbWordRules("line-call", play.lineCall || "", custom) || "").trim();
   const shortened = [
     ...normalizeWbComponentNoVowels(custom?.componentNoVowels),
     ...normalizeWbComponentNoVowels(opts.componentNoVowels),
@@ -1074,6 +1181,9 @@ function getLineCallOnlyDisplay(play, opts, custom = null) {
 
 function renderWristbandCellCall(play, custom = {}, opts = {}) {
   if (!play) return "";
+  // "Remove vowels in this cell" behaves exactly like the global display
+  // option, but only for this cell.
+  if (custom?.noVowelsAll === true && !opts.noVowels) opts = { ...opts, noVowels: true };
   const variantId = String(custom.personnelVariantId || "base").trim() || "base";
   if (variantId !== "base" && typeof getEffectivePlayVariant === "function") {
     const effective = getEffectivePlayVariant(getWristbandCanonicalPlaySource(play), variantId);
@@ -1100,6 +1210,9 @@ function renderWristbandCellCall(play, custom = {}, opts = {}) {
     "play-tag-2": "playTag2", "line-call": "lineCall",
   };
   const displayPlay = { ...play };
+  Object.entries(fields).forEach(([token, field]) => {
+    if (displayPlay[field]) displayPlay[field] = applyWbWordRules(token, displayPlay[field], custom);
+  });
   shortened.forEach((token) => {
     const field = fields[token];
     if (!field || !displayPlay[field]) return;
@@ -1277,6 +1390,7 @@ async function checkWristbandDraft() {
 function getWristbandState() {
   return {
     wristbandType,
+    wristbandColumns: normalizeWristbandColumns(wbClassicColumns),
     cards: safeDeepClone(wristbandCards),
     customizations: safeDeepClone(cellCustomizations),
     currentCardIndex: currentCardIndex,
@@ -1339,6 +1453,8 @@ function buildWristbandCellCustomization(custom = {}) {
     backTags: uniqueTagEntries(getCustomBackTagEntries(custom)),
     componentOrder: hasCustomOrder ? normalizeWbComponentOrder(custom.componentOrder) : [],
     componentNoVowels: normalizeWbComponentNoVowels(custom.componentNoVowels),
+    wordRules: normalizeWbWordRules(custom.wordRules),
+    noVowelsAll: custom.noVowelsAll === true,
     customWriteIn: String(custom.customWriteIn || "").trim(),
     playerRuleSources: normalizePlayerRuleSources(custom.playerRuleSources),
     playerAssignmentOverrides: normalizePlayerAssignmentOverrides(
@@ -1358,6 +1474,8 @@ function buildWristbandCellCustomization(custom = {}) {
     normalized.backTags.length > 0 ||
     normalized.componentOrder.length > 0 ||
     normalized.componentNoVowels.length > 0 ||
+    normalized.wordRules.length > 0 ||
+    normalized.noVowelsAll ||
     normalized.customWriteIn ||
     Object.keys(normalized.playerRuleSources).length > 0 ||
     Object.keys(normalized.playerAssignmentOverrides).length > 0;
@@ -1512,7 +1630,7 @@ function rebuildWristbandCellCustomizations(mappings, opts = {}) {
   if (Array.isArray(opts.clearCardIndices)) {
     opts.clearCardIndices.forEach((cardIdx) => {
       if (!Number.isInteger(cardIdx)) return;
-      for (let cellIdx = 0; cellIdx < CELLS_PER_CARD; cellIdx++) {
+      for (let cellIdx = 0; cellIdx < WB_ROWS * 3; cellIdx++) {
         delete nextCustomizations[getWristbandCellCustomizationKey(cardIdx, cellIdx)];
       }
     });
@@ -1538,6 +1656,7 @@ function undoWristband() {
   if (previousState) {
     wristbandType = previousState.wristbandType || wristbandType || "classic";
     wbPlayerCardMode = wristbandType === "player";
+    wbClassicColumns = normalizeWristbandColumns(previousState.wristbandColumns ?? wbClassicColumns);
     wristbandCards = previousState.cards;
     cellCustomizations = previousState.customizations;
     currentCardIndex = previousState.currentCardIndex;
@@ -1559,6 +1678,7 @@ function redoWristband() {
   if (futureState) {
     wristbandType = futureState.wristbandType || wristbandType || "classic";
     wbPlayerCardMode = wristbandType === "player";
+    wbClassicColumns = normalizeWristbandColumns(futureState.wristbandColumns ?? wbClassicColumns);
     wristbandCards = futureState.cards;
     cellCustomizations = futureState.customizations;
     currentCardIndex = futureState.currentCardIndex;
@@ -1773,6 +1893,15 @@ function applyWbDisplayPreset(preset) {
 // ============ Container-Scoped Delegation ============
 
 // ── Moved from utils.js ──────────────────────────
+function getWristbandRecordColumns(record) {
+  if (record?.wristbandType === "player") return 2;
+  if (record?.wristbandColumns !== undefined) return normalizeWristbandColumns(record.wristbandColumns);
+  // Records saved before the 3-column layout have no field; a card that holds
+  // more than 40 slots can only have come from a 3-column wristband.
+  const cards = Array.isArray(record?.cards) ? record.cards : [];
+  return cards.some((card) => Array.isArray(card?.data) && card.data.length > CELLS_PER_CARD) ? 3 : 2;
+}
+
 function getWristbandRecordCellCount(record) {
-  return record?.wristbandType === "player" ? WB_ROWS : CELLS_PER_CARD;
+  return record?.wristbandType === "player" ? WB_ROWS : WB_ROWS * getWristbandRecordColumns(record);
 }

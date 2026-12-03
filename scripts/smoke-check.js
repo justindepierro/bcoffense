@@ -3281,7 +3281,7 @@ function checkWristbandWorkspaceContracts() {
   }
   if (
     !/function finalizeWristbandGridRender\(/.test(render) ||
-    !/finalizeWristbandGridRender\(grid, cardData, CELLS_PER_CARD\)/.test(render) ||
+    !/finalizeWristbandGridRender\(grid, cardData, cellsPerCard\)/.test(render) ||
     !/function shouldRenderWristbandPhoneEditor\(\)/.test(render) ||
     !/syncWristbandModeSurface\(wristbandType\)/.test(render) ||
     !/traceWristbandAction\("classic render start"/.test(render) ||
@@ -3468,10 +3468,8 @@ function checkPlayerWristbandRuleOverrides() {
     !/function renderWristbandCellWriteIn\(/.test(wristband) ||
     !/addWbPendingPreShift\(\);[\s\S]*?addWbPendingFormationTag\(\);[\s\S]*?addWbPendingBackTag\(\);/.test(popup) ||
     !/customWriteIn:\s*existing\.customWriteIn/.test(popup) ||
-    !/renderWristbandCellWriteIn\(oddCustom, \{ forceStandalone: true, displayOptions: opts \}\)/.test(wristbandRender) ||
-    !/renderWristbandCellWriteIn\(evenCustom, \{ forceStandalone: true, displayOptions: opts \}\)/.test(wristbandRender) ||
-    !/renderWristbandCellWriteIn\(oddCustom, \{ forceStandalone: true, displayOptions: opts \}\)/.test(playerRuntime) ||
-    !/renderWristbandCellWriteIn\(evenCustom, \{ forceStandalone: true, displayOptions: opts \}\)/.test(playerRuntime) ||
+    !/renderWristbandCellWriteIn\(custom, \{ forceStandalone: true, displayOptions: opts \}\)/.test(wristbandRender) ||
+    !/renderWristbandCellWriteIn\(custom, \{ forceStandalone: true, displayOptions: opts \}\)/.test(playerRuntime) ||
     !/function normalizeWristbandCellCustomizations\(/.test(wristband) ||
     !/normalizeWbComponentOrder\(custom\.componentOrder\)/.test(wristband) ||
     !/uniqueStrings\(getCustomPreShiftValues\(custom\)\)/.test(wristband) ||

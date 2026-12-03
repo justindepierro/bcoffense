@@ -56,7 +56,7 @@ function addNewCard() {
   mutateWristbandState(() => {
     wristbandCards.push({
       name: `Card ${wristbandCards.length + 1}`,
-      data: Array(CELLS_PER_CARD).fill(null),
+      data: createEmptyWristbandCardData(),
     });
     currentCardIndex = wristbandCards.length - 1;
   });
@@ -91,7 +91,7 @@ function duplicateCard() {
   mutateWristbandState(() => {
     wristbandCards.splice(newIdx, 0, clone);
     shiftWristbandCardCustomizationIndices(newIdx, 1);
-    for (let si = 0; si < CELLS_PER_CARD; si++) {
+    for (let si = 0; si < getWristbandCardDataLength(); si++) {
       moveWristbandCellCustomization(
         currentCardIndex,
         si,

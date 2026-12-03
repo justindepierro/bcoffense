@@ -80,6 +80,7 @@ js/
   playbook-navigation.js ← Pagination and table navigation
   playbook-actions.js   ← Row actions and play mutations
   playbook-render.js    ← Playbook table rendering
+  play-relations.js     ← Opposite / same-as play relationships, mirror vocabulary, relation search, and the shared relation picker
   playbook-sanitize.js  ← CSV field cleanup tool (field-by-field bulk edit)
   playbook-analytics.js ← Playbook data health center (duplicates, missing fields, vocabulary, category coverage)
   playbook-identity.js  ← Cleanup by call sheet category (identity alignment checker)
@@ -201,94 +202,95 @@ The startup shell uses `defer` and loads in this exact order from index.html. Ex
 37.   js/playbook-navigation.js
 38.   js/playbook-actions.js
 39.   js/playbook-render.js
-40.   js/script-state.js
-41.   js/script-shared.js
-42.   js/script-players.js
-43.   js/script-display-options.js
-44.   js/play-readiness.js
-45.   js/script-add.js
-46.   js/script-sort.js
-47.   js/script-export.js
-48.   js/script-available.js
-49.   js/script-selection.js
-50.   js/script-timeline.js
-51.   js/script-render.js
-52.   js/script-health.js
-53.   js/script-periods.js
-54.   js/script-period-sync.js
-55.   js/script-smart.js
-56.   js/script-storage.js
-57.   js/script-player.js
-58.   js/script-integrations.js
-59.   js/play-presentation.js
-60.   js/wristband.js
-61.   js/wristband-library.js
-62.   js/wristband-render.js
-63.   js/wristband-cards.js
-64.   js/wristband-export.js
-65.   js/wristband-chrome.js
-66.   js/wristband-logo.js
-67.   js/wristband-search.js
-68.   js/wristband-modals.js
-69.   js/wristband-cell-popup.js
-70.   js/wristband-cell-actions.js
-71.   js/wristband-sort.js
-72.   js/wristband-storage.js
-73.   js/wristband-runtime.js
-74.   js/callsheet-render.js
-75.   js/callsheet.js
-76.   js/callsheet-print.js
-77.   js/callsheet-sort.js
-78.   js/callsheet-filters.js
-79.   js/callsheet-smart.js
-80.   js/callsheet-export.js
-81.   js/callsheet-display.js
-82.   js/callsheet-categories.js
-83.   js/callsheet-metadata.js
-84.   js/callsheet-layout.js
-85.   js/callsheet-templates.js
-86.   js/callsheet-picker-runtime.js
-87.   js/callsheet-index-cards.js
-88.   js/callsheet-gameplan-drawer.js
-89.   js/constraints.js
-90.   js/constraints-ui.js
-91.   js/script-vision.js
-92.   js/tendencies-render.js
-93.   js/tendencies.js
-94.   js/tendencies-print.js
-95.   js/installation-render.js
-96.   js/installation.js
-97.   js/installation-print.js
-98.   js/identity.js
-99.   js/offensebuilder.js
-100.   js/help.js
-101.   js/dashboard-render.js
-102.   js/dashboard.js
-103.   js/gameplan.js
-104.   js/gameplan-render.js
-105.   js/gameplan-dnd.js
-106.   js/gameplan-actions.js
-107.   js/gameplan-smart.js
-108.   js/gameplan-health.js
-109.   js/gameplan-index-cards.js
-110.   js/gameplan-integrations.js
-111.   js/gameplan-snapshots.js
-112.   js/script-events.js
-113.   js/anchored-menu.js
-114.   js/app-events.js
-115.   js/app-command.js
-116.   js/page-actions.js
-117.   js/app-notifications.js
-118.   js/push-notifications.js
-119.   js/player-portal.js
-120.   js/dashboard-questions.js
-121.   js/app-shell.js
-122.   js/app-session.js
-123.   js/app-navigation.js
-124.   js/app-module-init.js
-125.   js/app-bootstrap.js
-126.   js/app-init.js
-127.   js/app.js
+40.   js/play-relations.js
+41.   js/script-state.js
+42.   js/script-shared.js
+43.   js/script-players.js
+44.   js/script-display-options.js
+45.   js/play-readiness.js
+46.   js/script-add.js
+47.   js/script-sort.js
+48.   js/script-export.js
+49.   js/script-available.js
+50.   js/script-selection.js
+51.   js/script-timeline.js
+52.   js/script-render.js
+53.   js/script-health.js
+54.   js/script-periods.js
+55.   js/script-period-sync.js
+56.   js/script-smart.js
+57.   js/script-storage.js
+58.   js/script-player.js
+59.   js/script-integrations.js
+60.   js/play-presentation.js
+61.   js/wristband.js
+62.   js/wristband-library.js
+63.   js/wristband-render.js
+64.   js/wristband-cards.js
+65.   js/wristband-export.js
+66.   js/wristband-chrome.js
+67.   js/wristband-logo.js
+68.   js/wristband-search.js
+69.   js/wristband-modals.js
+70.   js/wristband-cell-popup.js
+71.   js/wristband-cell-actions.js
+72.   js/wristband-sort.js
+73.   js/wristband-storage.js
+74.   js/wristband-runtime.js
+75.   js/callsheet-render.js
+76.   js/callsheet.js
+77.   js/callsheet-print.js
+78.   js/callsheet-sort.js
+79.   js/callsheet-filters.js
+80.   js/callsheet-smart.js
+81.   js/callsheet-export.js
+82.   js/callsheet-display.js
+83.   js/callsheet-categories.js
+84.   js/callsheet-metadata.js
+85.   js/callsheet-layout.js
+86.   js/callsheet-templates.js
+87.   js/callsheet-picker-runtime.js
+88.   js/callsheet-index-cards.js
+89.   js/callsheet-gameplan-drawer.js
+90.   js/constraints.js
+91.   js/constraints-ui.js
+92.   js/script-vision.js
+93.   js/tendencies-render.js
+94.   js/tendencies.js
+95.   js/tendencies-print.js
+96.   js/installation-render.js
+97.   js/installation.js
+98.   js/installation-print.js
+99.   js/identity.js
+100.   js/offensebuilder.js
+101.   js/help.js
+102.   js/dashboard-render.js
+103.   js/dashboard.js
+104.   js/gameplan.js
+105.   js/gameplan-render.js
+106.   js/gameplan-dnd.js
+107.   js/gameplan-actions.js
+108.   js/gameplan-smart.js
+109.   js/gameplan-health.js
+110.   js/gameplan-index-cards.js
+111.   js/gameplan-integrations.js
+112.   js/gameplan-snapshots.js
+113.   js/script-events.js
+114.   js/anchored-menu.js
+115.   js/app-events.js
+116.   js/app-command.js
+117.   js/page-actions.js
+118.   js/app-notifications.js
+119.   js/push-notifications.js
+120.   js/player-portal.js
+121.   js/dashboard-questions.js
+122.   js/app-shell.js
+123.   js/app-session.js
+124.   js/app-navigation.js
+125.   js/app-module-init.js
+126.   js/app-bootstrap.js
+127.   js/app-init.js
+128.   js/app.js
 ```
 
 All files share the **global scope** — there are no modules, imports, or bundling. Any function or variable declared at the top level of any file is accessible from any other file, but only after that file's script has executed. If you create a new JS file, you must add it to both `index.html` (in the correct position) and the `LOCAL_ASSETS` array in `sw.js`.
@@ -845,6 +847,8 @@ Imported from CSV via `parseCSV()`. This is the core data shape used everywhere:
   deadVs: "",                // Dead vs (defensive looks to avoid)
   opponent: "",              // Opponent-specific
   notes: "",                 // Free-text notes
+  oppositeId: "",            // Optional. id of the single mirror-image play (reciprocal; see play-relations.js)
+  sameAsIds: [],             // Optional. ids of plays that are the same play under another call (reciprocal)
 }
 ```
 
@@ -1191,9 +1195,11 @@ refactor: Code restructuring, no behavior change
 - `playbook-navigation.js` owns pagination and table navigation.
 - `playbook-actions.js` owns row-level mutations and action handlers.
 - `playbook-render.js` owns playbook table rendering.
+- `play-relations.js` owns play relationships: `oppositeId` (one reciprocal mirror-image play) and `sameAsIds` (reciprocal same-play set, resolved transitively) stored on playbook records, `PLAY_MIRROR_WORD_PAIRS` (Rip↔Liz, Rt↔Lt, …; edit it to extend the vocabulary), `mirrorPlayText`, `suggestOppositeDraft`, `getPlayRelations`, `searchPlaysForRelation`, the async `linkPlayOpposite`/`unlinkPlayOpposite`/`linkPlaySameAs`/`unlinkPlaySameAs` (each resolves a boolean after one guarded playbook write), and the reusable `pickPlayRelation(play, kind)` picker. Relations never feed play identity keys, are not copied by `copyPlayWithSourceIdentity`, and are cleaned by `pruneDanglingPlayRelations` when a play is deleted. The play editor's "Related plays" section and "Save & add opposite/same-as" actions call into it.
 
 ### Wristband runtime
 
+- Classic wristbands are `WB_ROWS` rows by 2 or 3 paired columns (40 or 60 plays). `wbClassicColumns` / `getWristbandColumnCount()` / `getActiveWristbandCellCount()` are the only sources of capacity; never use `CELLS_PER_CARD` as a classic card's size, and create card data with `createEmptyWristbandCardData()`. Saved records carry `wristbandColumns`; older 40-slot records open as 2 columns and are padded, never truncated. Player cards stay two-column.
 - `wristband.js` is the foundation layer: globals, mode state, capacity helpers, custom display/tag helpers, and undo/history helpers.
 - `wristband-library.js` owns available-play filtering, search state, counts, and stats.
 - `wristband-render.js` owns card rendering, color controls, clear, and auto-fill.
@@ -1202,7 +1208,9 @@ refactor: Code restructuring, no behavior change
 - `wristband-search.js` owns quick search, favorites, and smart fill.
 - `wristband-modals.js` owns help and find/replace overlays.
 - `wristband-cell-popup.js` owns the cell editor popup and pending tag/color state.
+  Per-cell display is a cell customization: `wordRules` (`{t, i, w, a}` hide / remove vowels for one word of one play field; a rule stops applying if the word moves or changes) and `noVowelsAll`. Text color swatches are rendered from `WB_TEXT_COLOR_OPTIONS`; picking a background never overrides a text color chosen on purpose.
 - `wristband-cell-actions.js` owns cell mutations, drag/drop, copy/paste, and batch actions.
+  It also owns the related-play buttons (`wbRelateOpposite` / `wbRelateSameAs`), which use `pickPlayRelation` from `play-relations.js` and place the chosen play in the next empty cell.
 - `wristband-sort.js` owns wristband sorting helpers.
 - `wristband-storage.js` owns save/load/draft hydration.
 - `wristband-runtime.js` owns DOM bootstrap and delegated event bindings.

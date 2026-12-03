@@ -12,6 +12,9 @@ let pendingFormationTags = [];
 let pendingBackTags = [];
 let pendingComponentOrder = [];
 let pendingComponentNoVowels = [];
+let pendingWordRules = [];
+let pendingNoVowelsAll = false;
+let pendingTextColorManual = false;
 let pendingCustomWriteIn = "";
 let pendingPlayerRuleSources = {};
 let pendingPlayerAssignmentOverrides = {};
@@ -247,6 +250,9 @@ function resetWristbandCellPopupPendingState() {
   pendingBackTags = [];
   pendingComponentOrder = [];
   pendingComponentNoVowels = [];
+  pendingWordRules = [];
+  pendingNoVowelsAll = false;
+  pendingTextColorManual = false;
   pendingCustomWriteIn = "";
   pendingPlayerRuleSources = {};
   pendingPlayerAssignmentOverrides = {};
@@ -275,6 +281,11 @@ function setWristbandCellPopupPendingState(currentPlay, existing = {}) {
     )
     : [];
   pendingComponentNoVowels = normalizeWbComponentNoVowels(existing.componentNoVowels);
+  pendingWordRules = normalizeWbWordRules(existing.wordRules);
+  pendingNoVowelsAll = existing.noVowelsAll === true;
+  // A text color that differs from the default was chosen on purpose and
+  // must survive a later background change.
+  pendingTextColorManual = Boolean(existing.textColor && existing.textColor !== UI_COLORS.textBlack);
   pendingCustomWriteIn = existing.customWriteIn || "";
   pendingPlayerRuleSources = normalizePlayerRuleSources(
     existing.playerRuleSources,
@@ -300,6 +311,8 @@ function getWristbandPendingCellCustomization() {
       backTags: pendingBackTags,
       componentOrder: pendingComponentOrder,
       componentNoVowels: pendingComponentNoVowels,
+      wordRules: pendingWordRules,
+      noVowelsAll: pendingNoVowelsAll,
       customWriteIn: pendingCustomWriteIn,
       playerRuleSources: pendingPlayerRuleSources,
       playerAssignmentOverrides: pendingPlayerAssignmentOverrides,
@@ -324,6 +337,106 @@ function toggleWbComponentNoVowels(id, event) {
   pendingComponentNoVowels = [...selected];
 }
 
+// ---- Word-by-word display (this cell only) ----
+function refreshWbCellPopupPreview() {
+  const preview = document.getElementById("cellPopupPlayName");
+  if (!preview || !pendingPlaySelection) return;
+  preview.innerHTML = `<strong>Current Play:</strong> ${renderWristbandCellCall(
+    pendingPlaySelection,
+    getWristbandPendingCellCustomization(),
+    getWristbandDisplayOptions(),
+  )}`;
+}
+
+function getWbWordRule(token, index, word) {
+  return pendingWordRules.find((rule) => rule.t === token && rule.i === index && rule.w === word) || null;
+}
+
+function renderWbWordControls() {
+  const container = document.getElementById("cellWordControls");
+  const allToggle = document.getElementById("cellNoVowelsAll");
+  if (allToggle) allToggle.checked = pendingNoVowelsAll;
+  if (!container) return;
+  const groups = getWristbandCellWordSources(pendingPlaySelection, getWristbandPendingCellCustomization());
+  if (!groups.length) {
+    container.innerHTML = '<span class="cell-tag-empty">Choose a play to edit its words.</span>';
+    return;
+  }
+  container.innerHTML = groups.map((group) => {
+    const chips = group.words.map((word, index) => {
+      const rule = getWbWordRule(group.token, index, word);
+      const state = rule?.a || "show";
+      const shown = state === "vowels" ? (removeVowels(word) || word.charAt(0)) : word;
+      const next = state === "show" ? "remove its vowels" : state === "vowels" ? "hide it" : "show it again";
+      const stateLabel = state === "show" ? "shown" : state === "vowels" ? "vowels removed" : "hidden";
+      return `<button type="button" class="wb-word-chip wb-word-chip--${state}" data-action="cycleWbWordRule" data-arg="${escapeHtml(`${group.token}|${index}`)}" aria-label="${escapeHtml(`${group.label} word ${word}: ${stateLabel}. Activate to ${next}.`)}" title="${escapeHtml(`${stateLabel} — tap to ${next}`)}">${escapeHtml(shown)}</button>`;
+    }).join("");
+    return `<div class="wb-word-group"><span class="wb-word-group-label">${escapeHtml(group.label)}</span><span class="wb-word-chips">${chips}</span></div>`;
+  }).join("");
+}
+
+// show -> vowels removed -> hidden -> show
+function cycleWbWordRule(arg) {
+  const [token, indexText] = String(arg || "").split("|");
+  const index = parseInt(indexText, 10);
+  const group = getWristbandCellWordSources(pendingPlaySelection, getWristbandPendingCellCustomization())
+    .find((candidate) => candidate.token === token);
+  const word = group?.words[index];
+  if (!word) return;
+  const current = getWbWordRule(token, index, word)?.a || "show";
+  const next = current === "show" ? "vowels" : current === "vowels" ? "hide" : "show";
+  pendingWordRules = pendingWordRules.filter((rule) => !(rule.t === token && rule.i === index));
+  if (next !== "show") pendingWordRules.push({ t: token, i: index, w: word, a: next });
+  renderWbWordControls();
+  refreshWbCellPopupPreview();
+}
+
+function resetWbWordRules() {
+  pendingWordRules = [];
+  pendingNoVowelsAll = false;
+  renderWbWordControls();
+  refreshWbCellPopupPreview();
+}
+
+function toggleWbNoVowelsAll(event) {
+  pendingNoVowelsAll = Boolean(event?.target?.checked);
+  renderWbWordControls();
+  refreshWbCellPopupPreview();
+}
+
+// ---- Text color ----
+const WB_TEXT_COLOR_OPTIONS = Object.freeze([
+  { value: "#000", label: "Black" },
+  { value: "#fff", label: "White" },
+  { value: "#616161", label: "Gray" },
+  { value: "#f44336", label: "Red" },
+  { value: "#ff9800", label: "Orange" },
+  { value: "#ffc107", label: "Gold" },
+  { value: "#4caf50", label: "Green" },
+  { value: "#2196f3", label: "Blue" },
+  { value: "#9c27b0", label: "Purple" },
+  { value: "#e91e63", label: "Pink" },
+]);
+
+function renderWbTextColorSwatches() {
+  const container = document.getElementById("textColorSwatches");
+  if (!container || container.dataset.rendered === "true") return;
+  container.dataset.rendered = "true";
+  container.innerHTML = WB_TEXT_COLOR_OPTIONS.map((option) =>
+    `<button type="button" class="color-swatch" data-color="${escapeHtml(option.value)}" style="--swatch-color:${escapeHtml(option.value)}" title="${escapeHtml(option.label)}" aria-label="${escapeHtml(option.label)} text"></button>`,
+  ).join("") +
+    '<label class="wb-text-color-custom" title="Pick any color"><span class="sr-only">Custom text color</span><input type="color" id="cellTextColorCustom" aria-label="Custom text color" /></label>';
+}
+
+function setWbPendingTextColor(color, { manual = true } = {}) {
+  pendingTextColor = color;
+  if (manual) pendingTextColorManual = true;
+  updateSwatchSelection("textColorSwatches", pendingTextColor);
+  const custom = document.getElementById("cellTextColorCustom");
+  if (custom && /^#[0-9a-f]{6}$/i.test(pendingTextColor)) custom.value = pendingTextColor;
+  refreshWbCellPopupPreview();
+}
+
 function syncCellPopupForSelection(cardIdx, cellIdx, play, custom = {}) {
   const hasPlay = play !== null;
   const cardOffset = cardIdx * getActiveWristbandCellCount();
@@ -342,6 +455,7 @@ function syncCellPopupForSelection(cardIdx, cellIdx, play, custom = {}) {
       `<strong>Current Play:</strong> ${renderWristbandCellCall(play, custom, getWristbandDisplayOptions())}`;
   }
   renderWbComponentVowelControls();
+  renderWbWordControls();
 }
 
 function openCellPopup(cardIdx, cellIdx, event) {
@@ -381,8 +495,9 @@ function openCellPopup(cardIdx, cellIdx, event) {
     populateCellPlayList();
   }
 
+  renderWbTextColorSwatches();
   updateSwatchSelection("bgColorSwatches", pendingBgColor);
-  updateSwatchSelection("textColorSwatches", pendingTextColor);
+  setWbPendingTextColor(pendingTextColor, { manual: false });
   updateCellMarkerSelection(pendingMarkers);
   updateCellMarkerPlacementSelection(pendingMarkerPlacement);
   document.getElementById("cellCustomWriteIn").value = pendingCustomWriteIn;
@@ -461,6 +576,7 @@ function selectPlayForCell(playIndex) {
     wristbandCards[cardIdx].data[cellIdx] = play;
   });
   pendingPlaySelection = play;
+  pendingWordRules = [];
   syncCellPopupForSelection(
     cardIdx,
     cellIdx,
@@ -725,6 +841,8 @@ async function applyWbComponentOrderToAll() {
           backTags: Array.isArray(existing.backTags) ? [...existing.backTags] : [],
           componentOrder: isClearing ? [] : [...order],
           componentNoVowels: normalizeWbComponentNoVowels(existing.componentNoVowels),
+          wordRules: normalizeWbWordRules(existing.wordRules),
+          noVowelsAll: existing.noVowelsAll === true,
           customWriteIn: existing.customWriteIn || "",
           playerRuleSources: normalizePlayerRuleSources(
             existing.playerRuleSources,
@@ -785,6 +903,8 @@ function applyCellStyle() {
       backTags,
       componentOrder: pendingComponentOrder,
       componentNoVowels: pendingComponentNoVowels,
+      wordRules: pendingWordRules,
+      noVowelsAll: pendingNoVowelsAll,
       customWriteIn,
       playerRuleSources: pendingPlayerRuleSources,
       playerAssignmentOverrides: pendingPlayerAssignmentOverrides,
@@ -901,25 +1021,31 @@ function initSwatchHandlers() {
   const textSwatches = document.getElementById("textColorSwatches");
 
   if (!bgSwatches || !textSwatches) return;
+  renderWbTextColorSwatches();
 
   bgSwatches.addEventListener("click", (event) => {
-    if (event.target.classList.contains("color-swatch")) {
-      pendingBgColor = event.target.dataset.color;
-      updateSwatchSelection("bgColorSwatches", pendingBgColor);
+    const swatch = event.target.closest?.(".color-swatch");
+    if (!swatch) return;
+    pendingBgColor = swatch.dataset.color;
+    updateSwatchSelection("bgColorSwatches", pendingBgColor);
+    // Pick a readable text color for the new background, but never undo a
+    // text color the coach chose on purpose.
+    if (!pendingTextColorManual) {
       if (pendingBgColor && isColorDark(pendingBgColor)) {
-        pendingTextColor = UI_COLORS.textWhite;
+        setWbPendingTextColor(UI_COLORS.textWhite, { manual: false });
       } else if (pendingBgColor) {
-        pendingTextColor = UI_COLORS.textBlack;
+        setWbPendingTextColor(UI_COLORS.textBlack, { manual: false });
       }
-      updateSwatchSelection("textColorSwatches", pendingTextColor);
     }
+    refreshWbCellPopupPreview();
   });
 
   textSwatches.addEventListener("click", (event) => {
-    if (event.target.classList.contains("color-swatch")) {
-      pendingTextColor = event.target.dataset.color;
-      updateSwatchSelection("textColorSwatches", pendingTextColor);
-    }
+    const swatch = event.target.closest?.(".color-swatch");
+    if (swatch) setWbPendingTextColor(swatch.dataset.color);
+  });
+  textSwatches.addEventListener("input", (event) => {
+    if (event.target?.id === "cellTextColorCustom") setWbPendingTextColor(event.target.value);
   });
 }
 

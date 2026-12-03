@@ -42,7 +42,7 @@ function updateWristbandModeChrome(mode) {
   const badge = document.getElementById("wbModeBadge");
   if (!badge) return;
   if (mode === "classic") {
-    badge.textContent = "Classic · 40 plays/card";
+    badge.textContent = `Classic · ${WB_ROWS * normalizeWristbandColumns(wbClassicColumns)} plays/card`;
   } else if (mode === "player") {
     badge.textContent = "Player · 20 plays/card";
   } else {
@@ -89,6 +89,9 @@ function syncWristbandModeSurface(mode = wristbandType || "") {
   playerBar?.setAttribute("aria-hidden", isPlayer ? "false" : "true");
   grid?.classList.toggle("pc-grid-active", isPlayer);
   card?.classList.toggle("pc-card-active", isPlayer);
+  const threeColumns = hasMode && !isPlayer && getWristbandColumnCount() === 3;
+  grid?.classList.toggle("wb-columns-3", threeColumns);
+  card?.classList.toggle("wb-card-columns-3", threeColumns);
 
   if (typeof traceWristbandAction === "function") {
     const level = hasMode && card?.classList.contains("wb-hidden") ? "warn" : "info";
@@ -118,12 +121,21 @@ function showWbTypeChoice() {
   }
 }
 
-function startClassicWristband() {
+// `columns` (2 or 3) is only passed when a coach picks a layout; every other
+// caller (undo, hydration, tab switches) keeps the current layout.
+function startClassicWristband(columns) {
   if (typeof traceWristbandAction === "function") {
     traceWristbandAction("classic start", { action: "startClassicWristband" });
   }
   wristbandType = "classic";
   wbPlayerCardMode = false;
+  if (columns !== undefined && columns !== null && typeof columns !== "object") {
+    wbClassicColumns = normalizeWristbandColumns(columns);
+  }
+  // A card created for another layout keeps every play and gains empty slots.
+  wristbandCards.forEach((card) => {
+    if (card && typeof card === "object") card.data = padWristbandCardData(card.data);
+  });
   syncWristbandModeSurface("classic");
   renderCardTabs();
   renderWristbandGrid();
@@ -142,12 +154,12 @@ function startPlayerWristband(opts = {}) {
   }
   const hiddenPlayCount = wristbandCards.reduce(
     (sum, card) =>
-      sum + (card.data || []).slice(WB_ROWS, CELLS_PER_CARD).filter(Boolean).length,
+      sum + (card.data || []).slice(WB_ROWS).filter(Boolean).length,
     0,
   );
   if (hiddenPlayCount > 0 && !opts.suppressHiddenWarning) {
     showToast(
-      `${hiddenPlayCount} play${hiddenPlayCount === 1 ? "" : "s"} in cells 21-40 will be hidden in Player mode but remain saved.`,
+      `${hiddenPlayCount} play${hiddenPlayCount === 1 ? "" : "s"} in cells 21-${WB_ROWS * normalizeWristbandColumns(wbClassicColumns)} will be hidden in Player mode but remain saved.`,
       { type: "warning", duration: 6000 },
     );
   }
@@ -177,14 +189,14 @@ async function switchWristbandFormat() {
   const switchingToPlayer = wristbandType === "classic";
   const hiddenPlayCount = switchingToPlayer
     ? wristbandCards.reduce(
-      (sum, card) => sum + (card.data || []).slice(WB_ROWS, CELLS_PER_CARD).filter(Boolean).length,
+      (sum, card) => sum + (card.data || []).slice(WB_ROWS).filter(Boolean).length,
       0,
     )
     : 0;
 
   if (switchingToPlayer && hiddenPlayCount > 0) {
     const ok = await showConfirm(
-      `<p>Player format displays the first <strong>${WB_ROWS}</strong> cells on each card.</p><p><strong>${hiddenPlayCount}</strong> play${hiddenPlayCount === 1 ? "" : "s"} in cells 21–40 will remain safely saved and reappear when you switch back to Classic.</p>`,
+      `<p>Player format displays the first <strong>${WB_ROWS}</strong> cells on each card.</p><p><strong>${hiddenPlayCount}</strong> play${hiddenPlayCount === 1 ? "" : "s"} in cells 21–${WB_ROWS * normalizeWristbandColumns(wbClassicColumns)} will remain safely saved and reappear when you switch back to Classic.</p>`,
       {
         title: "Switch to Player Format?",
         icon: "🃏",
@@ -203,7 +215,7 @@ async function switchWristbandFormat() {
   showToast(
     switchingToPlayer
       ? "Switched to Player format. Hidden rows remain saved."
-      : "Switched to Classic format. All 40 cells are available.",
+      : `Switched to Classic format. All ${getActiveWristbandCellCount()} cells are available.`,
     { type: "success" },
   );
 }
@@ -469,8 +481,8 @@ async function createWristbandCardFromGamePlan() {
   if (!cardName) return;
 
   // #148: Preserve source order — GP box order is maintained
-  const cardData = Array(CELLS_PER_CARD).fill(null);
-  sourcePlays.slice(0, CELLS_PER_CARD).forEach((p, i) => {
+  const cardData = createEmptyWristbandCardData();
+  sourcePlays.slice(0, getActiveWristbandCellCount()).forEach((p, i) => {
     cardData[i] = typeof copyPlayWithSourceIdentity === "function"
       ? copyPlayWithSourceIdentity(p, { _gpSource: true })
       : { ...p, _gpSource: true };
@@ -490,7 +502,7 @@ async function createWristbandCardFromGamePlan() {
   if (typeof renderWristbandGrid === "function") renderWristbandGrid();
   updateWristbandSourceBadge();
 
-  const capped = Math.min(sourcePlays.length, CELLS_PER_CARD);
+  const capped = Math.min(sourcePlays.length, getActiveWristbandCellCount());
   const overflow = sourcePlays.length - capped;
   showToast(
     `Card "${cardName.trim()}" created — ${capped} play${capped !== 1 ? "s" : ""}${overflow > 0 ? ` (${overflow} didn't fit)` : ""}`,
@@ -519,8 +531,8 @@ async function createWristbandCardFromScript() {
   if (!cardName) return;
 
   // #148: Preserve script order
-  const cardData = Array(CELLS_PER_CARD).fill(null);
-  scriptPlays.slice(0, CELLS_PER_CARD).forEach((p, i) => {
+  const cardData = createEmptyWristbandCardData();
+  scriptPlays.slice(0, getActiveWristbandCellCount()).forEach((p, i) => {
     cardData[i] = { ...p, _scriptSource: true };
   });
 
@@ -538,7 +550,7 @@ async function createWristbandCardFromScript() {
   if (typeof renderWristbandGrid === "function") renderWristbandGrid();
   updateWristbandSourceBadge();
 
-  const capped = Math.min(scriptPlays.length, CELLS_PER_CARD);
+  const capped = Math.min(scriptPlays.length, getActiveWristbandCellCount());
   const overflow = scriptPlays.length - capped;
   showToast(
     `Card "${cardName.trim()}" created — ${capped} play${capped !== 1 ? "s" : ""}${overflow > 0 ? ` (${overflow} didn't fit)` : ""}`,

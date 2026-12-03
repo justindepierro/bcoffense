@@ -38,6 +38,9 @@ let _editingFilteredIdx = -1;
 // until Save so opening the editor never changes a play's active personnel.
 let _editingPersonnelVariantId = "base";
 let _pendingPlayEditorPersonnelVariants = null;
+// A play that has not been saved has no id to link, so its related plays are
+// collected here and written atomically with the play on Save.
+let _pendingPlayEditorRelations = null;
 
 // When the editor opens from a practice script, left/right follows the script
 // order instead of the entire filtered playbook. Store script indexes (rather
@@ -860,6 +863,7 @@ function openPlayEditor(filteredIdx) {
   }
   _resetPendingPlayEditorMedia();
   _pendingPlayEditorPersonnelVariants = null;
+  _pendingPlayEditorRelations = null;
   _editingPersonnelVariantId = "base";
   _resetPlayEditorNavigation();
   _editingFilteredIdx = filteredIdx;
@@ -888,6 +892,7 @@ async function addNewPlay() {
   if (!plays.length && (!await _playEditorCheckFirstSeason() || plays.length || _playEditorSaving)) return;
   _resetPendingPlayEditorMedia();
   _pendingPlayEditorPersonnelVariants = null;
+  _pendingPlayEditorRelations = { oppositeId: "", sameAsIds: [] };
   _editingPersonnelVariantId = "base";
   _editingMasterIdx = -1;
   _editingFilteredIdx = -1;
@@ -1044,6 +1049,8 @@ function _populateEditorForm(play, isNew) {
   }
 
   html += _renderPlayEditorPersonnelVariants(sourcePlay, isNew);
+  if (isNew && !_pendingPlayEditorRelations) _pendingPlayEditorRelations = { oppositeId: "", sameAsIds: [] };
+  html += _buildPlayEditorRelationsSection(isNew);
 
   const keyPlayerRoster = getTeamRoster();
   const keyPlayerTeamId = String(window.getCurrentAuthUser?.()?.teamId || "");
@@ -1240,6 +1247,17 @@ async function savePlayEditor(opts = {}) {
   if (result.wasNew && result.savedPlay) _flushPendingPlayEditorMedia(result.savedPlay);
   if (result.wasNew && !opts.suppressFeedback) {
     showToast("➕ Play added to playbook", { duration: 2000, type: "success" });
+  }
+  if (opts.keepEditing === true) {
+    // Stay on this play (a brand-new play becomes an editable saved play) so
+    // a follow-up action such as "add opposite" can build on it.
+    if (result.wasNew && result.savedPlay) {
+      _editingFilteredIdx = filteredPlays.indexOf(result.savedPlay);
+      _populateEditorForm(result.savedPlay, false);
+    } else if (!result.wasNew && !opts.suppressFeedback) {
+      showToast("✏️ Play updated", { duration: 2200, type: "success" });
+    }
+    return true;
   }
   if (opts.keepOpen === true && result.wasNew) {
     addNewPlay();
@@ -1489,6 +1507,7 @@ async function _savePlayEditor(opts = {}) {
     }
     if (data.playerAssignments) newPlay.playerAssignments = data.playerAssignments;
     candidate.push(newPlay);
+    if (_pendingPlayEditorRelations) applyPendingPlayRelations(candidate, newPlay, _pendingPlayEditorRelations);
     savedIndex = candidate.length - 1;
   }
 
@@ -1512,6 +1531,7 @@ async function _savePlayEditor(opts = {}) {
   _playEditorBaseSnapshot = JSON.stringify(plays);
   const savedPlay = plays[savedIndex];
   _pendingPlayEditorPersonnelVariants = null;
+  _pendingPlayEditorRelations = null;
   const gamePlanSaveConfirmed = !savedPlay || _syncGamePlanCheckbox(savedPlay, gamePlanChecked);
   if (!wasNew && savedPlay && typeof refreshLinkedScriptPlaysFromPlaybook === "function") {
     refreshedScriptRows = refreshLinkedScriptPlaysFromPlaybook(savedPlay);
@@ -1569,6 +1589,7 @@ async function _deletePlayFromEditor() {
     return;
   }
   candidate.splice(index, 1);
+  pruneDanglingPlayRelations(candidate);
   if (!await _persistPlayEditorPlaybook(candidate, expectedJson)) return;
   if (JSON.stringify(plays) !== expectedJson || _pbPlaybookWriteSession() !== session ||
       plays.length !== baseRefs.length || plays.some((item, i) => item !== baseRefs[i])) {
@@ -1578,6 +1599,7 @@ async function _deletePlayFromEditor() {
     return;
   }
   plays.splice(index, 1);
+  pruneDanglingPlayRelations(plays);
   invalidateFilterCache();
   filterPlays();
   return true;
@@ -1601,6 +1623,7 @@ function closePlayEditor(options = {}) {
   _playEditorOpponent = "";
   _editingPersonnelVariantId = "base";
   _pendingPlayEditorPersonnelVariants = null;
+  _pendingPlayEditorRelations = null;
   _resetPlayEditorNavigation();
   _resetPendingPlayEditorMedia();
 }
@@ -1608,6 +1631,7 @@ function closePlayEditor(options = {}) {
 function _playEditorHasUnsavedChanges() {
   return !_playEditorDraftMatches(_playEditorFormSnapshot) ||
     _pendingPlayEditorPersonnelVariants !== null ||
+    _playEditorPendingRelationCount() > 0 ||
     Boolean(_pendingPlayEditorImage) || _pendingPlayEditorClips.length > 0;
 }
 
@@ -1651,6 +1675,7 @@ function openPlayEditorForPlay(play, options = {}) {
   }
   _resetPendingPlayEditorMedia();
   _pendingPlayEditorPersonnelVariants = null;
+  _pendingPlayEditorRelations = null;
   _editingPersonnelVariantId = "base";
   const scriptIndex = Number.parseInt(options.scriptIndex, 10);
   if (Number.isInteger(scriptIndex) && script?.[scriptIndex] && !script[scriptIndex].isSeparator) {
@@ -2470,3 +2495,174 @@ async function _autoSaveCurrentEditorFields() {
   // to the variant's override object.
   return await savePlayEditor({ keepOpen: true, suppressFeedback: true }) === true;
 }
+
+// ── Related plays (opposite / same-as) ───────────────────────────────────
+// Saved plays link immediately through play-relations.js. An unsaved play has
+// no id yet, so its picks are held in _pendingPlayEditorRelations and written
+// in the same atomic save as the play itself.
+
+function _playEditorPendingRelationCount() {
+  const pending = _pendingPlayEditorRelations;
+  if (!pending) return 0;
+  return (pending.oppositeId ? 1 : 0) + pending.sameAsIds.length;
+}
+
+function _playEditorFindPlayById(id) {
+  const key = String(id || "").trim();
+  return key ? plays.find((play) => String(play?.id || "").trim() === key) || null : null;
+}
+
+function _playEditorRelationSets() {
+  if (_editingMasterIdx >= 0) return getPlayRelations(plays[_editingMasterIdx]);
+  const pending = _pendingPlayEditorRelations || { oppositeId: "", sameAsIds: [] };
+  return {
+    opposite: _playEditorFindPlayById(pending.oppositeId),
+    sameAs: pending.sameAsIds.map(_playEditorFindPlayById).filter(Boolean),
+  };
+}
+
+function _playEditorRelationChip(kind, play) {
+  const label = getPlayRelationLabel(play);
+  const noun = kind === "opposite" ? "opposite" : "same-as play";
+  return `<span class="pb-rel-chip"><span class="pb-rel-chip-text">${escapeHtml(label)}</span>` +
+    `<button type="button" class="pb-rel-chip-remove" data-action="unlinkPlayEditorRelation" data-arg="${kind}:${escapeAttr(String(play.id || ""))}" ` +
+    `aria-label="Unlink ${noun} ${escapeAttr(label)}" title="Unlink">×</button></span>`;
+}
+
+function _playEditorRelationsMarkup(isNew) {
+  const { opposite, sameAs } = _playEditorRelationSets();
+  const none = `<span class="pb-rel-none">None</span>`;
+  return `<div class="pb-editor-section-title">🔗 Related Plays</div>
+    <p class="pb-editor-hint">Opposite is the mirror image (Rip ↔ Liz, Rt ↔ Lt). Same as is a different call for the same play. Links go both ways.${isNew ? " This play is not saved yet, so links are saved together with it when you press Save." : ""}</p>
+    <div class="pb-rel-row">
+      <span class="pb-rel-label" id="peRelOppositeLabel">Opposite</span>
+      <div class="pb-rel-chips" aria-labelledby="peRelOppositeLabel">${opposite ? _playEditorRelationChip("opposite", opposite) : none}</div>
+      <button type="button" class="btn btn-sm btn-secondary pb-rel-add" data-action="findPlayEditorOpposite">${opposite ? "Change opposite…" : "Find opposite…"}</button>
+    </div>
+    <div class="pb-rel-row">
+      <span class="pb-rel-label" id="peRelSameAsLabel">Same as</span>
+      <div class="pb-rel-chips" aria-labelledby="peRelSameAsLabel">${sameAs.length ? sameAs.map((play) => _playEditorRelationChip("sameAs", play)).join("") : none}</div>
+      <button type="button" class="btn btn-sm btn-secondary pb-rel-add" data-action="addPlayEditorSameAs">Add same-as…</button>
+    </div>`;
+}
+
+function _buildPlayEditorRelationsSection(isNew) {
+  return `<div class="pb-editor-section pb-editor-relations" id="peRelations">${_playEditorRelationsMarkup(isNew)}</div>`;
+}
+
+function _renderPlayEditorRelations() {
+  const host = document.getElementById("peRelations");
+  if (!host || !document.getElementById("playEditorOverlay")?.classList.contains("visible")) return;
+  setInnerHTML(host, _playEditorRelationsMarkup(_editingMasterIdx < 0));
+}
+
+function _playEditorCollectRelationDraft() {
+  const draft = {};
+  document.querySelectorAll("#playEditorBody [data-field]").forEach((el) => {
+    draft[el.dataset.field] = String(el.value || "").trim();
+  });
+  return draft;
+}
+
+async function _playEditorPickRelation(kind, options = {}) {
+  if (_playEditorSaving || _playEditorWaitForMedia() || !document.getElementById("peRelations")) return null;
+  if (_editingMasterIdx < 0) {
+    const pending = _pendingPlayEditorRelations;
+    const picked = await pickPlayRelation(_playEditorCollectRelationDraft(), kind, { deferLink: true });
+    if (!picked || _editingMasterIdx >= 0 || pending !== _pendingPlayEditorRelations || !pending) return picked;
+    const id = String(picked.id || "");
+    if (kind === "opposite") {
+      pending.oppositeId = id;
+      pending.sameAsIds = pending.sameAsIds.filter((other) => other !== id);
+    } else if (id !== pending.oppositeId && !pending.sameAsIds.includes(id)) {
+      pending.sameAsIds.push(id);
+    }
+    _renderPlayEditorRelations();
+    return picked;
+  }
+  if (!_playEditorDraftMatches(_playEditorFormSnapshot)) {
+    showToast("Save your play edits first. “Save & add opposite” saves and links in one step.", { type: "warning", duration: 6000 });
+    return null;
+  }
+  const play = plays[_editingMasterIdx];
+  const session = _pbPlaybookWriteSession();
+  const filteredCount = filteredPlays.length;
+  const picked = await pickPlayRelation(play, kind, options);
+  if (plays[_editingMasterIdx] !== play || _pbPlaybookWriteSession() !== session) return picked;
+  const filteredIndex = filteredPlays.findIndex((candidate) => _resolvePlayEditorMasterIndex(candidate) === _editingMasterIdx);
+  if (filteredPlays.length !== filteredCount || filteredIndex !== _editingFilteredIdx) {
+    // A newly created play changed the list order or size; refresh the
+    // editor's position and navigation without losing its scroll position.
+    const body = document.getElementById("playEditorBody");
+    const scrollTop = body?.scrollTop || 0;
+    _editingFilteredIdx = filteredIndex;
+    _populateEditorForm(play, false);
+    if (body) body.scrollTop = scrollTop;
+  } else {
+    _renderPlayEditorRelations();
+  }
+  return picked;
+}
+
+function findPlayEditorOpposite() {
+  return _playEditorPickRelation("opposite");
+}
+
+function addPlayEditorSameAs() {
+  return _playEditorPickRelation("sameAs");
+}
+
+async function unlinkPlayEditorRelation(arg) {
+  if (_playEditorSaving || _playEditorWaitForMedia()) return;
+  const text = String(arg || "");
+  const split = text.indexOf(":");
+  const kind = text.slice(0, split);
+  const id = text.slice(split + 1);
+  if (kind !== "opposite" && kind !== "sameAs") return;
+  if (_editingMasterIdx < 0) {
+    const pending = _pendingPlayEditorRelations;
+    if (!pending) return;
+    if (kind === "opposite") pending.oppositeId = "";
+    else pending.sameAsIds = pending.sameAsIds.filter((other) => other !== id);
+    _renderPlayEditorRelations();
+    return;
+  }
+  const play = plays[_editingMasterIdx];
+  const other = _playEditorFindPlayById(id);
+  if (!play || !other) {
+    _renderPlayEditorRelations();
+    return;
+  }
+  const session = _pbPlaybookWriteSession();
+  const done = kind === "opposite" ? await unlinkPlayOpposite(play) : await unlinkPlaySameAs(play, other);
+  if (!done) return;
+  showToast(`Unlinked ${getPlayRelationLabel(other)}`, { duration: 2000 });
+  if (plays[_editingMasterIdx] === play && _pbPlaybookWriteSession() === session) _renderPlayEditorRelations();
+}
+
+async function _savePlayEditorAndRelate(kind) {
+  if (_playEditorSaving || _playEditorWaitForMedia()) return false;
+  if (!await savePlayEditor({ keepEditing: true })) return false;
+  if (_editingMasterIdx < 0 || !plays[_editingMasterIdx]) return false;
+  await _playEditorPickRelation(kind, { startMode: "create" });
+  return true;
+}
+
+function savePlayEditorAndAddOpposite() {
+  return _savePlayEditorAndRelate("opposite");
+}
+
+function savePlayEditorAndAddSameAs() {
+  return _savePlayEditorAndRelate("sameAs");
+}
+
+// Relation writes made by the picker change the live playbook underneath the
+// open editor. Re-baseline the editor's concurrency snapshot only when it was
+// still in sync, so a genuine cross-tab conflict is never hidden.
+document.addEventListener("bc:play-relations-changed", (event) => {
+  const detail = event.detail || {};
+  if (_playEditorBaseSnapshot !== null && _playEditorBaseSnapshot === detail.before) {
+    _playEditorBaseSnapshot = detail.after;
+  }
+  _renderPlayEditorRelations();
+});

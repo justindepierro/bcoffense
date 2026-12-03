@@ -1182,6 +1182,55 @@ body.app-ready:not(.is-mobile-screen)
   width: 100%;
   height: 100%;
 }
+/* Related-play buttons: appear beside a filled cell on hover or keyboard focus. */
+.wristband-cell .wb-cell-relate {
+  position: absolute;
+  inset-block: 0;
+  right: 2px;
+  display: none;
+  align-items: center;
+  gap: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .wristband-cell.filled:hover .wb-cell-relate,
+  .wristband-cell.filled:focus-within .wb-cell-relate {
+    display: inline-flex;
+  }
+}
+.wb-relate-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--color-border-input);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+}
+.wb-relate-btn:hover,
+.wb-relate-btn:focus-visible {
+  border-color: var(--color-primary);
+  background: var(--color-bg-blue-light);
+}
+.wb-relate-btn.is-linked {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+.wb-print-preview-canvas .wb-cell-relate {
+  display: none !important;
+}
+
+/* Three paired columns: wider card so each call stays readable. */
+.wristband-card.wb-card-columns-3 {
+  width: 10in;
+}
+.wristband-grid.wb-columns-3 {
+  grid-template-columns: repeat(3, 32px 1fr);
+}
 .wristband-cell {
   border: 1px solid var(--color-text);
   padding: 2px 4px;
@@ -2333,6 +2382,90 @@ body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="pl
   background: var(--color-swatch-white);
   border-color: var(--color-swatch-white-border);
 }
+
+/* Text-color swatches carry their own color so a swatch is never an empty box. */
+.color-swatch[style*="--swatch-color"] {
+  background: var(--swatch-color);
+}
+
+.wb-text-color-custom {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  border: 2px dashed var(--color-border-input);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.wb-text-color-custom input[type="color"] {
+  width: 44px;
+  height: 44px;
+  margin: -8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+/* Word-by-word display editor in the cell popup */
+.wb-word-controls {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  margin-block: var(--space-xs);
+}
+
+.wb-word-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.wb-word-group-label {
+  min-width: 7rem;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+}
+
+.wb-word-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.wb-word-chip {
+  min-height: 32px;
+  padding: 2px var(--space-sm);
+  border: 1px solid var(--color-border-input);
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-input);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.wb-word-chip--vowels {
+  border-color: var(--color-primary);
+  background: var(--color-bg-blue-light);
+}
+
+.wb-word-chip--hide {
+  border-style: dashed;
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+@media (pointer: coarse) {
+  .wb-word-chip {
+    min-height: 44px;
+    padding-inline: var(--space-md);
+  }
+}
 .wb-batch-select {
   min-width: 0;
   max-width: 100%;
@@ -2890,8 +3023,10 @@ body[data-print-mode="playerCards"] > *:not(.player-card-print) {
 
   /* Default white background for cells without an explicit inline color */
   .pc-print-card-wrap .wristband-cell:not([style*="background"]) {
-    color: var(--wristband-print-ink) !important;
     background: var(--wristband-print-paper) !important;
+  }
+  .pc-print-card-wrap .wristband-cell:not([style*="background"]):not([style*="color:"]) {
+    color: var(--wristband-print-ink) !important;
   }
 
   /* Alternating row shading — even rows (every 2nd group of 3 cells in a 3-col grid)
@@ -3582,6 +3717,10 @@ body[data-print-mode="playerCards"] > *:not(.player-card-print) {
     height: auto;
   }
 
+  body.shell-tablet.is-mobile-screen #wristband .wristband-grid.wb-columns-3:not(.pc-grid-active) {
+    grid-template-columns: repeat(3, var(--tap-min) minmax(0, 1fr));
+  }
+
   body.shell-tablet.is-mobile-screen #wristband .wristband-grid:not(.pc-grid-active) .wristband-cell {
     min-height: var(--tap-min);
     padding: 6px 8px;
@@ -4030,7 +4169,7 @@ body.shell-phone #wristband .wb-phone-editor-row .cell-write-in {
   body:not(.is-mobile-screen):not([data-auth-role="player"]) #wristband .wb-type-choice-options {
     display: grid;
     grid-column: 1 / -1;
-    grid-template-columns: repeat(2, minmax(190px, 1fr));
+    grid-template-columns: repeat(3, minmax(170px, 1fr));
     gap: var(--coach-grid-gap);
     justify-content: stretch;
   }

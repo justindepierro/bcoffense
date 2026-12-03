@@ -74,7 +74,7 @@ async function sendGamePlanToWristbandCard() {
   const gw = (typeof getGameWeek === "function") ? getGameWeek() : null;
   const opp = gw && gw.opponentName ? gw.opponentName : "";
   const cardName = opp ? `vs ${opp} (Game Plan)` : "Game Plan";
-  const data = Array(CELLS_PER_CARD).fill(null);
+  const data = createEmptyWristbandCardData();
   flagged.slice(0, cellsPerCard).forEach((p, i) => {
     const copy = { ...p };
     delete copy._gpFlags;

@@ -1357,7 +1357,7 @@ async function pushSmartGamePlanRecommendationsToWristband() {
   const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
   const opp = gw?.opponentName || "";
   const cardName = opp ? `Smart Plan vs ${opp}` : "Smart Plan";
-  const data = Array(CELLS_PER_CARD).fill(null);
+  const data = createEmptyWristbandCardData();
   toAdd.forEach((entry, index) => {
     const copy = { ...entry.play };
     delete copy._gpFlags;

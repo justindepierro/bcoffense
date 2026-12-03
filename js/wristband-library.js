@@ -4,7 +4,7 @@ function initWristband() {
       traceWristbandAction("init start", { action: "initWristband" });
     }
     if (wristbandCards.length === 0) {
-      wristbandCards = [{ name: "Card 1", data: Array(CELLS_PER_CARD).fill(null) }];
+      wristbandCards = [{ name: "Card 1", data: createEmptyWristbandCardData() }];
     }
     currentCardIndex = 0;
     initCellMarkerPalette();
@@ -517,5 +517,10 @@ function updateWbStats() {
   emptyEl.textContent = totalEmpty;
   runEl.textContent = runCount;
   passEl.textContent = passCount;
-  if (formatEl) formatEl.textContent = WRISTBAND_PRINT_SIZE_LABEL;
+  const formatLabel = !wbPlayerCardMode && getWristbandColumnCount() === 3
+    ? WRISTBAND_PRINT_PROFILES.wide.sizeLabel
+    : WRISTBAND_PRINT_SIZE_LABEL;
+  if (formatEl) formatEl.textContent = formatLabel;
+  const sizeBadge = document.querySelector(".wb-size-badge");
+  if (sizeBadge) sizeBadge.textContent = formatLabel.replace(" x ", " × ");
 }

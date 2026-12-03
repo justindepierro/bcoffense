@@ -380,3 +380,84 @@ function applyBatchEdit() {
 function clearBatchSelect() {
   setWbSelectedCells([]);
 }
+
+// ---- Related plays (opposite / same-as) ----
+// Small buttons on a filled cell, and matching context-menu items, open the
+// shared relation picker (js/play-relations.js) and place the chosen play in
+// the next empty cell after this one.
+function renderWristbandRelateChips(cardIdx, cellIdx, play) {
+  if (!play || typeof pickPlayRelation !== "function") return "";
+  let relations = { opposite: null, sameAs: [] };
+  try {
+    if (typeof getPlayRelations === "function") relations = getPlayRelations(play) || relations;
+  } catch (error) {
+    console.warn("Could not read play relations for a wristband cell:", error);
+  }
+  const arg = `${cardIdx}|${cellIdx}`;
+  const oppositeLabel = relations.opposite
+    ? (typeof getPlayRelationLabel === "function" ? getPlayRelationLabel(relations.opposite) : "") || "linked"
+    : "";
+  const sameCount = Array.isArray(relations.sameAs) ? relations.sameAs.length : 0;
+  const oppositeTitle = oppositeLabel ? `Opposite: ${oppositeLabel}. Add or change opposite` : "Add opposite play";
+  const sameTitle = sameCount ? `${sameCount} same-as play${sameCount === 1 ? "" : "s"}. Add another` : "Add same-as play";
+  return `<span class="wb-cell-relate" role="group" aria-label="Related plays">` +
+    `<button type="button" class="wb-relate-btn${oppositeLabel ? " is-linked" : ""}" data-action="wbRelateOpposite" data-arg="${escapeHtml(arg)}" title="${escapeHtml(oppositeTitle)}" aria-label="${escapeHtml(oppositeTitle)}">⇄</button>` +
+    `<button type="button" class="wb-relate-btn${sameCount ? " is-linked" : ""}" data-action="wbRelateSameAs" data-arg="${escapeHtml(arg)}" title="${escapeHtml(sameTitle)}" aria-label="${escapeHtml(sameTitle)}">＝</button>` +
+    `</span>`;
+}
+
+function _wbParseRelateArg(arg) {
+  const [cardText, cellText] = String(arg || "").split("|");
+  const cardIdx = parseInt(cardText, 10);
+  const cellIdx = parseInt(cellText, 10);
+  return Number.isInteger(cardIdx) && Number.isInteger(cellIdx) ? { cardIdx, cellIdx } : null;
+}
+
+async function wristbandAddRelatedPlay(kind, cardIdx, cellIdx) {
+  const sourcePlay = wristbandCards[cardIdx]?.data?.[cellIdx];
+  if (!sourcePlay) return null;
+  if (typeof pickPlayRelation !== "function") {
+    showToast("Play relationships are not available yet. Reload the app and try again.", { type: "warning" });
+    return null;
+  }
+  const related = await pickPlayRelation(sourcePlay, kind);
+  if (!related) return null;
+
+  const cardData = wristbandCards[cardIdx]?.data;
+  if (!Array.isArray(cardData)) return null;
+  const capacity = getActiveWristbandCellCount();
+  const existingIdx = cardData.slice(0, capacity).findIndex((play) => play && samePlayRef(play, related));
+  if (existingIdx !== -1) {
+    showToast(`Already on this card in cell ${existingIdx + WRISTBAND_OFFSET + cardIdx * capacity}.`, { type: "info", duration: 4000 });
+    return related;
+  }
+  // Reading order after the source cell, then wrap to the start of the card.
+  let target = -1;
+  for (let step = 1; step < capacity; step += 1) {
+    const candidate = (cellIdx + step) % capacity;
+    if (!cardData[candidate]) {
+      target = candidate;
+      break;
+    }
+  }
+  if (target === -1) {
+    showToast("No empty cell on this card. Clear a cell or use another card, then add it from the Play Library.", { type: "warning", duration: 6000 });
+    return related;
+  }
+  mutateWristbandState(() => {
+    wristbandCards[cardIdx].data[target] = related;
+  }, { refreshCardView: true });
+  const label = kind === "sameAs" ? "Same-as" : "Opposite";
+  showToast(`${label} play added to cell ${target + WRISTBAND_OFFSET + cardIdx * capacity}.`, { type: "success", duration: 3500 });
+  return related;
+}
+
+function wbRelateOpposite(arg) {
+  const target = _wbParseRelateArg(arg);
+  return target ? wristbandAddRelatedPlay("opposite", target.cardIdx, target.cellIdx) : null;
+}
+
+function wbRelateSameAs(arg) {
+  const target = _wbParseRelateArg(arg);
+  return target ? wristbandAddRelatedPlay("sameAs", target.cardIdx, target.cellIdx) : null;
+}

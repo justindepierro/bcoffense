@@ -41,6 +41,10 @@ function _showWbCellContextMenu(e, cardIdx, cellIdx) {
   // ── Full editor ────────────────────────────────────────────────────────
   menuItems.push({ label: "🎨 Edit Style (popup)…", action: () => openCellPopup(cardIdx, cellIdx, e) });
 
+  if (hasPlay && typeof pickPlayRelation === "function") {
+    menuItems.push({ label: "⇄ Add opposite play…", action: () => wristbandAddRelatedPlay("opposite", cardIdx, cellIdx) });
+    menuItems.push({ label: "＝ Add same-as play…", action: () => wristbandAddRelatedPlay("sameAs", cardIdx, cellIdx) });
+  }
   if (hasPlay) {
     menuItems.push({ label: "📋 Copy Cell", action: () => copyWbCell(cardIdx, cellIdx) });
   }
@@ -60,6 +64,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const grid = document.getElementById("wristbandGrid");
   if (grid) {
     grid.addEventListener("click", (e) => {
+      // The related-play buttons act on their own; they must not open the editor.
+      if (e.target.closest(".wb-cell-relate")) return;
       const cell = e.target.closest("[data-drag='wbCell']");
       if (!cell) {
         if (typeof traceWristbandAction === "function") {
@@ -271,9 +277,9 @@ document.addEventListener("DOMContentLoaded", () => {
       } else if (e.key === "ArrowRight") {
         nextCellIdx = wbPlayerCardMode ? cellIdx + 1 : cellIdx + 1;
       } else if (e.key === "ArrowUp") {
-        nextCellIdx = cellIdx - (wbPlayerCardMode ? 1 : 2);
+        nextCellIdx = cellIdx - (wbPlayerCardMode ? 1 : getWristbandColumnCount());
       } else if (e.key === "ArrowDown") {
-        nextCellIdx = cellIdx + (wbPlayerCardMode ? 1 : 2);
+        nextCellIdx = cellIdx + (wbPlayerCardMode ? 1 : getWristbandColumnCount());
       } else if (e.key === "Home") {
         nextCellIdx = 0;
       } else if (e.key === "End") {

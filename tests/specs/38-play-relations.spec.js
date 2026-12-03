@@ -1,0 +1,233 @@
+// @ts-check
+/**
+ * Opposite / same-as play relationships: the editor's Related Plays section
+ * and the shared relation picker (js/play-relations.js).
+ */
+const { test, expect } = require("@playwright/test");
+const { login, dismissFirstUse, goToTab } = require("./helpers");
+
+const MODAL_SETTLE_MS = 300;
+const FIXTURE = [
+  { id: "rel-rip", type: "Run", personnel: "11", formation: "Rip", play: "Inside Zone Rt" },
+  { id: "rel-liz", type: "Run", personnel: "11", formation: "Liz", play: "Inside Zone Lt" },
+  { id: "rel-deuce", type: "Run", personnel: "11", formation: "Deuce Hag", play: "Inside Zone Rt" },
+  { id: "rel-trips", type: "Pass", personnel: "11", formation: "Trips", play: "Mesh" },
+  { id: "rel-rex", type: "Run", personnel: "12", formation: "Rex", play: "Power Rt" },
+];
+
+async function seed(page) {
+  await page.evaluate(async (fixture) => {
+    plays = fixture.map((play) => ({ ...play }));
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Could not save relation fixture.");
+    filteredPlays = plays.slice();
+    currentPage = 0;
+    invalidateFilterCache();
+    filterPlays();
+  }, FIXTURE);
+}
+
+async function openEditorFor(page, id) {
+  await page.evaluate((playId) => openPlayEditor(filteredPlays.findIndex((play) => play.id === playId)), id);
+  await expect(page.locator("#playEditorOverlay")).toBeVisible();
+  await expect(page.locator("#peRelations")).toBeVisible();
+  await page.waitForTimeout(MODAL_SETTLE_MS);
+}
+
+const relationsOf = (page, id) => page.evaluate((playId) => {
+  const play = plays.find((candidate) => candidate.id === playId);
+  const relations = getPlayRelations(play);
+  return {
+    opposite: relations.opposite?.id || null,
+    sameAs: relations.sameAs.map((item) => item.id).sort(),
+    storedOpposite: play.oppositeId || null,
+  };
+}, id);
+
+const picker = (page) => page.locator("#playRelationPickerOverlay");
+
+test.beforeEach(async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  await login(page, { role: "coach", username: "coach", password: "password" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  await seed(page);
+});
+
+test.describe("Play relations", () => {
+  test.beforeEach(({}, testInfo) => {
+    test.skip(testInfo.project.name !== "chromium-desktop", "Desktop behavior; touch targets are covered on iPad below.");
+  });
+
+  test("find the opposite by fuzzy search, save, persist across reload, then unlink", async ({ page }) => {
+    await openEditorFor(page, "rel-rip");
+    await page.locator('#peRelations [data-action="findPlayEditorOpposite"]').click();
+    await expect(picker(page)).toBeVisible();
+    const search = page.locator("#playRelationSearch");
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("Liz Inside Zone Lt");
+    await expect(page.locator(".pb-rel-result").first()).toContainText("Liz Inside Zone Lt");
+
+    // Typo-tolerant search still puts the mirror image first.
+    await search.fill("insde zon");
+    await expect(page.locator(".pb-rel-result").first()).toContainText("Liz Inside Zone Lt");
+    await search.fill("deuce");
+    await expect(page.locator(".pb-rel-result").first()).toContainText("Deuce Hag");
+    await search.fill("liz");
+    await search.press("ArrowDown");
+    await search.press("ArrowUp");
+    await search.press("Enter");
+    await expect(picker(page)).toHaveCount(0);
+    await expect(page.locator("#peRelations .pb-rel-chip-text")).toHaveText("Liz Inside Zone Lt");
+    expect(await relationsOf(page, "rel-rip")).toMatchObject({ opposite: "rel-liz", storedOpposite: "rel-liz" });
+    expect(await relationsOf(page, "rel-liz")).toMatchObject({ opposite: "rel-rip", storedOpposite: "rel-rip" });
+
+    // The editor's own Save is not blocked by the relation write.
+    await page.locator('#playEditorOverlay [data-action="savePlayEditor"]').click();
+    await expect(page.locator("#playEditorOverlay")).not.toBeVisible();
+
+    await page.reload();
+    await dismissFirstUse(page);
+    await goToTab(page, "playbook");
+    expect(await relationsOf(page, "rel-rip")).toMatchObject({ opposite: "rel-liz" });
+
+    await openEditorFor(page, "rel-liz");
+    await expect(page.locator("#peRelations .pb-rel-chip-text")).toHaveText("Rip Inside Zone Rt");
+    await page.locator('#peRelations [data-action="unlinkPlayEditorRelation"]').click();
+    await expect(page.locator("#peRelations .pb-rel-chip")).toHaveCount(0);
+    expect(await relationsOf(page, "rel-rip")).toMatchObject({ opposite: null, storedOpposite: null });
+    expect(await relationsOf(page, "rel-liz")).toMatchObject({ opposite: null, storedOpposite: null });
+  });
+
+  test("creating a new opposite from the picker produces a reciprocal pair", async ({ page }) => {
+    await openEditorFor(page, "rel-rex");
+    await page.locator('#peRelations [data-action="findPlayEditorOpposite"]').click();
+    await expect(picker(page)).toBeVisible();
+    await page.locator(".pb-rel-create-row").click();
+    await expect(page.locator('[data-rel-field="formation"]')).toHaveValue("Lex");
+    await expect(page.locator('[data-rel-field="play"]')).toHaveValue("Power Lt");
+    await page.locator('[data-action="submitPlayRelationCreate"]').click();
+    await expect(picker(page)).toHaveCount(0);
+    await expect(page.locator("#peRelations .pb-rel-chip-text")).toHaveText("Lex Power Lt");
+
+    const pair = await page.evaluate(() => {
+      const rex = plays.find((play) => play.id === "rel-rex");
+      const lex = plays.find((play) => play.formation === "Lex");
+      return {
+        count: plays.length,
+        reciprocal: rex.oppositeId === lex.id && lex.oppositeId === rex.id,
+        copiedIdentity: lex.id === rex.id || lex.mediaId === rex.mediaId,
+        type: lex.type,
+        personnel: lex.personnel,
+      };
+    });
+    expect(pair).toEqual({ count: 6, reciprocal: true, copiedIdentity: false, type: "Run", personnel: "12" });
+    // The editor stays usable (no stale-snapshot conflict) after the create.
+    await page.locator('#playEditorOverlay [data-action="savePlayEditor"]').click();
+    await expect(page.locator("#playEditorOverlay")).not.toBeVisible();
+  });
+
+  test("Save & add opposite saves a new play, then finishes the opposite in one pass", async ({ page }) => {
+    await page.evaluate(() => addNewPlay());
+    await expect(page.locator("#playEditorOverlay")).toBeVisible();
+    await page.locator("#pe-formation").fill("Ray");
+    await page.locator("#pe-play").fill("Counter Rt");
+    await page.locator("#playEditorSaveAddOppositeBtn").click();
+    await expect(picker(page)).toBeVisible();
+    await expect(page.locator('[data-rel-field="formation"]')).toHaveValue("Lou");
+    await expect(page.locator('[data-rel-field="play"]')).toHaveValue("Counter Lt");
+    await page.locator('[data-action="submitPlayRelationCreate"]').click();
+    await expect(picker(page)).toHaveCount(0);
+    const pair = await page.evaluate(() => {
+      const ray = plays.find((play) => play.formation === "Ray");
+      const lou = plays.find((play) => play.formation === "Lou");
+      return { reciprocal: Boolean(ray && lou && ray.oppositeId === lou.id && lou.oppositeId === ray.id) };
+    });
+    expect(pair).toEqual({ reciprocal: true });
+    await expect(page.locator("#playEditorTitle")).toHaveText("Edit Play");
+  });
+
+  test("an unsaved play defers its same-as link until Save; same-as groups resolve transitively", async ({ page }) => {
+    await page.evaluate(() => addNewPlay());
+    await page.locator("#pe-formation").fill("Trips");
+    await page.locator("#pe-play").fill("Mesh Lt");
+    await page.locator('#peRelations [data-action="addPlayEditorSameAs"]').click();
+    await expect(picker(page)).toBeVisible();
+    await expect(page.locator(".pb-rel-create-row")).toHaveCount(0);
+    await page.locator("#playRelationSearch").fill("mesh");
+    await page.locator(".pb-rel-result", { hasText: "Trips Mesh" }).first().click();
+    await expect(picker(page)).toHaveCount(0);
+    await expect(page.locator("#peRelations .pb-rel-chip-text")).toHaveText("Trips Mesh");
+    expect((await relationsOf(page, "rel-trips")).sameAs).toEqual([]);
+    await page.locator('#playEditorOverlay [data-action="savePlayEditor"]').click();
+    await expect(page.locator("#playEditorOverlay")).not.toBeVisible();
+    const linked = await page.evaluate(() => {
+      const added = plays.find((play) => play.play === "Mesh Lt");
+      return { id: added.id, trips: getPlayRelations(plays.find((play) => play.id === "rel-trips")).sameAs.map((play) => play.id) };
+    });
+    expect(linked.trips).toEqual([linked.id]);
+
+    // Saved play: link a second same-as; the two others see each other.
+    await openEditorFor(page, "rel-trips");
+    await page.locator('#peRelations [data-action="addPlayEditorSameAs"]').click();
+    await page.locator("#playRelationSearch").fill("deuce");
+    await page.locator(".pb-rel-result", { hasText: "Deuce Hag" }).first().click();
+    await expect(picker(page)).toHaveCount(0);
+    await expect(page.locator('#peRelations [data-action="unlinkPlayEditorRelation"]')).toHaveCount(2);
+    expect((await relationsOf(page, "rel-deuce")).sameAs).toEqual([linked.id, "rel-trips"].sort());
+  });
+
+  test("cancelling the picker changes nothing and Escape closes only the picker", async ({ page }) => {
+    await openEditorFor(page, "rel-rip");
+    const before = await page.evaluate(() => JSON.stringify(plays));
+    await page.locator('#peRelations [data-action="findPlayEditorOpposite"]').click();
+    await expect(picker(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(picker(page)).toHaveCount(0);
+    await expect(page.locator("#playEditorOverlay")).toBeVisible();
+    expect(await page.evaluate(() => JSON.stringify(plays))).toBe(before);
+  });
+});
+
+test("relation controls meet the 44px touch target floor on iPad", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "ipad-landscape", "Touch-target contract runs on the iPad landscape project.");
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.evaluate(async () => {
+    const rip = plays.find((play) => play.id === "rel-rip");
+    const liz = plays.find((play) => play.id === "rel-liz");
+    if (!await linkPlayOpposite(rip, liz)) throw new Error("Fixture link failed.");
+  });
+  await openEditorFor(page, "rel-rip");
+  const measure = (selector) => page.locator(selector).evaluateAll((elements) => elements
+    .map((element) => element.getBoundingClientRect())
+    .filter((box) => box.width > 0 && box.height > 0)
+    .map((box) => ({ width: Math.round(box.width), height: Math.round(box.height) })));
+  const expectTargets = async (selector, minimum) => {
+    await expect.poll(async () => {
+      const boxes = await measure(selector);
+      return boxes.length >= minimum && boxes.every((box) => box.width >= 44 && box.height >= 44);
+    }, { message: selector }).toBe(true);
+  };
+
+  await expectTargets("#peRelations .pb-rel-add", 2);
+  await expectTargets("#peRelations .pb-rel-chip-remove", 1);
+  await expectTargets("#peRelations .pb-rel-chip", 1);
+  await expectTargets("#playEditorSaveAddOppositeBtn, #playEditorSaveAddSameAsBtn", 2);
+
+  await page.locator('#peRelations [data-action="addPlayEditorSameAs"]').click();
+  await expect(picker(page)).toBeVisible();
+  await page.waitForTimeout(MODAL_SETTLE_MS);
+  await expectTargets("#playRelationPickerOverlay .pb-rel-search", 1);
+  await expectTargets("#playRelationPickerOverlay .pb-rel-result", 1);
+  await expectTargets("#playRelationPickerOverlay .pb-rel-create-row", 1);
+  await expectTargets("#playRelationPickerOverlay .pb-rel-close", 1);
+  await page.keyboard.press("Escape");
+  await expect(picker(page)).toHaveCount(0);
+
+  await page.locator('#peRelations [data-action="findPlayEditorOpposite"]').click();
+  await expect(picker(page)).toBeVisible();
+  await page.waitForTimeout(MODAL_SETTLE_MS);
+  await expectTargets("#playRelationPickerOverlay .pb-rel-unlink", 1);
+  await page.locator(".pb-rel-create-row").click();
+  await expectTargets("#playRelationPickerOverlay .pb-rel-field input, #playRelationPickerOverlay .pb-rel-field select", 4);
+  await expectTargets("#playRelationPickerOverlay .custom-modal-actions .btn", 2);
+});

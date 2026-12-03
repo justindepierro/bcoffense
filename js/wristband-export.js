@@ -10,6 +10,17 @@ const WRISTBAND_PRINT_PROFILES = Object.freeze({
     copiesPerPage: 3,
     positionsPerPage: 3,
   }),
+  // Three paired columns need a wider card to keep each call readable.
+  wide: Object.freeze({
+    id: "wide",
+    label: "Wide 3-column wristband",
+    width: "6.6in",
+    height: "2.6in",
+    sizeLabel: "6.6 x 2.6 in",
+    cardsPerSheet: 3,
+    copiesPerPage: 3,
+    positionsPerPage: 3,
+  }),
   flag: Object.freeze({
     id: "flag",
     label: "Flag wristband note card",
@@ -128,72 +139,34 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
     const cardHtml = [];
 
     selectedCards.forEach(({ card, cardIdx }) => {
-      let html = `<div class="wristband-card"><div class="wristband-grid" style="grid-template-rows: repeat(${WB_ROWS}, 1fr);">`;
+      const columns = getWristbandColumnCount();
+      let html = `<div class="wristband-card"><div class="wristband-grid${columns === 3 ? " wb-columns-3" : ""}" style="grid-template-rows: repeat(${WB_ROWS}, 1fr);">`;
 
-      const cardOffset = cardIdx * CELLS_PER_CARD;
+      const cardOffset = cardIdx * cellsPerCard;
       const pCardColor = card.cardColor || "";
 
       for (let row = 0; row < WB_ROWS; row++) {
-        const oddNum = row * 2 + WRISTBAND_OFFSET + cardOffset;
-        const evenNum = row * 2 + WRISTBAND_OFFSET + 1 + cardOffset;
-        const oddIndex = row * 2;
-        const evenIndex = row * 2 + 1;
-
-        const oddPlay = card.data[oddIndex];
-        const evenPlay = card.data[evenIndex];
-
-        const oddKey = `${cardIdx}-${oddIndex}`;
-        const evenKey = `${cardIdx}-${evenIndex}`;
-        const oddCustom = cellCustomizations[oddKey] || {};
-        const evenCustom = cellCustomizations[evenKey] || {};
-
-        const oddIsHuddle =
-          highlightHuddle &&
-          oddPlay &&
-          oddPlay.tempo &&
-          oddPlay.tempo.toLowerCase() === "huddle";
-        const evenIsHuddle =
-          highlightHuddle &&
-          evenPlay &&
-          evenPlay.tempo &&
-          evenPlay.tempo.toLowerCase() === "huddle";
-        const oddIsCandy =
-          highlightCandy &&
-          oddPlay &&
-          oddPlay.tempo &&
-          oddPlay.tempo.toLowerCase() === "candy";
-        const evenIsCandy =
-          highlightCandy &&
-          evenPlay &&
-          evenPlay.tempo &&
-          evenPlay.tempo.toLowerCase() === "candy";
-
-        const oddBg = getCellBgColor(oddCustom, oddIsHuddle, oddIsCandy, row, pCardColor);
-        let oddStyle = oddBg ? `background:${oddBg};` : "";
-        oddStyle += oddCustom.textColor ? `color:${oddCustom.textColor};` : "";
-
-        const evenBg = getCellBgColor(evenCustom, evenIsHuddle, evenIsCandy, row, pCardColor);
-        let evenStyle = evenBg ? `background:${evenBg};` : "";
-        evenStyle += evenCustom.textColor
-          ? `color:${evenCustom.textColor};`
-          : "";
-
-        const oddNumBg = oddBg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);
-        const oddNumFg = oddBg ? (isColorDark(oddBg) ? "white" : UI_COLORS.textDark) : (wristbandHeaderColor === "transparent" ? UI_COLORS.textDark : "white");
-        const evenNumBg = evenBg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);
-        const evenNumFg = evenBg ? (isColorDark(evenBg) ? "white" : UI_COLORS.textDark) : (wristbandHeaderColor === "transparent" ? UI_COLORS.textDark : "white");
-        html += `<div class="wristband-cell num-cell" style="background: ${oddNumBg}; color: ${oddNumFg};">${oddNum}</div>`;
-        const oddDisplay = oddPlay ? getPrintDisplay(oddPlay, oddCustom) : "";
-        const oddCellInner = oddPlay
-          ? `${oddDisplay}${renderWristbandCellWriteIn(oddCustom, { displayOptions: opts })}`
-          : renderWristbandCellWriteIn(oddCustom, { forceStandalone: true, displayOptions: opts });
-        html += `<div class="wristband-cell${oddPlay ? " filled" : ""}" style="${oddStyle}"><span class="cell-play">${oddCellInner}</span></div>`;
-        html += `<div class="wristband-cell num-cell" style="background: ${evenNumBg}; color: ${evenNumFg};">${evenNum}</div>`;
-        const evenDisplay = evenPlay ? getPrintDisplay(evenPlay, evenCustom) : "";
-        const evenCellInner = evenPlay
-          ? `${evenDisplay}${renderWristbandCellWriteIn(evenCustom, { displayOptions: opts })}`
-          : renderWristbandCellWriteIn(evenCustom, { forceStandalone: true, displayOptions: opts });
-        html += `<div class="wristband-cell${evenPlay ? " filled" : ""}" style="${evenStyle}"><span class="cell-play">${evenCellInner}</span></div>`;
+        for (let column = 0; column < columns; column++) {
+          const index = row * columns + column;
+          const num = index + WRISTBAND_OFFSET + cardOffset;
+          const play = card.data[index];
+          const custom = cellCustomizations[`${cardIdx}-${index}`] || {};
+          const isHuddle =
+            highlightHuddle && play && play.tempo && play.tempo.toLowerCase() === "huddle";
+          const isCandy =
+            highlightCandy && play && play.tempo && play.tempo.toLowerCase() === "candy";
+          const bg = getCellBgColor(custom, isHuddle, isCandy, row, pCardColor);
+          let style = bg ? `background:${bg};` : "";
+          style += custom.textColor ? `color:${custom.textColor};` : "";
+          const numBg = bg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);
+          const numFg = bg ? (isColorDark(bg) ? "white" : UI_COLORS.textDark) : (wristbandHeaderColor === "transparent" ? UI_COLORS.textDark : "white");
+          html += `<div class="wristband-cell num-cell" style="background: ${numBg}; color: ${numFg};">${num}</div>`;
+          const display = play ? getPrintDisplay(play, custom) : "";
+          const cellInner = play
+            ? `${display}${renderWristbandCellWriteIn(custom, { displayOptions: opts })}`
+            : renderWristbandCellWriteIn(custom, { forceStandalone: true, displayOptions: opts });
+          html += `<div class="wristband-cell${play ? " filled" : ""}" style="${style}"><span class="cell-play">${cellInner}</span></div>`;
+        }
       }
 
       html += "</div></div>";
@@ -332,7 +305,7 @@ async function startNewWristband() {
   }
 
   wristbandCards = [
-    { name: "Card 1", data: Array(CELLS_PER_CARD).fill(null) },
+    { name: "Card 1", data: createEmptyWristbandCardData() },
   ];
   cellCustomizations = {};
   currentCardIndex = 0;
@@ -500,7 +473,11 @@ function openWristbandPrintPreview(requestedMode = "classic") {
           `<option value="${escapeHtml(profile.id)}">${escapeHtml(profile.label)} (${escapeHtml(profile.sizeLabel)})</option>`,
       )
       .join("");
-    sizeSelect.value = previousSize;
+    // A 3-column card is only legible on the wide stock; offer it by default.
+    const defaultSize = !isPlayer && getWristbandColumnCount() === 3 && previousSize === WRISTBAND_DEFAULT_PRINT_PROFILE
+      ? "wide"
+      : previousSize;
+    sizeSelect.value = defaultSize;
   }
   layoutSelect.innerHTML = isPlayer
     ? `
@@ -645,7 +622,7 @@ function _getWristbandPrintWarnings(cardIndexes, positionKeys, isPlayer, blankRu
   cardIndexes.forEach((cardIdx) => {
     const card = wristbandCards[cardIdx];
     if (!card) return;
-    card.data.slice(0, isPlayer ? WB_ROWS : CELLS_PER_CARD).forEach((play, cellIdx) => {
+    card.data.slice(0, isPlayer ? WB_ROWS : getActiveWristbandCellCount()).forEach((play, cellIdx) => {
       if (!play) return;
       const signature = playSignature(play);
       signatures.set(signature, (signatures.get(signature) || 0) + 1);
@@ -666,8 +643,8 @@ function _getWristbandPrintWarnings(cardIndexes, positionKeys, isPlayer, blankRu
         });
       }
     });
-    if (isPlayer && card.data.slice(WB_ROWS, CELLS_PER_CARD).some(Boolean)) {
-      warnings.push(`${card.name || `Card ${cardIdx + 1}`} has plays 21-40 that player mode will not print.`);
+    if (isPlayer && card.data.slice(WB_ROWS).some(Boolean)) {
+      warnings.push(`${card.name || `Card ${cardIdx + 1}`} has plays beyond cell 20 that player mode will not print.`);
     }
   });
   const duplicateCount = Array.from(signatures.values()).filter((count) => count > 1).length;
@@ -714,7 +691,7 @@ function renderWristbandPrintPreview() {
   const selectedPlayCount = cardIndexes.reduce((count, cardIdx) => {
     const card = wristbandCards[cardIdx];
     if (!card) return count;
-    const printableCells = isPlayer ? WB_ROWS : CELLS_PER_CARD;
+    const printableCells = isPlayer ? WB_ROWS : getActiveWristbandCellCount();
     return count + card.data.slice(0, printableCells).filter(Boolean).length;
   }, 0);
   const coverage = document.getElementById("wbPrintPreviewCoverage");

@@ -434,7 +434,7 @@ function applyWristbandSortAcrossCards() {
       ) {
         wristbandCards.push({
           name: `Card ${currentCardIdx + 1}`,
-          data: Array(CELLS_PER_CARD).fill(null),
+          data: createEmptyWristbandCardData(),
           settings: { ...wristbandCards[0].settings },
         });
       }

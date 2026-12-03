@@ -280,7 +280,8 @@ function renderWristbandGrid() {
   let html = "";
   const cardColor =
     (wristbandCards[currentCardIndex] && wristbandCards[currentCardIndex].cardColor) || "";
-  const cardOffset = currentCardIndex * CELLS_PER_CARD;
+  const cellsPerCard = getActiveWristbandCellCount();
+  const cardOffset = currentCardIndex * cellsPerCard;
 
   const renderPhoneEditor = shouldRenderWristbandPhoneEditor();
   grid.classList.toggle("wb-phone-editor-grid", renderPhoneEditor);
@@ -288,12 +289,12 @@ function renderWristbandGrid() {
 
   if (renderPhoneEditor) {
     grid.style.removeProperty("grid-template-rows");
-    for (let index = 0; index < CELLS_PER_CARD; index += 1) {
+    for (let index = 0; index < cellsPerCard; index += 1) {
       const playNum = index + WRISTBAND_OFFSET + cardOffset;
       const play = cardData[index];
       const key = `${currentCardIndex}-${index}`;
       const custom = cellCustomizations[key] || {};
-      const rowIndex = Math.floor(index / 2);
+      const rowIndex = Math.floor(index / getWristbandColumnCount());
       const isHuddle =
         highlightHuddle &&
         play &&
@@ -335,119 +336,63 @@ function renderWristbandGrid() {
       `;
     }
     grid.innerHTML = html;
-    finalizeWristbandGridRender(grid, cardData, CELLS_PER_CARD);
+    finalizeWristbandGridRender(grid, cardData, cellsPerCard);
     return;
   }
 
   grid.style.gridTemplateRows = `repeat(${WB_ROWS}, 1fr)`;
+  const columns = getWristbandColumnCount();
+  grid.classList.toggle("wb-columns-3", columns === 3);
+  cardEl?.classList.toggle("wb-card-columns-3", columns === 3);
 
   for (let row = 0; row < WB_ROWS; row += 1) {
-    const oddNum = row * 2 + WRISTBAND_OFFSET + cardOffset;
-    const evenNum = row * 2 + WRISTBAND_OFFSET + 1 + cardOffset;
-    const oddIndex = row * 2;
-    const evenIndex = row * 2 + 1;
+    for (let column = 0; column < columns; column += 1) {
+      const index = row * columns + column;
+      const num = index + WRISTBAND_OFFSET + cardOffset;
+      const play = cardData[index];
+      const custom = cellCustomizations[`${currentCardIndex}-${index}`] || {};
+      const isHuddle =
+        highlightHuddle && play && play.tempo && play.tempo.toLowerCase() === "huddle";
+      const isCandy =
+        highlightCandy && play && play.tempo && play.tempo.toLowerCase() === "candy";
+      const bg = getCellBgColor(custom, isHuddle, isCandy, row, cardColor);
+      let style = bg ? `background:${bg};` : "";
+      style += custom.textColor ? `color:${custom.textColor};` : "";
+      const numBg = bg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);
+      const numFg = bg
+        ? (isColorDark(bg) ? "white" : UI_COLORS.textDark)
+        : (wristbandHeaderColor === "transparent" ? UI_COLORS.textDark : "white");
 
-    const oddPlay = cardData[oddIndex];
-    const evenPlay = cardData[evenIndex];
+      html += `<div class="wristband-cell num-cell" role="rowheader" style="background: ${numBg}; color: ${numFg};">${num}</div>`;
 
-    const oddKey = `${currentCardIndex}-${oddIndex}`;
-    const evenKey = `${currentCardIndex}-${evenIndex}`;
-    const oddCustom = cellCustomizations[oddKey] || {};
-    const evenCustom = cellCustomizations[evenKey] || {};
-
-    const oddIsHuddle =
-      highlightHuddle &&
-      oddPlay &&
-      oddPlay.tempo &&
-      oddPlay.tempo.toLowerCase() === "huddle";
-    const evenIsHuddle =
-      highlightHuddle &&
-      evenPlay &&
-      evenPlay.tempo &&
-      evenPlay.tempo.toLowerCase() === "huddle";
-    const oddIsCandy =
-      highlightCandy &&
-      oddPlay &&
-      oddPlay.tempo &&
-      oddPlay.tempo.toLowerCase() === "candy";
-    const evenIsCandy =
-      highlightCandy &&
-      evenPlay &&
-      evenPlay.tempo &&
-      evenPlay.tempo.toLowerCase() === "candy";
-
-    const oddBg = getCellBgColor(oddCustom, oddIsHuddle, oddIsCandy, row, cardColor);
-    let oddStyle = oddBg ? `background:${oddBg};` : "";
-    oddStyle += oddCustom.textColor ? `color:${oddCustom.textColor};` : "";
-
-    const evenBg = getCellBgColor(evenCustom, evenIsHuddle, evenIsCandy, row, cardColor);
-    let evenStyle = evenBg ? `background:${evenBg};` : "";
-    evenStyle += evenCustom.textColor ? `color:${evenCustom.textColor};` : "";
-
-    const oddNumBg = oddBg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);
-    const oddNumFg = oddBg
-      ? (isColorDark(oddBg) ? "white" : UI_COLORS.textDark)
-      : (wristbandHeaderColor === "transparent" ? UI_COLORS.textDark : "white");
-    const evenNumBg = evenBg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);
-    const evenNumFg = evenBg
-      ? (isColorDark(evenBg) ? "white" : UI_COLORS.textDark)
-      : (wristbandHeaderColor === "transparent" ? UI_COLORS.textDark : "white");
-
-    html += `<div class="wristband-cell num-cell" role="rowheader" style="background: ${oddNumBg}; color: ${oddNumFg};">${oddNum}</div>`;
-
-    if (oddPlay) {
-      const oddCellHtml = getCachedDisplay(oddPlay, oddCustom);
-      const oddWriteInHtml = renderWristbandCellWriteIn(oddCustom, { displayOptions: opts });
-      const oddSourceStatusBadge = typeof renderPlaySourceStatusBadge === "function"
-        ? renderPlaySourceStatusBadge(oddPlay, { compact: true, className: "wb-source-status-badge" })
-        : "";
-      html += `
-        <div class="wristband-cell filled" style="${oddStyle}" 
+      if (play) {
+        const cellHtml = getCachedDisplay(play, custom);
+        const writeInHtml = renderWristbandCellWriteIn(custom, { displayOptions: opts });
+        const sourceStatusBadge = typeof renderPlaySourceStatusBadge === "function"
+          ? renderPlaySourceStatusBadge(play, { compact: true, className: "wb-source-status-badge" })
+          : "";
+        html += `
+        <div class="wristband-cell filled" style="${style}"
              draggable="true"
              role="gridcell" tabindex="0"
-             aria-label="${escapeHtml(getWristbandCellAriaLabel(oddPlay, oddNum))}"
-             data-drag="wbCell" data-cell-idx="${oddIndex}"
+             aria-label="${escapeHtml(getWristbandCellAriaLabel(play, num))}"
+             data-drag="wbCell" data-cell-idx="${index}"
              data-card="${currentCardIndex}">
-          <span class="cell-play"><span class="cell-drag-handle">☰</span><span class="cell-play-text">${oddCellHtml}</span></span>
-          ${oddSourceStatusBadge}${oddWriteInHtml}
+          <span class="cell-play"><span class="cell-drag-handle">☰</span><span class="cell-play-text">${cellHtml}</span></span>
+          ${sourceStatusBadge}${writeInHtml}${renderWristbandRelateChips(currentCardIndex, index, play)}
         </div>
       `;
-    } else {
-      html += `<div class="wristband-cell" style="${oddStyle}" role="gridcell" tabindex="0"
-                    aria-label="${escapeHtml(getWristbandCellAriaLabel(null, oddNum))}"
-                    data-drag="wbCell" data-cell-idx="${oddIndex}"
-                    data-card="${currentCardIndex}">${renderWristbandCellWriteIn(oddCustom, { forceStandalone: true, displayOptions: opts })}</div>`;
-    }
-
-    html += `<div class="wristband-cell num-cell" role="rowheader" style="background: ${evenNumBg}; color: ${evenNumFg};">${evenNum}</div>`;
-
-    if (evenPlay) {
-      const evenCellHtml = getCachedDisplay(evenPlay, evenCustom);
-      const evenWriteInHtml = renderWristbandCellWriteIn(evenCustom, { displayOptions: opts });
-      const evenSourceStatusBadge = typeof renderPlaySourceStatusBadge === "function"
-        ? renderPlaySourceStatusBadge(evenPlay, { compact: true, className: "wb-source-status-badge" })
-        : "";
-      html += `
-        <div class="wristband-cell filled" style="${evenStyle}" 
-             draggable="true"
-             role="gridcell" tabindex="0"
-             aria-label="${escapeHtml(getWristbandCellAriaLabel(evenPlay, evenNum))}"
-             data-drag="wbCell" data-cell-idx="${evenIndex}"
-             data-card="${currentCardIndex}">
-          <span class="cell-play"><span class="cell-drag-handle">☰</span><span class="cell-play-text">${evenCellHtml}</span></span>
-          ${evenSourceStatusBadge}${evenWriteInHtml}
-        </div>
-      `;
-    } else {
-      html += `<div class="wristband-cell" style="${evenStyle}" role="gridcell" tabindex="0"
-                    aria-label="${escapeHtml(getWristbandCellAriaLabel(null, evenNum))}"
-                    data-drag="wbCell" data-cell-idx="${evenIndex}"
-                    data-card="${currentCardIndex}">${renderWristbandCellWriteIn(evenCustom, { forceStandalone: true, displayOptions: opts })}</div>`;
+      } else {
+        html += `<div class="wristband-cell" style="${style}" role="gridcell" tabindex="0"
+                    aria-label="${escapeHtml(getWristbandCellAriaLabel(null, num))}"
+                    data-drag="wbCell" data-cell-idx="${index}"
+                    data-card="${currentCardIndex}">${renderWristbandCellWriteIn(custom, { forceStandalone: true, displayOptions: opts })}</div>`;
+      }
     }
   }
 
   grid.innerHTML = html;
-  finalizeWristbandGridRender(grid, cardData, CELLS_PER_CARD);
+  finalizeWristbandGridRender(grid, cardData, cellsPerCard);
   if (typeof traceWristbandAction === "function") {
     traceWristbandAction("classic render complete", {
       action: "renderWristbandGrid",
@@ -492,7 +437,7 @@ async function clearWristband() {
   const cardIdx = currentCardIndex;
 
   saveWristbandState();
-  wristbandCards[currentCardIndex].data = Array(CELLS_PER_CARD).fill(null);
+  wristbandCards[currentCardIndex].data = createEmptyWristbandCardData();
   Object.keys(cellCustomizations).forEach((key) => {
     if (key.startsWith(`${currentCardIndex}-`)) {
       delete cellCustomizations[key];
@@ -568,7 +513,7 @@ async function autoFillWristband() {
     for (let i = 0; i < extraCardsNeeded && wristbandCards.length < MAX_CARDS; i += 1) {
       wristbandCards.push({
         name: `Card ${wristbandCards.length + 1}`,
-        data: Array(CELLS_PER_CARD).fill(null),
+        data: createEmptyWristbandCardData(),
       });
     }
   }

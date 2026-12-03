@@ -1,0 +1,259 @@
+// @ts-check
+/**
+ * Wristband cell display: word-by-word hide / vowel removal, whole-cell vowel
+ * removal, and text color (including print and the red shift/motion options).
+ */
+const { test, expect } = require("@playwright/test");
+const { login, dismissFirstUse, goToTab } = require("./helpers");
+
+async function seedCard(page, { redShiftMotion = false } = {}) {
+  await page.evaluate((red) => {
+    const data = Array.from({ length: CELLS_PER_CARD }, () => null);
+    data[0] = {
+      id: "wd-1", type: "Run", personnel: "11", formation: "Trips Right",
+      play: "Inside Zone Right", basePlay: "IZ", shift: "Zoom", motion: "Jet",
+    };
+    data[1] = { id: "wd-2", type: "Run", personnel: "11", formation: "Trips Right", play: "Inside Zone Right", basePlay: "IZ" };
+    wristbandCards = [{ id: "wd-card", name: "Word display", data }];
+    currentCardIndex = 0;
+    cellCustomizations = {};
+    startClassicWristband();
+    ["wbRedShifts", "wbRedMotions"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.checked = red;
+    });
+    handleWristbandDisplayOptionsChange?.();
+  }, redShiftMotion);
+  await expect(page.locator("#wristbandGrid [data-drag='wbCell']").first()).toBeVisible();
+}
+
+async function openCell(page, index) {
+  await page.locator(`#wristbandGrid [data-drag='wbCell'][data-cell-idx='${index}']`).click();
+  await expect(page.locator("#cellPopupOverlay")).toBeVisible();
+}
+
+const cellText = (page, index) =>
+  page.locator(`#wristbandGrid [data-drag='wbCell'][data-cell-idx='${index}'] .cell-play-text`);
+
+test.describe("Wristband cell display", () => {
+  test.beforeEach(async ({ page }) => {
+    await login(page, { role: "coach", username: "coach", password: "password" });
+    await dismissFirstUse(page);
+    await goToTab(page, "wristband");
+  });
+
+  test("a single word can be hidden or have its vowels removed in one cell only", async ({ page }) => {
+    await seedCard(page);
+    await openCell(page, 0);
+
+    const playGroup = page.locator("#cellWordControls .wb-word-group", { hasText: /^Play/ });
+    const right = playGroup.locator(".wb-word-chip").nth(2);
+    await right.click();
+    await expect(right).toHaveClass(/wb-word-chip--vowels/);
+    await expect(right).toHaveText("Rght");
+    await expect(page.locator("#cellPopupPlayName")).toContainText("Inside Zone Rght");
+
+    await right.click();
+    await expect(right).toHaveClass(/wb-word-chip--hide/);
+    await page.locator("#cellPopupApplyBtn").click();
+
+    await expect(cellText(page, 0)).toContainText("Inside Zone");
+    await expect(cellText(page, 0)).not.toContainText("Inside Zone Right");
+    // The identical play in the next cell is untouched.
+    await expect(cellText(page, 1)).toContainText("Inside Zone Right");
+
+    // The rule is saved with the cell and re-opens in the same state.
+    await openCell(page, 0);
+    await expect(page.locator("#cellWordControls .wb-word-group", { hasText: /^Play/ })
+      .locator(".wb-word-chip").nth(2)).toHaveClass(/wb-word-chip--hide/);
+    await page.locator("#cellWordControls ~ button", { hasText: "Reset words" }).click();
+    await page.locator("#cellPopupApplyBtn").click();
+    await expect(cellText(page, 0)).toContainText("Inside Zone Right");
+  });
+
+  test("remove vowels applies to the whole cell and only that cell", async ({ page }) => {
+    await seedCard(page);
+    await openCell(page, 0);
+    await page.locator("#cellNoVowelsAll").check();
+    await page.locator("#cellPopupApplyBtn").click();
+    await expect(cellText(page, 0)).toContainText("Insd Zn Rght");
+    await expect(cellText(page, 1)).toContainText("Inside Zone Right");
+    const saved = await page.evaluate(() => cellCustomizations["0-0"]);
+    expect(saved.noVowelsAll).toBe(true);
+  });
+
+  test("text color swatches are visible, keep red shift and motion, and survive a background change", async ({ page }) => {
+    await seedCard(page, { redShiftMotion: true });
+    await openCell(page, 0);
+
+    const swatches = page.locator("#textColorSwatches .color-swatch");
+    expect(await swatches.count()).toBeGreaterThanOrEqual(8);
+    const backgrounds = await swatches.evaluateAll((nodes) =>
+      nodes.map((node) => getComputedStyle(node).backgroundColor));
+    backgrounds.forEach((color) => expect(color, "every swatch shows its color").not.toBe("rgba(0, 0, 0, 0)"));
+
+    await page.locator("#textColorSwatches .color-swatch[data-color='#2196f3']").click();
+    await page.locator("#bgColorSwatches .color-swatch[data-color='#fef3c7']").click();
+    await page.locator("#cellPopupApplyBtn").click();
+
+    const colors = await page.evaluate(() => {
+      const cell = document.querySelector("#wristbandGrid [data-cell-idx='0']");
+      const rgb = (node) => getComputedStyle(node).color;
+      return {
+        cell: rgb(cell),
+        play: rgb(cell.querySelector(".wristband-play-name")),
+        dangers: Array.from(cell.querySelectorAll(".text-danger")).map(rgb),
+        saved: cellCustomizations["0-0"],
+      };
+    });
+    expect(colors.saved.textColor).toBe("#2196f3");
+    expect(colors.cell).toBe("rgb(33, 150, 243)");
+    expect(colors.play).toBe("rgb(33, 150, 243)");
+    expect(colors.dangers.length).toBe(2);
+    colors.dangers.forEach((color) => expect(color).not.toBe("rgb(33, 150, 243)"));
+  });
+
+  test("a chosen text color is not forced back to black when printing", async ({ page }) => {
+    await seedCard(page);
+    await openCell(page, 0);
+    await page.locator("#textColorSwatches .color-swatch[data-color='#2196f3']").click();
+    await page.locator("#cellPopupApplyBtn").click();
+    const printed = await page.evaluate(() => {
+      const cell = document.querySelector("#wristbandGrid [data-cell-idx='0']");
+      const sheet = document.createElement("div");
+      sheet.className = "wristband-print";
+      const clone = cell.cloneNode(true);
+      sheet.appendChild(clone);
+      document.body.appendChild(sheet);
+      document.body.dataset.printMode = "wristband";
+      return clone.getAttribute("style");
+    });
+    expect(printed).toContain("color:#2196f3");
+    await page.emulateMedia({ media: "print" });
+    const color = await page.evaluate(() => getComputedStyle(document.querySelector(".wristband-print .wristband-cell")).color);
+    expect(color).toBe("rgb(33, 150, 243)");
+  });
+
+  test("a 3-column wristband holds 60 plays, numbers them, saves, and prints on wide stock", async ({ page }) => {
+    await page.evaluate(() => {
+      wristbandType = "";
+      wbPlayerCardMode = false;
+      wbClassicColumns = 2;
+      wristbandCards = [{ id: "c3", name: "Three", data: Array.from({ length: CELLS_PER_CARD }, () => null) }];
+      cellCustomizations = {};
+      currentCardIndex = 0;
+      showWbTypeChoice();
+    });
+    await expect(page.locator("#wbTypeChoice [data-arg='3']")).toBeVisible();
+    await page.locator("#wbTypeChoice [data-arg='3']").click();
+
+    const cells = page.locator("#wristbandGrid [data-drag='wbCell']");
+    await expect(cells).toHaveCount(60);
+    await expect(page.locator("#wristbandGrid .num-cell")).toHaveCount(60);
+    await expect(page.locator("#wristbandGrid .num-cell").last()).toHaveText(String(60 + (await page.evaluate(() => WRISTBAND_OFFSET)) - 1));
+    await expect(page.locator("#wbModeBadge")).toContainText("60 plays/card");
+    const gridColumns = await page.evaluate(() => getComputedStyle(document.getElementById("wristbandGrid")).gridTemplateColumns.split(" ").length);
+    expect(gridColumns).toBe(6);
+
+    // Row-major order: the 3rd cell of row 1 is index 2, and index 59 is the last slot.
+    await page.evaluate(() => {
+      wristbandCards[0].data[2] = { id: "t3-a", type: "Run", personnel: "11", formation: "Trips", play: "Third Column" };
+      wristbandCards[0].data[59] = { id: "t3-b", type: "Pass", personnel: "10", formation: "Doubles", play: "Last Slot" };
+      renderWristbandGrid();
+    });
+    await expect(page.locator("#wristbandGrid [data-cell-idx='2'] .cell-play-text")).toContainText("Third Column");
+    await expect(page.locator("#wristbandGrid [data-cell-idx='59'] .cell-play-text")).toContainText("Last Slot");
+
+    // Arrow keys move by a full row (3 cells).
+    await page.locator("#wristbandGrid [data-cell-idx='2']").focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.locator("#wristbandGrid [data-cell-idx='5']")).toBeFocused();
+
+    // The layout is part of the saved record and survives a reload of the state.
+    const roundTrip = await page.evaluate(() => {
+      const record = buildWristbandSaveRecord("Three Column Test");
+      wbClassicColumns = 2;
+      hydrateWristbandState(JSON.parse(JSON.stringify(record)));
+      startClassicWristband();
+      return {
+        saved: record.wristbandColumns,
+        restored: wbClassicColumns,
+        length: wristbandCards[0].data.length,
+        last: wristbandCards[0].data[59]?.play,
+      };
+    });
+    expect(roundTrip).toEqual({ saved: 3, restored: 3, length: 60, last: "Last Slot" });
+    await expect(page.locator("#wristbandGrid [data-drag='wbCell']")).toHaveCount(60);
+
+    // An older 40-slot record opens as 2 columns; the same card can grow to 3 without losing plays.
+    const legacy = await page.evaluate(() => {
+      const data = Array.from({ length: 40 }, () => null);
+      data[39] = { id: "old", type: "Run", play: "Old Last" };
+      hydrateWristbandState({ wristbandType: "classic", cards: [{ name: "Old", data }] });
+      const twoColumns = wbClassicColumns;
+      startClassicWristband(3);
+      return { twoColumns, threeColumns: wbClassicColumns, length: wristbandCards[0].data.length, last: wristbandCards[0].data[39]?.play };
+    });
+    expect(legacy).toEqual({ twoColumns: 2, threeColumns: 3, length: 60, last: "Old Last" });
+
+    // Printing uses three paired columns on the wide card profile.
+    await page.evaluate(() => {
+      hydrateWristbandState(buildWristbandSaveRecord("again"));
+      wbClassicColumns = 3;
+      startClassicWristband(3);
+      wristbandCards[0].data[59] = { id: "t3-b", type: "Pass", play: "Last Slot" };
+      window.print = () => {};
+      _executeClassicWristbandPrint([0], "one-per-page", "wide");
+    });
+    const printed = await page.evaluate(() => {
+      const container = document.getElementById("wristbandPrintCards");
+      return {
+        cells: container.querySelectorAll(".wristband-cell.num-cell").length,
+        threeColumn: Boolean(container.querySelector(".wristband-grid.wb-columns-3")),
+      };
+    });
+    expect(printed).toEqual({ cells: 60, threeColumn: true });
+  });
+
+  test("opposite and same-as buttons on a cell place the chosen play in the next empty cell", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "chromium-desktop", "The hover buttons are a fine-pointer affordance; touch uses the cell menu.");
+    await page.evaluate(async () => {
+      plays = [
+        { id: "wr-rip", type: "Run", personnel: "11", formation: "Rip", play: "Inside Zone Rt" },
+        { id: "wr-liz", type: "Run", personnel: "11", formation: "Liz", play: "Inside Zone Lt" },
+        { id: "wr-deuce", type: "Run", personnel: "11", formation: "Deuce Hag", play: "Inside Zone Rt" },
+      ].map((play) => ({ ...play }));
+      if (!await storageManager.setPlaybook(plays)) throw new Error("fixture not saved");
+      const data = Array.from({ length: CELLS_PER_CARD }, () => null);
+      data[0] = plays[0];
+      wristbandCards = [{ id: "rel-card", name: "Relations", data }];
+      currentCardIndex = 0;
+      cellCustomizations = {};
+      startClassicWristband(2);
+    });
+    const first = page.locator("#wristbandGrid [data-cell-idx='0']");
+    await first.hover();
+    const opposite = first.locator('[data-action="wbRelateOpposite"]');
+    await expect(opposite).toBeVisible();
+    await expect(first.locator('[data-action="wbRelateSameAs"]')).toBeVisible();
+
+    await opposite.click();
+    // The buttons act on their own; they never open the cell editor.
+    await expect(page.locator("#cellPopupOverlay")).toBeHidden();
+    const picker = page.locator("#playRelationPickerOverlay");
+    await expect(picker).toBeVisible();
+    await expect(page.locator("#playRelationSearch")).toHaveValue("Liz Inside Zone Lt");
+    await page.locator(".pb-rel-result").first().click();
+    await expect(picker).toHaveCount(0);
+    await expect(page.locator("#wristbandGrid [data-cell-idx='1'] .cell-play-text")).toContainText("Liz");
+    const linked = await page.evaluate(() => getPlayRelations(plays.find((play) => play.id === "wr-rip")).opposite?.id);
+    expect(linked).toBe("wr-liz");
+
+    await first.hover();
+    await first.locator('[data-action="wbRelateSameAs"]').click();
+    await expect(picker).toBeVisible();
+    await page.locator("#playRelationSearch").fill("deuce");
+    await page.locator(".pb-rel-result").first().click();
+    await expect(page.locator("#wristbandGrid [data-cell-idx='2'] .cell-play-text")).toContainText("Deuce Hag");
+  });
+});

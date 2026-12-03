@@ -104,6 +104,7 @@ const UI_SURFACES = Object.freeze({
   playPresentationOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
   playReadinessModalOverlay: { owner: "js/play-readiness.js", pattern: "blocking-layer", scrollOwner: "layer" },
   playRuleInheritanceOverlay: { owner: "js/playbook-editor.js", pattern: "blocking-layer", scrollOwner: "layer" },
+  playRelationPickerOverlay: { owner: "js/play-relations.js", pattern: "blocking-layer", scrollOwner: "layer" },
   ppDiscDrawer: { owner: "index.html", pattern: "nonblocking-drawer", scrollOwner: "panel" },
   printStudioOverlay: { owner: "js/print-studio.js", pattern: "blocking-layer", scrollOwner: "layer" },
   publishMediaOverlay: { owner: "js/play-images.js", pattern: "blocking-layer", scrollOwner: "layer" },
@@ -306,6 +307,9 @@ assert.match(playbookEditor, /openLayer\(overlay, \{[\s\S]*?id: "playEditorOverl
 assert.match(playbookEditor, /closeLayer\("playEditorOverlay"/, "the Playbook editor releases its layer state before it is hidden");
 assert.match(playbookEditor, /openLayer\(overlay, \{[\s\S]*?id: "playRuleInheritanceOverlay"[\s\S]*?blocking: true[\s\S]*?exclusive: false[\s\S]*?onEscape:/, "rule inheritance nests above the editor without unlocking the underlying edit session");
 assert.match(playbookEditor, /closeLayer\("playRuleInheritanceOverlay"/, "the rule inheritance picker releases its layer state before removal");
+const playRelations = await source("js/play-relations.js");
+assert.match(playRelations, /openLayer\(overlay, \{[\s\S]*?id: "playRelationPickerOverlay"[\s\S]*?blocking: true[\s\S]*?exclusive: false[\s\S]*?onEscape:/, "the opposite/same-as picker nests above the editor or wristband popup that launched it");
+assert.match(playRelations, /closeLayer\("playRelationPickerOverlay"/, "the opposite/same-as picker releases its layer state before removal");
 
 for (const [name, toolbar] of Object.entries(WORKBENCH_TOOLBARS)) {
   const ownerSource = await source(toolbar.owner);

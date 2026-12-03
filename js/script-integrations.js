@@ -340,7 +340,7 @@ async function sendScriptToWristband() {
       let playOffset = 0;
       let lastCardIndex = currentCardIndex;
       for (let cardNumber = 1; cardNumber <= cardCount; cardNumber += 1) {
-        const data = Array(CELLS_PER_CARD).fill(null);
+        const data = createEmptyWristbandCardData();
         playsToAdd
           .slice(playOffset, playOffset + cellsPerCard)
           .forEach((play, index) => {
@@ -395,7 +395,7 @@ async function sendScriptToWristband() {
       if (wristbandCards.length === 0) {
         wristbandCards.push({
           name: _scriptWristbandCardName(scriptName, 1, 1),
-          data: Array(CELLS_PER_CARD).fill(null),
+          data: createEmptyWristbandCardData(),
         });
         currentCardIndex = 0;
       }

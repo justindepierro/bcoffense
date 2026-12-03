@@ -69,6 +69,22 @@ and the code/tests they produced.
   sheet integration handoffs protected; iPad touch coverage for the script
   library.
 
+## Shipped 2026-12-03
+
+- [x] Wristband cell editor: hide or remove vowels from a single word of one
+  cell, and remove vowels from a whole cell, without touching other cells.
+- [x] Wristband text color: every swatch shows its color, custom colors, a
+  background change no longer overrides a chosen text color, and printing keeps
+  a chosen text color (it was being forced back to black); shift/motion red
+  options are unaffected.
+- [x] 3-column wristband: 60 plays on a wider card (6.6 x 2.6 in print
+  profile), saved with the wristband; older 40-slot wristbands are unchanged.
+- [x] Play relationships: "Opposite" and "Same as" with a fuzzy-search picker,
+  mirror-name suggestions (Rip/Liz, Rex/Lex, Rt/Lt), "Save & add opposite",
+  and one-click placement from a wristband cell.
+- [x] Release quality gate: about 7 minutes instead of 20 (same checks, run in
+  parallel).
+
 ## Recovery and sync safety
 
 - [x] Stop the system holding a coach's own work for review (2026-12-03).

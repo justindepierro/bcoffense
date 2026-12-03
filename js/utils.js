@@ -1964,6 +1964,10 @@ function copyPlayWithSourceIdentity(play, overrides = {}) {
   const sourceGamePlanKey =
     play.sourceGamePlanKey || getPlayIdentityKey(play, "gameplan", { trim: false });
   const copy = { ...play, ...overrides };
+  // Relations belong to the playbook record; consumers resolve them through
+  // getPlayRelations(), so a copy never carries (or re-publishes) the ids.
+  delete copy.oppositeId;
+  delete copy.sameAsIds;
   const mediaId = getPlayMediaId(play);
   if (play.seasonMediaIsolated === true) {
     copy.seasonMediaIsolated = true;

@@ -68,6 +68,7 @@ function hydrateWristbandState(source, opts = {}) {
   if (source?.wristbandType === "player" || source?.wristbandType === "classic") {
     wristbandType = source.wristbandType;
     wbPlayerCardMode = wristbandType === "player";
+    wbClassicColumns = getWristbandRecordColumns(source);
   }
   wristbandHeaderColor = source?.headerColor || "transparent";
 
@@ -76,8 +77,12 @@ function hydrateWristbandState(source, opts = {}) {
   } else if (Array.isArray(source?.data)) {
     wristbandCards = [{ name: "Card 1", data: safeDeepClone(source.data) }];
   } else {
-    wristbandCards = [{ name: "Card 1", data: Array(CELLS_PER_CARD).fill(null) }];
+    wristbandCards = [{ name: "Card 1", data: createEmptyWristbandCardData() }];
   }
+  // A saved 40-slot card opened as a 3-column wristband needs its extra slots.
+  wristbandCards.forEach((card) => {
+    if (card && typeof card === "object") card.data = padWristbandCardData(card.data);
+  });
 
   // Saved, imported, and draft records all cross this boundary. Normalize
   // here so legacy or malformed records cannot bypass the live editor's
@@ -130,6 +135,7 @@ function buildWristbandSaveRecord(title, opts = {}) {
     id: opts.id ?? Date.now(),
     title,
     wristbandType: wristbandType || "classic",
+    wristbandColumns: normalizeWristbandColumns(wbClassicColumns),
     headerColor: wristbandHeaderColor,
     cards: clone(wristbandCards),
     cellStyles: clone(cellCustomizations),
@@ -506,7 +512,7 @@ async function saveWristbandAs(opts = {}) {
 const WRISTBAND_TEMPLATES_KEY = STORAGE_KEYS.WRISTBAND_TEMPLATES;
 
 function _emptyWristbandCardData() {
-  return Array(CELLS_PER_CARD).fill(null);
+  return createEmptyWristbandCardData();
 }
 
 function _countWristbandRecordPlays(record) {
@@ -582,6 +588,7 @@ function normalizeWristbandTemplateRecord(record, index = 0) {
     group: _normalizeWristbandTemplateGroup(source.group || source.positionGroup),
     savedAt: source.savedAt || "",
     wristbandType: normalizedType,
+    wristbandColumns: getWristbandRecordColumns({ ...source, cards, wristbandType: normalizedType }),
     includePlays,
     cardCount: Number(source.cardCount || cards.length) || cards.length,
     playCount: includePlays
@@ -650,6 +657,7 @@ function _buildWristbandTemplate(name, group, includePlays) {
     group: _normalizeWristbandTemplateGroup(group),
     savedAt: new Date().toISOString(),
     wristbandType: templateType,
+    wristbandColumns: normalizeWristbandColumns(wbClassicColumns),
     includePlays: Boolean(includePlays),
     cardCount: cards.length,
     playCount: includePlays

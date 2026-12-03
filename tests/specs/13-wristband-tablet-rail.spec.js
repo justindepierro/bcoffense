@@ -39,7 +39,7 @@ async function seedBusyWristbandLibrary(page) {
 }
 
 async function startClassicWristband(page) {
-  const classic = page.locator("#wbTypeChoice [data-action='startClassicWristband']");
+  const classic = page.locator("#wbTypeChoice [data-action='startClassicWristband'][data-arg='2']");
   if (await classic.isVisible()) await classic.click();
   await expect(page.locator("#wristbandCard")).toBeVisible();
 }

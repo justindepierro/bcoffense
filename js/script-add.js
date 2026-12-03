@@ -845,10 +845,13 @@ function duplicatePlay(index) {
   if (!play || play.isSeparator) return;
 
   saveScriptState();
-  script.splice(index + 1, 0, {
+  const copy = {
     ...play,
     id: Date.now() + Math.random(),
-  });
+  };
+  delete copy.oppositeId;
+  delete copy.sameAsIds;
+  script.splice(index + 1, 0, copy);
   renderScriptSoon();
 }
 
