@@ -2406,7 +2406,6 @@ body.shell-phone .pb-search-wrap {
     white-space: nowrap;
   }
 
-  body.is-mobile-screen:not([data-auth-role="player"]) #playbook .pb-top-row .pb-action-sheet-toggle,
   body.is-mobile-screen:not([data-auth-role="player"]) #playbook .pb-top-row .pb-utility-group {
     display: none;
   }
