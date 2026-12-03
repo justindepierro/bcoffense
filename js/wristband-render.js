@@ -106,8 +106,7 @@ function updateWristbandNumberStyleControl() {
   // Keep the text-size variable and its control in step with the card on every render.
   const adjust = normalizeWristbandFontAdjust(wbFontAdjust);
   document.documentElement.style.setProperty("--wb-font-adjust", `${adjust}pt`);
-  const sizeSelect = document.getElementById("wbFontAdjustSelect");
-  if (sizeSelect) sizeSelect.value = String(adjust);
+  document.querySelectorAll(".wb-font-adjust-select").forEach((select) => { select.value = String(adjust); });
 }
 
 function setWristbandFontAdjust(value) {
@@ -115,6 +114,12 @@ function setWristbandFontAdjust(value) {
   markWristbandDirty();
   scheduleWristbandAutosave();
   renderWristbandGrid();
+  // The print preview shows a copy of the card, so rebuild it with the new size.
+  const previewOverlay = document.getElementById("wbPrintPreviewOverlay");
+  if (previewOverlay && !previewOverlay.classList.contains("hidden")
+    && typeof renderWristbandPrintPreview === "function") {
+    renderWristbandPrintPreview();
+  }
 }
 
 function updateWristbandColumnColorPicker() {

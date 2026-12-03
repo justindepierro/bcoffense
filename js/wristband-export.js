@@ -704,6 +704,8 @@ function renderWristbandPrintPreview() {
   const learningFieldset = document.getElementById("wbPrintLearningFieldset");
   positionFieldset?.classList.toggle("hidden", !isPlayer);
   learningFieldset?.classList.toggle("hidden", !isPlayer);
+  // Text size applies to classic cards only.
+  document.getElementById("wbPrintFontAdjustField")?.classList.toggle("hidden", isPlayer);
 
   let pageCount = 0;
   if (wbPrintPreviewMode === "classic-sheet") {

@@ -593,7 +593,10 @@ body.app-ready:not(.is-mobile-screen)
 }
 
 .wb-settings-modal-body .wb-appearance-popover .color-picker > span,
-.wb-settings-modal-body .wb-appearance-field > span {
+.wb-settings-modal-body .wb-display-text-size {
+  margin-top: var(--space-sm);
+}
+.wb-appearance-field > span {
   min-width: 0;
 }
 

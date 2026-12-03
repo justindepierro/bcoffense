@@ -406,6 +406,33 @@ test.describe("Wristband cell display", () => {
     expect(result.invalid).toBe(0);
   });
 
+  test("text size is also available in Display Options and the print preview, and they stay in sync", async ({ page }) => {
+    await page.evaluate(() => {
+      const data = Array.from({ length: 40 }, (_, i) => ({ id: `ps-${i}`, type: "Pass", play: `Play ${i}` }));
+      wristbandCards = [{ id: "ps", name: "Size", data }];
+      currentCardIndex = 0;
+      cellCustomizations = {};
+      startClassicWristband(2);
+      wristbandCards[0].data = data;
+      renderWristbandGrid();
+      openWristbandPrintPreview("classic");
+    });
+    const overlay = page.locator("#wbPrintPreviewOverlay");
+    await expect(overlay).toBeVisible();
+    await expect(page.locator("#wbPrintFontAdjustField")).toBeVisible();
+    await page.locator("#wbPrintFontAdjustSelect").selectOption("-1.5");
+    const synced = await page.evaluate(() => ({
+      values: [...document.querySelectorAll(".wb-font-adjust-select")].map((select) => select.value),
+      state: wbFontAdjust,
+      previewFont: parseFloat(getComputedStyle(document.querySelector("#wbPrintPreviewCanvas .cell-play")).fontSize),
+    }));
+    expect(synced.state).toBe(-1.5);
+    expect(synced.values).toHaveLength(3);
+    expect(new Set(synced.values)).toEqual(new Set(["-1.5"]));
+    expect(synced.previewFont, "the preview is rebuilt at the smaller size").toBeLessThan(8);
+    expect(await page.locator("#wbDisplayFontAdjustSelect").inputValue()).toBe("-1.5");
+  });
+
   test("formation tags can be shortened alone and a leading number can join the formation", async ({ page }) => {
     const result = await page.evaluate(() => {
       const play = { id: "jn-1", type: "Pass", personnel: "11", formation: "2 Leo", formTag1: "Wide", formTag2: "Tight", play: "Gallop" };
