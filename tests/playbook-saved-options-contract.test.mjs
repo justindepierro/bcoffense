@@ -115,6 +115,7 @@ let transferSession = "coach";
 let transferConfirm = () => true;
 let periodPicker = () => 0;
 let sheetSave = true;
+let sheetPending = false;
 const transferContext = vm.createContext({
   STORAGE_KEYS: { PLAY_COLLECTIONS: "collections" },
   storageManager: {
@@ -155,8 +156,11 @@ const transferContext = vm.createContext({
   },
   renderScriptSoon() {},
   findMatchingCategories: () => ["category"],
-  saveCallSheet: () => sheetSave,
-  hasUnsavedCallSheetWrites: () => !sheetSave,
+  _csPrepareTransfer: () => sheetPending ? null : JSON.stringify(transferContext.callSheet),
+  _csTransferIsCurrent: (snapshot) => !sheetPending && snapshot === JSON.stringify(transferContext.callSheet),
+  _csTransferChanged: () => transferMessages.push({ message: "Call Sheet changed" }),
+  saveCallSheet: () => { sheetPending = !sheetSave; return sheetSave; },
+  hasUnsavedCallSheetWrites: () => sheetPending,
   scheduleRenderCallSheet() {},
   console,
 });
@@ -208,6 +212,7 @@ await transferContext.sendFilteredToCallSheet();
 assert.equal(transferContext.callSheet.category.left.length, 1);
 assert.equal(transferMessages.length, messagesBeforeSheet);
 sheetSave = true;
+sheetPending = false;
 transferConfirm = () => {
   transferContext.callSheet.category.right.push({ play: "Other" });
   return true;

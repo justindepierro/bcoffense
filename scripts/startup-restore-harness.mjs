@@ -110,6 +110,7 @@ function buildScenarioSource(body) {
     }
     function ensureOpponentIds() { return 0; }
     function invalidatePlaybookRuntimeIndex() { calls.push(["invalidatePlaybookRuntimeIndex"]); }
+    function invalidateFilterCache() { calls.push(["invalidateFilterCache"]); }
     function initAllModules() { calls.push(["initAllModules"]); }
     function _syncSortUI() { calls.push(["syncSortUI"]); }
     function runDraftRestoreCheckForTab(tab) { calls.push(["runDraftRestoreCheckForTab", tab]); }
@@ -199,6 +200,7 @@ await runScenario(
 
     assert(api.plays.length === 2, "playbook was not restored");
     assert(api.filteredPlays.length === 2, "filtered plays were not hydrated");
+    assert(api.calls.some((call) => call[0] === "invalidateFilterCache"), "playbook filter cache was not invalidated");
     assert(api.currentActiveTab === "playbook", "dashboard restored before auth readiness");
     assert(api.calls.some((call) => call[0] === "initAllModules"), "modules were not initialized");
     assert(api.calls.some((call) => call[0] === "requestRenderPlaybook"), "playbook render was not queued during startup wait");

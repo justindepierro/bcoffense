@@ -278,8 +278,8 @@ function checkPageStyleContracts() {
 
   if (
     !/\.cs-toolbar\s*\{[\s\S]*display:\s*grid[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*minmax\(420px,\s*max-content\)[\s\S]*overflow:\s*clip/.test(callsheetCss) ||
-    !/\.cs-toolbar-left\s*\{[\s\S]*display:\s*grid[\s\S]*grid-template-columns:[\s\S]*minmax\(132px,\s*max-content\)[\s\S]*minmax\(96px,\s*max-content\)/.test(callsheetCss) ||
-    !/\.cs-toolbar-right\s*\{[\s\S]*display:\s*grid[\s\S]*grid-template-columns:[\s\S]*minmax\(44px,\s*max-content\)[\s\S]*minmax\(88px,\s*max-content\)/.test(callsheetCss) ||
+    !/\.cs-toolbar-left\s*\{[^}]*display:\s*flex[^}]*flex-wrap:\s*wrap[^}]*min-width:\s*0/.test(callsheetCss) ||
+    !/\.cs-toolbar-right\s*\{[^}]*display:\s*flex[^}]*flex-wrap:\s*wrap[^}]*min-width:\s*0/.test(callsheetCss) ||
     !/\.cs-toolbar \.btn\s*\{[\s\S]*white-space:\s*normal[\s\S]*overflow-wrap:\s*anywhere/.test(callsheetCss) ||
     !/@media \(max-width:\s*1180px\)[\s\S]*#callsheet \.cs-toolbar\s*\{[\s\S]*grid-template-columns:\s*1fr[\s\S]*#callsheet \.cs-toolbar-left,[\s\S]*#callsheet \.cs-toolbar-right\s*\{[^}]*display:\s*flex[^}]*flex-wrap:\s*wrap/.test(callsheetCss)
   ) {
@@ -3789,7 +3789,7 @@ function checkStressAuditHarness() {
   if (
     !/\.pb-shortcuts-hint\s*\{[\s\S]*width:\s*44px[\s\S]*min-height:\s*44px/.test(playbookCss) ||
 	    !/#script \.script-toolbar \.toolbar-btn-xs\s*\{[\s\S]*flex:\s*0 0 44px[\s\S]*min-width:\s*44px[\s\S]*min-height:\s*44px/.test(scriptCss) ||
-	    !/body\.shell-phone #callsheet \.callsheet-play \.remove-play,[\s\S]*body\.shell-phone #callsheet \.callsheet-play \.cs-hash-swap\s*\{[\s\S]*width:\s*44px[\s\S]*min-height:\s*44px/.test(callsheetCss) ||
+	    !/body\.shell-phone #callsheet \.callsheet-play \.remove-play,\s*body\.shell-phone #callsheet \.callsheet-play \.cs-hash-swap,\s*body\.shell-phone #callsheet \.callsheet-play \.cs-cell-menu-btn\s*\{[^}]*width:\s*44px[^}]*min-height:\s*44px/.test(callsheetCss) ||
 	    !/\.player-home-refresh__btn\s*\{[\s\S]*min-height:\s*44px/.test(dashboardCss) ||
 	    !/\.player-home-refresh__install\s*\{[\s\S]*min-height:\s*44px/.test(dashboardCss)
 	  ) {
