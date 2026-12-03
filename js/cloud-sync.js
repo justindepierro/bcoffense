@@ -4017,12 +4017,15 @@
           "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp",
           "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
         }[current.blob.type] || "bin";
-        const url = URL.createObjectURL(current.blob);
+        const readable = await window.mediaUploadOutbox.isBlobReadable(current.blob);
+        assertReviewTeam();
+        const url = readable ? URL.createObjectURL(current.blob) : "";
         let downloadStarted = false;
         let action = "cancel";
         try {
           const safeUrl = escapeAttr(url);
-          const preview = current.kind === "diagram" && ["image/png", "image/jpeg", "image/webp"].includes(current.blob.type)
+          const preview = !readable ? ""
+            : current.kind === "diagram" && ["image/png", "image/jpeg", "image/webp"].includes(current.blob.type)
             ? `<img src="${safeUrl}" alt="Pending diagram for review">`
             : current.kind === "clip" && ["video/mp4", "video/webm", "video/quicktime"].includes(current.blob.type)
               ? `<video controls playsinline preload="metadata" src="${safeUrl}"></video>`
@@ -4035,17 +4038,19 @@
             `Recorded target: ${escapeHtml(current.target)}`,
             `Recorded season: ${escapeHtml(recordedSeason)}`,
           ].filter(Boolean).join("\n");
-          const guidance = verified
+          const guidance = !readable
+            ? "Safari discarded this file's saved copy, so it cannot be uploaded or downloaded. Remove it to clear the warning, then attach the file to the play again."
+            : verified
             ? "Try uploading again publishes this file for players (a newer team copy is replaced only if the server accepts it). Remove deletes it from this device for good. Download keeps a copy first; store it securely, it is not a complete backup."
             : "This file's origin could not be verified, so it will not be uploaded. Download it if you want a copy (store it securely; it is not a complete backup), or remove it to clear the warning.";
           const choices = [
-            ...(verified ? [{ label: "Try uploading again", value: "retry", icon: "☁️" }] : []),
-            { label: "Download a copy", value: "download", icon: "⬇️" },
+            ...(verified && readable ? [{ label: "Try uploading again", value: "retry", icon: "☁️" }] : []),
+            ...(readable ? [{ label: "Download a copy", value: "download", icon: "⬇️" }] : []),
             { label: "Remove from this device…", value: "remove", icon: "🗑️" },
             { label: "Keep for now", value: "cancel" },
           ];
           action = await showChoice(
-            `${details}\n\n${guidance}${preview ? `\n<div class="workspace-media-review-preview">${preview}</div>` : "\nThis file type cannot be previewed here."}`,
+            `${details}\n\n${guidance}${preview ? `\n<div class="workspace-media-review-preview">${preview}</div>` : readable ? "\nThis file type cannot be previewed here." : ""}`,
             { title: `${kindLabel(current)} needs review`, icon: "🛟", choices },
           ) || "cancel";
           if (action === "download") {
@@ -4065,8 +4070,8 @@
             showToast("Download started. The file is still on this device; open Review held media again to retry or remove it.", { type: "info", duration: 7000 });
           }
         } finally {
-          if (downloadStarted) setTimeout(() => URL.revokeObjectURL(url), 1000);
-          else URL.revokeObjectURL(url);
+          if (url && downloadStarted) setTimeout(() => URL.revokeObjectURL(url), 1000);
+          else if (url) URL.revokeObjectURL(url);
         }
 
         if (action === "retry") {

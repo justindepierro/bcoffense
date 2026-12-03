@@ -1012,6 +1012,14 @@
             if (originCheck.retryable) break;
             continue;
           }
+          if (!(await window.mediaUploadOutbox.isBlobReadable(job.blob))) {
+            assertReady();
+            await window.mediaUploadOutbox.markRetry(job.id, window.mediaUploadOutbox.UNREADABLE_BLOB_MESSAGE, {
+              terminal: true, generation: String(job.generation || ""),
+            });
+            assertReady();
+            continue;
+          }
           const receipt = await uploadPreparedForSig(job.target, {
             uploadFile: job.blob,
             uploadDuration: Number(job.duration || 0),

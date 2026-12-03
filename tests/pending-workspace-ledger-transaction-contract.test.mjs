@@ -582,6 +582,7 @@ reviewRuntime.window = {
       ];
     },
     async get() { return currentJob; },
+    async isBlobReadable(blob) { return blob instanceof Blob && blob.size > 0; },
     sameOriginEvidence(a, b) {
       return Boolean(a && b && typeof a.teamId === "string" && Object.hasOwn(a, "seasonId")
         && a.teamId === b.teamId && a.seasonId === b.seasonId);
@@ -645,6 +646,7 @@ assert.match(messages.at(-1), /different or unverified/);
       async list() { listed += 1; return listed === 2 ? [heldJob] : []; },
       async get() { gets += 1; return gets <= 2 ? heldJob : null; },
       sameOriginEvidence: reviewRuntime.window.mediaUploadOutbox.sameOriginEvidence,
+      isBlobReadable: reviewRuntime.window.mediaUploadOutbox.isBlobReadable,
       async retryNow(options) { calls.retry.push(options); },
       async refreshHealth() { calls.refresh += 1; },
     },

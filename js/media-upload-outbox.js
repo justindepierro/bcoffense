@@ -15,6 +15,20 @@
   let pendingCount = 0;
   const deferredReceipts = new Map();
 
+  const UNREADABLE_BLOB_MESSAGE = "The saved copy of this file on this device can no longer be read (the browser discarded it). It cannot be uploaded; remove it and attach the file again.";
+
+  // Safari can keep an IndexedDB record while its backing file is gone. The
+  // record still reports a size, but any read fails (WebKitBlobResource error).
+  async function isBlobReadable(blob) {
+    if (!(blob instanceof Blob) || !blob.size) return false;
+    try {
+      const head = await blob.slice(0, 1).arrayBuffer();
+      return head.byteLength > 0;
+    } catch (_error) {
+      return false;
+    }
+  }
+
   function _now() { return new Date().toISOString(); }
   function _db() {
     if (dbPromise) return dbPromise;
@@ -551,7 +565,7 @@
     const key = window.queueWorkspaceSyncJob("media", "durable-upload-outbox", {
       queuedLabel: health.needsAttention
         ? health.blocked ? "Media needs review — keep this device"
-          : `${health.stale} media upload${health.stale === 1 ? "" : "s"} need attention`
+          : `${health.stale} media upload${health.stale === 1 ? " needs" : "s need"} attention`
         : health.waitingOffline
           ? `${health.pending} media upload${health.pending === 1 ? "" : "s"} saved on this device`
           : `${health.pending} media upload${health.pending === 1 ? "" : "s"} saving when online`,
@@ -571,7 +585,7 @@
         ? "One or more media uploads need review; keep the original device."
         : "One or more media uploads have been waiting too long."), {
         label: health.blocked ? "Media needs review — keep this device"
-          : `${health.stale} media upload${health.stale === 1 ? "" : "s"} need attention`,
+          : `${health.stale} media upload${health.stale === 1 ? " needs" : "s need"} attention`,
         // A blocked file never retries by itself, so Retry cannot clear it. The
         // review dialog is where the coach retries, downloads, or removes it.
         ...(health.blocked ? { retry: null, action: "reviewHeldLocalMedia", actionLabel: "Review held media" } : {}),
@@ -594,6 +608,8 @@
     checkWorkspaceMediaWriteAfterRequest,
     checkLocalRetryOrigin,
     captureDiagramContextEvidence,
+    UNREADABLE_BLOB_MESSAGE,
+    isBlobReadable,
     enqueue,
     get,
     list,

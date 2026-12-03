@@ -418,7 +418,7 @@
 
     const version = _urlVersions.get(key) || 0;
     const promise = _get(key)
-      .then((blob) => {
+      .then(async (blob) => {
         if ((_urlVersions.get(key) || 0) !== version) {
           return _urlCache.get(key) || null;
         }
@@ -426,6 +426,20 @@
           _knownKeys.delete(key);
           _keysPromise = null;
           return null;
+        }
+        // A cached copy whose file Safari discarded would otherwise yield a
+        // blob URL that fails on every load. Treat it as missing so the
+        // published diagram is fetched again.
+        if (typeof window.mediaUploadOutbox?.isBlobReadable === "function"
+          && !(await window.mediaUploadOutbox.isBlobReadable(blob))) {
+          if ((_urlVersions.get(key) || 0) !== version) return _urlCache.get(key) || null;
+          _knownKeys.delete(key);
+          _keysPromise = null;
+          _del(key).catch((error) => console.warn("Unreadable cached diagram could not be cleared:", error));
+          return null;
+        }
+        if ((_urlVersions.get(key) || 0) !== version) {
+          return _urlCache.get(key) || null;
         }
         _knownKeys.add(key);
         const url = URL.createObjectURL(blob);
@@ -1102,6 +1116,15 @@
             });
             assertReady();
             if (originCheck.retryable) break;
+            terminalFailure = true;
+            continue;
+          }
+          if (!(await window.mediaUploadOutbox.isBlobReadable(job.blob))) {
+            assertReady();
+            await window.mediaUploadOutbox.markRetry(job.id, window.mediaUploadOutbox.UNREADABLE_BLOB_MESSAGE, {
+              terminal: true, generation: String(job.generation || ""),
+            });
+            assertReady();
             terminalFailure = true;
             continue;
           }

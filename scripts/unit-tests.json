@@ -35,6 +35,7 @@
   "tests/pending-workspace-ledger-transaction-contract.test.mjs",
   "tests/workspace-revision-compression-contract.test.mjs",
   "tests/media-upload-receipts-contract.test.mjs",
+  "tests/media-unreadable-blob-contract.test.mjs",
   "tests/auth-token-contract.test.mjs",
   "tests/auth-password-reset-contract.test.mjs",
   "tests/account-password-contract.test.mjs",
