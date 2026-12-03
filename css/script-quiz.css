@@ -7310,6 +7310,14 @@ body.shell-tablet.is-staff-mobile-shell #script .script-play-rail.play-list {
   box-shadow: none;
 }
 
+body.shell-tablet.is-staff-mobile-shell #script.script-rail-collapsed .script-builder {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body.shell-tablet.is-staff-mobile-shell #script.script-rail-collapsed .script-play-rail.play-list {
+  display: none;
+}
+
 body.shell-tablet.is-staff-mobile-shell #script .script-list {
   order: 2;
   min-width: 0;

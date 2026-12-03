@@ -22,6 +22,11 @@ This file complements [MOBILE_AUDIT.md](MOBILE_AUDIT.md). It does not replace, r
 
 ## Coach/admin iPad phase — implemented; physical proof pending
 
+The physical 13-inch iPad Air pass confirmed that hiding the collapsed Script
+library restores touch access. The Playbook editor can still shift fields out of
+view when the software keyboard opens, and the Script interface remains cramped.
+These iPad usability issues are deferred; physical keyboard proof remains open.
+
 The player-study shell is now intentionally tablet-native. The next phase is not another general responsive pass: it makes the staff product a dependable iPad workbench for preparing a practice, managing a team, and publishing player material.
 
 **System rule:** `staff rail → exactly one active workspace and vertical scroll owner → contextual workbench actions → managed task layer`.

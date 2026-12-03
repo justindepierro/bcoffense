@@ -60,6 +60,37 @@ async function seedScriptSecondaryControls(page) {
 }
 
 test.describe("Script secondary editor touch targets", () => {
+  test("tablet library closes completely and reopens with working touch controls", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+    test.skip(!["ipad-portrait", "ipad-landscape"].includes(testInfo.project.name), "Requires iPad touch.");
+    if (testInfo.project.name === "ipad-landscape") {
+      await page.setViewportSize({ width: 1366, height: 1024 });
+    }
+    await login(page, { role: "coach", username: "coach", password: "password" });
+    await dismissFirstUse(page);
+    await goToTab(page, "script");
+    await page.evaluate(() => {
+      plays = [{ type: "Run", personnel: "11", formation: "Trips", play: "Tablet Test" }];
+      script = [];
+      scriptPlayRailCollapsed = true;
+      applyScriptPlayRailState();
+      renderAvailablePlays();
+    });
+
+    const rail = page.locator("#scriptPlayRail");
+    await expect(rail).not.toBeVisible();
+    await page.locator("#scriptPlayRailToggle").tap();
+    await expect(rail).toBeVisible();
+    await expect(rail).not.toHaveAttribute("inert", "");
+    await rail.locator('[data-action="openAvailableAddMenu"]').first().tap();
+    await page.locator(".available-add-menu button").first().tap();
+    await expect.poll(() => page.evaluate(() => script.some((play) => play.play === "Tablet Test"))).toBe(true);
+
+    await page.locator("#scriptPlayRailToggle").tap();
+    await expect(rail).not.toBeVisible();
+    await expect(rail).toHaveAttribute("inert", "");
+  });
+
   test("personnel choices plus period presets and colors stay independently tappable on iPad", async ({ page }, testInfo) => {
     test.skip(
       !["ipad-portrait", "ipad-landscape"].includes(testInfo.project.name),
