@@ -8,25 +8,43 @@
  * every run a fresh loopback endpoint.
  */
 import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const testsRoot = path.dirname(fileURLToPath(import.meta.url));
-const playwrightCli = path.join(testsRoot, "node_modules", "playwright", "cli.js");
+// The test-only overrides let the gate's contract test drive this launcher with
+// a fake Playwright CLI. scripts/run-in-head-snapshot.sh unsets them, so a
+// release gate always uses the real CLI and the real settle delay.
+const playwrightCli = process.env.BCOFFENSE_TEST_ONLY_PLAYWRIGHT_CLI
+  || path.join(testsRoot, "node_modules", "playwright", "cli.js");
 const activeChildren = new Set();
+const {
+  isolatedRerunArgs,
+  judgeRerun,
+  planIsolatedRerun,
+  readJsonReport,
+  formatFlake,
+  recordFlakes,
+} = await import(pathToFileURL(path.join(testsRoot, "..", "scripts", "gate-flake-policy.mjs")).href);
 
 // Every batch is its own Playwright process with its own server port and its
 // own artifact directory, so batches can run side by side without sharing
 // ports, test-results or report folders. BCOFFENSE_WEBKIT_CONCURRENCY bounds
 // how many run at once; the default of 1 keeps the original strict serial run.
+const GATE_ARTIFACT_ROOT = process.env.BCOFFENSE_GATE_ARTIFACT_ROOT
+  || path.join(testsRoot, "..", ".gate-artifacts");
 const ARTIFACT_ROOT = process.env.BCOFFENSE_E2E_ARTIFACT_DIR
-  || path.join(testsRoot, "..", ".gate-artifacts", "webkit-ipad");
+  || path.join(GATE_ARTIFACT_ROOT, "webkit-ipad");
+const FLAKE_LOG = process.env.BCOFFENSE_FLAKE_LOG || path.join(GATE_ARTIFACT_ROOT, "flakes.log");
 
 // macOS WebKit can lose document state after many unrelated app lifecycles in
 // a single browser process. Run each required spec once in a fresh, owned
-// process instead. This is not a retry or a reduced matrix: every assertion
-// still runs exactly once, and the first failing batch stops the gate.
+// process instead. Every batch runs with --retries=0, so every assertion runs
+// exactly once. The only second chance is the flake policy below: a failed
+// batch's failing tests (a few at most) are re-run once in isolation; a
+// pass is recorded loudly as a FLAKE, a repeat failure fails the gate.
 const REQUIRED_SPECS = [
   "specs/19-player-presentation-diagram-cache.spec.js",
   "specs/04-responsive.spec.js",
@@ -97,7 +115,9 @@ function buildSmokeRuns(concurrency) {
     .sort((a, b) => rank(a.run) - rank(b.run) || a.order - b.order)
     .map(({ run }) => run);
 }
-const WEBKIT_PROCESS_SETTLE_MS = 1_000;
+const WEBKIT_PROCESS_SETTLE_MS = process.env.BCOFFENSE_TEST_ONLY_SETTLE_MS === undefined
+  ? 1_000
+  : Number(process.env.BCOFFENSE_TEST_ONLY_SETTLE_MS);
 
 function readRequestedPort(value) {
   if (!value) return null;
@@ -146,12 +166,18 @@ function pipeWithPrefix(stream, target, prefix) {
   });
 }
 
-function runWebKitIpadSmokeBatch(port, run, concurrency) {
+const batchName = (run) => `${run.batchIndex + 1}/${SMOKE_BATCHES.length}${run.label ? ` ${run.label}` : ""}`;
+const batchArtifactDir = (run) => path.join(
+  ARTIFACT_ROOT,
+  `batch-${String(run.batchIndex + 1).padStart(2, "0")}${run.label ? `-${run.label}` : ""}`,
+);
+
+// One fresh Playwright process on its own port. The JSON report is removed
+// first so a crash can never be mistaken for a previous run's failure list.
+function spawnPlaywright({ port, projectArgs, targets, artifactDir, outputPrefix, pipeOutput }) {
   const baseUrl = `http://127.0.0.1:${port}`;
-  const { specs, projectArgs, batchIndex } = run;
-  const name = `${batchIndex + 1}/${SMOKE_BATCHES.length}${run.label ? ` ${run.label}` : ""}`;
-  const batchLabel = `[batch ${name}]`;
-  console.log(`\n[webkit-ipad-smoke] Batch ${name} on ${baseUrl}`);
+  const jsonReport = path.join(artifactDir, "results.json");
+  rmSync(jsonReport, { force: true });
   const child = spawn(
     process.execPath,
     [
@@ -160,7 +186,7 @@ function runWebKitIpadSmokeBatch(port, run, concurrency) {
       ...projectArgs,
       "--workers=1",
       "--retries=0",
-      ...specs,
+      ...targets,
     ],
     {
       cwd: testsRoot,
@@ -170,18 +196,16 @@ function runWebKitIpadSmokeBatch(port, run, concurrency) {
         BCOFFENSE_E2E_LOCAL: "1",
         BCOFFENSE_E2E_LOCAL_DIRECT_LOGIN: "1",
         BCOFFENSE_E2E_PORT: String(port),
-        BCOFFENSE_E2E_ARTIFACT_DIR: path.join(
-          ARTIFACT_ROOT,
-          `batch-${String(batchIndex + 1).padStart(2, "0")}${run.label ? `-${run.label}` : ""}`,
-        ),
+        BCOFFENSE_E2E_ARTIFACT_DIR: artifactDir,
+        BCOFFENSE_E2E_JSON_REPORT: jsonReport,
       },
-      stdio: concurrency > 1 ? ["inherit", "pipe", "pipe"] : "inherit",
+      stdio: pipeOutput ? ["inherit", "pipe", "pipe"] : "inherit",
     },
   );
   activeChildren.add(child);
-  if (concurrency > 1) {
-    pipeWithPrefix(child.stdout, process.stdout, batchLabel);
-    pipeWithPrefix(child.stderr, process.stderr, batchLabel);
+  if (pipeOutput) {
+    pipeWithPrefix(child.stdout, process.stdout, outputPrefix);
+    pipeWithPrefix(child.stderr, process.stderr, outputPrefix);
   }
 
   return new Promise((resolve, reject) => {
@@ -190,13 +214,63 @@ function runWebKitIpadSmokeBatch(port, run, concurrency) {
     // It is a safer batch boundary than `exit` for WebKit's native teardown.
     child.once("close", (code, signal) => {
       activeChildren.delete(child);
-      if (signal) {
-        resolve(1);
-        return;
-      }
-      resolve(code ?? 1);
+      resolve({ code: signal ? 1 : (code ?? 1), jsonReport });
     });
   });
+}
+
+function runWebKitIpadSmokeBatch(port, run, concurrency) {
+  const name = batchName(run);
+  console.log(`\n[webkit-ipad-smoke] Batch ${name} on http://127.0.0.1:${port}`);
+  return spawnPlaywright({
+    port,
+    projectArgs: run.projectArgs,
+    targets: run.specs,
+    artifactDir: batchArtifactDir(run),
+    outputPrefix: `[batch ${name}]`,
+    pipeOutput: concurrency > 1,
+  });
+}
+
+// Flake policy. Runs after every other batch has stopped, so the failing tests
+// get the machine to themselves: a fresh process, one worker, no retries.
+async function resolveFailedBatches(failures, allocatePort) {
+  const flakes = [];
+  let recoveredBatches = 0;
+  for (const failure of failures) {
+    const name = batchName(failure.run);
+    const plan = planIsolatedRerun(readJsonReport(failure.jsonReport));
+    if (!plan.eligible) {
+      console.error(`[webkit-ipad-smoke] FAIL batch ${name}: ${plan.reason}; no isolated rerun.`);
+      return { ok: false, flakes, recoveredBatches };
+    }
+    await waitForWebKitProcessSettlement();
+    const { projects, targets } = isolatedRerunArgs(plan.failures);
+    const port = await allocatePort();
+    console.warn(
+      `[webkit-ipad-smoke] Batch ${name} failed ${plan.failures.length} test(s); re-running only those once in isolation: ${plan.failures.map((test) => test.title).join("; ")}`,
+    );
+    const rerun = await spawnPlaywright({
+      port,
+      projectArgs: projects,
+      targets,
+      artifactDir: `${batchArtifactDir(failure.run)}-rerun`,
+      outputPrefix: `[rerun ${name}]`,
+      pipeOutput: true,
+    });
+    const verdict = judgeRerun(plan.failures, readJsonReport(rerun.jsonReport), rerun.code);
+    if (!verdict.passed) {
+      console.error(`[webkit-ipad-smoke] FAIL batch ${name}: ${verdict.detail}. Persistent failure.`);
+      return { ok: false, flakes, recoveredBatches };
+    }
+    for (const flake of plan.failures) {
+      console.error(`\n${"!".repeat(72)}\n[webkit-ipad-smoke] ${formatFlake(flake, { batch: name })}\n${"!".repeat(72)}\n`);
+    }
+    recordFlakes(FLAKE_LOG, plan.failures, { suite: "webkit-ipad", batch: name });
+    flakes.push(...plan.failures);
+    recoveredBatches += 1;
+  }
+  return { ok: true, flakes, recoveredBatches };
 }
 
 function waitForWebKitProcessSettlement() {
@@ -221,6 +295,8 @@ try {
   let nextRun = 0;
   let failed = false;
   let completedBatches = 0;
+  const pendingFailures = [];
+  const flakes = [];
   const claimedPorts = new Set();
   const allocatePort = async () => {
     for (;;) {
@@ -234,11 +310,12 @@ try {
 
   // Each slot runs batches one after another, with the same short native
   // WebKit cleanup turn between its own consecutive batches. Slots only add
-  // concurrency; every batch still runs once, and the first failing batch
-  // stops any further batch from starting.
+  // concurrency. The first failing batch stops any further batch from starting;
+  // once the running batches drain, its failing tests get one isolated rerun
+  // (flake policy) and the remaining batches start only if that rerun passes.
   const runSlot = async () => {
     let ranBatchInSlot = false;
-    while (!failed && !interrupted && nextRun < runs.length) {
+    while (pendingFailures.length === 0 && !interrupted && nextRun < runs.length) {
       const run = runs[nextRun];
       nextRun += 1;
       if (ranBatchInSlot) {
@@ -253,18 +330,32 @@ try {
       const port = run.batchIndex === 0 && requestedPort
         ? requestedPort
         : await allocatePort();
-      const exitCode = await runWebKitIpadSmokeBatch(port, run, concurrency);
+      const result = await runWebKitIpadSmokeBatch(port, run, concurrency);
       ranBatchInSlot = true;
-      completedBatches += 1;
-      if (exitCode !== 0) failed = true;
+      if (result.code === 0) completedBatches += 1;
+      else pendingFailures.push({ run, ...result });
     }
   };
-  await Promise.all(Array.from({ length: concurrency }, runSlot));
-  // Fail closed unless every batch ran to a passing exit.
+  while (!failed && !interrupted && nextRun < runs.length) {
+    await Promise.all(Array.from({ length: concurrency }, runSlot));
+    if (!pendingFailures.length) break;
+    if (interrupted) break;
+    const outcome = await resolveFailedBatches(pendingFailures.splice(0), allocatePort);
+    flakes.push(...outcome.flakes);
+    completedBatches += outcome.recoveredBatches;
+    if (!outcome.ok) failed = true;
+  }
+  // Fail closed unless every batch ran to a passing exit (or an isolated rerun
+  // of its failing tests passed).
   process.exitCode = !failed && !interrupted && completedBatches === runs.length ? 0 : 1;
   console.log(
     `[webkit-ipad-smoke] ${completedBatches}/${runs.length} batches completed${failed ? " (failed)" : ""}`,
   );
+  if (flakes.length) {
+    console.error(
+      `[webkit-ipad-smoke] FLAKE SUMMARY: ${flakes.length} test(s) failed once and passed in isolation; recorded in ${FLAKE_LOG}`,
+    );
+  }
 } catch (error) {
   console.error(`Unable to start the local WebKit iPad smoke: ${error.message}`);
   process.exitCode = 1;

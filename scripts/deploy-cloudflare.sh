@@ -5,6 +5,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# --dry-run (or BCOFFENSE_DEPLOY_DRY_RUN=1) performs every pre-release check,
+# including the full snapshot-based quality gate, then stops before any
+# Cloudflare credential is restored or any Cloudflare command runs.
+dry_run="${BCOFFENSE_DEPLOY_DRY_RUN:-}"
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    *) printf 'Unknown argument: %s\n' "$arg" >&2; exit 2 ;;
+  esac
+done
+
 # Release-quality executes application tests and browser tooling. Preserve
 # locally configured Wrangler credentials, but do not let Cloudflare CI
 # credentials flow into those child processes. They are restored only after
@@ -35,7 +46,30 @@ if [[ "$head_commit" != "$main_commit" ]]; then
 fi
 
 # Keep deployment blocked until the same full quality suite used by CI passes.
-./scripts/release-quality-gate.sh
+# The gate runs from an exported snapshot of exactly this commit, so edits to
+# the working tree while it runs cannot affect (or be hidden by) its result.
+BCOFFENSE_GATE_COMMIT="$head_commit" ./scripts/release-quality-gate.sh
+
+# Everything below that reads repository files (D1 preflight, Worker bundle,
+# Pages assets and Functions) comes from the same commit, not the working tree,
+# which may have been edited while the gate ran.
+if [[ "$(git rev-parse HEAD)" != "$head_commit" ]]; then
+  printf 'Production deployment refused: HEAD moved during the quality gate (was %s).\n' "$head_commit" >&2
+  exit 1
+fi
+tmpdir="$(mktemp -d)"
+cleanup() {
+  rm -rf "$tmpdir"
+}
+trap cleanup EXIT
+release_src="$tmpdir/src"
+mkdir -p "$release_src"
+git archive --format=tar "$head_commit" | tar -x -C "$release_src"
+
+if [[ -n "$dry_run" ]]; then
+  printf 'Dry run: quality gate passed for %s; stopping before any Cloudflare command.\n' "$head_commit"
+  exit 0
+fi
 
 # Restore explicitly supplied CI credentials only after untrusted quality-test
 # processes have completed. When these were not supplied (for example a local
@@ -51,7 +85,7 @@ fi
 # Pages Functions can reference tables introduced by the same release. Confirm
 # the remote schema is current before staging or uploading any Pages assets.
 # The preflight is read-only and refuses to apply migrations on its own.
-./scripts/cloudflare-preflight.sh
+(cd "$release_src" && ./scripts/cloudflare-preflight.sh)
 
 # Pin the deployment CLI so its production behavior cannot drift with a global
 # install. `npx` caches the package between invocations on CI runners.
@@ -75,6 +109,7 @@ done
 # Media retention must be deployed before Pages can expose season transitions.
 # Use a separate credential without changing the Pages token or default login.
 run_media_worker_wrangler() (
+  cd "$release_src"
   unset CLOUDFLARE_API_TOKEN CF_API_TOKEN CLOUDFLARE_API_KEY CF_API_KEY CLOUDFLARE_EMAIL CF_EMAIL
   if [[ -n "$media_worker_api_token" ]]; then
     export CLOUDFLARE_API_TOKEN="$media_worker_api_token"
@@ -131,14 +166,8 @@ if [[ "$worker_source" != "$head_commit" ]]; then
   exit 1
 fi
 
-tmpdir="$(mktemp -d)"
-cleanup() {
-  rm -rf "$tmpdir"
-}
-trap cleanup EXIT
-
 mkdir -p "$tmpdir/public"
-rsync -a index.html manifest.json sw.js offline.html _routes.json _headers css js icons functions "$tmpdir/public/"
+(cd "$release_src" && rsync -a index.html manifest.json sw.js offline.html _routes.json _headers css js icons functions "$tmpdir/public/")
 
 # These placeholders overwrite any previously cached root-level files from
 # accidental root deployments.
@@ -147,13 +176,14 @@ printf 'Not available\n' > "$tmpdir/public/AGENTS.md"
 printf 'Not available\n' > "$tmpdir/public/wrangler.toml"
 
 commit_hash="$head_commit"
-commit_message="$(git log -1 --pretty=%s)"
+commit_message="$(git log -1 --pretty=%s "$head_commit")"
 
-"${WRANGLER[@]}" pages deploy "$tmpdir/public" \
+# Run from the exported commit so Wrangler bundles ./functions from HEAD.
+(cd "$release_src" && "${WRANGLER[@]}" pages deploy "$tmpdir/public" \
   --project-name bcoffense \
   --branch main \
   --commit-hash "$commit_hash" \
-  --commit-message "$commit_message"
+  --commit-message "$commit_message")
 
 expected_source="${commit_hash:0:7}"
 deployed_source=""

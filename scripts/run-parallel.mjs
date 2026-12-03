@@ -17,7 +17,9 @@
  *                       running jobs (the gate still exits non-zero)
  *
  * Each job gets BCOFFENSE_E2E_ARTIFACT_DIR so concurrent Playwright runs never
- * clean each other's output or HTML report directories.
+ * clean each other's output or HTML report directories. Artifacts go under
+ * BCOFFENSE_GATE_ARTIFACT_ROOT (set by the snapshot runner so they outlive the
+ * throwaway snapshot) or, by default, <repo>/.gate-artifacts.
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -146,7 +148,8 @@ function makeLineWriter(name, target) {
 
 function runJob(job) {
   const started = Date.now();
-  const artifactDir = path.join(root, ".gate-artifacts", safeArtifactName(job.name));
+  const artifactRoot = process.env.BCOFFENSE_GATE_ARTIFACT_ROOT || path.join(root, ".gate-artifacts");
+  const artifactDir = path.join(artifactRoot, safeArtifactName(job.name));
   const [command, args] = job.shell ? ["bash", ["-c", job.command]] : [process.execPath, [job.file]];
   const child = spawn(command, args, {
     cwd: root,

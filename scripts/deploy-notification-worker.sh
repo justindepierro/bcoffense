@@ -37,7 +37,7 @@ fi
 
 # Keep this gate before credentials are restored. It runs unit, smoke, and
 # browser-quality checks without any Cloudflare token in its child environment.
-./scripts/release-quality-gate.sh
+BCOFFENSE_GATE_COMMIT="$head_commit" ./scripts/release-quality-gate.sh
 
 # Restore only the dedicated Worker credentials after quality succeeds. Do not
 # re-export an inherited CLOUDFLARE_API_TOKEN: it may have broader Pages scope.

@@ -91,6 +91,7 @@ for (const name of ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
   if (process.env[name]) throw new Error("Credential reached quality tests: " + name);
 }
 fs.appendFileSync(process.env.MOCK_LOG, "quality\\n");
+fs.appendFileSync(process.env.MOCK_AUX_LOG, "gate-commit=" + process.env.BCOFFENSE_GATE_COMMIT + "\\n");
 `);
   await executable("scripts/cloudflare-preflight.sh", `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -104,7 +105,13 @@ const command = process.argv[2];
 if (command === "branch") console.log("main");
 else if (command === "rev-parse") console.log(process.env.MOCK_HEAD);
 else if (command === "log") console.log("feat: test release");
-else if (!["status", "fetch"].includes(command)) throw new Error("Unexpected git command");
+else if (command === "archive") {
+  // The release is exported from the commit, so the fixture's tracked scripts
+  // stand in for the archive.
+  require("node:fs").appendFileSync(process.env.MOCK_AUX_LOG, "archive=" + process.argv[process.argv.length - 1] + "\\n");
+  const tar = require("node:child_process").spawnSync("tar", ["-cf", "-", "-C", process.cwd(), "scripts"], { stdio: ["ignore", "inherit", "inherit"] });
+  process.exit(tar.status);
+} else if (!["status", "fetch"].includes(command)) throw new Error("Unexpected git command");
 `);
   await executable("bin/rsync", "#!/bin/sh\nexit 0\n");
   await executable("bin/sleep", "#!/bin/sh\nexit 0\n");
@@ -148,6 +155,7 @@ if (args.includes("wrangler.media-health.toml")) {
     console.log("- AUTH_SESSION_SECRET:\\n- AUTH_PRIMARY_TEAM_ID:");
   } else if (args.includes("deploy")) {
     record("pages-deploy");
+    fs.appendFileSync(process.env.MOCK_AUX_LOG, "pages-deploy-cwd=" + process.cwd() + "\\n");
   } else if (args.includes("deployment")) {
     record("pages-verify");
     console.log(JSON.stringify([{ Source: process.env.MOCK_HEAD.slice(0, 7) }]));
@@ -155,12 +163,14 @@ if (args.includes("wrangler.media-health.toml")) {
 } else throw new Error("Unexpected Wrangler command");
 `);
   const head = "1234567890abcdef1234567890abcdef12345678";
-  for (const scenario of ["token", "profile", "wrong-source"]) {
+  for (const scenario of ["token", "profile", "wrong-source", "dry-run"]) {
     const log = join(fixture, `${scenario}.log`);
+    const aux = join(fixture, `${scenario}.aux.log`);
     const env = {
       PATH: `${join(fixture, "bin")}:${process.env.PATH}`,
       HOME: fixture,
       MOCK_LOG: log,
+      MOCK_AUX_LOG: aux,
       MOCK_HEAD: head,
       MOCK_WORKER_AUTH: scenario === "profile" ? "profile" : "token",
       MOCK_WORKER_SOURCE: scenario === "wrong-source" ? "older-commit" : head,
@@ -173,11 +183,21 @@ if (args.includes("wrangler.media-health.toml")) {
     if (scenario !== "profile") {
       env.CLOUDFLARE_MEDIA_WORKER_API_TOKEN = "test-only-worker-token";
     }
-    const result = spawnSync("bash", ["scripts/deploy-cloudflare.sh"], {
+    const result = spawnSync("bash", ["scripts/deploy-cloudflare.sh", ...(scenario === "dry-run" ? ["--dry-run"] : [])], {
       cwd: fixture, env, encoding: "utf8", timeout: 30_000,
     });
     assert.ifError(result.error);
     const stages = (await readFile(log, "utf8")).trim().split("\n");
+    const auxLines = (await readFile(aux, "utf8")).trim().split("\n");
+    // The gate tests, and the release is exported from, the exact commit that passed the origin/main check.
+    assert(auxLines.includes(`gate-commit=${head}`), "the quality gate is pinned to the commit being deployed");
+    assert(auxLines.includes(`archive=${head}`), "the release files come from an export of that commit, not the working tree");
+    if (scenario === "dry-run") {
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(stages, ["quality"], "a dry run stops after the gate, before any Cloudflare command");
+      assert.match(result.stdout, /Dry run: quality gate passed/);
+      continue;
+    }
     assert.deepEqual(stages.slice(0, 3), ["quality", "preflight", "worker-deploy"]);
     if (scenario === "wrong-source") {
       assert.notEqual(result.status, 0, "a mismatched Worker source blocks release");
@@ -188,6 +208,8 @@ if (args.includes("wrangler.media-health.toml")) {
       assert.deepEqual(stages, ["quality", "preflight", "worker-deploy", "worker-verify", "pages-deploy", "pages-verify"]);
       assert.match(result.stdout, /Verified media-health Worker source:/);
       assert.match(result.stdout, /Verified Cloudflare production source:/);
+      const deployCwd = auxLines.find((line) => line.startsWith("pages-deploy-cwd="));
+      assert(deployCwd?.endsWith("/src"), "Pages is deployed from the exported commit, not the working tree");
     }
   }
 } finally {

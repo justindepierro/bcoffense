@@ -47,6 +47,11 @@ module.exports = defineConfig({
       ? { open: "never", outputFolder: path.join(ARTIFACT_DIR, "report") }
       : { open: "never" }],
     ["list"],
+    // The release gate's flake policy reads this to find exactly which tests
+    // failed in a batch. Unset (the default) adds no reporter.
+    ...(process.env.BCOFFENSE_E2E_JSON_REPORT
+      ? [["json", { outputFile: process.env.BCOFFENSE_E2E_JSON_REPORT }]]
+      : []),
   ],
   webServer: E2E_LOCAL
     ? {

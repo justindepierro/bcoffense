@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -72,5 +74,246 @@ result = run("--label=t", "--job=a::exit 0", "--job=a::exit 0");
 assert.notEqual(result.status, 0, "duplicate job names are rejected");
 result = run("--label=t", "--list=scripts/does-not-exist.json");
 assert.notEqual(result.status, 0, "a missing list fails the run");
+
+// ---------------------------------------------------------------------------
+// Clean-checkout gate: it runs from an export of one commit, never the live tree.
+// ---------------------------------------------------------------------------
+const snapshotRunner = await source("scripts/run-in-head-snapshot.sh");
+const deploy = await source("scripts/deploy-cloudflare.sh");
+const flakePolicy = await source("scripts/gate-flake-policy.mjs");
+assert.match(gate, /exec \.\/scripts\/run-in-head-snapshot\.sh -- bash scripts\/release-quality-gate\.sh/, "the gate re-launches itself inside a snapshot");
+assert.match(deploy, /BCOFFENSE_GATE_COMMIT="\$head_commit" \.\/scripts\/release-quality-gate\.sh/, "the deploy pins the gate to the commit it will ship");
+assert.match(deploy, /git archive --format=tar "\$head_commit"/, "the deployed files are exported from that commit");
+assert.match(deploy, /HEAD moved during the quality gate/, "the deploy refuses if HEAD moved while the gate ran");
+assert.doesNotMatch(snapshotRunner + flakePolicy, /--(?:retries=[1-9]|pass-with-no-tests|forbid-only=false)|\|\|\s*true\s*\n\s*exit "\$status"/, "the snapshot runner and flake policy add no retries or bypasses");
+
+// Never inherit the real gate's pins into fixture runs.
+const cleanEnv = { ...process.env };
+for (const name of Object.keys(cleanEnv)) {
+  if (/^BCOFFENSE_(GATE|E2E|FLAKE|TEST_ONLY|WEBKIT)/.test(name)) delete cleanEnv[name];
+}
+const scratch = await mkdtemp(join(tmpdir(), "bcoffense-gate-contract-"));
+try {
+  const git = (cwd, ...args) => {
+    const out = spawnSync("git", ["-c", "commit.gpgsign=false", "-c", "user.name=gate", "-c", "user.email=gate@example.com", ...args], { cwd, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    return out.stdout.trim();
+  };
+  const repo = join(scratch, "repo");
+  await mkdir(join(repo, "scripts"), { recursive: true });
+  for (const file of ["run-in-head-snapshot.sh", "release-quality-gate.sh"]) {
+    await copyFile(new URL(`../scripts/${file}`, import.meta.url), join(repo, "scripts", file));
+    await chmod(join(repo, "scripts", file), 0o755);
+  }
+  await writeFile(join(repo, "package.json"), JSON.stringify({ scripts: { "audit:globals": "echo AUDIT_CWD=$PWD; exit 9" } }));
+  await writeFile(join(repo, "marker.txt"), "committed-v1\n");
+  git(repo, "init", "-q");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "v1");
+  const first = git(repo, "rev-parse", "HEAD");
+  await writeFile(join(repo, "marker.txt"), "committed-v2\n");
+  git(repo, "commit", "-q", "-am", "v2");
+  const second = git(repo, "rev-parse", "HEAD");
+  // A dirty tracked file, an untracked file and an ignored dependency folder.
+  await writeFile(join(repo, "marker.txt"), "DIRTY-WORKING-TREE\n");
+  await writeFile(join(repo, "untracked.txt"), "x\n");
+  await mkdir(join(repo, "tests/node_modules/dep"), { recursive: true });
+  await writeFile(join(repo, "tests/node_modules/dep/index.js"), "module.exports = 1;\n");
+
+  const snapshot = (args, env = {}) => spawnSync("bash", [join(repo, "scripts/run-in-head-snapshot.sh"), ...args], {
+    cwd: repo,
+    encoding: "utf8",
+    env: { ...cleanEnv, BCOFFENSE_GATE_SNAPSHOT_PARENT: scratch, REPO_MAIN: repo, ...env },
+    timeout: 60_000,
+  });
+
+  const probe = 'cat marker.txt; test ! -e untracked.txt && echo NO_UNTRACKED; test -L tests/node_modules && echo DEPS_LINKED; test -f .gate-snapshot-commit && echo MARKED; echo "SNAP=$PWD"; echo "edited-mid-run" > "$REPO_MAIN/marker.txt"; cat marker.txt';
+  let out = snapshot(["--", "bash", "-c", probe]);
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.deepEqual(out.stdout.split("\n").filter((line) => /^(committed|DIRTY|edited|NO_|DEPS_|MARKED)/.test(line)),
+    ["committed-v2", "NO_UNTRACKED", "DEPS_LINKED", "MARKED", "committed-v2"],
+    "the gate sees the committed HEAD, not dirty or untracked files, and an edit made mid-run does not leak in");
+  assert.equal(readFileSync(join(repo, "marker.txt"), "utf8"), "edited-mid-run\n", "the mid-run edit really did land in the working tree");
+  assert.match(out.stdout, new RegExp(`\\[gate-snapshot\\] commit ${second}`));
+  const snapDir = /SNAP=(.+)/.exec(out.stdout)[1];
+  assert.notEqual(snapDir, repo, "the gate does not run in the working tree");
+  assert(!existsSync(snapDir), "the snapshot is removed after the run");
+  assert(existsSync(join(repo, "tests/node_modules/dep/index.js")), "removing the snapshot never follows the dependency symlink");
+  assert.match(readFileSync(join(repo, ".gate-artifacts/gate-runs.log"), "utf8"), new RegExp(`commit=${second} exit=0`), "the run records which commit it was about");
+
+  out = snapshot(["--", "bash", "-c", "cat marker.txt"], { BCOFFENSE_GATE_COMMIT: first });
+  assert.match(out.stdout, /^committed-v1$/m, "a pinned commit is what gets tested, even when HEAD is newer");
+
+  out = snapshot(["--", "bash", "-c", 'echo "SNAP=$PWD"; exit 7']);
+  assert.equal(out.status, 7, "the command's failure is the gate's failure");
+  assert(!existsSync(/SNAP=(.+)/.exec(out.stdout)[1]), "the snapshot is removed after a failing run");
+  assert.match(out.stdout, /FAIL \(exit 7\)/);
+
+  for (const bad of ["deadbeef", "0".repeat(40), "HEAD~1"]) {
+    out = snapshot(["--", "bash", "-c", "echo RAN"], { BCOFFENSE_GATE_COMMIT: bad });
+    assert.notEqual(out.status, 0, `an unusable commit pin (${bad}) fails closed`);
+    assert.doesNotMatch(out.stdout, /RAN/, "nothing runs without a verified snapshot");
+  }
+  out = snapshot(["bash", "-c", "echo RAN"]);
+  assert.equal(out.status, 2, "a missing `--` is a usage error");
+
+  const norepo = join(scratch, "norepo");
+  await mkdir(join(norepo, "scripts"), { recursive: true });
+  await copyFile(new URL("../scripts/run-in-head-snapshot.sh", import.meta.url), join(norepo, "scripts/run-in-head-snapshot.sh"));
+  out = spawnSync("bash", [join(norepo, "scripts/run-in-head-snapshot.sh"), "--", "bash", "-c", "echo RAN"], {
+    cwd: norepo, encoding: "utf8", env: { ...cleanEnv, BCOFFENSE_GATE_SNAPSHOT_PARENT: scratch },
+  });
+  assert.notEqual(out.status, 0, "outside a git repository the gate fails closed");
+  assert.doesNotMatch(out.stdout, /RAN/);
+
+  // The real gate script, started from the working tree, must re-run itself in
+  // a snapshot of HEAD; its first step (stubbed to fail) proves it ran there.
+  out = spawnSync("bash", ["scripts/release-quality-gate.sh"], {
+    cwd: repo, encoding: "utf8", timeout: 60_000,
+    env: { ...cleanEnv, BCOFFENSE_GATE_SNAPSHOT_PARENT: scratch },
+  });
+  assert.equal(out.status, 9, "a failing first gate step fails the gate: " + out.stdout + out.stderr);
+  assert.match(out.stdout, new RegExp(`\\[release-gate\\] running against commit ${second}`));
+  const auditCwd = /^AUDIT_CWD=(.+)$/m.exec(out.stdout)?.[1];
+  assert(auditCwd && auditCwd !== repo && auditCwd.includes("bcoffense-gate-"), "the gate's checks ran inside the snapshot, not the working tree");
+  assert(!existsSync(auditCwd), "the gate's snapshot is removed on failure");
+} finally {
+  await rm(scratch, { recursive: true, force: true });
+}
+
+// ---------------------------------------------------------------------------
+// Flake policy: a failed batch's failing tests get ONE isolated rerun.
+// ---------------------------------------------------------------------------
+const policy = await import(new URL("../scripts/gate-flake-policy.mjs", import.meta.url));
+const testReport = (tests) => ({
+  errors: [],
+  stats: { unexpected: tests.filter((t) => t.status === "unexpected").length },
+  suites: tests.map((t) => ({
+    title: t.file, file: t.file, specs: [],
+    suites: [{ title: "Group", file: t.file, specs: [{ title: t.title, file: t.file, line: t.line, tests: [{ projectName: t.project, status: t.status, results: [{ error: t.message ? { message: t.message } : undefined }] }] }] }],
+  })),
+});
+const sample = { file: "04-x.spec.js", line: 12, project: "ipad-portrait", title: "does a thing", status: "unexpected", message: "\u001b[31mTimeout\u001b[39m of 45000ms exceeded" };
+const plan = policy.planIsolatedRerun(testReport([sample, { ...sample, line: 30, title: "fine", status: "expected", message: "" }]));
+assert(plan.eligible && plan.failures.length === 1, "one failing test is a flake candidate");
+assert.equal(plan.failures[0].title, "Group › does a thing");
+assert.equal(plan.failures[0].message, "Timeout of 45000ms exceeded", "the first-failure message is recorded without terminal colors");
+assert.deepEqual(policy.isolatedRerunArgs(plan.failures), { projects: ["--project=ipad-portrait"], targets: ["specs/04-x.spec.js:12"] });
+assert(!policy.planIsolatedRerun(null).eligible, "no report means a crash, never a flake");
+assert(!policy.planIsolatedRerun({ ...testReport([sample]), errors: [{ message: "boom" }] }).eligible, "suite-level errors are never a flake");
+assert(!policy.planIsolatedRerun(testReport([1, 2, 3, 4].map((n) => ({ ...sample, line: n })))).eligible, "a broad failure is a regression, not a flake");
+const passed = testReport([{ ...sample, status: "expected", message: "" }]);
+assert(policy.judgeRerun(plan.failures, passed, 0).passed, "an isolated pass clears the failure");
+assert(!policy.judgeRerun(plan.failures, passed, 1).passed, "a non-zero rerun exit is a failure");
+assert(!policy.judgeRerun(plan.failures, testReport([]), 0).passed, "a rerun that never ran the failing test is a failure");
+assert(!policy.judgeRerun(plan.failures, null, 0).passed, "a rerun without a report is a failure");
+assert(!policy.judgeRerun(plan.failures, testReport([sample]), 0).passed, "a test that fails again is a failure");
+
+// End to end through the real launcher with a fake Playwright CLI.
+const flakeDir = await mkdtemp(join(tmpdir(), "bcoffense-flake-contract-"));
+try {
+  const fakeCli = join(flakeDir, "fake-playwright.mjs");
+  await writeFile(fakeCli, `
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const args = process.argv.slice(3);
+const targets = args.filter((arg) => arg.startsWith("specs/"));
+const projects = args.filter((arg) => arg.startsWith("--project=")).map((arg) => arg.slice(10));
+const rerun = targets.some((target) => /:\\d+$/.test(target));
+appendFileSync(process.env.FAKE_INVOCATIONS, JSON.stringify({ args, rerun, port: process.env.BCOFFENSE_E2E_PORT }) + "\\n");
+const mode = process.env.FAKE_MODE;
+const failSpec = "19-player-presentation-diagram-cache";
+const tests = [];
+for (const target of targets) {
+  const file = target.replace(/^specs\\//, "").replace(/:\\d+$/, "");
+  for (const project of projects) {
+    const bad = target.includes(failSpec) && project === "ipad-landscape";
+    const failing = bad && (!rerun ? mode !== "pass" : mode === "persistent");
+    const count = mode === "many" && bad && !rerun ? 4 : 1;
+    for (let n = 0; n < count; n += 1) {
+      tests.push({ file, line: 42 + n, project, title: "keeps the thing working " + n, failing });
+    }
+  }
+}
+const report = {
+  errors: [], stats: { unexpected: tests.filter((t) => t.failing).length },
+  suites: tests.map((t) => ({ title: t.file, file: t.file, specs: [], suites: [{ title: "Group", file: t.file, specs: [{
+    title: t.title, file: t.file, line: t.line,
+    tests: [{ projectName: t.project, status: t.failing ? "unexpected" : "expected",
+      results: [{ error: t.failing ? { message: "Test timeout of 45000ms exceeded under load" } : undefined }] }],
+  }] }] })),
+};
+if (mode !== "crash" || !targets.some((target) => target.includes(failSpec))) {
+  mkdirSync(path.dirname(process.env.BCOFFENSE_E2E_JSON_REPORT), { recursive: true });
+  writeFileSync(process.env.BCOFFENSE_E2E_JSON_REPORT, JSON.stringify(report));
+}
+process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((target) => target.includes(failSpec))) ? 1 : 0);
+`);
+  const launch = (mode) => {
+    const dir = join(flakeDir, mode);
+    mkdirSync(dir, { recursive: true });
+    const out = spawnSync(process.execPath, ["tests/run-local-webkit-ipad-smoke.mjs"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 120_000,
+      env: {
+        ...cleanEnv,
+        BCOFFENSE_TEST_ONLY_PLAYWRIGHT_CLI: fakeCli,
+        BCOFFENSE_TEST_ONLY_SETTLE_MS: "0",
+        BCOFFENSE_WEBKIT_CONCURRENCY: "4",
+        BCOFFENSE_E2E_ARTIFACT_DIR: join(dir, "artifacts"),
+        BCOFFENSE_FLAKE_LOG: join(dir, "flakes.log"),
+        FAKE_INVOCATIONS: join(dir, "invocations.log"),
+        FAKE_MODE: mode,
+      },
+    });
+    assert.ifError(out.error);
+    const invocations = existsSync(join(dir, "invocations.log"))
+      ? readFileSync(join(dir, "invocations.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line))
+      : [];
+    const flakeLog = existsSync(join(dir, "flakes.log")) ? readFileSync(join(dir, "flakes.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
+    return { out, invocations, flakeLog, all: out.stdout + out.stderr };
+  };
+
+  let launched = launch("pass");
+  assert.equal(launched.out.status, 0, launched.all);
+  assert.equal(launched.invocations.length, 26, "a clean run runs every batch exactly once");
+  assert.equal(launched.invocations.filter((call) => call.rerun).length, 0);
+  assert.equal(launched.flakeLog.length, 0, "a clean run records no flakes");
+  assert(launched.invocations.every((call) => call.args.includes("--retries=0") && call.args.includes("--workers=1")), "batches still run with --retries=0 and one worker");
+
+  launched = launch("flake");
+  assert.equal(launched.out.status, 0, "a failure that passes in isolation does not fail the gate: " + launched.all);
+  const reruns = launched.invocations.filter((call) => call.rerun);
+  assert.equal(reruns.length, 1, "exactly one isolated rerun happens");
+  assert.deepEqual(reruns[0].args.filter((arg) => arg !== "test"), ["--project=ipad-landscape", "--workers=1", "--retries=0", "specs/19-player-presentation-diagram-cache.spec.js:42"],
+    "the rerun is only the failing test, in one project, with one worker and no retries");
+  assert.equal(launched.invocations.length, 27, "every batch still ran once, plus the single rerun");
+  assert.equal(new Set(launched.invocations.map((call) => call.port)).size, 27, "the rerun gets a fresh server port");
+  assert.match(launched.out.stderr, /FLAKE: 19-player-presentation-diagram-cache\.spec\.js › Group › keeps the thing working 0 \[ipad-landscape\]/, "a loud FLAKE record names spec, test and project");
+  assert.match(launched.out.stderr, /first failure: Test timeout of 45000ms exceeded under load/, "the FLAKE record carries the first-failure message");
+  assert.match(launched.out.stderr, /FLAKE SUMMARY: 1 test\(s\)/);
+  assert.equal(launched.flakeLog.length, 1, "the flake is appended to the flake log");
+  assert.deepEqual(
+    [launched.flakeLog[0].spec, launched.flakeLog[0].title, launched.flakeLog[0].project, launched.flakeLog[0].firstFailure],
+    ["19-player-presentation-diagram-cache.spec.js", "Group › keeps the thing working 0", "ipad-landscape", "Test timeout of 45000ms exceeded under load"],
+  );
+  assert.match(launched.out.stdout, /26\/26 batches completed/);
+
+  launched = launch("persistent");
+  assert.notEqual(launched.out.status, 0, "a test that fails again in isolation fails the gate");
+  assert.equal(launched.invocations.filter((call) => call.rerun).length, 1, "a persistent failure is re-run once, never more");
+  assert.match(launched.out.stderr, /Persistent failure/);
+  assert.equal(launched.flakeLog.length, 0, "a persistent failure is not recorded as a flake");
+
+  for (const mode of ["crash", "many"]) {
+    launched = launch(mode);
+    assert.notEqual(launched.out.status, 0, `${mode}: a real failure fails the gate`);
+    assert.equal(launched.invocations.filter((call) => call.rerun).length, 0, `${mode}: no isolated rerun is attempted`);
+    assert.equal(launched.flakeLog.length, 0);
+  }
+} finally {
+  await rm(flakeDir, { recursive: true, force: true });
+}
 
 console.log("release gate parallel runner contract passed");

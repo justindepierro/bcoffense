@@ -152,6 +152,8 @@ icons/                  ← PWA icons (192px, 512px)
 functions/              ← Cloudflare Pages Functions auth middleware and endpoints
 scripts/
   deploy-cloudflare.sh  ← Safe Pages deploy; verifies production matches the current commit
+  run-in-head-snapshot.sh ← Runs the release gate from an exported snapshot of one commit
+  gate-flake-policy.mjs ← Isolated-rerun flake policy used by the WebKit iPad batches
 _routes.json            ← Cloudflare Pages Function route config protecting every route
 CLOUDFLARE_AUTH.md      ← Cloudflare deployment and secret setup notes
 ```
@@ -1145,6 +1147,21 @@ refactor: Code restructuring, no behavior change
 - Do not report the task complete until the deploy script confirms Cloudflare production points to the current commit.
 - Always bump SW version when changing cached assets
 - Always use `./scripts/deploy-cloudflare.sh`; never deploy the repo root or call `wrangler pages deploy` directly.
+- The release gate (`scripts/release-quality-gate.sh`) always runs from an exported
+  snapshot of the exact commit being deployed (`scripts/run-in-head-snapshot.sh`:
+  `git archive`, `tests/node_modules` symlinked in, artifacts written back to
+  `.gate-artifacts/`), so editing files in the working tree while it runs cannot
+  change the result. The deploy script pins the gate to its `HEAD` (also
+  verified equal to `origin/main` and clean at start), refuses if `HEAD` moves
+  during the gate, and uploads Pages/Worker files exported from that same commit.
+  `./scripts/deploy-cloudflare.sh --dry-run` runs every check and the full gate,
+  then stops before any Cloudflare command.
+- Flake policy: browser batches still run with `--retries=0`. If a WebKit iPad
+  batch fails, only its failing tests (at most 3) are re-run once in a fresh
+  process with one worker and nothing else running. A pass prints a loud `FLAKE`
+  record and appends it to `.gate-artifacts/flakes.log` (the gate still passes);
+  a second failure, a crash, or a broad failure fails the gate. Review
+  `flakes.log` and fix recurring flakes.
 
 ---
 

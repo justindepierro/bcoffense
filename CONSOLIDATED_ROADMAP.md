@@ -88,6 +88,10 @@ and the code/tests they produced.
   and one-click placement from a wristband cell.
 - [x] Release quality gate: about 7 minutes instead of 20 (same checks, run in
   parallel).
+- [x] Release gate hardening: the gate now runs from an exported snapshot of the
+  deployed commit (working-tree edits cannot contaminate it), and a WebKit iPad
+  batch failure gets one isolated rerun of just its failing tests; a pass is a
+  loud, logged FLAKE (`.gate-artifacts/flakes.log`), a repeat failure still fails.
 - [x] Wristband play library: Select mode with "Select all N" (every match,
   not just the rows loaded), click-to-select rows, and "Add selected" that
   fills the card and can continue on new cards; duplicates are skipped.
