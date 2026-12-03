@@ -493,6 +493,171 @@ test("handoff Undo rejects an account change and reports a failed undo save", as
   }
 });
 
+test("Wristband send loads the saved sheet and preserves it across reload", async ({ page }) => {
+  await page.evaluate(async () => {
+    callSheet["must-haves"].left = [{ play: "Existing call" }];
+    saveCallSheet();
+    callSheet = { "must-haves": { left: [{ play: "Stale memory" }], right: [] } };
+    callSheetNeedsInit = true;
+    wristbandCards = [{ name: "Card", data: [{ id: "wb-call", formation: "Trips", play: "New call", type: "Run", preferredDown: "1" }] }];
+    currentCardIndex = 0;
+    const original = window.showChoice;
+    window.showChoice = async () => "option1";
+    try { await sendWristbandToCallSheet(); } finally { window.showChoice = original; }
+  });
+  await page.reload();
+  await goToTab(page, "callsheet");
+  const result = await page.evaluate(() => ({
+    existing: callSheet["must-haves"].left.map((row) => row.play),
+    placed: Object.values(callSheet).some((bucket) => [...(bucket.left || []), ...(bucket.right || [])].some((row) => row.play === "New call")),
+  }));
+  expect(result).toEqual({ existing: ["Existing call"], placed: true });
+});
+
+for (const change of ["sheet", "card", "account"]) {
+  test(`Wristband send rejects a changed ${change} during confirmation`, async ({ page }) => {
+    const result = await page.evaluate(async (changeType) => {
+      wristbandCards = [{ name: "Card", data: [{ id: "wb-call", play: "Old call", type: "Run", preferredDown: "1" }] }];
+      currentCardIndex = 0;
+      const original = window.showChoice;
+      window.showChoice = async () => {
+        if (changeType === "sheet") { callSheet["1st-down"].left = [{ play: "Newer call" }]; saveCallSheet(); }
+        if (changeType === "card") wristbandCards[0].data[0].play = "Changed call";
+        if (changeType === "account") window.dispatchEvent(new Event("bc-auth-context-changed"));
+        return "option2";
+      };
+      try {
+        await sendWristbandToCallSheet();
+        return { rows: callSheet["1st-down"].left.map((row) => row.play), message: document.querySelector(".toast")?.textContent };
+      } finally { window.showChoice = original; }
+    }, change);
+    expect(result.rows).toEqual(change === "sheet" ? ["Newer call"] : []);
+    expect(result.message).toContain("changed");
+  });
+}
+
+test("Wristband send retains failed-save warning and does not offer Undo", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    wristbandCards = [{ name: "Card", data: [{ id: "wb-call", play: "New call", type: "Run", preferredDown: "1" }] }];
+    currentCardIndex = 0;
+    const oldChoice = window.showChoice;
+    const oldSet = storageManager.set;
+    window.showChoice = async () => "option1";
+    storageManager.set = function (key, ...args) {
+      return key === STORAGE_KEYS.CALL_SHEET ? false : oldSet.call(this, key, ...args);
+    };
+    try {
+      await sendWristbandToCallSheet();
+      return { pending: hasUnsavedCallSheetWrites(), message: document.querySelector(".toast")?.textContent };
+    } finally { storageManager.set = oldSet; window.showChoice = oldChoice; }
+  });
+  expect(result.pending).toBe(true);
+  expect(result.message).toContain("could not be saved");
+  expect(result.message).not.toContain("Undo");
+});
+
+test("Wristband send Undo cannot overwrite later sheet edits", async ({ page }) => {
+  await page.evaluate(async () => {
+    wristbandCards = [{ name: "Card", data: [{ id: "wb-call", play: "Sent call", type: "Run", preferredDown: "1" }] }];
+    currentCardIndex = 0;
+    const original = window.showChoice;
+    window.showChoice = async () => "option1";
+    try { await sendWristbandToCallSheet(); } finally { window.showChoice = original; }
+    callSheet["1st-down"].left.push({ play: "Newer call" });
+    saveCallSheet();
+  });
+  await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+  expect(await page.evaluate(() => callSheet["1st-down"].left.map((row) => row.play))).toContain("Newer call");
+  await expect(page.locator(".toast")).toContainText("changed");
+});
+
+test("Wristband send Undo persists when no later edits were made", async ({ page }) => {
+  await page.evaluate(async () => {
+    callSheet["must-haves"].left = [{ play: "Existing call" }];
+    saveCallSheet();
+    wristbandCards = [{ name: "Card", data: [{ id: "wb-call", play: "Sent call", type: "Run", preferredDown: "1" }] }];
+    currentCardIndex = 0;
+    const original = window.showChoice;
+    window.showChoice = async () => "option1";
+    try { await sendWristbandToCallSheet(); } finally { window.showChoice = original; }
+  });
+  await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => ({
+    original: callSheet["must-haves"].left.map((row) => row.play),
+    sent: callSheet["1st-down"].left.map((row) => row.play),
+  }))).toEqual({ original: ["Existing call"], sent: [] });
+});
+
+for (const change of ["sheet", "account"]) {
+  test(`Wristband load rejects a changed ${change} while its picker is open`, async ({ page }) => {
+    const result = await page.evaluate((kind) => {
+      storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [{
+        id: "band", title: "Test band", cards: [{ data: [{ play: "Call" }] }],
+      }]);
+      openLoadWristbandModal();
+      document.getElementById("loadWristbandSelect").value = "0";
+      if (kind === "sheet") callSheetSettings.customNames["1st-down"] = "New name";
+      else window.dispatchEvent(new Event("bc-auth-context-changed"));
+      loadWristbandToCallSheet();
+      return { name: callSheetSettings.loadedWristbandName, message: document.querySelector(".toast")?.textContent };
+    }, change);
+    expect(result.name).toBe("");
+    expect(result.message).toContain("changed");
+  });
+}
+
+test("Wristband load rejects a changed saved library while the picker is open", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const records = [
+      { id: "first", title: "First", cards: [{ data: [{ play: "First play" }] }] },
+      { id: "second", title: "Second", cards: [{ data: [{ play: "Second play" }] }] },
+    ];
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, records);
+    openLoadWristbandModal();
+    document.getElementById("loadWristbandSelect").value = "0";
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, records.reverse());
+    loadWristbandToCallSheet();
+    return { name: callSheetSettings.loadedWristbandName, message: document.querySelector(".toast")?.textContent };
+  });
+  expect(result.name).toBe("");
+  expect(result.message).toContain("changed");
+});
+
+test("Wristband load saves its numbered calls and auto category after retry", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    callSheetSettings.wristbandAutoCategoryId = "base-pass";
+    saveCallSheetSettings();
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [{
+      id: "band", title: "Test band", cards: [{ data: [{ id: "pass", formation: "Trips", play: "Mesh", type: "Pass" }] }],
+    }]);
+    openLoadWristbandModal();
+    document.getElementById("loadWristbandSelect").value = "0";
+    const oldSet = storageManager.set;
+    storageManager.set = function (key, ...args) {
+      return key === STORAGE_KEYS.CALL_SHEET_SETTINGS ? false : oldSet.call(this, key, ...args);
+    };
+    try {
+      loadWristbandToCallSheet();
+      const failed = { pending: hasUnsavedCallSheetWrites(), message: document.querySelector(".toast")?.textContent };
+      storageManager.set = oldSet;
+      const retried = retryCallSheetWrites();
+      return { failed, retried };
+    } finally { storageManager.set = oldSet; }
+  });
+  expect(result.failed.pending).toBe(true);
+  expect(result.failed.message).toContain("could not be saved");
+  expect(result.retried).toBe(true);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  const restored = await page.evaluate(() => ({
+    name: callSheetSettings.loadedWristbandName,
+    entries: [...callSheet["base-pass"].left, ...callSheet["base-pass"].right].map((play) => [play.play, play.wristbandNumber]),
+  }));
+  expect(restored).toEqual({ name: "Test band", entries: [["Mesh", 11]] });
+});
+
 test("failed sheet and settings writes retain recovery and retry the latest edits", async ({ page }) => {
   const result = await page.evaluate(() => {
     const originalSet = storageManager.set;

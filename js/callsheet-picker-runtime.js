@@ -533,6 +533,8 @@ function addCallSheetPlayFromPicker(playData) {
   saveCallSheet();
 }
 
+let _csWristbandLoaderState = null;
+
 function openLoadWristbandModal() {
   const select = document.getElementById("loadWristbandSelect");
   const modal = document.getElementById("loadWristbandModal");
@@ -544,7 +546,22 @@ function openLoadWristbandModal() {
     return;
   }
 
-  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
+  const sheetTransfer = _csPrepareTransfer();
+  if (!sheetTransfer) return;
+  let saved;
+  try {
+    saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, [], { throwOnError: true });
+  } catch (error) {
+    console.error("Could not read saved wristbands:", error);
+    showToast("Could not read saved wristbands. Try again before loading.", { type: "error" });
+    return;
+  }
+  if (!Array.isArray(saved)) {
+    console.error("Saved wristband library is invalid.");
+    showToast("Saved wristband data is invalid. Review it before loading.", { type: "error" });
+    return;
+  }
+  _csWristbandLoaderState = { sheetTransfer, saved: JSON.stringify(saved) };
   select.innerHTML =
     '<option value="">Select a wristband...</option>' +
     saved
@@ -571,6 +588,7 @@ function openLoadWristbandModal() {
 function closeLoadWristbandModal(eventOrOptions) {
   const event = eventOrOptions?.target ? eventOrOptions : null;
   if (event && event.target !== event.currentTarget) return;
+  _csWristbandLoaderState = null;
   if (typeof closeLayer === "function") {
     closeLayer("loadWristbandModal", eventOrOptions?.returnFocus === false ? { returnFocus: false } : {});
   }
@@ -630,10 +648,24 @@ function loadWristbandToCallSheet() {
     return;
   }
 
-  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
+  let saved;
+  try {
+    saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, [], { throwOnError: true });
+  } catch (error) {
+    console.error("Could not verify saved wristbands:", error);
+    showToast("Could not verify saved wristbands. Try again before loading.", { type: "error" });
+    return;
+  }
+  if (!_csWristbandLoaderState ||
+      !_csTransferIsCurrent(_csWristbandLoaderState.sheetTransfer) ||
+      JSON.stringify(saved) !== _csWristbandLoaderState.saved) {
+    closeLoadWristbandModal();
+    _csTransferChanged();
+    return;
+  }
   const wristbandData = saved[parseInt(wristbandIdx, 10)];
 
-  if (!wristbandData || !wristbandData.cards) {
+  if (!wristbandData || !Array.isArray(wristbandData.cards)) {
     showToast("⚠️ Could not load wristband data", { type: "warning" });
     return;
   }

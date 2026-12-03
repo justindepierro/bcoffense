@@ -736,6 +736,11 @@ async function sendWristbandToCallSheet() {
     return;
   }
 
+  const sheetTransfer = _csPrepareTransfer();
+  if (!sheetTransfer) return;
+  const cardIndex = currentCardIndex;
+  const cardState = JSON.stringify(card);
+  const boardState = JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()]);
   const fanOut = plays.map((play) => ({ play, targets: _gpComputeCallSheetTargets(play, play.type || "") }));
   const byCat = {};
   fanOut.forEach(({ targets }) => targets.forEach((id) => { byCat[id] = (byCat[id] || 0) + 1; }));
@@ -762,6 +767,12 @@ async function sendWristbandToCallSheet() {
     { title: "Send to Call Sheet", icon: "📄", option1: "Append to existing", option2: "Replace categories" }
   );
   if (!choice) return;
+  if (!_csTransferIsCurrent(sheetTransfer) || currentCardIndex !== cardIndex ||
+      wristbandCards[cardIndex] !== card || JSON.stringify(card) !== cardState ||
+      boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
+    _csTransferChanged();
+    return;
+  }
 
   const csPreSnapshot = safeDeepClone(callSheet);
 
@@ -778,18 +789,13 @@ async function sendWristbandToCallSheet() {
     targets.forEach((id) => { if (_gpPushPlayIntoCategory(play, id)) pushed++; })
   );
 
-  if (typeof saveCallSheet === "function") saveCallSheet();
+  const saved = saveCallSheet();
   if (typeof renderCallSheet === "function") renderCallSheet();
 
-  showUndoToast(
+  const expected = _csTransferSnapshot();
+  if (saved && !hasUnsavedCallSheetWrites()) showUndoToast(
     `${pushed} entr${pushed !== 1 ? "ies" : "y"} sent to ${filledCatIds.length} call sheet categor${filledCatIds.length !== 1 ? "ies" : "y"}`,
-    () => {
-      Object.assign(callSheet, csPreSnapshot);
-      Object.keys(callSheet).forEach((k) => { if (!(k in csPreSnapshot)) delete callSheet[k]; });
-      if (typeof saveCallSheet === "function") saveCallSheet();
-      if (typeof renderCallSheet === "function") renderCallSheet();
-      showToast("Wristband → Call Sheet undone", { type: "info" });
-    },
+    () => _csUndoTransfer(csPreSnapshot, expected, "Wristband → Call Sheet undone"),
     8000
   );
   if (pushed > 0 && typeof showTab === "function") showTab("callsheet");

@@ -307,20 +307,22 @@ async function pushPeriodToCallSheet(separatorIndex) {
   );
 }
 
-async function importFromCallSheet(separatorIndex) {
-  if (
-    typeof initCallSheet === "function" &&
-    Object.keys(callSheet).length === 0
-  ) {
-    initCallSheet();
-  }
+const _scriptCallSheetImports = new WeakMap();
 
+async function importFromCallSheet(separatorIndex) {
+  if (!script[separatorIndex]?.isSeparator) {
+    showToast("That period is no longer available.", { type: "warning" });
+    return;
+  }
+  const sheetTransfer = _csPrepareTransfer();
+  if (!sheetTransfer) return;
   const categories =
     typeof CALLSHEET_CATEGORIES !== "undefined" ? CALLSHEET_CATEGORIES : [];
   const filledCats = categories.filter((cat) => {
     const data = callSheet[cat.id];
     if (!data) return false;
-    return (data.left || []).length + (data.right || []).length > 0;
+    return [...(data.left || []), ...(data.right || [])]
+      .some((play) => play && !play._blank && !play._divider);
   });
 
   if (filledCats.length === 0) {
@@ -332,20 +334,29 @@ async function importFromCallSheet(separatorIndex) {
   const overlay = document.createElement("div");
   overlay.className = "period-create-overlay";
   wireScriptOverlayDismiss(overlay);
+  _scriptCallSheetImports.set(overlay, {
+    sheetTransfer,
+    script,
+    scriptState: JSON.stringify(script),
+    revision: scriptEditorRevision,
+    activeId: activeScriptSaveId,
+    separatorIndex,
+  });
 
   const catListHtml = filledCats
     .map((cat) => {
       const data = callSheet[cat.id] || { left: [], right: [] };
-      const count = (data.left || []).length + (data.right || []).length;
+      const count = [...(data.left || []), ...(data.right || [])]
+        .filter((play) => play && !play._blank && !play._divider).length;
       const displayName =
         typeof getCategoryDisplayName === "function"
           ? getCategoryDisplayName(cat)
           : cat.name;
       return `
       <label class="cs-import-cat-item">
-        <input type="checkbox" value="${cat.id}" class="cs-import-cat-cb">
-        <span class="cs-import-cat-color" style="background:${cat.color}"></span>
-        <span class="cs-import-cat-name">${displayName}</span>
+        <input type="checkbox" value="${escapeHtml(cat.id)}" class="cs-import-cat-cb">
+        <span class="cs-import-cat-color" style="background:${escapeHtml(cat.color)}"></span>
+        <span class="cs-import-cat-name">${escapeHtml(displayName)}</span>
         <span class="cs-import-cat-count">${count}</span>
       </label>`;
     })
@@ -353,7 +364,7 @@ async function importFromCallSheet(separatorIndex) {
 
   overlay.innerHTML = `
     <div class="period-create-modal cs-import-modal">
-      <h4>📋 Import from Call Sheet → ${periodLabel}</h4>
+      <h4>📋 Import from Call Sheet → ${escapeHtml(periodLabel)}</h4>
       <p class="cs-import-hint">Select categories to import plays from. Duplicates will be skipped.</p>
       <div class="cs-import-actions-top">
         <button class="btn btn-sm" data-action="csImportSelectAll">Select All</button>
@@ -372,6 +383,17 @@ async function importFromCallSheet(separatorIndex) {
 }
 
 function doImportFromCallSheet(separatorIndex, modal) {
+  const overlay = modal.closest(".period-create-overlay");
+  const snapshot = overlay && _scriptCallSheetImports.get(overlay);
+  if (!snapshot || snapshot.separatorIndex !== separatorIndex ||
+      !_csTransferIsCurrent(snapshot.sheetTransfer) ||
+      snapshot.script !== script || snapshot.scriptState !== JSON.stringify(script) ||
+      snapshot.revision !== scriptEditorRevision || snapshot.activeId !== activeScriptSaveId ||
+      !script[separatorIndex]?.isSeparator) {
+    if (overlay) overlay.remove();
+    _csTransferChanged();
+    return;
+  }
   const checked = modal.querySelectorAll(".cs-import-cat-cb:checked");
   const selectedIds = Array.from(checked).map((cb) => cb.value);
 
@@ -380,17 +402,20 @@ function doImportFromCallSheet(separatorIndex, modal) {
     return;
   }
 
-  const existingPlays = getPeriodPlays(separatorIndex);
+  if (_storageArtifactHeldForReview("script", true)) return;
+  const existingPlays = script.slice(separatorIndex + 1, findPeriodEndIndex(separatorIndex));
 
   let imported = 0;
   let skipped = 0;
   const insertAt = findPeriodEndIndex(separatorIndex);
+  const toImport = [];
 
   selectedIds.forEach((catId) => {
     const data = callSheet[catId] || { left: [], right: [] };
     const allPlays = [...(data.left || []), ...(data.right || [])];
 
     allPlays.forEach((csPlay) => {
+      if (!csPlay || csPlay._blank || csPlay._divider) return;
       const isDupe = existingPlays.some((existingPlay) => samePlayRef(existingPlay, csPlay));
       if (isDupe) {
         skipped++;
@@ -398,7 +423,7 @@ function doImportFromCallSheet(separatorIndex, modal) {
       }
 
       const scriptPlay = {
-        ...csPlay,
+        ...copyPlayWithSourceIdentity(csPlay, { id: Date.now() + Math.random() }),
         type: csPlay.playType || csPlay.type || "",
         hash: csPlay.hash || "",
         tempo: csPlay.tempo || "",
@@ -422,15 +447,20 @@ function doImportFromCallSheet(separatorIndex, modal) {
       delete scriptPlay.cellNote;
       delete scriptPlay.wristbandNumber;
 
-      script.splice(insertAt + imported, 0, scriptPlay);
+      toImport.push(scriptPlay);
+      existingPlays.push(csPlay);
       imported++;
     });
   });
 
-  modal.closest(".period-create-overlay").remove();
+  overlay.remove();
 
-  markScriptDirty();
+  if (toImport.length) {
+    saveScriptState();
+    script.splice(insertAt, 0, ...toImport);
+  }
   renderScript();
+  if (toImport.length && _storageArtifactHeldForReview("script", true)) return;
   showToast(
     `📋 Imported ${imported} play(s) from call sheet${skipped > 0 ? `, ${skipped} duplicates skipped` : ""}`,
   );

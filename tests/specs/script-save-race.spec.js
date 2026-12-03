@@ -9,6 +9,106 @@ test.beforeEach(async ({ page }) => {
   await goToTab(page, "script");
 });
 
+test("Call Sheet import skips layout rows and duplicate calls and autosaves a named script", async ({ page }) => {
+  await page.evaluate(async () => {
+    script = [{ isSeparator: true, id: "period-1", label: "Team" }];
+    document.getElementById("scriptName").value = "Import practice";
+    if (!await saveScript()) throw new Error("Could not save fixture");
+    ensureCallSheetReady();
+    const play = { id: "source-call", formation: "Trips", play: "Power", type: "Run" };
+    callSheet["1st-down"].left = [play, { _blank: true }, { _divider: true, label: "Divider" }];
+    callSheet["base-run"].right = [{ ...play }];
+    saveCallSheet();
+    await importFromCallSheet(0);
+  });
+  await page.locator('.cs-import-modal [data-action="csImportSelectAll"]').click();
+  await page.locator('.cs-import-modal [data-action="doImportFromCallSheet"]').click();
+  expect(await page.evaluate(() => script.filter((row) => !row.isSeparator).map((row) => row.play))).toEqual(["Power"]);
+  await expect.poll(() => page.evaluate(() => getSavedScripts().find((row) => String(row.id) === String(activeScriptSaveId))?.plays.filter((row) => !row.isSeparator).map((row) => row.play))).toEqual(["Power"]);
+  await page.evaluate(() => undoScript());
+  expect(await page.evaluate(() => script.filter((row) => !row.isSeparator))).toEqual([]);
+  await page.evaluate(() => redoScript());
+  await expect.poll(() => page.evaluate(() => getSavedScripts().find((row) => String(row.id) === String(activeScriptSaveId))?.plays.filter((row) => !row.isSeparator).map((row) => row.play))).toEqual(["Power"]);
+  await page.reload();
+  expect(await page.evaluate(() => getSavedScripts().find((row) => row.name === "Import practice")?.plays.filter((row) => !row.isSeparator).map((row) => row.play))).toEqual(["Power"]);
+});
+
+test("Call Sheet import loads the stored sheet instead of stale memory", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    script = [{ isSeparator: true, id: "period-1", label: "Team" }];
+    ensureCallSheetReady();
+    callSheet["1st-down"].left = [{ id: "source", play: "Stored call" }];
+    saveCallSheet();
+    callSheet = { "base-run": { left: [{ play: "Stale call" }], right: [] } };
+    callSheetNeedsInit = true;
+    await importFromCallSheet(0);
+    return [...document.querySelectorAll(".cs-import-cat-cb")].map((item) => item.value);
+  });
+  expect(result).toContain("1st-down");
+  expect(result).not.toContain("base-run");
+});
+
+test("Call Sheet import does not modify a Script held for workspace review", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    script = [{ isSeparator: true, id: "period-1", label: "Team" }];
+    ensureCallSheetReady();
+    callSheet["1st-down"].left = [{ id: "source", play: "Call" }];
+    saveCallSheet();
+    await importFromCallSheet(0);
+    const modal = document.querySelector(".cs-import-modal");
+    modal.querySelector(".cs-import-cat-cb").checked = true;
+    const original = workspaceTabCoordinator.hasBlockedWorkspaceWrites;
+    workspaceTabCoordinator.hasBlockedWorkspaceWrites = () => true;
+    try {
+      doImportFromCallSheet(0, modal);
+      return { rows: script.filter((row) => !row.isSeparator), message: document.querySelector(".toast")?.textContent };
+    } finally { workspaceTabCoordinator.hasBlockedWorkspaceWrites = original; }
+  });
+  expect(result.rows).toEqual([]);
+  expect(result.message).toContain("Saving is paused");
+});
+
+test("Call Sheet import skips existing period calls and escapes labels", async ({ page }) => {
+  const result = await page.evaluate(async () => {
+    script = [{ isSeparator: true, id: "period-1", label: '<img src=x onerror=alert(1)>' },
+      { id: "local", playbookId: "source", formation: "Trips", play: "Power" }];
+    ensureCallSheetReady();
+    callSheetSettings.customNames["1st-down"] = "<img src=x onerror=alert(1)>";
+    callSheet["1st-down"].left = [{ id: "source", formation: "Trips", play: "Power" }];
+    saveCallSheet();
+    await importFromCallSheet(0);
+    const modal = document.querySelector(".cs-import-modal");
+    const images = modal.querySelectorAll("img").length;
+    modal.querySelector(".cs-import-cat-cb").checked = true;
+    doImportFromCallSheet(0, modal);
+    return { images, rows: script.filter((row) => !row.isSeparator).map((row) => row.play), message: document.querySelector(".toast")?.textContent };
+  });
+  expect(result.images).toBe(0);
+  expect(result.rows).toEqual(["Power"]);
+  expect(result.message).toContain("1 duplicates skipped");
+});
+
+for (const change of ["sheet", "script", "account"]) {
+  test(`Call Sheet import rejects a changed ${change} while its picker is open`, async ({ page }) => {
+    const result = await page.evaluate(async (kind) => {
+      script = [{ isSeparator: true, id: "period-1", label: "Team" }];
+      ensureCallSheetReady();
+      callSheet["1st-down"].left = [{ id: "source", play: "Old call" }];
+      saveCallSheet();
+      await importFromCallSheet(0);
+      const modal = document.querySelector(".cs-import-modal");
+      modal.querySelector(".cs-import-cat-cb").checked = true;
+      if (kind === "sheet") callSheet["1st-down"].left = [{ play: "New call" }];
+      if (kind === "script") script.unshift({ isSeparator: true, id: "other", label: "Other" });
+      if (kind === "account") window.dispatchEvent(new Event("bc-auth-context-changed"));
+      doImportFromCallSheet(0, modal);
+      return { script: script.filter((row) => !row.isSeparator).map((row) => row.play), message: document.querySelector(".toast")?.textContent };
+    }, change);
+    expect(result.script).toEqual([]);
+    expect(result.message).toContain("changed");
+  });
+}
+
 test("title and date edits mark the editor dirty and autosave the named script", async ({ page }) => {
   await page.evaluate(async () => {
     document.getElementById("scriptName").value = "Original";

@@ -852,6 +852,10 @@ building their confirmation and refuse the transfer if the destination has
 pending writes. Confirmation rechecks the source, sheet, and account; transfer
 Undo refuses to replace later edits. Failed writes retain their retry warning
 instead of reporting a successful transfer.
+Wristband sends and saved-wristband loading use the same destination checks.
+Call Sheet imports into a Script period recheck both workspaces and the account,
+skip structural rows and duplicates, and schedule the normal named-script
+autosave. Unnamed scripts still require an explicit save.
 A review flow lists the current actor's recorded copies with
 type, capture time, and item count, and can download one as a review-only JSON
 file. It rechecks the account across prompts and verifies that the record
