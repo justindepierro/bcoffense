@@ -47,8 +47,13 @@ and the code/tests they produced.
     available. Production secret names include `EMAIL_FROM` and
     `RESEND_API_KEY`; live email delivery is not yet verified. The cellular
     pilot was retried and passed.
-  - Live email delivery remains pending because the active browser session is
-    a player account, not an authenticated administrator.
+  - Live email delivery verified 2026-12-03: a password-reset email sent
+    through Resend (production `RESEND_API_KEY` / `EMAIL_FROM`) reached a
+    school (burkecatholic.org) inbox, not spam. Decision: stay on Resend.
+    Cloudflare Email Sending is still Beta, Pages Functions cannot use the
+    `send_email` binding (it would need a small send Worker or the REST API),
+    sending to players needs Workers Paid, and no sending domain is onboarded.
+    Revisit only if Resend becomes a problem.
   - Production D1 season foundation 2026-11-28: a 6.5 MB pre-season backup was
     exported, migrations 0033–0042 were applied, foreign-key check returned
     clean, and no season, transition, or reviewed-media copy row was created.
