@@ -1203,6 +1203,7 @@ refactor: Code restructuring, no behavior change
 - `wristband.js` is the foundation layer: globals, mode state, capacity helpers, custom display/tag helpers, and undo/history helpers.
 - `wristband-library.js` owns available-play filtering, search state, counts, and stats.
   It also owns library bulk selection (`wbLibrarySelectMode`, `wbLibrarySelected`, `selectAllWbLibraryPlays`, `addSelectedWbLibraryPlays`); select-all uses `getWristbandLibraryMatches()`, the full filtered list.
+- Wristband cell numbers come only from `formatWristbandCellNumber` (utils.js) via `getWristbandCellNumber` (live state) or `getWristbandRecordCellNumber` (a saved record); never recompute `cardIdx * cells + WRISTBAND_OFFSET`. `numberStyle` is "letters" (A11, B11, restarting per card, only when there are several cards) or "continuous"; records without the field stay continuous.
 - `wristband-render.js` owns card rendering, color controls (card fill and per-column tints via `card.columnColors`, resolved by `getCellBgColor`), clear, and auto-fill.
 - `wristband-cards.js` owns card tabs, duplicate/remove/rename, and active card switching.
 - `wristband-export.js` owns print and CSV export.

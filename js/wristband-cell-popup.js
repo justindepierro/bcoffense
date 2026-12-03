@@ -439,8 +439,7 @@ function setWbPendingTextColor(color, { manual = true } = {}) {
 
 function syncCellPopupForSelection(cardIdx, cellIdx, play, custom = {}) {
   const hasPlay = play !== null;
-  const cardOffset = cardIdx * getActiveWristbandCellCount();
-  const displayNum = cellIdx + WRISTBAND_OFFSET + cardOffset;
+  const displayNum = getWristbandCellNumber(cardIdx, cellIdx);
 
   document.getElementById("cellPopupTitle").textContent = hasPlay
     ? `📝 Edit Cell #${displayNum}`

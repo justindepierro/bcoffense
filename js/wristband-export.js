@@ -167,14 +167,13 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
       const columns = getWristbandColumnCount();
       let html = `<div class="wristband-card"><div class="wristband-grid${columns === 3 ? " wb-columns-3" : ""}" style="grid-template-rows: repeat(${WB_ROWS}, 1fr);">`;
 
-      const cardOffset = cardIdx * cellsPerCard;
       const pCardColor = card.cardColor || "";
       const columnColors = normalizeWbColumnColors(card.columnColors);
 
       for (let row = 0; row < WB_ROWS; row++) {
         for (let column = 0; column < columns; column++) {
           const index = row * columns + column;
-          const num = index + WRISTBAND_OFFSET + cardOffset;
+          const num = getWristbandCellNumber(cardIdx, index, cellsPerCard);
           const play = card.data[index];
           const custom = cellCustomizations[`${cardIdx}-${index}`] || {};
           const isHuddle =
@@ -275,9 +274,8 @@ function exportWristbandCSV() {
 
   const cellsPerCard = getActiveWristbandCellCount();
   wristbandCards.forEach((card, cardIdx) => {
-    const cardOffset = cardIdx * cellsPerCard;
     card.data.slice(0, cellsPerCard).forEach((play, cellIdx) => {
-      const cellNum = cellIdx + WRISTBAND_OFFSET + cardOffset;
+      const cellNum = getWristbandCellNumber(cardIdx, cellIdx, cellsPerCard);
       const key = `${cardIdx}-${cellIdx}`;
       const custom = cellCustomizations[key] || {};
       if (play) {
@@ -367,13 +365,12 @@ async function startNewWristband() {
 function _buildPlayerPrintCard(card, cardIdx, posKey, opts, printOpts = {}) {
   const { highlightHuddle, highlightCandy } = opts;
   const blankRules = Boolean(printOpts.blankRules);
-  const cardOffset = cardIdx * WB_ROWS;
   const pCardColor = card.cardColor || "";
 
   let cells = "";
   for (let i = 0; i < WB_ROWS; i++) {
     const play = card.data[i];
-    const playNum = i + WRISTBAND_OFFSET + cardOffset;
+    const playNum = getWristbandCellNumber(cardIdx, i, WB_ROWS);
     const custom = cellCustomizations[`${cardIdx}-${i}`] || {};
     const respText = blankRules ? "" : getPlayerAssignmentText(play, custom, posKey);
 

@@ -7,6 +7,16 @@ const WB_ROWS = 20;
 const CELLS_PER_CARD = 40;
 const MAX_CARDS = 5;
 const WRISTBAND_OFFSET = 11;
+
+// Cell number shown on a wristband. "continuous" keeps counting across cards
+// (card 2 picks up where card 1 ended). "letters" restarts each card at the
+// first cell number with a card letter (A11, B11...); a single card never
+// needs a letter.
+function formatWristbandCellNumber(cardIdx, cellIdx, cellsPerCard, opts = {}) {
+  const lettered = opts.style === "letters" && Number(opts.cardCount) > 1;
+  if (lettered) return `${String.fromCharCode(65 + (Number(cardIdx) % 26))}${cellIdx + WRISTBAND_OFFSET}`;
+  return cardIdx * cellsPerCard + cellIdx + WRISTBAND_OFFSET;
+}
 const PICKER_LIMIT = 150;
 const TOOLTIP_DELAY_MS = 200;
 

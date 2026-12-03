@@ -35,7 +35,7 @@ function getWristbandNumberForPlay(play) {
         if (!Array.isArray(cells)) return;
         cells.slice(0, cellsPerCard).forEach((item, cellIdx) => {
           if (!item || (!item.formation && !item.play)) return;
-          const wristbandNumber = cardIdx * cellsPerCard + cellIdx + WRISTBAND_OFFSET;
+          const wristbandNumber = getWristbandRecordCellNumber(selected, cardIdx, cellIdx, cellsPerCard);
           live.push(typeof copyPlayWithSourceIdentity === "function"
             ? copyPlayWithSourceIdentity(item, { wristbandNumber })
             : { ...item, wristbandNumber });

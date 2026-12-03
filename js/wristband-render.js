@@ -91,6 +91,20 @@ function copyWristbandColumnColorsToAllCards() {
   showToast("Column colors applied to every card.", { duration: 2500 });
 }
 
+// With more than one card, each card is lettered (A11, B11...) or the numbers
+// keep counting across cards. Saved with the wristband.
+function setWristbandNumberStyle(style) {
+  wbNumberStyle = normalizeWristbandNumberStyle(style);
+  markWristbandDirty();
+  scheduleWristbandAutosave();
+  renderWristbandGrid();
+}
+
+function updateWristbandNumberStyleControl() {
+  const select = document.getElementById("wbNumberStyleSelect");
+  if (select) select.value = normalizeWristbandNumberStyle(wbNumberStyle);
+}
+
 function updateWristbandColumnColorPicker() {
   const picker = document.getElementById("wbColumnColors");
   if (!picker) return;
@@ -257,6 +271,7 @@ function finalizeWristbandGridRender(grid, cardData, cellsPerCard) {
   }
   syncWristbandGridEmptyState(cardData, cellsPerCard);
   updateWristbandColumnColorPicker();
+  updateWristbandNumberStyleControl();
   historyManager.updateButtons("wristband");
 
   grid.querySelectorAll("[data-drag='wbCell']").forEach((cell) => {
@@ -343,7 +358,6 @@ function renderWristbandGrid() {
     (wristbandCards[currentCardIndex] && wristbandCards[currentCardIndex].cardColor) || "";
   const columnColors = normalizeWbColumnColors(wristbandCards[currentCardIndex]?.columnColors);
   const cellsPerCard = getActiveWristbandCellCount();
-  const cardOffset = currentCardIndex * cellsPerCard;
 
   const renderPhoneEditor = shouldRenderWristbandPhoneEditor();
   grid.classList.toggle("wb-phone-editor-grid", renderPhoneEditor);
@@ -352,7 +366,7 @@ function renderWristbandGrid() {
   if (renderPhoneEditor) {
     grid.style.removeProperty("grid-template-rows");
     for (let index = 0; index < cellsPerCard; index += 1) {
-      const playNum = index + WRISTBAND_OFFSET + cardOffset;
+      const playNum = getWristbandCellNumber(currentCardIndex, index, cellsPerCard);
       const play = cardData[index];
       const key = `${currentCardIndex}-${index}`;
       const custom = cellCustomizations[key] || {};
@@ -410,7 +424,7 @@ function renderWristbandGrid() {
   for (let row = 0; row < WB_ROWS; row += 1) {
     for (let column = 0; column < columns; column += 1) {
       const index = row * columns + column;
-      const num = index + WRISTBAND_OFFSET + cardOffset;
+      const num = getWristbandCellNumber(currentCardIndex, index, cellsPerCard);
       const play = cardData[index];
       const custom = cellCustomizations[`${currentCardIndex}-${index}`] || {};
       const isHuddle =

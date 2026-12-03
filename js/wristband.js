@@ -20,10 +20,24 @@ const PLAYER_WRISTBAND_POSITION_KEYS = new Set(
 // A classic card is WB_ROWS rows by two or three paired columns (40 or 60
 // plays). Player cards always use the two-column data shape.
 let wbClassicColumns = 2;
+// A new wristband letters its cards (A11, B11...); records saved before this
+// setting existed keep their original continuous numbers.
+let wbNumberStyle = "letters";
 const WB_CLASSIC_COLUMN_OPTIONS = Object.freeze([2, 3]);
 
 function normalizeWristbandColumns(value) {
   return Number(value) === 3 ? 3 : 2;
+}
+
+function normalizeWristbandNumberStyle(value) {
+  return value === "letters" ? "letters" : "continuous";
+}
+
+function getWristbandCellNumber(cardIdx, cellIdx, cellsPerCard = getActiveWristbandCellCount()) {
+  return formatWristbandCellNumber(cardIdx, cellIdx, cellsPerCard, {
+    style: wbNumberStyle,
+    cardCount: wristbandCards.length,
+  });
 }
 
 function getWristbandColumnCount() {
@@ -1415,6 +1429,7 @@ function getWristbandState() {
   return {
     wristbandType,
     wristbandColumns: normalizeWristbandColumns(wbClassicColumns),
+    numberStyle: normalizeWristbandNumberStyle(wbNumberStyle),
     cards: safeDeepClone(wristbandCards),
     customizations: safeDeepClone(cellCustomizations),
     currentCardIndex: currentCardIndex,
@@ -1681,6 +1696,7 @@ function undoWristband() {
     wristbandType = previousState.wristbandType || wristbandType || "classic";
     wbPlayerCardMode = wristbandType === "player";
     wbClassicColumns = normalizeWristbandColumns(previousState.wristbandColumns ?? wbClassicColumns);
+    wbNumberStyle = normalizeWristbandNumberStyle(previousState.numberStyle ?? wbNumberStyle);
     wristbandCards = previousState.cards;
     cellCustomizations = previousState.customizations;
     currentCardIndex = previousState.currentCardIndex;
@@ -1703,6 +1719,7 @@ function redoWristband() {
     wristbandType = futureState.wristbandType || wristbandType || "classic";
     wbPlayerCardMode = wristbandType === "player";
     wbClassicColumns = normalizeWristbandColumns(futureState.wristbandColumns ?? wbClassicColumns);
+    wbNumberStyle = normalizeWristbandNumberStyle(futureState.numberStyle ?? wbNumberStyle);
     wristbandCards = futureState.cards;
     cellCustomizations = futureState.customizations;
     currentCardIndex = futureState.currentCardIndex;
@@ -1924,6 +1941,13 @@ function getWristbandRecordColumns(record) {
   // more than 40 slots can only have come from a 3-column wristband.
   const cards = Array.isArray(record?.cards) ? record.cards : [];
   return cards.some((card) => Array.isArray(card?.data) && card.data.length > CELLS_PER_CARD) ? 3 : 2;
+}
+
+function getWristbandRecordCellNumber(record, cardIdx, cellIdx, cellsPerCard = getWristbandRecordCellCount(record)) {
+  return formatWristbandCellNumber(cardIdx, cellIdx, cellsPerCard, {
+    style: normalizeWristbandNumberStyle(record?.numberStyle),
+    cardCount: Array.isArray(record?.cards) ? record.cards.length : 0,
+  });
 }
 
 function getWristbandRecordCellCount(record) {

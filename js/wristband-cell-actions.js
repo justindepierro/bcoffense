@@ -428,7 +428,7 @@ async function wristbandAddRelatedPlay(kind, cardIdx, cellIdx) {
   const capacity = getActiveWristbandCellCount();
   const existingIdx = cardData.slice(0, capacity).findIndex((play) => play && samePlayRef(play, related));
   if (existingIdx !== -1) {
-    showToast(`Already on this card in cell ${existingIdx + WRISTBAND_OFFSET + cardIdx * capacity}.`, { type: "info", duration: 4000 });
+    showToast(`Already on this card in cell ${getWristbandCellNumber(cardIdx, existingIdx, capacity)}.`, { type: "info", duration: 4000 });
     return related;
   }
   // Reading order after the source cell, then wrap to the start of the card.
@@ -448,7 +448,7 @@ async function wristbandAddRelatedPlay(kind, cardIdx, cellIdx) {
     wristbandCards[cardIdx].data[target] = related;
   }, { refreshCardView: true });
   const label = kind === "sameAs" ? "Same-as" : "Opposite";
-  showToast(`${label} play added to cell ${target + WRISTBAND_OFFSET + cardIdx * capacity}.`, { type: "success", duration: 3500 });
+  showToast(`${label} play added to cell ${getWristbandCellNumber(cardIdx, target, capacity)}.`, { type: "success", duration: 3500 });
   return related;
 }
 

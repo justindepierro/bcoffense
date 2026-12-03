@@ -89,7 +89,7 @@ function _getScriptWristbandRepairCells() {
     data.slice(0, cellsPerCard).forEach((play, cellIdx) => {
       if (!play || typeof play !== "object") return;
       cells.push({
-        number: cardIdx * cellsPerCard + cellIdx + WRISTBAND_OFFSET,
+        number: getWristbandRecordCellNumber(scriptWristband, cardIdx, cellIdx, cellsPerCard),
         play,
       });
     });

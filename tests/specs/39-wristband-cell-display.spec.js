@@ -286,6 +286,54 @@ test.describe("Wristband cell display", () => {
     expect(await page.evaluate(() => wristbandCards[0].columnColors)).toBeUndefined();
   });
 
+  test("cards are lettered A11, B11... when there are several, or numbered continuously", async ({ page }) => {
+    const numbers = () => page.evaluate(() => {
+      const cells = [...document.querySelectorAll("#wristbandGrid .num-cell")];
+      return {
+        first: cells[0].textContent.trim(),
+        last: cells.at(-1).textContent.trim(),
+        overflow: Math.max(...cells.map((cell) => cell.scrollWidth - cell.clientWidth)),
+      };
+    });
+    await page.evaluate(() => {
+      const card = (id) => ({ id, name: id, data: Array.from({ length: 60 }, (_, i) => ({ id: `${id}-${i}`, type: "Pass", play: `Play ${i}` })) });
+      wristbandCards = [card("a"), card("b"), card("c")];
+      currentCardIndex = 1;
+      cellCustomizations = {};
+      showWbTypeChoice();
+      startClassicWristband(3);
+      wristbandCards = [card("a"), card("b"), card("c")];
+      currentCardIndex = 1;
+      renderWristbandGrid();
+    });
+    // A new wristband letters its cards and restarts each one at 11.
+    expect(await page.evaluate(() => wbNumberStyle)).toBe("letters");
+    const lettered = await numbers();
+    expect(lettered).toMatchObject({ first: "B11", last: "B70" });
+    expect(lettered.overflow, "a lettered number fits the narrow column").toBeLessThanOrEqual(0);
+
+    await page.evaluate(() => setWristbandNumberStyle("continuous"));
+    expect(await numbers()).toMatchObject({ first: "71", last: "130" });
+
+    await page.evaluate(() => { setWristbandNumberStyle("letters"); wristbandCards = [wristbandCards[0]]; currentCardIndex = 0; renderWristbandGrid(); });
+    expect(await numbers(), "a single card never needs a letter").toMatchObject({ first: "11", last: "70" });
+
+    const saved = await page.evaluate(() => {
+      const record = buildWristbandSaveRecord("lettered");
+      const three = { ...record, cards: [record.cards[0], record.cards[0], record.cards[0]] };
+      const legacy = { ...three };
+      delete legacy.numberStyle;
+      return {
+        style: record.numberStyle,
+        lettered: getWristbandRecordCellNumber(three, 2, 0),
+        legacy: getWristbandRecordCellNumber(legacy, 2, 0),
+      };
+    });
+    expect(saved.style).toBe("letters");
+    expect(saved.lettered).toBe("C11");
+    expect(saved.legacy, "wristbands saved before lettering keep their continuous numbers").toBe(131);
+  });
+
   test("opposite and same-as buttons on a cell place the chosen play in the next empty cell", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "chromium-desktop", "The hover buttons are a fine-pointer affordance; touch uses the cell menu.");
     await page.evaluate(async () => {

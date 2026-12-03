@@ -678,7 +678,7 @@ function loadWristbandToCallSheet() {
     cellData.slice(0, cellsPerCard).forEach((play, cellIdx) => {
       if (play && (play.formation || play.play)) {
         const wristbandNum =
-          cardIdx * cellsPerCard + cellIdx + WRISTBAND_OFFSET;
+          getWristbandRecordCellNumber(wristbandData, cardIdx, cellIdx, cellsPerCard);
         wristbandPlays.push(
           typeof copyPlayWithSourceIdentity === "function"
             ? copyPlayWithSourceIdentity(play, { wristbandNumber: wristbandNum })

@@ -914,7 +914,7 @@ async function loadGamePlanWristband() {
     cellData.slice(0, cellsPerCard).forEach((play, cellIdx) => {
       if (play && (play.formation || play.play)) {
         const wristbandNumber =
-          cardIdx * cellsPerCard + cellIdx + WRISTBAND_OFFSET;
+          getWristbandRecordCellNumber(wb, cardIdx, cellIdx, cellsPerCard);
         wristbandPlays.push(
           typeof copyPlayWithSourceIdentity === "function"
             ? copyPlayWithSourceIdentity(play, { wristbandNumber })

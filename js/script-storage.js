@@ -1549,14 +1549,13 @@ function findPlayOnWristband(play) {
   const canonicalMatches = [];
   for (let cardIdx = 0; cardIdx < scriptWristband.cards.length; cardIdx++) {
     const card = scriptWristband.cards[cardIdx];
-    const cardOffset = cardIdx * cellsPerCard;
     for (
       let cellIdx = 0;
       cellIdx < Math.min(card.data.length, cellsPerCard);
       cellIdx++
     ) {
       const wristbandPlay = card.data[cellIdx];
-      const wristbandNumber = cellIdx + WRISTBAND_OFFSET + cardOffset;
+      const wristbandNumber = getWristbandRecordCellNumber(scriptWristband, cardIdx, cellIdx, cellsPerCard);
       const wristbandIds = getPersistentPlayIds(wristbandPlay);
       if (
         wristbandPlay &&

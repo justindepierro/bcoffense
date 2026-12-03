@@ -110,6 +110,7 @@ function showWbTypeChoice() {
     traceWristbandAction("show type choice start", { action: "showWbTypeChoice" });
   }
   resetActiveWristbandIdentity();
+  wbNumberStyle = "letters";
   wristbandType = "";
   // Deactivate player mode if it was on
   if (wbPlayerCardMode) {
@@ -297,7 +298,6 @@ function renderPlayerCardGrid() {
   }
 
   // Player wristbands use one play per row, half the classic card capacity.
-  const cardOffset = currentCardIndex * WB_ROWS;
   const opts = getWristbandDisplayOptions();
   const { highlightHuddle, highlightCandy, blankPlayerRules } = opts;
   const pCardColor = card.cardColor || "";
@@ -308,7 +308,7 @@ function renderPlayerCardGrid() {
   let hasPlayerAssignmentReset = false;
   for (let i = 0; i < WB_ROWS; i++) {
     const play = card.data[i];
-    const playNum = i + WRISTBAND_OFFSET + cardOffset;
+    const playNum = getWristbandCellNumber(currentCardIndex, i, WB_ROWS);
     const custom = cellCustomizations[`${currentCardIndex}-${i}`] || {};
     const ruleSource = getPlayerRuleSource(custom, wbPlayerCardPos);
     const respText = blankPlayerRules
