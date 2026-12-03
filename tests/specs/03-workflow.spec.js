@@ -112,13 +112,17 @@ test.describe("Full game-week workflow (#271–#281)", () => {
   test("#275 Create a wristband and verify card count", async ({ page }) => {
     await goToTab(page, "wristband");
 
+    // Card tabs only appear after a wristband format is chosen
+    await page.locator("#wristband [data-action='startClassicWristband']").first().click();
+
     // At minimum there should be a card tab
-    const cardTab = page.locator(".wb-card-tab, [data-action='switchWbCard'], .wb-tab").first();
+    const cardTab = page.locator("#cardTabs .card-tab").first();
     await expect(cardTab).toBeVisible();
+    await expect(cardTab.locator(".card-count")).toHaveText(/^\d+\/\d+$/);
 
     // Auto-fill or template button should exist
     const toolBtn = page.locator(
-      "[data-action='autoFillWristband'], [data-action='clearWristband'], .wb-toolbar button"
+      "#wristband [data-action='autoFillWristband']:visible, #wristband [data-action='saveWristband']:visible"
     ).first();
     await expect(toolBtn).toBeVisible();
   });
@@ -127,18 +131,19 @@ test.describe("Full game-week workflow (#271–#281)", () => {
     await goToTab(page, "callsheet");
 
     const pickerBtn = page.locator(
-      "[data-action='openCsPicker'], [data-action='openCallSheetPicker'], button:has-text('Add Plays'), button:has-text('Picker')"
+      "#callsheet [data-action='openCallSheetPlayPicker']:visible"
     ).first();
     if (await pickerBtn.count() === 0) { test.skip(); return; }
     await pickerBtn.click();
-    await page.waitForTimeout(400);
 
-    const pickerPanel = page.locator(".cs-picker-overlay.visible, .cs-picker-panel").first();
+    const pickerPanel = page.locator("#callSheetPickerOverlay:not(.hidden)");
     await expect(pickerPanel).toBeVisible();
 
-    // Close it
-    const closeBtn = page.locator(".cs-picker-overlay.visible [data-action], .cs-picker-overlay.visible .btn-secondary").first();
-    if (await closeBtn.count() > 0) await closeBtn.click();
+    // The picker can source plays from a loaded wristband
+    await expect(pickerPanel.locator('input[name="callSheetSource"][value="wristband"]')).toHaveCount(1);
+
+    await pickerPanel.locator("[data-action='closeCallSheetPicker']").first().click();
+    await expect(page.locator("#callSheetPickerOverlay")).toBeHidden();
   });
 
   test("#277 Print modal opens for each major artifact", async ({ page }) => {
@@ -163,14 +168,14 @@ test.describe("Full game-week workflow (#271–#281)", () => {
 
       // A print panel or modal should appear
       const printPanel = page.locator(
-        ".print-overlay.visible, .print-modal.visible, .modal-overlay.visible, .print-panel.visible"
+        ".print-studio-overlay.visible, .print-overlay.visible, .print-modal.visible, .modal-overlay.visible, .print-panel.visible"
       ).first();
       if (await printPanel.count() > 0) {
         await expect(printPanel).toBeVisible();
         // Close it
-        const closeBtn = printPanel.locator("button.btn-secondary, [data-action*='close'], [data-action*='Close']").first();
+        const closeBtn = printPanel.locator(".print-studio-close, button.btn-secondary, [data-action*='close'], [data-action*='Close']").first();
         if (await closeBtn.count() > 0) await closeBtn.click();
-        await page.waitForTimeout(200);
+        await expect(printPanel).toBeHidden();
       }
     }
   });

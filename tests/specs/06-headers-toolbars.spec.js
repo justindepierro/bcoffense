@@ -206,14 +206,22 @@ test.describe("Header and toolbar contract", () => {
     await expect(page.locator(".gp-cmd-main")).toHaveClass(/page-header-row/);
     await expect(page.locator(".gp-cmd-actions")).toHaveClass(/toolbar-secondary/);
 
-    for (const label of ["Filters", "Build Plan", "Print", "Actions"]) {
+    for (const label of ["Build Plan", "Sort All", "Actions"]) {
       await expect(commandBar.getByRole("button", { name: new RegExp(label, "i") })).toBeVisible();
     }
 
-    await page.getByRole("button", { name: /Filters/i }).click();
+    // Filters live in the library pane; Print is reached through the Actions sheet.
+    await page.locator("#gpLibraryPane").getByRole("button", { name: /Filter/i }).click();
     const filterToolbar = page.locator(".gp-toolbar");
     await expect(filterToolbar).toBeVisible();
     await expect(filterToolbar).toHaveClass(/toolbar-surface--compact/);
+
+    await commandBar.getByRole("button", { name: /Actions/i }).click();
+    const actionsSheet = page.locator("#pageActionsSheet");
+    await expect(actionsSheet).toBeVisible();
+    await expect(actionsSheet.getByRole("button", { name: /Print/i }).first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(actionsSheet).toBeHidden();
 
     const spacing = await page.evaluate(() => {
       const tabs = document.querySelector("#mainApp .tabs")?.getBoundingClientRect();
@@ -314,13 +322,15 @@ test.describe("Header and toolbar contract", () => {
     await login(page, { role: "player", username: "player" });
     await dismissFirstUse(page);
     await seedTinyPlaybook(page);
-    await goToTab(page, "leaderboard");
+    // Player standings live inside the unified Quiz workspace; there is no
+    // separate "leaderboard" tab.
+    await goToTab(page, "quiz");
 
     const layout = await page.evaluate(() => {
       const tabs = document.querySelector("#mainApp .tabs")?.getBoundingClientRect();
-      const tab = document.getElementById("tab-leaderboard")?.getBoundingClientRect();
-      const panel = document.querySelector("#leaderboard.panel.active")?.getBoundingClientRect();
-      const tabEl = document.getElementById("tab-leaderboard");
+      const tab = document.getElementById("tab-quiz")?.getBoundingClientRect();
+      const panel = document.querySelector("#quiz.panel.active")?.getBoundingClientRect();
+      const tabEl = document.getElementById("tab-quiz");
       const cx = tab ? Math.round(tab.left + tab.width / 2) : 0;
       const cy = tab ? Math.round(tab.top + tab.height / 2) : 0;
       const top = document.elementFromPoint(cx, cy);
@@ -398,7 +408,8 @@ test.describe("Player mobile playbook command surface", () => {
 
     const summary = page.locator("#playerPlaybookSummary");
     await expect(summary).toBeVisible();
-    await expect(page.locator("#playbook .pb-controls")).toBeHidden();
+    // Authoring controls stay hidden; only the compact search/filter top row remains.
+    await expect(page.locator("#playbook .pb-controls > :not(.pb-top-row):visible")).toHaveCount(0);
     await expect(summary.getByRole("button", { name: /^Filters$/i })).toBeVisible();
     await expect(summary.getByRole("button", { name: /Present Showing/i })).toBeVisible();
 
