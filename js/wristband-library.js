@@ -300,16 +300,16 @@ function setWristbandMobileView(viewName) {
   syncWristbandLibraryRailChrome();
 }
 
-function renderWristbandPlays() {
-  const filterState = getWristbandFilterState();
-  syncWristbandFilterUi(filterState);
+// Library plays that match the current search, filters and quick filter, in
+// the order the library shows them (pinned first). Select-all uses the full
+// list, not just the rows currently loaded on screen.
+function getWristbandLibraryMatches(filterState = getWristbandFilterState()) {
   const favoriteSet = new Set(wbFavorites);
   const recentSet = new Set(wbRecentPlayIndexes);
   const recentOrder = new Map(
     wbRecentPlayIndexes.map((playIndex, order) => [playIndex, order]),
   );
   const usageMap = getWristbandPlayUsageMap();
-  const displayOptions = getWristbandDisplayOptions();
 
   const filtered = plays
     .map((play, index) => ({ play, index }))
@@ -336,6 +336,16 @@ function renderWristbandPlays() {
     if (!leftFav && rightFav) return 1;
     return left.index - right.index;
   });
+  return filtered;
+}
+
+function renderWristbandPlays() {
+  const filterState = getWristbandFilterState();
+  syncWristbandFilterUi(filterState);
+  const favoriteSet = new Set(wbFavorites);
+  const usageMap = getWristbandPlayUsageMap();
+  const displayOptions = getWristbandDisplayOptions();
+  const filtered = getWristbandLibraryMatches(filterState);
 
   const container = document.getElementById("wbAvailablePlays");
   if (!container) return;
@@ -355,9 +365,13 @@ function renderWristbandPlays() {
       const typeKey = play.type
         ? String(play.type).trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z-]/g, "")
         : "untyped";
+      const selected = wbLibrarySelectMode && wbLibrarySelected.has(playRefKey(play));
+      const selectBox = wbLibrarySelectMode
+        ? `<input type="checkbox" class="wb-select-check" data-onchange="toggleWbLibraryPlaySelected" data-arg="${index}" data-pass="event" ${selected ? "checked" : ""} aria-label="Select ${escapeAttr(play.play || "play")}" />`
+        : "";
       return `
-        <div class="play-item wb-play-item wb-library-row app-library-row" data-play-idx="${index}" data-wb-type="${escapeAttr(typeKey)}" title="Double-click to add to the next empty cell">
-          <button class="wb-pin-btn${isFav ? " pinned" : ""}" data-action="toggleWbFavorite" data-idx="${index}" title="${isFav ? "Unpin" : "Pin"} play" aria-label="${isFav ? "Unpin" : "Pin"} play" aria-pressed="${isFav}">★</button>
+        <div class="play-item wb-play-item wb-library-row app-library-row${selected ? " is-selected" : ""}" data-play-idx="${index}" data-wb-type="${escapeAttr(typeKey)}" title="${wbLibrarySelectMode ? "Click to select" : "Double-click to add to the next empty cell"}">
+          ${selectBox}<button class="wb-pin-btn${isFav ? " pinned" : ""}" data-action="toggleWbFavorite" data-idx="${index}" title="${isFav ? "Unpin" : "Pin"} play" aria-label="${isFav ? "Unpin" : "Pin"} play" aria-pressed="${isFav}">★</button>
           <div class="play-info">
             <div class="play-name">${emoji}${escapeHtml(play.formation)} ${escapeHtml(play.protection)} ${escapeHtml(play.play)}</div>
             <div class="play-details">${play.type ? `<span class="wb-type-chip" data-type="${escapeAttr(typeKey)}">${escapeHtml(play.type)}</span> ` : ""}${escapeHtml([play.personnel].filter(Boolean).join(" · "))}${lineCallDisplay}
@@ -376,6 +390,7 @@ function renderWristbandPlays() {
       '<div class="wb-avail-empty">No plays match the current search and filters.</div>';
   }
 
+  updateWristbandLibraryBulkBar(filtered.length);
   const playCount = document.getElementById("wbPlayCount");
   if (playCount) playCount.textContent = filtered.length;
   const status = document.getElementById("wbLibraryStatus");
@@ -523,4 +538,166 @@ function updateWbStats() {
   if (formatEl) formatEl.textContent = formatLabel;
   const sizeBadge = document.querySelector(".wb-size-badge");
   if (sizeBadge) sizeBadge.textContent = formatLabel.replace(" x ", " × ");
+}
+
+// ---- Bulk selection: select plays in the library and add them together ----
+// Selection is keyed by the play's identity, never its position, so a playbook
+// edit (delete, reorder, import) cannot silently retarget it.
+let wbLibrarySelectMode = false;
+const wbLibrarySelected = new Set();
+
+function updateWristbandLibraryBulkBar(matchCount) {
+  // Drop selected plays that no longer exist in the playbook.
+  if (wbLibrarySelected.size) {
+    const live = new Set(plays.map((play) => playRefKey(play)));
+    [...wbLibrarySelected].forEach((key) => {
+      if (!live.has(key)) wbLibrarySelected.delete(key);
+    });
+  }
+  const toggle = document.getElementById("wbLibrarySelectToggle");
+  const controls = document.getElementById("wbLibraryBulkControls");
+  if (toggle) {
+    toggle.setAttribute("aria-pressed", wbLibrarySelectMode ? "true" : "false");
+    toggle.classList.toggle("active", wbLibrarySelectMode);
+  }
+  controls?.classList.toggle("hidden", !wbLibrarySelectMode);
+  if (!wbLibrarySelectMode) return;
+  const matches = Number.isInteger(matchCount) ? matchCount : getWristbandLibraryMatches().length;
+  const allSelected = matches > 0 && getWristbandLibraryMatches().every(({ play }) => wbLibrarySelected.has(playRefKey(play)));
+  const selectAll = document.getElementById("wbSelectAllBtn");
+  if (selectAll) {
+    selectAll.textContent = allSelected ? "Deselect all" : `Select all ${matches}`;
+    selectAll.disabled = matches === 0;
+  }
+  const add = document.getElementById("wbAddSelectedBtn");
+  if (add) {
+    add.textContent = `Add selected (${wbLibrarySelected.size})`;
+    add.disabled = wbLibrarySelected.size === 0;
+  }
+  const clear = document.getElementById("wbClearSelectionBtn");
+  if (clear) clear.disabled = wbLibrarySelected.size === 0;
+}
+
+function toggleWbLibrarySelectMode() {
+  wbLibrarySelectMode = !wbLibrarySelectMode;
+  if (!wbLibrarySelectMode) wbLibrarySelected.clear();
+  renderWristbandPlays();
+}
+
+function toggleWbLibraryPlaySelected(arg, event) {
+  const index = parseInt(arg, 10);
+  if (!Number.isInteger(index) || !plays[index]) return;
+  const key = playRefKey(plays[index]);
+  const shouldSelect = event?.target && "checked" in event.target
+    ? event.target.checked
+    : !wbLibrarySelected.has(key);
+  if (shouldSelect) wbLibrarySelected.add(key);
+  else wbLibrarySelected.delete(key);
+  renderWristbandPlays();
+  // The list re-renders; keep keyboard focus on the box that was just used.
+  document.querySelector(`.wb-select-check[data-arg="${index}"]`)?.focus({ preventScroll: true });
+}
+
+function selectAllWbLibraryPlays() {
+  const matches = getWristbandLibraryMatches();
+  const everySelected = matches.length > 0 && matches.every(({ play }) => wbLibrarySelected.has(playRefKey(play)));
+  matches.forEach(({ play }) => {
+    if (everySelected) wbLibrarySelected.delete(playRefKey(play));
+    else wbLibrarySelected.add(playRefKey(play));
+  });
+  renderWristbandPlays();
+  const status = document.getElementById("wbLibraryStatus");
+  if (status && !everySelected) status.textContent = `Selected all ${matches.length} matching plays`;
+}
+
+function clearWbLibrarySelection() {
+  wbLibrarySelected.clear();
+  renderWristbandPlays();
+}
+
+// Adds the selected plays in the order the library shows them, into the empty
+// cells of the current card. If they do not all fit, the coach chooses whether
+// to continue on new cards.
+async function addSelectedWbLibraryPlays() {
+  if (!wbLibrarySelected.size) return;
+  const onScreen = getWristbandLibraryMatches().filter(({ play }) => wbLibrarySelected.has(playRefKey(play)));
+  const onScreenKeys = new Set(onScreen.map(({ play }) => playRefKey(play)));
+  // Selected plays hidden by a later search or filter follow, in playbook order.
+  const hidden = plays
+    .map((play, index) => ({ play, index }))
+    .filter(({ play }) => wbLibrarySelected.has(playRefKey(play)) && !onScreenKeys.has(playRefKey(play)));
+  const usage = getWristbandPlayUsageMap();
+  const seen = new Set();
+  const chosen = [];
+  let skipped = 0;
+  [...onScreen, ...hidden].forEach((entry) => {
+    const key = playRefKey(entry.play);
+    if ((wbPreventDuplicates && usage.has(key)) || seen.has(key)) {
+      skipped += 1;
+      return;
+    }
+    seen.add(key);
+    chosen.push(entry);
+  });
+  if (!chosen.length) {
+    showToast("Those plays are already on a wristband card. Turn off Prevent duplicates to add copies.", { type: "warning", duration: 5000 });
+    return;
+  }
+
+  const capacity = getActiveWristbandCellCount();
+  const card = wristbandCards[currentCardIndex];
+  if (!card) return;
+  const emptySlots = (card.data || []).slice(0, capacity)
+    .map((cell, slot) => (cell === null ? slot : -1)).filter((slot) => slot !== -1);
+  let continueOnNewCards = false;
+  if (chosen.length > emptySlots.length) {
+    const spare = MAX_CARDS - wristbandCards.length;
+    const choice = await showChoice(
+      `You selected ${chosen.length} plays, but ${card.name || "this card"} has ${emptySlots.length} empty cell${emptySlots.length === 1 ? "" : "s"}.`,
+      {
+        title: "Not enough room",
+        icon: "🃏",
+        option1: spare > 0 ? "Fill this card, continue on new cards" : "Fill this card only",
+        option2: spare > 0 ? "Fill this card only" : "Cancel",
+      },
+    );
+    if (!choice) return;
+    if (spare > 0) continueOnNewCards = choice === "option1";
+    else if (choice === "option2") return;
+  }
+
+  let placed = 0;
+  let overflow = 0;
+  const cardsTouched = [];
+  mutateWristbandState(() => {
+    let cursor = 0;
+    emptySlots.forEach((slot) => {
+      if (cursor >= chosen.length) return;
+      card.data[slot] = chosen[cursor].play;
+      cursor += 1;
+      placed += 1;
+    });
+    cardsTouched.push(card.name || `Card ${currentCardIndex + 1}`);
+    while (continueOnNewCards && cursor < chosen.length && wristbandCards.length < MAX_CARDS) {
+      const next = { name: `Card ${wristbandCards.length + 1}`, data: createEmptyWristbandCardData() };
+      for (let slot = 0; slot < capacity && cursor < chosen.length; slot += 1) {
+        next.data[slot] = chosen[cursor].play;
+        cursor += 1;
+        placed += 1;
+      }
+      wristbandCards.push(next);
+      cardsTouched.push(next.name);
+    }
+    overflow = chosen.length - cursor;
+    chosen.slice(0, cursor).forEach(({ index }) => recordRecentWristbandPlay(index));
+  }, { renderPlays: true });
+  renderCardTabs();
+  renderWristbandGrid();
+  wbLibrarySelected.clear();
+  renderWristbandPlays();
+
+  const parts = [`Added ${placed} play${placed === 1 ? "" : "s"}${cardsTouched.length > 1 ? ` across ${cardsTouched.length} cards` : ""}`];
+  if (skipped) parts.push(`${skipped} already on a card or repeated, skipped`);
+  if (overflow) parts.push(`${overflow} didn't fit`);
+  showToast(`${parts.join(" · ")}.`, { type: overflow ? "warning" : "success", duration: 5000 });
 }

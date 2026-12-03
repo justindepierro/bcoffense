@@ -943,6 +943,24 @@
     }
   }
 
+  // A coach's explicit decision to drop a held video upload: removes the
+  // durable outbox job and its mirrored retry record together.
+  function discardQueuedClipUpload(outboxId, generation = "") {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+      const id = String(outboxId || "");
+      if (!id || !window.mediaUploadOutbox?.remove) return false;
+      const removed = await window.mediaUploadOutbox.remove(id, {
+        generation: String(generation || ""), states: ["queued", "blocked"], assertWriterReady: assertReady,
+      });
+      assertReady();
+      if (!removed) return false;
+      _writeClipUploadQueue(_readClipUploadQueue().filter((entry) => entry.outboxId !== id));
+      await window.mediaUploadOutbox.refreshHealth();
+      assertReady();
+      return true;
+    });
+  }
+
   function _flagLegacyClipUploadForReview(entry, message) {
     _writeClipUploadQueue(_readClipUploadQueue().map((current) =>
       current.id === entry.id && !current.outboxId
@@ -1524,6 +1542,7 @@
     uploadPreparedWithRetryForSig,
     upload,
     flushQueuedClipUploads,
+    discardQueuedClipUpload,
     removeForSig,
     remove,
     recompressClipForSig,

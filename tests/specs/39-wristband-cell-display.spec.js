@@ -256,4 +256,65 @@ test.describe("Wristband cell display", () => {
     await page.locator(".pb-rel-result").first().click();
     await expect(page.locator("#wristbandGrid [data-cell-idx='2'] .cell-play-text")).toContainText("Deuce Hag");
   });
+
+  test("select all in the play library adds every selected play, continuing on new cards", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "chromium-desktop", "Library bulk selection is covered on desktop; touch targets are covered by the tablet specs.");
+    await page.evaluate(async () => {
+      plays = Array.from({ length: 70 }, (_, i) => ({
+        id: `bulk-${i}`, type: i % 2 ? "Pass" : "Run", personnel: "11",
+        formation: i < 5 ? "Special" : "Trips", play: `Bulk Play ${String(i).padStart(2, "0")}`,
+      }));
+      if (!await storageManager.setPlaybook(plays)) throw new Error("fixture not saved");
+      wristbandCards = [{ id: "bulk-card", name: "Card 1", data: Array.from({ length: CELLS_PER_CARD }, () => null) }];
+      cellCustomizations = {};
+      currentCardIndex = 0;
+      wbPreventDuplicates = true;
+      startClassicWristband(2);
+      resetWristbandLibraryLimit();
+      renderWristbandPlays();
+    });
+    await expect(page.locator("#wbAvailablePlays .wb-library-row")).toHaveCount(60);
+
+    await page.locator("#wbLibrarySelectToggle").click();
+    const selectAll = page.locator("#wbSelectAllBtn");
+    await expect(selectAll).toHaveText("Select all 70");
+    await expect(page.locator("#wbAddSelectedBtn")).toBeDisabled();
+
+    // A narrowed search selects only the matches (5 "Special" plays), including unloaded ones.
+    await page.locator("#wbSearchPlay").fill("Special");
+    await expect(selectAll).toHaveText("Select all 5");
+    await selectAll.click();
+    await expect(page.locator("#wbAddSelectedBtn")).toHaveText("Add selected (5)");
+    await expect(selectAll).toHaveText("Deselect all");
+    await selectAll.click();
+    await expect(page.locator("#wbAddSelectedBtn")).toHaveText("Add selected (0)");
+
+    await page.locator("#wbSearchPlay").fill("");
+    await expect(selectAll).toHaveText("Select all 70");
+    await selectAll.click();
+    await expect(page.locator("#wbAddSelectedBtn")).toHaveText("Add selected (70)");
+    // Clicking a row deselects it.
+    await page.locator("#wbAvailablePlays .wb-library-row").first().click();
+    await expect(page.locator("#wbAddSelectedBtn")).toHaveText("Add selected (69)");
+    await page.locator("#wbAvailablePlays .wb-library-row").first().click();
+    await expect(page.locator("#wbAddSelectedBtn")).toHaveText("Add selected (70)");
+
+    await page.locator("#wbAddSelectedBtn").click();
+    await page.locator(".custom-modal-btn", { hasText: "Fill this card, continue on new cards" }).click();
+
+    const result = await page.evaluate(() => ({
+      cards: wristbandCards.map((card) => card.data.filter(Boolean).length),
+      first: wristbandCards[0].data[0].play,
+      last: wristbandCards[1].data[29].play,
+      selected: wbLibrarySelected.size,
+    }));
+    expect(result).toEqual({ cards: [40, 30], first: "Bulk Play 00", last: "Bulk Play 69", selected: 0 });
+
+    // Everything is now on a card: select all again and nothing is added twice.
+    await page.locator("#wbSelectAllBtn").click();
+    await page.locator("#wbAddSelectedBtn").click();
+    await expect(page.locator(".toast, #toast, [role='status']").filter({ hasText: /already on a wristband card/i }).first()).toBeVisible();
+    const afterRepeat = await page.evaluate(() => wristbandCards.map((card) => card.data.filter(Boolean).length));
+    expect(afterRepeat).toEqual([40, 30]);
+  });
 });

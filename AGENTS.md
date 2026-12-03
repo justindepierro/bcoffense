@@ -1202,6 +1202,7 @@ refactor: Code restructuring, no behavior change
 - Classic wristbands are `WB_ROWS` rows by 2 or 3 paired columns (40 or 60 plays). `wbClassicColumns` / `getWristbandColumnCount()` / `getActiveWristbandCellCount()` are the only sources of capacity; never use `CELLS_PER_CARD` as a classic card's size, and create card data with `createEmptyWristbandCardData()`. Saved records carry `wristbandColumns`; older 40-slot records open as 2 columns and are padded, never truncated. Player cards stay two-column.
 - `wristband.js` is the foundation layer: globals, mode state, capacity helpers, custom display/tag helpers, and undo/history helpers.
 - `wristband-library.js` owns available-play filtering, search state, counts, and stats.
+  It also owns library bulk selection (`wbLibrarySelectMode`, `wbLibrarySelected`, `selectAllWbLibraryPlays`, `addSelectedWbLibraryPlays`); select-all uses `getWristbandLibraryMatches()`, the full filtered list.
 - `wristband-render.js` owns card rendering, color controls, clear, and auto-fill.
 - `wristband-cards.js` owns card tabs, duplicate/remove/rename, and active card switching.
 - `wristband-export.js` owns print and CSV export.

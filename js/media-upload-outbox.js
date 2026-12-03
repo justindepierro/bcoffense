@@ -423,7 +423,11 @@
 
   async function _retryNow(opts, assertReady) {
     const includeBlocked = opts.includeBlocked === true;
-    const jobs = await list({ states: includeBlocked ? ["queued", "blocked"] : ["queued"], includeBlob: true });
+    // `ids` limits the retry to specific files (the held-media review retries
+    // only the file the coach chose, never every blocked upload at once).
+    const onlyIds = Array.isArray(opts.ids) ? new Set(opts.ids.map(String)) : null;
+    const jobs = (await list({ states: includeBlocked ? ["queued", "blocked"] : ["queued"], includeBlob: true }))
+      .filter((job) => !onlyIds || onlyIds.has(String(job.id)));
     assertReady();
     const retried = [];
     for (const job of jobs) {
@@ -568,6 +572,9 @@
         : "One or more media uploads have been waiting too long."), {
         label: health.blocked ? "Media needs review — keep this device"
           : `${health.stale} media upload${health.stale === 1 ? "" : "s"} need attention`,
+        // A blocked file never retries by itself, so Retry cannot clear it. The
+        // review dialog is where the coach retries, downloads, or removes it.
+        ...(health.blocked ? { retry: null, action: "reviewHeldLocalMedia", actionLabel: "Review held media" } : {}),
       });
     }
     return health;

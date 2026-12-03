@@ -84,6 +84,16 @@ and the code/tests they produced.
   and one-click placement from a wristband cell.
 - [x] Release quality gate: about 7 minutes instead of 20 (same checks, run in
   parallel).
+- [x] Wristband play library: Select mode with "Select all N" (every match,
+  not just the rows loaded), click-to-select rows, and "Add selected" that
+  fills the card and can continue on new cards; duplicates are skipped.
+- [x] Playbook: an opposite / same-as marker beside the play name (table and
+  cards) that explains itself and leads to the relations.
+- [x] Held media warnings can be cleared: the dock and the Needs attention chip
+  offer "Review held media", where a coach can retry one file, download it, or
+  remove it for good. Retry previously skipped held files, so the warning
+  could never clear. Other teams' files are never shown; files with no recorded
+  origin are shown to administrators only and cannot be uploaded.
 
 ## Recovery and sync safety
 

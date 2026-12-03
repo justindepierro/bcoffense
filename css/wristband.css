@@ -4428,3 +4428,47 @@ body.shell-phone #wristband .wb-phone-editor-row .cell-write-in {
 }
 .cell-personnel-variant-display > span { font-weight: 800; }
 .cell-personnel-variant-display label { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Bulk selection in the wristband play library */
+.wb-library-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-block: var(--space-xs);
+}
+
+.wb-library-bulk-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.wb-library-bulk-controls.hidden {
+  display: none;
+}
+
+.wb-library-select-toggle.active {
+  border-color: var(--color-primary);
+  background: var(--color-bg-blue-light);
+}
+
+.wb-select-check {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 0 var(--space-xs) 0 0;
+  cursor: pointer;
+}
+
+.wb-library-row.is-selected {
+  background: var(--color-bg-blue-light);
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+@media (pointer: coarse) {
+  .wb-select-check {
+    width: 28px;
+    height: 28px;
+  }
+}

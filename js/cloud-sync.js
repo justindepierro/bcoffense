@@ -3943,102 +3943,176 @@
         throw new Error("This device's workspace team is different or unverified. Keep this device and ask an administrator for help.");
       }
     };
+    // A file whose recorded team and season match this device can be retried.
+    // Another team's files are never shown. Files with no recorded origin
+    // (from older versions) are shown to administrators only, who can download
+    // or remove them but never upload them blindly.
+    const isVerified = (job) => Boolean(job.originEvidence?.teamId === context.teamId
+      && window.mediaUploadOutbox.sameOriginEvidence(job.originEvidence, job.originEvidence));
+    const canSeeUnverified = typeof isAdminUser === "function" && isAdminUser() === true;
+    const isListable = (job) => isVerified(job) ||
+      (canSeeUnverified && (!job.originEvidence?.teamId || job.originEvidence.teamId === context.teamId));
+    const kindLabel = (job) => (job.kind === "diagram" ? "Diagram" : "Video");
     try {
-      assertReviewTeam();
-      const jobs = await window.mediaUploadOutbox.list({ states: ["queued", "blocked"] });
-      assertReviewTeam();
-      const eligible = jobs.filter((job) =>
-        ["diagram", "clip"].includes(job.kind)
-        && job.originEvidence?.teamId === context.teamId
-        && window.mediaUploadOutbox.sameOriginEvidence(job.originEvidence, job.originEvidence)
-      );
-      if (!eligible.length) {
-        await showModal("No pending files with this team's recorded origin are available in the current media outbox. Older files or files with an unknown origin are not shown. Keep this device and ask an administrator for help.", {
-          title: "Review Held Media", icon: "🛟",
-        });
+      let handled = 0;
+      for (;;) {
+        assertReviewTeam();
+        const allHeld = (await window.mediaUploadOutbox.list({ states: ["queued", "blocked"] }))
+          .filter((job) => ["diagram", "clip"].includes(job.kind));
+        const jobs = allHeld.filter(isListable);
+        const notShown = allHeld.length - jobs.length;
+        assertReviewTeam();
+        if (!jobs.length) {
+          if (!handled) {
+            await showModal(
+              notShown
+                ? `${notShown} held file${notShown === 1 ? " is" : "s are"} on this device but cannot be shown to this account: ${notShown === 1 ? "it belongs" : "they belong"} to another team, or ${notShown === 1 ? "has" : "have"} no recorded origin. Keep this device and ask an administrator of the original team to review ${notShown === 1 ? "it" : "them"}.`
+                : "No held media is waiting on this device. If a warning is still showing, it will clear within a minute.",
+              { title: "Review Held Media", icon: "🛟" },
+            );
+          }
+          if (window.mediaUploadOutbox?.refreshHealth) await window.mediaUploadOutbox.refreshHealth();
+          return;
+        }
+        const pageSize = 100;
+        const pageCount = Math.ceil(jobs.length / pageSize);
+        let page = 0;
+        let id;
+        do {
+          const items = jobs.slice(page * pageSize, (page + 1) * pageSize).map((job) => ({
+            value: job.id,
+            label: `${kindLabel(job)}${job.label ? `: ${job.label}` : ""}`,
+            sublabel: isVerified(job)
+              ? `Target: ${job.target} · ${job.originEvidence.seasonId === null ? "Recorded pre-season" : `Recorded season: ${job.originEvidence.seasonId}`}`
+              : `Target: ${job.target} · Origin not verified (download or remove only)`,
+            meta: `${job.state === "blocked" ? "Needs review" : "Waiting to upload"}${job.queuedAt ? ` · ${job.queuedAt}` : ""}`,
+          }));
+          if (page > 0) items.unshift({ value: { page: page - 1 }, label: "Previous page" });
+          if (page + 1 < pageCount) items.push({ value: { page: page + 1 }, label: "Next page" });
+          id = await showListPicker(
+            `${jobs.length} file${jobs.length === 1 ? " is" : "s are"} waiting on this device (page ${page + 1} of ${pageCount}). Choose one to see what happened and decide what to do. Nothing changes until you pick an action.`,
+            items,
+            { title: "Review Held Media", icon: "🛟" },
+          );
+          assertReviewTeam();
+          if (id && typeof id === "object") page = id.page;
+        } while (id && typeof id === "object");
+        if (id === null) return;
+        assertReviewTeam();
+        const selected = jobs.find((job) => job.id === id);
+        if (!selected) throw new Error("The selected file is no longer available. Review held media again.");
+        const readSelected = async () => {
+          const current = await window.mediaUploadOutbox.get(id, { includeBlob: true });
+          assertReviewTeam();
+          if (!selected.generation || !current || current.state !== selected.state || current.kind !== selected.kind
+            || current.target !== selected.target || current.generation !== selected.generation
+            || !(current.blob instanceof Blob) || !current.blob.size) {
+            throw new Error("The held file changed or is unavailable. Nothing was changed; review it again.");
+          }
+          return current;
+        };
+        const current = await readSelected();
+        const verified = isVerified(current);
+        const extension = {
+          "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp",
+          "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
+        }[current.blob.type] || "bin";
+        const url = URL.createObjectURL(current.blob);
+        let downloadStarted = false;
+        let action = "cancel";
+        try {
+          const safeUrl = escapeAttr(url);
+          const preview = current.kind === "diagram" && ["image/png", "image/jpeg", "image/webp"].includes(current.blob.type)
+            ? `<img src="${safeUrl}" alt="Pending diagram for review">`
+            : current.kind === "clip" && ["video/mp4", "video/webm", "video/quicktime"].includes(current.blob.type)
+              ? `<video controls playsinline preload="metadata" src="${safeUrl}"></video>`
+              : "";
+          const recordedSeason = current.originEvidence?.seasonId === undefined ? "Unknown"
+            : current.originEvidence.seasonId === null ? "Pre-season" : current.originEvidence.seasonId;
+          const details = [
+            current.label ? `Label: ${escapeHtml(current.label)}` : "",
+            `What happened: ${escapeHtml(current.lastError || "This file is waiting to upload.")}`,
+            `Recorded target: ${escapeHtml(current.target)}`,
+            `Recorded season: ${escapeHtml(recordedSeason)}`,
+          ].filter(Boolean).join("\n");
+          const guidance = verified
+            ? "Try uploading again publishes this file for players (a newer team copy is replaced only if the server accepts it). Remove deletes it from this device for good. Download keeps a copy first; store it securely, it is not a complete backup."
+            : "This file's origin could not be verified, so it will not be uploaded. Download it if you want a copy (store it securely; it is not a complete backup), or remove it to clear the warning.";
+          const choices = [
+            ...(verified ? [{ label: "Try uploading again", value: "retry", icon: "☁️" }] : []),
+            { label: "Download a copy", value: "download", icon: "⬇️" },
+            { label: "Remove from this device…", value: "remove", icon: "🗑️" },
+            { label: "Keep for now", value: "cancel" },
+          ];
+          action = await showChoice(
+            `${details}\n\n${guidance}${preview ? `\n<div class="workspace-media-review-preview">${preview}</div>` : "\nThis file type cannot be previewed here."}`,
+            { title: `${kindLabel(current)} needs review`, icon: "🛟", choices },
+          ) || "cancel";
+          if (action === "download") {
+            assertReviewTeam();
+            const latest = await readSelected();
+            if (latest.blob.size !== current.blob.size || latest.blob.type !== current.blob.type) {
+              throw new Error("The held file changed or is unavailable. Nothing was downloaded; review it again.");
+            }
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = `bcoffense-held-${current.kind}-${crypto.randomUUID().slice(0, 8)}.${extension}`;
+            document.body.appendChild(link);
+            try {
+              link.click();
+              downloadStarted = true;
+            } finally { link.remove(); }
+            showToast("Download started. The file is still on this device; open Review held media again to retry or remove it.", { type: "info", duration: 7000 });
+          }
+        } finally {
+          if (downloadStarted) setTimeout(() => URL.revokeObjectURL(url), 1000);
+          else URL.revokeObjectURL(url);
+        }
+
+        if (action === "retry") {
+          assertReviewTeam();
+          await readSelected();
+          await window.mediaUploadOutbox.retryNow({ includeBlocked: true, ids: [current.id] });
+          const flush = current.kind === "diagram"
+            ? window.playImages?.flushQueuedDiagramUploads
+            : window.playClips?.flushQueuedClipUploads;
+          if (typeof flush === "function") await flush.call(current.kind === "diagram" ? window.playImages : window.playClips);
+          await window.mediaUploadOutbox.refreshHealth();
+          const after = await window.mediaUploadOutbox.get(current.id);
+          handled += 1;
+          if (after && ["queued", "blocked"].includes(after.state)) {
+            await showModal(
+              after.state === "blocked"
+                ? `That upload was not accepted: ${after.lastError || "the server asked for a decision."}\n\nYour file is still safe on this device. You can download it or remove it.`
+                : "The upload is queued and will finish when the connection allows. Your file is safe on this device.",
+              { title: "Upload not finished", icon: "⚠️" },
+            );
+          } else {
+            showToast(`${kindLabel(current)} uploaded and saved for players.`, { type: "success", duration: 5000 });
+          }
+          continue;
+        }
+        if (action === "remove") {
+          assertReviewTeam();
+          const confirmed = await showConfirm(
+            `Remove this ${kindLabel(current).toLowerCase()} from this device?\n\nIt will not be uploaded and cannot be recovered unless you downloaded a copy. The play keeps working without it.`,
+            { title: "Remove held file", icon: "🗑️", confirmText: "Remove for good", cancelText: "Keep it", danger: true },
+          );
+          if (!confirmed) continue;
+          assertReviewTeam();
+          await readSelected();
+          const discard = current.kind === "diagram"
+            ? window.playImages?.discardQueuedDiagramUpload
+            : window.playClips?.discardQueuedClipUpload;
+          if (typeof discard !== "function") throw new Error("This browser needs an update before held files can be removed. Nothing was changed.");
+          const removed = await discard.call(current.kind === "diagram" ? window.playImages : window.playClips, current.id, current.generation);
+          if (!removed) throw new Error("The file changed while removing it. Nothing was removed; review it again.");
+          handled += 1;
+          showToast("Removed from this device.", { type: "success", duration: 4000 });
+          continue;
+        }
         return;
       }
-      const pageSize = 100;
-      const pageCount = Math.ceil(eligible.length / pageSize);
-      let page = 0;
-      let id;
-      do {
-        const items = eligible.slice(page * pageSize, (page + 1) * pageSize).map((job) => ({
-          value: job.id,
-          label: `${job.kind === "diagram" ? "Diagram" : "Video"}${job.label ? `: ${job.label}` : ""}`,
-          sublabel: `Target: ${job.target} · ${job.originEvidence.seasonId === null ? "Recorded pre-season" : `Recorded season: ${job.originEvidence.seasonId}`}`,
-          meta: `${job.state === "blocked" ? "Needs review" : "Waiting to upload"}${job.queuedAt ? ` · ${job.queuedAt}` : ""}`,
-        }));
-        if (page > 0) items.unshift({ value: { page: page - 1 }, label: "Previous page" });
-        if (page + 1 < pageCount) items.push({ value: { page: page + 1 }, label: "Next page" });
-        id = await showListPicker(
-          `Choose a pending file to review (page ${page + 1} of ${pageCount}). This does not publish or remove it. The recorded origin is device evidence, not proof of ownership. Older or unverified files are not shown; keep this device.`,
-          items,
-          { title: "Review Held Media", icon: "🛟" },
-        );
-        assertReviewTeam();
-        if (id && typeof id === "object") page = id.page;
-      } while (id && typeof id === "object");
-      if (id === null) return;
-      assertReviewTeam();
-      const selected = eligible.find((job) => job.id === id);
-      if (!selected) throw new Error("The selected file is no longer available. Review held media again.");
-      const readSelected = async () => {
-        const current = await window.mediaUploadOutbox.get(id, { includeBlob: true });
-        assertReviewTeam();
-        if (!selected.generation || !current || current.state !== selected.state || current.kind !== selected.kind
-          || current.target !== selected.target || current.generation !== selected.generation
-          || !window.mediaUploadOutbox.sameOriginEvidence(current.originEvidence, selected.originEvidence)
-          || !(current.blob instanceof Blob) || !current.blob.size) {
-          throw new Error("The held file changed or is unavailable. Nothing was downloaded; review it again.");
-        }
-        return current;
-      };
-      const current = await readSelected();
-      const extension = {
-        "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp",
-        "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov",
-      }[current.blob.type] || "bin";
-      const url = URL.createObjectURL(current.blob);
-      let downloadStarted = false;
-      try {
-        const safeUrl = escapeAttr(url);
-        const preview = current.kind === "diagram" && ["image/png", "image/jpeg", "image/webp"].includes(current.blob.type)
-          ? `<img src="${safeUrl}" alt="Pending diagram for review">`
-          : current.kind === "clip" && ["video/mp4", "video/webm", "video/quicktime"].includes(current.blob.type)
-            ? `<video controls playsinline preload="metadata" src="${safeUrl}"></video>`
-            : "";
-        const recordedSeason = current.originEvidence.seasonId === null
-          ? "Pre-season" : current.originEvidence.seasonId;
-        const details = [
-          current.label ? `Label: ${escapeHtml(current.label)}` : "",
-          `Recorded target: ${escapeHtml(current.target)}`,
-          `Recorded season: ${escapeHtml(recordedSeason)}`,
-          current.lastError ? `Last upload message: ${escapeHtml(current.lastError)}` : "",
-        ].filter(Boolean).join("\n");
-        const choice = await showChoice(
-          `${details}\n\nReview this file before downloading. The recorded target and season are not proof of ownership. Downloading does not publish or remove the file; a waiting upload may still retry separately. Store the copy securely; it is not a complete backup. Verify the download and keep this device.${preview ? `\n<div class="workspace-media-review-preview">${preview}</div>` : "\nThis file type cannot be previewed here."}`,
-          { title: "Download Held Media", icon: "🛟", option1: "Download file", option2: "Keep on this device" },
-        );
-        if (choice !== "option1") return;
-        assertReviewTeam();
-        const latest = await readSelected();
-        if (latest.blob.size !== current.blob.size || latest.blob.type !== current.blob.type) {
-          throw new Error("The held file changed or is unavailable. Nothing was downloaded; review it again.");
-        }
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = `bcoffense-held-${current.kind}-${crypto.randomUUID().slice(0, 8)}.${extension}`;
-        document.body.appendChild(link);
-        try {
-          link.click();
-          downloadStarted = true;
-        } finally { link.remove(); }
-      } finally {
-        if (downloadStarted) setTimeout(() => URL.revokeObjectURL(url), 1000);
-        else URL.revokeObjectURL(url);
-      }
-      showToast("Download started. Verify the file and keep this device.", { type: "info", duration: 7000 });
     } catch (err) {
       console.warn("Held media review failed:", err);
       await showModal(err?.message || "Held media could not be reviewed. Nothing was changed.", {

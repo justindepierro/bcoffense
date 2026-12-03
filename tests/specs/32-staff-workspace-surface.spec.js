@@ -244,13 +244,16 @@ test("staff can download a held same-team media file without changing the queue"
   const picker = page.getByRole("dialog", { name: "Review Held Media" });
   await expect(picker).toContainText("Our video");
   await expect(picker).not.toContainText("Other team's video");
-  await expect(picker).not.toContainText("Unknown video");
+  // An administrator also sees a file with no recorded origin, marked unverified.
+  await expect(picker).toContainText("Unknown video");
+  await expect(picker).toContainText("Origin not verified");
   await picker.getByRole("button", { name: "Video: Our video" }).click();
-  const confirm = page.getByRole("dialog", { name: "Download Held Media" });
+  const confirm = page.getByRole("dialog", { name: "Video needs review" });
   await expect(confirm).toContainText("not a complete backup");
+  await expect(confirm.getByRole("button", { name: /Try uploading again/ })).toBeVisible();
   await expect(confirm.locator("video[controls]")).toHaveCount(1);
   const downloadPromise = page.waitForEvent("download");
-  await confirm.getByRole("button", { name: "Download file" }).click();
+  await confirm.getByRole("button", { name: /Download a copy/ }).click();
   const download = await downloadPromise;
   expect(await readFile(await download.path(), "utf8")).toBe("Our video");
   expect(download.suggestedFilename()).toMatch(/^bcoffense-held-clip-.*\.mp4$/);
@@ -284,16 +287,55 @@ test("staff can preview a waiting diagram without changing its upload", async ({
   const picker = page.getByRole("dialog", { name: "Review Held Media" });
   await expect(picker).toContainText("Waiting to upload");
   await picker.getByRole("button", { name: "Diagram" }).click();
-  const preview = page.getByRole("dialog", { name: "Download Held Media" });
+  const preview = page.getByRole("dialog", { name: "Diagram needs review" });
   const image = preview.locator("img[alt='Pending diagram for review']");
   await expect(image).toBeVisible();
   await expect(preview).toContainText("play:<img src=x onerror=alert(1)>");
   await expect(preview.locator("img")).toHaveCount(1);
   await expect.poll(() => image.evaluate((img) => img.naturalWidth)).toBe(1);
-  await expect(preview).toContainText("may still retry separately");
-  await preview.getByRole("button", { name: "Keep on this device" }).click();
+  await expect(preview).toContainText("waiting to upload");
+  await preview.getByRole("button", { name: "Keep for now" }).click();
   expect(await page.evaluate(async (id) => {
     const job = await window.mediaUploadOutbox.get(id, { includeBlob: true });
     return { state: job.state, size: job.blob.size };
   }, jobId)).toEqual({ state: "queued", size: 68 });
+});
+
+test("a held media warning explains itself and a coach can clear it by removing the file", async ({ page, browserName }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "This test uses a mock local team session.");
+  test.skip(browserName === "webkit", "Simulated WebKit cannot persist fixture Blobs in IndexedDB; verify this on a physical iPad.");
+  await login(page, { role: "admin", username: "admin", password: "password" });
+  await dismissFirstUse(page);
+  const jobId = await page.evaluate(async () => {
+    const user = window.getCurrentAuthUser();
+    window.getCurrentAuthUser = () => ({ ...user, teamId: "review-team" });
+    const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+    storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, { ...settings, workspaceTeamId: "review-team" }, { skipCloudAutoPush: true });
+    const job = await window.mediaUploadOutbox.enqueue({
+      kind: "clip", target: "play:held", label: "Held clip", blob: new Blob(["held clip"], { type: "video/mp4" }),
+      originEvidence: { teamId: "review-team", seasonId: null },
+    });
+    await window.mediaUploadOutbox.markRetry(job.id, "The team copy changed", { terminal: true, generation: job.generation });
+    await window.mediaUploadOutbox.refreshHealth();
+    return job.id;
+  });
+
+  // The warning names the problem and offers the fix directly.
+  const action = page.locator("#workspaceSyncDock .workspace-sync-dock__action");
+  await expect(action).toBeVisible();
+  await expect(action).toHaveText("Review held media");
+  await expect(page.locator("#saveStatus")).toHaveAttribute("data-action", "openWorkspaceSyncDetails");
+
+  await action.click();
+  const picker = page.getByRole("dialog", { name: "Review Held Media" });
+  await picker.getByRole("button", { name: /Held clip/ }).click();
+  const review = page.getByRole("dialog", { name: "Video needs review" });
+  await expect(review).toContainText("The team copy changed");
+  await review.getByRole("button", { name: /Remove from this device/ }).click();
+  await page.getByRole("dialog", { name: "Remove held file" }).getByRole("button", { name: "Remove for good" }).click();
+
+  await expect.poll(() => page.evaluate((id) => window.mediaUploadOutbox.get(id), jobId)).toBeNull();
+  await expect(action).toBeHidden();
+  const health = await page.evaluate(() => window.mediaUploadOutbox.getHealth());
+  expect(health.pending).toBe(0);
 });

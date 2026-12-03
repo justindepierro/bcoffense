@@ -182,8 +182,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const wbAvailEl = document.getElementById("wbAvailablePlays");
   if (wbAvailEl) {
+    // In select mode a click anywhere on a row toggles it.
+    wbAvailEl.addEventListener("click", (e) => {
+      if (!wbLibrarySelectMode || e.target.closest("button, input, a")) return;
+      const item = e.target.closest("[data-play-idx]");
+      if (item) toggleWbLibraryPlaySelected(item.dataset.playIdx);
+    });
     wbAvailEl.addEventListener("dblclick", (e) => {
-      if (e.target.closest("button")) return;
+      if (wbLibrarySelectMode || e.target.closest("button")) return;
       const item = e.target.closest("[data-play-idx]");
       if (item) addPlayToNextEmpty(parseInt(item.dataset.playIdx, 10));
     });

@@ -1106,3 +1106,86 @@ async function pickPlayRelation(play, kind, options = {}) {
     if (opts.startMode === "create" && !_pbRelPicker.deferLink) startPlayRelationCreate();
   });
 }
+
+// ── Playbook indicators ──────────────────────────────────────────────────
+
+// One pass over the playbook for every play's relations, so a table render
+// does not rebuild the relation graph once per row. Keyed by play id.
+// Players and study-portal coaches must never learn the name of a play that is
+// hidden from them through a relation badge.
+function _pbRelVisibleToViewer(play) {
+  const restricted = typeof _isPlayerPlaybookViewer === "function" && _isPlayerPlaybookViewer();
+  return !restricted || typeof isPlayHiddenFromPlayers !== "function" || !isPlayHiddenFromPlayers(play);
+}
+
+function buildPlayRelationSummaries(list = _pbRelList()) {
+  const summaries = new Map();
+  const index = _pbRelIndex(list);
+  const adjacency = _pbRelAdjacency(list, index);
+  // One reverse lookup instead of a scan of the playbook per play.
+  const oppositeOwners = new Map();
+  list.forEach((play) => {
+    const target = play && play.oppositeId != null ? String(play.oppositeId).trim() : "";
+    if (target && !oppositeOwners.has(target)) oppositeOwners.set(target, play);
+  });
+  list.forEach((play) => {
+    const id = _pbRelId(play);
+    if (!id || index.get(id) !== play) return;
+    const stored = play.oppositeId ? index.get(String(play.oppositeId).trim()) : null;
+    let opposite = stored && stored !== play ? stored : oppositeOwners.get(id) || null;
+    if (opposite === play) opposite = null;
+    if (opposite && !_pbRelVisibleToViewer(opposite)) opposite = null;
+    const hasSameAs = adjacency.has(id);
+    const sameAs = hasSameAs
+      ? [..._pbRelGroupIds(adjacency, id)].filter((otherId) => otherId !== id)
+        .map((otherId) => index.get(otherId)).filter((other) => other && _pbRelVisibleToViewer(other))
+      : [];
+    if (!opposite && !sameAs.length) return;
+    summaries.set(id, { opposite, sameAs });
+  });
+  return summaries;
+}
+
+function renderPlayRelationBadge(summaries, play, idx) {
+  const summary = summaries && play ? summaries.get(_pbRelId(play)) : null;
+  if (!summary) return "";
+  const parts = [];
+  const labels = [];
+  if (summary.opposite) {
+    const label = _pbRelLabel(summary.opposite);
+    parts.push(`<span class="pb-rel-mark pb-rel-mark--opposite" aria-hidden="true">⇄</span>`);
+    labels.push(`Opposite: ${label}`);
+  }
+  if (summary.sameAs.length) {
+    parts.push(`<span class="pb-rel-mark pb-rel-mark--same" aria-hidden="true">＝${summary.sameAs.length > 1 ? summary.sameAs.length : ""}</span>`);
+    labels.push(`Same as ${summary.sameAs.length} other play${summary.sameAs.length === 1 ? "" : "s"}: ${summary.sameAs.slice(0, 3).map(_pbRelLabel).join(", ")}${summary.sameAs.length > 3 ? "…" : ""}`);
+  }
+  const text = labels.join(" · ");
+  return `<button type="button" class="pb-rel-badge" data-action="showPlayRelations" data-idx="${idx}" data-arg="${idx}" title="${escapeHtml(text)}" aria-label="${escapeHtml(`Related plays. ${text}. Open details.`)}">${parts.join("")}</button>`;
+}
+
+// Opens the plain-language list of a play's relatives, with a way into the editor.
+async function showPlayRelations(idx) {
+  const index = parseInt(idx, 10);
+  const play = Array.isArray(filteredPlays) ? filteredPlays[index] : null;
+  if (!play) return;
+  const found = getPlayRelations(play);
+  const relations = {
+    opposite: found.opposite && _pbRelVisibleToViewer(found.opposite) ? found.opposite : null,
+    sameAs: found.sameAs.filter(_pbRelVisibleToViewer),
+  };
+  const lines = [escapeHtml(_pbRelLabel(play))];
+  lines.push(relations.opposite ? `Opposite: ${escapeHtml(_pbRelLabel(relations.opposite))}` : "Opposite: none");
+  lines.push(relations.sameAs.length
+    ? `Same as:\n${relations.sameAs.map((other) => `• ${escapeHtml(_pbRelLabel(other))}`).join("\n")}`
+    : "Same as: none");
+  const canEdit = typeof openPlayEditor === "function" &&
+    (typeof isAdminUser === "function" ? isAdminUser() : false);
+  const choice = await showChoice(lines.join("\n"), {
+    title: "Related plays",
+    icon: "⇄",
+    option1: canEdit ? "Edit relations" : "OK",
+    option2: "Close",
+  });
+  if (choice === "option1" && canEdit) openPlayEditor(index);
+}

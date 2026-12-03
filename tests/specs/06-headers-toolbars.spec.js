@@ -144,7 +144,11 @@ async function seedBusyGamePlan(page) {
 async function assertAppChromeTopLayer(page) {
   const result = await page.evaluate(() => {
     const header = document.querySelector(".app-header");
-    const tabs = document.querySelector("#mainApp .tabs");
+    // On the staff iPad shell the left rail replaces the top tab bar, so the
+    // rail is the navigation surface that must stay above panel content.
+    const rail = document.getElementById("ipadRail");
+    const railVisible = Boolean(rail && getComputedStyle(rail).display !== "none" && rail.getBoundingClientRect().width > 0);
+    const tabs = railVisible ? rail : document.querySelector("#mainApp .tabs");
     const topAtCenter = (element) => {
       if (!element) return null;
       const rect = element.getBoundingClientRect();
@@ -305,7 +309,8 @@ test.describe("Header and toolbar contract", () => {
     await expect(filterModal.getByRole("button", { name: /Current Game Plan/i })).toBeVisible();
   });
 
-  test("player leaderboard keeps the tab bar fully visible", async ({ page }) => {
+  test("player leaderboard keeps the tab bar fully visible", async ({ page }, testInfo) => {
+    test.skip(/ipad/i.test(testInfo.project.name), "The iPad player shell has its own navigation, covered by the player iPad header and study-surface specs.");
     await login(page, { role: "player", username: "player" });
     await dismissFirstUse(page);
     await seedTinyPlaybook(page);

@@ -176,6 +176,45 @@ test.describe("Play relations", () => {
     expect((await relationsOf(page, "rel-deuce")).sameAs).toEqual([linked.id, "rel-trips"].sort());
   });
 
+  test("the playbook marks plays that have an opposite or belong to a same-as family", async ({ page }) => {
+    // Rip <-> Liz are opposites; Rip, Deuce share a same-as family; Trips and Rex have nothing.
+    await page.evaluate(async () => {
+      await linkPlayOpposite(plays.find((play) => play.id === "rel-rip"), plays.find((play) => play.id === "rel-liz"));
+      await linkPlaySameAs(plays.find((play) => play.id === "rel-rip"), plays.find((play) => play.id === "rel-deuce"));
+      // Reload the stored playbook through the real restore path so the table renders.
+      await restoreStoredPlaybookSession(JSON.parse(JSON.stringify(plays)));
+    });
+    // Rip: opposite and same-as markers; Liz: opposite only; Deuce: same-as only.
+    await expect(page.locator("#playbookTable tbody tr.pb-loading-row")).toHaveCount(0);
+    await expect(page.locator("#playbookTable tbody tr")).toHaveCount(5);
+    const marks = await page.evaluate(() => Array.from(document.querySelectorAll("#playbookTable tbody tr")).map((tr) => ({
+      play: tr.querySelector(".play-cell strong")?.textContent || "",
+      formation: tr.querySelector(".col-formation")?.textContent || "",
+      opposite: Boolean(tr.querySelector(".pb-rel-mark--opposite")),
+      same: Boolean(tr.querySelector(".pb-rel-mark--same")),
+    })));
+    const byFormation = (name) => marks.find((mark) => mark.formation.trim() === name);
+    expect(byFormation("Rip")).toMatchObject({ opposite: true, same: true });
+    expect(byFormation("Liz")).toMatchObject({ opposite: true, same: false });
+    expect(byFormation("Deuce Hag")).toMatchObject({ opposite: false, same: true });
+    expect(byFormation("Trips")).toMatchObject({ opposite: false, same: false });
+    expect(byFormation("Rex")).toMatchObject({ opposite: false, same: false });
+
+    // The marker explains itself and leads into the editor.
+    const ripRow = page.locator("#playbookTable tbody tr", { has: page.locator(".col-formation", { hasText: /^Rip$/ }) });
+    const badge = ripRow.locator(".pb-rel-badge");
+    await expect(badge).toHaveAttribute("title", /Opposite: Liz Inside Zone Lt.*Same as 1 other play: Deuce Hag Inside Zone Rt/);
+    await badge.click();
+    const dialog = page.locator(".custom-modal-overlay.visible .custom-modal");
+    await expect(dialog).toHaveCount(1);
+    await expect(dialog).toContainText("Opposite: Liz Inside Zone Lt");
+    await expect(dialog).toContainText("Deuce Hag Inside Zone Rt");
+    // Only administrators edit plays, so a coach gets a read-only explanation.
+    await expect(dialog.locator(".custom-modal-btn", { hasText: "Edit relations" })).toHaveCount(0);
+    await dialog.locator(".custom-modal-btn", { hasText: /^OK$/ }).click();
+    await expect(page.locator(".custom-modal-overlay.visible")).toHaveCount(0);
+  });
+
   test("cancelling the picker changes nothing and Escape closes only the picker", async ({ page }) => {
     await openEditorFor(page, "rel-rip");
     const before = await page.evaluate(() => JSON.stringify(plays));

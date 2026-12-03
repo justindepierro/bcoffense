@@ -1025,6 +1025,25 @@
     )));
   }
 
+  // A coach's explicit decision to drop a held diagram upload: removes the
+  // durable outbox job and its mirrored retry record together, so no orphan is
+  // left to keep the review warning alive.
+  function discardQueuedDiagramUpload(outboxId, generation = "") {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+      const id = String(outboxId || "");
+      if (!id || !window.mediaUploadOutbox?.remove) return false;
+      const removed = await window.mediaUploadOutbox.remove(id, {
+        generation: String(generation || ""), states: ["queued", "blocked"], assertWriterReady: assertReady,
+      });
+      assertReady();
+      if (!removed) return false;
+      _writeDiagramUploadQueue(_readDiagramUploadQueue().filter((entry) => entry.outboxId !== id));
+      await window.mediaUploadOutbox.refreshHealth();
+      assertReady();
+      return true;
+    });
+  }
+
   function _flagLegacyDiagramUploadForReview(entry, message) {
     _writeDiagramUploadQueue(_readDiagramUploadQueue().map((current) =>
       current.localSig === entry.localSig && current.identityKey === entry.identityKey &&
@@ -3376,6 +3395,7 @@
     deleteRemote,
     syncToRemote,
     flushQueuedDiagramUploads,
+    discardQueuedDiagramUpload,
     getSmartDiagramContentBounds,
     getSmartDiagramAspectCrop,
     drawSmartDiagram,

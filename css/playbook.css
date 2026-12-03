@@ -8039,3 +8039,41 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
 .pb-season-plan [hidden] {
   display: none;
 }
+
+/* Opposite / same-as markers beside a play's name */
+.pb-rel-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 20px;
+  margin-inline: var(--space-xs);
+  padding: 0 var(--space-xs);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: var(--color-bg-blue-light);
+  color: var(--color-primary);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.pb-rel-badge:hover,
+.pb-rel-badge:focus-visible {
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+}
+
+.pb-rel-mark--same {
+  letter-spacing: 0;
+}
+
+@media (pointer: coarse) {
+  .pb-rel-badge {
+    min-height: 32px;
+    min-width: 32px;
+    justify-content: center;
+  }
+}

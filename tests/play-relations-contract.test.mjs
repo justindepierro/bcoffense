@@ -217,4 +217,43 @@ const byId = (list, id) => list.find((play) => play.id === id);
   assert.match(editor, /applyPendingPlayRelations\(candidate, newPlay, _pendingPlayEditorRelations\)/, "an unsaved play's links are written atomically with the play");
 }
 
+// ── playbook indicators ───────────────────────────────────────────────────
+{
+  const list = makePlays();
+  byId(list, "rip").oppositeId = "liz";
+  byId(list, "liz").oppositeId = "rip";
+  byId(list, "rip").sameAsIds = ["deuce"];
+  const { sandbox } = createRuntime(list);
+  const summaries = sandbox.buildPlayRelationSummaries(list);
+  deepEq([...summaries.keys()].sort(), ["deuce", "liz", "rip"], "only plays with relatives get a marker");
+  assert.equal(summaries.get("rip").opposite.id, "liz");
+  deepEq(summaries.get("rip").sameAs.map((play) => play.id), ["deuce"]);
+  assert.equal(summaries.get("deuce").opposite, null);
+  assert.equal(sandbox.renderPlayRelationBadge(summaries, byId(list, "trips"), 3), "", "an unrelated play has no marker");
+  const badge = sandbox.renderPlayRelationBadge(summaries, byId(list, "rip"), 0);
+  assert.match(badge, /pb-rel-mark--opposite/);
+  assert.match(badge, /pb-rel-mark--same/);
+  assert.match(badge, /Opposite: Liz Inside Zone Lt/);
+
+  // An opposite stored on only one side is still found from the other.
+  const oneSided = makePlays();
+  byId(oneSided, "rex").oppositeId = "lex";
+  const oneSidedRuntime = createRuntime(oneSided);
+  const oneSidedSummaries = oneSidedRuntime.sandbox.buildPlayRelationSummaries(oneSided);
+  assert.equal(oneSidedSummaries.get("lex").opposite.id, "rex");
+
+  // A viewer who cannot see a play never learns its name through a relative's marker.
+  const restricted = makePlays();
+  byId(restricted, "rip").oppositeId = "liz";
+  byId(restricted, "liz").oppositeId = "rip";
+  byId(restricted, "rip").sameAsIds = ["deuce"];
+  byId(restricted, "liz").playerHidden = true;
+  const restrictedRuntime = createRuntime(restricted);
+  restrictedRuntime.sandbox._isPlayerPlaybookViewer = () => true;
+  restrictedRuntime.sandbox.isPlayHiddenFromPlayers = (play) => play.playerHidden === true;
+  const restrictedSummaries = restrictedRuntime.sandbox.buildPlayRelationSummaries(restricted);
+  assert.equal(restrictedSummaries.get("rip").opposite, null, "a hidden opposite is not revealed");
+  deepEq(restrictedSummaries.get("rip").sameAs.map((play) => play.id), ["deuce"]);
+}
+
 console.log("Play relations contract passed");

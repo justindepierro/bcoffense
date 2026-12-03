@@ -590,7 +590,7 @@ reviewRuntime.window = {
 };
 reviewRuntime.showListPicker = async (_message, items) => { offered = items; return "job-a"; };
 onChoice = () => {};
-choice = "option1";
+choice = "download";
 const openHeldMedia = vm.runInContext("reviewHeldLocalMedia", reviewRuntime);
 await openHeldMedia();
 assert.deepEqual(offered.map((item) => item.value), ["job-a"], "foreign and unknown-origin jobs are not exposed");
@@ -632,6 +632,62 @@ onChoice = () => {};
 await openHeldMedia();
 assert.equal(clicks, 4, "a foreign device workspace cannot be reviewed");
 assert.match(messages.at(-1), /different or unverified/);
+
+// A held file can be retried, or removed after a second confirmation; both act on that one file only.
+{
+  activeContext = { teamId: "team-a", role: "coach", user: { role: "coach" } };
+  settings = { workspaceTeamId: "team-a" };
+  const calls = { retry: [], flush: 0, discard: [], refresh: 0 };
+  let listed = 1;
+  let gets = 0;
+  reviewRuntime.window = {
+    mediaUploadOutbox: {
+      async list() { listed += 1; return listed === 2 ? [heldJob] : []; },
+      async get() { gets += 1; return gets <= 2 ? heldJob : null; },
+      sameOriginEvidence: reviewRuntime.window.mediaUploadOutbox.sameOriginEvidence,
+      async retryNow(options) { calls.retry.push(options); },
+      async refreshHealth() { calls.refresh += 1; },
+    },
+    playClips: {
+      async flushQueuedClipUploads() { calls.flush += 1; },
+      async discardQueuedClipUpload(id, generation) { calls.discard.push([id, generation]); return true; },
+    },
+  };
+  reviewRuntime.showListPicker = async () => "job-a";
+  choice = "retry";
+  await openHeldMedia();
+  assert.equal(JSON.stringify(calls.retry), JSON.stringify([{ includeBlocked: true, ids: ["job-a"] }]),
+    "retry requeues only the chosen file, never every blocked upload");
+  assert.equal(calls.flush, 1, "the owning uploader runs right away");
+  assert.match(messages.at(-1), /uploaded and saved for players/);
+
+  let confirmAnswer = false;
+  reviewRuntime.showConfirm = async (message) => { messages.push(message); return confirmAnswer; };
+  listed = 1; gets = 0;
+  choice = "remove";
+  await openHeldMedia();
+  assert.equal(calls.discard.length, 0, "declining the confirmation keeps the file");
+  confirmAnswer = true;
+  listed = 1; gets = 0;
+  await openHeldMedia();
+  assert.equal(JSON.stringify(calls.discard), JSON.stringify([["job-a", "generation-a"]]),
+    "removal is tied to the file's generation so a replaced file is never deleted");
+  assert.match(messages.at(-1), /Removed from this device/);
+
+  // An administrator also sees files with no recorded origin, but cannot retry them.
+  reviewRuntime.isAdminUser = () => true;
+  let offeredValues = [];
+  reviewRuntime.window.mediaUploadOutbox.list = async () => [
+    heldJob,
+    { ...heldJob, id: "foreign", originEvidence: { teamId: "team-b", seasonId: null } },
+    { ...heldJob, id: "unknown", originEvidence: null },
+  ];
+  reviewRuntime.showListPicker = async (_message, items) => { offeredValues = items.map((item) => item.value); return null; };
+  await openHeldMedia();
+  assert.equal(JSON.stringify(offeredValues), JSON.stringify(["job-a", "unknown"]),
+    "admins see unverified files; another team's files stay hidden");
+  delete reviewRuntime.isAdminUser;
+}
 
 let persisted = 0;
 let scheduled = 0;

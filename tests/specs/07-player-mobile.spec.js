@@ -1984,7 +1984,7 @@ test.describe("Player mobile experience", () => {
       { name: "Marco", totalPoints: 0 },
     ]);
 
-    await goToTab(page, "quizsetup");
+    await goToTab(page, "quiz");
     const awardHistory = page.locator("#coachQuizSetupPage .coach-quiz-award-history-panel");
     await expect(awardHistory).toContainText("Pending approval");
     await expect(awardHistory.getByRole("button", { name: /Approve Question reward for Lucas/i })).toBeVisible();
@@ -2101,7 +2101,7 @@ test.describe("Player mobile experience", () => {
     await expect(page.getByRole("dialog", { name: /Stage Discussion Reward/i })).toBeVisible();
     await page.getByRole("button", { name: /^Stage$/i }).click();
 
-    await goToTab(page, "quizsetup");
+    await goToTab(page, "quiz");
     const awardHistory = page.locator("#coachQuizSetupPage .coach-quiz-award-history-panel");
     await awardHistory.getByRole("button", { name: /Approve Question reward for Lucas/i }).click();
     await expect(page.getByRole("dialog", { name: /Approve Reward/i })).toBeVisible();
@@ -2252,7 +2252,7 @@ test.describe("Player mobile experience", () => {
     await login(page, { role: "admin", username: "admin" });
     await dismissFirstUse(page);
 
-    await goToTab(page, "quizsetup");
+    await goToTab(page, "quiz");
     const setup = page.locator("#coachQuizSetupPage");
     await expect(setup).toContainText("Quiz settings");
     await setup.locator("#coachQuizWeeklyGoal").fill("1200");
@@ -2394,7 +2394,7 @@ test.describe("Player mobile experience", () => {
       });
     });
 
-    await goToTab(page, "quizsetup");
+    await goToTab(page, "quiz");
     const setup = page.locator("#coachQuizSetupPage");
     const friday = setup.locator(".coach-quiz-source-card").filter({ hasText: "Friday Quiz" });
     const hidden = setup.locator(".coach-quiz-source-card").filter({ hasText: "Hidden Quiz" });
@@ -2475,7 +2475,7 @@ test.describe("Player mobile experience", () => {
       if (typeof invalidateFilterCache === "function") invalidateFilterCache();
     });
 
-    await goToTab(page, "quizsetup");
+    await goToTab(page, "quiz");
     const setup = page.locator("#coachQuizSetupPage");
     const sourceCard = setup.locator(".coach-quiz-source-card").filter({ hasText: "Repair Thin Script" });
     await expect(sourceCard).toContainText("Thin");
@@ -2632,7 +2632,7 @@ test.describe("Player mobile experience", () => {
       ]);
     });
 
-    await goToTab(page, "quizsetup");
+    await goToTab(page, "quiz");
     const setup = page.locator("#coachQuizSetupPage");
     await expect(setup).toContainText("Leaderboard review");
     await expect(setup).toContainText("Week ");
