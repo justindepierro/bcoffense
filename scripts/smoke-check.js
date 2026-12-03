@@ -971,7 +971,7 @@ function checkWristbandTypography() {
   if (!/font-weight:\s*500/.test(cellPlay)) {
     fail("wristband play calls still use blanket bold typography");
   }
-  if (!/font-size:\s*var\(--font-size-xs\)/.test(cellPlay)) {
+  if (!/font-size:\s*(?:calc\()?var\(--font-size-xs\)/.test(cellPlay)) {
     fail("wristband play calls do not use the larger readable screen size");
   }
   if (!/\.wristband-play-name\s*\{[\s\S]*?font-weight:\s*600/.test(css)) {
@@ -3391,8 +3391,8 @@ function checkWristbandWorkspaceContracts() {
   }
   if (
     !/wb-print-preview-classic-card \.wristband-cell/.test(css) ||
-    !/font-size:\s*6\.2pt/.test(css) ||
-    !/\.wristband-print \.wristband-cell[\s\S]*?font-size:\s*6\.2pt/.test(printCss)
+    !/font-size:\s*(?:calc\()?6\.2pt/.test(css) ||
+    !/\.wristband-print \.wristband-cell[\s\S]*?font-size:\s*(?:calc\()?6\.2pt/.test(printCss)
   ) {
     fail("classic wristband preview and print typography are not kept compact and consistent");
   }
