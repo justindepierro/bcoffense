@@ -1184,8 +1184,9 @@ body.app-ready:not(.is-mobile-screen)
   position: relative;
 }
 .wristband-grid {
+  --wb-num-col: 24px;
   display: grid;
-  grid-template-columns: 32px 1fr 32px 1fr;
+  grid-template-columns: var(--wb-num-col) 1fr var(--wb-num-col) 1fr;
   width: 100%;
   height: 100%;
 }
@@ -1236,7 +1237,7 @@ body.app-ready:not(.is-mobile-screen)
   width: 10in;
 }
 .wristband-grid.wb-columns-3 {
-  grid-template-columns: repeat(3, 32px 1fr);
+  grid-template-columns: repeat(3, var(--wb-num-col) 1fr);
 }
 .wristband-cell {
   border: 1px solid var(--color-text);
@@ -1272,6 +1273,8 @@ body.app-ready:not(.is-mobile-screen)
 .wristband-cell.num-cell {
   text-align: center;
   justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
   font-weight: bold;
   font-size: var(--font-size-xs);
   cursor: default;
