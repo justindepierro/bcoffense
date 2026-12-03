@@ -1228,6 +1228,7 @@ refactor: Code restructuring, no behavior change
 - `wristband-library.js` owns available-play filtering, search state, counts, and stats.
   It also owns library bulk selection (`wbLibrarySelectMode`, `wbLibrarySelected`, `selectAllWbLibraryPlays`, `addSelectedWbLibraryPlays`); select-all uses `getWristbandLibraryMatches()`, the full filtered list.
 - Wristband cell numbers come only from `formatWristbandCellNumber` (utils.js) via `getWristbandCellNumber` (live state) or `getWristbandRecordCellNumber` (a saved record); never recompute `cardIdx * cells + WRISTBAND_OFFSET`. `numberStyle` is "letters" (A11, B11, restarting per card, only when there are several cards) or "continuous"; records without the field stay continuous.
+- Wristband text size is `fontAdjust` (0 to -2 pt, saved with the wristband) exposed as the `--wb-font-adjust` variable on `<html>`; classic cell, number and print font sizes are `calc(<base> + var(--wb-font-adjust, 0pt))`, so new classic print sizes must follow that pattern.
 - `wristband-render.js` owns card rendering, color controls (card fill and per-column tints via `card.columnColors`, resolved by `getCellBgColor`), clear, and auto-fill.
 - `wristband-cards.js` owns card tabs, duplicate/remove/rename, and active card switching.
 - `wristband-export.js` owns print and CSV export.

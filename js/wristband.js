@@ -23,6 +23,15 @@ let wbClassicColumns = 2;
 // A new wristband letters its cards (A11, B11...); records saved before this
 // setting existed keep their original continuous numbers.
 let wbNumberStyle = "letters";
+// Cell text size adjustment in points (0 = default). Smaller text lets long
+// calls fit a card; it applies to the editor, the preview and printing.
+const WB_FONT_ADJUST_OPTIONS = Object.freeze([0, -0.5, -1, -1.5, -2]);
+let wbFontAdjust = 0;
+
+function normalizeWristbandFontAdjust(value) {
+  const number = Number(value);
+  return WB_FONT_ADJUST_OPTIONS.includes(number) ? number : 0;
+}
 const WB_CLASSIC_COLUMN_OPTIONS = Object.freeze([2, 3]);
 
 function normalizeWristbandColumns(value) {
@@ -1430,6 +1439,7 @@ function getWristbandState() {
     wristbandType,
     wristbandColumns: normalizeWristbandColumns(wbClassicColumns),
     numberStyle: normalizeWristbandNumberStyle(wbNumberStyle),
+    fontAdjust: normalizeWristbandFontAdjust(wbFontAdjust),
     cards: safeDeepClone(wristbandCards),
     customizations: safeDeepClone(cellCustomizations),
     currentCardIndex: currentCardIndex,
@@ -1697,6 +1707,7 @@ function undoWristband() {
     wbPlayerCardMode = wristbandType === "player";
     wbClassicColumns = normalizeWristbandColumns(previousState.wristbandColumns ?? wbClassicColumns);
     wbNumberStyle = normalizeWristbandNumberStyle(previousState.numberStyle ?? wbNumberStyle);
+    wbFontAdjust = normalizeWristbandFontAdjust(previousState.fontAdjust ?? wbFontAdjust);
     wristbandCards = previousState.cards;
     cellCustomizations = previousState.customizations;
     currentCardIndex = previousState.currentCardIndex;
@@ -1720,6 +1731,7 @@ function redoWristband() {
     wbPlayerCardMode = wristbandType === "player";
     wbClassicColumns = normalizeWristbandColumns(futureState.wristbandColumns ?? wbClassicColumns);
     wbNumberStyle = normalizeWristbandNumberStyle(futureState.numberStyle ?? wbNumberStyle);
+    wbFontAdjust = normalizeWristbandFontAdjust(futureState.fontAdjust ?? wbFontAdjust);
     wristbandCards = futureState.cards;
     cellCustomizations = futureState.customizations;
     currentCardIndex = futureState.currentCardIndex;

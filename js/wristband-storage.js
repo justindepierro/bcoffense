@@ -70,6 +70,7 @@ function hydrateWristbandState(source, opts = {}) {
     wbPlayerCardMode = wristbandType === "player";
     wbClassicColumns = getWristbandRecordColumns(source);
     wbNumberStyle = normalizeWristbandNumberStyle(source.numberStyle);
+    wbFontAdjust = normalizeWristbandFontAdjust(source.fontAdjust);
   }
   wristbandHeaderColor = source?.headerColor || "transparent";
 
@@ -138,6 +139,7 @@ function buildWristbandSaveRecord(title, opts = {}) {
     wristbandType: wristbandType || "classic",
     wristbandColumns: normalizeWristbandColumns(wbClassicColumns),
     numberStyle: normalizeWristbandNumberStyle(wbNumberStyle),
+    fontAdjust: normalizeWristbandFontAdjust(wbFontAdjust),
     headerColor: wristbandHeaderColor,
     cards: clone(wristbandCards),
     cellStyles: clone(cellCustomizations),
@@ -595,6 +597,7 @@ function normalizeWristbandTemplateRecord(record, index = 0) {
     wristbandType: normalizedType,
     wristbandColumns: getWristbandRecordColumns({ ...source, cards, wristbandType: normalizedType }),
     numberStyle: normalizeWristbandNumberStyle(source.numberStyle),
+    fontAdjust: normalizeWristbandFontAdjust(source.fontAdjust),
     includePlays,
     cardCount: Number(source.cardCount || cards.length) || cards.length,
     playCount: includePlays
@@ -665,6 +668,7 @@ function _buildWristbandTemplate(name, group, includePlays) {
     wristbandType: templateType,
     wristbandColumns: normalizeWristbandColumns(wbClassicColumns),
     numberStyle: normalizeWristbandNumberStyle(wbNumberStyle),
+    fontAdjust: normalizeWristbandFontAdjust(wbFontAdjust),
     includePlays: Boolean(includePlays),
     cardCount: cards.length,
     playCount: includePlays

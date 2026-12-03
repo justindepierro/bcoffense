@@ -111,6 +111,7 @@ function showWbTypeChoice() {
   }
   resetActiveWristbandIdentity();
   wbNumberStyle = "letters";
+  wbFontAdjust = 0;
   wristbandType = "";
   // Deactivate player mode if it was on
   if (wbPlayerCardMode) {

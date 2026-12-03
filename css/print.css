@@ -153,7 +153,7 @@
   .wristband-print .wristband-cell {
     min-width: 0 !important;
     font-family: var(--font-sans) !important;
-    font-size: 6.2pt !important;
+    font-size: calc(6.2pt + var(--wb-font-adjust, 0pt)) !important;
     line-height: 1 !important;
     padding: 0 0.025in !important;
     border: 0.25pt solid var(--wristband-print-grid) !important;
@@ -163,7 +163,7 @@
     overflow: hidden !important;
   }
   .wristband-print .wristband-cell.num-cell {
-    font-size: 6.2pt !important;
+    font-size: calc(6.2pt + var(--wb-font-adjust, 0pt)) !important;
     font-weight: 800 !important;
     padding: 0 !important;
     justify-content: center !important;
@@ -171,7 +171,7 @@
   .wristband-print .cell-play {
     min-width: 0 !important;
     max-width: 100% !important;
-    font-size: 6.2pt !important;
+    font-size: calc(6.2pt + var(--wb-font-adjust, 0pt)) !important;
     line-height: 1 !important;
     gap: 0.01in !important;
     white-space: nowrap !important;
@@ -186,14 +186,14 @@
     grid-template-columns: 0.22in minmax(0, 1fr) 0.22in minmax(0, 1fr) !important;
   }
   body[data-wb-print-size="flag"] .wristband-print .wristband-cell {
-    font-size: 6pt !important;
+    font-size: calc(6pt + var(--wb-font-adjust, 0pt)) !important;
     padding: 0 0.022in !important;
   }
   body[data-wb-print-size="flag"] .wristband-print .wristband-cell.num-cell {
-    font-size: 5.8pt !important;
+    font-size: calc(5.8pt + var(--wb-font-adjust, 0pt)) !important;
   }
   body[data-wb-print-size="flag"] .wristband-print .cell-play {
-    font-size: 6pt !important;
+    font-size: calc(6pt + var(--wb-font-adjust, 0pt)) !important;
     gap: 0.01in !important;
   }
   /* 6 x 4 in index card: roomier rows allow larger text. */
@@ -211,7 +211,7 @@
   body[data-wb-print-size="indexCardDirect"] .wristband-print .wristband-cell,
   body[data-wb-print-size="indexCardDirect"] .wristband-print .wristband-cell.num-cell,
   body[data-wb-print-size="indexCardDirect"] .wristband-print .cell-play {
-    font-size: 7pt !important;
+    font-size: calc(7pt + var(--wb-font-adjust, 0pt)) !important;
   }
   /* Printing straight onto 6 x 4 card stock: one card fills each page. */
   body[data-wb-print-size="indexCardDirect"] #wristbandPrintCards.wristband-print-sheets,

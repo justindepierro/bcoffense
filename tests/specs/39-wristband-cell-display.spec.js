@@ -372,6 +372,40 @@ test.describe("Wristband cell display", () => {
     expect(result.gamePlan).toBe("B11");
   });
 
+  test("text size can be reduced on the card, in print, and is saved with the wristband", async ({ page }) => {
+    await page.emulateMedia({ media: "print" });
+    const result = await page.evaluate(() => {
+      const data = Array.from({ length: 60 }, (_, i) => ({ id: `fs-${i}`, type: "Pass", play: `Play ${i}` }));
+      wristbandCards = [{ id: "fs", name: "Size", data }];
+      currentCardIndex = 0;
+      cellCustomizations = {};
+      startClassicWristband(3);
+      wristbandCards[0].data = data;
+      renderWristbandGrid();
+      const px = (selector, root = document) => parseFloat(getComputedStyle(root.querySelector(selector)).fontSize);
+      const before = { screen: px("#wristbandGrid .cell-play"), };
+      setWristbandFontAdjust("-1");
+      const after = { screen: px("#wristbandGrid .cell-play"), select: document.getElementById("wbFontAdjustSelect").value };
+      window.print = () => {};
+      _executeClassicWristbandPrint([0], "one-per-page", "indexCard");
+      const printed = px("#wristbandPrintCards .wristband-cell:not(.num-cell)");
+      const record = buildWristbandSaveRecord("sized");
+      const legacy = { ...record }; delete legacy.fontAdjust;
+      hydrateWristbandState(legacy);
+      const afterLegacy = wbFontAdjust;
+      hydrateWristbandState(record);
+      return { before, after, printed, saved: record.fontAdjust, afterLegacy, restored: wbFontAdjust, invalid: normalizeWristbandFontAdjust("9") };
+    });
+    // −1pt is about 1.33px smaller on screen; the printed index card is 7pt − 1pt = 6pt = 8px.
+    expect(result.before.screen - result.after.screen).toBeCloseTo(1.33, 1);
+    expect(result.after.select).toBe("-1");
+    expect(result.printed).toBeCloseTo(8, 1);
+    expect(result.saved).toBe(-1);
+    expect(result.afterLegacy, "wristbands saved before this setting keep the default size").toBe(0);
+    expect(result.restored).toBe(-1);
+    expect(result.invalid).toBe(0);
+  });
+
   test("opposite and same-as buttons on a cell place the chosen play in the next empty cell", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "chromium-desktop", "The hover buttons are a fine-pointer affordance; touch uses the cell menu.");
     await page.evaluate(async () => {

@@ -103,6 +103,18 @@ function setWristbandNumberStyle(style) {
 function updateWristbandNumberStyleControl() {
   const select = document.getElementById("wbNumberStyleSelect");
   if (select) select.value = normalizeWristbandNumberStyle(wbNumberStyle);
+  // Keep the text-size variable and its control in step with the card on every render.
+  const adjust = normalizeWristbandFontAdjust(wbFontAdjust);
+  document.documentElement.style.setProperty("--wb-font-adjust", `${adjust}pt`);
+  const sizeSelect = document.getElementById("wbFontAdjustSelect");
+  if (sizeSelect) sizeSelect.value = String(adjust);
+}
+
+function setWristbandFontAdjust(value) {
+  wbFontAdjust = normalizeWristbandFontAdjust(value);
+  markWristbandDirty();
+  scheduleWristbandAutosave();
+  renderWristbandGrid();
 }
 
 function updateWristbandColumnColorPicker() {
