@@ -1,6 +1,6 @@
 # BCOffense Active Roadmap
 
-Last updated: 2026-11-29
+Last updated: 2026-12-03
 
 This is the active queue only. Completed planning tracks have been removed;
 their durable implementation contracts live in `ARCHITECTURE.md`, `AGENTS.md`,
@@ -54,6 +54,44 @@ and the code/tests they produced.
     clean, and no season, transition, or reviewed-media copy row was created.
 - [ ] Record the pilot’s issues here only if they block the core coach-to-player
   path. Everything else belongs in a later product pass.
+
+## Shipped 2026-12-02 (SW v1904–v1939)
+
+- [x] Playbook: selection, refresh view, collections, and transfers preserved.
+- [x] Call Sheet: formatting and view controls, opposing-hash alignment and
+  sorting, display choices on refresh, cell-note drafts, category targets and
+  identity/orientation, print preview matching print, indented print wrapping,
+  and failed-write capture for review.
+- [x] Index Cards: saves, manual printing, family formatting, reordering,
+  automatic custom-bucket links, print-capacity measurement, and calls kept
+  after a playbook refresh.
+- [x] Wristband line calls proportional in print; script/wristband and call
+  sheet integration handoffs protected; iPad touch coverage for the script
+  library.
+
+## Recovery and sync safety
+
+- [x] Stop the system holding a coach's own work for review (2026-12-03).
+  Root cause: every successful publish moved the team head to a revision this
+  device wrote, but edits queued during the publish kept the old journal base,
+  so the next automatic publish saw a "changed" team version and held the work.
+  "Resolve review hold" then cleared the flag without moving the base, so the
+  same check re-held it immediately (the orange warning never went away).
+  - The journal base now advances after each commit and when the head equals the
+    revision this device last synced.
+  - A hold is released automatically, without coach input, when the team head is
+    unchanged since the last sync, or when every pending area already matches
+    the team copy. Real divergence still waits for a coach.
+  - "Resolve review hold" now rebases onto the current team version and the
+    dialog and warning use plain language. Re-checks run quietly once a minute.
+- [ ] Real divergence (another device changed the same area): replace the
+  hold with a per-area comparison so a coach can keep mine / keep team's /
+  merge in one step, instead of a download-and-resolve workflow.
+- [ ] Decide on `wip/index-card-recovery-pilot` (v2 recovery journal and
+  Index Card cloud recovery, currently paused in production): finish or retire
+  it, then delete the superseded local recovery branches and the old stash.
+- [ ] Add a visible "what is held and why" line to the save status dock so a
+  hold is never an unexplained orange banner.
 
 ## Active product work
 

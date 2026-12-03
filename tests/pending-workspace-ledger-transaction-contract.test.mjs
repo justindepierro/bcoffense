@@ -664,6 +664,8 @@ const pause = vm.runInContext(`
   let cloudAutoPushSeasonConflict = true, cloudAutoPushRetryCount = 1, cloudAutoPushServerUnavailableUntil = 0;
   let cloudAutoPushSuppress = false, cloudAutoPushFirstQueuedAt = 0, cloudAutoPushCriticalTimer = null;
   let cloudAutoPushContext = null, cloudAutoPushFlushPromise = null, cloudAutoPushFlushContext = null;
+  let cloudAutoPushTimer = null, cloudAutoPushHoldCheckedAt = Date.now();
+  const WORKSPACE_HOLD_RECHECK_MS = 60000;
   const cloudAutoPushDirtyKeys = new Set();
   ${section("  function renderCloudSyncStatus()", "  function scheduleCloudAutoPushTimer(")}
   ${section("  function queueCloudAutoPush(", "  async function flushCloudAutoPushInternal(")}
@@ -672,17 +674,18 @@ const pause = vm.runInContext(`
 `, pauseRuntime);
 assert.equal(pause.queueCloudAutoPush("playbook"), true);
 assert.equal(persisted, 1, "new edits are still journaled while a season conflict is paused");
-assert.equal(scheduled, 0, "new edits do not schedule repeated conflict requests");
+assert.equal(scheduled, 1, "a held workspace schedules one quiet recheck, never a publish");
 assert.equal(queued, 0, "the blocked job remains an error rather than becoming queued");
 assert.equal(status.textContent, "Workspace conflict — local work needs review.");
 assert.equal(states.at(-1)[1], "error", "the dock does not claim an automatic retry");
 assert.equal(pause.requestImmediateTeamPublish(), false);
 assert.equal(persisted, 2);
 assert.equal(await pause.flushCloudAutoPush(), false);
-assert.equal(scheduled, 0, "critical saves and flushes do not bypass the conflict pause");
+assert.equal(queued, 0, "critical saves and flushes do not bypass the conflict pause");
+const scheduledWhileHeld = scheduled;
 pause.resume();
 assert.equal(pause.queueCloudAutoPush("playbook"), true);
-assert.equal(scheduled, 1, "normal scheduling still works after the conflict is cleared");
+assert.equal(scheduled, scheduledWhileHeld + 1, "normal scheduling still works after the conflict is cleared");
 
 function createPublishRaceHarness() {
   const control = {
@@ -889,6 +892,112 @@ async function waitFor(condition) {
   assert.equal(control.publishes.length, 1);
   assert.equal(control.completedPlayers, 0);
   assert.equal(control.journal.generation, 2, "the newer intent remains available for recovery");
+}
+
+function createHoldReleaseHarness({ journal, settings, remote, local }) {
+  const control = { journal, settings, remote, local, mutations: 0 };
+  const context = { teamId: "team-a" };
+  const sandbox = vm.createContext({
+    control, context, console: { warn() {}, error() {} }, JSON, Object, Array, Set, Promise, Date,
+    window: { workspaceSync: { withTeamWorkspaceWriteLock: (operation) => operation() } },
+  });
+  const api = vm.runInContext(`
+    const CANONICAL_TEAM_WORKSPACE_KEYS = new Set(["playbook", "gameWeek", "savedWristbands"]);
+    const pendingWorkspaceSyncUnjournaledErrors = new Map();
+    function assertWorkspaceAuthContext() {}
+    function getCloudSyncSettings() { return control.settings; }
+    async function waitForPendingWorkspaceSyncLedger() { return control.journal; }
+    async function fetchCanonicalWorkspace() { return control.remote; }
+    async function buildCloudBackupPayload() { return control.local; }
+    function parseBackupField(backup, key, fallback) {
+      if (!backup || backup[key] === undefined) return fallback;
+      return typeof backup[key] === "string" ? JSON.parse(backup[key]) : backup[key];
+    }
+    function checkWorkspaceSeasonForPublish(origin, remoteOrigin) {
+      if ((origin?.seasonId ?? null) !== (remoteOrigin?.seasonId ?? null)) throw new Error("season");
+    }
+    async function queuePendingWorkspaceSyncLedgerMutation(teamId, mutate) {
+      control.mutations += 1;
+      control.journal = mutate(control.journal);
+      return control.journal;
+    }
+    ${section("  function advancePendingWorkspaceSyncBase(", "  async function markPendingWorkspaceSyncAttempt(")}
+    ({ autoReleaseWorkspaceHold, advancePendingWorkspaceSyncBase })
+  `, sandbox);
+  return { api, control, context };
+}
+
+const heldJournal = () => ({
+  intentId: "a".repeat(32), generation: 229, reviewRequired: true, seasonOriginConflict: false,
+  baseRevision: "old", seasonOrigin: { teamId: "team-a", seasonId: "s1" }, keys: ["playbook", "gameWeek"],
+});
+const season = { teamId: "team-a", seasonId: "s1" };
+
+{
+  // The team head is still what this device last synced: nobody else wrote.
+  const { api, control, context } = createHoldReleaseHarness({
+    journal: heldJournal(),
+    settings: { workspaceTeamId: "team-a", lastWorkspaceRevision: "head", workspaceSeasonOrigin: season },
+    remote: { revision: "head", backup: {}, seasonOrigin: season },
+    local: {},
+  });
+  assert.equal(await api.autoReleaseWorkspaceHold(context, heldJournal(), () => {}), "released");
+  assert.equal(control.journal.reviewRequired, false);
+  assert.equal(control.journal.baseRevision, "head", "the journal is rebased so the next publish does not re-hold");
+  assert.equal(control.journal.generation, 230);
+  assert.deepEqual(control.journal.keys, ["playbook", "gameWeek"], "pending edits are never discarded");
+}
+{
+  // A publish "may have completed": every pending area already matches the team copy.
+  const { api, control, context } = createHoldReleaseHarness({
+    journal: heldJournal(),
+    settings: { workspaceTeamId: "team-a", lastWorkspaceRevision: "older", workspaceSeasonOrigin: season },
+    remote: { revision: "head", seasonOrigin: season, backup: { playbook: '[{"a":1,"b":2}]', gameWeek: { x: 1 } } },
+    local: { playbook: [{ b: 2, a: 1 }], gameWeek: '{"x":1}' },
+  });
+  assert.equal(await api.autoReleaseWorkspaceHold(context, heldJournal(), () => {}), "cleared");
+  assert.equal(control.journal, null);
+}
+{
+  // The team copy genuinely differs in a pending area: only a coach may decide.
+  const { api, control, context } = createHoldReleaseHarness({
+    journal: heldJournal(),
+    settings: { workspaceTeamId: "team-a", lastWorkspaceRevision: "older", workspaceSeasonOrigin: season },
+    remote: { revision: "head", seasonOrigin: season, backup: { playbook: "[1]", gameWeek: "{}" } },
+    local: { playbook: "[1,2]", gameWeek: "{}" },
+  });
+  assert.equal(await api.autoReleaseWorkspaceHold(context, heldJournal(), () => {}), "held");
+  assert.equal(control.mutations, 0, "a real divergence leaves the journal untouched");
+}
+{
+  // A season mismatch and recovery holds with no recorded areas are never auto-released.
+  const mismatch = createHoldReleaseHarness({
+    journal: heldJournal(),
+    settings: { workspaceTeamId: "team-a", lastWorkspaceRevision: "head", workspaceSeasonOrigin: season },
+    remote: { revision: "head", backup: {}, seasonOrigin: { teamId: "team-a", seasonId: "s2" } },
+    local: {},
+  });
+  assert.equal(await mismatch.api.autoReleaseWorkspaceHold(mismatch.context, heldJournal(), () => {}), "held");
+  const recovery = createHoldReleaseHarness({
+    journal: { ...heldJournal(), keys: [] },
+    settings: { workspaceTeamId: "team-a", lastWorkspaceRevision: "head", workspaceSeasonOrigin: season },
+    remote: { revision: "head", backup: {}, seasonOrigin: season },
+    local: {},
+  });
+  assert.equal(await recovery.api.autoReleaseWorkspaceHold(recovery.context, { ...heldJournal(), keys: [] }, () => {}), "held");
+  assert.equal(recovery.control.mutations, 0);
+}
+{
+  // Editing while a publish is in flight must not leave a base the publish itself replaced.
+  const { api, control, context } = createHoldReleaseHarness({
+    journal: { ...heldJournal(), reviewRequired: false }, settings: {}, remote: null, local: {},
+  });
+  await api.advancePendingWorkspaceSyncBase(context.teamId, "new-head");
+  assert.equal(control.journal.baseRevision, "new-head");
+  assert.equal(control.journal.generation, 229, "advancing the base never changes the journal generation");
+  control.journal = heldJournal();
+  await api.advancePendingWorkspaceSyncBase(context.teamId, "newer-head");
+  assert.equal(control.journal.baseRevision, "old", "a held journal is never silently rebased");
 }
 
 console.log("pending workspace ledger transaction contract: all assertions passed");

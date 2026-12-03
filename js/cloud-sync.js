@@ -152,7 +152,7 @@
   }
 
   function workspaceReviewRequiredError() {
-    const error = new Error("This device has team work held for review. A publish may have completed; keep this device and review its local work before publishing again.");
+    const error = new Error("Your latest edits are saved on this device but held for review because the team version changed. Nothing is lost. Tap Review local work to choose what happens next.");
     error.code = "BC_WORKSPACE_REVISION_REVIEW";
     return error;
   }
@@ -259,6 +259,9 @@
   let cloudAutoPushDeferredContext = null;
   let cloudAutoPushLastError = "";
   let cloudAutoPushSeasonConflict = false;
+  // Throttles the read-only check that releases a provably safe review hold.
+  let cloudAutoPushHoldCheckedAt = 0;
+  const WORKSPACE_HOLD_RECHECK_MS = 60 * 1000;
   let cloudAutoPushRetryCount = 0;
   let cloudAutoPushServerUnavailableUntil = 0;
   let cloudAutoPushSuppress = false;
@@ -842,6 +845,98 @@
       if (!Number.isSafeInteger(generation)) throw new Error("The pending team-sync journal generation is exhausted.");
       return { ...current, generation, reviewRequired: true, updatedAt: new Date().toISOString() };
     });
+  }
+
+  // Every successful publish moves the team head to a revision this device
+  // wrote itself. Edits that arrive while that publish is in flight stay
+  // queued under the old base, so without this the very next automatic
+  // publish compares against a revision we created and holds our own work for
+  // "review". Held journals are never rebased here.
+  function advancePendingWorkspaceSyncBase(teamId, revision) {
+    if (!revision) return Promise.resolve(null);
+    return queuePendingWorkspaceSyncLedgerMutation(teamId, (existing) => {
+      if (!existing || existing.reviewRequired || existing.seasonOriginConflict ||
+          existing.baseRevision === revision) return existing;
+      return { ...existing, baseRevision: revision };
+    });
+  }
+
+  function _cloudStableJson(value) {
+    if (Array.isArray(value)) return `[${value.map(_cloudStableJson).join(",")}]`;
+    if (value && typeof value === "object") {
+      return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${_cloudStableJson(value[key])}`).join(",")}}`;
+    }
+    return JSON.stringify(value) ?? "null";
+  }
+
+  // A review hold exists so this browser never publishes over team work it has
+  // not seen. Two situations are provably safe, so the coach should never see
+  // them: (1) the team head is still the revision this device last synced, so
+  // nobody else wrote anything; (2) every pending area already matches the
+  // team copy, so a publish that "may have completed" did complete.
+  // Returns "released", "cleared", or "held".
+  async function autoReleaseWorkspaceHold(context, intent, assertReady) {
+    if (!intent?.reviewRequired || intent.seasonOriginConflict || !intent.intentId ||
+        !intent.keys.length || pendingWorkspaceSyncUnjournaledErrors.has(context.teamId) ||
+        typeof window.workspaceSync?.withTeamWorkspaceWriteLock !== "function") return "held";
+    try {
+      return await window.workspaceSync.withTeamWorkspaceWriteLock(async () => {
+        assertReady();
+        assertWorkspaceAuthContext(context);
+        const current = await waitForPendingWorkspaceSyncLedger(context.teamId);
+        const isSame = (record) => record?.reviewRequired && !record.seasonOriginConflict &&
+          record.intentId === intent.intentId && record.generation === intent.generation;
+        if (!isSame(current)) return "held";
+        const settings = getCloudSyncSettings();
+        if (settings.workspaceTeamId !== context.teamId) return "held";
+        const remote = await fetchCanonicalWorkspace({ authContext: context, readOnly: true, requireEditor: true });
+        assertReady();
+        assertWorkspaceAuthContext(context);
+        if (!remote?.backup || !remote.revision) return "held";
+        const localOrigin = settings.workspaceSeasonOrigin?.teamId === context.teamId
+          ? settings.workspaceSeasonOrigin : null;
+        try {
+          if (current.seasonOrigin) checkWorkspaceSeasonForPublish(current.seasonOrigin, localOrigin);
+          checkWorkspaceSeasonForPublish(current.seasonOrigin, remote.seasonOrigin);
+        } catch (_seasonConflict) {
+          return "held";
+        }
+        if (settings.lastWorkspaceRevision && remote.revision === settings.lastWorkspaceRevision) {
+          const released = await queuePendingWorkspaceSyncLedgerMutation(context.teamId, (existing) => {
+            assertReady();
+            assertWorkspaceAuthContext(context);
+            if (!isSame(existing)) return existing;
+            return {
+              ...existing, baseRevision: remote.revision, reviewRequired: false,
+              generation: existing.generation + 1, updatedAt: new Date().toISOString(),
+            };
+          });
+          return released && !released.reviewRequired ? "released" : "held";
+        }
+        if (current.keys.every((key) => key !== "playImages" && CANONICAL_TEAM_WORKSPACE_KEYS.has(key))) {
+          const local = await buildCloudBackupPayload({ interactive: false });
+          assertReady();
+          assertWorkspaceAuthContext(context);
+          const alreadyPublished = current.keys.every((key) =>
+            _cloudStableJson(parseBackupField(local, key, null)) ===
+            _cloudStableJson(parseBackupField(remote.backup, key, null)));
+          if (alreadyPublished) {
+            const remaining = await queuePendingWorkspaceSyncLedgerMutation(context.teamId, (existing) => {
+              assertReady();
+              assertWorkspaceAuthContext(context);
+              return isSame(existing) ? null : existing;
+            });
+            return remaining ? "held" : "cleared";
+          }
+        }
+        return "held";
+      });
+    } catch (error) {
+      if (error?.code === "BC_TAB_LOCK_LOST" || error?.code === "BC_TAB_LOCK_BUSY" ||
+          error?.code === "BC_WORKSPACE_AUTH_CONTEXT_CHANGED") throw error;
+      console.warn("Automatic review-hold check could not finish; the hold was kept:", error);
+      return "held";
+    }
   }
 
   async function markPendingWorkspaceSyncAttempt(intent, user = null, assertReady = null) {
@@ -3115,8 +3210,17 @@
           opts.pendingWorkspaceSyncIntent ? pendingOrigin : localOrigin,
           remoteBeforePush.seasonOrigin,
         );
+        // The team head equals the revision this device last synced, so no
+        // other writer has intervened. An older journal base only means this
+        // device's own earlier publish advanced the head; that is not a
+        // conflict and must not hold the coach's work.
+        const journalIntent = opts.pendingWorkspaceSyncIntent &&
+          localRevision && remoteBeforePush.revision === localRevision &&
+          opts.pendingWorkspaceSyncIntent.baseRevision !== localRevision
+          ? { ...opts.pendingWorkspaceSyncIntent, baseRevision: localRevision }
+          : opts.pendingWorkspaceSyncIntent;
         checkWorkspaceRevisionForPublish(
-          opts.pendingWorkspaceSyncIntent, remoteBeforePush, localRevision, opts.pendingJournalUnavailable,
+          journalIntent, remoteBeforePush, localRevision, opts.pendingJournalUnavailable,
         );
       }
       if (remoteBeforePush?.backup) {
@@ -3166,6 +3270,11 @@
         workspaceSeasonOrigin: remoteBeforePush?.seasonOrigin || null,
         workspaceSeasonName: remoteBeforePush?.seasonName || "",
       });
+      try {
+        await advancePendingWorkspaceSyncBase(authContext.teamId, data.revision || knownRevision);
+      } catch (baseError) {
+        console.warn("Published workspace could not advance its pending journal base:", baseError);
+      }
       releaseCloudWorkspaceLease(workspaceLease);
       workspaceLease = null;
       if (typeof window.workspaceSync?.announceTeamWorkspacePublished === "function") {
@@ -3617,7 +3726,7 @@
           : "This device recorded a season for this work.")
         : "The season or team origin of this work is unverified or mixed.";
       const choice = await showChoice(
-        `${originText}\n${journalText}\n\nYou can download the saved team workspace and saved local drafts for later review. This does not publish or remove anything.\n\nThe file excludes unsaved screen edits, diagrams, videos, and upload queues. Keep this device and its local data until recovery is complete. Store the file securely; it contains team data. It cannot be imported as a normal backup.`,
+        `Your edits are safe on this device. They are paused because the team version changed since you started them, and this device cannot tell whether it is safe to overwrite it.\n\n${originText}\n${journalText}\n\nDownload review file: saves a copy of your work. Nothing is published or removed.\nResolve review hold: keeps YOUR edits and publishes them on top of the current team version. Only the areas listed above are replaced.\n\nThe file excludes unsaved screen edits, diagrams, videos, and upload queues. Store it securely; it contains team data and cannot be imported as a normal backup.`,
         { title: "Review Local Work", icon: "🛟", option1: "Download review file", option2: "Resolve review hold" },
       );
       if (choice !== "option1" && choice !== "option2") return;
@@ -3640,7 +3749,7 @@
           throw new Error("An edit was not durably journaled. The hold was not cleared; keep this device for recovery.");
         }
         const confirmed = await showConfirm(
-          "Resolve this local review hold only after the saved workspace has been reviewed and preserved.\n\nThis removes the hold flags, but does not discard pending edits or clear the team-sync journal. The next publish will recheck the server season and revision.",
+          "Resolve this local review hold only after the saved workspace has been reviewed and preserved.\n\nThis removes the hold flags, but does not discard pending edits or clear the team-sync journal. Your pending areas will then publish on top of the current team version, replacing the team's copy of those areas only.",
           {
             title: "Resolve Review Hold",
             icon: "🛟",
@@ -3657,6 +3766,14 @@
           assertReady();
           assertWorkspaceAuthContext(context);
           const snapshot = preview.source.pendingIntent;
+          // The hold was created because the team head moved past this
+          // journal's base. Rebase onto the head the coach just reviewed;
+          // otherwise the next publish fails the same check and re-holds.
+          const head = await fetchCanonicalWorkspace({ authContext: context, readOnly: true, requireEditor: true });
+          assertReady();
+          assertWorkspaceAuthContext(context);
+          if (!head?.revision) throw new Error("The current team version could not be read. The hold was not cleared.");
+          checkWorkspaceSeasonForPublish(snapshot.seasonOrigin, head.seasonOrigin);
           const resolved = await storageManager.mutatePendingWorkspaceSyncLedger(context.teamId, (existing) => {
             assertReady();
             if (!isWorkspaceAuthContextCurrent(context)) {
@@ -3676,6 +3793,7 @@
             return {
               ...normalized,
               generation,
+              baseRevision: head.revision,
               reviewRequired: false,
               seasonOriginConflict: false,
               updatedAt: new Date().toISOString(),
@@ -3695,7 +3813,7 @@
           cloudAutoPushLastError = "";
           renderCloudSyncStatus();
         });
-        showToast("Review hold resolved. Pending edits remain intact; the next publish will recheck the server.", {
+        showToast("Review hold resolved. Your pending edits are kept and will publish on top of the current team version.", {
           type: "success",
           duration: 7000,
         });
@@ -4295,6 +4413,7 @@
     cloudAutoPushPending = true;
     const pendingIntent = persistPendingWorkspaceSyncIntent(key, context.user);
     if (cloudAutoPushSeasonConflict) {
+      if (!cloudAutoPushTimer) scheduleCloudAutoPushTimer(WORKSPACE_HOLD_RECHECK_MS, context);
       renderCloudSyncStatus();
       return true;
     }
@@ -4388,8 +4507,13 @@
       return Promise.resolve(false);
     }
     if (cloudAutoPushSeasonConflict) {
-      renderCloudSyncStatus();
-      return Promise.resolve(false);
+      // Re-check (at most once a minute) whether the hold is provably safe to
+      // release; a still-held workspace keeps waiting without any new noise.
+      if (Date.now() - cloudAutoPushHoldCheckedAt < WORKSPACE_HOLD_RECHECK_MS) {
+        if (!cloudAutoPushTimer) scheduleCloudAutoPushTimer(WORKSPACE_HOLD_RECHECK_MS, context);
+        renderCloudSyncStatus();
+        return Promise.resolve(false);
+      }
     }
     if (
       cloudAutoPushFlushPromise &&
@@ -4423,6 +4547,25 @@
     };
     run.then(clearInFlight, clearInFlight);
     return run;
+  }
+
+  function _finishAutoClearedWorkspaceHold() {
+    cloudAutoPushSeasonConflict = false;
+    cloudAutoPushLastError = "";
+    cloudAutoPushRetryCount = 0;
+    cloudAutoPushPending = false;
+    cloudAutoPushDirtyKeys.clear();
+    cloudAutoPushFirstQueuedAt = 0;
+    _cloudCompleteJob("cloud:auto-push", { label: "Team copy already matches — nothing to publish" });
+    if (typeof window.completePlayerPublishJobs === "function") {
+      window.completePlayerPublishJobs({ label: "Team copy already matches" });
+    }
+    renderCloudSyncStatus();
+    // Local data matches the team copy for every pending area; a normal pull
+    // brings in anything else that changed while this device was held.
+    Promise.resolve(autoPullLatestCloudBackup()).catch((error) => {
+      console.warn("Refresh after releasing the review hold failed:", error);
+    });
   }
 
   async function flushCloudAutoPushInternal(context, assertReady) {
@@ -4468,10 +4611,35 @@
       cloudAutoPushTimer = null;
     }
 
-    const pendingIntentAtFlush = getResumablePendingWorkspaceSyncIntent(context.user, context);
+    let pendingIntentAtFlush = getResumablePendingWorkspaceSyncIntent(context.user, context);
     if (!pendingIntentAtFlush) {
       renderCloudSyncStatus();
       return false;
+    }
+    if (pendingIntentAtFlush.reviewRequired) {
+      const alreadyReported = cloudAutoPushSeasonConflict;
+      cloudAutoPushHoldCheckedAt = Date.now();
+      const outcome = await autoReleaseWorkspaceHold(context, pendingIntentAtFlush, assertReady);
+      assertReady();
+      if (!isCloudAutoPushContextActive(context)) return false;
+      if (outcome === "cleared") {
+        _finishAutoClearedWorkspaceHold();
+        return true;
+      }
+      if (outcome === "released") {
+        cloudAutoPushSeasonConflict = false;
+        cloudAutoPushLastError = "";
+        cloudAutoPushRetryCount = 0;
+        pendingIntentAtFlush = getResumablePendingWorkspaceSyncIntent(context.user, context);
+        if (!pendingIntentAtFlush) {
+          renderCloudSyncStatus();
+          return false;
+        }
+      } else if (alreadyReported) {
+        scheduleCloudAutoPushTimer(WORKSPACE_HOLD_RECHECK_MS, context);
+        renderCloudSyncStatus();
+        return false;
+      }
     }
     try {
       assertReady();
