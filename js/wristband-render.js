@@ -143,8 +143,8 @@ function getWristbandDisplayOptions() {
     noVowels: document.getElementById("wbRemoveVowels")?.checked || false,
     componentNoVowels: [
       document.getElementById("wbNoVowelsFormation")?.checked && "formation",
-      document.getElementById("wbNoVowelsFormation")?.checked && "form-tag-1",
-      document.getElementById("wbNoVowelsFormation")?.checked && "form-tag-2",
+      document.getElementById("wbNoVowelsFormTags")?.checked && "form-tag-1",
+      document.getElementById("wbNoVowelsFormTags")?.checked && "form-tag-2",
       document.getElementById("wbNoVowelsShift")?.checked && "shift",
       document.getElementById("wbNoVowelsMotion")?.checked && "motion",
       document.getElementById("wbNoVowelsProtection")?.checked && "protection",
@@ -152,6 +152,7 @@ function getWristbandDisplayOptions() {
       document.getElementById("wbNoVowelsPlayTags")?.checked && "play-tag-2",
     ].filter(Boolean),
     forceUppercase: document.getElementById("wbForceUppercase")?.checked || false,
+    joinLeadingNumber: document.getElementById("wbJoinLeadingNumber")?.checked || false,
     showLineCall: document.getElementById("wbShowLineCall")?.checked || false,
     lineCallOnly: document.getElementById("wbLineCallOnly")?.checked || false,
     blankPlayerRules: document.getElementById("wbBlankPlayerRules")?.checked || false,

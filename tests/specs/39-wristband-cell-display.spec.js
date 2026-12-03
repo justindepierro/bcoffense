@@ -406,6 +406,42 @@ test.describe("Wristband cell display", () => {
     expect(result.invalid).toBe(0);
   });
 
+  test("formation tags can be shortened alone and a leading number can join the formation", async ({ page }) => {
+    const result = await page.evaluate(() => {
+      const play = { id: "jn-1", type: "Pass", personnel: "11", formation: "2 Leo", formTag1: "Wide", formTag2: "Tight", play: "Gallop" };
+      const text = (options, custom = {}) => {
+        const el = document.createElement("div");
+        el.innerHTML = renderWristbandCellCall(play, custom, { showEmoji: false, ...options });
+        return el.textContent.replace(/\s+/g, " ").trim();
+      };
+      const ordered = { componentOrder: ["formation", "form-tag-1", "form-tag-2", "play"] };
+      applyWristbandDisplaySettings({ joinLeadingNumber: true, componentNoVowels: ["form-tag-1", "form-tag-2"] });
+      const fromControls = getWristbandDisplayOptions();
+      applyWristbandDisplaySettings({});
+      return {
+        plain: text({}),
+        joined: text({ joinLeadingNumber: true }),
+        tagsOnly: text({ componentNoVowels: ["form-tag-1", "form-tag-2"] }),
+        formationOnly: text({ componentNoVowels: ["formation"] }),
+        joinedOrdered: text({ joinLeadingNumber: true }, ordered),
+        tagsOrdered: text({ componentNoVowels: ["form-tag-1", "form-tag-2"] }, ordered),
+        noNumber: (() => { const el = document.createElement("div"); el.innerHTML = renderWristbandCellCall({ ...play, formation: "Leo 2" }, {}, { joinLeadingNumber: true }); return el.textContent.replace(/\s+/g, " ").trim(); })(),
+        controls: { join: fromControls.joinLeadingNumber, components: fromControls.componentNoVowels },
+        presetClears: (() => { applyWbDisplayPreset("minimal"); return getWristbandDisplayOptions().joinLeadingNumber; })(),
+      };
+    });
+    expect(result.plain).toContain("2 Leo Wide Tight");
+    expect(result.joined).toContain("2Leo Wide Tight");
+    expect(result.tagsOnly, "only the tags lose their vowels").toMatch(/2 Leo Wd Tght/);
+    expect(result.formationOnly, "shortening the formation leaves its tags alone").toMatch(/Wide Tight/);
+    expect(result.joinedOrdered).toContain("2Leo Wide Tight");
+    expect(result.tagsOrdered).toMatch(/Leo Wd Tght/);
+    expect(result.noNumber, "a number that is not at the start is left alone").toContain("Leo 2");
+    expect(result.controls.join).toBe(true);
+    expect(result.controls.components).toEqual(["form-tag-1", "form-tag-2"]);
+    expect(result.presetClears).toBe(false);
+  });
+
   test("opposite and same-as buttons on a cell place the chosen play in the next empty cell", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "chromium-desktop", "The hover buttons are a fine-pointer affordance; touch uses the cell menu.");
     await page.evaluate(async () => {

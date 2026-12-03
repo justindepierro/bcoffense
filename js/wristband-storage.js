@@ -20,11 +20,13 @@ function applyWristbandDisplaySettings(displaySettings) {
   setCheckbox("wbRedMotions", displaySettings.redMotions);
   setCheckbox("wbRemoveVowels", displaySettings.noVowels || displaySettings.removeVowels);
   setCheckbox("wbNoVowelsFormation", displaySettings.componentNoVowels?.includes("formation"));
+  setCheckbox("wbNoVowelsFormTags", displaySettings.componentNoVowels?.includes("form-tag-1"));
   setCheckbox("wbNoVowelsShift", displaySettings.componentNoVowels?.includes("shift"));
   setCheckbox("wbNoVowelsMotion", displaySettings.componentNoVowels?.includes("motion"));
   setCheckbox("wbNoVowelsProtection", displaySettings.componentNoVowels?.includes("protection"));
   setCheckbox("wbNoVowelsPlayTags", displaySettings.componentNoVowels?.includes("play-tag-1"));
   setCheckbox("wbForceUppercase", displaySettings.forceUppercase);
+  setCheckbox("wbJoinLeadingNumber", displaySettings.joinLeadingNumber);
   setCheckbox("wbShowLineCall", displaySettings.showLineCall);
   setCheckbox("wbLineCallOnly", displaySettings.lineCallOnly);
   setCheckbox("wbBlankPlayerRules", displaySettings.blankPlayerRules);

@@ -38,6 +38,11 @@ function normalizeWristbandColumns(value) {
   return Number(value) === 3 ? 3 : 2;
 }
 
+// "2 Leo" -> "2Leo": drop the space after a number that starts the formation.
+function joinWbLeadingNumber(text) {
+  return String(text ?? "").replace(/^(\d+)\s+(?=\S)/, "$1");
+}
+
 function normalizeWristbandNumberStyle(value) {
   return value === "letters" ? "letters" : "continuous";
 }
@@ -764,8 +769,9 @@ function buildWristbandCellTokens(play, custom = {}, opts = {}) {
 
   const txt = (value, tokenId = "") => {
     if (value === null || value === undefined || value === "") return "";
-    const worded = applyWbWordRules(tokenId, value, custom);
+    let worded = applyWbWordRules(tokenId, value, custom);
     if (!worded) return "";
+    if (tokenId === "formation" && opts.joinLeadingNumber) worded = joinWbLeadingNumber(worded);
     return escapeHtml(formatPlayCallText(worded, { ...textOptions, noVowels: noVowels || shortenedComponents.has(tokenId) }));
   };
 
@@ -1267,6 +1273,9 @@ function renderWristbandCellCall(play, custom = {}, opts = {}) {
       && String(displayPlay[field]).toLowerCase() === "under") return;
     displayPlay[field] = removeVowels(String(displayPlay[field]));
   });
+  if (opts.joinLeadingNumber && displayPlay.formation) {
+    displayPlay.formation = joinWbLeadingNumber(displayPlay.formation);
+  }
   if (opts.underEmoji && String(displayPlay.formTag2 || "").toLowerCase() === "under"
     && getCustomFormationTagEntries(custom).length) {
     displayPlay.under = displayPlay.under || displayPlay.formTag2;
@@ -1756,11 +1765,13 @@ function getWbDisplayOptionIds() {
     "wbRedMotions",
     "wbRemoveVowels",
     "wbNoVowelsFormation",
+    "wbNoVowelsFormTags",
     "wbNoVowelsShift",
     "wbNoVowelsMotion",
     "wbNoVowelsProtection",
     "wbNoVowelsPlayTags",
     "wbForceUppercase",
+    "wbJoinLeadingNumber",
     "wbShowLineCall",
     "wbLineCallOnly",
     "wbBlankPlayerRules",
@@ -1780,8 +1791,9 @@ const WB_DISPLAY_PRESETS = {
     wbItalicMotions: false,
     wbRedMotions: false,
     wbRemoveVowels: false,
-    wbNoVowelsFormation: false, wbNoVowelsShift: false, wbNoVowelsMotion: false, wbNoVowelsProtection: false, wbNoVowelsPlayTags: false,
+    wbNoVowelsFormation: false, wbNoVowelsFormTags: false, wbNoVowelsShift: false, wbNoVowelsMotion: false, wbNoVowelsProtection: false, wbNoVowelsPlayTags: false,
     wbForceUppercase: false,
+    wbJoinLeadingNumber: false,
     wbShowLineCall: true,
     wbLineCallOnly: false,
     wbBlankPlayerRules: false,
@@ -1798,8 +1810,9 @@ const WB_DISPLAY_PRESETS = {
     wbItalicMotions: false,
     wbRedMotions: false,
     wbRemoveVowels: false,
-    wbNoVowelsFormation: false, wbNoVowelsShift: false, wbNoVowelsMotion: false, wbNoVowelsProtection: false, wbNoVowelsPlayTags: false,
+    wbNoVowelsFormation: false, wbNoVowelsFormTags: false, wbNoVowelsShift: false, wbNoVowelsMotion: false, wbNoVowelsProtection: false, wbNoVowelsPlayTags: false,
     wbForceUppercase: false,
+    wbJoinLeadingNumber: false,
     wbShowLineCall: true,
     wbLineCallOnly: false,
     wbBlankPlayerRules: false,
@@ -1816,8 +1829,9 @@ const WB_DISPLAY_PRESETS = {
     wbItalicMotions: true,
     wbRedMotions: true,
     wbRemoveVowels: false,
-    wbNoVowelsFormation: false, wbNoVowelsShift: false, wbNoVowelsMotion: false, wbNoVowelsProtection: false, wbNoVowelsPlayTags: false,
+    wbNoVowelsFormation: false, wbNoVowelsFormTags: false, wbNoVowelsShift: false, wbNoVowelsMotion: false, wbNoVowelsProtection: false, wbNoVowelsPlayTags: false,
     wbForceUppercase: false,
+    wbJoinLeadingNumber: false,
     wbShowLineCall: true,
     wbLineCallOnly: false,
     wbBlankPlayerRules: false,
