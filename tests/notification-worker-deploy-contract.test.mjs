@@ -10,7 +10,8 @@ const [workflow, deployScript, authRunbook, packageJson] = await Promise.all([
   source("CLOUDFLARE_AUTH.md"),
   source("package.json"),
 ]);
-const testUnit = JSON.parse(packageJson).scripts?.["test:unit"] || "";
+const testUnit = JSON.parse(await source("scripts/unit-tests.json"));
+assert.match(JSON.parse(packageJson).scripts?.["test:unit"] || "", /run-parallel\.mjs .*--list=scripts\/unit-tests\.json/, "test:unit runs the listed unit tests");
 
 const verifyStart = workflow.indexOf("  verify:");
 const deployStart = workflow.indexOf("  deploy:");
@@ -58,7 +59,7 @@ assert.match(deployScript, /secret list --config "\$WORKER_CONFIG" --format json
 assert.match(deployScript, /"\$\{WRANGLER\[@\]\}" deploy --config "\$WORKER_CONFIG"/, "the script deploys only through the dedicated Worker configuration");
 assert.doesNotMatch(deployScript, /d1 migrations apply|queues create|wrangler secret put/, "the guarded Worker deployment cannot mutate migrations, queues, or secret values");
 
-assert.match(testUnit, /node tests\/notification-worker-deploy-contract\.test\.mjs/, "the guarded Worker deployment contract is part of test:unit");
+assert(testUnit.includes("tests/notification-worker-deploy-contract.test.mjs"), "the guarded Worker deployment contract is part of test:unit");
 const migrationIndex = authRunbook.indexOf("1. **Apply migration 0030**");
 const queuesIndex = authRunbook.indexOf("2. **Create the production queue and DLQ**");
 const workerIndex = authRunbook.indexOf("3. **Bootstrap the Worker and preserve its VAPID secrets**");

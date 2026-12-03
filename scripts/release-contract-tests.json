@@ -1,0 +1,20 @@
+[
+  "tests/fresh-schema-login-rate-limit.test.mjs",
+  "tests/critical-d1-schema-contract.test.mjs",
+  "tests/season-archive-route.test.mjs",
+  "tests/season-diagram-archive.test.mjs",
+  "tests/playbook-storage-transaction.test.mjs",
+  "tests/playbook-saved-options-contract.test.mjs",
+  "tests/season-playbook-import.test.mjs",
+  "tests/season-transition-transaction.test.mjs",
+  "tests/season-media-retention.test.mjs",
+  "tests/season-media-release.test.mjs",
+  "tests/season-diagram-write-fence.test.mjs",
+  "tests/season-diagram-route-fence.test.mjs",
+  "tests/season-clip-catalog.test.mjs",
+  "tests/season-clip-writer-barrier.test.mjs",
+  "tests/clip-migration-check.test.mjs",
+  "tests/admin-bootstrap-contract.test.mjs",
+  "tests/admin-bootstrap-runtime.test.mjs",
+  "tests/account-management-request-body-contract.test.mjs"
+]

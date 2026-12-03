@@ -71,7 +71,8 @@ assert.match(
 );
 assert.match(smokeLauncher, /child\.once\("close"/, "the next WebKit batch waits for Playwright's process streams to close");
 assert.match(smokeLauncher, /waitForWebKitProcessSettlement/, "the launcher gives native WebKit a bounded cleanup turn between strict batches");
-assert.match(smokeLauncher, /if \(exitCode !== 0\) break/, "a failed strict WebKit batch stops the gate instead of retrying or continuing");
+assert.match(smokeLauncher, /if \(exitCode !== 0\) failed = true/, "a failed strict WebKit batch stops further batches from starting instead of retrying or continuing");
+assert.match(smokeLauncher, /completedBatches === runs\.length/, "the WebKit smoke fails closed unless every batch ran");
 assert.match(smokeLauncher, /"--project=ipad-portrait"/, "the WebKit smoke covers iPad portrait");
 assert.match(smokeLauncher, /"--project=ipad-landscape"/, "the WebKit smoke covers iPad landscape");
 assert.match(smokeLauncher, /"--workers=1"/, "the WebKit smoke serializes shared local browser startup for stable release evidence");

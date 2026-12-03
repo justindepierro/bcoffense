@@ -176,7 +176,9 @@ assert.match(preflight, /critical-d1-schema\.mjs --sql/, "deployment preflight b
 assert.match(preflight, /d1 execute "\$DATABASE_NAME" --remote --json[\s\\]*--command "\$critical_schema_probe_sql"/, "deployment preflight sends the schema probe through D1 execute read-only mode");
 assert.match(preflight, /critical-d1-schema\.mjs --verify/, "deployment preflight verifies returned metadata before deployment");
 assert.match(preflight, /sqlite_master\/PRAGMA metadata query/, "deployment preflight documents the metadata-only boundary");
-assert.match(qualityGate, /node tests\/critical-d1-schema-contract\.test\.mjs/, "release quality gate runs the local critical-schema contract");
+const releaseContractTests = JSON.parse(await source("scripts/release-contract-tests.json"));
+assert.match(qualityGate, /--list=scripts\/release-contract-tests\.json/, "release quality gate runs the listed contract tests");
+assert(releaseContractTests.includes("tests/critical-d1-schema-contract.test.mjs"), "release quality gate runs the local critical-schema contract");
 
 db.exec(`
   PRAGMA foreign_keys = ON;

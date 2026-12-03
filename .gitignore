@@ -6,6 +6,7 @@ bcoffense-source-*.tar.gz
 .wrangler/
 .copilot-backups/
 .mobile-debug/
+.gate-artifacts/
 .stress-audit/
 .stress-*/
 tests/.env.test

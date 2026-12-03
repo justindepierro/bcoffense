@@ -14,7 +14,14 @@ import { fileURLToPath } from "node:url";
 
 const testsRoot = path.dirname(fileURLToPath(import.meta.url));
 const playwrightCli = path.join(testsRoot, "node_modules", "playwright", "cli.js");
-let activeChild = null;
+const activeChildren = new Set();
+
+// Every batch is its own Playwright process with its own server port and its
+// own artifact directory, so batches can run side by side without sharing
+// ports, test-results or report folders. BCOFFENSE_WEBKIT_CONCURRENCY bounds
+// how many run at once; the default of 1 keeps the original strict serial run.
+const ARTIFACT_ROOT = process.env.BCOFFENSE_E2E_ARTIFACT_DIR
+  || path.join(testsRoot, "..", ".gate-artifacts", "webkit-ipad");
 
 // macOS WebKit can lose document state after many unrelated app lifecycles in
 // a single browser process. Run each required spec once in a fresh, owned
@@ -48,6 +55,48 @@ const REQUIRED_SPECS = [
   "specs/36-callsheet-save-safety.spec.js",
 ];
 const SMOKE_BATCHES = REQUIRED_SPECS.map((spec) => [spec]);
+const IPAD_PROJECT_ARGS = ["--project=ipad-portrait", "--project=ipad-landscape"];
+// With concurrency, the longest spec runs as one fresh process per iPad
+// project so it is not the critical path. Every test still runs exactly once.
+const SPLIT_BY_PROJECT_SPECS = new Set(["specs/36-callsheet-save-safety.spec.js"]);
+// Launch order only (never membership): the presentation-cache regression
+// stays first, then the longest specs start before the short ones so a
+// concurrent run is not bounded by a long batch that begins last.
+const LONGEST_SPECS_FIRST = [
+  "specs/36-callsheet-save-safety.spec.js",
+  "specs/35-pending-workspace-ledger.spec.js",
+  "specs/35-playbook-key-player-roster.spec.js",
+  "specs/34-formatting-and-callsheet-switch.spec.js",
+  "specs/35-playbook-actions-concurrency.spec.js",
+];
+
+function buildSmokeRuns(concurrency) {
+  const runs = [];
+  SMOKE_BATCHES.forEach((specs, batchIndex) => {
+    const split = concurrency > 1 && specs.every((spec) => SPLIT_BY_PROJECT_SPECS.has(spec));
+    const projectSets = split
+      ? IPAD_PROJECT_ARGS.map((arg) => [arg])
+      : [IPAD_PROJECT_ARGS];
+    for (const projectArgs of projectSets) {
+      runs.push({
+        batchIndex,
+        specs,
+        projectArgs,
+        label: split ? `${projectArgs[0].slice("--project=".length)}` : "",
+      });
+    }
+  });
+  if (concurrency <= 1) return runs;
+  const rank = (run) => (run.batchIndex === 0
+    ? -1
+    : LONGEST_SPECS_FIRST.includes(run.specs[0])
+      ? LONGEST_SPECS_FIRST.indexOf(run.specs[0])
+      : LONGEST_SPECS_FIRST.length);
+  return runs
+    .map((run, order) => ({ run, order }))
+    .sort((a, b) => rank(a.run) - rank(b.run) || a.order - b.order)
+    .map(({ run }) => run);
+}
 const WEBKIT_PROCESS_SETTLE_MS = 1_000;
 
 function readRequestedPort(value) {
@@ -74,18 +123,41 @@ function findFreeLoopbackPort() {
   });
 }
 
-function runWebKitIpadSmokeBatch(port, specs, batchIndex) {
+function readConcurrency(value) {
+  if (!value) return 1;
+  const concurrency = Number(value);
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw new Error("BCOFFENSE_WEBKIT_CONCURRENCY must be a positive integer.");
+  }
+  return Math.min(concurrency, SMOKE_BATCHES.length);
+}
+
+function pipeWithPrefix(stream, target, prefix) {
+  let pending = "";
+  stream.setEncoding("utf8");
+  stream.on("data", (chunk) => {
+    pending += chunk;
+    const lines = pending.split("\n");
+    pending = lines.pop();
+    for (const line of lines) target.write(`${prefix} ${line}\n`);
+  });
+  stream.on("end", () => {
+    if (pending) target.write(`${prefix} ${pending}\n`);
+  });
+}
+
+function runWebKitIpadSmokeBatch(port, run, concurrency) {
   const baseUrl = `http://127.0.0.1:${port}`;
-  console.log(
-    `\n[webkit-ipad-smoke] Batch ${batchIndex + 1}/${SMOKE_BATCHES.length} on ${baseUrl}`,
-  );
+  const { specs, projectArgs, batchIndex } = run;
+  const name = `${batchIndex + 1}/${SMOKE_BATCHES.length}${run.label ? ` ${run.label}` : ""}`;
+  const batchLabel = `[batch ${name}]`;
+  console.log(`\n[webkit-ipad-smoke] Batch ${name} on ${baseUrl}`);
   const child = spawn(
     process.execPath,
     [
       playwrightCli,
       "test",
-      "--project=ipad-portrait",
-      "--project=ipad-landscape",
+      ...projectArgs,
       "--workers=1",
       "--retries=0",
       ...specs,
@@ -98,18 +170,26 @@ function runWebKitIpadSmokeBatch(port, specs, batchIndex) {
         BCOFFENSE_E2E_LOCAL: "1",
         BCOFFENSE_E2E_LOCAL_DIRECT_LOGIN: "1",
         BCOFFENSE_E2E_PORT: String(port),
+        BCOFFENSE_E2E_ARTIFACT_DIR: path.join(
+          ARTIFACT_ROOT,
+          `batch-${String(batchIndex + 1).padStart(2, "0")}${run.label ? `-${run.label}` : ""}`,
+        ),
       },
-      stdio: "inherit",
+      stdio: concurrency > 1 ? ["inherit", "pipe", "pipe"] : "inherit",
     },
   );
-  activeChild = child;
+  activeChildren.add(child);
+  if (concurrency > 1) {
+    pipeWithPrefix(child.stdout, process.stdout, batchLabel);
+    pipeWithPrefix(child.stderr, process.stderr, batchLabel);
+  }
 
   return new Promise((resolve, reject) => {
     child.once("error", reject);
     // `close` waits for Playwright's stdio to close after the runner exits.
     // It is a safer batch boundary than `exit` for WebKit's native teardown.
     child.once("close", (code, signal) => {
-      if (activeChild === child) activeChild = null;
+      activeChildren.delete(child);
       if (signal) {
         resolve(1);
         return;
@@ -123,8 +203,12 @@ function waitForWebKitProcessSettlement() {
   return new Promise((resolve) => setTimeout(resolve, WEBKIT_PROCESS_SETTLE_MS));
 }
 
+let interrupted = false;
 function forwardSignal(signal) {
-  if (activeChild && !activeChild.killed) activeChild.kill(signal);
+  interrupted = true;
+  for (const child of activeChildren) {
+    if (!child.killed) child.kill(signal);
+  }
 }
 
 process.once("SIGINT", () => forwardSignal("SIGINT"));
@@ -132,24 +216,55 @@ process.once("SIGTERM", () => forwardSignal("SIGTERM"));
 
 try {
   const requestedPort = readRequestedPort(process.env.BCOFFENSE_E2E_PORT);
-  let exitCode = 0;
-  for (let index = 0; index < SMOKE_BATCHES.length; index += 1) {
-    // A requested port remains useful while debugging the first batch. Every
-    // later batch gets its own port so a delayed WebKit/web-server teardown
-    // cannot attach the next strict check to stale app state.
-    const port = index === 0 && requestedPort
-      ? requestedPort
-      : await findFreeLoopbackPort();
-    exitCode = await runWebKitIpadSmokeBatch(port, SMOKE_BATCHES[index], index);
-    if (exitCode !== 0) break;
-    if (index < SMOKE_BATCHES.length - 1) {
-      // Give the previous native WebKit process one short cleanup turn before
-      // the next clean browser starts. This bounds the lifecycle race without
-      // retrying tests or extending any product-test timeout.
-      await waitForWebKitProcessSettlement();
+  const concurrency = readConcurrency(process.env.BCOFFENSE_WEBKIT_CONCURRENCY);
+  const runs = buildSmokeRuns(concurrency);
+  let nextRun = 0;
+  let failed = false;
+  let completedBatches = 0;
+  const claimedPorts = new Set();
+  const allocatePort = async () => {
+    for (;;) {
+      const port = await findFreeLoopbackPort();
+      if (!claimedPorts.has(port)) {
+        claimedPorts.add(port);
+        return port;
+      }
     }
-  }
-  process.exitCode = exitCode;
+  };
+
+  // Each slot runs batches one after another, with the same short native
+  // WebKit cleanup turn between its own consecutive batches. Slots only add
+  // concurrency; every batch still runs once, and the first failing batch
+  // stops any further batch from starting.
+  const runSlot = async () => {
+    let ranBatchInSlot = false;
+    while (!failed && !interrupted && nextRun < runs.length) {
+      const run = runs[nextRun];
+      nextRun += 1;
+      if (ranBatchInSlot) {
+        // Give the previous native WebKit process one short cleanup turn before
+        // the next clean browser starts. This bounds the lifecycle race without
+        // retrying tests or extending any product-test timeout.
+        await waitForWebKitProcessSettlement();
+      }
+      // A requested port remains useful while debugging the first batch. Every
+      // later batch gets its own port so a delayed WebKit/web-server teardown
+      // cannot attach the next strict check to stale app state.
+      const port = run.batchIndex === 0 && requestedPort
+        ? requestedPort
+        : await allocatePort();
+      const exitCode = await runWebKitIpadSmokeBatch(port, run, concurrency);
+      ranBatchInSlot = true;
+      completedBatches += 1;
+      if (exitCode !== 0) failed = true;
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, runSlot));
+  // Fail closed unless every batch ran to a passing exit.
+  process.exitCode = !failed && !interrupted && completedBatches === runs.length ? 0 : 1;
+  console.log(
+    `[webkit-ipad-smoke] ${completedBatches}/${runs.length} batches completed${failed ? " (failed)" : ""}`,
+  );
 } catch (error) {
   console.error(`Unable to start the local WebKit iPad smoke: ${error.message}`);
   process.exitCode = 1;

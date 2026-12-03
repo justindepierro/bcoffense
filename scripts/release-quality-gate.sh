@@ -6,34 +6,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 npm run audit:globals
-node tests/fresh-schema-login-rate-limit.test.mjs
-node tests/critical-d1-schema-contract.test.mjs
-node tests/season-archive-route.test.mjs
-node tests/season-diagram-archive.test.mjs
-node tests/playbook-storage-transaction.test.mjs
-node tests/playbook-saved-options-contract.test.mjs
-node tests/season-playbook-import.test.mjs
-node tests/season-transition-transaction.test.mjs
-node tests/season-media-retention.test.mjs
-node tests/season-media-release.test.mjs
-node tests/season-diagram-write-fence.test.mjs
-node tests/season-diagram-route-fence.test.mjs
-node tests/season-clip-catalog.test.mjs
-node tests/season-clip-writer-barrier.test.mjs
-node tests/clip-migration-check.test.mjs
-node tests/admin-bootstrap-contract.test.mjs
-node tests/admin-bootstrap-runtime.test.mjs
-node tests/account-management-request-body-contract.test.mjs
-npm run test:quality
-season_test_port="$(node -e '
-  const server = require("node:net").createServer();
-  server.on("error", (error) => { console.error(error); process.exitCode = 1; });
-  server.listen(0, "127.0.0.1", () => {
-    const port = server.address().port;
-    server.close(() => console.log(port));
-  });
-')"
-BASE_URL="http://127.0.0.1:$season_test_port" BCOFFENSE_E2E_PORT="$season_test_port" \
-  BCOFFENSE_E2E_LOCAL=1 node tests/node_modules/@playwright/test/cli.js test \
-  --config=tests/playwright.config.js --project=chromium-desktop --project=ipad-portrait \
-  --workers=1 --retries=0 --reporter=line tests/specs/season-release.spec.js
+# Pure-node contract tests share no ports, files or databases (in-memory
+# SQLite only), so they run concurrently. The runner fails if any test fails
+# or if the number run differs from the number listed.
+node scripts/run-parallel.mjs --label=release-contracts --list=scripts/release-contract-tests.json
+# The quality suite (smoke, unit, tablet, WebKit iPad, hydration) and the
+# season-release spec each own their loopback servers and artifact directories,
+# so they run side by side. Any failure fails the gate and stops the rest.
+node scripts/run-parallel.mjs --label=release-browser --stream --fail-fast --concurrency=2 \
+  --job="quality::npm run test:quality" \
+  --job="season-release::node scripts/run-season-release-spec.mjs"

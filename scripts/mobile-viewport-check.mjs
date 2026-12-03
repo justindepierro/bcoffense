@@ -108,7 +108,11 @@ function parseArgs(argv) {
     else if (arg === "--no-screenshots") args.screenshots = false;
     else if (arg === "--headed") args.headed = true;
     else if (arg === "--warn-only") args.warnOnly = true;
-    else if (arg.startsWith("--port=")) args.port = Number(arg.slice("--port=".length)) || args.port;
+    else if (arg.startsWith("--port=")) {
+      // Port 0 asks the OS for a free port so concurrent gate phases never collide.
+      const port = Number(arg.slice("--port=".length));
+      if (Number.isInteger(port) && port >= 0) args.port = port;
+    }
     else if (arg.startsWith("--output=")) args.outputDir = path.resolve(arg.slice("--output=".length));
     else if (arg.startsWith("--case-timeout-ms=")) {
       args.caseTimeoutMs = Number(arg.slice("--case-timeout-ms=".length)) || args.caseTimeoutMs;
@@ -131,7 +135,7 @@ Options:
   --no-screenshots                 Skip screenshot capture
   --warn-only                      Write/report failures without nonzero exit
   --url=http://127.0.0.1:4187      Use an existing server instead of starting one
-  --port=4187                      Local static server port
+  --port=4187                      Local static server port (0 = any free port)
   --output=.mobile-debug           Report/screenshot output directory
   --case-timeout-ms=${DEFAULT_CASE_TIMEOUT_MS}          Max time per role/viewport case
   --max-run-ms=${DEFAULT_MAX_RUN_MS}             Hard stop for the whole run
@@ -413,7 +417,7 @@ function serveStatic(port) {
       server.off("error", reject);
       resolve({
         server,
-        url: `http://127.0.0.1:${port}/index.html`,
+        url: `http://127.0.0.1:${server.address().port}/index.html`,
       });
     });
   });

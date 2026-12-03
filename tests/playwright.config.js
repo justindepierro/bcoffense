@@ -23,6 +23,12 @@ const { defineConfig, devices } = require("@playwright/test");
 // Load .env.test if present (never committed — put BCOFFENSE_USER/BCOFFENSE_PASS there)
 try { require("dotenv").config({ path: ".env.test" }); } catch (_) {}
 
+const path = require("node:path");
+
+// Concurrent release-gate phases each own an artifact directory so one run
+// cannot clean another run's test-results or HTML report. Unset = defaults.
+const ARTIFACT_DIR = process.env.BCOFFENSE_E2E_ARTIFACT_DIR || "";
+
 const E2E_LOCAL = process.env.BCOFFENSE_E2E_LOCAL === "1";
 const LOCAL_PORT = process.env.BCOFFENSE_E2E_PORT || "4177";
 const BASE_URL = process.env.BASE_URL || (
@@ -35,7 +41,13 @@ module.exports = defineConfig({
   expect: { timeout: 10_000 },
   fullyParallel: false,
   retries: 1,
-  reporter: [["html", { open: "never" }], ["list"]],
+  ...(ARTIFACT_DIR ? { outputDir: path.join(ARTIFACT_DIR, "test-results") } : {}),
+  reporter: [
+    ["html", ARTIFACT_DIR
+      ? { open: "never", outputFolder: path.join(ARTIFACT_DIR, "report") }
+      : { open: "never" }],
+    ["list"],
+  ],
   webServer: E2E_LOCAL
     ? {
         command: `node ../scripts/e2e-local-server.mjs --port=${LOCAL_PORT}`,

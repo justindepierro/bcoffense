@@ -1230,6 +1230,15 @@ function-logic tests, and first-load hydration. GitHub Actions runs the same
 gate on pushes and pull requests. The Playwright phone/iPad suites remain the
 required focused checks after player-shell or responsive changes.
 
+The release gate (`scripts/release-quality-gate.sh`) runs independent checks
+concurrently through `scripts/run-parallel.mjs`: the listed node contract tests
+(`scripts/unit-tests.json`, `scripts/release-contract-tests.json`) share no
+state, and the tablet, WebKit iPad, hydration, and season-release browser
+phases each own a loopback port and a `BCOFFENSE_E2E_ARTIFACT_DIR`. Add a new
+node contract test to `scripts/unit-tests.json`. The runner fails if any job
+fails, is skipped, or if the number run differs from the number listed.
+`BCOFFENSE_WEBKIT_CONCURRENCY` bounds parallel WebKit batches (default 1).
+
 The app is intentionally global-scope, so global cleanup means making the
 contract explicit—not converting it wholesale into modules. Run
 `npm run audit:globals` to verify every direct `window.X =` export is declared
