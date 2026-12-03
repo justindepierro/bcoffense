@@ -256,7 +256,7 @@ function _gpWireDnd() {
         _gpMoveBetweenBoxes(dragSource.boxId, boxId, dragSource.sig, dragSource.rawIdx);
       }
     } else if (dragPayload && Array.isArray(dragPayload.sigs)) {
-      _gpAddSigsToBox(dragPayload.sigs, boxId);
+      _gpAddSigsToBox(dragPayload.sigs, boxId, { boardWide: dragPayload.source === "library" });
     }
   }, true);
 
@@ -417,7 +417,8 @@ function _gpReorderInBox(boxId, sig, targetIdx, rawIdx) {
    Mutations
    ------------------------------------------------------------------------- */
 
-function _gpAddSigsToBox(sigs, boxId) {
+// options.boardWide: also skip plays already placed in any other box (library adds).
+function _gpAddSigsToBox(sigs, boxId, options = {}) {
   if (!Array.isArray(sigs) || sigs.length === 0 || !boxId) return;
   let added = 0;
   let skipped = 0;
@@ -425,7 +426,9 @@ function _gpAddSigsToBox(sigs, boxId) {
   const primaryDuplicates = [];
   _gpUpdateBoard((board) => {
     if (!Array.isArray(board.assignments[boxId])) board.assignments[boxId] = [];
-    const existingIdentities = new Set(board.assignments[boxId].map((p) => _gpAssignmentIdentity(p)));
+    const existingIdentities = options.boardWide
+      ? _gpAllAssignedIdentities(board)
+      : new Set(board.assignments[boxId].map((p) => _gpAssignmentIdentity(p)));
     sigs.forEach((sig) => {
       const play = _gpFindPlayBySig(sig);
       if (!play) { skipped += 1; return; }

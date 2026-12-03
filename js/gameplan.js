@@ -1144,6 +1144,14 @@ function _gpAllAssignedSigs(board) {
   return set;
 }
 
+function _gpAllAssignedIdentities(board) {
+  const set = new Set();
+  Object.values(board.assignments || {}).forEach((arr) => {
+    (arr || []).forEach((p) => set.add(_gpAssignmentIdentity(p)));
+  });
+  return set;
+}
+
 /* -------------------------------------------------------------------------
    Per-play flags (wb / jv) — stored on each assignment snapshot under
    `_gpFlags`. Excluded from `_gpPlaySignature` so toggling never breaks

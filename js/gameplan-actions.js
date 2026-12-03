@@ -353,7 +353,7 @@ async function assignSelectedToGamePlanBox() {
     { title: "Add to Box", icon: "➕" },
   );
   if (!choice) return;
-  _gpAddSigsToBox(Array.from(_gpSelected), choice);
+  _gpAddSigsToBox(Array.from(_gpSelected), choice, { boardWide: true });
 }
 
 async function deleteGamePlanBox(boxId) {
@@ -593,7 +593,7 @@ async function gpAddAllVisibleToBox() {
     { title: "Add Visible to Box", icon: "➕" },
   );
   if (!choice) return;
-  _gpAddSigsToBox(filtered.map((p) => _gpPlaySignature(p)), choice);
+  _gpAddSigsToBox(filtered.map((p) => _gpPlaySignature(p)), choice, { boardWide: true });
 }
 
 /* -------------------------------------------------------------------------
@@ -603,18 +603,16 @@ async function gpAddAllVisibleToBox() {
 async function addPlayToGamePlanBox(boxId) {
   if (!boxId || !Array.isArray(plays)) return;
   const board = _gpEnsureBoard();
-  const assignedSigs = _gpAllAssignedSigs(board);
-  // Pick from plays NOT already in this box
-  const inBoxVersions = new Set((board.assignments[boxId] || []).map(_gpAssignmentIdentity));
-  const candidates = plays.filter((p) => !inBoxVersions.has(_gpAssignmentIdentity(p)));
+  // Pick only plays not already anywhere on the board (personnel variants stay selectable)
+  const onBoard = _gpAllAssignedIdentities(board);
+  const candidates = plays.filter((p) => !onBoard.has(_gpAssignmentIdentity(p)));
   if (candidates.length === 0) {
-    showToast("Every play is already in this box.", { type: "info" });
+    showToast("Every play is already on the game plan.", { type: "info" });
     return;
   }
   const items = candidates.map((p) => {
     const sig = _gpPlaySignature(p);
-    const already = assignedSigs.has(sig) ? " ⓘ already on board" : "";
-    const label = [p.type, p.formation, p.personnel, p.play].filter(Boolean).join(" • ") + already;
+    const label = [p.type, p.formation, p.personnel, p.play].filter(Boolean).join(" • ");
     return { value: sig, label };
   });
   const choice = await showListPicker(
@@ -623,7 +621,7 @@ async function addPlayToGamePlanBox(boxId) {
     { title: "Add Play", icon: "➕" },
   );
   if (!choice) return;
-  _gpAddSigsToBox([choice], boxId);
+  _gpAddSigsToBox([choice], boxId, { boardWide: true });
 }
 
 /* -------------------------------------------------------------------------
