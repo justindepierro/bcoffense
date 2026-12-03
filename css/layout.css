@@ -1143,7 +1143,6 @@ body[data-auth-role="player"] #quiz.panel {
 
   .pb-card,
   .gp-box,
-  .callsheet-category,
   .dash-card,
   .dash-scout-card,
   .ob-card,
@@ -1158,8 +1157,7 @@ body[data-auth-role="player"] #quiz.panel {
     contain-intrinsic-size: auto 160px;
   }
 
-  .gp-box,
-  .callsheet-category {
+  .gp-box {
     contain-intrinsic-size: auto 220px;
   }
 }

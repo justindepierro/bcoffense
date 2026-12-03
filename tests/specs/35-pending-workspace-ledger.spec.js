@@ -1872,6 +1872,205 @@ test.describe("pending workspace sync ledger", () => {
     }
   });
 
+  for (const outcome of ["success", "lost-response", "interrupted", "concurrent-edit", "stale-head", "journal-failure", "receipt-failure", "auto-success", "auto-concurrent-edit"]) {
+    test(`recovery publish ${outcome} protects its durable receipt`, async ({ page }) => {
+      const source = readFileSync(join(__dirname, "../../js/cloud-sync.js"), "utf8");
+      const anchor = "  window.openCloudSyncModal = openCloudSyncModal;";
+      const instrumented = source.replace(anchor, `
+        buildCloudBackupPayload = async () => ({ app: "BCOffense" });
+        acquireCloudWorkspaceLease = async () => null;
+        releaseCloudWorkspaceLease = () => {};
+        fetchCanonicalWorkspace = async () => ({
+          revision: (window.testOutcome === "stale-head" ? "b" : "a").repeat(64), playerReleaseRevision: "release",
+          seasonOrigin: { teamId: window.testTeam, seasonId: null },
+        });
+        reducePayloadIfNeeded = async (backup, payloadText, payloadSize) => ({ backup, payloadText, payloadSize });
+        workspaceRevisionRequest = async () => {
+          window.testRequests++;
+          window.testAttemptAtRequest = await storageManager.getPendingWorkspaceSyncLedger(window.testTeam);
+          if (window.testOutcome === "lost-response") throw new Error("response lost");
+          if (window.testOutcome === "interrupted") return new Promise(() => {});
+          if (window.testOutcome.endsWith("concurrent-edit")) {
+            await storageManager.mutatePendingWorkspaceSyncLedger(window.testTeam, (current) => ({
+              ...current, generation: current.generation + 1, keys: [...current.keys, "savedScripts"],
+            }));
+          }
+          if (window.testOutcome === "receipt-failure") {
+            const originalSet = storageManager.set;
+            storageManager.set = function (key, value, options) {
+              return key === STORAGE_KEYS.CLOUD_SYNC_SETTINGS ? false : originalSet.call(this, key, value, options);
+            };
+          }
+          return { revision: "b".repeat(64) };
+        };
+        buildTeamPublishReadinessReport = async () => ({ items: [] });
+        getPlayerReleaseReceipt = () => ({ label: "Published" });
+        publishReadinessHasIssues = () => false;
+        getPublishReadinessDomains = () => [];
+        formatPublishReadinessSummary = () => "";
+        recordPublishActivity = () => {};
+        updateCloudSyncModalStatus = () => {};
+        ${anchor}
+      `);
+      const team = `ledger-recovery-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const setup = async () => {
+        await page.goto("/offline.html");
+        await page.addScriptTag({ url: "/js/utils.js" });
+        await page.addScriptTag({ url: "/js/workspace-tab-coordinator.js" });
+        await page.addScriptTag({ url: "/js/workspace-recovery-ledger.js" });
+        await page.addScriptTag({ url: "/js/storage.js" });
+        await page.evaluate(({ teamId, testOutcome }) => {
+          window.testTeam = teamId;
+          window.testOutcome = testOutcome;
+          window.testRequests = 0;
+          window.getCurrentAuthUser = () => ({ teamId, role: "admin", username: "test-admin" });
+          window.workspaceSync = { withTeamWorkspaceWriteLock: async (operation) => operation() };
+          storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
+            workspaceTeamId: teamId, lastWorkspaceRevision: "a".repeat(64),
+            workspaceSeasonOrigin: { teamId, seasonId: null },
+          });
+        }, { teamId: team, testOutcome: outcome });
+        await page.addScriptTag({ content: instrumented });
+      };
+      await setup();
+      try {
+        await page.evaluate((teamId) => storageManager.mutatePendingWorkspaceSyncLedger(teamId, () => ({
+          teamId, v: 2, baseRevision: "a".repeat(64), intentId: "c".repeat(32),
+          generation: 1, keys: ["playbook"], reviewRequired: false,
+          seasonOrigin: { teamId, seasonId: null },
+        })), team);
+        if (outcome === "journal-failure") {
+          await page.evaluate(() => {
+            const original = storageManager.mutatePendingWorkspaceSyncLedger;
+            storageManager.mutatePendingWorkspaceSyncLedger = () => Promise.reject(new Error("journal unavailable"));
+            window.restoreTestJournal = () => { storageManager.mutatePendingWorkspaceSyncLedger = original; };
+          });
+        }
+        await page.evaluate(() => {
+          window.testPublish = window.testOutcome.startsWith("auto-")
+            ? flushCloudAutoPush().then((ok) => ok ? "success" : "BC_WORKSPACE_REVISION_REVIEW")
+            : publishTeamWorkspace({ silent: true, throwOnError: true })
+              .then(() => "success", (error) => error.code || error.message);
+        });
+        if (outcome === "stale-head" || outcome === "journal-failure") {
+          const result = await page.evaluate(async () => ({
+            code: await window.testPublish,
+            requests: window.testRequests,
+            journal: await storageManager.getPendingWorkspaceSyncLedger(window.testTeam),
+          }));
+          expect(result.requests).toBe(0);
+          if (outcome === "stale-head") {
+            expect(result.code).toBe("BC_WORKSPACE_REVISION_REVIEW");
+            expect(result.journal.reviewRequired).toBe(true);
+          } else {
+            expect(result.code).toContain("journal unavailable");
+            expect(result.journal.recoveryAttemptId).toBeUndefined();
+            await page.evaluate(() => window.restoreTestJournal());
+          }
+          return;
+        }
+        await page.waitForFunction(() => window.testAttemptAtRequest);
+        const attempted = await page.evaluate(() => window.testAttemptAtRequest);
+        expect(attempted.recoveryAttemptId).toMatch(/^[a-f0-9]{32}$/);
+        if (outcome === "interrupted") {
+          await setup();
+          const result = await page.evaluate(async () => {
+            const code = await publishTeamWorkspace({ silent: true, throwOnError: true })
+              .then(() => "success", (error) => error.code);
+            return { code, requests: window.testRequests, journal: await storageManager.getPendingWorkspaceSyncLedger(window.testTeam) };
+          });
+          expect(result.code).toBe("BC_WORKSPACE_REVISION_REVIEW");
+          expect(result.requests).toBe(0);
+          expect(result.journal).toMatchObject({ reviewRequired: true, recoveryAttemptId: attempted.recoveryAttemptId });
+        } else {
+          const result = await page.evaluate(async () => ({
+            code: await window.testPublish,
+            journal: await storageManager.getPendingWorkspaceSyncLedger(window.testTeam),
+          }));
+          if (outcome === "success" || outcome === "auto-success") {
+            expect(result.code).toBe("success");
+            expect(result.journal).toBeNull();
+          } else {
+            expect(result.code).toBe("BC_WORKSPACE_REVISION_REVIEW");
+            expect(result.journal).toMatchObject({ reviewRequired: true, recoveryAttemptId: attempted.recoveryAttemptId });
+            if (outcome.endsWith("concurrent-edit")) expect(result.journal.keys).toContain("savedScripts");
+          }
+        }
+      } finally {
+        await page.evaluate(() => window.restoreTestJournal?.());
+        await page.evaluate((teamId) => storageManager.mutatePendingWorkspaceSyncLedger(teamId, () => null), team);
+      }
+    });
+  }
+
+  test("resolving a recovery hold does not rebase onto a changed team workspace", async ({ page }) => {
+    const source = readFileSync(join(__dirname, "../../js/cloud-sync.js"), "utf8");
+    const anchor = "  window.openCloudSyncModal = openCloudSyncModal;";
+    const instrumented = source.replace(anchor, `
+      _cloudCaptureLocalReview = async (context) => ({
+        source: {
+          journalAvailable: true, originStatus: "recorded",
+          seasonOrigin: { teamId: context.teamId, seasonId: null },
+          pendingIntent: await storageManager.getPendingWorkspaceSyncLedger(context.teamId),
+        },
+        workspace: {}, drafts: {},
+      });
+      buildCloudBackupPayload = async () => ({ app: "BCOffense" });
+      acquireCloudWorkspaceLease = async () => null;
+      releaseCloudWorkspaceLease = () => {};
+      fetchCanonicalWorkspace = async () => ({
+        revision: "b".repeat(64), playerReleaseRevision: "release",
+        seasonOrigin: { teamId: window.testTeam, seasonId: null },
+      });
+      workspaceRevisionRequest = async () => { window.testRequests++; };
+      recordPublishActivity = () => {};
+      updateCloudSyncModalStatus = () => {};
+      ${anchor}
+    `);
+    const teamId = `ledger-resolve-${Date.now()}`;
+    await page.goto("/offline.html");
+    await page.addScriptTag({ url: "/js/utils.js" });
+    await page.addScriptTag({ url: "/js/workspace-tab-coordinator.js" });
+    await page.addScriptTag({ url: "/js/workspace-recovery-ledger.js" });
+    await page.addScriptTag({ url: "/js/storage.js" });
+    await page.evaluate((team) => {
+      window.testTeam = team;
+      window.testRequests = 0;
+      window.getCurrentAuthUser = () => ({ teamId: team, role: "admin", username: "test-admin" });
+      window.workspaceSync = { withTeamWorkspaceWriteLock: async (operation) => operation() };
+      window.showChoice = async () => "option2";
+      window.showConfirm = async (message) => { window.testConfirmation = message; return true; };
+      window.showToast = () => {};
+      storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
+        workspaceTeamId: team, lastWorkspaceRevision: "a".repeat(64),
+        workspaceSeasonOrigin: { teamId: team, seasonId: null },
+      });
+    }, teamId);
+    await page.addScriptTag({ content: instrumented });
+    try {
+      await page.evaluate((team) => storageManager.mutatePendingWorkspaceSyncLedger(team, () => ({
+        teamId: team, v: 2, baseRevision: "a".repeat(64), intentId: "c".repeat(32),
+        recoveryAttemptId: "d".repeat(32), generation: 1, keys: ["playbook"], reviewRequired: true,
+        seasonOrigin: { teamId: team, seasonId: null },
+      })), teamId);
+      const result = await page.evaluate(async () => {
+        await reviewLocalSeasonWork();
+        const resolved = await storageManager.getPendingWorkspaceSyncLedger(window.testTeam);
+        const code = await publishTeamWorkspace({ silent: true, throwOnError: true })
+          .then(() => "success", (error) => error.code);
+        return { resolved, code, requests: window.testRequests, held: await storageManager.getPendingWorkspaceSyncLedger(window.testTeam), confirmation: window.testConfirmation };
+      });
+      expect(result.confirmation).toContain("held for review again");
+      expect(result.resolved).toMatchObject({ v: 2, reviewRequired: false, baseRevision: "a".repeat(64) });
+      expect(result.resolved.recoveryAttemptId).toBeUndefined();
+      expect(result.code).toBe("BC_WORKSPACE_REVISION_REVIEW");
+      expect(result.requests).toBe(0);
+      expect(result.held).toMatchObject({ reviewRequired: true, baseRevision: "a".repeat(64) });
+    } finally {
+      await page.evaluate((team) => storageManager.mutatePendingWorkspaceSyncLedger(team, () => null), teamId);
+    }
+  });
+
   test("manual publish fails closed if the review journal cannot be read", async ({ page }) => {
     const source = readFileSync(join(__dirname, "../../js/cloud-sync.js"), "utf8");
     const anchor = "  window.openCloudSyncModal = openCloudSyncModal;";
@@ -1926,6 +2125,7 @@ test.describe("pending workspace sync ledger", () => {
     await page.addScriptTag({ url: "/js/storage.js" });
     await page.evaluate((team) => {
       window.getCurrentAuthUser = () => ({ teamId: team, role: "coach", username: "test-coach" });
+      window.workspaceSync = {};
     }, teamId);
     await page.addScriptTag({ content: instrumented });
     try {

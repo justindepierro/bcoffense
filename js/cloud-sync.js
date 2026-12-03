@@ -180,7 +180,7 @@
   }
 
   function checkWorkspaceRevisionForPublish(intent, remote, localRevision, journalUnavailable) {
-    if (!remote?.seasonOrigin?.seasonId) return;
+    if (!remote?.seasonOrigin?.seasonId && intent?.v !== 2) return;
     if (journalUnavailable) {
       const error = new Error("The pending team-sync journal could not be verified. Your local work is preserved; review it before publishing.");
       error.code = "BC_WORKSPACE_REVISION_REVIEW";
@@ -215,7 +215,7 @@
     ) return null;
     const origin = normalizeWorkspaceSeasonOrigin(value.seasonOrigin);
     return {
-      v: PENDING_WORKSPACE_SYNC_VERSION,
+      v: value.v === 2 ? 2 : PENDING_WORKSPACE_SYNC_VERSION,
       teamId,
       baseRevision: String(value.baseRevision || "").slice(0, 512),
       seasonOrigin: origin?.teamId === teamId ? origin : null,
@@ -223,6 +223,7 @@
       reviewRequired: value.reviewRequired === true,
       generation,
       ...(typeof value.intentId === "string" && value.intentId ? { intentId: value.intentId } : {}),
+      ...(value.v === 2 && value.recoveryAttemptId ? { recoveryAttemptId: value.recoveryAttemptId } : {}),
       keys,
       queuedAt: String(value.queuedAt || ""),
       updatedAt: String(value.updatedAt || ""),
@@ -563,7 +564,10 @@
     const intent = normalizePendingWorkspaceSyncIntent(value);
     if (
       !intent || intent.teamId !== teamId ||
-      (value.v !== undefined && value.v !== PENDING_WORKSPACE_SYNC_VERSION) ||
+      (value.v !== undefined && value.v !== PENDING_WORKSPACE_SYNC_VERSION && value.v !== 2) ||
+      (value.v === 2 && (typeof value.baseRevision !== "string" || !/^[a-f0-9]{64}$/i.test(value.baseRevision))) ||
+      (value.recoveryAttemptId !== undefined &&
+        (value.v !== 2 || typeof value.recoveryAttemptId !== "string" || !/^[0-9a-f]{32}$/.test(value.recoveryAttemptId))) ||
       !Number.isSafeInteger(value.generation) || value.generation < 1 ||
       (value.intentId !== undefined && (
         typeof value.intentId !== "string" || !/^[0-9a-f]{32}$/.test(value.intentId)
@@ -612,7 +616,7 @@
     const generation = Math.max(0, Number(normalizedExisting?.generation || 0)) + 1;
     if (!Number.isSafeInteger(generation)) throw new Error("The pending team-sync journal generation is exhausted.");
     return {
-      v: PENDING_WORKSPACE_SYNC_VERSION,
+      v: normalizedExisting?.v || PENDING_WORKSPACE_SYNC_VERSION,
       teamId,
       baseRevision: normalizedExisting?.baseRevision || settings?.lastWorkspaceRevision || "",
       seasonOrigin: normalizedExisting ? existingOrigin : currentOrigin,
@@ -620,6 +624,7 @@
       reviewRequired: normalizedExisting?.reviewRequired === true,
       generation,
       intentId: normalizedExisting?.intentId || _cloudCreateWorkspaceIntentId(),
+      ...(normalizedExisting?.recoveryAttemptId ? { recoveryAttemptId: normalizedExisting.recoveryAttemptId } : {}),
       keys,
       queuedAt: normalizedExisting?.queuedAt || now,
       updatedAt: now,
@@ -711,7 +716,7 @@
     // A durable A intent must survive a shared-device handoff, but it cannot
     // borrow Team B's current local cache when A later signs back in.
     if (workspaceTeamId && workspaceTeamId !== authContext.teamId &&
-        !intent.reviewRequired && !intent.seasonOriginConflict) return null;
+        !intent.reviewRequired && !intent.seasonOriginConflict && !intent.recoveryAttemptId) return null;
     return intent;
   }
 
@@ -797,7 +802,7 @@
   // with. The conditional delete happens inside the same IDB transaction as
   // identity and generation read, so a deleted and recreated journal cannot
   // be mistaken for an older snapshot with the same generation.
-  async function clearPendingWorkspaceSyncIntentIfMatching(intent, user = null, assertReady = null) {
+  async function clearPendingWorkspaceSyncIntentIfMatching(intent, user = null, assertReady = null, recoveryAttemptId = "") {
     const teamId = getCurrentWorkspaceSyncTeamId(user);
     const snapshot = normalizePendingWorkspaceSyncIntent(intent);
     if (!teamId || !snapshot || snapshot.teamId !== teamId || !snapshot.intentId) return false;
@@ -809,6 +814,7 @@
         if (assertReady) assertReady();
         if (!current || current.reviewRequired || current.seasonOriginConflict ||
             current.intentId !== snapshot.intentId || current.generation !== snapshot.generation) return current;
+        if (current.v === 2 && (!recoveryAttemptId || current.recoveryAttemptId !== recoveryAttemptId)) return current;
         return null;
       });
     } catch (error) {
@@ -844,6 +850,121 @@
     });
   }
 
+  async function beginRecoveryPublishAttempt(intent, context, assertReady) {
+    const snapshot = normalizePendingWorkspaceSyncIntent(intent);
+    if (!snapshot || snapshot.v !== 2 || !snapshot.intentId) throw workspaceReviewRequiredError();
+    const attemptId = _cloudCreateWorkspaceIntentId();
+    const result = await queuePendingWorkspaceSyncLedgerMutation(context.teamId, (current) => {
+      assertReady();
+      assertWorkspaceAuthContext(context);
+      if (!current || current.v !== 2 || current.intentId !== snapshot.intentId ||
+          current.generation !== snapshot.generation || current.baseRevision !== snapshot.baseRevision ||
+          current.reviewRequired || current.seasonOriginConflict || current.recoveryAttemptId) {
+        throw workspaceReviewRequiredError();
+      }
+      return { ...current, recoveryAttemptId: attemptId, lastAttemptAt: new Date().toISOString() };
+    });
+    if (!result || result.recoveryAttemptId !== attemptId) throw workspaceReviewRequiredError();
+    return attemptId;
+  }
+
+  // A v2 journal is intentionally unreadable by older clients. It keeps
+  // recovery publication revision-bound even in pre-season workspaces.
+  async function protectedIndexCardRecovery(baseRevision, apply) {
+    const context = getWorkspaceAuthContext();
+    if (!context || context.role !== "admin" || typeof apply !== "function") {
+      throw new Error("An administrator session is required for Index Card recovery.");
+    }
+    if (!/^[a-f0-9]{64}$/i.test(baseRevision)) throw new Error("The cloud workspace revision is invalid.");
+    if (!window.workspaceSync?.withTeamWorkspaceWriteLock) throw new Error("Recovery coordination is unavailable. No card was changed.");
+    let holdCreated = false;
+    try {
+      return await window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) =>
+        window.workspaceSync.withTeamWorkspaceWriteLock(async () => {
+          assertReady();
+          assertWorkspaceAuthContext(context);
+          const existing = await waitForPendingWorkspaceSyncLedger(context.teamId);
+          assertReady();
+          assertWorkspaceAuthContext(context);
+          const settings = getCloudSyncSettings();
+          if (existing || cloudAutoPushSaving || cloudAutoPushSuppress ||
+              window.appStartup?.shouldSuppressCloudAutoPush(STORAGE_KEYS.CALL_SHEET_SETTINGS, "set") ||
+              hasUnsavedCallSheetWrites() ||
+              settings.workspaceTeamId !== context.teamId || settings.lastWorkspaceRevision !== baseRevision) {
+            throw new Error("This device has pending work or a different team version. Finish or review team sync before recovering the card.");
+          }
+          const hold = await queuePendingWorkspaceSyncLedgerMutation(context.teamId, (current) => {
+            assertReady();
+            assertWorkspaceAuthContext(context);
+            if (current) throw new Error("Team work arrived while recovery was starting. Review it before trying again.");
+            const now = new Date().toISOString();
+            return {
+              v: 2, teamId: context.teamId, baseRevision,
+              seasonOrigin: normalizeWorkspaceSeasonOrigin(settings.workspaceSeasonOrigin),
+              seasonOriginConflict: false, reviewRequired: true, generation: 1,
+              intentId: _cloudCreateWorkspaceIntentId(), keys: [], queuedAt: now, updatedAt: now, lastAttemptAt: "",
+            };
+          });
+          holdCreated = true;
+          rememberWorkspaceReviewForSession(context, workspaceReviewRequiredError());
+          assertReady();
+          assertWorkspaceAuthContext(context);
+          const applied = apply();
+          if (!applied || typeof applied.isCurrent !== "function" || hasUnsavedCallSheetWrites()) {
+            throw new Error("The card could not be saved safely. Keep this device and review its local work.");
+          }
+          const expected = getCachedPendingWorkspaceSyncIntent(context.teamId);
+          const journal = await waitForPendingWorkspaceSyncLedger(context.teamId);
+          assertReady();
+          assertWorkspaceAuthContext(context);
+          if (!expected || !journal || journal.intentId !== hold.intentId ||
+              expected.intentId !== hold.intentId || journal.generation !== expected.generation ||
+              !applied.isCurrent() || hasUnsavedCallSheetWrites()) {
+            throw new Error("Work changed during Index Card recovery. Keep this device and review its local work.");
+          }
+          if (applied.changed && !journal.keys.includes(STORAGE_KEYS.CALL_SHEET_SETTINGS)) {
+            throw new Error("The recovered card was not queued for team sync. Keep this device and review its local work.");
+          }
+          const released = await queuePendingWorkspaceSyncLedgerMutation(context.teamId, (current) => {
+            assertReady();
+            assertWorkspaceAuthContext(context);
+            if (!current || current.intentId !== journal.intentId ||
+                current.generation !== journal.generation || !current.reviewRequired ||
+                !applied.isCurrent() || hasUnsavedCallSheetWrites()) {
+              throw new Error("Work changed during Index Card recovery. Keep this device and review its local work.");
+            }
+            if (!current.keys.length) return null;
+            return { ...current, generation: current.generation + 1, reviewRequired: false, updatedAt: new Date().toISOString() };
+          });
+          assertReady();
+          assertWorkspaceAuthContext(context);
+          if (!applied.isCurrent() || hasUnsavedCallSheetWrites()) {
+            await markPendingWorkspaceSyncForReview(context.teamId);
+            throw new Error("Work changed during Index Card recovery. Keep this device and review its local work.");
+          }
+          cloudAutoPushSeasonConflict = false;
+          cloudAutoPushLastError = "";
+          if (released) {
+            cloudAutoPushPending = true;
+            scheduleCloudAutoPushTimer(CLOUD_AUTO_PUSH_DELAY_MS, context);
+          }
+          renderCloudSyncStatus();
+          return true;
+        }));
+    } catch (error) {
+      if (holdCreated) {
+        try {
+          await markPendingWorkspaceSyncForReview(context.teamId);
+        } catch (holdError) {
+          console.error("Could not retain the Index Card recovery review hold:", holdError);
+        }
+        rememberWorkspaceReviewForSession(context, workspaceReviewRequiredError());
+        error.code = "BC_INDEX_CARD_RECOVERY_REVIEW";
+      }
+      throw error;
+    }
+  }
+
   async function markPendingWorkspaceSyncAttempt(intent, user = null, assertReady = null) {
     const teamId = getCurrentWorkspaceSyncTeamId(user);
     const snapshot = normalizePendingWorkspaceSyncIntent(intent);
@@ -866,8 +987,13 @@
   async function hydratePendingWorkspaceSyncIntent(user = null) {
     const context = getWorkspaceAuthContext(user);
     if (!context || !activateCloudAutoPushContext(context)) return null;
-    const intent = await waitForPendingWorkspaceSyncLedger(context.teamId);
+    let intent = await waitForPendingWorkspaceSyncLedger(context.teamId);
     if (!isWorkspaceAuthContextCurrent(context)) return null;
+    if (intent?.recoveryAttemptId && !cloudAutoPushSaving) {
+      intent = await markPendingWorkspaceSyncForReview(context.teamId);
+      rememberWorkspaceReviewForSession(context, workspaceReviewRequiredError());
+      if (!isWorkspaceAuthContextCurrent(context)) return null;
+    }
     const resumableIntent = getResumablePendingWorkspaceSyncIntent(context.user, context);
     if (!resumableIntent || !intent) return null;
     resumableIntent.keys.forEach((key) => cloudAutoPushDirtyKeys.add(key));
@@ -3110,6 +3236,9 @@
       const localOrigin = localSettings.workspaceSeasonOrigin?.teamId === authContext.teamId
         ? localSettings.workspaceSeasonOrigin : null;
       if (pendingOrigin) checkWorkspaceSeasonForPublish(pendingOrigin, localOrigin);
+      if (opts.pendingWorkspaceSyncIntent?.v === 2 && !remoteBeforePush) {
+        throw workspaceReviewRequiredError();
+      }
       if (remoteBeforePush) {
         checkWorkspaceSeasonForPublish(
           opts.pendingWorkspaceSyncIntent ? pendingOrigin : localOrigin,
@@ -3149,12 +3278,37 @@
           playerReleaseRevision: remoteBeforePush.playerReleaseRevision,
         };
       }
-      const data = await workspaceRevisionRequest("PUT", payloadText, knownRevision, { authContext, seasonWrite });
-      assertReady();
-      // A request already accepted under the old cookie is safe for that old
-      // team, but this new session must not inherit its revision/status or
-      // continue into a second authenticated request.
-      assertWorkspaceAuthContext(authContext, { committed: true });
+      let data;
+      let recoveryAttemptId = "";
+      if (opts.pendingWorkspaceSyncIntent?.v === 2) {
+        recoveryAttemptId = await beginRecoveryPublishAttempt(opts.pendingWorkspaceSyncIntent, authContext, assertReady);
+        assertReady();
+        assertWorkspaceAuthContext(authContext);
+      }
+      try {
+        data = await workspaceRevisionRequest("PUT", payloadText, knownRevision, { authContext, seasonWrite });
+        assertReady();
+        // A request already accepted under the old cookie is safe for that old
+        // team, but this new session must not inherit its revision/status or
+        // continue into a second authenticated request.
+        assertWorkspaceAuthContext(authContext, { committed: true });
+        if (recoveryAttemptId && !/^[a-f0-9]{64}$/i.test(String(data.revision || ""))) {
+          throw new Error("The recovered workspace publish receipt is invalid.");
+        }
+      } catch (error) {
+        if (opts.pendingWorkspaceSyncIntent?.v === 2) {
+          try {
+            await markPendingWorkspaceSyncForReview(authContext.teamId);
+          } catch (holdError) {
+            console.error("Could not retain the Index Card recovery publish review hold:", holdError);
+          }
+          const review = workspaceReviewRequiredError();
+          review.cause = error;
+          rememberWorkspaceReviewForSession(authContext, review);
+          throw review;
+        }
+        throw error;
+      }
       const summary = getCloudBackupSummary(backup);
       const nextSettings = saveCloudSyncSettingsObject({
         lastPushAt: new Date().toISOString(),
@@ -3166,6 +3320,13 @@
         workspaceSeasonOrigin: remoteBeforePush?.seasonOrigin || null,
         workspaceSeasonName: remoteBeforePush?.seasonName || "",
       });
+      if (recoveryAttemptId) {
+        const persistedSettings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, null, { throwOnError: true });
+        if (persistedSettings?.workspaceTeamId !== authContext.teamId ||
+            persistedSettings?.lastWorkspaceRevision !== data.revision) {
+          throw workspaceReviewRequiredError();
+        }
+      }
       releaseCloudWorkspaceLease(workspaceLease);
       workspaceLease = null;
       if (typeof window.workspaceSync?.announceTeamWorkspacePublished === "function") {
@@ -3234,6 +3395,7 @@
         updatedAt: data.updatedAt || "",
         release: data.release || null,
         diagramSyncResult,
+        recoveryAttemptId,
       };
     } catch (err) {
       assertReady();
@@ -3295,12 +3457,15 @@
     let pendingIntentAtStart = normalizePendingWorkspaceSyncIntent(opts.pendingWorkspaceSyncIntent);
     if (!pendingIntentAtStart) {
       try {
-        await waitForPendingWorkspaceSyncLedger(authContext.teamId);
+        const storedIntent = await waitForPendingWorkspaceSyncLedger(authContext.teamId);
         assertReady();
         if (!isWorkspaceAuthContextCurrent(authContext)) {
           return { authContextChanged: true, committed: false };
         }
         pendingIntentAtStart = getResumablePendingWorkspaceSyncIntent(authContext.user, authContext);
+        if (!pendingIntentAtStart && storedIntent?.v === 2) {
+          pendingIntentAtStart = await markPendingWorkspaceSyncForReview(authContext.teamId);
+        }
       } catch (ledgerError) {
         if (ledgerError?.code === "BC_TAB_LOCK_LOST") throw ledgerError;
         if (opts.auto === true) throw ledgerError;
@@ -3312,6 +3477,10 @@
         showToast(error.message, { type: "warning", persistent: true });
         return null;
       }
+    }
+    if (pendingIntentAtStart?.recoveryAttemptId) {
+      await markPendingWorkspaceSyncForReview(authContext.teamId);
+      pendingIntentAtStart = await waitForPendingWorkspaceSyncLedger(authContext.teamId);
     }
     if (pendingIntentAtStart?.seasonOriginConflict || pendingIntentAtStart?.reviewRequired) {
       const error = workspacePendingReviewError(pendingIntentAtStart);
@@ -3342,6 +3511,10 @@
         const currentIntent = await waitForPendingWorkspaceSyncLedger(authContext.teamId);
         assertReady();
         assertWorkspaceAuthContext(authContext);
+        if (currentIntent?.recoveryAttemptId) {
+          await markPendingWorkspaceSyncForReview(authContext.teamId);
+          throw workspaceReviewRequiredError();
+        }
         if (currentIntent?.seasonOriginConflict || currentIntent?.reviewRequired) {
           throw workspacePendingReviewError(currentIntent);
         }
@@ -3383,13 +3556,17 @@
           await clearPendingWorkspaceSyncIntentIfMatching(pendingIntentAtStart, authContext.user, () => {
             assertReady();
             assertWorkspaceAuthContext(authContext, { committed: true });
-          });
+          }, result.recoveryAttemptId);
           assertReady();
           assertWorkspaceAuthContext(authContext, { committed: true });
         }
         const currentIntent = await waitForPendingWorkspaceSyncLedger(authContext.teamId);
         assertReady();
         assertWorkspaceAuthContext(authContext, { committed: true });
+        if (currentIntent?.recoveryAttemptId) {
+          await markPendingWorkspaceSyncForReview(authContext.teamId);
+          throw workspaceReviewRequiredError();
+        }
         if (currentIntent?.seasonOriginConflict || currentIntent?.reviewRequired) {
           throw workspacePendingReviewError(currentIntent);
         }
@@ -3640,7 +3817,7 @@
           throw new Error("An edit was not durably journaled. The hold was not cleared; keep this device for recovery.");
         }
         const confirmed = await showConfirm(
-          "Resolve this local review hold only after the saved workspace has been reviewed and preserved.\n\nThis removes the hold flags, but does not discard pending edits or clear the team-sync journal. The next publish will recheck the server season and revision.",
+          "Resolve this local review hold only after the saved workspace has been reviewed and preserved.\n\nThis removes the hold flags, but does not discard pending edits or clear the team-sync journal. The next publish will recheck the server season and revision. If the team workspace has changed, the work will be held for review again.",
           {
             title: "Resolve Review Hold",
             icon: "🛟",
@@ -3678,6 +3855,7 @@
               generation,
               reviewRequired: false,
               seasonOriginConflict: false,
+              ...(normalized.v === 2 ? { recoveryAttemptId: undefined } : {}),
               updatedAt: new Date().toISOString(),
             };
           });
@@ -4522,7 +4700,7 @@
         await clearPendingWorkspaceSyncIntentIfMatching(pendingIntentAtFlush, context.user, () => {
           assertReady();
           assertWorkspaceAuthContext(context, { committed: true });
-        });
+        }, result.recoveryAttemptId);
       } catch (ledgerError) {
         assertReady();
         if (!isCloudAutoPushContextActive(context)) return false;
@@ -4546,6 +4724,10 @@
       assertReady();
       if (!isCloudAutoPushContextActive(context)) return false;
       const remainingIntent = getResumablePendingWorkspaceSyncIntent(context.user, context);
+      if (remainingIntent?.recoveryAttemptId) {
+        await markPendingWorkspaceSyncForReview(context.teamId);
+        throw workspaceReviewRequiredError();
+      }
       if (remainingIntent?.seasonOriginConflict || remainingIntent?.reviewRequired) {
         throw workspacePendingReviewError(remainingIntent);
       }
@@ -5392,7 +5574,7 @@
         throw error;
       }
       if ((isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict) ||
-          intent?.reviewRequired || intent?.seasonOriginConflict) {
+          intent?.reviewRequired || intent?.seasonOriginConflict || intent?.recoveryAttemptId) {
         const error = workspacePendingReviewError(intent);
         error.status = 409;
         throw error;
@@ -5446,7 +5628,7 @@
     if (!isWorkspaceAuthContextCurrent(context) || !workspaceSeasonOriginsMatch(origin, readOrigin())) return false;
     if (isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict) return false;
     if (rawIntent && (!intent || intent.teamId !== context.teamId)) return false;
-    return !intent || (!intent.seasonOriginConflict && !intent.reviewRequired &&
+    return !intent || (!intent.seasonOriginConflict && !intent.reviewRequired && !intent.recoveryAttemptId &&
       workspaceSeasonOriginsMatch(intent.seasonOrigin, origin));
   };
 
@@ -5478,6 +5660,7 @@
   window.getPublishActivityLog = getPublishActivityLog;
   window.getLatestPublishActivity = getLatestPublishActivity;
   window.recordPublishActivity = recordPublishActivity;
+  window.workspaceSync.protectedIndexCardRecovery = protectedIndexCardRecovery;
   window.queueCloudAutoPush = queueCloudAutoPush;
   window.requestImmediateTeamPublish = requestImmediateTeamPublish;
   window.flushCloudAutoPush = flushCloudAutoPush;

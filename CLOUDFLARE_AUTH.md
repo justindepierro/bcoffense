@@ -1,5 +1,55 @@
 # Cloudflare Authentication, Media, and Deployment Runbook
 
+## Recovery pilot resources
+
+The recovery pilot uses a separate Pages project, D1 database, KV namespace,
+and private R2 bucket. Run `node scripts/recovery-test-isolation.mjs --verify`
+to check their identities without changing them. This is not a deployment
+preflight: it does not inspect project bindings, initialize the database, or
+deploy the application. Before initial setup,
+`node scripts/recovery-test-isolation.mjs --verify-empty-project` also checks
+the downloaded Pages configuration, deployment history, production secret
+names, and application D1 schema are empty. It is read-only and intentionally
+fails once the project is configured. Wrangler's downloaded configuration omits
+some binding types; this check also does not inspect preview secrets or verify
+that a later deployment is safe. Do not use production resources or credentials
+for the pilot. A guarded staging deployment and test accounts are still required.
+
+The read-only `node scripts/recovery-test-pages-guard.mjs --verify-fresh`
+queries the full Pages project API, including preview and production bindings
+that Wrangler's download omits. It uses the current Wrangler OAuth or API
+token in memory, with Wrangler credential logging disabled. Never paste tokens
+into chat, source files, or command arguments. The check rejects any existing
+binding, secret, Git integration, deployment, unexpected domain, or production
+branch other than `staging`. It does not initialize D1 or deploy the application.
+
+The one-time `node scripts/recovery-test-schema.mjs --initialize` is restricted
+to a clean, committed `recovery-pilot-local` candidate based on the deployed
+release. It verifies both Pages environments and the isolated resource IDs,
+requires an empty test project and database, runs fresh-schema tests, applies
+only the candidate's archived migrations to the allowlisted D1 database, and
+verifies the resulting ledger and critical schema. It refuses to rerun on a
+partially initialized database; investigate failures before retrying. It does
+not create the test team, accounts, or deploy Pages.
+Use `node scripts/recovery-test-schema.mjs --check` to run the same preflight
+without applying migrations.
+
+After schema verification, `node scripts/recovery-test-team.mjs --check`
+verifies that the isolated database is eligible for team setup. The matching
+`--initialize` command creates only the designated disposable team and its
+primary-team pointer. It refuses existing users or any other team and can
+resume after a partial setup without replacing data. It creates no accounts.
+
+The initial test deployment uses `node scripts/recovery-test-deploy.mjs
+--deploy` from that clean candidate. It requires the isolated team's primary
+pointer, an empty users table, and separate test-only session and static-admin
+secrets. It checks the full Pages API, resource IDs, migration ledger and
+critical schema, runs the release gate and targeted recovery browser tests,
+and packages only tracked app assets and Functions from the candidate commit.
+After upload it checks the actual project bindings and deployed source again.
+If that final verification fails, the upload may already exist; do not use
+the site until it is reviewed. This script never deploys production.
+
 ## Current release status
 
 This repository contains a Cloudflare canonical release. On July 19, 2026,

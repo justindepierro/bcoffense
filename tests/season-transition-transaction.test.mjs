@@ -15,7 +15,7 @@ import {
 import { onRequestGet as getArchivedDiagram } from "../functions/workspace/season-diagram.js";
 import { onRequestPost as rebuildRelease } from "../functions/admin/player-release.js";
 import { onRequestPost as recoverScript } from "../functions/admin/script-recovery.js";
-import { onRequestPost as recoverCard } from "../functions/admin/callsheet-index-card-recovery.js";
+import { onRequestGet as readCardHistory, onRequestPost as recoverCard } from "../functions/admin/callsheet-index-card-recovery.js";
 import { onRequestPut as writeBackup } from "../functions/sync/backup.js";
 
 const migrationDir = new URL("../migrations/", import.meta.url);
@@ -128,6 +128,46 @@ function bucket() {
     },
     async get(key) { return objects.get(key) || null; },
   };
+}
+
+{
+  const db = database();
+  db.exec("INSERT INTO teams(id, name) VALUES ('card-team', 'Cards')");
+  const objects = bucket();
+  const env = {
+    DB: d1(db), CLIPS: objects, AUTH_PRIMARY_TEAM_ID: "card-team",
+    AUTH_SESSION_SECRET: "card-history-route-test-secret",
+  };
+  const makeWorkspace = (label) => JSON.stringify({
+    app: "BCOffense",
+    callSheetSettings: JSON.stringify({ indexCards: [{ id: "card-1", name: "Card", front: [{ label }], back: [] }] }),
+  });
+  const historical = await commitWorkspaceAndPlayerRelease(env, objects, {
+    teamId: "card-team", workspacePayload: makeWorkspace("Old"),
+    playerReleasePayload: "{}", updatedAt: 200,
+  });
+  const current = await commitWorkspaceAndPlayerRelease(env, objects, {
+    teamId: "card-team", expectedWorkspaceRevision: historical.current.workspaceRevision,
+    workspacePayload: makeWorkspace("Current"), playerReleasePayload: "{}", updatedAt: 201,
+  });
+  const cookie = (await createSessionCookie({ username: "admin", role: "admin" }, env)).split(";")[0];
+  const read = (query, expectedTeam = "card-team", expectedActor = "admin") => readCardHistory({
+    request: new Request(`https://bcoffense.example/admin/callsheet-index-card-recovery?${query}`, {
+      headers: { Cookie: cookie, "X-BC-Expected-Team": expectedTeam, "X-BC-Expected-Actor": expectedActor },
+    }),
+    env,
+  });
+  const list = await (await read("cardId=card-1")).json();
+  assert.equal(list.workspaceRevision, current.current.workspaceRevision);
+  assert(list.candidates.some((entry) => entry.sourceRevision === historical.current.workspaceRevision));
+  const selected = await read(`cardId=card-1&sourceRevision=${historical.current.workspaceRevision}&expectedRevision=${current.current.workspaceRevision}`);
+  assert.equal((await selected.json()).card.front[0].label, "Old");
+  assert.equal((await read(`cardId=card-1&sourceRevision=${historical.current.workspaceRevision}&expectedRevision=${"f".repeat(64)}`)).status, 409);
+  assert.equal((await read(`cardId=other&sourceRevision=${historical.current.workspaceRevision}&expectedRevision=${current.current.workspaceRevision}`)).status, 404);
+  assert.equal((await read("cardId=card-1", "another-team")).status, 409);
+  assert.equal((await read("cardId=card-1", "card-team", "another-admin")).status, 409);
+  assert.equal((await readCurrentWorkspacePointer(env, "card-team")).workspaceRevision, current.current.workspaceRevision, "history reads do not commit a workspace");
+  db.close();
 }
 
 {
@@ -348,6 +388,14 @@ function bucket() {
   });
   assert.equal(pausedCard.status, 409);
   assert.equal((await pausedCard.json()).code, "BC_INDEX_CARD_RECOVERY_PAUSED");
+  const activeHistory = await readCardHistory({
+    request: new Request("https://bcoffense.example/admin/callsheet-index-card-recovery?cardId=old-card", {
+      headers: { Cookie: cookie, "X-BC-Expected-Team": "route-team", "X-BC-Expected-Actor": "admin" },
+    }),
+    env,
+  });
+  assert.equal(activeHistory.status, 409);
+  assert.equal((await activeHistory.json()).code, "BC_SEASON_RECOVERY_REVIEW_REQUIRED");
   assert.equal((await readCurrentWorkspacePointer(env, "route-team")).workspaceRevision, rebuilt.workspaceRevision);
   db.exec(`
     INSERT INTO teams(id, name) VALUES ('bootstrap-team', 'Bootstrap'), ('active-empty-team', 'Active');

@@ -88,6 +88,15 @@ const initialSettings = {
   lastWorkspaceRevision: "old-revision",
   workspaceSeasonOrigin: { teamId: "team-a", seasonId: null },
 };
+const recovery = {
+  teamId: "team-a", v: 2, baseRevision: "a".repeat(64), generation: 1,
+  keys: ["playbook"], reviewRequired: false,
+};
+assert.equal(helpers.normalizePendingWorkspaceSyncIntent(recovery).v, 2, "recovery revision protection survives normalization");
+assert.equal(helpers.buildNextPendingWorkspaceSyncIntent(recovery, "team-a", "savedScripts", initialSettings).v, 2, "subsequent edits retain recovery protection");
+helpers.checkWorkspaceRevisionForPublish(recovery, { revision: recovery.baseRevision, seasonOrigin: { teamId: "team-a", seasonId: null } }, "", false);
+assert.throws(() => helpers.checkWorkspaceRevisionForPublish(recovery, { revision: "b".repeat(64), seasonOrigin: { teamId: "team-a", seasonId: null } }, "", false),
+  (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW", "pre-season recovery never rebases onto a newer workspace");
 let intent = plain(helpers.buildNextPendingWorkspaceSyncIntent(null, "team-a", "playbook", initialSettings));
 assert.match(intent.intentId, /^[0-9a-f]{32}$/);
 const originalIntentId = intent.intentId;
@@ -147,6 +156,7 @@ const ledgerRuntime = vm.createContext({
   Date,
   crypto: webcrypto,
   getCurrentWorkspaceSyncTeamId: () => "team-a",
+  assertWorkspaceAuthContext: () => {},
   storageManager: {
     async getPendingWorkspaceSyncLedger() { return storedIntent; },
     async mutatePendingWorkspaceSyncLedger(_teamId, mutate) {
@@ -177,6 +187,7 @@ const ledger = vm.runInContext(`
     clear: clearPendingWorkspaceSyncIntentIfMatching,
     mark: markPendingWorkspaceSyncAttempt,
     hold: markPendingWorkspaceSyncForReview,
+    beginRecovery: beginRecoveryPublishAttempt,
   })
 `, ledgerRuntime);
 for (const invalid of [
@@ -185,6 +196,9 @@ for (const invalid of [
   { teamId: "team-a", generation: 1, keys: ["playbook", "futureField"] },
   { teamId: "team-a", generation: 0, keys: ["playbook"] },
   { teamId: "team-a", v: 2, generation: 1, keys: ["playbook"] },
+  { teamId: "team-a", v: 3, generation: 1, keys: ["playbook"] },
+  { teamId: "team-a", v: 2, baseRevision: "a".repeat(64), generation: 1, keys: ["playbook"], recoveryAttemptId: "invalid" },
+  { teamId: "team-a", generation: 1, keys: ["playbook"], recoveryAttemptId: "a".repeat(32) },
   { teamId: "team-a", intentId: "", generation: 1, keys: ["playbook"] },
   { teamId: "team-a", intentId: 123, generation: 1, keys: ["playbook"] },
   { teamId: "team-a", generation: 1, keys: ["playbook"], seasonOriginConflict: "true" },
@@ -236,6 +250,28 @@ assert.equal(emptyHold.reviewRequired, true);
 assert.match(emptyHold.intentId, /^[0-9a-f]{32}$/);
 assert.equal((await ledger.load("team-a")).intentId, emptyHold.intentId, "a review-only record survives reload");
 assert.equal(await ledger.clear(emptyHold), false, "an acknowledgement cannot clear a review-only record");
+storedIntent = {
+  teamId: "team-a", v: 2, baseRevision: "a".repeat(64), generation: 1,
+  intentId: "c".repeat(32), keys: ["playbook"], reviewRequired: false,
+};
+const recoverySnapshot = structuredClone(storedIntent);
+const attemptId = await ledger.beginRecovery(recoverySnapshot, { teamId: "team-a" }, () => {});
+assert.match(attemptId, /^[0-9a-f]{32}$/);
+assert.equal((await ledger.load("team-a")).recoveryAttemptId, attemptId, "an attempt survives a reload before the request");
+assert.equal(await ledger.clear(recoverySnapshot), false, "an acknowledgement without the receipt cannot clear a recovery attempt");
+assert.equal(await ledger.clear(recoverySnapshot, null, null, "f".repeat(32)), false, "a different receipt cannot clear an attempt");
+const newerRecovery = ledger.build(storedIntent, "team-a", "savedScripts", initialSettings);
+assert.equal(newerRecovery.recoveryAttemptId, attemptId, "concurrent edits retain the uncertain attempt marker");
+storedIntent = newerRecovery;
+assert.equal(await ledger.clear(recoverySnapshot, null, null, attemptId), false, "a successful receipt cannot erase newer edits");
+const recoveryHold = await ledger.hold("team-a");
+assert.equal(recoveryHold.reviewRequired, true);
+assert.equal(recoveryHold.recoveryAttemptId, attemptId);
+assert.equal(await ledger.clear(recoveryHold, null, null, attemptId), false, "held work cannot be acknowledged away");
+storedIntent = recoverySnapshot;
+const confirmedAttempt = await ledger.beginRecovery(recoverySnapshot, { teamId: "team-a" }, () => {});
+assert.equal(await ledger.clear(recoverySnapshot, null, null, confirmedAttempt), true, "the matching successful receipt clears the unchanged journal");
+storedIntent = emptyHold;
 const heldEdit = ledger.build(emptyHold, "team-a", "playbook", laterSettings);
 assert.equal(heldEdit.reviewRequired, true);
 assert.equal(heldEdit.seasonOrigin, null, "an edit cannot assign an unverified origin to the hold");
@@ -313,6 +349,8 @@ Object.assign(publishRuntime, {
   workspaceRevisionRequest: async (...args) => { pushCalls.push(args); return { revision: "saved" }; },
   getCloudBackupSummary: () => ({ itemCount: 1 }),
   saveCloudSyncSettingsObject: (settings) => { savedSettings.push(settings); return {}; },
+  STORAGE_KEYS: { CLOUD_SYNC_SETTINGS: "cloudSyncSettings" },
+  storageManager: { get: () => savedSettings.at(-1) },
   cloudAutoPushDirtyKeys: new Set(),
 });
 const push = vm.runInContext(`
@@ -369,6 +407,37 @@ await push({
   pendingWorkspaceSyncIntent: { baseRevision: "old-hash", seasonOrigin: { teamId: "team-a", seasonId: null } },
 });
 assert.equal(pushCalls.length, 2, "pre-season publishing still accepts an older recorded base");
+const recoveryPush = {
+  ...pushOpts,
+  pendingWorkspaceSyncIntent: {
+    v: 2, teamId: "team-a", intentId: "d".repeat(32), generation: 1,
+    keys: ["playbook"], baseRevision: "a".repeat(64),
+    seasonOrigin: { teamId: "team-a", seasonId: null },
+  },
+};
+let recoveryBegins = 0;
+let recoveryHolds = 0;
+publishRuntime.beginRecoveryPublishAttempt = async () => { recoveryBegins++; return "e".repeat(32); };
+publishRuntime.markPendingWorkspaceSyncForReview = async () => { recoveryHolds++; };
+publishRuntime.rememberWorkspaceReviewForSession = () => {};
+await assert.rejects(push(recoveryPush), (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
+  "a stale pre-season recovery does not reach the actual PUT path");
+assert.equal(pushCalls.length, 2);
+assert.equal(recoveryBegins, 0);
+publishRuntime.fetchCanonicalWorkspace = async () => ({
+  notModified: true, revision: "a".repeat(64), playerReleaseRevision: "release",
+  seasonOrigin: { teamId: "team-a", seasonId: null },
+});
+publishRuntime.workspaceRevisionRequest = async () => {
+  assert.equal(recoveryBegins, 1, "the durable marker precedes the request");
+  throw new Error("response lost");
+};
+await assert.rejects(push(recoveryPush), (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
+  "an uncertain recovery request requires review");
+assert.equal(recoveryHolds, 1);
+publishRuntime.workspaceRevisionRequest = async () => ({ revision: "b".repeat(64) });
+const receipt = await push(recoveryPush);
+assert.equal(receipt.recoveryAttemptId, "e".repeat(32), "a confirmed result carries the matching receipt marker");
 publishRuntime.hasUnsavedCallSheetWrites = () => true;
 await assert.rejects(push(pushOpts), (error) => error.code === "BC_CALLSHEET_UNSAVED",
   "unsaved Call Sheet writes block a workspace publish");

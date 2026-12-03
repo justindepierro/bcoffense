@@ -24,9 +24,11 @@ const MIME_TYPES = new Map([
 ]);
 
 const ROLES = new Set(["admin", "coach", "player"]);
+const practiceWorkspace = process.argv.includes("--practice-workspace");
 // This server only listens on 127.0.0.1. Keep its mock session host-only as
 // well (no Domain attribute) so it can never represent a deployable session.
 const LOCAL_SESSION_COOKIE_NAME = "bc_local_e2e_session";
+const sessionCookieName = practiceWorkspace ? "bc_local_practice_session" : LOCAL_SESSION_COOKIE_NAME;
 const LOCAL_SESSION_MAX_AGE_SECONDS = 8 * 60 * 60;
 const localSessions = new Map();
 
@@ -44,12 +46,18 @@ function safeJson(text) {
   }
 }
 
-function authUser(role) {
-  return {
-    username: role,
+function authUser(role, username = role) {
+  const user = {
+    username,
     role,
-    label: role.charAt(0).toUpperCase() + role.slice(1),
+    label: username === "player-one" ? "Practice Player 1" : username === "player-two" ? "Practice Player 2" :
+      role.charAt(0).toUpperCase() + role.slice(1),
   };
+  if (practiceWorkspace) {
+    user.teamId = "local-practice-team";
+    user.d1UserId = `local-${username}`;
+  }
+  return user;
 }
 
 function sendJson(res, body, status = 200, headers = {}) {
@@ -81,20 +89,20 @@ function getCookieValue(req, name) {
   return "";
 }
 
-function createLocalSession(role) {
+function createLocalSession(role, username = role) {
   let token = "";
   do {
     token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   } while (localSessions.has(token));
   localSessions.set(token, {
-    user: authUser(role),
+    user: authUser(role, username),
     expiresAt: Date.now() + LOCAL_SESSION_MAX_AGE_SECONDS * 1000,
   });
   return token;
 }
 
 function getLocalSession(req) {
-  const token = getCookieValue(req, LOCAL_SESSION_COOKIE_NAME);
+  const token = getCookieValue(req, sessionCookieName);
   if (!token) return null;
   const session = localSessions.get(token);
   if (!session || session.expiresAt <= Date.now()) {
@@ -106,7 +114,7 @@ function getLocalSession(req) {
 
 function localSessionCookie(token) {
   return [
-    `${LOCAL_SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    `${sessionCookieName}=${encodeURIComponent(token)}`,
     "Path=/",
     `Max-Age=${LOCAL_SESSION_MAX_AGE_SECONDS}`,
     "HttpOnly",
@@ -116,7 +124,7 @@ function localSessionCookie(token) {
 
 function clearLocalSessionCookie() {
   return [
-    `${LOCAL_SESSION_COOKIE_NAME}=`,
+    `${sessionCookieName}=`,
     "Path=/",
     "Max-Age=0",
     "HttpOnly",
@@ -140,15 +148,16 @@ function handleAuthLogin(req, res) {
   });
   req.on("end", () => {
     const parsed = safeJson(body);
-    const role = String(parsed.username || "").toLowerCase();
+    const username = String(parsed.username || "").trim().toLowerCase();
+    const role = practiceWorkspace && (username === "player-one" || username === "player-two") ? "player" : username;
     if (!ROLES.has(role) || !parsed.password) {
       sendJson(res, { ok: false, error: "Invalid username or password." }, 401);
       return;
     }
-    const token = createLocalSession(role);
+    const token = createLocalSession(role, username);
     sendJson(
       res,
-      { ok: true, user: authUser(role) },
+      { ok: true, user: authUser(role, username) },
       200,
       { "Set-Cookie": localSessionCookie(token) },
     );
@@ -178,6 +187,13 @@ function handleApiStub(req, parsed, res) {
     const session = getLocalSession(req);
     if (session) localSessions.delete(session.token);
     sendJson(res, { ok: true }, 200, { "Set-Cookie": clearLocalSessionCookie() });
+    return true;
+  }
+  if (practiceWorkspace && (
+    parsed.pathname.startsWith("/workspace/") ||
+    (req.method !== "GET" && ["/admin/", "/api/", "/sync/", "/clips/", "/images/"].some((prefix) => parsed.pathname.startsWith(prefix)))
+  )) {
+    sendJson(res, { ok: false, error: "Cloud services are unavailable in the local practice workspace." }, 503);
     return true;
   }
   if (parsed.pathname === "/auth/players") {
@@ -282,7 +298,7 @@ const server = createServer((req, res) => {
 });
 
 server.listen(port, "127.0.0.1", () => {
-  console.log(`BCOffense local E2E server: http://127.0.0.1:${port}`);
+  console.log(`BCOffense local ${practiceWorkspace ? "practice workspace" : "E2E server"}: http://127.0.0.1:${port}`);
 });
 
 process.on("SIGTERM", () => server.close(() => process.exit(0)));

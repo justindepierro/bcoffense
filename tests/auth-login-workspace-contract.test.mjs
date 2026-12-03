@@ -84,7 +84,7 @@ assert.match(
 );
 assert.match(
   localE2eServerSource,
-  /function handleAuthLogin\(req, res\)[\s\S]*?const token = createLocalSession\(role\);[\s\S]*?"Set-Cookie": localSessionCookie\(token\)/,
+  /function handleAuthLogin\(req, res\)[\s\S]*?const token = createLocalSession\(role, username\);[\s\S]*?"Set-Cookie": localSessionCookie\(token\)/,
   "a successful local sign-in creates a server-side session and returns its cookie",
 );
 assert.match(
