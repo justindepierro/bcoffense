@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { readFile } = require("node:fs/promises");
 const { login, dismissFirstUse, goToTab } = require("./helpers");
 
 test.beforeEach(async ({ page }) => {
@@ -177,6 +178,212 @@ test("failed sheet and settings writes retain recovery and retry the latest edit
   await page.reload();
   await goToTab(page, "callsheet");
   expect(await page.evaluate(() => callSheet["1st-down"].left.map((play) => play.play))).toEqual(["First", "Latest"]);
+});
+
+test("failed Call Sheet writes create account-scoped review evidence that survives forced tab close", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local device journal regression.");
+  const identity = { role: "coach", username: "review-owner", teamId: "review-team" };
+  await page.evaluate((user) => {
+    window.getCurrentAuthUser = () => user;
+    const originalSet = storageManager.set;
+    storageManager.set = function (key, value, options) {
+      return key === STORAGE_KEYS.CALL_SHEET || key === STORAGE_KEYS.CALLSHEET_NOTES
+        ? false : originalSet.call(this, key, value, options);
+    };
+    callSheet["1st-down"].left = [{ play: "First" }];
+    saveCallSheet();
+    callSheet["1st-down"].left[0].play = "Latest";
+    saveCallSheet();
+    csNotes["1st-down"] = "Review note";
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+    storageManager.set = originalSet;
+  }, identity);
+  await expect.poll(() => page.evaluate(async () => (await storageManager.listBlockedEditorEvidence()).length)).toBe(1);
+  await expect(page.locator(".toast")).toContainText("review copy was recorded");
+  const context = page.context();
+  await page.close({ runBeforeUnload: false });
+  const reopened = await context.newPage();
+  await login(reopened, { role: "coach", username: "coach" });
+  await dismissFirstUse(reopened);
+  await goToTab(reopened, "callsheet");
+  await reopened.evaluate((user) => { window.getCurrentAuthUser = () => user; }, identity);
+  await reopened.locator("#callsheet").getByRole("button", { name: /Actions/ }).click();
+  await reopened.locator("#pageActionsSheet").getByRole("button", { name: /Review recovery copies/ }).click();
+  const reviewPicker = reopened.getByRole("dialog", { name: "Blocked Editor Review" });
+  await reviewPicker.getByRole("button", { name: "Call Sheet" }).click();
+  const reviewChoice = reopened.getByRole("dialog", { name: "Download Editor Copy" });
+  const downloadPromise = reopened.waitForEvent("download");
+  await reviewChoice.getByRole("button", { name: "Download review copy" }).click();
+  const download = await downloadPromise;
+  const downloadedCopy = JSON.parse(await readFile(await download.path(), "utf8"));
+  expect(downloadedCopy.source).toBe("callsheet");
+  expect(downloadedCopy.editor.records.callSheet["1st-down"].left[0].play).toBe("Latest");
+  const result = await reopened.evaluate(async (user) => {
+    window.getCurrentAuthUser = () => user;
+    const records = await storageManager.listBlockedEditorEvidence();
+    const file = storageManager.getBlockedEditorEvidenceReviewText(records[0]);
+    const otherActorUser = { ...user, username: "other-coach" };
+    window.getCurrentAuthUser = () => otherActorUser;
+    const otherActor = await storageManager.listBlockedEditorEvidence();
+    const otherTeamUser = { ...user, teamId: "other-team" };
+    window.getCurrentAuthUser = () => otherTeamUser;
+    const otherTeam = await storageManager.listBlockedEditorEvidence();
+    window.getCurrentAuthUser = () => user;
+    const clear = await storageManager.clearPendingWorkspaceSyncLedger()
+      .then(() => "unexpected success", (error) => error.cause?.message || error.message);
+    const wrongFile = await storageManager.removeVerifiedBlockedEditorEvidence(records[0], new Blob(["wrong"]))
+      .then(() => "unexpected success", (error) => error.message);
+    const retainedAfterMismatch = (await storageManager.listBlockedEditorEvidence()).length;
+    await storageManager.removeVerifiedBlockedEditorEvidence(records[0], new Blob([file]));
+    return {
+      source: records[0].source,
+      sheet: records[0].editor.records[STORAGE_KEYS.CALL_SHEET]["1st-down"].left[0].play,
+      note: records[0].editor.records[STORAGE_KEYS.CALLSHEET_NOTES]["1st-down"],
+      current: callSheet["1st-down"].left.map((play) => play.play),
+      review: JSON.parse(file),
+      otherActor, otherTeam, clear, wrongFile, retainedAfterMismatch,
+      remaining: (await storageManager.listBlockedEditorEvidence()).length,
+    };
+  }, identity);
+  expect(result.source).toBe("callsheet");
+  expect(result.sheet).toBe("Latest");
+  expect(result.note).toBe("Review note");
+  expect(result.current).not.toContain("Latest");
+  expect(result.review.notice).toContain("Do not automatically restore or publish");
+  expect(result.otherActor).toEqual([]);
+  expect(result.otherTeam).toEqual([]);
+  expect(result.clear).toMatch(/blocked editor evidence needs recovery/i);
+  expect(result.wrongFile).toContain("does not match");
+  expect(result.retainedAfterMismatch).toBe(1);
+  expect(result.remaining).toBe(0);
+});
+
+test("Call Sheet review capture records later failed edits without claiming they are saved", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local device journal regression.");
+  await page.evaluate(() => {
+    const user = { role: "coach", username: "review-owner", teamId: "review-team" };
+    window.getCurrentAuthUser = () => user;
+    const originalSet = storageManager.set;
+    storageManager.set = function (key, value, options) {
+      return key === STORAGE_KEYS.CALL_SHEET ? false : originalSet.call(this, key, value, options);
+    };
+    callSheet["1st-down"].left = [{ play: "First" }];
+    saveCallSheet();
+  });
+  await expect.poll(() => page.evaluate(async () => (await storageManager.listBlockedEditorEvidence()).length)).toBe(1);
+  await page.evaluate(() => {
+    callSheet["1st-down"].left[0].play = "Intermediate";
+    saveCallSheet();
+    callSheet["1st-down"].left[0].play = "Latest";
+    saveCallSheet();
+  });
+  await expect.poll(() => page.evaluate(async () =>
+    (await storageManager.listBlockedEditorEvidence()).some((record) =>
+      record.editor.records[STORAGE_KEYS.CALL_SHEET]["1st-down"].left[0].play === "Latest",
+    ),
+  )).toBe(true);
+  expect(await page.evaluate(() => hasUnsavedCallSheetWrites())).toBe(true);
+  await expect(page.locator(".toast")).toContainText("could not be saved");
+});
+
+test("Call Sheet captures serialize newer edits while an earlier capture is in flight", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local device journal regression.");
+  await page.evaluate(() => {
+    const user = { role: "coach", username: "review-owner", teamId: "review-team" };
+    window.getCurrentAuthUser = () => user;
+    const originalSet = storageManager.set;
+    storageManager.set = function (key, value, options) {
+      return key === STORAGE_KEYS.CALL_SHEET ? false : originalSet.call(this, key, value, options);
+    };
+    const append = storageManager.appendBlockedEditorEvidence.bind(storageManager);
+    let first = true;
+    storageManager.appendBlockedEditorEvidence = (source, editor) => {
+      const result = append(source, editor);
+      if (!first) return result;
+      first = false;
+      return result.then((record) => new Promise((resolve) => {
+        window.releaseCallSheetCapture = () => resolve(record);
+      }));
+    };
+    callSheet["1st-down"].left = [{ play: "First" }];
+    saveCallSheet();
+  });
+  await page.waitForFunction(() => typeof window.releaseCallSheetCapture === "function");
+  await page.evaluate(() => {
+    callSheet["1st-down"].left[0].play = "Latest";
+    saveCallSheet();
+  });
+  await page.waitForFunction(() => Boolean(blockedEditorCaptureQueues.get("callsheet")?.pending));
+  await page.evaluate(() => window.releaseCallSheetCapture());
+  await expect.poll(() => page.evaluate(async () =>
+    (await storageManager.listBlockedEditorEvidence()).some((record) =>
+      record.editor.records[STORAGE_KEYS.CALL_SHEET]["1st-down"].left[0].play === "Latest",
+    ),
+  )).toBe(true);
+});
+
+test("an account change during Call Sheet capture does not expose evidence to another account", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local device journal regression.");
+  await page.evaluate(() => {
+    const owner = { role: "coach", username: "review-owner", teamId: "review-team" };
+    const other = { role: "coach", username: "other-coach", teamId: "review-team" };
+    window.testCaptureOwner = owner;
+    window.testCaptureOther = other;
+    window.getCurrentAuthUser = () => owner;
+    const originalSet = storageManager.set;
+    storageManager.set = function (key, value, options) {
+      return key === STORAGE_KEYS.CALL_SHEET ? false : originalSet.call(this, key, value, options);
+    };
+    const append = storageManager.appendBlockedEditorEvidence.bind(storageManager);
+    storageManager.appendBlockedEditorEvidence = (source, editor) =>
+      append(source, editor).then((record) => new Promise((resolve) => {
+        window.releaseCallSheetCapture = () => resolve(record);
+      }));
+    callSheet["1st-down"].left = [{ play: "Private call" }];
+    saveCallSheet();
+  });
+  await page.waitForFunction(() => typeof window.releaseCallSheetCapture === "function");
+  await page.evaluate(() => {
+    window.getCurrentAuthUser = () => window.testCaptureOther;
+    window.dispatchEvent(new CustomEvent("bc-auth-context-changed"));
+    window.releaseCallSheetCapture();
+  });
+  const result = await page.evaluate(async () => {
+    const other = await storageManager.listBlockedEditorEvidence();
+    window.getCurrentAuthUser = () => window.testCaptureOwner;
+    const owner = await storageManager.listBlockedEditorEvidence();
+    return { other, owner, pending: hasUnsavedCallSheetWrites() };
+  });
+  expect(result.other).toEqual([]);
+  expect(result.owner).toHaveLength(1);
+  expect(result.owner[0].editor.records.callSheet["1st-down"].left[0].play).toBe("Private call");
+  expect(result.pending).toBe(false);
+});
+
+test("Call Sheet evidence failure keeps the failed save visible and retryable", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local device journal regression.");
+  await page.evaluate(() => {
+    const user = { role: "coach", username: "review-owner", teamId: "review-team" };
+    window.getCurrentAuthUser = () => user;
+    const originalSet = storageManager.set;
+    storageManager.set = function (key, value, options) {
+      return key === STORAGE_KEYS.CALL_SHEET ? false : originalSet.call(this, key, value, options);
+    };
+    storageManager.appendBlockedEditorEvidence = async () => { throw new Error("Journal unavailable"); };
+    callSheet["1st-down"].left = [{ play: "Unsaved" }];
+    saveCallSheet();
+    storageManager.set = originalSet;
+  });
+  await expect(page.locator(".toast")).toContainText("review copy could not be confirmed");
+  expect(await page.evaluate(() => ({
+    pending: hasUnsavedCallSheetWrites(),
+    call: callSheet["1st-down"].left[0].play,
+  }))).toEqual({ pending: true, call: "Unsaved" });
+  await page.locator(".toast").getByRole("button", { name: "Retry" }).click();
+  expect(await page.evaluate(() => hasUnsavedCallSheetWrites())).toBe(false);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => callSheet["1st-down"].left[0].play)).toBe("Unsaved");
 });
 
 test("an expired session retries pending Call Sheet writes before locking", async ({ page }) => {

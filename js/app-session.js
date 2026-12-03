@@ -9,6 +9,7 @@ const blockedEditorCaptureTimers = new Map();
 const BLOCKED_EDITOR_AUTO_CAPTURE_ENABLED = false;
 const BLOCKED_EDITOR_CAPTURE_DEBOUNCE_MS = 1000;
 const BLOCKED_EDITOR_CAPTURE_MAX_HOLD_MS = 5000;
+let callSheetCaptureStartedAt = 0;
 const draftRestoreChecksRun = new Set();
 const draftRestoreChecksPending = new Set();
 
@@ -210,6 +211,7 @@ function markWristbandClean() {
 // while its own workspace is being hydrated.
 window.addEventListener("bc-auth-context-changed", () => {
   blockedArtifactReviewAuthGeneration += 1;
+  callSheetCaptureStartedAt = 0;
   if (blockedEditorCaptureTimers.size) {
     blockedEditorCaptureTimers.forEach((state) => clearTimeout(state.timer));
     blockedEditorCaptureTimers.clear();
@@ -245,8 +247,13 @@ function _sessionDownloadBlockedEditorCopy(file, filename) {
 }
 
 function _sessionBlockedEditorSnapshot(source) {
+  if (source === "callsheet") {
+    if (!hasUnsavedCallSheetWrites()) throw new Error("There are no unsaved Call Sheet writes.");
+    const records = JSON.parse(JSON.stringify(Object.fromEntries(_csFailedWrites)));
+    return storageManager.cloneBlockedEditorData({ records });
+  }
   if (source !== "script" && source !== "wristband") {
-    throw new Error("A practice script or wristband is required.");
+    throw new Error("A practice script, wristband, or Call Sheet is required.");
   }
   if (!window.workspaceTabCoordinator.hasBlockedWorkspaceWrites() ||
       !(source === "script" ? scriptDirty : wristbandDirty)) {
@@ -317,7 +324,7 @@ async function _sessionRunBlockedCapture(source, queue, task) {
   }
 }
 
-// Inactive: callers must handle failures and "superseded" without treating
+// Callers must handle failures and "superseded" without treating
 // either as proof that a particular edit was saved.
 async function queueBlockedEditorEvidenceCapture(source) {
   const owner = _sessionBlockedCaptureOwner();
@@ -339,11 +346,25 @@ async function queueBlockedEditorEvidenceCapture(source) {
 }
 
 function _sessionScheduleBlockedEditorCapture(source) {
-  if (!BLOCKED_EDITOR_AUTO_CAPTURE_ENABLED ||
+  const isCallSheet = source === "callsheet";
+  if (isCallSheet) {
+    if (!hasUnsavedCallSheetWrites()) return;
+  } else if (!BLOCKED_EDITOR_AUTO_CAPTURE_ENABLED ||
       !["script", "wristband"].includes(source) ||
       !window.workspaceTabCoordinator.hasBlockedWorkspaceWrites() ||
       !(source === "script" ? scriptDirty : wristbandDirty)) return;
-  const owner = _sessionBlockedCaptureOwner();
+  let owner;
+  try {
+    owner = _sessionBlockedCaptureOwner();
+    if (isCallSheet) _sessionAssertBlockedCaptureOwner(owner);
+  } catch (error) {
+    console.error("Blocked editor capture could not start:", error);
+    if (isCallSheet) {
+      _csShowRecoveryCaptureStatus("Call Sheet changes could not be saved and a review copy could not be confirmed. Keep this page open and retry.");
+      return;
+    }
+    throw error;
+  }
   const previous = blockedEditorCaptureTimers.get(source);
   if (previous) {
     try {
@@ -352,13 +373,17 @@ function _sessionScheduleBlockedEditorCapture(source) {
       clearTimeout(previous.timer);
       blockedEditorCaptureTimers.delete(source);
       console.error("Blocked editor capture was cancelled after an account change:", error);
-      showToast("Recovery capture was interrupted by an account change. Previous unsaved work may not have been recorded; keep this device.", { type: "error", persistent: true });
+      if (isCallSheet) {
+        _csShowRecoveryCaptureStatus("Call Sheet changes could not be saved and recovery capture was interrupted by an account change. Keep this device.");
+      } else {
+        showToast("Recovery capture was interrupted by an account change. Previous unsaved work may not have been recorded; keep this device.", { type: "error", persistent: true });
+      }
       return;
     }
     clearTimeout(previous.timer);
   }
   const startedAt = previous?.startedAt || Date.now();
-  const delay = Math.max(0, Math.min(
+  const delay = isCallSheet && !callSheetCaptureStartedAt ? 0 : Math.max(0, Math.min(
     BLOCKED_EDITOR_CAPTURE_DEBOUNCE_MS,
     BLOCKED_EDITOR_CAPTURE_MAX_HOLD_MS - Math.max(0, Date.now() - startedAt),
   ));
@@ -368,10 +393,20 @@ function _sessionScheduleBlockedEditorCapture(source) {
     blockedEditorCaptureTimers.delete(source);
     try {
       _sessionAssertBlockedCaptureOwner(state.owner);
-      void queueBlockedEditorEvidenceCapture(source).catch((error) => {
+      if (isCallSheet) callSheetCaptureStartedAt = Date.now();
+      void queueBlockedEditorEvidenceCapture(source).then((result) => {
+        if (isCallSheet && result.status === "captured") {
+          _sessionAssertBlockedCaptureOwner(state.owner);
+          _csShowRecoveryCaptureStatus("Call Sheet changes could not be saved. A review copy was recorded under Actions → Review recovery copies, but may not include newer edits. Keep this page open and retry.");
+        }
+      }).catch((error) => {
         console.error(`Blocked ${source} editor capture failed:`, error);
         try {
           _sessionAssertBlockedCaptureOwner(state.owner);
+          if (isCallSheet) {
+            _csShowRecoveryCaptureStatus("Call Sheet changes could not be saved and a review copy could not be confirmed. Keep this page open and retry.");
+            return;
+          }
           const action = createBlockedArtifactReviewDownload(source);
           const message = error?.code === "BC_EDITOR_EVIDENCE_FULL"
             ? "The recovery-copy limit is full. Existing copies were kept. Keep this tab open and download a review copy of your latest work."
@@ -387,10 +422,22 @@ function _sessionScheduleBlockedEditorCapture(source) {
       });
     } catch (error) {
       console.error("Blocked editor capture could not start:", error);
-      showToast("Recovery capture could not start. Keep this tab open and review your latest work.", { type: "error", persistent: true });
+      if (isCallSheet) {
+        _csShowRecoveryCaptureStatus("Call Sheet changes could not be saved and a review copy could not be confirmed. Keep this page open and retry.");
+      } else {
+        showToast("Recovery capture could not start. Keep this tab open and review your latest work.", { type: "error", persistent: true });
+      }
     }
   }, delay);
   blockedEditorCaptureTimers.set(source, state);
+}
+
+function _sessionCancelCallSheetCapture() {
+  callSheetCaptureStartedAt = 0;
+  const state = blockedEditorCaptureTimers.get("callsheet");
+  if (!state) return;
+  clearTimeout(state.timer);
+  blockedEditorCaptureTimers.delete("callsheet");
 }
 
 function createBlockedArtifactReviewDownload(source) {
@@ -523,7 +570,7 @@ async function reviewBlockedEditorEvidence() {
     do {
       const items = records.slice(page * pageSize, (page + 1) * pageSize).map((record) => ({
         value: record.id,
-        label: record.source === "script" ? "Practice script" : "Wristband",
+        label: record.source === "script" ? "Practice script" : record.source === "wristband" ? "Wristband" : "Call Sheet",
         sublabel: `Recorded ${record.capturedAt}`,
         meta: "Device-recorded origin; not verified",
       }));
@@ -539,9 +586,12 @@ async function reviewBlockedEditorEvidence() {
     if (selectedId === null) return;
     const selected = records.find((record) => record.id === selectedId);
     if (!selected) throw new Error("The selected copy is unavailable. Review it again.");
-    const count = selected.source === "script" ? selected.editor.plays.length : selected.editor.cards.length;
+    const label = selected.source === "script" ? "Practice script" : selected.source === "wristband" ? "Wristband" : "Call Sheet";
+    const summary = selected.source === "script" ? `${selected.editor.plays.length} plays` :
+      selected.source === "wristband" ? `${selected.editor.cards.length} cards` :
+        `${Object.keys(selected.editor.records).length} unsaved records`;
     const choice = await showChoice(
-      `${selected.source === "script" ? "Practice script" : "Wristband"} recorded ${escapeHtml(selected.capturedAt)}\n${count} ${selected.source === "script" ? "plays" : "cards"}\n\nThe recorded origin is unverified. This copy is not a complete backup and does not contain diagram or video files. Downloading does not restore, publish, or remove it. Store the file securely, verify the download, and keep this device.`,
+      `${label} recorded ${escapeHtml(selected.capturedAt)}\n${summary}\n\nThe recorded origin is unverified. This copy is not a complete backup and does not contain diagram or video files. Downloading does not restore, publish, or remove it. Store the file securely, verify the download, and keep this device.`,
       { title: "Download Editor Copy", icon: "⚠️", choices: [
         { label: "Download review copy", value: "download" },
         { label: "Verify file and remove device copy", value: "remove" },

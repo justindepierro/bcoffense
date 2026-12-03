@@ -1959,11 +1959,14 @@ function _blockedEditorEvidenceValidate(record) {
       _normalizeWorkspaceSyncLedgerTeamId(record.teamId) !== record.teamId ||
       typeof record.actorId !== "string" || !record.actorId.trim() || record.actorId !== record.actorId.trim() ||
       record.actorId.length > 160 || !["admin", "coach"].includes(record.role) ||
-      !["script", "wristband"].includes(record.source) || record.provenance !== "unverified" ||
+      !["script", "wristband", "callsheet"].includes(record.source) || record.provenance !== "unverified" ||
       typeof record.capturedAt !== "string" || !Number.isFinite(Date.parse(record.capturedAt)) ||
       !record.editor || typeof record.editor !== "object" || Array.isArray(record.editor) ||
       (record.source === "script" && !Array.isArray(record.editor.plays)) ||
-      (record.source === "wristband" && !Array.isArray(record.editor.cards))) {
+      (record.source === "wristband" && !Array.isArray(record.editor.cards)) ||
+      (record.source === "callsheet" && (!record.editor.records ||
+        typeof record.editor.records !== "object" || Array.isArray(record.editor.records) ||
+        !Object.keys(record.editor.records).length))) {
     throw new Error("Blocked editor evidence is invalid. Keep this device for review.");
   }
   return _blockedEditorEvidenceClone(record);

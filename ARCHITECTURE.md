@@ -806,10 +806,9 @@ and omits diagram and video files. It is not automatically saved, imported,
 restored, or published; the coach must verify the downloaded file. A notice
 from an earlier authenticated context cannot export after an account change.
 Recovery for
-all workspaces, durable blocked-write evidence, and a complete startup gate
-are still required.
-An inactive blocked-editor evidence foundation can append separate,
-device-only Script and Wristband JSON records to the transactional journal.
+all workspaces and a complete startup gate are still required.
+The blocked-editor evidence foundation can append separate, device-only
+Script, Wristband, and Call Sheet JSON records to the transactional journal.
 Each record is bound to the current recorded team, actor, and role, has
 unverified provenance, is never applied or published automatically, and
 cannot be removed by routine ledger clearing or Clear All. Appends never
@@ -827,7 +826,7 @@ Script or Wristband using the same editor data as the manual download. It
 propagates storage and account-change failures and does not mark the editor
 clean; later edits are not included. Both capture and manual download reject
 unsupported editor data before cloning rather than silently dropping it.
-An inactive capture queue can serialize writes per editor and coalesce waiting
+A capture queue can serialize writes per editor and coalesce waiting
 snapshots to the newest one. A superseded request explicitly reports that it
 was not captured, failures are propagated, and queued snapshots are bound to
 their original account; an account change after an issued write is reported
@@ -840,6 +839,14 @@ review download; account changes cancel pending timers and warn. This hook
 does not cover all workspaces or writes, has no startup integration, and cannot
 protect edits if the browser closes before a queued write completes. It must
 remain disabled until admission, cross-device fencing, and recovery are ready.
+Failed Call Sheet writes separately schedule automatic evidence capture: the
+first attempt starts promptly and later attempts debounce with the same
+five-second maximum hold. Copies contain only the failed records, not a full
+backup. The Call Sheet Actions menu provides access to review and download
+them for their recorded actor; the normal verified-removal and season
+transition safeguards still apply. Capture is asynchronous and can fail, be
+interrupted, or miss later changes, so the warning keeps the save retry
+available and never treats evidence as a successful save.
 A review flow lists the current actor's recorded copies with
 type, capture time, and item count, and can download one as a review-only JSON
 file. It rechecks the account across prompts and verifies that the record

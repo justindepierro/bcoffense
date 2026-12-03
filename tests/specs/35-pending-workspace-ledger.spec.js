@@ -1055,7 +1055,7 @@ test.describe("pending workspace sync ledger", () => {
     });
     expect(result.unblocked).toMatch(/no blocked unsaved work/i);
     expect(result.clean).toMatch(/no blocked unsaved work/i);
-    expect(result.invalid).toMatch(/practice script or wristband/i);
+    expect(result.invalid).toMatch(/practice script, wristband, or Call Sheet/i);
     expect(result.failed).toBe("Evidence storage unavailable");
     expect(result.changed).toMatch(/account changed/i);
     expect(result.records).toEqual([]);

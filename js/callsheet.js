@@ -1246,11 +1246,21 @@ function _csWriteWorkingRecord(key, value) {
     updateSaveStatus(hasUnsavedCallSheetWrites() ? "unsaved" : "saved", "callsheet");
   }
   if (!saved) {
-    _csFailureToast = showToast("Call Sheet changes could not be saved. Keep this page open and retry.", {
-      type: "error", persistent: true, actionLabel: "Retry", action: retryCallSheetWrites,
-    });
+    _csShowRecoveryCaptureStatus("Call Sheet changes could not be saved. Keep this page open and retry.");
+  }
+  if (typeof _sessionScheduleBlockedEditorCapture === "function") {
+    if (hasUnsavedCallSheetWrites()) _sessionScheduleBlockedEditorCapture("callsheet");
+    else _sessionCancelCallSheetCapture();
   }
   return saved;
+}
+
+function _csShowRecoveryCaptureStatus(message) {
+  if (!hasUnsavedCallSheetWrites()) return;
+  showToast(message, {
+    type: "error", persistent: true, actionLabel: "Retry", action: retryCallSheetWrites,
+  });
+  _csFailureToast = document.querySelector(".toast");
 }
 
 function retryCallSheetWrites() {

@@ -63,6 +63,7 @@ const PAGE_ACTIONS_CONFIG = {
         label: "Save safely",
         items: [
           { icon: "＋", label: "Save As Copy", run: () => _paCall("openTemplatesModal", "save") },
+          { icon: "🛟", label: "Review recovery copies", sublabel: "Download unsaved work for review", run: () => _paCall("reviewBlockedEditorEvidence") },
         ],
       },
       {
