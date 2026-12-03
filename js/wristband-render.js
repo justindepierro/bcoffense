@@ -45,6 +45,66 @@ function updateCardColorPicker() {
   });
 }
 
+// Column tints: each column of a classic card can have its own color; alternate
+// rows within a column are offset slightly so rows stay easy to tell apart.
+function setWristbandColumnColor(column, color) {
+  const card = wristbandCards[currentCardIndex];
+  const index = Number(column);
+  if (!card || !Number.isInteger(index) || index < 0 || index > 2) return;
+  const colors = normalizeWbColumnColors(card.columnColors);
+  colors[index] = normalizeWbColumnColors([color, color, color])[0];
+  card.columnColors = colors;
+  markWristbandDirty();
+  scheduleWristbandAutosave();
+  renderWristbandGrid();
+}
+
+function applyWristbandColumnTint() {
+  const card = wristbandCards[currentCardIndex];
+  if (!card) return;
+  card.columnColors = [...WB_COLUMN_TINT_PRESET];
+  markWristbandDirty();
+  scheduleWristbandAutosave();
+  renderWristbandGrid();
+}
+
+function clearWristbandColumnColors() {
+  const card = wristbandCards[currentCardIndex];
+  if (!card) return;
+  delete card.columnColors;
+  markWristbandDirty();
+  scheduleWristbandAutosave();
+  renderWristbandGrid();
+}
+
+function copyWristbandColumnColorsToAllCards() {
+  const source = wristbandCards[currentCardIndex];
+  if (!source) return;
+  const colors = normalizeWbColumnColors(source.columnColors);
+  wristbandCards.forEach((card) => {
+    if (colors.some(Boolean)) card.columnColors = [...colors];
+    else delete card.columnColors;
+  });
+  markWristbandDirty();
+  scheduleWristbandAutosave();
+  renderWristbandGrid();
+  showToast("Column colors applied to every card.", { duration: 2500 });
+}
+
+function updateWristbandColumnColorPicker() {
+  const picker = document.getElementById("wbColumnColors");
+  if (!picker) return;
+  const columns = getWristbandColumnCount();
+  const colors = normalizeWbColumnColors(wristbandCards[currentCardIndex]?.columnColors);
+  picker.querySelectorAll(".wb-column-color-input").forEach((input) => {
+    const index = Number(input.dataset.arg);
+    input.hidden = index >= columns;
+    // A color input cannot show "no color"; mirror the neutral grid shade.
+    input.value = colors[index] || "#f4f4f4";
+    input.classList.toggle("is-unset", !colors[index]);
+  });
+}
+
 function getWristbandDisplayOptions() {
   return {
     showEmoji: document.getElementById("wbShowEmoji")?.checked || false,
@@ -196,6 +256,7 @@ function finalizeWristbandGridRender(grid, cardData, cellsPerCard) {
     });
   }
   syncWristbandGridEmptyState(cardData, cellsPerCard);
+  updateWristbandColumnColorPicker();
   historyManager.updateButtons("wristband");
 
   grid.querySelectorAll("[data-drag='wbCell']").forEach((cell) => {
@@ -280,6 +341,7 @@ function renderWristbandGrid() {
   let html = "";
   const cardColor =
     (wristbandCards[currentCardIndex] && wristbandCards[currentCardIndex].cardColor) || "";
+  const columnColors = normalizeWbColumnColors(wristbandCards[currentCardIndex]?.columnColors);
   const cellsPerCard = getActiveWristbandCellCount();
   const cardOffset = currentCardIndex * cellsPerCard;
 
@@ -305,7 +367,7 @@ function renderWristbandGrid() {
         play &&
         play.tempo &&
         play.tempo.toLowerCase() === "candy";
-      const bg = getCellBgColor(custom, isHuddle, isCandy, rowIndex, cardColor);
+      const bg = getCellBgColor(custom, isHuddle, isCandy, rowIndex, cardColor, columnColors[index % getWristbandColumnCount()]);
       let style = bg ? `background:${bg};` : "";
       style += custom.textColor ? `color:${custom.textColor};` : "";
       const numBg = bg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);
@@ -355,7 +417,7 @@ function renderWristbandGrid() {
         highlightHuddle && play && play.tempo && play.tempo.toLowerCase() === "huddle";
       const isCandy =
         highlightCandy && play && play.tempo && play.tempo.toLowerCase() === "candy";
-      const bg = getCellBgColor(custom, isHuddle, isCandy, row, cardColor);
+      const bg = getCellBgColor(custom, isHuddle, isCandy, row, cardColor, columnColors[column]);
       let style = bg ? `background:${bg};` : "";
       style += custom.textColor ? `color:${custom.textColor};` : "";
       const numBg = bg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);

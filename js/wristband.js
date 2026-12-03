@@ -1136,12 +1136,36 @@ function shadeColor(color, amount) {
   return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
 }
 
-function getCellBgColor(custom, isHuddle, isCandy, row, cardColor) {
+// Per-column tint for a card: up to three optional colors, one per column.
+// The tint is a data-driven color the coach picks, like the card fill.
+const WB_COLUMN_TINT_PRESET = Object.freeze(["#dbeafe", "#dcfce7", "#fef3c7"]);
+
+function normalizeWbColumnColors(value) {
+  const list = Array.isArray(value) ? value : [];
+  return [0, 1, 2].map((i) => {
+    const color = typeof list[i] === "string" ? list[i].trim() : "";
+    return /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : "";
+  });
+}
+
+function getWbColumnColor(card, column) {
+  return normalizeWbColumnColors(card?.columnColors)[column] || "";
+}
+
+// Alternate rows shift a little toward the opposite lightness so light tints
+// still show a visible offset instead of clamping to white.
+function _wbColumnRowShade(color, row) {
+  if (row % 2 === 0) return color;
+  return shadeColor(color, isColorDark(color) ? 18 : -12);
+}
+
+function getCellBgColor(custom, isHuddle, isCandy, row, cardColor, columnColor = "") {
   if (custom?.bgColor) {
     return row % 2 === 1 ? shadeColor(custom.bgColor, 18) : custom.bgColor;
   }
   if (isHuddle) return UI_COLORS.highlightHuddle;
   if (isCandy) return UI_COLORS.highlightCandy;
+  if (columnColor) return _wbColumnRowShade(columnColor, row);
   if (cardColor && cardColor !== "transparent") {
     return row % 2 === 1 ? shadeColor(cardColor, 18) : cardColor;
   }

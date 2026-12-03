@@ -169,6 +169,7 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
 
       const cardOffset = cardIdx * cellsPerCard;
       const pCardColor = card.cardColor || "";
+      const columnColors = normalizeWbColumnColors(card.columnColors);
 
       for (let row = 0; row < WB_ROWS; row++) {
         for (let column = 0; column < columns; column++) {
@@ -180,7 +181,7 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
             highlightHuddle && play && play.tempo && play.tempo.toLowerCase() === "huddle";
           const isCandy =
             highlightCandy && play && play.tempo && play.tempo.toLowerCase() === "candy";
-          const bg = getCellBgColor(custom, isHuddle, isCandy, row, pCardColor);
+          const bg = getCellBgColor(custom, isHuddle, isCandy, row, pCardColor, columnColors[column]);
           let style = bg ? `background:${bg};` : "";
           style += custom.textColor ? `color:${custom.textColor};` : "";
           const numBg = bg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);

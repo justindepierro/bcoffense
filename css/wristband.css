@@ -1437,6 +1437,24 @@ body.app-ready:not(.is-mobile-screen)
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
+.wb-column-color-input {
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 2px solid var(--color-border-input);
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: pointer;
+}
+.wb-column-color-input[hidden] {
+  display: none;
+}
+.wb-column-color-input.is-unset {
+  opacity: 0.55;
+}
+.wb-column-colors .btn {
+  white-space: nowrap;
+}
 @media (hover: hover) {
   .color-btn:hover {
     transform: scale(1.15);

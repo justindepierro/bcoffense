@@ -237,6 +237,55 @@ test.describe("Wristband cell display", () => {
     expect(indexProfiles.page).toEqual({ width: "6in", height: "4in" });
   });
 
+  test("each column can have its own color, rows alternate within a column, and it prints and saves", async ({ page }) => {
+    await page.evaluate(() => {
+      const data = Array.from({ length: 60 }, (_, i) => ({ id: `col-${i}`, type: "Pass", play: `Play ${i}` }));
+      wristbandCards = [{ id: "col-card", name: "Columns", data }];
+      currentCardIndex = 0;
+      cellCustomizations = {};
+      startClassicWristband(3);
+      wristbandCards[0].data = data;
+      renderWristbandGrid();
+    });
+    // The picker follows the card's column count and drives the card through the real input.
+    // The picker lives in the collapsed appearance settings, so drive its input through the DOM.
+    await expect(page.locator("#wbColumnColors .wb-column-color-input:not([hidden])")).toHaveCount(3);
+    await page.evaluate(() => {
+      const input = document.querySelector('#wbColumnColors [data-arg="1"]');
+      input.value = "#cce5ff";
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const shades = await page.evaluate(() => {
+      const bg = (index) => document.querySelector(`#wristbandGrid [data-drag='wbCell'][data-cell-idx='${index}']`).style.background;
+      return { saved: wristbandCards[0].columnColors, col0: bg(0), col1Row0: bg(1), col1Row1: bg(4), col2: bg(2) };
+    });
+    expect(shades.saved).toEqual(["", "#cce5ff", ""]);
+    expect(shades.col0).toBe("");
+    expect(shades.col2).toBe("");
+    expect(shades.col1Row0).not.toBe("");
+    expect(shades.col1Row1).not.toBe("");
+    expect(shades.col1Row1, "alternate rows are offset from each other").not.toBe(shades.col1Row0);
+
+    await page.evaluate(() => applyWristbandColumnTint());
+    const tinted = await page.evaluate(() => {
+      window.print = () => {};
+      const record = buildWristbandSaveRecord("tinted");
+      _executeClassicWristbandPrint([0], "one-per-page", "indexCard");
+      const cells = [...document.querySelectorAll("#wristbandPrintCards .wristband-cell:not(.num-cell)")];
+      return {
+        saved: record.cards[0].columnColors,
+        printed: [0, 1, 2].map((c) => new Set(cells.filter((_, i) => i % 3 === c).map((el) => el.style.background)).size),
+        distinctColumns: new Set([0, 1, 2].map((c) => cells[c].style.background)).size,
+      };
+    });
+    expect(tinted.saved).toEqual(["#dbeafe", "#dcfce7", "#fef3c7"]);
+    expect(tinted.distinctColumns).toBe(3);
+    expect(tinted.printed).toEqual([2, 2, 2]);
+
+    await page.evaluate(() => clearWristbandColumnColors());
+    expect(await page.evaluate(() => wristbandCards[0].columnColors)).toBeUndefined();
+  });
+
   test("opposite and same-as buttons on a cell place the chosen play in the next empty cell", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "chromium-desktop", "The hover buttons are a fine-pointer affordance; touch uses the cell menu.");
     await page.evaluate(async () => {
