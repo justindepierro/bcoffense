@@ -21,6 +21,31 @@ const WRISTBAND_PRINT_PROFILES = Object.freeze({
     copiesPerPage: 3,
     positionsPerPage: 3,
   }),
+  // 6 x 4 in index card, landscape. Twenty rows leave 0.2in per row, so the
+  // text can be larger than on the 2.6in wristband stock.
+  indexCard: Object.freeze({
+    id: "indexCard",
+    label: "Index card 6 x 4 (cut from letter)",
+    width: "6in",
+    height: "4in",
+    sizeLabel: "6 x 4 in",
+    cardsPerSheet: 2,
+    copiesPerPage: 2,
+    positionsPerPage: 1,
+    classicOnly: true,
+  }),
+  indexCardDirect: Object.freeze({
+    id: "indexCardDirect",
+    label: "Index card 6 x 4 (print on card stock)",
+    width: "6in",
+    height: "4in",
+    sizeLabel: "6 x 4 in",
+    cardsPerSheet: 1,
+    copiesPerPage: 1,
+    positionsPerPage: 1,
+    classicOnly: true,
+    page: Object.freeze({ width: "6in", height: "4in" }),
+  }),
   flag: Object.freeze({
     id: "flag",
     label: "Flag wristband note card",
@@ -197,7 +222,14 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
     document.getElementById("wristbandPrint").classList.remove("hidden");
     document.body.dataset.printMode = "wristband";
     const restorePrintDimensions = _applyWristbandPrintDimensions(profile.id);
-    setupPrintPageStyle(`
+    setupPrintPageStyle(profile.page
+      ? `
+      @media print {
+        @page { size: ${profile.page.width} ${profile.page.height}; margin: 0; }
+        html, body { width: ${profile.page.width} !important; }
+      }
+    `
+      : `
       @media print {
         @page { size: letter portrait; margin: 0; }
         html, body { width: 8.5in !important; }
@@ -468,16 +500,17 @@ function openWristbandPrintPreview(requestedMode = "classic") {
   if (sizeSelect) {
     const previousSize = _getWbPrintProfile(sizeSelect.value).id;
     sizeSelect.innerHTML = Object.values(WRISTBAND_PRINT_PROFILES)
+      .filter((profile) => !(isPlayer && profile.classicOnly))
       .map(
         (profile) =>
           `<option value="${escapeHtml(profile.id)}">${escapeHtml(profile.label)} (${escapeHtml(profile.sizeLabel)})</option>`,
       )
       .join("");
-    // A 3-column card is only legible on the wide stock; offer it by default.
+    // A 3-column card reads best on the 6 x 4 index card; offer it by default.
     const defaultSize = !isPlayer && getWristbandColumnCount() === 3 && previousSize === WRISTBAND_DEFAULT_PRINT_PROFILE
-      ? "wide"
+      ? "indexCard"
       : previousSize;
-    sizeSelect.value = defaultSize;
+    sizeSelect.value = sizeSelect.querySelector(`option[value="${defaultSize}"]`) ? defaultSize : WRISTBAND_DEFAULT_PRINT_PROFILE;
   }
   layoutSelect.innerHTML = isPlayer
     ? `

@@ -79,6 +79,8 @@ and the code/tests they produced.
   options are unaffected.
 - [x] 3-column wristband: 60 plays on a wider card (6.6 x 2.6 in print
   profile), saved with the wristband; older 40-slot wristbands are unchanged.
+  Also prints on a 6 x 4 in index card (default for 3-column): two per letter
+  sheet to cut, or one per page on 6 x 4 card stock.
 - [x] Play relationships: "Opposite" and "Same as" with a fuzzy-search picker,
   mirror-name suggestions (Rip/Liz, Rex/Lex, Rt/Lt), "Save & add opposite",
   and one-click placement from a wristband cell.

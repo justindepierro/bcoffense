@@ -196,6 +196,32 @@
     font-size: 6pt !important;
     gap: 0.01in !important;
   }
+  /* 6 x 4 in index card: roomier rows allow larger text. */
+  body[data-wb-print-size="indexCard"] .wristband-print .wristband-grid.wb-columns-3,
+  body[data-wb-print-size="indexCardDirect"] .wristband-print .wristband-grid.wb-columns-3 {
+    grid-template-columns: repeat(3, 0.26in minmax(0, 1fr)) !important;
+  }
+  body[data-wb-print-size="indexCard"] .wristband-print .wristband-grid:not(.wb-columns-3),
+  body[data-wb-print-size="indexCardDirect"] .wristband-print .wristband-grid:not(.wb-columns-3) {
+    grid-template-columns: 0.26in minmax(0, 1fr) 0.26in minmax(0, 1fr) !important;
+  }
+  body[data-wb-print-size="indexCard"] .wristband-print .wristband-cell,
+  body[data-wb-print-size="indexCard"] .wristband-print .wristband-cell.num-cell,
+  body[data-wb-print-size="indexCard"] .wristband-print .cell-play,
+  body[data-wb-print-size="indexCardDirect"] .wristband-print .wristband-cell,
+  body[data-wb-print-size="indexCardDirect"] .wristband-print .wristband-cell.num-cell,
+  body[data-wb-print-size="indexCardDirect"] .wristband-print .cell-play {
+    font-size: 7pt !important;
+  }
+  /* Printing straight onto 6 x 4 card stock: one card fills each page. */
+  body[data-wb-print-size="indexCardDirect"] #wristbandPrintCards.wristband-print-sheets,
+  body[data-wb-print-size="indexCardDirect"] .wristband-print-sheet {
+    width: 6in !important;
+  }
+  body[data-wb-print-size="indexCardDirect"] .wristband-print-sheet {
+    height: 4in !important;
+    gap: 0 !important;
+  }
   .wristband-print .wristband-cell:not([style*="background"]) {
     background: var(--wristband-print-paper) !important;
   }

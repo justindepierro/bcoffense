@@ -213,6 +213,28 @@ test.describe("Wristband cell display", () => {
       };
     });
     expect(printed).toEqual({ cells: 60, threeColumn: true });
+
+    // The 6 x 4 index card prints three columns on letter (two per sheet) or straight on card stock.
+    const indexProfiles = await page.evaluate(() => {
+      window.print = () => {};
+      const result = {};
+      for (const id of ["indexCard", "indexCardDirect"]) {
+        _executeClassicWristbandPrint([0], "sheet", id);
+        const container = document.getElementById("wristbandPrintCards");
+        result[id] = {
+          cells: container.querySelectorAll(".wristband-cell.num-cell").length,
+          threeColumn: Boolean(container.querySelector(".wristband-grid.wb-columns-3")),
+        };
+      }
+      const profile = _getWbPrintProfile("indexCardDirect");
+      return { result, size: `${profile.width}x${profile.height}`, page: profile.page };
+    });
+    expect(indexProfiles.result).toEqual({
+      indexCard: { cells: 60, threeColumn: true },
+      indexCardDirect: { cells: 60, threeColumn: true },
+    });
+    expect(indexProfiles.size).toBe("6inx4in");
+    expect(indexProfiles.page).toEqual({ width: "6in", height: "4in" });
   });
 
   test("opposite and same-as buttons on a cell place the chosen play in the next empty cell", async ({ page }, testInfo) => {

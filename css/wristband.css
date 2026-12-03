@@ -879,6 +879,13 @@ body.app-ready:not(.is-mobile-screen)
   gap: 0.01in;
 }
 
+.wb-print-preview-canvas[data-wb-print-size="indexCard"] .wb-print-preview-classic-card .wristband-cell,
+.wb-print-preview-canvas[data-wb-print-size="indexCard"] .wb-print-preview-classic-card .cell-play,
+.wb-print-preview-canvas[data-wb-print-size="indexCardDirect"] .wb-print-preview-classic-card .wristband-cell,
+.wb-print-preview-canvas[data-wb-print-size="indexCardDirect"] .wb-print-preview-classic-card .cell-play {
+  font-size: 7pt;
+}
+
 .wb-print-preview-canvas .line-call {
   font-size: 0.82em;
 }
