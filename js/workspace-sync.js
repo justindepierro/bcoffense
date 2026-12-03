@@ -312,6 +312,8 @@
         channel,
         label: "Needs attention",
         detail: _wsDisplayLabel(channel, item.state, item.label),
+        action: item.action || "",
+        actionLabel: item.actionLabel || "",
       };
     }
 
@@ -448,6 +450,44 @@
       : summary.label;
     status.title = accessibleDetail;
     status.setAttribute("aria-label", `Workspace status: ${accessibleDetail}`);
+    // A tooltip is invisible on an iPad. When something needs attention the
+    // chip opens a plain explanation, with the fix when there is one.
+    if (summary.state === "error") {
+      status.setAttribute("role", "button");
+      status.tabIndex = 0;
+      status.dataset.action = "openWorkspaceSyncDetails";
+    } else {
+      status.removeAttribute("role");
+      status.removeAttribute("tabindex");
+      status.removeAttribute("data-action");
+    }
+  }
+
+  // Explains every failed sync job in plain language. Offers the job's own
+  // fix (for example "Review local work") when one exists, otherwise Retry.
+  async function openWorkspaceSyncDetails() {
+    const failed = [...workspaceSyncJobs.values()].filter((job) => job.state === "error");
+    const channelError = Object.entries(WORKSPACE_SYNC_STATES).find(([, item]) => item.state === "error");
+    const summary = getWorkspaceSyncSummary();
+    const lines = failed.length
+      ? failed.map((job) => `${job.errorLabel || _wsDefaultLabel(job.channel, "error")}${job.error ? `\n${job.error}` : ""}`)
+      : [channelError?.[1]?.label || summary.label || "Something needs attention."];
+    lines.push("Your edits are saved on this device. Nothing has been lost.");
+    const action = summary.action || "";
+    const canRetry = Boolean(summary.canRetry);
+    if (!action && !canRetry) {
+      await showModal(lines.join("\n\n"), { title: "Team sync status", icon: "🛟" });
+      return;
+    }
+    const confirmed = await showConfirm(lines.join("\n\n"), {
+      title: "Team sync status",
+      icon: "🛟",
+      confirmText: action ? summary.actionLabel || "Review" : "Retry now",
+      cancelText: "Close",
+    });
+    if (!confirmed) return;
+    if (action && typeof window[action] === "function") window[action]();
+    else retryWorkspaceSyncWork();
   }
 
   function getWorkspaceSyncConnectivity() {
@@ -526,6 +566,7 @@
       <span class="workspace-sync-dock__spinner" aria-hidden="true"></span>
       <span class="workspace-sync-dock__dot" aria-hidden="true"></span>
       <span class="workspace-sync-dock__text"></span>
+      <button type="button" class="workspace-sync-dock__action" hidden></button>
       <button type="button" class="workspace-sync-dock__retry" data-action="retryWorkspaceSyncWork">Retry</button>
     `;
     document.body.appendChild(dock);
@@ -561,6 +602,8 @@
         channel,
         label: _wsDisplayLabel(channel, item.state, item.label),
         canRetry: item.state === "error" && _wsHasRetryableJob(channel),
+        action: item.state === "error" ? item.action || "" : "",
+        actionLabel: item.state === "error" ? item.actionLabel || "" : "",
       };
     }
     // Players need a clear offline cue even when they have no local edits.
@@ -605,6 +648,18 @@
     if (text) text.textContent = summary.label;
     const retry = dock.querySelector(".workspace-sync-dock__retry");
     if (retry) retry.hidden = !summary.canRetry;
+    const action = dock.querySelector(".workspace-sync-dock__action");
+    if (action) {
+      action.hidden = !summary.action;
+      if (summary.action) {
+        action.dataset.action = summary.action;
+        action.textContent = summary.actionLabel || "Review";
+      } else {
+        action.removeAttribute("data-action");
+        action.textContent = "";
+      }
+    }
+    dock.title = summary.state === "error" ? summary.label : "";
     if (summary.state === "saved") {
       workspaceSyncClearTimer = setTimeout(() => {
         Object.keys(WORKSPACE_SYNC_STATES).forEach((channel) => {
@@ -618,6 +673,11 @@
     }
   }
 
+  // Only a failure can ask the coach to do something.
+  function _wsStateAction(state, opts) {
+    return state === "error" && typeof opts.action === "string" ? opts.action : "";
+  }
+
   function setWorkspaceSyncStatus(channel, state, opts = {}) {
     const normalizedChannel = _wsNormalizeChannel(channel);
     const next = {
@@ -626,6 +686,8 @@
       updatedAt: new Date().toISOString(),
       sequence: ++workspaceSyncStatusSequence,
       confirmed: opts.confirmed === true,
+      action: _wsStateAction(state, opts),
+      actionLabel: _wsStateAction(state, opts) ? String(opts.actionLabel || "Review") : "",
     };
     WORKSPACE_SYNC_STATES[normalizedChannel] = next;
     // `renderCloudSyncStatus` also reports an idle cloud service as synced so
@@ -654,6 +716,8 @@
       setWorkspaceSyncStatus(normalizedChannel, "error", {
         label: error.errorLabel || _wsDefaultLabel(normalizedChannel, "error"),
         confirmed: opts.confirmed === true,
+        action: error.action,
+        actionLabel: error.actionLabel,
       });
       return;
     }
@@ -716,6 +780,10 @@
       doneLabel: opts.doneLabel || previous.doneLabel || "",
       errorLabel: opts.errorLabel || previous.errorLabel || "",
       retry: typeof opts.retry === "function" ? opts.retry : previous.retry,
+      // A queued job is no longer waiting on the coach; a stale action must
+      // not outlive the failure that asked for it.
+      action: "",
+      actionLabel: "",
       updatedAt: new Date().toISOString(),
     };
     workspaceSyncJobs.set(key, job);
@@ -776,6 +844,8 @@
     if (opts.retry === null) job.retry = null;
     else if (typeof opts.retry === "function") job.retry = opts.retry;
     if (opts.label) job.errorLabel = opts.label;
+    job.action = typeof opts.action === "string" ? opts.action : "";
+    job.actionLabel = job.action ? String(opts.actionLabel || "Review") : "";
     _wsReconcileChannel(job.channel, "error", job.errorLabel || _wsDefaultLabel(job.channel, "error"));
     return true;
   }
@@ -787,6 +857,8 @@
     jobs.forEach((key) => failWorkspaceSyncJob(key, error, {
       label: opts.label || "Player update needs attention",
       retry: opts.retry,
+      action: opts.action,
+      actionLabel: opts.actionLabel,
     }));
     return jobs.length;
   }
@@ -925,4 +997,15 @@
   window.failPlayerPublishJobs = failPlayerPublishJobs;
   window.runWorkspaceSyncJob = runWorkspaceSyncJob;
   window.retryWorkspaceSyncWork = retryWorkspaceSyncWork;
+  window.openWorkspaceSyncDetails = openWorkspaceSyncDetails;
+
+  // The chip is a span (the header owns its layout), so give it the keyboard
+  // behavior of the button it becomes while something needs attention.
+  document.addEventListener("keydown", (event) => {
+    const target = event.target;
+    if ((event.key !== "Enter" && event.key !== " ") || target?.id !== "saveStatus" ||
+        target.dataset.action !== "openWorkspaceSyncDetails") return;
+    event.preventDefault();
+    openWorkspaceSyncDetails();
+  });
 })();

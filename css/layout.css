@@ -338,7 +338,8 @@ body[data-auth-role="player"] .workspace-sync-dock {
   white-space: nowrap;
 }
 
-.workspace-sync-dock__retry {
+.workspace-sync-dock__retry,
+.workspace-sync-dock__action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -354,12 +355,15 @@ body[data-auth-role="player"] .workspace-sync-dock {
   pointer-events: auto;
 }
 
-.workspace-sync-dock__retry[hidden] {
+.workspace-sync-dock__retry[hidden],
+.workspace-sync-dock__action[hidden] {
   display: none;
 }
 
 .workspace-sync-dock__retry:hover,
-.workspace-sync-dock__retry:focus-visible {
+.workspace-sync-dock__retry:focus-visible,
+.workspace-sync-dock__action:hover,
+.workspace-sync-dock__action:focus-visible {
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
 
@@ -433,6 +437,19 @@ body[data-auth-role="player"] .workspace-sync-dock {
   border-color: color-mix(in srgb, var(--color-danger) 48%, var(--color-border));
   background: color-mix(in srgb, var(--color-danger-light) 52%, var(--color-surface));
   color: var(--color-danger);
+}
+
+/* An error line must be readable in full: it is the only place a coach is
+   told what happened and what to do, so it wraps instead of truncating. */
+.workspace-sync-dock--error {
+  max-width: min(380px, calc(100vw - 24px));
+  border-radius: var(--radius-md);
+  padding-block: var(--space-xs);
+}
+
+.workspace-sync-dock--error .workspace-sync-dock__text {
+  white-space: normal;
+  line-height: 1.25;
 }
 
 .workspace-sync-dock--error .workspace-sync-dock__dot {

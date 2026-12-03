@@ -645,6 +645,7 @@ const pauseRuntime = vm.createContext({
   CLOUD_AUTO_PUSH_DELAY_MS: 2500,
   CLOUD_AUTO_PUSH_MAX_HOLD_MS: 30000,
   CLOUD_AUTO_PUSH_CRITICAL_DELAY_MS: 1200,
+  REVIEW_LOCAL_WORK_ACTION: { actionLabel: "Review local work", action: "reviewLocalSeasonWork" },
   document: { getElementById: () => status },
   window: { setWorkspaceSyncStatus: (...args) => states.push(args) },
   Date,
@@ -658,6 +659,7 @@ const pauseRuntime = vm.createContext({
   _cloudQueueJob: () => { queued += 1; },
   scheduleCloudAutoPushTimer: () => { scheduled += 1; },
   getPendingWorkspaceSyncQueuedAt: () => Date.now(),
+  workspacePausedLabel: () => "Publishing paused — playbook saved on this device. Tap Review local work.",
 });
 const pause = vm.runInContext(`
   let cloudAutoPushSaving = false, cloudAutoPushPending = true, cloudAutoPushLastError = "Season changed";
@@ -676,8 +678,9 @@ assert.equal(pause.queueCloudAutoPush("playbook"), true);
 assert.equal(persisted, 1, "new edits are still journaled while a season conflict is paused");
 assert.equal(scheduled, 1, "a held workspace schedules one quiet recheck, never a publish");
 assert.equal(queued, 0, "the blocked job remains an error rather than becoming queued");
-assert.equal(status.textContent, "Workspace conflict — local work needs review.");
+assert.equal(status.textContent, "Publishing paused — playbook saved on this device. Tap Review local work.");
 assert.equal(states.at(-1)[1], "error", "the dock does not claim an automatic retry");
+assert.equal(states.at(-1)[2].action, "reviewLocalSeasonWork", "a held workspace offers its fix as a button, not just a label");
 assert.equal(pause.requestImmediateTeamPublish(), false);
 assert.equal(persisted, 2);
 assert.equal(await pause.flushCloudAutoPush(), false);
@@ -895,7 +898,7 @@ async function waitFor(condition) {
 }
 
 function createHoldReleaseHarness({ journal, settings, remote, local }) {
-  const control = { journal, settings, remote, local, mutations: 0 };
+  const control = { journal, settings, remote, local, mutations: 0, probes: [], builds: 0 };
   const context = { teamId: "team-a" };
   const sandbox = vm.createContext({
     control, context, console: { warn() {}, error() {} }, JSON, Object, Array, Set, Promise, Date,
@@ -907,8 +910,14 @@ function createHoldReleaseHarness({ journal, settings, remote, local }) {
     function assertWorkspaceAuthContext() {}
     function getCloudSyncSettings() { return control.settings; }
     async function waitForPendingWorkspaceSyncLedger() { return control.journal; }
-    async function fetchCanonicalWorkspace() { return control.remote; }
-    async function buildCloudBackupPayload() { return control.local; }
+    let workspaceHoldVerdict = null;
+    async function fetchCanonicalWorkspace(opts) {
+      control.probes.push(opts.ifNoneMatch || "");
+      return opts.ifNoneMatch && control.remote.revision === opts.ifNoneMatch
+        ? { notModified: true, revision: opts.ifNoneMatch, seasonOrigin: control.remote.seasonOrigin }
+        : control.remote;
+    }
+    async function buildCloudBackupPayload() { control.builds += 1; return control.local; }
     function parseBackupField(backup, key, fallback) {
       if (!backup || backup[key] === undefined) return fallback;
       return typeof backup[key] === "string" ? JSON.parse(backup[key]) : backup[key];
@@ -968,6 +977,10 @@ const season = { teamId: "team-a", seasonId: "s1" };
   });
   assert.equal(await api.autoReleaseWorkspaceHold(context, heldJournal(), () => {}), "held");
   assert.equal(control.mutations, 0, "a real divergence leaves the journal untouched");
+  // The next check for the same journal and head is an ETag probe: no download, no rebuild.
+  assert.equal(await api.autoReleaseWorkspaceHold(context, heldJournal(), () => {}), "held");
+  assert.equal(control.probes.join(","), ",head", "the repeat check sends the last head as its ETag");
+  assert.equal(control.builds, 1, "an unchanged head and journal are not re-compared");
 }
 {
   // A season mismatch and recovery holds with no recorded areas are never auto-released.
@@ -999,5 +1012,38 @@ const season = { teamId: "team-a", seasonId: "s1" };
   await api.advancePendingWorkspaceSyncBase(context.teamId, "newer-head");
   assert.equal(control.journal.baseRevision, "old", "a held journal is never silently rebased");
 }
+
+{
+  // Status lines and dialogs name areas in coach language, never raw storage keys.
+  const storageKeys = storage.match(/const STORAGE_KEYS = \{[\s\S]*?\n\};/)[0];
+  const labels = vm.runInContext(`
+    ${storageKeys}
+    const CANONICAL_TEAM_WORKSPACE_KEYS = new Set(Object.values(STORAGE_KEYS));
+    const cloudAutoPushDirtyKeys = new Set();
+    ${section("  // Every canonical workspace key has a coach-facing name.", "  // Plain-language headline for a held workspace")}
+    ({ getDirtyCloudKeyLabels })
+  `, vm.createContext({ Set, Array, String })).getDirtyCloudKeyLabels;
+  assert.equal(
+    JSON.stringify(labels(["wristbandRecentPlays", "gameWeek", "teamSettingsCollapsed", "someNewKey"])),
+    JSON.stringify(["recent wristband plays", "game week", "team settings collapsed", "some new key"]),
+  );
+  assert.equal(JSON.stringify(labels(new Set(["savedWristbands"]))), JSON.stringify(["saved wristbands"]));
+  assert.equal(labels([""])[0], "team data");
+}
+assert.match(
+  cloudSync,
+  /else \{\s*\/\/ The dock's Retry must publish the way the automatic path does[\s\S]*?retry: retryTeamAutoPushNow[\s\S]*?scheduleCloudAutoPushTimer\(CLOUD_AUTO_PUSH_LONG_RETRY_MS, context\)/,
+  "exhausting the fast retries keeps retrying quietly and gives Retry the automatic-publish semantics",
+);
+assert.match(
+  cloudSync,
+  /headers\["If-None-Match"\] = \/\^\(W\\\/\)\?"\/\.test\(tag\) \? tag : `"\$\{tag\}"`;/,
+  "a bare revision is quoted so the Worker can answer 304 instead of re-sending the workspace",
+);
+assert.match(
+  cloudSync,
+  /window\.addEventListener\("online", \(\) => wakeTeamAutoPush\(true\)\)/,
+  "regaining the network wakes a waiting publish instead of leaving it on a long backoff",
+);
 
 console.log("pending workspace ledger transaction contract: all assertions passed");

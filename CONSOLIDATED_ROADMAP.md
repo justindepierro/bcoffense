@@ -90,8 +90,18 @@ and the code/tests they produced.
 - [ ] Decide on `wip/index-card-recovery-pilot` (v2 recovery journal and
   Index Card cloud recovery, currently paused in production): finish or retire
   it, then delete the superseded local recovery branches and the old stash.
-- [ ] Add a visible "what is held and why" line to the save status dock so a
-  hold is never an unexplained orange banner.
+- [x] A hold is never an unexplained banner (2026-12-03): the save dock wraps
+  its message, names what is waiting in coach language (no raw storage keys),
+  and shows a "Review local work" button; the header "Needs attention" chip
+  opens a plain explanation with the fix, usable on iPad where tooltips are
+  not visible.
+- [x] Sync resilience (2026-12-03): after the fast retries are used up,
+  publishing keeps retrying quietly every five minutes, wakes immediately when
+  the network returns or the app is foregrounded (respecting a server
+  cooldown), and the dock's Retry now publishes the automatic way. Conditional
+  `If-None-Match` requests were sent without quotes, so the Worker never
+  answered 304 and every publish and foreground refresh downloaded the whole
+  workspace; the client now quotes the revision.
 
 ## Active product work
 

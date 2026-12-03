@@ -74,16 +74,28 @@ assert.match(layout, /Routine staff save work has a calm, persistent home in the
 // local dirty/saving states retain their distinct language under offline use.
 const runtimeElements = {};
 const runtimeWindowListeners = {};
-const runtimeNode = () => ({
-  className: "",
-  dataset: {},
-  hidden: false,
-  textContent: "",
-  innerHTML: "",
-  setAttribute() {},
-  removeAttribute() {},
-  querySelector() { return { hidden: false, textContent: "" }; },
-});
+const runtimeNode = () => {
+  const children = {};
+  const node = {
+    className: "",
+    dataset: {},
+    hidden: false,
+    textContent: "",
+    innerHTML: "",
+    title: "",
+    attributes: {},
+    setAttribute(name, value) { node.attributes[name] = String(value); },
+    removeAttribute(name) {
+      delete node.attributes[name];
+      if (name.startsWith("data-")) delete node.dataset[name.slice(5)];
+    },
+    querySelector(selector) {
+      children[selector] ||= { hidden: false, textContent: "", dataset: {}, removeAttribute(name) { delete this.dataset[name.slice(5)]; } };
+      return children[selector];
+    },
+  };
+  return node;
+};
 runtimeElements.saveStatus = runtimeNode();
 const runtimeContext = {
   console,
@@ -142,4 +154,25 @@ const blockedJob = runtimeSync.queue("cloud", "season-conflict", { retry: () => 
 runtimeContext.window.failWorkspaceSyncJob(blockedJob, new Error("Season changed"), { retry: null });
 assert.equal(runtimeSync.retry(), false, "an explicit non-retryable conflict clears the old retry action");
 
-console.log("staff save-status contract: 25 assertions passed");
+// A held workspace must tell the coach what to do: the failure carries its fix,
+// the header chip becomes actionable, and a later queued job drops the stale fix.
+const heldJob = runtimeSync.queue("cloud", "held", { retry: null });
+runtimeContext.window.failWorkspaceSyncJob(heldJob, new Error("held"), {
+  label: "Publishing paused — playbook saved on this device. Tap Review local work.",
+  retry: null, action: "reviewLocalSeasonWork", actionLabel: "Review local work",
+});
+const heldSummary = runtimeSync.getHeaderSummary();
+assert.equal(heldSummary.state, "error");
+assert.equal(heldSummary.action, "reviewLocalSeasonWork", "the chip knows the fix for a held workspace");
+assert.equal(runtimeElements.saveStatus.dataset.action, "openWorkspaceSyncDetails", "an error chip opens an explanation instead of being a silent readout");
+assert.equal(runtimeElements.saveStatus.attributes.role, "button");
+const dockAction = runtimeElements.workspaceSyncDock.querySelector(".workspace-sync-dock__action");
+assert.equal(dockAction.hidden, false, "the dock shows the fix as a button");
+assert.equal(dockAction.dataset.action, "reviewLocalSeasonWork");
+assert.equal(dockAction.textContent, "Review local work");
+runtimeSync.complete(blockedJob);
+runtimeSync.queue("cloud", "held", { retry: null });
+assert.equal(runtimeElements.workspaceSyncDock.querySelector(".workspace-sync-dock__action").hidden, true, "a stale fix never outlives its failure");
+assert.equal(runtimeElements.saveStatus.dataset.action, undefined, "a healthy chip is a quiet readout again");
+
+console.log("staff save-status contract: assertions passed");

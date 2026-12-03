@@ -420,6 +420,7 @@ window.openCloudSyncModal
 window.openCurrentSeasonWorkspace
 window.openStagedRestoreHistory
 window.openStagedRestorePreview
+window.openWorkspaceSyncDetails
 window.openLegacyDiagramRecoveryWizard
 window.openMediaInventoryReport
 window.openSeasonSetupPlan

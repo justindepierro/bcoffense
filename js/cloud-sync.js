@@ -38,6 +38,10 @@
   // producing a fresh browser-console error for every subsequent field edit.
   const CLOUD_AUTO_PUSH_SERVER_COOLDOWN_MS = 60 * 1000;
   const CLOUD_AUTO_PUSH_MAX_RETRIES = 3;
+  // After the fast retries are used up, keep trying quietly instead of
+  // stopping: a gym with weak Wi-Fi should recover by itself, not wait for the
+  // coach to notice a red banner.
+  const CLOUD_AUTO_PUSH_LONG_RETRY_MS = 5 * 60 * 1000;
   const TEAM_FOREGROUND_REFRESH_MIN_MS = 20 * 1000;
   const TEAM_FOREGROUND_REFRESH_INTERVAL_MS = 3 * 60 * 1000;
   // A player can keep the installed app open during practice. Revalidate the
@@ -146,7 +150,7 @@
   }
 
   function workspaceSeasonConflictError() {
-    const error = new Error("This device has work from a different or unverified season. A publish may have completed; keep this device and review its local work before publishing again.");
+    const error = new Error("This device's saved work was started in a different or unverified season, so it was not published. Nothing is lost. Tap Review local work to see what is waiting.");
     error.code = "BC_WORKSPACE_SEASON_ORIGIN_CONFLICT";
     return error;
   }
@@ -261,6 +265,7 @@
   let cloudAutoPushSeasonConflict = false;
   // Throttles the read-only check that releases a provably safe review hold.
   let cloudAutoPushHoldCheckedAt = 0;
+  let workspaceHoldVerdict = null;
   const WORKSPACE_HOLD_RECHECK_MS = 60 * 1000;
   let cloudAutoPushRetryCount = 0;
   let cloudAutoPushServerUnavailableUntil = 0;
@@ -889,10 +894,21 @@
         if (!isSame(current)) return "held";
         const settings = getCloudSyncSettings();
         if (settings.workspaceTeamId !== context.teamId) return "held";
-        const remote = await fetchCanonicalWorkspace({ authContext: context, readOnly: true, requireEditor: true });
+        // A previous "still held" verdict for this exact journal and team head
+        // needs no new download: probe with the head's ETag and keep waiting
+        // when it is unchanged.
+        const lastVerdict = workspaceHoldVerdict;
+        const sameJournal = lastVerdict && lastVerdict.teamId === context.teamId &&
+          lastVerdict.intentId === current.intentId && lastVerdict.generation === current.generation;
+        const remote = await fetchCanonicalWorkspace({
+          authContext: context, readOnly: true, requireEditor: true,
+          ifNoneMatch: sameJournal ? lastVerdict.revision : "",
+        });
         assertReady();
         assertWorkspaceAuthContext(context);
-        if (!remote?.backup || !remote.revision) return "held";
+        if (!remote?.revision) return "held";
+        if (remote.notModified && sameJournal) return "held";
+        if (!remote.backup) return "held";
         const localOrigin = settings.workspaceSeasonOrigin?.teamId === context.teamId
           ? settings.workspaceSeasonOrigin : null;
         try {
@@ -929,6 +945,10 @@
             return remaining ? "held" : "cleared";
           }
         }
+        workspaceHoldVerdict = {
+          teamId: context.teamId, intentId: current.intentId,
+          generation: current.generation, revision: remote.revision,
+        };
         return "held";
       });
     } catch (error) {
@@ -1309,20 +1329,79 @@
     });
   }
 
+  // The one fix a held workspace offers; surfaced as a button in the save dock.
+  const REVIEW_LOCAL_WORK_ACTION = Object.freeze({
+    actionLabel: "Review local work",
+    action: "reviewLocalSeasonWork",
+  });
+
+  // Every canonical workspace key has a coach-facing name. A raw storage key
+  // such as "wristbandRecentPlays" must never reach a status line or dialog.
+  const CLOUD_KEY_LABELS = {
+    playImages: "player-visible diagrams",
+    [STORAGE_KEYS.PLAYBOOK]: "playbook",
+    [STORAGE_KEYS.SAVED_SCRIPTS]: "saved scripts",
+    [STORAGE_KEYS.SAVED_WRISTBANDS]: "saved wristbands",
+    [STORAGE_KEYS.WRISTBAND_TEMPLATES]: "wristband templates",
+    [STORAGE_KEYS.WRISTBAND_RECENT_PLAYS]: "recent wristband plays",
+    [STORAGE_KEYS.WRISTBAND_FAVORITES]: "wristband favorites",
+    [STORAGE_KEYS.WRISTBAND_SORT_CRITERIA]: "wristband sorting",
+    [STORAGE_KEYS.WRISTBAND_LOGO_CARD]: "wristband logo card",
+    [STORAGE_KEYS.CALL_SHEET]: "call sheet",
+    [STORAGE_KEYS.CALL_SHEET_SETTINGS]: "call sheet settings",
+    [STORAGE_KEYS.CALLSHEET_SNAPSHOTS]: "call sheet snapshots",
+    [STORAGE_KEYS.CALLSHEET_NOTES]: "call sheet notes",
+    [STORAGE_KEYS.CALLSHEET_TARGETS]: "call sheet targets",
+    [STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER]: "call sheet layout",
+    [STORAGE_KEYS.CALLSHEET_TEMPLATES]: "call sheet templates",
+    [STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY]: "index cards",
+    [STORAGE_KEYS.CALLSHEET_PRINT_OPTIONS]: "call sheet print options",
+    [STORAGE_KEYS.GAME_WEEK]: "game week",
+    [STORAGE_KEYS.GAME_WEEK_ARCHIVE]: "game week archive",
+    [STORAGE_KEYS.GAME_PLAN_BOARDS]: "game plan boards",
+    [STORAGE_KEYS.GAME_PLAN_SNAPSHOTS]: "game plan snapshots",
+    [STORAGE_KEYS.GAME_PLAN_TEMPLATES]: "game plan templates",
+    [STORAGE_KEYS.DEFENSIVE_TENDENCIES]: "opponent scouting",
+    [STORAGE_KEYS.TENDENCIES_REPORTS]: "scouting reports",
+    [STORAGE_KEYS.SCHEDULE]: "schedule",
+    [STORAGE_KEYS.TEAM_ROSTER]: "roster",
+    [STORAGE_KEYS.TEAM_NAME]: "team name",
+    [STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES]: "personnel packages",
+    [STORAGE_KEYS.SIGNALS]: "signals",
+    [STORAGE_KEYS.PLAY_COLLECTIONS]: "play collections",
+    [STORAGE_KEYS.INSTALLATION]: "installation guide",
+    [STORAGE_KEYS.PLAYER_PUBLISH_STATUS]: "player publish status",
+    [STORAGE_KEYS.PLAYER_QUIZ_SETTINGS]: "quiz settings",
+    [STORAGE_KEYS.PLAYER_QUIZ_SOURCE_SETTINGS]: "quiz source settings",
+    [STORAGE_KEYS.PRINT_STUDIO_SETTINGS]: "print settings",
+  };
+
+  function humanizeCloudKey(key) {
+    const words = String(key || "")
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/[_-]+/g, " ")
+      .trim()
+      .toLowerCase();
+    return words || "team data";
+  }
+
   function getDirtyCloudKeyLabels(keys = cloudAutoPushDirtyKeys) {
-    const labels = {
-      playImages: "player-visible diagrams",
-      [STORAGE_KEYS.PLAYBOOK]: "playbook",
-      [STORAGE_KEYS.SAVED_SCRIPTS]: "saved scripts",
-      [STORAGE_KEYS.SAVED_WRISTBANDS]: "saved wristbands",
-      [STORAGE_KEYS.CALL_SHEET]: "call sheet",
-      [STORAGE_KEYS.CALLSHEET_SNAPSHOTS]: "call sheet snapshots",
-      [STORAGE_KEYS.GAME_PLAN_BOARDS]: "game plan boards",
-      [STORAGE_KEYS.GAME_PLAN_SNAPSHOTS]: "game plan snapshots",
-      [STORAGE_KEYS.PLAYER_PUBLISH_STATUS]: "player publish status",
-      [STORAGE_KEYS.PLAYER_QUIZ_SOURCE_SETTINGS]: "quiz source settings",
-    };
-    return [...(keys instanceof Set ? keys : new Set(keys || []))].map((key) => labels[key] || key);
+    return [...(keys instanceof Set ? keys : new Set(keys || []))]
+      .map((key) => CLOUD_KEY_LABELS[key] || humanizeCloudKey(key));
+  }
+
+  // Plain-language headline for a held workspace: what is waiting and what to
+  // do. Used by the status line, the save dock, and the failed-job label so
+  // they can never disagree.
+  function workspacePausedLabel() {
+    const context = getWorkspaceAuthContext();
+    const intent = context ? getCachedPendingWorkspaceSyncIntent(context.teamId) : null;
+    const areas = intent?.keys?.length ? getDirtyCloudKeyLabels(intent.keys) : [];
+    const shown = areas.slice(0, 3).join(", ");
+    const what = areas.length
+      ? `${shown}${areas.length > 3 ? ` and ${areas.length - 3} more` : ""}`
+      : "your edits";
+    return `Publishing paused — ${what} saved on this device. Tap Review local work.`;
   }
 
   function getTeamWorkspacePullRisks(remote) {
@@ -2078,7 +2157,11 @@
       headers["X-BC-Expected-Player-Release-Revision"] = opts.seasonWrite.playerReleaseRevision;
     }
     if (method === "GET" && opts.ifNoneMatch) {
-      headers["If-None-Match"] = String(opts.ifNoneMatch);
+      // The Worker only answers 304 for an exact quoted ETag. Callers hold the
+      // bare revision, so quote it here; without this every "unchanged"
+      // probe silently became a full workspace download.
+      const tag = String(opts.ifNoneMatch);
+      headers["If-None-Match"] = /^(W\/)?"/.test(tag) ? tag : `"${tag}"`;
     }
     const response = await workspaceFetchWithTimeout("/workspace/revision", {
       method,
@@ -3614,10 +3697,11 @@
       if (!opts.auto) {
         _cloudFailJob(publishJobKey, err, {
           label: err?.code === "BC_CALLSHEET_UNSAVED" ? "Call Sheet changes are not saved" : workspaceConflictNeedsReview(err)
-            ? "Workspace conflict — local work needs review"
+            ? workspacePausedLabel()
             : "Publish needs attention — saved on this device",
           retry: workspaceConflictNeedsReview(err)
             ? null : () => publishTeamWorkspace(opts),
+          ...(workspaceConflictNeedsReview(err) ? REVIEW_LOCAL_WORK_ACTION : {}),
         });
       }
       if (!deferredToOtherTab) {
@@ -4334,7 +4418,7 @@
         : journalUnavailable
         ? "Automatic team sync needs attention — this browser could not protect its local sync receipt."
         : cloudAutoPushSeasonConflict
-        ? "Workspace conflict — local work needs review."
+        ? workspacePausedLabel()
         : retrying
         ? "Team sync retrying automatically..."
         : waitingForService
@@ -4345,7 +4429,7 @@
         window.setWorkspaceSyncStatus(
           "cloud",
           retrying || waitingForService ? "queued" : "error",
-          { label: unjournaled ? "Local work needs review — keep this tab open" : journalUnavailable ? "Automatic team sync needs attention" : cloudAutoPushSeasonConflict ? "Workspace conflict — local work needs review" : retrying ? "Team sync retrying automatically" : waitingForService ? "Team service reconnecting — saved on this device" : "Publish needs attention — saved on this device" },
+          { ...(cloudAutoPushSeasonConflict || unjournaled ? REVIEW_LOCAL_WORK_ACTION : {}), label: unjournaled ? "Local work needs review — keep this tab open" : journalUnavailable ? "Automatic team sync needs attention" : cloudAutoPushSeasonConflict ? workspacePausedLabel() : retrying ? "Team sync retrying automatically" : waitingForService ? "Team service reconnecting — saved on this device" : "Publish needs attention — saved on this device" },
         );
       }
       return;
@@ -4549,6 +4633,40 @@
     return run;
   }
 
+  // Restarts the automatic publish with a fresh retry budget. Used by the
+  // dock's Retry button and by connectivity/foreground wake-ups.
+  function retryTeamAutoPushNow() {
+    const context = getWorkspaceAuthContext();
+    if (!context || !activateCloudAutoPushContext(context) || !canAutoPushCloudBackup()) {
+      return Promise.resolve(false);
+    }
+    cloudAutoPushRetryCount = 0;
+    cloudAutoPushServerUnavailableUntil = 0;
+    cloudAutoPushHoldCheckedAt = 0;
+    // Only retry real pending work; a journal another tab already cleared
+    // must not leave this tab believing it still has edits to publish.
+    return hydratePendingWorkspaceSyncIntent(context.user)
+      .then((intent) => (intent ? flushCloudAutoPush() : false));
+  }
+
+  // A pending publish should not sit out a long backoff once the network is
+  // back or the coach returns to the app.
+  function wakeTeamAutoPush(force = false) {
+    if (force !== true && cloudAutoPushTimer && cloudAutoPushRetryCount <= CLOUD_AUTO_PUSH_MAX_RETRIES) return;
+    if (!cloudAutoPushPending || cloudAutoPushSeasonConflict || cloudAutoPushSaving || cloudAutoPushSuppress) return;
+    const context = getWorkspaceAuthContext();
+    if (!context || !isCloudAutoPushContextActive(context) || !canAutoPushCloudBackup()) return;
+    // A service that just reported itself unavailable keeps its cooldown; a
+    // connectivity flap or tab focus must not hammer it.
+    const cooldownMs = cloudAutoPushServerUnavailableUntil - Date.now();
+    if (cooldownMs > 0) {
+      scheduleCloudAutoPushTimer(cooldownMs, context);
+      return;
+    }
+    cloudAutoPushRetryCount = 0;
+    scheduleCloudAutoPushTimer(1500, context);
+  }
+
   function _finishAutoClearedWorkspaceHold() {
     cloudAutoPushSeasonConflict = false;
     cloudAutoPushLastError = "";
@@ -4563,7 +4681,7 @@
     renderCloudSyncStatus();
     // Local data matches the team copy for every pending area; a normal pull
     // brings in anything else that changed while this device was held.
-    Promise.resolve(autoPullLatestCloudBackup()).catch((error) => {
+    Promise.resolve(refreshTeamWorkspaceOnForeground({ force: true, quiet: true })).catch((error) => {
       console.warn("Refresh after releasing the review hold failed:", error);
     });
   }
@@ -4612,7 +4730,16 @@
     }
 
     let pendingIntentAtFlush = getResumablePendingWorkspaceSyncIntent(context.user, context);
+    // The journal is shared by every tab. If another tab released or cleared
+    // the hold, this tab's remembered conflict is stale and must not block it.
+    if (cloudAutoPushSeasonConflict &&
+        !(pendingIntentAtFlush?.reviewRequired || pendingIntentAtFlush?.seasonOriginConflict)) {
+      cloudAutoPushSeasonConflict = false;
+      cloudAutoPushLastError = "";
+    }
     if (!pendingIntentAtFlush) {
+      cloudAutoPushPending = false;
+      cloudAutoPushDirtyKeys.clear();
       renderCloudSyncStatus();
       return false;
     }
@@ -4632,6 +4759,8 @@
         cloudAutoPushRetryCount = 0;
         pendingIntentAtFlush = getResumablePendingWorkspaceSyncIntent(context.user, context);
         if (!pendingIntentAtFlush) {
+          cloudAutoPushPending = false;
+          cloudAutoPushDirtyKeys.clear();
           renderCloudSyncStatus();
           return false;
         }
@@ -4781,9 +4910,9 @@
         showToast(err.message, { type: "warning", persistent: true });
       } else if (workspaceConflictNeedsReview(err)) {
         cloudAutoPushSeasonConflict = true;
-        _cloudFailJob(cloudJobKey, err, { label: "Workspace conflict — local work needs review", retry: null });
+        _cloudFailJob(cloudJobKey, err, { label: workspacePausedLabel(), retry: null, ...REVIEW_LOCAL_WORK_ACTION });
         if (typeof window.failPlayerPublishJobs === "function") {
-          window.failPlayerPublishJobs(err, { label: "Workspace conflict — local work needs review", retry: null });
+          window.failPlayerPublishJobs(err, { label: workspacePausedLabel(), retry: null, ...REVIEW_LOCAL_WORK_ACTION });
         }
         showToast(err.message, {
           type: "warning", persistent: true,
@@ -4831,10 +4960,19 @@
           context,
         );
       } else {
-        _cloudFailJob(cloudJobKey, err, { label: "Publish needs attention — saved on this device" });
+        // The dock's Retry must publish the way the automatic path does
+        // (rebase onto the newest team copy), not as a full manual snapshot.
+        _cloudFailJob(cloudJobKey, err, {
+          label: "Publish needs attention — saved on this device",
+          retry: retryTeamAutoPushNow,
+        });
         if (typeof window.failPlayerPublishJobs === "function") {
-          window.failPlayerPublishJobs(err, { label: "Player update needs attention — saved on this device" });
+          window.failPlayerPublishJobs(err, {
+            label: "Player update needs attention — saved on this device",
+            retry: retryTeamAutoPushNow,
+          });
         }
+        scheduleCloudAutoPushTimer(CLOUD_AUTO_PUSH_LONG_RETRY_MS, context);
       }
       return false;
     } finally {
@@ -5477,11 +5615,14 @@
       });
   });
 
+  window.addEventListener("online", () => wakeTeamAutoPush(true));
+
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden" && cloudAutoPushPending) {
       flushCloudAutoPush();
     }
     if (document.visibilityState === "visible") {
+      wakeTeamAutoPush();
       const currentUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
       // A player returning from a locked phone needs the coach's most recent
       // release now. This is an ETag probe, so an unchanged release is a
