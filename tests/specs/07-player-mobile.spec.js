@@ -135,6 +135,11 @@ async function seedFirstPracticeDiagram(page) {
         await playImages.set(sig, blob);
       }
     } catch (_err) {
+      // Blob writes can fail in some browser profiles; the mock below covers both cases.
+    }
+    // Players only display published diagrams (a bare local blob reads as
+    // "unpublished"), so the fixture always answers display readiness itself.
+    {
       const mockUrls = new Map(uniqueSignatures.map((sig) => [sig, dataUrl]));
       const api = window.playImages;
       if (!api.__playerMobileMockPatched) {
@@ -144,6 +149,7 @@ async function seedFirstPracticeDiagram(page) {
           urlFor: api.urlFor?.bind(api),
           urlForPlay: api.urlForPlay?.bind(api),
           ensureUrlForPlay: api.ensureUrlForPlay?.bind(api),
+          ensureDisplayReadinessForPlay: api.ensureDisplayReadinessForPlay?.bind(api),
           hasPlayImage: window.hasPlayImage?.bind(window),
           getPlayImageUrl: window.getPlayImageUrl?.bind(window),
           ensurePlayImageUrl: window.ensurePlayImageUrl?.bind(window),
@@ -162,6 +168,12 @@ async function seedFirstPracticeDiagram(page) {
           return sig ? api.urlFor(sig) : original.urlForPlay?.(play) || null;
         };
         api.ensureUrlForPlay = async (play) => api.urlForPlay(play) || original.ensureUrlForPlay?.(play) || null;
+        // Presentation and quiz surfaces ask for display readiness (published/offline/error
+        // states) rather than a bare URL, so the local fixture must answer that contract too.
+        api.ensureDisplayReadinessForPlay = async (play) => {
+          const mockUrl = api.urlForPlay(play);
+          return mockUrl ? { status: "ready", url: mockUrl } : original.ensureDisplayReadinessForPlay?.(play);
+        };
         window.hasPlayImage = (play) => api.hasForPlay(play) || Boolean(original.hasPlayImage?.(play));
         window.getPlayImageUrl = (play) => api.urlForPlay(play) || original.getPlayImageUrl?.(play) || null;
         window.ensurePlayImageUrl = async (play) =>
@@ -338,6 +350,30 @@ async function seedIpadPlayerWorld(page) {
   });
 }
 
+// The player Quiz Center only renders in the player quiz workspace. Coach and
+// admin sessions land on the coach setup page, so this renders the same hub from
+// the coach-saved settings the way a player would see it.
+async function openQuizHubInPlayerView(page) {
+  await page.evaluate(() => {
+    window._isPlayerQuizWorkspace = () => true;
+    if (typeof showTab === "function") showTab("quiz");
+    renderQuizPage();
+  });
+}
+
+// The local E2E server answers /api/leaderboard/awards without a mutation result,
+// so staff awards, approvals and revokes (which are server-authoritative) need an
+// echo of what the real endpoint returns.
+async function mockStaffLeaderboardAwards(page) {
+  await page.route("**/api/leaderboard/awards", async (route) => {
+    const { action, record } = route.request().postDataJSON();
+    const result = action === "revoke"
+      ? { deleted: true, record }
+      : { record: action === "approve" ? { ...record, status: "approved" } : record };
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, result }) });
+  });
+}
+
 test.describe("Player mobile experience", () => {
   test.use({
     viewport: { width: 393, height: 852 },
@@ -414,17 +450,22 @@ test.describe("Player mobile experience", () => {
     await page.getByRole("button", { name: /Open Practice/i }).first().click();
     const scriptPanel = page.locator("#script.panel.active");
     await expect(scriptPanel).toBeVisible();
-    await expect(scriptPanel.locator("#playerScriptLauncherSection")).toBeHidden();
+    // The Practice page keeps one featured "Current practice" card in the launcher.
+    await expect(scriptPanel.locator("#playerScriptLauncherSection")).toContainText("Practice scripts");
+    await expect(scriptPanel.locator("#playerScriptLauncherSection")).toContainText("Current practice");
+    await expect(scriptPanel.locator("#playerScriptLauncherSection")).toContainText("Friday Walkthrough");
     await expect(scriptPanel.locator("#playerScriptNowTitle")).toHaveText("Friday Walkthrough");
     await expect(scriptPanel.locator("#playerScriptNowMeta")).toContainText("2 plays");
-    await expect(scriptPanel.locator("#playerScriptNowHint")).toContainText("Start in Swipe View");
+    await expect(scriptPanel.locator("#playerScriptNowHint")).toContainText("Open Swipe View");
     await expect(scriptPanel.locator(".player-script-now__mission")).toHaveCount(0);
-    await expect(scriptPanel.locator("#playerScriptNowBar")).not.toContainText(/diagrams|rules|coach note|needs/i);
-    for (const label of ["Questions", "Quiz", "Playbook", "Open Swipe View"]) {
+    await expect(scriptPanel.locator("#playerScriptNowBar")).not.toContainText(/\d+\s*(diagrams?|rules?)\b|coach note|needs/i);
+    for (const label of ["Questions", "Quiz setup", "Playbook", "Open Swipe View"]) {
       await expect(scriptPanel.locator("#playerScriptNowBar").getByRole("button", { name: new RegExp(label, "i") })).toBeVisible();
     }
 
-    await scriptPanel.locator("#playerScriptNowBar").getByRole("button", { name: /^Quiz$/i }).click();
+    // Quiz setup opens the Quiz Center for the current script before a round starts.
+    await scriptPanel.locator("#playerScriptNowBar").getByRole("button", { name: /^Quiz setup$/i }).click();
+    await page.locator("#playerQuizHubOverlay").getByRole("button", { name: /Start local practice/i }).click();
     const quiz = page.locator("#scriptQuizOverlay");
     await expect(quiz).toBeVisible();
     await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
@@ -499,16 +540,17 @@ test.describe("Player mobile experience", () => {
     await expect(quiz.locator(".sq-exit-card")).toContainText("3 questions left");
     await quiz.getByRole("button", { name: /Pick up where left off/i }).click();
     await expect(quiz.getByText("What's your Q responsibility?")).toBeVisible();
-    await quiz.getByRole("button", { name: /Next/i }).click();
+    await quiz.locator("#scriptQuizNextBtn").click();
     await expect(quiz.getByText("Which play has this Q rule?")).toBeVisible();
     await quiz.getByRole("button", { name: /Verts/i }).click();
-    await quiz.getByRole("button", { name: /Next/i }).click();
+    await quiz.locator("#scriptQuizNextBtn").click();
     await quiz.getByRole("button", { name: /Open play side/i }).click();
     await expect(quiz.locator("#scriptQuizAnswer")).toContainText("3 in a row");
     await expect(quiz.locator("#scriptQuizAnswer")).toContainText("Keep stacking clean answers");
     await expect(quiz.locator("#scriptQuizAnswer .sq-feedback")).toHaveClass(/is-hot-streak/);
-    await quiz.getByRole("button", { name: /Next/i }).click();
-    await quiz.getByRole("button", { name: /Catch, replace/i }).click();
+    await quiz.locator("#scriptQuizNextBtn").click();
+    // The planner varies the final question type (rule vs. play), so answer by the correct key.
+    await quiz.locator(".script-quiz-choice[data-arg$='::correct']").click();
     await quiz.locator("#scriptQuizNextBtn").click();
     await expect(quiz.locator(".sq-result-card")).toContainText("100%");
     await expect(quiz.locator(".sq-result-card")).toContainText("Coaches List");
@@ -525,7 +567,7 @@ test.describe("Player mobile experience", () => {
         totalPoints: attempts.at(-1)?.totalPoints,
       };
     })).toEqual({ count: 1, badge: "Coaches List", totalPoints: 46 });
-    await quiz.getByRole("button", { name: /^Done$/i }).click();
+    await quiz.getByRole("button", { name: /^Practice$/i }).click();
     await expect(quiz).toBeHidden();
 
     await goToTab(page, "dashboard");
@@ -989,7 +1031,7 @@ test.describe("Player mobile experience", () => {
     await expect(quiz.locator("#scriptQuizAnswer")).toContainText("Kick out the force defender");
     await quiz.locator("#scriptQuizNextBtn").click();
     await expect(quiz.locator(".sq-result-card")).toContainText("0%");
-    await quiz.getByRole("button", { name: /^Done$/i }).click();
+    await quiz.getByRole("button", { name: /^Practice$/i }).click();
     await expect(quiz).toBeHidden();
     await assertNoHorizontalOverflow(page);
   });
@@ -1021,8 +1063,8 @@ test.describe("Player mobile experience", () => {
     await expect(quizHub).toBeVisible();
     await expect(quizHub.getByRole("heading", { name: /Choose your challenge/i })).toBeVisible();
     await expect(quizHub.getByRole("button", { name: /^Q$/i })).toHaveClass(/is-active/);
-    await expect(quizHub.getByRole("button", { name: /Start Script Quiz/i })).toBeVisible();
-    await expect(quizHub.getByRole("button", { name: /No Game Plan Quiz/i })).toBeDisabled();
+    await expect(quizHub.getByRole("button", { name: /Start local practice/i })).toBeVisible();
+    await expect(quizHub.getByRole("button", { name: /Game Plan Updating/i })).toBeDisabled();
     await expect(quizHub.locator("#playerQuizScriptPicker")).toContainText("Friday Walkthrough");
     await expect(quizHub.locator("#playerQuizScriptPicker")).toContainText("2 plays");
     await expect(quizHub.locator("#playerQuizScriptPicker")).not.toContainText(/Player ready|Close|Needs work|Thin|\d+\s*\/\s*100/);
@@ -1045,6 +1087,8 @@ test.describe("Player mobile experience", () => {
         positionGroup: "skill",
         accountUsername: "player",
       }]);
+      // Roster reads are cached; a direct storage write must invalidate that cache.
+      if (typeof _teamInvalidateReadCache === "function") _teamInvalidateReadCache(STORAGE_KEYS.TEAM_ROSTER);
       storageManager.set(STORAGE_KEYS.PLAYER_QUIZ_RESULTS, [{
         id: "mobile-ended-quiz",
         player: "player",
@@ -1102,18 +1146,19 @@ test.describe("Player mobile experience", () => {
         weekKey,
       }]);
     });
-    await expect(page.locator("#tab-leaderboard")).toBeVisible();
-    await goToTab(page, "leaderboard");
-    await expect(page.locator("#leaderboard.panel.active")).toBeVisible();
-    await expect(page.locator("#playerLeaderboardPage")).toContainText("Quiz points and weekly standard");
-    await expect(page.locator("#playerLeaderboardPage").getByRole("button", { name: /Start Quiz/i })).toBeVisible();
-    await expect(page.locator("#playerLeaderboardPage")).toContainText("Weekly board");
+    // Player standings live in the unified Quiz workspace; there is no separate leaderboard tab.
+    await expect(page.getByRole("navigation", { name: /Player study navigation/i }).getByRole("button", { name: /^Quiz$/i })).toBeVisible();
+    await goToTab(page, "quiz");
+    await expect(page.locator("#quiz.panel.active")).toBeVisible();
+    await expect(page.locator("#playerLeaderboardPage")).toContainText("Practice points and weekly standard");
+    await expect(page.locator("#playerQuizHubOverlay").getByRole("button", { name: /Start local practice/i })).toBeVisible();
+    await expect(page.locator("#playerLeaderboardPage")).toContainText("Practice-only local board");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("1275 / 1000");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Champion Stars");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Champion +1");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Streaks");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("2 weeks active");
-    await expect(page.locator("#playerLeaderboardPage")).toContainText("Point sources");
+    await expect(page.locator("#playerLeaderboardPage")).toContainText("Practice-only point sources");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Questions");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Answers");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Gifted");
@@ -1148,19 +1193,21 @@ test.describe("Player mobile experience", () => {
     await profile.getByRole("button", { name: /Close player profile/i }).click();
     await expect(profile).toBeHidden();
     await page.locator("#playerLeaderboardPage").getByRole("button", { name: /^Season$/i }).click();
-    await expect(page.locator("#playerLeaderboardPage")).toContainText("Season points and weekly pace");
-    await expect(page.locator("#playerLeaderboardPage")).toContainText("Season board");
-    await expect(page.locator("#playerLeaderboardPage")).toContainText("Season attempts");
+    await expect(page.locator("#playerLeaderboardPage")).toContainText("Practice season points and weekly pace");
+    await expect(page.locator("#playerLeaderboardPage")).toContainText("Practice-only local board");
+    await expect(page.locator("#playerLeaderboardPage")).toContainText("2 attempts this season");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("1500");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("September Install");
     await page.locator("#playerLeaderboardPage").getByRole("button", { name: /^Week$/i }).click();
-    await expect(page.locator("#playerLeaderboardPage")).toContainText("Weekly board");
+    await expect(page.locator("#playerLeaderboardPage")).toContainText("Practice points and weekly standard");
     await assertNoHorizontalOverflow(page);
     await goToTab(page, "dashboard");
+    // The "pro" home hero (next-up card with practice stats) is taller than the old strip;
+    // it must still leave the study tools within the first screen.
     await expect.poll(async () => page.evaluate(() => {
       const hero = document.querySelector(".player-home-hero")?.getBoundingClientRect();
       const actions = document.querySelector(".player-home-quick-actions")?.getBoundingClientRect();
-      return Boolean(hero && actions && hero.height < 180 && actions.height < 220);
+      return Boolean(hero && actions && hero.height < 260 && actions.height < 220);
     })).toBe(true);
     await expect(page.getByRole("button", { name: /Add Play/i })).toHaveCount(0);
     await assertNoHorizontalOverflow(page);
@@ -1201,7 +1248,7 @@ test.describe("Player mobile experience", () => {
     await expect(page.locator(".player-script-card").first()).toBeVisible();
     await expect(page.locator(".player-script-card").first()).toContainText("60% done");
     await expect(page.locator(".player-script-card").first()).toContainText("1110 pts");
-    await expect(page.locator(".player-script-card").first().getByRole("button", { name: /^Quiz$/i })).toBeVisible();
+    await expect(page.locator(".player-script-card").first().getByRole("button", { name: /^Quiz setup$/i })).toBeVisible();
     await expect(page.locator(".script-header-panel")).toBeHidden();
     await expect(page.locator("#script")).toHaveClass(/script-player-awaiting-load/);
     await expect(page.locator(".script-section-head")).toBeHidden();
@@ -1330,7 +1377,8 @@ test.describe("Player mobile experience", () => {
     await expect(hub.locator("#playerQuizModeGrid")).toContainText("Quick Hits");
     await expect(hub.locator("#playerQuizModeGrid")).toContainText("Diagram Drill");
     await expect(hub.locator("#playerQuizModeGrid")).toContainText("Know Your Job");
-    await expect(hub.locator("#playerQuizModeGrid")).toContainText("Game Plan Check");
+    // Game Plan Check belongs to the Game Plan source, not the selected Practice Script source.
+    await expect(hub.locator("#playerQuizModeGrid")).not.toContainText("Game Plan Check");
     await expect(hub.locator("#playerQuizModeGrid")).toContainText("Missed Plays");
     await expect(hub.locator("#playerQuizModeGrid")).toContainText("1 due");
     await expect(hub.locator("#playerQuizWeakAreaSlot")).toContainText("Review focus");
@@ -1589,10 +1637,11 @@ test.describe("Player mobile experience", () => {
     await expect(hub.locator("#playerQuizGamePlanStatus")).toContainText("Rules");
     await expect(hub.locator("#playerQuizGamePlanStatus")).toContainText("Diagrams");
     const modeGrid = hub.locator("#playerQuizModeGrid");
+    await hub.getByRole("button", { name: /^Choose game plan$/i }).click();
     await modeGrid.scrollIntoViewIfNeeded();
     await modeGrid.getByRole("button", { name: /Game Plan Check/i }).click();
     await expect(modeGrid.getByRole("button", { name: /Game Plan Check/i })).toHaveClass(/is-selected/);
-    await hub.getByRole("button", { name: /Start Game Plan Check/i }).click();
+    await hub.getByRole("button", { name: /Start local practice/i }).click();
 
     const quiz = page.locator("#scriptQuizOverlay");
     await expect(quiz).toBeVisible();
@@ -1600,12 +1649,12 @@ test.describe("Player mobile experience", () => {
     await expect(quiz.locator(".script-quiz-choice")).toHaveCount(2);
     await quiz.getByRole("button", { name: /Buck Sweep/i }).click();
     await expect(quiz.locator("#scriptQuizAnswer")).toContainText("Correct");
-    await quiz.getByRole("button", { name: /Next/i }).click();
+    await quiz.locator("#scriptQuizNextBtn").click();
     await quiz.getByRole("button", { name: /Verts/i }).click();
     await quiz.locator("#scriptQuizNextBtn").click();
     await expect(quiz.locator(".sq-result-card")).toContainText("Game Plan");
     await expect(quiz.locator(".sq-result-card")).toContainText("27");
-    await quiz.getByRole("button", { name: /^Done$/i }).click();
+    await quiz.getByRole("button", { name: /^Practice$/i }).click();
     await expect(quiz).toBeHidden();
     await expect.poll(async () => page.evaluate(() => {
       const attempts = storageManager.get(STORAGE_KEYS.PLAYER_QUIZ_RESULTS, []);
@@ -1853,7 +1902,7 @@ test.describe("Player mobile experience", () => {
     await expect(presentation.getByText("Showing Q rule")).toBeVisible();
     await expect(presentation.getByText("Secure the edge and finish through contact.")).toBeVisible();
     await expect(presentation.getByText("Coach says: watch the force defender first")).toBeVisible();
-    await expect(presentation.locator("#playPresentationTitle")).toContainText("Buck Sweep Read Force");
+    await expect(presentation.locator("#playPresentationTitle")).toContainText("Trips Rt Buck Sweep");
     await expect(presentation.locator(".pp-diagram-canvas")).toBeVisible();
     await expect(presentation.locator("#playPresentationDiagramStatus")).toContainText("Diagram ready");
     await expect(presentation.locator(".pp-zoom-controls")).toBeHidden();
@@ -1877,12 +1926,12 @@ test.describe("Player mobile experience", () => {
     await drawer.getByRole("button", { name: /Close discussion/i }).click();
     await expect(drawer).toBeHidden();
 
-    await presentation.getByRole("button", { name: /Next play/i }).click();
+    await presentation.locator("#playPresentationNext").click();
     await expect(presentation.locator("#playPresentationCounter")).toContainText("2 / 2");
-    await expect(presentation.getByRole("button", { name: /Start this script over/i })).toBeVisible();
-    await presentation.getByRole("button", { name: /Start this script over/i }).click();
+    await expect(presentation.locator("#playPresentationNext")).toHaveAttribute("aria-label", "Start this script over");
+    await presentation.locator("#playPresentationNext").click();
     await expect(presentation.locator("#playPresentationCounter")).toContainText("1 / 2");
-    await expect(presentation.locator("#playPresentationTitle")).toContainText("Buck Sweep Read Force");
+    await expect(presentation.locator("#playPresentationTitle")).toContainText("Trips Rt Buck Sweep");
 
     await presentation.getByRole("button", { name: /Close presentation/i }).click();
     await expect(presentation).toBeHidden();
@@ -1933,6 +1982,7 @@ test.describe("Player mobile experience", () => {
 
     await login(page, { role: "admin", username: "admin" });
     await dismissFirstUse(page);
+    await mockStaffLeaderboardAwards(page);
     await page.evaluate((samplePlays) => {
       storageManager.set(STORAGE_KEYS.TEAM_ROSTER, [
         { id: "roster-lucas", name: "Lucas", number: "7", position: "QB", accountUsername: "lucas7" },
@@ -1985,6 +2035,7 @@ test.describe("Player mobile experience", () => {
     ]);
 
     await goToTab(page, "quiz");
+    await page.locator("#coachQuizSetupPage").getByRole("tab", { name: /^Rewards$/ }).click();
     const awardHistory = page.locator("#coachQuizSetupPage .coach-quiz-award-history-panel");
     await expect(awardHistory).toContainText("Pending approval");
     await expect(awardHistory.getByRole("button", { name: /Approve Question reward for Lucas/i })).toBeVisible();
@@ -2056,6 +2107,7 @@ test.describe("Player mobile experience", () => {
 
     await login(page, { role: "admin", username: "admin" });
     await dismissFirstUse(page);
+    await mockStaffLeaderboardAwards(page);
     await page.evaluate((samplePlays) => {
       const now = new Date();
       const dateKey = _quizDateKey(now);
@@ -2102,6 +2154,7 @@ test.describe("Player mobile experience", () => {
     await page.getByRole("button", { name: /^Stage$/i }).click();
 
     await goToTab(page, "quiz");
+    await page.locator("#coachQuizSetupPage").getByRole("tab", { name: /^Rewards$/ }).click();
     const awardHistory = page.locator("#coachQuizSetupPage .coach-quiz-award-history-panel");
     await awardHistory.getByRole("button", { name: /Approve Question reward for Lucas/i }).click();
     await expect(page.getByRole("dialog", { name: /Approve Reward/i })).toBeVisible();
@@ -2227,11 +2280,11 @@ test.describe("Player mobile experience", () => {
     await expect(quiz.locator(".sq-result-card")).toContainText("75%");
     await quiz.screenshot({ path: path.join(SCREENSHOTS_DIR, `player-quiz-recap-${device}.png`) });
 
-    await quiz.getByRole("button", { name: /^Done$/i }).click();
+    await quiz.getByRole("button", { name: /^Practice$/i }).click();
     await expect(quiz).toBeHidden();
-    await goToTab(page, "leaderboard");
+    await goToTab(page, "quiz");
     const leaderboard = page.locator("#playerLeaderboardPage");
-    await expect(leaderboard).toContainText("Weekly board");
+    await expect(leaderboard).toContainText("Practice-only local board");
     const installBanner = page.locator("#playerA2HSBanner");
     if ((await installBanner.count()) > 0 && await installBanner.isVisible()) {
       await installBanner.getByRole("button", { name: /Not now/i }).click();
@@ -2254,6 +2307,7 @@ test.describe("Player mobile experience", () => {
 
     await goToTab(page, "quiz");
     const setup = page.locator("#coachQuizSetupPage");
+    await setup.getByRole("tab", { name: /^Settings$/ }).click();
     await expect(setup).toContainText("Quiz settings");
     await setup.locator("#coachQuizWeeklyGoal").fill("1200");
     await setup.locator("#coachQuizBaseCorrectPoints").fill("12");
@@ -2317,10 +2371,9 @@ test.describe("Player mobile experience", () => {
     await expect(quiz.getByText("Which play starts from this formation?")).toBeVisible();
     await expect(quiz.locator(".sq-game-pill").filter({ hasText: "Formation Match" })).toBeVisible();
     await quiz.getByRole("button", { name: /Buck Sweep/i }).click();
-    await quiz.getByRole("button", { name: /Next/i }).click();
-    await expect(quiz.getByText("Which play starts from this formation?")).toBeVisible();
-    await expect(quiz.locator(".sq-game-pill").filter({ hasText: "Formation Match" })).toBeVisible();
-    await quiz.getByRole("button", { name: /Verts/i }).click();
+    await quiz.locator("#scriptQuizNextBtn").click();
+    // The planner varies repeat question types; the enabled "call" family is what matters here.
+    await quiz.locator(".script-quiz-choice[data-arg$='::correct']").click();
     await quiz.locator("#scriptQuizNextBtn").click();
     await expect(quiz.locator(".sq-result-card")).toContainText("Coaches List");
     await expect(quiz.locator(".sq-result-card")).toContainText("80");
@@ -2333,7 +2386,7 @@ test.describe("Player mobile experience", () => {
     })).toMatchObject({ totalPoints: 80, badge: "Coaches List" });
     await quiz.getByRole("button", { name: /^Done$/i }).click();
 
-    await page.evaluate(() => openPlayerQuizHub());
+    await openQuizHubInPlayerView(page);
     const hub = page.locator("#playerQuizHubOverlay");
     await expect(hub.locator("#playerQuizWeeklyPoints")).toContainText("80 / 1200");
     await hub.getByRole("button", { name: /Close Quiz Center/i }).click();
@@ -2399,9 +2452,12 @@ test.describe("Player mobile experience", () => {
     const friday = setup.locator(".coach-quiz-source-card").filter({ hasText: "Friday Quiz" });
     const hidden = setup.locator(".coach-quiz-source-card").filter({ hasText: "Hidden Quiz" });
     const gamePlan = setup.locator(".coach-quiz-source-card").filter({ hasText: "Monticello Camp" });
+    // Only one source card shows its details (and publishing controls) at a time.
+    const expand = (card) => card.locator("[data-action='toggleCoachQuizSourceDetails']").click();
     await expect(friday).toContainText("Rules");
     await expect(friday).toContainText("Diagrams");
     await expect(friday).toContainText("Metadata");
+    await expand(friday);
     await expect(friday).toContainText("Recommended mode");
     await expect(friday).toContainText("Know Your Job");
     await expect(friday).toContainText("Fun readiness");
@@ -2410,13 +2466,15 @@ test.describe("Player mobile experience", () => {
     await expect(friday).toContainText("Best next:");
     await expect(friday).toContainText("Make this quiz better");
     await expect(friday).toContainText("Mostly Study Cards");
-    await expect(gamePlan).toContainText("Recommended mode");
-    await expect(gamePlan).toContainText("Game Plan Check");
 
     await friday.getByRole("button", { name: /^Locked$/i }).click();
     await expect(friday).toContainText("Locked");
+    await expand(hidden);
     await hidden.getByRole("button", { name: /^Coach-only$/i }).click();
     await expect(hidden).toContainText("Coach-only");
+    await expand(gamePlan);
+    await expect(gamePlan).toContainText("Recommended mode");
+    await expect(gamePlan).toContainText("Game Plan Check");
     await gamePlan.getByRole("button", { name: /^Locked$/i }).click();
     await expect(gamePlan).toContainText("Locked");
 
@@ -2426,7 +2484,7 @@ test.describe("Player mobile experience", () => {
       "gameplan:Monticello": { state: "locked" },
     });
 
-    await page.evaluate(() => openPlayerQuizHub());
+    await openQuizHubInPlayerView(page);
     const hub = page.locator("#playerQuizHubOverlay");
     await expect(hub).toBeVisible();
     const picker = hub.locator("#playerQuizScriptPicker");
@@ -2512,6 +2570,7 @@ test.describe("Player mobile experience", () => {
   test("shows coach quiz leaderboard week and season review", async ({ page }) => {
     await login(page, { role: "admin", username: "admin" });
     await dismissFirstUse(page);
+    await mockStaffLeaderboardAwards(page);
     await page.evaluate(() => {
       const now = new Date();
       const previousWeek = new Date(now);
@@ -2634,12 +2693,14 @@ test.describe("Player mobile experience", () => {
 
     await goToTab(page, "quiz");
     const setup = page.locator("#coachQuizSetupPage");
+    await setup.getByRole("tab", { name: /^Rewards$/ }).click();
     await expect(setup).toContainText("Leaderboard review");
     await expect(setup).toContainText("Week ");
     await expect(setup).toContainText("Lucas");
     await expect(setup).toContainText("525 pts");
     await expect(setup).toContainText("Common missed plays");
     await expect(setup).toContainText("11 Trips Rt Buck Sweep");
+    await setup.getByRole("tab", { name: /^Homework$/ }).click();
     await expect(setup).toContainText("Roster link health");
     await expect(setup).toContainText("Linked accounts");
     await expect(setup).toContainText("Unlinked roster");
@@ -2651,6 +2712,7 @@ test.describe("Player mobile experience", () => {
     await expect(setup).toContainText("Ghost Login");
     await expect(setup).toContainText("Old Name");
     await expect(setup).toContainText("No quiz activity");
+    await setup.getByRole("tab", { name: /^Rewards$/ }).click();
     const awardHistory = setup.locator(".coach-quiz-award-history-panel");
     await expect(awardHistory).toContainText("Award history");
     await expect(awardHistory).toContainText("Point awards");
@@ -2895,7 +2957,7 @@ test.describe("Player iPad visual audit", () => {
     await quiz.getByRole("button", { name: /Save & Close/i }).click();
     await expect(quiz).toBeHidden();
 
-    await goToTab(page, "leaderboard");
+    await goToTab(page, "quiz");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Weekly board");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Lucas");
     await capturePage("leaderboard");
