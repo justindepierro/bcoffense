@@ -728,7 +728,12 @@ test("failed Call Sheet writes create account-scoped review evidence that surviv
   await dismissFirstUse(reopened);
   await goToTab(reopened, "callsheet");
   await reopened.evaluate((user) => { window.getCurrentAuthUser = () => user; }, identity);
-  await reopened.locator("#callsheet").getByRole("button", { name: /Actions/ }).click();
+  const actionsFab = reopened.locator("#pageActionsFab");
+  if (await actionsFab.isVisible()) {
+    await actionsFab.click();
+  } else {
+    await reopened.locator("#callsheet").getByRole("button", { name: /Actions/ }).click();
+  }
   await reopened.locator("#pageActionsSheet").getByRole("button", { name: /Review recovery copies/ }).click();
   const reviewPicker = reopened.getByRole("dialog", { name: "Blocked Editor Review" });
   await reviewPicker.getByRole("button", { name: "Call Sheet" }).click();

@@ -54,6 +54,7 @@ async function seedScriptSecondaryControls(page) {
     setScriptControlsMode("basic");
     renderScript();
   });
+  await page.locator("#script .script-row-actions summary").click();
   await expect(page.locator("#script .script-personnel-override-btn--quick")).toBeVisible();
   await expect(page.locator("#script .ph-color-palette-btn")).toBeVisible();
 }
