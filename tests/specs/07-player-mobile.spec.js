@@ -842,12 +842,13 @@ test.describe("Player mobile experience", () => {
     await expect(quiz.locator("#scriptQuizAnswer")).toContainText("Coach note");
     await expect(quiz.locator(".sq-review-diagram img")).toBeVisible();
 
-    for (let i = 0; i < 3; i += 1) {
+    // The missed play is queued once more as a retry question after the four plays.
+    for (let i = 0; i < 4; i += 1) {
       await quiz.locator("#scriptQuizNextBtn").click();
       await quiz.locator(".script-quiz-choice[data-arg$='::correct']").click();
     }
     await quiz.locator("#scriptQuizNextBtn").click();
-    await expect(quiz.locator(".sq-result-card")).toContainText("75%");
+    await expect(quiz.locator(".sq-result-card")).toContainText("80%");
     await expect(quiz.locator(".sq-result-card")).toContainText("Review next");
     await expect(quiz.locator(".sq-result-card")).toContainText("Responsibility");
     await expect(quiz.locator(".sq-result-card")).toContainText("Secure the edge");
@@ -1392,7 +1393,7 @@ test.describe("Player mobile experience", () => {
     await modeGrid.scrollIntoViewIfNeeded();
     await modeGrid.getByRole("button", { name: /Know Your Job/i }).click();
     await expect(modeGrid.getByRole("button", { name: /Know Your Job/i })).toHaveClass(/is-selected/);
-    await hub.getByRole("button", { name: /Start Know Your Job/i }).click();
+    await hub.locator("#playerQuizStartSelectedBtn").click();
 
     const quiz = page.locator("#scriptQuizOverlay");
     await expect(quiz).toBeVisible();
@@ -2272,12 +2273,13 @@ test.describe("Player mobile experience", () => {
     await expect(quiz.locator("#scriptQuizAnswer")).toContainText("Review this one");
     await quiz.screenshot({ path: path.join(SCREENSHOTS_DIR, `player-quiz-answer-${device}.png`) });
 
-    for (let i = 0; i < 3; i += 1) {
+    // The missed play comes back once as a retry question after the four plays.
+    for (let i = 0; i < 4; i += 1) {
       await quiz.locator("#scriptQuizNextBtn").click();
       await quiz.locator(".script-quiz-choice[data-arg$='::correct']").click();
     }
     await quiz.locator("#scriptQuizNextBtn").click();
-    await expect(quiz.locator(".sq-result-card")).toContainText("75%");
+    await expect(quiz.locator(".sq-result-card")).toContainText("80%");
     await quiz.screenshot({ path: path.join(SCREENSHOTS_DIR, `player-quiz-recap-${device}.png`) });
 
     await quiz.getByRole("button", { name: /^Practice$/i }).click();

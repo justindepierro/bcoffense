@@ -3967,7 +3967,7 @@ function _quizRewardCapRemainingForPlayer(player, dateKey, weekKey) {
 async function coachStageDiscussionReward(arg = "") {
   const [postId, rawType] = String(arg || "").split("::");
   const safeType = rawType === "answer" ? "answer" : "question";
-  const postEl = document.getElementById(`disc-post-${postId}`);
+  const postEl = document.querySelector(`.disc-post[data-post-id="${CSS.escape(String(postId || ""))}"]`);
   if (!postEl || typeof _discIsStaff !== "function" || !_discIsStaff()) {
     showToast("Could not stage that discussion reward.", { type: "warning" });
     return;

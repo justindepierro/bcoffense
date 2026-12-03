@@ -1055,10 +1055,10 @@ function closeSignalUploadModal() {
 
 function _sigClearPendingUpload() {
   if (_sigPendingUpload?.sourceUrl) {
-    try { URL.revokeObjectURL(_sigPendingUpload.sourceUrl); } catch (_err) { }
+    try { URL.revokeObjectURL(_sigPendingUpload.sourceUrl); } catch (_err) { /* benign: URL already revoked */ }
   }
   if (_sigPendingUpload?.preparedUrl) {
-    try { URL.revokeObjectURL(_sigPendingUpload.preparedUrl); } catch (_err) { }
+    try { URL.revokeObjectURL(_sigPendingUpload.preparedUrl); } catch (_err) { /* benign: URL already revoked */ }
   }
   _sigPendingUpload = null;
 }
@@ -1194,7 +1194,7 @@ async function processSignalUploadReview() {
     });
     if (_sigPendingUpload !== state) return;
     if (state.preparedUrl) {
-      try { URL.revokeObjectURL(state.preparedUrl); } catch (_err) { }
+      try { URL.revokeObjectURL(state.preparedUrl); } catch (_err) { /* benign: URL already revoked */ }
     }
     state.prepared = prepared;
     state.preparedUrl = URL.createObjectURL(prepared.uploadFile);
@@ -1454,7 +1454,7 @@ function _sigProbeDuration(file) {
     const finish = (value) => {
       if (settled) return;
       settled = true;
-      try { URL.revokeObjectURL(objectUrl); } catch (_err) { }
+      try { URL.revokeObjectURL(objectUrl); } catch (_err) { /* benign: URL already revoked */ }
       resolve(value);
     };
     const video = document.createElement("video");
@@ -1804,7 +1804,7 @@ function _sigActivateLoopVideo(video) {
     video.addEventListener("canplay", attemptPlay);
   }
   if (video.readyState === 0 && video.currentSrc) {
-    try { video.load(); } catch (_err) { }
+    try { video.load(); } catch (_err) { /* benign: preload is only an optimization */ }
   }
   attemptPlay();
 }

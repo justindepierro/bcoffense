@@ -3791,6 +3791,38 @@
     };
   }
 
+  // Compares each area waiting to publish with the team's current copy so a
+  // coach sees exactly which areas really differ before choosing.
+  async function _cloudCompareHeldAreas(context, intent) {
+    if (!intent?.keys?.length) return null;
+    const head = await fetchCanonicalWorkspace({ authContext: context, readOnly: true, requireEditor: true });
+    assertWorkspaceAuthContext(context);
+    if (!head?.backup || !head.revision) return null;
+    const local = await buildCloudBackupPayload({ interactive: false });
+    assertWorkspaceAuthContext(context);
+    const areas = intent.keys
+      .filter((key) => key !== "playImages" && CANONICAL_TEAM_WORKSPACE_KEYS.has(key))
+      .map((key) => ({
+        key,
+        label: getDirtyCloudKeyLabels([key])[0],
+        differs: _cloudStableJson(parseBackupField(local, key, null)) !== _cloudStableJson(parseBackupField(head.backup, key, null)),
+      }));
+    return { head, areas };
+  }
+
+  // After the coach restores the team's version, this device matches the team
+  // for the held areas; let the same check that runs every minute clear the
+  // hold now instead of leaving the warning up.
+  async function _cloudReleaseHoldAfterTeamRestore(context) {
+    return window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+      assertReady();
+      const intent = await waitForPendingWorkspaceSyncLedger(context.teamId);
+      assertReady();
+      if (!intent) return "cleared";
+      return autoReleaseWorkspaceHold(context, intent, assertReady);
+    });
+  }
+
   async function reviewLocalSeasonWork() {
     const context = getWorkspaceAuthContext();
     if (!context || !userCanPushCloudBackup() || context.user?.managedCoach === true) {
@@ -3809,11 +3841,34 @@
           ? "This device recorded the work as pre-season."
           : "This device recorded a season for this work.")
         : "The season or team origin of this work is unverified or mixed.";
+      let comparison = null;
+      if (preview.source.pendingIntent?.reviewRequired && preview.source.journalAvailable) {
+        try {
+          comparison = await _cloudCompareHeldAreas(context, preview.source.pendingIntent);
+        } catch (compareError) {
+          if (compareError?.code === "BC_WORKSPACE_AUTH_CONTEXT_CHANGED") throw compareError;
+          // Offline or unreadable: the choices that do not need the team copy still work.
+          console.warn("Held areas could not be compared with the team copy:", compareError);
+        }
+      }
+      const areaText = comparison?.areas?.length
+        ? `\n\nCompared with the team's copy right now:\n${comparison.areas.map((area) => `• ${area.label}: ${area.differs ? "different from the team's" : "same as the team's"}`).join("\n")}`
+        : "";
+      const canUseTeam = Boolean(comparison?.head && comparison.areas.some((area) => area.differs));
       const choice = await showChoice(
-        `Your edits are safe on this device. They are paused because the team version changed since you started them, and this device cannot tell whether it is safe to overwrite it.\n\n${originText}\n${journalText}\n\nDownload review file: saves a copy of your work. Nothing is published or removed.\nResolve review hold: keeps YOUR edits and publishes them on top of the current team version. Only the areas listed above are replaced.\n\nThe file excludes unsaved screen edits, diagrams, videos, and upload queues. Store it securely; it contains team data and cannot be imported as a normal backup.`,
-        { title: "Review Local Work", icon: "🛟", option1: "Download review file", option2: "Resolve review hold" },
+        `Your edits are safe on this device. They are paused because the team version changed since you started them, and this device cannot tell whether it is safe to overwrite it.\n\n${originText}\n${journalText}${areaText}\n\nKeep my changes: publishes YOUR edits on top of the current team version. Only the areas listed above are replaced.\n${canUseTeam ? "Use the team's version: replaces this device's copy with the team's. A snapshot of this device is saved first and the restore can be undone.\n" : ""}Download review file: saves a copy of your work. Nothing is published or removed.\n\nThe file excludes unsaved screen edits, diagrams, videos, and upload queues. Store it securely; it contains team data and cannot be imported as a normal backup.`,
+        {
+          title: "Review Local Work",
+          icon: "🛟",
+          choices: [
+            { label: "Keep my changes", value: "option2", icon: "✅" },
+            ...(canUseTeam ? [{ label: "Use the team's version", value: "option3", icon: "☁️" }] : []),
+            { label: "Download review file", value: "option1", icon: "⬇️" },
+            { label: "Decide later", value: "cancel" },
+          ],
+        },
       );
-      if (choice !== "option1" && choice !== "option2") return;
+      if (choice !== "option1" && choice !== "option2" && !(choice === "option3" && canUseTeam)) return;
       assertWorkspaceAuthContext(context);
       const current = await _cloudCaptureLocalReview(context);
       if (JSON.stringify(current) !== JSON.stringify(preview)) {
@@ -3901,6 +3956,22 @@
           type: "success",
           duration: 7000,
         });
+        return;
+      }
+      if (choice === "option3") {
+        if (!comparison?.head) throw new Error("The team's version could not be read. Nothing was changed.");
+        // The staged recovery preview saves a local snapshot of this device
+        // first, applies only server-approved team fields, and offers Undo.
+        await restoreCloudBackup(comparison.head, { confirm: false });
+        assertWorkspaceAuthContext(context);
+        const outcome = await _cloudReleaseHoldAfterTeamRestore(context);
+        renderCloudSyncStatus();
+        showToast(
+          outcome === "held"
+            ? "The team's version was not applied, so your edits are still paused. Nothing was lost."
+            : "Team version applied. This device matches the team and the warning is cleared.",
+          { type: outcome === "held" ? "info" : "success", duration: 7000 },
+        );
         return;
       }
       const file = {

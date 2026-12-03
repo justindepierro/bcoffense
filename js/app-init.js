@@ -127,6 +127,14 @@ async function initApp() {
     } else {
       await compactStartupStorage();
     }
+    if (window.appStartup && typeof window.appStartup.queueTask === "function") {
+      window.appStartup.queueTask("durable-storage", () => ensureDurableBrowserStorage(), {
+        delay: 2500,
+        priority: 35,
+      });
+    } else {
+      void ensureDurableBrowserStorage();
+    }
     // Quiz surfaces (~346KB across nine files) are deferred off the eager
     // shell. Preload them after first paint so coach quiz tabs open instantly
     // and player homework/hub surfaces hydrate. Bridges in feature-loader cover

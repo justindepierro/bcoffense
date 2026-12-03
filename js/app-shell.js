@@ -1075,7 +1075,7 @@ function refreshAppData() {
     if (typeof showToast === "function") {
       showToast("Refreshing latest data…", { duration: 1400 });
     }
-  } catch (_) {}
+  } catch (_) { /* benign: the toast is cosmetic; the reload below is what matters */ }
   setTimeout(() => location.reload(), 150);
 }
 

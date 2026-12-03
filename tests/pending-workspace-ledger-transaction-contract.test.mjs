@@ -443,6 +443,7 @@ let playbook = '["local play"]';
 let draft = { plays: ["draft play"] };
 let choice = "option1";
 let onChoice = () => {};
+let lastChoices = null;
 let downloadBlob = null;
 let clicks = 0;
 const messages = [];
@@ -479,7 +480,7 @@ const reviewRuntime = vm.createContext({
   getDirtyCloudKeyLabels: (keys) => keys,
   escapeHtml: (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
   escapeAttr: (value) => String(value).replaceAll("&", "&amp;").replaceAll('"', "&quot;"),
-  showChoice: async (message) => { messages.push(message); onChoice(); return choice; },
+  showChoice: async (message, options) => { messages.push(message); lastChoices = options?.choices || null; onChoice(); return choice; },
   showModal: async (message) => { messages.push(message); },
   showToast: (message) => { messages.push(message); },
   URL: {
@@ -564,6 +565,60 @@ assert.equal(clicks, 2, "restricted users cannot export coach-local work");
 
 activeContext = { teamId: "team-a", role: "coach", user: { role: "coach" } };
 settings = { workspaceTeamId: "team-a" };
+// Real divergence: the dialog compares each held area with the team's copy and
+// offers the team's version only when something actually differs.
+{
+  settings = { workspaceTeamId: "team-a", workspaceSeasonOrigin: { teamId: "team-a", seasonId: null } };
+  pending = { teamId: "team-a", keys: ["playbook", "savedScripts"], generation: 1, reviewRequired: true,
+    intentId: "intent-1", seasonOrigin: { teamId: "team-a", seasonId: null } };
+  const localPayload = { playbook: '["local play"]', savedScripts: "[]" };
+  let teamPayload = { playbook: '["team play"]', savedScripts: "[]" };
+  let restored = null;
+  let releaseOutcome = "cleared";
+  const released = [];
+  Object.assign(reviewRuntime, {
+    CANONICAL_TEAM_WORKSPACE_KEYS: new Set(["playbook", "savedScripts"]),
+    fetchCanonicalWorkspace: async () => ({ revision: "rev-2", backup: teamPayload }),
+    buildCloudBackupPayload: async () => localPayload,
+    parseBackupField: (backup, key, fallback) => backup[key] ?? fallback,
+    _cloudStableJson: (value) => JSON.stringify(value),
+    restoreCloudBackup: async (head) => { restored = head; return false; },
+    autoReleaseWorkspaceHold: async (context, intent) => { released.push(intent.intentId); return releaseOutcome; },
+    renderCloudSyncStatus() {},
+    window: { workspaceTabCoordinator: { trackWorkspaceWriter: async (fn) => fn(() => {}) } },
+  });
+  choice = "option3";
+  onChoice = () => {};
+  await review.open();
+  assert.match(messages.at(-2), /playbook: different from the team's/, "a changed area is named");
+  assert.match(messages.at(-2), /savedScripts: same as the team's/, "an unchanged area is named too");
+  assert.deepEqual(JSON.parse(JSON.stringify(lastChoices.map((item) => item.value))), ["option2", "option3", "option1", "cancel"], "the team's version is offered when an area differs");
+  assert.equal(restored.revision, "rev-2", "the team's current version is what gets previewed and restored");
+  assert.deepEqual(JSON.parse(JSON.stringify(released)), ["intent-1"], "the hold is re-checked right after the restore");
+  assert.match(messages.at(-1), /Team version applied/);
+
+  releaseOutcome = "held";
+  await review.open();
+  assert.match(messages.at(-1), /still paused/, "a hold that does not clear is reported honestly");
+
+  // Nothing differs: there is nothing to replace, so the option is not offered.
+  teamPayload = { ...localPayload };
+  restored = null;
+  await review.open();
+  assert.equal(restored, null);
+  assert.deepEqual(JSON.parse(JSON.stringify(lastChoices.map((item) => item.value))), ["option2", "option1", "cancel"]);
+  assert.doesNotMatch(messages.at(-1), /Use the team's version/);
+
+  // Offline: no comparison, no team option, the other choices still work.
+  reviewRuntime.fetchCanonicalWorkspace = async () => { throw new Error("offline"); };
+  choice = "cancel";
+  await review.open();
+  assert.deepEqual(JSON.parse(JSON.stringify(lastChoices.map((item) => item.value))), ["option2", "option1", "cancel"]);
+
+  pending = { teamId: "team-a", keys: ["playbook"], generation: 1, seasonOrigin: { teamId: "team-a", seasonId: null } };
+  choice = "option1";
+}
+
 const heldJob = {
   id: "job-a", generation: "generation-a", kind: "clip", target: "play-a", state: "blocked",
   originEvidence: { teamId: "team-a", seasonId: "old-season" },

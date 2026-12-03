@@ -85,7 +85,17 @@ and the code/tests they produced.
   sheet to cut, or one per page on 6 x 4 card stock.
 - [x] Play relationships: "Opposite" and "Same as" with a fuzzy-search picker,
   mirror-name suggestions (Rip/Liz, Rex/Lex, Rt/Lt), "Save & add opposite",
-  and one-click placement from a wristband cell.
+  and one-click placement from a wristband cell. Also: relations round-trip
+  through CSV (Opposite / SameAs columns, matched by call within the file),
+  the cell editor has Opposite / Same as buttons for touch, a newly created
+  play offers "Add details" in the full editor, and call sheets / game plans
+  renumber when the loaded wristband is renumbered.
+- [x] Storage durability (2026-12-03): the app asks the browser for persistent
+  storage (Storage Information says whether it was granted), checks queued
+  media for files Safari discarded at startup and flags them for review, drops
+  unreadable cached diagrams so they re-download, and records the server's
+  HTTP status and reason for each failing upload (shown in the sync details;
+  failed diagram and video verifications are logged server-side).
 - [x] Release quality gate: about 7 minutes instead of 20 (same checks, run in
   parallel).
 - [x] Release gate hardening: the gate now runs from an exported snapshot of the
@@ -118,9 +128,11 @@ and the code/tests they produced.
     the team copy. Real divergence still waits for a coach.
   - "Resolve review hold" now rebases onto the current team version and the
     dialog and warning use plain language. Re-checks run quietly once a minute.
-- [ ] Real divergence (another device changed the same area): replace the
-  hold with a per-area comparison so a coach can keep mine / keep team's /
-  merge in one step, instead of a download-and-resolve workflow.
+- [x] Real divergence (2026-12-03): Review Local Work compares each held area
+  with the team's copy ("different" / "same") and offers Keep my changes, Use
+  the team's version (staged recovery: safety snapshot first, undo available,
+  hold cleared right after), or Download review file. Per-area merge of a
+  single area is still a manual download-and-resolve.
 - [ ] Decide on `wip/index-card-recovery-pilot` (v2 recovery journal and
   Index Card cloud recovery, currently paused in production): finish or retire
   it, then delete the superseded local recovery branches and the old stash.

@@ -283,6 +283,7 @@ async function uploadClipWithLease(context, access, lease) {
   }
   const objectWrite = await putIdempotentClipOnce(bucket, entry, access.teamId, sig, buffer);
   if (!objectWrite.matches) {
+    if (!objectWrite.object) console.error("Clip storage verification failed:", { mediaId: sig, bytes: buffer?.byteLength });
     return authJson({
       ok: false,
       error: objectWrite.object

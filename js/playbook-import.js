@@ -1110,6 +1110,10 @@ const _CSV_COLUMN_MAP = {
   deadvs: "deadVs",
   opponent: "opponent",
   notes: "notes",
+  opposite: "csvOpposite",
+  oppositeplay: "csvOpposite",
+  sameas: "csvSameAs",
+  sameasplays: "csvSameAs",
   playernotes: "playerNotes",
   playernote: "playerNotes",
   coachnotes: "playerNotes",
@@ -1728,6 +1732,10 @@ function handleFileUpload(event) {
         const skippedRows = csvResult.skipped || [];
         const fieldMapping = csvResult.fieldMapping || { recognized: [], unrecognized: [], usedHeaders: false };
         if (typeof ensurePlaybookPlayIds === "function") ensurePlaybookPlayIds(parsed);
+        const relationResult = applyCsvPlayRelations(parsed);
+        const relationNote = relationResult.linked || relationResult.unresolved
+          ? `<br><small style="color:var(--color-text-muted)">⇄ Linked ${relationResult.linked} opposite / same-as relation${relationResult.linked === 1 ? "" : "s"}${relationResult.unresolved ? `; ${relationResult.unresolved} reference${relationResult.unresolved === 1 ? "" : "s"} matched no single play and ${relationResult.unresolved === 1 ? "was" : "were"} skipped` : ""}.</small>`
+          : "";
 
         if (parsed.length === 0) {
           hideLoadingOverlay();
@@ -1778,7 +1786,7 @@ function handleFileUpload(event) {
               ? ` <strong>(${skippedRows.length} row${skippedRows.length === 1 ? "" : "s"} skipped)</strong>`
               : "";
           const choiceMsg =
-            `Found <strong>${parsed.length}</strong> play${parsed.length === 1 ? "" : "s"} in new CSV.${skipNote}${dupNote}${mappingNote}<br>` +
+            `Found <strong>${parsed.length}</strong> play${parsed.length === 1 ? "" : "s"} in new CSV.${skipNote}${dupNote}${mappingNote}${relationNote}<br>` +
             `Current playbook has <strong>${plays.length}</strong> plays.<br><br>` +
             `<em>Sample:</em><br>${sample}${parsed.length > 3 ? "<br>…" : ""}<br><br>` +
             `<strong>🔄 Smart Merge</strong> — Matches plays by name, updates changed fields, adds new plays. ` +
@@ -1875,7 +1883,7 @@ function handleFileUpload(event) {
             return;
           }
         } else {
-          const msg = `Found <strong>${parsed.length}</strong> play${parsed.length === 1 ? "" : "s"}.${skippedRows.length > 0 ? " <strong>(" + skippedRows.length + " row" + (skippedRows.length === 1 ? "" : "s") + " skipped)</strong>" : ""}${dupNote}${mappingNote}<br><br><em>Sample:</em><br>${sample}${parsed.length > 3 ? "<br>…" : ""}<br><br>Import these plays?`;
+          const msg = `Found <strong>${parsed.length}</strong> play${parsed.length === 1 ? "" : "s"}.${skippedRows.length > 0 ? " <strong>(" + skippedRows.length + " row" + (skippedRows.length === 1 ? "" : "s") + " skipped)</strong>" : ""}${dupNote}${mappingNote}${relationNote}<br><br><em>Sample:</em><br>${sample}${parsed.length > 3 ? "<br>…" : ""}<br><br>Import these plays?`;
           const ok = await showConfirm(msg, {
             title: "Confirm CSV Import",
             icon: "📋",

@@ -906,26 +906,10 @@ async function loadGamePlanWristband() {
     showToast("Could not load wristband data.", { type: "error" });
     return;
   }
-  const wristbandPlays = [];
-  const cellsPerCard = getWristbandRecordCellCount(wb);
-  wb.cards.forEach((card, cardIdx) => {
-    const cellData = card.data || card;
-    if (!Array.isArray(cellData)) return;
-    cellData.slice(0, cellsPerCard).forEach((play, cellIdx) => {
-      if (play && (play.formation || play.play)) {
-        const wristbandNumber =
-          getWristbandRecordCellNumber(wb, cardIdx, cellIdx, cellsPerCard);
-        wristbandPlays.push(
-          typeof copyPlayWithSourceIdentity === "function"
-            ? copyPlayWithSourceIdentity(play, { wristbandNumber })
-            : { ...play, wristbandNumber },
-        );
-      }
-    });
-  });
+  const wristbandPlays = _gpBuildWristbandPlays(wb);
   let syncedPassPlays = 0;
   _gpUpdateBoard((b) => {
-    b.loadedWristband = { name: wb.title || "Untitled", plays: wristbandPlays };
+    b.loadedWristband = { id: wb.id ?? null, name: wb.title || "Untitled", plays: wristbandPlays };
     syncedPassPlays = _gpSyncLoadedWristbandBox(b, wristbandPlays);
   });
   showToast(
@@ -935,6 +919,52 @@ async function loadGamePlanWristband() {
   );
   requestRenderGamePlan();
 }
+
+function _gpBuildWristbandPlays(wb) {
+  const plays = [];
+  const cellsPerCard = getWristbandRecordCellCount(wb);
+  (wb.cards || []).forEach((card, cardIdx) => {
+    const cellData = card.data || card;
+    if (!Array.isArray(cellData)) return;
+    cellData.slice(0, cellsPerCard).forEach((play, cellIdx) => {
+      if (play && (play.formation || play.play)) {
+        const wristbandNumber = getWristbandRecordCellNumber(wb, cardIdx, cellIdx, cellsPerCard);
+        plays.push(
+          typeof copyPlayWithSourceIdentity === "function"
+            ? copyPlayWithSourceIdentity(play, { wristbandNumber })
+            : { ...play, wristbandNumber },
+        );
+      }
+    });
+  });
+  return plays;
+}
+
+// The loaded wristband is a snapshot; when that saved wristband is renumbered,
+// refresh only the numbers (never the box assignments).
+document.addEventListener("wristband-record-saved", (event) => {
+  try {
+    const id = event.detail?.id;
+    if (id === undefined || id === null) return;
+    const all = _gpLoadBoards();
+    const key = _gpActiveOpponentKey();
+    const loaded = all[key]?.loadedWristband;
+    if (!loaded || loaded.id === undefined || loaded.id === null || String(loaded.id) !== String(id)) return;
+    const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
+    const record = Array.isArray(saved) && saved.find((item) => String(item?.id) === String(id));
+    if (!record) return;
+    const plays = _gpBuildWristbandPlays(record);
+    const same = plays.length === loaded.plays?.length
+      && plays.every((play, index) => play.wristbandNumber === loaded.plays[index]?.wristbandNumber);
+    if (same) return;
+    _gpUpdateBoard((board) => {
+      board.loadedWristband = { ...board.loadedWristband, name: record.title || board.loadedWristband.name, plays };
+    });
+    requestRenderGamePlan();
+  } catch (error) {
+    console.warn("Game plan wristband numbers could not refresh:", error);
+  }
+});
 
 function clearGamePlanWristband() {
   _gpUpdateBoard((b) => {

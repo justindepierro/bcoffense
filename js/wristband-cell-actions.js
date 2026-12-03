@@ -452,6 +452,14 @@ async function wristbandAddRelatedPlay(kind, cardIdx, cellIdx) {
   return related;
 }
 
+// Touch devices have no hover, so the open cell editor offers the same two
+// actions. The editor stays open; the relation picker layers above it.
+function wbRelateFromPopup(kind) {
+  const { cardIdx, cellIdx } = currentEditingCell;
+  if (cardIdx === null || cellIdx === null || (kind !== "opposite" && kind !== "sameAs")) return null;
+  return wristbandAddRelatedPlay(kind, cardIdx, cellIdx);
+}
+
 function wbRelateOpposite(arg) {
   const target = _wbParseRelateArg(arg);
   return target ? wristbandAddRelatedPlay("opposite", target.cardIdx, target.cellIdx) : null;

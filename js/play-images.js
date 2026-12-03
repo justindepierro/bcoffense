@@ -1135,7 +1135,7 @@
           if (!result.ok) {
             const blocked = !_isRetryableUploadFailure(result);
             const retried = await window.mediaUploadOutbox.markRetry(job.id, result.error || "Cloud upload failed.", {
-              terminal: blocked, generation: String(job.generation || ""),
+              terminal: blocked, generation: String(job.generation || ""), status: result.status,
             });
             assertReady();
             if (!retried) continue;

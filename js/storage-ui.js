@@ -361,11 +361,21 @@ async function showStorageInfo() {
         ? "Storage is getting full. Export a backup before adding more data."
         : "Storage pressure looks normal.";
 
+  const durable = typeof getDurableStorageStatus === "function" ? getDurableStorageStatus() : { state: "unknown" };
+  const durableText = durable.state === "persistent"
+    ? "This browser has agreed to keep your saved data, including diagrams and videos waiting to upload."
+    : durable.state === "best-effort"
+      ? "This browser may clear saved data if the device runs low on space or the site is unused for a while. Add BCOffense to your Home Screen (iPad) and keep backups."
+      : durable.state === "unsupported"
+        ? "This browser cannot guarantee saved data is kept. Keep regular backups."
+        : "";
+
   const body = `
     <div class="si-summary">
       <strong>Local Save Space Used:</strong> ${escapeHtml(info.totalSizeFormatted)}
       <div class="si-hint">Estimated localStorage budget: ${escapeHtml(info.estimatedQuotaFormatted)}</div>
       <div class="si-pressure ${pressureClass}">${escapeHtml(pressureText)}</div>
+      ${durableText ? `<div class="si-hint">${escapeHtml(durableText)}</div>` : ""}
     </div>
     <table class="si-table">
       <thead><tr class="si-thead-row"><th class="si-th">Data Type</th><th class="si-th si-th-right">Size</th></tr></thead>

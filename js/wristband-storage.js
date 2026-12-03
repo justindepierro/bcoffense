@@ -188,6 +188,9 @@ function finalizeWristbandSave(record) {
     activeWristbandSavedAt = record.savedAt || new Date().toISOString();
   }
   refreshWristbandSavedReferences();
+  // Call sheets and game plans hold wristband numbers; tell them this record
+  // changed (numbering style, card order, plays) so they can refresh.
+  if (record) document.dispatchEvent(new CustomEvent("wristband-record-saved", { detail: { id: record.id } }));
   if (typeof completeArtifactSaveLifecycle === "function") completeArtifactSaveLifecycle("wristband", { discardDraftKey: STORAGE_KEYS.WRISTBAND_DRAFT });
   else {
     markWristbandClean();

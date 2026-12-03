@@ -30,7 +30,7 @@ function _gpComputeCallSheetTargets(play, sourceBoxId) {
   if (typeof findMatchingCategories === "function") {
     try {
       findMatchingCategories(play).forEach((id) => targets.add(id));
-    } catch (_) { /* ignore */ }
+    } catch (error) { console.warn("Call sheet category matching failed for a game plan play:", error); }
   }
   // 2) Box-meta override: explicit Push-to-Call-Sheet category set on this box
   if (sourceBoxId) {
@@ -38,7 +38,7 @@ function _gpComputeCallSheetTargets(play, sourceBoxId) {
       const board = _gpEnsureBoard();
       const meta = _gpGetBoxMeta(board, sourceBoxId);
       if (meta.callSheetCategoryId) targets.add(meta.callSheetCategoryId);
-    } catch (_) { /* ignore */ }
+    } catch (error) { console.warn("Game plan box category override could not be read:", error); }
   }
   // 3) Source box → type bucket fallback (always include if box maps to one)
   const fb = sourceBoxId ? GP_BOX_TO_CALLSHEET[sourceBoxId] : null;
@@ -665,7 +665,7 @@ function _gpStorePushReceipt(dest, added, skipped) {
     const key = `_gpPushReceipt_${dest}`;
     const receipt = { dest, added, skipped, ts: Date.now() };
     storageManager.set(key, receipt);
-  } catch (e) { /* silent */ }
+  } catch (error) { console.warn("Push receipt could not be stored:", error); }
 }
 
 // #135: One-click Create Script from Game Plan (period-per-box, no dialog)

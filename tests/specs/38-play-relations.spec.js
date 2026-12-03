@@ -270,3 +270,40 @@ test("relation controls meet the 44px touch target floor on iPad", async ({ page
   await expectTargets("#playRelationPickerOverlay .pb-rel-field input, #playRelationPickerOverlay .pb-rel-field select", 4);
   await expectTargets("#playRelationPickerOverlay .custom-modal-actions .btn", 2);
 });
+
+test("relations survive a CSV export and import", async ({ page }) => {
+  await seed(page);
+  const result = await page.evaluate(async () => {
+    const byId = (id) => plays.find((play) => play.id === id);
+    await linkPlayOpposite(byId("rel-rip"), byId("rel-liz"));
+    await linkPlaySameAs(byId("rel-rip"), byId("rel-deuce"));
+    let captured = null;
+    const realCreate = URL.createObjectURL;
+    URL.createObjectURL = (blob) => { captured = blob; return "blob:test"; };
+    const realClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = () => {};
+    try { exportPlaybookCSV(); } finally {
+      URL.createObjectURL = realCreate;
+      HTMLAnchorElement.prototype.click = realClick;
+    }
+    const csv = (await captured.text()).replace(/^\uFEFF/, "");
+    const imported = parseCSV(csv).plays;
+    ensurePlaybookPlayIds(imported);
+    const outcome = applyCsvPlayRelations(imported);
+    const find = (name) => imported.find((play) => play.formation === name);
+    return {
+      header: csv.split("\n")[0].split(",").slice(-2),
+      outcome,
+      opposite: imported.find((play) => play.oppositeId === find("Rip")?.id)?.formation || null,
+      ripOpposite: imported.find((play) => play.id === find("Rip").oppositeId)?.formation || null,
+      sameAs: (find("Deuce Hag").sameAsIds || []).map((id) => imported.find((play) => play.id === id)?.formation),
+      leaked: imported.some((play) => "csvOpposite" in play || "csvSameAs" in play),
+    };
+  });
+  expect(result.header).toEqual(["Opposite", "SameAs"]);
+  expect(result.ripOpposite).toBe("Liz");
+  expect(result.opposite).toBe("Liz");
+  expect(result.sameAs).toEqual(["Rip"]);
+  expect(result.outcome.unresolved).toBe(0);
+  expect(result.leaked).toBe(false);
+});

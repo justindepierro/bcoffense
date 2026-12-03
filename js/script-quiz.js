@@ -2125,7 +2125,15 @@ function _quizSignalLibraryCandidates(componentType, excludeCompareKey) {
 }
 
 function _quizQuestionDistractorItems(item, question) {
-  const source = _quizPlays.filter((candidate) => candidate && candidate !== item && candidate?.play);
+  const isRetryCopy = (candidate) => /::retry:\d+$/.test(String(candidate?.scriptIndex ?? ""));
+  const callIdentity = (candidate) => (typeof playSignature === "function" ? playSignature(candidate.play) : "") || _quizPlainCall(candidate.play);
+  const itemIdentity = item?.play ? callIdentity(item) : "";
+  // Retry copies never serve as distractors: the original play is already in
+  // the pool, so a copy would add a second choice with the same label. When
+  // the current question is itself a retry, its original is the same answer.
+  const source = _quizPlays.filter((candidate) => candidate && candidate !== item && candidate?.play
+    && !isRetryCopy(candidate)
+    && !(isRetryCopy(item) && itemIdentity && callIdentity(candidate) === itemIdentity));
   if (question?.type === "formation_to_play") {
     const correctFormation = _quizFormationLabel(item?.play).toLowerCase();
     return source

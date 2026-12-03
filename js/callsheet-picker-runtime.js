@@ -1122,3 +1122,42 @@ document.addEventListener("DOMContentLoaded", () => {
     if (sortItem) handleCsSortDragEnd(event);
   });
 });
+
+// A saved wristband can be renumbered after it was loaded (numbering style,
+// card order, moved plays). Refresh the numbers stored on call sheet plays,
+// but write nothing when no number actually changed.
+let _csWristbandRefreshTimer = null;
+function refreshLoadedWristbandNumbersIfChanged() {
+  if (!callSheetSettings?.loadedWristbandId || typeof callSheet !== "object" || !callSheet) return false;
+  let changed = false;
+  CALLSHEET_CATEGORIES.forEach((cat) => {
+    ["left", "right"].forEach((hash) => {
+      (callSheet[cat.id]?.[hash] || []).forEach((play) => {
+        if (!play || play._blank || play._divider) return;
+        const next = getWristbandNumberForPlay(play);
+        if ((play.wristbandNumber ?? null) !== (next ?? null)) {
+          play.wristbandNumber = next;
+          changed = true;
+        }
+      });
+    });
+  });
+  if (!changed) return false;
+  renderCallSheet();
+  _csUndoInProgress = true;
+  try { saveCallSheet(); } finally { _csUndoInProgress = false; }
+  return true;
+}
+
+document.addEventListener("wristband-record-saved", (event) => {
+  if (!callSheetSettings?.loadedWristbandId
+    || String(event.detail?.id) !== String(callSheetSettings.loadedWristbandId)) return;
+  clearTimeout(_csWristbandRefreshTimer);
+  _csWristbandRefreshTimer = setTimeout(() => {
+    try {
+      refreshLoadedWristbandNumbersIfChanged();
+    } catch (error) {
+      console.warn("Call sheet wristband numbers could not refresh:", error);
+    }
+  }, 600);
+});

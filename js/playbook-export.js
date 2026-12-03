@@ -107,9 +107,18 @@ function exportPlaybookCSV() {
     return;
   }
 
-  const rows = [_CSV_HEADERS.join(",")];
+  // Opposite / same-as links ride along as two extra columns, only when the
+  // playbook has any, so a playbook without relations exports unchanged.
+  const relationColumns = getPlayRelationCsvColumns(plays);
+  const withRelations = relationColumns.size > 0;
+  const rows = [(withRelations ? [..._CSV_HEADERS, "Opposite", "SameAs"] : _CSV_HEADERS).join(",")];
   plays.forEach((play) => {
-    rows.push(_CSV_KEYS.map((key) => _csvEscape(play[key])).join(","));
+    const cells = _CSV_KEYS.map((key) => _csvEscape(play[key]));
+    if (withRelations) {
+      const relation = relationColumns.get(String(play.id == null ? "" : play.id).trim()) || { opposite: "", sameAs: "" };
+      cells.push(_csvEscape(relation.opposite), _csvEscape(relation.sameAs));
+    }
+    rows.push(cells.join(","));
   });
 
   const csv = rows.join("\n");

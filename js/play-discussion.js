@@ -1627,7 +1627,7 @@ async function _discCheckModerationQueue() {
     document.querySelectorAll("[data-disc-mod-count]").forEach((countEl) => {
       countEl.textContent = `${count} post${count === 1 ? "" : "s"} pending review`;
     });
-  } catch (_) { /* silent */ }
+  } catch (error) { console.warn("Moderation banner could not update:", error); }
 }
 
 async function openDiscModerationQueue() {

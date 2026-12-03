@@ -44,7 +44,7 @@ function _preloadQuizSignalClip(url) {
   video.playsInline = true;
   video.src = clipUrl;
   _quizSignalPreloadCache.set(clipUrl, { video, touchedAt: Date.now() });
-  try { video.load(); } catch (_err) { }
+  try { video.load(); } catch (_err) { /* benign: preload is only an optimization */ }
   _quizPerfRecord("video-preload", startedAt, { cached: _quizSignalPreloadCache.size });
   if (_quizSignalPreloadCache.size > 12) {
     const oldest = [..._quizSignalPreloadCache.entries()]

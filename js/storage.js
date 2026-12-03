@@ -640,6 +640,40 @@ const _PB_DB_VERSION = 1;
 const _PB_STORE = "playbook";
 const _PB_KEY = "current";
 let _pbDbPromise = null;
+// Browsers may delete a site's saved data under storage pressure (Safari also
+// after a week without a visit). Ask once for persistent storage so unsent
+// diagrams, videos and drafts are not evicted; remember the answer so the
+// Storage Information screen can tell the coach where they stand.
+let _durableStorageStatus = { state: "unknown", persisted: false, checkedAt: "", quotaBytes: 0, usageBytes: 0 };
+
+async function ensureDurableBrowserStorage() {
+  const storage = typeof navigator !== "undefined" ? navigator.storage : null;
+  if (!storage || typeof storage.persist !== "function") {
+    _durableStorageStatus = { ..._durableStorageStatus, state: "unsupported", checkedAt: new Date().toISOString() };
+    return _durableStorageStatus;
+  }
+  try {
+    let persisted = typeof storage.persisted === "function" ? await storage.persisted() : false;
+    if (!persisted) persisted = await storage.persist();
+    const estimate = typeof storage.estimate === "function" ? await storage.estimate().catch(() => ({})) : {};
+    _durableStorageStatus = {
+      state: persisted ? "persistent" : "best-effort",
+      persisted: Boolean(persisted),
+      checkedAt: new Date().toISOString(),
+      quotaBytes: Number(estimate?.quota || 0),
+      usageBytes: Number(estimate?.usage || 0),
+    };
+  } catch (error) {
+    console.warn("Persistent storage could not be requested:", error);
+    _durableStorageStatus = { ..._durableStorageStatus, state: "unknown", checkedAt: new Date().toISOString() };
+  }
+  return _durableStorageStatus;
+}
+
+function getDurableStorageStatus() {
+  return { ..._durableStorageStatus };
+}
+
 let _pbEstimatedBytes = 0; // cached byte size for getStorageInfo()
 
 // A normal team workspace is deliberately kept in the existing browser

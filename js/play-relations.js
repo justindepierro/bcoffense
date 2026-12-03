@@ -1012,7 +1012,14 @@ async function submitPlayRelationCreate() {
     showToast("The base play is no longer in the playbook. Nothing was created.", { type: "warning" });
     return;
   }
-  showToast(`➕ Created and linked: ${_pbRelLabel(newPlay)}`, { type: "success", duration: 2600 });
+  // The quick form only collects the essentials; offer the full editor for
+  // formation tags, key players, matchups and the rest.
+  showToast(`➕ Created and linked: ${_pbRelLabel(newPlay)}`, {
+    type: "success",
+    duration: 7000,
+    actionLabel: "Add details",
+    action: () => openPlayEditorForPlay(live),
+  });
   _pbRelFinish(live);
 }
 
@@ -1116,6 +1123,66 @@ async function pickPlayRelation(play, kind, options = {}) {
 function _pbRelVisibleToViewer(play) {
   const restricted = typeof _isPlayerPlaybookViewer === "function" && _isPlayerPlaybookViewer();
   return !restricted || typeof isPlayHiddenFromPlayers !== "function" || !isPlayHiddenFromPlayers(play);
+}
+
+// ── CSV round trip ───────────────────────────────────────────────────────
+// Relations are exported as readable play references ("personnel | formation |
+// play") because internal ids mean nothing outside the app. On import they are
+// matched within the imported file; a reference that matches no play or more
+// than one play is skipped and counted, never guessed.
+
+const PB_REL_CSV_SEPARATOR = " ; ";
+
+function playRelationCsvSignature(play) {
+  return [play?.personnel, play?.formation, play?.play].map((value) => String(value || "").trim()).join(" | ");
+}
+
+function getPlayRelationCsvColumns(list = _pbRelList()) {
+  const summaries = buildPlayRelationSummaries(list);
+  const columns = new Map();
+  summaries.forEach((summary, id) => {
+    columns.set(id, {
+      opposite: summary.opposite ? playRelationCsvSignature(summary.opposite) : "",
+      sameAs: summary.sameAs.map(playRelationCsvSignature).join(PB_REL_CSV_SEPARATOR),
+    });
+  });
+  return columns;
+}
+
+function applyCsvPlayRelations(imported) {
+  const list = Array.isArray(imported) ? imported : [];
+  const bySignature = new Map();
+  list.forEach((play) => {
+    const key = playRelationCsvSignature(play).toLowerCase();
+    bySignature.set(key, [...(bySignature.get(key) || []), play]);
+  });
+  const index = _pbRelIndex(list);
+  const touched = new Set();
+  const outcome = { linked: 0, unresolved: 0 };
+  const resolve = (source, text) => {
+    const matches = bySignature.get(String(text || "").trim().toLowerCase()) || [];
+    if (matches.length === 1 && matches[0] !== source && _pbRelId(matches[0])) return _pbRelId(matches[0]);
+    outcome.unresolved += 1;
+    return "";
+  };
+  list.forEach((play) => {
+    const opposite = String(play.csvOpposite || "").trim();
+    const sameAs = String(play.csvSameAs || "").split(PB_REL_CSV_SEPARATOR.trim()).map((text) => text.trim()).filter(Boolean);
+    const id = _pbRelId(play);
+    if (id && opposite) {
+      const otherId = resolve(play, opposite);
+      if (otherId && _pbRelSetOpposite(list, index, id, otherId, touched)) outcome.linked += 1;
+    }
+    sameAs.forEach((text) => {
+      const otherId = resolve(play, text);
+      if (id && otherId && _pbRelAddSameAs(index, id, otherId, touched)) outcome.linked += 1;
+    });
+  });
+  list.forEach((play) => {
+    delete play.csvOpposite;
+    delete play.csvSameAs;
+  });
+  return outcome;
 }
 
 function buildPlayRelationSummaries(list = _pbRelList()) {

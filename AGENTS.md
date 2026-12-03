@@ -769,6 +769,13 @@ Rules:
   `Recovery Tools`. Do not make them the primary first-run or daily workflow.
 - Player-facing diagram copy must distinguish checking, unpublished, offline,
   and load-error states. Avoid generic "ask coach to sync diagrams" copy.
+- Media outbox jobs record `lastError` and `lastStatus` (HTTP) per attempt and
+  the dock details show them (`mediaUploadOutbox.describeIssues`). Check a blob
+  with `mediaUploadOutbox.isBlobReadable()` before using it: Safari can keep an
+  IndexedDB record after discarding its file, and an unreadable queued file is
+  blocked for coach review, never retried forever. `ensureDurableBrowserStorage()`
+  (storage.js) requests persistent storage at startup; the Storage Information
+  modal reports the result.
 - Exit guards must include both local dirty flags and `hasWorkspaceSyncWork()`
   so pending or failed cloud/media/player work cannot be missed.
 - Call Sheet working-record write failures remain unsaved in memory until

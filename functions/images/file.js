@@ -96,7 +96,8 @@ export async function onRequestGet(context) {
         "X-BC-Media-Version": resolved.manifest.version,
       },
     });
-  } catch (_err) {
+  } catch (err) {
+    console.error("Diagram read failed:", { mediaId: sig, error: String(err?.message || err) });
     return authJson({ ok: false, error: "Diagram could not be loaded." }, { status: 502 });
   }
 }
@@ -169,6 +170,7 @@ async function putImage(context) {
         checksum,
       }).catch(() => false);
       if (!verified) {
+        console.error("Diagram restore verification failed:", { mediaId: sig, r2key: existing.manifest.r2key });
         return authJson({
           ok: false,
           error: "Diagram restore could not be verified yet. Retry safely from a device with the original diagram.",
@@ -236,6 +238,7 @@ async function putImage(context) {
     checksum,
   }).catch(() => false);
   if (!stored) {
+    console.error("Diagram upload verification failed:", { mediaId: sig, r2key, expectedSize: object?.size || body.byteLength });
     return authJson({
       ok: false,
       error: "Diagram upload could not be verified yet. The previous approved diagram remains active; retry safely.",

@@ -256,4 +256,43 @@ const byId = (list, id) => list.find((play) => play.id === id);
   deepEq(restrictedSummaries.get("rip").sameAs.map((play) => play.id), ["deuce"]);
 }
 
+// ── CSV round trip ───────────────────────────────────────────────────────
+{
+  const exported = makePlays();
+  byId(exported, "rip").oppositeId = "liz";
+  byId(exported, "liz").oppositeId = "rip";
+  byId(exported, "rip").sameAsIds = ["deuce"];
+  byId(exported, "deuce").sameAsIds = ["rip"];
+  const { sandbox } = createRuntime(exported);
+  const columns = sandbox.getPlayRelationCsvColumns(exported);
+  assert.equal(columns.get("rip").opposite, "11 | Liz | Inside Zone Lt");
+  assert.equal(columns.get("rip").sameAs, "11 | Deuce Hag | Inside Zone Rt");
+  assert.equal(columns.has("trips"), false, "plays without relations add nothing");
+
+  // Importing resolves the readable references back to ids within the file.
+  const imported = [
+    { id: "n1", personnel: "11", formation: "Rip", play: "Inside Zone Rt", csvOpposite: "11 | Liz | Inside Zone Lt", csvSameAs: "11 | Deuce Hag | Inside Zone Rt" },
+    { id: "n2", personnel: "11", formation: "Liz", play: "Inside Zone Lt" },
+    { id: "n3", personnel: "11", formation: "Deuce Hag", play: "Inside Zone Rt" },
+    { id: "n4", personnel: "11", formation: "Trips", play: "Mesh", csvOpposite: "11 | Nobody | Nothing" },
+  ];
+  const outcome = sandbox.applyCsvPlayRelations(imported);
+  assert.equal(byId(imported, "n1").oppositeId, "n2");
+  assert.equal(byId(imported, "n2").oppositeId, "n1", "the opposite is reciprocal");
+  deepEq(byId(imported, "n1").sameAsIds, ["n3"]);
+  deepEq(byId(imported, "n3").sameAsIds, ["n1"]);
+  deepEq(outcome, { linked: 2, unresolved: 1 }, "an unmatched reference is counted, not guessed");
+  assert.equal(byId(imported, "n4").oppositeId, undefined);
+  assert.ok(imported.every((play) => !("csvOpposite" in play) && !("csvSameAs" in play)), "temporary columns never reach the playbook");
+
+  // Two plays with the same call make the reference ambiguous: skip it.
+  const ambiguous = [
+    { id: "a1", personnel: "11", formation: "Rip", play: "IZ", csvOpposite: "11 | Liz | IZ" },
+    { id: "a2", personnel: "11", formation: "Liz", play: "IZ" },
+    { id: "a3", personnel: "11", formation: "Liz", play: "IZ" },
+  ];
+  deepEq(sandbox.applyCsvPlayRelations(ambiguous), { linked: 0, unresolved: 1 });
+  assert.equal(byId(ambiguous, "a1").oppositeId, undefined);
+}
+
 console.log("Play relations contract passed");

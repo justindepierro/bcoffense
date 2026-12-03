@@ -334,6 +334,44 @@ test.describe("Wristband cell display", () => {
     expect(saved.legacy, "wristbands saved before lettering keep their continuous numbers").toBe(131);
   });
 
+  test("a loaded call sheet and game plan renumber when the saved wristband is renumbered", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const mk = (i) => ({ id: `rn-${i}`, type: "Pass", personnel: "11", formation: "Trips", play: `Renumber ${i}` });
+      const target = mk(1);
+      const filler = Array.from({ length: 40 }, (_, i) => (i === 0 ? mk(0) : null));
+      const second = Array.from({ length: 40 }, (_, i) => (i === 0 ? target : null));
+      const record = {
+        id: 4242, title: "Renumber", wristbandType: "classic", wristbandColumns: 2, numberStyle: "continuous",
+        cards: [{ name: "A", data: filler }, { name: "B", data: second }],
+      };
+      plays = [mk(0), target];
+      await storageManager.setPlaybook(plays);
+      storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [record]);
+      callSheetSettings.loadedWristbandId = "4242";
+      callSheetSettings.loadedWristbandName = "Renumber";
+      callSheet["1st-down"] = { left: [{ ...target, wristbandNumber: 51 }], right: [] };
+      const board = _gpLoadBoards();
+      const boardKey = _gpActiveOpponentKey();
+      _gpUpdateBoard((b) => { b.loadedWristband = { id: 4242, name: "Renumber", plays: _gpBuildWristbandPlays(record) }; });
+      const before = {
+        callSheet: callSheet["1st-down"].left[0].wristbandNumber,
+        gamePlan: _gpLoadBoards()[_gpActiveOpponentKey()].loadedWristband.plays.find((p) => p.id === "rn-1").wristbandNumber,
+      };
+      storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [{ ...record, numberStyle: "letters" }]);
+      document.dispatchEvent(new CustomEvent("wristband-record-saved", { detail: { id: 4242 } }));
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      return {
+        before,
+        callSheet: callSheet["1st-down"].left[0].wristbandNumber,
+        gamePlan: _gpLoadBoards()[_gpActiveOpponentKey()].loadedWristband.plays.find((p) => p.id === "rn-1").wristbandNumber,
+        ignored: (() => { document.dispatchEvent(new CustomEvent("wristband-record-saved", { detail: { id: 1 } })); return true; })(),
+      };
+    });
+    expect(result.before).toEqual({ callSheet: 51, gamePlan: 51 });
+    expect(result.callSheet).toBe("B11");
+    expect(result.gamePlan).toBe("B11");
+  });
+
   test("opposite and same-as buttons on a cell place the chosen play in the next empty cell", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "chromium-desktop", "The hover buttons are a fine-pointer affordance; touch uses the cell menu.");
     await page.evaluate(async () => {
@@ -374,6 +412,30 @@ test.describe("Wristband cell display", () => {
     await page.locator("#playRelationSearch").fill("deuce");
     await page.locator(".pb-rel-result").first().click();
     await expect(page.locator("#wristbandGrid [data-cell-idx='2'] .cell-play-text")).toContainText("Deuce Hag");
+  });
+
+  test("the cell editor offers opposite and same-as without any hover", async ({ page }) => {
+    await page.evaluate(async () => {
+      plays = [
+        { id: "po-rip", type: "Run", personnel: "11", formation: "Rip", play: "Inside Zone Rt" },
+        { id: "po-liz", type: "Run", personnel: "11", formation: "Liz", play: "Inside Zone Lt" },
+      ].map((play) => ({ ...play }));
+      if (!await storageManager.setPlaybook(plays)) throw new Error("fixture not saved");
+      const data = Array.from({ length: CELLS_PER_CARD }, () => null);
+      data[0] = plays[0];
+      wristbandCards = [{ id: "po-card", name: "Popup", data }];
+      currentCardIndex = 0;
+      cellCustomizations = {};
+      startClassicWristband(2);
+    });
+    await page.locator("#wristbandGrid [data-drag='wbCell'][data-cell-idx='0']").click();
+    await expect(page.locator("#cellPopupOverlay")).toBeVisible();
+    await page.locator('#cellPopupOverlay [data-action="wbRelateFromPopup"][data-arg="opposite"]').click();
+    const picker = page.locator("#playRelationPickerOverlay");
+    await expect(picker).toBeVisible();
+    await page.locator(".pb-rel-result").first().click();
+    await expect(picker).toHaveCount(0);
+    await expect(page.locator("#wristbandGrid [data-cell-idx='1'] .cell-play-text")).toContainText("Liz");
   });
 
   test("select all in the play library adds every selected play, continuing on new cards", async ({ page }, testInfo) => {

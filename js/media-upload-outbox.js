@@ -391,6 +391,10 @@
         state: opts.terminal ? "blocked" : "queued",
         attempts,
         lastError: _cleanText(error?.message || error || "Upload failed", 1000),
+        // The HTTP status explains a server-side failure (for example 502)
+        // to a coach and to whoever investigates it.
+        lastStatus: Math.max(0, Number(opts.status || error?.status || 0) || 0),
+        lastAttemptAt: _now(),
         nextAttemptAt: new Date(Date.now() + delay).toISOString(),
         updatedAt: _now(),
       };
@@ -541,7 +545,18 @@
       return Number(job.attempts || 0) >= MAX_AUTOMATIC_ATTEMPTS
         || (queuedAt > 0 && now - queuedAt >= STUCK_UPLOAD_MS);
     });
+    const issueJobs = [...blocked, ...stale.filter((job) => job.state !== "blocked")].slice(0, 5);
     return {
+      issues: issueJobs.map((job) => ({
+        id: job.id,
+        kind: job.kind,
+        label: job.label || "",
+        state: job.state,
+        attempts: Number(job.attempts || 0),
+        lastError: job.lastError || "",
+        lastStatus: Number(job.lastStatus || 0),
+        lastAttemptAt: job.lastAttemptAt || "",
+      })),
       pending: jobs.length,
       queued: queued.length,
       blocked: blocked.length,
@@ -550,6 +565,15 @@
       waitingOffline: !serviceReachable && queued.length > 0,
       oldestQueuedAt: jobs[0]?.queuedAt || "",
     };
+  }
+
+  function describeIssues(issues) {
+    return (issues || []).map((issue) => {
+      const what = `${issue.kind === "clip" ? "Video" : "Diagram"}${issue.label ? ` "${issue.label}"` : ""}`;
+      const status = issue.lastStatus ? ` (server said ${issue.lastStatus})` : "";
+      const why = issue.lastError || (issue.state === "blocked" ? "needs review" : "has been waiting to upload");
+      return `${what}${status}: ${why}${issue.attempts ? ` — tried ${issue.attempts} time${issue.attempts === 1 ? "" : "s"}` : ""}`;
+    }).join("\n");
   }
 
   async function refreshHealth() {
@@ -581,21 +605,49 @@
       },
     });
     if (health.needsAttention && typeof window.failWorkspaceSyncJob === "function") {
-      window.failWorkspaceSyncJob(key, new Error(health.blocked
+      const detail = describeIssues(health.issues);
+      window.failWorkspaceSyncJob(key, new Error(`${health.blocked
         ? "One or more media uploads need review; keep the original device."
-        : "One or more media uploads have been waiting too long."), {
+        : "One or more media uploads have been waiting too long."}${detail ? `\n${detail}` : ""}`), {
         label: health.blocked ? "Media needs review — keep this device"
           : `${health.stale} media upload${health.stale === 1 ? " needs" : "s need"} attention`,
         // A blocked file never retries by itself, so Retry cannot clear it. The
         // review dialog is where the coach retries, downloads, or removes it.
-        ...(health.blocked ? { retry: null, action: "reviewHeldLocalMedia", actionLabel: "Review held media" } : {}),
+        // A queued upload that keeps failing can also be reviewed: the review
+        // shows the server's reason and offers retry, download, or remove.
+        ...(health.blocked ? { retry: null, action: "reviewHeldLocalMedia", actionLabel: "Review held media" }
+          : { action: "reviewHeldLocalMedia", actionLabel: "Review held media" }),
       });
     }
     return health;
   }
 
+  // Safari can discard a stored file while keeping its record. Find those at
+  // startup so the coach is told now, not when an upload eventually runs.
+  async function blockUnreadableJobs(jobs) {
+    let blocked = 0;
+    for (const job of jobs) {
+      if (job.state !== "queued" || await isBlobReadable(job.blob)) continue;
+      try {
+        const marked = await markRetry(job.id, UNREADABLE_BLOB_MESSAGE, {
+          terminal: true, generation: String(job.generation || ""),
+        });
+        if (marked) blocked += 1;
+      } catch (error) {
+        // Another tab may own the write lock; it will run the same check.
+        if (error?.code !== "BC_TAB_LOCK_BUSY") console.warn("Unreadable media job could not be flagged:", error);
+      }
+    }
+    return blocked;
+  }
+
   async function restorePendingWorkspaceStatus() {
     const queued = await pending();
+    if (await blockUnreadableJobs(queued)) {
+      const refreshed = await pending();
+      queued.length = 0;
+      queued.push(...refreshed);
+    }
     queued.forEach((job) => _reportRemoteReceipt(job, job.state === "blocked" ? "blocked" : "queued"));
     const health = await refreshHealth();
     return health.pending;
@@ -621,6 +673,7 @@
     remove,
     clearExpiredCompleted,
     getHealth,
+    describeIssues,
     refreshHealth,
     restorePendingWorkspaceStatus,
     hasPendingCached: () => pendingCount > 0,
