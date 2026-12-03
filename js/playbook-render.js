@@ -1606,7 +1606,9 @@ function _wfFindInGamePlan(play) {
         return { found: true, label };
       }
     }
-  } catch (e) { /* silent */ }
+  } catch (e) {
+    console.warn("Game plan lookup failed for play", e);
+  }
   return { found: false };
 }
 

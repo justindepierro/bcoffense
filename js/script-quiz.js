@@ -3059,7 +3059,7 @@ function _focusQuizContinuation() {
     if (!(continueButton instanceof HTMLButtonElement) || continueButton.disabled) return;
     // Keep the next safe action in view after the answer state expands (wrong
     // answers can include a rule and diagram), without a jump back to page top.
-    continueButton.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    scrollElementWithinPanel(continueButton, { block: "nearest", behavior: "smooth" });
     try { continueButton.focus({ preventScroll: true }); } catch (_err) { continueButton.focus(); }
   });
 }

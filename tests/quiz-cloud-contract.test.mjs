@@ -154,7 +154,7 @@ assert(
 );
 assert(
   quiz.includes("function _focusQuizContinuation()")
-    && quiz.includes("continueButton.scrollIntoView")
+    && quiz.includes("scrollElementWithinPanel(continueButton")
     && quiz.includes("_focusQuizContinuation();"),
   "answered manual quizzes bring their single next action into view instead of leaving it below feedback",
 );
