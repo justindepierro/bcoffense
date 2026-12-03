@@ -115,10 +115,10 @@ test.describe("Viewport and responsive layout (#205 #206 #223 #253)", () => {
     fs.mkdirSync(screenshotsDir, { recursive: true });
 
     const tabs = [
-      { arg: "playbook", selector: ".pb-toolbar, .playbook-toolbar, #playbookToolbar" },
+      { arg: "playbook", selector: "#playbook .pb-top-row, .pb-toolbar, .playbook-toolbar, #playbookToolbar" },
       { arg: "script", selector: ".script-toolbar, #scriptToolbar" },
       { arg: "callsheet", selector: ".cs-toolbar, #csToolbar" },
-      { arg: "wristband", selector: ".wb-toolbar, #wbToolbar" },
+      { arg: "wristband", selector: ".wb-cmd-bar, .wb-toolbar, #wbToolbar" },
       { arg: "tendencies", selector: ".td-toolbar, #tendenciesToolbar" },
     ];
 
@@ -130,7 +130,8 @@ test.describe("Viewport and responsive layout (#205 #206 #223 #253)", () => {
         await goToTab(page, arg);
         await page.waitForTimeout(150);
 
-        const toolbar = page.locator(selector).first();
+        // Some toolbars only render after a mode/opponent is chosen; capture only visible ones.
+        const toolbar = page.locator(selector).filter({ visible: true }).first();
         if (await toolbar.count() === 0) continue;
 
         const fname = `toolbar-${arg}-${width}px.png`;

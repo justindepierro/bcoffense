@@ -155,9 +155,15 @@ test.describe("Local data integrity", () => {
     });
 
     expect(result.backupPlaybookIsJson).toBe(true);
-    expect(result.backupIncludesQuiz).toBe(true);
+    // Player quiz results are deliberately excluded from team backups
+    // (TEAM_BACKUP_EXCLUDED_KEYS): one player's progress must not travel to another device.
+    expect(result.backupIncludesQuiz).toBe(false);
     expect(result.afterClear.playbookIds).toEqual([]);
-    expect(result.afterRestore).toEqual(result.before);
+    const { quizIds: beforeQuizIds, ...beforeShared } = result.before;
+    const { quizIds: restoredQuizIds, ...restoredShared } = result.afterRestore;
+    expect(beforeQuizIds).toEqual(["integrity-quiz"]);
+    expect(restoredQuizIds).toEqual([]);
+    expect(restoredShared).toEqual(beforeShared);
     expect(result.before.playbookIds).toEqual(result.seeded.playIds);
   });
 
