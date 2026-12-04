@@ -43,10 +43,39 @@ const _PR_LEGACY_TYPE_MAP = {
 
 let playReadinessHistoryContext = null;
 
+function isCoachGradingTestEnabled() {
+  if (typeof isAdminUser !== "function" || !isAdminUser()) return false;
+  return typeof storageManager !== "undefined" &&
+    storageManager.get(STORAGE_KEYS.COACH_GRADING_TEST, false) === true;
+}
+
 function isPlayReadinessCoachRole() {
+  if (!isCoachGradingTestEnabled()) return false;
   const user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
   return !user || user.role !== "player";
 }
+
+function toggleCoachGradingTest() {
+  if (typeof isAdminUser !== "function" || !isAdminUser()) return;
+  const next = !isCoachGradingTestEnabled();
+  storageManager.set(STORAGE_KEYS.COACH_GRADING_TEST, next);
+  renderCoachGradingTestToggle();
+  if (typeof showToast === "function") {
+    showToast(next ? "Coach grading TEST is on for this device" : "Coach grading TEST is off", { type: "info" });
+  }
+  if (typeof renderScript === "function") renderScript();
+  if (typeof renderPlaybook === "function") renderPlaybook();
+}
+
+function renderCoachGradingTestToggle() {
+  const btn = document.getElementById("coachGradingTestToggle");
+  if (!btn) return;
+  const on = isCoachGradingTestEnabled();
+  btn.setAttribute("aria-pressed", String(on));
+  btn.textContent = on ? "Coach grading TEST: On" : "Coach grading TEST: Off";
+}
+
+document.addEventListener("DOMContentLoaded", renderCoachGradingTestToggle);
 
 // Short-TTL cache of the readiness store. getPlayReadinessSummary → this store
 // read runs once per play on every coach script render, and each raw read
