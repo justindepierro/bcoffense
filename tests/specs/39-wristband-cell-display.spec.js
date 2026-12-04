@@ -36,7 +36,8 @@ const cellText = (page, index) =>
   page.locator(`#wristbandGrid [data-drag='wbCell'][data-cell-idx='${index}'] .cell-play-text`);
 
 test.describe("Wristband cell display", () => {
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page }, testInfo) => {
+    test.skip(/phone/.test(testInfo.project.name), "Phones show the wristband phone editor list, not the classic grid these cell tests drive.");
     await login(page, { role: "coach", username: "coach", password: "password" });
     await dismissFirstUse(page);
     await goToTab(page, "wristband");
