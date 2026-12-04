@@ -34,6 +34,28 @@ assert.equal(await context.isBlobReadable(new Blob([])), false, "an empty blob i
 assert.equal(await context.isBlobReadable(null), false, "a missing blob is not usable");
 assert.equal(await context.isBlobReadable(new DiscardedBlob(["abc"])), false, "a blob whose file Safari discarded is unreadable");
 
+// Queued files are stored as inline bytes so Safari cannot discard them.
+{
+  const begin = outbox.indexOf("function _publicJob");
+  const finish = outbox.indexOf("function _receiptPayload");
+  assert.ok(begin > 0 && finish > begin, "_publicJob is defined in the outbox");
+  const ctx = vm.createContext({ Blob });
+  vm.runInContext(`${outbox.slice(begin, finish)}\nthis._publicJob = _publicJob;`, ctx);
+  const bytes = new TextEncoder().encode("diagram-bytes").buffer;
+  const stored = { id: "j1", blob: null, payload: bytes, contentType: "image/webp" };
+  const withBlob = ctx._publicJob(stored, true);
+  assert.equal(withBlob.payload, undefined, "raw bytes are not exposed to callers");
+  assert.equal(withBlob.blob.type, "image/webp");
+  assert.equal(await withBlob.blob.text(), "diagram-bytes", "the upload file is rebuilt from stored bytes");
+  assert.equal(await context.isBlobReadable(withBlob.blob), true, "a rebuilt file is readable");
+  const listed = ctx._publicJob(stored, false);
+  assert.equal("blob" in listed || "payload" in listed, false, "listings omit file data");
+  const legacy = new Blob(["old"]);
+  assert.equal(ctx._publicJob({ id: "j2", blob: legacy }, true).blob, legacy, "records saved before this change keep their Blob");
+  assert.match(outbox, /const payload = await normalized\.blob\.slice\(0, normalized\.blob\.size\)\.arrayBuffer\(\);[\s\S]{0,200}assertReady\(\);/, "enqueue copies the file bytes before writing the record");
+  assert.match(outbox, /blob: null,\s*payload,/, "enqueue stores bytes instead of a discardable Blob");
+}
+
 assert.match(images, /isBlobReadable\(job\.blob\)[\s\S]{0,400}terminal: true/, "diagram retries block unreadable files instead of retrying forever");
 assert.match(clips, /isBlobReadable\(job\.blob\)[\s\S]{0,400}terminal: true/, "video retries block unreadable files instead of retrying forever");
 assert.match(images, /isBlobReadable\(blob\)[\s\S]{0,500}_del\(key\)/, "unreadable cached diagrams are dropped so they re-download");

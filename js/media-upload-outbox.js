@@ -165,6 +165,9 @@
     }
     try {
       const valid = await window.mediaUploadOutbox.checkWorkspaceJournal(origin);
+      if (valid === "held") {
+        return { ok: false, retryable: true, error: "Waiting for held team edits to be reviewed before this upload continues." };
+      }
       if (valid && sameOriginEvidence(origin, captureOriginEvidence())) return { ok: true };
     } catch (error) {
       console.warn("Media retry origin could not be checked:", error);
@@ -176,7 +179,11 @@
   function _publicJob(job, includeBlob) {
     if (!job) return null;
     const copy = { ...job };
+    delete copy.payload;
     if (!includeBlob) delete copy.blob;
+    else if (job.payload && typeof job.payload.byteLength === "number") {
+      copy.blob = new Blob([job.payload], { type: job.contentType || "" });
+    }
     return copy;
   }
 
@@ -277,6 +284,11 @@
 
   async function _enqueue(input, assertReady) {
     const normalized = _normalizeInput(input);
+    // iOS Safari keeps IndexedDB Blobs as separate files it may discard while
+    // the record survives. Bytes stored inline as an ArrayBuffer stay with the
+    // record, so a queued upload cannot silently lose its file.
+    const payload = await normalized.blob.slice(0, normalized.blob.size).arrayBuffer();
+    assertReady();
     const blocked = input.blocked === true;
     const newId = crypto.randomUUID();
     const dedupeKey = normalized.kind === "diagram" && normalized.originEvidence && input.preserveSeparate !== true
@@ -299,6 +311,8 @@
         const job = {
           ...(!heldConflict && existing ? existing : {}),
           ...normalized,
+          blob: null,
+          payload,
           id: heldConflict ? newId : existing?.id || newId,
           generation: crypto.randomUUID(),
           dedupeKey: heldConflict ? JSON.stringify([normalized.kind, normalized.target, newId]) : dedupeKey,
@@ -422,6 +436,7 @@
         lastError: "",
         nextAttemptAt: "",
         blob: null,
+        payload: null,
       };
     }, assertReady);
     assertReady();
@@ -704,5 +719,49 @@
   });
   window.setInterval(() => {
     refreshHealth().catch(() => { /* status refresh is best effort */ });
+    retryDueMediaUploads();
   }, 60 * 1000);
+
+  // Queued uploads used to retry only at startup, on the browser "online"
+  // event, or on a tap, so a phone that stayed open never drained its queue.
+  // Retry whenever work is due and the app is visible with a staff session.
+  let mediaRetryInFlight = null;
+  function retryDueMediaUploads() {
+    if (mediaRetryInFlight) return mediaRetryInFlight;
+    if (document.visibilityState === "hidden" || navigator.onLine === false) return null;
+    const user = window.getCurrentAuthUser?.();
+    if (!user || !["admin", "coach"].includes(user.role)) return null;
+    mediaRetryInFlight = (async () => {
+      const queued = await list({ states: ["queued"] });
+      const now = Date.now();
+      const due = (kind) => queued.some((job) => job.kind === kind &&
+        !(job.nextAttemptAt && Date.parse(job.nextAttemptAt) > now));
+      const flushes = [];
+      if (due("diagram") && window.playImages?.flushQueuedDiagramUploads) {
+        flushes.push(window.playImages.flushQueuedDiagramUploads());
+      }
+      if (due("clip") && window.playClips?.flushQueuedClipUploads) {
+        flushes.push(window.playClips.flushQueuedClipUploads());
+      }
+      const results = await Promise.allSettled(flushes);
+      results.forEach((result) => {
+        if (result.status === "rejected" && result.reason?.code !== "BC_TAB_LOCK_BUSY") {
+          console.warn("Queued media retry did not finish:", result.reason);
+        }
+      });
+    })().catch((error) => {
+      console.warn("Queued media retry could not start:", error);
+    }).finally(() => {
+      mediaRetryInFlight = null;
+    });
+    return mediaRetryInFlight;
+  }
+  window.mediaUploadOutbox.retryDueMediaUploads = retryDueMediaUploads;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") retryDueMediaUploads();
+  });
+  document.addEventListener("bc-team-workspace-published", () => { retryDueMediaUploads(); });
+  window.addEventListener("DOMContentLoaded", () => {
+    window.whenAuthReady?.().then(() => retryDueMediaUploads()).catch(() => { /* sign-in retries later */ });
+  }, { once: true });
 })();

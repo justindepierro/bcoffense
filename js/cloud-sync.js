@@ -44,6 +44,8 @@
   const CLOUD_AUTO_PUSH_LONG_RETRY_MS = 5 * 60 * 1000;
   const TEAM_FOREGROUND_REFRESH_MIN_MS = 20 * 1000;
   const TEAM_FOREGROUND_REFRESH_INTERVAL_MS = 3 * 60 * 1000;
+  // Lets the publishing writer release its tab lock before the catch-up read.
+  const TEAM_MERGE_LOCAL_REFRESH_DELAY_MS = 2500;
   // A player can keep the installed app open during practice. Revalidate the
   // small ETag-backed release more often than the staff workspace so a coach
   // save becomes visible without teaching players to refresh or reopen.
@@ -467,6 +469,7 @@
       workspaceTeamId: normalizeWorkspaceTeamId(source.workspaceTeamId),
       workspaceSeasonOrigin: normalizeWorkspaceSeasonOrigin(source.workspaceSeasonOrigin),
       workspaceSeasonName: typeof source.workspaceSeasonName === "string" ? source.workspaceSeasonName : "",
+      workspaceNeedsLocalRefresh: source.workspaceNeedsLocalRefresh === true,
       // Keep the old property null after normalization. The next ordinary
       // settings write persists the map and removes the obsolete single slot.
       pendingWorkspaceSync: null,
@@ -943,6 +946,31 @@
               return isSame(existing) ? null : existing;
             });
             return remaining ? "held" : "cleared";
+          }
+        }
+        // (3) Another device published, but none of the held areas changed
+        // since this device's base. Release with the original base so the
+        // publish performs its key-level merge and reloads the merged result.
+        if (/^[a-f0-9]{64}$/.test(String(current.baseRevision || "")) && current.baseRevision !== remote.revision) {
+          let base = null;
+          try {
+            base = await fetchCanonicalWorkspace({ revision: current.baseRevision, authContext: context });
+          } catch (baseError) {
+            console.warn("The held edit's base revision could not be read; the hold was kept:", baseError);
+          }
+          assertReady();
+          assertWorkspaceAuthContext(context);
+          if (base?.backup && pendingEditsAvoidForeignChanges(base.backup, remote.backup, current.keys)) {
+            const released = await queuePendingWorkspaceSyncLedgerMutation(context.teamId, (existing) => {
+              assertReady();
+              assertWorkspaceAuthContext(context);
+              if (!isSame(existing)) return existing;
+              return {
+                ...existing, reviewRequired: false,
+                generation: existing.generation + 1, updatedAt: new Date().toISOString(),
+              };
+            });
+            return released && !released.reviewRequired ? "released" : "held";
           }
         }
         workspaceHoldVerdict = {
@@ -1818,6 +1846,45 @@
     };
   }
 
+  const WORKSPACE_ENVELOPE_KEYS = new Set(["app", "version", "exportDate"]);
+
+  function workspaceValueFingerprint(value) {
+    if (typeof value !== "string") return JSON.stringify(value ?? null);
+    try { return JSON.stringify(JSON.parse(value)); } catch (_err) { return value; }
+  }
+
+  // Three-way check for a season publish whose base revision is no longer the
+  // team head. A key-level rebase is lossless only when no pending area was
+  // also changed by another device since this device's base. Saved Scripts
+  // merge record by record, so they never block the rebase.
+  function pendingEditsAvoidForeignChanges(baseBackup, remoteBackup, pendingKeys) {
+    for (const key of pendingKeys) {
+      if (!CANONICAL_TEAM_WORKSPACE_KEYS.has(key) || WORKSPACE_ENVELOPE_KEYS.has(key)) continue;
+      if (key === STORAGE_KEYS.SAVED_SCRIPTS) continue;
+      if (workspaceValueFingerprint(baseBackup?.[key]) !== workspaceValueFingerprint(remoteBackup?.[key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function canMergeOverForeignRevision(error, ctx) {
+    if (!ctx.auto || error?.code !== "BC_WORKSPACE_REVISION_REVIEW" || ctx.journalUnavailable) return false;
+    if (ctx.journalIntent?.reviewRequired || ctx.journalIntent?.seasonOriginConflict) return false;
+    const baseRevision = String((ctx.journalIntent ? ctx.journalIntent.baseRevision : ctx.localRevision) || "")
+      .trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(baseRevision) || !ctx.remote?.backup || !ctx.remote.revision) return false;
+    let base;
+    try {
+      base = await fetchCanonicalWorkspace({ revision: baseRevision, authContext: ctx.authContext });
+    } catch (fetchError) {
+      console.warn("The base team workspace could not be read for a merge check; holding edits for review:", fetchError);
+      return false;
+    }
+    if (!base?.backup) return false;
+    return pendingEditsAvoidForeignChanges(base.backup, ctx.remote.backup, ctx.pendingKeys);
+  }
+
   /**
    * A browser holds a usable local workspace cache, not an exclusive copy of
    * the team's database. Before an automatic save, start with the newest
@@ -2163,7 +2230,9 @@
       const tag = String(opts.ifNoneMatch);
       headers["If-None-Match"] = /^(W\/)?"/.test(tag) ? tag : `"${tag}"`;
     }
-    const response = await workspaceFetchWithTimeout("/workspace/revision", {
+    const revisionQuery = method === "GET" && opts.revision
+      ? `?revision=${encodeURIComponent(String(opts.revision))}` : "";
+    const response = await workspaceFetchWithTimeout(`/workspace/revision${revisionQuery}`, {
       method,
       credentials: "same-origin",
       headers,
@@ -2236,6 +2305,7 @@
     try {
       const data = await workspaceRevisionRequest("GET", "", "", {
         ifNoneMatch: opts.ifNoneMatch || "",
+        revision: opts.revision || "",
         timeoutMs: opts.timeoutMs,
         authContext: opts.authContext,
         readOnly: opts.readOnly,
@@ -3251,6 +3321,7 @@
     assertCallSheetWritesSaved();
 
     let workspaceLease = null;
+    let remoteMergeNeedsLocalRefresh = false;
     try {
       setCloudSyncBusy(true);
       let diagramSyncResult = null;
@@ -3302,9 +3373,28 @@
           opts.pendingWorkspaceSyncIntent.baseRevision !== localRevision
           ? { ...opts.pendingWorkspaceSyncIntent, baseRevision: localRevision }
           : opts.pendingWorkspaceSyncIntent;
-        checkWorkspaceRevisionForPublish(
-          journalIntent, remoteBeforePush, localRevision, opts.pendingJournalUnavailable,
-        );
+        let mergedOverForeignRevision = false;
+        try {
+          checkWorkspaceRevisionForPublish(
+            journalIntent, remoteBeforePush, localRevision, opts.pendingJournalUnavailable,
+          );
+        } catch (revisionError) {
+          const pendingKeys = new Set([...dirtyKeys, ...(journalIntent?.keys || [])]);
+          mergedOverForeignRevision = await canMergeOverForeignRevision(revisionError, {
+            auto: opts.auto === true,
+            journalIntent,
+            localRevision,
+            remote: remoteBeforePush,
+            journalUnavailable: opts.pendingJournalUnavailable,
+            pendingKeys,
+            authContext,
+          });
+          assertReady();
+          assertWorkspaceAuthContext(authContext);
+          if (!mergedOverForeignRevision) throw revisionError;
+          pendingKeys.forEach((key) => dirtyKeys.add(key));
+        }
+        if (mergedOverForeignRevision) remoteMergeNeedsLocalRefresh = true;
       }
       if (remoteBeforePush?.backup) {
         preventEmptyPlaybookOverwrite(backup, remoteBeforePush.backup, opts);
@@ -3337,11 +3427,13 @@
         };
       }
       const data = await workspaceRevisionRequest("PUT", payloadText, knownRevision, { authContext, seasonWrite });
-      assertReady();
       // A request already accepted under the old cookie is safe for that old
       // team, but this new session must not inherit its revision/status or
       // continue into a second authenticated request.
       assertWorkspaceAuthContext(authContext, { committed: true });
+      // The server committed this revision. Record it before rechecking the
+      // tab lock (an iOS resume revalidates it), or the next publish treats
+      // this device's own revision as another coach's and holds the work.
       const summary = getCloudBackupSummary(backup);
       const nextSettings = saveCloudSyncSettingsObject({
         lastPushAt: new Date().toISOString(),
@@ -3352,12 +3444,21 @@
         workspaceTeamId: authContext.teamId,
         workspaceSeasonOrigin: remoteBeforePush?.seasonOrigin || null,
         workspaceSeasonName: remoteBeforePush?.seasonName || "",
+        // The published merge carries another device's changes this browser
+        // has not loaded yet. The next quiet foreground check must reload it.
+        ...(remoteMergeNeedsLocalRefresh ? { workspaceNeedsLocalRefresh: true } : {}),
       });
+      if (remoteMergeNeedsLocalRefresh) {
+        setTimeout(() => {
+          refreshTeamWorkspaceOnForeground({ force: true, quiet: true });
+        }, TEAM_MERGE_LOCAL_REFRESH_DELAY_MS);
+      }
       try {
         await advancePendingWorkspaceSyncBase(authContext.teamId, data.revision || knownRevision);
       } catch (baseError) {
         console.warn("Published workspace could not advance its pending journal base:", baseError);
       }
+      assertReady();
       releaseCloudWorkspaceLease(workspaceLease);
       workspaceLease = null;
       if (typeof window.workspaceSync?.announceTeamWorkspacePublished === "function") {
@@ -3950,11 +4051,19 @@
           cloudAutoPushSeasonConflict = false;
           cloudAutoPushPending = true;
           cloudAutoPushLastError = "";
+          // The kept edits publish over a newer team version, so this device
+          // must load the combined result once they are published.
+          saveCloudSyncSettingsObject({ workspaceNeedsLocalRefresh: true });
           renderCloudSyncStatus();
         });
         showToast("Review hold resolved. Your pending edits are kept and will publish on top of the current team version.", {
           type: "success",
           duration: 7000,
+        });
+        // Publish now: waiting for the next timer let another device's publish
+        // hold the same edits again.
+        Promise.resolve(flushCloudAutoPush()).catch((error) => {
+          console.warn("Kept edits will publish on the next automatic retry:", error);
         });
         return;
       }
@@ -4278,6 +4387,10 @@
         }
         return window.workspaceSync.withTeamWorkspaceWriteLock(async () => {
           assertRestoreContext();
+          // A background refresh checked for local edits before its download.
+          // Check again under the lock: an edit made while the team copy was
+          // downloading must be published, never replaced.
+          if (opts.skipIfLocalEdits === true && hasLocalTeamEditInProgress()) return false;
           // A restore can be interrupted after replacing only part of the local
           // workspace. Clear its old origin first so partial or rollback data can
           // never inherit the season of the workspace it replaced.
@@ -5237,7 +5350,7 @@
         : storedSettings;
       let remote = await fetchCanonicalWorkspace({
         allowMissing: true,
-        ifNoneMatch: settings.lastWorkspaceRevision || "",
+        ifNoneMatch: settings.workspaceNeedsLocalRefresh ? "" : (settings.lastWorkspaceRevision || ""),
         authContext,
       });
       if (authContext) assertWorkspaceAuthContext(authContext);
@@ -5265,6 +5378,7 @@
       }
       if (!remote || remote.notModified || !remote.revision ||
           (remote.revision === settings.lastWorkspaceRevision && !seasonChanged &&
+            !settings.workspaceNeedsLocalRefresh &&
             !(remote.seasonOrigin?.seasonId != null && !settings.workspaceSeasonOrigin))) return remote;
 
       // A browser with no recorded canonical head may be an older offline
@@ -5296,11 +5410,13 @@
         confirm: false,
         notify: false,
         navigate: false,
+        skipIfLocalEdits: true,
         authContext,
       });
       if (restored) {
         saveCloudSyncSettingsObject({
           lastWorkspaceRevision: remote.revision,
+          workspaceNeedsLocalRefresh: false,
           lastRemoteExportDate: remote.summary?.exportDate || "",
           lastRemoteUpdatedAt: remote.updatedAt || "",
           lastRemoteSize: remote.size || 0,
@@ -5900,7 +6016,6 @@
     const context = getWorkspaceAuthContext();
     if (!context || !workspaceSeasonOriginsMatch(origin, normalizeWorkspaceSeasonOrigin(origin)) ||
         origin.teamId !== context.teamId) return false;
-    if (isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict) return false;
     const readOrigin = () => {
       const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {}, { throwOnError: true });
       return settings?.workspaceTeamId === context.teamId
@@ -5911,10 +6026,15 @@
     const rawIntent = await storageManager.getPendingWorkspaceSyncLedger(context.teamId);
     const intent = validateStoredPendingWorkspaceSyncIntent(rawIntent, context.teamId);
     if (!isWorkspaceAuthContextCurrent(context) || !workspaceSeasonOriginsMatch(origin, readOrigin())) return false;
-    if (isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict) return false;
     if (rawIntent && (!intent || intent.teamId !== context.teamId)) return false;
-    return !intent || (!intent.seasonOriginConflict && !intent.reviewRequired &&
-      workspaceSeasonOriginsMatch(intent.seasonOrigin, origin));
+    if (intent?.seasonOriginConflict) return false;
+    // A review hold is temporary: the media waits for it, it does not belong
+    // to another season. Reporting it as a mismatch made every queued upload
+    // terminal even after the coach resolved the hold.
+    if ((isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict) || intent?.reviewRequired) {
+      return "held";
+    }
+    return !intent || workspaceSeasonOriginsMatch(intent.seasonOrigin, origin);
   };
 
   window.openCloudSyncModal = openCloudSyncModal;

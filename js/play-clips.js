@@ -1070,7 +1070,9 @@
             }
             continue;
           }
-          break;
+          // Only a lost connection or a rate limit affects every queued file.
+          // Any other failure backs off this file alone, never the rest.
+          if (!status || status === 429) break;
         }
       }
     }

@@ -13,6 +13,7 @@ import {
   commitWorkspaceAndPlayerRelease,
   readCurrentWorkspacePointer,
   readCurrentWorkspaceRevision,
+  readWorkspaceRevision,
   requireWorkspaceRevision,
   sha256Hex,
 } from "../_lib/workspace-revisions.js";
@@ -307,9 +308,51 @@ async function requireStaffContext(context) {
   return { session, teamId };
 }
 
+// An immutable earlier revision of this team's workspace. A coach device uses
+// it as the common base for a three-way check: its pending edits can merge
+// over another device's publish when that device changed different areas.
+async function getWorkspaceRevisionSnapshot(context, principal, requestedRevision) {
+  let revision;
+  try {
+    revision = requireWorkspaceRevision(requestedRevision, "workspace revision");
+  } catch (_err) {
+    return workspaceError("A valid workspace revision is required.", 400);
+  }
+  try {
+    const { metadata, payload } = await readWorkspaceRevision(context.env, context.env.CLIPS, principal.teamId, revision);
+    if (!metadata || !payload) return workspaceError("That workspace revision is not available.", 404);
+    if (metadata.revision !== revision || String(metadata.checksum || "").toLowerCase() !== revision ||
+        !Number.isSafeInteger(metadata.size) || metadata.size > MAX_WORKSPACE_BYTES ||
+        metadata.size < 0 || payload.size !== metadata.size) {
+      return workspaceError("The workspace revision failed its integrity check.", 502);
+    }
+    const text = await payload.text();
+    if (byteLength(text) !== metadata.size || await sha256Hex(text) !== revision) {
+      return workspaceError("The workspace revision failed its integrity check.", 502);
+    }
+    let rawWorkspace = null;
+    try { rawWorkspace = JSON.parse(text); } catch (_err) { /* handled below */ }
+    const normalized = sanitizeTeamWorkspace(rawWorkspace);
+    if (!normalized.ok) return workspaceError("The workspace revision is invalid.", 502);
+    return await workspaceJson(context, {
+      ok: true,
+      workspace: normalized.workspace,
+      revision,
+      historical: true,
+      size: metadata.size,
+    }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch (_err) {
+    return workspaceError("The workspace revision could not be loaded.", 502);
+  }
+}
+
 async function getWorkspace(context, opts = {}) {
   const principal = await requireStaffContext(context);
   if (principal.error) return principal.error;
+  const requestedRevision = new URL(context.request.url).searchParams.get("revision");
+  if (requestedRevision !== null) {
+    return getWorkspaceRevisionSnapshot(context, principal, requestedRevision);
+  }
   try {
     // Foreground freshness probes are intentionally cheap: a matching ETag
     // returns from D1 before the immutable R2 workspace body is read.

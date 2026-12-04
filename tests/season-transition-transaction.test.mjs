@@ -548,6 +548,18 @@ function bucket() {
   assert.deepEqual(JSON.parse(savedWorkspace.playbook), plan.added);
   assert.deepEqual(JSON.parse(savedWorkspace.teamRoster).map((player) => player.id), ["keep"]);
   assert.equal(Object.hasOwn(savedWorkspace, "savedScripts"), false);
+  const historicalRead = (revision, cookie = coachCookie) => getWorkspace({
+    request: new Request(`https://bcoffense.example/workspace/revision?revision=${revision}`, { headers: { Cookie: cookie } }),
+    env,
+  });
+  const historical = await historicalRead(active.workspaceRevision);
+  assert.equal(historical.status, 200, "a coach can read an earlier revision as a merge base");
+  const historicalBody = await historical.json();
+  assert.equal(historicalBody.revision, active.workspaceRevision);
+  assert.deepEqual(historicalBody.workspace, nextWorkspace, "the base is the exact earlier revision, not the current head");
+  assert.equal((await historicalRead(active.workspaceRevision, playerCookie)).status, 403, "players cannot read workspace history");
+  assert.equal((await historicalRead("c".repeat(64))).status, 404, "an unknown revision is not served");
+  assert.equal((await historicalRead("not-a-revision")).status, 400, "a malformed revision is rejected");
   const staleHead = await send(nextSeasonId, active.workspaceRevision, active.playerReleaseRevision);
   assert.equal(staleHead.status, 409, "an older same-season workspace cannot overwrite the import");
   assert.equal((await readCurrentWorkspacePointer(env, "flow-team")).workspaceRevision, (await saved.json()).revision);

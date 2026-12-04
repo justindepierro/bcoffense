@@ -778,6 +778,20 @@ Rules:
   modal reports the result.
 - Exit guards must include both local dirty flags and `hasWorkspaceSyncWork()`
   so pending or failed cloud/media/player work cannot be missed.
+- Queued media stores its file as inline bytes (`payload` ArrayBuffer), never a
+  Safari-discardable Blob; `_publicJob` rebuilds `job.blob` for callers.
+  `mediaUploadOutbox.retryDueMediaUploads()` retries due uploads on sign-in,
+  foreground, each team publish, and every minute. One file's failure must not
+  stop the queue; only offline or HTTP 429 ends a flush early. A review hold
+  makes media wait (`checkWorkspaceJournal` returns `"held"`), never blocks it.
+- Season auto-publishes use a three-way check: when the team head moved past
+  this device's base, `GET /workspace/revision?revision=<base>` supplies the
+  base and pending edits merge if no pending area changed remotely; same-area
+  changes still hold for review. After a merge, `workspaceNeedsLocalRefresh`
+  makes the next quiet foreground check reload the merged team copy.
+- Post-commit bookkeeping (queueing a saved playbook's publish, recording a
+  published revision) runs before rechecking the tab lock, because an iOS
+  resume revalidates the lock mid-operation.
 - Call Sheet working-record write failures remain unsaved in memory until
   retried. Keep the tab open; publishing and automatic workspace refresh must
   wait, and recovery drafts must not be retired while those writes are pending.

@@ -239,6 +239,13 @@
       revision: String(detail.revision || ""),
       updatedAt: String(detail.updatedAt || new Date().toISOString()),
     });
+    try {
+      // A media upload needs the published play, so a finished publish is the
+      // moment queued diagrams and videos can succeed in this tab.
+      document.dispatchEvent(new CustomEvent("bc-team-workspace-published"));
+    } catch (error) {
+      console.warn("Team publish event could not be announced:", error);
+    }
   }
 
   function _wsNormalizeChannel(channel) {

@@ -2809,6 +2809,12 @@ const storageManager = {
     return write
       .then(async () => {
         committed = true;
+        // The edit is now on disk. Record its publish intent before rechecking
+        // the tab lock: an iOS resume revalidates the lock and would otherwise
+        // skip this, leaving a saved edit that a later team pull can replace.
+        if (!opts.assertFirstSeason && typeof window.queueCloudAutoPush === "function") {
+          window.queueCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "set");
+        }
         assertCommitReady();
         if (guardedWrite) {
           if (opts.preservePlayerRelease !== true) localStorage.removeItem(STORAGE_KEYS.PLAYER_RELEASE_STATE);
@@ -2818,8 +2824,6 @@ const storageManager = {
           if (!window.queueCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "first-season-play")) {
             throw new Error("The new-season play could not be queued for team sync.");
           }
-        } else if (typeof window.queueCloudAutoPush === "function") {
-          window.queueCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "set");
         }
         const legacyRaw = localStorage.getItem(_localStorageKeyFor(STORAGE_KEYS.PLAYBOOK));
         if (legacyRaw !== null) {

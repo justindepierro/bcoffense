@@ -319,6 +319,7 @@ const push = vm.runInContext(`
   ${section("  function normalizeWorkspaceSeasonOrigin", "  function normalizePendingWorkspaceSyncIntent")}
   ${section("  function normalizeWorkspaceTeamId", "  function getWorkspaceAuthContext")}
   ${section("  function hasPendingCallSheetWritesForWorkspace", "  function hasLocalTeamEditInProgress")}
+  ${section("  const WORKSPACE_ENVELOPE_KEYS", "  /**\n   * A browser holds a usable local workspace cache")}
   ${section("  async function pushCloudBackupInternal", "  async function publishTeamWorkspace")}
   pushCloudBackupInternal
 `, publishRuntime);
@@ -384,6 +385,65 @@ await assert.rejects(push({
 }), (error) => error.code === "BC_CALLSHEET_UNSAVED",
   "a local failure during preparation is checked again before the remote write");
 assert.equal(pushCalls.length, 2);
+
+// Another device published since this device's base. A three-way check lets
+// pending edits merge when that device changed different areas, and still
+// holds them for review when it changed the same area.
+{
+  const baseHex = "a".repeat(64);
+  const headHex = "b".repeat(64);
+  const season = { teamId: "team-a", seasonId: "old-season" };
+  const rebasedKeys = [];
+  let refreshes = 0;
+  publishRuntime.hasUnsavedCallSheetWrites = () => false;
+  publishRuntime.reducePayloadIfNeeded = async (backup, payloadText, payloadSize) => ({ backup, payloadText, payloadSize });
+  Object.assign(publishRuntime, {
+    console: { warn() {} },
+    STORAGE_KEYS: { SAVED_SCRIPTS: "savedScripts" },
+    CANONICAL_TEAM_WORKSPACE_KEYS: new Set(["app", "version", "exportDate", "playbook", "gameWeek", "savedScripts"]),
+    preventEmptyPlaybookOverwrite: () => {},
+    rebaseCanonicalWorkspaceForAutoPush: (local, remote, keys) => {
+      rebasedKeys.push([...keys]);
+      return { ...remote, ...local };
+    },
+    TEAM_MERGE_LOCAL_REFRESH_DELAY_MS: 0,
+    setTimeout: (callback) => callback(),
+    refreshTeamWorkspaceOnForeground: () => { refreshes += 1; },
+    getCloudSyncSettings: () => ({ lastWorkspaceRevision: baseHex, workspaceSeasonOrigin: season }),
+  });
+  const base = { playbook: "[1]", gameWeek: "{\"week\":1}" };
+  const headWith = (changes) => async (opts) => (opts?.revision === baseHex
+    ? { backup: base, revision: baseHex }
+    : { backup: { ...base, ...changes }, revision: headHex, playerReleaseRevision: "release", seasonOrigin: season });
+  const mergeOpts = {
+    ...pushOpts,
+    dirtyKeys: new Set(["playbook"]),
+    pendingWorkspaceSyncIntent: { baseRevision: baseHex, keys: ["playbook", "savedScripts"], seasonOrigin: season },
+  };
+
+  publishRuntime.fetchCanonicalWorkspace = headWith({ gameWeek: "{\"week\":2}" });
+  await push(mergeOpts);
+  assert.equal(pushCalls.length, 3, "edits merge over another device's publish of a different area");
+  assert.deepEqual(rebasedKeys.at(-1).sort(), ["playbook", "savedScripts"], "the merge keeps every journaled edit");
+  assert.equal(savedSettings.at(-1).workspaceNeedsLocalRefresh, true, "the device is told to load the merged team copy");
+  assert.equal(refreshes, 1, "a catch-up refresh is requested after a merge");
+
+  publishRuntime.fetchCanonicalWorkspace = headWith({ playbook: "[1,2]" });
+  await assert.rejects(push(mergeOpts), (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
+    "a change to the same area on both devices still requires review");
+  publishRuntime.fetchCanonicalWorkspace = headWith({ gameWeek: "{\"week\":2}" });
+  await assert.rejects(push({ ...mergeOpts, auto: false }), (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
+    "a manual publish never merges silently");
+  await assert.rejects(push({ ...mergeOpts, pendingWorkspaceSyncIntent: { ...mergeOpts.pendingWorkspaceSyncIntent, reviewRequired: true } }),
+    (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW", "an existing hold is not bypassed by the publish path");
+  publishRuntime.fetchCanonicalWorkspace = async (opts) => {
+    if (opts?.revision) throw new Error("base unavailable");
+    return headWith({ gameWeek: "{\"week\":2}" })(opts);
+  };
+  await assert.rejects(push(mergeOpts), (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
+    "an unreadable base keeps the edits held");
+  assert.equal(pushCalls.length, 3, "no unsafe merge is ever sent");
+}
 
 let manualPushOptions;
 const manualPublishRuntime = vm.createContext({
