@@ -2070,6 +2070,13 @@ function getPlayPresentationDiagramStatusCopy(status) {
       pill: "error",
     };
   }
+  if (status === "auth-required") {
+    return {
+      message: "Sign in to load the latest team diagram.",
+      label: "Sign in needed",
+      pill: "error",
+    };
+  }
   if (status === "load-error") {
     return {
       message: "Diagram could not be loaded right now. Try again when you are back online.",
