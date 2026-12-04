@@ -492,7 +492,7 @@ body.display-mode-installed .pp-header {
   touch-action: manipulation;
 }
 
-/* On phones the coach score sits in the flow below the play instead of covering it. */
+/* On phones the coach score sits in the flow above the play instead of covering it. */
 body.play-presentation-mobile .pp-readiness-score-rail {
   position: static;
   right: auto;
@@ -500,6 +500,22 @@ body.play-presentation-mobile .pp-readiness-score-rail {
   max-width: none;
   width: calc(100% - 16px);
   margin: 10px auto 8px;
+}
+
+body.play-presentation-mobile.is-portrait-screen .pp-body {
+  display: flex;
+  flex-direction: column;
+}
+
+body.play-presentation-mobile.is-portrait-screen .pp-body > .pp-layout {
+  order: 2;
+  flex: 0 0 auto;
+  height: auto;
+}
+
+body.play-presentation-mobile.is-portrait-screen .pp-body > .pp-readiness-score-rail {
+  order: 1;
+  flex: 0 0 auto;
 }
 
 .pp-diagram-frame {
