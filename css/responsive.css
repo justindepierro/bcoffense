@@ -869,6 +869,26 @@ body[data-auth-role="player"] .player-study-state strong {
     min-width: 0;
   }
 
+  /* Re-assert tap sizes after the generic reset above, which has the same
+     specificity as the rules in the 640px block and would otherwise win. */
+  body.is-mobile-screen button.pa-close-btn,
+  body.is-mobile-screen button.notif-close-btn,
+  body.is-mobile-screen button.modal-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  body.is-mobile-screen button.notif-filter-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  body.is-mobile-screen .skip-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
   body.is-mobile-screen:not([data-auth-role="player"]) .tab {
     min-width: 64px;
   }
