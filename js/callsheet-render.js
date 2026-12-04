@@ -1777,6 +1777,7 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
       ${personnelHtml}
       ${additionalPersonnelHtml}
       <span class="play-text" role="cell">${visiblePlayText}</span>
+      ${renderPlayCanLine(play)}
       ${noteText}
       ${displayIndicator}
       ${formatIndicator}

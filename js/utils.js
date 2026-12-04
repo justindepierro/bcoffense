@@ -1978,6 +1978,7 @@ function copyPlayWithSourceIdentity(play, overrides = {}) {
   // getPlayRelations(), so a copy never carries (or re-publishes) the ids.
   delete copy.oppositeId;
   delete copy.sameAsIds;
+  delete copy.canPlayId;
   const mediaId = getPlayMediaId(play);
   if (play.seasonMediaIsolated === true) {
     copy.seasonMediaIsolated = true;

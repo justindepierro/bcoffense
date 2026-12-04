@@ -191,11 +191,13 @@ function getPlayRelations(play) {
   const list = _pbRelList();
   const index = _pbRelIndex(list);
   const record = _pbRelResolveRecord(play, list, index);
-  if (!record) return { opposite: null, sameAs: [] };
+  if (!record) return { opposite: null, sameAs: [], can: null };
   const id = _pbRelId(record);
   const group = _pbRelGroupIds(_pbRelAdjacency(list, index), id);
+  const canTarget = record.canPlayId ? index.get(String(record.canPlayId).trim()) : null;
   return {
     opposite: _pbRelOppositeOf(record, list, index),
+    can: canTarget && canTarget !== record ? canTarget : null,
     sameAs: list.filter((candidate) => {
       const candidateId = _pbRelId(candidate);
       return candidateId && candidateId !== id && group.has(candidateId) && index.get(candidateId) === candidate;
@@ -319,6 +321,13 @@ function pruneDanglingPlayRelations(list) {
         changed = true;
       }
     }
+    if ("canPlayId" in play) {
+      const target = String(play.canPlayId == null ? "" : play.canPlayId).trim();
+      if (!target || target === id || !index.has(target)) {
+        delete play.canPlayId;
+        changed = true;
+      }
+    }
     if ("sameAsIds" in play) {
       const current = Array.isArray(play.sameAsIds) ? play.sameAsIds : [];
       const next = [...new Set(_pbRelIdList(play))].filter((other) => other !== id && index.has(other));
@@ -347,6 +356,12 @@ function applyPendingPlayRelations(list, play, pending) {
   (Array.isArray(pending.sameAsIds) ? pending.sameAsIds : []).forEach((otherId) => {
     changed = _pbRelAddSameAs(index, id, String(otherId), touched) || changed;
   });
+  const canId = String(pending.canPlayId || "").trim();
+  if (canId && canId !== id && index.has(canId) && play.canPlayId !== canId) {
+    play.canPlayId = canId;
+    touched.add(id);
+    changed = true;
+  }
   _pbRelStamp(index, touched, id);
   return changed;
 }
@@ -503,6 +518,33 @@ async function unlinkPlaySameAs(playA, playB) {
   return _pbRelCommit((list, index, touched) => _pbRelRemoveSameAs(list, index, aId, bId, touched));
 }
 
+// "Can" is one-way: only the source play stores canPlayId, the target is untouched.
+async function linkPlayCan(play, target) {
+  const live = _pbRelList();
+  const { aId, bId, valid } = _pbRelRecordsFor(live, _pbRelIndex(live), play, target);
+  if (!valid) return false;
+  return _pbRelCommit((list, index, touched) => {
+    const source = index.get(aId);
+    if (source.canPlayId === bId) return false;
+    source.canPlayId = bId;
+    _pbRelTouch(touched, source);
+    return true;
+  });
+}
+
+async function unlinkPlayCan(play) {
+  const live = _pbRelList();
+  const id = _pbRelId(_pbRelResolveRecord(play, live, _pbRelIndex(live)));
+  if (!id) return false;
+  return _pbRelCommit((list, index, touched) => {
+    const source = index.get(id);
+    if (!source || !source.canPlayId) return false;
+    delete source.canPlayId;
+    _pbRelTouch(touched, source);
+    return true;
+  });
+}
+
 // ── Search ───────────────────────────────────────────────────────────────
 
 const _pbRelEntryCache = new WeakMap();
@@ -520,6 +562,20 @@ function _pbRelLabel(play) {
 
 function getPlayRelationLabel(play) {
   return _pbRelLabel(play);
+}
+
+// Shared 🗑️ line for a cell (wristband or call sheet) showing the linked Can play.
+function renderPlayCanLine(play) {
+  if (!play || typeof getPlayRelations !== "function") return "";
+  let can = null;
+  try {
+    can = (getPlayRelations(play) || {}).can || null;
+  } catch (error) {
+    console.warn("Could not read Can play for a cell:", error);
+  }
+  if (!can) return "";
+  const label = getPlayRelationLabel(can) || "Can";
+  return `<span class="play-can-line" title="Can: ${escapeHtml(label)}">🗑️ ${escapeHtml(label)}</span>`;
 }
 
 function _pbRelEntry(play) {
@@ -637,7 +693,7 @@ function searchPlaysForRelation(query, options = {}) {
     if (kind === "opposite") {
       const currentPartner = relations.opposite === candidate;
       if (!currentPartner && candidate.oppositeId && String(candidate.oppositeId).trim() !== excludeId) return;
-    } else if (linkedSameAs.has(candidate) || (relations.opposite && relations.opposite === candidate)) {
+    } else if (kind === "sameAs" && (linkedSameAs.has(candidate) || (relations.opposite && relations.opposite === candidate))) {
       return;
     }
     const entry = _pbRelEntry(candidate);
@@ -680,6 +736,7 @@ function _pbRelCurrentLinks() {
   if (!picker || picker.deferLink) return [];
   const relations = getPlayRelations(picker.play);
   if (picker.kind === "opposite") return relations.opposite ? [relations.opposite] : [];
+  if (picker.kind === "can") return relations.can ? [relations.can] : [];
   return relations.sameAs;
 }
 
@@ -764,10 +821,13 @@ function filterPlayRelationPicker() {
 function _pbRelBuildPicker() {
   const picker = _pbRelPicker;
   const isOpposite = picker.kind === "opposite";
-  const title = isOpposite ? "Find opposite" : "Add same-as play";
+  const isCan = picker.kind === "can";
+  const title = isOpposite ? "Find opposite" : isCan ? "Find can play" : "Add same-as play";
   const intro = isOpposite
     ? "The opposite is the mirror image of this play (Rip ↔ Liz, Rt ↔ Lt). Linking is reciprocal."
-    : "A same-as play is a different call for what you consider the same play. Linking is reciprocal.";
+    : isCan
+      ? "A can is the bad-situation call to fall back on when this play is a poor fit. Linking is one-way."
+      : "A same-as play is a different call for what you consider the same play. Linking is reciprocal.";
   const base = picker.play;
   const overlay = document.createElement("div");
   overlay.id = "playRelationPickerOverlay";
@@ -776,7 +836,7 @@ function _pbRelBuildPicker() {
   overlay.innerHTML = `
     <div class="custom-modal pb-rel-modal" role="dialog" aria-modal="true" aria-labelledby="playRelationTitle">
       <div class="custom-modal-header">
-        <span class="custom-modal-icon">${isOpposite ? "↔" : "＝"}</span>
+        <span class="custom-modal-icon">${isOpposite ? "↔" : isCan ? "🗑️" : "＝"}</span>
         <h3 class="custom-modal-title" id="playRelationTitle">${escapeHtml(title)}</h3>
         <button type="button" class="modal-close pb-rel-close" aria-label="Close" data-action="closePlayRelationPicker">×</button>
       </div>
@@ -837,7 +897,8 @@ function _pbRelSetBusy(busy) {
 
 function _pbRelLinkMessage(other) {
   const kind = _pbRelPicker?.kind;
-  return `${kind === "opposite" ? "↔ Opposite" : "＝ Same as"}: ${_pbRelLabel(other)}`;
+  const label = kind === "opposite" ? "↔ Opposite" : kind === "can" ? "🗑️ Can" : "＝ Same as";
+  return `${label}: ${_pbRelLabel(other)}`;
 }
 
 async function pickPlayRelationOption(playId) {
@@ -858,7 +919,9 @@ async function pickPlayRelationOption(playId) {
   try {
     linked = picker.kind === "opposite"
       ? await linkPlayOpposite(picker.play, other)
-      : await linkPlaySameAs(picker.play, other);
+      : picker.kind === "can"
+        ? await linkPlayCan(picker.play, other)
+        : await linkPlaySameAs(picker.play, other);
   } finally {
     if (_pbRelPicker === picker) _pbRelSetBusy(false);
   }
@@ -877,7 +940,9 @@ async function unlinkPlayRelationOption(playId) {
   try {
     done = picker.kind === "opposite"
       ? await unlinkPlayOpposite(picker.play)
-      : await unlinkPlaySameAs(picker.play, other);
+      : picker.kind === "can"
+        ? await unlinkPlayCan(picker.play)
+        : await unlinkPlaySameAs(picker.play, other);
   } finally {
     if (_pbRelPicker === picker) _pbRelSetBusy(false);
   }
@@ -1019,7 +1084,11 @@ async function submitPlayRelationCreate() {
       index.set(newId, newPlay);
       _pbRelTouch(touched, newPlay);
       if (picker.kind === "opposite") _pbRelSetOpposite(list, index, baseId, newId, touched);
-      else _pbRelAddSameAs(index, baseId, newId, touched);
+      else if (picker.kind === "can") {
+        const source = index.get(baseId);
+        source.canPlayId = newId;
+        _pbRelTouch(touched, source);
+      } else _pbRelAddSameAs(index, baseId, newId, touched);
       return true;
     });
   } finally {
@@ -1073,7 +1142,7 @@ function _pbRelPickerKeydown(event) {
 //   deferLink  – play is an unsaved draft; return the pick without linking
 //   startMode  – "create" opens straight into the create-new form
 async function pickPlayRelation(play, kind, options = {}) {
-  if (kind !== "opposite" && kind !== "sameAs") return null;
+  if (kind !== "opposite" && kind !== "sameAs" && kind !== "can") return null;
   const opts = options || {};
   if (typeof canEditUser === "function" && !canEditUser()) {
     showToast("Only coaches can link plays.", { type: "warning" });

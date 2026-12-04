@@ -1234,6 +1234,15 @@ body.app-ready:not(.is-mobile-screen)
 .wb-print-preview-canvas .wb-cell-relate {
   display: none !important;
 }
+/* Linked Can play: a small trash-can line under the cell call (wristband and call sheet). */
+.play-can-line {
+  display: block;
+  font-size: var(--font-size-micro);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /* Three paired columns: wider card so each call stays readable. */
 .wristband-card.wb-card-columns-3 {

@@ -398,12 +398,23 @@ function renderWristbandRelateChips(cardIdx, cellIdx, play) {
     ? (typeof getPlayRelationLabel === "function" ? getPlayRelationLabel(relations.opposite) : "") || "linked"
     : "";
   const sameCount = Array.isArray(relations.sameAs) ? relations.sameAs.length : 0;
+  const canLabel = relations.can
+    ? (typeof getPlayRelationLabel === "function" ? getPlayRelationLabel(relations.can) : "") || "linked"
+    : "";
   const oppositeTitle = oppositeLabel ? `Opposite: ${oppositeLabel}. Add or change opposite` : "Add opposite play";
   const sameTitle = sameCount ? `${sameCount} same-as play${sameCount === 1 ? "" : "s"}. Add another` : "Add same-as play";
+  const canTitle = canLabel ? `Can: ${canLabel}. Change can play` : "Mark a can (bad-situation) play";
   return `<span class="wb-cell-relate" role="group" aria-label="Related plays">` +
     `<button type="button" class="wb-relate-btn${oppositeLabel ? " is-linked" : ""}" data-action="wbRelateOpposite" data-arg="${escapeHtml(arg)}" title="${escapeHtml(oppositeTitle)}" aria-label="${escapeHtml(oppositeTitle)}">⇄</button>` +
     `<button type="button" class="wb-relate-btn${sameCount ? " is-linked" : ""}" data-action="wbRelateSameAs" data-arg="${escapeHtml(arg)}" title="${escapeHtml(sameTitle)}" aria-label="${escapeHtml(sameTitle)}">＝</button>` +
+    `<button type="button" class="wb-relate-btn${canLabel ? " is-linked" : ""}" data-action="wbRelateCan" data-arg="${escapeHtml(arg)}" title="${escapeHtml(canTitle)}" aria-label="${escapeHtml(canTitle)}">🗑️</button>` +
     `</span>`;
+}
+
+// Shows the linked Can play under the cell call. Reads the live playbook
+// record through getPlayRelations, so it stays current after a relink.
+function renderWristbandCanLine(play) {
+  return renderPlayCanLine(play);
 }
 
 function _wbParseRelateArg(arg) {
@@ -456,13 +467,30 @@ async function wristbandAddRelatedPlay(kind, cardIdx, cellIdx) {
 // actions. The editor stays open; the relation picker layers above it.
 function wbRelateFromPopup(kind) {
   const { cardIdx, cellIdx } = currentEditingCell;
-  if (cardIdx === null || cellIdx === null || (kind !== "opposite" && kind !== "sameAs")) return null;
+  if (cardIdx === null || cellIdx === null) return null;
+  if (kind === "can") return _wbAttachCan(cardIdx, cellIdx);
+  if (kind !== "opposite" && kind !== "sameAs") return null;
   return wristbandAddRelatedPlay(kind, cardIdx, cellIdx);
 }
 
 function wbRelateOpposite(arg) {
   const target = _wbParseRelateArg(arg);
   return target ? wristbandAddRelatedPlay("opposite", target.cardIdx, target.cellIdx) : null;
+}
+
+// Can attaches to the source play (one-way). It never places a play in a new
+// cell, so the cell's own play is the only thing that changes.
+async function wbRelateCan(arg) {
+  const target = _wbParseRelateArg(arg);
+  return target ? _wbAttachCan(target.cardIdx, target.cellIdx) : null;
+}
+
+async function _wbAttachCan(cardIdx, cellIdx) {
+  const sourcePlay = wristbandCards[cardIdx]?.data?.[cellIdx];
+  if (!sourcePlay || typeof pickPlayRelation !== "function") return null;
+  const can = await pickPlayRelation(sourcePlay, "can");
+  if (can) refreshWristbandCardView();
+  return can;
 }
 
 function wbRelateSameAs(arg) {

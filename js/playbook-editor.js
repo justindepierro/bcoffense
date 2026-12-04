@@ -892,7 +892,7 @@ async function addNewPlay() {
   if (!plays.length && (!await _playEditorCheckFirstSeason() || plays.length || _playEditorSaving)) return;
   _resetPendingPlayEditorMedia();
   _pendingPlayEditorPersonnelVariants = null;
-  _pendingPlayEditorRelations = { oppositeId: "", sameAsIds: [] };
+  _pendingPlayEditorRelations = { oppositeId: "", sameAsIds: [], canPlayId: "" };
   _editingPersonnelVariantId = "base";
   _editingMasterIdx = -1;
   _editingFilteredIdx = -1;
@@ -1049,7 +1049,7 @@ function _populateEditorForm(play, isNew) {
   }
 
   html += _renderPlayEditorPersonnelVariants(sourcePlay, isNew);
-  if (isNew && !_pendingPlayEditorRelations) _pendingPlayEditorRelations = { oppositeId: "", sameAsIds: [] };
+  if (isNew && !_pendingPlayEditorRelations) _pendingPlayEditorRelations = { oppositeId: "", sameAsIds: [], canPlayId: "" };
   html += _buildPlayEditorRelationsSection(isNew);
 
   const keyPlayerRoster = getTeamRoster();
@@ -2504,7 +2504,7 @@ async function _autoSaveCurrentEditorFields() {
 function _playEditorPendingRelationCount() {
   const pending = _pendingPlayEditorRelations;
   if (!pending) return 0;
-  return (pending.oppositeId ? 1 : 0) + pending.sameAsIds.length;
+  return (pending.oppositeId ? 1 : 0) + pending.sameAsIds.length + (pending.canPlayId ? 1 : 0);
 }
 
 function _playEditorFindPlayById(id) {
@@ -2514,26 +2514,27 @@ function _playEditorFindPlayById(id) {
 
 function _playEditorRelationSets() {
   if (_editingMasterIdx >= 0) return getPlayRelations(plays[_editingMasterIdx]);
-  const pending = _pendingPlayEditorRelations || { oppositeId: "", sameAsIds: [] };
+  const pending = _pendingPlayEditorRelations || { oppositeId: "", sameAsIds: [], canPlayId: "" };
   return {
     opposite: _playEditorFindPlayById(pending.oppositeId),
     sameAs: pending.sameAsIds.map(_playEditorFindPlayById).filter(Boolean),
+    can: _playEditorFindPlayById(pending.canPlayId),
   };
 }
 
 function _playEditorRelationChip(kind, play) {
   const label = getPlayRelationLabel(play);
-  const noun = kind === "opposite" ? "opposite" : "same-as play";
+  const noun = kind === "opposite" ? "opposite" : kind === "can" ? "can play" : "same-as play";
   return `<span class="pb-rel-chip"><span class="pb-rel-chip-text">${escapeHtml(label)}</span>` +
     `<button type="button" class="pb-rel-chip-remove" data-action="unlinkPlayEditorRelation" data-arg="${kind}:${escapeAttr(String(play.id || ""))}" ` +
     `aria-label="Unlink ${noun} ${escapeAttr(label)}" title="Unlink">×</button></span>`;
 }
 
 function _playEditorRelationsMarkup(isNew) {
-  const { opposite, sameAs } = _playEditorRelationSets();
+  const { opposite, sameAs, can } = _playEditorRelationSets();
   const none = `<span class="pb-rel-none">None</span>`;
   return `<div class="pb-editor-section-title">🔗 Related Plays</div>
-    <p class="pb-editor-hint">Opposite is the mirror image (Rip ↔ Liz, Rt ↔ Lt). Same as is a different call for the same play. Links go both ways.${isNew ? " This play is not saved yet, so links are saved together with it when you press Save." : ""}</p>
+    <p class="pb-editor-hint">Opposite is the mirror image (Rip ↔ Liz, Rt ↔ Lt). Same as is a different call for the same play. Links go both ways. Can is the bad-situation fallback; it is one-way.${isNew ? " This play is not saved yet, so links are saved together with it when you press Save." : ""}</p>
     <div class="pb-rel-row">
       <span class="pb-rel-label" id="peRelOppositeLabel">Opposite</span>
       <div class="pb-rel-chips" aria-labelledby="peRelOppositeLabel">${opposite ? _playEditorRelationChip("opposite", opposite) : none}</div>
@@ -2543,6 +2544,11 @@ function _playEditorRelationsMarkup(isNew) {
       <span class="pb-rel-label" id="peRelSameAsLabel">Same as</span>
       <div class="pb-rel-chips" aria-labelledby="peRelSameAsLabel">${sameAs.length ? sameAs.map((play) => _playEditorRelationChip("sameAs", play)).join("") : none}</div>
       <button type="button" class="btn btn-sm btn-secondary pb-rel-add" data-action="addPlayEditorSameAs">Add same-as…</button>
+    </div>
+    <div class="pb-rel-row">
+      <span class="pb-rel-label" id="peRelCanLabel">🗑️ Can</span>
+      <div class="pb-rel-chips" aria-labelledby="peRelCanLabel">${can ? _playEditorRelationChip("can", can) : none}</div>
+      <button type="button" class="btn btn-sm btn-secondary pb-rel-add" data-action="findPlayEditorCan">${can ? "Change can…" : "Find can…"}</button>
     </div>`;
 }
 
@@ -2574,6 +2580,8 @@ async function _playEditorPickRelation(kind, options = {}) {
     if (kind === "opposite") {
       pending.oppositeId = id;
       pending.sameAsIds = pending.sameAsIds.filter((other) => other !== id);
+    } else if (kind === "can") {
+      pending.canPlayId = id;
     } else if (id !== pending.oppositeId && !pending.sameAsIds.includes(id)) {
       pending.sameAsIds.push(id);
     }
@@ -2612,17 +2620,22 @@ function addPlayEditorSameAs() {
   return _playEditorPickRelation("sameAs");
 }
 
+function findPlayEditorCan() {
+  return _playEditorPickRelation("can");
+}
+
 async function unlinkPlayEditorRelation(arg) {
   if (_playEditorSaving || _playEditorWaitForMedia()) return;
   const text = String(arg || "");
   const split = text.indexOf(":");
   const kind = text.slice(0, split);
   const id = text.slice(split + 1);
-  if (kind !== "opposite" && kind !== "sameAs") return;
+  if (kind !== "opposite" && kind !== "sameAs" && kind !== "can") return;
   if (_editingMasterIdx < 0) {
     const pending = _pendingPlayEditorRelations;
     if (!pending) return;
     if (kind === "opposite") pending.oppositeId = "";
+    else if (kind === "can") pending.canPlayId = "";
     else pending.sameAsIds = pending.sameAsIds.filter((other) => other !== id);
     _renderPlayEditorRelations();
     return;
@@ -2634,7 +2647,9 @@ async function unlinkPlayEditorRelation(arg) {
     return;
   }
   const session = _pbPlaybookWriteSession();
-  const done = kind === "opposite" ? await unlinkPlayOpposite(play) : await unlinkPlaySameAs(play, other);
+  const done = kind === "opposite"
+    ? await unlinkPlayOpposite(play)
+    : kind === "can" ? await unlinkPlayCan(play) : await unlinkPlaySameAs(play, other);
   if (!done) return;
   showToast(`Unlinked ${getPlayRelationLabel(other)}`, { duration: 2000 });
   if (plays[_editingMasterIdx] === play && _pbPlaybookWriteSession() === session) _renderPlayEditorRelations();

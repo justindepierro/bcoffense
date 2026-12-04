@@ -472,7 +472,7 @@ function renderWristbandGrid() {
              aria-label="${escapeHtml(getWristbandCellAriaLabel(play, num))}"
              data-drag="wbCell" data-cell-idx="${index}"
              data-card="${currentCardIndex}">
-          <span class="cell-play"><span class="cell-drag-handle">☰</span><span class="cell-play-text">${cellHtml}</span></span>
+          <span class="cell-play"><span class="cell-drag-handle">☰</span><span class="cell-play-text">${cellHtml}${renderWristbandCanLine(play)}</span></span>
           ${sourceStatusBadge}${writeInHtml}${renderWristbandRelateChips(currentCardIndex, index, play)}
         </div>
       `;
