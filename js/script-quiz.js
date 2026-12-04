@@ -54,8 +54,9 @@ function _getQuizPositions() {
   }
   return [
     { key: "respQ", label: "Q" },
-    { key: "respT", label: "T" },
+    { key: "respRB", label: "RB" },
     { key: "respH", label: "H" },
+    { key: "respF", label: "F" },
     { key: "respZ", label: "Z" },
     { key: "respX", label: "X" },
     { key: "respY", label: "Y" },
@@ -83,12 +84,12 @@ function _quizRosterPositionToKey(position = "") {
   const aliases = {
     QB: "respQ",
     Q: "respQ",
-    RB: "respT",
-    T: "respT",
-    TB: "respT",
-    HB: "respT",
+    RB: "respRB",
+    TB: "respRB",
+    HB: "respRB",
     FB: "respH",
     H: "respH",
+    F: "respF",
     Z: "respZ",
     X: "respX",
     Y: "respY",

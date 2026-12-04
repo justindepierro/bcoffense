@@ -1650,7 +1650,7 @@ const PLAY_PERSONNEL_VARIANT_OVERRIDE_FIELDS = Object.freeze([
   "playerNotes",
 ]);
 const PLAY_PERSONNEL_VARIANT_RULE_FIELDS = Object.freeze([
-  "respQ", "respT", "respH", "respZ", "respX", "respY",
+  "respQ", "respRB", "respT", "respH", "respF", "respZ", "respX", "respY",
   "respLT", "respLG", "respC", "respRG", "respRT", "respNotes",
 ]);
 

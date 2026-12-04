@@ -15,8 +15,9 @@ const TEAM_ROSTER_FILTERS = new Set([
 
 const TEAM_ROSTER_POSITION_OPTIONS = [
   { value: "QB", label: "QB" },
-  { value: "RB", label: "RB / T" },
+  { value: "RB", label: "RB" },
   { value: "H", label: "H" },
+  { value: "F", label: "F" },
   { value: "X", label: "X" },
   { value: "Z", label: "Z" },
   { value: "Y", label: "Y" },
@@ -37,7 +38,6 @@ function normalizeTeamRosterPosition(value = "") {
   const raw = String(value || "").trim().toUpperCase();
   const aliases = {
     Q: "QB",
-    T: "RB",
     TB: "RB",
     HB: "RB",
     FB: "H",

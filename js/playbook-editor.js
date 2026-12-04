@@ -10,25 +10,19 @@ let _playEditorBaseSession = null;
 let _playEditorFormSnapshot = null;
 let _playEditorOpponent = "";
 
-/** Responsibility position columns for player wristband printing. */
-const RESP_POSITIONS = [
-  { key: "respQ", label: "Q" },
-  { key: "respT", label: "T" },
-  { key: "respH", label: "H" },
-  { key: "respZ", label: "Z" },
-  { key: "respX", label: "X" },
-  { key: "respY", label: "Y" },
-  { key: "respLT", label: "LT" },
-  { key: "respLG", label: "LG" },
-  { key: "respC", label: "C" },
-  { key: "respRG", label: "RG" },
-  { key: "respRT", label: "RT" },
-];
+/** Responsibility position columns, derived from the Team Settings roster positions. */
+const RESP_POSITIONS = TEAM_ROSTER_POSITION_OPTIONS.map((option) => ({
+  key: `resp${option.value}`,
+  label: option.value,
+}));
+// Pre-roster T responsibilities. Shown only when a play already has text in them.
+const LEGACY_RESP_POSITIONS = [{ key: "respT", label: "T" }];
 // A rule template deliberately excludes the play call, media, and lineup
 // assignments.  A coach can borrow the teaching from a similar play without
 // accidentally changing either play's identity or the source play itself.
 const PLAY_RULE_INHERIT_FIELDS = [
   ...RESP_POSITIONS.map((pos) => pos.key),
+  ...LEGACY_RESP_POSITIONS.map((pos) => pos.key),
   "respNotes",
   "playerNotes",
 ];
@@ -600,12 +594,14 @@ function _pbKeyPlayerRosterOptions(play, slot, roster) {
 }
 
 function _buildPlayEditorResponsibilitiesSection(play) {
-  const hasAnyResp = RESP_POSITIONS.some((pos) => play?.[pos.key]);
+  const legacyPositions = LEGACY_RESP_POSITIONS.filter((pos) => String(play?.[pos.key] || "").trim());
+  const positions = [...RESP_POSITIONS, ...legacyPositions];
+  const hasAnyResp = positions.some((pos) => play?.[pos.key]);
   const startOpen = hasAnyResp;
 
-  const posHtml = RESP_POSITIONS.map((pos) => `
+  const posHtml = positions.map((pos) => `
     <div class="pb-resp-cell">
-      <label for="pe-${pos.key}">${escapeHtml(pos.label)}</label>
+      <label for="pe-${pos.key}">${escapeHtml(pos.label)}${legacyPositions.includes(pos) ? " (legacy)" : ""}</label>
       <textarea id="pe-${pos.key}" data-field="${pos.key}" rows="2">${escapeHtml(play?.[pos.key] || "")}</textarea>
     </div>`).join("");
 

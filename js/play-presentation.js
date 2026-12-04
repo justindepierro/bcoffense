@@ -1367,8 +1367,9 @@ function getPlayPresentationPositions() {
   }
   return [
     { key: "respQ", label: "Q" },
-    { key: "respT", label: "T" },
+    { key: "respRB", label: "RB" },
     { key: "respH", label: "H" },
+    { key: "respF", label: "F" },
     { key: "respZ", label: "Z" },
     { key: "respX", label: "X" },
     { key: "respY", label: "Y" },

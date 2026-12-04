@@ -38,16 +38,16 @@ const _PB_REL_SEARCH_FIELDS = Object.freeze([
   "personnel", "formation", "formTag1", "formTag2", "shift", "motion", "back",
   "play", "playTag1", "playTag2", "oneWord", "basePlay",
 ]);
-const _PB_REL_CREATE_FIELDS = Object.freeze([
-  { key: "type", label: "Type", select: true },
-  { key: "personnel", label: "Personnel" },
-  { key: "formation", label: "Formation" },
-  { key: "back", label: "Back" },
-  { key: "shift", label: "Shift" },
-  { key: "motion", label: "Motion" },
-  { key: "play", label: "Play", required: true, wide: true },
-  { key: "oneWord", label: "One word" },
-]);
+// The create form mirrors the full play editor so a new same-as or opposite
+// play is not a stub. Sections and field types come from _EDITOR_SECTIONS.
+function _pbRelCreateSections() {
+  if (typeof _EDITOR_SECTIONS === "undefined" || !Array.isArray(_EDITOR_SECTIONS)) return [];
+  return _EDITOR_SECTIONS.map((section) => ({ title: section.title, fields: section.fields }));
+}
+
+function _pbRelCreateFieldKeys() {
+  return _pbRelCreateSections().flatMap((section) => section.fields.map((field) => field.key));
+}
 
 // ── Mirror vocabulary ────────────────────────────────────────────────────
 
@@ -884,10 +884,32 @@ async function unlinkPlayRelationOption(playId) {
   _pbRelRenderResults();
 }
 
-function _pbRelTypeOptions(current) {
-  const types = new Set(_pbRelList().map((play) => String(play?.type || "").trim()).filter(Boolean));
-  if (current) types.add(current);
-  return [...types].sort((a, b) => a.localeCompare(b));
+function _pbRelCreateFieldMarkup(field, draft) {
+  const id = `playRelationField-${field.key}`;
+  const value = String(draft[field.key] || "");
+  const required = field.key === "play";
+  let control;
+  if (field.type === "select") {
+    const options = field.optionsFn ? field.optionsFn() : field.options || [];
+    const list = [...new Set(["", ...options, value])];
+    control = `<select id="${id}" data-rel-field="${field.key}">${list.map((option) =>
+      `<option value="${escapeAttr(option)}"${option === value ? " selected" : ""}>${escapeHtml(option || "—")}</option>`).join("")}</select>`;
+  } else if (field.type === "textarea") {
+    control = `<textarea id="${id}" data-rel-field="${field.key}" rows="2">${escapeHtml(value)}</textarea>`;
+  } else {
+    control = `<input type="text" id="${id}" data-rel-field="${field.key}" value="${escapeAttr(value)}" autocomplete="off"${required ? ' aria-required="true"' : ""} />`;
+  }
+  return `<div class="pb-rel-field${field.wide ? " pb-rel-field-wide" : ""}">
+          <label for="${id}">${escapeHtml(field.label)}${required ? " *" : ""}</label>${control}</div>`;
+}
+
+// Exact duplicate: every editor field matches (case-insensitive). Unlike
+// playsMatch, a same-as that only changes motion, shift, or back is allowed.
+function _pbRelFindExactDuplicate(newPlay) {
+  const keys = _pbRelCreateFieldKeys();
+  const norm = (value) => String(value ?? "").trim().toLowerCase();
+  return _pbRelList().find((play) => _pbRelIsPlay(play)
+    && keys.every((key) => norm(play[key]) === norm(newPlay[key]))) || null;
 }
 
 function startPlayRelationCreate() {
@@ -912,18 +934,12 @@ function startPlayRelationCreate() {
     ? "Pre-filled as the mirror image of this play. Adjust anything, then create."
     : "Pre-filled as a copy of this play. Change the formation, motion, shift, or play so the call is different."}</p>
     ${replaces}
-    <div class="pb-rel-form-grid">
-      ${_PB_REL_CREATE_FIELDS.map((field) => {
-    const value = String(draft[field.key] || "");
-    const control = field.select
-      ? `<select id="playRelationField-${field.key}" data-rel-field="${field.key}">${[""].concat(_pbRelTypeOptions(value)).map((option) =>
-        `<option value="${escapeAttr(option)}"${option === value ? " selected" : ""}>${escapeHtml(option || "—")}</option>`).join("")}</select>`
-      : `<input type="text" id="playRelationField-${field.key}" data-rel-field="${field.key}" value="${escapeAttr(value)}" autocomplete="off"${field.required ? ' aria-required="true"' : ""} />`;
-    return `<div class="pb-rel-field${field.wide ? " pb-rel-field-wide" : ""}">
-          <label for="playRelationField-${field.key}">${escapeHtml(field.label)}${field.required ? " *" : ""}</label>${control}</div>`;
-  }).join("")}
-    </div>
-    <p class="pb-rel-hint">Tags, notes, and the diagram can be added later in the play editor.</p>`;
+    ${_pbRelCreateSections().map((section) => `
+    <fieldset class="pb-rel-form-section">
+      <legend>${escapeHtml(section.title)}</legend>
+      <div class="pb-rel-form-grid">${section.fields.map((field) => _pbRelCreateFieldMarkup(field, draft)).join("")}</div>
+    </fieldset>`).join("")}
+    <p class="pb-rel-hint">The diagram can be added later in the play editor.</p>`;
   actions.innerHTML = `
     <button type="button" class="btn btn-primary pb-rel-submit" data-action="submitPlayRelationCreate">Create &amp; link</button>
     <button type="button" class="btn" data-action="cancelPlayRelationCreate">Back</button>`;
@@ -978,7 +994,7 @@ async function submitPlayRelationCreate() {
     showToast("This play is no longer in the playbook.", { type: "warning" });
     return;
   }
-  const same = _pbRelList().find((play) => _pbRelIsPlay(play) && typeof playsMatch === "function" && playsMatch(play, newPlay));
+  const same = _pbRelFindExactDuplicate(newPlay);
   if (same) {
     showToast(`“${_pbRelLabel(same)}” is already in the playbook. Pick it from the list instead.`, { type: "warning", duration: 6000 });
     return;

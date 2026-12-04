@@ -12,17 +12,8 @@ function _isScriptStudyPortalUser() {
 }
 
 const PLAYER_SCRIPT_RESP_KEYS = [
-  "respQ",
-  "respT",
-  "respH",
-  "respZ",
-  "respX",
-  "respY",
-  "respLT",
-  "respLG",
-  "respC",
-  "respRG",
-  "respRT",
+  ...RESP_POSITIONS.map((pos) => pos.key),
+  ...LEGACY_RESP_POSITIONS.map((pos) => pos.key),
 ];
 
 function isSavedScriptPlayerVisible(record) {
