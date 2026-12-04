@@ -1,6 +1,6 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
-const { login, goToTab } = require("./helpers");
+const { login, goToTab, dismissFirstUse } = require("./helpers");
 
 const ONE_PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9L+54AAAAASUVORK5CYII=",
@@ -17,7 +17,7 @@ test.describe("Player Presentation diagram cache", () => {
     // writes to native IndexedDB (the existing player spec handles the same
     // test-environment limitation). The small in-memory player-only facade
     // below lets the real cache/readiness code run unchanged.
-    await login(page, { role: "coach", username: "coach" });
+    await login(page, { role: "admin", username: "admin", password: "password" });
     await page.waitForFunction(() =>
       Boolean(
         window.playImages &&
@@ -145,7 +145,7 @@ test.describe("Player Presentation diagram cache", () => {
     const mediaId = "play:player-presentation-private-idb-regression";
     const imageRequests = [];
 
-    await login(page, { role: "coach", username: "coach" });
+    await login(page, { role: "admin", username: "admin", password: "password" });
     await page.waitForFunction(() =>
       Boolean(
         window.playImages &&
@@ -263,7 +263,7 @@ test.describe("Player Presentation diagram cache", () => {
     const mediaId = "play:player-presentation-missing-r2-regression";
     const imageRequests = [];
 
-    await login(page, { role: "coach", username: "coach" });
+    await login(page, { role: "admin", username: "admin", password: "password" });
     await page.waitForFunction(() => Boolean(window.playImages && window.openPlayPresentation));
     await page.route("**/images/**", async (route) => {
       const requestUrl = new URL(route.request().url());
@@ -419,10 +419,13 @@ test.describe("Player Presentation diagram cache", () => {
     await expect(unavailableCard).not.toContainText(/restore/i);
   });
 
-  test("a terminal diagram upload failure does not stall later queued diagrams", async ({ page }) => {
+  test("a terminal diagram upload failure does not stall later queued diagrams", async ({ page, browserName }) => {
+    // Simulated WebKit cannot store fixture Blobs in IndexedDB (same limit as specs 32 and season-media-outbox).
+    test.skip(browserName === "webkit" && process.env.BCOFFENSE_E2E_LOCAL === "1", "Playwright WebKit cannot persist the Blob in this environment.");
     const putTargets = [];
-    await login(page, { role: "coach", username: "coach" });
+    await login(page, { role: "admin", username: "admin", password: "password" });
     await page.waitForFunction(() => Boolean(window.playImages && window.mediaUploadOutbox));
+    await dismissFirstUse(page);
 
     await page.route("**/images/file**", async (route) => {
       if (route.request().method() !== "PUT") {
@@ -445,7 +448,7 @@ test.describe("Player Presentation diagram cache", () => {
       });
     });
 
-    const jobIds = await page.evaluate(async (pngBase64) => {
+    const jobIds = await page.evaluate(async () => {
       const user = window.getCurrentAuthUser();
       window.getCurrentAuthUser = () => ({ ...user, teamId: "queue-team" });
       const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
@@ -454,18 +457,17 @@ test.describe("Player Presentation diagram cache", () => {
         workspaceTeamId: "queue-team",
         workspaceSeasonOrigin: { teamId: "queue-team", seasonId: null },
       }, { skipCloudAutoPush: true });
-      const bytes = Uint8Array.from(atob(pngBase64), (char) => char.charCodeAt(0));
       const ids = [];
-      window.mediaUploadOutbox.checkWorkspaceJournal = async () => true;
-      const originEvidence = window.mediaUploadOutbox.captureOriginEvidence();
+      const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lWQAAAAASUVORK5CYII="), (char) => char.charCodeAt(0));
       for (const target of ["play:first-diagram", "play:second-diagram"]) {
         const job = await window.mediaUploadOutbox.enqueue({
-          kind: "diagram", target, blob: new Blob([bytes], { type: "image/png" }), originEvidence,
+          kind: "diagram", target, blob: new Blob([bytes], { type: "image/png" }),
+          originEvidence: { teamId: "queue-team", seasonId: null },
         });
         ids.push(job.id);
       }
       return ids;
-    }, ONE_PIXEL_PNG.toString("base64"));
+    });
 
     await page.evaluate(() => window.playImages.flushQueuedDiagramUploads());
 
