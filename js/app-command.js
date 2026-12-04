@@ -622,7 +622,9 @@ function _buildCommandPlayItems(query, tokens) {
 function _buildCommandPaletteItems(rawQuery) {
   const query = _normalizeCommandText(rawQuery);
   const tokens = query.split(/\s+/).filter(Boolean);
-  const baseItems = _buildCommandBaseItems();
+  const baseItems = _buildCommandBaseItems().filter(
+    (item) => item.title !== "Toggle Dark Mode" || isDarkModeTestEnabled(),
+  );
 
   if (!tokens.length) {
     return baseItems

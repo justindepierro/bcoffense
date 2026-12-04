@@ -1127,17 +1127,22 @@ APP_DISPLAY_MODE_MEDIA_QUERIES.forEach((query) => {
 document.addEventListener("fullscreenchange", queueMobileShellMeasuredSync);
 document.addEventListener("fullscreenerror", queueMobileShellMeasuredSync);
 
-// ── Dark mode toggle ──
-function toggleDarkMode() {
-  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-  document.documentElement.setAttribute("data-theme", isDark ? "" : "dark");
-  storageManager.set(STORAGE_KEYS.THEME, isDark ? "light" : "dark");
-  const icon = document.getElementById("darkModeIcon");
-  if (icon) icon.textContent = isDark ? "🌙" : "☀️";
+// ── Dark mode (admin TEST gate) ──
+// Dark mode is hidden from everyone until it is reworked. It only applies when
+// an admin has switched the DARK_MODE_TEST flag on for this device.
+function isDarkModeTestEnabled() {
+  if (typeof isAdminUser !== "function" || !isAdminUser()) return false;
+  return storageManager.get(STORAGE_KEYS.DARK_MODE_TEST, false) === true;
 }
 
-// Restore theme on load
-(function _restoreTheme() {
+function _applyDarkModeGate() {
+  const enabled = isDarkModeTestEnabled();
+  const btn = document.getElementById("headerThemeToggleBtn");
+  if (btn) btn.hidden = !enabled;
+  if (!enabled) {
+    document.documentElement.removeAttribute("data-theme");
+    return;
+  }
   const savedPreference = storageManager.get(STORAGE_KEYS.THEME);
   const isPhone = window.matchMedia?.("(max-width: 820px)")?.matches;
   // Mobile stays light by default until the dark palette is fully hardened.
@@ -1145,17 +1150,54 @@ function toggleDarkMode() {
   const saved = savedPreference || (isPhone
     ? "light"
     : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-  if (saved === "dark") {
-    document.documentElement.setAttribute("data-theme", "dark");
-    const icon = document.getElementById("darkModeIcon");
-    if (icon) icon.textContent = "☀️";
-  }
-})();
+  document.documentElement.setAttribute("data-theme", saved === "dark" ? "dark" : "");
+  const icon = document.getElementById("darkModeIcon");
+  if (icon) icon.textContent = saved === "dark" ? "☀️" : "🌙";
+}
 
-// Runtime OS theme change (only when user hasn't set a manual preference)
+function toggleDarkMode() {
+  if (!isDarkModeTestEnabled()) return;
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  document.documentElement.setAttribute("data-theme", isDark ? "" : "dark");
+  storageManager.set(STORAGE_KEYS.THEME, isDark ? "light" : "dark");
+  const icon = document.getElementById("darkModeIcon");
+  if (icon) icon.textContent = isDark ? "🌙" : "☀️";
+}
+
+function toggleDarkModeTest() {
+  if (typeof isAdminUser !== "function" || !isAdminUser()) return;
+  const next = !isDarkModeTestEnabled();
+  storageManager.set(STORAGE_KEYS.DARK_MODE_TEST, next);
+  renderDarkModeTestToggle();
+  _applyDarkModeGate();
+  if (typeof showToast === "function") {
+    showToast(next ? "Dark mode TEST is on for this device" : "Dark mode TEST is off for this device", { type: "info" });
+  }
+}
+
+function renderDarkModeTestToggle() {
+  const btn = document.getElementById("darkModeTestToggle");
+  if (!btn) return;
+  const on = isDarkModeTestEnabled();
+  btn.setAttribute("aria-pressed", String(on));
+  btn.textContent = on ? "Dark mode TEST: On" : "Dark mode TEST: Off";
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  renderDarkModeTestToggle();
+  _applyDarkModeGate();
+});
+// Admin status resolves after the session check, so re-run the gate then.
+Promise.resolve(window.whenAuthReady?.()).then(() => {
+  renderDarkModeTestToggle();
+  _applyDarkModeGate();
+});
+
+// Runtime OS theme change (only when the gate is on and the user hasn't set a manual preference)
 window
   .matchMedia("(prefers-color-scheme: dark)")
   .addEventListener("change", (e) => {
+    if (!isDarkModeTestEnabled()) return;
     if (!storageManager.get(STORAGE_KEYS.THEME) && !window.matchMedia("(max-width: 820px)").matches) {
       document.documentElement.setAttribute(
         "data-theme",

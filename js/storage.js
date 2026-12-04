@@ -153,6 +153,7 @@ const STORAGE_KEYS = {
   TENDENCIES_REPORTS: "tendenciesReports",
   FIRST_USE_DISMISSED: "firstUseDismissed",
   COACH_GRADING_TEST: "coachGradingTest",
+  DARK_MODE_TEST: "darkModeTest",
 };
 
 // A player release is a server-issued projection, not a browser backup. These

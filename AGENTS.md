@@ -726,6 +726,7 @@ GAME_WEEK_ARCHIVE               → "gameWeekArchive"
 TENDENCIES_REPORTS              → "tendenciesReports"
 FIRST_USE_DISMISSED             → "firstUseDismissed"
 COACH_GRADING_TEST              → "coachGradingTest"
+DARK_MODE_TEST                  → "darkModeTest"
 ```
 
 ### Autosave / Draft Pattern
