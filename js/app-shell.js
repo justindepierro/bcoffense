@@ -1129,7 +1129,7 @@ document.addEventListener("fullscreenerror", queueMobileShellMeasuredSync);
 
 // ── Dark mode (admin TEST gate) ──
 // Dark mode is hidden from everyone until it is reworked. It only applies when
-// an admin has switched the DARK_MODE_TEST flag on for this device.
+// an admin has switched the team-wide DARK_MODE_TEST flag on.
 function isDarkModeTestEnabled() {
   if (typeof isAdminUser !== "function" || !isAdminUser()) return false;
   return storageManager.get(STORAGE_KEYS.DARK_MODE_TEST, false) === true;
@@ -1173,7 +1173,7 @@ function toggleDarkModeTest() {
   renderDarkModeTestToggle();
   _applyDarkModeGate();
   if (typeof showToast === "function") {
-    showToast(next ? "Dark mode TEST is on for this device" : "Dark mode TEST is off for this device", { type: "info" });
+    showToast(next ? "Dark mode TEST is on for the team" : "Dark mode TEST is off for the team", { type: "info" });
   }
 }
 

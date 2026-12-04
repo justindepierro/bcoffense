@@ -42,7 +42,7 @@ const TEAM_WORKSPACE_KEYS = new Set([
   "playerPortalBranding", "playerQuizSettings", "playerQuizSourceSettings", "quizAssignmentTemplates",
   "playerSignalGameSettings", "playerPublishStatus", "signals",
   "playerHelmetStickerTypes", "gameWeekArchive", "tendenciesReports",
-  "coachGradingTest",
+  "coachGradingTest", "darkModeTest",
 ]);
 
 // These keys were historically included in complete browser backups. They are
