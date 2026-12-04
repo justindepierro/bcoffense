@@ -1158,6 +1158,17 @@
     letter-spacing: 0;
   }
 
+  /* Can call sits inline beside the play text, in the same font. */
+  .print-play .play-can-line {
+    display: inline;
+    margin-left: var(--space-xs);
+    font-size: inherit;
+    color: inherit;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
   .print-play.tempo-huddle {
     background: var(--color-accent-light);
     -webkit-print-color-adjust: exact !important;
