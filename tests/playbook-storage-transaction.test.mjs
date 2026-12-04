@@ -12,11 +12,17 @@ function section(start, end) {
 
 let transaction;
 let lockLost = false;
+let resumePaused = false;
 let puts = 0;
 function assertReady() {
   if (lockLost) {
     const error = new Error("tab lock lost");
     error.code = "BC_TAB_LOCK_LOST";
+    throw error;
+  }
+  if (resumePaused) {
+    const error = new Error("writes paused while the tab revalidates after resuming");
+    error.code = "BC_TAB_LOCK_BUSY";
     throw error;
   }
 }
@@ -226,6 +232,20 @@ for (const outcome of ["commit", "abort"]) {
   assert.equal(context.manager.fallback, null, "loss cannot trigger a fallback write");
   assert.equal(values.get("playbook"), JSON.stringify([{ id: "p1" }]), "loss preserves the legacy copy");
   lockLost = false;
+}
+
+{
+  // An iOS resume pauses writes while the lock revalidates. A write that
+  // already committed must still queue its publish, or a later team pull
+  // could replace an edit that never reached the team.
+  values.set("playbook", JSON.stringify([{ id: "p1" }]));
+  const count = queued.length;
+  const { promise, tx } = await startedWrite();
+  resumePaused = true;
+  tx.oncomplete();
+  await assert.rejects(promise, (error) => error.code === "BC_TAB_LOCK_BUSY");
+  assert.equal(queued.length, count + 1, "a committed edit queues its publish during a resume pause");
+  resumePaused = false;
 }
 
 {

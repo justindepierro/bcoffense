@@ -2809,13 +2809,22 @@ const storageManager = {
     return write
       .then(async () => {
         committed = true;
-        // The edit is now on disk. Record its publish intent before rechecking
-        // the tab lock: an iOS resume revalidates the lock and would otherwise
-        // skip this, leaving a saved edit that a later team pull can replace.
-        if (!opts.assertFirstSeason && typeof window.queueCloudAutoPush === "function") {
-          window.queueCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "set");
+        const queuePublish = () => {
+          if (!opts.assertFirstSeason && typeof window.queueCloudAutoPush === "function") {
+            window.queueCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "set");
+          }
+        };
+        try {
+          assertCommitReady();
+        } catch (lockError) {
+          // The edit is on disk. An iOS resume pauses writes while the tab lock
+          // revalidates (BC_TAB_LOCK_BUSY); still record the publish intent or
+          // a later team pull can replace a saved edit. A truly lost lock
+          // belongs to another tab, which owns publishing.
+          if (lockError?.code === "BC_TAB_LOCK_BUSY") queuePublish();
+          throw lockError;
         }
-        assertCommitReady();
+        queuePublish();
         if (guardedWrite) {
           if (opts.preservePlayerRelease !== true) localStorage.removeItem(STORAGE_KEYS.PLAYER_RELEASE_STATE);
           _pbEstimatedBytes = new Blob([JSON.stringify(data)]).size;
