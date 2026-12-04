@@ -412,7 +412,10 @@ async function _pbRelCommit(mutate) {
     showToast("A play link is still saving. Please wait.", { type: "warning" });
     return false;
   }
-  if (!Array.isArray(plays)) return false;
+  if (!Array.isArray(plays)) {
+    showToast("The playbook is not loaded yet, so the link was not saved. Try again in a moment.", { type: "error", duration: 7000 });
+    return false;
+  }
   let expectedJson;
   let session;
   let candidate;
@@ -1078,6 +1081,10 @@ async function pickPlayRelation(play, kind, options = {}) {
   }
   if (!play || typeof play !== "object") return null;
   const list = _pbRelList();
+  if (!opts.deferLink && !Array.isArray(plays)) {
+    showToast("The playbook is not loaded yet. Try again in a moment.", { type: "warning" });
+    return null;
+  }
   const record = opts.deferLink ? null : _pbRelResolveRecord(play, list, _pbRelIndex(list));
   if (!opts.deferLink && !record) {
     showToast("This play is not in the playbook yet. Save it first.", { type: "warning" });
