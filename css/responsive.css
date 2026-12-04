@@ -588,6 +588,28 @@ body[data-auth-role="player"] .player-study-state strong {
     padding-bottom: calc(env(safe-area-inset-bottom) + 96px);
   }
 
+  /* Keep the last Game Plan rows scrollable clear of the floating Tools button. */
+  body.is-mobile-screen #gameplan {
+    padding-bottom: calc(env(safe-area-inset-bottom) + 140px);
+  }
+
+  body.is-mobile-screen .dash-card-link {
+    min-height: 44px;
+    padding: 10px 14px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  body.is-mobile-screen .pb-sort-dir {
+    width: 44px;
+  }
+
+  body.is-mobile-screen .pb-sort-dir,
+  body.is-mobile-screen .pb-more-toggle {
+    min-height: 44px;
+    height: 44px;
+  }
+
   body.is-mobile-screen .quick-tools-fab,
   body.is-mobile-screen .quick-tool-btn,
   body.is-mobile-screen .quick-tools .help-fab,
