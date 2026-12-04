@@ -584,6 +584,10 @@ body[data-auth-role="player"] .player-study-state strong {
     min-height: 44px;
   }
 
+  body.is-mobile-screen #playbook {
+    padding-bottom: calc(env(safe-area-inset-bottom) + 96px);
+  }
+
   body.is-mobile-screen .quick-tools-fab,
   body.is-mobile-screen .quick-tool-btn,
   body.is-mobile-screen .quick-tools .help-fab,
