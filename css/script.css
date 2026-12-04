@@ -8951,6 +8951,12 @@ body:not(.is-mobile-screen) #script.panel.active .script-container {
   cursor: pointer;
   touch-action: manipulation;
 }
+@media (max-width: 560px) {
+  body.is-mobile-screen .script-surface-toggle .script-surface-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 #script:not([data-controls-mode="field"]) .script-surface-toggle [data-surface="build"],
 #script[data-controls-mode="field"] .script-surface-toggle [data-surface="field"] {
   background: var(--color-primary);

@@ -375,7 +375,6 @@ body[data-auth-role="player"] .player-study-state strong {
   /* Phone tap targets: primary controls on dashboard, playbook, script,
      call sheet, installation, and quiz reach the 44px minimum. */
   body.is-mobile-screen .pb-rel-badge,
-  body.is-mobile-screen .script-surface-toggle .script-surface-btn,
   body.is-mobile-screen .cs-source-bar .csb-item,
   body.is-mobile-screen .dash-activity-link,
   body.is-mobile-screen .install-item-move-btn,
