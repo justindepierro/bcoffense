@@ -659,9 +659,11 @@ function renderPrintPlay(play, options, printJob) {
     ? `<span class="print-cell-note">[${escapeHtml(play.cellNote)}]</span>`
     : "";
 
+  const canHtml = renderPlayCanLine(play);
+
   return `
     <div class="print-play ${highlightClass} ${tempoClass} ${densityClass}${play.cellTextColor ? " cs-cell-custom-text" : ""}" style="${styles.join(" ")}">
-      <span class="print-play-text">${wristbandHtml}${personnelHtml}${additionalPersonnelHtml}${playText.trim()}${noteHtml}</span>
+      <span class="print-play-text">${wristbandHtml}${personnelHtml}${additionalPersonnelHtml}${playText.trim()}${canHtml}${noteHtml}</span>
     </div>
   `;
 }
