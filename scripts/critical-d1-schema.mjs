@@ -17,6 +17,11 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     staff_access: Object.freeze(["user_id", "team_id", "permissions_json", "updated_at"]),
     team_clip_legacy_write_controls: Object.freeze(["team_id", "state"]),
     team_clip_legacy_writers: Object.freeze(["team_id", "write_id", "operation", "started_at"]),
+    team_season_diagram_writes: Object.freeze([
+      "team_id", "write_id", "season_id", "workspace_revision", "media_id", "operation",
+      "expected_version", "version", "r2_key", "size", "content_type", "checksum",
+      "uploaded_at", "uploaded_by",
+    ]),
     team_season_legacy_media_retention: Object.freeze([
       "team_id", "transition_id", "source_season_id", "workspace_revision",
       "player_release_revision", "catalog_epoch", "policy", "retained_at",
@@ -53,6 +58,8 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     ]),
   }),
   triggers: Object.freeze({
+    season_diagram_write_validate: "team_season_diagram_writes",
+    season_diagram_write_commit: "team_season_diagram_writes",
     season_legacy_media_retention_validate: "team_season_legacy_media_retention",
     season_legacy_media_retention_cutover: "team_season_legacy_media_retention",
     season_legacy_media_retention_immutable_update: "team_season_legacy_media_retention",

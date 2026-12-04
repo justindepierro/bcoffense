@@ -313,6 +313,7 @@ upgradeDb.exec(await readFile(path.join(migrationsDir, "0040_season_transition_r
 upgradeDb.exec(await readFile(path.join(migrationsDir, "0041_reviewed_season_diagram_copy.sql"), "utf8"));
 upgradeDb.exec(await readFile(path.join(migrationsDir, "0042_reviewed_season_clip_copy.sql"), "utf8"));
 upgradeDb.exec(await readFile(path.join(migrationsDir, "0043_season_legacy_media_retention.sql"), "utf8"));
+upgradeDb.exec(await readFile(path.join(migrationsDir, "0044_repair_season_diagram_writes.sql"), "utf8"));
 for (const table of ["teams", "users", "roster_players", "player_quiz_attempts", "play_threads", "team_media_manifests", "team_workspace_current", "team_player_release_current"]) {
   assert.equal(upgradeDb.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 1, `migration retains existing ${table} rows`);
 }
@@ -336,5 +337,44 @@ assert.equal(upgradeDb.prepare("SELECT version FROM team_media_manifests WHERE t
   "legacy diagram writes remain available before a season starts");
 assert.deepEqual(upgradeDb.prepare("PRAGMA foreign_key_check").all(), [], "upgrade preserves foreign-key integrity");
 upgradeDb.close();
+
+// Production once recorded 0037 as applied while keeping an earlier
+// team_season_diagram_writes without workspace_revision, so every season
+// diagram commit failed. The probe must catch that shape and 0044 must repair it.
+const driftDb = new DatabaseSync(":memory:");
+for (const migration of migrations.filter((name) => name < "0044_")) {
+  driftDb.exec(await readFile(path.join(migrationsDir, migration), "utf8"));
+}
+driftDb.exec(`
+  DROP TABLE team_season_diagram_writes;
+  CREATE TABLE team_season_diagram_writes (
+    team_id TEXT NOT NULL REFERENCES teams(id),
+    write_id TEXT NOT NULL CHECK (length(trim(write_id)) > 0),
+    season_id TEXT NOT NULL CHECK (length(trim(season_id)) > 0),
+    media_id TEXT NOT NULL CHECK (length(trim(media_id)) > 0),
+    operation TEXT NOT NULL CHECK (operation IN ('put', 'delete')),
+    expected_version TEXT, version TEXT, r2_key TEXT, size INTEGER, content_type TEXT,
+    checksum TEXT, uploaded_at TEXT, uploaded_by TEXT,
+    PRIMARY KEY (team_id, write_id)
+  );
+`);
+const seasonDiagramCommitSql = `INSERT INTO team_season_diagram_writes (
+  team_id, write_id, season_id, workspace_revision, media_id, operation, expected_version,
+  version, r2_key, size, content_type, checksum, uploaded_at, uploaded_by
+) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE 1 = 0`;
+const driftProbe = verifyCriticalSchemaRows(criticalSchemaProbeStatements().flatMap((statement) => driftDb.prepare(statement).all()));
+assert.equal(driftProbe.ok, false, "deployment probe rejects a diagram write table without workspace_revision");
+assert.throws(() => driftDb.prepare(seasonDiagramCommitSql), /workspace_revision/, "drifted table reproduces the production commit failure");
+driftDb.exec(await readFile(path.join(migrationsDir, "0044_repair_season_diagram_writes.sql"), "utf8"));
+const repairedProbe = verifyCriticalSchemaRows(criticalSchemaProbeStatements().flatMap((statement) => driftDb.prepare(statement).all()));
+assert.equal(repairedProbe.ok, true, formatCriticalSchemaReport(repairedProbe));
+assert.doesNotThrow(() => driftDb.prepare(seasonDiagramCommitSql), "repaired table accepts the season diagram commit statement");
+assert.match(
+  driftDb.prepare("SELECT sql FROM sqlite_master WHERE name = 'season_diagram_write_validate'").get().sql,
+  /Diagram workspace changed/,
+  "repaired validate trigger rechecks the published workspace head",
+);
+assert.deepEqual(driftDb.prepare("PRAGMA foreign_key_check").all(), [], "repair preserves foreign-key integrity");
+driftDb.close();
 
 console.log("critical D1 schema contract: fresh schema and read-only deployment probe verified");
