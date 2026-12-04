@@ -1054,9 +1054,14 @@ function _populateEditorForm(play, isNew) {
 
   const keyPlayerRoster = getTeamRoster();
   const keyPlayerTeamId = String(window.getCurrentAuthUser?.()?.teamId || "");
-  _EDITOR_SECTIONS.forEach((section) => {
+  _EDITOR_SECTIONS.forEach((section, sectionIndex) => {
+    // Phones collapse these sections (CSS only; desktop ignores the state).
+    // Core stays open, and any section already holding data starts open.
+    const sectionOpen =
+      sectionIndex === 0 || section.fields.some((field) => play[field.key]);
     html += `<div class="pb-editor-section">`;
-    html += `<div class="pb-editor-section-title">${section.title}</div>`;
+    html += `<div class="pb-editor-section-title pb-editor-section-toggle" data-action="toggleCollapsiblePanel" aria-expanded="${sectionOpen ? "true" : "false"}">${section.title}<span class="toggle-icon">${sectionOpen ? "▼" : "▶"}</span></div>`;
+    html += `<div class="pb-editor-section-body${sectionOpen ? "" : " collapsed"}">`;
     if (section.title === "Key Players") {
       html += `<p class="pb-editor-hint">Choose each player from the roster and enter their play position. Existing unlinked names are preserved until changed.${editingVariant ? " Edit these fields on the base play." : ""}</p>`;
     }
@@ -1096,7 +1101,7 @@ function _populateEditorForm(play, isNew) {
       }
       html += `</div>`;
     });
-    html += `</div></div>`;
+    html += `</div></div></div>`;
   });
 
   html += editingVariant

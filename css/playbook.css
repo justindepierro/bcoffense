@@ -4181,6 +4181,9 @@ body.shell-tablet #playbook .pb-card-actions {
   padding-bottom: 3px;
   border-bottom: 1px solid var(--color-border-light);
 }
+.pb-editor-section-toggle .toggle-icon {
+  display: none;
+}
 .pb-editor-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -4326,6 +4329,22 @@ body.shell-tablet #playbook .pb-card-actions {
   .pb-editor-section-title {
     margin-bottom: var(--space-sm);
     padding-bottom: var(--space-xs);
+  }
+  /* Phone play-making: sections collapse so the core call fits on screen. */
+  .pb-editor-section-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .pb-editor-section-toggle .toggle-icon {
+    display: inline-block;
+    font-size: var(--font-size-xs);
+  }
+  .pb-editor-section-body.collapsed {
+    display: none;
   }
   .pb-editor-grid {
     grid-template-columns: 1fr;
