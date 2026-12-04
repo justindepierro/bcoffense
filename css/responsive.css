@@ -610,6 +610,22 @@ body[data-auth-role="player"] .player-study-state strong {
     height: 44px;
   }
 
+  body.is-mobile-screen .pb-action-btn {
+    min-height: 44px;
+  }
+
+  body.is-mobile-screen .pb-chip {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+
+  body.is-mobile-screen .pb-action-sheet-head .btn-xs,
+  body.is-mobile-screen .pb-sort-preset-row .btn-xs {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   body.is-mobile-screen .quick-tools-fab,
   body.is-mobile-screen .quick-tool-btn,
   body.is-mobile-screen .quick-tools .help-fab,
