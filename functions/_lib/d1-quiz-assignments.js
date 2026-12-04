@@ -11,7 +11,7 @@ const PLAY_FIELDS = new Set([
   "_id", "id", "type", "personnel", "formation", "formTag1", "formTag2", "under", "back",
   "shift", "motion", "protection", "lineCall", "play", "playTag1", "playTag2", "basePlay",
   "oneWord", "practiceFront", "practiceDefense", "practiceCoverage", "practiceBlitz", "practiceStunt",
-  "respQ", "respF", "respT", "respH", "respY", "respZ", "respX", "respLT", "respLG", "respC", "respRG", "respRT", "respRB", "respTE", "respWR", "respNotes",
+  "respQ", "respQB", "respF", "respT", "respH", "respY", "respZ", "respX", "respLT", "respLG", "respC", "respRG", "respRT", "respRB", "respTE", "respWR", "respNotes",
   "playerNotes", "notes", "playerHidden", "diagramKey", "diagramMediaId", "mediaId",
 ]);
 

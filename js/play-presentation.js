@@ -14,7 +14,7 @@ let playPresentationState = {
   items: [],
   index: 0,
   mode: "minimum",
-  position: "respQ",
+  position: "respQB",
   positionLocked: false,
   autoPositionItemKey: "",
   imageToken: 0,
@@ -1366,7 +1366,7 @@ function getPlayPresentationPositions() {
     return RESP_POSITIONS;
   }
   return [
-    { key: "respQ", label: "Q" },
+    { key: "respQB", label: "QB" },
     { key: "respF", label: "F" },
     { key: "respH", label: "H" },
     { key: "respZ", label: "Z" },
@@ -1920,7 +1920,7 @@ function getPreferredPlayPresentationPosition(play) {
   const withRule = positions.find(
     (position) => String(play?.[position.key] || "").trim(),
   );
-  return (withRule || current || positions[0])?.key || "respQ";
+  return (withRule || current || positions[0])?.key || "respQB";
 }
 
 function syncPlayPresentationPlayerPosition(item) {

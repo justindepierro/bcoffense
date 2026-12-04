@@ -19,6 +19,7 @@ const RESP_POSITIONS = TEAM_ROSTER_POSITION_OPTIONS.map((option) => ({
 const LEGACY_RESP_POSITIONS = [
   { key: "respT", label: "T" },
   { key: "respRB", label: "RB" },
+  { key: "respQ", label: "Q" },
 ];
 // A rule template deliberately excludes the play call, media, and lineup
 // assignments.  A coach can borrow the teaching from a similar play without

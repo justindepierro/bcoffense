@@ -3636,6 +3636,7 @@ async function normalizeHydratedPlaybook(storedPlaybook, context = _capturePlayb
   const expectedJson = JSON.stringify(storedPlaybook);
   const candidate = JSON.parse(expectedJson);
   ensurePlaybookPlayIds(candidate);
+  candidate.forEach((play) => migrateLegacyPlayResponsibilities(play));
   if (JSON.stringify(candidate) !== expectedJson) {
     if (context.isPlayer && !storageManager.hasPlayerReleaseCacheForTeam(context.teamId)) {
       throw new Error("The player release changed before playbook normalization.");

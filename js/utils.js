@@ -1650,7 +1650,7 @@ const PLAY_PERSONNEL_VARIANT_OVERRIDE_FIELDS = Object.freeze([
   "playerNotes",
 ]);
 const PLAY_PERSONNEL_VARIANT_RULE_FIELDS = Object.freeze([
-  "respQ", "respRB", "respT", "respH", "respF", "respZ", "respX", "respY",
+  "respQ", "respQB", "respRB", "respT", "respH", "respF", "respZ", "respX", "respY",
   "respLT", "respLG", "respC", "respRG", "respRT", "respNotes",
 ]);
 
@@ -2218,6 +2218,28 @@ function playsHaveSameCompareKey(p1, p2, mode = "core", options = {}) {
  * @param {Object} p2 - Second play object
  * @returns {boolean} True if plays match
  */
+// Retired responsibility columns moved onto roster keys (Q -> QB, RB -> F).
+// Text is moved only when the roster column is empty; a differing conflict
+// keeps the legacy column so the coach can still see it.
+const LEGACY_PLAY_RESPONSIBILITY_KEYS = { respQ: "respQB", respRB: "respF" };
+function migrateLegacyPlayResponsibilities(play) {
+  if (!play || typeof play !== "object") return play;
+  Object.entries(LEGACY_PLAY_RESPONSIBILITY_KEYS).forEach(([legacyKey, rosterKey]) => {
+    if (!(legacyKey in play)) return;
+    const legacyText = String(play[legacyKey] || "").trim();
+    const rosterText = String(play[rosterKey] || "").trim();
+    if (!legacyText) {
+      delete play[legacyKey];
+    } else if (!rosterText) {
+      play[rosterKey] = play[legacyKey];
+      delete play[legacyKey];
+    } else if (legacyText === rosterText) {
+      delete play[legacyKey];
+    }
+  });
+  return play;
+}
+
 function playsMatch(p1, p2) {
   if (!p1 || !p2) return false;
 

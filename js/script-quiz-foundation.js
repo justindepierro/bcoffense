@@ -2768,7 +2768,7 @@ function openCoachQuizRepairPlayEditor(masterIdxStr = "") {
         const icon = respToggle.querySelector(".toggle-icon");
         if (icon) icon.textContent = "▼";
       }
-      const firstRule = document.getElementById("pe-respQ");
+      const firstRule = document.getElementById("pe-respQB");
       if (firstRule) scrollElementWithinPanel(firstRule, { block: "center" });
     });
   });

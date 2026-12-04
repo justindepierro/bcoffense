@@ -53,10 +53,7 @@ function _getQuizPositions() {
     return getPlayPresentationPositions();
   }
   return [
-    { key: "respQ", label: "Q" },
-    { key: "respF", label: "F" },
-    { key: "respH", label: "H" },
-    { key: "respZ", label: "Z" },
+    { key: "respQB", label: "QB" },
     { key: "respX", label: "X" },
     { key: "respY", label: "Y" },
     { key: "respLT", label: "LT" },
@@ -81,8 +78,8 @@ function _normalizeQuizPositionMode(mode = "") {
 function _quizRosterPositionToKey(position = "") {
   const raw = String(position || "").trim().toUpperCase();
   const aliases = {
-    QB: "respQ",
-    Q: "respQ",
+    QB: "respQB",
+    Q: "respQB",
     RB: "respF",
     TB: "respF",
     HB: "respF",
@@ -190,7 +187,7 @@ function _syncPlayerQuizPositionDefault() {
 function _prepareQuizItemsForPositionMode(items, mode = _quizPositionMode) {
   const normalizedMode = _normalizeQuizPositionMode(mode);
   const candidates = _resolveQuizPositionKeysForMode(normalizedMode);
-  const fallback = _getQuizPosition(_quizPositionKey)?.key || "respQ";
+  const fallback = _getQuizPosition(_quizPositionKey)?.key || "respQB";
   const keys = candidates.length ? candidates : [fallback];
   const randomMode = normalizedMode === "random-skill" || normalizedMode === "random-line";
   const prepared = _normalizeQuizItems(items).map((item, index) => {
