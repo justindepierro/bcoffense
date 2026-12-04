@@ -39,6 +39,9 @@
   const MAX_SOURCE_BYTES = 14 * 1024 * 1024;
   const DIAGRAM_UPLOAD_QUEUE_LIMIT = 100;
   const REMOTE_MEDIA_TIMEOUT_MS = 8000;
+  // Diagram files can be several MB on cellular; a longer window avoids
+  // treating a slow first byte as a failed load.
+  const REMOTE_FILE_TIMEOUT_MS = 20000;
   const REMOTE_MANIFEST_TTL_MS = 45 * 1000;
   const REMOTE_MANIFEST_NEGATIVE_TTL_MS = 2500;
   // A full playbook can contain several hundred plays. Keep manifest warming
@@ -708,7 +711,7 @@
     };
   }
 
-  async function _remoteFetch(resource, options = {}) {
+  async function _remoteFetch(resource, options = {}, timeoutMs = REMOTE_MEDIA_TIMEOUT_MS) {
     if (!(await _hasRemoteMediaSession())) {
       const error = new Error("A verified session is required to load team media.");
       error.code = "BC_MEDIA_AUTH_REQUIRED";
@@ -728,7 +731,7 @@
         const error = new Error("Cloud diagram request timed out.");
         error.name = "AbortError";
         reject(error);
-      }, REMOTE_MEDIA_TIMEOUT_MS);
+      }, timeoutMs);
     });
     try {
       const response = await Promise.race([request, deadline]);
@@ -1302,9 +1305,15 @@
     };
     for (const identityKey of identityKeys) {
       try {
-        const res = await _remoteFetch(
-          `/images/file?sig=${encodeURIComponent(identityKey)}`,
-        );
+        const fileUrl = `/images/file?sig=${encodeURIComponent(identityKey)}`;
+        let res;
+        try {
+          res = await _remoteFetch(fileUrl, {}, REMOTE_FILE_TIMEOUT_MS);
+        } catch (firstError) {
+          const retryable = firstError?.name === "AbortError" || firstError instanceof TypeError;
+          if (!retryable) throw firstError;
+          res = await _remoteFetch(fileUrl, {}, REMOTE_FILE_TIMEOUT_MS);
+        }
         if (!res.ok) {
           // A successful manifest does not make a later denied file request
           // safe to bypass from cache. The release/session remains
