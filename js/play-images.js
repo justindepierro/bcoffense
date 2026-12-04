@@ -1149,7 +1149,12 @@
                 window.failWorkspaceSyncJob("media:diagram-auto-upload", new Error(result.error || "Diagram conflict needs review"), { label: "Diagram conflict needs review" });
               }
             }
-            break;
+            // A transient failure (network, 5xx, 429) may affect the whole
+            // service, so stop this flush and retry after backoff. A terminal
+            // failure belongs to one diagram's identity and version, so it
+            // must not hold back the others.
+            if (!blocked) break;
+            continue;
           }
           const afterUpload = await window.mediaUploadOutbox.checkLocalRetryOrigin(job.originEvidence);
           assertReady();

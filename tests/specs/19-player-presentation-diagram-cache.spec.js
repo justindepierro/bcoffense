@@ -418,4 +418,64 @@ test.describe("Player Presentation diagram cache", () => {
     await expect(unavailableCard.locator("[data-pb-diagram-badge]")).toHaveText("Diagram unavailable");
     await expect(unavailableCard).not.toContainText(/restore/i);
   });
+
+  test("a terminal diagram upload failure does not stall later queued diagrams", async ({ page }) => {
+    const putTargets = [];
+    await login(page, { role: "coach", username: "coach" });
+    await page.waitForFunction(() => Boolean(window.playImages && window.mediaUploadOutbox));
+
+    await page.route("**/images/file**", async (route) => {
+      if (route.request().method() !== "PUT") {
+        await route.continue();
+        return;
+      }
+      putTargets.push(route.request().url());
+      if (putTargets.length === 1) {
+        await route.fulfill({
+          status: 409,
+          contentType: "application/json",
+          body: JSON.stringify({ ok: false, code: "version-conflict", error: "Stale version." }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ ok: true, published: true, version: 1, size: 68, contentType: "image/png" }),
+      });
+    });
+
+    const jobIds = await page.evaluate(async (pngBase64) => {
+      const user = window.getCurrentAuthUser();
+      window.getCurrentAuthUser = () => ({ ...user, teamId: "queue-team" });
+      const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+      storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
+        ...settings,
+        workspaceTeamId: "queue-team",
+        workspaceSeasonOrigin: { teamId: "queue-team", seasonId: null },
+      }, { skipCloudAutoPush: true });
+      const bytes = Uint8Array.from(atob(pngBase64), (char) => char.charCodeAt(0));
+      const ids = [];
+      window.mediaUploadOutbox.checkWorkspaceJournal = async () => true;
+      const originEvidence = window.mediaUploadOutbox.captureOriginEvidence();
+      for (const target of ["play:first-diagram", "play:second-diagram"]) {
+        const job = await window.mediaUploadOutbox.enqueue({
+          kind: "diagram", target, blob: new Blob([bytes], { type: "image/png" }), originEvidence,
+        });
+        ids.push(job.id);
+      }
+      return ids;
+    }, ONE_PIXEL_PNG.toString("base64"));
+
+    await page.evaluate(() => window.playImages.flushQueuedDiagramUploads());
+
+    expect(putTargets).toHaveLength(2);
+    const states = await page.evaluate(async (ids) => {
+      const out = [];
+      for (const id of ids) out.push((await window.mediaUploadOutbox.get(id)).state);
+      return out;
+    }, jobIds);
+    expect(states[0]).toBe("blocked");
+    expect(states[1]).not.toBe("blocked");
+  });
 });
