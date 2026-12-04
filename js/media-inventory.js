@@ -664,8 +664,8 @@
     return `
       <div class="pb-health-summary pb-publish-media-summary">
         <div class="pb-health-score ${scoreClass}">
-          <strong>${mediaReadyPct}%</strong>
-          <span>Player media ready</span>
+          <strong>${totalPlayerRows ? `${mediaReadyPct}%` : "—"}</strong>
+          <span>${totalPlayerRows ? "Player media ready" : "No player-visible scripts"}</span>
         </div>
         ${_miRenderCard(report.diagrams.count, "Local diagrams")}
         ${_miRenderCard(_miFormatBytes(report.diagrams.totalBytes), "Diagram storage")}
@@ -783,9 +783,9 @@
       <section class="pb-health-section">
         <div class="pb-health-section-head">
           <h4>Player-Visible Readiness</h4>
-          <span>${issueRows.length} issues</span>
+          <span>${totalPlayerRows ? `${issueRows.length} issues` : "Nothing to check"}</span>
         </div>
-        ${_miRenderPlayRows(issueRows, "Player-visible scripts have ready diagrams and clips.")}
+        ${_miRenderPlayRows(issueRows, totalPlayerRows ? "Player-visible scripts have ready diagrams and clips." : "No scripts are published to players, so there is nothing to check here. Publish a script to see its readiness.")}
         ${issueRows.length > MEDIA_INVENTORY_SAMPLE_LIMIT ? `<div class="pb-health-more">Showing ${MEDIA_INVENTORY_SAMPLE_LIMIT} of ${issueRows.length} issues.</div>` : ""}
       </section>
       <section class="pb-health-section">

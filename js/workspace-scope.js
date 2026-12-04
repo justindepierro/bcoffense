@@ -35,6 +35,50 @@
     }
     return next.href;
   }
+  // Saved scripts written before season namespaces existed stay in the root
+  // key. A season tab reads only its own namespace, so offer an explicit copy
+  // instead of silently cloning another season's work into this one.
+  const LEGACY_SCRIPTS_KEY = "savedScripts";
+  function readSavedScriptList(raw) {
+    if (!raw) return [];
+    try {
+      const json = raw.startsWith("LZS:") ? LZString.decompressFromUTF16(raw.slice(4)) : raw;
+      const list = JSON.parse(json);
+      return Array.isArray(list) ? list : [];
+    } catch (error) {
+      console.warn("Saved scripts could not be read for the season check.", error);
+      return [];
+    }
+  }
+  // Season scripts come first; root scripts whose id is not already present are appended.
+  // Nothing is removed from either side, so the root copy stays as the backup.
+  function mergeLegacyScripts(seasonList, rootList) {
+    const seen = new Set(seasonList.map((script) => String(script && script.id)));
+    const added = rootList.filter((script) => !seen.has(String(script && script.id)));
+    return { merged: seasonList.concat(added), added: added.length };
+  }
+  function offerLegacyScriptsCopy() {
+    if (!origin || typeof showToast !== "function" || typeof LZString === "undefined") return;
+    const rootRaw = localStorage.getItem(LEGACY_SCRIPTS_KEY);
+    const scopedKey = `_bc${suffix}:${LEGACY_SCRIPTS_KEY}`;
+    const rootList = readSavedScriptList(rootRaw);
+    if (rootList.length === 0) return;
+    const { added } = mergeLegacyScripts(readSavedScriptList(localStorage.getItem(scopedKey)), rootList);
+    if (added === 0) return;
+    showToast(`This device has ${added} saved script${added === 1 ? "" : "s"} from before seasons that are not in this season. Add them? Your originals are kept.`, {
+      duration: 30000,
+      persistent: true,
+      type: "warning",
+      actionLabel: "Copy scripts",
+      action: () => {
+        const { merged } = mergeLegacyScripts(readSavedScriptList(localStorage.getItem(scopedKey)), readSavedScriptList(localStorage.getItem(LEGACY_SCRIPTS_KEY)));
+        localStorage.setItem(scopedKey, `LZS:${LZString.compressToUTF16(JSON.stringify(merged))}`);
+        location.reload();
+      },
+    });
+  }
+  setTimeout(offerLegacyScriptsCopy, 2500);
+
   window.workspaceScope = Object.freeze({
     origin,
     get navigating() { return navigating; },
