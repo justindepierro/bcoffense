@@ -43,7 +43,7 @@ test("key-player names come from the roster and retain the selected identity", a
   await expect(player).toHaveValue("legacy");
   await expect(player.locator("option:checked")).toHaveText("Former Player (not linked)");
   await expect(player.locator("option")).toHaveCount(5);
-  await expect(player.locator("option[value='roster:p3']")).toHaveText("#3 <Player> (QB)");
+  await expect(player.locator("option[value='roster:p3']")).toHaveText("#3 <Player> (Q)");
   await player.selectOption("roster:p2");
   await page.locator("#pe-keyPlayer1").fill("X");
   await page.locator("#playEditorOverlay [data-action='savePlayEditor']").click();
