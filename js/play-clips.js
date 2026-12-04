@@ -1059,7 +1059,8 @@
         } catch (err) {
           assertReady();
           const status = Number(err?.status || 0);
-          const blocked = status >= 400 && status < 500 && ![408, 425, 429].includes(status);
+          const blocked = status >= 400 && status < 500 && ![408, 425, 429].includes(status)
+            && err?.code !== "BC_MEDIA_WORKSPACE_ADVANCED";
           const retried = await window.mediaUploadOutbox.markRetry(job.id, err, {
             terminal: blocked, generation: String(job.generation || ""),
           });
@@ -1130,7 +1131,8 @@
       } catch (err) {
         assertReady();
         const status = Number(err?.status || 0);
-        if (status >= 400 && status < 500 && ![408, 425, 429].includes(status)) {
+        if (status >= 400 && status < 500 && ![408, 425, 429].includes(status)
+          && err?.code !== "BC_MEDIA_WORKSPACE_ADVANCED") {
           _flagLegacyClipUploadForReview(entry, String(err.message || "Video upload needs review"));
           continue;
         }
@@ -1153,6 +1155,7 @@
     const message = String(err?.message || err || "").toLowerCase();
     const status = Number(err?.status || 0);
     return navigator.onLine === false
+      || err?.code === "BC_MEDIA_WORKSPACE_ADVANCED"
       || status >= 500
       || [408, 425, 429].includes(status)
       || /network|fetch|failed to fetch|upload failed|timeout|temporar|\b5\d\d\b/.test(message);

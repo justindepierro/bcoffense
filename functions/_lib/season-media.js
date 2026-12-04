@@ -1,6 +1,15 @@
 import { readCurrentWorkspaceRevision, requireWorkspaceRevision, sha256Hex } from "./workspace-revisions.js";
 import { mediaIdForPlay } from "./play-media-identity.js";
 
+// Only the team's published workspace moved on (another publish landed while
+// the file was uploading). Nothing about the file is wrong; the client retries
+// against the new head.
+export const MEDIA_WORKSPACE_ADVANCED = "BC_MEDIA_WORKSPACE_ADVANCED";
+
+function workspaceAdvancedError() {
+  return new SeasonMediaError("The team workspace was just updated. The upload will retry automatically.", 409, MEDIA_WORKSPACE_ADVANCED);
+}
+
 export class SeasonMediaError extends Error {
   constructor(message, status = 409, code = "BC_MEDIA_SEASON_CONFLICT") {
     super(message);
@@ -26,9 +35,7 @@ export async function readSeasonMediaState(env, teamId) {
 async function readMediaWorkspace(env, teamId, revision) {
   const current = await readCurrentWorkspaceRevision(env, env.CLIPS, teamId);
   const { pointer, metadata, payload } = current;
-  if (pointer?.workspaceRevision !== revision) {
-    throw new SeasonMediaError("The published workspace changed. Keep the file and retry after reviewing the play.");
-  }
+  if (pointer?.workspaceRevision !== revision) throw workspaceAdvancedError();
   if (!metadata || !payload || typeof payload.arrayBuffer !== "function" ||
       !Number.isSafeInteger(metadata.size) || metadata.size <= 0 ||
       metadata.size > 25 * 1024 * 1024 || payload.size !== metadata.size ||
@@ -96,9 +103,10 @@ export async function authorizeSeasonMediaWrite(request, env, access, sig) {
   } catch (cause) {
     throw new SeasonMediaError(cause.message, 400);
   }
-  if (revision !== state.workspace_revision || !state.catalog_epoch) {
+  if (!state.catalog_epoch) {
     throw new SeasonMediaError("Publish the current workspace before attaching this file.");
   }
+  if (revision !== state.workspace_revision) throw workspaceAdvancedError();
   const workspace = await readMediaWorkspace(env, access.teamId, revision);
   const signal = sig.startsWith("signals/");
   const owners = workspaceRecords(workspace, signal ? "signals" : "playbook").filter((item) =>
@@ -112,7 +120,7 @@ export async function authorizeSeasonMediaWrite(request, env, access, sig) {
   return { teamId: access.teamId, seasonId: expectedSeason, workspaceRevision: revision, catalogEpoch: state.catalog_epoch };
 }
 
-export async function assertSeasonMediaWriteCurrent(env, context, { mediaId, diagramVersion, clipRevision } = {}) {
+export async function assertSeasonMediaWriteCurrent(env, context, { mediaId, diagramVersion, clipRevision, allowWorkspaceAdvance = false } = {}) {
   const row = await env.DB.prepare(`
     SELECT
       (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL) AS season_id,
@@ -123,12 +131,12 @@ export async function assertSeasonMediaWriteCurrent(env, context, { mediaId, dia
       (SELECT revision FROM team_clip_manifest_current WHERE team_id = ? AND sig = ?) AS clip_revision
   `).bind(context.teamId, context.teamId, context.teamId, context.teamId, mediaId || "",
     context.teamId, mediaId || "").first();
-  if (!row || row.season_id !== context.seasonId ||
-      row.workspace_revision !== context.workspaceRevision || row.catalog_epoch !== context.catalogEpoch ||
+  if (!row || row.season_id !== context.seasonId || row.catalog_epoch !== context.catalogEpoch ||
       (diagramVersion !== undefined && row.diagram_version !== diagramVersion) ||
       (clipRevision !== undefined && row.clip_revision !== clipRevision)) {
     throw new SeasonMediaError("The workspace or media changed while saving. Keep the original file and review the current season.");
   }
+  if (!allowWorkspaceAdvance && row.workspace_revision !== context.workspaceRevision) throw workspaceAdvancedError();
 }
 
 export async function readSeasonClipManifest(env, teamId, sig, state) {
@@ -207,6 +215,8 @@ export async function commitSeasonClipManifest(env, context, sig, entries, expec
     throw new SeasonMediaError("The video save could not be confirmed. Keep the original file.", 503);
   }
   if (!result.meta.changes) {
+    // Distinguish a routine team publish (retryable) from a real change.
+    await assertSeasonMediaWriteCurrent(env, context, { mediaId: sig, clipRevision: expectedRevision });
     throw new SeasonMediaError("The workspace or video changed before saving. Keep the original file and review it.");
   }
   return revision;

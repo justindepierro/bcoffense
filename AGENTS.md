@@ -784,6 +784,9 @@ Rules:
   foreground, each team publish, and every minute. One file's failure must not
   stop the queue; only offline or HTTP 429 ends a flush early. A review hold
   makes media wait (`checkWorkspaceJournal` returns `"held"`), never blocks it.
+  When another publish lands mid-upload the server answers 409
+  `BC_MEDIA_WORKSPACE_ADVANCED`; clients retry it (never hold the file), and
+  the upload guard drains pending publishes in a few rounds before uploading.
 - Season auto-publishes use a three-way check: when the team head moved past
   this device's base, `GET /workspace/revision?revision=<base>` supplies the
   base and pending edits merge if no pending area changed remotely; same-area

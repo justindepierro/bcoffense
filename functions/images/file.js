@@ -26,10 +26,12 @@ function readSig(request) {
 
 function validSig(sig) { return Boolean(sig) && sig.length <= MAX_SIG_LENGTH; }
 
-async function checkLegacyDiagramWrite(context, teamId, sig, expectedVersion, seasonContext = null) {
+async function checkLegacyDiagramWrite(context, teamId, sig, expectedVersion, seasonContext = null, opts = {}) {
   try {
     if (seasonContext) {
-      await assertSeasonMediaWriteCurrent(context.env, seasonContext, { mediaId: sig, diagramVersion: expectedVersion });
+      await assertSeasonMediaWriteCurrent(context.env, seasonContext, {
+        mediaId: sig, diagramVersion: expectedVersion, allowWorkspaceAdvance: opts.alreadyPublished === true,
+      });
       return null;
     }
     const state = await readLegacyDiagramWriteState(context.env, teamId, sig);
@@ -134,7 +136,7 @@ async function putImage(context) {
   if (matchingExisting) {
     const availability = await imageManifestAvailability(bucket, existing.manifest);
     if (availability === true) {
-      const blocked = await checkLegacyDiagramWrite(context, access.teamId, sig, existing.manifest.version, seasonContext);
+      const blocked = await checkLegacyDiagramWrite(context, access.teamId, sig, existing.manifest.version, seasonContext, { alreadyPublished: true });
       if (blocked) return blocked;
       return authJson(publicImageManifest(sig, existing.manifest, {
         idempotent: true,
@@ -176,7 +178,7 @@ async function putImage(context) {
           error: "Diagram restore could not be verified yet. Retry safely from a device with the original diagram.",
         }, { status: 502 });
       }
-      const blocked = await checkLegacyDiagramWrite(context, access.teamId, sig, existing.manifest.version, seasonContext);
+      const blocked = await checkLegacyDiagramWrite(context, access.teamId, sig, existing.manifest.version, seasonContext, { alreadyPublished: true });
       if (blocked) return blocked;
       return authJson(publicImageManifest(sig, existing.manifest, {
         idempotent: true,

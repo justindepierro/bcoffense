@@ -46,6 +46,8 @@
   const TEAM_FOREGROUND_REFRESH_INTERVAL_MS = 3 * 60 * 1000;
   // Lets the publishing writer release its tab lock before the catch-up read.
   const TEAM_MERGE_LOCAL_REFRESH_DELAY_MS = 2500;
+  const MEDIA_GUARD_PUBLISH_ROUNDS = 4;
+  const MEDIA_GUARD_PUBLISH_ROUND_DELAY_MS = 500;
   // A player can keep the installed app open during practice. Revalidate the
   // small ETag-backed release more often than the staff workspace so a coach
   // save becomes visible without teaching players to refresh or reopen.
@@ -5984,9 +5986,17 @@
     await check();
     const headers = { "X-BC-Expected-Team": context.teamId };
     if (origin?.seasonId && options.target) {
-      await flushCloudAutoPush();
-      await check();
-      const pending = await waitForPendingWorkspaceSyncLedger(context.teamId);
+      // Attaching a diagram is itself an edit, so a new journal generation is
+      // often queued while the previous publish is still running. Drain it in
+      // a few rounds instead of failing the upload on the first leftover.
+      let pending = null;
+      for (let round = 0; round < MEDIA_GUARD_PUBLISH_ROUNDS; round += 1) {
+        await flushCloudAutoPush();
+        await check();
+        pending = await waitForPendingWorkspaceSyncLedger(context.teamId);
+        if (!pending) break;
+        await new Promise((resolve) => setTimeout(resolve, MEDIA_GUARD_PUBLISH_ROUND_DELAY_MS));
+      }
       if (pending) {
         const error = new Error("The play or signal is saved on this device. Its workspace must finish publishing before media can upload.");
         error.code = "BC_MEDIA_JOURNAL_UNAVAILABLE";

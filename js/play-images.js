@@ -922,7 +922,19 @@
 
   function _isRetryableUploadFailure(result) {
     const status = Number(result?.status || 0);
-    return !status || status === 408 || status === 425 || status === 429 || status >= 500;
+    return result?.code === "BC_MEDIA_WORKSPACE_ADVANCED"
+      || !status || status === 408 || status === 425 || status === 429 || status >= 500;
+  }
+
+  // Another publish landed between this device's check and the server's.
+  // Nothing is wrong with the file, so try again against the new team head.
+  async function _putRemoteImageCurrent(identityKey, blob, options = {}) {
+    let result = await _putRemoteImage(identityKey, blob, options);
+    for (let retry = 0; retry < 2 && result?.code === "BC_MEDIA_WORKSPACE_ADVANCED"; retry += 1) {
+      options.assertWriterReady?.();
+      result = await _putRemoteImage(identityKey, blob, options);
+    }
+    return result;
   }
 
   function _readDiagramUploadQueue() {
@@ -1133,12 +1145,17 @@
           }
           const playerBlob = await _playerPublishBlob(job.blob);
           assertReady();
-          const result = await _putRemoteImage(job.target, playerBlob, { originEvidence: job.originEvidence, assertWriterReady: assertReady });
+          const result = await _putRemoteImageCurrent(job.target, playerBlob, { originEvidence: job.originEvidence, assertWriterReady: assertReady });
           assertReady();
           if (!result.ok) {
             const blocked = !_isRetryableUploadFailure(result);
+            // Waiting on a team publish (or a publish that just landed) is not
+            // a fault with this file: retry within seconds, not minutes.
+            const waitingOnTeam = result.code === "BC_MEDIA_JOURNAL_UNAVAILABLE"
+              || result.code === "BC_MEDIA_WORKSPACE_ADVANCED";
             const retried = await window.mediaUploadOutbox.markRetry(job.id, result.error || "Cloud upload failed.", {
               terminal: blocked, generation: String(job.generation || ""), status: result.status,
+              ...(waitingOnTeam ? { delayMs: 1000, countAttempt: false } : {}),
             });
             assertReady();
             if (!retried) continue;
@@ -1151,8 +1168,10 @@
             }
             // Only a lost connection or a rate limit affects every queued file.
             // Any other failure backs off this diagram alone, never the rest.
+            // A pending team publish holds every file the same way; the next
+            // finished publish restarts the queue.
             const status = Number(result.status || 0);
-            if (!blocked && (!status || status === 429)) break;
+            if (!blocked && (!status || status === 429 || result.code === "BC_MEDIA_JOURNAL_UNAVAILABLE")) break;
             continue;
           }
           const afterUpload = await window.mediaUploadOutbox.checkLocalRetryOrigin(job.originEvidence);
@@ -1212,7 +1231,7 @@
       try {
         const playerBlob = await _playerPublishBlob(blob);
         assertReady();
-        const result = await _putRemoteImage(entry.identityKey, playerBlob, { originEvidence: entry.originEvidence, assertWriterReady: assertReady });
+        const result = await _putRemoteImageCurrent(entry.identityKey, playerBlob, { originEvidence: entry.originEvidence, assertWriterReady: assertReady });
         assertReady();
         if (!result.ok) {
           if (_isRetryableUploadFailure(result)) throw new Error(result.error || "Cloud upload failed.");
@@ -1704,7 +1723,7 @@
       );
       playerBlob = await _playerPublishBlob(blob);
       assertReady();
-      result = await _putRemoteImage(identityKey, playerBlob, { originEvidence, assertWriterReady: assertReady });
+      result = await _putRemoteImageCurrent(identityKey, playerBlob, { originEvidence, assertWriterReady: assertReady });
       assertReady();
     } catch (err) {
       assertReady();

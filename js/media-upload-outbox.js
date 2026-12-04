@@ -11,6 +11,7 @@
   const MAX_RETRY_DELAY_MS = 5 * 60 * 1000;
   const STUCK_UPLOAD_MS = 15 * 60 * 1000;
   const MAX_AUTOMATIC_ATTEMPTS = 8;
+  const MEDIA_RETRY_AFTER_PUBLISH_MS = 1500;
   let dbPromise = null;
   let pendingCount = 0;
   const deferredReceipts = new Map();
@@ -398,7 +399,7 @@
   async function _markRetry(id, error, opts, assertReady) {
     const result = await _updateJob(id, opts.generation, (job) => {
       if (!["queued", "blocked"].includes(job.state)) return null;
-      const attempts = Math.max(0, Number(job.attempts || 0)) + 1;
+      const attempts = Math.max(0, Number(job.attempts || 0)) + (opts.countAttempt === false ? 0 : 1);
       const delay = Math.min(MAX_RETRY_DELAY_MS, Math.max(0, Number(opts.delayMs || (1000 * (2 ** Math.min(attempts, 8))))));
       return {
         ...job,
@@ -726,8 +727,13 @@
   // event, or on a tap, so a phone that stayed open never drained its queue.
   // Retry whenever work is due and the app is visible with a staff session.
   let mediaRetryInFlight = null;
+  let mediaRetryAgain = false;
   function retryDueMediaUploads() {
-    if (mediaRetryInFlight) return mediaRetryInFlight;
+    if (mediaRetryInFlight) {
+      // A publish finished mid-pass; run once more so it is not missed.
+      mediaRetryAgain = true;
+      return mediaRetryInFlight;
+    }
     if (document.visibilityState === "hidden" || navigator.onLine === false) return null;
     const user = window.getCurrentAuthUser?.();
     if (!user || !["admin", "coach"].includes(user.role)) return null;
@@ -753,6 +759,10 @@
       console.warn("Queued media retry could not start:", error);
     }).finally(() => {
       mediaRetryInFlight = null;
+      if (mediaRetryAgain) {
+        mediaRetryAgain = false;
+        setTimeout(retryDueMediaUploads, MEDIA_RETRY_AFTER_PUBLISH_MS);
+      }
     });
     return mediaRetryInFlight;
   }
@@ -760,7 +770,10 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") retryDueMediaUploads();
   });
-  document.addEventListener("bc-team-workspace-published", () => { retryDueMediaUploads(); });
+  // Uploads waiting on a publish are due about a second after it lands.
+  document.addEventListener("bc-team-workspace-published", () => {
+    setTimeout(retryDueMediaUploads, MEDIA_RETRY_AFTER_PUBLISH_MS);
+  });
   window.addEventListener("DOMContentLoaded", () => {
     window.whenAuthReady?.().then(() => retryDueMediaUploads()).catch(() => { /* sign-in retries later */ });
   }, { once: true });

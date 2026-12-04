@@ -170,6 +170,37 @@ const uploadedDiagram = await diagram.json();
 const diagramReplay = await uploadDiagram({ env, request: request("/images/file?sig=play:new", "PUT", png, { "Content-Type": "image/png" }) });
 assert.equal(diagramReplay.status, 200, await diagramReplay.clone().text());
 assert.equal((await diagramReplay.json()).idempotent, true);
+{
+  // Another coach publishes while this device uploads. The client must be
+  // told to retry (not hold the file), and an already-published file stays OK.
+  const advancedWorkspace = { ...workspace, gameWeek: JSON.stringify({ week: 2 }) };
+  const advanced = await commitWorkspaceAndPlayerRelease(env, CLIPS, {
+    teamId: "team", expectedWorkspaceRevision: saved.workspace.revision,
+    seasonWrite: { expectedSeasonId: transition.nextSeasonId, expectedPlayerReleaseRevision: saved.playerRelease.revision },
+    workspacePayload: JSON.stringify(advancedWorkspace),
+    playerReleasePayload: serializePlayerRelease(await buildPlayerRelease(advancedWorkspace, { teamId: "team" })).text,
+  });
+  assert.equal(advanced.committed, true);
+  const otherPng = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 2]);
+  const staleHead = await uploadDiagram({ env, request: request("/images/file?sig=play:new", "PUT", otherPng, { "Content-Type": "image/png" }) });
+  assert.equal(staleHead.status, 409);
+  assert.equal((await staleHead.json()).code, "BC_MEDIA_WORKSPACE_ADVANCED", "a newer team publish is a retryable wait, not a conflict");
+  const replayAfterPublish = await uploadDiagram({ env, request: request("/images/file?sig=play:new", "PUT", png, { "Content-Type": "image/png" }) });
+  assert.equal((await replayAfterPublish.json()).code, "BC_MEDIA_WORKSPACE_ADVANCED", "a stale re-send is retried, never held");
+  const retried = await uploadDiagram({ env, request: request("/images/file?sig=play:new", "PUT", otherPng, {
+    "Content-Type": "image/png", "X-BC-Expected-Workspace-Revision": advanced.workspace.revision,
+  }) });
+  assert.equal(retried.status, 200, "retrying against the new head saves the file");
+  uploadedDiagram.version = (await retried.json()).version;
+  const wrongSeason = await uploadDiagram({ env, request: request("/images/file?sig=play:new", "PUT", otherPng, {
+    "Content-Type": "image/png", "X-BC-Expected-Workspace-Season": encodeURIComponent(JSON.stringify("another-season")),
+  }) });
+  assert.equal(wrongSeason.status, 409);
+  assert.notEqual((await wrongSeason.json()).code, "BC_MEDIA_WORKSPACE_ADVANCED", "a real season change still needs review");
+  headers["X-BC-Expected-Workspace-Revision"] = advanced.workspace.revision;
+  saved.workspace = advanced.workspace;
+  saved.playerRelease = advanced.playerRelease;
+}
 assert.equal((await deleteDiagram({ env, request: request("/images/file?sig=play:new", "DELETE", null, {
   "X-BC-Expected-Version": uploadedDiagram.version,
 }) })).status, 200);

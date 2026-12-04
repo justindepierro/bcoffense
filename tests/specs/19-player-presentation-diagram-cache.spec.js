@@ -480,4 +480,64 @@ test.describe("Player Presentation diagram cache", () => {
     expect(states[0]).toBe("blocked");
     expect(states[1]).not.toBe("blocked");
   });
+
+  test("a publish that lands mid-upload retries instead of holding the queue", async ({ page, browserName }) => {
+    test.skip(browserName === "webkit" && process.env.BCOFFENSE_E2E_LOCAL === "1", "Playwright WebKit cannot persist the Blob in this environment.");
+    const puts = [];
+    await login(page, { role: "admin", username: "admin", password: "password" });
+    await page.waitForFunction(() => Boolean(window.playImages && window.mediaUploadOutbox));
+    await dismissFirstUse(page);
+
+    await page.route("**/images/file**", async (route) => {
+      if (route.request().method() !== "PUT") {
+        await route.continue();
+        return;
+      }
+      puts.push(new URL(route.request().url()).searchParams.get("sig"));
+      // The first try of every file races a team publish.
+      const attemptsForFile = puts.filter((sig) => sig === puts.at(-1)).length;
+      if (attemptsForFile === 1) {
+        await route.fulfill({
+          status: 409, contentType: "application/json",
+          body: JSON.stringify({ ok: false, code: "BC_MEDIA_WORKSPACE_ADVANCED", error: "The team workspace was just updated." }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({ ok: true, published: true, version: "v1", size: 68, contentType: "image/png" }),
+      });
+    });
+
+    const jobIds = await page.evaluate(async () => {
+      const user = window.getCurrentAuthUser();
+      window.getCurrentAuthUser = () => ({ ...user, teamId: "queue-team" });
+      const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+      storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
+        ...settings,
+        workspaceTeamId: "queue-team",
+        workspaceSeasonOrigin: { teamId: "queue-team", seasonId: null },
+      }, { skipCloudAutoPush: true });
+      const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lWQAAAAASUVORK5CYII="), (char) => char.charCodeAt(0));
+      const ids = [];
+      for (const target of ["play:race-a", "play:race-b", "play:race-c"]) {
+        const job = await window.mediaUploadOutbox.enqueue({
+          kind: "diagram", target, blob: new Blob([bytes], { type: "image/png" }),
+          originEvidence: { teamId: "queue-team", seasonId: null },
+        });
+        ids.push(job.id);
+      }
+      return ids;
+    });
+
+    await page.evaluate(() => window.playImages.flushQueuedDiagramUploads());
+
+    const states = await page.evaluate(async (ids) => {
+      const out = [];
+      for (const id of ids) out.push((await window.mediaUploadOutbox.get(id)).state);
+      return out;
+    }, jobIds);
+    expect(states).toEqual(["completed", "completed", "completed"]);
+    expect(puts).toHaveLength(6);
+  });
 });

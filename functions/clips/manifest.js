@@ -401,8 +401,9 @@ async function runClipMutation(context, access, operation, run) {
       try {
         const response = await run(lease);
         if (response.ok) {
+          // The video is already committed; a later team publish is harmless.
           await assertSeasonMediaWriteCurrent(env, seasonContext, {
-            mediaId: sig, clipRevision: lease.expectedClipRevision,
+            mediaId: sig, clipRevision: lease.expectedClipRevision, allowWorkspaceAdvance: true,
           });
         }
         return response;
