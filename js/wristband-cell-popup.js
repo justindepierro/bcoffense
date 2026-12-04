@@ -445,7 +445,12 @@ function syncCellPopupForSelection(cardIdx, cellIdx, play, custom = {}) {
   if (mergeBtn) {
     const isAnchor = getWristbandCardAnchorSet(cardIdx).has(cellIdx);
     mergeBtn.classList.toggle("hidden", wbPlayerCardMode);
-    mergeBtn.textContent = isAnchor ? "Unmerge cells" : "Merge with next cell";
+    const hasCan = Boolean(play?.canPlayId);
+    mergeBtn.textContent = isAnchor
+      ? "Unmerge cells"
+      : hasCan
+        ? "Merge Can into next cell"
+        : "Merge with next cell";
   }
 
   document.getElementById("cellPopupTitle").textContent = hasPlay
@@ -464,12 +469,22 @@ function syncCellPopupForSelection(cardIdx, cellIdx, play, custom = {}) {
   renderWbWordControls();
 }
 
-function toggleCellPopupMerge() {
+async function toggleCellPopupMerge() {
   if (!currentEditingCell) return;
   const { cardIdx, cellIdx } = currentEditingCell;
   const wasAnchor = getWristbandCardAnchorSet(cardIdx).has(cellIdx);
-  if (wasAnchor) unmergeWristbandCell(cardIdx, cellIdx);
-  else mergeWristbandCell(cardIdx, cellIdx);
+  if (wasAnchor) {
+    unmergeWristbandCell(cardIdx, cellIdx);
+  } else {
+    if (wristbandMergeClearsNeighbor(cardIdx, cellIdx)) {
+      const confirmed = await showConfirm(
+        "The play in the cell to the right will be removed so the Can call can span both cells.",
+        { title: "Merge Can cell", confirmText: "Merge", danger: true },
+      );
+      if (!confirmed) return;
+    }
+    mergeWristbandCell(cardIdx, cellIdx);
+  }
   if (getWristbandCardAnchorSet(cardIdx).has(cellIdx) !== wasAnchor) closeCellPopup();
 }
 

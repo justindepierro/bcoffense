@@ -173,8 +173,16 @@ function getWristbandMergeBlockReason(cardIdx, cellIdx) {
   if (anchors.includes(cellIdx + 1) || anchors.includes(cellIdx - 1)) {
     return "Merges cannot chain. Unmerge the neighbor first.";
   }
-  if (card.data?.[cellIdx + 1]) return "Clear the cell to the right before merging.";
+  if (card.data?.[cellIdx + 1] && !card.data?.[cellIdx]?.canPlayId) {
+    return "Clear the cell to the right before merging.";
+  }
   return "";
+}
+
+// A Can call may absorb an occupied neighbor; that neighbor's play is cleared.
+function wristbandMergeClearsNeighbor(cardIdx, cellIdx) {
+  const card = wristbandCards[cardIdx];
+  return Boolean(card?.data?.[cellIdx + 1]) && Boolean(card?.data?.[cellIdx]?.canPlayId);
 }
 
 function mergeWristbandCell(cardIdx, cellIdx) {
@@ -184,9 +192,11 @@ function mergeWristbandCell(cardIdx, cellIdx) {
     return false;
   }
   const card = wristbandCards[cardIdx];
+  const clearsNeighbor = wristbandMergeClearsNeighbor(cardIdx, cellIdx);
   mutateWristbandState(
     () => {
       card.merges = normalizeWristbandMerges([...(card.merges || []), cellIdx], getWristbandColumnCount());
+      if (clearsNeighbor) card.data[cellIdx + 1] = null;
       delete cellCustomizations[getWbSelectedCellKey(cardIdx, cellIdx + 1)];
     },
     { renderPlays: true },
