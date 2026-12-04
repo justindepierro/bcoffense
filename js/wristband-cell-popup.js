@@ -441,6 +441,13 @@ function syncCellPopupForSelection(cardIdx, cellIdx, play, custom = {}) {
   const hasPlay = play !== null;
   const displayNum = getWristbandCellNumber(cardIdx, cellIdx);
 
+  const mergeBtn = document.getElementById("cellPopupMergeBtn");
+  if (mergeBtn) {
+    const isAnchor = getWristbandCardAnchorSet(cardIdx).has(cellIdx);
+    mergeBtn.classList.toggle("hidden", wbPlayerCardMode);
+    mergeBtn.textContent = isAnchor ? "Unmerge cells" : "Merge with next cell";
+  }
+
   document.getElementById("cellPopupTitle").textContent = hasPlay
     ? `📝 Edit Cell #${displayNum}`
     : `➕ Add Play to Cell #${displayNum}`;
@@ -455,6 +462,15 @@ function syncCellPopupForSelection(cardIdx, cellIdx, play, custom = {}) {
   }
   renderWbComponentVowelControls();
   renderWbWordControls();
+}
+
+function toggleCellPopupMerge() {
+  if (!currentEditingCell) return;
+  const { cardIdx, cellIdx } = currentEditingCell;
+  const wasAnchor = getWristbandCardAnchorSet(cardIdx).has(cellIdx);
+  if (wasAnchor) unmergeWristbandCell(cardIdx, cellIdx);
+  else mergeWristbandCell(cardIdx, cellIdx);
+  if (getWristbandCardAnchorSet(cardIdx).has(cellIdx) !== wasAnchor) closeCellPopup();
 }
 
 function openCellPopup(cardIdx, cellIdx, event) {

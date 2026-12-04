@@ -47,11 +47,67 @@ function normalizeWristbandNumberStyle(value) {
   return value === "letters" ? "letters" : "continuous";
 }
 
+// A merge anchor at column c absorbs column c+1 of the same row. Anchors are
+// stored per card as cell indexes in card.merges. Invalid or chained anchors
+// are dropped so a stale record can never hide a cell that holds a play.
+function normalizeWristbandMerges(anchors, columns) {
+  const cols = normalizeWristbandColumns(columns);
+  const sorted = [...new Set((Array.isArray(anchors) ? anchors : []).map(Number))]
+    .filter((idx) => Number.isInteger(idx) && idx >= 0)
+    .sort((a, b) => a - b);
+  const kept = [];
+  sorted.forEach((idx) => {
+    if (idx % cols + 1 >= cols) return;
+    if (kept.length && kept[kept.length - 1] === idx - 1) return;
+    kept.push(idx);
+  });
+  return kept;
+}
+
+function getWristbandAbsorbedSet(merges, columns) {
+  return new Set(normalizeWristbandMerges(merges, columns).map((idx) => idx + 1));
+}
+
+// Numbers follow visible cells only: an absorbed cell has no number of its
+// own, so later cells shift down by one for each merge before them.
+function getWristbandMergedCellNumber(cards, cardIdx, cellIdx, cellsPerCard, opts = {}) {
+  const columns = opts.columns;
+  const cardList = Array.isArray(cards) ? cards : [];
+  const mergesOn = !opts.player;
+  const absorbedIn = (k) => (mergesOn ? getWristbandAbsorbedSet(cardList[k]?.merges, columns).size : 0);
+  const absorbedSet = mergesOn ? getWristbandAbsorbedSet(cardList[cardIdx]?.merges, columns) : new Set();
+  let absorbedBefore = 0;
+  absorbedSet.forEach((idx) => { if (idx < cellIdx) absorbedBefore += 1; });
+  const visibleIdx = cellIdx - absorbedBefore;
+  if (opts.style === "letters") {
+    return formatWristbandCellNumber(cardIdx, visibleIdx, cellsPerCard, {
+      style: opts.style,
+      cardCount: opts.cardCount,
+    });
+  }
+  let priorVisible = 0;
+  for (let k = 0; k < cardIdx; k += 1) priorVisible += cellsPerCard - absorbedIn(k);
+  return priorVisible + visibleIdx + WRISTBAND_OFFSET;
+}
+
 function getWristbandCellNumber(cardIdx, cellIdx, cellsPerCard = getActiveWristbandCellCount()) {
-  return formatWristbandCellNumber(cardIdx, cellIdx, cellsPerCard, {
+  return getWristbandMergedCellNumber(wristbandCards, cardIdx, cellIdx, cellsPerCard, {
     style: wbNumberStyle,
     cardCount: wristbandCards.length,
+    columns: getWristbandColumnCount(),
+    player: wbPlayerCardMode,
   });
+}
+
+// Absorbed cells (the right half of a merge) are not rendered or numbered.
+function getWristbandCardAbsorbedSet(cardIdx) {
+  if (wbPlayerCardMode) return new Set();
+  return getWristbandAbsorbedSet(wristbandCards[cardIdx]?.merges, getWristbandColumnCount());
+}
+
+function getWristbandCardAnchorSet(cardIdx) {
+  if (wbPlayerCardMode) return new Set();
+  return new Set(normalizeWristbandMerges(wristbandCards[cardIdx]?.merges, getWristbandColumnCount()));
 }
 
 function getWristbandColumnCount() {
@@ -1970,9 +2026,12 @@ function getWristbandRecordColumns(record) {
 }
 
 function getWristbandRecordCellNumber(record, cardIdx, cellIdx, cellsPerCard = getWristbandRecordCellCount(record)) {
-  return formatWristbandCellNumber(cardIdx, cellIdx, cellsPerCard, {
+  const cards = Array.isArray(record?.cards) ? record.cards : [];
+  return getWristbandMergedCellNumber(cards, cardIdx, cellIdx, cellsPerCard, {
     style: normalizeWristbandNumberStyle(record?.numberStyle),
-    cardCount: Array.isArray(record?.cards) ? record.cards.length : 0,
+    cardCount: cards.length,
+    columns: getWristbandRecordColumns(record),
+    player: record?.wristbandType === "player",
   });
 }
 

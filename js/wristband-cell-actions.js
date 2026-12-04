@@ -159,6 +159,57 @@ function clearWristbandCell(cardIdx, cellIdx) {
   );
 }
 
+// Merges join a cell with the empty cell to its right in the same row, so one
+// long call takes both slots. Only the anchor (left cell) stores the merge.
+function getWristbandMergeBlockReason(cardIdx, cellIdx) {
+  if (wbPlayerCardMode) return "Merging is only for classic wristbands.";
+  const card = wristbandCards[cardIdx];
+  if (!card) return "Choose a card first.";
+  const columns = getWristbandColumnCount();
+  const anchors = normalizeWristbandMerges(card.merges, columns);
+  const absorbed = getWristbandAbsorbedSet(anchors, columns);
+  if (absorbed.has(cellIdx)) return "This cell is already part of a merge.";
+  if (cellIdx % columns + 1 >= columns) return "No cell to the right to merge with.";
+  if (anchors.includes(cellIdx + 1) || anchors.includes(cellIdx - 1)) {
+    return "Merges cannot chain. Unmerge the neighbor first.";
+  }
+  if (card.data?.[cellIdx + 1]) return "Clear the cell to the right before merging.";
+  return "";
+}
+
+function mergeWristbandCell(cardIdx, cellIdx) {
+  const reason = getWristbandMergeBlockReason(cardIdx, cellIdx);
+  if (reason) {
+    showToast(reason, { type: "warning" });
+    return false;
+  }
+  const card = wristbandCards[cardIdx];
+  mutateWristbandState(
+    () => {
+      card.merges = normalizeWristbandMerges([...(card.merges || []), cellIdx], getWristbandColumnCount());
+      delete cellCustomizations[getWbSelectedCellKey(cardIdx, cellIdx + 1)];
+    },
+    { renderPlays: true },
+  );
+  markWristbandDirty();
+  scheduleWristbandAutosave();
+  return true;
+}
+
+function unmergeWristbandCell(cardIdx, cellIdx) {
+  const card = wristbandCards[cardIdx];
+  if (!card || !normalizeWristbandMerges(card.merges, getWristbandColumnCount()).includes(cellIdx)) return false;
+  mutateWristbandState(
+    () => {
+      card.merges = normalizeWristbandMerges(card.merges, getWristbandColumnCount()).filter((idx) => idx !== cellIdx);
+    },
+    { renderPlays: true },
+  );
+  markWristbandDirty();
+  scheduleWristbandAutosave();
+  return true;
+}
+
 function updateWbBatchBar() {
   const bar = document.getElementById("wbBatchBar");
   const countEl = document.getElementById("wbBatchCount");

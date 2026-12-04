@@ -217,12 +217,13 @@ async function smartFillBySituation() {
 
   saveWristbandState();
   let fillIdx = 0;
+  const absorbedCells = getWristbandCardAbsorbedSet(currentCardIndex);
   for (
     let cellIdx = 0;
     cellIdx < cellsPerCard && fillIdx < filtered.length;
     cellIdx++
   ) {
-    if (wristbandCards[currentCardIndex].data[cellIdx] === null) {
+    if (wristbandCards[currentCardIndex].data[cellIdx] === null && !absorbedCells.has(cellIdx)) {
       wristbandCards[currentCardIndex].data[cellIdx] = filtered[fillIdx];
       fillIdx++;
     }

@@ -416,9 +416,10 @@ function _addPlayToNextEmpty(playIndex) {
   if (!play) return;
 
   const cardData = getCurrentCardData();
+  const absorbed = getWristbandCardAbsorbedSet(currentCardIndex);
   const emptyIdx = cardData
     .slice(0, getActiveWristbandCellCount())
-    .findIndex((cell) => cell === null);
+    .findIndex((cell, idx) => cell === null && !absorbed.has(idx));
 
   if (emptyIdx === -1) {
     showToast("⚠️ No empty cells! Clear some or switch to another card", {
@@ -647,8 +648,9 @@ async function addSelectedWbLibraryPlays() {
   const capacity = getActiveWristbandCellCount();
   const card = wristbandCards[currentCardIndex];
   if (!card) return;
+  const absorbed = getWristbandCardAbsorbedSet(currentCardIndex);
   const emptySlots = (card.data || []).slice(0, capacity)
-    .map((cell, slot) => (cell === null ? slot : -1)).filter((slot) => slot !== -1);
+    .map((cell, slot) => (cell === null && !absorbed.has(slot) ? slot : -1)).filter((slot) => slot !== -1);
   let continueOnNewCards = false;
   if (chosen.length > emptySlots.length) {
     const spare = MAX_CARDS - wristbandCards.length;

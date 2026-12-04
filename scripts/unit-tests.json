@@ -93,5 +93,6 @@
   "tests/telemetry-endpoint-contract.test.mjs",
   "tests/release-gate-parallel-contract.test.mjs",
   "tests/play-relations-contract.test.mjs",
-  "tests/legacy-play-responsibility-migration.test.mjs"
+  "tests/legacy-play-responsibility-migration.test.mjs",
+  "tests/wristband-cell-merge.test.mjs"
 ]
