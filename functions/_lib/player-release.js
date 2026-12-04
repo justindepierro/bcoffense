@@ -74,6 +74,8 @@ const PLAY_FIELDS = [
   "respNotes",
   "playerNotes",
   "respQ",
+  "respF",
+  "respRB",
   "respT",
   "respH",
   "respZ",
@@ -95,7 +97,7 @@ const PLAYER_VARIANT_OVERRIDE_FIELDS = [
   "basePlay", "oneWord", "playerNotes",
 ];
 const PLAYER_VARIANT_RULE_FIELDS = [
-  "respQ", "respT", "respH", "respZ", "respX", "respY",
+  "respQ", "respF", "respRB", "respT", "respH", "respZ", "respX", "respY",
   "respLT", "respLG", "respC", "respRG", "respRT", "respNotes",
 ];
 

@@ -20,7 +20,7 @@ function overlaps(first, second) {
 
 async function seedPlayerWristbandReset(page) {
   await page.evaluate(() => {
-    const basePosition = "respQ";
+    const basePosition = "respQB";
     const alternatePosition = PLAYER_WRISTBAND_POSITIONS.find(
       (position) => position.key !== basePosition,
     )?.key;
@@ -34,7 +34,7 @@ async function seedPlayerWristbandReset(page) {
       formation: "Trips",
       play: "Touch Reset Buck",
       basePlay: "Buck",
-      respQ: "Base Q assignment",
+      respQB: "Base Q assignment",
       [alternatePosition]: "Alternate assignment",
     };
     wristbandCards = [{ id: "touch-reset-card", name: "Touch Reset", data: cardData }];
@@ -146,18 +146,23 @@ test.describe("Player Wristband and Period Manager touch controls", () => {
 
     const resetCell = page.locator("#wristbandGrid .pc-assignment-cell--has-reset").first();
     const ruleSelect = resetCell.locator(".pc-rule-select");
-    await ruleSelect.selectOption("respT");
-    await expect.poll(() => page.evaluate(() => cellCustomizations["0-0"]?.playerRuleSources?.respQ || "")).toBe("respT");
+    const ruleBase = await ruleSelect.getAttribute("data-base-position");
+    const ruleCell = `${await ruleSelect.getAttribute("data-card")}-${await ruleSelect.getAttribute("data-cell")}`;
+    const ruleSource = await ruleSelect
+      .locator("option")
+      .evaluateAll((options, base) => options.map((o) => o.value).find((v) => v && v !== base), ruleBase);
+    await ruleSelect.selectOption(ruleSource);
+    await expect.poll(() => page.evaluate(([cell, base]) => cellCustomizations[cell]?.playerRuleSources?.[base] || "", [ruleCell, ruleBase])).toBe(ruleSource);
     const assignmentInput = page.locator("#wristbandGrid .pc-assignment-cell--has-reset .pc-resp-input").first();
     await assignmentInput.fill("Touch-safe assignment");
     await assignmentInput.press("Tab");
-    await expect.poll(() => page.evaluate(() => cellCustomizations["0-0"]?.playerAssignmentOverrides?.respQ || "")).toBe("Touch-safe assignment");
+    await expect.poll(() => page.evaluate(([cell, base]) => cellCustomizations[cell]?.playerAssignmentOverrides?.[base] || "", [ruleCell, ruleBase])).toBe("Touch-safe assignment");
     await page.locator("#wristbandGrid .pc-resp-reset").first().click();
     await expect(page.locator("#wristbandGrid .pc-resp-reset")).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => ({
-      source: cellCustomizations["0-0"]?.playerRuleSources?.respQ || "",
-      assignment: cellCustomizations["0-0"]?.playerAssignmentOverrides?.respQ || "",
-    }))).toEqual({ source: "", assignment: "" });
+    await expect.poll(() => page.evaluate(([cell, base]) => ({
+      source: cellCustomizations[cell]?.playerRuleSources?.[base] || "",
+      assignment: cellCustomizations[cell]?.playerAssignmentOverrides?.[base] || "",
+    }), [ruleCell, ruleBase])).toEqual({ source: "", assignment: "" });
 
     await goToTab(page, "script");
     await seedScriptPeriods(page);

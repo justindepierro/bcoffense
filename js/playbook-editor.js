@@ -15,8 +15,11 @@ const RESP_POSITIONS = TEAM_ROSTER_POSITION_OPTIONS.map((option) => ({
   key: `resp${option.value}`,
   label: option.value,
 }));
-// Pre-roster T responsibilities. Shown only when a play already has text in them.
-const LEGACY_RESP_POSITIONS = [{ key: "respT", label: "T" }];
+// Retired position columns. Shown only when a play already has text in them.
+const LEGACY_RESP_POSITIONS = [
+  { key: "respT", label: "T" },
+  { key: "respRB", label: "RB" },
+];
 // A rule template deliberately excludes the play call, media, and lineup
 // assignments.  A coach can borrow the teaching from a similar play without
 // accidentally changing either play's identity or the source play itself.

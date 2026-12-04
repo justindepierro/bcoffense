@@ -150,6 +150,19 @@ function startClassicWristband(columns) {
   }
 }
 
+function renderPlayerCardPosSelect() {
+  const posSelect = document.getElementById("pcPosSelect");
+  if (!posSelect) return;
+  const previous = posSelect.value;
+  posSelect.innerHTML = PLAYER_WRISTBAND_POSITIONS.map(
+    (position) =>
+      `<option value="${escapeHtml(position.key)}">${escapeHtml(position.label)}</option>`,
+  ).join("");
+  posSelect.value = PLAYER_WRISTBAND_POSITION_KEYS.has(previous)
+    ? previous
+    : PLAYER_WRISTBAND_POSITIONS[0]?.key;
+}
+
 function startPlayerWristband(opts = {}) {
   if (typeof traceWristbandAction === "function") {
     traceWristbandAction("player start", { action: "startPlayerWristband" });
@@ -168,8 +181,9 @@ function startPlayerWristband(opts = {}) {
   wristbandType = "player";
   // Activate player wristband mode
   wbPlayerCardMode = true;
+  renderPlayerCardPosSelect();
   const posSelect = document.getElementById("pcPosSelect");
-  wbPlayerCardPos = posSelect ? posSelect.value || "respQ" : "respQ";
+  wbPlayerCardPos = posSelect ? posSelect.value || "respQB" : "respQB";
   syncWristbandLineCallOnlyControls("classic");
   syncWristbandModeSurface("player");
   renderCardTabs();
@@ -235,7 +249,7 @@ function closePlayerCardPrint() {
 
 function updatePlayerCardPreview() {
   const posSelect = document.getElementById("pcPosSelect");
-  if (posSelect) wbPlayerCardPos = posSelect.value || "respQ";
+  if (posSelect) wbPlayerCardPos = posSelect.value || "respQB";
   if (wbPlayerCardMode) renderPlayerCardGrid();
 }
 

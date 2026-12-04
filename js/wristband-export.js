@@ -777,7 +777,7 @@ function renderWristbandPrintPreview() {
     canvas.style.setProperty("--wristband-print-height", printProfile.height);
     canvas.dataset.wbPrintSize = printProfile.id;
     const previewCardIdx = cardIndexes[0];
-    const previewPositionKey = positionKeys[0] || wbPlayerCardPos || "respQ";
+    const previewPositionKey = positionKeys[0] || wbPlayerCardPos || "respQB";
     if (isPlayer && wristbandCards[previewCardIdx]) {
       canvas.innerHTML = _buildPlayerPrintCard(
         wristbandCards[previewCardIdx],
@@ -864,7 +864,7 @@ function _executePrintOnePlayerCard(cardIndexes, positionKey, printOpts = {}) {
     return;
   }
   const printProfile = _getWbPrintProfile(printOpts.printSize);
-  const posKey = positionKey || wbPlayerCardPos || "respQ";
+  const posKey = positionKey || wbPlayerCardPos || "respQB";
   const posLabel = _playerPositionLabel(posKey);
   const opts = getWristbandDisplayOptions();
 
@@ -905,7 +905,7 @@ function _executePrintThreePlayerCardCopies(cardIndexes, positionKey, printOpts 
   }
   const printProfile = _getWbPrintProfile(printOpts.printSize);
   const copyCount = Math.max(1, printProfile.copiesPerPage || 1);
-  const posKey = positionKey || wbPlayerCardPos || "respQ";
+  const posKey = positionKey || wbPlayerCardPos || "respQB";
   const posLabel = _playerPositionLabel(posKey);
   const opts = getWristbandDisplayOptions();
   const printContainer = document.getElementById("playerCardPrint");

@@ -492,6 +492,16 @@ body.display-mode-installed .pp-header {
   touch-action: manipulation;
 }
 
+/* On phones the coach score sits in the flow below the play instead of covering it. */
+body.play-presentation-mobile .pp-readiness-score-rail {
+  position: static;
+  right: auto;
+  bottom: auto;
+  max-width: none;
+  width: calc(100% - 16px);
+  margin: 10px auto 8px;
+}
+
 .pp-diagram-frame {
   position: relative;
   display: grid;
