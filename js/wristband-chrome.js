@@ -183,7 +183,7 @@ function startPlayerWristband(opts = {}) {
   wbPlayerCardMode = true;
   renderPlayerCardPosSelect();
   const posSelect = document.getElementById("pcPosSelect");
-  wbPlayerCardPos = posSelect ? posSelect.value || "respQB" : "respQB";
+  wbPlayerCardPos = posSelect ? posSelect.value || "respQ" : "respQ";
   syncWristbandLineCallOnlyControls("classic");
   syncWristbandModeSurface("player");
   renderCardTabs();
@@ -249,7 +249,7 @@ function closePlayerCardPrint() {
 
 function updatePlayerCardPreview() {
   const posSelect = document.getElementById("pcPosSelect");
-  if (posSelect) wbPlayerCardPos = posSelect.value || "respQB";
+  if (posSelect) wbPlayerCardPos = posSelect.value || "respQ";
   if (wbPlayerCardMode) renderPlayerCardGrid();
 }
 

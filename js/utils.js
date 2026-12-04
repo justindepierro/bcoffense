@@ -2218,10 +2218,10 @@ function playsHaveSameCompareKey(p1, p2, mode = "core", options = {}) {
  * @param {Object} p2 - Second play object
  * @returns {boolean} True if plays match
  */
-// Retired responsibility columns moved onto roster keys (Q -> QB, RB -> F).
+// Retired responsibility columns moved onto roster keys (QB -> Q, RB -> F).
 // Text is moved only when the roster column is empty; a differing conflict
 // keeps the legacy column so the coach can still see it.
-const LEGACY_PLAY_RESPONSIBILITY_KEYS = { respQ: "respQB", respRB: "respF" };
+const LEGACY_PLAY_RESPONSIBILITY_KEYS = { respQB: "respQ", respRB: "respF" };
 function migrateLegacyPlayResponsibilities(play) {
   if (!play || typeof play !== "object") return play;
   Object.entries(LEGACY_PLAY_RESPONSIBILITY_KEYS).forEach(([legacyKey, rosterKey]) => {

@@ -1451,14 +1451,14 @@ function _dashPlural(count, singular, plural = `${singular}s`) {
 }
 
 function _dashGetPlayerPracticePosition() {
-  let key = "respQB";
+  let key = "respQ";
   try {
     if (typeof _getCurrentQuizRosterPositionKeys === "function") {
       const rosterKeys = _getCurrentQuizRosterPositionKeys();
       key = rosterKeys.primary || rosterKeys.secondary || key;
     }
   } catch (_err) {
-    key = "respQB";
+    key = "respQ";
   }
   const position = typeof _getQuizPosition === "function"
     ? _getQuizPosition(key)

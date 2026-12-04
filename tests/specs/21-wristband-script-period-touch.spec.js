@@ -20,7 +20,7 @@ function overlaps(first, second) {
 
 async function seedPlayerWristbandReset(page) {
   await page.evaluate(() => {
-    const basePosition = "respQB";
+    const basePosition = "respQ";
     const alternatePosition = PLAYER_WRISTBAND_POSITIONS.find(
       (position) => position.key !== basePosition,
     )?.key;
@@ -34,7 +34,7 @@ async function seedPlayerWristbandReset(page) {
       formation: "Trips",
       play: "Touch Reset Buck",
       basePlay: "Buck",
-      respQB: "Base Q assignment",
+      respQ: "Base Q assignment",
       [alternatePosition]: "Alternate assignment",
     };
     wristbandCards = [{ id: "touch-reset-card", name: "Touch Reset", data: cardData }];

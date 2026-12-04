@@ -5,7 +5,7 @@ let wristbandCards = [];
 let currentCardIndex = 0;
 let wristbandType = "";
 let wbPlayerCardMode = false;
-let wbPlayerCardPos = "respQB";
+let wbPlayerCardPos = "respQ";
 let selectedWristbandPlay = null;
 let wristbandHeaderColor = "transparent";
 

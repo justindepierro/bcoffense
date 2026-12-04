@@ -347,27 +347,26 @@ async function rcApplyInherit(arg) {
   const entry = _rcInheritResults[Number(arg)];
   const overlay = document.getElementById(RC_OVERLAY_ID);
   if (!entry || !overlay) return;
-  const source = _rcRuleText(entry.play);
-  const draft = _rcCollectDraft();
+  const source = _rcInheritSource(entry.play);
   const withText = RESP_POSITIONS.filter((pos) => source[pos.key]);
   if (!withText.length) {
     showToast("That play has no responsibilities to inherit.", { type: "warning" });
     return;
   }
-  const replacing = withText.filter((pos) => draft[pos.key] && draft[pos.key] !== source[pos.key]).length;
-  if (replacing) {
-    const confirmed = await showConfirm(
-      `Replace ${replacing} existing responsibilit${replacing === 1 ? "y" : "ies"} with the rule from ${entry.play.play || "the selected play"}?`,
-      { title: "Inherit rules", confirmText: "Replace" },
-    );
-    if (!confirmed) return;
-  }
+  // Inherited text overwrites the draft for each position it covers.
   for (const pos of withText) {
     const el = overlay.querySelector(`[data-rc-pos="${pos.key}"]`);
     if (el) el.value = source[pos.key];
   }
   _rcUpdateStatus();
   showToast(`Inherited ${withText.length} position${withText.length === 1 ? "" : "s"}. Press Save to keep.`, { type: "info" });
+}
+
+/** Rule text a play offers for inheritance. T responsibilities feed F when F is empty. */
+function _rcInheritSource(play) {
+  const source = { ..._rcRuleText(play) };
+  if (!source.respF && source.respT) source.respF = source.respT;
+  return source;
 }
 
 async function setPlaybookResponsibilitiesCleanupScope(value) {

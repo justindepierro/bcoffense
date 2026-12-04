@@ -61,7 +61,7 @@ function toggleCoachGradingTest() {
   storageManager.set(STORAGE_KEYS.COACH_GRADING_TEST, next);
   renderCoachGradingTestToggle();
   if (typeof showToast === "function") {
-    showToast(next ? "Coach grading TEST is on for this device" : "Coach grading TEST is off", { type: "info" });
+    showToast(next ? "Coach grading TEST is on for the team" : "Coach grading TEST is off for the team", { type: "info" });
   }
   if (typeof renderScript === "function") renderScript();
   if (typeof renderPlaybook === "function") renderPlaybook();
