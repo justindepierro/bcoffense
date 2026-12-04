@@ -1177,9 +1177,10 @@
           pushed += 1;
         } catch (err) {
           assertReady();
+          // A local exception on one blob must not hold back every other pending diagram.
           await window.mediaUploadOutbox.markRetry(job.id, err, { generation: String(job.generation || "") });
           assertReady();
-          break;
+          continue;
         }
       }
     }
