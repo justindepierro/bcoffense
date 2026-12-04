@@ -17,7 +17,7 @@ test.describe("Player Presentation diagram cache", () => {
     // writes to native IndexedDB (the existing player spec handles the same
     // test-environment limitation). The small in-memory player-only facade
     // below lets the real cache/readiness code run unchanged.
-    await login(page, { role: "admin", username: "admin", password: "password" });
+    await login(page, { role: "coach", username: "coach" });
     await page.waitForFunction(() =>
       Boolean(
         window.playImages &&
@@ -145,7 +145,7 @@ test.describe("Player Presentation diagram cache", () => {
     const mediaId = "play:player-presentation-private-idb-regression";
     const imageRequests = [];
 
-    await login(page, { role: "admin", username: "admin", password: "password" });
+    await login(page, { role: "coach", username: "coach" });
     await page.waitForFunction(() =>
       Boolean(
         window.playImages &&
@@ -263,7 +263,7 @@ test.describe("Player Presentation diagram cache", () => {
     const mediaId = "play:player-presentation-missing-r2-regression";
     const imageRequests = [];
 
-    await login(page, { role: "admin", username: "admin", password: "password" });
+    await login(page, { role: "coach", username: "coach" });
     await page.waitForFunction(() => Boolean(window.playImages && window.openPlayPresentation));
     await page.route("**/images/**", async (route) => {
       const requestUrl = new URL(route.request().url());
