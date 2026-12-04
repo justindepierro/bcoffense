@@ -626,6 +626,27 @@ body[data-auth-role="player"] .player-study-state strong {
     min-height: 44px;
   }
 
+  body.is-mobile-screen .gp-box-actions .btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  body.is-mobile-screen .dash-link-btn,
+  body.is-mobile-screen .cs-load-wristband-btn,
+  body.is-mobile-screen button[data-action="openGameplanDrawer"] {
+    min-height: 44px;
+  }
+
+  body.is-mobile-screen .pa-close-btn,
+  body.is-mobile-screen .notif-close-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  body.is-mobile-screen .notif-filter-btn {
+    min-height: 44px;
+  }
+
   body.is-mobile-screen .quick-tools-fab,
   body.is-mobile-screen .quick-tool-btn,
   body.is-mobile-screen .quick-tools .help-fab,
