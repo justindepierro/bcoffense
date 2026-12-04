@@ -540,4 +540,47 @@ test.describe("Player Presentation diagram cache", () => {
     expect(states).toEqual(["completed", "completed", "completed"]);
     expect(puts).toHaveLength(6);
   });
+
+  test("overlapping queue triggers send each file once", async ({ page, browserName }) => {
+    test.skip(browserName === "webkit" && process.env.BCOFFENSE_E2E_LOCAL === "1", "Playwright WebKit cannot persist the Blob in this environment.");
+    const puts = [];
+    await login(page, { role: "admin", username: "admin", password: "password" });
+    await page.waitForFunction(() => Boolean(window.playImages && window.mediaUploadOutbox));
+    await dismissFirstUse(page);
+    await page.route("**/images/file**", async (route) => {
+      if (route.request().method() !== "PUT") {
+        await route.continue();
+        return;
+      }
+      puts.push(new URL(route.request().url()).searchParams.get("sig"));
+      await route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({ ok: true, published: true, version: "v1", size: 68, contentType: "image/png" }),
+      });
+    });
+    const jobId = await page.evaluate(async () => {
+      const user = window.getCurrentAuthUser();
+      window.getCurrentAuthUser = () => ({ ...user, teamId: "queue-team" });
+      const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+      storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {
+        ...settings,
+        workspaceTeamId: "queue-team",
+        workspaceSeasonOrigin: { teamId: "queue-team", seasonId: null },
+      }, { skipCloudAutoPush: true });
+      const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lWQAAAAASUVORK5CYII="), (char) => char.charCodeAt(0));
+      const job = await window.mediaUploadOutbox.enqueue({
+        kind: "diagram", target: "play:once", blob: new Blob([bytes], { type: "image/png" }),
+        originEvidence: { teamId: "queue-team", seasonId: null },
+      });
+      await Promise.all([
+        window.playImages.flushQueuedDiagramUploads(),
+        window.playImages.flushQueuedDiagramUploads(),
+        window.mediaUploadOutbox.retryDueMediaUploads(),
+      ]);
+      return job.id;
+    });
+    await expect.poll(() => page.evaluate(async (id) => (await window.mediaUploadOutbox.get(id)).state, jobId)).toBe("completed");
+    await page.waitForTimeout(500);
+    expect(puts).toEqual(["play:once"]);
+  });
 });

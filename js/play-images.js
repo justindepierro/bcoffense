@@ -1091,11 +1091,31 @@
 
   let _diagramRetryDeferredForTab = false;
 
+  // One pass at a time. Startup, sign-in, and publish triggers can fire
+  // together; overlapping passes sent the same file twice and the losing copy
+  // was reported as a conflict. A call during a pass runs one more pass after.
+  let _flushQueuedDiagramUploadsInFlight = null;
+  let _flushQueuedDiagramUploadsAgain = false;
   function flushQueuedDiagramUploads() {
-    return window.workspaceTabCoordinator.trackWorkspaceWriter(_flushQueuedDiagramUploads).catch((error) => {
+    if (_flushQueuedDiagramUploadsInFlight) {
+      _flushQueuedDiagramUploadsAgain = true;
+      return _flushQueuedDiagramUploadsInFlight;
+    }
+    const run = window.workspaceTabCoordinator.trackWorkspaceWriter(_flushQueuedDiagramUploads).catch((error) => {
       if (error?.code === "BC_TAB_LOCK_BUSY") _diagramRetryDeferredForTab = true;
       throw error;
     });
+    _flushQueuedDiagramUploadsInFlight = run;
+    const settle = () => {
+      if (_flushQueuedDiagramUploadsInFlight !== run) return;
+      _flushQueuedDiagramUploadsInFlight = null;
+      if (_flushQueuedDiagramUploadsAgain) {
+        _flushQueuedDiagramUploadsAgain = false;
+        flushQueuedDiagramUploads().catch((error) => console.warn("Queued upload pass could not finish:", error));
+      }
+    };
+    run.then(settle, settle);
+    return run;
   }
 
   document.addEventListener("workspace-tab-write-ready", () => {

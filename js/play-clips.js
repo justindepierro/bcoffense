@@ -978,11 +978,31 @@
 
   let _clipRetryDeferredForTab = false;
 
+  // One pass at a time. Startup, sign-in, and publish triggers can fire
+  // together; overlapping passes sent the same file twice and the losing copy
+  // was reported as a conflict. A call during a pass runs one more pass after.
+  let _flushQueuedClipUploadsInFlight = null;
+  let _flushQueuedClipUploadsAgain = false;
   function flushQueuedClipUploads() {
-    return window.workspaceTabCoordinator.trackWorkspaceWriter(_flushQueuedClipUploads).catch((error) => {
+    if (_flushQueuedClipUploadsInFlight) {
+      _flushQueuedClipUploadsAgain = true;
+      return _flushQueuedClipUploadsInFlight;
+    }
+    const run = window.workspaceTabCoordinator.trackWorkspaceWriter(_flushQueuedClipUploads).catch((error) => {
       if (error?.code === "BC_TAB_LOCK_BUSY") _clipRetryDeferredForTab = true;
       throw error;
     });
+    _flushQueuedClipUploadsInFlight = run;
+    const settle = () => {
+      if (_flushQueuedClipUploadsInFlight !== run) return;
+      _flushQueuedClipUploadsInFlight = null;
+      if (_flushQueuedClipUploadsAgain) {
+        _flushQueuedClipUploadsAgain = false;
+        flushQueuedClipUploads().catch((error) => console.warn("Queued upload pass could not finish:", error));
+      }
+    };
+    run.then(settle, settle);
+    return run;
   }
 
   document.addEventListener("workspace-tab-write-ready", () => {
