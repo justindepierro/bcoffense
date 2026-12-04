@@ -84,6 +84,7 @@ js/
   playbook-sanitize.js  ← CSV field cleanup tool (field-by-field bulk edit)
   playbook-analytics.js ← Playbook data health center (duplicates, missing fields, vocabulary, category coverage)
   playbook-identity.js  ← Cleanup by call sheet category (identity alignment checker)
+  playbook-responsibilities-cleanup.js ← Clean up Responsibilities modal (full call, diagram holder, inherit from related plays)
   script-*.js           ← Practice script runtime split by concern (state, add, render, storage, integrations, etc.)
   script-quiz-foundation.js ← Quiz settings, roster health, awards, and coach setup
   script-quiz.js        ← Player quiz runtime and question/answer flow
