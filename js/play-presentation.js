@@ -2443,7 +2443,11 @@ async function loadPlayPresentationDiagram(play, token) {
     if (!currentFrame) return;
     if (!readiness?.url) {
       const copy = getPlayPresentationDiagramStatusCopy(readiness?.status || "missing");
-      setPlayPresentationDiagramMessage(currentFrame, copy.message);
+      const diagnosticUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
+      const diagnosticLine = diagnosticUser && diagnosticUser.role !== "player"
+        ? `\nDiagnostic: status=${readiness?.status || "none"}, key=${typeof getPlayMediaId === "function" ? getPlayMediaId(play) || "(none)" : "?"}${readiness?.message ? `, ${readiness.message}` : ""}`
+        : "";
+      setPlayPresentationDiagramMessage(currentFrame, copy.message + diagnosticLine);
       updatePlayPresentationDiagramStatus(copy.pill, copy.label);
       return;
     }
