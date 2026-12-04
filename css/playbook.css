@@ -6511,11 +6511,18 @@ body.shell-tablet #playbook .pb-card-actions {
   gap: var(--space-sm);
   min-height: 0;
 }
+.rc-modal .custom-modal-header {
+  flex-wrap: wrap;
+}
 .rc-scope {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: var(--font-size-sm);
+  max-width: 100%;
+}
+.rc-scope select {
+  max-width: 100%;
 }
 .rc-call {
   font-family: var(--font-mono);
