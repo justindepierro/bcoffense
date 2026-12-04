@@ -365,14 +365,18 @@ function applyWristbandSortPerCard() {
     const customizationMappings = [];
     const newData = [...card.data];
     newData.fill(null, 0, cellsPerCard);
-    playsWithIdx.forEach((item, newIdx) => {
-      newData[newIdx] = item.play;
+    const absorbed = getWristbandCardAbsorbedSet(cardIdx);
+    let slot = 0;
+    playsWithIdx.forEach((item) => {
+      while (absorbed.has(slot)) slot++;
+      newData[slot] = item.play;
       customizationMappings.push({
         sourceCardIdx: cardIdx,
         sourceCellIdx: item.idx,
         targetCardIdx: cardIdx,
-        targetCellIdx: newIdx,
+        targetCellIdx: slot,
       });
+      slot++;
     });
 
     card.data = newData;
@@ -424,6 +428,9 @@ function applyWristbandSortAcrossCards() {
   let currentCellIdx = 0;
 
   allPlays.forEach((item) => {
+    while (getWristbandCardAbsorbedSet(currentCardIdx).has(currentCellIdx)) {
+      currentCellIdx++;
+    }
     if (currentCellIdx >= cellsPerCard) {
       currentCardIdx++;
       currentCellIdx = 0;
