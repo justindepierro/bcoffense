@@ -724,6 +724,7 @@ LEGACY_CLIP_MIGRATION_CONTINUATION → "legacyClipMigrationContinuation"
 GAME_WEEK_ARCHIVE               → "gameWeekArchive"
 TENDENCIES_REPORTS              → "tendenciesReports"
 FIRST_USE_DISMISSED             → "firstUseDismissed"
+COACH_GRADING_TEST              → "coachGradingTest"
 ```
 
 ### Autosave / Draft Pattern
