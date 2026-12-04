@@ -219,10 +219,11 @@ test.describe("Player iPad Safari header hierarchy", () => {
     await expect(menu).toBeVisible();
     await expect(page.locator("#headerOverflowAccount")).toContainText(/player/i);
     await expect(page.locator("#headerOverflowRefresh")).toBeVisible();
-    await expect(page.locator("#headerOverflowTheme")).toBeVisible();
+    // Dark mode is admin-TEST-only, so players do not see the More theme item.
+    await expect(page.locator("#headerOverflowTheme")).toBeHidden();
     await expect(page.locator("#headerOverflowLogout")).toBeVisible();
 
-    const menuTargets = await page.locator("#headerOverflowRefresh, #headerOverflowTheme").evaluateAll((items) =>
+    const menuTargets = await page.locator("#headerOverflowRefresh, #headerOverflowLogout").evaluateAll((items) =>
       items.map((item) => {
         const box = item.getBoundingClientRect();
         return { id: item.id, width: box.width, height: box.height };
@@ -270,12 +271,6 @@ test.describe("Player iPad Safari header hierarchy", () => {
     );
     expect(menuLayering.account?.isMenuHit, "account context remains reachable above the shelf").toBe(true);
     expect(menuLayering.refresh?.isMenuHit, "first menu action remains reachable above the shelf").toBe(true);
-
-    const themeBefore = await page.evaluate(() => document.documentElement.getAttribute("data-theme") || "");
-    await page.locator("#headerOverflowTheme").click();
-    await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute("data-theme") || "")).toBe(
-      themeBefore === "dark" ? "" : "dark",
-    );
 
     if (testInfo.project.name !== "ipad-landscape") return;
 

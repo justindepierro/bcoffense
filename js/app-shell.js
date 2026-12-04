@@ -1139,6 +1139,8 @@ function _applyDarkModeGate() {
   const enabled = isDarkModeTestEnabled();
   const btn = document.getElementById("headerThemeToggleBtn");
   if (btn) btn.hidden = !enabled;
+  const overflowBtn = document.getElementById("headerOverflowTheme");
+  if (overflowBtn) overflowBtn.hidden = !enabled;
   if (!enabled) {
     document.documentElement.removeAttribute("data-theme");
     return;
