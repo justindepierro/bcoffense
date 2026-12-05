@@ -51,3 +51,35 @@ test("tutorial failures remain removable and ready videos refresh the playbook",
   await expect.poll(() => page.evaluate(() => window.refreshes)).toBe(2);
   expect(await page.evaluate(() => window.messages)).toContain("Tutorial video removed");
 });
+
+test("the viewer reports an unsupported codec instead of hanging", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local app.");
+  await page.goto("/offline.html");
+  await page.evaluate(() => {
+    HTMLMediaElement.prototype.canPlayType = () => "";
+    window.playVideos = {
+      list: async () => [{ uid: "test", status: "ready" }],
+      playback: async () => ({ token: "test", expiresAt: Date.now() / 1000 + 300, playback: { hls: "https://example.test/video.m3u8" } }),
+    };
+    window.Hls = class {
+      static Events = { ERROR: "error" };
+      static ErrorTypes = { MEDIA_ERROR: "mediaError" };
+      static ErrorDetails = { MANIFEST_INCOMPATIBLE_CODECS_ERROR: "manifestIncompatibleCodecsError" };
+      static isSupported() { return true; }
+      constructor() { window.testHls = this; }
+      on(_event, handler) { this.handler = handler; }
+      loadSource() {}
+      attachMedia() {}
+      recoverMediaError() { window.recovered = true; }
+      destroy() {}
+    };
+  });
+  await page.addScriptTag({ url: "/js/play-video-viewer.js" });
+  await page.evaluate(() => openPlayTutorialViewer({ play: "Test" }, ""));
+  await expect.poll(() => page.evaluate(() => Boolean(window.testHls?.handler))).toBe(true);
+  await page.evaluate(() => window.testHls.handler("error", {
+    fatal: true, type: "mediaError", details: "manifestIncompatibleCodecsError",
+  }));
+  await expect(page.locator(".ptv-message")).toContainText("This browser cannot play");
+  expect(await page.evaluate(() => Boolean(window.recovered))).toBe(false);
+});

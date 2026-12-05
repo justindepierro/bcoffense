@@ -221,6 +221,10 @@ function _ptvBuildViewer() {
           state.hls = hls;
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (seq !== state.loadSeq || !data?.fatal) return;
+            if (data.details === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR) {
+              showMessage("error", "This browser cannot play this tutorial's video or audio format. Try another browser.");
+              return;
+            }
             if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !state.recoveredMediaError) {
               state.recoveredMediaError = true;
               hls.recoverMediaError();

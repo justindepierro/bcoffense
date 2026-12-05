@@ -59,12 +59,14 @@
   `scripts/unit-tests.json`): role gates, webhook signature/replay rejection,
   unknown-UID acknowledgment, release filtering, JWT verification, delete
   ordering — all passing locally.
-- [ ] Cloudflare configuration: create the Stream-scoped API token, signing
+- [x] Cloudflare configuration: create the Stream-scoped API token, signing
   key, and webhook, and set all six Pages secrets
   (see CLOUDFLARE_AUTH.md → "Cloudflare Stream tutorial videos").
   `scripts/setup-stream-secrets.sh` automates everything after the token:
   it prompts for the token without echo, creates the signing key, registers
   the webhook, and sets all six Pages secrets.
+  Verified 2026-12-05 by a live direct upload, webhook-ready transition and
+  200 response for a signed HLS manifest.
 - [x] Migration 0045 applied to production D1 on 2026-12-05 (`wrangler d1
   migrations apply bcoffense-db --remote`); the read-only physical probe
   passed: 18 tables, 19 indexes, 6 triggers including `team_tutorial_videos`.
@@ -79,7 +81,11 @@
   - 2026-12-05 live attempt: the webhook rejected an invalid signature with 403
     rather than the unconfigured 503, and a coach successfully minted an
     upload URL. The browser blocked the upload under the production CSP; the
-    temporary pending test row was removed. Ready and playback are unverified.
+    temporary pending test row was removed.
+  - After the CSP fix, a five-second synthetic video with audio uploaded and
+    advanced to ready. Its signed HLS manifest returned 200, and the test row
+    was removed. The integrated browser lacks AAC support, so actual playback
+    and independent confirmation of Stream asset deletion remain unverified.
 
 ## Phase 2 — Coach upload UI (code complete; live verification pending)
 
