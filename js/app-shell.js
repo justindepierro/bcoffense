@@ -920,7 +920,7 @@ function syncMobilePrimaryNav() {
   const more = nav.querySelector("[data-mobile-more]");
   if (more) {
     more.hidden = isPlayer;
-    more.classList.toggle("active", !isPlayer && !["dashboard", "script", "playbook"].includes(activeTab));
+    more.classList.toggle("active", !isPlayer && !["dashboard", "script", "playbook", "callsheet"].includes(activeTab));
   }
 }
 

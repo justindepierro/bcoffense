@@ -310,7 +310,8 @@ body[data-auth-role="player"] .player-study-state strong {
     bottom: 0;
     left: 0;
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     min-height: calc(66px + env(safe-area-inset-bottom, 0px));
     padding: 7px max(10px, env(safe-area-inset-right, 0px)) calc(7px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
     background: color-mix(in srgb, var(--color-surface) 88%, transparent);
@@ -333,6 +334,7 @@ body[data-auth-role="player"] .player-study-state strong {
     letter-spacing: .01em;
     transition: color var(--transition-fast), background var(--transition-fast);
   }
+  .mobile-primary-nav button[hidden] { display: none; }
   .mobile-primary-nav button > span:first-child { display: grid; place-items: center; width: 28px; height: 25px; font-size: 18px; line-height: 1; }
   .mobile-primary-nav button::before { content: ""; position: absolute; top: 1px; width: 22px; height: 3px; border-radius: 999px; background: var(--color-primary); opacity: 0; transform: scaleX(.35); transition: opacity var(--transition-fast), transform var(--transition-fast); }
   .mobile-primary-nav button.active { color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 10%, transparent); }
