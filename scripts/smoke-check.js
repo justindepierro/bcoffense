@@ -4021,7 +4021,7 @@ function checkStartupDiagnosticsAndRenderQueue() {
     !/async function getHealth\(\)/.test(mediaOutbox) ||
     !/async function refreshHealth\(\)/.test(mediaOutbox) ||
     !/verifyStoredDiagram/.test(read("functions/images/file.js")) ||
-    !/async function runTeamHealth\(env, teamId, includeLegacy\)/.test(mediaHealthWorker) ||
+    !/async function runTeamHealth\(env, teamId, includeLegacy, streamScan\)/.test(mediaHealthWorker) ||
     !/missingClips/.test(mediaHealthWorker) ||
     !/team_player_release_current/.test(mediaHealthWorker)
   ) {
