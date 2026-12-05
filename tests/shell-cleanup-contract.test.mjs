@@ -172,8 +172,13 @@ assert.match(
 const responsiveCss = await readFile(new URL("css/responsive.css", `file://${root}/`), "utf8");
 assert.match(
   responsiveCss,
-  /\.mobile-primary-nav \{[\s\S]*?grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/,
-  "the phone bottom nav gives all five player destinations equal-width slots",
+  /\.mobile-primary-nav \{[\s\S]*?grid-auto-flow: column;[\s\S]*?grid-auto-columns: minmax\(0, 1fr\)/,
+  "the phone bottom nav sizes its columns from visible buttons so the row stays centered",
+);
+assert.match(
+  responsiveCss,
+  /\.mobile-primary-nav button\[hidden\] \{ display: none; \}/,
+  "hidden phone nav buttons do not reserve a grid slot",
 );
 assert.match(
   playerPlaybookFilters,
