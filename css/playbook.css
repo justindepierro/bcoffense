@@ -7342,8 +7342,11 @@ body.shell-tablet #playbook .pb-card-actions {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  /* Keep the staff action row clear of the fixed Quick Tools launcher, which
+     sits at the bottom-right edge and would otherwise cover Edit. */
   .pb-card-actions--staff {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin-right: 60px;
   }
 
   .pb-card-action {
