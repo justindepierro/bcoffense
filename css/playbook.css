@@ -4064,6 +4064,14 @@ body.shell-tablet #playbook .pb-card-actions {
   justify-content: center;
   gap: 8px;
 }
+.pb-editor-call-preview.is-empty {
+  color: var(--color-text-muted);
+  font-family: var(--font-sans);
+  font-weight: 500;
+}
+.pb-editor-lead {
+  margin-bottom: var(--space-md);
+}
 .pb-editor-pos {
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);

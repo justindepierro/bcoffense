@@ -925,17 +925,6 @@ function _populateEditorForm(play, isNew) {
   deleteBtn.style.display = isNew ? "none" : "";
   if (saveAddAnotherBtn) saveAddAnotherBtn.style.display = isNew ? "" : "none";
 
-  const preview = document.getElementById("playEditorPreview");
-  if (preview) {
-    if (isNew) {
-      preview.innerHTML = "";
-      preview.style.display = "none";
-    } else {
-      preview.innerHTML = getFullCall(play, { showLineCall: false });
-      preview.style.display = "";
-    }
-  }
-
   const posEl = document.getElementById("playEditorPos");
   const prevBtn = document.getElementById("playEditorPrev");
   const nextBtn = document.getElementById("playEditorNext");
@@ -1110,6 +1099,7 @@ function _populateEditorForm(play, isNew) {
   html += _buildPlayEditorResponsibilitiesSection(play);
 
   setInnerHTML(body, html);
+  _playEditorMoveNameFieldToTop(body);
   const variantActions = {
     addPlayPersonnelVariant,
     renamePlayPersonnelVariant,
@@ -1153,6 +1143,8 @@ function _populateEditorForm(play, isNew) {
   // Wire up the play image controls
   _wirePlayEditorImage(play, isNew);
   _wirePlayEditorClips(play, isNew);
+  _playEditorWireLivePreview(body);
+  _playEditorRefreshLivePreview();
 
   body.querySelectorAll("select[data-can-add-new]").forEach((sel) => {
     sel.addEventListener("change", async () => {
@@ -2565,6 +2557,39 @@ function _renderPlayEditorRelations() {
   const host = document.getElementById("peRelations");
   if (!host || !document.getElementById("playEditorOverlay")?.classList.contains("visible")) return;
   setInnerHTML(host, _playEditorRelationsMarkup(_editingMasterIdx < 0));
+}
+
+function _playEditorRefreshLivePreview() {
+  const preview = document.getElementById("playEditorPreview");
+  if (!preview || !document.getElementById("playEditorBody")) return;
+  const call = getFullCall(_playEditorCollectRelationDraft(), { showLineCall: false });
+  if (String(call || "").trim()) {
+    preview.innerHTML = call;
+    preview.classList.remove("is-empty");
+  } else {
+    preview.textContent = "Name your play";
+    preview.classList.add("is-empty");
+  }
+  preview.style.display = "";
+}
+
+function _playEditorWireLivePreview(body) {
+  if (!body || body.dataset.livePreviewWired === "1") return;
+  body.dataset.livePreviewWired = "1";
+  const refresh = () => _playEditorRefreshLivePreview();
+  body.addEventListener("input", refresh);
+  body.addEventListener("change", refresh);
+}
+
+// Phones lead with the play name; the rest of the editor follows below it.
+function _playEditorMoveNameFieldToTop(body) {
+  if (!body || !document.body.classList.contains("is-mobile-screen")) return;
+  const nameField = body.querySelector('[data-field="play"]')?.closest(".pb-editor-field");
+  if (!nameField) return;
+  const lead = document.createElement("div");
+  lead.className = "pb-editor-lead";
+  lead.appendChild(nameField);
+  body.prepend(lead);
 }
 
 function _playEditorCollectRelationDraft() {
