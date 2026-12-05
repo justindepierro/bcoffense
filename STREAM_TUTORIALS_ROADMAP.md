@@ -146,6 +146,12 @@
   - The gate is per released play, not per video: a new tutorial for an
     already-released play can become visible as soon as it is ready, without
     another publish. A before/after test still needs an unreleased play.
+  - On 2026-12-05, the coach reported a test tutorial ready and the hidden
+    test play absent from the player UI. The VS Code browser later showed the
+    play as visible among 97 local plays, but a read-only production check found
+    96 plays and no test play in either the current workspace or release. The
+    hidden UI check does not verify direct API denial. Preserve the open local
+    copy while diagnosing sync; publication and player playback remain untested.
 - [x] Resolve the 2027 player Playbook count discrepancy while retaining
   coach-owned practice material. A read-only check on 2026-12-05 found 96 plays
   in the published coach workspace and 130 in its corresponding player

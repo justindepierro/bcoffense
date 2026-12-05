@@ -31,7 +31,7 @@ const appStartup = (() => {
   function beginCritical(label = "critical", opts = {}) {
     criticalDepth += 1;
     if (opts.suppressCloudAutoPush !== false) {
-      cloudSuppressUntil = Number.POSITIVE_INFINITY;
+      cloudSuppressUntil = Math.max(cloudSuppressUntil, _startupNow() + DEFAULT_STABILIZE_MS);
     }
     _startupMark("critical:start", { label, criticalDepth });
     let released = false;

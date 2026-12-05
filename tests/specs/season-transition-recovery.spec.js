@@ -1252,6 +1252,19 @@ test.describe("season transition device recovery", () => {
     })).toEqual({ before: false, after: true, backfill: false, restoring: false });
   });
 
+  test("normal edits can queue after a post-startup storage reload settles", async ({ page }) => {
+    await page.clock.install();
+    await page.goto("/offline.html");
+    await page.addScriptTag({ url: "/js/startup-orchestrator.js" });
+    await page.evaluate(() => appStartup.markFirstPaintReleased());
+    await page.clock.fastForward(5000);
+    expect(await page.evaluate(() => appStartup.shouldSuppressCloudAutoPush("playbook", "set"))).toBe(false);
+    await page.evaluate(() => appStartup.runCritical("storage-reload", () => {}));
+    expect(await page.evaluate(() => appStartup.shouldSuppressCloudAutoPush("playbook", "set"))).toBe(true);
+    await page.clock.fastForward(5000);
+    expect(await page.evaluate(() => appStartup.shouldSuppressCloudAutoPush("playbook", "set"))).toBe(false);
+  });
+
   for (const completeHandoff of [false, true]) test(completeHandoff
     ? "finishes the real internal transition on the originating device and edits the new season"
     : "recovers a lost reply from the real internal transition and reloads the actual head", async ({
