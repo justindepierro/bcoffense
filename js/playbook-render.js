@@ -459,12 +459,14 @@ function renderPlaybook() {
         const playerCardCall = isStudyPortal && typeof getFullCall === "function"
           ? getFullCall(play, { showEmoji: false, showLineCall: false })
           : "";
+        // Staff cards show type, back, motion, and tempo as pills, so no
+        // duplicate text line is needed for them.
         const playerCardSub = isStudyPortal
           ? [play.type, play.personnel, play.oneWord]
             .filter(Boolean)
             .map((value) => highlight(value))
             .join(" · ")
-          : `${highlight(play.type)}${play.motion ? " · " + highlight(play.motion) : ""}${play.back ? " · " + highlight(play.back) : ""}`;
+          : "";
         return `
           <div class="pb-card${wbClass}${gpClass}${hiddenClass}" data-action="selectPlaybookRow" data-idx="${idx}" data-arg="${idx}" data-preview="${idx}"
                tabindex="0" role="button"
@@ -472,12 +474,12 @@ function renderPlaybook() {
             ${playerCardMedia}
             <div class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}">${playerCardCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}</div>
             <div class="pb-card-icons">${gpCardToggle}${item.installBadge}${item.relationBadge}${cardJv}${cardWbFlag}${cardImgBadge}${cardClipBadge}${cardSignalBadge}${item.picturePill}</div>
-            <div class="pb-card-sub">${playerCardSub}</div>
-            <div class="pb-card-study-row">${studyBadges}</div>
+            ${isStudyPortal ? `<div class="pb-card-sub">${playerCardSub}</div>` : ""}
+            <div class="pb-card-study-row">${studyBadges}${isStudyPortal ? "" : `<div class="pb-card-pills">${pills}</div>`}</div>
             ${playerCardNote}
             ${_renderPlayUsagePills(item.usage, usageIndex?.weekLabel)}
             ${!isStudyPortal ? item.readinessCardBadge : ""}
-            <div class="pb-card-pills">${pills}</div>
+            ${isStudyPortal ? `<div class="pb-card-pills">${pills}</div>` : ""}
             ${staffCardActions}
             ${_renderPlayerPlaybookCardActions(item)}
           </div>
