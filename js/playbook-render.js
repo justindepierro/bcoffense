@@ -429,7 +429,7 @@ function renderPlaybook() {
           : "";
         const cardEditButton = isReadOnlyViewer
           ? ""
-          : `<button type="button" class="pb-card-action" data-action="openPlayEditor" data-idx="${idx}" data-arg="${idx}" title="Edit this play" aria-label="Edit ${escapeHtml(play.play)}">Edit</button>`;
+          : `<button type="button" class="pb-card-action pb-card-action--edit" data-action="openPlayEditor" data-idx="${idx}" data-arg="${idx}" title="Edit this play" aria-label="Edit ${escapeHtml(play.play)}">Edit</button>`;
         const cardReadinessButton = item.readinessCardBadge
           ? `<button type="button" class="pb-card-action" data-action="showPlayReadinessPlaybookHistory" data-arg="${idx}" title="Open readiness for this play">Readiness</button>`
           : "";
@@ -442,8 +442,8 @@ function renderPlaybook() {
               <button type="button" class="pb-card-action pb-card-action--study" data-action="openPlaybookPresentation" data-arg="${idx}" title="Present this play" aria-label="Present ${escapeHtml(getPlayPresentationPlayLabel(play))}">Present</button>
               ${cardReadinessButton}
               ${cardPlayerVisibilityButton}
-              ${cardEditButton}
               <button type="button" class="pb-card-action" data-action="addPlayToWeek" data-arg="${idx}" title="Add to week — Game Plan, Script, Wristband, or Call Sheet" aria-label="Add ${escapeHtml(play.play)} to week">Add Week</button>
+              ${cardEditButton}
             </div>`;
         const pills = [play.type, play.back, play.motion, play.tempo]
           .filter(Boolean)

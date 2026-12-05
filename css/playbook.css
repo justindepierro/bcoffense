@@ -3904,6 +3904,12 @@ body.shell-tablet .pb-drawer-close {
   color: var(--color-text-inverse);
 }
 
+.pb-card-action--edit {
+  border-color: var(--color-success);
+  background: var(--color-success);
+  color: var(--color-text-inverse);
+}
+
 .pb-card-action--ask {
   border-color: color-mix(
     in srgb,
@@ -7352,7 +7358,12 @@ body.shell-tablet #playbook .pb-card-actions {
      sits at the bottom-right edge and would otherwise cover Edit. */
   .pb-card-actions--staff {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    margin-right: 60px;
+    margin-right: 50px;
+  }
+
+  .pb-card-actions--staff .pb-card-action {
+    font-size: 12px;
+    padding: 8px 4px;
   }
 
   .pb-card-action {
