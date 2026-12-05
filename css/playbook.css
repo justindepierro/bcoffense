@@ -4305,6 +4305,26 @@ body.shell-tablet #playbook .pb-card-actions {
   }
 }
 
+/* Phone play-making: sections collapse so the core call fits on screen.
+   Limited to true phone widths so iPad portrait keeps the full editor. */
+@media (max-width: 760px) {
+  .pb-editor-section-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .pb-editor-section-toggle .toggle-icon {
+    display: inline-block;
+    font-size: var(--font-size-xs);
+  }
+  .pb-editor-section-body.collapsed {
+    display: none;
+  }
+}
+
 /* Keep the mobile editor comfortably touch-sized. The compact three-column
    layout is for coach desktops where the extra working width is available. */
 @media (max-width: 760px),
@@ -4329,22 +4349,6 @@ body.shell-tablet #playbook .pb-card-actions {
   .pb-editor-section-title {
     margin-bottom: var(--space-sm);
     padding-bottom: var(--space-xs);
-  }
-  /* Phone play-making: sections collapse so the core call fits on screen. */
-  .pb-editor-section-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 44px;
-    cursor: pointer;
-    user-select: none;
-  }
-  .pb-editor-section-toggle .toggle-icon {
-    display: inline-block;
-    font-size: var(--font-size-xs);
-  }
-  .pb-editor-section-body.collapsed {
-    display: none;
   }
   .pb-editor-grid {
     grid-template-columns: 1fr;
