@@ -110,6 +110,9 @@
   auth; quiet when Stream is unconfigured).
 - [ ] Live verification after secrets: upload from the play editor, watch the
   row advance to `ready`, confirm the badge appears.
+  - A later real-file attempt showed "Only coaches may change media" while the
+    editor still displayed a coach; the server session must be checked before
+    retrying. The next scheduled scan found no tutorial pointers or assets.
 
 ## Phase 3 — Player playback (code complete; live verification pending)
 
@@ -134,8 +137,10 @@
   the player-media copy standards. Player-facing surfaces only advertise
   tutorials the release allows (`/videos/manifest` filters the index and
   per-play lists server-side).
-- [ ] Publish flow check: tutorials become visible to players only through the
-  normal team publish (release gate), verified with a two-role live test.
+- [ ] Verify the released-play gate with a two-role live test.
+  - The gate is per released play, not per video: a new tutorial for an
+    already-released play can become visible as soon as it is ready, without
+    another publish. A before/after test still needs an unreleased play.
 
 ## Phase 4 — Ops and lifecycle
 
@@ -146,14 +151,17 @@
     delete assets. On 2026-12-05, the production coach report returned a
     complete scan with zero pointers, assets, missing, unlinked, or stuck
     tutorials. This does not independently verify each deleted Stream UID.
-- [ ] `workers/media-health-monitor.js` reconciles `team_tutorial_videos`
+- [x] `workers/media-health-monitor.js` reconciles `team_tutorial_videos`
   against the Stream API (missing assets, stuck `uploading`/`processing`
   rows, orphaned Stream assets with no pointer).
   - Implemented with the Worker Stream binding and team-scoped D1 comparisons;
-    production scheduled-run verification is still pending. Account scans
-    capped at 1,000 or with ambiguous ownership are partial, not proof of
-    missing/unlinked assets. Stream errors are surfaced without interrupting
-    the diagram and clip checks; the monitor never deletes tutorials.
+    the scheduled production run completed at 21:17 UTC on 2026-12-05 with a
+    complete Stream scan and zero pointers, assets, missing, unlinked, or
+    stuck tutorials. The overall run still needs attention for three stuck
+    non-Stream uploads. Account scans capped at 1,000 or with ambiguous
+    ownership are partial, not proof of missing/unlinked assets. Stream errors
+    are surfaced without interrupting the diagram and clip checks; the monitor
+    never deletes tutorials.
 - [ ] Provide a safe review and manual removal workflow for tutorials retained
   after a play is deleted.
   - Decision: keep the Stream asset and pointer when deleting a play; never
@@ -167,6 +175,10 @@
     removal workflow remain open.
 - [ ] Cost guardrail review: storage/delivery minutes from the Stream
   dashboard; add per-play caps if needed.
+  - On 2026-12-05 the dashboard showed 0 videos and 0 of 8,000 storage minutes
+    used; delivery analytics for the last 24 hours showed no data. Invoice
+    charges and longer-term delivery usage have not been verified. Storage is
+    prepaid capacity; these usage numbers do not establish the bill.
 
 ## Phase 5 — Cloudflare Images (deferred, independent)
 
