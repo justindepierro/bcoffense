@@ -435,6 +435,23 @@
     }
   }
 
+  async function _miFetchTutorialInventory() {
+    try {
+      const response = await fetch("/videos/inventory", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const data = await response.json();
+      if (!response.ok || !data?.ok) {
+        return { available: false, reason: data?.error || "Tutorial inventory is unavailable." };
+      }
+      return { ...data, available: true };
+    } catch (error) {
+      console.warn("Tutorial inventory could not be reached:", error);
+      return { available: false, reason: "Tutorial inventory could not be reached." };
+    }
+  }
+
   function _miLoadSignalRecords() {
     const raw = _miStorageGet(STORAGE_KEYS.SIGNALS, []);
     return _miArray(raw)
@@ -520,13 +537,14 @@
     const publishedScripts = _miGetPublishedScripts(savedScripts);
     const knownPlays = _miCollectKnownPlays(savedScripts, publishedScripts);
     const playerPlays = _miCollectPlayerPlays(publishedScripts);
-    const [diagramInventory, publishReport, cloudMedia, scheduledHealth, outboxHealth] = await Promise.all([
+    const [diagramInventory, publishReport, cloudMedia, scheduledHealth, tutorialInventory, outboxHealth] = await Promise.all([
       _miBuildDiagramInventory(knownPlays),
       window.playImages && typeof window.playImages.buildPlayerMediaPublishReport === "function"
         ? window.playImages.buildPlayerMediaPublishReport()
         : Promise.resolve({ publishedScripts, rows: [], counts: {} }),
       _miFetchCloudMediaInventory(),
       _miFetchScheduledMediaHealth(),
+      _miFetchTutorialInventory(),
       window.mediaUploadOutbox?.getHealth
         ? window.mediaUploadOutbox.getHealth().catch(() => null)
         : Promise.resolve(null),
@@ -557,6 +575,7 @@
       cloudDiagrams,
       cloudMedia,
       scheduledHealth,
+      tutorialInventory,
       outboxHealth,
       reconciliation,
       legacyRecovery,
@@ -627,6 +646,7 @@
       .filter((row) => row.diagramStatus !== "ready" || !row.hasClip);
     const cloud = report.cloudDiagrams || {};
     const cloudClips = report.cloudMedia?.clips || {};
+    const tutorials = report.tutorialInventory || {};
     const scheduledHealth = report.scheduledHealth || {};
     const scheduled = scheduledHealth.health || {};
     const outboxHealth = report.outboxHealth || {};
@@ -779,6 +799,23 @@
           </div>
           <div class="pb-health-guidance">These are all Cloudflare video manifests, including assets that are not referenced by the current device's workspace. Unlinked objects are retained for recovery; this report does not delete anything.</div>
         ` : `<div class="pb-health-empty">${_miEscape(report.cloudMedia?.reason || "Cloud video inventory unavailable.")}</div>`}
+      </section>
+      <section class="pb-health-section">
+        <div class="pb-health-section-head">
+          <h4>Stream Tutorial Inventory</h4>
+          <span>${_miEscape(!tutorials.available ? "Unavailable" : tutorials.complete ? "Live scan" : "Partial scan")}</span>
+        </div>
+        ${tutorials.available ? `
+          <div class="pb-health-summary pb-publish-media-summary">
+            ${_miRenderCard(tutorials.pointerCount, "Tutorial pointers")}
+            ${_miRenderCard(tutorials.assetCount, "Team Stream assets")}
+            ${_miRenderCard(tutorials.complete ? tutorials.missingCount : "—", "Pointers not found")}
+            ${_miRenderCard(tutorials.complete ? tutorials.orphanCount : "—", "Unlinked tutorials")}
+            ${_miRenderCard(tutorials.stuckCount, "Stuck tutorials")}
+          </div>
+          <div class="pb-health-guidance">Read-only comparison of this team's tutorial pointers and Stream assets. Concurrent uploads can temporarily appear unlinked; verify findings before taking action. ${tutorials.complete ? "" : "The scan is incomplete, so missing and unlinked totals are unavailable."}</div>
+          ${_miRenderPlayRows(tutorials.issues, "No tutorial issues found in this scan.")}
+        ` : `<div class="pb-health-empty">${_miEscape(tutorials.reason || "Tutorial inventory is unavailable.")}</div>`}
       </section>
       <section class="pb-health-section">
         <div class="pb-health-section-head">

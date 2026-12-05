@@ -140,11 +140,18 @@
 ## Phase 4 — Ops and lifecycle
 
 - [ ] Media Inventory report includes tutorial pointers vs Stream assets.
+  - In progress: a read-only, team-scoped comparison reports missing pointers,
+    tagged unlinked assets, and stale uploads; capped or ambiguous scans never
+    claim complete missing/unlinked counts. Verify in production after deploy.
+    Findings are snapshots, not permission to delete assets.
 - [ ] `workers/media-health-monitor.js` reconciles `team_tutorial_videos`
   against the Stream API (missing assets, stuck `uploading`/`processing`
   rows, orphaned Stream assets with no pointer).
 - [ ] Deleting a play prompts/cascades tutorial deletion (Stream asset +
   pointer), mirroring `pruneDanglingPlayRelations` hygiene.
+  - Design needed first: a media ID can remain referenced by saved scripts,
+    releases, and other season data; deleting a play must not silently destroy
+    tutorials those records still use or lose a failed deletion for review.
 - [ ] Cost guardrail review: storage/delivery minutes from the Stream
   dashboard; add per-play caps if needed.
 

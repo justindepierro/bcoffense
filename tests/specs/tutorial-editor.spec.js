@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { login, dismissFirstUse } = require("./helpers");
 
 test("tutorial failures remain removable and ready videos refresh the playbook", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local app.");
@@ -82,4 +83,21 @@ test("the viewer reports an unsupported codec instead of hanging", async ({ page
   }));
   await expect(page.locator(".ptv-message")).toContainText("This browser cannot play");
   expect(await page.evaluate(() => Boolean(window.recovered))).toBe(false);
+});
+
+test("media inventory shows partial Stream scans without false missing totals", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local app.");
+  await page.route("**/videos/inventory", (route) => route.fulfill({
+    json: { ok: true, complete: false, pointerCount: 1, assetCount: 1,
+      missingCount: null, orphanCount: null, stuckCount: 1,
+      issues: [{ label: "Example tutorial", detail: "Tutorial has remained processing for at least 15 minutes." }] },
+  }));
+  await login(page, { role: "coach", username: "coach" });
+  await dismissFirstUse(page);
+  await page.evaluate(() => window.openMediaInventoryReport());
+  const section = page.locator(".pb-health-section").filter({ hasText: "Stream Tutorial Inventory" });
+  await expect(section).toContainText("Partial scan");
+  await expect(section).toContainText("Example tutorial");
+  await expect(section).toContainText("missing and unlinked totals are unavailable");
+  await expect(section.locator(".pb-health-card").filter({ hasText: "Pointers not found" })).toContainText("—");
 });

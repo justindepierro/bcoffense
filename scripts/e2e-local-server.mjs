@@ -251,6 +251,10 @@ function handleApiStub(req, parsed, res) {
   }
   if (parsed.pathname.startsWith("/videos/")) {
     // Tutorial videos (Cloudflare Stream) — local runs have none.
+    if (parsed.pathname === "/videos/inventory") {
+      sendJson(res, { ok: true, complete: true, pointerCount: 0, assetCount: 0, missingCount: 0, orphanCount: 0, stuckCount: 0, issues: [] });
+      return true;
+    }
     sendJson(res, { ok: true, mediaIds: [], videos: [] });
     return true;
   }

@@ -91,6 +91,13 @@ export async function getStreamVideo(env, uid) {
   return streamApi(env, `/${encodeURIComponent(uid)}`);
 }
 
+export async function listStreamVideosForCreator(env, creator, limit = 1000) {
+  const params = new URLSearchParams({ creator, limit: String(limit) });
+  const result = await streamApi(env, `?${params}`);
+  if (!Array.isArray(result)) throw new StreamApiError("Stream did not return a video list.");
+  return result;
+}
+
 export async function deleteStreamVideo(env, uid) {
   try {
     await streamApi(env, `/${encodeURIComponent(uid)}`, { method: "DELETE" });

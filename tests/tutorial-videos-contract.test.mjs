@@ -10,6 +10,7 @@ import { onRequestPost as uploadUrlPost } from "../functions/videos/upload-url.j
 import { onRequestPost as webhookPost } from "../functions/videos/webhook.js";
 import { onRequestGet as manifestGet, onRequestDelete as manifestDelete } from "../functions/videos/manifest.js";
 import { onRequestGet as tokenGet } from "../functions/videos/token.js";
+import { onRequestGet as inventoryGet } from "../functions/videos/inventory.js";
 
 const TEAM_ID = "team-a";
 const MEDIA_ID = "play:released-play";
@@ -75,6 +76,9 @@ const db = {
             throw new Error(`Unexpected first: ${sql}`);
           },
           async all() {
+            if (sql.includes("SELECT stream_uid, media_id, label, status, updated_at")) {
+              return { success: true, results: rows.filter((r) => r.team_id === args[0]).slice(0, args[1]) };
+            }
             if (sql.includes("SELECT DISTINCT media_id")) {
               return { results: rows.filter((r) => r.team_id === args[0] && r.status === "ready").map((r) => ({ media_id: r.media_id })) };
             }
@@ -131,6 +135,7 @@ const playerCookie = (await createSessionCookie({ username: "player", role: "pla
 
 // --- Stream API fetch mock ---
 const streamCalls = [];
+let inventoryAssets = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (url, init = {}) => {
   const target = String(url);
@@ -139,6 +144,9 @@ globalThis.fetch = async (url, init = {}) => {
   if (target.endsWith("/stream/direct_upload")) {
     const body = JSON.parse(init.body);
     return Response.json({ success: true, result: { uid: `uid-${body.meta.mediaId}`, uploadURL: "https://upload.example/one-time" } });
+  }
+  if (target.includes("/stream?")) {
+    return Response.json({ success: true, result: inventoryAssets });
   }
   if ((init.method || "GET") === "DELETE") {
     return Response.json({ success: true, result: null });
@@ -333,6 +341,46 @@ let uploadedUid = "";
 }
 
 // 9. Deleting removes the Stream asset first, then the pointer row.
+{
+  const before = streamCalls.length;
+  const denied = await inventoryGet({ request: jsonRequest("/videos/inventory", { cookie: playerCookie }), env });
+  assert.equal(denied.status, 403);
+  assert.equal(streamCalls.length, before, "player inventory must not query Stream");
+  inventoryAssets = [
+    { uid: uploadedUid, creator: TEAM_ID, meta: { teamId: TEAM_ID, mediaId: MEDIA_ID } },
+    { uid: "orphan", creator: TEAM_ID, meta: { teamId: TEAM_ID, mediaId: MEDIA_ID } },
+    { uid: "unrelated", creator: TEAM_ID, meta: { name: "Other product" } },
+  ];
+  const originalUpdatedAt = rows[0].updated_at;
+  rows[0].status = "processing";
+  rows[0].updated_at = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+  const response = await inventoryGet({ request: jsonRequest("/videos/inventory", { cookie: coachCookie }), env });
+  const inventory = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(inventory.complete, true);
+  assert.equal(inventory.pointerCount, 2);
+  assert.equal(inventory.missingCount, 1);
+  assert.equal(inventory.orphanCount, 1, "other products are not treated as orphan tutorials");
+  assert.equal(inventory.stuckCount, 1);
+  assert.ok(inventory.issues.some((issue) => issue.detail.includes("processing")));
+  assert.match(streamCalls.at(-1).url, /creator=team-a/);
+  rows[0].status = "ready";
+  rows[0].updated_at = originalUpdatedAt;
+
+  inventoryAssets.push({ uid: "foreign", creator: "another-team", meta: { teamId: "another-team", mediaId: "private" } });
+  const partial = await (await inventoryGet({ request: jsonRequest("/videos/inventory", { cookie: coachCookie }), env })).json();
+  assert.equal(partial.complete, false);
+  assert.equal(partial.missingCount, null);
+  assert.equal(partial.orphanCount, null);
+  assert.equal(JSON.stringify(partial).includes("private"), false, "foreign metadata is never returned");
+
+  inventoryAssets = Array.from({ length: 1000 }, (_, index) => ({ uid: `item-${index}`, creator: TEAM_ID }));
+  const capped = await (await inventoryGet({ request: jsonRequest("/videos/inventory", { cookie: coachCookie }), env })).json();
+  assert.equal(capped.complete, false);
+  assert.equal(capped.missingCount, null, "a capped scan cannot prove assets are missing");
+}
+
+// 10. Deleting removes the Stream asset first, then the pointer row.
 {
   const callsBefore = streamCalls.length;
   const response = await manifestDelete({
