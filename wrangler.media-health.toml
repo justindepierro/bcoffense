@@ -10,6 +10,9 @@ crons = [ "17 * * * *" ]
 enabled = true
 head_sampling_rate = 1
 
+[stream]
+binding = "STREAM"
+
 [[kv_namespaces]]
 binding = "SYNC_KV"
 id = "aa7a47d6139544bc9bb2aef6622c8bb2"

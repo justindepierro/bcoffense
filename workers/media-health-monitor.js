@@ -3,6 +3,7 @@
 
 import { getPrimaryTeamId, teamClipManifestPrefix } from "../functions/_lib/team-context.js";
 import { readTeamClipManifest } from "../functions/_lib/team-workspace.js";
+import { compareTutorialInventory, TUTORIAL_SCAN_LIMIT } from "../functions/_lib/tutorial-inventory.js";
 
 const MAX_OBJECTS = 5000;
 const R2_PAGE_SIZE = 1000;
@@ -150,7 +151,25 @@ async function syncCanonicalOrphanCandidates(db, teamId, keys, scannedAt, scanCo
   };
 }
 
-async function runTeamHealth(env, teamId, includeLegacy) {
+async function readTutorialHealth(db, teamId, streamScan, now) {
+  if (!streamScan.available) return streamScan;
+  try {
+    const result = await db.prepare(
+      "SELECT stream_uid, media_id, label, status, updated_at FROM team_tutorial_videos WHERE team_id = ? ORDER BY created_at LIMIT ?",
+    ).bind(teamId, TUTORIAL_SCAN_LIMIT + 1).all();
+    if (!result?.success || !Array.isArray(result.results)) {
+      throw new Error("Tutorial pointers could not be read.");
+    }
+    const assets = streamScan.assets.filter((asset) => asset.creator === teamId)
+      .map((asset) => ({ uid: asset.id, meta: asset.meta }));
+    return { available: true, ...compareTutorialInventory(teamId, result.results, assets, streamScan.complete, now) };
+  } catch (error) {
+    console.error("Scheduled tutorial pointer scan failed:", error);
+    return { available: false, reason: "Tutorial pointers could not be checked." };
+  }
+}
+
+async function runTeamHealth(env, teamId, includeLegacy, streamScan) {
   const startedAt = Math.floor(Date.now() / 1000);
   const diagramPrefix = `${teamPrefix(teamId)}plays/`;
   const clipPrefix = `${teamPrefix(teamId)}clips/`;
@@ -221,8 +240,11 @@ async function runTeamHealth(env, teamId, includeLegacy) {
     startedAt,
     scanComplete,
   );
+  const tutorials = await readTutorialHealth(env.DB, teamId, streamScan, startedAt * 1000);
+  const hasTutorialIssue = !tutorials.available || !tutorials.complete ||
+    tutorials.missingCount || tutorials.orphanCount || tutorials.stuckCount;
   const hasMediaIssue = missing.length || invalid.length || checksumMismatch.length || missingClips.length;
-  const status = hasMediaIssue || stuckReceiptRows.length
+  const status = hasMediaIssue || stuckReceiptRows.length || hasTutorialIssue
     ? "attention"
     : pendingReceiptRows.length
       ? "waiting"
@@ -243,6 +265,7 @@ async function runTeamHealth(env, teamId, includeLegacy) {
     },
     legacyDiagramObjectCounts: legacyDiagramCounts,
     clipCount,
+    tutorials,
     // A queued receipt is not automatically a failure: it may be a phone
     // safely offline with its original bytes retained in IndexedDB. Only a
     // blocked or stale retrying receipt is promoted to attention above.
@@ -278,14 +301,31 @@ async function runTeamHealth(env, teamId, includeLegacy) {
 
 async function runHealth(env) {
   if (!env?.DB || !env?.CLIPS || !env?.SYNC_KV) throw new Error("Media health bindings are not configured.");
-  const [teams, primaryTeamId] = await Promise.all([
+  const [teams, primaryTeamId, streamScan] = await Promise.all([
     env.DB.prepare("SELECT id FROM teams LIMIT 100").all(),
     getPrimaryTeamId(env),
+    (async () => {
+      try {
+        if (!env.STREAM?.videos?.list) throw new Error("Stream binding is not configured.");
+        const assets = await env.STREAM.videos.list({ limit: TUTORIAL_SCAN_LIMIT });
+        if (!Array.isArray(assets)) throw new Error("Stream did not return a video list.");
+        return {
+          available: true,
+          assets,
+          complete: assets.length < TUTORIAL_SCAN_LIMIT && assets.every((asset) =>
+            typeof asset?.id === "string" && asset.id && typeof asset.creator === "string" && asset.creator
+          ),
+        };
+      } catch (error) {
+        console.error("Scheduled Stream inventory failed:", error);
+        return { available: false, reason: "Stream assets could not be checked." };
+      }
+    })(),
   ]);
   const results = [];
   for (const team of teams.results || []) {
     const teamId = String(team.id || "");
-    if (teamId) results.push(await runTeamHealth(env, teamId, teamId === primaryTeamId));
+    if (teamId) results.push(await runTeamHealth(env, teamId, teamId === primaryTeamId, streamScan));
   }
   return results;
 }

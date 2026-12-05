@@ -88,6 +88,11 @@ test("the viewer reports an unsupported codec instead of hanging", async ({ page
 test("media inventory shows partial Stream scans without false missing totals", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local app.");
   let complete = false;
+  await page.route("**/media/health", (route) => route.fulfill({
+    json: { ok: true, available: true, health: { status: "attention", completedAt: 1,
+      detail: { tutorials: { available: true, complete: false, stuckCount: 1,
+        issues: [{ label: "Scheduled tutorial", detail: "Tutorial has remained processing for at least 15 minutes." }] } } } },
+  }));
   await page.route("**/videos/inventory", (route) => route.fulfill({
     json: complete
       ? { ok: true, complete: true, pointerCount: 0, assetCount: 0,
@@ -100,6 +105,10 @@ test("media inventory shows partial Stream scans without false missing totals", 
   await dismissFirstUse(page);
   await page.evaluate(() => window.openMediaInventoryReport());
   const section = page.locator(".pb-health-section").filter({ hasText: "Stream Tutorial Inventory" });
+  const automatic = page.locator(".pb-health-section").filter({ hasText: "Automatic Cloud Health" });
+  await expect(automatic).toContainText("scheduled tutorial scan was partial");
+  await expect(automatic).toContainText("Scheduled tutorial");
+  await expect(automatic).not.toContainText("Automatic server checks are clear");
   await expect(section).toContainText("Partial scan");
   await expect(section).toContainText("Example tutorial");
   await expect(section).toContainText("missing and unlinked totals are unavailable");

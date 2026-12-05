@@ -649,6 +649,7 @@
     const tutorials = report.tutorialInventory || {};
     const scheduledHealth = report.scheduledHealth || {};
     const scheduled = scheduledHealth.health || {};
+    const scheduledTutorials = scheduled.detail?.tutorials;
     const outboxHealth = report.outboxHealth || {};
     const cloudCounts = cloud.counts || {};
     const diagramIntegrity = cloud.integrity || {};
@@ -717,8 +718,9 @@
             ${_miRenderCard(scheduled.pendingUploadCount || 0, "Server-tracked uploads")}
             ${_miRenderCard(scheduled.stuckUploadCount || 0, "Stuck uploads")}
             ${_miRenderCard(scheduled.releaseAgeSeconds < 0 ? "—" : `${Math.floor((scheduled.releaseAgeSeconds || 0) / 60)}m`, "Current release age")}
+            ${_miRenderCard(!scheduledTutorials?.available ? "—" : !scheduledTutorials.complete ? "Partial" : scheduledTutorials.missingCount + scheduledTutorials.orphanCount + scheduledTutorials.stuckCount, "Tutorial issues")}
           </div>
-          <div class="pb-health-guidance">Last server check: ${_miEscape(new Date((scheduled.completedAt || 0) * 1000).toLocaleString())}. Cloudflare checks diagrams, clips, release freshness, and server-visible upload receipts. A queued upload is not an error while its original file is safely retained on an offline device.</div>
+          <div class="pb-health-guidance">Last server check: ${_miEscape(new Date((scheduled.completedAt || 0) * 1000).toLocaleString())}. Cloudflare checks diagrams, clips, tutorials, release freshness, and server-visible upload receipts. A queued upload is not an error while its original file is safely retained on an offline device.</div>
           ${(scheduled.missingDiagramCount || scheduled.invalidDiagramPathCount || scheduled.checksumMismatchCount || scheduled.missingClipCount || scheduled.stuckUploadCount)
             ? _miRenderPlayRows([
               ..._miArray(scheduled.detail?.missingMediaIds).map((label) => ({ label, detail: "Current diagram pointer is missing its immutable Cloudflare object." })),
@@ -730,7 +732,17 @@
             ], "Cloud health needs attention; refresh after correcting the listed media.")
             : scheduled.pendingUploadCount
               ? `<div class="pb-health-empty">${_miEscape(scheduled.pendingUploadCount)} upload${Number(scheduled.pendingUploadCount) === 1 ? " is" : "s are"} safely waiting for its device to reconnect.</div>`
-              : `<div class="pb-health-empty">Automatic server checks are clear. You do not need to run this audit routinely.</div>`}
+              : scheduled.status === "healthy"
+                ? `<div class="pb-health-empty">Automatic server checks are clear. You do not need to run this audit routinely.</div>`
+                : ""}
+          ${!scheduledTutorials?.available
+            ? `<div class="pb-health-guidance">${_miEscape(scheduledTutorials?.reason || "Tutorials were not checked in this run.")}</div>`
+            : !scheduledTutorials.complete
+              ? `<div class="pb-health-guidance">The scheduled tutorial scan was partial; missing and unlinked totals are unavailable. Verify findings before taking action.</div>`
+              : ""}
+          ${scheduledTutorials?.available && scheduledTutorials.issues?.length
+            ? _miRenderPlayRows(scheduledTutorials.issues, "")
+            : ""}
         ` : `<div class="pb-health-empty">${_miEscape(scheduledHealth.reason || "The first hourly Cloudflare check has not run yet.")}</div>`}
       </section>
       <section class="pb-health-section">

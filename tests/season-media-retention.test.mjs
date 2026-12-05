@@ -3,6 +3,7 @@ import { webcrypto } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import monitor from "../workers/media-health-monitor.js";
+import { compareTutorialInventory } from "../functions/_lib/tutorial-inventory.js";
 
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 const dir = new URL("../migrations/", import.meta.url);
@@ -73,6 +74,7 @@ raw.prepare("INSERT INTO media_cleanup_candidates(team_id, r2_key, first_seen_at
 
 let injectRace = true;
 let failArchivedRead = false;
+let failTutorialRead = false;
 const db = {
   prepare(sql) {
     return {
@@ -81,6 +83,7 @@ const db = {
         return {
           async all() {
             if (failArchivedRead && sql.includes("FROM team_season_diagrams")) return { success: false };
+            if (failTutorialRead && sql.includes("FROM team_tutorial_videos")) return { success: false };
             return { success: true, results: raw.prepare(sql).all(...values) };
           },
           async first() { return raw.prepare(sql).get(...values) || null; },
@@ -105,9 +108,20 @@ const db = {
   },
 };
 const keys = [pinned, current, orphan, raced, otherTeamOnly];
+let streamAssets = [];
+let streamFailure = false;
 const env = {
   DB: db,
   AUTH_PRIMARY_TEAM_ID: "a",
+  STREAM: {
+    videos: {
+      async list({ limit }) {
+        assert.equal(limit, 1000);
+        if (streamFailure) throw new Error("Stream unavailable");
+        return streamAssets;
+      },
+    },
+  },
   CLIPS: {
     async list({ prefix }) {
       return {
@@ -138,6 +152,60 @@ await runMonitor();
 const detail = JSON.parse(raw.prepare("SELECT detail_json FROM media_health_runs WHERE team_id = 'a' ORDER BY rowid DESC LIMIT 1").get().detail_json);
 assert(!detail.orphanCanonicalDiagramKeys.includes(raced), "the next scan sees the new archived reference");
 assert(!detail.orphanCanonicalDiagramKeys.includes(pinned));
+
+const stale = new Date(Date.now() - 16 * 60 * 1000).toISOString();
+raw.prepare(`INSERT INTO team_tutorial_videos
+  (team_id, media_id, stream_uid, label, status, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?)`).run("a", "play:a", "missing-a", "A tutorial", "processing", stale, stale);
+raw.prepare(`INSERT INTO team_tutorial_videos
+  (team_id, media_id, stream_uid, label, status, created_at, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?)`).run("b", "play:b", "linked-b", "B tutorial", "ready", stale, stale);
+streamAssets = [
+  { id: "orphan-a", creator: "a", meta: { teamId: "a", mediaId: "play:orphan" } },
+  { id: "linked-b", creator: "b", meta: { teamId: "b", mediaId: "play:b" } },
+  { id: "other-product", creator: "a", meta: {} },
+];
+await runMonitor();
+const latest = (team) => raw.prepare("SELECT status, detail_json FROM media_health_runs WHERE team_id = ? ORDER BY rowid DESC LIMIT 1").get(team);
+let aHealth = JSON.parse(latest("a").detail_json).tutorials;
+let bHealth = JSON.parse(latest("b").detail_json).tutorials;
+assert.equal(latest("a").status, "attention");
+assert.deepEqual([aHealth.missingCount, aHealth.orphanCount, aHealth.stuckCount], [1, 1, 1]);
+assert.deepEqual([bHealth.missingCount, bHealth.orphanCount, bHealth.stuckCount], [0, 0, 0]);
+assert(!JSON.stringify(bHealth).includes("play:orphan"), "another team's tutorial evidence stays private");
+
+streamAssets.push({ id: "unknown-owner", creator: null, meta: {} });
+await runMonitor();
+aHealth = JSON.parse(latest("a").detail_json).tutorials;
+assert.equal(aHealth.complete, false, "an ambiguous owner makes the scan partial");
+assert.equal(aHealth.missingCount, null);
+assert.equal(aHealth.orphanCount, null);
+assert.equal(aHealth.stuckCount, 1);
+streamAssets = Array.from({ length: 1000 }, (_, i) => ({ id: `video-${i}`, creator: "a", meta: {} }));
+await runMonitor();
+aHealth = JSON.parse(latest("a").detail_json).tutorials;
+assert.equal(aHealth.complete, false, "a capped account scan cannot prove missing assets");
+assert.equal(aHealth.missingCount, null);
+streamFailure = true;
+await runMonitor();
+aHealth = JSON.parse(latest("a").detail_json).tutorials;
+assert.equal(aHealth.available, false, "Stream failure is visible without stopping diagram checks");
+assert.equal(latest("a").status, "attention");
+streamFailure = false;
+streamAssets = [];
+failTutorialRead = true;
+await runMonitor();
+aHealth = JSON.parse(latest("a").detail_json).tutorials;
+assert.equal(aHealth.available, false, "pointer read failures are reported without stopping diagram checks");
+assert.equal(aHealth.reason, "Tutorial pointers could not be checked.");
+assert.equal(latest("a").status, "attention");
+failTutorialRead = false;
+const cappedPointers = Array.from({ length: 1001 }, (_, i) => ({
+  stream_uid: `pointer-${i}`, media_id: `play:${i}`, status: "ready",
+}));
+const cappedResult = compareTutorialInventory("a", cappedPointers, [], true);
+assert.equal(cappedResult.complete, false, "a capped pointer scan cannot prove unlinked assets");
+assert.equal(cappedResult.orphanCount, null);
 
 failArchivedRead = true;
 await assert.rejects(runMonitor(), /Archived diagram references could not be checked/, "a failed archive lookup stops the scan instead of marking retained objects as orphans");

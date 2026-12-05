@@ -149,6 +149,11 @@
 - [ ] `workers/media-health-monitor.js` reconciles `team_tutorial_videos`
   against the Stream API (missing assets, stuck `uploading`/`processing`
   rows, orphaned Stream assets with no pointer).
+  - Implemented with the Worker Stream binding and team-scoped D1 comparisons;
+    production scheduled-run verification is still pending. Account scans
+    capped at 1,000 or with ambiguous ownership are partial, not proof of
+    missing/unlinked assets. Stream errors are surfaced without interrupting
+    the diagram and clip checks; the monitor never deletes tutorials.
 - [ ] Provide a safe review and manual removal workflow for tutorials retained
   after a play is deleted.
   - Decision: keep the Stream asset and pointer when deleting a play; never
