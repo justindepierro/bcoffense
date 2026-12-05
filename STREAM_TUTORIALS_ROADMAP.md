@@ -149,9 +149,17 @@
   - On 2026-12-05, the coach reported a test tutorial ready and the hidden
     test play absent from the player UI. The VS Code browser later showed the
     play as visible among 97 local plays, but a read-only production check found
-    96 plays and no test play in either the current workspace or release. The
-    hidden UI check does not verify direct API denial. Preserve the open local
-    copy while diagnosing sync; publication and player playback remain untested.
+    96 plays and no test play in either the current workspace or release.
+    After comparing both copies and backing up the local workspace, the user
+    approved its republish. The published workspace matched the backup, and
+    both it and the player release contained 97 plays including the visible
+    test play. The user confirmed its video and sound worked on a player device.
+    The earlier hidden UI check does not verify direct API or token denial;
+    that part of the gate remains unverified. Keep the test play and video
+    until the user separately approves their removal.
+  - The republish reported readiness warnings: 20 of 43 diagrams ready,
+    43 clip gaps, no player quiz source, and no published signal clips.
+    These warnings still require review.
 - [x] Resolve the 2027 player Playbook count discrepancy while retaining
   coach-owned practice material. A read-only check on 2026-12-05 found 96 plays
   in the published coach workspace and 130 in its corresponding player
