@@ -28,6 +28,13 @@ export async function onRequestGet({ request, env }) {
       ok: true,
       ...compareTutorialInventory(teamId, result.results, ownedAssets,
         assets.length < TUTORIAL_SCAN_LIMIT && ownedAssets.length === assets.length),
+      pointersComplete: result.results.length <= TUTORIAL_SCAN_LIMIT,
+      pointers: result.results.slice(0, TUTORIAL_SCAN_LIMIT).map((row) => ({
+        uid: row.stream_uid,
+        mediaId: row.media_id,
+        label: row.label,
+        status: row.status,
+      })),
     });
   } catch (error) {
     console.error("Tutorial inventory failed:", error);

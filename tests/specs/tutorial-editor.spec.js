@@ -88,6 +88,11 @@ test("the viewer reports an unsupported codec instead of hanging", async ({ page
 test("media inventory shows partial Stream scans without false missing totals", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local app.");
   let complete = false;
+  const pointers = Array.from({ length: 12 }, (_, index) => ({
+    uid: `video-${index}`, mediaId: `play:retained-${index}`,
+    label: index === 0 ? '<img src=x onerror="alert(1)">' : `Retained ${index}`,
+    status: "ready",
+  }));
   await page.route("**/media/health", (route) => route.fulfill({
     json: { ok: true, available: true, health: { status: "attention", completedAt: 1,
       detail: { tutorials: { available: true, complete: false, stuckCount: 1,
@@ -97,12 +102,13 @@ test("media inventory shows partial Stream scans without false missing totals", 
     json: complete
       ? { ok: true, complete: true, pointerCount: 0, assetCount: 0,
           missingCount: 0, orphanCount: 0, stuckCount: 0, issues: [] }
-      : { ok: true, complete: false, pointerCount: 1, assetCount: 1,
+      : { ok: true, complete: false, pointersComplete: false, pointers, pointerCount: 12, assetCount: 1,
           missingCount: null, orphanCount: null, stuckCount: 1,
           issues: [{ label: "Example tutorial", detail: "Tutorial has remained processing for at least 15 minutes." }] },
   }));
   await login(page, { role: "coach", username: "coach" });
   await dismissFirstUse(page);
+  await page.evaluate(() => { plays[0].mediaId = "play:retained-1"; });
   await page.evaluate(() => window.openMediaInventoryReport());
   const section = page.locator(".pb-health-section").filter({ hasText: "Stream Tutorial Inventory" });
   const automatic = page.locator(".pb-health-section").filter({ hasText: "Automatic Cloud Health" });
@@ -113,6 +119,14 @@ test("media inventory shows partial Stream scans without false missing totals", 
   await expect(section).toContainText("Example tutorial");
   await expect(section).toContainText("missing and unlinked totals are unavailable");
   await expect(section.locator(".pb-health-card").filter({ hasText: "Pointers not found" })).toContainText("—");
+  await section.locator("summary").click();
+  await expect(section).toContainText("Retained 11");
+  await expect(section).toContainText("On this device: Trips Jet Buck Sweep");
+  await expect(section).toContainText("Not found in this device's playbook or saved scripts");
+  await expect(section).toContainText("do not establish whether a tutorial is safe to remove");
+  await expect(section).toContainText("Only the first 1,000 pointers are shown");
+  await expect(section.locator("img")).toHaveCount(0);
+  await expect(section.getByRole("button", { name: /remove|delete/i })).toHaveCount(0);
   complete = true;
   await page.evaluate(() => window.openMediaInventoryReport());
   for (const label of ["Tutorial pointers", "Team Stream assets", "Pointers not found", "Unlinked tutorials", "Stuck tutorials"]) {

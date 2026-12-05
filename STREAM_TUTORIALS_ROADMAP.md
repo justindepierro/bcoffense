@@ -160,6 +160,11 @@
     cascade deletion. A media ID can remain referenced by saved scripts,
     releases, and other season data. Review must preserve those references and
     surface failed removals rather than silently losing them.
+  - The inventory can list retained tutorial pointers and matches on this
+    device, including pointers whose play is no longer in its playbook or saved
+    scripts. This is read-only evidence, not a complete reference check or
+    permission to remove anything. Cross-season reference checks and a safe
+    removal workflow remain open.
 - [ ] Cost guardrail review: storage/delivery minutes from the Stream
   dashboard; add per-play caps if needed.
 

@@ -363,6 +363,9 @@ let uploadedUid = "";
   assert.equal(inventory.orphanCount, 1, "other products are not treated as orphan tutorials");
   assert.equal(inventory.stuckCount, 1);
   assert.ok(inventory.issues.some((issue) => issue.detail.includes("processing")));
+  assert.equal(inventory.pointersComplete, true);
+  assert.equal(inventory.pointers.length, 2);
+  assert.ok(inventory.pointers.some((pointer) => pointer.uid === uploadedUid && pointer.mediaId === MEDIA_ID));
   assert.match(streamCalls.at(-1).url, /creator=team-a/);
   rows[0].status = "ready";
   rows[0].updated_at = originalUpdatedAt;
@@ -378,6 +381,18 @@ let uploadedUid = "";
   const capped = await (await inventoryGet({ request: jsonRequest("/videos/inventory", { cookie: coachCookie }), env })).json();
   assert.equal(capped.complete, false);
   assert.equal(capped.missingCount, null, "a capped scan cannot prove assets are missing");
+  rows.push({ team_id: "team-b", stream_uid: "foreign-uid", media_id: "foreign-play", label: "foreign-label", status: "ready" });
+  const scoped = await (await inventoryGet({ request: jsonRequest("/videos/inventory", { cookie: coachCookie }), env })).json();
+  assert.equal(JSON.stringify(scoped.pointers).includes("foreign-label"), false, "pointer review remains team-scoped");
+  rows.pop();
+  const originalCount = rows.length;
+  for (let i = 0; i < 1000; i++) {
+    rows.push({ team_id: TEAM_ID, stream_uid: `extra-${i}`, media_id: `play:extra-${i}`, label: "", status: "ready" });
+  }
+  const cappedPointers = await (await inventoryGet({ request: jsonRequest("/videos/inventory", { cookie: coachCookie }), env })).json();
+  assert.equal(cappedPointers.pointersComplete, false);
+  assert.equal(cappedPointers.pointers.length, 1000);
+  rows.length = originalCount;
 }
 
 // 10. Deleting removes the Stream asset first, then the pointer row.

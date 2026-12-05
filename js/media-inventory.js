@@ -619,6 +619,33 @@
     return html || `<div class="pb-health-empty">${_miEscape(emptyText)}</div>`;
   }
 
+  function _miRenderTutorialPointers(report, tutorials) {
+    const pointers = _miArray(tutorials.pointers);
+    if (!pointers.length) return "";
+    const localPlays = [
+      ..._miCurrentPlaybook(),
+      ..._miArray(report.savedScripts).flatMap((record) => _miArray(record?.plays)),
+    ].filter(_miIsPlayable);
+    const localLabels = new Map();
+    localPlays.forEach((play) => {
+      const id = _miMediaId(play);
+      if (id && !localLabels.has(id)) localLabels.set(id, _miPlayLabel(play));
+    });
+    const rows = pointers.map((pointer) => {
+      const playLabel = localLabels.get(pointer.mediaId);
+      return `<div class="pb-publish-media-row"><div>
+        <strong>${_miEscape(pointer.label || "Untitled tutorial")}</strong>
+        <span>${_miEscape(playLabel ? `On this device: ${playLabel}` : "Not found in this device's playbook or saved scripts")}</span>
+        <small>${_miEscape(`Media ID: ${pointer.mediaId} · Video ID: ${pointer.uid} · Status: ${pointer.status}`)}</small>
+      </div></div>`;
+    }).join("");
+    return `<details>
+      <summary>Review tutorial pointers (${pointers.length}${tutorials.pointersComplete ? "" : "+"})</summary>
+      <div class="pb-health-guidance">This list is read-only. Local matches do not cover other devices, releases, or seasons and do not establish whether a tutorial is safe to remove. ${tutorials.pointersComplete ? "" : "Only the first 1,000 pointers are shown."}</div>
+      ${rows}
+    </details>`;
+  }
+
   function _miRenderSignalRows(rows, emptyText) {
     const html = _miArray(rows).slice(0, MEDIA_INVENTORY_SAMPLE_LIMIT).map((record) => `
       <div class="pb-publish-media-row">
@@ -826,7 +853,8 @@
             ${_miRenderCard(tutorials.stuckCount, "Stuck tutorials")}
           </div>
           <div class="pb-health-guidance">Read-only comparison of this team's tutorial pointers and Stream assets. Concurrent uploads can temporarily appear unlinked; verify findings before taking action. ${tutorials.complete ? "" : "The scan is incomplete, so missing and unlinked totals are unavailable."}</div>
-          ${_miRenderPlayRows(tutorials.issues, "No tutorial issues found in this scan.")}
+          ${_miRenderPlayRows(tutorials.issues, tutorials.complete ? "No tutorial issues found in this scan." : "No tutorial issues found in the scanned items; missing and unlinked totals are unavailable.")}
+          ${_miRenderTutorialPointers(report, tutorials)}
         ` : `<div class="pb-health-empty">${_miEscape(tutorials.reason || "Tutorial inventory is unavailable.")}</div>`}
       </section>
       <section class="pb-health-section">
