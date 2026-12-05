@@ -146,19 +146,20 @@
   - The gate is per released play, not per video: a new tutorial for an
     already-released play can become visible as soon as it is ready, without
     another publish. A before/after test still needs an unreleased play.
-- [ ] Resolve the 2027 player Playbook count discrepancy while retaining
-    coach-owned practice material. A read-only check on 2026-12-05 found 96 plays
-    in the published coach workspace and 130 in its corresponding player
-    release. The extra 34 unique media IDs come from a player-visible saved
-    script, not the current playbook or game plan; none matched a current
-    playbook formation and play name in this snapshot. The user chose to exclude
-    plays outside the current playbook from all future player releases while
-    retaining the coach's saved scripts. A local projection of this snapshot
-    produced 96 player plays; its one published script had no remaining playable
-    rows and would disappear for players. The user approved that consequence.
-    Deployment, a new player release, and player verification remain outstanding.
-    Existing homework snapshots and already-started quiz sessions are separate
-    records and are not rewritten by this change.
+- [x] Resolve the 2027 player Playbook count discrepancy while retaining
+  coach-owned practice material. A read-only check on 2026-12-05 found 96 plays
+  in the published coach workspace and 130 in its corresponding player
+  release. The extra 34 unique media IDs came from a player-visible saved
+  script, not the current playbook or game plan; none matched a current
+  playbook formation and play name in that snapshot. The user chose to exclude
+  plays outside the current playbook from future player releases while
+  retaining the coach's saved scripts, and approved the resulting removal of
+  the old practice script from player access. After deployment and release
+  rebuild, the current release contained 96 plays and no practice script; the
+  user confirmed the player count and tutorial video/audio playback. A
+  comparison of published workspace data before and after the republish found
+  no changes other than export metadata. Existing homework snapshots and
+  already-started quiz sessions are separate records and are not rewritten.
 
 ## Phase 4 — Ops and lifecycle
 
