@@ -62,11 +62,17 @@
 - [ ] Cloudflare configuration: create the Stream-scoped API token, signing
   key, and webhook, and set all six Pages secrets
   (see CLOUDFLARE_AUTH.md → "Cloudflare Stream tutorial videos").
-- [ ] Apply migration 0045 to production D1 and deploy via
-  `./scripts/deploy-cloudflare.sh`.
-- [ ] Live smoke: mint an upload URL as a coach, upload a test video, confirm
-  the webhook advances the row to `ready`, play it back with a minted token,
-  then delete it and confirm the Stream asset is gone.
+- [x] Migration 0045 applied to production D1 on 2026-12-05 (`wrangler d1
+  migrations apply bcoffense-db --remote`); the read-only physical probe
+  passed: 18 tables, 19 indexes, 6 triggers including `team_tutorial_videos`.
+- [x] Deployed via `./scripts/deploy-cloudflare.sh` on 2026-12-05; production
+  source verified at commit `07fc7cd8`. Live smoke of the fail-closed
+  behavior: `/videos/manifest` and `/videos/upload-url` return 401 without a
+  session; `/videos/webhook` returns 503 `Webhook is not configured.` until
+  `STREAM_WEBHOOK_SECRET` is set.
+- [ ] Live smoke with secrets: mint an upload URL as a coach, upload a test
+  video, confirm the webhook advances the row to `ready`, play it back with a
+  minted token, then delete it and confirm the Stream asset is gone.
 
 ## Phase 2 — Coach upload UI
 
