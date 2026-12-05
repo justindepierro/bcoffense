@@ -1037,6 +1037,23 @@ function _populateEditorForm(play, isNew) {
   </div>`;
   }
 
+  // Play tutorial videos (Cloudflare Stream-backed, long-form with audio).
+  // Uploads go straight to Stream, so they attach only to an already-saved
+  // play with a stable media ID — never to pending editor state.
+  if (typeof window.playVideos !== "undefined" && window.playVideos.canManage()) {
+    html += `<div class="pb-editor-section pb-editor-tutorials">
+    <div class="pb-editor-section-title">🎥 Tutorial Videos <span class="pb-editor-clips-count" id="peTutorialsCount"></span></div>
+    <div class="pb-editor-clips-list" id="peTutorialsList">
+      <div class="pb-editor-clips-empty">${isNew ? "Save the play first, then attach tutorial videos." : "Loading tutorial videos…"}</div>
+    </div>
+    <div class="pb-editor-clips-actions" id="peTutorialsActions"${isNew ? " style=\"display:none\"" : ""}>
+      <input type="file" id="peTutorialFile" accept="video/*" style="display:none" />
+      <button type="button" class="btn btn-sm btn-secondary" data-action="triggerClick" data-target="peTutorialFile">Add Tutorial Video…</button>
+      <p class="pb-editor-hint">Full teaching video with audio — portrait or landscape, up to 200 MB. Uploads to the cloud immediately; players can watch it once the play is published.</p>
+    </div>
+  </div>`;
+  }
+
   html += _renderPlayEditorPersonnelVariants(sourcePlay, isNew);
   if (isNew && !_pendingPlayEditorRelations) _pendingPlayEditorRelations = { oppositeId: "", sameAsIds: [], canPlayId: "" };
   html += _buildPlayEditorRelationsSection(isNew);
@@ -1143,6 +1160,7 @@ function _populateEditorForm(play, isNew) {
   // Wire up the play image controls
   _wirePlayEditorImage(play, isNew);
   _wirePlayEditorClips(play, isNew);
+  _wirePlayEditorTutorials(play, isNew);
   _playEditorWireLivePreview(body);
   _playEditorRefreshLivePreview();
 
@@ -2361,6 +2379,166 @@ function _wirePlayEditorClips(play, isNew) {
         showToast(_playEditorMediaFailure(err, "Upload failed."), {
           type: "error",
           duration: 4500,
+        });
+      }
+    });
+  }
+}
+
+function _peTutorialDuration(seconds) {
+  const total = Math.round(Number(seconds) || 0);
+  if (!total) return "";
+  const mins = Math.floor(total / 60);
+  const secs = String(total % 60).padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
+const _PE_TUTORIAL_STATUS_LABELS = {
+  uploading: "Uploading…",
+  processing: "Processing…",
+  ready: "Ready",
+  error: "Failed",
+};
+
+function _wirePlayEditorTutorials(play, isNew) {
+  if (typeof window.playVideos === "undefined" || !window.playVideos.canManage()) return;
+  const listEl = document.getElementById("peTutorialsList");
+  if (!listEl || isNew) return;
+  const countEl = document.getElementById("peTutorialsCount");
+  const actionsEl = document.getElementById("peTutorialsActions");
+  const fileInput = document.getElementById("peTutorialFile");
+  const trigger = actionsEl
+    ? actionsEl.querySelector('button[data-target="peTutorialFile"]')
+    : null;
+  const generation = _playEditorMediaGeneration;
+  const mediaId = window.playVideos.mediaIdFor(play);
+  if (!mediaId) {
+    listEl.innerHTML = `<div class="pb-editor-clips-empty">This play needs a stable media ID before a tutorial can be attached.</div>`;
+    if (actionsEl) actionsEl.style.display = "none";
+    return;
+  }
+
+  let pollTimer = null;
+  let pollsLeft = 30; // bounded: up to 5 minutes of 10s checks while open
+
+  const render = (videos) => {
+    if (generation !== _playEditorMediaGeneration || !listEl.isConnected) return;
+    const ready = videos.filter((video) => video.status === "ready").length;
+    if (countEl) countEl.textContent = videos.length ? `(${ready}/${videos.length} ready)` : "";
+    if (!videos.length) {
+      listEl.innerHTML = `<div class="pb-editor-clips-empty">No tutorial videos yet.</div>`;
+    } else {
+      listEl.innerHTML = videos.map((video) => {
+        const orientation = video.orientation === "portrait" ? "📱 Portrait" : video.orientation === "landscape" ? "🖥️ Landscape" : "";
+        const duration = _peTutorialDuration(video.durationSeconds);
+        const sub = video.status === "ready"
+          ? [duration, orientation].filter(Boolean).join(" • ")
+          : video.status === "error"
+            ? (video.errorDetail || "Stream could not process this video.")
+            : "Players will see it once processing finishes and the play is published.";
+        return `
+          <div class="pb-editor-clip pb-editor-tutorial" data-tutorial-uid="${escapeHtml(video.uid)}">
+            <div class="pb-editor-clip-meta">
+              <span class="pb-editor-clip-label">${escapeHtml(video.label || "Tutorial video")}
+                <span class="pb-tutorial-status pb-tutorial-status--${escapeHtml(video.status)}">${_PE_TUTORIAL_STATUS_LABELS[video.status] || escapeHtml(video.status)}</span>
+              </span>
+              <span class="pb-editor-clip-sub">${escapeHtml(sub)}</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-danger" data-tutorial-remove="${escapeHtml(video.uid)}">Remove</button>
+          </div>`;
+      }).join("");
+    }
+    listEl.querySelectorAll("[data-tutorial-remove]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const uid = btn.getAttribute("data-tutorial-remove");
+        const confirmed = await showConfirm("Remove this tutorial video for every coach and player? The cloud copy is deleted.", {
+          title: "Remove Tutorial", icon: "🎥", confirmText: "Remove", danger: true,
+        });
+        if (!confirmed) return;
+        btn.disabled = true;
+        try {
+          const videos = await window.playVideos.remove(uid);
+          window.playVideos.invalidateIndex();
+          render(videos);
+          showToast("Tutorial video removed", { duration: 1800 });
+          requestPlaybookRefresh();
+        } catch (err) {
+          btn.disabled = false;
+          console.warn("Tutorial removal failed:", err);
+          showToast(err?.message || "Could not remove the tutorial video.", { type: "error", duration: 4500 });
+        }
+      });
+    });
+    const unfinished = videos.some((video) => video.status === "uploading" || video.status === "processing");
+    if (unfinished && pollsLeft > 0) {
+      pollsLeft -= 1;
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(reload, 10000);
+    }
+  };
+
+  const reload = async () => {
+    if (generation !== _playEditorMediaGeneration || !listEl.isConnected) return;
+    try {
+      const hadNoReady = !listEl.querySelector(".pb-tutorial-status--ready");
+      const videos = await window.playVideos.listForMediaId(mediaId);
+      render(videos);
+      if (hadNoReady && videos.some((video) => video.status === "ready")) {
+        window.playVideos.invalidateIndex();
+        requestPlaybookRefresh();
+      }
+    } catch (err) {
+      if (generation !== _playEditorMediaGeneration || !listEl.isConnected) return;
+      // 503 means Stream is not configured yet; show that state honestly.
+      listEl.innerHTML = `<div class="pb-editor-clips-empty">${escapeHtml(
+        err?.status === 503
+          ? "Tutorial video storage is not configured yet."
+          : err?.message || "Tutorial videos could not be loaded.",
+      )}</div>`;
+      if (actionsEl && err?.status === 503) actionsEl.style.display = "none";
+    }
+  };
+  reload();
+
+  if (fileInput) {
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files && fileInput.files[0];
+      fileInput.value = "";
+      if (!file) return;
+      if (generation !== _playEditorMediaGeneration) return;
+      const label = await showPrompt("Label this tutorial (optional):", "", {
+        title: "Add Tutorial Video",
+        icon: "🎥",
+        placeholder: "e.g. QB read progression",
+      });
+      if (label === null) return;
+      if (trigger) {
+        trigger.disabled = true;
+        trigger.textContent = "Uploading… 0%";
+      }
+      try {
+        await window.playVideos.upload(play, file, {
+          label,
+          onProgress: (fraction) => {
+            if (trigger) trigger.textContent = `Uploading… ${Math.round(fraction * 100)}%`;
+          },
+        });
+        if (trigger) {
+          trigger.disabled = false;
+          trigger.textContent = "Add Tutorial Video…";
+        }
+        showToast("Tutorial uploaded. Processing in the cloud…", { duration: 2500, type: "success" });
+        pollsLeft = 30;
+        reload();
+      } catch (err) {
+        if (trigger) {
+          trigger.disabled = false;
+          trigger.textContent = "Add Tutorial Video…";
+        }
+        console.warn("Tutorial upload failed:", err);
+        showToast(err?.message || "The tutorial upload failed. Keep the original file and try again.", {
+          type: "error",
+          duration: 5000,
         });
       }
     });

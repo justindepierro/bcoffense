@@ -74,19 +74,29 @@
   video, confirm the webhook advances the row to `ready`, play it back with a
   minted token, then delete it and confirm the Stream asset is gone.
 
-## Phase 2 — Coach upload UI
+## Phase 2 — Coach upload UI (code complete; live verification needs secrets)
 
-- [ ] New client module `js/play-videos.js` (global scope; add to
-  `index.html` load order + `LOCAL_ASSETS` in `sw.js`, bump SW).
-- [ ] Play editor "Tutorial videos" section: pick file → `POST
-  /videos/upload-url` → direct upload to Stream with progress → row appears as
-  `processing` → webhook flips it `ready` (client refreshes manifest).
-- [ ] Upload failure/retry UX routed through the workspace dock conventions
-  (no noisy success toasts; failures surface for attention).
+- [x] New client module `js/play-videos.js` (global `window.playVideos`:
+  list/upload/remove/playback/index; added to `index.html` load order after
+  `play-clips.js`, `LOCAL_ASSETS` in `sw.js`, SW v2021, AGENTS.md export
+  manifest + load order).
+- [x] Play editor "🎥 Tutorial Videos" section (staff-only, saved plays only):
+  pick file → `POST /videos/upload-url` → direct upload to Stream with live
+  progress → `processing` status → bounded 10 s polling (≤5 min) flips it
+  `ready` when the webhook lands; per-video delete with confirm. A 503
+  (secrets not configured) renders an honest "not configured yet" state and
+  hides the upload action.
+- [x] Upload failures surface as explicit error toasts that tell the coach to
+  keep the original file; no silent retries. (A durable offline outbox does
+  not apply here: one-time Stream upload URLs must be minted online.)
 - [ ] Consider tus resumable uploads if coaches hit the ~200 MB basic
-  direct-upload ceiling with long recordings.
-- [ ] Playbook table/media inventory badge for plays with ready tutorials
-  (`GET /videos/manifest` index mode).
+  direct-upload ceiling with long recordings (client already rejects >200 MB
+  with a clear message).
+- [x] Playbook table 🎥 badge for plays with ready tutorials
+  (`GET /videos/manifest` index mode, lazily warmed once per session after
+  auth; quiet when Stream is unconfigured).
+- [ ] Live verification after secrets: upload from the play editor, watch the
+  row advance to `ready`, confirm the badge appears.
 
 ## Phase 3 — Player playback
 

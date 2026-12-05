@@ -120,6 +120,11 @@ function renderPlaybook() {
   // Guard against early renders (e.g. clip-index warm-up) firing before app.js
   // has declared the `plays` global; a proper render follows once it loads.
   if (typeof plays === "undefined" || !Array.isArray(plays)) return;
+  // Tutorial badges come from a lazily loaded media-ID index; the first render
+  // proceeds without it and repeats once a non-empty index arrives.
+  if (typeof window.playVideos?.warmIndex === "function") {
+    window.playVideos.warmIndex(() => renderPlaybook());
+  }
   try {
     const tbody = document.querySelector("#playbookTable tbody");
     const searchTerm =
@@ -277,6 +282,10 @@ function renderPlaybook() {
           typeof _playbookHasClipForCurrentViewer === "function"
             ? _playbookHasClipForCurrentViewer(play)
             : false,
+        hasTutorial:
+          typeof window.playVideos?.hasForPlay === "function"
+            ? window.playVideos.hasForPlay(play)
+            : false,
         signalCount:
           typeof getSignalCountForPlay === "function"
             ? getSignalCountForPlay(play)
@@ -338,6 +347,9 @@ function renderPlaybook() {
         const clipBadge = item.hasClips
           ? `<span class="pb-clip-badge" data-action="openPlaybookClipViewer" data-arg="${idx}" role="button" tabindex="0" title="Watch video clips" aria-label="Watch video clips">\ud83c\udfac</span>`
           : "";
+        const tutorialBadge = item.hasTutorial
+          ? '<span class="pb-tutorial-badge" title="Tutorial video ready">🎥</span>'
+          : "";
         const signalBadge = item.signalCount
           ? `<span class="pb-signal-badge" data-action="openPlaybookSignalSelector" data-arg="${idx}" role="button" tabindex="0" title="Watch play signals" aria-label="Watch ${item.signalCount} signal clips">Signals</span>`
           : "";
@@ -367,7 +379,7 @@ function renderPlaybook() {
                 title="${rowTitle}">
                 <td class="col-gameplan">${gpToggle}</td>
                 <td class="col-install">${item.installBadge}</td>
-                <td class="col-type col-type--${(play.type || '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z-]/g, '')}">${wbIndicator}${jvBadge}${wbFlagBadge}${imgBadge}${clipBadge}${signalBadge}${playerHiddenBadge}<span class="play-type-chip">${highlight(play.type)}</span></td>
+                <td class="col-type col-type--${(play.type || '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z-]/g, '')}">${wbIndicator}${jvBadge}${wbFlagBadge}${imgBadge}${clipBadge}${tutorialBadge}${signalBadge}${playerHiddenBadge}<span class="play-type-chip">${highlight(play.type)}</span></td>
                 <td class="col-formation">${highlight(play.formation)}</td>
                 <td class="col-tags">${escapeHtml([play.formTag1, play.formTag2].filter(Boolean).join(", ") || "-")}</td>
                 <td class="col-back">${highlight(play.back || "-")}</td>

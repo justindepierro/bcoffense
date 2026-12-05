@@ -462,6 +462,49 @@ table.sortable th {
   filter: drop-shadow(0 0 2px var(--color-primary));
 }
 
+.pb-tutorial-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  min-height: 22px;
+  margin-right: 4px;
+  border: 1px solid
+    color-mix(in srgb, var(--color-info) 34%, var(--color-border-light));
+  border-radius: var(--radius-pill);
+  background: var(--color-info-light);
+  color: color-mix(in srgb, var(--color-info-hover) 68%, var(--color-dark));
+  font-size: var(--font-size-xs);
+  line-height: 1;
+  vertical-align: baseline;
+  user-select: none;
+}
+
+.pb-tutorial-status {
+  display: inline-block;
+  margin-left: var(--space-xs);
+  padding: 1px var(--space-xs);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-micro);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+}
+.pb-tutorial-status--ready {
+  background: var(--color-success-light);
+  color: var(--color-success-hover);
+}
+.pb-tutorial-status--uploading,
+.pb-tutorial-status--processing {
+  background: var(--color-info-light);
+  color: var(--color-info-hover);
+}
+.pb-tutorial-status--error {
+  background: var(--color-danger-light);
+  color: var(--color-danger-hover);
+}
+
 body.shell-tablet #playbookTable .pb-present-btn,
 body.shell-tablet #playbookTable .pb-edit-btn,
 body.shell-tablet #playbookTable .pb-add-week-btn,

@@ -10,7 +10,7 @@
  *   - Stale-while-revalidate for other same-origin assets
  */
 
-const CACHE_NAME = "bcoffense-v2020";
+const CACHE_NAME = "bcoffense-v2021";
 
 const NETWORK_FIRST_PATTERNS = [
   /\/index\.html$/,
@@ -149,6 +149,7 @@ const LOCAL_ASSETS = [
   "./js/media-upload-outbox.js",
   "./js/play-images.js",
   "./js/play-clips.js",
+  "./js/play-videos.js",
   "./js/signals.js",
   "./js/cloud-sync.js",
   "./js/staged-restore.js",
