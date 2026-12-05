@@ -4331,6 +4331,33 @@ body.shell-tablet #playbook .pb-card-actions {
   .pb-editor-section-body.collapsed {
     display: none;
   }
+  /* Phone footer: Save leads at full width, quick-create pairs share rows,
+     Delete drops to its own full-width row away from Save. */
+  .pb-editor-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-sm);
+  }
+  .pb-editor-actions > .btn {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+    margin-left: 0;
+  }
+  .pb-editor-actions > [data-action="savePlayEditor"],
+  .pb-editor-actions > [data-action="savePlayEditorAndAddAnother"] {
+    grid-column: 1 / -1;
+  }
+  .pb-editor-actions > [data-action="deletePlayFromEditor"] {
+    grid-column: 1 / -1;
+    order: 10;
+  }
+  .pb-editor-body input[type="checkbox"] {
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    margin: 0;
+  }
 }
 
 /* Keep the mobile editor comfortably touch-sized. The compact three-column
