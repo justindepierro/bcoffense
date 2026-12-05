@@ -114,8 +114,8 @@
     editor still displayed a coach. After coach access was restored, the
     workspace synced and a real video on Open Jordan Nixon reached ready and
     displayed its playbook badge on 2026-12-05.
-  - The user reports that video played on their phone; the source had no
-    audio, so audible playback remains unverified.
+  - The user subsequently uploaded a video with audio from desktop and
+    confirmed that both video and sound worked on their phone.
 
 ## Phase 3 — Player playback (code complete; live verification pending)
 
@@ -140,10 +140,25 @@
   the player-media copy standards. Player-facing surfaces only advertise
   tutorials the release allows (`/videos/manifest` filters the index and
   per-play lists server-side).
+- [x] The user signed in as a player and confirmed video and sound playback
+  for an already-released play on 2026-12-05.
 - [ ] Verify the released-play gate with a two-role live test.
   - The gate is per released play, not per video: a new tutorial for an
     already-released play can become visible as soon as it is ready, without
     another publish. A before/after test still needs an unreleased play.
+- [ ] Resolve the 2027 player Playbook count discrepancy while retaining
+    coach-owned practice material. A read-only check on 2026-12-05 found 96 plays
+    in the published coach workspace and 130 in its corresponding player
+    release. The extra 34 unique media IDs come from a player-visible saved
+    script, not the current playbook or game plan; none matched a current
+    playbook formation and play name in this snapshot. The user chose to exclude
+    plays outside the current playbook from all future player releases while
+    retaining the coach's saved scripts. A local projection of this snapshot
+    produced 96 player plays; its one published script had no remaining playable
+    rows and would disappear for players. The user approved that consequence.
+    Deployment, a new player release, and player verification remain outstanding.
+    Existing homework snapshots and already-started quiz sessions are separate
+    records and are not rewritten by this change.
 
 ## Phase 4 — Ops and lifecycle
 
@@ -181,7 +196,12 @@
   - On 2026-12-05 the dashboard showed 0 videos and 0 of 8,000 storage minutes
     used; delivery analytics for the last 24 hours showed no data. Invoice
     charges and longer-term delivery usage have not been verified. Storage is
-    prepaid capacity; these usage numbers do not establish the bill.
+    prepaid capacity; these usage numbers do not establish the bill. Cloudflare
+    lists storage at $5/month per 1,000 minutes of capacity and delivery at
+    $1 per 1,000 minutes delivered. Unfinished direct-upload URLs reserve
+    their maximum duration until upload completion or expiry, and buffered
+    video counts toward delivery. Verify actual charges before setting caps:
+    https://developers.cloudflare.com/stream/pricing/
 
 ## Phase 5 — Cloudflare Images (deferred, independent)
 

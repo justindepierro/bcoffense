@@ -255,14 +255,11 @@ export function projectPlayerPlay(play, opts = {}) {
   return projected;
 }
 
-function projectScript(record, index, resolveMediaId, resolveSourcePlay) {
+function projectScript(record, index, resolveMediaId, resolveSourcePlay, releasedMediaIds) {
   const source = asObject(record, {});
   if (!isPlayerVisible(source.playerVisible)) return null;
   const plays = asArray(source.plays)
-    .map((play) => projectPlayerPlay(play, {
-      mediaId: typeof resolveMediaId === "function" ? resolveMediaId(play) : "",
-      sourcePlay: typeof resolveSourcePlay === "function" ? resolveSourcePlay(play) : play,
-    }))
+    .map((play) => projectPlayerSourceEntry(play, resolveMediaId, resolveSourcePlay, releasedMediaIds))
     .filter(Boolean);
   if (!plays.some((play) => !play.isSeparator)) return null;
   return {
@@ -325,7 +322,7 @@ function isHoldingGamePlanBox(boxId) {
 // Game Plan boards carry a lot of staff-only planning data (targets, notes,
 // hidden boxes, sorting, etc.). A player only needs the active board's calls
 // and their public bucket labels to take a Game Plan quiz.
-function projectActiveGamePlanQuiz(source, resolveMediaId, resolveSourcePlay) {
+function projectActiveGamePlanQuiz(source, resolveMediaId, resolveSourcePlay, releasedMediaIds) {
   const boards = asObject(readBackupValue(source, "gamePlanBoards", {}), {});
   const id = activeGamePlanKey(source);
   const board = asObject(boards[id], null);
@@ -339,13 +336,11 @@ function projectActiveGamePlanQuiz(source, resolveMediaId, resolveSourcePlay) {
   Object.entries(assignments).forEach(([boxId, list]) => {
     if (isHoldingGamePlanBox(boxId)) return;
     const plays = asArray(list).filter((play) => play && !play.isSeparator);
-    if (plays.length) bucketCount += 1;
+    let hasReleasedPlay = false;
     plays.forEach((play, index) => {
-      const projected = projectPlayerPlay(play, {
-        mediaId: typeof resolveMediaId === "function" ? resolveMediaId(play) : "",
-        sourcePlay: typeof resolveSourcePlay === "function" ? resolveSourcePlay(play) : play,
-      });
+      const projected = projectPlayerSourceEntry(play, resolveMediaId, resolveSourcePlay, releasedMediaIds);
       if (!projected || projected.isSeparator) return;
+      hasReleasedPlay = true;
       const signature = projected.mediaId || stablePlaySourceId(projected) || `${boxId}:${index}`;
       if (seen.has(signature)) return;
       seen.add(signature);
@@ -356,6 +351,7 @@ function projectActiveGamePlanQuiz(source, resolveMediaId, resolveSourcePlay) {
         scriptIndex: items.length,
       });
     });
+    if (hasReleasedPlay) bucketCount += 1;
   });
   if (!items.length) return null;
   return {
@@ -481,8 +477,11 @@ function buildCanonicalMediaResolver(sourcePlaybook) {
 
 function buildCanonicalPlayResolver(sourcePlaybook) {
   const byReference = new Map();
+  const byMediaId = new Map();
   asArray(sourcePlaybook).forEach((play) => {
     if (!play || play.isSeparator) return;
+    const mediaId = mediaIdForPlay(play);
+    if (mediaId && !byMediaId.has(mediaId)) byMediaId.set(mediaId, play);
     sourceReferenceCandidates(play).forEach((reference) => {
       if (!byReference.has(reference)) byReference.set(reference, play);
     });
@@ -490,10 +489,19 @@ function buildCanonicalPlayResolver(sourcePlaybook) {
   return (play) => {
     const source = sourceReferenceCandidates(play)
       .map((reference) => byReference.get(reference))
-      .find(Boolean);
+      .find(Boolean) || byMediaId.get(mediaIdForPlay(play));
     if (source) assertCompatibleSeasonMedia(play, source);
-    return source || play;
+    return source || null;
   };
+}
+
+function projectPlayerSourceEntry(play, resolveMediaId, resolveSourcePlay, releasedMediaIds) {
+  if (play?.isSeparator) return projectPlayerPlay(play);
+  const mediaId = resolveMediaId(play);
+  const sourcePlay = resolveSourcePlay(play);
+  return sourcePlay && releasedMediaIds.has(mediaId)
+    ? projectPlayerPlay(play, { mediaId, sourcePlay })
+    : null;
 }
 
 function copyReleaseValue(value, depth = 0) {
@@ -586,15 +594,14 @@ export async function buildPlayerRelease(backup, opts = {}) {
     .map((play) => projectPlayerPlay(play, { mediaId: resolveCanonicalMediaId(play) }))
     .filter((play) => play && !play.isSeparator)
     .slice(0, MAX_PLAYS);
+  const releasedMediaIds = new Set(releasedPlaybook.map((play) => play.mediaId).filter(Boolean));
 
   const scripts = newestVisibleScripts(readBackupValue(source, "savedScripts", []))
-    .map(({ record: script, index }) => projectScript(script, index, resolveCanonicalMediaId, resolveCanonicalSourcePlay))
+    .map(({ record: script, index }) => projectScript(script, index, resolveCanonicalMediaId, resolveCanonicalSourcePlay, releasedMediaIds))
     .filter(Boolean)
     .slice(0, MAX_SCRIPTS);
-  const scriptPlays = scripts.flatMap((script) => script.plays || []);
-  const gamePlanQuiz = projectActiveGamePlanQuiz(source, resolveCanonicalMediaId, resolveCanonicalSourcePlay);
-  const gamePlanQuizPlays = asArray(gamePlanQuiz?.items).map((item) => item?.play).filter(Boolean);
-  const playbook = dedupePlays([...releasedPlaybook, ...scriptPlays, ...gamePlanQuizPlays]);
+  const gamePlanQuiz = projectActiveGamePlanQuiz(source, resolveCanonicalMediaId, resolveCanonicalSourcePlay, releasedMediaIds);
+  const playbook = dedupePlays(releasedPlaybook);
 
   const signals = asArray(readBackupValue(source, "signals", []))
     .map(projectSignal)

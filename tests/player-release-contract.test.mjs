@@ -3,6 +3,7 @@ import {
   projectPlayerPlay,
   releaseAllowsClip,
   releaseAllowsDiagram,
+  releaseAllowsTutorial,
 } from "../functions/_lib/player-release.js";
 import { readFile } from "node:fs/promises";
 import strictAssert from "node:assert/strict";
@@ -140,6 +141,7 @@ const backup = {
       assignments: {
         "__holding": [hiddenSibling],
         opener: [visiblePlay, scriptOnlyPlay],
+        stale: [scriptOnlyPlay],
       },
       boxLabels: { opener: "Openers" },
       notes: { opener: "coach-only game plan note" },
@@ -168,7 +170,7 @@ assert(release.release.teamId === "team-1", "pins the release to its server team
 assert(release.release.revision === repeat.release.revision, "same source produces a stable revision");
 assert(release.scripts.length === 1, "excludes unpublished and duplicate same-day scripts");
 assert(release.scripts[0].workspace === undefined, "does not carry script workspace state");
-assert(release.scripts[0].plays.length === 3, "keeps separator plus only player-eligible plays");
+assert(release.scripts[0].plays.length === 2, "keeps the separator and current playbook play, excluding removed plays");
 const releasedVariant = release.scripts[0].plays.find((entry) => entry.id === "play-1");
 assert(releasedVariant?.personnel === "Gold", "publishes the Script-selected personnel variant, not the base personnel");
 assert(releasedVariant?.formation === "Gold Rip" && releasedVariant?.respQ === "Gold QB rule", "publishes allowed variant fields and player rules");
@@ -179,13 +181,15 @@ assert(JSON.stringify(releasedVariant?.approvedPersonnel) === JSON.stringify(["1
 assert(JSON.stringify(releasedVariant?.approvedFilterVariants) === JSON.stringify([{ personnel: "Gold", formation: "Gold Rip" }]), "releases only safe alternate call metadata for player filters");
 assert(!JSON.stringify(releasedVariant).includes("Coach-only Gold note"), "does not expose coach-only variant notes");
 assert(release.gamePlanQuiz?.id === "Opponent A", "projects the active game plan as a stable quiz source");
-assert(release.gamePlanQuiz?.items?.length === 2, "keeps active non-holding game plan calls only");
+assert(release.gamePlanQuiz?.items?.length === 1 && release.gamePlanQuiz.bucketCount === 1, "excludes removed game plan plays and empty buckets");
 assert(release.gamePlanQuiz?.items?.[0]?.period === "Openers", "keeps safe game plan bucket labels for quiz context");
 assert(release.gamePlanQuiz?.notes === undefined, "does not expose editable game plan workspace notes");
 assert(release.settings.playerQuizSourceSettings?.["gameplan:Opponent A"]?.state === "locked", "keeps the active game plan quiz availability state");
 assert(!release.settings.playerQuizSourceSettings?.["gameplan:Old Opponent"], "drops stale player quiz source mappings from the release");
-assert(release.playbook.length === 2, "keeps visible playbook and released script-only play");
+assert(release.playbook.length === 1, "releases only the current visible playbook");
 assert(!release.playbook.some((entry) => entry.mediaId === "play:hidden"), "removes hidden plays from player release");
+assert(!JSON.stringify(release).includes("play:script-only"), "excludes removed plays from all player release data and media");
+assert(JSON.parse(backup.savedScripts)[0].plays.length === 4, "leaves the coach's saved script untouched");
 assert(!JSON.stringify(release).includes("coach-only"), "does not leak coach-only backup fields");
 assert(!JSON.stringify(release).includes("never-release-this"), "does not pass arbitrary record properties through");
 assert(release.playbook[0].notes === undefined, "does not expose generic coach notes");
@@ -204,6 +208,26 @@ assert(isolatedRow?.seasonMediaIsolated === true && isolatedRow.mediaId === isol
   "isolated script rows retain their own canonical media instead of an obsolete source reference");
 assert(!projectPlayerPlay({ ...isolatedPlay, mediaId: "" }).mediaId,
   "an isolated play missing its media ID does not acquire an inferred fallback");
+const aliasRelease = await buildPlayerRelease({
+  playbook: JSON.stringify([visiblePlay]),
+  savedScripts: JSON.stringify([
+    { id: "alias", name: "Alias", playerVisible: true, plays: [{ ...visiblePlay, id: "different-row-id" }] },
+    { id: "removed", name: "Removed", playerVisible: true, plays: [scriptOnlyPlay] },
+  ]),
+}, { teamId: "team-1" });
+assert(aliasRelease.scripts.length === 1 && aliasRelease.scripts[0].plays[0]?.id === visiblePlay.id,
+  "keeps a current play matched by permanent media ID and drops scripts with no current plays");
+const cappedPlays = Array.from({ length: 5001 }, (_, index) =>
+  play({ id: `capped-${index}`, mediaId: `play:capped-${index}` }));
+const cappedRelease = await buildPlayerRelease({
+  playbook: JSON.stringify(cappedPlays),
+  savedScripts: JSON.stringify([{
+    id: "capped", playerVisible: true, plays: [cappedPlays[0], cappedPlays[5000]],
+  }]),
+}, { teamId: "team-1" });
+assert(cappedRelease.playbook.length === 5000 && cappedRelease.scripts[0].plays.length === 1 &&
+  !releaseAllowsTutorial(cappedRelease, "play:capped-5000"),
+  "does not release script plays or media beyond the playbook limit");
 for (const [source, row] of [
   [visiblePlay, { ...isolatedPlay, mediaId: visiblePlay.mediaId }],
   [visiblePlay, { ...isolatedPlay, mediaId: visiblePlay.id }],
@@ -218,7 +242,10 @@ for (const [source, row] of [
 }
 assert(releaseAllowsDiagram(release, "play:visible"), "allows an exact released diagram ID");
 assert(!releaseAllowsDiagram(release, "play:hidden"), "rejects a hidden diagram ID");
-assert(releaseAllowsClip(release, "play:script-only"), "allows canonical permanent play-video IDs");
+assert(!releaseAllowsDiagram(release, "play:script-only") &&
+  !releaseAllowsClip(release, "play:script-only") &&
+  !releaseAllowsTutorial(release, "play:script-only"),
+  "denies diagram, clip and tutorial access for plays outside the current playbook");
 assert(releaseAllowsClip(release, "signals/formation/rip"), "allows published signal clip IDs");
 assert(!releaseAllowsClip(release, "signals/formation/secret"), "rejects draft signal clip IDs");
 assert(!releaseAllowsClip(release, "Rip|Georgia|10|Run"), "does not allow legacy tag clip keys, even when their text is unique");

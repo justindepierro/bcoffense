@@ -767,6 +767,9 @@ publish -> media publish -> player readiness update.
    manifest first, then cache the current media ID in a player-only IndexedDB
    database for offline use. They fetch `/images/file?sig=...` only when the
    manifest says the diagram is published.
+   Player releases include only current, player-visible playbook plays; saved
+   script and game-plan entries must resolve to one of those plays. Removing a
+   play from the release never edits the coach's saved script or game plan.
 6. Play tutorial videos use **Cloudflare Stream**, not R2: D1
    `team_tutorial_videos` owns the pointers (permanent play media ID + Stream
    UID), `functions/videos/*` owns upload-URL minting, the signature-verified
