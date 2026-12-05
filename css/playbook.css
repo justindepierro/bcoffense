@@ -7362,8 +7362,9 @@ body.shell-tablet #playbook .pb-card-actions {
   }
 
   .pb-card-actions--staff .pb-card-action {
-    font-size: 12px;
-    padding: 8px 4px;
+    font-size: 11px;
+    padding: 8px 2px;
+    letter-spacing: -0.01em;
   }
 
   .pb-card-action {
