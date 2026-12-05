@@ -97,6 +97,8 @@
   --color-type-movement-fg: var(--color-accent);
   --color-type-runoption-bg: var(--color-success-light);
   --color-type-runoption-fg: var(--color-success);
+  --color-type-drop-bg: #dcf2ec;
+  --color-type-drop-fg: #0f6b5e;
 
   /* UI swatches */
   --color-swatch-black: #333333;
@@ -469,6 +471,8 @@ textarea:focus {
   --color-info-light: #22384f;
   --color-purple-light: #34254c;
   --color-purple: #9b72d0;
+  --color-type-drop-bg: #173d37;
+  --color-type-drop-fg: #6fd6bf;
   --color-status-ok-border: #2d5e3e;
   --color-status-ok-bg: #1a3328;
   --color-status-ok-text: #6fcf8a;

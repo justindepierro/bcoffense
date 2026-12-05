@@ -163,6 +163,10 @@ table.sortable th {
   background: var(--color-type-runoption-bg);
   color: var(--color-type-runoption-fg);
 }
+#playbookTable .col-type--drop .play-type-chip {
+  background: var(--color-type-drop-bg);
+  color: var(--color-type-drop-fg);
+}
 
 /* ── Empty readiness: show dot only, no "Readiness --" text ── */
 #playbookTable .play-readiness-badge--empty {
@@ -3749,28 +3753,28 @@ body.shell-tablet .pb-drawer-close {
 .pb-card[data-play-type="screen"] { --pb-card-type: var(--color-type-screen-fg); }
 .pb-card[data-play-type="quick"] { --pb-card-type: var(--color-type-quick-fg); }
 .pb-card[data-play-type="play-action"] { --pb-card-type: var(--color-type-pa-fg); }
-.pb-card[data-play-type="movement"] { --pb-card-type: var(--color-type-movement-fg); }
+.pb-card[data-play-type="movement"] { --pb-card-type: var(--color-type-movement-fg); --pb-card-ink: var(--color-text); }
+.pb-card[data-play-type="drop"] { --pb-card-type: var(--color-type-drop-fg); }
 .pb-card-play {
   font-family: var(--font-mono);
   font-weight: 700;
   font-size: calc(var(--font-size-lg) - 1pt);
   line-height: 1.3;
-  color: var(--color-text-inverse);
+  color: var(--pb-card-ink, var(--color-text-inverse));
   background: var(--pb-card-type, var(--color-primary));
   /* Pulls the band up over the card's top padding and border, and out to the card's side padding. */
   margin: -13px -14px 9px;
   padding: 8px 14px;
   overflow-wrap: anywhere;
 }
+/* Dark-theme type colors are light, so the band ink flips dark. Keep this after the movement rule so it wins in dark mode. */
+[data-theme="dark"] .pb-card { --pb-card-ink: var(--color-bg-body); }
 .pb-card-play--long {
   font-size: calc(var(--font-size-lg) - 2pt);
 }
 .pb-card-personnel {
   display: inline-block;
   margin-right: 2px;
-}
-.pb-card[data-play-type="movement"] .pb-card-play {
-  color: var(--color-text);
 }
 .pb-card-sub {
   font-size: var(--font-size-sm);
