@@ -7328,6 +7328,19 @@ body.shell-tablet #playbook .pb-card-actions {
   }
 }
 
+@media (max-width: 560px) {
+  .pb-card-actions,
+  .pb-card-actions--staff {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .pb-card-action {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
 /* ── Related plays: opposite / same-as (editor section + shared picker) ──── */
 .pb-editor-relations .pb-rel-row {
   display: flex;
