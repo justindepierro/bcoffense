@@ -471,11 +471,11 @@ function renderPlaybook() {
         const playTypeSlug = (play.type || "").toLowerCase().replace(/\s+/g, "-").replace(/[^a-z-]/g, "");
         const playTypeAttr = playTypeSlug ? ` data-play-type="${playTypeSlug}"` : "";
         return `
-          <div class="pb-card${wbClass}${gpClass}${hiddenClass}" data-action="selectPlaybookRow" data-idx="${idx}" data-arg="${idx}" data-preview="${idx}"
+          <div class="pb-card${wbClass}${gpClass}${hiddenClass}"${playTypeAttr} data-action="selectPlaybookRow" data-idx="${idx}" data-arg="${idx}" data-preview="${idx}"
                tabindex="0" role="button"
                aria-label="${escapeHtml(play.formation)} ${escapeHtml(play.play)}">
+            <div class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}">${playerCardCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}</div>
             ${playerCardMedia}
-            <div class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}"${playTypeAttr}>${playerCardCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}</div>
             <div class="pb-card-icons">${gpCardToggle}${item.installBadge}${item.relationBadge}${cardJv}${cardWbFlag}${cardImgBadge}${cardClipBadge}${cardSignalBadge}${item.picturePill}</div>
             ${isStudyPortal ? `<div class="pb-card-sub">${playerCardSub}</div>` : ""}
             <div class="pb-card-study-row">${studyBadges}${isStudyPortal ? "" : `<div class="pb-card-pills">${pills}</div>`}</div>
