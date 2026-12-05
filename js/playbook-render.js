@@ -348,7 +348,7 @@ function renderPlaybook() {
           ? `<span class="pb-clip-badge" data-action="openPlaybookClipViewer" data-arg="${idx}" role="button" tabindex="0" title="Watch video clips" aria-label="Watch video clips">\ud83c\udfac</span>`
           : "";
         const tutorialBadge = item.hasTutorial
-          ? `<span class="pb-tutorial-badge" data-action="openPlaybookTutorialViewer" data-arg="${idx}" role="button" tabindex="0" title="Watch tutorial video" aria-label="Watch tutorial video">🎥</span>`
+          ? `<span class="pb-tutorial-badge" data-action="openPlaybookTutorialViewer" data-arg="${idx}" role="button" tabindex="0" title="Watch tutorial video" aria-label="Watch tutorial video">📘</span>`
           : "";
         const signalBadge = item.signalCount
           ? `<span class="pb-signal-badge" data-action="openPlaybookSignalSelector" data-arg="${idx}" role="button" tabindex="0" title="Watch play signals" aria-label="Watch ${item.signalCount} signal clips">Signals</span>`
@@ -422,7 +422,7 @@ function renderPlaybook() {
           ? `<span class="pb-clip-badge" data-action="openPlaybookClipViewer" data-arg="${idx}" role="button" tabindex="0" title="Watch video clips" aria-label="Watch video clips">\ud83c\udfac</span>`
           : "";
         const cardTutorialBadge = item.hasTutorial
-          ? `<span class="pb-tutorial-badge" data-action="openPlaybookTutorialViewer" data-arg="${idx}" role="button" tabindex="0" title="Watch tutorial video" aria-label="Watch tutorial video">🎥</span>`
+          ? `<span class="pb-tutorial-badge" data-action="openPlaybookTutorialViewer" data-arg="${idx}" role="button" tabindex="0" title="Watch tutorial video" aria-label="Watch tutorial video">📘</span>`
           : "";
         const cardSignalBadge = item.signalCount
           ? `<span class="pb-signal-badge" data-action="openPlaybookSignalSelector" data-arg="${idx}" role="button" tabindex="0" title="Watch play signals" aria-label="Watch ${item.signalCount} signal clips">Signals</span>`

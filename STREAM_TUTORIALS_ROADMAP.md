@@ -105,14 +105,17 @@
 - [ ] Consider tus resumable uploads if coaches hit the ~200 MB basic
   direct-upload ceiling with long recordings (client already rejects >200 MB
   with a clear message).
-- [x] Playbook table 🎥 badge for plays with ready tutorials
+- [x] Playbook table and card 📘 badge for plays with ready tutorials
   (`GET /videos/manifest` index mode, lazily warmed once per session after
   auth; quiet when Stream is unconfigured).
-- [ ] Live verification after secrets: upload from the play editor, watch the
+- [x] Live verification after secrets: upload from the play editor, watch the
   row advance to `ready`, confirm the badge appears.
   - A later real-file attempt showed "Only coaches may change media" while the
-    editor still displayed a coach; the server session must be checked before
-    retrying. The next scheduled scan found no tutorial pointers or assets.
+    editor still displayed a coach. After coach access was restored, the
+    workspace synced and a real video on Open Jordan Nixon reached ready and
+    displayed its playbook badge on 2026-12-05.
+  - The user reports that video played on their phone; the source had no
+    audio, so audible playback remains unverified.
 
 ## Phase 3 — Player playback (code complete; live verification pending)
 
@@ -127,7 +130,7 @@
   dimensions), multi-video prev/next/select, and signed-token refresh — a
   token within 60 s of expiry is re-minted transparently on resume or fatal
   network error, preserving position and play state.
-- [x] Surface wiring: playbook 🎥 badge is now a watch button; script Coach
+- [x] Surface wiring: playbook 📘 badge is a watch button; script Coach
   Grid and player practice cards get 🎥 buttons (index-warmed re-render like
   clips); play presentation gets a header 🎥 button and a detail-panel
   "Tutorial Videos" section with per-video Watch buttons; the play editor's

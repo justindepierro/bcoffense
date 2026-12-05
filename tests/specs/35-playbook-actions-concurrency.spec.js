@@ -89,6 +89,8 @@ test("ready tutorial badges open the viewer from playbook cards", async ({ page 
   });
   const cards = page.locator(".pb-card");
   await expect(cards.first().getByRole("button", { name: "Watch tutorial video" })).toBeVisible();
+  await expect(cards.first().getByRole("button", { name: "Watch tutorial video" })).toHaveText("📘");
+  await expect(page.locator("#playbookTable .pb-tutorial-badge").first()).toHaveText("📘");
   await expect(cards.nth(1).getByRole("button", { name: "Watch tutorial video" })).toHaveCount(0);
   await cards.first().getByRole("button", { name: "Watch tutorial video" }).click();
   await expect.poll(() => page.evaluate(() => window.tutorialIndex)).toBe("0");
