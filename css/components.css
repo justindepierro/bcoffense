@@ -5468,6 +5468,32 @@ body.shell-tablet.is-mobile-screen.is-staff-mobile-shell.is-landscape-screen
   pointer-events: auto;
 }
 
+.quick-tools-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.quick-tools-add {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-round);
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+  box-shadow: var(--shadow-md);
+  font-size: var(--font-size-xl);
+  cursor: pointer;
+}
+
+body[data-active-tab="playbook"][data-auth-can-edit="true"] .quick-tools-add:not([hidden]) {
+  display: inline-flex;
+}
+
 .quick-tools-fab,
 .quick-tool-btn {
   border: 1px solid var(--color-border-light);

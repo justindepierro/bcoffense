@@ -96,6 +96,35 @@ test("ready tutorial badges open the viewer from playbook cards", async ({ page 
   await expect.poll(() => page.evaluate(() => window.tutorialIndex)).toBe("0");
 });
 
+test("the floating add play button opens the editor only on the playbook", async ({ page }, testInfo) => {
+  test.setTimeout(60_000);
+  const viewports = testInfo.project.name === "chromium-desktop"
+    ? [{ width: 1280, height: 800 }, { width: 390, height: 844 }]
+    : [page.viewportSize()];
+  for (const viewport of viewports) {
+    await page.setViewportSize(viewport);
+    const add = page.locator(".quick-tools-add");
+    const tools = page.locator("#quickToolsFab");
+    if (/ipad/i.test(testInfo.project.name) && !(await tools.isVisible())) {
+      await expect(add).toBeHidden();
+      continue;
+    }
+    await expect(add).toBeVisible();
+    const addBox = await add.boundingBox();
+    const toolsBox = await tools.boundingBox();
+    expect(addBox.width).toBeGreaterThanOrEqual(44);
+    expect(addBox.height).toBeGreaterThanOrEqual(44);
+    expect(addBox.x).toBeGreaterThanOrEqual(0);
+    expect(addBox.y).toBeGreaterThanOrEqual(0);
+    expect(addBox.x + addBox.width).toBeLessThanOrEqual(toolsBox.x);
+    await add.click();
+    await expect(page.locator("#playEditorOverlay")).toBeVisible();
+    await page.evaluate(() => closePlayEditor());
+  }
+  await goToTab(page, "script");
+  await expect(page.locator(".quick-tools-add")).toBeHidden();
+});
+
 test("the playbook toolbar remains compact in a short landscape window", async ({ page }) => {
   await page.setViewportSize({ width: 703, height: 597 });
   await expect(page.locator("body")).toHaveClass(/shell-tablet/);

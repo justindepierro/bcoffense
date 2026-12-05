@@ -307,6 +307,7 @@ test.describe("Header and toolbar contract", () => {
     await expect(page.getByRole("button", { name: /Present Showing/i })).toBeVisible();
     await expect(page.locator(".pb-player-summary__filter-pill", { hasText: "Game Plan" })).toBeVisible();
     await expect(page.getByRole("button", { name: /Add Play/i })).toHaveCount(0);
+    await expect(page.locator(".quick-tools-add")).toBeHidden();
     await expect(page.getByRole("button", { name: /Data/i })).toHaveCount(0);
     await assertAppChromeTopLayer(page);
 
