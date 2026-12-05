@@ -205,6 +205,28 @@ function getPlayRelations(play) {
   };
 }
 
+// Read-only hint for a play with no opposite of its own: the opposite that its
+// same-as group members share. Never stored, so the one-to-one opposite
+// invariant is untouched. `conflict` is true when members disagree.
+function getGroupOppositeHint(play) {
+  const list = _pbRelList();
+  const index = _pbRelIndex(list);
+  const record = _pbRelResolveRecord(play, list, index);
+  if (!record || getPlayRelations(record).opposite) return null;
+  const id = _pbRelId(record);
+  const group = _pbRelGroupIds(_pbRelAdjacency(list, index), id);
+  const found = new Map();
+  group.forEach((memberId) => {
+    const member = index.get(memberId);
+    if (!member || memberId === id) return;
+    const opposite = _pbRelOppositeOf(member, list, index);
+    const oppositeId = opposite ? _pbRelId(opposite) : "";
+    if (oppositeId && oppositeId !== id && !group.has(oppositeId)) found.set(oppositeId, opposite);
+  });
+  const plays = [...found.values()];
+  return plays.length ? { play: plays[0], conflict: plays.length > 1 } : null;
+}
+
 // ── Pure mutations (operate on a list; callers persist) ──────────────────
 
 function _pbRelTouch(touched, play) {
@@ -1334,7 +1356,14 @@ async function showPlayRelations(idx) {
     sameAs: found.sameAs.filter(_pbRelVisibleToViewer),
   };
   const lines = [escapeHtml(_pbRelLabel(play))];
-  lines.push(relations.opposite ? `Opposite: ${escapeHtml(_pbRelLabel(relations.opposite))}` : "Opposite: none");
+  const groupHint = !relations.opposite ? getGroupOppositeHint(play) : null;
+  lines.push(relations.opposite
+    ? `Opposite: ${escapeHtml(_pbRelLabel(relations.opposite))}`
+    : groupHint && !groupHint.conflict && _pbRelVisibleToViewer(groupHint.play)
+      ? `Opposite: none (via same-as group: ${escapeHtml(_pbRelLabel(groupHint.play))})`
+      : groupHint?.conflict
+        ? "Opposite: none (same-as group has different opposites)"
+        : "Opposite: none");
   lines.push(relations.sameAs.length
     ? `Same as:\n${relations.sameAs.map((other) => `• ${escapeHtml(_pbRelLabel(other))}`).join("\n")}`
     : "Same as: none");

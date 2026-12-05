@@ -2530,11 +2530,17 @@ function _playEditorRelationChip(kind, play) {
 function _playEditorRelationsMarkup(isNew) {
   const { opposite, sameAs, can } = _playEditorRelationSets();
   const none = `<span class="pb-rel-none">None</span>`;
+  const hint = !opposite && _editingMasterIdx >= 0 ? getGroupOppositeHint(plays[_editingMasterIdx]) : null;
+  const hintText = hint
+    ? hint.conflict
+      ? `<span class="pb-rel-none">Same-as group has different opposites. Pick one.</span>`
+      : `<span class="pb-rel-none">Via same-as group: ${escapeHtml(getPlayRelationLabel(hint.play))}</span>`
+    : "";
   return `<div class="pb-editor-section-title">🔗 Related Plays</div>
     <p class="pb-editor-hint">Opposite is the mirror image (Rip ↔ Liz, Rt ↔ Lt). Same as is a different call for the same play. Links go both ways. Can is the bad-situation fallback; it is one-way.${isNew ? " This play is not saved yet, so links are saved together with it when you press Save." : ""}</p>
     <div class="pb-rel-row">
       <span class="pb-rel-label" id="peRelOppositeLabel">Opposite</span>
-      <div class="pb-rel-chips" aria-labelledby="peRelOppositeLabel">${opposite ? _playEditorRelationChip("opposite", opposite) : none}</div>
+      <div class="pb-rel-chips" aria-labelledby="peRelOppositeLabel">${opposite ? _playEditorRelationChip("opposite", opposite) : hintText || none}</div>
       <button type="button" class="btn btn-sm btn-secondary pb-rel-add" data-action="findPlayEditorOpposite">${opposite ? "Change opposite…" : "Find opposite…"}</button>
     </div>
     <div class="pb-rel-row">

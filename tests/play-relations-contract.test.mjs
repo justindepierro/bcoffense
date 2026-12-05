@@ -295,4 +295,25 @@ const byId = (list, id) => list.find((play) => play.id === id);
   assert.equal(byId(ambiguous, "a1").oppositeId, undefined);
 }
 
+// ── group-display opposite: read-only, never stored ──────────────────────
+{
+  const rt = createRuntime(makePlays());
+  const { sandbox, plays } = rt;
+  await sandbox.linkPlayOpposite(byId(plays, "rip"), byId(plays, "liz"));
+  await sandbox.linkPlaySameAs(byId(plays, "rip"), byId(plays, "deuce"));
+  const writes = rt.saved.length;
+  const hint = sandbox.getGroupOppositeHint(byId(plays, "deuce"));
+  assert.equal(hint.play, byId(plays, "liz"), "a same-as member shows the group's opposite");
+  assert.equal(hint.conflict, false);
+  assert.equal(sandbox.getPlayRelations(byId(plays, "deuce")).opposite, null, "the hint is not a stored opposite");
+  assert.equal(byId(plays, "deuce").oppositeId, undefined);
+  assert.equal(rt.saved.length, writes, "computing the hint writes nothing");
+  assert.equal(sandbox.getGroupOppositeHint(byId(plays, "rip")), null, "a play with its own opposite gets no hint");
+
+  await sandbox.linkPlaySameAs(byId(plays, "deuce"), byId(plays, "trips"));
+  await sandbox.linkPlayOpposite(byId(plays, "trips"), byId(plays, "rex"));
+  const conflict = sandbox.getGroupOppositeHint(byId(plays, "deuce"));
+  assert.equal(conflict.conflict, true, "members with different outside opposites are flagged");
+}
+
 console.log("Play relations contract passed");
