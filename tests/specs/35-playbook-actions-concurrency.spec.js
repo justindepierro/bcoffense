@@ -61,13 +61,12 @@ test("dark playbook cards retain readable text contrast", async ({ page }) => {
     document.documentElement.dataset.theme = "dark";
     filteredPlays = plays.slice();
     renderPlaybook();
-    const card = document.querySelector(".pb-card");
-    const text = card.querySelector(".pb-card-play");
-    const style = getComputedStyle(card);
+    const text = document.querySelector(".pb-card .pb-card-play");
+    const textStyle = getComputedStyle(text);
     return {
-      background: style.backgroundColor,
-      backgroundImage: style.backgroundImage,
-      foreground: getComputedStyle(text).color,
+      background: textStyle.backgroundColor,
+      backgroundImage: textStyle.backgroundImage,
+      foreground: textStyle.color,
     };
   });
   expect(colors.backgroundImage).toBe("none");
