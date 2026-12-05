@@ -1,0 +1,53 @@
+const { test, expect } = require("@playwright/test");
+
+test("tutorial failures remain removable and ready videos refresh the playbook", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local app.");
+  await page.goto("/offline.html");
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <div id="peTutorialsList"></div><span id="peTutorialsCount"></span>
+      <div id="peTutorialsActions"><input id="peTutorialFile" type="file">
+      <button data-target="peTutorialFile">Add Tutorial Video…</button></div>`;
+    window.TEAM_ROSTER_POSITION_OPTIONS = [];
+    window.escapeHtml = (value) => String(value);
+    window.showPrompt = async () => "Temporary test";
+    window.showConfirm = async () => true;
+    window.messages = [];
+    window.showToast = (message) => window.messages.push(message);
+    window.refreshes = 0;
+    window.requestRenderPlaybook = () => { window.refreshes++; };
+    window.tutorialRows = [];
+    window.playVideos = {
+      canManage: () => true,
+      mediaIdFor: () => "play-1",
+      listForMediaId: async () => window.tutorialRows,
+      upload: async () => {
+        window.tutorialRows = [{ uid: "test-uid", label: "Temporary test", status: "uploading" }];
+        throw new Error("Upload failed");
+      },
+      remove: async () => { window.tutorialRows = []; return []; },
+      invalidateIndex: () => {},
+    };
+    const originalTimeout = window.setTimeout;
+    window.setTimeout = (fn, delay) => delay === 10000
+      ? (window.runTutorialPoll = fn, 123)
+      : originalTimeout(fn, delay);
+  });
+  await page.addScriptTag({ url: "/js/playbook-editor.js" });
+  await page.evaluate(() => _wirePlayEditorTutorials({}, false));
+  await page.locator("#peTutorialFile").setInputFiles({
+    name: "test.webm", mimeType: "video/webm", buffer: Buffer.from("test"),
+  });
+  await expect(page.locator("#peTutorialsList")).toContainText("Temporary test");
+  await expect(page.locator("#peTutorialsList")).toContainText("Uploading");
+  await page.evaluate(() => {
+    window.tutorialRows[0].status = "ready";
+    window.runTutorialPoll();
+  });
+  await expect(page.locator("#peTutorialsList")).toContainText("Ready");
+  await expect.poll(() => page.evaluate(() => window.refreshes)).toBe(1);
+  await page.locator("#peTutorialsList").getByRole("button", { name: "Remove" }).click();
+  await expect(page.locator("#peTutorialsList")).toContainText("No tutorial videos yet");
+  await expect.poll(() => page.evaluate(() => window.refreshes)).toBe(2);
+  expect(await page.evaluate(() => window.messages)).toContain("Tutorial video removed");
+});

@@ -530,9 +530,11 @@ body.is-mobile-screen #playbookTable .pb-ask-coach-btn {
 
 body.shell-tablet .pb-img-badge,
 body.shell-tablet .pb-clip-badge,
+body.shell-tablet .pb-tutorial-badge,
 body.shell-tablet .pb-signal-badge,
 body.is-mobile-screen .pb-img-badge,
 body.is-mobile-screen .pb-clip-badge,
+body.is-mobile-screen .pb-tutorial-badge,
 body.is-mobile-screen .pb-signal-badge {
   min-width: 44px;
   min-height: 44px;

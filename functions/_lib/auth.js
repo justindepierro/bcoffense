@@ -76,11 +76,14 @@ function isEnabledStaticUser(username, env) {
 //   the explicit window export contract and never evaluates source strings.
 // - style-src allows 'unsafe-inline' for inline style="" attrs + Google Fonts CSS.
 // - img/media allow data: and blob: for the favicon + IndexedDB object URLs.
+//   Stream delivery hosts serve signed thumbnails and HLS; hls.js uses a
+//   blob worker and fetches manifests and segments with connect-src.
+//   Direct uploads use Cloudflare's dedicated upload hosts.
 // - Cloudflare Web Analytics injects its integrity-protected beacon from its
 //   own static host. Allow only that exact host; automatic beacon delivery
 //   posts back through our existing same-origin connect-src.
 // - object-src 'none', base-uri 'self', frame-ancestors 'none' close the common
-//   injection bypasses. All app traffic is same-origin (connect-src 'self').
+//   injection bypasses.
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "base-uri 'self'",
@@ -90,9 +93,10 @@ const CONTENT_SECURITY_POLICY = [
   "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com",
-  "img-src 'self' data: blob:",
-  "media-src 'self' blob:",
-  "connect-src 'self'",
+  "img-src 'self' data: blob: https://*.cloudflarestream.com",
+  "media-src 'self' blob: https://*.cloudflarestream.com",
+  "worker-src 'self' blob:",
+  "connect-src 'self' https://upload.cloudflarestream.com https://upload.videodelivery.net https://*.cloudflarestream.com",
 ].join("; ");
 
 const SECURITY_HEADERS = {

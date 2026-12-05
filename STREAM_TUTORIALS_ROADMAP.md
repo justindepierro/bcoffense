@@ -35,7 +35,7 @@
   R2 clip pipeline; tutorials are online-only (Stream cannot be service-worker
   cached) and the service worker bypasses `/videos/` entirely.
 
-## Phase 1 — Server foundation (code complete; deploy + secrets pending)
+## Phase 1 — Server foundation (code complete; live upload verification pending)
 
 - [x] D1 migration `0045_team_tutorial_videos.sql` (pointer table, media and
   webhook-UID indexes) and registration in `scripts/critical-d1-schema.mjs`.
@@ -76,8 +76,12 @@
 - [ ] Live smoke with secrets: mint an upload URL as a coach, upload a test
   video, confirm the webhook advances the row to `ready`, play it back with a
   minted token, then delete it and confirm the Stream asset is gone.
+  - 2026-12-05 live attempt: the webhook rejected an invalid signature with 403
+    rather than the unconfigured 503, and a coach successfully minted an
+    upload URL. The browser blocked the upload under the production CSP; the
+    temporary pending test row was removed. Ready and playback are unverified.
 
-## Phase 2 — Coach upload UI (code complete; live verification needs secrets)
+## Phase 2 — Coach upload UI (code complete; live verification pending)
 
 - [x] New client module `js/play-videos.js` (global `window.playVideos`:
   list/upload/remove/playback/index; added to `index.html` load order after
@@ -101,7 +105,7 @@
 - [ ] Live verification after secrets: upload from the play editor, watch the
   row advance to `ready`, confirm the badge appears.
 
-## Phase 3 — Player playback (code complete; live verification needs secrets)
+## Phase 3 — Player playback (code complete; live verification pending)
 
 - [x] Vendored `hls.js` 1.7.4 (`js/hls.min.js`, minified like
   `lz-string.min.js`; `.prettierignore` already covers `*.min.js`). Loaded

@@ -421,6 +421,9 @@ function renderPlaybook() {
         const cardClipBadge = item.hasClips
           ? `<span class="pb-clip-badge" data-action="openPlaybookClipViewer" data-arg="${idx}" role="button" tabindex="0" title="Watch video clips" aria-label="Watch video clips">\ud83c\udfac</span>`
           : "";
+        const cardTutorialBadge = item.hasTutorial
+          ? `<span class="pb-tutorial-badge" data-action="openPlaybookTutorialViewer" data-arg="${idx}" role="button" tabindex="0" title="Watch tutorial video" aria-label="Watch tutorial video">🎥</span>`
+          : "";
         const cardSignalBadge = item.signalCount
           ? `<span class="pb-signal-badge" data-action="openPlaybookSignalSelector" data-arg="${idx}" role="button" tabindex="0" title="Watch play signals" aria-label="Watch ${item.signalCount} signal clips">Signals</span>`
           : "";
@@ -498,7 +501,7 @@ function renderPlaybook() {
                aria-label="${escapeHtml(play.formation)} ${escapeHtml(play.play)}">
             <div class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}${cardTitleClass}">${personnelEmoji ? `<span class="pb-card-personnel" aria-hidden="true">${personnelEmoji}</span> ` : ""}${cardTitleCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}</div>
             ${playerCardMedia}
-            <div class="pb-card-icons">${gpCardToggle}${item.installBadge}${item.relationBadge}${cardJv}${cardWbFlag}${cardImgBadge}${cardClipBadge}${cardSignalBadge}${item.picturePill}</div>
+            <div class="pb-card-icons">${gpCardToggle}${item.installBadge}${item.relationBadge}${cardJv}${cardWbFlag}${cardImgBadge}${cardClipBadge}${cardTutorialBadge}${cardSignalBadge}${item.picturePill}</div>
             ${isStudyPortal ? `<div class="pb-card-sub">${playerCardSub}</div>` : ""}
             <div class="pb-card-study-row">${studyBadges}${isStudyPortal ? "" : `<div class="pb-card-pills">${pills}</div>`}</div>
             ${playerCardNote}

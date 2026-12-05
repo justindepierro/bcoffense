@@ -79,6 +79,21 @@ test("dark playbook cards retain readable text contrast", async ({ page }) => {
   expect((values[0] + 0.05) / (values[1] + 0.05)).toBeGreaterThanOrEqual(4.5);
 });
 
+test("ready tutorial badges open the viewer from playbook cards", async ({ page }) => {
+  await page.setViewportSize({ width: 703, height: 597 });
+  await page.evaluate(() => {
+    window.playVideos.hasForPlay = (play) => play.id === "a";
+    window.openPlaybookTutorialViewer = (index) => { window.tutorialIndex = index; };
+    filteredPlays = plays.slice();
+    renderPlaybook();
+  });
+  const cards = page.locator(".pb-card");
+  await expect(cards.first().getByRole("button", { name: "Watch tutorial video" })).toBeVisible();
+  await expect(cards.nth(1).getByRole("button", { name: "Watch tutorial video" })).toHaveCount(0);
+  await cards.first().getByRole("button", { name: "Watch tutorial video" }).click();
+  await expect.poll(() => page.evaluate(() => window.tutorialIndex)).toBe("0");
+});
+
 test("the playbook toolbar remains compact in a short landscape window", async ({ page }) => {
   await page.setViewportSize({ width: 703, height: 597 });
   await expect(page.locator("body")).toHaveClass(/shell-tablet/);

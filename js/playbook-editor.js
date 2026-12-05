@@ -2421,6 +2421,11 @@ function _wirePlayEditorTutorials(play, isNew) {
   let pollTimer = null;
   let pollsLeft = 30; // bounded: up to 5 minutes of 10s checks while open
 
+  const requestPlaybookRefresh = () => {
+    if (typeof requestRenderPlaybook === "function") requestRenderPlaybook();
+    else if (typeof renderPlaybook === "function") renderPlaybook();
+  };
+
   const render = (videos) => {
     if (generation !== _playEditorMediaGeneration || !listEl.isConnected) return;
     const ready = videos.filter((video) => video.status === "ready").length;
@@ -2549,6 +2554,7 @@ function _wirePlayEditorTutorials(play, isNew) {
           type: "error",
           duration: 5000,
         });
+        reload();
       }
     });
   }
