@@ -346,6 +346,11 @@ function serveStatic(port) {
       res.end(JSON.stringify({ ok: true, clips: [], sigs: [] }));
       return;
     }
+    if (parsed.pathname.startsWith("/videos/")) {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: true, mediaIds: [], videos: [] }));
+      return;
+    }
     if (parsed.pathname === "/favicon.ico") {
       res.writeHead(204);
       res.end();

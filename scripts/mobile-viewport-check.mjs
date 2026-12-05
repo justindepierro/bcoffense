@@ -383,6 +383,13 @@ function serveStatic(port) {
       res.end(JSON.stringify({ ok: true, sigs: [], clips: [] }));
       return;
     }
+    if (parsed.pathname.startsWith("/videos/")) {
+      // Tutorial videos (Cloudflare Stream) — stub an empty index for the
+      // same reason as /clips/.
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: true, mediaIds: [], videos: [] }));
+      return;
+    }
     if (parsed.pathname === "/images/batch-manifest") {
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({ ok: true, count: 0, manifests: {} }));
