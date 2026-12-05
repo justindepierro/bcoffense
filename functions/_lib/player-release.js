@@ -717,3 +717,12 @@ export function releaseAllowsClip(release, sig) {
   const id = cleanString(sig, 400);
   return Boolean(id && asArray(release?.media?.clipSigs).includes(id));
 }
+
+// Tutorial videos (Cloudflare Stream) are authorized by the same permanent
+// play media IDs. `diagramMediaIds` is the media-ID set of every released
+// play — not only plays with diagrams — so a released play's tutorial is
+// viewable and an unreleased play's tutorial fails closed with no release
+// schema change.
+export function releaseAllowsTutorial(release, mediaId) {
+  return releaseAllowsDiagram(release, mediaId);
+}

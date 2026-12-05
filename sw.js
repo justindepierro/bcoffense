@@ -39,6 +39,7 @@ function isPrivateDataRoute(url) {
     "/media/",
     "/player/",
     "/sync/",
+    "/videos/",
     "/workspace/",
   ].some((prefix) => url.pathname.startsWith(prefix));
 }

@@ -26,6 +26,11 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
       "team_id", "transition_id", "source_season_id", "workspace_revision",
       "player_release_revision", "catalog_epoch", "policy", "retained_at",
     ]),
+    team_tutorial_videos: Object.freeze([
+      "team_id", "media_id", "stream_uid", "label", "orientation",
+      "duration_seconds", "width", "height", "status", "error_detail",
+      "created_by", "created_at", "updated_at", "ready_at",
+    ]),
     player_quiz_attempts: Object.freeze(["id", "team_id", "user_id", "score_origin", "authoritative_session_id"]),
     player_reward_events: Object.freeze(["id", "team_id", "user_id", "reward_origin"]),
     player_helmet_stickers: Object.freeze(["id", "team_id", "user_id", "sticker_origin"]),
@@ -118,6 +123,12 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     idx_quiz_assignment_initial_dispatches_pending: Object.freeze({
       table: "quiz_assignment_initial_notification_dispatches",
       columns: Object.freeze(["team_id", "state", "created_at"]),
+    }),
+    idx_team_tutorial_videos_media: Object.freeze({
+      table: "team_tutorial_videos", columns: Object.freeze(["team_id", "media_id"]),
+    }),
+    idx_team_tutorial_videos_uid: Object.freeze({
+      table: "team_tutorial_videos", columns: Object.freeze(["stream_uid"]),
     }),
   }),
 });

@@ -366,6 +366,11 @@ const driftProbe = verifyCriticalSchemaRows(criticalSchemaProbeStatements().flat
 assert.equal(driftProbe.ok, false, "deployment probe rejects a diagram write table without workspace_revision");
 assert.throws(() => driftDb.prepare(seasonDiagramCommitSql), /workspace_revision/, "drifted table reproduces the production commit failure");
 driftDb.exec(await readFile(path.join(migrationsDir, "0044_repair_season_diagram_writes.sql"), "utf8"));
+// The repaired database must also receive every migration after the repair
+// before the full critical probe can be expected to pass.
+for (const migration of migrations.filter((name) => name > "0044_z")) {
+  driftDb.exec(await readFile(path.join(migrationsDir, migration), "utf8"));
+}
 const repairedProbe = verifyCriticalSchemaRows(criticalSchemaProbeStatements().flatMap((statement) => driftDb.prepare(statement).all()));
 assert.equal(repairedProbe.ok, true, formatCriticalSchemaReport(repairedProbe));
 assert.doesNotThrow(() => driftDb.prepare(seasonDiagramCommitSql), "repaired table accepts the season diagram commit statement");

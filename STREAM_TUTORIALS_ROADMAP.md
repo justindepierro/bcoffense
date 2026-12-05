@@ -1,0 +1,112 @@
+# Cloudflare Stream Tutorial Videos — Phased Rollout
+
+> Play tutorial videos (portrait or landscape, with audio, minutes long) built
+> on **Cloudflare Stream**, replacing nothing: the existing R2 diagram system
+> and R2 short signal/play clips stay as they are. This document is the single
+> tracker for where the rollout currently stands. Update the status markers in
+> the same commit as the work they describe.
+
+## Status and evidence rules
+
+- [x] means the implementation exists in `main` **and** the named verification
+  evidence was collected. Production evidence is recorded only when verified
+  against the live Cloudflare account, never inferred from local code.
+- [ ] means implementation, configuration, deployment, or live verification is
+  still outstanding.
+
+## Decisions (locked 2026-12-05)
+
+- **Playback:** native `<video>` + vendored `hls.js` (no iframe player), so
+  controls match app styling and integrate with presentation mode. Safari uses
+  native HLS; other engines use hls.js.
+- **Ready signal:** Stream webhook → `/videos/webhook` (signature-verified),
+  not polling.
+- **Limits:** no per-play count/length caps for now. Server still clamps
+  `maxDurationSeconds` to 60 minutes per upload. Revisit when the first
+  Stream invoice arrives (storage ≈ $5/1,000 min stored; delivery ≈ $1/1,000
+  min watched).
+- **Authority model:** D1 owns pointers (`team_tutorial_videos`), Stream owns
+  bytes — the same pattern as diagrams (D1 + R2). The permanent play media ID
+  (`mediaIdForPlay`) is the identity; Stream's `uid` identifies each asset.
+- **Player gating:** `releaseAllowsTutorial()` reuses the release's
+  `diagramMediaIds`, which is the media-ID set of **every released play**, so
+  tutorials fail closed for unreleased plays with no release schema change.
+- **Not changing:** diagrams stay R2+D1; short silent signal clips stay on the
+  R2 clip pipeline; tutorials are online-only (Stream cannot be service-worker
+  cached) and the service worker bypasses `/videos/` entirely.
+
+## Phase 1 — Server foundation (code complete; deploy + secrets pending)
+
+- [x] D1 migration `0045_team_tutorial_videos.sql` (pointer table, media and
+  webhook-UID indexes) and registration in `scripts/critical-d1-schema.mjs`.
+- [x] `functions/_lib/stream.js` — Stream API client, webhook HMAC
+  verification, WebCrypto RS256 playback-token signing, playback URLs.
+- [x] `functions/_lib/tutorial-videos.js` — pointer row lifecycle
+  (pending insert, webhook advance, list/index, delete).
+- [x] `POST /videos/upload-url` — staff-only direct-upload URL minting
+  (`requireSignedURLs: true`; bytes go browser → Stream directly).
+- [x] `POST /videos/webhook` — session-exempt in `functions/_middleware.js`,
+  rejects invalid `Webhook-Signature`, ignores unknown UIDs, advances rows to
+  `ready`/`error`/`processing` and records orientation + duration.
+- [x] `GET /videos/manifest` — per-play list (staff see all statuses, players
+  only `ready` + release-allowed; 404 for unreleased) and ready-media index.
+- [x] `DELETE /videos/manifest` — staff delete: Stream asset first, then the
+  pointer row.
+- [x] `GET /videos/token` — short-lived (6 h) locally signed playback JWT with
+  the diagram-equivalent access gate.
+- [x] Service worker: `/videos/` added to the private-data bypass (SW v2019).
+- [x] Contract test `tests/tutorial-videos-contract.test.mjs` (registered in
+  `scripts/unit-tests.json`): role gates, webhook signature/replay rejection,
+  unknown-UID acknowledgment, release filtering, JWT verification, delete
+  ordering — all passing locally.
+- [ ] Cloudflare configuration: create the Stream-scoped API token, signing
+  key, and webhook, and set all six Pages secrets
+  (see CLOUDFLARE_AUTH.md → "Cloudflare Stream tutorial videos").
+- [ ] Apply migration 0045 to production D1 and deploy via
+  `./scripts/deploy-cloudflare.sh`.
+- [ ] Live smoke: mint an upload URL as a coach, upload a test video, confirm
+  the webhook advances the row to `ready`, play it back with a minted token,
+  then delete it and confirm the Stream asset is gone.
+
+## Phase 2 — Coach upload UI
+
+- [ ] New client module `js/play-videos.js` (global scope; add to
+  `index.html` load order + `LOCAL_ASSETS` in `sw.js`, bump SW).
+- [ ] Play editor "Tutorial videos" section: pick file → `POST
+  /videos/upload-url` → direct upload to Stream with progress → row appears as
+  `processing` → webhook flips it `ready` (client refreshes manifest).
+- [ ] Upload failure/retry UX routed through the workspace dock conventions
+  (no noisy success toasts; failures surface for attention).
+- [ ] Consider tus resumable uploads if coaches hit the ~200 MB basic
+  direct-upload ceiling with long recordings.
+- [ ] Playbook table/media inventory badge for plays with ready tutorials
+  (`GET /videos/manifest` index mode).
+
+## Phase 3 — Player playback
+
+- [ ] Vendor `hls.js` (minified, like `lz-string.min.js`; prettierignore it)
+  and load it deferred/lazily.
+- [ ] Tutorial viewer in `play-presentation.js` and the player portal:
+  native `<video>`, portrait/landscape aware sizing, signed-token refresh on
+  expiry.
+- [ ] Online-only messaging that distinguishes checking / unpublished /
+  offline / load-error states (per existing player-media copy standards).
+- [ ] Publish flow check: tutorials become visible to players only through the
+  normal team publish (release gate), verified with a two-role live test.
+
+## Phase 4 — Ops and lifecycle
+
+- [ ] Media Inventory report includes tutorial pointers vs Stream assets.
+- [ ] `workers/media-health-monitor.js` reconciles `team_tutorial_videos`
+  against the Stream API (missing assets, stuck `uploading`/`processing`
+  rows, orphaned Stream assets with no pointer).
+- [ ] Deleting a play prompts/cascades tutorial deletion (Stream asset +
+  pointer), mirroring `pruneDanglingPlayRelations` hygiene.
+- [ ] Cost guardrail review: storage/delivery minutes from the Stream
+  dashboard; add per-play caps if needed.
+
+## Phase 5 — Cloudflare Images (deferred, independent)
+
+- [ ] Decide: serve resized/AVIF diagram variants (playbook thumbnails) via
+  Images transformations with R2 staying canonical. No migration of diagram
+  bytes; the R2+D1 diagram system remains the authority.

@@ -48,6 +48,54 @@ Generate a long random session secret:
 openssl rand -hex 32
 ~~~
 
+### Cloudflare Stream tutorial videos
+
+The `/videos/*` routes (play tutorial videos) require six more Pages secrets.
+Until they are set, those routes fail closed with 503 and nothing else in the
+app is affected.
+
+~~~text
+STREAM_ACCOUNT_ID        Cloudflare account ID (dashboard → Workers & Pages → right sidebar)
+STREAM_API_TOKEN         API token scoped to Account → Stream → Edit for this account ONLY
+STREAM_SIGNING_KEY_ID    `result.id` from the signing-key creation call below
+STREAM_SIGNING_KEY_JWK   `result.jwk` from the same response, stored EXACTLY as returned (it is already base64)
+STREAM_WEBHOOK_SECRET    `result.secret` from the webhook registration call below
+STREAM_CUSTOMER_CODE     the <code> in customer-<code>.cloudflarestream.com (Stream dashboard → any video → Embed)
+~~~
+
+Do not reuse the Pages deploy token: create a separate token with only
+**Stream: Edit** so a leaked media credential cannot touch deployments, D1, or
+Workers.
+
+Create the playback signing key once (the private key is shown only in this
+response — store it immediately):
+
+~~~bash
+curl -s -X POST \
+  "https://api.cloudflare.com/client/v4/accounts/<STREAM_ACCOUNT_ID>/stream/keys" \
+  -H "Authorization: Bearer <STREAM_API_TOKEN>"
+# → result.id  = STREAM_SIGNING_KEY_ID
+# → result.jwk = STREAM_SIGNING_KEY_JWK (keep the base64 string unmodified)
+~~~
+
+Register the processing webhook (one per account; the response returns the
+shared secret):
+
+~~~bash
+curl -s -X PUT \
+  "https://api.cloudflare.com/client/v4/accounts/<STREAM_ACCOUNT_ID>/stream/webhook" \
+  -H "Authorization: Bearer <STREAM_API_TOKEN>" \
+  -H "Content-Type: application/json" \
+  --data '{"notificationUrl":"https://bcoffense.com/videos/webhook"}'
+# → result.secret = STREAM_WEBHOOK_SECRET
+~~~
+
+`/videos/webhook` is exempt from session auth in `functions/_middleware.js`
+and instead rejects any request whose `Webhook-Signature` HMAC does not verify
+against `STREAM_WEBHOOK_SECRET`. Every Stream asset is created with
+`requireSignedURLs`, so a leaked playback URL without a fresh token from
+`/videos/token` plays nothing.
+
 ### Authenticator MFA
 
 Authenticator MFA is intentionally deferred and is not part of the named-account

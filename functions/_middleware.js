@@ -56,6 +56,12 @@ export async function onRequest(context) {
     return withSecurityHeaders(await context.next());
   }
 
+  // Cloudflare Stream calls this webhook server-to-server with no session.
+  // The handler rejects anything without a valid Webhook-Signature HMAC.
+  if (url.pathname === "/videos/webhook" && method === "POST") {
+    return withSecurityHeaders(await context.next());
+  }
+
   const session = await getSessionFromRequest(context.request, context.env);
   if (session) {
     if (isManagedCoachSession(session) && isUnsafeMethod(method) && !canManagedCoachUseWriteRoute(session, url.pathname)) {
