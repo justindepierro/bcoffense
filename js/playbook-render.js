@@ -459,6 +459,13 @@ function renderPlaybook() {
         const playerCardCall = isStudyPortal && typeof getFullCall === "function"
           ? getFullCall(play, { showEmoji: false, showLineCall: false })
           : "";
+        // Staff titles use the same full call so tags, shifts, and motions show on both surfaces.
+        const cardTitleCall = playerCardCall || (typeof getFullCall === "function"
+          ? getFullCall(play, { showEmoji: false, showLineCall: false })
+          : "");
+        const personnelEmoji = play.personnel && typeof getPersonnelEmoji === "function"
+          ? getPersonnelEmoji(play.personnel)
+          : "";
         // Staff cards show type, back, motion, and tempo as pills, so no
         // duplicate text line is needed for them.
         const playerCardSub = isStudyPortal
@@ -470,11 +477,14 @@ function renderPlaybook() {
         // Same slug as the table's col-type class, so the card band uses the matching type colors.
         const playTypeSlug = (play.type || "").toLowerCase().replace(/\s+/g, "-").replace(/[^a-z-]/g, "");
         const playTypeAttr = playTypeSlug ? ` data-play-type="${playTypeSlug}"` : "";
+        const cardTitleText = (cardTitleCall || [play.formation, play.protection, play.play].filter(Boolean).join(" ")).replace(/<[^>]*>/g, "");
+        // Long calls step the title down one more size so they still fit the card band.
+        const cardTitleClass = cardTitleText.length > 28 ? " pb-card-play--long" : "";
         return `
           <div class="pb-card${wbClass}${gpClass}${hiddenClass}"${playTypeAttr} data-action="selectPlaybookRow" data-idx="${idx}" data-arg="${idx}" data-preview="${idx}"
                tabindex="0" role="button"
                aria-label="${escapeHtml(play.formation)} ${escapeHtml(play.play)}">
-            <div class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}">${playerCardCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}</div>
+            <div class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}${cardTitleClass}">${personnelEmoji ? `<span class="pb-card-personnel" aria-hidden="true">${personnelEmoji}</span> ` : ""}${cardTitleCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}</div>
             ${playerCardMedia}
             <div class="pb-card-icons">${gpCardToggle}${item.installBadge}${item.relationBadge}${cardJv}${cardWbFlag}${cardImgBadge}${cardClipBadge}${cardSignalBadge}${item.picturePill}</div>
             ${isStudyPortal ? `<div class="pb-card-sub">${playerCardSub}</div>` : ""}
