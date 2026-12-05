@@ -444,7 +444,6 @@ function renderPlaybook() {
               ${cardPlayerVisibilityButton}
               ${cardEditButton}
               <button type="button" class="pb-card-action" data-action="addPlayToWeek" data-arg="${idx}" title="Add to week — Game Plan, Script, Wristband, or Call Sheet" aria-label="Add ${escapeHtml(play.play)} to week">Add Week</button>
-              ${typeof askCoachAboutPlay === "function" ? `<button type="button" class="pb-card-action pb-card-action--ask" data-action="askCoachAboutPlay" data-arg="${idx}" title="Ask a question about this play" aria-label="Ask a question about ${escapeHtml(play.play)}">Ask</button>` : ""}
             </div>`;
         const pills = [play.type, play.back, play.motion, play.tempo]
           .filter(Boolean)
@@ -471,7 +470,8 @@ function renderPlaybook() {
                tabindex="0" role="button"
                aria-label="${escapeHtml(play.formation)} ${escapeHtml(play.play)}">
             ${playerCardMedia}
-            <div class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}">${gpCardToggle}${item.installBadge}${item.relationBadge}${cardJv}${cardWbFlag}${cardImgBadge}${cardClipBadge}${cardSignalBadge} ${playerCardCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}${item.picturePill}</div>
+            <div class="pb-card-play${isStudyPortal ? " pb-card-play--study" : ""}">${playerCardCall || `${highlight(play.formation)} ${highlight(play.protection || "")} ${highlight(play.play)}`}</div>
+            <div class="pb-card-icons">${gpCardToggle}${item.installBadge}${item.relationBadge}${cardJv}${cardWbFlag}${cardImgBadge}${cardClipBadge}${cardSignalBadge}${item.picturePill}</div>
             <div class="pb-card-sub">${playerCardSub}</div>
             <div class="pb-card-study-row">${studyBadges}</div>
             ${playerCardNote}

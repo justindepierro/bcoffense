@@ -877,6 +877,31 @@ document.addEventListener("DOMContentLoaded", () => {
         e.preventDefault();
       }
     }, { passive: false });
+    // Phone cards: double-tap a card to present it. Nested buttons and badges
+    // keep their own actions, so only taps on the card body count.
+    let _pbCardLastTap = 0;
+    let _pbCardLastEl = null;
+    document.addEventListener(
+      "touchend",
+      (e) => {
+        if (!document.body?.classList.contains("is-mobile-screen")) return;
+        const card = e.target.closest?.("#pbCards .pb-card[data-idx]");
+        if (!card) return;
+        const now = Date.now();
+        const gap = now - _pbCardLastTap;
+        const sameCard = card === _pbCardLastEl;
+        _pbCardLastTap = now;
+        _pbCardLastEl = card;
+        if (!sameCard || gap <= 50 || gap >= 350) return;
+        const nested = e.target.closest("[data-action]");
+        if (nested && nested !== card) return;
+        _pbCardLastTap = 0;
+        _pbCardLastEl = null;
+        openPlaybookPresentation(parseInt(card.dataset.idx, 10));
+        e.preventDefault();
+      },
+      { passive: false },
+    );
     const isPlaybookHoverPreviewAllowed = () =>
       !document.body?.classList.contains("shell-tablet") &&
       !document.body?.classList.contains("is-mobile-screen") &&
