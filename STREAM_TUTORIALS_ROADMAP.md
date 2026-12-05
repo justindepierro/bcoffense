@@ -149,11 +149,12 @@
 - [ ] `workers/media-health-monitor.js` reconciles `team_tutorial_videos`
   against the Stream API (missing assets, stuck `uploading`/`processing`
   rows, orphaned Stream assets with no pointer).
-- [ ] Deleting a play prompts/cascades tutorial deletion (Stream asset +
-  pointer), mirroring `pruneDanglingPlayRelations` hygiene.
-  - Design needed first: a media ID can remain referenced by saved scripts,
-    releases, and other season data; deleting a play must not silently destroy
-    tutorials those records still use or lose a failed deletion for review.
+- [ ] Provide a safe review and manual removal workflow for tutorials retained
+  after a play is deleted.
+  - Decision: keep the Stream asset and pointer when deleting a play; never
+    cascade deletion. A media ID can remain referenced by saved scripts,
+    releases, and other season data. Review must preserve those references and
+    surface failed removals rather than silently losing them.
 - [ ] Cost guardrail review: storage/delivery minutes from the Stream
   dashboard; add per-play caps if needed.
 
