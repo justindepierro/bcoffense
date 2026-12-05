@@ -249,6 +249,11 @@ function handleApiStub(req, parsed, res) {
     sendJson(res, { ok: true, clips: [], sigs: [] });
     return true;
   }
+  if (parsed.pathname.startsWith("/videos/")) {
+    // Tutorial videos (Cloudflare Stream) — local runs have none.
+    sendJson(res, { ok: true, mediaIds: [], videos: [] });
+    return true;
+  }
   return false;
 }
 
