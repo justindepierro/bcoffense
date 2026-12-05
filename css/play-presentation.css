@@ -1732,6 +1732,36 @@ body.play-presentation-mobile.is-portrait-screen .pp-body > .pp-readiness-score-
   color: var(--color-text-muted);
 }
 
+/* Detail panel — tutorial videos (Watch buttons into the deferred viewer) */
+.pp-detail-tutorials-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.pp-detail-tutorial-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-light);
+}
+.pp-detail-tutorial-label {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pp-detail-tutorial-duration {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
 @media (orientation: portrait) {
   .pp-detail-panel {
     top: auto;

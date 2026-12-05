@@ -28,6 +28,7 @@
   let _indexSet = null;
   let _indexPromise = null;
   let _indexWarmed = false;
+  let _warmCallbacks = new Map();
 
   function canManage() {
     return typeof canEditUser === "function" ? Boolean(canEditUser()) : false;
@@ -178,19 +179,29 @@
     return Boolean(mediaId && _indexSet.has(mediaId));
   }
 
-  // One-time lazy warmup used by the playbook table so tutorial badges appear
-  // without blocking the render. `onLoaded` runs only when a non-empty index
-  // arrives after the caller first rendered without one.
-  function warmIndex(onLoaded) {
-    if (_indexWarmed || isIndexLoaded()) return false;
+  // Lazy one-time index warmup shared by media-aware surfaces (playbook,
+  // script, presentation). Each caller registers one `onLoaded` under its
+  // `key` (re-renders before the index lands replace, never stack); callbacks
+  // run only when a non-empty index arrives after callers first rendered
+  // without one.
+  function warmIndex(onLoaded, key = "default") {
+    if (isIndexLoaded()) return false;
+    if (typeof onLoaded === "function") _warmCallbacks.set(key, onLoaded);
+    if (_indexWarmed) return true;
     if (typeof whenAuthReady !== "function") return false;
     _indexWarmed = true;
     whenAuthReady()
       .then(() => loadIndex())
       .then((set) => {
-        if (set && set.size && typeof onLoaded === "function") onLoaded();
+        const callbacks = Array.from(_warmCallbacks.values());
+        _warmCallbacks = new Map();
+        if (set && set.size) {
+          callbacks.forEach((cb) => {
+            try { cb(); } catch (err) { console.warn("Tutorial index callback failed:", err); }
+          });
+        }
       })
-      .catch(() => {});
+      .catch(() => { _warmCallbacks = new Map(); });
     return true;
   }
 
@@ -198,6 +209,7 @@
     _indexSet = null;
     _indexPromise = null;
     _indexWarmed = false;
+    _warmCallbacks = new Map();
   }
 
   window.playVideos = {

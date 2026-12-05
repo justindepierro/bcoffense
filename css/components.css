@@ -2602,6 +2602,175 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
   }
 }
 
+/* ===== Tutorial video viewer — ptv (deferred play-video-viewer.js) ===== */
+.ptv-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal-top);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(12px, 3vh, 28px);
+  background: color-mix(in srgb, var(--color-overlay) 92%, #000);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--transition-fast);
+}
+
+.ptv-overlay.visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.ptv-viewer {
+  width: min(920px, 100%);
+  max-height: calc((var(--app-vh, 1vh) * 100 - 24px));
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border: 1px solid color-mix(in srgb, var(--color-border-light) 56%, transparent);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+  overflow: auto;
+}
+
+/* Portrait recordings keep a phone-shaped panel instead of a wide stage. */
+.ptv-viewer.ptv-portrait {
+  width: min(520px, 100%);
+}
+
+.ptv-head,
+.ptv-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.ptv-head {
+  justify-content: space-between;
+}
+
+.ptv-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--font-size-lg);
+  font-weight: 900;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ptv-close,
+.ptv-nav {
+  min-width: 38px;
+  min-height: 38px;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-light);
+  color: var(--color-text);
+  font: inherit;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.ptv-close:hover,
+.ptv-nav:hover:not(:disabled) {
+  background: var(--color-bg-hover-row);
+}
+
+.ptv-nav:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.ptv-stage {
+  display: grid;
+  min-height: 180px;
+}
+
+.ptv-video {
+  width: 100%;
+  max-height: min(72vh, 620px);
+  border-radius: var(--radius-md);
+  background: #000;
+  object-fit: contain;
+}
+
+.ptv-viewer.ptv-portrait .ptv-video {
+  max-height: calc((var(--app-vh, 1vh) * 100) - 200px);
+  aspect-ratio: 9 / 16;
+}
+
+.ptv-message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-md);
+  padding: var(--space-xl) var(--space-md);
+  border: 1px dashed var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-light);
+  text-align: center;
+}
+
+.ptv-message-text {
+  margin: 0;
+  max-width: 44ch;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.ptv-message[data-kind="error"] .ptv-message-text,
+.ptv-message[data-kind="offline"] .ptv-message-text {
+  color: var(--color-danger);
+}
+
+.ptv-controls {
+  justify-content: center;
+}
+
+.ptv-select {
+  min-width: min(260px, 58vw);
+}
+
+.ptv-caption {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 750;
+  text-align: center;
+}
+
+@media (max-width: 600px) {
+  .ptv-overlay {
+    align-items: stretch;
+    padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  }
+
+  .ptv-viewer,
+  .ptv-viewer.ptv-portrait {
+    width: 100%;
+    max-height: none;
+    padding: var(--space-sm);
+    border-radius: var(--radius-md);
+  }
+
+  .ptv-title {
+    font-size: var(--font-size-md);
+  }
+
+  .ptv-video,
+  .ptv-viewer.ptv-portrait .ptv-video {
+    max-height: calc((var(--app-vh, 1vh) * 100) - 170px);
+  }
+}
+
 .modal-content {
   background: var(--color-white);
   border-radius: var(--radius-lg);

@@ -62,6 +62,9 @@
 - [ ] Cloudflare configuration: create the Stream-scoped API token, signing
   key, and webhook, and set all six Pages secrets
   (see CLOUDFLARE_AUTH.md → "Cloudflare Stream tutorial videos").
+  `scripts/setup-stream-secrets.sh` automates everything after the token:
+  it prompts for the token without echo, creates the signing key, registers
+  the webhook, and sets all six Pages secrets.
 - [x] Migration 0045 applied to production D1 on 2026-12-05 (`wrangler d1
   migrations apply bcoffense-db --remote`); the read-only physical probe
   passed: 18 tables, 19 indexes, 6 triggers including `team_tutorial_videos`.
@@ -98,15 +101,29 @@
 - [ ] Live verification after secrets: upload from the play editor, watch the
   row advance to `ready`, confirm the badge appears.
 
-## Phase 3 — Player playback
+## Phase 3 — Player playback (code complete; live verification needs secrets)
 
-- [ ] Vendor `hls.js` (minified, like `lz-string.min.js`; prettierignore it)
-  and load it deferred/lazily.
-- [ ] Tutorial viewer in `play-presentation.js` and the player portal:
-  native `<video>`, portrait/landscape aware sizing, signed-token refresh on
-  expiry.
-- [ ] Online-only messaging that distinguishes checking / unpublished /
-  offline / load-error states (per existing player-media copy standards).
+- [x] Vendored `hls.js` 1.7.4 (`js/hls.min.js`, minified like
+  `lz-string.min.js`; `.prettierignore` already covers `*.min.js`). Loaded
+  lazily by the viewer only on engines without native HLS (Safari plays
+  natively); excluded from the eager shell and the service worker precache.
+- [x] Deferred tutorial viewer `js/play-video-viewer.js` (feature-loader
+  bridges `openPlayTutorialViewer` / `openPlaybookTutorialViewer` /
+  `openScriptTutorialViewer`): native `<video controls>` with audio,
+  portrait/landscape aware sizing (orientation hint, then real pixel
+  dimensions), multi-video prev/next/select, and signed-token refresh — a
+  token within 60 s of expiry is re-minted transparently on resume or fatal
+  network error, preserving position and play state.
+- [x] Surface wiring: playbook 🎥 badge is now a watch button; script Coach
+  Grid and player practice cards get 🎥 buttons (index-warmed re-render like
+  clips); play presentation gets a header 🎥 button and a detail-panel
+  "Tutorial Videos" section with per-video Watch buttons; the play editor's
+  ready rows get a Watch button for coach verification.
+- [x] Online-only messaging with distinct checking / unpublished /
+  offline / load-error (plus unconfigured and still-processing) states, per
+  the player-media copy standards. Player-facing surfaces only advertise
+  tutorials the release allows (`/videos/manifest` filters the index and
+  per-play lists server-side).
 - [ ] Publish flow check: tutorials become visible to players only through the
   normal team publish (release gate), verified with a two-role live test.
 

@@ -65,6 +65,8 @@ js/
   auth.js               ← Server-session readiness, login overlay, and role-based UI restrictions
   play-clips.js         ← Remote play video clips (R2-backed) client API
   play-videos.js        ← Play tutorial videos (Cloudflare Stream-backed) client API
+  play-video-viewer.js  ← Deferred tutorial video viewer (signed HLS playback; feature-loader bridges)
+  hls.min.js            ← Vendored hls.js engine, lazily loaded by the tutorial viewer on non-Safari engines
   signals.js            ← Component-level signal clip collection and resolver
   vision.js             ← Vision mode UI state
   team-settings.js      ← Team identity, roster, packages, depth chart runtime
@@ -154,6 +156,7 @@ icons/                  ← PWA icons (192px, 512px)
 functions/              ← Cloudflare Pages Functions auth middleware and endpoints
 scripts/
   deploy-cloudflare.sh  ← Safe Pages deploy; verifies production matches the current commit
+  setup-stream-secrets.sh ← One-time Stream signing-key/webhook setup; sets the six Pages secrets
   run-in-head-snapshot.sh ← Runs the release gate from an exported snapshot of one commit
   gate-flake-policy.mjs ← Isolated-rerun flake policy used by the WebKit iPad batches
 _routes.json            ← Cloudflare Pages Function route config protecting every route
@@ -770,7 +773,10 @@ publish -> media publish -> player readiness update.
    Stream webhook, release-gated manifests, and signed playback tokens.
    Players are gated by `releaseAllowsTutorial()` (the release's media-ID set
    of every released play). Tutorials are online-only; the service worker
-   bypasses `/videos/`. Rollout status lives in `STREAM_TUTORIALS_ROADMAP.md`;
+   bypasses `/videos/`. Client playback is the deferred
+   `js/play-video-viewer.js` (native HLS on Safari, vendored `js/hls.min.js`
+   elsewhere) using short-lived signed tokens from `/videos/token`.
+   Rollout status lives in `STREAM_TUTORIALS_ROADMAP.md`;
    required secrets in `CLOUDFLARE_AUTH.md`.
 
 Rules:

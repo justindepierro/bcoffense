@@ -130,6 +130,23 @@ registerDeferredActions("playbook-print", "js/playbook-print.js", [
 registerDeferredActions("gameplan-print", "js/gameplan-print.js", [
   "openGamePlanPrintModal",
 ]);
+// Tutorial video viewer (Cloudflare Stream playback). The viewer and the
+// vendored hls.js engine it lazily pulls in are online-only media surfaces
+// with no boot-time callers, so they load on the first watch action.
+registerDeferredActions("play-video-viewer", "js/play-video-viewer.js", [
+  "openPlayTutorialViewer",
+  "openPlaybookTutorialViewer",
+  "openScriptTutorialViewer",
+]);
+
+// Vendored HLS playback engine for tutorial videos. Pulled in by the deferred
+// play-video-viewer only on engines without native HLS support — Safari plays
+// HLS natively and never loads this.
+async function loadDeferredHlsEngine() {
+  await loadDeferredFeature("hls-js", deferredFeatureSrc("js/hls.min.js"));
+  if (!window.Hls) throw new Error("The video engine could not be loaded.");
+  return window.Hls;
+}
 
 // ── Deferred module bundles ────────────────────────────────────────────
 // Some coach-only tools span several interdependent files that must all load

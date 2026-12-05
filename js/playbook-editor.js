@@ -2444,10 +2444,19 @@ function _wirePlayEditorTutorials(play, isNew) {
               </span>
               <span class="pb-editor-clip-sub">${escapeHtml(sub)}</span>
             </div>
+            ${video.status === "ready" ? `<button type="button" class="btn btn-sm btn-secondary" data-tutorial-watch="${escapeHtml(video.uid)}">▶ Watch</button>` : ""}
             <button type="button" class="btn btn-sm btn-danger" data-tutorial-remove="${escapeHtml(video.uid)}">Remove</button>
           </div>`;
       }).join("");
     }
+    listEl.querySelectorAll("[data-tutorial-watch]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const uid = btn.getAttribute("data-tutorial-watch");
+        if (typeof window.openPlayTutorialViewer === "function") {
+          window.openPlayTutorialViewer(play, "", { uid });
+        }
+      });
+    });
     listEl.querySelectorAll("[data-tutorial-remove]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const uid = btn.getAttribute("data-tutorial-remove");

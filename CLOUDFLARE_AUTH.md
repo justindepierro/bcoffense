@@ -67,6 +67,12 @@ Do not reuse the Pages deploy token: create a separate token with only
 **Stream: Edit** so a leaked media credential cannot touch deployments, D1, or
 Workers.
 
+Once that token exists, `./scripts/setup-stream-secrets.sh` automates the rest:
+it prompts for the account ID, the token (input hidden), and the customer
+code, then performs the signing-key and webhook calls below and sets all six
+Pages secrets. The manual calls remain documented here for reference and
+recovery.
+
 Create the playback signing key once (the private key is shown only in this
 response — store it immediately):
 

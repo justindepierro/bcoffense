@@ -123,7 +123,7 @@ function renderPlaybook() {
   // Tutorial badges come from a lazily loaded media-ID index; the first render
   // proceeds without it and repeats once a non-empty index arrives.
   if (typeof window.playVideos?.warmIndex === "function") {
-    window.playVideos.warmIndex(() => renderPlaybook());
+    window.playVideos.warmIndex(() => renderPlaybook(), "playbook");
   }
   try {
     const tbody = document.querySelector("#playbookTable tbody");
@@ -348,7 +348,7 @@ function renderPlaybook() {
           ? `<span class="pb-clip-badge" data-action="openPlaybookClipViewer" data-arg="${idx}" role="button" tabindex="0" title="Watch video clips" aria-label="Watch video clips">\ud83c\udfac</span>`
           : "";
         const tutorialBadge = item.hasTutorial
-          ? '<span class="pb-tutorial-badge" title="Tutorial video ready">🎥</span>'
+          ? `<span class="pb-tutorial-badge" data-action="openPlaybookTutorialViewer" data-arg="${idx}" role="button" tabindex="0" title="Watch tutorial video" aria-label="Watch tutorial video">🎥</span>`
           : "";
         const signalBadge = item.signalCount
           ? `<span class="pb-signal-badge" data-action="openPlaybookSignalSelector" data-arg="${idx}" role="button" tabindex="0" title="Watch play signals" aria-label="Watch ${item.signalCount} signal clips">Signals</span>`

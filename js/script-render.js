@@ -543,6 +543,13 @@ function renderScriptPlayControls(play, index, playLabel, reps, signalCount = 0)
   const clipBtn = hasClip
     ? `<button class="script-clip-btn" data-action="openScriptClipViewer" data-arg="${index}" title="Watch video clips" aria-label="Watch video clips for ${escapeHtml(playLabel)}">🎬</button>`
     : "";
+  const hasTutorial =
+    typeof window.playVideos !== "undefined" &&
+    typeof window.playVideos.hasForPlay === "function" &&
+    window.playVideos.hasForPlay(play);
+  const tutorialBtn = hasTutorial
+    ? `<button class="script-clip-btn script-tutorial-btn" data-action="openScriptTutorialViewer" data-arg="${index}" title="Watch tutorial video" aria-label="Watch tutorial video for ${escapeHtml(playLabel)}">🎥</button>`
+    : "";
   const signalBtn = signalCount
     ? `<button class="script-signal-btn" data-action="openScriptSignalSelector" data-arg="${index}" title="Watch signals" aria-label="Watch ${signalCount} signal clips for ${escapeHtml(playLabel)}">Signals</button>`
     : "";
@@ -568,7 +575,7 @@ function renderScriptPlayControls(play, index, playLabel, reps, signalCount = 0)
           <details class="script-row-actions">
             <summary title="More actions for ${escapeHtml(playLabel)}" aria-label="More actions for ${escapeHtml(playLabel)}">⋯</summary>
             <div class="script-row-actions-panel">
-              <div class="script-play-action-group script-play-action-group--study" aria-label="Study media">${signalBtn}${clipBtn}</div>
+              <div class="script-play-action-group script-play-action-group--study" aria-label="Study media">${signalBtn}${clipBtn}${tutorialBtn}</div>
               ${discussionBtn || askCoachBtn ? `<div class="script-play-action-group script-play-action-group--discussion" aria-label="Discussion">${discussionBtn}${askCoachBtn}</div>` : ""}
               ${personnelBtn ? `<div class="script-play-action-group script-play-action-group--personnel" aria-label="Script personnel">${personnelBtn}</div>` : ""}
               <div class="script-play-action-group script-play-action-group--call" aria-label="Script call wording">${typeof renderScriptCallOverrideButton === "function" ? renderScriptCallOverrideButton(play, index, playLabel) : ""}</div>
@@ -727,6 +734,13 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
         window.playClips.hasForPlay(play)
         ? `<button class="script-player-clip-btn" data-action="openScriptClipViewer"
             data-arg="${index}" title="Watch video clips" aria-label="Watch video clips for ${escapeHtml(playLabel)}">🎬 Watch</button>`
+        : ""
+      }
+            ${typeof window.playVideos !== "undefined" &&
+        typeof window.playVideos.hasForPlay === "function" &&
+        window.playVideos.hasForPlay(play)
+        ? `<button class="script-player-clip-btn script-player-tutorial-btn" data-action="openScriptTutorialViewer"
+            data-arg="${index}" title="Watch tutorial video" aria-label="Watch tutorial video for ${escapeHtml(playLabel)}">🎥 Tutorial</button>`
         : ""
       }
             ${(() => {
@@ -1290,6 +1304,11 @@ function renderScript() {
   // global (where the identifier would otherwise resolve to the #script DOM
   // element); a proper render follows once the app finishes initializing.
   if (typeof script === "undefined" || !Array.isArray(script)) return;
+  // Tutorial 🎥 buttons come from a lazily loaded media-ID index; re-render
+  // once it lands so player practice cards show them without blocking.
+  if (typeof window.playVideos?.warmIndex === "function") {
+    window.playVideos.warmIndex(() => renderScript(), "script");
+  }
   updateScriptOpponentBadge();
   if (typeof updateScriptReconcileStatus === "function") updateScriptReconcileStatus();
   updateScriptArtifactStatus();

@@ -476,6 +476,7 @@ function renderPlayPresentationDetailPanel() {
   const item = playPresentationState.items[playPresentationState.index];
   setInnerHTML(body, getPlayPresentationDetailPanelMarkup(item));
   loadPlayPresentationDetailClips(item, body);
+  loadPlayPresentationDetailTutorials(item, body);
 }
 
 // Asynchronously fetch and prepend any cloud video clips for the current play.
@@ -524,6 +525,57 @@ async function loadPlayPresentationDetailClips(item, body) {
   }
 }
 
+// Asynchronously add a tutorial-videos section for the current play. Players
+// only ever receive ready, release-allowed tutorials here (the manifest
+// enforces it); checking/unpublished/offline/load-error state messaging lives
+// in the tutorial viewer itself, so a failed or empty list simply renders no
+// section. Tutorials are long-form streamed video, so rows are Watch buttons
+// into the viewer rather than inline autoplaying elements.
+async function loadPlayPresentationDetailTutorials(item, body) {
+  if (!body || !item || !item.play) return;
+  if (typeof window.playVideos === "undefined") return;
+  const play = item.play;
+  const mediaId = window.playVideos.mediaIdFor(play);
+  if (!mediaId) return;
+  const token = `${mediaId}#${playPresentationState.index}`;
+  body.dataset.ppTutorialToken = token;
+  let videos = [];
+  try {
+    videos = await window.playVideos.list(play);
+  } catch (_err) {
+    return;
+  }
+  if (body.dataset.ppTutorialToken !== token) return;
+  const ready = (Array.isArray(videos) ? videos : []).filter(
+    (video) => video.status === "ready",
+  );
+  if (!ready.length) return;
+
+  const formatDuration = (seconds) => {
+    const total = Math.round(Number(seconds) || 0);
+    if (!total) return "";
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+  };
+  const rowsMarkup = ready
+    .map((video) => {
+      const duration = formatDuration(video.durationSeconds);
+      return `<div class="pp-detail-tutorial-row">
+        <span class="pp-detail-tutorial-label">${escapeHtml(video.label || "Tutorial video")}${duration ? ` <span class="pp-detail-tutorial-duration">${escapeHtml(duration)}</span>` : ""}</span>
+        <button type="button" class="btn btn-sm btn-secondary" data-action="openPlayPresentationTutorials" data-arg="${escapeHtml(video.uid)}">▶ Watch</button>
+      </div>`;
+    })
+    .join("");
+  const section = document.createElement("section");
+  section.className = "pp-coach-section pp-detail-tutorials";
+  section.setAttribute("aria-label", "Tutorial videos");
+  section.innerHTML = `<div class="pp-coach-section-head">
+      <h3>🎥 Tutorial Videos</h3>
+      <span>${ready.length} video${ready.length === 1 ? "" : "s"}</span>
+    </div>
+    <div class="pp-detail-tutorials-list">${rowsMarkup}</div>`;
+  body.insertBefore(section, body.firstChild);
+}
+
 function updatePlayPresentationDetailButton() {
   const btn = document.getElementById("playPresentationDetailBtn");
   if (!btn) return;
@@ -552,6 +604,35 @@ function openPlayPresentationClips() {
   const item = playPresentationState.items[playPresentationState.index];
   if (!item || typeof window.openPlayClipViewer !== "function") return;
   window.openPlayClipViewer(item.play, getPlayPresentationPlayLabel(item.play));
+}
+
+// Show the 🎥 header button only when the current play has a ready tutorial.
+// The /videos/manifest index is release-filtered for players, so the button
+// never advertises an unpublished tutorial.
+function updatePlayPresentationTutorialsButton() {
+  const btn = document.getElementById("playPresentationTutorialsBtn");
+  if (!btn) return;
+  const pv = window.playVideos;
+  if (pv && typeof pv.isIndexLoaded === "function" && !pv.isIndexLoaded() &&
+    typeof pv.warmIndex === "function") {
+    pv.warmIndex(updatePlayPresentationTutorialsButton, "presentation");
+  }
+  const item = playPresentationState.items[playPresentationState.index];
+  const hasTutorial =
+    !!item && !!pv && typeof pv.hasForPlay === "function" && pv.hasForPlay(item.play);
+  btn.hidden = !hasTutorial;
+}
+
+// Opens the deferred tutorial viewer for the current play. `uid` (from a
+// detail-panel row) preselects one video; the header button passes none.
+function openPlayPresentationTutorials(uid) {
+  const item = playPresentationState.items[playPresentationState.index];
+  if (!item || typeof window.openPlayTutorialViewer !== "function") return;
+  window.openPlayTutorialViewer(
+    item.play,
+    getPlayPresentationPlayLabel(item.play),
+    uid ? { uid } : {},
+  );
 }
 
 function updatePlayPresentationSignalsButton() {
@@ -3050,6 +3131,7 @@ function renderPlayPresentation() {
   loadPlayPresentationDiagram(item.play, token);
 
   updatePlayPresentationClipsButton();
+  updatePlayPresentationTutorialsButton();
   updatePlayPresentationSignalsButton();
 
   const announcer = document.getElementById("liveAnnouncer");
