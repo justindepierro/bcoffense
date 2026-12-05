@@ -1099,7 +1099,7 @@ function _populateEditorForm(play, isNew) {
   html += _buildPlayEditorResponsibilitiesSection(play);
 
   setInnerHTML(body, html);
-  _playEditorMoveNameFieldToTop(body);
+  _playEditorMoveCoreToTop(body);
   const variantActions = {
     addPlayPersonnelVariant,
     renamePlayPersonnelVariant,
@@ -2581,14 +2581,14 @@ function _playEditorWireLivePreview(body) {
   body.addEventListener("change", refresh);
 }
 
-// Phones lead with the play name; the rest of the editor follows below it.
-function _playEditorMoveNameFieldToTop(body) {
+// Phones lead with the whole Core group (type, personnel, formation, play name, ...); the rest of the editor follows below it.
+function _playEditorMoveCoreToTop(body) {
   if (!body || !document.body.classList.contains("is-mobile-screen")) return;
-  const nameField = body.querySelector('[data-field="play"]')?.closest(".pb-editor-field");
-  if (!nameField) return;
+  const core = body.querySelector(".pb-editor-section");
+  if (!core || core.querySelector(".pb-editor-section-title")?.textContent.trim().indexOf("Core") !== 0) return;
   const lead = document.createElement("div");
   lead.className = "pb-editor-lead";
-  lead.appendChild(nameField);
+  lead.appendChild(core);
   body.prepend(lead);
 }
 
