@@ -139,11 +139,13 @@
 
 ## Phase 4 — Ops and lifecycle
 
-- [ ] Media Inventory report includes tutorial pointers vs Stream assets.
-  - In progress: a read-only, team-scoped comparison reports missing pointers,
-    tagged unlinked assets, and stale uploads; capped or ambiguous scans never
-    claim complete missing/unlinked counts. Verify in production after deploy.
-    Findings are snapshots, not permission to delete assets.
+- [x] Media Inventory report includes tutorial pointers vs Stream assets.
+  - A read-only, team-scoped comparison reports missing pointers, tagged
+    unlinked assets, and stale uploads; capped or ambiguous scans never claim
+    complete missing/unlinked counts. Findings are snapshots, not permission to
+    delete assets. On 2026-12-05, the production coach report returned a
+    complete scan with zero pointers, assets, missing, unlinked, or stuck
+    tutorials. This does not independently verify each deleted Stream UID.
 - [ ] `workers/media-health-monitor.js` reconciles `team_tutorial_videos`
   against the Stream API (missing assets, stuck `uploading`/`processing`
   rows, orphaned Stream assets with no pointer).

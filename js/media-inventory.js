@@ -585,7 +585,7 @@
   }
 
   function _miRenderCard(value, label) {
-    return `<div class="pb-health-card"><strong>${_miEscape(value)}</strong><span>${_miEscape(label)}</span></div>`;
+    return `<div class="pb-health-card"><strong>${_miEscape(String(value ?? ""))}</strong><span>${_miEscape(label)}</span></div>`;
   }
 
   function _miRenderLargestFileRows(entries, emptyText) {

@@ -87,10 +87,14 @@ test("the viewer reports an unsupported codec instead of hanging", async ({ page
 
 test("media inventory shows partial Stream scans without false missing totals", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local app.");
+  let complete = false;
   await page.route("**/videos/inventory", (route) => route.fulfill({
-    json: { ok: true, complete: false, pointerCount: 1, assetCount: 1,
-      missingCount: null, orphanCount: null, stuckCount: 1,
-      issues: [{ label: "Example tutorial", detail: "Tutorial has remained processing for at least 15 minutes." }] },
+    json: complete
+      ? { ok: true, complete: true, pointerCount: 0, assetCount: 0,
+          missingCount: 0, orphanCount: 0, stuckCount: 0, issues: [] }
+      : { ok: true, complete: false, pointerCount: 1, assetCount: 1,
+          missingCount: null, orphanCount: null, stuckCount: 1,
+          issues: [{ label: "Example tutorial", detail: "Tutorial has remained processing for at least 15 minutes." }] },
   }));
   await login(page, { role: "coach", username: "coach" });
   await dismissFirstUse(page);
@@ -100,4 +104,9 @@ test("media inventory shows partial Stream scans without false missing totals", 
   await expect(section).toContainText("Example tutorial");
   await expect(section).toContainText("missing and unlinked totals are unavailable");
   await expect(section.locator(".pb-health-card").filter({ hasText: "Pointers not found" })).toContainText("—");
+  complete = true;
+  await page.evaluate(() => window.openMediaInventoryReport());
+  for (const label of ["Tutorial pointers", "Team Stream assets", "Pointers not found", "Unlinked tutorials", "Stuck tutorials"]) {
+    await expect(section.locator(".pb-health-card").filter({ hasText: label }).locator("strong")).toHaveText("0");
+  }
 });
