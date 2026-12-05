@@ -2584,8 +2584,10 @@ function _playEditorWireLivePreview(body) {
 // Phones lead with the whole Core group (type, personnel, formation, play name, ...); the rest of the editor follows below it.
 function _playEditorMoveCoreToTop(body) {
   if (!body || !document.body.classList.contains("is-mobile-screen")) return;
-  const core = body.querySelector(".pb-editor-section");
-  if (!core || core.querySelector(".pb-editor-section-title")?.textContent.trim().indexOf("Core") !== 0) return;
+  const core = [...body.querySelectorAll(".pb-editor-section")].find((section) =>
+    section.querySelector(".pb-editor-section-title")?.textContent.trim().startsWith("Core"),
+  );
+  if (!core) return;
   const lead = document.createElement("div");
   lead.className = "pb-editor-lead";
   lead.appendChild(core);
