@@ -5429,9 +5429,17 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   }
 
   .quick-tools-fab {
-    min-width: 72px;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
     min-height: 44px;
-    padding: 0 12px;
+    padding: 0;
+    border-radius: 50%;
+    justify-content: center;
+  }
+
+  .quick-tools-fab-label {
+    display: none;
   }
 
   .quick-tools .help-fab,
