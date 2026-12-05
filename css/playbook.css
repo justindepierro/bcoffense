@@ -4352,6 +4352,9 @@ body.shell-tablet #playbook .pb-card-actions {
     grid-column: 1 / -1;
     order: 10;
   }
+  .pb-editor-actions .pb-editor-action-prefix {
+    display: none;
+  }
   .pb-editor-body input[type="checkbox"] {
     width: 22px;
     height: 22px;
