@@ -7424,6 +7424,14 @@ body.shell-tablet #playbook .pb-card-actions {
     margin: 0;
     padding: 0 6px;
   }
+
+  /* Responsive's broad button reset zeroes min-width; keep the badge square. */
+  body.is-mobile-screen .pb-card-icons > .pb-rel-badge {
+    min-width: 32px;
+    min-height: 32px;
+    width: 32px;
+    height: 32px;
+  }
 }
 
 /* ── Related plays: opposite / same-as (editor section + shared picker) ──── */
