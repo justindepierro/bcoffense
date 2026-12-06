@@ -18,7 +18,7 @@ function getHelpDataForTab(tab) {
             { key: "Filters", desc: "Open sort, tags, game-plan, and this-week filters" },
             { key: "Analytics", desc: "Run data health, balance, situations, touches, complements, and identity reports" },
             { key: "Actions", desc: "On phones, use the Actions sheet for add, print, analytics, cleanup, and data tools" },
-            { key: "Related Plays cleanup", desc: "In Cleanup Data, choose Related Plays to filter, find, or create opposite and same-as links; Cleanup Filtered limits the review set" },
+            { key: "Related Plays cleanup", desc: "Use Data → Cleanup Opposite & Same As to find or create links; select Only filtered plays in the cleanup tool to limit the review set" },
             { key: "New Play", desc: "Use + beside floating Tools or Add Play to create a call; Save & Add Another enters several. Cancelling unsaved edits asks before discarding them" },
             { key: "Add to Week", desc: "Send a play to the Script or open the other week-planning tools; add all filtered plays to one Script period at once" },
           ],

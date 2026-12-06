@@ -281,6 +281,7 @@ registerDeferredBundle(
     "openPlaybookDataHealth",
     "openPlaybookSanitize",
     "openPlaybookSanitizeFiltered",
+    "openPlaybookRelatedPlaysCleanup",
     "openPlaybookCategoryCleanup",
     "openPlaybookResponsibilitiesCleanup",
     "openPlaybookHealthEdit",

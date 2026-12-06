@@ -593,6 +593,10 @@ async function openPlaybookSanitize(options = {}) {
   _sanitizeShowOverlay();
 }
 
+function openPlaybookRelatedPlaysCleanup() {
+  return openPlaybookSanitize({ fieldKey: "relatedPlays" });
+}
+
 // Open the cleanup tool scoped to the currently filtered plays.
 // If no subset filter is active, explicitly open the full-playbook scope.
 async function openPlaybookSanitizeFiltered() {

@@ -53,6 +53,36 @@ test.beforeEach(async ({ page }) => {
   await seed(page);
 });
 
+test("Data menu opens opposite and same-as cleanup directly", async ({ page }, testInfo) => {
+  test.skip(!["chromium-desktop", "phone-narrow"].includes(testInfo.project.name), "Desktop and phone menus.");
+  await page.locator("#searchPlay").fill("11 Rip");
+  if (testInfo.project.name === "phone-narrow") {
+    await page.locator("#pbActionSheetToggle").click();
+    await page.locator('#pbActionSheet [data-action="openPlaybookRelatedPlaysCleanup"]').click();
+  } else {
+    await page.getByRole("button", { name: "Open data management menu" }).click();
+    await page.locator('.tool-menu [data-action="openPlaybookRelatedPlaysCleanup"]').click();
+  }
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await expect(cleanup).toBeVisible();
+  await expect(cleanup.locator("#playbookSanitizeField")).toHaveValue("relatedPlays");
+  await expect(cleanup.locator(".pb-sanitize-rel-row")).toHaveCount(5);
+  await cleanup.locator("#playbookSanitizeFilteredToggle").check();
+  await expect(cleanup.locator(".pb-sanitize-rel-row")).toHaveCount(1);
+  await cleanup.getByRole("button", { name: /Find or create opposite for Rip/ }).click();
+  await picker(page).locator("#playRelationSearch").fill("Liz");
+  await picker(page).locator(".pb-rel-result", { hasText: "Liz" }).click();
+  await expect(picker(page)).toHaveCount(0);
+  expect(await relationsOf(page, "rel-rip")).toMatchObject({ opposite: "rel-liz" });
+  expect(await relationsOf(page, "rel-liz")).toMatchObject({ opposite: "rel-rip" });
+  await cleanup.getByRole("button", { name: /Find or create same-as for Rip/ }).click();
+  await picker(page).locator("#playRelationSearch").fill("Deuce");
+  await picker(page).locator(".pb-rel-result", { hasText: "Deuce" }).click();
+  await expect(picker(page)).toHaveCount(0);
+  expect((await relationsOf(page, "rel-rip")).sameAs).toContain("rel-deuce");
+  expect((await relationsOf(page, "rel-deuce")).sameAs).toContain("rel-rip");
+});
+
 test("phone staff can find filtered relationship cleanup and retain links after reload", async ({ page }, testInfo) => {
   test.skip(!["webkit-iphone", "phone-narrow"].includes(testInfo.project.name), "Phone workflow.");
   await page.locator("#searchPlay").fill("11 Rip");
