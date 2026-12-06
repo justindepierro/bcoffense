@@ -601,10 +601,11 @@ async function openPlaybookSanitizeFiltered() {
     showToast("Import a playbook CSV first", { duration: 2500, type: "error" });
     return;
   }
-  const hasFilter =
-    Array.isArray(filteredPlays) &&
-    filteredPlays.length > 0 &&
-    filteredPlays.length < plays.length;
+  if (!Array.isArray(filteredPlays)) {
+    showToast("The filtered playbook is not ready. Try again.", { type: "error" });
+    return;
+  }
+  const hasFilter = filteredPlays.length < plays.length;
   _sanitizeUseFiltered = hasFilter;
   if (!hasFilter) {
     _sanitizeFilteredSnapshot = null;
@@ -654,12 +655,16 @@ async function setPlaybookSanitizeFiltered(eventOrValue) {
     if (cb) cb.checked = _sanitizeUseFiltered;
     return;
   }
-  // If turning on but no filters are active, ignore and warn.
+  if (next && !Array.isArray(filteredPlays)) {
+    showToast("The filtered playbook is not ready. Try again.", { type: "error" });
+    const cb = document.getElementById("playbookSanitizeFilteredToggle");
+    if (cb) cb.checked = false;
+    return;
+  }
+  // If the current view includes every play, there is no narrower workset.
   if (
     next &&
-    (!Array.isArray(filteredPlays) ||
-      filteredPlays.length === 0 ||
-      filteredPlays.length === plays.length)
+    filteredPlays.length === plays.length
   ) {
     showToast("No active filters", { duration: 1800, type: "info" });
     const cb = document.getElementById("playbookSanitizeFilteredToggle");
@@ -775,8 +780,8 @@ function _renderSanitizeList() {
       ${standardizePanel}
       <div class="pb-sanitize-empty">
         <div class="pb-sanitize-empty-icon">🎉</div>
-        <div class="pb-sanitize-empty-title">${focusActive ? "No matching variants found." : `All plays have ${escapeHtml(def.label)} filled in.`}</div>
-        <div class="pb-sanitize-empty-sub">${focusActive ? "The health issue may already be cleaned up." : "Pick another field above to keep going."}</div>
+        <div class="pb-sanitize-empty-title">${total === 0 && _sanitizeUseFiltered ? "No plays in the filtered review set." : focusActive ? "No matching variants found." : `All plays have ${escapeHtml(def.label)} filled in.`}</div>
+        <div class="pb-sanitize-empty-sub">${total === 0 && _sanitizeUseFiltered ? "Change your playbook filters to review plays." : focusActive ? "The health issue may already be cleaned up." : "Pick another field above to keep going."}</div>
       </div>`;
     _bindSanitizeStandardizeHandlers(body);
     return;

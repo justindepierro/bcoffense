@@ -79,6 +79,26 @@ test("phone staff can find filtered relationship cleanup and retain links after 
   expect(await relationsOf(page, "rel-liz")).toMatchObject({ opposite: "rel-rip" });
 });
 
+test("an empty filtered review never expands to the full playbook", async ({ page }, testInfo) => {
+  test.skip(!["webkit-iphone", "phone-narrow"].includes(testInfo.project.name), "Phone workflow.");
+  await page.locator("#searchPlay").fill("no matching play xyz");
+  await expect(page.locator("#pbCards .pb-card")).toHaveCount(0);
+  await page.locator("#pbActionSheetToggle").click();
+  await page.locator('#pbActionSheet [data-action="openPlaybookSanitizeFiltered"]').click();
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await expect(cleanup.locator("#playbookSanitizeFilteredToggle")).toBeChecked();
+  await expect(cleanup).toContainText("No plays in the filtered review set.");
+  await cleanup.locator("#playbookSanitizeField").selectOption("relatedPlays");
+  await expect(cleanup.locator("#playbookSanitizeStatus")).toHaveText("0/0 shown");
+  await expect(cleanup.locator(".pb-sanitize-rel-row")).toHaveCount(0);
+  await cleanup.locator("#playbookSanitizeFilteredToggle").uncheck();
+  await expect(cleanup.locator(".pb-sanitize-rel-row")).toHaveCount(5);
+  await cleanup.locator("#playbookSanitizeFilteredToggle").check();
+  await expect(cleanup.locator(".pb-sanitize-rel-row")).toHaveCount(0);
+  await expect(cleanup.locator("#playbookSanitizeStatus")).toHaveText("0/0 shown");
+  await cleanup.getByRole("button", { name: "Done" }).click();
+});
+
 test("relationship cleanup keeps long play names and controls usable on a narrow Safari viewport", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "webkit-iphone", "Narrow Safari viewport.");
   await page.setViewportSize({ width: 320, height: 568 });
@@ -180,6 +200,47 @@ test("related-play cleanup creates a play and retains its filtered scope", async
     }
   }
   await expect(page.getByRole("button", { name: "Add details" })).toHaveCount(0);
+});
+
+test("cleanup creates a same-as play without expanding the filtered review", async ({ page }, testInfo) => {
+  test.skip(!["chromium-desktop", "webkit-iphone"].includes(testInfo.project.name), "Desktop and Safari coverage.");
+  await page.evaluate(async () => {
+    filteredPlays = [plays[0]];
+    await openPlaybookSanitizeFiltered();
+  });
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await cleanup.locator("#playbookSanitizeField").selectOption("relatedPlays");
+  await cleanup.getByRole("button", { name: "Find or create same-as" }).click();
+  await picker(page).locator(".pb-rel-create-row").click();
+  await picker(page).locator('[data-rel-field="formation"]').fill("Ace");
+  await picker(page).getByRole("button", { name: "Create & link" }).click();
+  await expect(picker(page)).toHaveCount(0);
+  await expect(cleanup.locator(".pb-sanitize-rel-row")).toHaveCount(1);
+  await expect(cleanup).toContainText("Ace Inside Zone Rt");
+  const records = await page.evaluate(() => storageManager.getPlaybook());
+  const original = records.find((play) => play.id === "rel-rip");
+  const created = records.find((play) => play.formation === "Ace");
+  expect(original.sameAsIds).toContain(created.id);
+  expect(created.sameAsIds).toContain(original.id);
+});
+
+test("cleanup replaces an opposite and clears the previous reciprocal link", async ({ page }, testInfo) => {
+  test.skip(!["chromium-desktop", "webkit-iphone"].includes(testInfo.project.name), "Desktop and Safari coverage.");
+  await page.evaluate(async () => {
+    await linkPlayOpposite(plays[0], plays[1]);
+    await openPlaybookSanitize();
+  });
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await cleanup.locator("#playbookSanitizeField").selectOption("relatedPlays");
+  await cleanup.locator('.pb-sanitize-rel-row[data-master-idx="0"]').getByRole("button", { name: "Manage opposite" }).click();
+  await picker(page).locator("#playRelationSearch").fill("Rex");
+  await picker(page).locator(".pb-rel-result", { hasText: "Rex" }).click();
+  await expect(picker(page)).toHaveCount(0);
+  await expect(cleanup.locator('.pb-sanitize-rel-row[data-master-idx="0"]')).toContainText("Rex Power Rt");
+  const records = await page.evaluate(() => storageManager.getPlaybook());
+  expect(records.find((play) => play.id === "rel-rip").oppositeId).toBe("rel-rex");
+  expect(records.find((play) => play.id === "rel-rex").oppositeId).toBe("rel-rip");
+  expect(records.find((play) => play.id === "rel-liz").oppositeId).toBeFalsy();
 });
 
 test("related-play cleanup links same-as plays and updates missing filters", async ({ page }, testInfo) => {
