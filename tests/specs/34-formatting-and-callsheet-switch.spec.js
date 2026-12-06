@@ -402,9 +402,15 @@ test("cell clicks share the formatter and no longer toggle highlight on double-c
   await row.locator(".play-text").click();
   await expect(menu).toBeVisible();
   await expect(row).not.toHaveClass(/highlighted/);
+  await page.evaluate(() => document.body.dispatchEvent(new MouseEvent("click", {
+    bubbles: true,
+    button: 0,
+    detail: 2,
+  })));
+  await expect(menu).toBeVisible();
   await page.evaluate(() => document.querySelector(".cs-context-menu")?.remove());
 
-  await row.dblclick();
+  await row.locator(".play-text").dblclick();
   await expect(menu).toBeVisible();
   await expect(row).not.toHaveClass(/highlighted/);
   await page.evaluate(() => document.querySelector(".cs-context-menu")?.remove());

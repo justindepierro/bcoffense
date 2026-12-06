@@ -1174,8 +1174,17 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
   return showContextMenu(event, menu, ".cs-context-menu", {
     canDismiss,
     replaceMenu: replacingMenu,
-    ignoreDismissEvent: (dismissEvent) =>
-      dismissEvent.button !== 0 || (dismissEvent.ctrlKey && dismissEvent.button === 0),
+    ignoreDismissEvent: (dismissEvent) => {
+      if (dismissEvent.button !== 0 || dismissEvent.ctrlKey) return true;
+      const target = dismissEvent.target;
+      if (dismissEvent.detail > 1 && target?.contains?.(menu)) return true;
+      return (
+        Boolean(target?.closest?.(".callsheet-play")) &&
+        !target.closest(
+          "button, a, input, select, textarea, [data-action], .cs-reorder-grip, .cs-disc-warning",
+        )
+      );
+    },
   }) ? menu : null;
 }
 
@@ -1185,7 +1194,7 @@ function openCallSheetCellMenu(button, event = null) {
   if (!row) return null;
   const rect = (button?.getBoundingClientRect && button.getBoundingClientRect())
     || row.getBoundingClientRect();
-  const menuEvent = event || {
+  const menuEvent = event?.type === "contextmenu" ? event : {
     preventDefault() {},
     clientX: rect.left,
     clientY: rect.bottom,
