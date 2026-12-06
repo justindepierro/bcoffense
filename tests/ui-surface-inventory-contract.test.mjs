@@ -53,6 +53,7 @@ const UI_SURFACES = Object.freeze({
   dashFillPickerOverlay: { owner: "js/dashboard.js", pattern: "blocking-layer", scrollOwner: "layer" },
   discMarkupOverlay: { owner: "js/discussion-media.js", pattern: "blocking-layer", scrollOwner: "layer" },
   discAttachmentViewerOverlay: { owner: "js/discussion-media.js", pattern: "blocking-layer", scrollOwner: "layer" },
+  discModerationOverlay: { owner: "js/play-discussion.js", pattern: "blocking-layer", scrollOwner: "layer" },
   discReactionPickerOverlay: { owner: "js/play-discussion.js", pattern: "blocking-layer", scrollOwner: "layer" },
   discReplySheet: { owner: "js/play-discussion.js", pattern: "blocking-layer", scrollOwner: "layer" },
   discReplySheetOverlay: { owner: "js/play-discussion.js", pattern: "blocking-layer", scrollOwner: "layer" },
@@ -133,6 +134,7 @@ const UI_SURFACES = Object.freeze({
   smartScriptModal: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
   stagedRestoreOverlay: { owner: "js/staged-restore.js", pattern: "blocking-layer", scrollOwner: "layer" },
   tdColumnPanel: { owner: "js/tendencies-render.js", pattern: "nonblocking-drawer", scrollOwner: "panel" },
+  teamAnnouncementOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
   teamPortalSettingsPanel: { owner: "index.html", pattern: "workspace-panel", scrollOwner: "workspace" },
   visionRepPanel: { owner: "js/script-vision.js", pattern: "workspace-panel", scrollOwner: "workspace" },
   wbFindReplaceOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
@@ -289,7 +291,7 @@ const [playbookRender, playbookCss] = await Promise.all([
 ]);
 assert.match(indexMarkup, /id="pbWorkflowPanel"[\s\S]*?role="dialog"[\s\S]*?aria-modal="true"[\s\S]*?aria-labelledby="pbWfPanelTitle"[\s\S]*?aria-hidden="true" inert/, "Playbook Workflow is a semantic dialog while closed");
 assert.match(indexMarkup, /id="pbWfPanelClose"[\s\S]*?data-action="closePlayWorkflowPanel"[\s\S]*?aria-label="Close panel"/, "Playbook Workflow has a dedicated close control");
-assert.match(playbookRender, /function openPlayWorkflowPanel\(idx, discussion = \{\}\)[\s\S]*?panel\.removeAttribute\("inert"\)[\s\S]*?panel\.setAttribute\("aria-hidden", "false"\)[\s\S]*?panel\.classList\.add\("visible"\)[\s\S]*?openLayer\(panel, \{[\s\S]*?id: "pbWorkflowPanel"[\s\S]*?blocking: true,[\s\S]*?scrollElement: drawer,[\s\S]*?initialFocus: closeButton,[\s\S]*?onEscape: \(\) => closePlayWorkflowPanel\(\)/, "Playbook Workflow uses the shared blocking, scroll, initial-focus, and Escape lifecycle");
+assert.match(playbookRender, /function openPlayWorkflowPanel\(idx, discussion = \{\}\)[\s\S]*?const body = document\.getElementById\("pbWfPanelBody"\)[\s\S]*?panel\.removeAttribute\("inert"\)[\s\S]*?panel\.setAttribute\("aria-hidden", "false"\)[\s\S]*?panel\.classList\.add\("visible"\)[\s\S]*?const drawer = panel\.querySelector\("\.pb-wf-panel"\)[\s\S]*?openLayer\(panel, \{[\s\S]*?id: "pbWorkflowPanel"[\s\S]*?blocking: true,[\s\S]*?scrollElement: discussionOnly \? body : drawer,[\s\S]*?initialFocus: closeButton,[\s\S]*?onEscape: \(\) => closePlayWorkflowPanel\(\)/, "Playbook Workflow uses the shared blocking, scroll, initial-focus, and Escape lifecycle with a dedicated conversation scroll owner");
 assert.match(playbookRender, /function closePlayWorkflowPanel\(options = \{\}\) \{[\s\S]*?closeLayer\(panel,[\s\S]*?panel\.classList\.remove\("visible"\)[\s\S]*?panel\.setAttribute\("inert", ""\);/, "Playbook Workflow releases its app layer before hiding its reusable dialog");
 assert.match(playbookCss, /\.pb-wf-panel-overlay\.app-layer-active \{[\s\S]*?height: calc\(var\(--app-vh, 1vh\) \* 100\);/, "Playbook Workflow fits the measured visual viewport when the keyboard opens");
 assert.match(playbookCss, /\.pb-wf-panel-close \{[\s\S]*?min-width: 44px;[\s\S]*?min-height: 44px;/, "Playbook Workflow close control meets the tablet touch-target floor");

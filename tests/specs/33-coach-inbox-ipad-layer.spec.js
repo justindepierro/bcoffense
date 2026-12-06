@@ -28,7 +28,7 @@ async function inboxState(page) {
     const panel = overlay?.querySelector(".q-inbox-panel");
     const body = document.getElementById("qInboxBody");
     const close = overlay?.querySelector(".q-inbox-close");
-    const controls = Array.from(overlay?.querySelectorAll(".q-inbox-select") || []);
+    const controls = Array.from(overlay?.querySelectorAll("#qInboxStateFilter, #qInboxTypeFilter, .q-inbox-sort summary") || []);
     const panelRect = panel?.getBoundingClientRect();
     const closeRect = close?.getBoundingClientRect();
     return {
@@ -108,7 +108,9 @@ test.describe("Coach Inbox iPad layer", () => {
       { id: "comment-2", playId, postType: "comment", authorName: "Player Two", body: "I reviewed the footwork." },
     ].map((item) => ({ ...item, createdAt: 1500000000, reviewedAt: null }));
     const [question, comment] = items;
-    let posted;
+    const posted = [];
+    let finishAnswer;
+    const answerResponse = new Promise((resolve) => { finishAnswer = resolve; });
     let rejectReview = true;
     await page.route(/\/api\/questions(?:\?|$)/, async (route) => {
       const request = route.request();
@@ -131,9 +133,13 @@ test.describe("Coach Inbox iPad layer", () => {
     });
     await page.route("**/api/threads/**", async (route) => {
       if (route.request().method() !== "POST") return route.fallback();
-      posted = route.request().postDataJSON();
-      question.state = "answered";
-      return route.fulfill({ json: { ok: true, post: { id: "reply-3", moderationStatus: "approved" } } });
+      const payload = route.request().postDataJSON();
+      posted.push(payload);
+      if (payload.post_type === "comment") {
+        await answerResponse;
+        question.state = "answered";
+      }
+      return route.fulfill({ json: { ok: true, post: { id: `reply-${posted.length}`, moderationStatus: "approved" } } });
     });
     await page.route("**/api/posts/question-1", async (route) => {
       expect(route.request().postDataJSON()).toEqual({ action: "resolve" });
@@ -156,10 +162,23 @@ test.describe("Coach Inbox iPad layer", () => {
     await questionRow.getByRole("button", { name: "Reply", exact: true }).click();
     const editor = questionRow.getByRole("textbox", { name: "Reply in the team discussion" });
     await expect(editor).toBeFocused();
+    await editor.fill("Which concept are you asking about?");
+    await questionRow.getByRole("combobox", { name: "Reply type" }).selectOption("coach_clarification");
+    await questionRow.getByRole("button", { name: "Send reply" }).click();
+    const clarification = questionRow.locator(".q-inbox-receipt").filter({ hasText: "Your clarification" });
+    await expect(clarification).toContainText("Sent");
+    await expect(questionRow).toContainText("Open");
+    expect(posted[0]).toMatchObject({ body: "Which concept are you asking about?", parent_post_id: question.id, post_type: "coach_clarification" });
+
+    await questionRow.getByRole("button", { name: "Reply", exact: true }).click();
     await editor.fill("First step goes to the near hip.");
     await questionRow.getByRole("button", { name: "Send reply" }).click();
-    await expect(questionRow).toHaveCount(0);
-    expect(posted).toMatchObject({ body: "First step goes to the near hip.", parent_post_id: question.id, post_type: "comment", client_post_id: expect.any(String) });
+    const answer = questionRow.locator(".q-inbox-receipt").filter({ hasText: "First step goes to the near hip." });
+    await expect(answer).toContainText("Sending…");
+    finishAnswer();
+    await expect(answer).toContainText("Sent");
+    await expect(questionRow).toContainText("Answered");
+    expect(posted[1]).toMatchObject({ body: "First step goes to the near hip.", parent_post_id: question.id, post_type: "comment", client_post_id: expect.any(String) });
 
     await commentRow.getByRole("button", { name: "Mark reviewed" }).click();
     await expect(commentRow.getByRole("alert")).toHaveText("Try review again.");
@@ -181,4 +200,54 @@ test.describe("Coach Inbox iPad layer", () => {
     await expect.poll(() => page.evaluate(() => window.__coachInboxTarget)).toEqual([playId, comment.id]);
     await expect(inbox).toBeHidden();
   });
+
+  for (const role of ["coach", "admin"]) {
+    test(`${role} can log a warning on a hidden post without publishing it`, async ({ page }, testInfo) => {
+      test.skip(!process.env.BCOFFENSE_E2E_LOCAL || testInfo.project.name !== "webkit-iphone",
+        "Use the local iPhone WebKit project for the mocked moderation workflow.");
+      const post = { id: "blocked-player-post", authorName: "Player One", body: "Review fixture", playId: "11::Trips::Power",
+        moderationStatus: "blocked", reviewPending: true, moderationCategory: "test_flag" };
+      await page.route("**/auth/me", (route) => route.fulfill({ json: {
+        authenticated: true,
+        user: { username: role, role, label: role, teamId: "team-e2e" },
+      } }));
+      let finishWarning;
+      const warningResponse = new Promise((resolve) => { finishWarning = resolve; });
+      const actions = [];
+      await page.route("**/api/moderation/**", async (route) => {
+        const request = route.request();
+        if (request.method() === "GET") return route.fulfill({ json: { ok: true, posts: [post], count: Number(post.reviewPending) } });
+        const { action } = request.postDataJSON();
+        actions.push(action);
+        if (action === "warn") await warningResponse;
+        if (action === "reject") post.reviewPending = false;
+        return route.fulfill({ json: { ok: true, newStatus: "blocked", reviewPending: post.reviewPending } });
+      });
+      await login(page, { role, password: "password" });
+      await dismissFirstUse(page);
+      await goToTab(page, "dashboard");
+      await openInboxFromFocusedTrigger(page);
+      await page.getByRole("dialog", { name: "Player Inbox" }).getByRole("button", { name: "Moderation queue" }).click();
+      const queue = page.getByRole("dialog", { name: "Moderation queue" });
+      const card = queue.locator(`[data-post-id="${post.id}"]`);
+      await expect(card.locator(".disc-mod-status")).toHaveText("Hidden");
+      await card.getByText("More actions").click();
+      await card.getByRole("button", { name: "Log warning" }).click();
+      const warning = page.getByRole("dialog", { name: "Log warning" });
+      await warning.getByRole("textbox").fill("Reviewed with staff.");
+      await warning.getByRole("button", { name: "OK" }).click();
+      await expect(card.getByRole("status")).toHaveText("Updating…");
+      finishWarning();
+      await expect(card.getByRole("status")).toHaveText("Warning logged. Post remains in review.");
+      await expect(card.locator(".disc-mod-status")).toHaveText("Hidden");
+      await expect(card.getByRole("button", { name: "Publish post" })).toBeEnabled();
+      await card.getByRole("button", { name: "Keep hidden" }).click();
+      await page.getByRole("dialog", { name: "Keep post hidden" }).getByRole("button", { name: "OK" }).click();
+      await expect(card.getByRole("status")).toHaveText("Post kept hidden.");
+      await expect(card.locator(".disc-mod-status")).toHaveText("Reviewed · hidden");
+      await expect(card.getByRole("button", { name: "Publish post" })).toHaveCount(0);
+      expect(actions).toEqual(["warn", "reject"]);
+      await assertNoHorizontalOverflow(page);
+    });
+  }
 });

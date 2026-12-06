@@ -10,7 +10,7 @@
  *   - Stale-while-revalidate for other same-origin assets
  */
 
-const CACHE_NAME = "bcoffense-v2061";
+const CACHE_NAME = "bcoffense-v2062";
 
 const NETWORK_FIRST_PATTERNS = [
   /\/index\.html$/,
@@ -90,7 +90,12 @@ self.addEventListener("push", (event) => {
       notificationId: String(payload.notificationId || ""),
     },
   };
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(Promise.all([
+    self.registration.showNotification(title, options),
+    clients.matchAll({ type: "window" }).then((windowClients) => {
+      for (const client of windowClients) client.postMessage({ type: "PUSH_NOTIFICATION_RECEIVED" });
+    }).catch(() => {}),
+  ]));
 });
 
 self.addEventListener("notificationclick", (event) => {

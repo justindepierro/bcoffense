@@ -4307,8 +4307,19 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
   color: var(--color-text-muted);
 }
 
+.q-inbox-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.q-inbox-tools:not(:has(button:not([hidden]))) {
+  display: none;
+}
+
 .q-inbox-controls {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-sm);
 }
 .q-inbox-select {
@@ -4320,6 +4331,17 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
   border-radius: var(--radius-sm);
   background: var(--color-bg-input);
   color: var(--color-text);
+}
+
+.q-inbox-sort {
+  flex-shrink: 0;
+}
+
+.q-inbox-sort summary {
+  padding: 5px 8px;
+  cursor: pointer;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
 }
 
 /* The iPad Inbox is coach triage, not a compact desktop toolbar. */
@@ -4470,6 +4492,52 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
   font-size: 16px;
   resize: vertical;
 }
+.q-inbox-reply select.q-inbox-kind {
+  min-height: 44px;
+  width: fit-content;
+  max-width: 100%;
+  padding: var(--space-xs) var(--space-sm);
+  background: var(--color-bg-input);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-input);
+  border-radius: var(--radius-sm);
+  font-size: 16px;
+}
+
+.q-inbox-receipts:empty {
+  display: none;
+}
+
+.q-inbox-receipts {
+  display: grid;
+  gap: var(--space-xs);
+  margin-top: var(--space-sm);
+}
+
+.q-inbox-receipt {
+  min-width: 0;
+  margin-inline-start: clamp(12px, 6vw, 36px);
+  padding: var(--space-sm);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-light);
+  background: color-mix(in srgb, var(--color-primary) 9%, var(--color-bg-body));
+}
+
+.q-inbox-receipt-body {
+  margin: 0 0 var(--space-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.q-inbox-receipt-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
 .q-inbox-reply-error {
   color: var(--color-danger);
 }
@@ -4500,7 +4568,11 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
 }
 
 @media (pointer: coarse) {
-  .q-inbox-actions .btn {
+  .q-inbox-actions .btn,
+  .q-inbox-tools .btn,
+  .q-inbox-select,
+  .q-inbox-sort summary,
+  .q-inbox-receipt-meta .btn {
     min-height: 44px;
   }
 }
@@ -4517,15 +4589,15 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
   }
   .q-inbox-controls {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
     gap: 7px;
   }
-  .q-inbox-select:first-child {
-    grid-column: 1 / -1;
-  }
   .q-inbox-select {
-    min-height: 42px;
+    min-height: 44px;
     font-size: 16px;
+  }
+  .q-inbox-sort[open] {
+    grid-column: 1 / -1;
   }
   .q-inbox-item {
     padding: 12px var(--space-md);

@@ -321,6 +321,7 @@ const loadQuizSuite = registerDeferredBundle(
     "startAuthoritativePlayerQuiz",
     "setPlayerQuizSource",
     "refreshQuizAssignments",
+    "coachStageDiscussionReward",
   ],
 );
 // Exposed so app-init can preload the bundle after first paint.

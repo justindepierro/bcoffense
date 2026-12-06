@@ -1191,6 +1191,70 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
   flex-direction: column;
   align-items: stretch;
 }
+
+.team-announcement-overlay[hidden] {
+  display: none;
+}
+.team-announcement-header {
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+.team-announcement-body label {
+  display: block;
+  font-weight: 700;
+  color: var(--color-text);
+}
+.team-announcement-body textarea {
+  display: block;
+  min-height: 5rem;
+  resize: vertical;
+}
+.team-announcement-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+}
+.team-announcement-controls [role="status"] {
+  flex: 1 1 180px;
+  margin: 0;
+}
+.team-announcement-dialog button {
+  min-height: 44px;
+}
+.team-announcement-close {
+  min-width: 44px;
+}
+.team-announcement-history {
+  margin-top: var(--space-lg);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--color-border);
+}
+.team-announcement-history h3 {
+  font-size: var(--font-size-md);
+  margin: 0 0 var(--space-sm);
+  color: var(--color-text);
+}
+.team-announcement-history ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.team-announcement-history li {
+  padding: var(--space-sm) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+.team-announcement-history li p {
+  color: var(--color-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.team-announcement-history button {
+  margin-top: var(--space-sm);
+}
+
 .custom-modal-btn {
   padding: 10px 22px;
   font-size: var(--font-size-base);

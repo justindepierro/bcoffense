@@ -5,7 +5,7 @@
 import { moderateContent, outcomeToStatus } from "./moderation.js";
 import { insertDiscussionNotificationEvent } from "./discussion-notification-events.js";
 import { visibleQuestionStateSql } from "./discussion-question-state.js";
-import { canRespondInCoachInbox } from "./staff-access.js";
+import { canModerateDiscussions, canRespondInCoachInbox, parseCoachPermissions } from "./staff-access.js";
 
 const MAX_POST_LENGTH = 2000;
 const CLIENT_POST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -126,6 +126,16 @@ export async function getAuthoredThreadPostReceipt(db, { teamId, playId, authorI
   return asPostReceipt(post);
 }
 
+export async function getAuthoredThreadPostStates(db, threadId, authorId, ids) {
+  const requested = ids.filter((id) => CLIENT_POST_ID.test(id));
+  if (!authorId || !requested.length) return [];
+  const { results = [] } = await db.prepare(
+    `SELECT id, CASE WHEN deleted_at IS NOT NULL THEN 'removed' ELSE moderation_status END AS moderationStatus
+     FROM discussion_posts WHERE thread_id = ? AND author_id = ? AND id IN (SELECT value FROM json_each(?))`,
+  ).bind(threadId, authorId, JSON.stringify(requested)).all();
+  return results;
+}
+
 /** Return the visible root, immediate parent, and exact target in one thread. */
 export async function getFocusedThreadPost(db, threadId, targetId, userId = null) {
   const { results = [] } = await db.prepare(
@@ -170,66 +180,65 @@ export async function getFocusedThreadPost(db, threadId, targetId, userId = null
   return { ...post, replies, replyCount: replies.length };
 }
 
+const VISIBLE_DISCUSSION_REPLIES_SQL = `visible_replies(id, root_id, thread_id) AS (
+  SELECT p.id, p.root_post_id, p.thread_id FROM discussion_posts p
+  JOIN discussion_posts root ON root.id = p.root_post_id AND root.thread_id = p.thread_id
+  WHERE p.root_post_id IN (SELECT value FROM json_each(?))
+    AND p.parent_post_id = p.root_post_id AND p.deleted_at IS NULL
+    AND p.moderation_status = 'approved' AND p.depth > 0
+  UNION
+  SELECT p.id, v.root_id, v.thread_id FROM visible_replies v JOIN discussion_posts p ON p.parent_post_id = v.id
+  WHERE p.root_post_id = v.root_id AND p.thread_id = v.thread_id AND p.deleted_at IS NULL
+    AND p.moderation_status = 'approved' AND p.depth > 0
+)`;
+
 /**
- * Load root posts for a thread (paginated, depth=0, oldest first).
+ * Load the latest root posts, or the page immediately before a root cursor.
+ * Return each page in conversation order. The older forward cursor still works
+ * for clients running the previous shell.
  * Includes first few replies and reaction counts.
  */
-export async function getThreadPosts(db, threadId, { limit = 20, afterId = null, userId = null } = {}) {
-  let query, binds;
-  if (afterId) {
-    const cursor = await db
-      .prepare("SELECT id, created_at FROM discussion_posts WHERE id = ? AND thread_id = ? AND depth = 0 LIMIT 1")
-      .bind(afterId, threadId).first();
-    if (cursor) {
-      query = `SELECT ${POST_SELECT} FROM discussion_posts p
-               JOIN users u ON u.id = p.author_id
-               WHERE p.thread_id = ? AND p.deleted_at IS NULL
-                 AND p.moderation_status = 'approved'
-                 AND (p.parent_post_id IS NULL OR p.depth = 0)
-                 AND (p.created_at, p.id) > (?, ?)
-               ORDER BY p.created_at ASC, p.id ASC LIMIT ?`;
-      binds = [threadId, cursor.created_at, cursor.id, limit + 1];
-    }
-  }
-  if (!query) {
-    query = `SELECT ${POST_SELECT} FROM discussion_posts p
-             JOIN users u ON u.id = p.author_id
-             WHERE p.thread_id = ? AND p.deleted_at IS NULL
-               AND p.moderation_status = 'approved'
-               AND (p.parent_post_id IS NULL OR p.depth = 0)
-             ORDER BY p.created_at ASC, p.id ASC LIMIT ?`;
-    binds = [threadId, limit + 1];
-  }
+export async function getThreadPosts(db, threadId, { limit = 20, beforeId = null, afterId = null, userId = null } = {}) {
+  const cursorId = beforeId || afterId;
+  const cursor = cursorId ? await db.prepare(
+    `SELECT id, created_at FROM discussion_posts WHERE id = ? AND thread_id = ?
+     AND (parent_post_id IS NULL OR depth = 0) LIMIT 1`,
+  ).bind(cursorId, threadId).first() : null;
+  if (cursorId && !cursor) return { posts: [], hasMore: false, beforeCursor: null };
 
-  const rows = await db.prepare(query).bind(...binds).all();
+  const forward = Boolean(afterId && !beforeId);
+  const comparison = forward ? ">" : "<";
+  const direction = forward ? "ASC" : "DESC";
+  const bounds = cursor ? [cursor.created_at, cursor.id] : [];
+  const rows = await db.prepare(
+    `SELECT ${POST_SELECT} FROM discussion_posts p
+     JOIN users u ON u.id = p.author_id
+     WHERE p.thread_id = ? AND p.deleted_at IS NULL AND p.moderation_status = 'approved'
+       AND (p.parent_post_id IS NULL OR p.depth = 0)
+       ${cursor ? `AND (p.created_at, p.id) ${comparison} (?, ?)` : ""}
+     ORDER BY p.created_at ${direction}, p.id ${direction} LIMIT ?`,
+  ).bind(threadId, ...bounds, limit + 1).all();
   const all = rows.results || [];
   const hasMore = all.length > limit;
-  const page = hasMore ? all.slice(0, limit) : all;
+  const page = all.slice(0, limit);
+  if (!forward) page.reverse();
+  const beforeCursor = !forward && hasMore ? page[0].id : null;
+  if (!page.length) return { posts: [], hasMore, beforeCursor };
 
-  if (!page.length) return { posts: [], hasMore };
-
-  // Attach reactions to root posts
   const postIds = page.map((p) => p.id);
-  const reactionsMap = await getReactionsForPosts(db, postIds, userId);
+  // Expand approved branches only. Return three replies per root and their
+  // total without transferring the remaining bodies out of D1.
+  const replyRows = await db.prepare(
+    `WITH RECURSIVE ${VISIBLE_DISCUSSION_REPLIES_SQL}, ranked AS (
+       SELECT p.id, COUNT(*) OVER (PARTITION BY v.root_id) AS sibling_count,
+              ROW_NUMBER() OVER (PARTITION BY v.root_id ORDER BY p.created_at, p.id) AS position
+       FROM visible_replies v JOIN discussion_posts p ON p.id = v.id
+     )
+     SELECT ${POST_SELECT}, ranked.sibling_count FROM ranked
+     JOIN discussion_posts p ON p.id = ranked.id JOIN users u ON u.id = p.author_id
+     WHERE ranked.position <= 3 ORDER BY p.created_at, p.id`,
+  ).bind(JSON.stringify(postIds)).all();
 
-  // Load first 3 replies per root post
-  const replyRows = await db
-    .prepare(
-      `SELECT ${POST_SELECT},
-         (SELECT COUNT(*) FROM discussion_posts r2
-          WHERE r2.root_post_id = p.root_post_id AND r2.deleted_at IS NULL
-            AND r2.moderation_status = 'approved') AS sibling_count
-       FROM discussion_posts p
-       JOIN users u ON u.id = p.author_id
-       WHERE p.root_post_id IN (${postIds.map(() => '?').join(',')})
-         AND p.deleted_at IS NULL AND p.moderation_status = 'approved'
-         AND p.depth > 0
-       ORDER BY p.created_at ASC, p.id ASC`,
-    )
-    .bind(...postIds)
-    .all();
-
-  // Group replies by root_post_id, take first 3
   const repliesByRoot = {};
   const replyTotalByRoot = {};
   const replyIds = [];
@@ -237,27 +246,20 @@ export async function getThreadPosts(db, threadId, { limit = 20, afterId = null,
     const rid = r.root_post_id;
     if (!repliesByRoot[rid]) repliesByRoot[rid] = [];
     replyTotalByRoot[rid] = r.sibling_count || 0;
-    if (repliesByRoot[rid].length < 3) {
-      repliesByRoot[rid].push(r);
-      replyIds.push(r.id);
-    }
+    repliesByRoot[rid].push(r);
+    replyIds.push(r.id);
   }
 
-  // Attach reactions to replies too
-  const replyReactionsMap = replyIds.length
-    ? await getReactionsForPosts(db, replyIds, userId)
-    : {};
-
-  // Batch-fetch attachments for all posts and visible replies
   const allFetchedIds = [...postIds, ...replyIds];
-  const attachmentsMap = allFetchedIds.length
-    ? await getAttachmentsForPosts(db, allFetchedIds)
-    : {};
+  const [reactionsMap, attachmentsMap] = await Promise.all([
+    getReactionsForPosts(db, allFetchedIds, userId),
+    getAttachmentsForPosts(db, allFetchedIds),
+  ]);
 
   const posts = page.map((p) => {
     const rootReplies = (repliesByRoot[p.id] || []).map((r) => ({
       ...r,
-      reactions: replyReactionsMap[r.id] || [],
+      reactions: reactionsMap[r.id] || [],
       attachments: attachmentsMap[r.id] || [],
     }));
     return {
@@ -269,7 +271,7 @@ export async function getThreadPosts(db, threadId, { limit = 20, afterId = null,
     };
   });
 
-  return { posts, hasMore };
+  return { posts, hasMore, beforeCursor };
 }
 
 /** Load replies for a specific root post (for "load more replies" expansion). */
@@ -291,39 +293,26 @@ export async function getPostReplies(db, teamId, playId, rootPostId, { limit = 2
   // enumeration oracle.
   if (!root) return { replies: [], hasMore: false };
 
-  let query, binds;
-  if (afterId) {
-    const cursor = await db
-      .prepare("SELECT id, created_at FROM discussion_posts WHERE id = ? AND thread_id = ? AND root_post_id = ? LIMIT 1")
-      .bind(afterId, root.thread_id, rootPostId).first();
-    if (cursor) {
-      query = `SELECT ${POST_SELECT} FROM discussion_posts p
-               JOIN users u ON u.id = p.author_id
-               WHERE p.root_post_id = ? AND p.deleted_at IS NULL
-                 AND p.thread_id = ?
-                 AND p.moderation_status = 'approved' AND p.depth > 0
-                 AND (p.created_at, p.id) > (?, ?)
-               ORDER BY p.created_at ASC, p.id ASC LIMIT ?`;
-      binds = [rootPostId, root.thread_id, cursor.created_at, cursor.id, limit + 1];
-    }
-  }
-  if (!query) {
-    query = `SELECT ${POST_SELECT} FROM discussion_posts p
-             JOIN users u ON u.id = p.author_id
-             WHERE p.root_post_id = ? AND p.deleted_at IS NULL
-               AND p.thread_id = ?
-               AND p.moderation_status = 'approved' AND p.depth > 0
-             ORDER BY p.created_at ASC, p.id ASC LIMIT ?`;
-    binds = [rootPostId, root.thread_id, limit + 1];
-  }
-  const rows = await db.prepare(query).bind(...binds).all();
+  const cursor = afterId ? await db.prepare(
+    "SELECT id, created_at FROM discussion_posts WHERE id = ? AND thread_id = ? AND root_post_id = ? LIMIT 1",
+  ).bind(afterId, root.thread_id, rootPostId).first() : null;
+  const bounds = cursor ? [cursor.created_at, cursor.id] : [];
+  const rows = await db.prepare(
+    `WITH RECURSIVE ${VISIBLE_DISCUSSION_REPLIES_SQL}
+     SELECT ${POST_SELECT} FROM visible_replies v
+     JOIN discussion_posts p ON p.id = v.id JOIN users u ON u.id = p.author_id
+     ${cursor ? "WHERE (p.created_at, p.id) > (?, ?)" : ""}
+     ORDER BY p.created_at, p.id LIMIT ?`,
+  ).bind(JSON.stringify([rootPostId]), ...bounds, limit + 1).all();
   const all = rows.results || [];
   const hasMore = all.length > limit;
   const page = hasMore ? all.slice(0, limit) : all;
   if (!page.length) return { replies: [], hasMore };
   const ids = page.map((r) => r.id);
-  const reactionsMap = await getReactionsForPosts(db, ids, userId);
-  const attachmentsMap = await getAttachmentsForPosts(db, ids);
+  const [reactionsMap, attachmentsMap] = await Promise.all([
+    getReactionsForPosts(db, ids, userId),
+    getAttachmentsForPosts(db, ids),
+  ]);
   return {
     replies: page.map((r) => ({
       ...r,
@@ -564,7 +553,6 @@ export function sanitizePostBody(text) {
  */
 export async function getReactionsForPosts(db, postIds, userId) {
   if (!postIds || !postIds.length) return {};
-  const placeholders = postIds.map(() => "?").join(",");
   const uid = userId || "";
   // Keep old stacked reaction rows from legacy clients from appearing as
   // several current choices. New writes replace the older choice; this query
@@ -573,7 +561,7 @@ export async function getReactionsForPosts(db, postIds, userId) {
     .prepare(
       `SELECT post_id, reaction_key, COUNT(*) AS cnt,
        MAX(CASE WHEN user_id = ? THEN 1 ELSE 0 END) AS mine
-       FROM reactions r WHERE post_id IN (${placeholders})
+       FROM reactions r WHERE post_id IN (SELECT value FROM json_each(?))
        AND NOT EXISTS (
          SELECT 1 FROM reactions newer
          WHERE newer.post_id = r.post_id AND newer.user_id = r.user_id
@@ -581,7 +569,7 @@ export async function getReactionsForPosts(db, postIds, userId) {
        )
        GROUP BY post_id, reaction_key`,
     )
-    .bind(uid, ...postIds)
+    .bind(uid, JSON.stringify(postIds))
     .all();
 
   const result = {};
@@ -596,22 +584,24 @@ export async function getReactionsForPosts(db, postIds, userId) {
  * Toggle a reaction on a post. Returns { ok, added, reactions } or { error }.
  * reactions is the updated list for the post.
  */
-export async function toggleReaction(db, teamId, postId, userId, reactionKey) {
+export async function toggleReaction(db, teamId, postId, userId, reactionKey, selected) {
   if (!REACTION_KEYS.has(reactionKey)) return { error: "Invalid reaction." };
   if (!userId) return { error: "Player account required to react." };
 
   const post = await getTeamScopedPost(db, teamId, postId);
   if (!post) return { error: "Post not found." };
 
-  const existing = await db
+  const existing = selected === undefined ? await db
     .prepare("SELECT id FROM reactions WHERE post_id = ? AND user_id = ? AND reaction_key = ? LIMIT 1")
-    .bind(postId, userId, reactionKey).first();
+    .bind(postId, userId, reactionKey).first() : null;
+  const added = selected ?? !existing;
 
   const now = Math.floor(Date.now() / 1000);
-  if (existing) {
+  if (!added) {
     await db.batch([
-      db.prepare("DELETE FROM reactions WHERE id = ?").bind(existing.id),
-      db.prepare("UPDATE discussion_posts SET updated_at = ? WHERE id = ?").bind(now, postId),
+      db.prepare("DELETE FROM reactions WHERE post_id = ? AND user_id = ? AND reaction_key = ?")
+        .bind(postId, userId, reactionKey),
+      db.prepare("UPDATE discussion_posts SET updated_at = ? WHERE id = ? AND changes() > 0").bind(now, postId),
     ]);
   } else {
     const id = crypto.randomUUID();
@@ -629,7 +619,7 @@ export async function toggleReaction(db, teamId, postId, userId, reactionKey) {
 
   // Return updated reactions for this post
   const reactionsMap = await getReactionsForPosts(db, [postId], userId);
-  return { ok: true, added: !existing, reactions: reactionsMap[postId] || [] };
+  return { ok: true, added, reactions: reactionsMap[postId] || [] };
 }
 
 // ── Question state (Slice 6) ──────────────────────────────────────────────────
@@ -700,21 +690,43 @@ export async function setThreadLock(db, teamId, playId, locked, session) {
 
 // ── Moderation queue helpers ──────────────────────────────────────────────────
 
-/** Return posts pending moderation review for a team. Coaches only. */
-export async function getPendingPosts(db, teamId, { limit = 50 } = {}) {
+const MODERATION_QUEUE_ACTIVE = `(p.moderation_status = 'pending_review' OR (
+  p.moderation_status = 'blocked' AND COALESCE((
+    SELECT decision.action FROM moderation_actions decision
+    WHERE decision.post_id = p.id AND decision.action IN ('auto_block', 'reject')
+    ORDER BY decision.created_at DESC, decision.rowid DESC LIMIT 1
+  ), '') != 'reject'
+))`;
+
+export async function countPendingModerationPosts(db, teamId) {
+  const summary = await db.prepare(`SELECT COUNT(*) AS total FROM discussion_posts p
+    JOIN play_threads t ON t.id = p.thread_id
+    WHERE t.team_id = ? AND p.deleted_at IS NULL AND ${MODERATION_QUEUE_ACTIVE}`)
+    .bind(teamId).first();
+  return Number(summary?.total) || 0;
+}
+
+/** Return actionable posts or one historical moderation receipt for this team. */
+export async function getPendingPosts(db, teamId, { limit = 25, cursor, postId = "" } = {}) {
   const rows = await db.prepare(
     `SELECT ${POST_SELECT},
-       t.play_id,
+       t.play_id, t.play_signature, t.locked AS thread_locked,
+       ${MODERATION_QUEUE_ACTIVE} AS review_pending,
        ma.action AS mod_action, ma.reason AS mod_reason
      FROM discussion_posts p
      JOIN users u ON u.id = p.author_id
      JOIN play_threads t ON t.id = p.thread_id
-     LEFT JOIN moderation_actions ma ON ma.post_id = p.id
+     LEFT JOIN moderation_actions ma ON ma.id = (
+       SELECT flag.id FROM moderation_actions flag
+       WHERE flag.post_id = p.id AND flag.action IN ('auto_review', 'auto_block')
+       ORDER BY flag.created_at DESC, flag.rowid DESC LIMIT 1
+     )
      WHERE t.team_id = ?
        AND p.deleted_at IS NULL
-       AND p.moderation_status IN ('pending_review', 'blocked')
-     ORDER BY p.created_at ASC LIMIT ?`,
-  ).bind(teamId, limit).all();
+       AND ${postId ? "p.id = ? AND (p.moderation_status IN ('pending_review', 'blocked') OR ma.id IS NOT NULL)" : MODERATION_QUEUE_ACTIVE}
+       ${!postId && cursor ? "AND (p.created_at > ? OR (p.created_at = ? AND p.id > ?))" : ""}
+     ORDER BY p.created_at ASC, p.id ASC LIMIT ?`,
+  ).bind(teamId, ...(postId ? [postId] : cursor ? [cursor.at, cursor.at, cursor.id] : []), postId ? 1 : limit).all();
   return rows.results || [];
 }
 
@@ -724,64 +736,67 @@ export async function getPendingPosts(db, teamId, { limit = 50 } = {}) {
  * actions:
  *   "approve"      — publish the post as-is
  *   "reject"       — block the post permanently
- *   "warn"         — publish but record a warning against the author
+ *   "warn"         — record a warning without changing post visibility
  *   "edit_approve" — replace body with editedBody then publish (requires opts.editedBody)
- *   "mute"         — approve post but temporarily mute the author (requires opts.muteDays)
+ *   "mute"         — temporarily mute the author without changing post visibility
  *   "account_review" — flag author for manual account review (post stays pending)
- *   "lock_thread" — caller handles thread locking separately; here we just log the action
+ *   "lock_thread" — lock the thread without changing post visibility
  */
 export async function moderatePostAction(db, teamId, postId, action, reason, moderatorId, opts = {}) {
   const validActions = new Set(["approve", "reject", "block", "warn", "edit_approve", "mute", "account_review", "lock_thread"]);
   if (!validActions.has(action)) return { error: "Invalid action." };
 
-  const post = await getTeamScopedPost(db, teamId, postId, { includeDeleted: true });
+  const post = await getTeamScopedPost(db, teamId, postId);
   if (!post) return { error: "Post not found." };
 
   const now = Math.floor(Date.now() / 1000);
 
   // ── Determine new visibility status ──────────────────────────────────────
   let newStatus;
-  if (action === "approve" || action === "warn" || action === "mute") {
-    newStatus = "approved";          // post becomes visible; author gets logged warning / mute
+  if (action === "approve" || action === "edit_approve") {
+    newStatus = "approved";
   } else if (action === "reject" || action === "block") {
     newStatus = "blocked";
-  } else if (action === "edit_approve") {
-    newStatus = "approved";
   } else {
-    newStatus = post.moderation_status; // account_review / lock_thread — no visibility change
+    newStatus = post.moderation_status;
   }
 
   const sanitized = action === "edit_approve" ? sanitizePostBody(opts.editedBody) : null;
   if (action === "edit_approve" && !sanitized) return { error: "Edited body is empty." };
+  const changesVisibility = ["approve", "reject", "block", "edit_approve"].includes(action);
   const update = sanitized
     ? db.prepare("UPDATE discussion_posts SET body = ?, moderation_status = ?, edited_at = ?, updated_at = ? WHERE id = ?")
       .bind(sanitized, newStatus, now, now, postId)
     : db.prepare("UPDATE discussion_posts SET moderation_status = ?, updated_at = ? WHERE id = ?")
       .bind(newStatus, now, postId);
-  const statements = [update];
-  if (newStatus === "approved" && post.moderation_status !== "approved") {
+  const statements = changesVisibility ? [update] : [];
+  if (changesVisibility && newStatus === "approved" && post.moderation_status !== "approved") {
     statements.push(insertDiscussionNotificationEvent(db, postId, "posted", now, { afterChange: true }));
     statements.push(markQuestionAnsweredByReply(db, postId, now));
   }
-  await db.batch(statements);
-
-  // ── Apply mute if requested ──────────────────────────────────────────────
   if (action === "mute" && post.author_id) {
     const muteDays = Math.min(Math.max(parseInt(opts.muteDays || 1, 10), 1), 30);
     const muteUntil = now + muteDays * 86400;
-    await db.prepare("UPDATE users SET muted_until = ?, updated_at = ? WHERE id = ?")
-      .bind(muteUntil, now, post.author_id).run();
+    statements.push(db.prepare("UPDATE users SET muted_until = ?, updated_at = ? WHERE id = ? AND team_id = ?")
+      .bind(muteUntil, now, post.author_id, teamId));
+  }
+  if (action === "lock_thread") {
+    statements.push(db.prepare("UPDATE play_threads SET locked = 1, updated_at = ? WHERE id = ? AND team_id = ?")
+      .bind(now, post.thread_id, teamId));
   }
 
   // ── Log moderation action ─────────────────────────────────────────────────
   const actionId = crypto.randomUUID();
   const dbAction = (action === "block") ? "reject" : action; // normalize "block" alias
-  await db.prepare(
+  statements.push(db.prepare(
     `INSERT INTO moderation_actions (id, post_id, user_id, moderator_id, action, reason, original_body, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).bind(actionId, postId, post.author_id || null, moderatorId, dbAction, reason || null, post.body, now).run();
+  ).bind(actionId, postId, post.author_id || null, moderatorId, dbAction, reason || null, post.body, now));
+  await db.batch(statements);
 
-  return { ok: true, newStatus };
+  const pending = await getPendingPosts(db, teamId, { postId });
+  return { ok: true, newStatus: pending[0]?.moderation_status || newStatus, reviewPending: Boolean(pending[0]?.review_pending),
+    threadLocked: action === "lock_thread" || Boolean(pending[0]?.thread_locked) };
 }
 
 // ── Rate-limit helpers ────────────────────────────────────────────────────────
@@ -914,21 +929,34 @@ export async function getModerationStats(db, teamId) {
 }
 
 /**
- * Returns IDs of coaches/admins who are active in the team's discussions.
+ * Returns active discussion staff with access to the team's moderation queue.
  * Used to target repeated-violation notifications.
  */
-export async function getActiveCoachIds(db, teamId) {
+export async function getActiveCoachIds(db, teamId, { legacyStaffEnabled = false } = {}) {
   const rows = await db
     .prepare(
-      `SELECT DISTINCT u.id FROM users u
+      `SELECT DISTINCT u.id, u.role, u.email, u.password_hash IS NOT NULL AS has_password, s.permissions_json
+       FROM users u
        JOIN discussion_posts p ON p.author_id = u.id
        JOIN play_threads t ON t.id = p.thread_id
-       WHERE t.team_id = ? AND u.role IN ('coach', 'admin', 'assistant', 'assistant_coach')
+       LEFT JOIN staff_access s ON s.user_id = u.id AND s.team_id = u.team_id
+       WHERE t.team_id = ? AND u.role IN ('coach', 'admin')
+         AND u.team_id = t.team_id AND u.status = 'active'
          AND p.deleted_at IS NULL`,
     )
     .bind(teamId)
     .all();
-  return (rows.results || []).map((r) => r.id);
+  return (rows.results || []).filter((row) => {
+    // Static logins use synthetic identities without a D1 credential. A named
+    // coach still needs the same explicit permissions as the moderation API.
+    const legacy = !row.has_password && row.email === `${row.role}@bcoffense.internal`;
+    if (legacy && !legacyStaffEnabled) return false;
+    return canModerateDiscussions({
+      role: row.role,
+      managedCoach: row.role === "coach" && !legacy,
+      permissions: parseCoachPermissions(row.permissions_json),
+    });
+  }).map((row) => row.id);
 }
 
 /**
@@ -1051,14 +1079,13 @@ export async function getPostContext(db, postId) {
  */
 export async function getAttachmentsForPosts(db, postIds) {
   if (!postIds || postIds.length === 0) return {};
-  const ph = postIds.map(() => "?").join(",");
   const rows = await db
     .prepare(
       `SELECT id, post_id, type, r2_key, caption, source_play_id, size_bytes, width, height
-       FROM post_attachments WHERE post_id IN (${ph})
+       FROM post_attachments WHERE post_id IN (SELECT value FROM json_each(?))
        ORDER BY created_at ASC`,
     )
-    .bind(...postIds)
+    .bind(JSON.stringify(postIds))
     .all();
 
   const map = {};

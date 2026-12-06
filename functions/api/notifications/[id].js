@@ -1,5 +1,5 @@
 /** Resolve or acknowledge a notification for its signed-in recipient. */
-import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
+import { getSessionFromContext, authJson, withSecurityHeaders } from "../../_lib/auth.js";
 import { markRead, getNotification, formatNotification, ensureNotificationUser } from "../../_lib/d1-notifications.js";
 
 function unavailable() {
@@ -8,7 +8,7 @@ function unavailable() {
 
 async function notificationRecipient(context) {
   const { env, params } = context;
-  const session = await getSessionFromRequest(context.request, env);
+  const session = await getSessionFromContext(context);
   if (!session) return { failure: authJson({ ok: false, error: "Authentication required." }, { status: 401 }) };
   if (!env.DB) return { failure: authJson({ ok: false, error: "Database not configured." }, { status: 503 }) };
 

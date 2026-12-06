@@ -1783,12 +1783,26 @@ test.describe("Player mobile experience", () => {
     await login(page, { role: "player", username: "player" });
     await dismissFirstUse(page);
     await seedPlayerPractice(page);
-    const playId = await page.evaluate(() => getPlayThreadId(plays[0]));
+    const playId = await page.evaluate(() => {
+      storageManager.set(STORAGE_KEYS.PLAYER_RELEASE_STATE, {
+        schema: "bcoffense.player-release/v1",
+        teamId: getCurrentAuthUser().teamId,
+        revision: "mobile-messaging-test",
+        releaseKey: "mobile-messaging-test",
+      });
+      return getPlayThreadId(plays[0]);
+    });
     const targetPostId = "reply-after-the-first-page";
     let requestedPost = "";
     let markReadCount = 0;
     let finishRequest;
     const gate = new Promise((resolve) => { finishRequest = resolve; });
+    let finishRelease;
+    const releaseGate = new Promise((resolve) => { finishRelease = resolve; });
+    await page.route("**/player/release", async (route) => {
+      await releaseGate;
+      await route.fulfill({ status: 304 }).catch(() => {});
+    });
     const makePost = (id, body) => ({ id, body, postType: "comment", authorName: "Coach", authorRole: "coach", createdAt: 100 });
     await page.route("**/api/notifications?**", (route) => route.fulfill({ json: {
       ok: true, unread: 1, hasMore: false,
@@ -1823,10 +1837,11 @@ test.describe("Player mobile experience", () => {
     await expect(exactPost).toContainText("Aim for the outside hip.");
     await expect(discussion).toContainText("Teammates and coaches can see approved messages on this play.");
     await expect.poll(() => markReadCount).toBe(1);
+    finishRelease();
 
     await discussion.getByRole("button", { name: "Show full discussion" }).click();
     await expect(discussion).toContainText("First message in the full discussion.");
-    await expect(discussion.getByRole("button", { name: "Load more…" })).toBeVisible();
+    await expect(discussion.getByRole("button", { name: /Load more|Earlier messages/ })).toBeVisible();
   });
 
   test("filters Updates across pages and ignores a slow previous filter", async ({ page }) => {
@@ -1871,6 +1886,49 @@ test.describe("Player mobile experience", () => {
     await expect(page.locator(".toast").filter({ hasText: "Could not mark updates read. Try again." })).toBeVisible();
     await expect(updates.locator(".notif-item--unread")).toHaveCount(2);
     await assertNoHorizontalOverflow(page);
+  });
+
+  test("keeps older Updates and their cursor when a new message arrives", async ({ page }) => {
+    const initialUpdates = Array.from({ length: 90 }, (_, index) => ({
+      id: `update-${index}`, type: "team_update", category: "updates", title: `Update ${index}`,
+      createdAt: 1000 - index, read: false,
+    }));
+    let updates = initialUpdates;
+    let lastCursor;
+    await page.route("**/api/notifications?**", async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      const cursor = query.get("cursor");
+      if (cursor) lastCursor = cursor;
+      const offset = cursor ? updates.findIndex((item) => cursor.endsWith(`.${item.id}`)) + 1 : 0;
+      const notifications = updates.slice(offset, offset + Number(query.get("limit")));
+      const last = notifications.at(-1);
+      const hasMore = offset + notifications.length < updates.length;
+      await route.fulfill({ json: {
+        ok: true, unread: updates.length, notifications, hasMore,
+        nextCursor: hasMore ? `1.${last.createdAt}.${last.id}` : null,
+      } });
+    });
+
+    await login(page, { role: "player", username: "player" });
+    await dismissFirstUse(page);
+    await seedPlayerPractice(page);
+    await page.locator("#notifBellBtn").click();
+    const drawer = page.getByRole("dialog", { name: "Updates", exact: true });
+    const more = drawer.getByRole("button", { name: "Load more", exact: true });
+    await more.click();
+    await expect(drawer.getByText("Update 49", { exact: true })).toHaveCount(1);
+    await more.click();
+    await expect(drawer.getByText("Update 74", { exact: true })).toHaveCount(1);
+
+    updates = [{ ...initialUpdates[0], id: "incoming", title: "New practice update", createdAt: 1001 }, ...initialUpdates];
+    await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
+      data: { type: "PUSH_NOTIFICATION_RECEIVED" },
+    })));
+    await expect(drawer.getByText("New practice update", { exact: true })).toHaveCount(1);
+    await expect(drawer.getByText("Update 74", { exact: true })).toHaveCount(1);
+    await more.click();
+    await expect(drawer.getByText("Update 75", { exact: true })).toHaveCount(1);
+    expect(lastCursor).toBe("1.926.update-74");
   });
 
   test("resumes a cold push receipt only after secure sign-in", async ({ page }) => {
@@ -1962,6 +2020,93 @@ test.describe("Player mobile experience", () => {
     await assertNoHorizontalOverflow(page);
   });
 
+  test("shows a sent question on the tap and merges the receipt and earlier messages in place", async ({ page }) => {
+    const text = "Which shoulder should I aim for here?";
+    const makePost = (id, body, createdAt) => ({
+      id, body, createdAt, postType: "comment", moderationStatus: "approved",
+      authorName: "Coach", authorRole: "coach", reactions: [], replies: [], replyCount: 0,
+    });
+    const latest = makePost("latest", "Coach’s latest reminder", 101);
+    latest.replies = [makePost("coach-tip", "Keep your outside arm free.", 101)];
+    latest.replyCount = 1;
+    const earlier = makePost("earlier", "Coach’s first reminder", 100);
+    let confirmPost;
+    let sendHistory;
+    const receiptGate = new Promise((resolve) => { confirmPost = resolve; });
+    const historyGate = new Promise((resolve) => { sendHistory = resolve; });
+    let receipt;
+    const earlierRequests = [];
+    await page.route("**/api/posts/latest/react", async (route) => {
+      const choice = route.request().postDataJSON();
+      latest.reactions = [{ key: choice.reaction_key, count: 1, mine: true }];
+      await route.fulfill({ json: { ok: true, reactions: latest.reactions } });
+    });
+    await page.route("**/api/threads/**", async (route) => {
+      if (route.request().method() === "POST") {
+        const payload = route.request().postDataJSON();
+        await receiptGate;
+        receipt = { ...makePost(payload.client_post_id, payload.body, 102),
+          postType: "question", questionState: "open", authorName: "Player", authorRole: "player" };
+        await route.fulfill({ json: { ok: true, post: receipt } });
+        return;
+      }
+      const before = new URL(route.request().url()).searchParams.get("before");
+      if (before) earlierRequests.push(before);
+      else await historyGate;
+      const posts = before ? [earlier, latest] : [latest, ...(receipt ? [receipt] : [])];
+      await route.fulfill({ json: { ok: true, posts, hasMore: !before, beforeCursor: before ? null : latest.id,
+        thread: { id: "quick-discussion", total: receipt ? 3 : 2, locked: false } } });
+    });
+    try {
+      await login(page, { role: "player", username: "player" });
+      await dismissFirstUse(page);
+      await seedPlayerPractice(page);
+      await page.evaluate(() => askCoachAboutPlay("0"));
+      const panel = page.locator("#pbWorkflowPanel");
+      const composer = panel.locator("textarea.disc-textarea");
+      await expect(composer).toBeVisible();
+      await expect(panel.getByText(latest.body)).toHaveCount(0);
+      sendHistory();
+      await expect(panel.getByText(latest.body)).toBeVisible();
+      const comment = panel.locator('[data-post-id="latest"]');
+      const reply = comment.locator('[data-post-id="coach-tip"]');
+      await expect(reply.getByRole("button", { name: "Got it", exact: true })).toBeVisible();
+      await expect(reply.getByRole("button", { name: "Helpful", exact: true })).toBeVisible();
+      const react = comment.getByRole("button", { name: /^Great play/ });
+      const request = page.waitForRequest("**/api/posts/latest/react");
+      await react.click();
+      expect((await request).postDataJSON()).toEqual({ reaction_key: "football", selected: true });
+      await expect(react).toHaveAttribute("aria-pressed", "true");
+      await expect(react).toHaveCount(1);
+      await composer.fill(text);
+      await page.evaluate(() => {
+        const panel = document.getElementById("pbWorkflowPanel");
+        document.addEventListener("click", (event) => {
+          if (event.target.closest('[data-action="submitDiscPost"]')) {
+            panel.dataset.testSentWithinTap = String(Boolean(panel.querySelector("[data-disc-client-post]")));
+          }
+        }, { once: true });
+      });
+      await panel.getByRole("button", { name: "Post", exact: true }).click();
+      await expect(panel).toHaveAttribute("data-test-sent-within-tap", "true");
+      const senderRow = panel.locator("[data-disc-client-post]");
+      await expect(senderRow).toContainText(text);
+      const clientId = await senderRow.getAttribute("data-disc-client-post");
+      await expect(panel.locator(`[data-post-id="${clientId}"]`)).toHaveCount(0);
+      await expect(composer).toHaveValue("");
+      confirmPost();
+      await expect(panel.locator(`[data-post-id="${clientId}"]`)).toContainText(text);
+      await expect(panel.locator(`[data-post-id="${clientId}"]`).getByRole("button", { name: "Same question", exact: true })).toBeVisible();
+      await expect(senderRow).toHaveCount(0);
+      await panel.getByRole("button", { name: "Earlier messages", exact: true }).click();
+      await expect(panel.locator("[data-disc-posts] > .disc-post > .disc-post-content > .disc-post-body")).toHaveText([earlier.body, latest.body, text]);
+      expect(earlierRequests).toEqual([latest.id]);
+    } finally {
+      sendHistory();
+      confirmPost();
+    }
+  });
+
   test("recovers a Playbook question after a draft reload and a rejected send", async ({ page }) => {
     const original = "Where do I line up on Buck Sweep?";
     const edited = "What is my alignment when the edge widens?";
@@ -2029,7 +2174,7 @@ test.describe("Player mobile experience", () => {
     await expect(textarea).toHaveValue(original);
     await panel.getByRole("button", { name: /^Post$/ }).click();
     await expect(textarea).toHaveValue("");
-    await expect(panel.getByText("Waiting to send", { exact: true })).toBeVisible();
+    await expect(panel.getByText("Offline · will send when connected", { exact: true })).toBeVisible();
     await expect(panel.getByText(original)).toBeVisible();
     expect(attempts).toHaveLength(0);
 
@@ -2224,6 +2369,7 @@ test.describe("Player mobile experience", () => {
         { id: "roster-lucas", name: "Lucas", number: "7", position: "QB", accountUsername: "lucas7" },
         { id: "roster-marco", name: "Marco", number: "12", position: "H", accountUsername: "marco12" },
       ]);
+      _teamInvalidateReadCache(STORAGE_KEYS.TEAM_ROSTER);
       if (typeof plays !== "undefined") plays = samplePlays.map((play) => ({ ...play }));
       if (typeof filteredPlays !== "undefined") filteredPlays = plays.slice();
     }, PLAYER_PLAYS);
@@ -2344,13 +2490,15 @@ test.describe("Player mobile experience", () => {
     await login(page, { role: "admin", username: "admin" });
     await dismissFirstUse(page);
     await mockStaffLeaderboardAwards(page);
-    await page.evaluate((samplePlays) => {
+    await page.evaluate(async (samplePlays) => {
+      await loadQuizSuite();
       const now = new Date();
       const dateKey = _quizDateKey(now);
       const weekKey = _quizWeekKey(now);
       storageManager.set(STORAGE_KEYS.TEAM_ROSTER, [
         { id: "roster-lucas", name: "Lucas", number: "7", position: "QB", accountUsername: "lucas7" },
       ]);
+      _teamInvalidateReadCache(STORAGE_KEYS.TEAM_ROSTER);
       storageManager.set(STORAGE_KEYS.PLAYER_QUIZ_SETTINGS, {
         ...PLAYER_QUIZ_DEFAULT_SETTINGS,
         questionPoints: 15,

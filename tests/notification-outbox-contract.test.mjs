@@ -20,7 +20,10 @@ import {
   retryNotificationOutboxDelivery,
 } from "../functions/_lib/notification-outbox.js";
 
-import { createPost, moderatePostAction, setQuestionState } from "../functions/_lib/d1-threads.js";
+import { countPendingModerationPosts, createPost, getPendingPosts, moderatePostAction, setQuestionState } from "../functions/_lib/d1-threads.js";
+import { canModerateDiscussions } from "../functions/_lib/staff-access.js";
+import { createSessionCookie } from "../functions/_lib/auth.js";
+import { onRequestGet as readAnnouncements, onRequestPost as postAnnouncement } from "../functions/api/announcements.js";
 import { dispatchTeamAnnouncement, getTeamAnnouncement, reconcilePendingTeamAnnouncements, saveTeamAnnouncement } from "../functions/_lib/team-announcements.js";
 import {
   getPendingDiscussionNotificationEvents,
@@ -698,6 +701,41 @@ const claimedResolution = await claimNotificationOutboxDelivery(db, resolvedId);
 assert.equal(claimedResolution.state, "claimed", "a valid discussion delivery claims through the shared Worker path");
 assert.equal(claimedResolution.delivery.notification.type, "question_resolved");
 
+assert.equal(canModerateDiscussions(coach), false, "collaboration alone does not open the private review queue");
+assert.equal(canModerateDiscussions({ ...coach, permissions: [...coach.permissions, "feature:edit_workspace"] }), true);
+assert.equal(canModerateDiscussions({ role: "admin" }), true);
+assert.equal(canModerateDiscussions({ role: "player" }), false);
+const blockedFixtures = await Promise.all(["zebra alpha", "zebra bravo"].map((body) => createPost(db, {
+  threadId,
+  authorId: "question-player",
+  postType: "comment",
+  body,
+  moderationOpts: { extraBlocked: [{ re: /zebra/, category: "custom", severity: 4 }] },
+})));
+const [flagged] = blockedFixtures;
+assert.ok(blockedFixtures.every((post) => post.moderation_status === "blocked"));
+db.raw.prepare(`INSERT INTO moderation_actions (id, post_id, user_id, action, reason, created_at)
+  VALUES (?, ?, 'question-player', 'auto_block', 'Duplicate historical flag', ?)`).run(crypto.randomUUID(), flagged.id, NOW);
+assert.equal(await countPendingModerationPosts(db, "team-a"), 2, "duplicate auto flags count one post each");
+const [firstReview] = await getPendingPosts(db, "team-a", { limit: 1 });
+const [secondReview] = await getPendingPosts(db, "team-a", { limit: 1, cursor: { at: firstReview.created_at, id: firstReview.id } });
+assert.notEqual(firstReview.id, secondReview.id, "review cursor advances even at the same timestamp");
+assert.deepEqual(await getPendingPosts(db, "team-b", { postId: flagged.id }), [], "a moderation deep link stays within its team");
+for (const action of ["warn", "mute", "lock_thread"]) {
+  const outcome = await moderatePostAction(db, "team-a", flagged.id, action, "Staff action", "discussion-admin");
+  assert.equal(outcome.newStatus, "blocked", `${action} leaves the post hidden`);
+  assert.equal(outcome.reviewPending, true, `${action} leaves the review open`);
+  if (action === "lock_thread") assert.equal(outcome.threadLocked, true);
+}
+assert.equal(await countPendingModerationPosts(db, "team-a"), 2);
+assert.deepEqual(await getPendingDiscussionNotificationEvents(db, { postId: flagged.id }), [], "hidden staff actions emit no public message event");
+const rejected = await moderatePostAction(db, "team-a", flagged.id, "reject", "Reviewed", "discussion-admin");
+assert.equal(rejected.reviewPending, false);
+assert.equal(await countPendingModerationPosts(db, "team-a"), 1);
+const [reviewed] = await getPendingPosts(db, "team-a", { postId: flagged.id });
+assert.equal(reviewed.moderation_status, "blocked");
+assert.equal(reviewed.review_pending, 0, "a deep link can still display the completed review receipt");
+
 const announcementId = "4dcedccf-2b1a-43d7-b139-13850f58be81";
 const anotherAnnouncementId = "4dcedccf-2b1a-43d7-b139-13850f58be82";
 seedUser("announcement-player");
@@ -717,6 +755,72 @@ assert.deepEqual(playerAnnouncements.map((row) => ({ ...row })), [
 ]);
 assert.equal(db.raw.prepare(`SELECT COUNT(*) AS count FROM notifications WHERE type = 'team_announcement'
   AND user_id IN ('inactive-player', 'other-team-player', 'eligible-coach')`).get().count, 0);
+
+const queuedAnnouncementId = "4dcedccf-2b1a-43d7-b139-13850f58be83";
+let releaseAnnouncementDispatch;
+const announcementDispatchGate = new Promise((resolve) => { releaseAnnouncementDispatch = resolve; });
+const dispatchBlockedDb = {
+  ...db,
+  prepare(sql) {
+    const statement = db.prepare(sql);
+    if (!/SELECT id FROM users\s+WHERE team_id = \? AND role = 'player'/.test(sql)) return statement;
+    return { bind(...values) {
+      const bound = statement.bind(...values);
+      return { ...bound, async all() { await announcementDispatchGate; return bound.all(); } };
+    } };
+  },
+};
+const announcementEnv = { DB: dispatchBlockedDb, AUTH_SESSION_SECRET: "tests-announcement-session-key" };
+const adminSession = await createSessionCookie({
+  username: "discussion-admin@example.test", label: "Admin", role: "admin", d1: true, d1_user_id: "discussion-admin",
+}, announcementEnv);
+const playerSession = await createSessionCookie({
+  username: "announcement-player@example.test", label: "Player", role: "player", d1: true, d1_user_id: "announcement-player",
+}, announcementEnv);
+const announcementWork = [];
+const announcementRequest = postAnnouncement({
+  env: announcementEnv,
+  request: new Request("https://test.example/api/announcements", {
+    method: "POST",
+    headers: { Cookie: adminSession.split(";")[0], "Content-Type": "application/json" },
+    body: JSON.stringify({ id: queuedAnnouncementId, teamId: "team-a", actor: "discussion-admin", body: "Review the first two calls." }),
+  }),
+  waitUntil: (promise) => announcementWork.push(promise),
+});
+let announcementTimeout;
+try {
+  const receipt = await Promise.race([announcementRequest, new Promise((_, reject) => {
+    announcementTimeout = setTimeout(() => reject(new Error("Announcement receipt waited for dispatch")), 1000);
+  })]);
+  assert.equal(receipt.status, 201);
+  assert.equal((await receipt.json()).announcement.published, false);
+  assert.equal((await getTeamAnnouncement(db, "team-a", queuedAnnouncementId)).processed_at, null);
+  assert.equal(announcementWork.length, 1);
+} finally {
+  releaseAnnouncementDispatch();
+  clearTimeout(announcementTimeout);
+}
+await Promise.all(announcementWork);
+assert.ok((await getTeamAnnouncement(db, "team-a", queuedAnnouncementId)).processed_at);
+
+for (let index = 1; index <= 20; index++) {
+  const id = `00bed8b2-a955-4948-8ca6-${String(index).padStart(12, "0")}`;
+  db.raw.prepare("INSERT INTO team_announcements (team_id,id,body,created_at) VALUES ('team-a',?,?,?)")
+    .run(id, "Earlier post", NOW);
+}
+await saveTeamAnnouncement(db, { teamId: "team-b", id: crypto.randomUUID(), body: "Different team" });
+const readAnnouncementRoute = (query, cookie = adminSession) => readAnnouncements({
+  env: announcementEnv,
+  request: new Request(`https://test.example/api/announcements?${query}`, { headers: { Cookie: cookie.split(";")[0] } }),
+});
+assert.equal((await readAnnouncementRoute("history=1", playerSession)).status, 403);
+assert.equal((await readAnnouncementRoute(`id=${queuedAnnouncementId}`, playerSession)).status, 200);
+const newestHistory = await (await readAnnouncementRoute("history=1")).json();
+const earlierHistory = await (await readAnnouncementRoute(`history=1&before=${encodeURIComponent(newestHistory.nextCursor)}`)).json();
+assert.equal(newestHistory.announcements[0].id, queuedAnnouncementId);
+assert.equal(newestHistory.announcements[0].published, true);
+assert.equal(new Set([...newestHistory.announcements, ...earlierHistory.announcements].map((entry) => entry.id)).size, 23);
+assert.equal(earlierHistory.nextCursor, null);
 
 db.raw.close();
 console.log("notification outbox contract: atomic intents, opaque Queue payloads, leases, retries, and delivery revalidation verified");

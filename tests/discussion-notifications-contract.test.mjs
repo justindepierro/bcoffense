@@ -38,10 +38,10 @@ assert.match(
 );
 assert.match(
   threadRoute,
-  /result\.moderation_status === "approved"[\s\S]*await publishDiscussionNotificationEvents\(context, result\.id\)/,
-  "approved posts dispatch through the durable event path, including safe retries",
+  /result\.moderation_status === "approved"[\s\S]*publishDiscussionNotificationEvents\(\{ env: context\.env \}, result\.id\)[\s\S]*context\.waitUntil\(dispatch\)/,
+  "approved posts hand off their durable event without blocking the sender's receipt",
 );
-assert.match(threads, /role IN \('coach', 'admin', 'assistant', 'assistant_coach'\)/, "legacy assistant staff are included in discussion safety escalation recipients");
+assert.match(threads, /export async function getActiveCoachIds[\s\S]*canModerateDiscussions\(/, "moderation escalation recipients must have access to the review queue");
 assert.match(threads, /DELETE FROM reactions WHERE post_id = \? AND user_id = \?/, "a new reaction replaces an older reaction from the same person on that post");
 assert.match(threads, /UPDATE discussion_posts SET updated_at = \? WHERE id = \?/, "reaction changes advance the discussion revision used by fresh readers");
 assert.match(threads, /clientPostId = null/, "discussion posts accept a client-owned retry identifier");
@@ -68,7 +68,8 @@ assert.match(client, /function setNotifFilter\(filter = "all"\)/, "the mobile dr
 assert.match(client, /isCurrent, onOpen: acknowledge/, "opening an exact reply acknowledges it only after the discussion view renders it");
 assert.match(client, /closeNotifDrawer\(\);[\s\S]*if \(deepLink === "script"/, "opening an alert closes the mobile drawer before routing to its destination");
 assert.match(client, /openLayer\(drawer, \{[\s\S]*id: "notification-drawer"/, "the notification drawer uses the shared modal and scroll-lock contract");
-assert.match(client, /async function _openPlayerDiscussionForPlayId\(playId, opts = \{\}\)[\s\S]*refreshPlayerRelease\(\{ force: true, navigate: false \}\)[\s\S]*openPresentationDiscussion/, "player discussion alerts refresh the released practice, then reopen the notified play in Swipe View instead of the coach editor");
+assert.match(client, /function _openReleasedDiscussionPlay\(playId\)[\s\S]*hasPlayerReleaseCacheForTeam\?\.\(teamId\)/, "warm player discussion uses the current team's downloaded practice");
+assert.match(client, /async function _openPlayerDiscussionForPlayId\(playId, opts = \{\}\)[\s\S]*const opened = openPresentationDiscussion\(opts\);[\s\S]*_refreshNotificationRelease\(\)\.catch[\s\S]*await opened/, "the exact message begins loading before a warm practice revalidation");
 assert.match(client, /function _parseNotificationDiscussionTarget\(deepLink\)/, "notification routing parses an exact discussion destination safely");
 assert.match(client, /type: "script_published"[\s\S]*deepLink: `script:\$\{encodeURIComponent\(scriptId\)\}`/, "published scripts carry their immutable script id into the player notification");
 assert.match(client, /presentPublishedPlayerScript\(scriptId\)/, "a player opens a published-script alert directly in Swipe View");

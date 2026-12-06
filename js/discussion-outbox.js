@@ -136,9 +136,9 @@
     document.dispatchEvent(new CustomEvent(name, { detail }));
   }
 
-  function _changed() {
+  function _changed(job, previousId = "") {
     publishedMutation += 1;
-    _emit("discussion-outbox-changed");
+    _emit("discussion-outbox-changed", { job, previousId });
     _updateStaffSyncStatus(publishedMutation).catch(() => {});
   }
 
@@ -205,7 +205,7 @@
         leaseToken: token, leaseUntil: Date.now() + SEND_LEASE_MS, updatedAt: _now() } };
     });
     if (!job) return { queued: true, saved: true };
-    _changed();
+    _changed(job);
 
     let outcome;
     let updates;
@@ -214,8 +214,10 @@
       const result = await _deliver(job, signal);
       const blocked = result.ok && result.data.post?.moderationStatus === "blocked";
       if (result.ok && !blocked) {
-        updates = { state: "sent", lastError: "", body: "", attachment: null,
-          sentPostId: result.data.post?.id || id, moderationStatus: result.data.post?.moderationStatus || "" };
+        const moderationStatus = result.data.post?.moderationStatus || "";
+        const awaitingReview = moderationStatus === "pending" || moderationStatus === "pending_review";
+        updates = { state: "sent", lastError: "", body: awaitingReview ? job.body : "", attachment: null,
+          sentPostId: result.data.post?.id || id, moderationStatus };
         outcome = { sent: true, saved: true, data: result.data };
       } else if (result.status === 401 || result.data.code === "discussion_account_changed") {
         updates = { state: "waiting-sign-in", lastError: "Sign in again to send this message." };
@@ -254,7 +256,7 @@
     if (detail.rejected || updated.state === "failed") {
       _emit("discussion-outbox-rejected", { job: updated, error: updated.lastError });
     }
-    _changed();
+    _changed(updated);
     if (detail.sent) _pruneReceipts(context).catch(() => {});
     return detail;
   }
@@ -274,7 +276,7 @@
   }
 
   async function _pruneReceipts(context) {
-    const receipts = (await _list(context)).filter((job) => _belongs(job, context) && job.state === "sent")
+    const receipts = (await _list(context)).filter((job) => _belongs(job, context) && job.state === "sent" && !job.body)
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     if (receipts.length <= RECENT_RECEIPTS) return;
     await _store("readwrite", (store) => receipts.slice(RECENT_RECEIPTS).forEach((job) => store.delete(job.id)));
@@ -304,15 +306,16 @@
         postType: input.postType === "question" ? "question" : input.postType === "coach_clarification" ? "coach_clarification" : "comment",
         questionCategory: String(input.questionCategory || "").slice(0, 64),
         playSig: String(input.playSig || "").slice(0, 512),
-        parentPostId,
+        parentPostId, rootPostId: String(input.rootPostId || "").trim(),
+        source: String(input.source || "").slice(0, 40),
         attachment: input.attachment && typeof input.attachment === "object" ? input.attachment : null,
         state: "queued", attempts: 0, editable: true,
         createdAt: _now(), updatedAt: _now(),
       } };
     }, savedDraft);
     if (!job) throw new Error("Your account changed while saving this message.");
-    _changed();
-    input.onSaved?.();
+    _changed(job);
+    input.onSaved?.(job);
     if (job.state === "sent") return { sent: true, saved: true, job };
     if (navigator.onLine === false) return { queued: true, saved: true, job };
     return _attempt(id, context, { force: true }).catch(() => ({ queued: true, saved: true, job }));
@@ -329,7 +332,7 @@
         lastError: "", updatedAt: _now() } };
     });
     if (!job) throw new Error("This message changed. Refresh the Outbox and try again.");
-    _changed();
+    _changed(job);
     return _attempt(id, context, { force: true });
   }
 
@@ -345,7 +348,7 @@
         leaseUntil: 0, nextAttemptAt: "", lastError: "", updatedAt: _now() } };
     });
     if (!job) throw new Error("This message can no longer be edited. Refresh the Outbox for its latest status.");
-    _changed();
+    _changed(job, id);
     return _attempt(newId, context, { force: true });
   }
 
@@ -353,7 +356,7 @@
     const context = _context();
     const job = await _change(id, (record) => _current(context) && _belongs(record, context, true) &&
       record.state !== "sent" && !(Number(record.leaseUntil) > Date.now()) ? { remove: true } : null);
-    if (job) _changed();
+    if (job) _changed(undefined, id);
     return Boolean(job);
   }
 
@@ -362,6 +365,23 @@
     const jobs = (await _list(context)).filter((job) => _belongs(job, context, true));
     if (!_current(context)) return [];
     return jobs.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  }
+
+  async function applyReviewStates(playId, states) {
+    const context = _context();
+    if (!context || !Array.isArray(states)) return;
+    await Promise.all(states.slice(0, 20).map(async ({ id, moderationStatus }) => {
+      if (!["approved", "blocked", "hidden", "rejected", "removed"].includes(moderationStatus)) return;
+      const updated = await _change(id, (job) => {
+        if (!_current(context) || !_belongs(job, context) || job.playId !== playId || job.state !== "sent" ||
+            !["pending", "pending_review"].includes(job.moderationStatus)) return null;
+        const finished = moderationStatus === "approved" || moderationStatus === "removed";
+        return { job: { ...job, body: finished ? "" : job.body, moderationStatus,
+          state: finished ? "sent" : "failed", editable: !finished,
+          lastError: finished ? "" : "This message was not published after review.", updatedAt: _now() } };
+      });
+      if (updated && _current(context)) _changed(updated);
+    }));
   }
 
   async function _scheduleRetry() {
@@ -431,7 +451,7 @@
     };
   }
 
-  window.discussionOutbox = { send, flush, list, retry, edit, discard, draft,
+  window.discussionOutbox = { send, flush, list, retry, edit, discard, draft, applyReviewStates,
     pendingCount: async () => (await list()).filter((job) => job.state !== "sent").length,
     hasDeviceJobs: async () => (await _allDeviceJobs()).some((job) => job.state !== "sent"),
   };

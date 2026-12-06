@@ -23,11 +23,15 @@ let _qOffset = 0;
 let _qListRequest = null;
 let _qSummaryRequest = null;
 let _qInboxCloseTimer = null;
+let _qInboxPoll = null;
 let _qAuthGeneration = 0;
 const _qReplyDrafts = new Map();
 const _qBusyPosts = new Set();
+const _qInboxItems = new Map();
+const _qReplyReceipts = new Map();
 
 const Q_PAGE_SIZE = 25;
+const Q_INBOX_POLL_MS = 5000;
 
 function canAccessCoachInbox(user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null) {
   if (user?.role === "admin" || user?.role === "assistant_coach") return true;
@@ -98,7 +102,7 @@ function _qItemHtml(q) {
   const draft = _qReplyDrafts.get(q.id);
   const busy = _qBusyPosts.has(q.id) ? " disabled" : "";
   const replyBtn = canRespond
-    ? `<button type="button" class="btn btn-xs btn-primary" data-action="qInboxShowReply" data-arg="${postId}" aria-expanded="${Boolean(draft?.open && !draft?.queuedId)}"${draft?.queuedId ? " hidden" : ""}${busy}>Reply</button>`
+    ? `<button type="button" class="btn btn-xs btn-primary" data-action="qInboxShowReply" data-arg="${postId}" aria-expanded="${Boolean(draft?.open)}"${busy}>Reply</button>`
     : "";
   const resolveBtn = canRespond && isQuestion && q.state !== "resolved"
     ? `<button type="button" class="btn btn-xs q-resolve-btn" data-action="qInboxResolve" data-arg="${postId}"${busy}>Resolve</button>`
@@ -114,18 +118,29 @@ function _qItemHtml(q) {
     <div class="q-inbox-item-meta">
       <span class="q-inbox-play">${playLabel}</span>
       ${typeB}
-      ${stateB}
+      <span class="q-inbox-state">${stateB}</span>
       ${sameQ}
     </div>
     <div class="q-inbox-message">${body}</div>
     <div class="q-inbox-foot">
-      <span class="q-inbox-author">👤 ${author}</span>
+      <span class="q-inbox-author">${author}</span>
       <span class="q-inbox-time">${time}</span>
       <div class="q-inbox-actions">${replyBtn}${resolveBtn}${reviewBtn}${openBtn}</div>
     </div>
     <p class="q-inbox-reply-error" role="alert" data-q-action-error hidden></p>
-    <div class="q-inbox-reply-slot">${_qReplyEditorHtml(q.id, draft)}</div>
+    <div class="q-inbox-receipts" role="status">${_qReplyReceiptsHtml(q.id)}</div>
+    <div class="q-inbox-reply-slot">${_qReplyEditorHtml(q.id, draft, isQuestion)}</div>
   </li>`;
+}
+
+function _qRenderItemState(item) {
+  const row = _qInboxRow(item.id);
+  if (!row) return;
+  const state = row.querySelector(".q-inbox-state");
+  const html = _qStateBadge(item.postType === "question" ? item.state : item.reviewedAt ? "reviewed" : "review");
+  if (state && state.innerHTML !== html) state.innerHTML = html;
+  if (item.state === "resolved") row.querySelector("[data-action=qInboxResolve]")?.remove();
+  if (item.reviewedAt) row.querySelector("[data-action=qInboxReview]")?.remove();
 }
 
 // ── Dashboard card HTML ────────────────────────────────────────────────────────
@@ -207,6 +222,12 @@ function openQuestionInbox(state, trigger) {
   const stateSelect = document.getElementById("qInboxStateFilter");
   const typeSelect = document.getElementById("qInboxTypeFilter");
   const sortSelect = document.getElementById("qInboxSort");
+  const announcementBtn = document.getElementById("qInboxAnnouncementBtn");
+  const moderationBtn = document.getElementById("qInboxModerationBtn");
+  const outboxBtn = document.getElementById("qInboxOutboxBtn");
+  if (announcementBtn) announcementBtn.hidden = typeof canPublishTeamAnnouncement !== "function" || !canPublishTeamAnnouncement();
+  if (moderationBtn) moderationBtn.hidden = typeof canModerateDiscussions !== "function" || !canModerateDiscussions();
+  if (outboxBtn) outboxBtn.hidden = !canRespondInCoachInbox();
   if (stateSelect) stateSelect.value = _qState;
   if (typeSelect) {
     typeSelect.value = _qType;
@@ -240,6 +261,14 @@ function openQuestionInbox(state, trigger) {
   }
 
   _loadQInbox();
+  _qRestoreInboxReceipts();
+  clearInterval(_qInboxPoll);
+  _qInboxPoll = setInterval(() => {
+    if (!document.hidden && navigator.onLine !== false && !_qListRequest) {
+      _loadQInbox(false, { preserve: true, quiet: true });
+      _qRefreshReviewReceipts();
+    }
+  }, Q_INBOX_POLL_MS);
 }
 
 function closeQuestionInbox(options = {}) {
@@ -248,6 +277,10 @@ function closeQuestionInbox(options = {}) {
   clearTimeout(_qInboxCloseTimer);
   _qInboxCloseTimer = null;
   _qListRequest?.abort();
+  _qReviewRequest?.abort();
+  _qReviewRequest = null;
+  clearInterval(_qInboxPoll);
+  _qInboxPoll = null;
   if (typeof closeLayer === "function") {
     // Release the managed layer before making this persistent DOM inert so the
     // original coach action remains a valid return-focus target.
@@ -264,7 +297,7 @@ function closeQuestionInbox(options = {}) {
 
 // ── Inbox list and filters ──────────────────────────────────────────────────────
 
-async function _loadQInbox(append = false, { preserve = false } = {}) {
+async function _loadQInbox(append = false, { preserve = false, quiet = false } = {}) {
   if (!canAccessCoachInbox() || !document.querySelector("#qInboxOverlay.is-open")) return;
   if (append && _qListRequest) return;
   const list = document.getElementById("qInboxList");
@@ -275,6 +308,7 @@ async function _loadQInbox(append = false, { preserve = false } = {}) {
   const controller = new AbortController();
   _qListRequest = controller;
   if (!append && !preserve) {
+    _qInboxItems.clear();
     body.scrollTop = 0;
     list.innerHTML = '<li class="q-inbox-loading">Loading Player Inbox…</li>';
   }
@@ -297,25 +331,26 @@ async function _loadQInbox(append = false, { preserve = false } = {}) {
     _qUpdateDashboardCard(data.summary);
     _renderQSummary(data.summary);
     const questions = data.questions || [];
-    const content = questions.map(_qItemHtml).join("");
     const focused = list.contains(document.activeElement) ? document.activeElement : null;
     const row = focused?.closest(".q-inbox-item");
     const rowIndex = Array.from(list.children).indexOf(row);
+    const anchor = preserve && [...list.querySelectorAll(".q-inbox-item")].find((item) =>
+      item.getBoundingClientRect().bottom > body.getBoundingClientRect().top);
+    const anchorTop = anchor?.getBoundingClientRect().top;
     const scrollTop = body.scrollTop;
     list.querySelector(".q-inbox-load-more")?.remove();
 
-    if (append) {
-      _qOffset += questions.length;
-      list.insertAdjacentHTML("beforeend", content);
-    } else {
-      _qOffset = questions.length;
-      list.innerHTML = content || '<li class="q-inbox-empty">No items match these filters.</li>';
-    }
+    _qOffset = append ? _qOffset + questions.length : questions.length;
+    _qReconcileInboxRows(list, questions, { append, preserve });
     if (data.hasMore) {
       list.insertAdjacentHTML("beforeend",
         '<li class="q-inbox-load-more"><button type="button" class="btn btn-sm" data-action="loadMoreQInbox">Load more</button></li>');
     }
-    if (preserve) body.scrollTop = scrollTop;
+    if (preserve) {
+      const nextAnchor = anchor && _qInboxRow(anchor.dataset.qId);
+      body.scrollTop = scrollTop;
+      if (nextAnchor) body.scrollTop += nextAnchor.getBoundingClientRect().top - anchorTop;
+    }
 
     if (focused && !focused.isConnected) {
       const replacement = row ? _qInboxRow(row.dataset.qId) : _qInboxRow(questions[0]?.id);
@@ -328,6 +363,7 @@ async function _loadQInbox(append = false, { preserve = false } = {}) {
     }
   } catch (err) {
     if (controller.signal.aborted) return;
+    if (quiet) return;
     if (preserve || append) {
       showToast(err.message || "Could not refresh Player Inbox.", { type: "error" });
     } else {
@@ -340,6 +376,45 @@ async function _loadQInbox(append = false, { preserve = false } = {}) {
       if (loadMore?.isConnected) loadMore.disabled = false;
     }
   }
+}
+
+function _qReconcileInboxRows(list, questions, { append, preserve }) {
+  list.querySelector(".q-inbox-loading, .q-inbox-empty, .q-inbox-error")?.remove();
+  const incoming = new Set(questions.map((item) => item.id));
+  let nextRow = preserve ? list.firstElementChild : null;
+  for (const item of questions) {
+    const row = _qInboxRow(item.id);
+    const previous = _qInboxItems.get(item.id);
+    _qInboxItems.set(item.id, item);
+    if (row) {
+      if (JSON.stringify(previous) !== JSON.stringify(item)) {
+        if (_qReplyDrafts.get(item.id)?.open || _qBusyPosts.has(item.id)) {
+          _qRenderItemState(item);
+        } else {
+          row.insertAdjacentHTML("afterend", _qItemHtml(item));
+          const replacement = row.nextElementSibling;
+          row.remove();
+          if (nextRow === row) nextRow = replacement;
+        }
+      }
+      if (preserve) nextRow = _qInboxRow(item.id)?.nextElementSibling || null;
+    } else if (nextRow) {
+      nextRow.insertAdjacentHTML("beforebegin", _qItemHtml(item));
+    } else {
+      list.insertAdjacentHTML("beforeend", _qItemHtml(item));
+    }
+  }
+  if (preserve && !append) {
+    list.querySelectorAll(".q-inbox-item").forEach((row) => {
+      const postId = row.dataset.qId;
+      if (!incoming.has(postId) && !_qReplyReceipts.has(postId) &&
+          !_qReplyDrafts.get(postId)?.open && !_qBusyPosts.has(postId)) {
+        row.remove();
+        _qInboxItems.delete(postId);
+      }
+    });
+  }
+  if (!list.querySelector(".q-inbox-item")) list.innerHTML = '<li class="q-inbox-empty">No items match these filters.</li>';
 }
 
 function _renderQSummary(summary) {
@@ -389,22 +464,124 @@ function qInboxOpenPlay(arg) {
 
 // ── Inline reply ──────────────────────────────────────────────────────────────
 
-function _qReplyEditorHtml(postId, draft) {
-  if (draft?.queuedId) return '<p class="q-inbox-reply-status" role="status">Reply queued. It will send when you reconnect.</p>';
+function _qReplyEditorHtml(postId, draft, isQuestion) {
   if (!canRespondInCoachInbox() || !draft?.open) return "";
   const safeId = escapeHtml(postId);
   const busy = _qBusyPosts.has(postId) ? " disabled" : "";
   const error = draft.error ? `<p class="q-inbox-reply-error" role="alert">${escapeHtml(draft.error)}</p>` : "";
+  const kind = draft.postType || "comment";
   return `<div class="q-inbox-reply">
     <label for="qInboxReply-${safeId}">Reply in the team discussion</label>
     <textarea id="qInboxReply-${safeId}" rows="3" maxlength="2000" data-auth-allow-input="true"
       data-oninput="qInboxDraftChanged" data-arg="${safeId}" data-pass="value"${busy}>${escapeHtml(draft.text || "")}</textarea>
+    ${isQuestion ? `<label class="q-inbox-kind" for="qInboxKind-${safeId}">Reply type</label>
+      <select id="qInboxKind-${safeId}" class="q-inbox-kind" data-auth-allow-input="true"
+        data-onchange="qInboxReplyTypeChanged" data-arg="${safeId}" data-pass="value"${busy}>
+        <option value="comment"${kind === "comment" ? " selected" : ""}>Answer question</option>
+        <option value="coach_clarification"${kind === "coach_clarification" ? " selected" : ""}>Ask for clarification</option>
+      </select>` : ""}
     ${error}
+    <p class="q-inbox-reply-error" data-q-draft-save-error hidden>Your draft is only available in this tab.</p>
     <div class="q-inbox-actions">
       <button type="button" class="btn btn-xs" data-action="qInboxHideReply" data-arg="${safeId}"${busy}>Close reply</button>
       <button type="button" class="btn btn-xs btn-primary" data-action="qInboxSendReply" data-arg="${safeId}"${busy}>Send reply</button>
     </div>
   </div>`;
+}
+
+function _qReplyReceiptsHtml(postId) {
+  const statuses = {
+    saving: "Saving…", sending: "Sending…", queued: "Waiting to send", review: "Awaiting review",
+    "waiting-sign-in": "Sign in to send", sent: "Sent", failed: "Couldn’t send", removed: "Removed",
+  };
+  return (_qReplyReceipts.get(postId) || []).map((receipt) => {
+    const arg = escapeHtml(`${postId}::${receipt.id}`);
+    const action = receipt.state === "failed" && receipt.editable
+      ? '<button type="button" class="btn btn-xs" data-action="qInboxOpenOutbox">Edit in Outbox</button>'
+      : ["failed", "queued", "waiting-sign-in"].includes(receipt.state)
+        ? `<button type="button" class="btn btn-xs" data-action="qInboxRetryReply" data-arg="${arg}">Retry reply</button>` : "";
+    return `<article class="q-inbox-receipt" data-q-reply-id="${escapeHtml(receipt.id)}">
+      ${receipt.body ? `<p class="q-inbox-receipt-body">${escapeHtml(receipt.body)}</p>` : ""}
+      <div class="q-inbox-receipt-meta">
+        <span>${receipt.postType === "coach_clarification" ? "Your clarification" : "Your reply"}</span>
+        <strong>${statuses[receipt.state] || statuses.queued}</strong>
+        ${action}
+      </div>
+      ${receipt.error ? `<p class="q-inbox-reply-error">${escapeHtml(receipt.error)}</p>` : ""}
+    </article>`;
+  }).join("");
+}
+
+function _qSetReceipt(postId, patch) {
+  const receipts = _qReplyReceipts.get(postId) || [];
+  const existing = receipts.find((receipt) => receipt.id === patch.id);
+  if (existing) Object.assign(existing, patch);
+  else receipts.push(patch);
+  _qReplyReceipts.set(postId, receipts);
+  _qRenderReceipts(postId);
+}
+
+function _qRenderReceipts(postId) {
+  const region = _qInboxRow(postId)?.querySelector(".q-inbox-receipts");
+  if (region) {
+    const html = _qReplyReceiptsHtml(postId);
+    if (region.innerHTML !== html) region.innerHTML = html;
+  }
+}
+
+function _qReceiptFromJob(job) {
+  if (job?.source !== "coach-inbox" || !job.parentPostId) return;
+  const receipt = {
+    id: job.id,
+    postType: job.postType,
+    playId: job.playId,
+    sentPostId: job.sentPostId,
+    state: job.state === "sent"
+      ? (["pending", "pending_review"].includes(job.moderationStatus) ? "review" : job.moderationStatus === "removed" ? "removed" : "sent")
+      : Number(job.leaseUntil) > Date.now() ? "sending" : job.state,
+    error: job.lastError || "",
+    editable: Boolean(job.editable),
+  };
+  if (job.body) receipt.body = job.body;
+  _qSetReceipt(job.parentPostId, receipt);
+}
+
+async function _qRestoreInboxReceipts() {
+  const generation = _qAuthGeneration;
+  const jobs = await window.discussionOutbox?.list().catch(() => []);
+  if (generation === _qAuthGeneration) {
+    jobs?.reverse().forEach(_qReceiptFromJob);
+    if (navigator.onLine !== false) _qRefreshReviewReceipts();
+  }
+}
+
+let _qReviewRequest = null;
+
+async function _qRefreshReviewReceipts() {
+  if (_qReviewRequest || !window.discussionOutbox?.applyReviewStates) return;
+  const plays = new Map();
+  for (const receipts of _qReplyReceipts.values()) {
+    for (const receipt of receipts) {
+      if (receipt.state !== "review" || !receipt.playId || !receipt.sentPostId) continue;
+      const ids = plays.get(receipt.playId) || [];
+      if (ids.length < 20) ids.push(receipt.sentPostId);
+      plays.set(receipt.playId, ids);
+    }
+  }
+  if (!plays.size) return;
+  const request = new AbortController();
+  _qReviewRequest = request;
+  try {
+    await Promise.allSettled([...plays].map(async ([playId, ids]) => {
+      const query = new URLSearchParams(ids.map((id) => ["own", id]));
+      const res = await fetch(`/api/threads/${playId}?${query}`, { signal: request.signal });
+      if (!res.ok || request.signal.aborted) return;
+      const data = await res.json();
+      if (!request.signal.aborted) await window.discussionOutbox.applyReviewStates(playId, data.ownPostStates);
+    }));
+  } finally {
+    if (_qReviewRequest === request) _qReviewRequest = null;
+  }
 }
 
 function _qRenderReply(postId, focusSelector) {
@@ -413,21 +590,34 @@ function _qRenderReply(postId, focusSelector) {
   if (!slot) return;
   const draft = _qReplyDrafts.get(postId);
   const trigger = row.querySelector("[data-action=qInboxShowReply]");
-  slot.innerHTML = _qReplyEditorHtml(postId, draft);
+  slot.innerHTML = _qReplyEditorHtml(postId, draft, _qInboxItems.get(postId)?.postType === "question");
   if (trigger) {
-    trigger.hidden = Boolean(draft?.queuedId);
-    trigger.setAttribute("aria-expanded", String(Boolean(draft?.open && !draft.queuedId)));
+    trigger.disabled = _qBusyPosts.has(postId);
+    trigger.setAttribute("aria-expanded", String(Boolean(draft?.open)));
   }
   if (focusSelector) row.querySelector(focusSelector)?.focus({ preventScroll: focusSelector !== "textarea" });
 }
 
+function _qDraftStorage(postId) {
+  const playId = _qInboxItems.get(postId)?.playId;
+  return playId ? window.discussionOutbox?.draft(encodeURIComponent(playId), postId) : null;
+}
+
 function qInboxShowReply(postId) {
   if (!canRespondInCoachInbox() || _qBusyPosts.has(postId)) return;
-  const draft = _qReplyDrafts.get(postId) || { text: "" };
-  if (draft.queuedId) return;
+  const existing = _qReplyDrafts.get(postId);
+  const draft = existing || { text: "" };
   draft.open = true;
   _qReplyDrafts.set(postId, draft);
   _qRenderReply(postId, "textarea");
+  if (!existing) {
+    _qDraftStorage(postId)?.load().then((saved) => {
+      if (!saved || _qReplyDrafts.get(postId) !== draft || draft.touched || !draft.open) return;
+      draft.text = saved.body || "";
+      draft.postType = saved.postType === "coach_clarification" ? saved.postType : "comment";
+      _qRenderReply(postId, "textarea");
+    }).catch(() => {});
+  }
 }
 
 function qInboxHideReply(postId) {
@@ -441,95 +631,173 @@ function qInboxHideReply(postId) {
 
 function qInboxDraftChanged(postId, value) {
   const draft = _qReplyDrafts.get(postId);
-  if (draft) draft.text = value;
+  if (!draft) return;
+  draft.text = value;
+  _qPersistReplyDraft(postId, draft);
+}
+
+function qInboxReplyTypeChanged(postId, value) {
+  const draft = _qReplyDrafts.get(postId);
+  if (!draft) return;
+  draft.postType = value === "coach_clarification" ? value : "comment";
+  _qPersistReplyDraft(postId, draft);
+}
+
+function _qPersistReplyDraft(postId, draft) {
+  draft.touched = true;
+  _qDraftStorage(postId)?.save({ body: draft.text, postType: draft.postType || "comment" }).catch(() => {
+    if (_qReplyDrafts.get(postId) !== draft) return;
+    const status = _qInboxRow(postId)?.querySelector("[data-q-draft-save-error]");
+    if (status) status.hidden = false;
+  });
 }
 
 async function qInboxSendReply(postId) {
   if (!canRespondInCoachInbox() || _qBusyPosts.has(postId)) return;
   const draft = _qReplyDrafts.get(postId);
   const row = _qInboxRow(postId);
-  if (!draft?.open || !row?.dataset.playId || draft.queuedId) return;
+  if (!draft?.open || !row?.dataset.playId) return;
   const body = draft.text.trim();
   if (!body) {
     row.querySelector("textarea")?.focus();
     return;
   }
 
-  if (draft.lastSentText !== body) {
-    draft.lastSentText = body;
-    draft.sendId = crypto.randomUUID();
-  }
+  const id = crypto.randomUUID();
+  const postType = draft.postType || "comment";
   _qBusyPosts.add(postId);
   const generation = _qAuthGeneration;
   draft.error = "";
-  _qRenderReply(postId);
+  draft.open = false;
+  _qSetReceipt(postId, { id, body, postType, state: "saving", error: "" });
+  _qRenderReply(postId, "[data-action=qInboxOpenPlay]");
+  let saved = false;
+  const onSaved = (job) => {
+    saved = true;
+    if (generation !== _qAuthGeneration) return;
+    _qReplyDrafts.delete(postId);
+    if (job) _qReceiptFromJob(job);
+    _qSetReceipt(postId, { id, state: navigator.onLine === false ? "queued" : "sending" });
+  };
   try {
     const outcome = await _discSendDurable({
-      id: draft.sendId,
+      id,
       playId: encodeURIComponent(row.dataset.playId),
       parentPostId: postId,
-      postType: "comment",
+      postType,
       body,
+      draftBody: draft.text,
+      source: "coach-inbox",
+      onSaved,
     });
-    if (_qReplyDrafts.get(postId) !== draft) return;
-    if (outcome.queued) {
-      draft.queuedId = draft.sendId;
-      return;
-    }
-    if (outcome.rejected || !outcome.data?.ok) {
-      draft.error = outcome.error || "Could not send the reply.";
-      return;
-    }
-    _qReplyFinished(postId, outcome.data);
+    if (generation !== _qAuthGeneration) return;
+    if (outcome.sent && !saved) onSaved();
+    if (outcome.rejected && !saved) throw new Error(outcome.error || "Could not send the reply.");
+    _qApplyReplyOutcome(postId, id, outcome, postType);
   } catch (err) {
-    draft.error = err.message || "Could not send the reply.";
+    if (generation !== _qAuthGeneration) return;
+    if (saved) _qSetReceipt(postId, { id, state: "queued" });
+    else {
+      const receipts = _qReplyReceipts.get(postId)?.filter((receipt) => receipt.id !== id);
+      if (receipts?.length) _qReplyReceipts.set(postId, receipts);
+      else _qReplyReceipts.delete(postId);
+      _qRenderReceipts(postId);
+      draft.open = true;
+      draft.error = err.message || "Could not save the reply. Your draft is still here.";
+    }
   } finally {
     if (_qAuthGeneration === generation) {
       _qBusyPosts.delete(postId);
-      if (_qReplyDrafts.get(postId) === draft) _qRenderReply(postId, draft.queuedId ? "[data-action=qInboxOpenPlay]" : "textarea");
+      _qRenderReply(postId, saved ? null : "textarea");
     }
   }
 }
 
-function _qReplyFinished(postId, data) {
-  if (data.post?.moderationStatus === "blocked") {
-    const draft = _qReplyDrafts.get(postId);
-    draft.queuedId = null;
-    draft.error = data.moderation?.displayWarning || "The reply was blocked by moderation.";
-    _qRenderReply(postId, "textarea");
+function _qApplyReplyOutcome(postId, id, outcome, postType) {
+  if (outcome.job) _qReceiptFromJob(outcome.job);
+  if (outcome.rejected) {
+    _qSetReceipt(postId, { id, state: "failed", error: outcome.error || "Could not send the reply." });
     return;
   }
-  _qReplyDrafts.delete(postId);
-  _qRenderReply(postId, "[data-action=qInboxOpenPlay]");
-  if (data.post?.moderationStatus !== "approved") {
-    showToast(data.moderation?.displayWarning || "Reply sent for moderation review.", { type: "info" });
+  if (outcome.queued) {
+    if (!outcome.job) _qSetReceipt(postId, { id, state: "queued" });
     return;
   }
-  showToast(data.moderation?.displayWarning || "Reply sent.", { type: data.moderation?.displayWarning ? "warning" : "success" });
-  _qRefreshAfterAction();
+  const moderation = outcome.data?.post?.moderationStatus;
+  if (moderation === "blocked") {
+    _qSetReceipt(postId, { id, state: "failed", error: outcome.data?.moderation?.displayWarning || "The reply was blocked." });
+  } else if (moderation === "pending_review" || moderation === "pending") {
+    _qSetReceipt(postId, { id, state: "review", error: outcome.data?.moderation?.displayWarning || "" });
+  } else if (outcome.sent) {
+    _qSetReceipt(postId, { id, state: "sent", error: outcome.data?.moderation?.displayWarning || "" });
+    const item = _qInboxItems.get(postId);
+    if (moderation === "approved" && postType === "comment" && item?.postType === "question" &&
+        ["open", "reopened"].includes(item.state)) {
+      item.state = "answered";
+      _qRenderItemState(item);
+    }
+    _qRefreshAfterAction();
+  }
 }
+
+async function qInboxRetryReply(value) {
+  if (!canRespondInCoachInbox()) return;
+  const [postId, id] = String(value || "").split("::");
+  const receipt = _qReplyReceipts.get(postId)?.find((item) => item.id === id);
+  if (!receipt || !["queued", "failed", "waiting-sign-in"].includes(receipt.state)) return;
+  const generation = _qAuthGeneration;
+  const previous = receipt.state;
+  _qSetReceipt(postId, { id, state: "sending", error: "" });
+  try {
+    const outcome = await window.discussionOutbox.retry(id);
+    if (generation === _qAuthGeneration && !outcome.sent) _qApplyReplyOutcome(postId, id, outcome, receipt.postType);
+  } catch (err) {
+    if (generation !== _qAuthGeneration) return;
+    _qSetReceipt(postId, { id, state: previous, error: err.message || "Could not retry this reply." });
+  }
+}
+
+function qInboxOpenOutbox() {
+  if (!canRespondInCoachInbox()) return;
+  closeQuestionInbox({ returnFocus: false });
+  openPendingDiscussionOutbox();
+}
+
+document.addEventListener("discussion-outbox-changed", (event) => {
+  const { job, previousId } = event.detail || {};
+  if (previousId) {
+    for (const [postId, receipts] of _qReplyReceipts) {
+      const previous = receipts.find((receipt) => receipt.id === previousId);
+      if (!previous) continue;
+      if (job?.parentPostId === postId && job.source === "coach-inbox") previous.id = job.id;
+      else {
+        const remaining = receipts.filter((receipt) => receipt !== previous);
+        if (remaining.length) _qReplyReceipts.set(postId, remaining);
+        else _qReplyReceipts.delete(postId);
+        _qRenderReceipts(postId);
+      }
+      break;
+    }
+  }
+  if (job) _qReceiptFromJob(job);
+});
 
 document.addEventListener("discussion-outbox-delivered", (event) => {
   const { job, data } = event.detail || {};
-  const postId = job?.parentPostId;
-  if (postId && _qReplyDrafts.get(postId)?.queuedId === job.id) _qReplyFinished(postId, data);
+  if (job?.source === "coach-inbox" && !_qBusyPosts.has(job.parentPostId)) {
+    _qApplyReplyOutcome(job.parentPostId, job.id, { sent: true, job, data }, job.postType);
+  }
 });
 
 document.addEventListener("discussion-outbox-rejected", (event) => {
-  const { job, error } = event.detail || {};
-  const postId = job?.parentPostId;
-  const draft = _qReplyDrafts.get(postId);
-  if (!draft?.queuedId || draft.queuedId !== job.id) return;
-  draft.queuedId = null;
-  draft.error = error || "Could not send the queued reply.";
-  _qRenderReply(postId);
+  _qReceiptFromJob(event.detail?.job);
 });
 
 // ── Resolve and review ─────────────────────────────────────────────────────────
 
 function _qRefreshAfterAction() {
   _qSummaryRequest?.abort();
-  if (document.querySelector("#qInboxOverlay.is-open")) _loadQInbox(false, { preserve: true });
+  if (document.querySelector("#qInboxOverlay.is-open")) _loadQInbox(false, { preserve: true, quiet: true });
   else refreshQuestionsCard();
 }
 
@@ -553,6 +821,23 @@ async function _qUpdatePost(postId, endpoint, payload, message) {
     const data = await res.json();
     if (_qAuthGeneration !== generation) return;
     if (!res.ok || !data.ok) throw new Error(data.error || "Could not update this item.");
+    const item = _qInboxItems.get(postId);
+    if (item) {
+      const currentRow = _qInboxRow(postId);
+      const wasFocused = currentRow?.contains(document.activeElement);
+      if (data.questionState) item.state = data.questionState;
+      if (data.reviewedAt) item.reviewedAt = data.reviewedAt;
+      if ((_qState === "needs_response" && item.reviewedAt) ||
+          ((_qState === "answered" || _qState === "needs_response") && item.state === "resolved")) {
+        if (currentRow) {
+          const adjacent = currentRow.nextElementSibling || currentRow.previousElementSibling;
+          currentRow.remove();
+          if (wasFocused) (adjacent?.querySelector("button:not(:disabled)") ||
+            document.getElementById("qInboxStateFilter"))?.focus({ preventScroll: true });
+        }
+        _qInboxItems.delete(postId);
+      } else _qRenderItemState(item);
+    }
     showToast(message, { type: "success" });
     _qRefreshAfterAction();
   } catch (err) {
@@ -591,6 +876,8 @@ window.addEventListener("bc-auth-context-changed", () => {
   _qSummaryRequest?.abort();
   _qReplyDrafts.clear();
   _qBusyPosts.clear();
+  _qInboxItems.clear();
+  _qReplyReceipts.clear();
   if (document.querySelector("#qInboxOverlay.is-open")) closeQuestionInbox({ returnFocus: false });
   document.getElementById("qInboxList")?.replaceChildren();
   document.getElementById("dashQuestionsCard")?.remove();

@@ -9,6 +9,7 @@
 let _notifInitialized = false;
 let _notifDrawerOpen = false;
 let _notifListRequest = null;
+let _notifRefreshPending = false;
 let _notifCountRequest = 0;
 let _notifReadVersion = 0;
 let _notifNextCursor = null;
@@ -20,10 +21,12 @@ let _notifVerified = false;
 let _notifUserKey = "";
 let _notifItems = [];
 let _notifFilter = "all";
+const _notifFilterCache = new Map();
 let _pendingPushDeepLink = null;
 let _openingPush = false;
 let _notifRouteGeneration = 0;
 let _discussionRouteGeneration = 0;
+let _notifReleaseRefresh = null;
 const PENDING_PUSH_KEY = "bcPendingUpdatesReceipt";
 const PENDING_PUSH_TTL_MS = 30 * 60_000;
 const _notifRecentBroadcasts = new Map();
@@ -46,12 +49,11 @@ function initNotifications(opts = {}) {
 
   const resume = () => {
     if (document.hidden) return;
-    _pollUnreadCount();
+    _refreshVisibleNotifications();
     _consumePendingPushDeepLink();
-    if (_notifDrawerOpen && !_notifListRequest) _loadNotifications(false, { keepList: true });
   };
   setInterval(() => {
-    if (!document.hidden) _pollUnreadCount();
+    if (!document.hidden) _refreshVisibleNotifications();
   }, NOTIF_POLL_INTERVAL_MS);
   document.addEventListener("visibilitychange", resume);
   window.addEventListener("pageshow", resume);
@@ -59,8 +61,21 @@ function initNotifications(opts = {}) {
   window.addEventListener("offline", () => {
     _notifCountRequest += 1;
     _setNotificationState({ verified: false, error: "Offline", online: false });
-    if (_notifDrawerOpen) _loadNotifications(false);
+    if (_notifDrawerOpen) _loadNotifications(false, { keepList: _notifFilterCache.has(_notifFilter) });
   });
+}
+
+function _refreshVisibleNotifications({ followUp = false } = {}) {
+  if (document.hidden || navigator.onLine === false) return;
+  if (!_notifDrawerOpen) {
+    _pollUnreadCount();
+    return;
+  }
+  if (_notifListRequest) {
+    if (followUp) _notifRefreshPending = true;
+    return;
+  }
+  _loadNotifications(false, { keepList: _notifFilterCache.has(_notifFilter) });
 }
 
 function _syncNotificationAccount() {
@@ -71,10 +86,13 @@ function _syncNotificationAccount() {
   _notifRouteGeneration += 1;
   _discussionRouteGeneration += 1;
   if (_notifDrawerOpen) closeNotifDrawer();
+  _notifFilterCache.clear();
   _notifItems = [];
   _notifNextCursor = null;
   _notifHasMore = false;
   _notifFilter = "all";
+  document.getElementById("notifList")?.replaceChildren();
+  document.getElementById("notifLoadMore")?.remove();
   _setNotificationState({ unread: 0, checkedAt: "", error: "", verified: false }, { render: false });
 }
 
@@ -127,6 +145,8 @@ function initPushDeepLinkRouting() {
   navigator.serviceWorker?.addEventListener("message", (event) => {
     if (event.data?.type === "PUSH_NOTIFICATION_CLICK") {
       route(event.data.notificationId, event.data.deepLink);
+    } else if (event.data?.type === "PUSH_NOTIFICATION_RECEIVED") {
+      _refreshVisibleNotifications({ followUp: true });
     }
   });
   window.addEventListener("bc-auth-context-changed", () => {
@@ -219,7 +239,9 @@ async function _pollUnreadCount(opts = {}) {
       throw err;
     }
     window.workspaceSync?.recordBackgroundRequestSuccess?.("notification-count");
+    const changed = data.unread !== _notifLastUnread;
     _setNotificationState({ unread: data.unread, checkedAt: new Date().toISOString(), error: "", verified: true, online: true }, opts);
+    if (changed && _notifDrawerOpen) _refreshVisibleNotifications({ followUp: true });
   } catch (err) {
     if (!isCurrent()) return;
     window.workspaceSync?.recordBackgroundRequestFailure?.("notification-count", err);
@@ -267,11 +289,9 @@ async function openNotifDrawer() {
   if (_notifDrawerOpen) return;
   const backdrop = document.getElementById("notifBackdrop");
   _notifDrawerOpen = true;
-  _notifNextCursor = null;
-  _notifItems = [];
-  _notifFilter = "all";
   _syncNotifDrawerRoleLabels();
   _syncNotifFilterButtons();
+  const restored = _restoreNotificationFilter();
   if (backdrop) backdrop.hidden = false;
   drawer.classList.add("is-open");
   drawer.setAttribute("aria-hidden", "false");
@@ -291,7 +311,7 @@ async function openNotifDrawer() {
   document.getElementById("notifBellBtn")?.setAttribute("aria-expanded", "true");
   drawer.querySelector(".notif-close-btn")?.focus();
   if (typeof _refreshPushUI === "function") _refreshPushUI();
-  await _loadNotifications(false);
+  await _loadNotifications(false, { keepList: restored });
 }
 
 function closeNotifDrawer() {
@@ -301,6 +321,7 @@ function closeNotifDrawer() {
   _notifDrawerOpen = false;
   _notifListRequest?.abort();
   _notifListRequest = null;
+  _notifRefreshPending = false;
   drawer.classList.remove("is-open");
   drawer.setAttribute("aria-hidden", "true");
   drawer.setAttribute("aria-modal", "false");
@@ -315,6 +336,52 @@ function toggleNotifDrawer() {
 
 // ── Load notifications ─────────────────────────────────────────────────────────
 
+function _restoreNotificationFilter() {
+  const cached = _notifFilterCache.get(_notifFilter);
+  _notifItems = cached?.items || [];
+  _notifNextCursor = cached?.nextCursor || null;
+  _notifHasMore = Boolean(cached?.hasMore);
+  const previousMore = document.getElementById("notifLoadMore");
+  if (cached) _renderNotificationList();
+  if (_notifHasMore) _showNotificationMore();
+  else previousMore?.remove();
+  return Boolean(cached);
+}
+
+function _notificationRank(item) {
+  if (item.read) return 2;
+  const category = item.category || (_NOTIF_CONVERSATION_TYPES.has(item.type) || String(item.deepLink || "").startsWith("play:")
+    ? "questions" : item.type === "team_announcement" ? "announcements" : "");
+  const important = ["questions", "announcements"].includes(category) ||
+    ["script_published", "quiz_homework"].includes(item.type);
+  return important ? 0 : 1;
+}
+
+function _compareNotificationPosition(a, b) {
+  return _notificationRank(a) - _notificationRank(b) || Number(b.createdAt) - Number(a.createdAt) ||
+    (String(a.id) < String(b.id) ? 1 : a.id === b.id ? 0 : -1);
+}
+
+function _mergeNotificationPage(data, append, keepList) {
+  const more = Boolean(data.hasMore ?? data.has_more);
+  let cursor = data.nextCursor || null;
+  const loaded = new Map((append ? _notifItems : []).map((item) => [String(item.id), item]));
+  for (const item of data.notifications) loaded.set(String(item.id), item);
+
+  // Revalidating the head must not discard older pages the reader is using.
+  // An item can move when read, so keeping the old ordinal position would
+  // duplicate rows or skip an unread item at the new page boundary.
+  const edge = data.notifications.at(-1);
+  if (!append && keepList && more && edge && _notifItems.length > data.notifications.length) {
+    const tail = _notifItems.filter((item) => !loaded.has(String(item.id)) && _compareNotificationPosition(item, edge) > 0);
+    tail.sort(_compareNotificationPosition);
+    for (const item of tail) loaded.set(String(item.id), item);
+    const last = tail.at(-1);
+    if (last && cursor) cursor = `${_notificationRank(last)}.${last.createdAt}.${last.id}`;
+  }
+  return { items: Array.from(loaded.values()), nextCursor: cursor, hasMore: more };
+}
+
 async function _loadNotifications(append = false, { keepList = false } = {}) {
   const listEl = document.getElementById("notifList");
   const account = _notificationUserKey();
@@ -323,14 +390,16 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
   _notifListRequest?.abort();
   const request = new AbortController();
   _notifListRequest = request;
-  const isCurrent = () => request === _notifListRequest && _notifDrawerOpen && account === _notificationUserKey();
+  const activeFilter = _notifFilter;
+  const isCurrent = () => request === _notifListRequest && _notifDrawerOpen && account === _notificationUserKey() &&
+    activeFilter === _notifFilter;
   const listCountRequest = ++_notifCountRequest;
   const readVersion = _notifReadVersion;
   const loadMore = document.getElementById("notifLoadMore");
   if (append && loadMore) {
     loadMore.disabled = true;
     loadMore.textContent = "Loading…";
-  } else {
+  } else if (!keepList) {
     loadMore?.remove();
   }
   listEl.setAttribute("aria-busy", "true");
@@ -343,7 +412,7 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
 
   try {
     if (navigator.onLine === false) {
-      listEl.innerHTML = _notifStateHtml({
+      const notice = _notifStateHtml({
         icon: "📵",
         title: _isPlayerNotificationUser() ? "Offline practice is available" : "Updates are offline",
         body: _isPlayerNotificationUser()
@@ -351,11 +420,14 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
           : "Local work is still available. New notifications will show when you reconnect.",
         action: "retryNotifs", actionLabel: "Check again", tone: "offline",
       });
+      if (!keepList || !_notifItems.length) listEl.innerHTML = notice;
+      else if (!listEl.querySelector(".notif-state--offline")) listEl.insertAdjacentHTML("afterbegin", notice);
       _setNotificationState({ verified: false, error: "Offline", online: false });
       return;
     }
     const filter = _notifFilter === "conversation" ? "questions" : _notifFilter;
-    const params = new URLSearchParams({ limit: 25, offset: 0, filter });
+    const limit = keepList ? Math.min(50, Math.max(25, _notifItems.length)) : 25;
+    const params = new URLSearchParams({ limit, offset: 0, filter });
     if (append && _notifNextCursor) params.set("cursor", _notifNextCursor);
     else if (append) params.set("offset", String(_notifItems.length));
     const res = await fetch(`/api/notifications?${params}`, {
@@ -365,15 +437,18 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
       signal: request.signal,
     });
     const data = await res.json().catch(() => null);
-    if (!isCurrent()) return;
+    if (!isCurrent() || readVersion !== _notifReadVersion) return;
     if (!res.ok || data?.ok !== true || !Array.isArray(data.notifications)) throw new Error(`HTTP ${res.status}`);
 
-    _notifHasMore = Boolean(data.hasMore ?? data.has_more);
-    _notifNextCursor = data.nextCursor || null;
-    const items = new Map((append ? _notifItems : []).map((item) => [String(item.id), item]));
-    for (const item of data.notifications) items.set(String(item.id), item);
-    _notifItems = Array.from(items.values());
-    _renderNotificationList(listEl);
+    const page = _mergeNotificationPage(data, append, keepList);
+    _notifHasMore = page.hasMore;
+    _notifNextCursor = page.nextCursor;
+    const updatedItems = page.items;
+    const changed = !keepList || listEl.querySelector(".notif-state--offline") ||
+      JSON.stringify(updatedItems) !== JSON.stringify(_notifItems);
+    _notifItems = updatedItems;
+    _notifFilterCache.set(activeFilter, page);
+    if (changed) _renderNotificationList(listEl, { preservePosition: keepList });
 
     if (listCountRequest === _notifCountRequest && readVersion === _notifReadVersion && Number.isInteger(data.unread)) {
       _setNotificationState({ unread: data.unread, checkedAt: new Date().toISOString(), error: "", verified: true, online: true });
@@ -389,7 +464,7 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
     if (listCountRequest === _notifCountRequest && readVersion === _notifReadVersion) {
       _setNotificationState({ error: "Could not load alerts.", verified: false });
     }
-    if (keepList && _notifItems.length) {
+    if (keepList) {
       _showNotificationMore("Retry checking updates", "retryNotifs");
       return;
     }
@@ -404,6 +479,10 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
     if (isCurrent()) {
       _notifListRequest = null;
       listEl.setAttribute("aria-busy", "false");
+      if (_notifRefreshPending) {
+        _notifRefreshPending = false;
+        _refreshVisibleNotifications();
+      }
     }
   }
 }
@@ -517,6 +596,22 @@ function _syncNotifDrawerRoleLabels() {
     toolbar.appendChild(inbox);
   }
   inbox.hidden = typeof canAccessCoachInbox !== "function" || !canAccessCoachInbox();
+  const staffActions = [
+    { action: "openTeamAnnouncementComposer", label: "Send announcement", allowed: !player && typeof canPublishTeamAnnouncement === "function" && canPublishTeamAnnouncement() },
+    { action: "openDiscModerationQueue", label: "Moderation queue", allowed: !player && typeof canModerateDiscussions === "function" && canModerateDiscussions() },
+  ];
+  for (const { action, label, allowed } of staffActions) {
+    let button = toolbar.querySelector(`[data-action="${action}"]`);
+    if (!button && allowed) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-xs notif-player-inbox-btn";
+      button.dataset.action = action;
+      button.textContent = label;
+      toolbar.appendChild(button);
+    }
+    if (button) button.hidden = !allowed;
+  }
 }
 
 function _notifDestination(item) {
@@ -525,16 +620,27 @@ function _notifDestination(item) {
   if (deepLink.startsWith("script") || item?.type === "script_published") return "Open practice";
   if (deepLink.startsWith("quiz-assignment:")) return "View assignment";
   if (deepLink.startsWith("quiz") || item?.type === "new_quiz" || item?.type === "quiz_homework") return "Open quiz";
+  if (deepLink.startsWith("moderation:")) return "Review flagged message";
   if (deepLink.startsWith("play:") || _NOTIF_CONVERSATION_TYPES.has(item?.type)) return "Open question";
   if (deepLink === "dashboard") return "Open Player Home";
   if (deepLink === "questions") return "Open questions";
   return "Open update";
 }
 
-function _renderNotificationList(listEl = document.getElementById("notifList")) {
+function _renderNotificationList(listEl = document.getElementById("notifList"), { preservePosition = false } = {}) {
   if (!listEl) return;
   if (_notifItems.length) {
+    const focusedId = preservePosition && listEl.contains(document.activeElement) ? document.activeElement.id : "";
+    const scroller = preservePosition ? document.getElementById("notifDrawerBody") : null;
+    const previousTop = scroller?.scrollTop || 0;
+    const viewportTop = scroller?.getBoundingClientRect().top || 0;
+    const anchor = previousTop ? Array.from(listEl.querySelectorAll(".notif-item"))
+      .find((item) => item.getBoundingClientRect().bottom > viewportTop) : null;
+    const anchorTop = anchor?.getBoundingClientRect().top;
     listEl.innerHTML = _notifItems.map(_notifItemHtml).join("");
+    const restoredAnchor = anchor && document.getElementById(anchor.id);
+    if (restoredAnchor) scroller.scrollTop += restoredAnchor.getBoundingClientRect().top - anchorTop;
+    if (focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
     return;
   }
   const category = {
@@ -607,9 +713,17 @@ async function _markOpenedNotificationsRead(notifIds, isCurrent) {
   const confirmed = new Set(results.filter(Boolean));
   _notifCountRequest += 1;
   _notifReadVersion += 1;
-  _notifItems = _notifItems.map((item) => confirmed.has(String(item.id)) ? { ...item, read: true } : item);
+  _updateCachedNotificationReads((item) => confirmed.has(String(item.id)));
   if (_notifDrawerOpen) _loadNotifications(false, { keepList: true });
   else _pollUnreadCount();
+}
+
+function _updateCachedNotificationReads(isRead) {
+  for (const cached of _notifFilterCache.values()) {
+    cached.items = cached.items.map((item) => isRead(item) ? { ...item, read: true } : item);
+  }
+  _notifItems = _notifFilterCache.get(_notifFilter)?.items || [];
+  if (_notifDrawerOpen) _renderNotificationList(undefined, { preservePosition: true });
 }
 
 function _openNotificationTab(tab) {
@@ -623,6 +737,19 @@ function _notificationTargetId(deepLink) {
   try { return decodeURIComponent(value); } catch (_) { return value; }
 }
 
+function _refreshNotificationRelease() {
+  const account = _notificationUserKey();
+  if (_notifReleaseRefresh?.account === account) return _notifReleaseRefresh.work;
+  const active = {
+    account,
+    work: refreshPlayerRelease({ force: false, navigate: false }).finally(() => {
+      if (_notifReleaseRefresh === active) _notifReleaseRefresh = null;
+    }),
+  };
+  _notifReleaseRefresh = active;
+  return active.work;
+}
+
 async function _openNotificationPractice(deepLink, isCurrent) {
   if (deepLink === "script") return _openNotificationTab("script");
   const scriptId = _notificationTargetId(deepLink);
@@ -632,7 +759,7 @@ async function _openNotificationPractice(deepLink, isCurrent) {
   if (document.getElementById("playPresentationOverlay")?.classList.contains("is-open")) {
     closePlayPresentation({ preserveDestination: true });
   }
-  const release = await refreshPlayerRelease({ force: true, navigate: false });
+  const release = await _refreshNotificationRelease();
   if (!isCurrent()) return false;
   if (release?.ok !== true || release.status === "deferred") throw new Error("Practice check unavailable.");
   if (release.status === "waiting" || !getPlayerPublishedScriptById(scriptId)) {
@@ -667,6 +794,11 @@ async function openNotifDeepLink(arg, receipt = null) {
       if (typeof openTeamAnnouncement === "function") {
         // The announcement view confirms the record belongs to this team.
         opened = await openTeamAnnouncement(_notificationTargetId(deepLink), { isCurrent });
+        if (!opened) return;
+      }
+    } else if (deepLink.startsWith("moderation:")) {
+      if (typeof openDiscModerationQueue === "function" && typeof canModerateDiscussions === "function" && canModerateDiscussions()) {
+        opened = await openDiscModerationQueue({ postId: _notificationTargetId(deepLink), isCurrent });
         if (!opened) return;
       }
     } else if (deepLink.startsWith("quiz-assignment:")) {
@@ -725,7 +857,7 @@ async function markAllNotifsRead() {
     if (!response.ok || data?.ok !== true) throw new Error("Could not mark updates read.");
     _notifCountRequest += 1;
     _notifReadVersion += 1;
-    _notifItems = _notifItems.map((item) => ({ ...item, read: true }));
+    _updateCachedNotificationReads(() => true);
     _setNotificationState({ unread: 0, error: "", verified: true, checkedAt: new Date().toISOString() });
     if (_notifDrawerOpen) _loadNotifications(false, { keepList: true });
     else _pollUnreadCount();
@@ -741,9 +873,7 @@ function loadMoreNotifs() {
 }
 
 function retryNotifs() {
-  _notifNextCursor = null;
-  _notifItems = [];
-  return _loadNotifications(false);
+  return _loadNotifications(false, { keepList: _notifFilterCache.has(_notifFilter) });
 }
 
 function setNotifFilter(filter = "all") {
@@ -756,7 +886,7 @@ function setNotifFilter(filter = "all") {
   _syncNotifFilterButtons();
   const body = document.getElementById("notifDrawerBody");
   if (body) body.scrollTop = 0;
-  retryNotifs();
+  _loadNotifications(false, { keepList: _restoreNotificationFilter() });
 }
 
 async function openPlayerNotificationSettings() {
@@ -859,29 +989,20 @@ function _discussionPlayMatchesId(play, playId) {
   return [play.personnel, play.formation, play.play].map((value) => String(value || "")).join("::") === decoded;
 }
 
-async function _openPlayerDiscussionForPlayId(playId, opts = {}) {
-  // The notification can precede the release payload already held by this
-  // device. Resolve against the freshly checked player projection, never an
-  // arbitrary script that happened to be open before the phone slept.
-  if (typeof refreshPlayerRelease === "function") {
-    await refreshPlayerRelease({ force: true, navigate: false }).catch(() => null);
-  }
-  if (opts.isCurrent?.() === false) return false;
-  const locateInLoadedScript = () => typeof script !== "undefined" && Array.isArray(script)
-    ? script.findIndex((entry) => entry && !entry.isSeparator && _discussionPlayMatchesId(entry, playId))
-    : -1;
+function _openReleasedDiscussionPlay(playId) {
+  const teamId = getCurrentAuthUser()?.teamId;
+  if (!storageManager.hasPlayerReleaseCacheForTeam?.(teamId)) return false;
+  const overlay = document.getElementById("playPresentationOverlay");
+  if (overlay?.classList.contains("is-open") && _discussionPlayMatchesId(_ppCurrentPlay(), playId)) return true;
 
-  let scriptIndex = locateInLoadedScript();
-  if (scriptIndex < 0 && typeof getPlayerPublishedScripts === "function") {
-    const savedScript = getPlayerPublishedScripts().find((candidate) =>
-      Array.isArray(candidate?.plays) && candidate.plays.some((entry) =>
-        entry && !entry.isSeparator && _discussionPlayMatchesId(entry, playId),
-      ),
-    );
-    if (savedScript && typeof loadPublishedPlayerScript === "function") {
-      loadPublishedPlayerScript(savedScript.id, { skipToast: true });
-      scriptIndex = locateInLoadedScript();
-    }
+  const savedScript = getPlayerPublishedScripts().find((candidate) =>
+    Array.isArray(candidate?.plays) && candidate.plays.some((entry) =>
+      entry && !entry.isSeparator && _discussionPlayMatchesId(entry, playId),
+    ),
+  );
+  let scriptIndex = -1;
+  if (savedScript && loadPublishedPlayerScript(savedScript.id, { skipToast: true })) {
+    scriptIndex = script.findIndex((entry) => entry && !entry.isSeparator && _discussionPlayMatchesId(entry, playId));
   }
   if (typeof openPresentationDiscussion !== "function") return false;
   if (scriptIndex >= 0 && typeof openScriptPresentation === "function") {
@@ -896,7 +1017,26 @@ async function _openPlayerDiscussionForPlayId(playId, opts = {}) {
     if (typeof setPlayPresentationMode === "function") setPlayPresentationMode("player");
     if (!openPlayPresentation([{ play, number: 1 }], 0, "playbook")) return false;
   }
-  if (!_discussionPlayMatchesId(_ppCurrentPlay(), playId)) return false;
+  return _discussionPlayMatchesId(_ppCurrentPlay(), playId);
+}
+
+async function _openPlayerDiscussionForPlayId(playId, opts = {}) {
+  if (opts.isCurrent?.() === false) return false;
+  if (_openReleasedDiscussionPlay(playId)) {
+    const opened = openPresentationDiscussion(opts);
+    // The current team's cached play sets the presentation context. The exact
+    // message still comes from the authenticated thread endpoint. Refresh the
+    // practice in parallel without replacing an open presentation.
+    if (navigator.onLine !== false) _refreshNotificationRelease().catch(() => {});
+    await opened;
+    return true;
+  }
+
+  if (document.getElementById("playPresentationOverlay")?.classList.contains("is-open")) {
+    closePlayPresentation({ preserveDestination: true });
+  }
+  await _refreshNotificationRelease().catch(() => null);
+  if (opts.isCurrent?.() === false || !_openReleasedDiscussionPlay(playId)) return false;
   await openPresentationDiscussion(opts);
   return true;
 }

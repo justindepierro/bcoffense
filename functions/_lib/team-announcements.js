@@ -11,6 +11,18 @@ export function getTeamAnnouncement(db, teamId, id) {
     WHERE team_id = ? AND id = ?`).bind(teamId, id).first();
 }
 
+export async function listTeamAnnouncements(db, teamId, before = null) {
+  const limit = 20;
+  const cursorFilter = before ? "AND (created_at < ? OR (created_at = ? AND id < ?))" : "";
+  const values = before ? [before.createdAt, before.createdAt, before.id] : [];
+  const { results = [] } = await db.prepare(`SELECT id, body, created_at, processed_at
+    FROM team_announcements WHERE team_id = ? ${cursorFilter}
+    ORDER BY created_at DESC, id DESC LIMIT ?`).bind(teamId, ...values, limit + 1).all();
+  const announcements = results.slice(0, limit);
+  const last = announcements.at(-1);
+  return { announcements, nextCursor: results.length > limit ? `${last.created_at}:${last.id}` : null };
+}
+
 export async function saveTeamAnnouncement(db, { teamId, id, body }) {
   await db.prepare(`INSERT INTO team_announcements (team_id, id, body, created_at)
     VALUES (?, ?, ?, ?) ON CONFLICT (team_id, id) DO NOTHING`)

@@ -233,7 +233,7 @@ assert.doesNotMatch(
 );
 assert.match(
   notifications,
-  /async function _openNotificationPractice[\s\S]*?await refreshPlayerRelease\(\{ force: true, navigate: false \}\)[\s\S]*?release\.status === "waiting"[\s\S]*?presentPublishedPlayerScript\(scriptId\)/,
+  /function _refreshNotificationRelease[\s\S]*?refreshPlayerRelease\(\{ force: false, navigate: false \}\)[\s\S]*?async function _openNotificationPractice[\s\S]*?await _refreshNotificationRelease\(\)[\s\S]*?release\.status === "waiting"[\s\S]*?presentPublishedPlayerScript\(scriptId\)/,
   "opening a player practice notification refreshes the release before resolving its script",
 );
 assert.match(
@@ -248,7 +248,7 @@ assert.match(
 );
 assert.match(
   notifications,
-  /const params = new URLSearchParams\(\{ limit: 25, offset: 0, filter \}\)[\s\S]*?_notifItems\.map\(_notifItemHtml\)/,
+  /const params = new URLSearchParams\(\{ limit, offset: 0, filter \}\)[\s\S]*?_notifItems\.map\(_notifItemHtml\)/,
   "player notifications filter at the server and retain the server priority order",
 );
 assert.match(
@@ -258,8 +258,8 @@ assert.match(
 );
 assert.match(
   playerPortal,
-  /encodeURIComponent\(q\.playId \|\| ""\).*encodeURIComponent\(q\.coachReplyId \|\| q\.postId \|\| ""\)[\s\S]*?function pportOpenDiscussion\(arg\)[\s\S]*?openDiscussionForPlayId\(playId, \{ postId \}\)/,
-  "My Questions opens the selected coach reply or its original question by post ID",
+  /const postId = q\.postId \|\| q\.id[\s\S]*?encodeURIComponent\(q\.playId \|\| ""\)[\s\S]*?encodeURIComponent\(q\.coachReplyId \|\| postId\)[\s\S]*?function pportOpenDiscussion\(arg\)[\s\S]*?openDiscussionForPlayId\(playId, action === "reply" \? \{ postId, replyTo: postId \} : \{ postId \}\)/,
+  "My Questions preserves the exact coach reply or question and can open a direct reply to the question",
 );
 assert.match(
   storage,

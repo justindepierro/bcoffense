@@ -12,6 +12,7 @@
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../../_lib/auth.js";
 import { getTeamId, moderatePostAction } from "../../../_lib/d1-threads.js";
 import { publishDiscussionNotificationEvents } from "../../../_lib/discussion-notification-events.js";
+import { canModerateDiscussions } from "../../../_lib/staff-access.js";
 
 export async function onRequest(context) {
   const { request, env, params } = context;
@@ -19,8 +20,8 @@ export async function onRequest(context) {
 
   const session = await getSessionFromRequest(request, env);
   if (!session) return authJson({ ok: false, error: "Authentication required." }, { status: 401 });
-  if (session.role !== "coach" && session.role !== "admin") {
-    return authJson({ ok: false, error: "Coach access required." }, { status: 403 });
+  if (!canModerateDiscussions(session)) {
+    return authJson({ ok: false, error: "Moderation access required." }, { status: 403 });
   }
   if (!env.DB) return authJson({ ok: false, error: "Database not configured." }, { status: 503 });
 
@@ -51,8 +52,13 @@ export async function onRequest(context) {
   const result = await moderatePostAction(env.DB, teamId, postId, action, reason, moderatorId, { editedBody, muteDays });
 
   if (result.error) return authJson({ ok: false, error: result.error }, { status: 422 });
-  if (result.newStatus === "approved") await publishDiscussionNotificationEvents(context, postId);
-  return withSecurityHeaders(authJson({ ok: true, newStatus: result.newStatus }));
+  if (result.newStatus === "approved" && ["approve", "edit_approve"].includes(action)) {
+    const fanout = publishDiscussionNotificationEvents(context, postId);
+    if (typeof context.waitUntil === "function") context.waitUntil(fanout);
+    else await fanout;
+  }
+  return withSecurityHeaders(authJson({ ok: true, newStatus: result.newStatus,
+    reviewPending: result.reviewPending, threadLocked: result.threadLocked }));
 }
 
 async function resolveModeratorId(db, session, teamId) {

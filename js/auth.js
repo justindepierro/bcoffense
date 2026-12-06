@@ -82,7 +82,6 @@
     openPublishMediaModal: "feature:media_upload",
     publishPlayerMedia: "feature:publish_team",
     publishTeamWorkspace: "feature:publish_team",
-    sendPortalTeamAnnouncement: "feature:publish_team",
     mobileCoachTogglePublish: "feature:publish_team",
   };
 
@@ -1038,6 +1037,9 @@
 
   function isActionAllowedForRole(action) {
     if (!currentAuthUser) return false;
+    if (["openTeamAnnouncementComposer", "sendTeamAnnouncement", "loadMoreTeamAnnouncements", "retryTeamAnnouncementHistory"].includes(action)) {
+      return typeof canPublishTeamAnnouncement === "function" && canPublishTeamAnnouncement();
+    }
     if (action === "openQuestionInbox" || action === "loadMoreQInbox") {
       return typeof canAccessCoachInbox === "function" && canAccessCoachInbox(currentAuthUser);
     }

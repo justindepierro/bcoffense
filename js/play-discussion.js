@@ -103,7 +103,7 @@ const _REACTION_META = {
   six: { emoji: "6️⃣", label: "Touchdown" },
   happy: { emoji: "😀", label: "Happy" },
   strong: { emoji: "💪", label: "Strong" },
-  got_it: { emoji: "✅", label: "Got It" },
+  got_it: { emoji: "✅", label: "Got it" },
   same_question: { emoji: "❓", label: "Same question" },
   helpful: { emoji: "🙌", label: "Helpful" },
 };
@@ -121,17 +121,19 @@ const _REACTION_QUICK_PICKER_ORDER = [
 const _REACTION_MORE_PICKER_ORDER = [
   "heart", "gold_medal", "six", "happy", "strong",
 ];
+const _discReactionIntents = new Map();
 
-function _discReactionsHtml(postId, reactions, excludeKey = null) {
+function _discReactionsHtml(postId, reactions, isQuestion, isReply) {
+  const direct = isReply ? ["got_it", "helpful"] : isQuestion ? ["same_question"] : ["football"];
   const reactionMap = {};
   for (const r of (reactions || [])) reactionMap[r.key] = r;
 
   const active = _REACTION_SUMMARY_ORDER
     .map((key) => ({ key, ...(reactionMap[key] || { count: 0, mine: false }) }))
-    .filter((r) => r.count > 0 && r.key !== excludeKey)
+    .filter((r) => r.count > 0 && !direct.includes(r.key))
     .sort((a, b) => b.count - a.count)
     .slice(0, 3);
-  const mineReaction = (reactions || []).find((r) => r.mine && r.key !== excludeKey);
+  const mineReaction = (reactions || []).find((r) => r.mine);
 
   const chips = active.map((r) => {
     const meta = _REACTION_META[r.key] || { emoji: "❓", label: r.key };
@@ -143,12 +145,21 @@ function _discReactionsHtml(postId, reactions, excludeKey = null) {
     );
   }).join("");
 
-  const openBtn = `<button class="disc-react-open-btn" data-action="openDiscReactionPicker" data-arg="${escapeHtml(postId)}" aria-label="Add a reaction"><span aria-hidden="true">🙂</span> React</button>`;
-  const seeAllBtn = active.length > 0
+  const quick = direct.filter((key) => key !== "same_question").map((key) => {
+    const { emoji, label } = _REACTION_META[key];
+    const count = Number(reactionMap[key]?.count) || 0;
+    const mine = mineReaction?.key === key;
+    return `<button type="button" class="disc-react-open-btn disc-react-quick${mine ? " is-mine" : ""}"
+      data-action="toggleDiscReaction" data-arg="${escapeAttr(postId)}::${key}" aria-pressed="${mine}">
+      <span aria-hidden="true">${emoji}</span> ${escapeHtml(label)}${count > 0 ? ` <span class="disc-react-count">${count}</span>` : ""}</button>`;
+  }).join("");
+  const openBtn = `<button type="button" class="disc-react-open-btn" data-action="openDiscReactionPicker" data-arg="${escapeAttr(postId)}" aria-label="More reactions"><span aria-hidden="true">🙂</span> React</button>`;
+  const seeAllBtn = (reactions || []).some(({ count }) => count > 0)
     ? `<button class="disc-react-see-all" data-action="openDiscReactionBreakdown" data-arg="${escapeHtml(postId)}" title="See who reacted" aria-label="See all reactions">⋯</button>`
     : "";
   const userReactionAttr = mineReaction ? ` data-user-reaction="${escapeHtml(mineReaction.key)}"` : "";
-  return `<div class="disc-reactions" role="group" aria-label="Post reactions"${userReactionAttr}>${chips}${seeAllBtn}${openBtn}</div>`;
+  return `<div class="disc-reactions" role="group" aria-label="Post reactions" data-disc-direct-reactions="${direct.join(" ")}"
+    data-disc-reactions="${escapeAttr(JSON.stringify(reactions || []))}"${userReactionAttr}>${quick}${chips}${seeAllBtn}${openBtn}</div>`;
 }
 
 // ── Reaction picker ───────────────────────────────────────────────────────────
@@ -190,6 +201,7 @@ function openDiscReactionPicker(postId, el) {
   // Find user's current reaction for this post from the reactions bar
   const reactionsEl = _discPostInScope(_discPickerScopeRoot, postId)?.querySelector(".disc-reactions") || null;
   const userReaction = reactionsEl?.dataset?.userReaction || null;
+  const direct = (reactionsEl?.dataset.discDirectReactions || "").split(" ");
 
   const reactionButtons = (keys) => keys.map((key) => {
     const meta = _REACTION_META[key] || { emoji: "?", label: key };
@@ -203,7 +215,7 @@ function openDiscReactionPicker(postId, el) {
       `</button>`
     );
   }).join("");
-  const quickButtons = reactionButtons(_REACTION_QUICK_PICKER_ORDER);
+  const quickButtons = reactionButtons(_REACTION_QUICK_PICKER_ORDER.filter((key) => !direct.includes(key)));
   const moreButtons = reactionButtons(_REACTION_MORE_PICKER_ORDER);
 
   const closeBtn = `<button class="disc-picker-close" data-action="closeDiscReactionPicker" aria-label="Close reaction picker">✕</button>`;
@@ -422,6 +434,9 @@ let _discScopeSequence = 0;
 const _discThreadCache = new Map();
 const _discLoadControllers = new WeakMap();
 const _discFocusRequests = new WeakMap();
+const _discOutgoing = new Map();
+let _discOutgoingLoad = null;
+let _discOutgoingRevision = 0;
 
 // A play thread can legitimately be open in the playbook, Game Plan, and the
 // swipe drawer at the same time.  Those surfaces used to share document-wide
@@ -584,35 +599,41 @@ async function renderDiscussionSection(play, container, options = {}) {
 async function _discLoadBody(playId, playSig, bodyEl, options = {}) {
   if (!bodyEl) return;
   _discEnsureScope(bodyEl);
-  bodyEl.dataset.discPlayId = String(playId);
-  bodyEl.dataset.discPlaySig = String(playSig || "");
   const targetPostId = String(options.postId || "");
-  if (targetPostId || options.onOpen || options.composeQuestion) _discFocusRequests.set(bodyEl, options);
-  else _discFocusRequests.delete(bodyEl);
+  if (!options.refresh) {
+    if (targetPostId || options.onOpen || options.composeQuestion) _discFocusRequests.set(bodyEl, options);
+    else _discFocusRequests.delete(bodyEl);
+  }
+
+  // A focused response contains one branch and never replaces the paged feed.
+  const cacheKey = _discCacheKey(playId);
+  const cached = targetPostId ? null : _discThreadCache.get(cacheKey) || null;
+  const sameView = bodyEl.dataset.discPlayId === String(playId) && bodyEl._discView?.targetPostId === targetPostId;
+  if (!sameView || !_discPostsRoot(bodyEl)) {
+    bodyEl.dataset.discPlayId = String(playId);
+    bodyEl.dataset.discPlaySig = String(playSig || "");
+    _discRenderBody(bodyEl, cached?.data || null, playId, playSig, targetPostId);
+  }
+  if (options.composeQuestion) discAskCoachQuestion(playId, bodyEl);
+  if (options.refresh && _discLoadControllers.has(bodyEl)) return;
 
   // A panel can be destroyed or reused while a request is still in flight.
   // Abort its older request so a slow response can never repaint the wrong play.
   _discLoadControllers.get(bodyEl)?.abort();
   const controller = new AbortController();
   _discLoadControllers.set(bodyEl, controller);
-  const cacheKey = _discCacheKey(playId);
-  // A focused response contains one branch and never replaces the paged feed.
-  const cached = targetPostId ? null : _discThreadCache.get(cacheKey) || null;
-
-  if (cached?.data) {
-    _discRenderBody(bodyEl, cached.data, playId, playSig);
-    if (options.composeQuestion) discAskCoachQuestion(playId, bodyEl);
-  } else {
-    setInnerHTML(bodyEl, `<p class="disc-loading">Loading…</p>`);
-  }
 
   try {
-    const headers = cached?.etag ? { "If-None-Match": cached.etag } : {};
-    const targetQuery = targetPostId ? `?post=${encodeURIComponent(targetPostId)}` : "";
+    const reviewIds = [..._discOutgoing.values()].filter((job) => job.playId === playId && _discAwaitingReview(job))
+      .slice(0, 20).map((job) => ["own", job.sentPostId || job.id]);
+    const headers = cached?.etag && !reviewIds.length ? { "If-None-Match": cached.etag } : {};
+    const targetQuery = targetPostId ? `?post=${encodeURIComponent(targetPostId)}`
+      : reviewIds.length ? `?${new URLSearchParams(reviewIds)}` : "";
     const res = await fetch(`/api/threads/${playId}${targetQuery}`, { headers, signal: controller.signal });
     if (controller.signal.aborted || _discLoadControllers.get(bodyEl) !== controller || !bodyEl.isConnected ||
         options.isCurrent?.() === false || _discCacheKey(playId) !== cacheKey) return;
     if (res.status === 304 && cached?.data) {
+      _discThreadNotice(bodyEl, "");
       options.onOpen?.();
       return cached.data;
     }
@@ -629,30 +650,19 @@ async function _discLoadBody(playId, playSig, bodyEl, options = {}) {
         receivedAt: Date.now(),
       });
     }
-
-    const countEl = _discCountInScope(bodyEl);
-    if (countEl && data.thread) countEl.textContent = String(data.thread.total);
-
-    // Keep reachable input and uploaded attachments in the current composer
-    // when the cache has already given the player a place to write.
-    const composer = _discRootComposer(bodyEl);
-    const composing = composer?.contains(document.activeElement) ||
-      composer?.querySelector("textarea")?.value ||
-      (composer && _discPendingAttachments.has(_discComposerKey(composer))) ||
-      bodyEl.querySelector(".disc-composer--reply");
-    if (!targetPostId && cached?.data && composing) {
-      options.onOpen?.();
-      return data;
-    }
-    _discRenderBody(bodyEl, data, playId, playSig, targetPostId);
-    if (options.composeQuestion) discAskCoachQuestion(playId, bodyEl);
-    if (targetPostId) {
+    _discMergeThread(bodyEl, data);
+    window.discussionOutbox?.applyReviewStates?.(playId, data.ownPostStates).catch(() => {});
+    if (targetPostId && !options.refresh) {
       const post = _discPostInScope(bodyEl, targetPostId);
       if (post) {
         _discHighlightPost(post);
         options.onOpen?.();
+        if (options.replyTo) {
+          const reply = _discPostInScope(bodyEl, options.replyTo)?.querySelector(".disc-reply-btn");
+          if (reply) openDiscReplyComposer(reply.dataset.arg, reply);
+        }
       } else {
-        const status = bodyEl.querySelector(".disc-focused-status");
+        const status = bodyEl.querySelector("[data-disc-thread-status]");
         if (status) {
           status.focus({ preventScroll: true });
           scrollElementWithinPanel(status, { block: "nearest" });
@@ -665,36 +675,23 @@ async function _discLoadBody(playId, playSig, bodyEl, options = {}) {
   } catch (err) {
     if (err?.name === "AbortError" || controller.signal.aborted || !bodyEl.isConnected ||
         _discCacheKey(playId) !== cacheKey || options.isCurrent?.() === false) return;
-    // A cached thread is still useful if a quiet revalidation fails. Keep the
-    // conversation readable instead of replacing it with a failure screen.
-    if (cached?.data) return cached.data;
-    if (!targetPostId && _discAuthUser() && (navigator.onLine === false || err instanceof TypeError || err.status >= 500)) {
-      _discRenderBody(bodyEl, { posts: [], hasMore: false }, playId, playSig);
-      bodyEl.querySelector(".disc-empty")?.replaceChildren(
-        "Discussion can’t load right now. You can still write and save a message.");
-      if (options.composeQuestion) discAskCoachQuestion(playId, bodyEl);
-      return;
-    }
-    setInnerHTML(
-      bodyEl,
-      `<p class="disc-error">Couldn't load discussion: ${escapeHtml(err.message)}</p>` +
-      `<button class="btn btn-xs" data-action="retryDiscussion">Retry</button>`,
-    );
+    _discThreadNotice(bodyEl, cached?.data ? "Can’t refresh discussion right now." : "Can’t load messages right now.", true);
+    return cached?.data;
+  } finally {
+    if (_discLoadControllers.get(bodyEl) === controller) _discLoadControllers.delete(bodyEl);
   }
 }
 
 function _discRenderBody(container, data, playId, playSig, targetPostId = "") {
-  const { thread, posts, hasMore } = data;
   _discEnsureScope(container);
   const isPresentationDrawer = container.id === "ppDiscDrawerBody";
   container.classList.toggle("pp-discussion-body", isPresentationDrawer);
-  const isLocked = thread?.locked;
-  const userRole = _discAuthUser()?.role;
-  const isStaff = ["coach", "admin", "assistant", "assistant_coach"].includes(userRole);
-  const canPost = !isLocked || isStaff;
+  container._discView = { targetPostId, latestIds: new Set(), loaded: false, loadedEarlier: false };
+  const isStaff = _discIsStaff();
+  const canModerate = typeof canModerateDiscussions === "function" && canModerateDiscussions();
 
   // Coach moderation queue banner
-  const modBanner = isStaff
+  const modBanner = canModerate
     ? `<div class="disc-mod-banner" data-disc-mod-banner style="display:none">` +
     `<span class="disc-mod-badge" data-disc-mod-count></span>` +
     `<button class="btn btn-xs" data-action="openDiscModerationQueue">Review</button>` +
@@ -704,81 +701,171 @@ function _discRenderBody(container, data, playId, playSig, targetPostId = "") {
   const fullDiscussion = targetPostId
     ? `<button type="button" class="btn btn-xs disc-full-discussion" data-action="retryDiscussion" data-arg="full">Show full discussion</button>`
     : "";
-  if (targetPostId && !posts.length) {
-    setInnerHTML(container, `<p class="disc-empty disc-focused-status" role="status" tabindex="-1">This message is no longer available.</p>${fullDiscussion}`);
-    return;
-  }
-
-  const postsHtml = posts.length
-    ? posts.map((p) => _discPostHtml(p, playId)).join("")
-    : `<p class="disc-empty">No comments yet. Be the first!</p>`;
-
-  const filterBar = posts.length && !targetPostId
-    ? `<div class="disc-filter-bar" role="group" aria-label="Filter discussion">` +
+  const filterBar = !targetPostId
+    ? `<div class="disc-filter-bar" role="group" aria-label="Filter discussion" hidden>` +
     `<button class="disc-filter-btn active" data-action="setDiscFilter" data-arg="all::${escapeHtml(playId)}" aria-pressed="true">All</button>` +
     `<button class="disc-filter-btn" data-action="setDiscFilter" data-arg="comment::${escapeHtml(playId)}" aria-pressed="false">💬 Comments</button>` +
     `<button class="disc-filter-btn" data-action="setDiscFilter" data-arg="question::${escapeHtml(playId)}" aria-pressed="false">❓ Questions</button>` +
     `</div>`
     : "";
 
-  const loadMore = hasMore && posts.length
-    ? `<button class="btn btn-xs disc-load-more"
-         data-action="loadMoreDiscussion"
-         data-play-id="${escapeHtml(playId)}"
-         data-cursor="${escapeHtml(posts[posts.length - 1]?.id || "")}">Load more…</button>`
-    : "";
-
-  const composer = canPost ? _discComposerHtml(playId, playSig) : `<p class="disc-locked">🔒 Thread is locked.</p>`;
-
-  // Monitoring notice — only for non-staff (players)
   const monitoringNotice = !isStaff
-    ? `<p class="disc-monitoring-notice" role="note">Team communications are reviewed by coaching staff. Messages that don't meet team standards may be held or removed.</p>`
+    ? `<p class="disc-monitoring-notice" role="note">Coaches review team messages. A message can be held or removed.</p>`
     : "";
 
-  const lockCtrl = isStaff && thread
-    ? `<div class="disc-thread-controls">` +
-    `<button class="btn btn-xs disc-lock-btn" data-action="toggleDiscThreadLock"` +
-    ` data-arg="${escapeHtml(playId)}::${isLocked ? "0" : "1"}">` +
-    `${isLocked ? "🔓 Unlock Thread" : "🔒 Lock Thread"}</button>` +
-    `</div>`
-    : "";
-
-  // Player-only "Ask a Question" quick shortcut above the composer
-  const askCoachBtn = (!isStaff && canPost)
-    ? `<button class="btn btn-xs disc-ask-coach-btn" data-action="discAskCoachQuestion" data-arg="${escapeHtml(playId)}"` +
-    ` aria-label="Ask the coach a question about this play">❓ Ask a Question</button>`
-    : "";
-
-  setInnerHTML(
-    container,
-    modBanner +
+  container.innerHTML = modBanner +
     fullDiscussion +
     filterBar +
-    `<div class="disc-posts" data-disc-posts role="feed" aria-label="Discussion thread">${postsHtml}</div>` +
-    loadMore +
-    `<section class="disc-outbox" data-disc-outgoing hidden aria-label="Outbox"></section>` +
-    askCoachBtn +
-    composer +
-    monitoringNotice +
-    lockCtrl,
-  );
+    `<div class="disc-thread-status" data-disc-thread-status role="status" tabindex="-1">` +
+      `<span data-disc-thread-status-text>Loading messages…</span><button type="button" class="btn btn-xs" data-action="retryDiscussion" hidden>Retry</button></div>` +
+    `<div class="disc-posts" data-disc-posts role="feed" aria-label="Discussion thread">` +
+      `<button type="button" class="btn btn-xs disc-load-more" data-action="loadMoreDiscussion" data-play-id="${escapeAttr(playId)}" hidden>Earlier messages</button></div>` +
+    `<div class="disc-compose-area" data-disc-compose-area${targetPostId ? " hidden" : ""}>` +
+      (_discAuthUser() ? _discComposerHtml(playId, playSig) : "") +
+      `<p class="disc-locked" data-disc-locked hidden>🔒 This discussion is closed to posting.</p>${monitoringNotice}</div>` +
+    (isStaff ? `<div class="disc-thread-controls" data-disc-thread-controls hidden><button class="btn btn-xs disc-lock-btn" data-action="toggleDiscThreadLock"></button></div>` : "");
   _discWireTextDraft(_discRootComposer(container), playId);
   _discRefreshOutgoing(container);
   _discWireComposerAttachments(container);
+  if (data) _discMergeThread(container, data);
+  if (canModerate) _discCheckModerationQueue();
+}
 
-  // Auto-restore previously expanded reply threads from sessionStorage
-  requestAnimationFrame(() => {
-    container.querySelectorAll(".disc-load-replies[data-action='loadMoreDiscReplies']").forEach((btn) => {
-      const pid = btn.dataset.arg;
-      if (!pid) return;
-      try { if (sessionStorage.getItem(`disc-exp-${pid}`)) loadMoreDiscReplies(null, btn); } catch (_) { /* benign: sessionStorage blocked (private mode) */ }
-    });
-    // Wire attachment file inputs in the root composer
-    _discWireComposerAttachments(container);
-  });
+function _discThreadNotice(bodyEl, message, retry = false) {
+  const notice = bodyEl.querySelector("[data-disc-thread-status]");
+  if (!notice) return;
+  notice.querySelector("[data-disc-thread-status-text]").textContent = message;
+  notice.querySelector("button").hidden = !retry;
+  notice.hidden = !message;
+}
 
-  // Async: check moderation queue count for coaches
-  if (isStaff) _discCheckModerationQueue();
+function _discOrderPosts(aTime, aId, bTime, bId) {
+  return (Number(aTime) || 0) - (Number(bTime) || 0) || (aId < bId ? -1 : Number(aId > bId));
+}
+
+function _discPlacePost(list, node) {
+  const next = Array.from(list.children).find((item) => item.dataset.discClientPost ||
+    (item.dataset.postId && _discOrderPosts(item.dataset.createdAt, item.dataset.postId,
+      node.dataset.createdAt, node.dataset.postId) > 0) || item.classList.contains("disc-load-replies"));
+  list.insertBefore(node, next || null);
+}
+
+function _discMergePost(bodyEl, list, post, isReply = false) {
+  const signature = JSON.stringify({ ...post, replies: undefined, replyCount: undefined });
+  const previous = _discPostInScope(bodyEl, post.id);
+  const pending = _discSenderRow(bodyEl, post.id);
+  let node = previous;
+  if (!node || node._discSignature !== signature) {
+    const template = document.createElement("template");
+    // Replies are merged below so opening a page preserves manually expanded history.
+    template.innerHTML = _discPostHtml({ ...post, replies: [], replyCount: 0 }, bodyEl.dataset.discPlayId, isReply);
+    const updated = template.content.firstElementChild;
+    if (!node) {
+      node = updated;
+      if (pending?.parentElement === list) pending.replaceWith(node);
+      else _discPlacePost(list, node);
+      node._discSignature = signature;
+    } else {
+      const content = node.querySelector(":scope > .disc-post-content");
+      // A refresh must not close an editor, remove focus, or overwrite a reaction in flight.
+      if (!content?.contains(document.activeElement) && !content?.querySelector(".disc-edit-textarea") &&
+          !_discReactionIntents.has(post.id)) {
+        content?.replaceWith(updated.querySelector(".disc-post-content"));
+        node.className = updated.className;
+        for (const { name, value } of updated.attributes) {
+          if (name.startsWith("data-")) node.setAttribute(name, value);
+        }
+        node._discSignature = signature;
+      }
+    }
+  }
+  pending?.remove();
+  if (isReply || !node || (!post.replies?.length && !post.replyCount && !_discRepliesInScope(bodyEl, post.id))) return node;
+  const replies = _discEnsureReplyList(bodyEl, post.id);
+  if (!replies) return node;
+  const previewIds = new Set((post.replies || []).map((reply) => reply.id));
+  for (const id of node._discPreviewIds || []) {
+    if (!previewIds.has(id)) {
+      const reply = _discPostInScope(bodyEl, id);
+      if (reply?.parentElement === replies && !reply.contains(document.activeElement)) reply.remove();
+    }
+  }
+  node._discPreviewIds = previewIds;
+  for (const reply of post.replies || []) _discMergePost(bodyEl, replies, reply, true);
+  const canonical = Array.from(replies.children).filter((row) => row.dataset.postId);
+  const retained = Math.max(0, (post.replyCount || 0) - canonical.length);
+  let more = replies.querySelector(":scope > .disc-load-replies");
+  if (!retained && !more?.disabled) more?.remove();
+  else if (retained && !more?.disabled) {
+    if (!more) {
+      more = document.createElement("button");
+      more.className = "btn btn-xs disc-load-replies";
+      more.type = "button";
+      more.dataset.action = "loadMoreDiscReplies";
+      more.dataset.arg = post.id;
+      replies.appendChild(more);
+    }
+    if (!more.dataset.cursor) more.dataset.cursor = post.replies?.at(-1)?.id || "";
+    more.textContent = `View ${retained} more ${retained === 1 ? "reply" : "replies"}…`;
+  }
+  return node;
+}
+
+function _discMergeThread(bodyEl, data) {
+  const view = bodyEl._discView;
+  const list = _discPostsRoot(bodyEl);
+  if (!view || !list) return;
+  const posts = Array.isArray(data.posts) ? data.posts : [];
+  const currentIds = new Set(posts.map((post) => post.id));
+  const stickToEnd = !view.loaded || list.scrollHeight - list.clientHeight - list.scrollTop <= 32;
+  const first = posts[0];
+  for (const id of view.latestIds) {
+    if (currentIds.has(id)) continue;
+    const node = _discPostInScope(bodyEl, id);
+    if (node && !node.contains(document.activeElement) &&
+        (view.targetPostId || !data.hasMore || (first && _discOrderPosts(node.dataset.createdAt, id, first.createdAt, first.id) >= 0))) {
+      node.remove();
+    }
+  }
+  for (const post of posts) _discMergePost(bodyEl, list, post);
+  view.latestIds = currentIds;
+  view.loaded = true;
+
+  const controls = bodyEl.querySelector("[data-disc-thread-controls]");
+  if (controls) {
+    controls.hidden = !data.thread;
+    const lock = controls.querySelector("button");
+    lock.dataset.arg = `${bodyEl.dataset.discPlayId}::${data.thread?.locked ? "0" : "1"}`;
+    lock.textContent = data.thread?.locked ? "Unlock discussion" : "Lock discussion";
+  }
+  const blocked = data.thread?.enabled === false || (data.thread?.locked && !_discIsStaff());
+  bodyEl.dataset.discPostingLocked = blocked ? "true" : "false";
+  const composer = _discRootComposer(bodyEl);
+  if (composer) composer.hidden = blocked;
+  bodyEl.querySelector("[data-disc-locked]").hidden = !blocked;
+  bodyEl.querySelectorAll(".disc-reply-btn").forEach((button) => { button.hidden = Boolean(blocked); });
+  const count = _discCountInScope(bodyEl);
+  if (count) count.textContent = data.thread ? String(data.thread.total) : "";
+  _discThreadNotice(bodyEl, view.targetPostId && !posts.length ? "This message is no longer available." : "");
+
+  const hasPosts = Boolean(list.querySelector(".disc-post"));
+  const empty = list.querySelector(".disc-empty:not(.disc-filter-empty)");
+  if (hasPosts) empty?.remove();
+  else if (!empty && !view.targetPostId) list.insertAdjacentHTML("beforeend", '<p class="disc-empty">No messages yet.</p>');
+  const earlier = list.querySelector(".disc-load-more");
+  if (!view.loadedEarlier && earlier && !earlier.disabled) {
+    earlier.dataset.cursor = data.beforeCursor || first?.id || "";
+    earlier.hidden = !data.hasMore || !earlier.dataset.cursor;
+  }
+  const filter = bodyEl.querySelector(".disc-filter-bar");
+  if (filter) filter.hidden = !hasPosts;
+  const active = filter?.querySelector(".disc-filter-btn.active");
+  if (active && !active.dataset.arg.startsWith("all::")) {
+    setDiscFilter(active.dataset.arg, active);
+    const category = bodyEl.querySelector(".disc-q-cat-btn.active");
+    if (category) setDiscQCategory(category.dataset.arg, category);
+  }
+  if (stickToEnd && !view.targetPostId) list.scrollTop = list.scrollHeight;
 }
 
 function _discAttachmentsHtml(attachments) {
@@ -816,7 +903,8 @@ function _discPostHtml(p, playId, isReply = false) {
     ? `<button class="disc-action-btn" data-action="resolveDiscPost" data-arg="${escapeHtml(p.id)}::reopened" title="Request reopen">↩ Reopen</button>`
     : "";
 
-  const replyBtn = !isReply
+  const canReply = !isReply || (p.depth || 1) < 2;
+  const replyBtn = canReply
     ? `<button class="disc-reply-btn" data-action="openDiscReplyComposer" data-arg="${escapeHtml(p.id)}::${escapeHtml(playId)}" title="Reply to ${escapeHtml(p.authorName)}"><span aria-hidden="true">↩</span> Reply</button>`
     : "";
 
@@ -912,13 +1000,14 @@ function _discPostHtml(p, playId, isReply = false) {
       : "");
 
   // Inline reply composer placeholder (rendered on demand)
-  const replyComposerPlaceholder = !isReply
+  const replyComposerPlaceholder = canReply
     ? `<div class="disc-reply-composer-slot" data-disc-reply-slot="${escapeHtml(p.id)}"></div>`
     : "";
 
   return (
     `<div class="disc-post${isResolved ? " disc-post--resolved" : ""}${isOfficial ? " disc-post--official" : ""}${coachHighlight}${isReply ? " disc-post--reply" : ""}"` +
     ` data-post-id="${escapeHtml(p.id)}"` +
+    ` data-created-at="${Number(p.createdAt) || 0}"` +
     ` data-post-type="${escapeHtml(p.postType || "comment")}"` +
     (p.questionCategory ? ` data-q-category="${escapeHtml(p.questionCategory)}"` : "") +
     ` data-is-official="${isOfficial ? "1" : "0"}"` +
@@ -939,7 +1028,7 @@ function _discPostHtml(p, playId, isReply = false) {
     `<div class="disc-post-body">${bodyContent}</div>` +
     _discAttachmentsHtml(p.attachments) +
     `<div class="disc-post-footer">` +
-    _discReactionsHtml(p.id, p.reactions, (isQuestion && !isReply) ? "same_question" : null) +
+    _discReactionsHtml(p.id, p.reactions, isQuestion, isReply) +
     actionsHtml +
     `</div>` +
     `</div>` +
@@ -1193,6 +1282,11 @@ async function _discSubmitComposer(btn) {
   const composer = btn?.closest(".disc-composer");
   const textarea = composer?.querySelector("textarea.disc-textarea");
   if (!playId || !textarea || btn.disabled) return;
+  const scope = _discResolveScope(btn, playId);
+  if (scope?.dataset.discPostingLocked === "true") {
+    showToast("This discussion is closed to posting.", { type: "info" });
+    return;
+  }
 
   const body = textarea.value.trim();
   if (!body) { textarea.focus(); return; }
@@ -1201,18 +1295,33 @@ async function _discSubmitComposer(btn) {
   const attachment = _discPendingAttachments.get(composerKey) || undefined;
   const user = _discAuthUser();
   const id = crypto.randomUUID();
+  const parent = _discPostInScope(scope, parentPostId);
+  const rootPostId = parent?.closest(".disc-post:not(.disc-post--reply)")?.dataset?.postId || parentPostId;
+  const postType = composer.querySelector(".disc-type-select")?.value || "comment";
+  const questionCategory = composer.querySelector(".disc-cat-select")?.value || null;
+  const staged = { id, playId, playSig, parentPostId, rootPostId, body, postType, questionCategory,
+    teamId: user?.teamId, owner: user?.d1UserId || user?.username, state: "saving" };
   let saved = false;
   btn.disabled = true;
   btn.textContent = "Saving…";
   textarea.readOnly = true;
+  if (user && scope) {
+    if (!parentPostId && scope.querySelector(".disc-filter-btn.active")?.dataset.arg !== `all::${playId}`) {
+      setDiscFilter(`all::${playId}`, scope);
+    }
+    _discUpdateOutgoing(staged);
+    const row = _discSenderRow(scope, id);
+    if (row) scrollElementWithinPanel(row, { block: "nearest" });
+  }
 
   const release = () => {
     btn.disabled = false;
     btn.textContent = parentPostId ? "Reply" : "Post";
     textarea.readOnly = false;
   };
-  const onSaved = () => {
+  const onSaved = (job = staged) => {
     saved = true;
+    if (_discOutgoing.get(id)?.state === "saving") _discUpdateOutgoing({ ...job, state: "queued" });
     textarea.value = "";
     _discRefreshCharCount(textarea);
     _discPendingAttachments.delete(composerKey);
@@ -1223,9 +1332,8 @@ async function _discSubmitComposer(btn) {
 
   try {
     const outcome = await _discSendDurable({
-      id, playId, playSig, parentPostId, body, attachment, onSaved, draftBody: textarea.value,
-      postType: composer.querySelector(".disc-type-select")?.value || "comment",
-      questionCategory: composer.querySelector(".disc-cat-select")?.value || null,
+      id, playId, playSig, parentPostId, rootPostId, body, attachment, onSaved, draftBody: textarea.value,
+      postType, questionCategory,
     });
     if (user !== _discAuthUser()) return;
     if (outcome.sent && !saved) {
@@ -1251,7 +1359,10 @@ async function _discSubmitComposer(btn) {
         { duration: 5000, type: "error" });
     }
   } finally {
-    if (!saved) release();
+    if (!saved) {
+      _discUpdateOutgoing(null, id);
+      release();
+    }
   }
 }
 
@@ -1369,6 +1480,7 @@ function openDiscReplyComposer(arg, el) {
   const playId = arg.slice(sep + 2);
 
   const scopeRoot = _discResolveScope(el, playId);
+  if (scopeRoot?.dataset.discPostingLocked === "true") return;
   const playSig = _discScopePlaySignature(scopeRoot, _discLastPlaySig);
   const parentPostEl = _discPostInScope(scopeRoot, parentPostId);
   const parentAuthor = parentPostEl?.dataset?.authorName || "";
@@ -1521,6 +1633,7 @@ async function loadMoreDiscReplies(arg, el) {
   const rootPostId = btn?.dataset?.arg || String(arg || "");
   const cursor = btn?.dataset?.cursor || "";
   if (!btn || !playId || !rootPostId) return;
+  const view = scopeRoot._discView;
 
   btn.disabled = true;
   btn.textContent = "Loading…";
@@ -1530,16 +1643,12 @@ async function loadMoreDiscReplies(arg, el) {
     if (cursor) params.set("cursor", cursor);
     const res = await fetch(`/api/threads/${playId}/replies?${params}`);
     const data = await res.json();
+    if (!btn.isConnected || scopeRoot._discView !== view) return;
     if (!data.ok) throw new Error(data.error);
 
     const repliesEl = _discRepliesInScope(scopeRoot, rootPostId);
     if (repliesEl && data.replies.length) {
-      data.replies.forEach((r) => {
-        const wrap = document.createElement("div");
-        wrap.innerHTML = _discPostHtml(r, playId, true);
-        const node = wrap.firstElementChild;
-        if (node) repliesEl.insertBefore(node, btn);
-      });
+      data.replies.forEach((reply) => _discMergePost(scopeRoot, repliesEl, reply, true));
     }
 
     if (data.hasMore && data.replies.length) {
@@ -1560,88 +1669,196 @@ async function loadMoreDiscReplies(arg, el) {
 
 // ── Moderation queue (coaches) ────────────────────────────────────────────────
 
+let _discModerationCountRequest = null;
+let _discModerationQueueRequest = null;
+let _discModerationCursor = null;
+let _discModerationTrigger = null;
+const _discModerationBusy = new Set();
+
+function canModerateDiscussions(user = _discAuthUser()) {
+  return user?.role === "admin" || (user?.role === "coach" && (!user.managedCoach ||
+    (user.permissions?.includes("feature:comments") && user.permissions.includes("feature:edit_workspace"))));
+}
+
 async function _discCheckModerationQueue() {
+  const user = _discAuthUser();
+  if (!canModerateDiscussions(user) || _discModerationCountRequest) return;
+  const request = new AbortController();
+  _discModerationCountRequest = request;
   try {
-    const res = await fetch("/api/moderation/queue");
+    const res = await fetch("/api/moderation/queue?summary=1", { signal: request.signal });
     if (!res.ok) return;
     const data = await res.json();
+    if (request.signal.aborted || user !== _discAuthUser()) return;
     const count = data.count || 0;
-    document.querySelectorAll("[data-disc-mod-banner]").forEach((banner) => {
-      banner.style.display = count > 0 ? "flex" : "none";
-    });
-    document.querySelectorAll("[data-disc-mod-count]").forEach((countEl) => {
-      countEl.textContent = `${count} post${count === 1 ? "" : "s"} pending review`;
-    });
-  } catch (error) { console.warn("Moderation banner could not update:", error); }
-}
-
-async function openDiscModerationQueue() {
-  try {
-    const res = await fetch("/api/moderation/queue");
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Failed");
-
-    if (!data.posts.length) {
-      await showModal("No posts are currently pending review.", { title: "Moderation Queue", icon: "✅" });
-      return;
-    }
-
-    // Build a modal with each post and all available actions
-    let html = `<div class="disc-mod-queue" role="list" aria-label="Moderation queue">`;
-    for (const p of data.posts) {
-      const categoryBadge = p.moderationCategory
-        ? `<span class="disc-mod-category disc-mod-category--${escapeHtml(p.moderationCategory)}" aria-label="Flagged for: ${escapeHtml(p.moderationCategory)}">${escapeHtml(p.moderationCategory)}</span>`
-        : "";
-      // Decode play context from the encoded playId ("formation::play::personnel")
-      let playContext = "";
-      if (p.playId) {
-        try {
-          const parts = decodeURIComponent(p.playId).split("::");
-          if (parts.length >= 2) playContext = `<span class="disc-mod-play-ctx" title="Play context">${escapeHtml(parts[0])} · ${escapeHtml(parts[1])}${parts[2] ? " · " + escapeHtml(parts[2]) : ""}</span>`;
-        } catch (_) { playContext = `<span class="disc-mod-play-ctx">${escapeHtml(p.playId)}</span>`; }
-      }
-      html += `<div class="disc-mod-item" data-post-id="${escapeHtml(p.id)}" data-play-id="${escapeHtml(p.playId || "")}" role="listitem" aria-label="Post by ${escapeHtml(p.authorName)}">` +
-        `<div class="disc-mod-item-meta">` +
-        `<strong>${escapeHtml(p.authorName)}</strong>` +
-        ` <span class="disc-role-badge disc-role-badge--${escapeHtml(p.authorRole)}" aria-label="Role: ${escapeHtml(p.authorRole)}">${escapeHtml(p.authorRole)}</span>` +
-        ` ${categoryBadge}` +
-        ` <span class="disc-mod-status" aria-label="Status: ${escapeHtml(p.moderationStatus)}">${escapeHtml(p.moderationStatus)}</span>` +
-        (playContext ? ` ${playContext}` : "") +
-        `</div>` +
-        `<div class="disc-mod-body" role="region" aria-label="Post content">${escapeHtml(p.body)}</div>` +
-        `<div class="disc-mod-actions" role="group" aria-label="Actions for post by ${escapeHtml(p.authorName)}">` +
-        `<button class="btn btn-xs btn-success" data-action="approveDiscPost" data-arg="${escapeHtml(p.id)}" aria-label="Approve post">✅ Approve</button>` +
-        `<button class="btn btn-xs btn-warning" data-action="editApproveDiscPost" data-arg="${escapeHtml(p.id)}" title="Edit the post body then approve" aria-label="Edit and approve post">✏️ Edit &amp; Approve</button>` +
-        `<button class="btn btn-xs" data-action="warnDiscPost" data-arg="${escapeHtml(p.id)}" title="Publish post but record a warning" aria-label="Warn author and publish post">⚠️ Warn</button>` +
-        `<button class="btn btn-xs" data-action="muteDiscPost" data-arg="${escapeHtml(p.id)}" title="Publish post but temporarily mute the author" aria-label="Mute author">🔇 Mute</button>` +
-        `<button class="btn btn-xs" data-action="lockDiscThreadFromQueue" data-arg="${escapeHtml(p.id)}::${escapeHtml(encodeURIComponent(p.playId || ""))}" title="Lock the thread this post came from" aria-label="Lock thread">🔒 Lock Thread</button>` +
-        `<button class="btn btn-xs" data-action="accountReviewDiscPost" data-arg="${escapeHtml(p.id)}" title="Flag author account for review" aria-label="Flag account for review">🔍 Acct Review</button>` +
-        `<button class="btn btn-xs btn-danger" data-action="rejectDiscPost" data-arg="${escapeHtml(p.id)}" aria-label="Reject post">🗑 Reject</button>` +
-        `</div>` +
-        `</div>`;
-    }
-    html += `</div>`;
-    html += `<p class="disc-mod-queue-footer"><button class="btn btn-xs" data-action="openDiscModerationSettings" style="margin-top:var(--space-xs)">⚙️ Moderation Settings</button></p>`;
-
-    await showModal(html, { title: `Moderation Queue (${data.posts.length})`, icon: "🛡️" });
-  } catch (err) {
-    showToast("Failed to load queue: " + err.message, { duration: 3000, type: "error" });
+    _discSetModerationCount(count);
+  } catch (error) {
+    if (!request.signal.aborted) console.warn("Moderation banner could not update:", error);
+  } finally {
+    if (_discModerationCountRequest === request) _discModerationCountRequest = null;
   }
 }
+
+function _discSetModerationCount(count) {
+  document.querySelectorAll("[data-disc-mod-banner]").forEach((banner) => {
+    banner.style.display = count > 0 ? "flex" : "none";
+  });
+  document.querySelectorAll("[data-disc-mod-count]").forEach((countEl) => {
+    countEl.textContent = `${count} post${count === 1 ? "" : "s"} pending review`;
+  });
+  const label = document.getElementById("discModerationCount");
+  if (label) label.textContent = `${count} to review`;
+}
+
+function _discModerationCardHtml(post) {
+  const id = escapeAttr(post.id);
+  const author = escapeHtml(post.authorName || "Team member");
+  const category = post.moderationCategory?.replaceAll("_", " ");
+  const playLabel = typeof _resolvePlayLabel === "function" ? _resolvePlayLabel(post.playId, post.playSignature) : post.playSignature;
+  const pending = post.reviewPending ?? (post.moderationStatus !== "approved");
+  const status = pending ? (post.moderationStatus === "blocked" ? "Hidden" : "Held for review")
+    : (post.moderationStatus === "approved" ? "Published" : "Reviewed · hidden");
+  return `<article class="disc-mod-item" data-post-id="${id}" data-play-id="${escapeAttr(post.playId || "")}" tabindex="-1">
+    <div class="disc-mod-item-meta">
+      <strong>${author}</strong>
+      ${playLabel ? `<span class="disc-mod-play-ctx">${escapeHtml(playLabel)}</span>` : ""}
+      ${category ? `<span class="disc-mod-category">${escapeHtml(category)}</span>` : ""}
+      <span class="disc-mod-status">${status}</span>
+    </div>
+    <p class="disc-mod-body">${escapeHtml(post.body)}</p>
+    <p class="disc-mod-receipt" role="status" hidden></p>
+    ${pending ? `<div class="disc-mod-actions" role="group" aria-label="Moderate post by ${author}">
+      <button type="button" class="btn btn-sm btn-success" data-action="approveDiscPost" data-arg="${id}">Publish post</button>
+      <button type="button" class="btn btn-sm" data-action="rejectDiscPost" data-arg="${id}">Keep hidden</button>
+      <details><summary>More actions</summary><div class="disc-mod-more-actions">
+        <button type="button" class="btn btn-sm" data-action="editApproveDiscPost" data-arg="${id}">Edit and publish</button>
+        <button type="button" class="btn btn-sm" data-action="warnDiscPost" data-arg="${id}">Log warning</button>
+        <button type="button" class="btn btn-sm" data-action="muteDiscPost" data-arg="${id}">Mute author</button>
+        <button type="button" class="btn btn-sm" data-action="lockDiscThreadFromQueue" data-arg="${id}"${post.threadLocked ? ' disabled' : ''}>${post.threadLocked ? "Thread locked" : "Lock thread"}</button>
+        <button type="button" class="btn btn-sm" data-action="accountReviewDiscPost" data-arg="${id}">Flag account</button>
+      </div></details>
+    </div>` : ""}
+  </article>`;
+}
+
+function closeDiscModerationQueue({ returnFocus = true } = {}) {
+  const overlay = document.getElementById("discModerationOverlay");
+  _discModerationQueueRequest?.abort();
+  _discModerationQueueRequest = null;
+  _discModerationCursor = null;
+  if (overlay && typeof closeLayer === "function") closeLayer("discModerationOverlay", { returnFocus: false });
+  overlay?.remove();
+  if (returnFocus && _discModerationTrigger?.isConnected) _discModerationTrigger.focus({ preventScroll: true });
+  _discModerationTrigger = null;
+}
+
+async function openDiscModerationQueue({ postId = "", isCurrent = () => true } = {}) {
+  if (!canModerateDiscussions() || !isCurrent()) return false;
+  const trigger = document.activeElement;
+  closeDiscModerationQueue({ returnFocus: false });
+  _discModerationTrigger = trigger;
+  const overlay = document.createElement("div");
+  overlay.id = "discModerationOverlay";
+  overlay.className = "custom-modal-overlay visible disc-moderation-overlay";
+  overlay.innerHTML = `<section class="custom-modal disc-moderation-panel" role="dialog" aria-modal="true" aria-labelledby="discModerationTitle">
+    <header class="disc-moderation-head">
+      <div><h2 id="discModerationTitle">Moderation queue</h2><p id="discModerationCount" role="status"></p></div>
+      <button type="button" class="btn btn-sm" data-action="closeDiscModerationQueue">Close</button>
+    </header>
+    <div class="disc-mod-queue" id="discModerationBody" aria-label="Messages for review"></div>
+    <footer class="disc-mod-queue-footer">
+      <button type="button" class="btn btn-sm" data-action="openDiscModerationSettings">Moderation settings</button>
+      ${postId ? `<button type="button" class="btn btn-sm" data-action="openDiscModerationQueue">Open full queue</button>` : ""}
+    </footer>
+  </section>`;
+  document.body.appendChild(overlay);
+  const close = overlay.querySelector('[data-action="closeDiscModerationQueue"]');
+  if (typeof openLayer === "function") openLayer(overlay, {
+    id: "discModerationOverlay", blocking: true, exclusive: false, safeArea: true,
+    scrollElement: "discModerationBody", initialFocus: close, onEscape: () => closeDiscModerationQueue(),
+  });
+  else close.focus();
+  return _discLoadModerationPage({ postId, isCurrent });
+}
+
+async function _discLoadModerationPage({ postId = "", isCurrent = () => true, append = false } = {}) {
+  const list = document.getElementById("discModerationBody");
+  if (!list || !canModerateDiscussions() || (append && (!_discModerationCursor || _discModerationQueueRequest))) return false;
+  const user = _discAuthUser();
+  const controller = new AbortController();
+  _discModerationQueueRequest?.abort();
+  _discModerationQueueRequest = controller;
+  const current = () => !controller.signal.aborted && _discModerationQueueRequest === controller &&
+    list.isConnected && user === _discAuthUser() && isCurrent();
+  const button = list.querySelector("[data-action=loadMoreDiscModeration]");
+  if (button) button.disabled = true;
+  if (!append) list.innerHTML = '<p class="disc-loading" role="status">Checking messages for review…</p>';
+  const params = new URLSearchParams();
+  if (postId) params.set("postId", postId);
+  if (append) params.set("cursor", _discModerationCursor);
+  try {
+    const res = await fetch(`/api/moderation/queue?${params}`, { signal: controller.signal });
+    const data = await res.json();
+    if (!current()) return false;
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not load moderation.");
+    _discSetModerationCount(Number(data.count) || 0);
+    _discModerationCursor = data.nextCursor || null;
+    const existing = new Set([...list.querySelectorAll(".disc-mod-item")].map((row) => row.dataset.postId));
+    const html = (data.posts || []).filter((post) => !append || !existing.has(post.id)).map(_discModerationCardHtml).join("");
+    if (append) {
+      button?.remove();
+      list.insertAdjacentHTML("beforeend", html);
+    } else {
+      list.innerHTML = html || `<p class="disc-empty" role="status">${postId ? "This moderation item is unavailable." : "No messages need review."}</p>`;
+    }
+    if (_discModerationCursor) list.insertAdjacentHTML("beforeend",
+      '<button type="button" class="btn btn-sm" data-action="loadMoreDiscModeration">Load more</button>');
+    if (postId && html) list.querySelector(".disc-mod-item")?.focus({ preventScroll: true });
+    return !postId || Boolean(html);
+  } catch (err) {
+    if (current()) {
+      if (append) showToast(err.message || "Could not load more items.", { type: "error" });
+      else list.innerHTML = `<p class="disc-error" role="alert">${escapeHtml(err.message || "Could not load moderation.")}</p>
+        <button type="button" class="btn btn-sm" data-action="retryDiscModeration" data-arg="${escapeAttr(postId)}">Try again</button>`;
+    }
+    return false;
+  } finally {
+    if (_discModerationQueueRequest === controller) {
+      _discModerationQueueRequest = null;
+      if (!isCurrent()) closeDiscModerationQueue({ returnFocus: false });
+    }
+    if (button?.isConnected) button.disabled = false;
+  }
+}
+
+function loadMoreDiscModeration() {
+  return _discLoadModerationPage({ append: true });
+}
+
+function retryDiscModeration(postId) {
+  return _discLoadModerationPage({ postId });
+}
+
+window.addEventListener("bc-auth-context-changed", () => {
+  _discModerationBusy.clear();
+  _discModerationCountRequest?.abort();
+  _discModerationCountRequest = null;
+  closeDiscModerationQueue({ returnFocus: false });
+});
 
 async function approveDiscPost(postId) {
   await _discModerationAction(postId, "approve", "Approved by coach");
 }
 
 async function rejectDiscPost(postId) {
-  const reason = await showPrompt("Reason for rejection (optional):", "", { title: "Reject Post", icon: "🗑" });
+  const reason = await showPrompt("Reason for keeping this post hidden (optional)", "", { title: "Keep post hidden", icon: "🛡️" });
   if (reason === null) return; // cancelled
   await _discModerationAction(postId, "reject", reason || "Rejected by coach");
 }
 
 async function editApproveDiscPost(postId) {
   // Find the post body in the current queue DOM
-  const item = document.querySelector(`.disc-mod-item[data-post-id="${postId}"]`);
+  const item = _discModerationRow(postId);
   const currentBody = item ? (item.querySelector(".disc-mod-body")?.textContent || "") : "";
   const editedBody = await showPrompt("Edit the post before approving:", currentBody, { title: "Edit & Approve", icon: "✏️", placeholder: "Revised post content…" });
   if (editedBody === null) return; // cancelled
@@ -1650,13 +1867,13 @@ async function editApproveDiscPost(postId) {
 }
 
 async function warnDiscPost(postId) {
-  const reason = await showPrompt("Warning reason (visible in moderation log):", "", { title: "Warn Author", icon: "⚠️", placeholder: "e.g. Language did not meet team standards" });
+  const reason = await showPrompt("Record the reason for the warning. The post stays in review.", "", { title: "Log warning", icon: "⚠️", placeholder: "e.g. Language did not meet team standards" });
   if (reason === null) return; // cancelled
   await _discModerationAction(postId, "warn", reason || "Warning issued by coach");
 }
 
 async function muteDiscPost(postId) {
-  const daysStr = await showPrompt("Mute author for how many days? (1–30):", "1", { title: "Mute Author", icon: "🔇" });
+  const daysStr = await showPrompt("Choose 1–30 days to mute this author. The post stays in review.", "1", { title: "Mute author", icon: "🔇" });
   if (daysStr === null) return; // cancelled
   const days = parseInt(daysStr, 10);
   if (!days || days < 1 || days > 30) { showToast("Enter a number between 1 and 30.", { duration: 2500, type: "error" }); return; }
@@ -1664,22 +1881,10 @@ async function muteDiscPost(postId) {
   await _discModerationAction(postId, "mute", reason, { muteDays: days });
 }
 
-async function lockDiscThreadFromQueue(arg) {
-  const [postId, playIdEncoded] = String(arg || "").split("::");
-  const playId = decodeURIComponent(playIdEncoded || "");
-  if (!playId) { showToast("No play ID to lock.", { duration: 2500, type: "error" }); return; }
-  const confirmed = await showConfirm(`Lock this thread? Players will no longer be able to reply.`, { title: "Lock Thread", icon: "🔒", confirmText: "Lock", danger: false });
+async function lockDiscThreadFromQueue(postId) {
+  const confirmed = await showConfirm("Lock this thread to new player replies?", { title: "Lock thread", icon: "🔒", confirmText: "Lock thread" });
   if (!confirmed) return;
-  try {
-    const res = await fetch(`/api/threads/${encodeURIComponent(playId)}/manage`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "lock" }),
-    });
-    const data = await res.json();
-    if (!data.ok) { showToast(data.error || "Failed to lock thread.", { duration: 3000, type: "error" }); return; }
-    // Also log moderation action on the flagged post
-    await _discModerationAction(postId, "lock_thread", "Thread locked from moderation queue");
-    showToast("Thread locked.", { duration: 2500, type: "success" });
-  } catch (_) { showToast("Network error.", { duration: 2500, type: "error" }); }
+  await _discModerationAction(postId, "lock_thread", "Thread locked from moderation queue");
 }
 
 async function accountReviewDiscPost(postId) {
@@ -1689,6 +1894,7 @@ async function accountReviewDiscPost(postId) {
 }
 
 async function openDiscModerationSettings() {
+  if (!canModerateDiscussions()) return;
   try {
     const [termsRes, statsRes] = await Promise.all([
       fetch("/api/moderation/terms"),
@@ -1696,6 +1902,7 @@ async function openDiscModerationSettings() {
     ]);
     const termsData = await termsRes.json();
     const statsData = await statsRes.json();
+    if (!termsRes.ok || !statsRes.ok) throw new Error(termsData.error || statsData.error || "Moderation settings are unavailable.");
     const terms = termsData.terms || [];
     const stats = statsData.stats || {};
 
@@ -1738,6 +1945,7 @@ async function openDiscModerationSettings() {
 }
 
 async function addCustomModTerm() {
+  if (!canModerateDiscussions()) return;
   const term = document.getElementById("discModTermInput")?.value?.trim();
   const type = document.getElementById("discModTermType")?.value || "allowlist";
   if (!term) { showToast("Enter a term.", { duration: 2000, type: "error" }); return; }
@@ -1754,14 +1962,35 @@ async function addCustomModTerm() {
 }
 
 async function deleteCustomModTerm(termId) {
+  if (!canModerateDiscussions()) return;
   try {
-    await fetch(`/api/moderation/terms?id=${encodeURIComponent(termId)}`, { method: "DELETE" });
+    const res = await fetch(`/api/moderation/terms?id=${encodeURIComponent(termId)}`, { method: "DELETE" });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not remove the term.");
     showToast("Term removed.", { duration: 2000, type: "success" });
     openDiscModerationSettings(); // refresh
-  } catch (_) { showToast("Network error.", { duration: 2500, type: "error" }); }
+  } catch (err) { showToast(err.message || "Network error.", { duration: 2500, type: "error" }); }
+}
+
+function _discModerationRow(postId) {
+  return document.querySelector(`#discModerationOverlay [data-post-id="${CSS.escape(String(postId))}"]`);
 }
 
 async function _discModerationAction(postId, action, reason, extras = {}) {
+  if (!canModerateDiscussions() || _discModerationBusy.has(postId)) return false;
+  const user = _discAuthUser();
+  const row = _discModerationRow(postId);
+  const controls = [...(row?.querySelectorAll("button:not(:disabled)") || [])];
+  const receipt = row?.querySelector(".disc-mod-receipt");
+  const showReceipt = (message, isError = false) => {
+    if (!receipt?.isConnected) return;
+    receipt.hidden = false;
+    receipt.classList.toggle("disc-error", isError);
+    receipt.textContent = message;
+  };
+  _discModerationBusy.add(postId);
+  controls.forEach((button) => { button.disabled = true; });
+  showReceipt("Updating…");
   try {
     const res = await fetch(`/api/moderation/${encodeURIComponent(postId)}`, {
       method: "POST",
@@ -1769,25 +1998,46 @@ async function _discModerationAction(postId, action, reason, extras = {}) {
       body: JSON.stringify({ action, reason, ...extras }),
     });
     const data = await res.json();
-    if (!data.ok) { showToast(data.error || "Action failed.", { duration: 3000, type: "error" }); return; }
-
-    // Remove from queue UI if modal is still open
-    document.querySelector(`.disc-mod-item[data-post-id="${postId}"]`)?.remove();
-
-    // If approved, refresh the discussion to show the post
-    if (action === "approve" && _discLastPlayId) {
-      _discInvalidateThreadCache(_discLastPlayId);
-      const bodyEl = _discCurrentBodyForPlay(_discLastPlayId);
-      if (bodyEl) {
-        bodyEl.innerHTML = `<p class="disc-loading">Refreshing…</p>`;
-        await _discLoadBody(_discLastPlayId, _discLastPlaySig, bodyEl);
+    if (user !== _discAuthUser()) return false;
+    if (!res.ok || !data.ok) throw new Error(data.error || "Could not update the post.");
+    const outcome = {
+      approve: "Post published.", edit_approve: "Edited post published.", reject: "Post kept hidden.",
+      warn: "Warning logged.", mute: "Author muted.", lock_thread: "Thread locked.", account_review: "Account flagged.",
+    }[action] || "Post updated.";
+    showReceipt(data.reviewPending ? `${outcome} Post remains in review.` : outcome);
+    if (row?.isConnected) {
+      const status = row.querySelector(".disc-mod-status");
+      if (!data.reviewPending) {
+        status.textContent = data.newStatus === "approved" ? "Published" : "Reviewed · hidden";
+        row.querySelector(".disc-mod-actions")?.remove();
+        row.focus({ preventScroll: true });
+      } else if (data.threadLocked) {
+        const lock = row.querySelector("[data-action=lockDiscThreadFromQueue]");
+        if (lock) lock.textContent = "Thread locked";
       }
     }
-
-    showToast(action === "approve" ? "Post approved." : "Post rejected.", { duration: 2500, type: "success" });
-    await _discCheckModerationQueue();
-  } catch (_) {
-    showToast("Network error.", { duration: 2500, type: "error" });
+    if (row?.dataset.playId && (["approve", "edit_approve", "reject", "lock_thread"].includes(action))) {
+      _discInvalidateThreadCache(row.dataset.playId);
+      _discInvalidateThreadCache(encodeURIComponent(row.dataset.playId));
+      if (typeof _discRefreshVisibleThreads === "function") _discRefreshVisibleThreads();
+    }
+    if (!receipt?.isConnected) showToast(outcome, { type: "success" });
+    _discModerationCountRequest?.abort();
+    _discModerationCountRequest = null;
+    _discCheckModerationQueue();
+    return true;
+  } catch (err) {
+    if (user === _discAuthUser()) {
+      const message = err.message || "Could not update moderation.";
+      if (receipt?.isConnected) showReceipt(message, true);
+      else showToast(message, { type: "error" });
+    }
+    return false;
+  } finally {
+    if (user === _discAuthUser()) _discModerationBusy.delete(postId);
+    controls.forEach((button) => {
+      if (button.textContent !== "Thread locked") button.disabled = false;
+    });
   }
 }
 
@@ -1796,7 +2046,7 @@ async function _discModerationAction(postId, action, reason, extras = {}) {
 function startEditPost(postId, el) {
   if (_discEditState) _discCancelEdit();
 
-  const scopeRoot = _discResolveScope(el, playId);
+  const scopeRoot = _discResolveScope(el);
   const postEl = _discPostInScope(scopeRoot, postId);
   const bodyEl = postEl?.querySelector(".disc-post-body") || null;
   if (!bodyEl) return;
@@ -1910,38 +2160,46 @@ async function loadMoreDiscussion(arg, el) {
   const btn = (el instanceof Element) ? el : (arg instanceof Element ? arg : null);
   const playId = btn?.dataset?.playId;
   const cursor = btn?.dataset?.cursor;
-  if (!playId) return;
+  const scopeRoot = _discScopeRoot(btn);
+  const view = scopeRoot?._discView;
+  if (!playId || !cursor || !view || btn.disabled) return;
 
   btn.disabled = true;
   btn.textContent = "Loading\u2026";
 
   try {
-    const url = `/api/threads/${playId}?limit=25` + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : "");
+    const url = `/api/threads/${playId}?limit=25&before=${encodeURIComponent(cursor)}`;
     const res = await fetch(url);
     const data = await res.json();
+    if (!btn.isConnected || scopeRoot._discView !== view) return;
     if (!data.ok) throw new Error(data.error);
 
-    const scopeRoot = _discScopeRoot(btn);
     const list = _discPostsRoot(scopeRoot);
     if (list && data.posts.length) {
-      data.posts.forEach((p) => {
-        const wrap = document.createElement("div");
-        wrap.innerHTML = _discPostHtml(p, playId);
-        const node = wrap.firstElementChild;
-        if (node) list.appendChild(node);
-      });
+      const anchor = list.querySelector(":scope > .disc-post[data-post-id]");
+      const oldTop = anchor?.getBoundingClientRect().top;
+      for (const post of data.posts) _discMergePost(scopeRoot, list, post);
+      const active = scopeRoot.querySelector(".disc-filter-btn.active");
+      if (active && !active.dataset.arg.startsWith("all::")) {
+        setDiscFilter(active.dataset.arg, active);
+        const category = scopeRoot.querySelector(".disc-q-cat-btn.active");
+        if (category) setDiscQCategory(category.dataset.arg, category);
+      }
+      if (anchor) {
+        let scroller = list;
+        while (scroller.parentElement && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+        scroller.scrollTop += anchor.getBoundingClientRect().top - oldTop;
+      }
     }
 
-    if (data.hasMore && data.posts.length) {
-      btn.dataset.cursor = data.posts[data.posts.length - 1]?.id || cursor;
-      btn.disabled = false;
-      btn.textContent = "Load more…";
-    } else {
-      btn.remove();
-    }
+    view.loadedEarlier = true;
+    btn.dataset.cursor = data.beforeCursor || data.posts[0]?.id || "";
+    btn.hidden = !data.hasMore || !btn.dataset.cursor || btn.dataset.cursor === cursor;
+    btn.disabled = false;
+    btn.textContent = "Earlier messages";
   } catch (_) {
     btn.disabled = false;
-    btn.textContent = "Load more…";
+    btn.textContent = "Earlier messages";
     showToast("Failed to load more.", { duration: 2500, type: "error" });
   }
 }
@@ -1954,7 +2212,7 @@ function retryDiscussion(arg, el) {
   const playSig = _discScopePlaySignature(bodyEl, _discLastPlaySig);
   if (!playId) return;
   if (bodyEl) {
-    bodyEl.innerHTML = `<p class="disc-loading">Loading…</p>`;
+    _discThreadNotice(bodyEl, "Loading messages…");
     const options = arg === "full" ? {} : _discFocusRequests.get(bodyEl);
     _discLoadBody(playId, playSig, bodyEl, options).then(() => {
       if (arg === "full" && document.activeElement === document.body) {
@@ -1967,85 +2225,70 @@ function retryDiscussion(arg, el) {
 
 // ── Reactions ─────────────────────────────────────────────────────────────────
 
-async function toggleDiscReaction(arg, el) {
+function toggleDiscReaction(arg, el) {
   const sep = String(arg || "").lastIndexOf("::");
   if (sep < 0) return;
   const postId = arg.slice(0, sep);
   const reactionKey = arg.slice(sep + 2);
-  if (!postId || !reactionKey) return;
-
+  if (!postId || !_REACTION_META[reactionKey]) return;
+  if (navigator.onLine === false) { showToast("Reconnect to react.", { type: "info" }); return; }
   const scopeRoot = _discResolveScope(el);
-  const postEl = _discPostInScope(scopeRoot, postId);
-
-  // ── Optimistic update ──────────────────────────────────────────────────────
-  const reactionsBar = postEl?.querySelector(".disc-reactions");
-  const snapHtml = reactionsBar?.outerHTML || null; // for rollback
-
-  if (reactionsBar) {
-    const chip = reactionsBar.querySelector(`[data-arg="${CSS.escape(postId + "::" + reactionKey)}"]`);
-    if (chip) {
-      const wasActive = chip.classList.contains("is-mine");
-      chip.classList.toggle("is-mine", !wasActive);
-      chip.setAttribute("aria-pressed", (!wasActive).toString());
-      const countEl = chip.querySelector(".disc-react-count");
-      if (countEl) {
-        const n = parseInt(countEl.textContent, 10) || 0;
-        const next = wasActive ? n - 1 : n + 1;
-        if (next <= 0) {
-          chip.remove(); // remove chip if count hits 0
-        } else {
-          countEl.textContent = next;
-        }
-      }
-    } else {
-      // New reaction — add chip immediately
-      const meta = _REACTION_META[reactionKey] || { emoji: "❓", label: reactionKey };
-      const tempChip = document.createElement("button");
-      tempChip.className = "disc-react-chip is-mine";
-      tempChip.dataset.action = "toggleDiscReaction";
-      tempChip.dataset.arg = `${postId}::${reactionKey}`;
-      tempChip.setAttribute("aria-pressed", "true");
-      tempChip.setAttribute("title", meta.label);
-      tempChip.innerHTML = `${meta.emoji} <span class="disc-react-count">1</span>`;
-      reactionsBar.insertBefore(tempChip, reactionsBar.lastElementChild);
-    }
+  const bar = _discPostInScope(scopeRoot, postId)?.querySelector(".disc-reactions");
+  if (!bar) return;
+  let intent = _discReactionIntents.get(postId);
+  if (!intent) {
+    const confirmed = JSON.parse(bar.dataset.discReactions || "[]");
+    intent = { confirmed, desired: confirmed.find((reaction) => reaction.mine)?.key || null, running: false };
+    _discReactionIntents.set(postId, intent);
   }
+  intent.desired = intent.desired === reactionKey ? null : reactionKey;
+  _discPaintReactionIntent(postId, intent);
+  if (!intent.running) void _discSyncReactionIntent(postId, intent);
+}
 
-  // Disable chips while in flight
-  reactionsBar?.querySelectorAll(".disc-react-chip").forEach((b) => { b.disabled = true; });
+function _discPaintReactionIntent(postId, intent) {
+  const next = intent.confirmed.map((reaction) => ({ ...reaction,
+    count: reaction.count - Number(reaction.mine), mine: false }));
+  if (intent.desired) {
+    const selected = next.find((reaction) => reaction.key === intent.desired);
+    if (selected) { selected.count += 1; selected.mine = true; }
+    else next.push({ key: intent.desired, count: 1, mine: true });
+  }
+  document.querySelectorAll("[data-disc-scope][data-disc-play-id]").forEach((bodyEl) => {
+    if (_discPostInScope(bodyEl, postId)) {
+      _discUpdateReactions(postId, next.filter((reaction) => reaction.count > 0), bodyEl);
+      _discInvalidateThreadCache(bodyEl.dataset.discPlayId);
+    }
+  });
+}
 
+async function _discSyncReactionIntent(postId, intent) {
+  intent.running = true;
   try {
-    const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/react`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reaction_key: reactionKey }),
-    });
-    const data = await res.json();
-    if (!data.ok) {
-      // Rollback optimistic update
-      if (snapHtml && reactionsBar) {
-        const tmp = document.createElement("div");
-        tmp.innerHTML = snapHtml;
-        reactionsBar.replaceWith(tmp.firstElementChild);
-      }
-      showToast(data.error || "Failed to react.", { duration: 2500, type: "error" });
-      return;
+    while (_discReactionIntents.get(postId) === intent) {
+      const confirmedKey = intent.confirmed.find((reaction) => reaction.mine)?.key || null;
+      const desiredKey = intent.desired;
+      if (confirmedKey === desiredKey) break;
+      const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/react`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reaction_key: desiredKey || confirmedKey, selected: Boolean(desiredKey) }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok || !Array.isArray(data.reactions)) throw new Error(data.error || "Couldn’t save reaction.");
+      if (_discReactionIntents.get(postId) !== intent) return;
+      intent.confirmed = data.reactions;
+      if (intent.desired === desiredKey) intent.desired = intent.confirmed.find((reaction) => reaction.mine)?.key || null;
+      _discPaintReactionIntent(postId, intent);
     }
-    _discUpdateReactions(postId, data.reactions, scopeRoot);
-    _discInvalidateThreadCache(scopeRoot?.dataset?.discPlayId || "");
-  } catch (_) {
-    // Rollback on network error
-    if (snapHtml) {
-      const currentBar = postEl?.querySelector(".disc-reactions");
-      if (currentBar) {
-        const tmp = document.createElement("div");
-        tmp.innerHTML = snapHtml;
-        currentBar.replaceWith(tmp.firstElementChild);
-      }
+  } catch (err) {
+    if (_discReactionIntents.get(postId) === intent) {
+      intent.desired = intent.confirmed.find((reaction) => reaction.mine)?.key || null;
+      _discPaintReactionIntent(postId, intent);
+      showToast(err.message || "Couldn’t save reaction. Tap it to retry.", { type: "error" });
     }
-    showToast("Network error.", { duration: 2500, type: "error" });
   } finally {
-    postEl?.querySelector(".disc-reactions")?.querySelectorAll(".disc-react-chip").forEach((b) => { b.disabled = false; });
+    if (_discReactionIntents.get(postId) === intent) _discReactionIntents.delete(postId);
   }
 }
 
@@ -2057,11 +2300,18 @@ function _discUpdateReactions(postId, reactions, scopeRoot = null) {
   if (!existing) return;
   const isQuestion = postEl.dataset.postType === "question";
   const isReply = postEl.classList.contains("disc-post--reply");
-  const excludeKey = (isQuestion && !isReply) ? "same_question" : null;
   const tmp = document.createElement("div");
-  tmp.innerHTML = _discReactionsHtml(postId, reactions, excludeKey);
+  tmp.innerHTML = _discReactionsHtml(postId, reactions, isQuestion, isReply);
   const newBar = tmp.firstElementChild;
-  if (newBar) existing.replaceWith(newBar);
+  if (newBar) {
+    const focused = existing.contains(document.activeElement) ? document.activeElement : null;
+    existing.replaceWith(newBar);
+    if (focused) {
+      const replacement = Array.from(newBar.querySelectorAll("button")).find((button) =>
+        button.dataset.action === focused.dataset.action && button.dataset.arg === focused.dataset.arg);
+      (replacement || newBar.querySelector('[data-action="openDiscReactionPicker"]'))?.focus({ preventScroll: true });
+    }
+  }
   // Also update the dedicated "same question" button if present
   if (isQuestion && !isReply) {
     const sameQBtn = postEl.querySelector(".disc-same-q-btn");
@@ -2235,18 +2485,16 @@ async function openDiscReactionBreakdown(postId, el) {
   const playId = scopeRoot?.dataset?.discPlayId || postEl?.closest("[data-play-id]")?.dataset?.playId || _discLastPlayId;
   const isStaff = _discIsStaff();
 
-  // Build fallback from DOM if fetch fails
+  // Keep visible counts available when the breakdown request fails.
   const buildFallbackHtml = () => {
-    const chips = Array.from(postEl?.querySelectorAll(".disc-react-chip") || []);
-    if (!chips.length) return `<p class="disc-empty">No reactions yet.</p>`;
+    const reactions = JSON.parse(postEl?.querySelector(".disc-reactions")?.dataset.discReactions || "[]");
+    if (!reactions.length) return `<p class="disc-empty">No reactions yet.</p>`;
     return `<div class="disc-breakdown">` +
-      chips.map((chip) => {
-        const key = (chip.dataset.arg || "").split("::")[1] || "";
+      reactions.map(({ key, count }) => {
         const meta = _REACTION_META[key] || { emoji: "❓", label: key };
-        const count = chip.querySelector(".disc-react-count")?.textContent || "0";
         return `<div class="disc-breakdown-row"><span class="disc-breakdown-emoji">${meta.emoji}</span>` +
           `<span class="disc-breakdown-label">${escapeHtml(meta.label)}</span>` +
-          `<span class="disc-breakdown-count">${escapeHtml(count)}</span></div>`;
+          `<span class="disc-breakdown-count">${Number(count) || 0}</span></div>`;
       }).join("") + `</div>`;
   };
 
@@ -2776,55 +3024,166 @@ document.addEventListener("DOMContentLoaded", () => {
   }, 250);
 });
 
+function _discSenderRow(bodyEl, id) {
+  return bodyEl?.querySelector(`[data-disc-client-post="${CSS.escape(String(id))}"]`) || null;
+}
+
+function _discRefreshVisibleThreads() {
+  if (!_discAuthUser() || navigator.onLine === false || document.visibilityState === "hidden") return;
+  document.querySelectorAll("[data-disc-scope][data-disc-play-id]").forEach((bodyEl) => {
+    if (!bodyEl._discView || !bodyEl.getClientRects().length || bodyEl.closest("[hidden], [inert], [aria-hidden='true']")) return;
+    _discLoadBody(bodyEl.dataset.discPlayId, bodyEl.dataset.discPlaySig, bodyEl, {
+      postId: bodyEl._discView.targetPostId, refresh: true,
+    });
+  });
+}
+
+window.addEventListener("online", _discRefreshVisibleThreads);
+document.addEventListener("visibilitychange", _discRefreshVisibleThreads);
+setInterval(() => {
+  _discRefreshVisibleThreads();
+  if (typeof _pportRefreshVisibleQuestions === "function") _pportRefreshVisibleQuestions();
+}, 5000);
+
+function _discAwaitingReview(job) {
+  return ["pending", "pending_review"].includes(job?.moderationStatus);
+}
+
+function _discOutgoingBelongs(job) {
+  const user = _discAuthUser();
+  return user && job?.teamId && job.teamId === user.teamId && job.owner === (user.d1UserId || user.username);
+}
+
+function _discSenderState(job) {
+  if (job.state === "saving") return "Saving…";
+  if (_discAwaitingReview(job)) return "Awaiting review · only you can see this here";
+  if (job.state === "waiting-sign-in") return "Sign in to send";
+  if (job.state === "failed") return "Couldn’t send";
+  if (navigator.onLine === false) return "Offline · will send when connected";
+  if (job.lastError) return "Waiting to retry";
+  return "Sending…";
+}
+
+function _discEnsureReplyList(bodyEl, rootId) {
+  const existing = _discRepliesInScope(bodyEl, rootId);
+  if (existing) return existing;
+  const slot = _discReplySlotInScope(bodyEl, rootId);
+  if (!slot) return null;
+  const list = document.createElement("div");
+  list.className = "disc-replies";
+  list.dataset.discReplies = rootId;
+  slot.before(list);
+  return list;
+}
+
+function _discPaintSenderRow(bodyEl, job) {
+  if (bodyEl.dataset.discPlayId !== job.playId || _discPostInScope(bodyEl, job.sentPostId || job.id)) return;
+  let row = _discSenderRow(bodyEl, job.id);
+  if (row?.querySelector("[data-outgoing-edit]")) return;
+  const list = _discPostsRoot(bodyEl);
+  if (!list) return;
+  const parent = _discPostInScope(bodyEl, job.parentPostId);
+  const rootId = job.rootPostId || parent?.closest(".disc-post:not(.disc-post--reply)")?.dataset.postId || job.parentPostId;
+  const branch = rootId ? _discEnsureReplyList(bodyEl, rootId) : null;
+  if (!row) {
+    row = document.createElement("article");
+    row.className = `disc-post disc-post--outgoing${job.parentPostId ? " disc-post--reply" : ""}`;
+    row.dataset.discClientPost = job.id;
+    row.dataset.outgoingId = job.id;
+    row.dataset.postType = job.postType || "comment";
+    row.innerHTML = `<div class="disc-post-content">
+      <div class="disc-post-meta"><strong>You${job.parentPostId ? " · Reply" : job.postType === "question" ? " · Question" : ""}</strong></div>
+      <p class="disc-post-body disc-outbox-message"></p>
+      <p class="disc-sender-state" data-disc-sender-state role="status"></p>
+      <div class="disc-outbox-controls" hidden></div>
+    </div>`;
+    list.querySelector(".disc-empty:not(.disc-filter-empty)")?.remove();
+    (branch || list).appendChild(row);
+  } else if (branch && row.parentElement !== branch) {
+    branch.appendChild(row);
+  }
+  row.querySelector(".disc-outbox-message").textContent = job.body || "";
+  const state = row.querySelector("[data-disc-sender-state]");
+  const statusText = _discSenderState(job);
+  if (state.textContent !== statusText) state.textContent = statusText;
+  row.dataset.deliveryState = job.state;
+  const controls = row.querySelector(".disc-outbox-controls");
+  const canRetry = !(Number(job.leaseUntil) > Date.now()) && (job.state === "failed" || job.state === "waiting-sign-in" ||
+    (job.state === "queued" && (job.lastError || navigator.onLine === false)));
+  if (!canRetry) {
+    controls.hidden = true;
+    controls.replaceChildren();
+  } else if (!controls.querySelector("button") || controls._discEditable !== Boolean(job.editable)) {
+    const id = escapeAttr(job.id);
+    controls._discEditable = Boolean(job.editable);
+    controls.hidden = false;
+    controls.innerHTML = `<button type="button" class="btn btn-sm" data-action="pportRetryOutgoing" data-arg="${id}">Retry</button>
+      ${job.editable ? `<button type="button" class="btn btn-sm" data-action="pportEditOutgoing" data-arg="${id}">Edit</button>` : ""}
+      <button type="button" class="btn btn-sm" data-action="pportDiscardOutgoing" data-arg="${id}">Discard</button>`;
+  }
+}
+
+function _discUpdateOutgoing(job, previousId = "") {
+  _discOutgoingRevision += 1;
+  const remove = previousId || (job?.state === "sent" && !_discAwaitingReview(job) ? job.id : "");
+  if (remove) _discOutgoing.delete(remove);
+  if (_discOutgoingBelongs(job) && (job.state !== "sent" || _discAwaitingReview(job))) _discOutgoing.set(job.id, job);
+  document.querySelectorAll("[data-disc-scope][data-disc-play-id]").forEach((bodyEl) => {
+    if (remove) _discSenderRow(bodyEl, remove)?.remove();
+    if (_discOutgoing.has(job?.id)) _discPaintSenderRow(bodyEl, job);
+  });
+}
+
 function _discRefreshOutgoing(bodyEl) {
-  const region = bodyEl.querySelector("[data-disc-outgoing]");
-  if (!region || typeof _pportFillOutgoing !== "function") return;
-  _pportFillOutgoing(region, { playId: bodyEl.dataset.discPlayId });
+  for (const job of _discOutgoing.values()) _discPaintSenderRow(bodyEl, job);
+  if (_discOutgoingLoad || !window.discussionOutbox?.list) return;
+  const revision = _discOutgoingRevision;
+  const user = _discAuthUser();
+  _discOutgoingLoad = window.discussionOutbox.list().then((jobs) => {
+    if (user !== _discAuthUser() || revision !== _discOutgoingRevision) return;
+    for (const job of jobs) _discUpdateOutgoing(job);
+  }).catch(() => {}).finally(() => { _discOutgoingLoad = null; });
 }
 
 function _discAppendDelivered(job, post) {
   if (!job?.playId || !post || post.moderationStatus !== "approved") return;
   _discInvalidateThreadCache(job.playId);
   document.querySelectorAll("[data-disc-scope][data-disc-play-id]").forEach((bodyEl) => {
-    if (bodyEl.dataset.discPlayId !== String(job.playId) || _discPostInScope(bodyEl, post.id)) return;
-    const region = bodyEl.querySelector("[data-disc-outgoing]");
-    const outgoing = Array.from(region?.querySelectorAll("[data-outgoing-id]") || [])
-      .find((item) => item.dataset.outgoingId === job.id);
-    if (outgoing) {
-      outgoing.remove();
-      if (!region.querySelector("[data-outgoing-id]")) region.hidden = true;
-    }
+    if (bodyEl.dataset.discPlayId !== String(job.playId)) return;
+    const outgoing = _discSenderRow(bodyEl, job.id);
+    if (_discPostInScope(bodyEl, post.id)) { outgoing?.remove(); return; }
     const parent = post.parentPostId || job.parentPostId;
-    let list = _discPostsRoot(bodyEl);
-    if (parent) {
-      const parentSlot = _discReplySlotInScope(bodyEl, parent);
-      if (!parentSlot) return;
-      list = _discRepliesInScope(bodyEl, parent);
-      if (!list) {
-        list = document.createElement("div");
-        list.className = "disc-replies";
-        list.dataset.discReplies = String(parent);
-        parentSlot.before(list);
-      }
-    }
+    const rootId = post.rootPostId || job.rootPostId || parent;
+    const list = parent ? _discEnsureReplyList(bodyEl, rootId) : _discPostsRoot(bodyEl);
     if (!list) return;
     list.querySelector(".disc-empty")?.remove();
-    list.insertAdjacentHTML("beforeend", _discPostHtml(post, job.playId, Boolean(parent)));
+    const markup = _discPostHtml(post, job.playId, Boolean(parent));
+    if (outgoing?.parentElement === list) outgoing.outerHTML = markup;
+    else {
+      outgoing?.remove();
+      list.insertAdjacentHTML("beforeend", markup);
+    }
     const countEl = _discCountInScope(bodyEl);
     if (countEl && !parent) {
       countEl.textContent = String(Math.max(0, parseInt(countEl.textContent || "0", 10) + 1));
     }
   });
+  _discOutgoing.delete(job.id);
 }
 
 document.addEventListener("discussion-outbox-delivered", (event) => {
   _discAppendDelivered(event.detail?.job, event.detail?.data?.post);
 });
-document.addEventListener("discussion-outbox-changed", () => {
-  document.querySelectorAll("[data-disc-scope][data-disc-play-id]").forEach(_discRefreshOutgoing);
+document.addEventListener("discussion-outbox-changed", ({ detail = {} }) => {
+  const { job, previousId } = detail;
+  if (job || previousId) _discUpdateOutgoing(job, previousId);
+  else document.querySelectorAll("[data-disc-scope][data-disc-play-id]").forEach(_discRefreshOutgoing);
 });
 window.addEventListener("bc-auth-context-changed", () => {
   _discThreadCache.clear();
+  _discReactionIntents.clear();
+  _discOutgoing.clear();
+  _discOutgoingRevision += 1;
   _discCurrentUserId = undefined;
   _discCloseAllReplyComposers();
   document.querySelectorAll("[data-disc-scope][data-disc-play-id]").forEach((bodyEl) => {

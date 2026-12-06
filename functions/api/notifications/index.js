@@ -3,7 +3,7 @@
  * POST /api/notifications/mark-all-read — mark all read
  */
 
-import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
+import { getSessionFromContext, authJson, withSecurityHeaders } from "../../_lib/auth.js";
 import {
   getNotifications, countUnread, markAllRead, ensureNotificationUser,
   formatNotification, NOTIFICATION_FILTERS, parseNotificationCursor,
@@ -12,7 +12,7 @@ import {
 export async function onRequestGet(context) {
   const { request, env } = context;
 
-  const session = await getSessionFromRequest(request, env);
+  const session = await getSessionFromContext(context);
   if (!session) return authJson({ ok: false, error: "Authentication required." }, { status: 401 });
   if (!env.DB) return authJson({ ok: false, error: "Database not configured." }, { status: 503 });
 
@@ -46,9 +46,9 @@ export async function onRequestGet(context) {
 }
 
 export async function onRequestPost(context) {
-  const { request, env } = context;
+  const { env } = context;
 
-  const session = await getSessionFromRequest(request, env);
+  const session = await getSessionFromContext(context);
   if (!session) return authJson({ ok: false, error: "Authentication required." }, { status: 401 });
   if (!env.DB) return authJson({ ok: false, error: "Database not configured." }, { status: 503 });
 

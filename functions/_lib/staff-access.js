@@ -101,3 +101,9 @@ export function canRespondInCoachInbox(session) {
 export function canManagedCoachWrite(session) {
   return hasCoachPermission(session, "feature:edit_workspace");
 }
+
+export function canModerateDiscussions(session) {
+  if (session?.role === "admin") return true;
+  return session?.role === "coach" && (!isManagedCoachSession(session) ||
+    (hasCoachPermission(session, "feature:comments") && canManagedCoachWrite(session)));
+}

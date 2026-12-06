@@ -6,17 +6,17 @@
  *   encodeURIComponent(`${personnel}::${formation}::${play}`)
  */
 
-import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
+import { getSessionFromContext, isLegacyStaticStaffEnabled, authJson, withSecurityHeaders } from "../../_lib/auth.js";
 import {
   getTeamId,
   getOrCreateThread,
   getThread,
   getThreadPosts,
   getAuthoredThreadPostReceipt,
+  getAuthoredThreadPostStates,
   getFocusedThreadPost,
   createPost,
   countThreadPosts,
-  getPostReplies,
   getRecentFlaggedCount,
   getRecentSevereCount,
   getPlayerMuteUntil,
@@ -33,7 +33,7 @@ import { publishDiscussionNotificationEvents } from "../../_lib/discussion-notif
 export async function onRequest(context) {
   const { request, env, params } = context;
 
-  const session = await getSessionFromRequest(request, env);
+  const session = await getSessionFromContext(context);
   if (!session) return authJson({ ok: false, error: "Authentication required." }, { status: 401 });
   if (!env.DB) return authJson({ ok: false, error: "Database not configured." }, { status: 503 });
 
@@ -49,53 +49,62 @@ export async function onRequest(context) {
   if (request.method === "GET") {
     const url = new URL(request.url);
     const afterId = url.searchParams.get("cursor") || null;
-    const limit = Math.min(parseInt(url.searchParams.get("limit") || "25", 10), 50);
+    const beforeId = url.searchParams.get("before") || null;
+    const limit = Math.max(1, Math.min(parseInt(url.searchParams.get("limit"), 10) || 25, 50));
     const targetId = url.searchParams.get("post")?.trim() || "";
     const userId = session.d1UserId || null;
+    const ownIds = url.searchParams.getAll("own").slice(0, 20);
 
     const thread = await getThread(env.DB, teamId, playId);
+    const noStore = { "Cache-Control": "private, no-store" };
+    if (!thread) return authJson({ ok: true, thread: null, posts: [], hasMore: false, beforeCursor: null }, { headers: noStore });
+
+    const ownStates = getAuthoredThreadPostStates(env.DB, thread.id, userId, ownIds);
     if (targetId) {
-      const post = thread ? await getFocusedThreadPost(env.DB, thread.id, targetId, userId) : null;
-      return authJson({
-        ok: true,
-        thread: thread ? await formatThread(env.DB, thread) : null,
-        posts: post ? [formatPost(post)] : [],
-        hasMore: false,
-      }, { headers: { "Cache-Control": "private, no-store" } });
+      const [post, total, ownPostStates] = await Promise.all([
+        getFocusedThreadPost(env.DB, thread.id, targetId, userId),
+        countThreadPosts(env.DB, thread.id),
+        ownStates,
+      ]);
+      return authJson({ ok: true, thread: formatThread(thread, total),
+        posts: post ? [formatPost(post)] : [], hasMore: false, beforeCursor: null, ownPostStates,
+      }, { headers: noStore });
     }
-    if (!thread) {
-      const emptyEtag = `"disc-empty-${encodeURIComponent(playId)}"`;
-      if (request.headers.get("If-None-Match") === emptyEtag) {
-        return withSecurityHeaders(new Response(null, {
-          status: 304,
-          headers: { "ETag": emptyEtag, "Cache-Control": "private, no-cache" },
-        }));
+
+    let headers = noStore;
+    let total;
+    if (!beforeId && !afterId && !ownIds.length) {
+      const stats = await env.DB.prepare(
+        `SELECT COALESCE(SUM(p.deleted_at IS NULL AND p.moderation_status = 'approved'), 0) AS total,
+                MAX(p.updated_at) AS post_updated_at, MAX(u.updated_at) AS author_updated_at
+         FROM discussion_posts p JOIN users u ON u.id = p.author_id WHERE p.thread_id = ?`,
+      ).bind(thread.id).first();
+      total = Number(stats?.total || 0);
+      const updated = Math.max(thread.updated_at || 0, stats?.post_updated_at || 0, stats?.author_updated_at || 0);
+      // Timestamps have one-second precision. Skip validators on a fresh write
+      // so a second mutation in that second cannot hide behind a cached page.
+      if (updated < Math.floor(Date.now() / 1000)) {
+        const etag = `"disc-latest-${thread.id}-${encodeURIComponent(userId || "staff")}-${limit}-${updated}-${total}"`;
+        headers = { "ETag": etag, "Cache-Control": "private, no-cache" };
+        if (request.headers.get("If-None-Match") === etag) {
+          return withSecurityHeaders(new Response(null, { status: 304, headers }));
+        }
       }
-      return authJson({ ok: true, thread: null, posts: [], hasMore: false }, {
-        headers: { "ETag": emptyEtag, "Cache-Control": "private, no-cache" },
-      });
     }
 
-    const { posts, hasMore } = await getThreadPosts(env.DB, thread.id, { limit, afterId, userId });
-    const threadDetails = await formatThread(env.DB, thread);
-    const revision = await env.DB.prepare(
-      `SELECT COALESCE(MAX(updated_at), 0) AS post_updated_at
-       FROM discussion_posts WHERE thread_id = ?`,
-    ).bind(thread.id).first();
-    const etag = `"disc-${thread.id}-${thread.updated_at || 0}-${revision?.post_updated_at || 0}-${threadDetails.total}"`;
-    if (request.headers.get("If-None-Match") === etag) {
-      return withSecurityHeaders(new Response(null, {
-        status: 304,
-        headers: { "ETag": etag, "Cache-Control": "private, no-cache" },
-      }));
-    }
-
+    const [{ posts, hasMore, beforeCursor }, postCount, ownPostStates] = await Promise.all([
+      getThreadPosts(env.DB, thread.id, { limit, beforeId, afterId, userId }),
+      total ?? countThreadPosts(env.DB, thread.id),
+      ownStates,
+    ]);
     return authJson({
-        ok: true,
-        thread: threadDetails,
-        posts: posts.map(formatPost),
-        hasMore,
-      }, { headers: { "ETag": etag, "Cache-Control": "private, no-cache" } });
+      ok: true,
+      thread: formatThread(thread, postCount),
+      posts: posts.map(formatPost),
+      hasMore,
+      beforeCursor,
+      ownPostStates,
+    }, { headers });
   }
 
   // ── POST — create post ────────────────────────────────────────────────────
@@ -212,7 +221,7 @@ export async function onRequest(context) {
     // ── Notify coaches on repeated severe violations (fire-and-forget) ────
     const isIdempotentRetry = result._idempotent === true;
     if (!isIdempotentRetry && result._moderation?.outcome === "block") {
-      const escalation = _notifyCoachesOnRepeatedViolation(env.DB, authorId, teamId, session, result.id)
+      const escalation = _notifyCoachesOnRepeatedViolation(env, authorId, teamId, result.id)
         .catch((error) => console.warn("[discussion] moderation escalation failed", error));
       if (typeof context.waitUntil === "function") context.waitUntil(escalation);
       else await escalation;
@@ -226,7 +235,11 @@ export async function onRequest(context) {
 
 async function discussionPostResponse(context, result) {
   // Retry pending fan-out without duplicating alerts for a confirmed post.
-  if (result.moderation_status === "approved") await publishDiscussionNotificationEvents(context, result.id);
+  if (result.moderation_status === "approved") {
+    const dispatch = publishDiscussionNotificationEvents({ env: context.env }, result.id);
+    if (typeof context.waitUntil === "function") context.waitUntil(dispatch);
+    else await dispatch;
+  }
   return withSecurityHeaders(authJson({
     ok: true,
     post: formatPost(result),
@@ -275,14 +288,14 @@ async function validateUploadedAttachment(env, teamId, attachmentMeta) {
   };
 }
 
-async function formatThread(db, thread) {
+function formatThread(thread, total) {
   return {
     id: thread.id,
     enabled: !!thread.enabled,
     locked: !!thread.locked,
     commentsEnabled: !!thread.comments_enabled,
     questionsEnabled: !!thread.questions_enabled,
-    total: await countThreadPosts(db, thread.id),
+    total,
   };
 }
 
@@ -335,22 +348,20 @@ async function resolveAuthorId(db, session, teamId) {
  * coaches so they are aware of repeated severe violations.
  * Only notifies on the 3rd violation (not on every subsequent one) to avoid spam.
  */
-async function _notifyCoachesOnRepeatedViolation(db, authorId, teamId, session, postId) {
+async function _notifyCoachesOnRepeatedViolation(env, authorId, teamId, postId) {
+  const db = env.DB;
   try {
     const severeCount = await getRecentSevereCount(db, authorId, 86400);
     if (severeCount !== 3) return; // only notify at exactly 3 (not on every subsequent block)
 
-    const authorRow = await db.prepare("SELECT display_name FROM users WHERE id = ? LIMIT 1").bind(authorId).first();
-    const authorName = authorRow?.display_name || "A player";
-
-    const coachIds = await getActiveCoachIds(db, teamId);
+    const coachIds = await getActiveCoachIds(db, teamId, { legacyStaffEnabled: isLegacyStaticStaffEnabled(env) });
     for (const coachId of coachIds) {
       await createNotification(db, {
         userId: coachId,
         type: "moderation_alert",
         title: "Repeated policy violations detected",
-        body: `${authorName} has had 3 posts auto-blocked in the last 24 hours. Consider reviewing their account.`,
-        deepLink: null,
+        body: "Review the most recent blocked message in the moderation queue.",
+        deepLink: `moderation:${encodeURIComponent(postId)}`,
       });
     }
   } catch (_) { /* fire-and-forget, never surface errors */ }

@@ -44,7 +44,7 @@ assert.match(
 assert.match(postsRoute, /deletePost\(env\.DB, teamId, postId, session\)/, "post delete passes team scope");
 assert.match(postsRoute, /editPost\(env\.DB, teamId, postId, body\.body, session\)/, "post edit passes team scope");
 assert.match(postsRoute, /setQuestionState\(env\.DB, teamId, postId, newState, session\)/, "question state passes team scope");
-assert.match(reactionsRoute, /toggleReaction\(env\.DB, teamId, postId, userId, reactionKey\)/, "reactions pass team scope");
+assert.match(reactionsRoute, /toggleReaction\(env\.DB, teamId, postId, userId, reactionKey, selected\)/, "reactions pass team scope");
 assert.match(repliesRoute, /getPostReplies\(env\.DB, teamId, playId, rootPostId/, "reply route passes team and play scope");
 assert.match(moderationRoute, /moderatePostAction\(env\.DB, teamId, postId/, "moderation passes team scope");
 assert.doesNotMatch(likesRoute, /\|\| "default"/, "likes cannot fall back to a shared default team");

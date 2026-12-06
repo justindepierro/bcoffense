@@ -18,6 +18,7 @@
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
 import { getTeamId } from "../../_lib/d1-threads.js";
+import { canModerateDiscussions } from "../../_lib/staff-access.js";
 
 /** Normalize a term for storage (same basic pipeline as moderation.js normalize). */
 function normalizeTerm(term) {
@@ -40,8 +41,8 @@ export async function onRequest(context) {
 
   const session = await getSessionFromRequest(request, env);
   if (!session) return authJson({ ok: false, error: "Authentication required." }, { status: 401 });
-  if (session.role !== "coach" && session.role !== "admin") {
-    return authJson({ ok: false, error: "Coach access required." }, { status: 403 });
+  if (!canModerateDiscussions(session)) {
+    return authJson({ ok: false, error: "Moderation access required." }, { status: 403 });
   }
   if (!env.DB) return authJson({ ok: false, error: "Database not configured." }, { status: 503 });
 

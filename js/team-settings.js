@@ -3,7 +3,9 @@ let teamDepthDragState = null;
 let teamSettingsViewState = null;
 let teamPortalMotdEditVersion = 0;
 const teamPortalMotdDrafts = new Map();
-let teamAnnouncementInFlight = false;
+let teamAnnouncementView = null;
+const teamAnnouncementDrafts = new Map();
+const teamAnnouncementSends = new Set();
 const teamRosterBrowseState = { query: "", filter: "all", editingPlayerId: "" };
 const TEAM_ROSTER_FILTERS = new Set([
   "all",
@@ -1938,33 +1940,219 @@ async function savePortalMotd(value) {
   return true;
 }
 
-async function sendPortalTeamAnnouncement() {
-  const owner = getPortalMotdDraftOwner();
+function canPublishTeamAnnouncement() {
   const user = getCurrentAuthUser();
-  const status = document.getElementById("portalTeamAnnouncementStatus");
-  const button = document.getElementById("portalTeamAnnouncementSend");
-  const body = document.getElementById("portalMotdInput")?.value.trim();
-  if (teamAnnouncementInFlight || !owner || !isActionAllowedForRole("sendPortalTeamAnnouncement")) return false;
+  return Boolean(user?.teamId && (user.d1UserId || user.username) &&
+    ["admin", "coach", "assistant", "assistant_coach"].includes(user.role) &&
+    (!user.managedCoach || user.permissions?.includes("feature:publish_team")));
+}
+
+function teamAnnouncementOwner() {
+  if (!canPublishTeamAnnouncement()) return "";
+  const user = getCurrentAuthUser();
+  return JSON.stringify([user.teamId, user.d1UserId || user.username, user.role]);
+}
+
+function getTeamAnnouncementDraft(owner) {
+  if (teamAnnouncementDrafts.has(owner)) return teamAnnouncementDrafts.get(owner);
+  let draft = { text: "", id: "" };
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(`bcoffense:announcement-draft:${owner}`) || "null");
+    const retry = !stored && JSON.parse(sessionStorage.getItem(`bcoffense:announcement-send:${owner}`) || "null");
+    if (stored) draft = stored;
+    else if (retry) draft = { text: retry.body, id: retry.id };
+  } catch (_) { /* This tab can still keep its draft in memory. */ }
+  teamAnnouncementDrafts.set(owner, draft);
+  return draft;
+}
+
+function saveTeamAnnouncementDraft(owner, draft) {
+  teamAnnouncementDrafts.set(owner, draft);
+  try {
+    const key = `bcoffense:announcement-draft:${owner}`;
+    if (draft.text) sessionStorage.setItem(key, JSON.stringify(draft));
+    else sessionStorage.removeItem(key);
+    sessionStorage.removeItem(`bcoffense:announcement-send:${owner}`);
+  } catch (_) { /* The in-memory draft remains available. */ }
+}
+
+function updateTeamAnnouncementDraft(value) {
+  const owner = teamAnnouncementOwner();
+  if (!owner || teamAnnouncementSends.has(owner)) return;
+  const draft = getTeamAnnouncementDraft(owner);
+  const text = String(value ?? "").slice(0, 2000);
+  const sameBody = text.trim() === draft.text.trim();
+  saveTeamAnnouncementDraft(owner, sameBody ? { ...draft, text } : { text, id: "" });
+  if (draft.id && !sameBody) renderTeamAnnouncementHistory();
+  const status = document.getElementById("teamAnnouncementStatus");
+  if (status) status.textContent = "";
+}
+
+function openTeamAnnouncementComposer() {
+  const owner = teamAnnouncementOwner();
+  const overlay = document.getElementById("teamAnnouncementOverlay");
+  if (!owner || !overlay) return false;
+  if (teamAnnouncementView?.owner !== owner) {
+    teamAnnouncementView = { owner, records: new Map(), nextCursor: null, request: null, timer: null };
+  }
+
+  overlay.hidden = false;
+  overlay.removeAttribute("inert");
+  overlay.setAttribute("aria-hidden", "false");
+  overlay.classList.add("visible");
+  const input = document.getElementById("teamAnnouncementInput");
+  input.value = getTeamAnnouncementDraft(owner).text;
+  input.readOnly = teamAnnouncementSends.has(owner);
+  document.getElementById("teamAnnouncementSend").disabled = input.readOnly;
+  document.getElementById("teamAnnouncementStatus").textContent = input.readOnly ? "Sending announcement…" : "";
+  openLayer(overlay, {
+    id: overlay.id,
+    exclusive: false,
+    safeArea: true,
+    initialFocus: ".team-announcement-close",
+    scrollElement: document.getElementById("teamAnnouncementBody"),
+    onEscape: closeTeamAnnouncementComposer,
+  });
+  renderTeamAnnouncementHistory();
+  void refreshTeamAnnouncementHistory();
+  return true;
+}
+
+function closeTeamAnnouncementComposer({ returnFocus = true } = {}) {
+  const overlay = document.getElementById("teamAnnouncementOverlay");
+  if (!overlay || overlay.hidden) return;
+  if (teamAnnouncementView) {
+    teamAnnouncementView.request?.abort();
+    teamAnnouncementView.request = null;
+    clearTimeout(teamAnnouncementView.timer);
+  }
+  closeLayer(overlay, { returnFocus });
+  overlay.classList.remove("visible");
+  overlay.setAttribute("aria-hidden", "true");
+  overlay.setAttribute("inert", "");
+  overlay.hidden = true;
+  document.getElementById("teamAnnouncementInput").value = "";
+  document.getElementById("teamAnnouncementHistoryList").replaceChildren();
+}
+
+function renderTeamAnnouncementHistory() {
+  const view = teamAnnouncementView;
+  if (!view || view.owner !== teamAnnouncementOwner() || document.getElementById("teamAnnouncementOverlay").hidden) return;
+  const records = [...view.records.values()];
+  const draft = getTeamAnnouncementDraft(view.owner);
+  if (draft.id && !view.records.has(draft.id)) {
+    records.push({ id: draft.id, body: draft.text, createdAt: draft.createdAt || Date.now() / 1000, local: true });
+  }
+  records.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+  document.getElementById("teamAnnouncementHistoryList").innerHTML = records.map((record) => {
+    const date = new Date(record.createdAt * 1000).toLocaleString([], {
+      month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+    });
+    const delivery = record.local
+      ? (teamAnnouncementSends.has(view.owner) ? "Sending…" : "Send unconfirmed. Tap Send to players to retry.")
+      : (record.published ? "Published to Updates" : "Publishing to Updates");
+    return `<li><p>${escapeHtml(record.body)}</p><small>${escapeHtml(date)} · ${delivery}</small></li>`;
+  }).join("");
+  const more = document.getElementById("teamAnnouncementHistoryMore");
+  more.hidden = !view.nextCursor;
+  more.disabled = Boolean(view.request);
+}
+
+async function refreshTeamAnnouncementHistory({ append = false } = {}) {
+  const view = teamAnnouncementView;
+  if (!view || view.owner !== teamAnnouncementOwner() || view.request ||
+      document.getElementById("teamAnnouncementOverlay").hidden || (append && !view.nextCursor)) return false;
+
+  const request = new AbortController();
+  view.request = request;
+  clearTimeout(view.timer);
+  const timeout = setTimeout(() => request.abort(), 9000);
+  const current = () => teamAnnouncementView === view && view.owner === teamAnnouncementOwner() && view.request === request;
+  const status = document.getElementById("teamAnnouncementHistoryStatus");
+  const retry = document.getElementById("teamAnnouncementHistoryRetry");
+  retry.hidden = true;
+  if (!view.records.size) status.textContent = "Loading sent announcements…";
+  if (append) document.getElementById("teamAnnouncementHistoryMore").disabled = true;
+  try {
+    const params = new URLSearchParams({ history: "1" });
+    if (append) params.set("before", view.nextCursor);
+    const response = await fetch(`/api/announcements?${params}`, { cache: "no-store", signal: request.signal });
+    const data = await response.json();
+    if (!response.ok || !data.ok || !Array.isArray(data.announcements)) throw new Error("History unavailable");
+    if (!current()) return false;
+    for (const item of data.announcements) view.records.set(item.id, item);
+    const draft = getTeamAnnouncementDraft(view.owner);
+    if (draft.id && view.records.has(draft.id) && !teamAnnouncementSends.has(view.owner)) {
+      saveTeamAnnouncementDraft(view.owner, { id: "", text: "" });
+      document.getElementById("teamAnnouncementInput").value = "";
+      document.getElementById("teamAnnouncementStatus").textContent = "Announcement saved. Players will receive it in Updates.";
+    }
+    if (append || !view.loadedEarlier) view.nextCursor = data.nextCursor || null;
+    if (append) view.loadedEarlier = true;
+    status.textContent = view.records.size || getTeamAnnouncementDraft(view.owner).id ? "" : "No announcements yet.";
+    // A send may have finished while this history request was already in
+    // flight. Include the local receipt when deciding to check again.
+    const recent = [...view.records.values()].sort((a, b) => b.createdAt - a.createdAt).slice(0, 20);
+    if (recent.some((item) => !item.published)) {
+      view.timer = setTimeout(() => { void refreshTeamAnnouncementHistory(); }, 8000);
+    }
+    return true;
+  } catch (_) {
+    if (current()) {
+      view.retryAppend = append;
+      status.textContent = "Couldn’t load announcement history.";
+      retry.hidden = false;
+    }
+    return false;
+  } finally {
+    clearTimeout(timeout);
+    if (current()) {
+      view.request = null;
+      renderTeamAnnouncementHistory();
+    }
+  }
+}
+
+function loadMoreTeamAnnouncements() {
+  return refreshTeamAnnouncementHistory({ append: true });
+}
+
+function retryTeamAnnouncementHistory() {
+  return refreshTeamAnnouncementHistory({ append: Boolean(teamAnnouncementView?.retryAppend) });
+}
+
+async function sendTeamAnnouncement() {
+  const owner = teamAnnouncementOwner();
+  const user = getCurrentAuthUser();
+  const view = teamAnnouncementView;
+  if (!owner || view?.owner !== owner || teamAnnouncementSends.has(owner)) return false;
+  const status = document.getElementById("teamAnnouncementStatus");
+  const button = document.getElementById("teamAnnouncementSend");
+  const input = document.getElementById("teamAnnouncementInput");
+  const body = input.value.trim();
   if (!body || body.length > 2000) {
-    status.textContent = "Enter a note of 1 to 2,000 characters to send.";
+    status.textContent = "Enter an announcement of 1 to 2,000 characters.";
+    input.focus();
     return false;
   }
 
-  const retryKey = `bcoffense:announcement-send:${owner}`;
-  let pending;
-  try { pending = JSON.parse(sessionStorage.getItem(retryKey) || "null"); } catch (_) { /* Storage may be unavailable. */ }
-  let id = pending?.body === body ? pending.id : "";
+  const draft = getTeamAnnouncementDraft(owner);
+  let id = draft.text.trim() === body ? draft.id : "";
   let timeout;
-  teamAnnouncementInFlight = true;
+  teamAnnouncementSends.add(owner);
   button.disabled = true;
+  input.readOnly = true;
   try {
-    const confirmed = id || await showConfirm("Send this note to all active player accounts?", {
+    const confirmed = id || await showConfirm("Send this announcement to all active player accounts?", {
       title: "Send team announcement", confirmText: "Send announcement",
     });
-    if (!confirmed || getPortalMotdDraftOwner() !== owner) return false;
+    if (!confirmed || teamAnnouncementOwner() !== owner) return false;
     id = id || crypto.randomUUID();
-    try { sessionStorage.setItem(retryKey, JSON.stringify({ id, body })); } catch (_) { /* The current request can still send. */ }
+    saveTeamAnnouncementDraft(owner, { id, text: body, createdAt: draft.createdAt || Date.now() / 1000 });
     status.textContent = "Sending announcement…";
+    const historyStatus = document.getElementById("teamAnnouncementHistoryStatus");
+    if (historyStatus.textContent === "No announcements yet.") historyStatus.textContent = "";
+    renderTeamAnnouncementHistory();
     const controller = new AbortController();
     timeout = setTimeout(() => controller.abort(), 15000);
     const response = await fetch("/api/announcements", {
@@ -1974,19 +2162,34 @@ async function sendPortalTeamAnnouncement() {
       signal: controller.signal,
     });
     const result = await response.json().catch(() => null);
-    if (!response.ok || result?.ok !== true) throw new Error(result?.error || "Could not confirm the send. Tap Send team announcement to retry.");
-    try { sessionStorage.removeItem(retryKey); } catch (_) { /* The server has accepted this ID. */ }
-    if (getPortalMotdDraftOwner() === owner) status.textContent = "Announcement accepted. Players will receive it in Updates.";
+    if (!response.ok || result?.ok !== true || result.announcement?.id !== id) {
+      throw new Error(result?.error || "Couldn’t confirm the send. Tap Send to players to retry.");
+    }
+    saveTeamAnnouncementDraft(owner, { id: "", text: "" });
+    if (teamAnnouncementOwner() === owner && teamAnnouncementView === view) {
+      view.records.set(id, result.announcement);
+      input.value = "";
+      status.textContent = "Announcement saved. Players will receive it in Updates.";
+      renderTeamAnnouncementHistory();
+      if (!result.announcement.published && !document.getElementById("teamAnnouncementOverlay").hidden) {
+        clearTimeout(view.timer);
+        view.timer = setTimeout(() => { void refreshTeamAnnouncementHistory(); }, 1200);
+      }
+    }
     return true;
   } catch (error) {
-    if (getPortalMotdDraftOwner() === owner) {
-      status.textContent = error.name === "Error" ? error.message : "Could not confirm the send. Tap Send team announcement to retry.";
+    if (teamAnnouncementOwner() === owner && teamAnnouncementView === view) {
+      status.textContent = error.name === "Error" ? error.message : "Couldn’t confirm the send. Tap Send to players to retry.";
     }
     return false;
   } finally {
     clearTimeout(timeout);
-    teamAnnouncementInFlight = false;
-    button.disabled = false;
+    teamAnnouncementSends.delete(owner);
+    if (teamAnnouncementOwner() === owner) {
+      button.disabled = false;
+      input.readOnly = false;
+      renderTeamAnnouncementHistory();
+    }
   }
 }
 
@@ -2001,8 +2204,8 @@ function retryPortalMotdSave() {
 
 window.addEventListener("bc-auth-context-changed", () => {
   teamPortalMotdEditVersion += 1;
-  const announcementStatus = document.getElementById("portalTeamAnnouncementStatus");
-  if (announcementStatus) announcementStatus.textContent = "";
+  closeTeamAnnouncementComposer({ returnFocus: false });
+  teamAnnouncementView = null;
   const draft = getCurrentPortalMotdDraft();
   const input = document.getElementById("portalMotdInput");
   if (input) input.value = draft?.text ?? "";

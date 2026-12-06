@@ -3,7 +3,8 @@
  */
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
-import { getTeamId, getPendingPosts } from "../../_lib/d1-threads.js";
+import { getTeamId, getPendingPosts, countPendingModerationPosts } from "../../_lib/d1-threads.js";
+import { canModerateDiscussions } from "../../_lib/staff-access.js";
 
 /** Parse the moderation category from an auto-action reason string. */
 function parseModerationCategory(reason) {
@@ -19,14 +20,30 @@ export async function onRequest(context) {
 
   const session = await getSessionFromRequest(request, env);
   if (!session) return authJson({ ok: false, error: "Authentication required." }, { status: 401 });
-  if (session.role !== "coach" && session.role !== "admin") {
-    return authJson({ ok: false, error: "Coach access required." }, { status: 403 });
+  if (!canModerateDiscussions(session)) {
+    return authJson({ ok: false, error: "Moderation access required." }, { status: 403 });
   }
   if (!env.DB) return authJson({ ok: false, error: "Database not configured." }, { status: 503 });
 
   const teamId = await getTeamId(env.DB, session);
   if (!teamId) return authJson({ ok: false, error: "Team access is not configured for this account." }, { status: 503 });
-  const posts = await getPendingPosts(env.DB, teamId);
+  const url = new URL(request.url);
+  if (url.searchParams.get("summary") === "1") {
+    return withSecurityHeaders(authJson({ ok: true, count: await countPendingModerationPosts(env.DB, teamId) }));
+  }
+  const postId = url.searchParams.get("postId") || "";
+  const rawCursor = url.searchParams.get("cursor") || "";
+  const parsed = rawCursor.match(/^(\d{1,12})\.(.{1,128})$/u);
+  if (postId.length > 128 || (rawCursor && !parsed)) {
+    return authJson({ ok: false, error: "Invalid moderation queue position." }, { status: 422 });
+  }
+  const limit = 25;
+  const [rows, count] = await Promise.all([
+    getPendingPosts(env.DB, teamId, { postId, cursor: parsed ? { at: Number(parsed[1]), id: parsed[2] } : null, limit: limit + 1 }),
+    countPendingModerationPosts(env.DB, teamId),
+  ]);
+  const posts = rows.slice(0, limit);
+  const last = posts.at(-1);
 
   return withSecurityHeaders(authJson({
     ok: true,
@@ -43,7 +60,11 @@ export async function onRequest(context) {
       modAction: p.mod_action,
       modReason: p.mod_reason,
       playId: p.play_id,
+      playSignature: p.play_signature,
+      reviewPending: Boolean(p.review_pending),
+      threadLocked: Boolean(p.thread_locked),
     })),
-    count: posts.length,
+    count,
+    nextCursor: rows.length > limit && last ? `${last.created_at}.${last.id}` : null,
   }));
 }

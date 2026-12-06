@@ -3,6 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createSessionCookie } from "../functions/_lib/auth.js";
+import { getActiveCoachIds } from "../functions/_lib/d1-threads.js";
 import { onRequest as getThread } from "../functions/api/threads/[playId].js";
 import { onRequest as getReplies } from "../functions/api/threads/[playId]/replies.js";
 
@@ -43,16 +44,45 @@ test("a focused thread request opens an approved post independently of regular p
     addPost("deleted", { parent: "post-26", deleted: 101 });
     addPost("other-play", { thread: "second-thread-a" });
     addPost("other-team", { thread: "thread-b", author: "other-player" });
+    const ownHeld = crypto.randomUUID();
+    const ownRemoved = crypto.randomUUID();
+    const otherHeld = crypto.randomUUID();
+    addPost(ownHeld, { author: "player", status: "pending_review" });
+    addPost(ownRemoved, { author: "player", deleted: 101 });
+    addPost(otherHeld, { status: "pending_review" });
+    sqlite.exec("UPDATE users SET updated_at = 100; UPDATE play_threads SET updated_at = 100");
 
+    const queries = [];
+    let unblockDispatch;
+    const dispatchGate = new Promise((resolve) => { unblockDispatch = resolve; });
     const env = {
       AUTH_SESSION_SECRET: "local-discussion-focus-test-signing-key",
       DB: {
         prepare(sql) {
+          queries.push(sql);
           const statement = sqlite.prepare(sql);
-          return { bind: (...bindings) => ({
-            first: async () => statement.get(...bindings) ?? null,
-            all: async () => ({ results: statement.all(...bindings) }),
-          }) };
+          return { bind: (...bindings) => {
+            const run = () => ({ meta: { changes: Number(statement.run(...bindings).changes) } });
+            return {
+              first: async () => statement.get(...bindings) ?? null,
+              all: async () => {
+                if (sql.includes("SELECT event_key FROM discussion_notification_events")) await dispatchGate;
+                return { results: statement.all(...bindings) };
+              },
+              run,
+            };
+          } };
+        },
+        async batch(statements) {
+          sqlite.exec("BEGIN");
+          try {
+            const results = statements.map((statement) => statement.run());
+            sqlite.exec("COMMIT");
+            return results;
+          } catch (error) {
+            sqlite.exec("ROLLBACK");
+            throw error;
+          }
         },
       },
     };
@@ -84,6 +114,31 @@ test("a focused thread request opens an approved post independently of regular p
     const first = await read("");
     assert.equal(first.data.hasMore, true);
     assert.equal(first.data.posts.length, 25);
+    assert.equal(first.data.posts[0].id, "post-02");
+    assert.equal(first.data.posts.at(-1).id, "post-26");
+    assert.equal(first.data.beforeCursor, "post-02");
+    const earlier = await read(`?before=${first.data.beforeCursor}`);
+    assert.deepEqual(earlier.data.posts.map((post) => post.id), ["post-01"]);
+    assert.equal(earlier.data.beforeCursor, null);
+    assert.equal(earlier.data.hasMore, false);
+    assert.deepEqual((await read("?before=other-team")).data.posts, []);
+
+    queries.length = 0;
+    const conditional = await getThread({
+      request: new Request("https://bcoffense.example.test/api/threads/play-a", {
+        headers: { Cookie: cookie.split(";")[0], "If-None-Match": first.headers.get("ETag") },
+      }), env, params: { playId: "play-a" },
+    });
+    assert.equal(conditional.status, 304);
+    assert.ok(queries.every((query) => !query.includes("JOIN users u ON u.id = p.author_id") || query.includes("SUM(p.deleted_at")),
+      "unchanged conditional GET does not hydrate page posts");
+    const ownStates = await read(`?own=${ownHeld}&own=${ownRemoved}&own=${otherHeld}`);
+    assert.deepEqual(ownStates.data.ownPostStates.sort((a, b) => a.id.localeCompare(b.id)), [
+      { id: ownHeld, moderationStatus: "pending_review" },
+      { id: ownRemoved, moderationStatus: "removed" },
+    ].sort((a, b) => a.id.localeCompare(b.id)));
+    assert.ok(ownStates.data.posts.every((post) => ![ownHeld, ownRemoved, otherHeld].includes(post.id)));
+
     const second = await read("?cursor=post-25");
     assert.deepEqual(second.data.posts.map((post) => post.id), ["post-26"]);
     const initialReplies = second.data.posts[0].replies.map((post) => post.id);
@@ -93,6 +148,7 @@ test("a focused thread request opens an approved post independently of regular p
     const expandedReplies = expanded.data.replies.map((post) => post.id);
     assert.equal(expandedReplies.at(-1), "reply-z-nested");
     assert.ok(expandedReplies.every((id) => !initialReplies.includes(id)));
+    assert.ok(expandedReplies.every((id) => !id.startsWith("held")), "expanded replies preserve moderation across the full ancestry");
 
     const focused = await read("?post=reply-z-nested", getThread, { "If-None-Match": first.headers.get("ETag") });
     assert.equal(focused.headers.get("Cache-Control"), "private, no-store");
@@ -103,6 +159,23 @@ test("a focused thread request opens an approved post independently of regular p
     for (const hidden of ["missing", "held", "held-child", "held-grandchild", "deleted", "other-play", "other-team"]) {
       assert.deepEqual((await read(`?post=${hidden}`)).data.posts, [], hidden);
     }
+
+    const sentId = crypto.randomUUID();
+    const dispatchWork = [];
+    const sent = await getThread({
+      request: new Request("https://bcoffense.example.test/api/threads/play-a", {
+        method: "POST", headers: { Cookie: cookie.split(";")[0], "Content-Type": "application/json" },
+        body: JSON.stringify({ body: "What is the timing on this play?", client_post_id: sentId }),
+      }), env, params: { playId: "play-a" }, waitUntil(work) { dispatchWork.push(work); },
+    });
+    assert.equal(sent.status, 200);
+    assert.equal((await sent.json()).post.id, sentId);
+    assert.equal(dispatchWork.length, 1);
+    const marker = sqlite.prepare("SELECT processed_at FROM discussion_notification_events WHERE post_id = ?");
+    assert.equal(marker.get(sentId).processed_at, null, "the sender gets its receipt while fan-out is paused");
+    unblockDispatch();
+    await Promise.all(dispatchWork);
+    assert.equal(typeof marker.get(sentId).processed_at, "number");
 
     const previousMessage = crypto.randomUUID();
     const removedMessage = crypto.randomUUID();
@@ -141,6 +214,23 @@ test("a focused thread request opens an approved post independently of regular p
       assert.equal(rejected.data.error, "This thread is locked.");
       assert.equal(rejected.data.post, undefined);
     }
+
+    sqlite.exec(`INSERT INTO users (id, email, display_name, role, team_id, status) VALUES
+      ('admin', 'admin@example.test', 'Admin', 'admin', 'team-a', 'active'),
+      ('legacy', 'coach@bcoffense.internal', 'Coach', 'coach', 'team-a', 'active'),
+      ('moderator', 'moderator@example.test', 'Moderator', 'coach', 'team-a', 'active'),
+      ('reader', 'reader@example.test', 'Reader', 'coach', 'team-a', 'active'),
+      ('assistant', 'assistant@example.test', 'Assistant', 'assistant_coach', 'team-a', 'active'),
+      ('former', 'former@example.test', 'Former', 'admin', 'team-b', 'active'),
+      ('disabled', 'disabled@example.test', 'Disabled', 'admin', 'team-a', 'disabled');
+      INSERT INTO staff_access (user_id, team_id, permissions_json) VALUES
+      ('moderator', 'team-a', '["feature:comments","feature:edit_workspace"]'),
+      ('reader', 'team-a', '["feature:comments"]');`);
+    for (const id of ["admin", "legacy", "moderator", "reader", "assistant", "former", "disabled"]) {
+      addPost(`staff-${id}`, { author: id });
+    }
+    assert.deepEqual((await getActiveCoachIds(env.DB, "team-a", { legacyStaffEnabled: true })).sort(), ["admin", "legacy", "moderator"]);
+    assert.deepEqual((await getActiveCoachIds(env.DB, "team-a", { legacyStaffEnabled: false })).sort(), ["admin", "moderator"]);
   } finally {
     sqlite.close();
   }

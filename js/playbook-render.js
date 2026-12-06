@@ -1361,61 +1361,65 @@ function openPlayWorkflowPanel(idx, discussion = {}) {
     .filter(Boolean).join(" ");
   if (titleEl) titleEl.textContent = playLabel || "Play Workflow";
 
+  const discussionOnly = getCurrentAuthUser()?.role === "player" ||
+    (window.matchMedia("(max-width: 700px)").matches && (discussion.showDiscussion || discussion.composeQuestion || discussion.postId));
+  panel.classList.toggle("disc-workflow-conversation", Boolean(discussionOnly));
   const sections = [];
+  if (!discussionOnly) {
+    // ── Script ──
+    const scriptMatches = Array.isArray(script)
+      ? script.reduce((acc, s, i) => { if (!s.isSeparator && typeof playsMatch === "function" && playsMatch(s, play)) acc.push(i); return acc; }, [])
+      : [];
+    const periodNames = _wfScriptPeriods(scriptMatches);
+    if (scriptMatches.length > 0) {
+      sections.push(_wfSection("📋 Practice Script", true,
+        `<span class="pb-wf-s-ok">${scriptMatches.length} rep${scriptMatches.length > 1 ? "s" : ""} in script</span>` +
+        (periodNames ? `<span class="pb-wf-s-meta"> · ${escapeHtml(periodNames)}</span>` : "")
+      ));
+    } else {
+      sections.push(_wfSection("📋 Practice Script", false,
+        `<span class="pb-wf-s-empty">Not in current script</span>` +
+        (play === filteredPlay ? `<button class="btn btn-xs btn-primary" data-action="addPlayToWeek" data-arg="${idx}">Add…</button>` : "")
+      ));
+    }
 
-  // ── Script ──
-  const scriptMatches = Array.isArray(script)
-    ? script.reduce((acc, s, i) => { if (!s.isSeparator && typeof playsMatch === "function" && playsMatch(s, play)) acc.push(i); return acc; }, [])
-    : [];
-  const periodNames = _wfScriptPeriods(scriptMatches);
-  if (scriptMatches.length > 0) {
-    sections.push(_wfSection("📋 Practice Script", true,
-      `<span class="pb-wf-s-ok">${scriptMatches.length} rep${scriptMatches.length > 1 ? "s" : ""} in script</span>` +
-      (periodNames ? `<span class="pb-wf-s-meta"> · ${escapeHtml(periodNames)}</span>` : "")
+    // ── Call Sheet ──
+    const csLocs = typeof getCallSheetPlayLocations === "function" ? getCallSheetPlayLocations(play) : [];
+    const csNames = [...new Set(csLocs.map((l) => l.replace(/ - (Left|Right)$/, "")))];
+    if (csNames.length > 0) {
+      sections.push(_wfSection("📄 Call Sheet", true,
+        `<span class="pb-wf-s-ok">${csNames.map((n) => escapeHtml(n)).join(", ")}</span>`
+      ));
+    } else {
+      sections.push(_wfSection("📄 Call Sheet", false,
+        `<span class="pb-wf-s-empty">Not on call sheet</span>`
+      ));
+    }
+
+    // ── Wristband ──
+    const wbInfo = _wfFindOnWristband(play);
+    sections.push(_wfSection("🏈 Wristband", wbInfo.found,
+      wbInfo.found
+        ? `<span class="pb-wf-s-ok">${escapeHtml(wbInfo.label)}</span>`
+        : `<span class="pb-wf-s-empty">Not on active wristband</span>`
     ));
-  } else {
-    sections.push(_wfSection("📋 Practice Script", false,
-      `<span class="pb-wf-s-empty">Not in current script</span>` +
-      (play === filteredPlay ? `<button class="btn btn-xs btn-primary" data-action="addPlayToWeek" data-arg="${idx}">Add…</button>` : "")
+
+    // ── Game Plan ──
+    const gpInfo = _wfFindInGamePlan(play);
+    sections.push(_wfSection("🎯 Game Plan", gpInfo.found,
+      gpInfo.found
+        ? `<span class="pb-wf-s-ok">${escapeHtml(gpInfo.label)}</span>`
+        : `<span class="pb-wf-s-empty">Not in game plan</span>`
+    ));
+
+    // ── Scout ──
+    const scoutInfo = _wfGetScoutInfo(play);
+    sections.push(_wfSection("🔍 Scout", !!scoutInfo,
+      scoutInfo
+        ? `<span class="pb-wf-s-scout">${escapeHtml(scoutInfo)}</span>`
+        : `<span class="pb-wf-s-empty">No recommendation for active opponent</span>`
     ));
   }
-
-  // ── Call Sheet ──
-  const csLocs = typeof getCallSheetPlayLocations === "function" ? getCallSheetPlayLocations(play) : [];
-  const csNames = [...new Set(csLocs.map((l) => l.replace(/ - (Left|Right)$/, "")))];
-  if (csNames.length > 0) {
-    sections.push(_wfSection("📄 Call Sheet", true,
-      `<span class="pb-wf-s-ok">${csNames.map((n) => escapeHtml(n)).join(", ")}</span>`
-    ));
-  } else {
-    sections.push(_wfSection("📄 Call Sheet", false,
-      `<span class="pb-wf-s-empty">Not on call sheet</span>`
-    ));
-  }
-
-  // ── Wristband ──
-  const wbInfo = _wfFindOnWristband(play);
-  sections.push(_wfSection("🏈 Wristband", wbInfo.found,
-    wbInfo.found
-      ? `<span class="pb-wf-s-ok">${escapeHtml(wbInfo.label)}</span>`
-      : `<span class="pb-wf-s-empty">Not on active wristband</span>`
-  ));
-
-  // ── Game Plan ──
-  const gpInfo = _wfFindInGamePlan(play);
-  sections.push(_wfSection("🎯 Game Plan", gpInfo.found,
-    gpInfo.found
-      ? `<span class="pb-wf-s-ok">${escapeHtml(gpInfo.label)}</span>`
-      : `<span class="pb-wf-s-empty">Not in game plan</span>`
-  ));
-
-  // ── Scout ──
-  const scoutInfo = _wfGetScoutInfo(play);
-  sections.push(_wfSection("🔍 Scout", !!scoutInfo,
-    scoutInfo
-      ? `<span class="pb-wf-s-scout">${escapeHtml(scoutInfo)}</span>`
-      : `<span class="pb-wf-s-empty">No recommendation for active opponent</span>`
-  ));
 
   setInnerHTML(body, sections.join(""));
   panel.removeAttribute("inert");
@@ -1427,7 +1431,7 @@ function openPlayWorkflowPanel(idx, discussion = {}) {
     openLayer(panel, {
       id: "pbWorkflowPanel",
       blocking: true,
-      scrollElement: drawer,
+      scrollElement: discussionOnly ? body : drawer,
       initialFocus: closeButton,
       onEscape: () => closePlayWorkflowPanel(),
     });
@@ -1441,14 +1445,14 @@ function openPlayWorkflowPanel(idx, discussion = {}) {
   // Async Discussion section — appended after static sections
   if (typeof renderDiscussionSection === "function") {
     renderDiscussionSection(play, body, discussion);
-    if (discussion.showDiscussion && !discussion.postId) {
+    if (!discussionOnly && discussion.showDiscussion && !discussion.postId) {
       const section = body.querySelector(".disc-section");
       if (section) scrollElementWithinPanel(section, { behavior: "smooth", block: "start" });
     }
   }
 
   // Async Like state
-  _wfLoadLikeState(play);
+  if (!discussionOnly) _wfLoadLikeState(play);
 }
 
 // ── Play Like (Phase 10) ──────────────────────────────────────────────────────

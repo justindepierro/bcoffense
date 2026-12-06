@@ -9,6 +9,7 @@ let _pportOffset = 0;
 let _pportHasMore = false;
 let _pportRequest = null;
 let _pportOutboxOnly = false;
+const _pportQuestionCache = new Map();
 
 function _syncPlayerPortalFilterButtons() {
   document.querySelectorAll(".pport-filter-btn").forEach((btn) => {
@@ -32,15 +33,18 @@ function _pportOpen(outboxOnly) {
   const overlay = document.getElementById("playerPortalOverlay");
   const body = document.getElementById("playerPortalBody");
   if (!overlay || !body) return;
+  _pportRequest?.abort();
+  _pportRequest = null;
   _pportOutboxOnly = outboxOnly;
   const title = outboxOnly ? "Outbox" : "My Questions";
   overlay.querySelector(".pport-title").textContent = title;
   overlay.querySelector(".pport-panel").setAttribute("aria-label", title);
   overlay.querySelector(".pport-filter-bar").classList.toggle("hidden", outboxOnly);
-  document.getElementById("pportSummary").replaceChildren();
+  const summary = document.getElementById("pportSummary");
+  summary.replaceChildren();
+  delete summary.dataset.summary;
   body.innerHTML = `<section id="pportOutbox" class="disc-outbox" aria-label="Outbox" hidden></section>
     <div id="pportQuestions"></div>`;
-  _pportState = "";
   _syncPlayerPortalFilterButtons();
   overlay.hidden = false;
   overlay.removeAttribute("aria-hidden");
@@ -55,7 +59,7 @@ function _pportOpen(outboxOnly) {
   _pportOffset = 0;
   _pportQuestions = [];
   _pportRefreshOutgoing();
-  if (!outboxOnly) _loadPlayerPortal();
+  if (!outboxOnly) _restorePlayerPortalQuestions();
 }
 
 function closePlayerPortal() {
@@ -89,50 +93,86 @@ function ppFilter(state) {
   _pportOffset = 0;
   _pportQuestions = [];
   _syncPlayerPortalFilterButtons();
-
-  _loadPlayerPortal();
+  _pportRequest?.abort();
+  _pportRequest = null;
+  _restorePlayerPortalQuestions();
 }
 
 // ── Load & Render ─────────────────────────────────────────────────────────────
 
-async function _loadPlayerPortal(append = false) {
-  if (append && _pportRequest) return;
+function _pportCacheKey() {
+  const user = getCurrentAuthUser();
+  return JSON.stringify([user?.teamId, user?.d1UserId || user?.username, _pportState]);
+}
+
+function _pportQuestionId(question) {
+  return question.postId || question.id || `${question.playId}:${question.createdAt}:${question.body}`;
+}
+
+function _restorePlayerPortalQuestions() {
+  const cached = _pportQuestionCache.get(_pportCacheKey());
+  if (cached) {
+    ({ questions: _pportQuestions, offset: _pportOffset, hasMore: _pportHasMore } = cached);
+    _renderPlayerPortal(cached.summary);
+  }
+  _loadPlayerPortal(false, Boolean(cached));
+}
+
+function _pportRefreshVisibleQuestions() {
+  if (!_pportOutboxOnly && navigator.onLine !== false &&
+      document.visibilityState !== "hidden" && _pportQuestionCache.has(_pportCacheKey()) &&
+      !document.getElementById("playerPortalOverlay")?.hidden) {
+    _loadPlayerPortal(false, true);
+  }
+}
+
+async function _loadPlayerPortal(append = false, quiet = false) {
+  if ((append || quiet) && _pportRequest) return;
   const body = document.getElementById("pportQuestions");
   if (!body) return;
 
   _pportRequest?.abort();
   const request = new AbortController();
   _pportRequest = request;
+  const key = _pportCacheKey();
 
-  if (!append) {
+  if (!append && !quiet) {
     body.innerHTML = '<p class="pport-loading">Loading your questions…</p>';
-  } else {
+  } else if (append) {
     const loadMore = document.getElementById("pportLoadMore");
     if (loadMore) loadMore.disabled = true;
   }
 
   try {
-    const params = new URLSearchParams({ limit: 20, offset: _pportOffset });
+    const limit = quiet ? Math.min(100, Math.max(20, _pportOffset)) : 20;
+    const params = new URLSearchParams({ limit, offset: append ? _pportOffset : 0 });
     if (_pportState) params.set("state", _pportState);
     const res = await fetch(`/api/questions/mine?${params}`, { credentials: "same-origin", signal: request.signal });
     const data = await res.json();
-    if (_pportRequest !== request) return;
+    if (_pportRequest !== request || key !== _pportCacheKey()) return;
     if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load");
 
-    _pportHasMore = Boolean(data.hasMore ?? data.has_more);
+    const hasMore = Boolean(data.hasMore ?? data.has_more);
     const nextQuestions = Array.isArray(data.questions) ? data.questions : [];
-
-    if (append) {
-      _pportQuestions = [..._pportQuestions, ...nextQuestions];
-      _pportOffset += nextQuestions.length;
-      _renderPlayerPortal(data.summary, append, nextQuestions);
-    } else {
-      _pportQuestions = nextQuestions;
-      _pportOffset = nextQuestions.length;
-      _renderPlayerPortal(data.summary, false, nextQuestions);
+    const preserveTail = quiet && hasMore && _pportOffset > limit;
+    const questions = new Map();
+    if (append) _pportQuestions.forEach((question) => questions.set(_pportQuestionId(question), question));
+    nextQuestions.forEach((question) => questions.set(_pportQuestionId(question), question));
+    if (preserveTail) _pportQuestions.slice(limit).forEach((question) => {
+      const id = _pportQuestionId(question);
+      if (!questions.has(id)) questions.set(id, question);
+    });
+    _pportQuestions = [...questions.values()];
+    if (!preserveTail) {
+      _pportOffset = append ? _pportOffset + nextQuestions.length : nextQuestions.length;
+      _pportHasMore = hasMore;
     }
+    _pportQuestionCache.set(key, { questions: _pportQuestions, offset: _pportOffset,
+      hasMore: _pportHasMore, summary: data.summary });
+    _renderPlayerPortal(data.summary);
+    _pportRefreshOutgoing();
   } catch (err) {
-    if (_pportRequest !== request) return;
+    if (_pportRequest !== request || quiet) return;
     if (!append) {
       body.innerHTML = `<div class="pport-empty">
         <p>Could not load questions. <button class="btn btn-sm" data-action="retryPlayerPortal">Retry</button></p>
@@ -157,28 +197,33 @@ function loadMorePlayerPortal() {
   if (_pportHasMore && !_pportRequest) _loadPlayerPortal(true);
 }
 
-function _renderPlayerPortal(summary, append, renderedQuestions = _pportQuestions) {
+function _renderPlayerPortal(summary) {
   const body = document.getElementById("pportQuestions");
   if (!body) return;
 
   // Update summary badges
   const sumEl = document.getElementById("pportSummary");
-  if (sumEl && summary) {
+  const summaryKey = JSON.stringify(summary);
+  if (sumEl && summary && sumEl.dataset.summary !== summaryKey) {
+    sumEl.dataset.summary = summaryKey;
     sumEl.innerHTML = `
       <span class="pport-sum-badge pport-sum-open">${escapeHtml(String(summary.open))} open</span>
       <span class="pport-sum-badge pport-sum-answered">${escapeHtml(String(summary.answered))} answered</span>
       <span class="pport-sum-badge pport-sum-resolved">${escapeHtml(String(summary.resolved))} resolved</span>`;
   }
 
-  if (!append) {
-    if (!_pportQuestions.length) {
+  if (!_pportQuestions.length) {
+    if (!body.querySelector(".pport-empty") || body._pportEmptyFilter !== _pportState) {
       const labels = { open: "open questions", answered: "answered questions", resolved: "resolved questions", "": "questions" };
+      body._pportEmptyFilter = _pportState;
       body.innerHTML = `<div class="pport-empty">
         <p>You have no ${escapeHtml(labels[_pportState] || "questions")} yet.</p>
         <p class="pport-empty-hint">Tap the 💬 button on any play during practice to ask your coach a question.</p>
       </div>`;
-      return;
     }
+    return;
+  }
+  if (!body.querySelector("#pportList")) {
     body.innerHTML = `<ul class="pport-list" id="pportList"></ul>
       <div class="pport-foot" id="pportFoot"></div>`;
   }
@@ -186,19 +231,40 @@ function _renderPlayerPortal(summary, append, renderedQuestions = _pportQuestion
   const list = document.getElementById("pportList");
   if (!list) return;
 
-  const fragment = renderedQuestions.map(_renderQuestion).join("");
-
-  if (append) {
-    list.insertAdjacentHTML("beforeend", fragment);
-  } else {
-    list.innerHTML = fragment;
+  const rows = new Map(Array.from(list.children).map((row) => [row.dataset.questionId, row]));
+  const scroll = document.getElementById("playerPortalBody");
+  const anchor = scroll.scrollTop > 0 && Array.from(rows.values()).find((row) =>
+    row.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top);
+  const anchorTop = anchor && anchor.getBoundingClientRect().top;
+  let cursor = list.firstElementChild;
+  for (const question of _pportQuestions) {
+    const id = _pportQuestionId(question);
+    const signature = JSON.stringify(question);
+    let row = rows.get(id);
+    if (!row || (row._pportSignature !== signature && !row.contains(document.activeElement))) {
+      const template = document.createElement("template");
+      template.innerHTML = _renderQuestion(question);
+      const updated = template.content.firstElementChild;
+      updated.dataset.questionId = id;
+      updated._pportSignature = signature;
+      row?.replaceWith(updated);
+      if (cursor === row) cursor = updated;
+      row = updated;
+    }
+    if (row !== cursor) list.insertBefore(row, cursor);
+    rows.delete(id);
+    cursor = row.nextElementSibling;
   }
+  rows.forEach((row) => row.remove());
+  const nextAnchor = anchor && Array.from(list.children).find((row) => row.dataset.questionId === anchor.dataset.questionId);
+  if (nextAnchor) scroll.scrollTop += nextAnchor.getBoundingClientRect().top - anchorTop;
 
   const foot = document.getElementById("pportFoot");
-  if (foot) {
-    foot.innerHTML = _pportHasMore
-      ? `<button class="btn btn-sm pport-load-more" id="pportLoadMore" data-action="loadMorePlayerPortal">Load more</button>`
-      : "";
+  const loadMore = document.getElementById("pportLoadMore");
+  if (!_pportHasMore) loadMore?.remove();
+  else if (loadMore) loadMore.disabled = false;
+  else if (foot) {
+    foot.innerHTML = `<button class="btn btn-sm pport-load-more" id="pportLoadMore" data-action="loadMorePlayerPortal">Load more</button>`;
   }
 }
 
@@ -222,7 +288,10 @@ function _renderQuestion(q) {
         <p class="pport-reply-body">${escapeHtml(q.coachReply)}</p>
        </div>`
     : `<p class="pport-no-reply">No coach reply yet.</p>`;
-  const playTarget = `${encodeURIComponent(q.playId || "")}::${encodeURIComponent(q.coachReplyId || q.postId || "")}`;
+  const postId = q.postId || q.id || "";
+  const playId = encodeURIComponent(q.playId || "");
+  const playTarget = `${playId}::${encodeURIComponent(q.coachReplyId || postId)}`;
+  const replyTarget = `${playId}::${encodeURIComponent(postId)}::reply`;
 
   return `<li class="pport-item">
     <div class="pport-item-head">
@@ -233,7 +302,10 @@ function _renderQuestion(q) {
     ${replyHtml}
     <div class="pport-item-foot">
       <span class="pport-date">Asked ${escapeHtml(date)}</span>
-      ${visible ? `<button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(playTarget)}">View Discussion →</button>` : ""}
+      ${visible ? `<div class="pport-item-actions">
+        <button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(playTarget)}">View Discussion</button>
+        ${postId ? `<button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(replyTarget)}">Reply</button>` : ""}
+      </div>` : ""}
     </div>
   </li>`;
 }
@@ -253,9 +325,7 @@ function _resolvePlayLabel(playId, savedLabel = "") {
 // ── Open play discussion ──────────────────────────────────────────────────────
 
 function pportOpenDiscussion(arg) {
-  const separator = String(arg || "").indexOf("::");
-  const rawPlayId = separator >= 0 ? arg.slice(0, separator) : arg;
-  const rawPostId = separator >= 0 ? arg.slice(separator + 2) : "";
+  const [rawPlayId, rawPostId, action] = String(arg || "").split("::");
   const decode = (value) => {
     try { return decodeURIComponent(value || ""); } catch (_) { return value || ""; }
   };
@@ -264,10 +334,7 @@ function pportOpenDiscussion(arg) {
   if (!playId) return;
   closePlayerPortal();
   if (typeof openDiscussionForPlayId === "function") {
-    // The portal already has the question post ID. Preserve it so the shared
-    // player router can scroll and highlight this exact question, rather than
-    // merely opening a long discussion on the same play.
-    openDiscussionForPlayId(playId, { postId });
+    openDiscussionForPlayId(playId, action === "reply" ? { postId, replyTo: postId } : { postId });
   } else if (typeof openPlayPresentation === "function") {
     // fallback: open the presentation for the play and show discussion
     openPlayPresentation(playId);
@@ -279,7 +346,9 @@ const _pportOutboxReads = new WeakMap();
 function _pportOutgoingStatus(job) {
   if (!job.teamId) return "Review before sending";
   if (job.state === "sent") {
-    return ["pending", "pending_review"].includes(job.moderationStatus) ? "Awaiting review" : "Sent";
+    if (["pending", "pending_review"].includes(job.moderationStatus)) return "Awaiting review";
+    if (job.moderationStatus === "removed") return "Removed";
+    return "Sent";
   }
   if (job.state === "failed") return "Couldn’t send";
   if (job.state === "waiting-sign-in") return "Sign in to send";
@@ -291,6 +360,7 @@ function _pportOutgoingCard(job) {
   const id = escapeHtml(job.id);
   const status = _pportOutgoingStatus(job);
   const sent = job.state === "sent";
+  const awaiting = status === "Awaiting review";
   const sending = status === "Sending…";
   const play = escapeHtml(_resolvePlayLabel(job.playId, job.playSig));
   const kind = job.parentPostId ? "Reply" : job.postType === "question" ? "Question" : "Message";
@@ -310,10 +380,11 @@ function _pportOutgoingCard(job) {
       <span class="pport-play-label">${play} · ${kind}</span>
       <span class="pport-state-badge ${pill}">${status}</span>
     </div>
-    ${sent ? `<p class="pport-date">Sent ${escapeHtml(date)}</p>` : `
-      <p class="disc-outbox-message">${escapeHtml(job.body)}</p>
+    ${sent ? `<p class="pport-date">Sent ${escapeHtml(date)}</p>` : ""}
+    ${!sent || awaiting ? `
+      <p class="disc-outbox-message">${escapeHtml(job.body || "")}</p>
       ${job.attachment ? '<p class="pport-date">Includes attachment</p>' : ""}
-      ${job.lastError && job.state === "failed" ? `<p class="pport-date">${escapeHtml(job.lastError)}</p>` : ""}`}
+      ${job.lastError && job.state === "failed" ? `<p class="pport-date">${escapeHtml(job.lastError)}</p>` : ""}` : ""}
     ${controls ? `<div class="disc-outbox-controls">${controls}</div>` : ""}
   </li>`;
 }
@@ -328,8 +399,11 @@ async function _pportFillOutgoing(region, { playId, standalone = false } = {}) {
   try {
     const jobs = (await window.discussionOutbox.list()).filter((job) => !playId || job.playId === playId);
     if (!current()) return;
-    const waiting = jobs.filter((job) => job.state !== "sent");
-    const sent = playId ? [] : jobs.filter((job) => job.state === "sent");
+    const awaiting = (job) => job.state === "sent" && ["pending", "pending_review"].includes(job.moderationStatus);
+    const visibleQuestions = new Set(_pportQuestions.map(_pportQuestionId));
+    const waiting = jobs.filter((job) => job.state !== "sent" ||
+      (awaiting(job) && !visibleQuestions.has(job.sentPostId || job.id)));
+    const sent = playId ? [] : jobs.filter((job) => job.state === "sent" && !awaiting(job));
     if (!waiting.length && !sent.length && !standalone) {
       region.hidden = true;
       region.replaceChildren();
@@ -446,9 +520,10 @@ async function pportDiscardOutgoing(id) {
 
 document.addEventListener("discussion-outbox-changed", _pportRefreshOutgoing);
 document.addEventListener("discussion-outbox-delivered", (event) => {
-  if (!_pportOutboxOnly && document.getElementById("pportQuestions") &&
-      event.detail?.job?.postType === "question") retryPlayerPortal();
+  if (event.detail?.job?.postType === "question") _pportRefreshVisibleQuestions();
 });
 window.addEventListener("bc-auth-context-changed", () => {
+  _pportQuestionCache.clear();
+  _pportState = "";
   if (!document.getElementById("playerPortalOverlay")?.hidden) closePlayerPortal();
 });

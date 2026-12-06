@@ -109,7 +109,7 @@ test.describe("Staff account task surfaces", () => {
     expect(labels).toEqual({ pending: "Retry publish", confirmed: "Published", sameVersion: true });
   });
 
-  test("keeps a Home note edit quiet and retries an explicit announcement with the same ID", async ({ page }) => {
+  test("gives coaches a private announcement draft, safe retry, and sent history", async ({ page }) => {
     test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local E2E server.");
     await page.route("**/auth/me", (route) => route.fulfill({ json: {
       authenticated: true,
@@ -118,24 +118,56 @@ test.describe("Staff account task surfaces", () => {
     await login(page, { role: "coach" });
     await dismissFirstUse(page);
     const requests = [];
+    let releaseFirstSend;
+    const firstSend = new Promise((resolve) => { releaseFirstSend = resolve; });
+    await page.route(/\/api\/announcements\?history=1(?:&.*)?$/, (route) => route.fulfill({ json: {
+      ok: true, nextCursor: null, announcements: [{
+        id: "earlier", body: "Remember your wristbands.", createdAt: 100, published: true,
+      }],
+    } }));
     await page.route("**/api/announcements", async (route) => {
-      requests.push(route.request().postDataJSON());
-      await route.fulfill({ status: requests.length === 1 ? 503 : 201, json: { ok: requests.length > 1 } });
+      const input = route.request().postDataJSON();
+      requests.push(input);
+      if (requests.length === 1) await firstSend;
+      await route.fulfill({
+        status: requests.length === 1 ? 503 : 201,
+        json: requests.length === 1 ? { ok: false } : {
+          ok: true, announcement: { id: input.id, body: input.body, createdAt: 200, published: true },
+        },
+      });
     });
     const body = "Fixture announcement for Friday";
-    await page.evaluate(async (note) => {
-      const input = document.getElementById("portalMotdInput");
-      input.value = note;
-      await savePortalMotd(note);
-    }, body);
+    const homeNote = await page.evaluate(() => storageManager.get(STORAGE_KEYS.MOTD));
+    await page.evaluate(() => openNotifDrawer());
+    const shortcut = page.locator("#notifDrawer").getByRole("button", { name: "Send announcement", exact: true });
+    await shortcut.click();
+    const composer = page.getByRole("dialog", { name: "Team announcements" });
+    await expect(composer).toContainText("Remember your wristbands.");
+    await composer.getByRole("textbox", { name: "New announcement" }).fill(body);
+    await composer.getByRole("button", { name: "Close team announcements" }).click();
+    await shortcut.click();
+    await expect(composer.getByRole("textbox", { name: "New announcement" })).toHaveValue(body);
+    expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.MOTD))).toEqual(homeNote);
     expect(requests).toHaveLength(0);
 
-    await page.evaluate(() => { sendPortalTeamAnnouncement(); });
-    await page.getByRole("button", { name: "Send announcement", exact: true }).click();
-    const status = page.locator("#portalTeamAnnouncementStatus");
-    await expect(status).toContainText("Could not confirm the send");
-    await page.evaluate(() => sendPortalTeamAnnouncement());
-    await expect(status).toContainText("Announcement accepted");
+    await composer.getByRole("button", { name: "Send to players", exact: true }).click();
+    await page.getByRole("dialog", { name: "Send team announcement" })
+      .getByRole("button", { name: "Send announcement", exact: true }).click();
+    const status = page.locator("#teamAnnouncementStatus");
+    const receipt = page.locator("#teamAnnouncementHistoryList li").filter({ hasText: body });
+    try {
+      await expect(receipt).toHaveCount(1);
+      await expect(receipt).toContainText("Sending…");
+    } finally {
+      releaseFirstSend();
+    }
+    await expect(status).toContainText("Couldn’t confirm the send");
+    await expect(receipt).toContainText("Send unconfirmed");
+    await composer.getByRole("button", { name: "Send to players", exact: true }).click();
+    await expect(status).toContainText("Announcement saved");
+    await expect(composer.getByRole("textbox", { name: "New announcement" })).toHaveValue("");
+    await expect(receipt).toHaveCount(1);
+    await expect(receipt).toContainText("Published to Updates");
     expect(requests).toHaveLength(2);
     expect(requests[1]).toEqual(requests[0]);
     expect(requests[0].body).toBe(body);

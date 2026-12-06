@@ -1,6 +1,6 @@
 /**
  * POST /api/posts/:postId/react
- * Toggle a reaction on a post. Body: { reaction_key: "thumbs_up"|"football"|"same_question"|"helpful" }
+ * Set a reaction on a post. Omitting `selected` preserves the legacy toggle.
  */
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../../_lib/auth.js";
@@ -33,7 +33,8 @@ export async function onRequestPost(context) {
   const reactionKey = String(body.reaction_key || "").trim();
   if (!reactionKey) return authJson({ ok: false, error: "reaction_key required." }, { status: 422 });
 
-  const result = await toggleReaction(env.DB, teamId, postId, userId, reactionKey);
+  const selected = typeof body.selected === "boolean" ? body.selected : undefined;
+  const result = await toggleReaction(env.DB, teamId, postId, userId, reactionKey, selected);
   if (result.error) return authJson({ ok: false, error: result.error }, { status: 422 });
 
   return withSecurityHeaders(authJson({ ok: true, added: result.added, reactions: result.reactions }));
