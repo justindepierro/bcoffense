@@ -46,6 +46,72 @@ function loadDeferredFeature(name, src) {
   return promise;
 }
 
+// These workspace tools have no player entry point. Load them in their
+// original order before rendering a staff workspace, including after sign-in
+// on a document that previously opened as a player.
+const STAFF_WORKSPACE_SCRIPTS = [
+  "js/players-admin.js",
+  "js/coach-access.js",
+  "js/wristband-export.js",
+  "js/callsheet-print.js",
+  "js/callsheet-templates.js",
+  "js/tendencies-print.js",
+  "js/installation-print.js",
+  "js/identity.js",
+  "js/offensebuilder.js",
+  "js/gameplan-index-cards.js",
+];
+let staffWorkspaceAssetsLoad = null;
+
+function loadStaffWorkspaceStylesheet(link) {
+  if (link.sheet) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    link.onload = resolve;
+    link.onerror = () => {
+      link.removeAttribute("href");
+      reject(new Error(`${link.dataset.staffStylesheet} could not be loaded.`));
+    };
+    // Leave the link in its original position to preserve cascade order.
+    link.href = deferredFeatureSrc(link.dataset.staffStylesheet);
+  });
+}
+
+function loadStaffWorkspaceAssets(user) {
+  if (!user || user.role === "player") return;
+  if (!staffWorkspaceAssetsLoad) staffWorkspaceAssetsLoad = loadStaffWorkspaceAssetSet();
+  return staffWorkspaceAssetsLoad;
+}
+
+async function loadStaffWorkspaceAssetSet() {
+  const stylesheets = [...document.querySelectorAll("link[data-staff-stylesheet]")];
+  // The loader marks scripts non-async before inserting them, so downloads
+  // can overlap while execution still follows insertion order.
+  const results = await Promise.allSettled([
+    ...stylesheets.map(loadStaffWorkspaceStylesheet),
+    ...STAFF_WORKSPACE_SCRIPTS.map((path) => loadDeferredFeature(path, deferredFeatureSrc(path))),
+  ]);
+  const failures = results.filter(({ status }) => status === "rejected");
+  if (failures.length) {
+    staffWorkspaceAssetsLoad = null;
+    console.warn("Could not load all staff workspace tools:", failures.map(({ reason }) => reason));
+    if (typeof showToast === "function") {
+      showToast("Some coach tools could not load. Check your connection and reload the app.", { type: "error" });
+    }
+  }
+
+  // On a first visit the service worker might activate after these assets have
+  // already loaded. Warm the active worker for future offline staff visits.
+  if (navigator.serviceWorker && DEFERRED_FEATURE_ASSET_VERSION) {
+    void navigator.serviceWorker.ready.then((registration) => {
+      registration.active?.postMessage({
+        type: "PRECACHE_STAFF_ASSETS",
+        version: `bcoffense-v${DEFERRED_FEATURE_ASSET_VERSION}`,
+        assets: [...STAFF_WORKSPACE_SCRIPTS, ...stylesheets.map((link) => link.dataset.staffStylesheet)],
+      });
+    }).catch(() => { });
+  }
+}
+
 async function openDeferredMediaInventory() {
   try {
     await loadDeferredFeature("media-inventory", deferredFeatureSrc("js/media-inventory.js"));

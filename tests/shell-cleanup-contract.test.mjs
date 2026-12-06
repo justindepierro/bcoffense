@@ -3,8 +3,8 @@
  *
  * The app uses global deferred scripts plus an explicit inventory of deferred
  * opt-in features. Every runtime file must belong to exactly one of those
- * paths. Only the startup shell is pre-cached; a deferred feature is cached
- * normally after first successful use. This also prevents proven-dead
+ * paths. The startup shell is pre-cached during install and staff workspace
+ * tools are cached after staff authentication. This also prevents proven-dead
  * compatibility aliases from quietly returning.
  */
 
@@ -59,6 +59,7 @@ const deferredScripts = [
   ...featureLoaderSource.matchAll(/["'](js\/[^"'?]+\.js)(?:\?[^"']*)?["']/g),
 ].map((match) => match[1]);
 const shellStyles = [...indexHtml.matchAll(/href="(css\/[^"?]+\.css)(?:\?[^\"]*)?"/g)].map((match) => match[1]);
+const staffStyles = [...indexHtml.matchAll(/data-staff-stylesheet="(css\/[^"?]+\.css)"/g)].map((match) => match[1]);
 const cachedStyles = [...serviceWorker.matchAll(/["']\.\/(css\/[^"']+\.css)["']/g)].map((match) => match[1]);
 const runtimeStyles = cssEntries.filter((name) => name.endsWith(".css")).map((name) => `css/${name}`);
 
@@ -98,10 +99,12 @@ assert.deepEqual(
   quizBundleOrder,
   "the deferred quiz-suite bundle loads its nine files in dependency order",
 );
-assert.equal(new Set(shellStyles).size, shellStyles.length, "index.html loads each stylesheet once");
+assert.equal(new Set([...shellStyles, ...staffStyles]).size, shellStyles.length + staffStyles.length, "index.html declares each stylesheet once");
 assert.equal(new Set(cachedStyles).size, cachedStyles.length, "sw.js pre-caches each stylesheet once");
-assert.deepEqual(sort(shellStyles), sort(runtimeStyles), "every stylesheet is loaded by the app shell");
-assert.deepEqual(sort(cachedStyles), sort(runtimeStyles), "every stylesheet is cached by the service worker");
+assert.deepEqual(sort([...shellStyles, ...staffStyles]), sort(runtimeStyles), "every stylesheet belongs to the shared shell or the deferred staff workspace");
+assert.deepEqual(sort(cachedStyles), sort(shellStyles), "the service worker installs only shared stylesheets");
+assert.match(featureLoaderSource, /querySelectorAll\("link\[data-staff-stylesheet\]"\)[\s\S]*?\.\.\.stylesheets\.map\(loadStaffWorkspaceStylesheet\)/, "staff startup loads its deferred stylesheets");
+assert.match(featureLoaderSource, /type: "PRECACHE_STAFF_ASSETS",[\s\S]*?stylesheets\.map\(\(link\) => link\.dataset\.staffStylesheet\)/, "deferred staff styles are cached after staff authentication");
 
 assert.doesNotMatch(identitySource, /setPlaybookCategoryCleanupHide/, "the retired category-cleanup no-op shim stays removed");
 assert.doesNotMatch(
@@ -269,7 +272,7 @@ assert.match(indexHtml, /id="playPresentationTeleStatus" aria-live="polite"/, "t
 
 const gamePlanIndexCards = await source("js/gameplan-index-cards.js");
 const gamePlanSnapshots = await source("js/gameplan-snapshots.js");
-assert.match(indexHtml, /js\/gameplan-index-cards\.js\?v=/, "the Game Plan 4×6 index-card builder is loaded with the app shell");
+assert.match(featureLoaderSource, /const STAFF_WORKSPACE_SCRIPTS = \[[^\]]*"js\/gameplan-index-cards\.js"/, "the Game Plan 4×6 index-card builder loads with staff workspace tools");
 assert.match(gamePlanIndexCards, /function printGamePlanIndexCards\(\)[\s\S]*?@page \{ size: 4in 6in/, "index cards print as exact 4×6 front/back pages");
 assert.match(gamePlanIndexCards, /function _gpIndexCardAddBucket\(\)[\s\S]*?GP_BUCKET_TEMPLATES/, "index cards reuse the normal Game Plan bucket suggestions");
 assert.match(gamePlanIndexCards, /function _gpIndexCardBucketPlays\(board, bucket\)[\s\S]*?board\.assignments/, "index cards remain linked to active Game Plan bucket plays");

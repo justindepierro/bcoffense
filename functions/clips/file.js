@@ -53,7 +53,7 @@ export async function onRequestGet(context) {
   if (!sig || sig.length > MAX_SIG_LENGTH || !id) {
     return authJson({ ok: false, error: "A play signature and clip id are required." }, { status: 400 });
   }
-  const access = await getMediaAccess(context.request, context.env, "clip", sig);
+  const access = await getMediaAccess(context, "clip", sig);
   if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
 
   const { entries } = await readTeamClipManifest(store, context.env, access.teamId, sig);

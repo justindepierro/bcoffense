@@ -29,7 +29,7 @@ export async function onRequestGet(context) {
   if (!mediaId) {
     // Index mode: which plays have at least one ready tutorial. Used for
     // playbook badges, mirroring /clips/sigs.
-    const principal = await getMediaPrincipal(request, env);
+    const principal = await getMediaPrincipal(context);
     if (!principal.ok) return authJson({ ok: false, error: principal.error }, { status: principal.status });
     let mediaIds = await listTutorialMediaIds(env, principal.teamId);
     if (!isStaffSession(principal.session)) {
@@ -38,7 +38,7 @@ export async function onRequestGet(context) {
     return authJson({ ok: true, mediaIds });
   }
 
-  const access = await getMediaAccess(request, env, "tutorial", mediaId);
+  const access = await getMediaAccess(context, "tutorial", mediaId);
   if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
 
   const staff = isStaffSession(access.session);
@@ -52,7 +52,7 @@ export async function onRequestGet(context) {
 
 export async function onRequestDelete(context) {
   const { request, env } = context;
-  const access = await getStaffWriteAccess(request, env);
+  const access = await getStaffWriteAccess(context);
   if (!access.ok) {
     return authJson({ ok: false, error: access.error, code: access.code }, { status: access.status });
   }

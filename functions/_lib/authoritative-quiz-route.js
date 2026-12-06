@@ -1,11 +1,12 @@
 /** Shared request boundary for server-authoritative quiz session routes. */
 
-import { authJson, getSessionFromRequest, withSecurityHeaders } from "./auth.js";
+import { authJson, getSessionFromContext, withSecurityHeaders } from "./auth.js";
 import { getTeamId } from "./d1-threads.js";
 import { AuthoritativeQuizError } from "./d1-authoritative-quiz.js";
 
-export async function authoritativeQuizRequestContext(request, env, opts = {}) {
-  const session = await getSessionFromRequest(request, env);
+export async function authoritativeQuizRequestContext(context, opts = {}) {
+  const { env } = context;
+  const session = await getSessionFromContext(context);
   if (!session) {
     return { error: authJson({ ok: false, error: "Authentication required." }, { status: 401 }) };
   }

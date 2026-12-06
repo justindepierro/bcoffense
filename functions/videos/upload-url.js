@@ -21,7 +21,7 @@ const MAX_MAX_DURATION_SECONDS = 60 * 60;
 
 export async function onRequestPost(context) {
   const { request, env } = context;
-  const access = await getStaffWriteAccess(request, env);
+  const access = await getStaffWriteAccess(context);
   if (!access.ok) {
     return authJson({ ok: false, error: access.error, code: access.code }, { status: access.status });
   }

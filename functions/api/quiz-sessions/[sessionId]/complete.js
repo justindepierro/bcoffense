@@ -12,7 +12,7 @@ import {
 } from "../../../_lib/authoritative-quiz-route.js";
 
 export async function onRequestPost(context) {
-  const ctx = await authoritativeQuizRequestContext(context.request, context.env);
+  const ctx = await authoritativeQuizRequestContext(context);
   if (ctx.error) return ctx.error;
   try {
     // Completion accepts a deliberately empty JSON object. Reading it through

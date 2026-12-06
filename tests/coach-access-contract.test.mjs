@@ -52,8 +52,12 @@ assert.match(playersAdmin, /function linkFocusedRosterPlayerAccount\(/, "focused
 const cloudSync = await source("js/cloud-sync.js");
 assert.match(cloudSync, /currentUser\.managedCoach === true/, "managed coaches hydrate from the canonical team workspace at sign-in");
 assert.match(index, /id="coachAccessOverlay"/, "coach access modal is included in the app shell");
-assert.match(index, /js\/coach-access\.js\?v=\d+/, "coach access client is loaded");
-assert.match(sw, /\.\/js\/coach-access\.js/, "coach access client is cached for offline shell use");
+const featureLoader = await source("js/feature-loader.js");
+assert.doesNotMatch(index, /js\/coach-access\.js\?v=\d+/, "the player shell does not load Coach Access");
+assert.match(featureLoader, /const STAFF_WORKSPACE_SCRIPTS = \[[^\]]*"js\/coach-access\.js"/, "coach access loads with staff workspace tools");
+assert.match(authClient, /await loadStaffWorkspaceAssets\(currentAuthUser\)/, "staff tools load during authenticated startup");
+assert.match(featureLoader, /type: "PRECACHE_STAFF_ASSETS",[\s\S]*?\.\.\.STAFF_WORKSPACE_SCRIPTS/, "staff tools, including Coach Access, are cached for offline use");
+assert.match(sw, /event\.data\?\.type !== "PRECACHE_STAFF_ASSETS"[\s\S]*?precacheLocalAssets\(/, "the service worker handles staff asset caching separately");
 assert.match(authClient, /authStudyPortal/, "managed coaches are explicitly marked for the study-first portal");
 assert.match(authClient, /STUDY_PORTAL_TABS/, "managed coaches are limited to the same core study tabs as players");
 assert.match(shell, /isStudyPortal/, "managed coaches use the player-style mobile shell instead of the live coach shell");
@@ -64,4 +68,4 @@ assert.match(components, /auth-study-portal/, "legacy mobile coach controls are 
 assert.match(index, /id="mobileScriptCoachNow"[^>]*data-auth-admin-only="true"/, "unfinished live coach mode is reserved for admin");
 assert.match(index, /id="mobileCoachDock"[^>]*data-auth-admin-only="true"/, "mobile coach dock is reserved for admin");
 
-console.log("coach access contract: 32 assertions passed");
+console.log("coach access contract passed");

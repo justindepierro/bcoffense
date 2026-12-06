@@ -1,6 +1,6 @@
 // GET /player/release — small, sanitized player-only data plane.
 
-import { authJson, getSessionFromRequest, withSecurityHeaders } from "../_lib/auth.js";
+import { authJson, getSessionFromContext, withSecurityHeaders } from "../_lib/auth.js";
 import {
   PLAYER_RELEASE_SCHEMA,
   readCanonicalPlayerReleaseWithPointer,
@@ -18,7 +18,7 @@ function playerReleaseHeaders(committedRevision) {
 }
 
 export async function onRequestGet(context) {
-  const session = await getSessionFromRequest(context.request, context.env);
+  const session = await getSessionFromContext(context);
   if (!session || session.role !== "player") {
     return authJson({ ok: false, error: "Player access is required." }, { status: 403 });
   }

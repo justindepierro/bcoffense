@@ -1463,6 +1463,7 @@
       if (bootstrapTitle) bootstrapTitle.textContent = loadingTitle;
       if (bootstrapDetail) bootstrapDetail.textContent = loadingDetail;
       setAuthLoginMessage(loadingDetail, true);
+      if (typeof loadStaffWorkspaceAssets === "function") await loadStaffWorkspaceAssets(user);
       if (user.role === "player") {
         await storageManager?.preparePlayerDeviceForUser?.(user);
       }
@@ -1773,6 +1774,7 @@
       }
     }
 
+    if (typeof loadStaffWorkspaceAssets === "function") await loadStaffWorkspaceAssets(currentAuthUser);
     authReady = true;
     if (!currentAuthUser) {
       showLoginOverlay("", {

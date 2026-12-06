@@ -1,6 +1,6 @@
 import {
   authJson,
-  getSessionFromRequest,
+  getSessionFromContext,
   isAuthRoute,
   renderLoginPage,
   withSecurityHeaders,
@@ -62,7 +62,7 @@ export async function onRequest(context) {
     return withSecurityHeaders(await context.next());
   }
 
-  const session = await getSessionFromRequest(context.request, context.env);
+  const session = await getSessionFromContext(context);
   if (session) {
     if (isManagedCoachSession(session) && isUnsafeMethod(method) && !canManagedCoachUseWriteRoute(session, url.pathname)) {
       return authJson(

@@ -68,7 +68,7 @@ const db = {
               return rows.find((r) => r.team_id === args[0] && r.stream_uid === args[1]) || null;
             }
             if (sql.includes("team_player_release_current")) {
-              return { team_id: TEAM_ID, workspace_revision: "w1", player_release_revision: releaseRevision };
+              return { player_release_revision: releaseRevision, actual_parts: 0 };
             }
             if (sql.includes("FROM team_player_release_revisions")) {
               return { team_id: TEAM_ID, revision: releaseRevision, r2_key: releaseKey, checksum: releaseChecksum };
@@ -76,6 +76,9 @@ const db = {
             throw new Error(`Unexpected first: ${sql}`);
           },
           async all() {
+            if (sql.includes("FROM team_player_release_current")) {
+              return { results: [{ player_release_revision: releaseRevision, part: null }] };
+            }
             if (sql.includes("SELECT stream_uid, media_id, label, status, updated_at")) {
               return { success: true, results: rows.filter((r) => r.team_id === args[0]).slice(0, args[1]) };
             }

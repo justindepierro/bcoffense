@@ -257,14 +257,7 @@ assert.equal(concurrentResponse.status, 200);
 assert.equal(maxActiveHeads, 4, "R2 availability checks never exceed four simultaneous heads");
 
 const playerFixture = await makeFixture();
-const releaseKey = "player-release-test";
 const releaseRevision = "a".repeat(64);
-const releaseText = JSON.stringify({
-  schema: "bcoffense.player-release/v1",
-  release: { teamId: TEAM_ID, revision: releaseRevision },
-  media: { diagramMediaIds: [MEDIA_ID], diagrams: [], clipSigs: [] },
-});
-const releaseChecksum = await sha256Hex(new TextEncoder().encode(releaseText));
 const originalPrepare = playerFixture.env.DB.prepare;
 playerFixture.env.DB.batch = async () => [];
 playerFixture.env.DB.prepare = (sql) => {
@@ -274,20 +267,14 @@ playerFixture.env.DB.prepare = (sql) => {
     }) }) };
   }
   if (sql.includes("team_player_release_current")) {
-    return { bind: () => ({ first: async () => ({
-      team_id: TEAM_ID, workspace_revision: "w1", player_release_revision: releaseRevision,
-    }) }) };
-  }
-  if (sql.includes("FROM team_player_release_revisions")) {
-    return { bind: () => ({ first: async () => ({
-      team_id: TEAM_ID, revision: releaseRevision, r2_key: releaseKey, checksum: releaseChecksum,
-    }) }) };
+    return { bind: () => ({ all: async () => ({ results: [
+      { player_release_revision: releaseRevision, part: 0, part_count: 2, kind: "diagramMediaIds", ids_json: JSON.stringify([MEDIA_ID]) },
+      { player_release_revision: releaseRevision, part: 1, part_count: 2, kind: "clipSigs", ids_json: "[]" },
+    ] }) }) };
   }
   return originalPrepare(sql);
 };
-playerFixture.env.CLIPS.get = async (key) => key === releaseKey
-  ? { text: async () => releaseText }
-  : null;
+playerFixture.env.CLIPS.get = async () => { throw new Error("The diagram index should not load a release body"); };
 const playerCookie = await createSessionCookie({
   username: "test-player", role: "player", label: "Test Player", d1: true, d1_user_id: "player-1",
 }, playerFixture.env);

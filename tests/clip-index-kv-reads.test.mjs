@@ -56,7 +56,7 @@ let seasonReads = 0;
 const env = {
   AUTH_SESSION_SECRET: "clip-index-test-secret", AUTH_PRIMARY_TEAM_ID: teamId, SYNC_KV: store,
   DB: {
-    prepare: (sql) => ({ bind: (...args) => ({ first: async () => {
+    prepare: (sql) => ({ bind: (...args) => ({ all: async () => ({ results: [] }), first: async () => {
       if (sql.includes("AS catalog_epoch")) {
         return {
           season_id: seasonState?.has_seasons ? "season-a" : null,

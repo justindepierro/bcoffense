@@ -558,6 +558,43 @@ function releasePayloadWithoutRevision(release) {
   };
 }
 
+// A rebuild timestamp does not change what a player sees or may access.
+// Sort object keys so equivalent settings parsed from different clients hash
+// identically, while preserving the display order of arrays.
+export async function playerReleaseContentHash(release) {
+  const { release: metadata, seasonName: _seasonName, ...payload } = releasePayloadWithoutRevision(release);
+  const { updatedAt: _updatedAt, ...contentMetadata } = metadata;
+  return sha256Hex(JSON.stringify({ ...payload, release: contentMetadata }, (_key, value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
+  }));
+}
+
+export async function readReusablePlayerRelease(env, teamId, pointer, contentHash) {
+  if (!pointer?.playerRelease) return null;
+  const metadata = await env.DB.prepare(`
+    SELECT content_hash, inner_revision
+      FROM team_player_release_media_index
+     WHERE team_id = ? AND release_revision = ? AND part = 0
+  `).bind(teamId, pointer.playerReleaseRevision).first();
+  if (metadata?.content_hash && metadata.inner_revision) {
+    if (metadata.content_hash !== contentHash) return null;
+    const object = await env.CLIPS.head(pointer.playerRelease.r2Key).catch(() => null);
+    if (object?.size !== pointer.playerRelease.size ||
+        object.customMetadata?.checksum !== pointer.playerReleaseRevision) return null;
+    return {
+      descriptor: { ...pointer.playerRelease, revision: pointer.playerReleaseRevision },
+      innerRevision: metadata.inner_revision,
+    };
+  }
+
+  // A release written before the index was introduced can still be reused.
+  // Its verified original bytes let the commit backfill that same revision.
+  const previous = await readCanonicalPlayerReleaseWithPointer(env, teamId, pointer, { includeText: true }).catch(() => null);
+  if (!previous || await playerReleaseContentHash(previous.release) !== contentHash) return null;
+  return { text: previous.text, innerRevision: previous.release.release.revision };
+}
+
 export async function finalizePlayerRelease(release) {
   const payload = releasePayloadWithoutRevision(release);
   const teamId = cleanString(payload?.release?.teamId, 512);
@@ -685,7 +722,7 @@ export function isPlayerRelease(value, teamId = "") {
   );
 }
 
-export async function readCanonicalPlayerReleaseWithPointer(env, teamId, pointer) {
+export async function readCanonicalPlayerReleaseWithPointer(env, teamId, pointer, { includeText = false } = {}) {
   const result = await readCurrentPlayerReleaseRevision(env, env?.CLIPS, teamId, pointer);
   if (!result?.metadata || !result?.payload) return null;
   let text = "";
@@ -708,6 +745,7 @@ export async function readCanonicalPlayerReleaseWithPointer(env, teamId, pointer
   return {
     release: { ...release, seasonName: result.pointer.seasonName },
     pointer: result.pointer,
+    ...(includeText ? { text } : {}),
   };
 }
 

@@ -9,6 +9,7 @@ import { RequestBodyError, readBoundedJsonOrFormObject } from "./request-body.js
 const SESSION_COOKIE = "__Host-bc_auth";
 const SESSION_TTL_SECONDS = 12 * 60 * 60;       // staff: 12h
 const PLAYER_SESSION_TTL_SECONDS = 72 * 60 * 60;  // players: 72h
+const REQUEST_SESSION = Symbol("request session");
 
 // Login, password reset, and invitation forms carry only a few short text
 // fields. Keep their request parsing bounded while leaving room for valid
@@ -410,6 +411,18 @@ export async function getSessionFromRequest(request, env) {
   } catch (_err) {
     return null;
   }
+}
+
+export function getSessionFromContext({ request, env, data }) {
+  if (!data) return getSessionFromRequest(request, env);
+  // Pages shares context.data across handlers and clones the Request for each.
+  // A replacement request with a different cookie must verify independently.
+  const cookieHeader = request.headers.get("Cookie");
+  const cached = data[REQUEST_SESSION];
+  if (cached && cached.cookieHeader === cookieHeader && cached.env === env) return cached.session;
+  const session = getSessionFromRequest(request, env);
+  data[REQUEST_SESSION] = { cookieHeader, env, session };
+  return session;
 }
 
 function safeLoginNext(value) {

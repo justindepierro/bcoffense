@@ -4,12 +4,12 @@
  * Returns team-wide quiz leaderboard rows for the active week and season.
  */
 
-import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
+import { getSessionFromContext, authJson, withSecurityHeaders } from "../../_lib/auth.js";
 import { getLeaderboardSummary, getLeaderboardTeamId, LeaderboardSeasonConflict } from "../../_lib/d1-leaderboard.js";
 
 export async function onRequestGet(context) {
   const { request, env } = context;
-  const session = await getSessionFromRequest(request, env);
+  const session = await getSessionFromContext(context);
   if (!session) return authJson({ ok: false, error: "Authentication required." }, { status: 401 });
   if (!env.DB) return authJson({ ok: false, error: "Database unavailable." }, { status: 503 });
 

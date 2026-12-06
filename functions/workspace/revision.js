@@ -6,7 +6,7 @@
 // admin-only recovery tooling and is not used by this route.
 
 import { authJson, getSessionFromRequest, withSecurityHeaders } from "../_lib/auth.js";
-import { buildPlayerRelease, serializePlayerRelease } from "../_lib/player-release.js";
+import { buildPlayerRelease, playerReleaseContentHash, readReusablePlayerRelease, serializePlayerRelease } from "../_lib/player-release.js";
 import { canManagedCoachWrite } from "../_lib/staff-access.js";
 import { resolveSessionTeamId } from "../_lib/team-context.js";
 import {
@@ -552,21 +552,26 @@ async function putWorkspace(context) {
 
   const updatedAt = new Date().toISOString();
   let release;
-  let releaseText;
+  let contentHash;
   try {
     release = await buildPlayerRelease(workspace, { teamId: principal.teamId, updatedAt, env: context.env });
-    releaseText = serializePlayerRelease(release).text;
+    contentHash = await playerReleaseContentHash(release);
   } catch (err) {
     return workspaceError(err?.message || "The player release could not be prepared.", 422);
   }
 
   try {
+    const reusable = await readReusablePlayerRelease(context.env, principal.teamId, current, contentHash);
     const committed = await commitWorkspaceAndPlayerRelease(context.env, context.env.CLIPS, {
       teamId: principal.teamId,
       expectedWorkspaceRevision: expected.value,
+      expectedPlayerReleaseRevision: current?.playerReleaseRevision,
       ...(seasonWrite ? { seasonWrite } : {}),
       workspacePayload: JSON.stringify(workspace),
-      playerReleasePayload: releaseText,
+      ...(reusable?.descriptor
+        ? { reusePlayerRelease: reusable.descriptor }
+        : { playerReleasePayload: reusable?.text ?? serializePlayerRelease(release).text }),
+      playerReleaseContentHash: contentHash,
       actorId: principal.session.d1UserId || null,
       workspaceContentType: "application/json; charset=utf-8",
       playerReleaseContentType: "application/json; charset=utf-8",
@@ -587,7 +592,7 @@ async function putWorkspace(context) {
       size: committed.workspace.size,
       summary: summarizeWorkspace(workspace),
       release: {
-        revision: release.release.revision,
+        revision: reusable?.innerRevision ?? release.release.revision,
         diagramCount: release.media?.diagramMediaIds?.length || 0,
         scriptCount: release.scripts?.length || 0,
       },

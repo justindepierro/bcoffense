@@ -52,7 +52,7 @@ export async function onRequestPost(context) {
       .map(normalizeSig)
       .filter(isValidSig),
   )].slice(0, MAX_BATCH_SIGS);
-  const principal = await getMediaPrincipal(context.request, context.env);
+  const principal = await getMediaPrincipal(context);
   if (!principal.ok) return authJson({ ok: false, error: principal.error }, { status: principal.status });
   const allowedSigs = principal.session?.role === "player"
     ? sigs.filter((sig) => releaseAllowsClip(principal.release, sig))

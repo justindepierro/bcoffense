@@ -73,7 +73,7 @@ export async function onRequestGet(context) {
   if (!bucket) return authJson({ ok: false, error: "Image storage is not configured." }, { status: 503 });
   const sig = readSig(context.request);
   if (!validSig(sig)) return authJson({ ok: false, error: "A valid play media ID is required." }, { status: 400 });
-  const access = await getMediaAccess(context.request, context.env, "diagram", sig);
+  const access = await getMediaAccess(context, "diagram", sig);
   if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
   try {
     const resolved = await resolveImageManifest(context.env, bucket, access.teamId, sig);
@@ -107,7 +107,7 @@ export async function onRequestGet(context) {
 async function putImage(context) {
   const bucket = context.env && context.env.CLIPS;
   if (!bucket) return authJson({ ok: false, error: "Image storage is not configured." }, { status: 503 });
-  const access = await getStaffWriteAccess(context.request, context.env);
+  const access = await getStaffWriteAccess(context);
   if (!access.ok) return authJson({ ok: false, error: access.error, ...(access.code ? { code: access.code } : {}) }, { status: access.status });
   const sig = readSig(context.request);
   if (!validSig(sig)) return authJson({ ok: false, error: "A valid play media ID is required." }, { status: 400 });
@@ -283,7 +283,7 @@ async function putImage(context) {
 
 async function deleteImage(context) {
   if (!context.env?.CLIPS) return authJson({ ok: false, error: "Image storage is not configured." }, { status: 503 });
-  const access = await getStaffWriteAccess(context.request, context.env);
+  const access = await getStaffWriteAccess(context);
   if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
   const sig = readSig(context.request);
   if (!validSig(sig)) return authJson({ ok: false, error: "A valid play media ID is required." }, { status: 400 });

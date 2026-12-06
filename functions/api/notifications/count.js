@@ -2,13 +2,13 @@
  * GET /api/notifications/count — unread count only (lightweight poll)
  */
 
-import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
+import { getSessionFromContext, authJson, withSecurityHeaders } from "../../_lib/auth.js";
 import { countUnread, ensureNotificationUser } from "../../_lib/d1-notifications.js";
 
 export async function onRequestGet(context) {
   const { env } = context;
 
-  const session = await getSessionFromRequest(context.request, env);
+  const session = await getSessionFromContext(context);
   if (!session) return authJson({ ok: false, unread: 0 }, { status: 401 });
   if (!env.DB) return authJson({ ok: true, unread: 0 });
 

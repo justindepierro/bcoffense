@@ -32,7 +32,8 @@ function getHtmlAssets(html) {
     src.split("?")[0],
   );
   const styles = extractAll(html, /<link[^>]+href="([^"]+\.css)(?:\?[^"]*)?"/g);
-  return { scripts: unique(scripts), styles: unique(styles) };
+  const staffStyles = extractAll(html, /<link[^>]+data-staff-stylesheet="([^"]+\.css)"/g);
+  return { scripts: unique(scripts), styles: unique(styles), staffStyles: unique(staffStyles) };
 }
 
 function getDeferredFeatureAssets(featureLoader) {
@@ -144,13 +145,14 @@ function audit() {
   );
 
   const loadedJs = new Set(htmlAssets.scripts.filter((asset) => asset.startsWith("js/")));
-  const linkedCss = new Set(htmlAssets.styles.filter((asset) => asset.startsWith("css/")));
+  const styles = [...htmlAssets.styles, ...htmlAssets.staffStyles];
+  const linkedCss = new Set(styles.filter((asset) => asset.startsWith("css/")));
   const cachedAssets = new Set(swAssets);
 
   const runtimeJs = new Set([...loadedJs, ...deferredJs]);
   const jsNotInIndex = jsFiles.filter((file) => !runtimeJs.has(file));
   const cssNotLinked = cssFiles.filter((file) => !linkedCss.has(file));
-  const indexAssetsMissing = [...htmlAssets.scripts, ...htmlAssets.styles].filter(
+  const indexAssetsMissing = [...htmlAssets.scripts, ...styles].filter(
     (asset) => !exists(asset),
   );
   const loadedAssetsNotCached = [...htmlAssets.scripts, ...htmlAssets.styles].filter(

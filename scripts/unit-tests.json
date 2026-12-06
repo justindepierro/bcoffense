@@ -19,6 +19,7 @@
   "tests/media-health-monitor-contract.test.mjs",
   "tests/player-release-contract.test.mjs",
   "tests/tutorial-videos-contract.test.mjs",
+  "tests/player-release-media-index-contract.test.mjs",
   "tests/player-release-fault-matrix.test.mjs",
   "tests/script-player-publish-contract.test.mjs",
   "tests/script-editor-canonical-media-contract.test.mjs",

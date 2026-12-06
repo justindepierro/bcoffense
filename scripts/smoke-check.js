@@ -3686,7 +3686,7 @@ function checkServiceWorkerLifecycle() {
     fail("service worker activation claims active tabs without an explicit update action");
   }
   if (
-    !/event\.waitUntil\(precacheLocalAssets\(\)\)/.test(installBlock) ||
+    !/event\.waitUntil\(precacheLocalAssets\(LOCAL_ASSETS\)\)/.test(installBlock) ||
     !/event\.data\?\.type === "SKIP_WAITING"/.test(messageBlock) ||
     !/event\.waitUntil\(self\.skipWaiting\(\)\)/.test(messageBlock)
   ) {
@@ -4628,7 +4628,7 @@ function checkPlayerDiagramReadinessContracts() {
   const playbookCss = read("css/playbook.css");
 
   if (
-    !/getMediaAccess\(context\.request, context\.env, "diagram", sig\)/.test(manifest) ||
+    !/getMediaAccess\(context, "diagram", sig\)/.test(manifest) ||
     !/resolveImageManifest\(context\.env, bucket, access\.teamId, sig\)/.test(manifest) ||
     !/publicImageManifest\(sig, resolved\.manifest/.test(manifest) ||
     !/published:\s*false/.test(imageMedia) ||
@@ -4641,7 +4641,7 @@ function checkPlayerDiagramReadinessContracts() {
   if (
     !/POST \/images\/batch-manifest/.test(batchManifest) ||
     !/const MAX_BATCH_SIGS = 100/.test(batchManifest) ||
-    !/getMediaPrincipal\(context\.request, context\.env\)/.test(batchManifest) ||
+    !/getMediaPrincipal\(context\)/.test(batchManifest) ||
     !/releaseAllowsDiagram\(principal\.release, sig\)/.test(batchManifest) ||
     !/readImageManifests\(context\.env, principal\.teamId, allowedSigs\)/.test(batchManifest) ||
     !/manifests\[sig\] = publicImageManifest\(sig, manifest/.test(batchManifest) ||
@@ -4670,7 +4670,7 @@ function checkPlayerDiagramReadinessContracts() {
     fail("diagram manifest storage is missing team-scoped compare-and-swap or still has a legacy runtime fallback");
   }
   if (
-    !/getStaffWriteAccess\(context\.request, context\.env\)/.test(imageFile) ||
+    !/getStaffWriteAccess\(context\)/.test(imageFile) ||
     !/X-BC-Expected-Version/.test(imageFile) ||
     !/imageVersionedR2Key\(access\.teamId, sig, version\)/.test(imageFile) ||
     !/writeImageManifest\(context\.env, access\.teamId, sig, manifest, \{ expectedVersion \}\)/.test(imageFile) ||
@@ -4778,22 +4778,25 @@ function checkPlayerDiagramReadinessContracts() {
   }
 
   if (
-    !/getMediaPrincipal\(request, env\)/.test(mediaAccess) ||
-    !/readStoredPlayerRelease\(env, teamId\)/.test(mediaAccess) ||
-    !/releaseAllowsDiagram\(principal\.release, identifier\)/.test(mediaAccess) ||
-    !/releaseAllowsClip\(principal\.release, identifier\)/.test(mediaAccess) ||
+    !/getMediaPrincipal\(context\)/.test(mediaAccess) ||
+    !/getSessionFromContext\(context\)/.test(mediaAccess) ||
+    !/readCurrentPlayerMediaIndex\(env, teamId\)/.test(mediaAccess) ||
+    !/readCurrentPlayerMediaMembership\(env, teamId, kind, identifier\)/.test(mediaAccess) ||
+    !/readCanonicalPlayerReleaseWithPointer\(env, teamId, membership\.pointer\)/.test(mediaAccess) ||
+    !/releaseAllowsDiagram\(legacy\?\.release, identifier\)/.test(mediaAccess) ||
+    !/releaseAllowsClip\(legacy\?\.release, identifier\)/.test(mediaAccess) ||
     !/status: 404/.test(mediaAccess) ||
-    !/getStaffWriteAccess\(request, env\)/.test(mediaAccess) ||
-    !/getMediaAccess\(context\.request, context\.env, "clip", sig\)/.test(clipManifest) ||
+    !/getStaffWriteAccess\(context\)/.test(mediaAccess) ||
+    !/getMediaAccess\(context, "clip", sig\)/.test(clipManifest) ||
     !/async function readManifest\(store, env, teamId, sig, lease\)/.test(clipManifest) ||
     !/const manifest = await readTeamClipManifest\(store, env, teamId, sig\)/.test(clipManifest) ||
     !/readManifest\(store, context\.env, access\.teamId, sig\)/.test(clipManifest) ||
     !/canonicalClipR2Key\(access\.teamId, id\)/.test(clipManifest) ||
     !/writeTeamClipManifest\(store, access\.teamId, sig/.test(clipManifest) ||
-    !/getMediaPrincipal\(context\.request, context\.env\)/.test(clipBatchManifest) ||
+    !/getMediaPrincipal\(context\)/.test(clipBatchManifest) ||
     !/releaseAllowsClip\(principal\.release, sig\)/.test(clipBatchManifest) ||
     !/readTeamClipManifest\(store, context\.env, principal\.teamId, sig\)/.test(clipBatchManifest) ||
-    !/getMediaAccess\(context\.request, context\.env, "clip", sig\)/.test(clipFile) ||
+    !/getMediaAccess\(context, "clip", sig\)/.test(clipFile) ||
     !/readTeamClipManifest\(store, context\.env, access\.teamId, sig\)/.test(clipFile) ||
     !/principal\.session\?\.role === "player"/.test(clipSigs) ||
     !/principal\.release\?\.media\?\.clipSigs/.test(clipSigs)
@@ -6000,7 +6003,7 @@ function checkSignalPlayIntegrationContracts() {
     !/Promise\.allSettled/.test(clipManifest) ||
     !/POST \/clips\/batch-manifest/.test(clipBatchManifest) ||
     !/const MAX_BATCH_SIGS = 100/.test(clipBatchManifest) ||
-    !/getMediaPrincipal\(context\.request, context\.env\)/.test(clipBatchManifest) ||
+    !/getMediaPrincipal\(context\)/.test(clipBatchManifest) ||
     !/releaseAllowsClip\(principal\.release, sig\)/.test(clipBatchManifest) ||
     !/readTeamClipManifest\(store, context\.env, principal\.teamId, sig\)/.test(clipBatchManifest) ||
     !/manifests\[sig\] = entries\.map\(publicClip\)/.test(clipBatchManifest) ||

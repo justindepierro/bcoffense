@@ -7,6 +7,8 @@ if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
 const { createSessionCookie, getSessionFromRequest } = await import("../functions/_lib/auth.js");
 const { hashPassword, verifyD1Credentials } = await import("../functions/_lib/d1-auth.js");
+const { onRequest: authMiddleware } = await import("../functions/_middleware.js");
+const { onRequestGet: playerReleaseGet } = await import("../functions/player/release.js");
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const source = (path) => readFile(new URL(path, `file://${root}/`), "utf8");
@@ -127,4 +129,53 @@ const normalLoginCookie = await createSessionCookie(normalLogin, env);
 env.DB = epochDb(freshEpoch);
 assert.ok(await getSessionFromRequest(requestFor(normalLoginCookie), env), "a normal new login remains authenticated after a prior revocation");
 
-console.log("session epoch contract: 14 assertions passed");
+{
+  let sessionReads = 0;
+  let releaseReads = 0;
+  let sessionEpoch = "";
+  const releaseUrl = "https://bcoffense.example/player/release";
+  const playerEnv = {
+    ...env,
+    DB: {
+      async batch() { throw new Error("A release GET must never write"); },
+      prepare(sql) {
+        return { bind(id) {
+          return { async first() {
+            if (sql.includes("LEFT JOIN account_session_epochs")) {
+              assert.equal(id, "named-player-id");
+              sessionReads++;
+              return { role: "player", status: "active", team_id: "named-player-team", session_epoch: sessionEpoch };
+            }
+            assert.match(sql, /team_player_release_current/);
+            assert.equal(id, "named-player-team");
+            releaseReads++;
+            return null;
+          } };
+        } };
+      },
+    },
+  };
+  const playerCookie = await createSessionCookie({
+    username: "named-player@example.com", role: "player", d1: true, d1_user_id: "named-player-id",
+  }, playerEnv);
+  const playerRequest = new Request(releaseUrl, { headers: { Cookie: playerCookie.split(";")[0] } });
+  const runRelease = (request, handlerRequest = request.clone()) => {
+    const data = {};
+    return authMiddleware({
+      request, env: playerEnv, data,
+      next: () => playerReleaseGet({ request: handlerRequest, env: playerEnv, data }),
+    });
+  };
+
+  assert.equal((await runRelease(playerRequest)).status, 404, "a valid player reaches the release lookup");
+  assert.equal(sessionReads, 1, "middleware and handler verify one session despite receiving distinct Request objects");
+  assert.equal(releaseReads, 1);
+  assert.equal((await runRelease(playerRequest, new Request(releaseUrl))).status, 403, "a replaced cookie cannot borrow middleware authorization");
+  assert.equal(releaseReads, 1);
+  sessionEpoch = "revoked";
+  assert.equal((await runRelease(playerRequest)).status, 401, "a new Pages request checks the current session epoch");
+  assert.equal(sessionReads, 3);
+  assert.equal(releaseReads, 1);
+}
+
+console.log("session epoch contract: revocation and request-scoped validation verified");

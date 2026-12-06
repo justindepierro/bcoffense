@@ -155,7 +155,7 @@ async function listClips(context) {
   if (!isValidSig(sig)) {
     return authJson({ ok: false, error: "A valid play signature is required." }, { status: 400 });
   }
-  const access = await getMediaAccess(context.request, context.env, "clip", sig);
+  const access = await getMediaAccess(context, "clip", sig);
   if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
   const store = getManifestStore(context.env);
   const { entries } = await readManifest(store, context.env, access.teamId, sig);
@@ -163,7 +163,7 @@ async function listClips(context) {
 }
 
 async function uploadClip(context) {
-  const access = await getStaffWriteAccess(context.request, context.env);
+  const access = await getStaffWriteAccess(context);
   if (!access.ok) return authJson({ ok: false, error: access.error, ...(access.code ? { code: access.code } : {}) }, { status: access.status });
   return runClipMutation(context, access, "upload", (lease) =>
     uploadClipWithLease(context, access, lease));
@@ -350,7 +350,7 @@ async function uploadClipWithLease(context, access, lease) {
 }
 
 async function deleteClip(context) {
-  const access = await getStaffWriteAccess(context.request, context.env);
+  const access = await getStaffWriteAccess(context);
   if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
   return runClipMutation(context, access, "delete", (lease) =>
     deleteClipWithLease(context, access, lease));

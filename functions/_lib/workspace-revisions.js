@@ -5,6 +5,8 @@
 // bodies. Its job is to give those bytes immutable, team-scoped R2 addresses
 // and move the two D1 heads together with a workspace revision CAS.
 
+import { playerReleaseMediaIndexStatements } from "./player-release-media-index.js";
+
 export const WORKSPACE_REVISION_SCHEMA = "bcoffense.workspace-revision/v1";
 export const WORKSPACE_REVISION_R2_ROOT = "media/teams";
 
@@ -337,6 +339,7 @@ function insertCommitStatement(db, teamId, workspaceRevision, playerReleaseRevis
 function currentPointerCasStatement(db, {
   teamId,
   expectedWorkspaceRevision,
+  expectedPlayerReleaseRevision,
   workspaceRevision,
   playerReleaseRevision,
   updatedAt,
@@ -348,10 +351,10 @@ function currentPointerCasStatement(db, {
     ).bind(teamId, workspaceRevision, playerReleaseRevision, updatedAt, actorId, teamId);
   }
   return db.prepare(
-    "UPDATE team_workspace_current SET workspace_revision = ?, player_release_revision = ?, updated_at = ?, updated_by = ? WHERE team_id = ? AND workspace_revision = ?",
+    "UPDATE team_workspace_current SET workspace_revision = ?, player_release_revision = ?, updated_at = ?, updated_by = ? WHERE team_id = ? AND workspace_revision = ? AND player_release_revision = COALESCE(?, player_release_revision)",
   ).bind(
     workspaceRevision, playerReleaseRevision, updatedAt, actorId,
-    teamId, expectedWorkspaceRevision,
+    teamId, expectedWorkspaceRevision, expectedPlayerReleaseRevision,
   );
 }
 
@@ -478,6 +481,7 @@ export async function commitSeasonTransitionCandidate(env, bucket, input) {
   const statements = [
     insertWorkspaceRevisionStatement(db, workspace, input.transitionedAt, actorId),
     insertPlayerReleaseRevisionStatement(db, playerRelease, input.transitionedAt, actorId),
+    ...playerReleaseMediaIndexStatements(db, playerRelease),
     insertCommitStatement(db, teamId, workspace.revision, playerRelease.revision, input.transitionedAt, actorId),
   ];
   if (input.preserveLegacyMedia === true) {
@@ -519,6 +523,14 @@ export async function commitWorkspaceAndPlayerRelease(env, bucket, input = {}) {
   const writableBucket = requireWritableBucket(bucket);
   const teamId = requireWorkspaceTeamId(input.teamId);
   const expectedWorkspaceRevision = normalizeExpectedWorkspaceRevision(input.expectedWorkspaceRevision);
+  const expectedPlayerReleaseRevision = input.expectedPlayerReleaseRevision
+    ? requireWorkspaceRevision(input.expectedPlayerReleaseRevision, "expected player release revision")
+    : null;
+  const reused = input.reusePlayerRelease;
+  if (reused && (!expectedWorkspaceRevision || reused.revision !== expectedPlayerReleaseRevision ||
+      reused.checksum !== expectedPlayerReleaseRevision || reused.r2Key !== playerReleaseRevisionR2Key(teamId, reused.revision))) {
+    throw new Error("A reused player release must match the expected team release.");
+  }
   const actorId = optionalActorId(input.actorId);
   let seasonWrite = null;
   if (Object.prototype.hasOwnProperty.call(input, "seasonWrite")) {
@@ -545,21 +557,27 @@ export async function commitWorkspaceAndPlayerRelease(env, bucket, input = {}) {
 
   const [workspaceDraft, playerReleaseDraft] = await Promise.all([
     revisionDescriptor("workspace", teamId, input.workspacePayload, input.workspaceContentType),
-    revisionDescriptor("player-release", teamId, input.playerReleasePayload, input.playerReleaseContentType),
+    reused || revisionDescriptor("player-release", teamId, input.playerReleasePayload, input.playerReleaseContentType),
   ]);
 
   // Never move either D1 head until both immutable objects have been made
   // durable. The order here is also intentionally visible to the contract test.
   const workspace = await writeImmutablePayload(writableBucket, workspaceDraft);
-  const playerRelease = await writeImmutablePayload(writableBucket, playerReleaseDraft);
+  const playerRelease = reused
+    ? reused
+    : await writeImmutablePayload(writableBucket, playerReleaseDraft);
 
   const statements = [
     insertWorkspaceRevisionStatement(db, workspace, updatedAt, actorId),
-    insertPlayerReleaseRevisionStatement(db, playerRelease, updatedAt, actorId),
+    ...(!reused ? [
+      insertPlayerReleaseRevisionStatement(db, playerRelease, updatedAt, actorId),
+      ...playerReleaseMediaIndexStatements(db, { ...playerRelease, contentHash: input.playerReleaseContentHash }),
+    ] : []),
     insertCommitStatement(db, teamId, workspace.revision, playerRelease.revision, updatedAt, actorId),
     (seasonWrite ? seasonWorkspaceWriteStatement : currentPointerCasStatement)(db, {
       teamId,
       expectedWorkspaceRevision,
+      expectedPlayerReleaseRevision,
       ...seasonWrite,
       workspaceRevision: workspace.revision,
       playerReleaseRevision: playerRelease.revision,

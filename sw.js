@@ -3,14 +3,14 @@
  * Practice Script & Playbook (bcoffense)
  *
  * Strategy:
- *   - Pre-cache all local assets on install
+ *   - Pre-cache the shared shell on install and staff tools after staff sign-in
  *   - Let updates activate after existing app tabs close
  *   - Network-first for navigations and app-shell HTML/CSS/JS
  *   - Network-first for external resources (Google Fonts)
  *   - Stale-while-revalidate for other same-origin assets
  */
 
-const CACHE_NAME = "bcoffense-v2048";
+const CACHE_NAME = "bcoffense-v2049";
 
 const NETWORK_FIRST_PATTERNS = [
   /\/index\.html$/,
@@ -121,14 +121,8 @@ const LOCAL_ASSETS = [
   "./css/script.css",
   "./css/script-quiz.css",
   "./css/play-presentation.css",
-  "./css/wristband.css",
-  "./css/callsheet.css",
-  "./css/tendencies.css",
-  "./css/offense-builder.css",
   "./css/dashboard.css",
   "./css/gameplan.css",
-  "./css/installation.css",
-  "./css/identity.css",
   "./css/print.css",
   "./css/responsive.css",
   // JS
@@ -156,8 +150,6 @@ const LOCAL_ASSETS = [
   "./js/auth.js",
   "./js/vision.js",
   "./js/team-settings.js",
-  "./js/players-admin.js",
-  "./js/coach-access.js",
   "./js/discussion-outbox.js",
   "./js/play-discussion.js",
   "./js/discussion-media.js",
@@ -197,7 +189,6 @@ const LOCAL_ASSETS = [
   "./js/wristband-library.js",
   "./js/wristband-render.js",
   "./js/wristband-cards.js",
-  "./js/wristband-export.js",
   "./js/wristband-chrome.js",
   "./js/wristband-logo.js",
   "./js/wristband-search.js",
@@ -209,7 +200,6 @@ const LOCAL_ASSETS = [
   "./js/wristband-runtime.js",
   "./js/callsheet-render.js",
   "./js/callsheet.js",
-  "./js/callsheet-print.js",
   "./js/callsheet-sort.js",
   "./js/callsheet-filters.js",
   "./js/callsheet-smart.js",
@@ -218,7 +208,6 @@ const LOCAL_ASSETS = [
   "./js/callsheet-categories.js",
   "./js/callsheet-metadata.js",
   "./js/callsheet-layout.js",
-  "./js/callsheet-templates.js",
   "./js/callsheet-picker-runtime.js",
   "./js/callsheet-index-cards.js",
   "./js/callsheet-gameplan-drawer.js",
@@ -227,12 +216,8 @@ const LOCAL_ASSETS = [
   "./js/script-vision.js",
   "./js/tendencies-render.js",
   "./js/tendencies.js",
-  "./js/tendencies-print.js",
   "./js/installation-render.js",
   "./js/installation.js",
-  "./js/installation-print.js",
-  "./js/identity.js",
-  "./js/offensebuilder.js",
   "./js/help.js",
   "./js/dashboard-render.js",
   "./js/dashboard.js",
@@ -243,7 +228,6 @@ const LOCAL_ASSETS = [
   "./js/gameplan-actions.js",
   "./js/gameplan-smart.js",
   "./js/gameplan-health.js",
-  "./js/gameplan-index-cards.js",
   "./js/gameplan-integrations.js",
   "./js/gameplan-snapshots.js",
   "./js/script-events.js",
@@ -271,12 +255,13 @@ const LOCAL_ASSETS = [
 // Install: pre-cache assets resiliently, but do not take over an active tab.
 // A waiting worker is applied only through the app's explicit update action,
 // which prevents a live coach workspace from running mixed old/new code.
-async function precacheLocalAssets() {
+async function precacheLocalAssets(assets, skipCached = false) {
   const cache = await caches.open(CACHE_NAME);
   await Promise.allSettled(
-    LOCAL_ASSETS.map(async (url) => {
+    assets.map(async (url) => {
       try {
-        const response = await fetch(url, { cache: "reload" });
+        if (skipCached && await cache.match(url, { ignoreSearch: true })) return;
+        const response = await fetch(url, { cache: skipCached ? "default" : "reload" });
         if (response.ok) await cache.put(url, response);
       } catch (_err) {
         // One optional/offline asset must not block an install.
@@ -286,7 +271,7 @@ async function precacheLocalAssets() {
 }
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(precacheLocalAssets());
+  event.waitUntil(precacheLocalAssets(LOCAL_ASSETS));
 });
 
 // Activate: clean up old caches and notify any newly controlled tabs.
@@ -310,7 +295,17 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("message", (event) => {
   if (event.data?.type === "SKIP_WAITING") {
     event.waitUntil(self.skipWaiting());
+    return;
   }
+  if (event.data?.type !== "PRECACHE_STAFF_ASSETS" ||
+      event.data.version !== CACHE_NAME || !Array.isArray(event.data.assets)) return;
+  // Only static JS and CSS can be cached through this message. Never fetch
+  // a private API or an arbitrary URL on behalf of a page.
+  const assets = event.data.assets.slice(0, 50).filter((asset) =>
+    typeof asset === "string" && /^(?:js\/[\w.-]+\.js|css\/[\w.-]+\.css)$/.test(asset),
+  );
+  const version = CACHE_NAME.slice("bcoffense-v".length);
+  event.waitUntil(precacheLocalAssets([...new Set(assets)].map((asset) => `./${asset}?v=${version}`), true));
 });
 
 // Fetch: network-first for app-shell/external resources, SWR for other local assets

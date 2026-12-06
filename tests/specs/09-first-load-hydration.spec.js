@@ -17,6 +17,38 @@ const {
 
 const E2E_LOCAL = process.env.BCOFFENSE_E2E_LOCAL === "1";
 
+test("player startup skips coach tools and a later coach login prepares them for offline use", async ({ page }) => {
+  test.skip(!E2E_LOCAL, "Uses the loopback player and coach accounts.");
+  const loginResponse = await page.request.post("/auth/login", {
+    data: { username: "player", password: "password" },
+  });
+  expect(loginResponse.ok()).toBeTruthy();
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.locator('body.app-ready[data-auth-role="player"]')).toBeAttached();
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+
+  const coachAssets = ["/js/offensebuilder.js", "/css/offense-builder.css"];
+  const cachedCoachToolCount = () => page.evaluate(async (paths) => {
+    const cached = await Promise.all(paths.map((path) => caches.match(path, { ignoreSearch: true })));
+    return cached.filter(Boolean).length;
+  }, coachAssets);
+  const coachStylesheet = page.locator('link[data-staff-stylesheet="css/offense-builder.css"]');
+  expect(await coachStylesheet.getAttribute("href")).toBeNull();
+  expect(await page.evaluate(() => typeof window.initOffenseBuilder)).toBe("undefined");
+  expect(await cachedCoachToolCount()).toBe(0);
+
+  expect(await page.evaluate(() => logoutAuth())).toBe(true);
+  const overlay = page.locator("#authLoginOverlay");
+  await overlay.locator("#authUsername").fill("coach");
+  await overlay.locator("#authPassword").fill("password");
+  await overlay.locator("#authLoginForm").evaluate((form) => form.requestSubmit());
+  await expect(overlay).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('body.app-ready[data-auth-role="coach"]')).toBeAttached();
+  expect(await coachStylesheet.evaluate((link) => Boolean(link.sheet))).toBe(true);
+  expect(await page.evaluate(() => typeof window.initOffenseBuilder)).toBe("function");
+  await expect.poll(cachedCoachToolCount).toBe(coachAssets.length);
+});
+
 const HYDRATION_TABS = [
   {
     tab: "dashboard",

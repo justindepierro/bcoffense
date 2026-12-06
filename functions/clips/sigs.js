@@ -21,7 +21,7 @@ async function legacySignalRepairIsOpen(env, teamId) {
 }
 
 export async function onRequestGet(context) {
-  const principal = await getMediaPrincipal(context.request, context.env);
+  const principal = await getMediaPrincipal(context);
   if (!principal.ok) return authJson({ ok: false, error: principal.error }, { status: principal.status });
   const readiness = new URL(context.request.url).searchParams.get("readiness") === "1";
   if (readiness && !isStaffSession(principal.session)) {

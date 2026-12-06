@@ -6,6 +6,7 @@ import { commitWorkspaceAndPlayerRelease, readCurrentWorkspacePointer } from "..
 import { buildPlayerRelease, serializePlayerRelease } from "../functions/_lib/player-release.js";
 import { teamClipManifestKey } from "../functions/_lib/team-context.js";
 import { createSeasonTransition, onRequestPost as createPublicSeason } from "../functions/workspace/seasons.js";
+import { onRequestPut as saveWorkspace } from "../functions/workspace/revision.js";
 import { onRequestGet as listClips, onRequestPost as uploadClip, onRequestDelete as deleteClip } from "../functions/clips/manifest.js";
 import { onRequestPut as uploadDiagram, onRequestDelete as deleteDiagram } from "../functions/images/file.js";
 
@@ -40,11 +41,17 @@ const DB = {
 };
 const objects = new Map();
 let afterPut = null;
+let playerReleaseReads = 0;
+let playerReleaseWrites = 0;
 const CLIPS = {
   async head(key) { return objects.get(key) || null; },
-  async get(key) { return objects.get(key) || null; },
+  async get(key) {
+    if (key.includes("/player-release/")) playerReleaseReads += 1;
+    return objects.get(key) || null;
+  },
   async put(key, body, options = {}) {
     if (options.onlyIf?.get("If-None-Match") === "*" && objects.has(key)) return null;
+    if (key.includes("/player-release/")) playerReleaseWrites += 1;
     const bytes = typeof body === "string" ? new TextEncoder().encode(body) : new Uint8Array(body);
     const object = {
       key, body: bytes, size: bytes.byteLength, version: crypto.randomUUID(),
@@ -213,6 +220,37 @@ assert.equal(signal.status, 200, await signal.clone().text());
 assert.equal((await deleteClip({ env, request: request(`/clips/manifest?sig=play:new&id=${uploadedClip.id}`, "DELETE") })).status, 200);
 assert.deepEqual((await (await list()).json()).clips, []);
 assert.equal(objects.has(`media/teams/team/clips/${uploadedClip.id}`), true, "removing a video retains its original bytes");
+
+async function publishRoutineEdit(nextWorkspace, previousRelease) {
+  const saved = await saveWorkspace({ env, request: request("/workspace/revision", "PUT", JSON.stringify(nextWorkspace), {
+    "Content-Type": "application/json", "X-BC-Expected-Player-Release-Revision": previousRelease,
+  }) });
+  assert.equal(saved.status, 200, await saved.clone().text());
+  const result = await saved.json();
+  headers["X-BC-Expected-Workspace-Revision"] = result.revision;
+  return result;
+}
+
+// The release produced by the older writer has an index but no content hash.
+// A coach-only edit reuses its exact bytes and fills the missing metadata.
+const priorRelease = saved.playerRelease.revision;
+const priorInnerRevision = JSON.parse(await objects.get(saved.playerRelease.r2Key).text()).release.revision;
+const firstCoachEdit = await publishRoutineEdit({ ...workspace, gameWeek: JSON.stringify({ week: 3 }) }, priorRelease);
+assert.equal(firstCoachEdit.playerReleaseRevision, priorRelease);
+assert.equal(firstCoachEdit.release.revision, priorInnerRevision);
+const readsBeforeReuse = playerReleaseReads;
+const writesBeforeReuse = playerReleaseWrites;
+const secondCoachEdit = await publishRoutineEdit({ ...workspace, gameWeek: JSON.stringify({ week: 4 }) }, priorRelease);
+assert.notEqual(secondCoachEdit.revision, firstCoachEdit.revision);
+assert.equal(secondCoachEdit.playerReleaseRevision, priorRelease);
+assert.equal(secondCoachEdit.release.revision, priorInnerRevision);
+assert.equal(playerReleaseReads, readsBeforeReuse, "the indexed content comparison skips the full release read");
+assert.equal(playerReleaseWrites, writesBeforeReuse, "a coach-only edit creates no player release object");
+const playerEdit = await publishRoutineEdit({ ...workspace, motd: JSON.stringify("Bring your wristband.") }, priorRelease);
+assert.notEqual(playerEdit.playerReleaseRevision, priorRelease, "player-visible edits advance the player release");
+assert.equal(playerReleaseWrites, writesBeforeReuse + 1);
+saved.workspace.revision = playerEdit.revision;
+saved.playerRelease.revision = playerEdit.playerReleaseRevision;
 
 let nextTransition;
 afterPut = async () => {

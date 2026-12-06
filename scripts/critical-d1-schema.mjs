@@ -31,6 +31,9 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
       "duration_seconds", "width", "height", "status", "error_detail",
       "created_by", "created_at", "updated_at", "ready_at",
     ]),
+    team_player_release_media_index: Object.freeze([
+      "team_id", "release_revision", "part", "part_count", "kind", "ids_json", "content_hash", "inner_revision",
+    ]),
     player_quiz_attempts: Object.freeze(["id", "team_id", "user_id", "score_origin", "authoritative_session_id"]),
     player_reward_events: Object.freeze(["id", "team_id", "user_id", "reward_origin"]),
     player_helmet_stickers: Object.freeze(["id", "team_id", "user_id", "sticker_origin"]),
