@@ -5,12 +5,11 @@ import {
   releaseAllowsDiagram,
   releaseAllowsTutorial,
 } from "../functions/_lib/player-release.js";
-import { readFile } from "node:fs/promises";
 import strictAssert from "node:assert/strict";
 import { createSessionCookie } from "../functions/_lib/auth.js";
+import { playerReleaseRevisionR2Key, sha256Hex } from "../functions/_lib/workspace-revisions.js";
 import { onRequestGet as readinessGet } from "../functions/media/player-readiness.js";
-
-const playerReleaseRoute = await readFile(new URL("../functions/player/release.js", import.meta.url), "utf8");
+import { onRequestGet as playerReleaseGet } from "../functions/player/release.js";
 
 let passed = 0;
 let failed = 0;
@@ -251,37 +250,73 @@ assert(!releaseAllowsDiagram(release, "play:script-only") &&
 assert(releaseAllowsClip(release, "signals/formation/rip"), "allows published signal clip IDs");
 assert(!releaseAllowsClip(release, "signals/formation/secret"), "rejects draft signal clip IDs");
 assert(!releaseAllowsClip(release, "Rip|Georgia|10|Run"), "does not allow legacy tag clip keys, even when their text is unique");
-assert(
-  /readCurrentPlayerReleasePointer\(context\.env, teamId\)[\s\S]*?If-None-Match[\s\S]*?status: 304[\s\S]*?const release = await loadRelease/s.test(playerReleaseRoute),
-  "an unchanged player poll returns from the compact committed pointer before reading the release payload",
-);
 
 {
-  const text = JSON.stringify(aliasRelease);
-  const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
-    .map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const teamId = "team-1";
+  const releaseObjects = await Promise.all([aliasRelease, release].map(async (value, index) => {
+    const text = JSON.stringify(value);
+    const revision = await sha256Hex(text);
+    strictAssert.notEqual(revision, value.release.revision, "the stored and embedded release revisions differ");
+    return {
+      text,
+      revision,
+      key: playerReleaseRevisionR2Key(teamId, revision),
+      seasonId: `season-${index + 1}`,
+      seasonName: `Season ${index + 1}`,
+    };
+  }));
+  const [firstRelease, nextRelease] = releaseObjects;
+  let currentRelease = firstRelease;
+  let advanceHeadAfterRead = false;
+  const releaseReads = [];
   const env = {
     AUTH_SESSION_SECRET: "player-readiness-test-secret",
-    AUTH_PRIMARY_TEAM_ID: "team-1",
+    AUTH_PRIMARY_TEAM_ID: teamId,
     DB: {
       async batch() { return []; },
       prepare(sql) {
-        return { bind() { return { async first() {
-          if (sql.includes("team_player_release_current")) {
-            return { team_id: "team-1", workspace_revision: "w1", player_release_revision: aliasRelease.release.revision, season_id: "season-1" };
-          }
-          if (sql.includes("FROM team_player_release_revisions")) {
-            return { team_id: "team-1", revision: aliasRelease.release.revision, r2_key: "release", checksum: hash };
-          }
-          throw new Error(`Unexpected query: ${sql}`);
-        } }; } };
+        return {
+          bind(requestedTeam, requestedRevision) {
+            return { async first() {
+              strictAssert.equal(requestedTeam, teamId);
+              if (sql.includes("team_player_release_current")) {
+                const snapshot = currentRelease;
+                if (advanceHeadAfterRead) {
+                  currentRelease = nextRelease;
+                  advanceHeadAfterRead = false;
+                }
+                return {
+                  team_id: teamId,
+                  workspace_revision: "w1",
+                  player_release_revision: snapshot.revision,
+                  season_id: snapshot.seasonId,
+                  season_name: snapshot.seasonName,
+                };
+              }
+              if (sql.includes("FROM team_player_release_revisions")) {
+                const snapshot = releaseObjects.find((entry) => entry.revision === requestedRevision);
+                return snapshot && {
+                  team_id: teamId,
+                  revision: snapshot.revision,
+                  r2_key: snapshot.key,
+                  checksum: snapshot.revision,
+                };
+              }
+              throw new Error(`Unexpected query: ${sql}`);
+            } };
+          },
+        };
       },
     },
-    CLIPS: { async get() { return { async text() { return text; } }; } },
+    CLIPS: { async get(key) {
+      releaseReads.push(key);
+      const snapshot = releaseObjects.find((entry) => entry.key === key);
+      return snapshot ? { async text() { return snapshot.text; } } : null;
+    } },
   };
-  const request = async (role, headers = {}) => {
+  const request = async (role, headers = {}, path = "/media/player-readiness") => {
     const cookie = (await createSessionCookie({ username: role, role }, env)).split(";")[0];
-    return new Request("https://bcoffense.test/media/player-readiness", { headers: { Cookie: cookie, ...headers } });
+    return new Request(`https://bcoffense.test${path}`, { headers: { Cookie: cookie, ...headers } });
   };
   const response = await readinessGet({ request: await request("coach"), env });
   strictAssert.equal(response.status, 200);
@@ -300,6 +335,35 @@ assert(
   }), env })).status, 400);
   strictAssert.equal((await readinessGet({ request: await request("player"), env })).status, 403);
   strictAssert.equal((await readinessGet({ request: new Request("https://bcoffense.test/media/player-readiness"), env })).status, 403);
+
+  releaseReads.length = 0;
+  const getRelease = async (headers) => playerReleaseGet({ request: await request("player", headers, "/player/release"), env });
+  const first = await getRelease();
+  strictAssert.equal(first.status, 200);
+  const firstETag = first.headers.get("ETag");
+  strictAssert.equal(firstETag, `"${firstRelease.revision}"`);
+  strictAssert.equal((await first.json()).release.release.revision, aliasRelease.release.revision);
+
+  const unchanged = await getRelease({ "If-None-Match": firstETag });
+  strictAssert.equal(unchanged.status, 304);
+  strictAssert.equal(unchanged.headers.get("ETag"), firstETag);
+  strictAssert.equal(await unchanged.text(), "");
+  strictAssert.deepEqual(releaseReads, [firstRelease.key], "the conditional GET skips the R2 read");
+
+  advanceHeadAfterRead = true;
+  const raced = await getRelease();
+  strictAssert.equal(raced.status, 200);
+  strictAssert.equal(raced.headers.get("ETag"), firstETag);
+  const racedRelease = (await raced.json()).release;
+  strictAssert.equal(racedRelease.release.revision, aliasRelease.release.revision);
+  strictAssert.equal(racedRelease.seasonName, firstRelease.seasonName);
+
+  const changed = await getRelease({ "If-None-Match": firstETag });
+  strictAssert.equal(changed.status, 200);
+  strictAssert.equal(changed.headers.get("ETag"), `"${nextRelease.revision}"`);
+  const changedRelease = (await changed.json()).release;
+  strictAssert.equal(changedRelease.release.revision, release.release.revision);
+  strictAssert.equal(changedRelease.seasonName, nextRelease.seasonName);
 }
 
 if (failed) {

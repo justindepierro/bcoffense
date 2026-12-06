@@ -120,6 +120,83 @@ and the code/tests they produced.
 
 ## Recovery and sync safety
 
+### Architecture audit checklist
+
+Opened 2026-12-06 from the audit of `98a5f02f`. Work in the order below. A
+checked implementation item means its focused tests passed. The release
+checklist records deployment and live verification separately.
+
+**1. Protect coach work**
+
+- [x] Preserve other coaches' changes across consecutive publishes before local
+  refresh. Regression tests cover unrelated edits, same-area holds, and
+  confirmation against the exact reviewed revision.
+- [x] Require confirmed writes before Game Plan or Scouting reports success.
+  Fault tests cover both Game Plan writes and Scouting chart, archive, restore,
+  and import failures. Retrying keeps existing work intact.
+- [ ] Journal coach edits during startup without queuing hydration and migration
+  writes. Test the first edit after unlock and restarting with an edit queued.
+- [ ] Put authored records and pending sync intents in one local transaction.
+  Move one artifact at a time and verify existing records before switching.
+- [ ] Give unnamed Scripts and Wristbands a local recovery checkpoint with
+  explicit resume. Keep those checkpoints out of the Library and player release.
+- [x] Require verified workspace reads for portable exports. Report the actual
+  record count and disclose diagrams that could not be included.
+- [ ] Add an explicit backup manifest and verify a staged restore before
+  activating it. Drill recovery in an isolated environment from a matched D1
+  point in time, workspace and release objects, and referenced media. Record
+  the recovery time and data-loss window.
+
+**2. Enforce account and workspace boundaries**
+
+- [ ] Make workspace reads side-effect-free and put legacy repair behind an
+  explicit authorized operation.
+- [ ] Enforce coach grants by operation, team, season, and resource. Exercise
+  read-only, delegated editor, publisher, and administrator workflows.
+- [ ] Verify each request once and distinguish temporary service failures from
+  rejected sessions. Preserve local recovery through an outage.
+- [ ] Define the trusted offline window and coordinate account changes across
+  tabs. Verify immediate local lock on a shared device.
+- [ ] Commit invitation and reset changes with token consumption and session
+  revocation. Reserve login attempts atomically. Verify the deployed
+  shared-account switches and finish recovery and MFA for named administrators.
+
+**3. Make player delivery reliable and fast**
+
+- [x] Use one validator for player release `200` and `304` responses. The route
+  test verifies an unchanged refresh skips the R2 read and a head change
+  during a download cannot mix the response body and validator.
+- [ ] Reuse the player release for coach-only changes. Apply each new player
+  snapshot atomically, retain valid downloaded media, and discard late refreshes
+  from older releases or accounts.
+- [ ] Acknowledge the commit before media readiness checks. Record alerts with
+  the publication and verify retries deliver one alert per intended update.
+- [ ] Preserve script-specific player fields such as rep counts. Pin verified
+  quiz starts to the source season and keep media authorization tied to the
+  active release while reducing the data each media request reads.
+
+**4. Improve startup and interaction time**
+
+- [ ] Measure time to usable workspace, durable local save, committed player
+  release, and player apply on representative phones and iPads.
+- [ ] Open a verified same-account, same-season local workspace while checking
+  freshness. Preserve first-login and account-switch safety checks.
+- [ ] Defer inactive tools and styles, and keep essential offline flows in the
+  service worker's precache. Verify an app update during queued and active work.
+- [ ] Profile real Script workloads and reduce row rendering and synchronous
+  storage work. Re-run the same scenarios after each change.
+
+**Release checklist**
+
+- [ ] Restore a green exact-commit gate. Diagnose the deployment mock timeout,
+  tablet-matrix timeout, hydration retries, and standalone test contract drift
+  found in the audit. Preserve the existing release checks.
+- [ ] Verify save, retry, multi-coach edits, and player refresh in local Chromium
+  and iPad WebKit for the first batch. Run the two-account live pilot and verify
+  the deployed commit through the guarded release process.
+
+### Shipped and ongoing recovery work
+
 - [x] Stop the system holding a coach's own work for review (2026-12-03).
   Root cause: every successful publish moved the team head to a revision this
   device wrote, but edits queued during the publish kept the old journal base,

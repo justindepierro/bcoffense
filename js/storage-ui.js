@@ -12,22 +12,42 @@ function createStorageProgressReporter(label) {
 }
 
 async function exportCompleteBackup() {
-  const backup = await storageManager.getAllData();
-  let imageCount = 0;
-  let imageWarning = "";
+  const user = getCurrentAuthUser();
+  if (user?.role !== "admin") return false;
+  let backup;
+  let itemCount;
+  let imageCount;
+  let imageWarning = "\nLocal diagrams were unavailable and are excluded.";
 
-  if (window.playImages && typeof window.playImages.exportAll === "function") {
-    try {
-      showToast("Preparing complete backup...", { duration: 1200 });
-      const imageMap = await window.playImages.exportAll({
-        onProgress: createStorageProgressReporter("Exporting play images"),
-      });
-      backup.playImages = imageMap;
-      imageCount = Object.keys(imageMap).length;
-    } catch (err) {
-      console.warn("Image backup export failed:", err);
-      imageWarning = "\nImages could not be included in this backup.";
+  try {
+    backup = await storageManager.getAllData({ requireReliableRead: true });
+    if (getCurrentAuthUser() !== user) throw new Error("The account changed during export.");
+    if (typeof window.playImages?.exportAll === "function") {
+      try {
+        showToast("Preparing workspace backup...", { duration: 1200 });
+        backup.playImages = await window.playImages.exportAll({
+          requireReliableRead: true,
+          onProgress: createStorageProgressReporter("Exporting play images"),
+        });
+        imageWarning = "";
+      } catch (err) {
+        console.warn("Image backup export failed:", err);
+        imageWarning = "\nLocal diagrams could not be read and are excluded.";
+      }
     }
+    if (getCurrentAuthUser() !== user || window.workspaceScope?.navigating) {
+      throw new Error("The account or workspace changed during export.");
+    }
+    const validation = storageManager.validateBackup(backup);
+    if (!validation.valid) throw new Error(validation.errors.join(" "));
+    ({ itemCount, imageCount } = validation);
+  } catch (err) {
+    console.error("Workspace backup export stopped:", err);
+    showModal("The workspace backup could not be verified. Check this device and try again.", {
+      title: "Backup Export Stopped",
+      icon: "❌",
+    });
+    return false;
   }
 
   const blob = new Blob([JSON.stringify(backup, null, 2)], {
@@ -38,19 +58,19 @@ async function exportCompleteBackup() {
   a.href = url;
 
   const date = new Date().toISOString().split("T")[0];
-  a.download = `playbook-complete-backup-${date}.json`;
+  a.download = `bcoffense-workspace-backup-${date}.json`;
 
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
 
-  const info = storageManager.getStorageInfo();
   const backupSize = storageManager.formatBytes(blob.size);
   showModal(
-    `Complete backup exported!\n\nBackup size: ${backupSize}\nItems saved: ${info.itemCount}${imageCount ? `\nImages saved: ${imageCount}` : ""}${imageWarning}`,
-    { title: "Backup Complete", icon: "✅" },
+    `Workspace backup exported.\n\nBackup size: ${backupSize}\nWorkspace records: ${itemCount}${imageWarning || `\nLocal diagrams: ${imageCount}`}\nCloud video, accounts, drafts, and pending uploads are outside this export.`,
+    { title: "Workspace Backup Exported", icon: "✅" },
   );
+  return true;
 }
 
 let _storageBackupImportInProgress = false;

@@ -542,8 +542,31 @@ function loadTendencies() {
   tendenciesRapidMode = settings.rapidMode || false;
 }
 
-function saveTendencies() {
-  storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, tendenciesOpponents);
+function saveTendencies(opponents = tendenciesOpponents) {
+  return storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, opponents);
+}
+
+function _tdConfirmWrite(write, failureMessage) {
+  try {
+    if (write() === true) return true;
+  } catch (error) {
+    console.error("Scouting storage write failed:", error);
+  }
+  showToast(failureMessage, { type: "error", persistent: true });
+  return false;
+}
+
+function _tdSaveOpponentPlays(opponent, plays, failureMessage) {
+  const nextOpponents = tendenciesOpponents.map((entry) => entry === opponent ? { ...entry, plays } : entry);
+  if (!_tdConfirmWrite(() => saveTendencies(nextOpponents), failureMessage)) return false;
+  const previousPlays = opponent.plays;
+  opponent.plays = plays;
+  try {
+    saveTendenciesState(previousPlays);
+  } catch (error) {
+    console.warn("Could not update scouting undo history:", error);
+  }
+  return true;
 }
 
 function ensureTendenciesOpponent(name) {
@@ -567,8 +590,9 @@ function ensureTendenciesOpponent(name) {
     name: normalizedName,
     plays: [],
   };
-  tendenciesOpponents.push(newOpp);
-  saveTendencies();
+  const nextOpponents = [...tendenciesOpponents, newOpp];
+  if (!_tdConfirmWrite(() => saveTendencies(nextOpponents), "The scouting opponent could not be saved. Try again.")) return -1;
+  tendenciesOpponents = nextOpponents;
   return tendenciesOpponents.length - 1;
 }
 
@@ -654,11 +678,11 @@ function clearTendenciesDraft() {
 
 // ============ Undo/Redo ============
 
-function saveTendenciesState() {
+function saveTendenciesState(plays) {
   if (tendenciesCurrentOpponent === null) return;
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
   if (!opp) return;
-  historyManager.saveState("tendencies", opp.plays);
+  historyManager.saveState("tendencies", plays ?? opp.plays);
   if (typeof syncTendenciesHistoryControls === "function") {
     syncTendenciesHistoryControls();
   }
@@ -1467,19 +1491,24 @@ async function saveWizardPlay() {
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
   if (!opp) return;
 
-  _disableWizardKeys();
-  saveTendenciesState();
-
+  const nextPlays = opp.plays.slice();
   if (tendenciesEditIndex >= 0) {
-    opp.plays[tendenciesEditIndex] = { ...tendenciesCurrentPlay };
+    nextPlays[tendenciesEditIndex] = { ...tendenciesCurrentPlay };
   } else {
-    opp.plays.push({ ...tendenciesCurrentPlay });
+    nextPlays.push({ ...tendenciesCurrentPlay });
   }
 
-  saveTendencies();
-  clearTendenciesDraft();
+  if (!_tdSaveOpponentPlays(opp, nextPlays, "The play could not be saved. Your chart is still open. Keep this tab open and try Save again.")) return false;
   tendenciesCurrentPlay = null;
   tendenciesEditIndex = -1;
+  _disableWizardKeys();
+  try {
+    clearTendenciesDraft();
+  } catch (error) {
+    // The play is already saved. A failed legacy-draft cleanup can be retried
+    // through Recovery Center without submitting the play a second time.
+    console.warn("Could not retire the scouting draft:", error);
+  }
 
   const addMore = await showConfirm("Play saved! Add another play?", {
     title: "✅ Play Saved",
@@ -1492,6 +1521,7 @@ async function saveWizardPlay() {
   } else {
     renderOpponentDetail();
   }
+  return true;
 }
 
 // ============ Print View ============
@@ -1877,8 +1907,9 @@ async function archiveTendenciesReport() {
     plays: JSON.parse(JSON.stringify(opp.plays)),
   });
   if (archives.length > 30) archives.splice(30);
-  storageManager.set(STORAGE_KEYS.TENDENCIES_REPORTS, archives);
+  if (!_tdConfirmWrite(() => storageManager.set(STORAGE_KEYS.TENDENCIES_REPORTS, archives), "The scout report could not be archived. Its plays remain in Scouting.")) return false;
   showToast("Scout report archived.", { type: "success" });
+  return true;
 }
 
 /**
@@ -1920,10 +1951,14 @@ async function showTendenciesReportArchive() {
   );
   if (!ok) return;
 
-  tendenciesOpponents[tendenciesCurrentOpponent].plays = JSON.parse(JSON.stringify(entry.plays));
-  saveTendencies();
+  if (tendenciesOpponents[tendenciesCurrentOpponent] !== opp) {
+    showToast("The active scouting opponent changed. Select the report again.", { type: "warning" });
+    return false;
+  }
+  if (!_tdSaveOpponentPlays(opp, safeDeepClone(entry.plays), "The scout report could not be restored. Your current plays are unchanged.")) return false;
   renderOpponentDetail();
   showToast("Scout report restored.", { type: "success" });
+  return true;
 }
 
 // ── Scout Presentation Mode (#97) ──────────────────────────────

@@ -685,8 +685,8 @@ export function isPlayerRelease(value, teamId = "") {
   );
 }
 
-export async function readCanonicalPlayerReleaseWithPointer(env, teamId) {
-  const result = await readCurrentPlayerReleaseRevision(env, env?.CLIPS, teamId);
+export async function readCanonicalPlayerReleaseWithPointer(env, teamId, pointer) {
+  const result = await readCurrentPlayerReleaseRevision(env, env?.CLIPS, teamId, pointer);
   if (!result?.metadata || !result?.payload) return null;
   let text = "";
   try {

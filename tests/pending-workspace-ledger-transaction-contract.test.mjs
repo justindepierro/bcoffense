@@ -313,13 +313,15 @@ Object.assign(publishRuntime, {
   workspaceRevisionRequest: async (...args) => { pushCalls.push(args); return { revision: "saved" }; },
   getCloudBackupSummary: () => ({ itemCount: 1 }),
   saveCloudSyncSettingsObject: (settings) => { savedSettings.push(settings); return {}; },
+  queuePendingWorkspaceSyncLedgerMutation: async (_teamId, mutate) => mutate(null),
   cloudAutoPushDirtyKeys: new Set(),
 });
 const push = vm.runInContext(`
   ${section("  function normalizeWorkspaceSeasonOrigin", "  function normalizePendingWorkspaceSyncIntent")}
   ${section("  function normalizeWorkspaceTeamId", "  function getWorkspaceAuthContext")}
   ${section("  function hasPendingCallSheetWritesForWorkspace", "  function hasLocalTeamEditInProgress")}
-  ${section("  const WORKSPACE_ENVELOPE_KEYS", "  /**\n   * A browser holds a usable local workspace cache")}
+  ${section("  function advancePendingWorkspaceSyncBase", "  function _cloudStableJson")}
+  ${section("  const WORKSPACE_ENVELOPE_KEYS", "  function countBackupCollection")}
   ${section("  async function pushCloudBackupInternal", "  async function publishTeamWorkspace")}
   pushCloudBackupInternal
 `, publishRuntime);
@@ -394,7 +396,8 @@ assert.equal(pushCalls.length, 2);
   const headHex = "b".repeat(64);
   const season = { teamId: "team-a", seasonId: "old-season" };
   const rebasedKeys = [];
-  let refreshes = 0;
+  const initialSettings = { lastWorkspaceRevision: baseHex, workspaceSeasonOrigin: season };
+  let diskSettings = { ...initialSettings };
   publishRuntime.hasUnsavedCallSheetWrites = () => false;
   publishRuntime.reducePayloadIfNeeded = async (backup, payloadText, payloadSize) => ({ backup, payloadText, payloadSize });
   Object.assign(publishRuntime, {
@@ -402,15 +405,25 @@ assert.equal(pushCalls.length, 2);
     STORAGE_KEYS: { SAVED_SCRIPTS: "savedScripts" },
     CANONICAL_TEAM_WORKSPACE_KEYS: new Set(["app", "version", "exportDate", "playbook", "gameWeek", "savedScripts"]),
     preventEmptyPlaybookOverwrite: () => {},
-    rebaseCanonicalWorkspaceForAutoPush: (local, remote, keys) => {
-      rebasedKeys.push([...keys]);
-      return { ...remote, ...local };
+    buildCanonicalTeamWorkspace: (remote) => ({ ...remote }),
+    mergeCanonicalSavedScripts: (workspace) => workspace,
+    getCloudSyncSettings: () => diskSettings,
+    saveCloudSyncSettingsObject: (settings) => {
+      savedSettings.push(settings);
+      diskSettings = { ...diskSettings, ...settings };
+      return diskSettings;
     },
-    TEAM_MERGE_LOCAL_REFRESH_DELAY_MS: 0,
-    setTimeout: (callback) => callback(),
-    refreshTeamWorkspaceOnForeground: () => { refreshes += 1; },
-    getCloudSyncSettings: () => ({ lastWorkspaceRevision: baseHex, workspaceSeasonOrigin: season }),
+    traceRebasedKeys: (keys) => {
+      rebasedKeys.push([...keys]);
+    },
   });
+  vm.runInContext(`
+    const originalRebase = rebaseCanonicalWorkspaceForAutoPush;
+    rebaseCanonicalWorkspaceForAutoPush = (local, remote, keys) => {
+      traceRebasedKeys(keys);
+      return originalRebase(local, remote, keys);
+    };
+  `, publishRuntime);
   const base = { playbook: "[1]", gameWeek: "{\"week\":1}" };
   const headWith = (changes) => async (opts) => (opts?.revision === baseHex
     ? { backup: base, revision: baseHex }
@@ -422,12 +435,13 @@ assert.equal(pushCalls.length, 2);
   };
 
   publishRuntime.fetchCanonicalWorkspace = headWith({ gameWeek: "{\"week\":2}" });
-  await push(mergeOpts);
+  const published = await push(mergeOpts);
   assert.equal(pushCalls.length, 3, "edits merge over another device's publish of a different area");
   assert.deepEqual(rebasedKeys.at(-1).sort(), ["playbook", "savedScripts"], "the merge keeps every journaled edit");
   assert.equal(savedSettings.at(-1).workspaceNeedsLocalRefresh, true, "the device is told to load the merged team copy");
-  assert.equal(refreshes, 1, "a catch-up refresh is requested after a merge");
+  assert.equal(published.needsLocalRefresh, true, "the publisher can schedule catch-up after the journal settles");
 
+  diskSettings = { ...initialSettings };
   publishRuntime.fetchCanonicalWorkspace = headWith({ playbook: "[1,2]" });
   await assert.rejects(push(mergeOpts), (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
     "a change to the same area on both devices still requires review");
@@ -443,6 +457,58 @@ assert.equal(pushCalls.length, 2);
   await assert.rejects(push(mergeOpts), (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
     "an unreadable base keeps the edits held");
   assert.equal(pushCalls.length, 3, "no unsafe merge is ever sent");
+
+  // A later edit can publish before the browser applies the merged result.
+  // Keep the roster/game-week update from the remote head in that case.
+  const publishedRevisions = ["c".repeat(64), "d".repeat(64), "e".repeat(64)];
+  let currentRevision = headHex;
+  let remote = { ...base, gameWeek: '{"week":2}' };
+  let local = { ...base, playbook: "[1,2]" };
+  let pending = { ...mergeOpts.pendingWorkspaceSyncIntent, keys: ["playbook"], generation: 1 };
+  const etags = [];
+  Object.assign(publishRuntime, {
+    buildCloudBackupPayload: async () => ({ ...local }),
+    fetchCanonicalWorkspace: async ({ ifNoneMatch, revision }) => {
+      if (revision === baseHex) return { backup: base, revision };
+      etags.push(ifNoneMatch);
+      const head = { revision: currentRevision, seasonOrigin: season, playerReleaseRevision: "release" };
+      return ifNoneMatch === currentRevision ? { ...head, notModified: true } : { ...head, backup: remote };
+    },
+    workspaceRevisionRequest: async (_method, payload, expected) => {
+      assert.equal(expected, currentRevision);
+      currentRevision = publishedRevisions.shift();
+      remote = JSON.parse(payload);
+      return { revision: currentRevision };
+    },
+    queuePendingWorkspaceSyncLedgerMutation: async (_teamId, mutate) => (pending = mutate(pending)),
+  });
+  const publishEdit = (options = {}) => push({ ...pushOpts, pendingWorkspaceSyncIntent: { ...pending }, ...options });
+  await publishEdit();
+  assert.equal(remote.gameWeek, '{"week":2}', "the first merge keeps another coach's Game Week edit");
+  assert.deepEqual(plain(diskSettings.workspaceUnappliedKeys), ["gameWeek"]);
+  assert.equal(pending.baseRevision, currentRevision, "the server receipt advances the journal's write base");
+  local = { ...local, playbook: "[1,2,3]" };
+  pending.generation += 1;
+  await publishEdit();
+  assert.deepEqual(etags, [baseHex, ""], "a not-yet-applied merge cannot use a 304 to send a full local snapshot");
+  assert.equal(remote.gameWeek, '{"week":2}', "a follow-up Playbook edit cannot revert the retained Game Week edit");
+  assert.equal(remote.playbook, "[1,2,3]");
+  await assert.rejects(publishEdit({ auto: false, replaceWorkspace: true }), /load the merged team workspace/);
+  local = { ...local, playbook: "[1,2,3,4]" };
+  await publishEdit({ auto: false });
+  assert.equal(remote.gameWeek, '{"week":2}', "an explicit ordinary publish also preserves the retained data");
+  local.gameWeek = '{"week":3}';
+  pending.keys.push("gameWeek");
+  await assert.rejects(publishEdit(), (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
+    "editing an area that is still stale requires review, even when the CAS base matches");
+  diskSettings.workspaceUnappliedKeys = ["savedScripts"];
+  pending.keys = ["savedScripts"];
+  await assert.rejects(publishEdit(), (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
+    "a stale Saved Scripts area cannot fall back to timestamp merging");
+  diskSettings.workspaceUnappliedKeys = null;
+  pending.keys = ["playbook"];
+  await assert.rejects(publishEdit(), (error) => error.code === "BC_WORKSPACE_REVISION_REVIEW",
+    "an older refresh marker without a list of stale areas is held safely");
 }
 
 let manualPushOptions;
@@ -556,6 +622,7 @@ const reviewRuntime = vm.createContext({
 const review = vm.runInContext(`
   ${section("  function normalizeWorkspaceSeasonOrigin", "  function normalizePendingWorkspaceSyncIntent")}
   ${section("  function normalizeWorkspaceTeamId", "  function getWorkspaceAuthContext")}
+  ${section("  const WORKSPACE_ENVELOPE_KEYS", "  /**\n   * A browser holds a usable local workspace cache")}
   ${section("  async function _cloudCaptureLocalReview", "  async function applyCloudBackupImmediately")}
   ({ capture: _cloudCaptureLocalReview, open: reviewLocalSeasonWork })
 `, reviewRuntime);
@@ -673,8 +740,53 @@ settings = { workspaceTeamId: "team-a" };
   reviewRuntime.fetchCanonicalWorkspace = async () => { throw new Error("offline"); };
   choice = "cancel";
   await review.open();
-  assert.deepEqual(JSON.parse(JSON.stringify(lastChoices.map((item) => item.value))), ["option2", "option1", "cancel"]);
+  assert.deepEqual(JSON.parse(JSON.stringify(lastChoices.map((item) => item.value))), ["option1", "cancel"],
+    "a coach can still download the local copy when the current team version cannot be reviewed");
 
+  choice = "option2";
+  pending = { ...pending, keys: ["playbook"], baseRevision: "rev-1" };
+  let accepted = 0;
+  let locked = false;
+  reviewRuntime.window.workspaceSync = {
+    async withTeamWorkspaceWriteLock(operation) {
+      locked = true;
+      try { return await operation(); } finally { locked = false; }
+    },
+  };
+  reviewRuntime.storageManager.mutatePendingWorkspaceSyncLedger = async (_team, mutate) => {
+    assert.equal(locked, true);
+    assert.deepEqual(plain(settings.workspaceUnappliedKeys), ["playbook", "savedScripts"],
+      "all unapplied areas remain protected while the journal hold is being cleared");
+    pending = mutate(pending);
+    return pending;
+  };
+  Object.assign(reviewRuntime, {
+    fetchCanonicalWorkspace: async () => ({ revision: "rev-2", backup: { playbook: teamPayload.playbook, savedScripts: "[1]" },
+      seasonOrigin: pending.seasonOrigin }),
+    pendingWorkspaceSyncUnjournaledErrors: new Map(),
+    showConfirm: async () => true,
+    getCloudSyncSettings: () => settings,
+    saveCloudSyncSettingsObject: (changes) => (settings = { ...settings, ...changes }),
+    isWorkspaceAuthContextCurrent: (context) => context === activeContext,
+    validateStoredPendingWorkspaceSyncIntent: (intent) => intent,
+    cachePendingWorkspaceSyncIntent: () => { accepted += 1; },
+    flushCloudAutoPush: async () => true,
+  });
+  await review.open();
+  assert.equal(accepted, 1, "an explicit Keep my changes decision releases the exact reviewed generation");
+  assert.equal(pending.reviewRequired, false);
+  assert.equal(pending.baseRevision, "rev-2");
+  assert.deepEqual(plain(settings.workspaceUnappliedKeys), ["savedScripts"],
+    "the coach departs from the team copy only in the pending area they chose to keep");
+  pending = { ...pending, reviewRequired: true };
+  let headReads = 0;
+  reviewRuntime.fetchCanonicalWorkspace = async () => ({
+    revision: ++headReads === 1 ? "rev-2" : "rev-3", backup: teamPayload, seasonOrigin: pending.seasonOrigin,
+  });
+  await review.open();
+  assert.equal(accepted, 1, "the newer team revision requires a separate review");
+  assert.equal(pending.reviewRequired, true);
+  assert.match(messages.at(-1), /team version changed during review/i);
   pending = { teamId: "team-a", keys: ["playbook"], generation: 1, seasonOrigin: { teamId: "team-a", seasonId: null } };
   choice = "option1";
 }
@@ -1079,6 +1191,7 @@ function createHoldReleaseHarness({ journal, settings, remote, local }) {
   });
   const api = vm.runInContext(`
     const CANONICAL_TEAM_WORKSPACE_KEYS = new Set(["playbook", "gameWeek", "savedWristbands"]);
+    const STORAGE_KEYS = { SAVED_SCRIPTS: "savedScripts" };
     const pendingWorkspaceSyncUnjournaledErrors = new Map();
     function assertWorkspaceAuthContext() {}
     function getCloudSyncSettings() { return control.settings; }
@@ -1104,6 +1217,7 @@ function createHoldReleaseHarness({ journal, settings, remote, local }) {
       return control.journal;
     }
     ${section("  function advancePendingWorkspaceSyncBase(", "  async function markPendingWorkspaceSyncAttempt(")}
+    ${section("  const WORKSPACE_ENVELOPE_KEYS", "  /**\n   * A browser holds a usable local workspace cache")}
     ({ autoReleaseWorkspaceHold, advancePendingWorkspaceSyncBase })
   `, sandbox);
   return { api, control, context };
@@ -1154,6 +1268,18 @@ const season = { teamId: "team-a", seasonId: "s1" };
   assert.equal(await api.autoReleaseWorkspaceHold(context, heldJournal(), () => {}), "held");
   assert.equal(control.probes.join(","), ",head", "the repeat check sends the last head as its ETag");
   assert.equal(control.builds, 1, "an unchanged head and journal are not re-compared");
+}
+{
+  const { api, control, context } = createHoldReleaseHarness({
+    journal: heldJournal(),
+    settings: { workspaceTeamId: "team-a", lastWorkspaceRevision: "head", workspaceSeasonOrigin: season,
+      workspaceNeedsLocalRefresh: true, workspaceUnappliedKeys: ["playbook"] },
+    remote: { revision: "head", seasonOrigin: season, backup: { playbook: "[1]", gameWeek: "{}" } },
+    local: { playbook: "[1,2]", gameWeek: "{}" },
+  });
+  assert.equal(await api.autoReleaseWorkspaceHold(context, heldJournal(), () => {}), "held",
+    "a matching server revision cannot release a hold on an area the device never applied");
+  assert.equal(control.mutations, 0);
 }
 {
   // A season mismatch and recovery holds with no recorded areas are never auto-released.

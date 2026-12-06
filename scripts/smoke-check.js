@@ -4732,14 +4732,14 @@ function checkPlayerDiagramReadinessContracts() {
     !/function releaseAllowsDiagram\(release, mediaId\)/.test(playerRelease) ||
     !/function releaseAllowsClip\(release, sig\)/.test(playerRelease) ||
     !/session\.role !== "player"/.test(playerReleaseRoute) ||
-    !/async function loadRelease\(env, teamId\)/.test(playerReleaseRoute) ||
-    !/return readStoredPlayerRelease\(env, teamId\)/.test(playerReleaseRoute) ||
-    !/loadRelease\(context\.env, teamId\)/.test(playerReleaseRoute) ||
+    !/readCurrentPlayerReleasePointer\(context\.env, teamId\)/.test(playerReleaseRoute) ||
+    !/readCanonicalPlayerReleaseWithPointer\(context\.env, teamId, pointer\)/.test(playerReleaseRoute) ||
+    !/playerReleaseHeaders\(pointer\.playerReleaseRevision\)/.test(playerReleaseRoute) ||
     !/If-None-Match/.test(playerReleaseRoute) ||
     !/Cache-Control": "private, no-store"/.test(playerReleaseRoute) ||
     /sync\/backup|rebuildStoredPlayerRelease|writeStoredPlayerRelease/.test(playerReleaseRoute) ||
     !/readCanonicalPlayerRelease\(env, teamId\)/.test(playerRelease) ||
-    !/readCurrentPlayerReleaseRevision\(env, env\?\.CLIPS, teamId\)/.test(playerRelease) ||
+    !/readCurrentPlayerReleaseRevision\(env, env\?\.CLIPS, teamId, pointer\)/.test(playerRelease) ||
     !/session\.role !== "admin"/.test(playerReleaseAdminRoute) ||
     !/readCurrentWorkspaceRevision\(context\.env, context\.env\.CLIPS, teamId\)/.test(playerReleaseAdminRoute) ||
     !/commitWorkspaceAndPlayerRelease\(context\.env, context\.env\.CLIPS, \{/.test(playerReleaseAdminRoute)

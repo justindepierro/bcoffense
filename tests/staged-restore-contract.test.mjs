@@ -14,6 +14,8 @@ import vm from "node:vm";
 const stagedSource = readFileSync(new URL("../js/staged-restore.js", import.meta.url), "utf8");
 const cloudSource = readFileSync(new URL("../js/cloud-sync.js", import.meta.url), "utf8");
 const storageSource = readFileSync(new URL("../js/storage.js", import.meta.url), "utf8");
+const storageUiSource = readFileSync(new URL("../js/storage-ui.js", import.meta.url), "utf8");
+const playImagesSource = readFileSync(new URL("../js/play-images.js", import.meta.url), "utf8");
 
 assert.match(stagedSource, /const incoming = canonicalWorkspace\(remote\?\.backup \|\| \{\}\)/, "manual recovery re-filters the incoming workspace");
 assert.match(stagedSource, /const snapshot = await saveSnapshot\(local/, "a freshly checked local safety snapshot is saved before apply");
@@ -88,6 +90,86 @@ await assert.rejects(manager.restoreAllData({ playbook: "[]" }, {}), /partially 
   "a failed playbook write cannot report restore success");
 await assert.rejects(manager.restoreAllData({}, { replaceMissingKeys: ["playbook"] }), /partially restored/,
   "a failed playbook clear cannot report restore success");
+
+const portableUser = { role: "admin", username: "coach" };
+let activePortableUser = portableUser;
+let portableFile;
+let diagramReads = 0;
+const portableModals = [];
+const portableSource = { app: "BCOffense", version: 3, exportDate: "2026-12-06", playbook: "[]" };
+const portableRuntime = vm.createContext({
+  Blob,
+  console: { error() {}, warn() {} },
+  getCurrentAuthUser: () => activePortableUser,
+  showToast() {},
+  showModal(message, options) { portableModals.push({ message, title: options.title }); },
+  document: {
+    createElement: () => ({ click() { portableFile = { name: this.download, blob: this.href }; } }),
+    body: { appendChild() {}, removeChild() {} },
+  },
+  URL: { createObjectURL: (blob) => blob, revokeObjectURL() {} },
+  storageManager: {
+    async getAllData(options) {
+      assert.equal(options.requireReliableRead, true);
+      throw new Error("IDB read failed");
+    },
+    validateBackup(backup) {
+      return { valid: true, itemCount: 1, imageCount: Object.keys(backup.playImages ?? {}).length };
+    },
+    formatBytes: (bytes) => `${bytes} B`,
+  },
+  window: {
+    playImages: {
+      async exportAll(options) {
+        assert.equal(options.requireReliableRead, true);
+        diagramReads += 1;
+        throw new Error("diagram read failed");
+      },
+    },
+  },
+});
+const exportPortable = vm.runInContext(`
+  ${section(storageUiSource, "function createStorageProgressReporter(", "let _storageBackupImportInProgress")}
+  exportCompleteBackup
+`, portableRuntime);
+assert.equal(await exportPortable(), false, "a failed workspace read stops backup export");
+assert.equal(portableFile, undefined, "an unreadable required record produces no partial download");
+assert.equal(diagramReads, 0, "optional diagram work waits for the verified workspace read");
+assert.equal(portableModals.at(-1).title, "Backup Export Stopped");
+
+portableRuntime.storageManager.getAllData = async () => ({ ...portableSource });
+assert.equal(await exportPortable(), true, "an explicitly scoped workspace backup can still be downloaded");
+assert.match(portableFile.name, /^bcoffense-workspace-backup-/);
+assert.deepEqual(JSON.parse(await portableFile.blob.text()), portableSource);
+assert.match(portableModals.at(-1).message, /Local diagrams could not be read and are excluded/);
+assert.match(portableModals.at(-1).message, /Cloud video, accounts, drafts, and pending uploads are outside this export/);
+
+portableRuntime.window.playImages.exportAll = async () => {
+  activePortableUser = { role: "admin", username: "another-coach" };
+  return { "play:one": "data:image/png;base64,AA==" };
+};
+portableFile = undefined;
+assert.equal(await exportPortable(), false, "an account change during optional diagram work stops the download");
+assert.equal(portableFile, undefined);
+
+const diagramExportRuntime = vm.createContext({
+  _keys: async () => ["play:one"],
+  loadKeys: async () => [],
+  _get: async () => null,
+  _withConcurrency: async (items, _limit, read) => {
+    for (const key of items) await read(key);
+  },
+  _measure: (_name, run) => run(),
+  EXPORT_CONCURRENCY: 2,
+});
+const exportDiagrams = vm.runInContext(`
+  ${section(playImagesSource, "  async function exportAll(", "  async function importAll(")}
+  exportAll
+`, diagramExportRuntime);
+await assert.rejects(exportDiagrams({ requireReliableRead: true }), /diagram changed/,
+  "strict export uses the durable diagram inventory and reports a missing record");
+assert.deepEqual(Object.keys(await exportDiagrams()), [],
+  "other diagram readers retain the existing best-effort export behavior");
 
 let scope = "team:a";
 let sessionIdentity = "coach-a";

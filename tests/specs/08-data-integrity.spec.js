@@ -18,6 +18,28 @@ test.describe("Local data integrity", () => {
     await dismissFirstUse(page);
   });
 
+  test("downloads a verified portable workspace backup from Settings", async ({ page }) => {
+    await page.evaluate(async () => {
+      const playbook = [{ id: "portable-play", mediaId: "play:portable-play", play: "Power", formation: "Trips" }];
+      if (await storageManager.setPlaybook(playbook) !== true) throw new Error("Could not seed the test playbook.");
+      showUpload();
+    });
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByTestId("export-backup").click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(/^bcoffense-workspace-backup-.*\.json$/);
+    const stream = await download.createReadStream();
+    const chunks = [];
+    for await (const chunk of stream) chunks.push(chunk);
+    const backup = JSON.parse(Buffer.concat(chunks).toString());
+    expect(JSON.parse(backup.playbook)).toEqual([
+      { id: "portable-play", mediaId: "play:portable-play", play: "Power", formation: "Trips" },
+    ]);
+    await expect(page.getByText("Workspace Backup Exported", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Cloud video, accounts, drafts, and pending uploads/)).toBeVisible();
+  });
+
   test("backup and restore preserve playbook plus downstream artifacts", async ({ page }) => {
     const result = await page.evaluate(async () => {
       const seeded = await seedIntegrityFixture();

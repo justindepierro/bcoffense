@@ -474,6 +474,12 @@
       workspaceSeasonOrigin: normalizeWorkspaceSeasonOrigin(source.workspaceSeasonOrigin),
       workspaceSeasonName: typeof source.workspaceSeasonName === "string" ? source.workspaceSeasonName : "",
       workspaceNeedsLocalRefresh: source.workspaceNeedsLocalRefresh === true,
+      // A publish can advance the server revision before this device has
+      // applied fields retained from another coach's copy. A missing list is
+      // unverified when the refresh flag survives from an older client.
+      workspaceUnappliedKeys: Array.isArray(source.workspaceUnappliedKeys)
+        ? source.workspaceUnappliedKeys.filter((key) => CANONICAL_TEAM_WORKSPACE_KEYS.has(key))
+        : null,
       // Keep the old property null after normalization. The next ordinary
       // settings write persists the map and removes the obsolete single slot.
       pendingWorkspaceSync: null,
@@ -494,6 +500,7 @@
       safeSettings.workspaceSeasonOrigin = null;
     }
     if (!safeSettings.workspaceSeasonOrigin?.seasonId) safeSettings.workspaceSeasonName = "";
+    if (!safeSettings.workspaceNeedsLocalRefresh) safeSettings.workspaceUnappliedKeys = null;
     safeSettings.pendingWorkspaceSyncByTeam = normalizePendingWorkspaceSyncByTeam(
       safeSettings.pendingWorkspaceSyncByTeam,
     );
@@ -924,7 +931,8 @@
         } catch (_seasonConflict) {
           return "held";
         }
-        if (settings.lastWorkspaceRevision && remote.revision === settings.lastWorkspaceRevision) {
+        const touchesUnappliedArea = pendingEditsTouchUnappliedAreas(settings, current.keys);
+        if (!touchesUnappliedArea && settings.lastWorkspaceRevision && remote.revision === settings.lastWorkspaceRevision) {
           const released = await queuePendingWorkspaceSyncLedgerMutation(context.teamId, (existing) => {
             assertReady();
             assertWorkspaceAuthContext(context);
@@ -955,7 +963,7 @@
         // (3) Another device published, but none of the held areas changed
         // since this device's base. Release with the original base so the
         // publish performs its key-level merge and reloads the merged result.
-        if (/^[a-f0-9]{64}$/.test(String(current.baseRevision || "")) && current.baseRevision !== remote.revision) {
+        if (!touchesUnappliedArea && /^[a-f0-9]{64}$/.test(String(current.baseRevision || "")) && current.baseRevision !== remote.revision) {
           let base = null;
           try {
             base = await fetchCanonicalWorkspace({ revision: current.baseRevision, authContext: context });
@@ -1856,6 +1864,37 @@
     try { return JSON.stringify(JSON.parse(value)); } catch (_err) { return value; }
   }
 
+  function canonicalWorkspaceChangedKeys(before, after) {
+    return [...CANONICAL_TEAM_WORKSPACE_KEYS].filter((key) => !WORKSPACE_ENVELOPE_KEYS.has(key) && (
+      Object.hasOwn(before, key) !== Object.hasOwn(after, key) ||
+      workspaceValueFingerprint(before[key]) !== workspaceValueFingerprint(after[key])
+    ));
+  }
+
+  function pendingEditsTouchUnappliedAreas(settings, keys) {
+    if (!settings.workspaceNeedsLocalRefresh) return false;
+    const unappliedKeys = settings.workspaceUnappliedKeys;
+    return [...keys].some((key) => CANONICAL_TEAM_WORKSPACE_KEYS.has(key) &&
+      !WORKSPACE_ENVELOPE_KEYS.has(key) &&
+      (!Array.isArray(unappliedKeys) || unappliedKeys.includes(key)));
+  }
+
+  function recordUnappliedWorkspaceKeys(keys, errorMessage) {
+    const saved = getCloudSyncSettings();
+    if (saved.workspaceNeedsLocalRefresh && JSON.stringify(saved.workspaceUnappliedKeys) === JSON.stringify(keys)) return;
+    saveCloudSyncSettingsObject({ workspaceNeedsLocalRefresh: true, workspaceUnappliedKeys: keys });
+    const updated = getCloudSyncSettings();
+    if (!updated.workspaceNeedsLocalRefresh || JSON.stringify(updated.workspaceUnappliedKeys) !== JSON.stringify(keys)) {
+      throw new Error(errorMessage);
+    }
+  }
+
+  function scheduleMergedWorkspaceRefresh() {
+    setTimeout(() => {
+      refreshTeamWorkspaceOnForeground({ force: true, quiet: true });
+    }, TEAM_MERGE_LOCAL_REFRESH_DELAY_MS);
+  }
+
   // Three-way check for a season publish whose base revision is no longer the
   // team head. A key-level rebase is lossless only when no pending area was
   // also changed by another device since this device's base. Saved Scripts
@@ -2038,7 +2077,7 @@
 
   async function buildCloudBackupPayload(opts = {}) {
     const interactive = opts.interactive !== false;
-    const completeBrowserBackup = await storageManager.getAllData();
+    const completeBrowserBackup = await storageManager.getAllData({ requireReliableRead: true });
 
     // Canonical workspace revisions contain only structured team data. Diagram
     // bytes already live in their own immutable R2 objects and are saved by
@@ -3324,7 +3363,6 @@
     assertCallSheetWritesSaved();
 
     let workspaceLease = null;
-    let remoteMergeNeedsLocalRefresh = false;
     try {
       setCloudSyncBusy(true);
       let diagramSyncResult = null;
@@ -3349,15 +3387,24 @@
       // answer 304 from D1 without reopening/decompressing the full team
       // workspace. Only a genuinely newer remote head needs the expensive
       // full read and merge below.
-      const localRevision = getCloudSyncSettings().lastWorkspaceRevision || "";
+      const localSettings = getCloudSyncSettings();
+      const localRevision = localSettings.lastWorkspaceRevision || "";
+      const needsLocalRefresh = localSettings.workspaceNeedsLocalRefresh === true;
+      const journalKeys = opts.pendingWorkspaceSyncIntent?.keys || [];
+      if (needsLocalRefresh && !opts.auto && (opts.replaceWorkspace || !journalKeys.length)) {
+        throw new Error("This device still needs to load the merged team workspace. Review any pending changes and refresh the team workspace before republishing it.");
+      }
+      if (opts.auto || needsLocalRefresh) journalKeys.forEach((key) => dirtyKeys.add(key));
       const remoteBeforePush = await fetchCanonicalWorkspace({
         allowMissing: true,
-        ifNoneMatch: localRevision,
+        ifNoneMatch: needsLocalRefresh ? "" : localRevision,
         authContext,
       });
       assertReady();
       assertWorkspaceAuthContext(authContext);
-      const localSettings = getCloudSyncSettings();
+      if (needsLocalRefresh && !remoteBeforePush?.backup) {
+        throw new Error("The team workspace could not be read for a safe merge. Your edits remain on this device.");
+      }
       const pendingOrigin = opts.pendingWorkspaceSyncIntent?.seasonOrigin || null;
       const localOrigin = localSettings.workspaceSeasonOrigin?.teamId === authContext.teamId
         ? localSettings.workspaceSeasonOrigin : null;
@@ -3367,6 +3414,9 @@
           opts.pendingWorkspaceSyncIntent ? pendingOrigin : localOrigin,
           remoteBeforePush.seasonOrigin,
         );
+        if (pendingEditsTouchUnappliedAreas(localSettings, dirtyKeys)) {
+          throw workspaceReviewRequiredError();
+        }
         // The team head equals the revision this device last synced, so no
         // other writer has intervened. An older journal base only means this
         // device's own earlier publish advanced the head; that is not a
@@ -3376,15 +3426,14 @@
           opts.pendingWorkspaceSyncIntent.baseRevision !== localRevision
           ? { ...opts.pendingWorkspaceSyncIntent, baseRevision: localRevision }
           : opts.pendingWorkspaceSyncIntent;
-        let mergedOverForeignRevision = false;
         try {
           checkWorkspaceRevisionForPublish(
             journalIntent, remoteBeforePush, localRevision, opts.pendingJournalUnavailable,
           );
         } catch (revisionError) {
           const pendingKeys = new Set([...dirtyKeys, ...(journalIntent?.keys || [])]);
-          mergedOverForeignRevision = await canMergeOverForeignRevision(revisionError, {
-            auto: opts.auto === true,
+          const canMerge = await canMergeOverForeignRevision(revisionError, {
+            auto: opts.auto === true || needsLocalRefresh,
             journalIntent,
             localRevision,
             remote: remoteBeforePush,
@@ -3394,16 +3443,16 @@
           });
           assertReady();
           assertWorkspaceAuthContext(authContext);
-          if (!mergedOverForeignRevision) throw revisionError;
+          if (!canMerge) throw revisionError;
           pendingKeys.forEach((key) => dirtyKeys.add(key));
         }
-        if (mergedOverForeignRevision) remoteMergeNeedsLocalRefresh = true;
       }
+      const localBackup = backup;
       if (remoteBeforePush?.backup) {
-        preventEmptyPlaybookOverwrite(backup, remoteBeforePush.backup, opts);
-        backup = opts.auto
+        backup = opts.auto || needsLocalRefresh
           ? rebaseCanonicalWorkspaceForAutoPush(backup, remoteBeforePush.backup, dirtyKeys)
           : mergeCanonicalSavedScripts(backup, remoteBeforePush.backup);
+        preventEmptyPlaybookOverwrite(backup, remoteBeforePush.backup, opts);
       }
       let payloadText = JSON.stringify(backup, null, 2);
       let payloadSize = getPayloadSize(payloadText);
@@ -3416,6 +3465,14 @@
       assertReady();
       assertWorkspaceAuthContext(authContext);
       assertCallSheetWritesSaved();
+      const unappliedKeys = backup === localBackup ? [] : canonicalWorkspaceChangedKeys(localBackup, backup);
+      const needsCatchUp = unappliedKeys.length > 0;
+      if (needsCatchUp) {
+        // Record the distinction before the remote write. A lost response or
+        // failed revision receipt must still prevent a stale full upload.
+        recordUnappliedWorkspaceKeys(unappliedKeys,
+          "This device could not record which team changes still need to be loaded. Your edits remain on this device.");
+      }
 
       if (!silent) updateCloudSyncModalStatus("Publishing team workspace...", "info");
       const knownRevision = remoteBeforePush?.revision || getCloudSyncSettings().lastWorkspaceRevision || "";
@@ -3447,15 +3504,9 @@
         workspaceTeamId: authContext.teamId,
         workspaceSeasonOrigin: remoteBeforePush?.seasonOrigin || null,
         workspaceSeasonName: remoteBeforePush?.seasonName || "",
-        // The published merge carries another device's changes this browser
-        // has not loaded yet. The next quiet foreground check must reload it.
-        ...(remoteMergeNeedsLocalRefresh ? { workspaceNeedsLocalRefresh: true } : {}),
+        workspaceNeedsLocalRefresh: needsCatchUp,
+        workspaceUnappliedKeys: needsCatchUp ? unappliedKeys : null,
       });
-      if (remoteMergeNeedsLocalRefresh) {
-        setTimeout(() => {
-          refreshTeamWorkspaceOnForeground({ force: true, quiet: true });
-        }, TEAM_MERGE_LOCAL_REFRESH_DELAY_MS);
-      }
       try {
         await advancePendingWorkspaceSyncBase(authContext.teamId, data.revision || knownRevision);
       } catch (baseError) {
@@ -3530,6 +3581,7 @@
         updatedAt: data.updatedAt || "",
         release: data.release || null,
         diagramSyncResult,
+        needsLocalRefresh: needsCatchUp,
       };
     } catch (err) {
       assertReady();
@@ -3644,6 +3696,7 @@
         return pushCloudBackupInternal({
           silent,
           auto: opts.auto === true,
+          replaceWorkspace: opts.replaceWorkspace === true,
           skipActivityLog: true,
           syncDiagrams: opts.syncDiagrams === true,
           authContext,
@@ -3703,6 +3756,7 @@
         } else {
           cloudAutoPushPending = false;
           cloudAutoPushDirtyKeys.clear();
+          if (result.needsLocalRefresh) scheduleMergedWorkspaceRefresh();
         }
       } else {
         const currentIntent = await waitForPendingWorkspaceSyncLedger(authContext.teamId);
@@ -3829,7 +3883,7 @@
   }
 
   async function pushCloudBackup() {
-    return publishTeamWorkspace({ silent: false });
+    return publishTeamWorkspace({ silent: false, replaceWorkspace: true });
   }
 
   async function _cloudCaptureLocalReview(context) {
@@ -3958,21 +4012,22 @@
       const areaText = comparison?.areas?.length
         ? `\n\nCompared with the team's copy right now:\n${comparison.areas.map((area) => `• ${area.label}: ${area.differs ? "different from the team's" : "same as the team's"}`).join("\n")}`
         : "";
+      const canKeepLocal = Boolean(comparison?.head);
       const canUseTeam = Boolean(comparison?.head && comparison.areas.some((area) => area.differs));
       const choice = await showChoice(
-        `Your edits are safe on this device. They are paused because the team version changed since you started them, and this device cannot tell whether it is safe to overwrite it.\n\n${originText}\n${journalText}${areaText}\n\nKeep my changes: publishes YOUR edits on top of the current team version. Only the areas listed above are replaced.\n${canUseTeam ? "Use the team's version: replaces this device's copy with the team's. A snapshot of this device is saved first and the restore can be undone.\n" : ""}Download review file: saves a copy of your work. Nothing is published or removed.\n\nThe file excludes unsaved screen edits, diagrams, videos, and upload queues. Store it securely; it contains team data and cannot be imported as a normal backup.`,
+        `Your edits are safe on this device. They are paused because the team version changed since you started them, and this device cannot tell whether it is safe to overwrite it.\n\n${originText}\n${journalText}${areaText}\n\n${canKeepLocal ? "Keep my changes: publishes your edits over the team version reviewed here. Only the listed areas are replaced.\n" : "Reopen this review when the team version is available to choose what to publish.\n"}${canUseTeam ? "Use the team's version: replaces this device's copy with the team's. A snapshot of this device is saved first and the restore can be undone.\n" : ""}Download review file: saves a copy of your work. Nothing is published or removed.\n\nThe file excludes unsaved screen edits, diagrams, videos, and upload queues. Store it securely; it contains team data and cannot be imported as a normal backup.`,
         {
           title: "Review Local Work",
           icon: "🛟",
           choices: [
-            { label: "Keep my changes", value: "option2", icon: "✅" },
+            ...(canKeepLocal ? [{ label: "Keep my changes", value: "option2", icon: "✅" }] : []),
             ...(canUseTeam ? [{ label: "Use the team's version", value: "option3", icon: "☁️" }] : []),
             { label: "Download review file", value: "option1", icon: "⬇️" },
             { label: "Decide later", value: "cancel" },
           ],
         },
       );
-      if (choice !== "option1" && choice !== "option2" && !(choice === "option3" && canUseTeam)) return;
+      if (choice !== "option1" && !(choice === "option2" && canKeepLocal) && !(choice === "option3" && canUseTeam)) return;
       assertWorkspaceAuthContext(context);
       const current = await _cloudCaptureLocalReview(context);
       if (JSON.stringify(current) !== JSON.stringify(preview)) {
@@ -4005,7 +4060,7 @@
         if (JSON.stringify(reviewedAgain) !== JSON.stringify(preview)) {
           throw new Error("The local workspace or sync journal changed while confirmation was open. The hold was not cleared.");
         }
-        await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+        await window.workspaceTabCoordinator.trackWorkspaceWriter((assertReady) => window.workspaceSync.withTeamWorkspaceWriteLock(async () => {
           assertReady();
           assertWorkspaceAuthContext(context);
           const snapshot = preview.source.pendingIntent;
@@ -4015,8 +4070,14 @@
           const head = await fetchCanonicalWorkspace({ authContext: context, readOnly: true, requireEditor: true });
           assertReady();
           assertWorkspaceAuthContext(context);
-          if (!head?.revision) throw new Error("The current team version could not be read. The hold was not cleared.");
+          if (!head?.revision || !head.backup) throw new Error("The current team version could not be read. The hold was not cleared.");
+          if (head.revision !== comparison.head.revision) {
+            throw new Error("The team version changed during review. Reopen Review Local Work before keeping your changes.");
+          }
           checkWorkspaceSeasonForPublish(snapshot.seasonOrigin, head.seasonOrigin);
+          const unappliedKeys = canonicalWorkspaceChangedKeys(reviewedAgain.workspace, head.backup);
+          recordUnappliedWorkspaceKeys(unappliedKeys,
+            "This device could not record the reviewed team changes. The hold was not cleared.");
           const resolved = await storageManager.mutatePendingWorkspaceSyncLedger(context.teamId, (existing) => {
             assertReady();
             if (!isWorkspaceAuthContextCurrent(context)) {
@@ -4050,15 +4111,16 @@
               resolved.intentId !== snapshot.intentId) {
             throw new Error("The review hold could not be verified as resolved.");
           }
+          // Only the journaled areas the coach reviewed may replace team data.
+          // If either write is interrupted, all unapplied keys stay protected.
+          recordUnappliedWorkspaceKeys(unappliedKeys.filter((key) => !snapshot.keys.includes(key)),
+            "This device could not finish recording the reviewed team changes. Review this device before publishing.");
           cachePendingWorkspaceSyncIntent(context.teamId, resolved);
           cloudAutoPushSeasonConflict = false;
           cloudAutoPushPending = true;
           cloudAutoPushLastError = "";
-          // The kept edits publish over a newer team version, so this device
-          // must load the combined result once they are published.
-          saveCloudSyncSettingsObject({ workspaceNeedsLocalRefresh: true });
           renderCloudSyncStatus();
-        });
+        }));
         showToast("Review hold resolved. Your pending edits are kept and will publish on top of the current team version.", {
           type: "success",
           duration: 7000,
@@ -4461,6 +4523,9 @@
             assertRestoreContext();
             await reloadAppFromStorage(targetTab ? { targetTab } : {});
             assertRestoreContext();
+            if (!opts.localRollback && opts.replaceMissingKeys !== false && remote.revision) {
+              saveCloudSyncSettingsObject({ lastWorkspaceRevision: remote.revision, workspaceNeedsLocalRefresh: false });
+            }
             if (targetTab && typeof setWorkspaceSurface === "function") {
               setWorkspaceSurface("app", { initModules: false });
             }
@@ -5119,6 +5184,7 @@
       cloudAutoPushServerUnavailableUntil = 0;
       if (!needsFollowUpPublish) {
         cloudAutoPushDirtyKeys.clear();
+        if (result.needsLocalRefresh) scheduleMergedWorkspaceRefresh();
       } else {
         if (remainingIntent) {
           await hydratePendingWorkspaceSyncIntent(context.user);
@@ -5419,7 +5485,6 @@
       if (restored) {
         saveCloudSyncSettingsObject({
           lastWorkspaceRevision: remote.revision,
-          workspaceNeedsLocalRefresh: false,
           lastRemoteExportDate: remote.summary?.exportDate || "",
           lastRemoteUpdatedAt: remote.updatedAt || "",
           lastRemoteSize: remote.size || 0,
@@ -5657,7 +5722,7 @@
         !cacheBelongsToAnotherTeam && !settings.workspaceSeasonOrigin &&
         remote.seasonOrigin?.seasonId != null && hasLocalWorkspace,
       );
-      const remoteMatchesKnownRevision = hasKnownCanonicalWorkspaceRevision(settings) &&
+      const remoteMatchesKnownRevision = !settings.workspaceNeedsLocalRefresh && hasKnownCanonicalWorkspaceRevision(settings) &&
         remote.revision === settings.lastWorkspaceRevision &&
         !(settings.workspaceSeasonOrigin && remote.seasonOrigin &&
           !workspaceSeasonOriginsMatch(settings.workspaceSeasonOrigin, remote.seasonOrigin));

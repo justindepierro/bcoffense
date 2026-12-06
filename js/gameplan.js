@@ -642,7 +642,7 @@ function _gpLoadBoards() {
 }
 
 function _gpSaveBoards(boards) {
-  storageManager.set(_gpStorageKey(), boards);
+  return storageManager.set(_gpStorageKey(), boards);
 }
 
 function _gpActiveOpponentKey() {
@@ -785,7 +785,7 @@ function _gpUpdateBoard(mutator) {
     all[key] = _gpCreateEmptyBoard();
   }
   mutator(all[key]);
-  _gpSaveBoards(all);
+  return _gpSaveBoards(all);
 }
 
 function _gpGetBoardBoxes(board, options = {}) {
