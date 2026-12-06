@@ -263,6 +263,7 @@ function openPbActionSheet() {
       scrollElement: sheet.querySelector(".pb-action-sheet-body"),
       blocking: true,
       exclusive: false,
+      returnFocus: toggle,
       onEscape: () => closePbActionSheet(),
     });
   }

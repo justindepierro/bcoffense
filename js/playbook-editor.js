@@ -852,7 +852,7 @@ function _buildPlayEditorLineupSection(play) {
   `;
 }
 
-function openPlayEditor(filteredIdx) {
+function openPlayEditor(filteredIdx, options = {}) {
   if (_playEditorSaving || _playEditorWaitForMedia()) return;
   const play = filteredPlays[filteredIdx];
   if (!play) return;
@@ -870,7 +870,7 @@ function openPlayEditor(filteredIdx) {
   _editingMasterIdx = masterIndex;
   _playEditorBaseSnapshot = JSON.stringify(plays);
   _playEditorBaseSession = _pbPlaybookWriteSession();
-  _populateEditorForm(plays[masterIndex], false);
+  _populateEditorForm(plays[masterIndex], false, options);
 }
 
 async function _playEditorCheckFirstSeason() {
@@ -908,7 +908,7 @@ async function addNewPlay() {
   _populateEditorForm(blank, true);
 }
 
-function _populateEditorForm(play, isNew) {
+function _populateEditorForm(play, isNew, options = {}) {
   const sourcePlay = _getPlayEditorVariantSource(play);
   const selectedVariant = _getEditingPersonnelVariant(sourcePlay);
   const editingVariant = Boolean(!isNew && selectedVariant && !selectedVariant.isBase);
@@ -1153,6 +1153,7 @@ function _populateEditorForm(play, isNew) {
       id: "playEditorOverlay",
       scrollElement: body || overlay,
       blocking: true,
+      exclusive: options.nestedLayer !== true,
       onEscape: () => requestClosePlayEditor(),
     });
   }

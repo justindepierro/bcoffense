@@ -46,6 +46,81 @@ test("debounced changes are saved together and closing flushes an active input",
   expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].notes)).toBe("Final edit");
 });
 
+test("Escape saves the focused cleanup input before releasing the dialog", async ({ page }) => {
+  const overlay = page.locator("#playbookSanitizeOverlay");
+  await expect(overlay).toHaveAttribute("data-layer-escape", "managed");
+  const input = page.locator("#pbSanitizeInput-0");
+  await input.fill("Saved by Escape");
+  await page.keyboard.press("Escape");
+  await expect(overlay).not.toBeVisible();
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].notes)).toBe("Saved by Escape");
+});
+
+test("Escape keeps cleanup open and locked when its save fails", async ({ page }) => {
+  await page.evaluate(() => {
+    window.originalCleanupSave = storageManager.setPlaybook;
+    storageManager.setPlaybook = async () => false;
+  });
+  const overlay = page.locator("#playbookSanitizeOverlay");
+  await page.locator("#pbSanitizeInput-0").fill("Retry after Escape");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#playbookSanitizeSaveNotice")).toContainText("Could not confirm");
+  await expect(overlay).toBeVisible();
+  await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
+  expect(await page.evaluate(() => hasUnsavedPlaybookCleanup())).toBe(true);
+  await page.evaluate(() => { storageManager.setPlaybook = window.originalCleanupSave; });
+  await page.keyboard.press("Escape");
+  await expect(overlay).not.toBeVisible();
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].notes)).toBe("Retry after Escape");
+});
+
+test("nested play editor returns to the cleanup layer and keeps its lock", async ({ page }) => {
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  const edit = cleanup.locator('[data-action="openPlayEditorFromSanitize"][data-arg="0"]');
+  await edit.focus();
+  await page.evaluate(async () => {
+    _playEditorSaving = true;
+    await openPlayEditorFromSanitize("0");
+    _playEditorSaving = false;
+  });
+  await expect(cleanup).toBeVisible();
+  await expect(edit).toBeFocused();
+  await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
+  await edit.click();
+  const editor = page.locator("#playEditorOverlay");
+  await expect(editor).toBeVisible();
+  await expect(cleanup).not.toBeVisible();
+  expect(await page.evaluate(() => getActiveLayerState().id)).toBe("playEditorOverlay");
+  await page.evaluate(() => { _playEditorSaving = true; closePlayEditor(); _playEditorSaving = false; });
+  await expect(editor).toBeVisible();
+  await expect(cleanup).not.toBeVisible();
+  await editor.locator("#pe-play").fill("Unsaved edit");
+  await page.keyboard.press("Escape");
+  const confirm = page.locator(".custom-modal-overlay.visible").filter({ hasText: "Discard Play Changes" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(editor).toBeVisible();
+  await expect(cleanup).not.toBeVisible();
+  await page.keyboard.press("Escape");
+  await confirm.getByRole("button", { name: "Discard" }).click();
+  await expect(editor).not.toBeVisible();
+  await expect(cleanup).toBeVisible();
+  await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
+  await expect(edit).toBeFocused();
+  expect(await page.evaluate(() => getActiveLayerState().id)).toBe("playbookSanitizeOverlay");
+  await edit.click();
+  await editor.locator("#pe-play").fill("Updated Power");
+  await editor.getByRole("button", { name: /Save$/, exact: false }).first().click();
+  await expect(editor).not.toBeVisible();
+  await expect(cleanup).toBeVisible();
+  await expect(cleanup.locator("#playbookSanitizeBody")).toContainText("Updated Power");
+  expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Updated Power");
+  await page.keyboard.press("Escape");
+  await expect(cleanup).not.toBeVisible();
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+});
+
 test("cleanup preserves an existing multi-value select when leaving the field", async ({ page }) => {
   await page.evaluate(async () => {
     await closePlaybookSanitize();

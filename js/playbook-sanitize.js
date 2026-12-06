@@ -559,6 +559,23 @@ function _sanitizePlayContext(play) {
   return bits.join(" \u2022 ");
 }
 
+function _sanitizeShowOverlay() {
+  const overlay = document.getElementById("playbookSanitizeOverlay");
+  if (!overlay) return;
+  const alreadyOpen = overlay.classList.contains("visible");
+  overlay.classList.add("visible");
+  _renderSanitizePicker();
+  _renderSanitizeList();
+  if (!alreadyOpen) {
+    openLayer(overlay, {
+      id: "playbookSanitizeOverlay",
+      scrollElement: overlay,
+      blocking: true,
+      onEscape: () => closePlaybookSanitize(),
+    });
+  }
+}
+
 async function openPlaybookSanitize(options = {}) {
   if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) return;
   if (!Array.isArray(plays) || plays.length === 0) {
@@ -571,11 +588,7 @@ async function openPlaybookSanitize(options = {}) {
     _sanitizeUseFiltered = false;
     _sanitizeFilteredSnapshot = null;
   }
-  const overlay = document.getElementById("playbookSanitizeOverlay");
-  if (!overlay) return;
-  overlay.classList.add("visible");
-  _renderSanitizePicker();
-  _renderSanitizeList();
+  _sanitizeShowOverlay();
 }
 
 // Open the cleanup tool scoped to the currently filtered plays.
@@ -605,11 +618,7 @@ async function openPlaybookSanitizeFiltered() {
     });
   }
   _sanitizeClearFocus();
-  const overlay = document.getElementById("playbookSanitizeOverlay");
-  if (!overlay) return;
-  overlay.classList.add("visible");
-  _renderSanitizePicker();
-  _renderSanitizeList();
+  _sanitizeShowOverlay();
 }
 
 async function openPlaybookSanitizeFocused(fieldKey, values) {
@@ -669,6 +678,7 @@ async function closePlaybookSanitize() {
   _sanitizeAutosaveTimer = null;
   if (!await _sanitizeFlushBeforeAction()) return;
   overlay.classList.remove("visible");
+  closeLayer("playbookSanitizeOverlay");
   _sanitizeFilteredSnapshot = null;
   if (_sanitizeHasPendingPlaybookRender) {
     _sanitizeHasPendingPlaybookRender = false;
@@ -1408,32 +1418,40 @@ async function openPlayEditorFromSanitize(masterIdxStr) {
   }
   if (filteredIdx < 0 || typeof openPlayEditor !== "function") return;
 
-  // The sanitize overlay shares .custom-modal-overlay with the play editor and
-  // sits later in the DOM, so without intervention it stacks on top and blocks
-  // edits. Hide it while the editor is open, then re-show + re-render once the
-  // editor closes (whether via Save, Cancel, Delete, Escape, or backdrop click).
   const sanitizeOverlay = document.getElementById("playbookSanitizeOverlay");
   const sanitizeWasVisible = sanitizeOverlay && sanitizeOverlay.classList.contains("visible");
+  const editButton = sanitizeOverlay?.querySelector(
+    `[data-action="openPlayEditorFromSanitize"][data-arg="${masterIdx}"]`,
+  );
   if (sanitizeWasVisible) sanitizeOverlay.classList.remove("visible");
 
-  // Wrap closePlayEditor exactly once so any close path restores the sanitize
-  // modal. Restore the original after firing so we don't intercept future
-  // unrelated edits.
-  if (sanitizeWasVisible && typeof window.closePlayEditor === "function" && !window.closePlayEditor.__sanitizeWrapped) {
+  openPlayEditor(filteredIdx, { nestedLayer: Boolean(sanitizeWasVisible) });
+  const editorOverlay = document.getElementById("playEditorOverlay");
+  if (sanitizeWasVisible && !editorOverlay?.classList.contains("visible")) {
+    sanitizeOverlay.classList.add("visible");
+    editButton?.focus({ preventScroll: true });
+    return;
+  }
+  if (sanitizeWasVisible && !window.closePlayEditor.__sanitizeWrapped) {
     const originalClose = window.closePlayEditor;
-    const wrapped = function sanitizePatchedClosePlayEditor(...args) {
-      const result = originalClose.apply(this, args);
+    const wrapped = function sanitizePatchedClosePlayEditor(options = {}) {
+      const result = originalClose.call(this, { ...options, returnFocus: false });
+      if (editorOverlay.classList.contains("visible")) return result;
       window.closePlayEditor = originalClose;
-      try {
-        sanitizeOverlay.classList.add("visible");
-        _renderSanitizePicker();
-        _renderSanitizeList();
-      } catch (_e) { /* ignore */ }
+      sanitizeOverlay.classList.add("visible");
+      _renderSanitizePicker();
+      _renderSanitizeList();
+      const restoredEditButton = sanitizeOverlay.querySelector(
+        `[data-action="openPlayEditorFromSanitize"][data-arg="${masterIdx}"]`,
+      );
+      openLayer(sanitizeOverlay, {
+        id: "playbookSanitizeOverlay",
+        exclusive: false,
+        initialFocus: restoredEditButton || sanitizeOverlay.querySelector(".pb-sanitize-close-btn"),
+      });
       return result;
     };
     wrapped.__sanitizeWrapped = true;
     window.closePlayEditor = wrapped;
   }
-
-  openPlayEditor(filteredIdx);
 }

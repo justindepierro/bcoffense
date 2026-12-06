@@ -142,8 +142,24 @@ test("phone cleanup and report dialogs keep controls readable and reachable", as
   await expectTouchSize(cleanup.locator(".pb-sanitize-close-btn, .pb-sanitize-field-picker, .pb-sanitize-toggle"), 4);
   await cleanup.locator("#playbookSanitizeField").selectOption("formation");
   await expect(cleanup.locator("#playbookSanitizeField")).toHaveValue("formation");
+  await cleanup.locator("#playbookSanitizeHideToggle").uncheck();
+  const cleanupList = cleanup.locator("#playbookSanitizeBody");
+  expect((await cleanupList.boundingBox()).height).toBeGreaterThanOrEqual(80);
+  expect(await cleanup.locator(".pb-sanitize-modal").evaluate((modal) => modal.scrollWidth <= modal.clientWidth)).toBe(true);
+  const cleanupEdit = cleanup.locator(".pb-sanitize-edit-btn").first();
+  await expectTouchSize(cleanupEdit);
+  await cleanupEdit.click();
+  const nestedEditor = page.locator("#playEditorOverlay");
+  await expect(nestedEditor).toBeVisible();
+  await expect(cleanup).not.toBeVisible();
+  await nestedEditor.getByRole("button", { name: "Cancel" }).click();
+  await expect(cleanup).toBeVisible();
+  await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
+  await expect(cleanupEdit).toBeFocused();
   await cleanup.locator(".pb-sanitize-close-btn").click();
   await expect(cleanup).not.toBeVisible();
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+  await expect(page.locator("#pbActionSheetToggle")).toBeFocused();
 
   const responsibilities = page.locator("#playbookRespCleanupOverlay");
   await openAction("openPlaybookResponsibilitiesCleanup", responsibilities);
