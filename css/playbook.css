@@ -5101,6 +5101,7 @@ body.shell-tablet #playbook .pb-card-actions {
 
 .pb-balance-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
   max-height: min(calc(var(--app-vh, 1vh) * 72), 780px);
   overflow: auto;
@@ -5151,7 +5152,7 @@ body.shell-tablet #playbook .pb-card-actions {
 
 .pb-balance-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: var(--space-md);
 }
 
@@ -5351,7 +5352,7 @@ body.shell-tablet #playbook .pb-card-actions {
 
 @media (max-width: 780px) {
   .pb-situation-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .pb-situation-grid .pb-situation-section:last-child {

@@ -308,12 +308,28 @@ function hideColumnMenu() {
 }
 
 function showKeyboardShortcuts() {
-  document.getElementById("shortcutsModal").classList.add("show");
+  const modal = document.getElementById("shortcutsModal");
+  if (!modal) return;
+  modal.classList.add("show");
+  modal.removeAttribute("inert");
+  modal.setAttribute("aria-hidden", "false");
+  openLayer(modal, {
+    id: "playbook-shortcuts",
+    exclusive: false,
+    blocking: true,
+    scrollElement: modal.querySelector(".shortcuts-modal"),
+    initialFocus: modal.querySelector('[data-action="hideKeyboardShortcuts"]'),
+    onEscape: () => hideKeyboardShortcuts(),
+  });
 }
 
 function hideKeyboardShortcuts() {
   const modal = document.getElementById("shortcutsModal");
-  if (modal) modal.classList.remove("show");
+  if (!modal) return;
+  closeLayer("playbook-shortcuts");
+  modal.classList.remove("show");
+  modal.setAttribute("aria-hidden", "true");
+  modal.setAttribute("inert", "");
 }
 
 let previewTimeout = null;

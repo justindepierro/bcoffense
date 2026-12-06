@@ -288,3 +288,79 @@ test("phone collections reconcile their layer when the viewport changes", async 
   await page.locator("#pbFilterDrawer .pb-filter-drawer-close").click();
   await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
 });
+
+test("phone shortcuts dialog traps focus and returns to Actions", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  test.skip(!["webkit-iphone", "phone-narrow"].includes(testInfo.project.name), "Requires a phone project.");
+
+  await login(page, { role: "admin", username: "admin" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  await page.locator("#pbActionSheetToggle").click();
+  await page.locator('#pbActionSheet [data-action="showKeyboardShortcuts"]').click();
+  const shortcuts = page.locator("#shortcutsModal");
+  await expect(shortcuts).toBeVisible();
+  await expect(shortcuts).toHaveAttribute("data-layer-escape", "managed");
+  await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
+  const close = shortcuts.getByRole("button", { name: "Close" });
+  await expect(close).toBeFocused();
+  await expectTouchSize(close);
+  await expect(shortcuts).toContainText("Double-click");
+  await expect(shortcuts).toContainText("Edit play");
+  const content = shortcuts.locator(".shortcuts-modal");
+  expect(await content.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(shortcuts).not.toBeVisible();
+  await expect(page.locator("#pbActionSheetToggle")).toBeFocused();
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+  await page.locator("#pbFilterToggleBtn").click();
+  await page.keyboard.press("?");
+  await expect(shortcuts).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(shortcuts).not.toBeVisible();
+  await expect(page.locator("#pbFilterDrawer")).toHaveAttribute("aria-hidden", "false");
+  await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+  await page.locator("#pbActionSheetToggle").click();
+  await page.locator('#pbActionSheet [data-action="showKeyboardShortcuts"]').click();
+  await shortcuts.click({ position: { x: 2, y: 2 } });
+  await expect(shortcuts).not.toBeVisible();
+  await expect(shortcuts).toHaveAttribute("aria-hidden", "true");
+  await expect(page.locator("#pbActionSheetToggle")).toBeFocused();
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+});
+
+test("phone analytics reports keep their close controls reachable", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  test.skip(!["webkit-iphone", "phone-narrow"].includes(testInfo.project.name), "Requires a phone project.");
+
+  await login(page, { role: "admin", username: "admin" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  const surfaces = [
+    ["openPlaybookBalanceReport", "playbookBalanceOverlay"],
+    ["openPlaybookSituationCoverage", "playbookSituationOverlay"],
+    ["openPlaybookTouchReport", "playbookTouchOverlay"],
+    ["openPlaybookConstraintMap", "playbookConstraintOverlay"],
+    ["openPlaybookIdentityAlignment", "playbookIdentityOverlay"],
+  ];
+  for (const [action, id] of surfaces) {
+    await page.locator("#pbActionSheetToggle").click();
+    await page.locator(`#pbActionSheet [data-action="${action}"]`).click();
+    const overlay = page.locator(`#${id}`);
+    await expect(overlay).toBeVisible();
+    await expect(overlay).toHaveAttribute("data-layer-escape", "managed");
+    const close = overlay.locator(".modal-close");
+    await expectTouchSize(close);
+    await expectTouchSize(overlay.locator(".custom-modal-actions button"), 1);
+    const body = overlay.locator(".pb-balance-body");
+    expect(await body.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect((await body.boundingBox()).height).toBeGreaterThanOrEqual(100);
+    await overlay.getByRole("button", { name: "Done" }).click();
+    await expect(overlay).toHaveCount(0);
+    await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+  }
+});
