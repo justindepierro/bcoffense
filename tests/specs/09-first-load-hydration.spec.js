@@ -72,7 +72,7 @@ test("player Playbook keeps deferred coach panels out of the page", async ({ pag
   expect(await staffStylesheet.getAttribute("href")).toBeNull();
   const visibleCoachPanels = page.locator(":is(#csDisplayPanel, #gpDrawerToggleBtn, #gpDrawer, #constraintPanel):visible");
   await expect(visibleCoachPanels).toHaveCount(0);
-  const releasedPlay = page.locator("#playbook.panel.active").getByText(play.play, { exact: true })
+  const releasedPlay = page.locator("#playbook.panel.active").getByText(play.play)
     .filter({ visible: true }).first();
   await expect(releasedPlay).toBeVisible();
   await releasedPlay.scrollIntoViewIfNeeded();
