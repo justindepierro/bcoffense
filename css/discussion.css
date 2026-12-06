@@ -1932,6 +1932,17 @@ label.disc-attach-btn {
 
 /* ── Responsive ─────────────────────────────────────────────────────────────── */
 
+@media screen and (pointer: coarse) {
+  body[data-auth-role="player"] #playerPortalOverlay :is(.pport-close, .pport-filter-btn, .pport-view-btn) {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+
+  body[data-auth-role="player"] #playerPortalOverlay .pport-close {
+    flex-shrink: 0;
+  }
+}
+
 @media (max-width: 600px) {
   .disc-attachment-thumb {
     width: 120px;

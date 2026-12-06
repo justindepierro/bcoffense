@@ -2780,6 +2780,25 @@ body.shell-phone #callsheet .cs-empty-cat {
     #callsheet
     .cs-cat-header {
     top: 0;
+    flex-wrap: wrap;
+  }
+
+  body.shell-tablet.is-mobile-screen.is-portrait-screen.is-staff-mobile-shell
+    #callsheet .cs-cat-header .header-text {
+    flex-basis: 5rem;
+  }
+
+  body.shell-tablet.is-mobile-screen.is-portrait-screen.is-staff-mobile-shell
+    #callsheet .cs-cat-header :is(.cs-collapse-btn, .cs-sort-btn, .cs-column-mode-btn, .cs-cat-menu-btn, .cs-suggest-btn) {
+    flex: 0 0 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  body.shell-tablet.is-mobile-screen.is-portrait-screen.is-staff-mobile-shell
+    #callsheet .cs-col-footer > :is(.callsheet-dropzone, .cs-add-blank-btn, .cs-add-divider-btn) {
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 .cs-cat-header .header-text {

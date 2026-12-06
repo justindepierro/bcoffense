@@ -3405,10 +3405,13 @@ body[data-print-mode="playerCards"] > *:not(.player-card-print) {
     overflow: visible;
   }
 
-  .wb-document-bar,
-  .wb-card-controls {
+  .wb-document-bar {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .wb-card-controls {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .wb-document-actions,

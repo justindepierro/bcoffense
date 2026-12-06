@@ -83,6 +83,14 @@
   font-size: var(--font-size-sm);
   background: var(--color-bg-input);
 }
+
+@media screen and (pointer: coarse) {
+  #offensebuilder .ob-filter-select {
+    height: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+}
+
 .ob-toggle-label {
   display: flex;
   align-items: center;

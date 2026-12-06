@@ -40,4 +40,48 @@ test.describe("Tab navigation (#10)", () => {
       await expect(errorOverlay).not.toBeVisible();
     });
   }
+
+  test("every coach tab is reachable through the visible navigation", async ({ page }) => {
+    const phone = page.locator("#mobilePrimaryNav");
+    const rail = page.locator("#ipadRail");
+    const usePhone = await phone.isVisible();
+    const useRail = await rail.isVisible();
+    const strip = page.locator("#mainApp > .tabs");
+    const nav = usePhone ? phone : useRail ? rail : strip;
+    const more = usePhone ? phone.locator("[data-mobile-more]") : useRail
+      ? rail.locator(".ipad-rail-more-btn") : strip.locator("#utilitiesMenuBtn");
+    const menu = page.locator(usePhone ? "#mobilePrimaryMoreOverlay" : useRail
+      ? "#ipadRailMore" : ".tabs-utilities-menu");
+    const tabs = [
+      "dashboard", "playbook", "script", "callsheet", "tendencies", "signals",
+      "gameplan", "wristband", "installation", "identity", "offensebuilder", "quiz",
+    ];
+
+    for (const tab of tabs) {
+      const primary = nav.locator(`:scope > button[data-arg="${tab}"]`);
+      if (await primary.isVisible()) {
+        await primary.click();
+      } else {
+        await more.click();
+        await menu.locator(`button[data-arg="${tab}"]`).click();
+        await expect(menu).toBeHidden();
+      }
+      await expect(page.locator(`#${tab}.panel.active`)).toBeVisible();
+    }
+
+    if (usePhone) {
+      await expect(more).toHaveAttribute("aria-current", "page");
+      await more.click();
+      await expect(menu.locator('[data-arg="quiz"]')).toHaveAttribute("aria-current", "page");
+      await expect(menu.locator('[data-arg="dashboard"]')).toHaveCount(0);
+      await expect(menu.getByRole("button", { name: "Close more tools" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeHidden();
+      await expect(more).toBeFocused();
+    } else if (!useRail) {
+      await more.click();
+      await expect(menu.locator("button.active")).toHaveCount(1);
+      await expect(menu.locator('[data-arg="quiz"]')).toHaveAttribute("aria-current", "page");
+    }
+  });
 });

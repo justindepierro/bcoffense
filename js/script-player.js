@@ -632,6 +632,9 @@ function renderPlayerScriptLauncher() {
   }
 
   const publishedScripts = getPlayerPublishedScripts();
+  const hasLoadedPlayerPractice = getCurrentAuthUser()?.role === "player" &&
+    !section.closest("#script")?.classList.contains("script-player-practice-landing") &&
+    activeScriptSaveId !== null;
   const currentName = document.getElementById("scriptName")?.value || "";
   const currentDate = document.getElementById("scriptDate")?.value || "";
   const todayValue = new Date().toISOString().slice(0, 10);
@@ -656,9 +659,9 @@ function renderPlayerScriptLauncher() {
   const visibleScripts = publishedScripts
     .map((savedScript) => {
       const stats = getSavedScriptStats(savedScript);
-      const isCurrent =
-        currentName === savedScript.name &&
-        currentDate === (savedScript.date || "");
+      const isCurrent = hasLoadedPlayerPractice
+        ? String(savedScript.id) === String(activeScriptSaveId)
+        : currentName === savedScript.name && currentDate === (savedScript.date || "");
       return { savedScript, stats, isCurrent };
     });
 
@@ -675,6 +678,7 @@ function renderPlayerScriptLauncher() {
   const archivedScripts = visibleScripts.filter(
     (entry) => entry !== featuredScript,
   );
+  const showLoadedPractice = hasLoadedPlayerPractice && featuredScript.isCurrent;
 
   const renderScriptCard = ({ savedScript, stats, isCurrent }, options = {}) => {
     const featured = Boolean(options.featured);
@@ -737,11 +741,11 @@ function renderPlayerScriptLauncher() {
     `;
   };
 
-  section.hidden = false;
+  section.hidden = showLoadedPractice && archivedScripts.length === 0;
   list.innerHTML = `
-    <section class="player-practice-current" aria-label="Current practice">
+    ${showLoadedPractice ? "" : `<section class="player-practice-current" aria-label="Current practice">
       ${renderScriptCard(featuredScript, { featured: true })}
-    </section>
+    </section>`}
     ${archivedScripts.length ? `
       <details class="player-practice-archive">
         <summary>
@@ -792,8 +796,6 @@ function renderPlayerLoadedScriptBar() {
   const hint = document.getElementById("playerScriptNowHint");
   if (!section || !title || !meta || !hint) return;
 
-  const currentUser =
-    typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
   const isPlayer = _isScriptStudyPortalUser();
   const playsForDay = Array.isArray(script) ? script.filter((item) => !item?.isSeparator) : [];
   if (!isPlayer || playsForDay.length === 0) {
@@ -811,11 +813,16 @@ function renderPlayerLoadedScriptBar() {
   });
   section.hidden = false;
   title.textContent = document.getElementById("scriptName")?.value || "Practice Script";
+  const progress = getCurrentAuthUser()?.role === "player" && activeScriptSaveId &&
+    typeof getPlayerQuizScriptProgress === "function"
+    ? getPlayerQuizScriptProgress(activeScriptSaveId, title.textContent, stats.playCount)
+    : null;
   meta.innerHTML = [
     stats.dateStr,
     `${stats.playCount} plays`,
     `${stats.totalReps} reps`,
     stats.periodCount > 0 ? `${stats.periodCount} periods` : "",
+    progress?.latest ? `${progress.answered}/${progress.total || stats.playCount} quiz questions` : "",
   ]
     .filter(Boolean)
     .map((value) => `<span>${escapeHtml(value)}</span>`)

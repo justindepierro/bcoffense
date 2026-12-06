@@ -688,6 +688,11 @@ function selectInstallCategory(catId) {
   installActiveCategory = catId;
   installSearchTerm = "";
   renderInstallation();
+  if (document.body.classList.contains("shell-phone")) {
+    const heading = document.getElementById("installCategoryTitle");
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: "start" });
+  }
 }
 
 /** Handle search input */

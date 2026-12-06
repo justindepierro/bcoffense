@@ -3825,3 +3825,15 @@ body.play-presentation-mobile.is-portrait-screen:not(.is-phone-screen)
     min-height: var(--tap-min);
   }
 }
+
+@media screen and (pointer: coarse) {
+  body[data-auth-role="player"] #playPresentationOverlay .pp-header-actions :is(
+    .pp-nav-btn,
+    .pp-close-btn,
+    #playPresentationDiscBtn
+  ) {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    flex-shrink: 0;
+  }
+}

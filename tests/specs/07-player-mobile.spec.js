@@ -435,6 +435,11 @@ test.describe("Player mobile experience", () => {
 
     const overlay = page.locator("#playerPortalOverlay");
     await expect(overlay).toBeVisible();
+    if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) {
+      const close = await overlay.getByRole("button", { name: /^Close$/i }).boundingBox();
+      expect(close.width).toBeGreaterThanOrEqual(44);
+      expect(close.height).toBeGreaterThanOrEqual(44);
+    }
     await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
     await expect.poll(() => page.evaluate(() => document.body.dataset.scrollOwner)).toBe("layer");
     await expect(page.getByText("What is my rule if the edge widens?")).toBeVisible();
@@ -450,10 +455,8 @@ test.describe("Player mobile experience", () => {
     await page.getByRole("button", { name: /Open Practice/i }).first().click();
     const scriptPanel = page.locator("#script.panel.active");
     await expect(scriptPanel).toBeVisible();
-    // The Practice page keeps one featured "Current practice" card in the launcher.
-    await expect(scriptPanel.locator("#playerScriptLauncherSection")).toContainText("Practice scripts");
-    await expect(scriptPanel.locator("#playerScriptLauncherSection")).toContainText("Current practice");
-    await expect(scriptPanel.locator("#playerScriptLauncherSection")).toContainText("Friday Walkthrough");
+    await expect(scriptPanel.locator("#playerScriptLauncherSection")).toBeHidden();
+    await expect(scriptPanel.locator(".script-section-head")).toBeHidden();
     await expect(scriptPanel.locator("#playerScriptNowTitle")).toHaveText("Friday Walkthrough");
     await expect(scriptPanel.locator("#playerScriptNowMeta")).toContainText("2 plays");
     await expect(scriptPanel.locator("#playerScriptNowHint")).toContainText("Open Swipe View");
@@ -462,6 +465,7 @@ test.describe("Player mobile experience", () => {
     for (const label of ["Questions", "Quiz setup", "Playbook", "Open Swipe View"]) {
       await expect(scriptPanel.locator("#playerScriptNowBar").getByRole("button", { name: new RegExp(label, "i") })).toBeVisible();
     }
+    await expect(scriptPanel.getByRole("button", { name: "Open Swipe View", exact: true })).toHaveCount(1);
 
     // Quiz setup opens the Quiz Center for the current script before a round starts.
     await scriptPanel.locator("#playerScriptNowBar").getByRole("button", { name: /^Quiz setup$/i }).click();
@@ -1889,12 +1893,32 @@ test.describe("Player mobile experience", () => {
     await seedPlayerPractice(page);
     await seedFirstPracticeDiagram(page);
 
+    await page.evaluate(() => {
+      const saved = storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, []);
+      storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [...saved, {
+        ...saved[0], id: "player-script-previous", name: "Monday Install", date: "2026-06-01",
+      }]);
+    });
     await page.getByRole("button", { name: /Open Practice/i }).first().click();
+    const practice = page.locator("#script.panel.active");
+    await expect(practice.locator(".player-practice-current")).toHaveCount(0);
+    const archive = practice.locator(".player-practice-archive > summary");
+    await expect(archive).toContainText("Previous practices");
+    await archive.click();
+    await expect(practice.locator(".player-practice-archive__list")).toContainText("Monday Install");
+    await archive.click();
     await page.locator("#playerScriptNowBar").getByRole("button", { name: /Open Swipe View/i }).click();
 
     const presentation = page.locator("#playPresentationOverlay");
     await expect(presentation).toBeVisible();
     await expect(presentation).toHaveAttribute("data-presentation-open", "true");
+    if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) {
+      for (const id of ["playPresentationNext", "playPresentationClose", "playPresentationDiscBtn"]) {
+        const control = await presentation.locator(`#${id}`).boundingBox();
+        expect(control.width, id).toBeGreaterThanOrEqual(44);
+        expect(control.height, id).toBeGreaterThanOrEqual(44);
+      }
+    }
     await expect(page.locator("body")).toHaveClass(/play-presentation-open/);
     await expect(presentation.locator(".pp-player-study-strip")).toBeVisible();
     await expect(presentation.locator(".pp-player-status-row")).toBeVisible();
@@ -2300,6 +2324,34 @@ test.describe("Player mobile experience", () => {
     const rewardHistoryCard = profile.locator(".player-profile-card", { hasText: "Reward history" });
     await rewardHistoryCard.scrollIntoViewIfNeeded();
     await rewardHistoryCard.screenshot({ path: path.join(SCREENSHOTS_DIR, `player-profile-detail-${device}.png`) });
+    await assertNoHorizontalOverflow(page);
+  });
+
+  test("keeps the coach quiz position preview readable and operable on phones", async ({ page }) => {
+    await login(page, { role: "coach", username: "coach" });
+    await dismissFirstUse(page);
+    await goToTab(page, "quiz");
+
+    const preview = page.locator(".coach-quiz-preview-toolbar");
+    const heading = preview.getByRole("heading", { name: "Preview by player position" });
+    const picker = preview.getByRole("group", { name: "Question preview position" });
+    await expect(heading).toBeVisible();
+    const headingRect = await heading.boundingBox();
+    const pickerRect = await picker.boundingBox();
+    expect(headingRect?.width).toBeGreaterThan(200);
+    expect(pickerRect?.y).toBeGreaterThan((headingRect?.y ?? 0) + (headingRect?.height ?? 0));
+
+    const positions = await picker.getByRole("button").evaluateAll((buttons) =>
+      buttons.map((button) => {
+        const { width, height } = button.getBoundingClientRect();
+        return { width, height };
+      }),
+    );
+    expect(positions.length).toBeGreaterThan(1);
+    expect(positions.every(({ width, height }) => width >= 44 && height >= 44)).toBe(true);
+    const rightTackle = picker.getByRole("button", { name: "RT", exact: true });
+    await rightTackle.press("Enter");
+    await expect(rightTackle).toHaveAttribute("aria-pressed", "true");
     await assertNoHorizontalOverflow(page);
   });
 

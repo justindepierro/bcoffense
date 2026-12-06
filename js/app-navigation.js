@@ -90,21 +90,25 @@ function showTab(tabName) {
     .forEach((panel) => panel.classList.remove("active"));
   document.getElementById(tabName).classList.add("active");
 
-  const tabs = document.querySelectorAll(".tab");
+  const tabs = document.querySelectorAll(".tab[role='tab'], .tabs-utilities-menu [data-action='showTab']");
   tabs.forEach((tab) => {
-    tab.classList.remove("active");
-    tab.setAttribute("aria-selected", "false");
+    const isActive = tab.dataset.arg === tabName;
+    tab.classList.toggle("active", isActive);
+    if (tab.getAttribute("role") === "tab") {
+      tab.setAttribute("aria-selected", String(isActive));
+      tab.removeAttribute("aria-current");
+    } else {
+      tab.removeAttribute("aria-selected");
+      if (isActive) tab.setAttribute("aria-current", "page");
+      else tab.removeAttribute("aria-current");
+    }
   });
 
   // Highlight by id (robust to tab reordering and to utility tabs that live
   // inside the Utilities menu rather than the primary strip).
   const activeTabBtn = document.getElementById("tab-" + tabName);
-  if (activeTabBtn) {
-    activeTabBtn.classList.add("active");
-    activeTabBtn.setAttribute("aria-selected", "true");
-    if (activeTabBtn.classList.contains("tab")) {
-      requestAnimationFrame(() => scrollTabStripToTab(activeTabBtn));
-    }
+  if (activeTabBtn?.classList.contains("tab")) {
+    requestAnimationFrame(() => scrollTabStripToTab(activeTabBtn));
   }
 
   // Reflect utility-page selection on the Utilities menu trigger.

@@ -919,33 +919,86 @@ function syncMobilePrimaryNav() {
   }
   const more = nav.querySelector("[data-mobile-more]");
   if (more) {
+    const hasPrimaryTab = nav.querySelector("[data-mobile-tab].active:not([hidden])");
+    const isCurrent = !isPlayer && Boolean(activeTab) && !hasPrimaryTab;
     more.hidden = isPlayer;
-    more.classList.toggle("active", !isPlayer && !["dashboard", "script", "playbook", "callsheet"].includes(activeTab));
+    more.classList.toggle("active", isCurrent);
+    more.setAttribute("aria-current", isCurrent ? "page" : "false");
   }
 }
 
 function openMobilePrimaryMore() {
   closeMobilePrimaryMore();
-  const source = document.querySelector(".tabs-utilities-menu");
-  if (!source) return;
+  const tabBar = document.querySelector("#mainApp > .tabs");
+  const utilityMenu = tabBar?.querySelector(".tabs-utilities-menu");
+  const moreButton = document.querySelector("#mobilePrimaryNav [data-mobile-more]");
+  if (!utilityMenu || !moreButton || moreButton.hidden) return;
+  const primaryTabs = new Set([...document.querySelectorAll("#mobilePrimaryNav [data-mobile-tab]")]
+    .map((button) => button.dataset.mobileTab));
   const overlay = document.createElement("div");
   overlay.id = "mobilePrimaryMoreOverlay";
   overlay.className = "mobile-primary-more-overlay";
   overlay.dataset.action = "closeMobilePrimaryMoreOverlay";
-  overlay.innerHTML = `<section class="mobile-primary-more-sheet" role="dialog" aria-modal="true" aria-label="More tools" tabindex="-1"><div class="mobile-primary-more-handle"></div><header class="mobile-primary-more-header"><div><span>Workspace</span><h2>More</h2></div><button type="button" class="mobile-primary-more-close" data-action="closeMobilePrimaryMore" aria-label="Close more tools">×</button></header><p class="mobile-primary-more-intro">Tools, settings, and account options.</p><div class="mobile-primary-more-list">${source.innerHTML}</div></section>`;
-  overlay.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+  overlay.innerHTML = `<section class="mobile-primary-more-sheet" role="dialog" aria-modal="true"
+      aria-labelledby="mobilePrimaryMoreTitle">
+    <header class="mobile-primary-more-header">
+      <h2 id="mobilePrimaryMoreTitle">More tools</h2>
+      <button type="button" class="mobile-primary-more-close" data-action="closeMobilePrimaryMore"
+        aria-label="Close more tools">×</button>
+    </header>
+    <div class="mobile-primary-more-list"></div>
+  </section>`;
+
+  const list = overlay.querySelector(".mobile-primary-more-list");
+  const utilities = utilityMenu.cloneNode(true);
+  utilities.querySelectorAll("button").forEach((button) => {
+    if (primaryTabs.has(button.dataset.arg)) {
+      button.remove();
+      return;
+    }
+    button.removeAttribute("id");
+    button.removeAttribute("data-testid");
+    button.removeAttribute("role");
+    button.removeAttribute("aria-current");
+    button.classList.remove("active");
+  });
+  utilities.querySelector(".tool-divider:first-child")?.remove();
+  const utilityTabs = new Set([...utilities.querySelectorAll("[data-arg]")]
+    .map((button) => button.dataset.arg));
+  const extraTabs = [...tabBar.querySelectorAll(":scope > button[data-action='showTab']")]
+    .filter(({ dataset: { arg } }) => !primaryTabs.has(arg) && !utilityTabs.has(arg) &&
+      (typeof canAccessTab !== "function" || canAccessTab(arg)));
+  if (extraTabs.length) {
+    const heading = document.createElement("h3");
+    heading.className = "tool-menu-section-label";
+    heading.textContent = "Coaching";
+    list.appendChild(heading);
+    extraTabs.forEach((tab) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.action = "showTab";
+      button.dataset.arg = tab.dataset.arg;
+      button.textContent = tab.dataset.shortLabel || tab.textContent.trim();
+      list.appendChild(button);
+    });
+  }
+  list.append(...utilities.children);
+  const currentTab = document.body.dataset.activeTab;
+  list.querySelectorAll("[data-action='showTab']").forEach((button) => {
+    if (button.dataset.arg === currentTab) button.setAttribute("aria-current", "page");
+  });
   document.body.appendChild(overlay);
-  // The sheet is a cloned navigation surface. Re-run the role projection so
-  // an old cached utility entry can never flash a coach/admin data control
-  // inside the player-facing More menu.
+  moreButton.setAttribute("aria-expanded", "true");
+  // Apply the same role and action visibility as the source navigation.
   if (typeof applyRoleUi === "function") applyRoleUi();
-  const sheet = overlay.querySelector(".mobile-primary-more-sheet");
   if (typeof openLayer === "function") {
     openLayer(overlay, {
       id: "mobile-primary-more",
-      scrollElement: sheet,
+      scrollElement: list,
       safeArea: true,
       blocking: true,
+      initialFocus: ".mobile-primary-more-close",
+      returnFocus: moreButton,
       onEscape: () => closeMobilePrimaryMore(),
     });
   }
@@ -958,16 +1011,14 @@ function openMobilePrimaryMore() {
       requestAnimationFrame(closeMobilePrimaryMore);
     }
   });
-  requestAnimationFrame(() => {
-    overlay.classList.add("visible");
-    sheet?.focus({ preventScroll: true });
-  });
+  requestAnimationFrame(() => overlay.classList.add("visible"));
 }
 
 function closeMobilePrimaryMore() {
   const overlay = document.getElementById("mobilePrimaryMoreOverlay");
   if (!overlay) return;
   if (typeof closeLayer === "function") closeLayer("mobile-primary-more");
+  document.querySelector("#mobilePrimaryNav [data-mobile-more]")?.setAttribute("aria-expanded", "false");
   overlay.remove();
 }
 

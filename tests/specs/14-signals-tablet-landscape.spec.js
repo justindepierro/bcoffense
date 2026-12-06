@@ -215,3 +215,28 @@ test.describe("Signals staff tablet landscape", () => {
     await assertNoHorizontalOverflow(page);
   });
 });
+
+test("coach phone Signals keeps summary stats together and keyboard help accessible", async ({ page }, testInfo) => {
+  test.skip(
+    !["iphone", "webkit-iphone", "phone-narrow"].includes(testInfo.project.name),
+    "This contract requires a touch-enabled phone project.",
+  );
+  await login(page, { role: "coach", username: "coach" });
+  await dismissFirstUse(page);
+  await seedSignalsTabletWorkspace(page);
+  await goToTab(page, "signals");
+
+  const state = await getSignalsWorkspaceState(page);
+  expect(state.statRects.length).toBeGreaterThanOrEqual(3);
+  expect(state.statTopSpread).toBeLessThanOrEqual(2);
+  const disclosure = page.locator(".signals-shortcuts-disclosure");
+  const toggle = disclosure.locator("summary");
+  await expect(toggle).toBeVisible();
+  await expect(disclosure).not.toHaveAttribute("open", "");
+  await expect(page.locator(".signals-header-intro > .signals-coverage-shortcuts")).toBeHidden();
+  await toggle.press("Enter");
+  await expect(disclosure.getByText("No signal needed")).toBeVisible();
+  await toggle.click();
+  await expect(disclosure).not.toHaveAttribute("open", "");
+  await assertNoHorizontalOverflow(page);
+});

@@ -671,6 +671,8 @@ body[data-auth-role="player"] .workspace-sync-dock {
   gap: 4px;
 }
 .tabs-utilities-menu button.active {
+  background: var(--color-primary-light);
+  box-shadow: inset 2px 0 var(--color-primary);
   color: var(--color-primary);
   font-weight: 700;
 }

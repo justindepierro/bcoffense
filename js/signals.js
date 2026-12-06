@@ -1384,6 +1384,12 @@ function renderSignals() {
   const selectedRecord = selectedSummary?.record || null;
   _sigLastRenderToken += 1;
   const token = _sigLastRenderToken;
+  const canManage = _sigCanManage();
+  const keyboardShortcuts = canManage ? `
+    <span class="signals-shortcut"><kbd>Shift</kbd><b>click</b><em>No signal needed</em></span>
+    <span class="signals-shortcut"><kbd>Ctrl/Cmd</kbd><b>click</b><em>On wristband</em></span>
+    <span class="signals-shortcut"><kbd>Shift + Ctrl/Cmd</kbd><b>click</b><em>Both</em></span>
+  ` : "";
 
   root.innerHTML = `
     <div class="signals-shell coach-grid-signals-workspace">
@@ -1392,19 +1398,21 @@ function renderSignals() {
           <p class="signals-eyebrow">Signal Collection</p>
           <div class="signals-title-row">
             <h1>Signals</h1>
-            <span>Film what matters for this week.</span>
+            <span>${canManage ? "Film what matters for this week." : "Watch published signals."}</span>
           </div>
-          ${_sigCanManage() ? `
+          ${canManage ? `
           <div class="signals-coverage-shortcuts" aria-label="Game Plan gap shortcuts">
             <span class="signals-shortcut-label">Game Plan gap shortcuts</span>
-            <span class="signals-shortcut"><kbd>Shift</kbd><b>click</b><em>No signal needed</em></span>
-            <span class="signals-shortcut"><kbd>Ctrl/Cmd</kbd><b>click</b><em>On wristband</em></span>
-            <span class="signals-shortcut"><kbd>Shift + Ctrl/Cmd</kbd><b>click</b><em>Both</em></span>
-          </div>` : ""}
+            ${keyboardShortcuts}
+          </div>
+          <details class="signals-shortcuts-disclosure">
+            <summary>Game Plan keyboard shortcuts</summary>
+            <div class="signals-coverage-shortcuts">${keyboardShortcuts}</div>
+          </details>` : ""}
         </div>
         <div class="signals-header-command">
           <div class="signals-stats">${_sigRenderStats(visibleSummaries, gamePlanSignalStatus)}</div>
-          ${_sigCanManage() ? `
+          ${canManage ? `
           <button type="button" class="btn btn-sm btn-outline" id="sigRecompressBtn" data-action="recompressSignalClips" title="Clip optimization is paused to protect existing videos">Optimize Clips (paused)</button>
           ` : ""}
         </div>

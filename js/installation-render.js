@@ -489,7 +489,7 @@ function renderInstallCategoryDetail(components, data) {
   return `
     <div class="install-detail">
       <div class="install-detail-header">
-        <h3>${cat.icon} ${cat.label} <span class="install-detail-count">${installedCount}/${allItems.length}</span></h3>
+        <h3 id="installCategoryTitle" tabindex="-1">${cat.icon} ${cat.label} <span class="install-detail-count">${installedCount}/${allItems.length}</span></h3>
         <div class="install-detail-actions install-detail-actions--desktop">
           <input type="text" class="install-search" placeholder="Search ${cat.label.toLowerCase()}..."
                  value="${installSearchTerm}" data-oninput="installSearch" data-pass="value">

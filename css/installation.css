@@ -345,6 +345,10 @@
   min-width: 0;
 }
 
+body.shell-phone #installCategoryTitle {
+  scroll-margin-top: calc(var(--app-header-height, 52px) + var(--app-tabs-height, 0px) + var(--space-sm));
+}
+
 .install-detail-actions .btn {
   min-width: 0;
   justify-content: center;
