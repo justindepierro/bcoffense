@@ -134,8 +134,8 @@ assert.match(
 );
 assert.match(
   appShell,
-  /function openMobilePrimaryMore\(\)[\s\S]*?openLayer\(overlay, \{[\s\S]*?id: "mobile-primary-more"[\s\S]*?blocking: true[\s\S]*?sheet\?\.focus/,
-  "the phone More sheet owns one blocking layer with a visible focus target",
+  /function openMobilePrimaryMore\(\)[\s\S]*?openLayer\(overlay, \{[\s\S]*?id: "mobile-primary-more",[\s\S]*?scrollElement: list,[\s\S]*?blocking: true,[\s\S]*?initialFocus: "\.mobile-primary-more-close",[\s\S]*?returnFocus: moreButton,/,
+  "phone More keeps its close button in view and restores focus to its trigger",
 );
 assert.match(
   appShell,
