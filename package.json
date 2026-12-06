@@ -7,7 +7,7 @@
     "test:unit": "node scripts/run-parallel.mjs --label=unit --list=scripts/unit-tests.json",
     "test:tablet": "node scripts/mobile-viewport-check.mjs --roles=admin,coach,player --ipad-viewports --no-screenshots",
     "test:webkit:ipad": "npm --prefix tests run test:local:webkit-ipad-smoke",
-    "test:quality": "node scripts/smoke-check.js && npm run test:unit && node scripts/run-parallel.mjs --label=browser --stream --fail-fast --concurrency=3 --job=\"tablet::npm run test:tablet -- --port=0\" --job=\"webkit-ipad::BCOFFENSE_WEBKIT_CONCURRENCY=4 npm run test:webkit:ipad\" --job=\"hydration::npm run test:e2e:local:hydration\"",
+    "test:quality": "node scripts/smoke-check.js && npm run test:unit && BCOFFENSE_WEBKIT_CONCURRENCY=\"${BCOFFENSE_WEBKIT_CONCURRENCY:-4}\" node scripts/run-parallel.mjs --label=browser --stream --fail-fast --concurrency=\"${BCOFFENSE_QUALITY_BROWSER_CONCURRENCY:-3}\" --job=\"tablet::npm run test:tablet -- --port=0\" --job=\"webkit-ipad::npm run test:webkit:ipad\" --job=\"hydration::npm run test:e2e:local:hydration\"",
     "audit:globals": "node scripts/global-contract-audit.mjs --strict",
     "stress:audit": "node scripts/stress-seed-audit.mjs",
     "stress:script-perf": "node scripts/stress-seed-audit.mjs --script-perf --roles=admin --tabs=script --viewports=1280x800 --plays=900 --scripts=35 --script-plays=96 --warn-only",

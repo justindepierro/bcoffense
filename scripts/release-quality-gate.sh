@@ -21,9 +21,21 @@ npm run audit:globals
 # SQLite only), so they run concurrently. The runner fails if any test fails
 # or if the number run differs from the number listed.
 node scripts/run-parallel.mjs --label=release-contracts --list=scripts/release-contract-tests.json
-# The quality suite (smoke, unit, tablet, WebKit iPad, hydration) and the
-# season-release spec each own their loopback servers and artifact directories,
-# so they run side by side. Any failure fails the gate and stops the rest.
-node scripts/run-parallel.mjs --label=release-browser --stream --fail-fast --concurrency=2 \
+# The suites have independent servers and artifacts. On GitHub Actions, run
+# one browser suite at a time so the tablet matrix and season spec can finish
+# within their time limits. WebKit still runs up to two independent batches.
+release_browser_concurrency=2
+quality_browser_concurrency=3
+webkit_concurrency=4
+if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+  release_browser_concurrency=1
+  quality_browser_concurrency=1
+  webkit_concurrency=2
+fi
+printf '[release-gate] browser concurrency: release=%s quality=%s webkit=%s\n' \
+  "$release_browser_concurrency" "$quality_browser_concurrency" "$webkit_concurrency"
+BCOFFENSE_QUALITY_BROWSER_CONCURRENCY="$quality_browser_concurrency" \
+BCOFFENSE_WEBKIT_CONCURRENCY="$webkit_concurrency" \
+node scripts/run-parallel.mjs --label=release-browser --stream --fail-fast --concurrency="$release_browser_concurrency" \
   --job="quality::npm run test:quality" \
   --job="season-release::node scripts/run-season-release-spec.mjs"
