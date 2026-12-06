@@ -351,6 +351,12 @@ to a player, and concurrent writes cannot silently replace it.
 - [x] Verify every newly written diagram from the same R2 binding before its
   D1 current pointer advances. A failed verification leaves the prior approved
   diagram active and the browser's durable outbox retries safely.
+- [x] Add Data → Media Cleanup with verified diagram, clip, and tutorial
+  availability, filename suggestions, and coach approval for diagram
+  attachments in batches of 20. Uploads keep the create-only guard through
+  durable retries. Seven Chromium checks cover unknown media, duplicate
+  targets, existing diagrams, and partial failures. Shipped in v2052.
+  [Media Cleanup browser tests](tests/specs/40-media-cleanup.spec.js)
 - [ ] Make diagram, play-video, signal-video, and workspace jobs report from
   the same durable job model.
 - [x] Make new clip/video uploads survive reload and reconnect with their
@@ -374,6 +380,12 @@ remains visibly and durably queued until it can.
   save player release data under player-specific local keys.
 - [x] Resolve player diagrams by release-authorized media ID, then the
   team-scoped manifest; player runtime does not probe legacy diagram keys.
+- [x] Use the D1 media index for the active player release. Migration `0046`
+  was applied on 2026-12-06, and both index parts were backfilled from the
+  checksum-verified release. A signed-in Safari player received a published
+  diagram and was denied an unreleased one. The indexed tutorial manifest
+  returned two released plays with ready videos.
+  [Media index tests](tests/player-release-media-index-contract.test.mjs)
 - [x] Keep player and coach diagram caches separate and prefetch bounded
   current-practice diagram work.
 - [ ] Verify fresh-device coach and player loading against deployed Cloudflare
@@ -440,18 +452,18 @@ sync engine or player data plane.
 ### Phase 7 — operational maturity and performance
 
 - [x] Add a fail-closed, read-only D1 migration preflight to the deployment
-  script.
+  script. The v2052 release passed with 46 migrations.
 - [ ] Add post-deploy authorization, media replacement, player release,
   workspace restore, and clean-device smoke tests.
 - [ ] Add structured audit events and metrics for D1/R2 operations, release
   freshness, queue age, conflicts, pointer mismatches, and recovery actions.
-- [ ] Schedule reconciliation for dangling pointers, orphan immutable bytes,
-  checksum mismatches, stale outbox jobs, and release readiness. The hourly
-  monitor implementation is ready to deploy: it checks current diagram
-  pointers against immutable R2 bytes, clip manifests against video bytes,
-  and release age; first live scheduled-run evidence is still required before
-  this item is marked complete. Browser-owned outboxes are checked on startup,
-  reconnect, and once per minute while the app is open.
+- [x] Run scheduled media health checks in production. The hourly monitor
+  checks current diagram pointers, clip manifests, release age, and Stream
+  tutorial health. See the production runs recorded above and in the
+  [Stream roadmap](STREAM_TUTORIALS_ROADMAP.md#phase-4--ops-and-lifecycle).
+- [ ] Complete the reconciliation coverage for orphan immutable bytes, checksum
+  mismatches, stale outbox jobs, and release readiness. Browser-owned outboxes
+  are checked on startup, reconnect, and once per minute while the app is open.
 - [ ] Define retention/lifecycle policy for object versions and snapshots.
 - [ ] Measure route-level D1/R2 latency and implement private,
   version-aware caching only after authorization correctness is proven.

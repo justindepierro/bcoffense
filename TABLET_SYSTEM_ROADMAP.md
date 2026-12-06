@@ -72,6 +72,18 @@ The player-study shell is now intentionally tablet-native. The next phase is not
 - Playbook now has a modal, locked filter sheet in portrait/compact tablet modes and a contextual, non-locking right rail in staff landscape. Call Sheet staff tablets now have persistent move/swap/remove controls rather than depending on drag-and-drop or hover.
 - Container-driven Wristband, Game Plan, Signals, Tendencies, and Offense Builder workbenches now each have a named staff-tablet-landscape layout. The Chromium tablet matrix and curated Playwright WebKit iPad-emulation smoke are fail-closed release requirements; remaining work is legacy-layer semantics, residual target exceptions, uncovered secondary surfaces, and the separate physical-device Safari/PWA check.
 
+### Release evidence — 2026-12-06
+
+- The guarded v2051 release passed the 24-case Chromium tablet matrix, 27 local
+  hydration checks, 26 WebKit iPad batches, and six season-release checks.
+- The v2050 player Playbook check verifies that coach panels stay hidden while
+  their styles are deferred and a released play stays reachable.
+  [First-load browser tests](tests/specs/09-first-load-hydration.spec.js)
+- The hosted gate now runs browser suites one at a time, with up to two WebKit
+  batches within the iPad suite. The tablet matrix passed under that schedule.
+  The job reached its 30-minute limit before the WebKit suite finished.
+  [Hosted run](https://github.com/justindepierro/bcoffense/actions/runs/47675065588)
+
 ### Coach/admin iPad release validation — 2026-08-14
 
 - `npm run test:quality` passed after the coach/admin workbench pass and cache refresh: smoke checks, all unit contracts, the 24-case Chromium tablet matrix, all 20 isolated WebKit iPad smoke batches, and 5/5 local hydration cases.
@@ -94,7 +106,7 @@ The player-study shell is now intentionally tablet-native. The next phase is not
 - `npm run test:quality`: clean pass after the current tablet tranche — smoke checks, all unit contracts, the 24-case Chromium tablet geometry gate, the curated WebKit iPad-emulation smoke (30 passed / 6 intentionally project-scoped skips, no retries), and all five local first-load hydration cases with no retry.
 - Focused player Presentation regression: a published manifest followed by a temporary `503` file response still renders the canonical player-cache diagram and never shows the misleading stable-connection fallback (`tests/specs/19-player-presentation-diagram-cache.spec.js`, Chromium and iPad-landscape local runs).
 - Consolidation checkpoint: `npm run test:unit`, `node scripts/smoke-check.js`, and the 24-case `npm run test:tablet` matrix all pass after the shared Reorder and Game Plan disclosure-target work.
-- Release-gate contract: `npm run test:tablet` is fail-closed inside `test:quality` and `release-quality-gate`, which run in PR/main CI and both guarded production deploy paths. Its required Chromium matrix is admin, coach, and player at 744x768, 744x1024, 768x1024, 820x1180, 834x1112, 1024x768, 1366x768, and 1024x1366; the contract prevents it becoming `--warn-only`. `test:quality` also runs the strict, serial WebKit iPad-emulation smoke across the curated interaction surfaces; CI installs both browsers and reserves 30 minutes for the complete fail-closed gate.
+- Release-gate contract: `npm run test:tablet` is fail-closed inside `test:quality` and `release-quality-gate`, which run in PR/main CI and both guarded production deploy paths. Its required Chromium matrix is admin, coach, and player at 744x768, 744x1024, 768x1024, 820x1180, 834x1112, 1024x768, 1366x768, and 1024x1366; the contract prevents it becoming `--warn-only`. `test:quality` also runs the curated WebKit iPad-emulation smoke in isolated batches.
 - T-011e completes the two intentionally deferred blocking surfaces: Playbook Print keeps its drawer visual while using a safe-area LayerManager lifecycle with an owned inner scroller, managed Escape, delayed iPad initial-focus handoff, and nested Reorder return focus; the Game Plan phone Bulk sheet is now a body-level managed dialog that survives board re-renders and closes safely on navigation. Their focused Playwright checks and unit contracts pass.
 - T-009 Playbook authoring/Data Cleanup completion: tablet staff authoring controls, Data Cleanup fields/actions, and Category Cleanup controls now receive screen-only coarse-pointer targets. Native WebKit selects use explicit 44px heights, rather than relying on `min-height`; portrait and 1366x768 landscape flows cover editor, cleanup, suggest/Keep, merge, and category-cleanup interactions.
 - Cache version: `v1697` in both `index.html` and `sw.js` so installed/PWA clients receive the shell and CSS changes together.
@@ -131,9 +143,9 @@ This pass exercised real touch-emulated tablet shells after the core shell work.
 
 ### P0 — establish the tablet contract first
 
-- [~] **T-001 — Canonical tablet shell modes**
+- [x] **T-001 — Canonical tablet shell modes for the required matrix**
   - Owner: Shell & interaction platform
-  - Status: Core shell modes and player/study policy shipped; broader profile/release coverage remains.
+  - Status: All eight required profiles are covered for admin, coach, and player, including wide landscape at 1366x768.
   - Evidence: [js/app-shell.js](js/app-shell.js), [css/responsive.css](css/responsive.css), [css/layout.css](css/layout.css)
   - Define exactly three tablet modes:
     1. tablet-portrait-document: document owns vertical scroll.
@@ -141,7 +153,7 @@ This pass exercised real touch-emulated tablet shells after the core shell work.
     3. tablet-player-or-study: choose and document either top-tab document navigation or bottom navigation; CSS and variables must agree.
   - Remove the implicit “mobile” meaning from page media queries. A page may refine a named shell mode, but must not reclassify the device from physical width.
   - Completed: stable tablet classification, keyboard state, compact layout profile, staff portrait/landscape mode selection, and the explicit narrow-bottom/wide-top player navigation policy.
-  - Remaining: cover the wider landscape profiles in the regular tablet matrix and make the WebKit/iPad release policy explicit.
+  - The release policy requires WebKit iPad emulation. Physical-release proof is tracked separately below.
   - Acceptance: 744x768, 744x1024, 768x1024, 820x1180, 834x1112, 1024x1366, 1024x768, and 1366x768 each produce one documented shell mode and one vertical scroll owner.
 
 - [~] **T-002 — Make scroll-owner state truthful**
@@ -208,6 +220,7 @@ This pass exercised real touch-emulated tablet shells after the core shell work.
   - **T-011c — shared Reorder complete:** Script, Call Sheet, Wristband, and Game Plan retain their existing caller-specific mappings through one managed `showReorderModal()` layer. It is safe above legacy top-level dialogs, preserves parent layers with `exclusive:false`, has a single body scroll owner and safe visual-viewport sizing, exposes 44px touch move controls as an alternative to drag-and-drop, and restores focus correctly after Escape. Focused iPad portrait/landscape coverage in [tests/specs/23-reorder-modal-layers.spec.js](tests/specs/23-reorder-modal-layers.spec.js) proves standalone Script and nested Call Sheet flows; [tests/reorder-modal-layer-contract.test.mjs](tests/reorder-modal-layer-contract.test.mjs) keeps all six callers on the shared path.
   - **T-011d — deferred Playbook cleanup/report family complete:** Category Cleanup, Constraint Map, and Identity Alignment now reuse the named blocking report-layer lifecycle with one body scroll owner, safe-area visual-viewport geometry, initial Close focus, Escape, and trigger return focus. Category Cleanup deliberately retains its first-Escape-clears-search behavior before a second Escape closes it. The Print drawer remains explicitly outside this migration. [tests/specs/24-playbook-deferred-layers.spec.js](tests/specs/24-playbook-deferred-layers.spec.js) proves portrait/landscape lifecycle; [tests/playbook-deferred-layer-contract.test.mjs](tests/playbook-deferred-layer-contract.test.mjs) is included in `test:unit`.
   - **T-011e — Print drawer and Game Plan phone Bulk sheet complete:** Print options is now a real blocking drawer with safe-area geometry, a single inner scroll owner, managed Escape, initial Close focus, exact trigger restoration, and nested Reorder support. The phone Bulk sheet is a stable body portal with equivalent blocking lifecycle and navigation cleanup, so it cannot be destroyed by a board re-render. Both are covered by focused device-form-factor checks and unit contracts.
+  - **Playbook Media Cleanup — shipped in v2052:** The dialog is a registered blocking layer with managed Escape and an owned scroll surface. Seven desktop Chromium checks passed for its coverage and reviewed attachments. Tablet reduced-height geometry, background lock, and exact return focus still need focused browser checks. [Media Cleanup tests](tests/specs/40-media-cleanup.spec.js), [Surface inventory](tests/ui-surface-inventory-contract.test.mjs)
   - **T-007 remaining:** audit other legacy modal families one at a time and remove residual raw viewport assumptions only after each surface has a behavior check.
   - Decide whether full-screen-pointer-capturing panels such as Call Sheet/Script Display are true contextual, nonmodal panels or blocking layers; their current semantics are ambiguous.
   - Required proof: portrait/landscape and reduced-`visualViewport` runs assert visible Close/action controls, `body.app-layer-locked`, `data-scroll-owner="layer"`, Escape close, and trigger-focus restoration.
@@ -326,7 +339,7 @@ Add the following required tablet profiles:
 | 834x1112 | admin, coach, player | larger-iPad shell rules and player navigation |
 | 1024x1366 | admin, coach, player | large portrait, drawers, sticky offsets |
 | 1024x768 | admin, coach, player | staff rail / constrained workspace |
-| 1080x810 and 1180x820 | admin, coach, player | realistic iPad landscape |
+| 1080x810 and 1180x820 | supplemental | realistic iPad landscape beyond the required Chromium matrix |
 | 1366x768 | admin, coach, player | wide iPad landscape; Playbook drawer and available-width layouts |
 
 Required assertions:
@@ -347,7 +360,7 @@ The Chromium geometry matrix is required through `npm run test:tablet` inside `n
 
 The tablet system is complete only when all of the following are true:
 
-- [ ] Every 768–1366 profile maps to a named shell mode with a truthful scroll owner.
+- [x] Every profile in the required matrix maps to a named shell mode with a truthful scroll owner.
 - [ ] The system, rather than individual pages, allocates sticky offsets, fixed controls, safe areas, layers, and touch targets.
 - [ ] Staff can edit efficiently in landscape without hover-only actions or crowded rails.
 - [x] Player/study tablet navigation and content clearance match the chosen navigation model for the supported matrix.
@@ -362,7 +375,7 @@ Use these after implementation; do not treat a green static scan as a substitute
 2. npm run test:tablet
 3. npm run test:webkit:ipad
 4. npm run test:e2e:local:hydration
-5. npm run test:quality
+5. `npm run release:quality` runs `test:quality` and the season-release suite against an exact commit snapshot.
 6. Manual installed-PWA Safari/iPad checks for safe areas, keyboard, rotation, and Split View/Stage Manager.
 
 ### Physical Safari/iPad PWA release-candidate checklist

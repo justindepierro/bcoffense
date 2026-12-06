@@ -41,13 +41,13 @@ every non-static route, server-side role checks per endpoint, no hardcoded
 secrets, dev login is localhost-gated. The items below are hardening gaps.
 
 - [x] 🔴 **H1 — Invalidate sessions on password change/reset.** ✅ Done (SW-N/A, server-only). `updateD1Password` now bumps `sessions_invalid_before` (covers both the reset flow and `changeD1Password`); the self-change endpoint re-issues a fresh cookie so the current user stays signed in. — `functions/_lib/d1-auth.js`, `functions/api/account/password.js`
-- [ ] 🟠 **M2 — Staff passwords use single-round SHA-256.** ⏸ Needs ops step (rotate `AUTH_*_PASSWORD_SHA256` secrets to a PBKDF2 format, or migrate staff into D1). Deferred pending secret rotation. — `functions/_lib/auth.js` L167-175
-- [ ] 🟠 **M3 — Rate limiting + logout-all fail OPEN on D1 outage.** ⏸ Product decision: failing closed blocks staff logins during a D1 outage; the durable fix is a KV/edge counter. Left as-is pending your call. — `functions/auth/login.js` L36-52, `functions/_lib/auth.js` L230-240
+- [x] 🟠 **M2 — Rotate the staff password hashes to PBKDF2.** The production staff rotation was verified on 2026-11-28. The legacy hash reader remains available for compatibility. [Season rollout record](CONSOLIDATED_ROADMAP.md#season-rollout-gate)
+- [x] 🟠 **M3 — Fail closed when sign-in rate limiting or D1 session revocation checks are unavailable.** Sign-in returns 503 when the rate-limit store fails. A D1 session whose revocation state cannot be verified is rejected. Atomic reservation of login attempts is tracked separately. [Sign-in contract](tests/auth-login-workspace-contract.test.mjs), [Session checks](functions/_lib/auth.js)
 - [x] 🟠 **M4 — No CSRF/Origin check; logout is a GET.** ✅ Done. Logout is now POST-only (kills `<img>`-tag force-logout); the middleware rejects any cross-origin state-changing request (defense-in-depth beyond SameSite=Lax). — `functions/auth/logout.js`, `functions/_middleware.js`
 - [x] 🟠 **M5 — No Content-Security-Policy header.** ✅ Done. Added a CSP to `SECURITY_HEADERS` (applied globally via the middleware): `default-src 'self'`, `object-src 'none'`, `base-uri 'self'`, `frame-ancestors 'none'`, scoped script/style/font/img/media/connect sources. — `functions/_lib/auth.js`
 - [x] 🟠 **M1 — HMAC verify hardening.** ✅ Done. Session verification now uses `crypto.subtle.verify("HMAC", ...)` (constant-time) instead of re-sign-and-string-compare. — `functions/_lib/auth.js`
 - [x] 🟠 **M6 — Leaderboard sync trusts client scores.** ✅ Done (server-only; superseded by the authoritative-quiz system). Player `/api/leaderboard/sync` is summary-refresh only — it rejects browser-submitted attempts, rewards, and stickers. Scored rows are inserted exclusively by the server-authoritative quiz completion transaction, which computes correctness server-side (`is_correct = correct_choice_id` compare), derives `score = correct × POINTS_PER_CORRECT_ANSWER`, and `SELECT`s `player_name`/`user_id`/`score` from the session row while stamping `score_origin='server'`. Leaderboard summaries read only `score_origin='server'`; staff awards go through the role-gated `mutateStaffLeaderboardRecord`. The client never supplies a score or name. — `functions/_lib/d1-authoritative-quiz.js`, `functions/_lib/d1-leaderboard.js`, `functions/api/leaderboard/sync.js`
-- [ ] 🟢 **L1 — Double session verification per request.** Middleware verifies HMAC, then each handler re-verifies. Attach the verified session to `context.data.session` and have handlers read it. — `functions/_middleware.js`
+- [~] 🟢 **L1 — Reuse one verified session per request.** Middleware and migrated player and media handlers share a verification through `context.data`. Migrate the remaining handlers that still read the request independently. [Request-scoped verification tests](tests/session-epoch-contract.test.mjs)
 - [x] 🟢 **L2 — Host-only session cookie.** Done. Sessions use the browser-enforced `__Host-bc_auth` prefix with `Secure`, `Path=/`, and no `Domain`. — `functions/_lib/auth.js`
 - [x] 🟢 **L3 — Username-enumeration timing.** Done. Unknown/inactive D1 accounts perform equivalent dummy PBKDF2 work before rejection. — `functions/_lib/d1-auth.js`
 - [x] 🟢 **L4 — Atomic token consumption.** Done. Reset/invitation consumption requires `used_at IS NULL` in the authority update and accepts exactly one changed row. — `functions/_lib/d1-auth.js`
@@ -74,22 +74,15 @@ secrets, dev login is localhost-gated. The items below are hardening gaps.
 
 ## Phase 3 — JS Cold-Boot Parse Cost
 
-> **Investigated 2026-07-14 → DEFERRED (poor ROI / high risk).** Mapping the real
-> surface showed the presenter's open-entry functions are called synchronously
-> from ~9 eager files (many behind `typeof fn === "function"` guards that
-> silently no-op if unloaded), `script-quiz.js` has 5 external callers + a
-> companion `player-quiz-sync.js`, and `play-discussion.js` has a boot-time
-> deep-link `DOMContentLoaded` handler. Correct lazy-loading needs self-replacing
-> stubs across those files. Meanwhile V8 lazy-compiles unused function bodies and
-> the SW already caches these files, so the true boot saving is small. Not worth
-> the live-production regression risk. Revisit only if boot is measured slow.
+The 2026-07-14 audit found eager callers for the presenter and a startup
+deep-link handler for discussion. Keep their entry behavior covered if either
+bundle moves off the startup path.
 
-- [ ] ⏸️ **Lazy-load `script-quiz.js` (7625 lines)** — deferred (see note; 5 external callers + `player-quiz-sync.js`).
+- [x] **Defer the quiz suite.** The feature loader bridges quiz entry actions and app startup warms the suite after first paint. [Quiz bundle](js/feature-loader.js)
+- [x] **Defer coach-only assets on player startup.** The first-load test checks the player shell and staff asset loading after a coach signs in. [First-load tests](tests/specs/09-first-load-hydration.spec.js)
 - [ ] ⏸️ **Lazy-load `play-presentation.js` (3077)** — deferred (see note; ~9 eager call sites, several guarded).
 - [ ] ⏸️ **Lazy-load `play-discussion.js` (3050)** — deferred (see note; boot deep-link handler + delegated listeners).
 - [ ] 🟠 **Split `script-quiz.js`** into `-render`/`-runtime` per existing wristband/callsheet conventions (2.5× the next-largest file) — still valid as a maintainability win with no lazy-load risk.
-
-_Lazy-load target abandoned; the V8 lazy-compile + SW cache means the win is small._
 
 ---
 

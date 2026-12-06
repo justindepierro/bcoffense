@@ -1,6 +1,6 @@
 # BCOffense Active Roadmap
 
-Last updated: 2026-12-03
+Last updated: 2026-12-06
 
 This is the active queue only. Completed planning tracks have been removed;
 their durable implementation contracts live in `ARCHITECTURE.md`, `AGENTS.md`,
@@ -40,13 +40,11 @@ and the code/tests they produced.
     hardened locally. `AUTH_LEGACY_STATIC_STAFF_ENABLED=false` disables both
     shared staff logins, not only SHA-256. A named administrator signed in;
     shared login after retirement was not verified and should remain disabled.
-- [~] Confirm the Cloudflare D1/KV bindings and production email sender are
+- [x] Confirm the Cloudflare D1/KV bindings and production email sender are
   available; retry the pilot with a normal cellular connection.
   - Cloudflare check 2026-11-28: Pages project `bcoffense`, D1
     `bcoffense-db`, KV `bcoffense_sync`, and R2 `bcoffense-clips` are
-    available. Production secret names include `EMAIL_FROM` and
-    `RESEND_API_KEY`; live email delivery is not yet verified. The cellular
-    pilot was retried and passed.
+    available. The cellular pilot was retried and passed.
   - Live email delivery verified 2026-12-03: a password-reset email sent
     through Resend (production `RESEND_API_KEY` / `EMAIL_FROM`) reached a
     school (burkecatholic.org) inbox, not spam. Decision: stay on Resend.
@@ -148,10 +146,12 @@ checklist records deployment and live verification separately.
   explicit resume. Keep those checkpoints out of the Library and player release.
 - [x] Require verified workspace reads for portable exports. Report the actual
   record count and disclose diagrams that could not be included.
-- [ ] Add an explicit backup manifest and verify a staged restore before
-  activating it. Drill recovery in an isolated environment from a matched D1
-  point in time, workspace and release objects, and referenced media. Record
-  the recovery time and data-loss window.
+- [x] Verify a staged device restore against the signed-in account, team and
+  season scope, and the reviewed local snapshot before applying it.
+  [Staged restore tests](tests/staged-restore-contract.test.mjs)
+- [ ] Add an explicit backup manifest. Drill recovery in an isolated
+  environment from a matched D1 point in time, workspace and release objects,
+  and referenced media. Record the recovery time and data-loss window.
 
 **2. Enforce account and workspace boundaries**
 
@@ -159,8 +159,12 @@ checklist records deployment and live verification separately.
   explicit authorized operation.
 - [ ] Enforce coach grants by operation, team, season, and resource. Exercise
   read-only, delegated editor, publisher, and administrator workflows.
-- [ ] Verify each request once and distinguish temporary service failures from
-  rejected sessions. Preserve local recovery through an outage.
+- [x] Reuse the verified session across middleware and the migrated player
+  release, quiz, media, leaderboard summary, and notification count routes.
+  [Session contract](tests/session-epoch-contract.test.mjs)
+- [ ] Extend request-scoped verification to the remaining routes. Distinguish
+  temporary service failures from rejected sessions and preserve local
+  recovery through an outage.
 - [ ] Define the trusted offline window and coordinate account changes across
   tabs. Verify immediate local lock on a shared device.
 - [ ] Commit invitation and reset changes with token consumption and session
@@ -172,14 +176,22 @@ checklist records deployment and live verification separately.
 - [x] Use one validator for player release `200` and `304` responses. The route
   test verifies an unchanged refresh skips the R2 read and a head change
   during a download cannot mix the response body and validator.
-- [ ] Reuse the player release for coach-only changes. Apply each new player
-  snapshot atomically, retain valid downloaded media, and discard late refreshes
-  from older releases or accounts.
+- [x] Reuse the player release when a coach edit leaves player-visible content
+  unchanged. The publish contract checks that the existing release revision is
+  retained and no new release object is written.
+  [Season media release tests](tests/season-media-release.test.mjs)
+- [ ] Verify release reuse on an ordinary coach-only save in production.
+- [ ] Apply each new player snapshot atomically, retain valid downloaded media,
+  and discard late refreshes from older releases or accounts.
 - [ ] Acknowledge the commit before media readiness checks. Bind alerts to the
   team and published release, and verify retries deliver one alert per update.
-- [ ] Preserve script-specific player fields such as rep counts. Pin verified
-  quiz starts to the source season and keep media authorization tied to the
-  active release while reducing the data each media request reads.
+- [x] Authorize player diagrams, short clips, and tutorials against the active
+  release's media index. D1 migration `0046` is live. The current release was
+  indexed from its verified bytes, and a signed-in Safari player could open a
+  published diagram and was denied an unreleased one.
+  [Media index tests](tests/player-release-media-index-contract.test.mjs)
+- [ ] Preserve script-specific player fields such as rep counts and pin
+  verified quiz starts to the source season.
 
 **4. Improve startup and interaction time**
 
@@ -187,8 +199,16 @@ checklist records deployment and live verification separately.
   release, and player apply on representative phones and iPads.
 - [ ] Open a verified same-account, same-season local workspace while checking
   freshness. Preserve first-login and account-switch safety checks.
-- [ ] Defer inactive tools and styles, and keep essential offline flows in the
-  service worker's precache. Verify an app update during queued and active work.
+- [x] Defer coach-only tools and styles during player startup. Verify that a
+  later staff login loads those assets for offline use and that the player
+  Playbook stays free of coach panels.
+  [First-load browser tests](tests/specs/09-first-load-hydration.spec.js)
+- [x] Send fresh coach web sign-ins directly to the current season. Local
+  WebKit covered the cold-load path, and the sign-in contract covers the
+  season redirect and fallback when the lookup fails.
+  [Sign-in tests](tests/auth-login-workspace-contract.test.mjs)
+- [ ] Verify an app update during queued and active work. Profile other inactive
+  tools before moving them out of the startup shell.
 - [ ] Profile real Script workloads and reduce row rendering and synchronous
   storage work. Re-run the same scenarios after each change.
 
@@ -197,9 +217,13 @@ checklist records deployment and live verification separately.
 - [ ] Verify that open editing tabs reload onto journal v2 and keep v2
   compatibility in any rollback build after the announcement pilot ships.
   An older client cannot reopen an upgraded journal.
-- [ ] Restore a green exact-commit gate. Diagnose the deployment mock timeout,
-  tablet-matrix timeout, hydration retries, and standalone test contract drift
-  found in the audit. Preserve the existing release checks.
+- [x] Verify the guarded local exact-commit release gate, including the tablet
+  matrix, iPad WebKit, hydration, and season-release tests. The gate passed
+  before `5da6732b` went live on Pages and the media-health Worker.
+- [~] Restore a green GitHub-hosted run with all existing checks. Reduced
+  concurrency got the tablet matrix through in 80 seconds, but GitHub reached
+  the 30-minute job limit during WebKit before the announcement test could be
+  rerun in isolation. [Hosted run](https://github.com/justindepierro/bcoffense/actions/runs/47675065588)
 - [ ] Verify save, retry, multi-coach edits, and player refresh in local Chromium
   and iPad WebKit for the first batch. Run the two-account live pilot and verify
   the deployed commit through the guarded release process.
@@ -285,6 +309,11 @@ checklist records deployment and live verification separately.
 
 ### Coaching workflow polish
 
+- [x] Add Data → Cleanup Opposite & Same As for desktop and the phone action
+  sheet. The shortcut opened Related Plays in the live coach Playbook.
+  [Relationship workflow tests](tests/specs/38-play-relations.spec.js)
+- [x] Add reviewed batch diagram attachments to Data → Media Cleanup.
+  [Media rollout details](MEDIA_CLOUD_CANONICAL_ROADMAP.md#phase-3--automatic-save-retry-and-status)
 - [ ] Call Sheet: decide and ship only the print improvements coaches need for
   game week (current page, front/back, combined output, or preview).
 - [ ] Script/Game Plan: preserve board/JV context and make Game Plan-sourced

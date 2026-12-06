@@ -35,7 +35,7 @@
   R2 clip pipeline; tutorials are online-only (Stream cannot be service-worker
   cached) and the service worker bypasses `/videos/` entirely.
 
-## Phase 1 — Server foundation (code complete; live upload verification pending)
+## Phase 1 — Server foundation and live upload smoke
 
 - [x] D1 migration `0045_team_tutorial_videos.sql` (pointer table, media and
   webhook-UID indexes) and registration in `scripts/critical-d1-schema.mjs`.
@@ -75,19 +75,19 @@
   behavior: `/videos/manifest` and `/videos/upload-url` return 401 without a
   session; `/videos/webhook` returns 503 `Webhook is not configured.` until
   `STREAM_WEBHOOK_SECRET` is set.
-- [ ] Live smoke with secrets: mint an upload URL as a coach, upload a test
-  video, confirm the webhook advances the row to `ready`, play it back with a
-  minted token, then delete it and confirm the Stream asset is gone.
+- [x] Verify a coach can mint an upload URL, upload a tutorial, and see the
+  webhook move it to `ready`. A signed HLS manifest returned 200 in the live
+  check. Actual signed playback was verified in Safari in Phase 3.
   - 2026-12-05 live attempt: the webhook rejected an invalid signature with 403
     rather than the unconfigured 503, and a coach successfully minted an
     upload URL. The browser blocked the upload under the production CSP; the
     temporary pending test row was removed.
   - After the CSP fix, a five-second synthetic video with audio uploaded and
     advanced to ready. Its signed HLS manifest returned 200, and the test row
-    was removed. The integrated browser lacks AAC support, so actual playback
-    and independent confirmation of Stream asset deletion remain unverified.
+    was removed.
+- [ ] Independently confirm removal of the synthetic test asset in Stream.
 
-## Phase 2 — Coach upload UI (code complete; live verification pending)
+## Phase 2 — Coach upload UI (live verified)
 
 - [x] New client module `js/play-videos.js` (global `window.playVideos`:
   list/upload/remove/playback/index; added to `index.html` load order after
@@ -117,7 +117,7 @@
   - The user subsequently uploaded a video with audio from desktop and
     confirmed that both video and sound worked on their phone.
 
-## Phase 3 — Player playback (code complete; live verification pending)
+## Phase 3 — Player playback (live verified)
 
 - [x] Vendored `hls.js` 1.7.4 (`js/hls.min.js`, minified like
   `lz-string.min.js`; `.prettierignore` already covers `*.min.js`). Loaded
@@ -142,6 +142,10 @@
   per-play lists server-side).
 - [x] The user signed in as a player and confirmed video and sound playback
   for an already-released play on 2026-12-05.
+- [x] Recheck native Safari signed playback and the indexed tutorial manifest
+  on 2026-12-06. The player played Open Jordan Nixon in Safari. After the D1
+  media index backfill, the authenticated tutorial manifest listed two released
+  plays with ready videos.
 - [x] Verify the released-play gate with a two-role live test.
   - The gate is per released play, not per video: a new tutorial for an
     already-released play can become visible as soon as it is ready, without
