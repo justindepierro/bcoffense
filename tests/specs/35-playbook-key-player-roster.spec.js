@@ -1,6 +1,20 @@
 const { test, expect } = require("@playwright/test");
 const { login, dismissFirstUse, goToTab } = require("./helpers");
 
+async function waitForWorkspaceAdmission(page, mode = "lease") {
+  // A successful local save can leave its durable sync journal writing.
+  await expect.poll(() => page.evaluate(async (admissionMode) => {
+    try {
+      if (admissionMode === "protected") return await workspaceSync.withSingleWorkspaceTab(() => "ready");
+      await workspaceSync.startWorkspaceTabLease();
+      return "ready";
+    } catch (error) {
+      if (error.code === "BC_TAB_WRITES_PENDING") return "pending";
+      throw error;
+    }
+  }, mode)).toBe("ready");
+}
+
 test.beforeEach(async ({ page }) => {
   await login(page, { role: "coach", username: "coach" });
   await dismissFirstUse(page);
@@ -280,7 +294,7 @@ test("the editor waits for a confirmed save before closing", async ({ page }) =>
 
 test("a pending real playbook save blocks a protected operation", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
-  await page.evaluate(() => workspaceSync.startWorkspaceTabLease());
+  await waitForWorkspaceAdmission(page);
   await page.locator("#pe-play").fill("Coordinated Call");
   await page.evaluate(() => {
     const original = window._idbSetPlaybookIfUnchanged;
@@ -301,13 +315,13 @@ test("a pending real playbook save blocks a protected operation", async ({ page 
   await page.evaluate(() => window.finishTrackedSave());
   expect(await page.evaluate(() => window.editorSave)).toBe(true);
   expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Coordinated Call");
-  expect(await page.evaluate(() => workspaceSync.withSingleWorkspaceTab(() => "ready"))).toBe("ready");
+  await waitForWorkspaceAdmission(page, "protected");
 });
 
 test("the entire editor save blocks protected work before the storage write starts", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await waitForWorkspaceAdmission(page);
   await page.evaluate(async () => {
-    await workspaceSync.startWorkspaceTabLease();
     const original = storageManager.setPlaybook;
     storageManager.setPlaybook = (data, options) => new Promise((resolve, reject) => {
       window.finishEditorSave = () => original.call(storageManager, data, options).then(resolve, reject);
@@ -321,7 +335,7 @@ test("the entire editor save blocks protected work before the storage write star
   })).toBe("BC_TAB_WRITES_PENDING");
   await page.evaluate(() => window.finishEditorSave());
   expect(await page.evaluate(() => window.editorSave)).toBe(true);
-  expect(await page.evaluate(() => workspaceSync.withSingleWorkspaceTab(() => "ready"))).toBe("ready");
+  await waitForWorkspaceAdmission(page, "protected");
 });
 
 test("admission does not interrupt a save that still needs its nested storage write", async ({ page }) => {
@@ -340,14 +354,14 @@ test("admission does not interrupt a save that still needs its nested storage wr
   })).toBe("BC_TAB_WRITES_PENDING");
   await page.evaluate(() => window.finishEditorSave());
   expect(await page.evaluate(() => window.editorSave)).toBe(true);
-  await page.evaluate(() => workspaceSync.startWorkspaceTabLease());
-  expect(await page.evaluate(() => workspaceSync.withSingleWorkspaceTab(() => "ready"))).toBe("ready");
+  await waitForWorkspaceAdmission(page);
+  await waitForWorkspaceAdmission(page, "protected");
 });
 
 test("a pending delete confirmation blocks protected work and cancellation keeps the play", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await waitForWorkspaceAdmission(page);
   await page.evaluate(async () => {
-    await workspaceSync.startWorkspaceTabLease();
     showConfirm = () => new Promise((resolve) => { window.finishDeleteConfirm = resolve; });
     window.editorDelete = deletePlayFromEditor();
   });
@@ -359,13 +373,13 @@ test("a pending delete confirmation blocks protected work and cancellation keeps
   await page.evaluate(async () => { window.finishDeleteConfirm(false); await window.editorDelete; });
   expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].play)).toBe("Power");
   await expect(page.locator("#playEditorOverlay")).toBeVisible();
-  expect(await page.evaluate(() => workspaceSync.withSingleWorkspaceTab(() => "ready"))).toBe("ready");
+  await waitForWorkspaceAdmission(page, "protected");
 });
 
 test("new-play media attachment remains tracked after the editor closes", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await waitForWorkspaceAdmission(page);
   await page.evaluate(async () => {
-    await workspaceSync.startWorkspaceTabLease();
     closePlayEditor();
     addNewPlay();
     _pendingPlayEditorClips = [{ file: new Blob(["video"]), label: "Clip", originEvidence: null }];
@@ -380,16 +394,13 @@ test("new-play media attachment remains tracked after the editor closes", async 
     catch (error) { return error.code; }
   })).toBe("BC_TAB_WRITES_PENDING");
   await page.evaluate(() => window.finishClipUpload({ ok: true }));
-  await expect.poll(() => page.evaluate(async () => {
-    try { return await workspaceSync.withSingleWorkspaceTab(() => "ready"); }
-    catch (error) { return error.code; }
-  })).toBe("ready");
+  await waitForWorkspaceAdmission(page, "protected");
 });
 
 test("new-play media does not report success when its tab lock is lost", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated same-origin tabs.");
+  await waitForWorkspaceAdmission(page);
   await page.evaluate(async () => {
-    await workspaceSync.startWorkspaceTabLease();
     closePlayEditor();
     addNewPlay();
     _pendingPlayEditorClips = [{ file: new Blob(["video"]), label: "Clip", originEvidence: null }];
@@ -415,8 +426,8 @@ test("new-play media does not report success when its tab lock is lost", async (
 
 test("the editor keeps its changes when a protected operation is active", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
+  await waitForWorkspaceAdmission(page);
   await page.evaluate(async () => {
-    await workspaceSync.startWorkspaceTabLease();
     window.protectedOperation = workspaceSync.withSingleWorkspaceTab(async () => {
       window.protectedStarted = true;
       await new Promise((resolve) => { window.finishProtected = resolve; });
@@ -435,7 +446,7 @@ test("the editor keeps its changes when a protected operation is active", async 
 
 test("the editor retains its work and reports an uncertain save after lock loss", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated same-origin tabs.");
-  await page.evaluate(() => workspaceSync.startWorkspaceTabLease());
+  await waitForWorkspaceAdmission(page);
   await page.locator("#pe-play").fill("Save after lock loss");
   await page.evaluate(() => {
     const original = window._idbSetPlaybookIfUnchanged;
@@ -467,7 +478,7 @@ test("the editor retains its work and reports an uncertain save after lock loss"
 
 test("the editor reports an uncertain committed save without starting later sync work", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated same-origin tabs.");
-  await page.evaluate(() => workspaceSync.startWorkspaceTabLease());
+  await waitForWorkspaceAdmission(page);
   await page.locator("#pe-play").fill("Committed call");
   await page.evaluate(() => {
     const original = window._idbSetPlaybookIfUnchanged;
