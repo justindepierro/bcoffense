@@ -94,8 +94,10 @@ assert.doesNotMatch(
 );
 
 const tabletBlockMarker = "/* Category Cleanup, Constraint Map, and Identity Alignment are full blocking";
-const tabletBlock = css.slice(css.indexOf(tabletBlockMarker));
-assert.ok(tabletBlock.length > 0, "Playbook defines a scoped tablet rule for the deferred blocking family");
+const tabletBlockStart = css.indexOf(tabletBlockMarker);
+const tabletBlockEnd = css.indexOf("\n.cat-cleanup-row {", tabletBlockStart);
+assert.ok(tabletBlockStart >= 0 && tabletBlockEnd > tabletBlockStart, "Playbook defines a scoped tablet rule for the deferred blocking family");
+const tabletBlock = css.slice(tabletBlockStart, tabletBlockEnd);
 for (const overlayId of [
   "#playbookCatCleanupOverlay",
   "#playbookConstraintOverlay",
