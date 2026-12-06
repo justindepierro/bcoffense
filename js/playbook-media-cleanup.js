@@ -55,6 +55,29 @@ function _pbMediaAssertCurrent(state) {
   }
 }
 
+function _pbMediaSetFeedback(state, message, type = "error") {
+  state.feedback = { message, type };
+  const feedback = state.overlay.querySelector("#pbMediaFeedback");
+  feedback.hidden = !message;
+  feedback.className = `pb-media-feedback pb-media-feedback-${type}`;
+  feedback.textContent = message;
+}
+
+function _pbMediaUpdateSummary(state) {
+  const approved = state.entries.filter((entry) => entry.approved && !entry.done).length;
+  const unmatched = state.entries.filter((entry) => !entry.playId && !entry.done).length;
+  const counts = { uploaded: 0, queued: 0, skipped: 0, error: 0 };
+  state.entries.forEach((entry) => {
+    if (Object.hasOwn(counts, entry.resultKind)) counts[entry.resultKind] += 1;
+  });
+  state.overlay.querySelector("#pbMediaSummary").textContent = state.entries.length
+    ? `${state.entries.length} files · ${approved} approved · ${unmatched} need a play · ${counts.uploaded} uploaded · ${counts.queued} queued · ${counts.skipped} skipped · ${counts.error} need attention`
+    : "Choose a folder or image files to begin. Nothing uploads until you approve it.";
+  state.overlay.querySelector("#pbMediaApply").textContent = approved > _pbMediaBatchSize
+    ? `Attach next ${_pbMediaBatchSize} approved (${approved} total)`
+    : `Attach approved images (${approved})`;
+}
+
 async function _pbMediaReadIndex(url, field, headers = {}) {
   const response = await fetch(url, {
     credentials: "same-origin", cache: "no-store",
@@ -97,6 +120,10 @@ async function _pbMediaScan(state) {
   state.notice = indexes.some((result) => result.status === "rejected")
     ? "Some video availability could not be verified. Unknown does not mean missing."
     : "Availability checked. Video means a game clip or a ready tutorial.";
+  const errors = indexes.flatMap((result, index) => result.status === "rejected"
+    ? [`${index === 0 ? "Game clips" : "Tutorial videos"}: ${result.reason.message}`] : []);
+  if (!state.context.origin) errors.push("The workspace season is not verified. You can review files, but attachments are blocked until you save or refresh the team workspace.");
+  _pbMediaSetFeedback(state, errors.join(" "), "warning");
 }
 
 async function openPlaybookMediaCleanup() {
@@ -122,9 +149,11 @@ async function openPlaybookMediaCleanup() {
         <h3 id="pbMediaTitle">Media Cleanup</h3>
         <button class="btn btn-sm" data-action="closePlaybookMediaCleanup" aria-label="Close">Close</button>
       </div>
+      <div id="pbMediaFeedback" class="pb-media-feedback" role="alert" hidden></div>
+      <p id="pbMediaSummary" class="pb-media-summary" role="status"></p>
       <div class="custom-modal-body">
-        <p>Review image and video coverage, then match a folder of diagrams to plays.
-          Files are matched by filename, not by reading the diagram. Existing images are never replaced.</p>
+        <button class="btn btn-sm" id="pbMediaCoverageToggle" data-action="togglePlaybookMediaCoverage" aria-expanded="true">Hide play coverage</button>
+        <div id="pbMediaCoverageSection">
         <div class="pb-media-controls">
           <label>Image <select id="pbMediaImageFilter" data-onchange="renderPlaybookMediaCleanup">
             <option value="all">All</option><option value="has">Has image</option>
@@ -139,6 +168,8 @@ async function openPlaybookMediaCleanup() {
         </div>
         <p id="pbMediaStatus" role="status">Checking availability…</p>
         <div id="pbMediaCoverage" class="pb-media-coverage"></div>
+        </div>
+        <h4>Diagram files</h4>
         <div class="pb-media-controls">
           <button class="btn btn-secondary" data-action="triggerClick" data-target="pbMediaFolder">Choose image folder</button>
           <input type="file" id="pbMediaFolder" webkitdirectory multiple hidden
@@ -147,14 +178,16 @@ async function openPlaybookMediaCleanup() {
           <input type="file" id="pbMediaFiles" accept="image/png,image/jpeg,image/webp" multiple hidden
             data-onchange="selectPlaybookMediaFiles" data-pass="event">
         </div>
-        <p>PNG, JPEG, and WebP. Review up to ${_pbMediaBatchSize} files at a time.
-          Exact names are suggested; ambiguous matches require choosing a play.
-          Check each attachment you approve.</p>
+        <p>Scroll all files below. Choose a play and check Approve attachment.
+          Files are matched by filename, not by reading the diagram. Existing images are never replaced.</p>
+        <div class="pb-media-controls">
+          <button class="btn btn-sm" id="pbMediaApproveExact" data-action="approvePlaybookMediaExactMatches">Approve exact matches without images</button>
+          <span>Upload up to ${_pbMediaBatchSize} approved images per action.</span>
+        </div>
         <div id="pbMediaMatches"></div>
       </div>
       <div class="custom-modal-actions">
-        <button class="btn btn-secondary" data-action="changePlaybookMediaBatch" data-arg="-1">Previous batch</button>
-        <button class="btn btn-secondary" data-action="changePlaybookMediaBatch" data-arg="1">Next batch</button>
+        <button class="btn btn-secondary" data-action="openWorkspaceSyncDetails">View upload queue</button>
         <button class="btn btn-primary" id="pbMediaApply" data-action="applyPlaybookMediaBatch">Attach checked images</button>
       </div>
     </div>`;
@@ -163,8 +196,8 @@ async function openPlaybookMediaCleanup() {
     overlay, context: _pbMediaContext(), plays: [...plays],
     filteredIds: new Set(filteredPlays.map((play) => play.id)),
     fingerprints: new Map(plays.map((play) => [play.id, _pbMediaFingerprint(play)])),
-    availability: new Map(), entries: [], page: 0, busy: false,
-    notice: "Checking availability…", urls: [],
+    availability: new Map(), entries: [], busy: false,
+    notice: "Checking availability…", feedback: { message: "", type: "error" }, progress: "", showCoverage: true,
   };
   openLayer(overlay, { id: overlay.id, blocking: true, scrollElement: overlay, onEscape: closePlaybookMediaCleanup });
   await refreshPlaybookMediaCleanup();
@@ -178,7 +211,7 @@ function closePlaybookMediaCleanup() {
     showToast("Wait for the current media operation to finish before closing.", { type: "warning" });
     return;
   }
-  state.urls.forEach((url) => URL.revokeObjectURL(url));
+  state.entries.forEach((entry) => URL.revokeObjectURL(entry.url));
   closeLayer(state.overlay.id);
   state.overlay.remove();
   _pbMediaCleanup = null;
@@ -194,7 +227,7 @@ async function refreshPlaybookMediaCleanup() {
   } catch (error) {
     console.error("Media Cleanup scan failed:", error);
     state.notice = error.message;
-    showToast(error.message, { type: "error" });
+    _pbMediaSetFeedback(state, error.message);
   } finally {
     state.busy = false;
     if (_pbMediaCleanup === state) renderPlaybookMediaCleanup();
@@ -215,8 +248,15 @@ function _pbMediaVisiblePlays(state) {
 function renderPlaybookMediaCleanup() {
   const state = _pbMediaCleanup;
   if (!state) return;
+  const body = state.overlay.querySelector(".custom-modal-body");
+  const scrollTop = body.scrollTop;
   const visible = _pbMediaVisiblePlays(state);
-  state.overlay.querySelector("#pbMediaStatus").textContent = state.busy ? "Working… Keep this tab open." : state.notice;
+  state.overlay.querySelector("#pbMediaCoverageSection").hidden = !state.showCoverage;
+  const coverageToggle = state.overlay.querySelector("#pbMediaCoverageToggle");
+  coverageToggle.textContent = state.showCoverage ? "Hide play coverage" : `Show play coverage (${visible.length} plays)`;
+  coverageToggle.setAttribute("aria-expanded", String(state.showCoverage));
+  state.overlay.querySelector("#pbMediaStatus").textContent = state.busy
+    ? `${state.progress || "Checking availability…"} Keep this tab open.` : state.notice;
   state.overlay.querySelector("#pbMediaCoverage").innerHTML = `<p>${visible.length} of ${state.plays.length} plays shown</p>` +
     visible.map((play) => {
       const status = state.availability.get(play.id) || { image: "unknown", video: "unknown" };
@@ -224,47 +264,54 @@ function renderPlaybookMediaCleanup() {
         <span>${status.image === "unknown" ? "Image unknown" : status.image === "has" ? "Has image" : "Missing image"} ·
           ${status.video === "unknown" ? "Video unknown" : status.video === "has" ? "Has video" : "Missing video"}</span></div>`;
     }).join("");
-  state.urls.forEach((url) => URL.revokeObjectURL(url));
-  state.urls = [];
-  const start = state.page * _pbMediaBatchSize;
   state.overlay.querySelector("#pbMediaMatches").innerHTML = state.entries.length
-    ? `<p>Files ${start + 1}–${Math.min(start + _pbMediaBatchSize, state.entries.length)} of ${state.entries.length}</p>` +
-      state.entries.slice(start, start + _pbMediaBatchSize).map((entry, offset) => {
-        const index = start + offset;
-        const url = URL.createObjectURL(entry.file);
-        state.urls.push(url);
+    ? state.entries.map((entry, index) => {
         const selectedPlay = state.plays.find((play) => play.id === entry.playId);
-        const choices = selectedPlay && !visible.includes(selectedPlay) ? [...visible, selectedPlay] : [...visible];
-        return `<div class="pb-media-match" data-media-entry="${index}">
-          <img src="${escapeHtml(url)}" alt="Preview of ${escapeHtml(entry.file.name)}">
+        const choices = entry.candidates.map((candidate) => candidate.play).filter((play) => visible.includes(play));
+        if (selectedPlay && !choices.includes(selectedPlay)) choices.push(selectedPlay);
+        const existing = selectedPlay && state.availability.get(selectedPlay.id)?.image === "has";
+        const exact = entry.candidates.filter((candidate) => candidate.exact);
+        const label = entry.resultKind === "uploaded" ? "Uploaded" : entry.resultKind === "queued" ? "Queued for upload" :
+          entry.resultKind === "error" ? "Needs attention" : entry.resultKind === "skipped" || existing ? "Already has image" :
+            entry.done ? "Saved locally" : entry.approved ? "Approved" : exact.length > 1 ? "Choose a match" :
+              entry.playId ? "Review match" : "Choose a play";
+        return `<div class="pb-media-match pb-media-match-${entry.resultKind || "review"}" data-media-entry="${index}">
+          <img src="${escapeHtml(entry.url)}" loading="lazy" alt="Preview of ${escapeHtml(entry.file.name)}">
           <div><strong>${escapeHtml(entry.file.webkitRelativePath || entry.file.name)}</strong>
+            <span class="pb-media-file-status">${label}</span>
             <p>${escapeHtml(entry.result || (entry.candidates.filter((candidate) => candidate.exact).length > 1 ?
-              "Multiple exact matches; choose a play" : entry.candidates[0]?.exact ? "Exact filename match" : "Review suggested matches"))}</p>
+              "Multiple exact matches; choose a play" : entry.candidates[0]?.exact ? "Exact filename match" :
+                entry.candidates.length ? "Review suggested matches" : "No filename match. Browse plays to choose a target."))}</p>
             <select aria-label="Play for ${escapeHtml(entry.file.name)}" data-onchange="choosePlaybookMediaMatch" data-pass="event">
               <option value="">Choose a play / leave unmatched</option>
-              ${choices.sort((a, b) => {
-                const rank = (play) => {
-                  const index = entry.candidates.findIndex((match) => match.play.id === play.id);
-                  return index < 0 ? Infinity : index;
-                };
-                return rank(a) - rank(b) || _pbMediaCall(a).localeCompare(_pbMediaCall(b));
-              }).map((play) => {
+              ${choices.map((play) => {
                 const candidate = entry.candidates.find((match) => match.play.id === play.id);
                 return `<option value="${escapeHtml(play.id)}" ${entry.playId === play.id ? "selected" : ""}>
                   ${escapeHtml(_pbMediaCall(play) || play.oneWord || "Unnamed play")}${candidate ? ` (${candidate.exact ? "exact" : `${Math.round(candidate.score * 100)}% filename overlap`})` : ""}${!visible.includes(play) ? " (outside current filters)" : ""}</option>`;
               }).join("")}
+              <option value="__browse__">Browse all matching plays…</option>
             </select>
             <label><input type="checkbox" data-onchange="approvePlaybookMediaMatch" data-pass="event"
               ${entry.approved ? "checked" : ""} ${entry.done || state.busy ? "disabled" : ""}> Approve attachment</label>
           </div>
         </div>`;
-      }).join("") : "";
+      }).join("") : `<p class="pb-media-empty">No files selected. PNG, JPEG, and WebP are supported.</p>`;
   state.overlay.querySelectorAll("button, select, input").forEach((control) => {
     const row = control.closest("[data-media-entry]");
     control.disabled = state.busy || Boolean(row && state.entries[Number(row.dataset.mediaEntry)].done);
   });
-  state.overlay.querySelector('[data-arg="-1"]').disabled = state.busy || state.page === 0;
-  state.overlay.querySelector('[data-arg="1"]').disabled = state.busy || start + _pbMediaBatchSize >= state.entries.length;
+  _pbMediaUpdateSummary(state);
+  if (state.busy) state.overlay.querySelector("#pbMediaSummary").textContent =
+    `${state.progress || "Checking availability…"} Keep this tab open.`;
+  _pbMediaSetFeedback(state, state.feedback.message, state.feedback.type);
+  body.scrollTop = scrollTop;
+}
+
+function togglePlaybookMediaCoverage() {
+  const state = _pbMediaCleanup;
+  if (!state || state.busy) return;
+  state.showCoverage = !state.showCoverage;
+  renderPlaybookMediaCleanup();
 }
 
 function selectPlaybookMediaFiles(event) {
@@ -274,60 +321,115 @@ function selectPlaybookMediaFiles(event) {
   event.target.value = "";
   const images = files.filter((file) => /\.(png|jpe?g|webp)$/i.test(file.name));
   const eligible = _pbMediaVisiblePlays(state);
+  state.entries.forEach((entry) => URL.revokeObjectURL(entry.url));
   state.entries = images.map((file) => {
     const candidates = _pbMediaRankFile(file.name, eligible);
     const exact = candidates.filter((candidate) => candidate.exact);
     return {
-      file, candidates, playId: exact.length === 1 ? exact[0].play.id : "",
-      approved: false, done: false, result: "",
+      file, url: URL.createObjectURL(file), candidates, playId: exact.length === 1 ? exact[0].play.id : "",
+      approved: false, done: false, result: "", resultKind: "",
     };
   });
-  state.page = 0;
   state.notice = `${images.length} images ready for review; ${files.length - images.length} non-image files ignored.`;
+  state.showCoverage = images.length === 0;
+  _pbMediaSetFeedback(state, images.length ? "" : "No supported images found. Choose PNG, JPEG, or WebP files.", "warning");
   renderPlaybookMediaCleanup();
 }
 
-function choosePlaybookMediaMatch(event) {
-  const entry = _pbMediaCleanup?.entries[Number(event.target.closest("[data-media-entry]").dataset.mediaEntry)];
+async function choosePlaybookMediaMatch(event) {
+  const state = _pbMediaCleanup;
+  const row = event.target.closest("[data-media-entry]");
+  const entry = state?.entries[Number(row.dataset.mediaEntry)];
   if (entry) {
-    entry.playId = event.target.value;
+    let id = event.target.value;
+    if (id === "__browse__") {
+      const visible = _pbMediaVisiblePlays(state);
+      if (!visible.length) {
+        _pbMediaSetFeedback(state, "No plays match the current coverage filters. Show play coverage and clear those filters before choosing a play.");
+        event.target.value = entry.playId;
+        return;
+      }
+      id = await showListPicker("Choose the play this diagram belongs to.", visible.map((play) => ({
+        value: play.id, label: _pbMediaCall(play) || play.oneWord || "Unnamed play",
+      })), { title: "Choose diagram play" });
+      if (_pbMediaCleanup !== state) return;
+      if (id === null) { event.target.value = entry.playId; return; }
+    }
+    entry.playId = id;
     entry.approved = false;
-    event.target.closest("[data-media-entry]").querySelector("input").checked = false;
+    entry.result = "";
+    entry.resultKind = "";
+    _pbMediaSetFeedback(state, "");
+    renderPlaybookMediaCleanup();
+    state.overlay.querySelector(`[data-media-entry="${row.dataset.mediaEntry}"] select`).focus({ preventScroll: true });
   }
 }
 
 function approvePlaybookMediaMatch(event) {
   const entry = _pbMediaCleanup?.entries[Number(event.target.closest("[data-media-entry]").dataset.mediaEntry)];
-  if (entry) entry.approved = event.target.checked;
+  if (entry) {
+    entry.approved = event.target.checked;
+    _pbMediaSetFeedback(_pbMediaCleanup, "");
+    _pbMediaUpdateSummary(_pbMediaCleanup);
+    event.target.closest("[data-media-entry]").querySelector(".pb-media-file-status").textContent =
+      entry.approved ? "Approved" : "Review match";
+  }
 }
 
-function changePlaybookMediaBatch(delta) {
+function approvePlaybookMediaExactMatches() {
   const state = _pbMediaCleanup;
   if (!state || state.busy) return;
-  state.page = Math.max(0, Math.min(Math.ceil(state.entries.length / _pbMediaBatchSize) - 1, state.page + Number(delta)));
+  let approved = 0;
+  const visible = new Set(_pbMediaVisiblePlays(state).map((play) => play.id));
+  const targets = new Set(state.entries.filter((entry) => entry.approved).map((entry) => entry.playId));
+  state.entries.forEach((entry) => {
+    const exact = entry.candidates.filter((candidate) => candidate.exact);
+    if (entry.done || entry.resultKind === "error" || exact.length !== 1 ||
+        entry.playId !== exact[0].play.id || !visible.has(entry.playId) || targets.has(entry.playId) ||
+        state.availability.get(entry.playId)?.image !== "missing") return;
+    entry.approved = true;
+    targets.add(entry.playId);
+    approved += 1;
+  });
+  _pbMediaSetFeedback(state, approved ? "" : "No new unique exact matches without images are available. Choose a play and approve individual files.", "warning");
   renderPlaybookMediaCleanup();
 }
 
 async function applyPlaybookMediaBatch() {
   const state = _pbMediaCleanup;
   if (!state || state.busy) return;
-  const batch = state.entries.slice(state.page * _pbMediaBatchSize, (state.page + 1) * _pbMediaBatchSize)
-    .filter((entry) => entry.approved && !entry.done);
-  if (!batch.length) {
-    showToast("Check the images you want to attach in this batch.", { type: "warning" });
+  const approved = state.entries.filter((entry) => entry.approved && !entry.done);
+  if (!approved.length) {
+    _pbMediaSetFeedback(state, "Nothing is approved yet. Choose a play, then check Approve attachment, or use Approve exact matches without images.", "warning");
     return;
   }
-  if (batch.some((entry) => !entry.playId) || new Set(batch.map((entry) => entry.playId)).size !== batch.length) {
-    showToast("Choose a different play for every checked image. Duplicate targets cannot be attached in one batch.", { type: "error" });
+  const unmatched = approved.find((entry) => !entry.playId);
+  if (unmatched) {
+    _pbMediaSetFeedback(state, `${unmatched.file.name} has no play selected. Choose its play before attaching.`);
     return;
   }
+  const targets = new Map();
+  approved.forEach((entry) => {
+    if (!targets.has(entry.playId)) targets.set(entry.playId, []);
+    targets.get(entry.playId).push(entry);
+  });
+  const duplicate = [...targets.values()].find((entries) => entries.length > 1);
+  if (duplicate) {
+    const play = state.plays.find((play) => play.id === duplicate[0].playId);
+    _pbMediaSetFeedback(state, `Duplicate targets cannot be attached. ${duplicate.map((entry) => entry.file.name).join(", ")} all target ${_pbMediaCall(play)}. Choose a different play or uncheck the extra files.`);
+    return;
+  }
+  const batch = approved.slice(0, _pbMediaBatchSize);
   if (!await showConfirm(`Attach ${batch.length} reviewed images? Existing diagrams will be skipped.`, { title: "Attach batch" })) return;
+  _pbMediaSetFeedback(state, "");
   state.busy = true;
   renderPlaybookMediaCleanup();
   try {
     _pbMediaAssertCurrent(state);
     for (const entry of batch) {
       _pbMediaAssertCurrent(state);
+      state.progress = `Attaching ${batch.indexOf(entry) + 1} of ${batch.length}: ${entry.file.name}.`;
+      renderPlaybookMediaCleanup();
       const original = state.plays.find((play) => play.id === entry.playId);
       const play = plays.find((item) => item.id === entry.playId);
       try {
@@ -340,6 +442,7 @@ async function applyPlaybookMediaBatch() {
           _pbMediaAssertCurrent(state);
           if (playImages.hasDisplayForPlayFast(play) || remote.published) {
             entry.result = "Skipped: this play already has an image.";
+            entry.resultKind = "skipped";
             entry.approved = false;
             return;
           }
@@ -355,6 +458,7 @@ async function applyPlaybookMediaBatch() {
           }
           if (playImages.hasDisplayForPlayFast(play)) {
             entry.result = "Skipped: this play already has an image.";
+            entry.resultKind = "skipped";
             entry.approved = false;
             return;
           }
@@ -362,6 +466,7 @@ async function applyPlaybookMediaBatch() {
           entry.done = true;
           entry.approved = false;
           entry.result = "Saved locally; cloud upload not yet confirmed.";
+          entry.resultKind = "local";
           state.availability.set(play.id, { ...state.availability.get(play.id), image: "has" });
           const result = await playImages.pushRemote(play, blob, {
             originEvidence: evidence.originEvidence,
@@ -375,23 +480,33 @@ async function applyPlaybookMediaBatch() {
           entry.result = result.blocked ? `Saved locally; review required: ${result.error}` :
             result.ok ? (result.queued ? "Saved locally; cloud upload queued." : "Attached and uploaded.") :
               `Saved locally; cloud upload failed: ${result.error || "Unknown error"}`;
+          entry.resultKind = !result.ok || result.blocked ? "error" : result.queued ? "queued" : "uploaded";
+          if (entry.resultKind === "error") _pbMediaSetFeedback(state, `${entry.file.name}: ${entry.result} Open View upload queue for details.`);
           if (!result.ok) console.warn("Media Cleanup diagram upload needs attention:", result);
           state.availability.set(play.id, { ...state.availability.get(play.id), image: "has" });
         });
       } catch (error) {
         console.error("Media Cleanup attachment failed:", error);
         entry.result = `${entry.done ? "Saved locally; cloud upload not confirmed" : "Not confirmed"}: ${error.message}`;
+        entry.resultKind = "error";
+        _pbMediaSetFeedback(state, `${entry.file.name}: ${entry.result}`);
         entry.approved = false;
         _pbMediaAssertCurrent(state);
       }
     }
-    state.notice = "Batch finished. Review each result; skipped and failed files remain available.";
+    const uploaded = batch.filter((entry) => entry.resultKind === "uploaded").length;
+    const queued = batch.filter((entry) => entry.resultKind === "queued").length;
+    const errors = batch.filter((entry) => entry.resultKind === "error").length;
+    const skipped = batch.filter((entry) => entry.resultKind === "skipped").length;
+    state.notice = `Batch finished: ${uploaded} uploaded, ${queued} queued, ${skipped} skipped, ${errors} need attention.`;
+    if (!uploaded && !queued && !errors) _pbMediaSetFeedback(state, "No images uploaded. The approved plays already have images; existing diagrams were not replaced.", "warning");
   } catch (error) {
     console.error("Media Cleanup batch stopped:", error);
     state.notice = error.message;
-    showToast(error.message, { type: "error" });
+    _pbMediaSetFeedback(state, error.message);
   } finally {
     state.busy = false;
+    state.progress = "";
     renderPlaybookMediaCleanup();
   }
 }

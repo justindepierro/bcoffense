@@ -108,21 +108,23 @@ test("approved batches attach once, skip existing images and block unknown media
   await expect(page.locator(".pb-media-match input").first()).toBeDisabled();
 });
 
-test("batches retain choices and reject duplicate targets", async ({ page }) => {
+test("the entire file list scrolls, retains choices and rejects duplicate targets", async ({ page }) => {
   await page.locator("#pbMediaFiles").setInputFiles(Array.from({ length: 21 }, (_, index) => imageFile(`rip-halo-${index}.png`)));
-  await expect(page.locator(".pb-media-match")).toHaveCount(20);
+  await expect(page.locator(".pb-media-match")).toHaveCount(21);
   const first = page.locator(".pb-media-match").first();
   await first.locator("select").selectOption("mc-rip");
   await first.locator("input").check();
-  await page.getByRole("button", { name: "Next batch" }).click();
-  await expect(page.locator(".pb-media-match")).toHaveCount(1);
-  await page.getByRole("button", { name: "Previous batch" }).click();
+  await page.locator(".pb-media-match").last().locator("input").scrollIntoViewIfNeeded();
+  await expect(page.locator(".pb-media-match").last()).toBeInViewport();
+  const bottom = await page.locator(".pb-media-modal .custom-modal-body").evaluate((body) => body.scrollTop);
+  expect(bottom).toBeGreaterThan(0);
   await expect(first.locator("select")).toHaveValue("mc-rip");
   await expect(first.locator("input")).toBeChecked();
   await page.locator(".pb-media-match").nth(1).locator("select").selectOption("mc-rip");
   await page.locator(".pb-media-match").nth(1).locator("input").check();
   await page.locator("#pbMediaApply").click();
-  await expect(page.locator(".toast-error")).toContainText("Duplicate targets cannot be attached");
+  await expect(page.locator("#pbMediaFeedback")).toContainText("Duplicate targets cannot be attached");
+  await expect(page.locator("#pbMediaFeedback")).toBeInViewport();
   expect(await page.evaluate(() => window.mediaCleanupSaved)).toEqual([]);
 });
 
@@ -149,6 +151,9 @@ test("failed local saves and uncertain uploads are reported separately", async (
   await page.locator('[id^="modalConfirmBtn"]').click();
   await expect(page.locator(".pb-media-match").nth(0)).toContainText("could not be saved locally");
   await expect(page.locator(".pb-media-match").nth(1)).toContainText("Saved locally; cloud upload not confirmed");
+  await expect(page.locator("#pbMediaFeedback")).toContainText("Upload interrupted");
+  await expect(page.locator("#pbMediaSummary")).toContainText("0 uploaded");
+  await expect(page.locator("#pbMediaSummary")).toContainText("2 need attention");
   await expect(page.locator(".pb-media-match input").nth(0)).toBeEnabled();
   await expect(page.locator(".pb-media-match input").nth(1)).toBeDisabled();
 });
@@ -167,4 +172,74 @@ test("unverified seasons can check availability but cannot attach", async ({ pag
   await page.locator('[id^="modalConfirmBtn"]').click();
   await expect(page.locator(".pb-media-match")).toContainText("workspace season is not verified");
   expect(await page.evaluate(() => window.mediaCleanupSaved)).toEqual([]);
+});
+
+test("an empty approval explains why nothing uploads and stays inside the modal", async ({ page }) => {
+  await page.locator("#pbMediaFiles").setInputFiles(imageFile("rip-halo.png"));
+  await page.locator("#pbMediaApply").click();
+  await expect(page.locator("#pbMediaFeedback")).toContainText("Nothing is approved yet");
+  await page.waitForTimeout(2300);
+  await expect(page.locator("#pbMediaFeedback")).toBeVisible();
+  await page.locator("#pbMediaApproveExact").click();
+  await expect(page.locator(".pb-media-match input")).toBeChecked();
+  await expect(page.locator("#pbMediaSummary")).toContainText("1 approved");
+  await page.locator("#pbMediaApply").click();
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect(page.locator("#pbMediaSummary")).toContainText("1 queued");
+});
+
+test("warning toasts stay above nested modals until dismissed", async ({ page }) => {
+  await page.evaluate(() => {
+    showConfirm("Nested modal");
+    showToast("Visible modal warning", { type: "warning" });
+  });
+  const toast = page.locator(".toast-warning");
+  await expect(toast).toBeVisible();
+  await page.waitForTimeout(2300);
+  await expect(toast).toBeVisible();
+  const onTop = await toast.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+  });
+  expect(onTop).toBe(true);
+  await toast.getByRole("button", { name: "Dismiss notification" }).click();
+  await expect(toast).toHaveCount(0);
+  await page.evaluate(() => showToast("Visible modal error", { type: "error" }));
+  await expect(page.locator(".toast-error")).toHaveAttribute("data-persistent", "true");
+  await page.locator(".toast-error").getByRole("button", { name: "Dismiss notification" }).click();
+  await page.evaluate(() => showToast("Explicit temporary error", { type: "error", persistent: false, duration: 100 }));
+  await expect(page.locator(".toast-error")).toHaveCount(0);
+  await page.locator('[id^="modalCancelBtn"]').click();
+});
+
+test("a file can be matched to a play outside the filename suggestions", async ({ page }) => {
+  await page.locator("#pbMediaFiles").setInputFiles(imageFile("unmatched-diagram.png"));
+  await page.locator(".pb-media-match select").selectOption("__browse__");
+  await page.locator(".custom-modal-list").getByRole("button", { name: "Open Droid", exact: true }).click();
+  await expect(page.locator(".pb-media-match select")).toHaveValue("mc-open");
+  await expect(page.locator(".pb-media-match input")).not.toBeChecked();
+});
+
+test("approvals across the full list upload only twenty files per action", async ({ page }) => {
+  await page.evaluate(async () => {
+    closePlaybookMediaCleanup();
+    plays = Array.from({ length: 21 }, (_, index) => ({
+      id: `mc-batch-${index}`, mediaId: `media-batch-${index}`, formation: "Batch", play: `Play ${index}`,
+    }));
+    filteredPlays = plays.slice();
+    await openPlaybookMediaCleanup();
+  });
+  await page.locator("#pbMediaFiles").setInputFiles(Array.from({ length: 21 }, (_, index) => imageFile(`batch-play-${index}.png`)));
+  await page.locator("#pbMediaApproveExact").click();
+  await expect(page.locator("#pbMediaSummary")).toContainText("21 approved");
+  await expect(page.locator("#pbMediaApply")).toHaveText("Attach next 20 approved (21 total)");
+  await page.locator("#pbMediaApply").click();
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect(page.locator("#pbMediaSummary")).toContainText("20 queued");
+  expect(await page.evaluate(() => window.mediaCleanupUploaded.length)).toBe(20);
+  await expect(page.locator("#pbMediaSummary")).toContainText("1 approved");
+  await page.locator("#pbMediaApply").click();
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect(page.locator("#pbMediaSummary")).toContainText("21 queued");
+  expect(await page.evaluate(() => window.mediaCleanupUploaded.length)).toBe(21);
 });

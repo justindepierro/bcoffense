@@ -382,8 +382,8 @@ function checkAppChromeStackingContract() {
   if (!(z.drawer > z.drawerScrim && z.drawerScrim > z.dropdown && z.dropdown > z.panelFloat)) {
     fail("panel/drawer z-index order must be drawer > scrim > dropdown > panel float");
   }
-  if (!(z.modalTop > z.tooltip && z.tooltip > z.toast && z.toast > z.modal && z.modal > z.overlay && z.overlay > z.header)) {
-    fail("global overlay z-index order must stay above app chrome");
+  if (!(z.toast > z.modalTop && z.modalTop > z.tooltip && z.tooltip > z.modal && z.modal > z.overlay && z.overlay > z.header)) {
+    fail("toasts must stay above modal overlays, and overlays above app chrome");
   }
 
   const layout = read("css/layout.css");

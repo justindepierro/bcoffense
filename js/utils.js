@@ -413,7 +413,7 @@ function vibrateHaptic(pattern) {
  *   Options: {
  *     duration: 2000,
  *     type: 'success'|'error'|'warning'|'info',
- *     persistent: false, // requires an explicit dismissal
+ *     persistent: false, // modal warnings/errors default to dismissible notices
  *     actionLabel: 'Reload',
  *     action: 'reloadPage'
  *   }
@@ -433,6 +433,11 @@ function showToast(message, durationOrOpts = 2000) {
       ? durationOrOpts.action
       : String(durationOrOpts.action || "");
     persistent = durationOrOpts.persistent === true;
+    if (!persistent && durationOrOpts.persistent !== false &&
+        (type === "warning" || type === "error") &&
+        document.body.classList.contains("app-layer-locked")) {
+      persistent = true;
+    }
   } else {
     duration = durationOrOpts;
   }

@@ -301,7 +301,7 @@
   --z-header: 9210;
   --z-overlay: 9500;
   --z-modal: 9999;
-  --z-toast: 10000;
+  --z-toast: 100010;
   --z-tooltip: 10001;
   --z-popover: 10003;
   --z-modal-top: 99999;
