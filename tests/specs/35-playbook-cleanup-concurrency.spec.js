@@ -75,6 +75,22 @@ test("Escape keeps cleanup open and locked when its save fails", async ({ page }
   expect(await page.evaluate(async () => (await storageManager.getPlaybook())[0].notes)).toBe("Retry after Escape");
 });
 
+test("cleanup cannot switch to relationships until pending field edits save", async ({ page }) => {
+  await page.evaluate(() => {
+    window.originalCleanupSave = storageManager.setPlaybook;
+    storageManager.setPlaybook = async () => false;
+  });
+  await page.locator("#pbSanitizeInput-0").fill("Pending note");
+  await page.locator("#playbookSanitizeField").selectOption("relatedPlays");
+  await expect(page.locator("#playbookSanitizeSaveNotice")).toContainText("Could not confirm");
+  await expect(page.locator("#playbookSanitizeField")).toHaveValue("notes");
+  await expect(page.locator("#playbookSanitizeRelationFilters")).not.toBeVisible();
+  await page.evaluate(() => { storageManager.setPlaybook = window.originalCleanupSave; });
+  await page.locator("#playbookSanitizeField").selectOption("relatedPlays");
+  await expect(page.locator("#playbookSanitizeRelationFilters")).toBeVisible();
+  expect((await page.evaluate(async () => await storageManager.getPlaybook()))[0].notes).toBe("Pending note");
+});
+
 test("nested play editor returns to the cleanup layer and keeps its lock", async ({ page }) => {
   const cleanup = page.locator("#playbookSanitizeOverlay");
   const edit = cleanup.locator('[data-action="openPlayEditorFromSanitize"][data-arg="0"]');

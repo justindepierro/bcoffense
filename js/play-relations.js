@@ -1127,8 +1127,10 @@ async function submitPlayRelationCreate() {
   showToast(`➕ Created and linked: ${_pbRelLabel(newPlay)}`, {
     type: "success",
     duration: 7000,
-    actionLabel: "Add details",
-    action: () => openPlayEditorForPlay(live),
+    ...(picker.offerCreateDetails ? {
+      actionLabel: "Add details",
+      action: () => openPlayEditorForPlay(live),
+    } : {}),
   });
   _pbRelFinish(live);
 }
@@ -1163,6 +1165,7 @@ function _pbRelPickerKeydown(event) {
 // performs the link itself. Options:
 //   deferLink  – play is an unsaved draft; return the pick without linking
 //   startMode  – "create" opens straight into the create-new form
+//   offerCreateDetails – whether to offer the editor in the creation toast
 async function pickPlayRelation(play, kind, options = {}) {
   if (kind !== "opposite" && kind !== "sameAs" && kind !== "can") return null;
   const opts = options || {};
@@ -1193,6 +1196,7 @@ async function pickPlayRelation(play, kind, options = {}) {
       activeIdx: 0,
       mode: "search",
       busy: false,
+      offerCreateDetails: opts.offerCreateDetails !== false,
       draft: kind === "opposite" ? suggestOppositeDraft(base) : _pbRelDraftFrom(base, false),
       overlay: null,
     };

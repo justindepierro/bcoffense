@@ -1251,6 +1251,7 @@ refactor: Code restructuring, no behavior change
 - `playbook-print.js` owns playbook print workflows.
 - `playbook-editor.js` owns play edit/create modal behavior.
 - `playbook-import.js` owns CSV import, parser logic, imported state hydration, and import loading overlay UI.
+- `playbook-sanitize.js` also owns the Related Plays cleanup view; it uses the shared relationship picker and keeps the filtered cleanup workset fixed.
 - `playbook-export.js` owns playbook export flows.
 - `playbook-chrome.js` owns toolbar-level playbook actions and status UI.
 - `playbook-reports.js` owns all five analytics report engines: Balance, Situations, Touches, Complements, and Identity.

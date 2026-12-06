@@ -53,6 +53,141 @@ test.beforeEach(async ({ page }) => {
   await seed(page);
 });
 
+test("related-play cleanup filters a fixed workset and manages reciprocal links", async ({ page }, testInfo) => {
+  test.skip(!["chromium-desktop", "webkit-iphone", "phone-narrow", "ipad-portrait", "ipad-landscape"].includes(testInfo.project.name), "Desktop and mobile coverage.");
+  await page.evaluate(async () => {
+    await linkPlaySameAs(plays[0], plays[2]);
+    filteredPlays = [plays[0], plays[2]];
+    await openPlaybookSanitizeFiltered();
+  });
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await cleanup.locator("#playbookSanitizeField").selectOption("relatedPlays");
+  const rows = cleanup.locator(".pb-sanitize-rel-row");
+  await expect(rows).toHaveCount(2);
+  await expect(cleanup.locator("#playbookSanitizeStatus")).toContainText("2/2 shown");
+  await expect(cleanup.locator("#playbookSanitizeHideLabel")).not.toBeVisible();
+  await cleanup.locator("#playbookSanitizeSameAsFilter").selectOption("has");
+  await cleanup.locator("#playbookSanitizeOppositeFilter").selectOption("none");
+  await expect(rows).toHaveCount(2);
+  await cleanup.locator('[data-action="openSanitizePlayRelation"][data-arg="opposite:0"]').click();
+  await expect(picker(page)).toBeVisible();
+  await page.locator("#playRelationSearch").fill("Liz");
+  await page.locator(".pb-rel-result", { hasText: "Liz" }).first().click();
+  await expect(picker(page)).toHaveCount(0);
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Suggested via same-as group: Liz Inside Zone Lt (not linked)");
+  await expect(cleanup.locator("#playbookSanitizeField")).toBeFocused();
+  await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
+  expect(await relationsOf(page, "rel-rip")).toMatchObject({ opposite: "rel-liz" });
+  expect(await relationsOf(page, "rel-liz")).toMatchObject({ opposite: "rel-rip" });
+  expect((await relationsOf(page, "rel-deuce")).opposite).toBeNull();
+  await cleanup.locator("#playbookSanitizeOppositeFilter").selectOption("has");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Rip");
+  await rows.first().getByRole("button", { name: "Manage opposite" }).click();
+  await picker(page).getByRole("button", { name: /Unlink/ }).click();
+  await expect(picker(page).locator("#playRelationCurrent")).not.toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rows).toHaveCount(0);
+  await expect(cleanup).toBeVisible();
+  expect(await relationsOf(page, "rel-liz")).toMatchObject({ opposite: null, storedOpposite: null });
+  await cleanup.getByRole("button", { name: "Done" }).click();
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+  const stored = await page.evaluate(async () => (await storageManager.getPlaybook()).find((play) => play.id === "rel-rip"));
+  expect(stored.oppositeId).toBeFalsy();
+  expect(stored.sameAsIds).toContain("rel-deuce");
+});
+
+test("related-play cleanup creates a play and retains its filtered scope", async ({ page }, testInfo) => {
+  test.skip(!["chromium-desktop", "phone-narrow"].includes(testInfo.project.name), "Desktop and narrow phone coverage.");
+  await page.evaluate(async () => {
+    filteredPlays = [plays[4]];
+    await openPlaybookSanitizeFiltered();
+  });
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await cleanup.locator("#playbookSanitizeField").selectOption("relatedPlays");
+  await cleanup.getByRole("button", { name: "Find or create opposite" }).click();
+  await picker(page).locator(".pb-rel-create-row").click();
+  await expect(picker(page).locator('[data-rel-field="formation"]')).toHaveValue("Lex");
+  await picker(page).locator('[data-action="submitPlayRelationCreate"]').click();
+  await expect(picker(page)).toHaveCount(0);
+  await expect(cleanup.locator(".pb-sanitize-rel-row")).toHaveCount(1);
+  await expect(cleanup).toContainText("Lex Power Lt");
+  await expect(cleanup.locator("#playbookSanitizeStatus")).toContainText("1/1 shown");
+  expect((await relationsOf(page, "rel-rex")).opposite).toBeTruthy();
+  await expect(cleanup.locator(".pb-sanitize-modal").evaluate((el) => el.scrollWidth <= el.clientWidth)).resolves.toBe(true);
+  if (testInfo.project.name === "phone-narrow") {
+    expect((await cleanup.locator("#playbookSanitizeBody").boundingBox()).height).toBeGreaterThanOrEqual(150);
+    for (const control of await cleanup.locator(".pb-sanitize-rel-filters select, .pb-sanitize-rel-actions button").all()) {
+      const box = await control.boundingBox();
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await expect(page.getByRole("button", { name: "Add details" })).toHaveCount(0);
+});
+
+test("related-play cleanup links same-as plays and updates missing filters", async ({ page }, testInfo) => {
+  test.skip(!["chromium-desktop", "webkit-iphone", "phone-narrow"].includes(testInfo.project.name), "Desktop and phone coverage.");
+  await page.evaluate(() => openPlaybookSanitize());
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await cleanup.locator("#playbookSanitizeField").selectOption("relatedPlays");
+  await cleanup.locator("#playbookSanitizeSameAsFilter").selectOption("none");
+  await cleanup.locator('[data-action="openSanitizePlayRelation"][data-arg="sameAs:0"]').click();
+  await picker(page).locator("#playRelationSearch").fill("Deuce");
+  await picker(page).locator(".pb-rel-result", { hasText: "Deuce" }).click();
+  await expect(picker(page)).toHaveCount(0);
+  await expect(cleanup.locator(".pb-sanitize-rel-row")).toHaveCount(3);
+  const persisted = await page.evaluate(async () => await storageManager.getPlaybook());
+  expect(persisted.find((play) => play.id === "rel-rip").sameAsIds).toContain("rel-deuce");
+  expect(persisted.find((play) => play.id === "rel-deuce").sameAsIds).toContain("rel-rip");
+  await cleanup.locator("#playbookSanitizeSameAsFilter").selectOption("has");
+  await expect(cleanup.locator(".pb-sanitize-rel-row")).toHaveCount(2);
+  await expect(cleanup.locator("#playbookSanitizeBody")).toContainText("Rip Inside Zone Rt");
+  await expect(cleanup.locator("#playbookSanitizeBody")).toContainText("Deuce Hag Inside Zone Rt");
+});
+
+test("related-play cleanup distinguishes transitive groups and conflicting hints", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Relationship graph behavior.");
+  await page.evaluate(async () => {
+    await linkPlaySameAs(plays[0], plays[2]);
+    await linkPlaySameAs(plays[2], plays[3]);
+    await linkPlayOpposite(plays[0], plays[1]);
+    await linkPlayOpposite(plays[2], plays[4]);
+    await openPlaybookSanitize();
+  });
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await cleanup.locator("#playbookSanitizeField").selectOption("relatedPlays");
+  await cleanup.locator("#playbookSanitizeOppositeFilter").selectOption("none");
+  await cleanup.locator("#playbookSanitizeSameAsFilter").selectOption("has");
+  const row = cleanup.locator('.pb-sanitize-rel-row[data-master-idx="3"]');
+  await expect(row).toContainText("Rip Inside Zone Rt");
+  await expect(row).toContainText("Deuce Hag Inside Zone Rt");
+  await expect(row).toContainText("Same-as group has different opposites; review before linking.");
+  expect((await relationsOf(page, "rel-trips")).opposite).toBeNull();
+});
+
+test("related-play cleanup keeps the picker open when a link cannot be saved", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Save failure behavior.");
+  await page.evaluate(async () => {
+    await openPlaybookSanitize();
+    window.originalRelationSave = storageManager.setPlaybook;
+    storageManager.setPlaybook = async () => false;
+  });
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await cleanup.locator("#playbookSanitizeField").selectOption("relatedPlays");
+  await cleanup.locator('[data-action="openSanitizePlayRelation"][data-arg="opposite:0"]').click();
+  await picker(page).locator("#playRelationSearch").fill("Liz");
+  await picker(page).locator(".pb-rel-result", { hasText: "Liz" }).click();
+  await expect(page.locator(".toast-error").getByText("Could not confirm the play link was saved. Please try again.")).toBeVisible();
+  await expect(picker(page)).toBeVisible();
+  expect((await relationsOf(page, "rel-rip")).opposite).toBeNull();
+  await page.evaluate(() => { storageManager.setPlaybook = window.originalRelationSave; });
+  await picker(page).locator(".pb-rel-result", { hasText: "Liz" }).click();
+  await expect(picker(page)).toHaveCount(0);
+  await expect(cleanup.locator('.pb-sanitize-rel-row[data-master-idx="0"]')).toContainText("Liz Inside Zone Lt");
+});
+
 test.describe("Play relations", () => {
   test.beforeEach(({}, testInfo) => {
     test.skip(testInfo.project.name !== "chromium-desktop", "Desktop behavior; touch targets are covered on iPad below.");

@@ -4831,6 +4831,71 @@ body.shell-tablet #playbook .pb-card-actions {
   color: var(--color-text-muted);
   font-style: italic;
 }
+.pb-sanitize-rel-filters {
+  display: flex;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+}
+.pb-sanitize-rel-filters[hidden],
+#playbookSanitizeHideLabel[hidden] {
+  display: none;
+}
+.pb-sanitize-rel-filters label {
+  display: flex;
+  flex: 1 1 160px;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+}
+.pb-sanitize-rel-filters select {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--tap-min);
+}
+.pb-sanitize-rel-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pb-sanitize-rel-details {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-secondary);
+}
+.pb-sanitize-rel-hint {
+  color: var(--color-text-muted);
+}
+.pb-sanitize-rel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+.pb-sanitize-rel-actions .btn {
+  flex: 1 1 180px;
+  min-height: var(--tap-min);
+}
+@media (max-width: 600px) {
+  .pb-sanitize-controls:has(.pb-sanitize-rel-filters:not([hidden])) .pb-sanitize-label {
+    min-width: 0;
+  }
+  .pb-sanitize-controls:has(.pb-sanitize-rel-filters:not([hidden])) #playbookSanitizeField {
+    min-width: 0;
+  }
+  .pb-sanitize-rel-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pb-sanitize-rel-filters label {
+    display: grid;
+    gap: var(--space-xs);
+  }
+  .pb-sanitize-rel-filters select {
+    width: 100%;
+  }
+}
 .pb-sanitize-list {
   flex: 1 1 auto;
   min-height: 0;

@@ -73,6 +73,8 @@ let _sanitizeSession = "";
 let _sanitizeExpectedLocalJson = null;
 let _sanitizeSaving = false;
 let _sanitizeNeedsReview = false;
+let _sanitizeOppositeFilter = "all";
+let _sanitizeSameAsFilter = "all";
 
 // A filtered cleanup must operate on the exact review set that was visible
 // when the coach opened it. Metadata changes can legitimately alter a live
@@ -697,10 +699,14 @@ function _renderSanitizePicker() {
     const sel = f.key === _sanitizeFieldKey ? "selected" : "";
     return `<option value="${escapeHtml(f.key)}" ${sel}>${escapeHtml(f.label)} — ${missing}/${total} empty</option>`;
   }).join("");
-  picker.innerHTML = html;
+  picker.innerHTML = `<option value="relatedPlays" ${_sanitizeFieldKey === "relatedPlays" ? "selected" : ""}>Related Plays</option>` + html;
 
   const hideToggle = document.getElementById("playbookSanitizeHideToggle");
   if (hideToggle) hideToggle.checked = _sanitizeHideCompleted;
+  document.getElementById("playbookSanitizeHideLabel").hidden = _sanitizeFieldKey === "relatedPlays";
+  document.getElementById("playbookSanitizeRelationFilters").hidden = _sanitizeFieldKey !== "relatedPlays";
+  document.getElementById("playbookSanitizeOppositeFilter").value = _sanitizeOppositeFilter;
+  document.getElementById("playbookSanitizeSameAsFilter").value = _sanitizeSameAsFilter;
   const filteredToggle = document.getElementById("playbookSanitizeFilteredToggle");
   if (filteredToggle) filteredToggle.checked = _sanitizeUseFiltered;
 }
@@ -736,6 +742,10 @@ function _renderSanitizeList() {
   const body = document.getElementById("playbookSanitizeBody");
   const status = document.getElementById("playbookSanitizeStatus");
   if (!body) return;
+  if (_sanitizeFieldKey === "relatedPlays") {
+    _renderSanitizeRelations(body, status);
+    return;
+  }
   const def = _sanitizeFieldDef(_sanitizeFieldKey);
   const entries = _sanitizeSourceEntries();
   const total = entries.length;
@@ -847,6 +857,75 @@ function _renderSanitizeList() {
   _bindSanitizeStandardizeHandlers(body);
   _bindSanitizeFocusHandlers();
   _bindSanitizeRowHandlers(body);
+}
+
+function setPlaybookSanitizeRelationFilter(event) {
+  const control = event?.target;
+  if (!control || !["all", "has", "none"].includes(control.value)) return;
+  if (control.id === "playbookSanitizeOppositeFilter") _sanitizeOppositeFilter = control.value;
+  else if (control.id === "playbookSanitizeSameAsFilter") _sanitizeSameAsFilter = control.value;
+  else return;
+  _renderSanitizeList();
+}
+
+function _renderSanitizeRelations(body, status) {
+  const entries = _sanitizeSourceEntries();
+  const summaries = buildPlayRelationSummaries(plays);
+  const matches = (filter, present) => filter === "all" || (filter === "has") === present;
+  const rows = entries.filter(({ play }) => {
+    const relation = summaries.get(String(play.id || "").trim());
+    return matches(_sanitizeOppositeFilter, Boolean(relation?.opposite)) &&
+      matches(_sanitizeSameAsFilter, Boolean(relation?.sameAs.length));
+  });
+  if (status) status.textContent = `${rows.length}/${entries.length} shown`;
+  body.innerHTML = rows.length ? rows.map(({ play, idx }) => {
+    const relation = summaries.get(String(play.id || "").trim());
+    const opposite = relation?.opposite;
+    const sameAs = relation?.sameAs || [];
+    const groupIds = new Set([play, ...sameAs].map((item) => String(item.id || "").trim()));
+    const hints = new Map();
+    if (!opposite) sameAs.forEach((member) => {
+      const candidate = summaries.get(String(member.id || "").trim())?.opposite;
+      const id = String(candidate?.id || "").trim();
+      if (id && !groupIds.has(id)) hints.set(id, candidate);
+    });
+    const hint = hints.size > 1
+      ? "Same-as group has different opposites; review before linking."
+      : hints.size === 1
+        ? `Suggested via same-as group: ${getPlayRelationLabel(hints.values().next().value)} (not linked)`
+        : "";
+    return `<div class="pb-sanitize-row pb-sanitize-rel-row" data-master-idx="${idx}">
+      <div class="pb-sanitize-row-name">${_sanitizePlaySummary(play)}</div>
+      <div class="pb-sanitize-rel-details">
+        <div><strong>Opposite:</strong> ${opposite ? escapeHtml(getPlayRelationLabel(opposite)) : "None"}${hint ? `<div class="pb-sanitize-rel-hint">${escapeHtml(hint)}</div>` : ""}</div>
+        <div><strong>Same-as:</strong> ${sameAs.length ? sameAs.map((item) => escapeHtml(getPlayRelationLabel(item))).join(", ") : "None"}</div>
+      </div>
+      <div class="pb-sanitize-rel-actions">
+        <button type="button" class="btn btn-sm btn-secondary" data-action="openSanitizePlayRelation" data-arg="opposite:${idx}" aria-label="${escapeAttr(`${opposite ? "Manage opposite" : "Find or create opposite"} for ${getPlayRelationLabel(play)}`)}">${opposite ? "Manage opposite" : "Find or create opposite"}</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-action="openSanitizePlayRelation" data-arg="sameAs:${idx}" aria-label="${escapeAttr(`${sameAs.length ? "Manage same-as" : "Find or create same-as"} for ${getPlayRelationLabel(play)}`)}">${sameAs.length ? "Manage same-as" : "Find or create same-as"}</button>
+      </div>
+    </div>`;
+  }).join("") : `<div class="pb-sanitize-empty">No plays match these relationship filters.</div>`;
+}
+
+async function openSanitizePlayRelation(arg) {
+  if (!await _sanitizeFlushBeforeAction()) return;
+  const [kind, index] = String(arg || "").split(":");
+  const idx = Number(index);
+  if (!["opposite", "sameAs"].includes(kind) || !Number.isInteger(idx) || !plays[idx]) {
+    showToast("That play is no longer available. Refresh cleanup and try again.", { type: "warning" });
+    return;
+  }
+  await pickPlayRelation(plays[idx], kind, {
+    // The blocking cleanup layer would obscure the toast's editor action.
+    offerCreateDetails: false,
+  });
+  const overlay = document.getElementById("playbookSanitizeOverlay");
+  if (!overlay?.classList.contains("visible") || _sanitizeFieldKey !== "relatedPlays") return;
+  _renderSanitizePicker();
+  _renderSanitizeList();
+  const button = overlay.querySelector(`[data-action="openSanitizePlayRelation"][data-arg="${kind}:${idx}"]`);
+  (button || document.getElementById("playbookSanitizeField")).focus({ preventScroll: true });
 }
 
 function _sanitizeStandardizeCompare(value) {
