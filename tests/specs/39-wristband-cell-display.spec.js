@@ -114,6 +114,45 @@ test.describe("Wristband cell display", () => {
     colors.dangers.forEach((color) => expect(color).not.toBe("rgb(33, 150, 243)"));
   });
 
+  test("right-click color shortcuts retain a manually chosen text color", async ({ page }) => {
+    await seedCard(page);
+    await openCell(page, 0);
+    await page.locator("#textColorSwatches .color-swatch[data-color='#2196f3']").click();
+    await page.locator("#cellPopupApplyBtn").click();
+
+    const cell = page.locator("#wristbandGrid [data-drag='wbCell'][data-cell-idx='0']");
+    await cell.click({ button: "right" });
+    const menu = page.locator(".cs-context-menu");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("button", { name: /Edit Style/ })).toBeVisible();
+    await menu.getByRole("button", { name: "🔵 Sky" }).click();
+
+    await expect(cell).toHaveCSS("background-color", "rgb(219, 234, 254)");
+    await expect(cell).toHaveCSS("color", "rgb(33, 150, 243)");
+    expect(await page.evaluate(() => cellCustomizations["0-0"])).toMatchObject({
+      bgColor: "#dbeafe",
+      textColor: "#2196f3",
+    });
+  });
+
+  test("right-click Edit Style opens the popup and applies a cell text color", async ({ page }) => {
+    await seedCard(page);
+    const first = page.locator("#wristbandGrid [data-drag='wbCell'][data-cell-idx='0']");
+    const menu = page.locator(".cs-context-menu");
+    await page.locator("#cardTabs .card-tab").first().click({ button: "right" });
+    await expect(menu.getByRole("button", { name: /Rename Card/ })).toBeVisible();
+    await expect(menu.getByRole("button", { name: /Edit Description/ })).toBeVisible();
+
+    await first.click({ button: "right" });
+    await expect(menu.getByRole("button", { name: /Edit Style/ })).toBeVisible();
+    await menu.getByRole("button", { name: /Edit Style/ }).click();
+    await expect(page.locator("#cellPopupOverlay")).toBeVisible();
+    await page.locator("#textColorSwatches .color-swatch[data-color='#2196f3']").click();
+    await page.locator("#cellPopupApplyBtn").click();
+    await expect(first).toHaveCSS("color", "rgb(33, 150, 243)");
+    expect(await page.evaluate(() => cellCustomizations["0-0"].textColor)).toBe("#2196f3");
+  });
+
   test("a chosen text color is not forced back to black when printing", async ({ page }) => {
     await seedCard(page);
     await openCell(page, 0);

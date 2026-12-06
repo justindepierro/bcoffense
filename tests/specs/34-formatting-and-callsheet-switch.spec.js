@@ -390,6 +390,30 @@ test("cell formatting affects the visible call and survives reload and print", a
   })).toEqual([undefined, undefined, undefined, undefined, undefined]);
 });
 
+test("right-clicking a call opens its formatter and applies style choices", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ id: "right-click-format", formation: "Trips", play: "Power" }];
+    renderCallSheet();
+  });
+
+  const row = page.locator('.callsheet-play[data-category="2nd-medium"][data-hash="left"]').first();
+  await row.click({ button: "right" });
+  const menu = page.locator(".cs-context-menu");
+  const bold = menu.locator('[data-action="toggleStyle"][data-prop="cellBold"]');
+  await expect(bold).toBeVisible();
+  await bold.click();
+  await expect(bold).toHaveAttribute("aria-pressed", "true");
+  await expect(row.locator(".play-text")).toHaveCSS("font-weight", "800");
+
+  await menu.locator('[data-action="cellTextColor"][title="Red"]').click();
+  await expect(row.locator(".play-text")).toHaveCSS("color", "rgb(220, 53, 69)");
+  expect(await page.evaluate(() => callSheet["2nd-medium"].left[0])).toMatchObject({
+    cellBold: true,
+    cellTextColor: "#dc3545",
+  });
+});
+
 test("cell hide choices and forced under-center indicator work across views", async ({ page }) => {
   await goToTab(page, "callsheet");
   await page.evaluate(() => {

@@ -2,17 +2,43 @@ function _quickSetWbCellBg(cardIdx, cellIdx, color) {
   const key = `${cardIdx}-${cellIdx}`;
   const existing = cellCustomizations[key] || {};
   const custom = { ...existing };
+  const hasManualTextColor =
+    existing.textColor && existing.textColor !== UI_COLORS.textBlack;
   if (!color) {
     delete custom.bgColor;
-    custom.textColor = UI_COLORS.textBlack;
+    if (!hasManualTextColor) custom.textColor = UI_COLORS.textBlack;
   } else {
     custom.bgColor = color;
-    custom.textColor =
-      typeof isColorDark === "function" && isColorDark(color)
-        ? UI_COLORS.textWhite
-        : UI_COLORS.textBlack;
+    if (!hasManualTextColor) {
+      custom.textColor =
+        typeof isColorDark === "function" && isColorDark(color)
+          ? UI_COLORS.textWhite
+          : UI_COLORS.textBlack;
+    }
   }
   mutateWristbandState(() => setWristbandCellCustomization(key, custom));
+}
+
+function _showWbActionContextMenu(e, menuItems) {
+  const menu = document.createElement("div");
+  menu.className = "cs-context-menu";
+
+  menuItems.forEach((item) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = item.danger
+      ? "cs-ctx-item cs-ctx-clear"
+      : "cs-ctx-item";
+    button.textContent = item.label;
+    button.disabled = Boolean(item.disabled);
+    button.addEventListener("click", async () => {
+      menu.remove();
+      await item.action();
+    });
+    menu.appendChild(button);
+  });
+
+  showContextMenu(e, menu);
 }
 
 function _showWbCellContextMenu(e, cardIdx, cellIdx) {
@@ -39,23 +65,38 @@ function _showWbCellContextMenu(e, cardIdx, cellIdx) {
   });
 
   // ── Full editor ────────────────────────────────────────────────────────
-  menuItems.push({ label: "🎨 Edit Style (popup)…", action: () => openCellPopup(cardIdx, cellIdx, e) });
+  menuItems.push({
+    label: "🎨 Edit Style (popup)…",
+    action: () => openCellPopup(cardIdx, cellIdx, e),
+  });
 
   if (hasPlay && typeof pickPlayRelation === "function") {
-    menuItems.push({ label: "⇄ Add opposite play…", action: () => wristbandAddRelatedPlay("opposite", cardIdx, cellIdx) });
-    menuItems.push({ label: "＝ Add same-as play…", action: () => wristbandAddRelatedPlay("sameAs", cardIdx, cellIdx) });
+    menuItems.push({
+      label: "⇄ Add opposite play…",
+      action: () => wristbandAddRelatedPlay("opposite", cardIdx, cellIdx),
+    });
+    menuItems.push({
+      label: "＝ Add same-as play…",
+      action: () => wristbandAddRelatedPlay("sameAs", cardIdx, cellIdx),
+    });
   }
   if (hasPlay) {
-    menuItems.push({ label: "📋 Copy Cell", action: () => copyWbCell(cardIdx, cellIdx) });
+    menuItems.push({
+      label: "📋 Copy Cell",
+      action: () => copyWbCell(cardIdx, cellIdx),
+    });
   }
   if (copiedCell) {
     menuItems.push({ label: "📌 Paste Cell", action: () => pasteWbCell(cardIdx, cellIdx) });
   }
   if (hasPlay) {
-    menuItems.push({ label: "🗑️ Clear Cell", action: () => clearWristbandCell(cardIdx, cellIdx) });
+    menuItems.push({
+      label: "🗑️ Clear Cell",
+      action: () => clearWristbandCell(cardIdx, cellIdx),
+    });
   }
 
-  showContextMenu(e, menuItems);
+  _showWbActionContextMenu(e, menuItems);
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -170,7 +211,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!tab || tab.dataset.idx === undefined) return;
       e.preventDefault();
       const idx = parseInt(tab.dataset.idx, 10);
-      showContextMenu(e, [
+      _showWbActionContextMenu(e, [
         { label: "✏️ Rename Card", action: () => renameCard(idx) },
         {
           label: "📝 Edit Description",
