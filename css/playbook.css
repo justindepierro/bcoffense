@@ -8821,7 +8821,8 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
 }
-.pb-media-match img {
+.pb-media-match img,
+.pb-media-duplicate-choice img {
   width: 100px;
   height: 80px;
   object-fit: contain;
@@ -8835,4 +8836,21 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
 .pb-media-match select {
   width: 100%;
   margin-block: var(--space-sm);
+}
+.pb-media-duplicates {
+  min-width: 0;
+  margin-block: var(--space-md);
+  padding: var(--space-md);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-sm);
+}
+.pb-media-duplicates legend {
+  font-weight: 600;
+}
+.pb-media-duplicate-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding-block: var(--space-sm);
+  overflow-wrap: anywhere;
 }

@@ -314,6 +314,15 @@ checklist records deployment and live verification separately.
   [Relationship workflow tests](tests/specs/38-play-relations.spec.js)
 - [x] Add reviewed batch diagram attachments to Data → Media Cleanup.
   [Media rollout details](MEDIA_CLOUD_CANONICAL_ROADMAP.md#phase-3--automatic-save-retry-and-status)
+- [ ] Media Cleanup QA: validate file content, readability, dimensions, and
+  oversized sources before approval; show a pre-upload summary of ready,
+  duplicate, existing, unknown, and blocked files without weakening save guards.
+- [ ] Media Cleanup QA: add file-review filters for unmatched, conflicting,
+  failed, and completed files; offer retry of only recoverable failures and a
+  downloadable outcome report.
+- [ ] Media Cleanup QA: detect visually similar diagrams separately from
+  byte-identical copies, with side-by-side coach review and no automatic
+  deletion or replacement.
 - [ ] Call Sheet: decide and ship only the print improvements coaches need for
   game week (current page, front/back, combined output, or preview).
 - [ ] Script/Game Plan: preserve board/JV context and make Game Plan-sourced

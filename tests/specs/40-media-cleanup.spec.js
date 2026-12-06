@@ -2,7 +2,7 @@ const { test, expect } = require("@playwright/test");
 const { login, dismissFirstUse, goToTab } = require("./helpers");
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8WQAAAAASUVORK5CYII=", "base64");
-const imageFile = (name) => ({ name, mimeType: "image/png", buffer: PNG });
+const imageFile = (name) => ({ name, mimeType: "image/png", buffer: Buffer.concat([PNG, Buffer.from(name)]) });
 
 test.beforeEach(async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses isolated media fixtures.");
@@ -240,26 +240,138 @@ test("a file can be matched to a play outside the filename suggestions", async (
   await expect(page.locator(".pb-media-match input")).not.toBeChecked();
 });
 
-test("approvals across the full list upload only twenty files per action", async ({ page }) => {
+test("approvals across the full list upload only one hundred files per action", async ({ page }) => {
   await page.evaluate(async () => {
     closePlaybookMediaCleanup();
-    plays = Array.from({ length: 21 }, (_, index) => ({
+    plays = Array.from({ length: 101 }, (_, index) => ({
       id: `mc-batch-${index}`, mediaId: `media-batch-${index}`, formation: "Batch", play: `Play ${index}`,
     }));
     filteredPlays = plays.slice();
     await openPlaybookMediaCleanup();
   });
-  await page.locator("#pbMediaFiles").setInputFiles(Array.from({ length: 21 }, (_, index) => imageFile(`batch-play-${index}.png`)));
+  await page.locator("#pbMediaFiles").setInputFiles(Array.from({ length: 101 }, (_, index) => imageFile(`batch-play-${index}.png`)));
   await page.locator("#pbMediaApproveExact").click();
-  await expect(page.locator("#pbMediaSummary")).toContainText("21 approved");
-  await expect(page.locator("#pbMediaApply")).toHaveText("Attach next 20 approved (21 total)");
+  await expect(page.locator("#pbMediaSummary")).toContainText("101 approved");
+  await expect(page.locator("#pbMediaApply")).toHaveText("Attach next 100 approved (101 total)");
   await page.locator("#pbMediaApply").click();
   await page.locator('[id^="modalConfirmBtn"]').click();
-  await expect(page.locator("#pbMediaSummary")).toContainText("20 queued");
-  expect(await page.evaluate(() => window.mediaCleanupUploaded.length)).toBe(20);
+  await expect(page.locator("#pbMediaSummary")).toContainText("100 queued");
+  expect(await page.evaluate(() => window.mediaCleanupUploaded.length)).toBe(100);
+  await expect(page.locator("#pbMediaSummary")).toContainText("1 approved");
+  await expect(page.locator('[id^="modalConfirmBtn"]')).toHaveCount(0);
+  await page.locator("#pbMediaApply").click();
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect(page.locator("#pbMediaSummary")).toContainText("101 queued");
+  expect(await page.evaluate(() => window.mediaCleanupUploaded.length)).toBe(101);
+});
+
+test("identical copies are skipped but can be reused for a different play", async ({ page }) => {
+  await page.locator("#pbMediaFiles").setInputFiles([
+    { ...imageFile("rip-halo.png"), buffer: PNG },
+    { ...imageFile("RIP_HALO.png"), buffer: PNG },
+  ]);
+  const copy = page.locator(".pb-media-match").nth(1);
+  await expect(copy).toContainText("Identical copy of rip-halo.png");
+  await expect(copy.locator("input")).toBeDisabled();
+  await expect(page.locator("#pbMediaSummary")).toContainText("1 skipped");
+  await page.locator("#pbMediaApproveExact").click();
+  await expect(page.locator("#pbMediaSummary")).toContainText("1 approved");
+  await copy.locator("select").selectOption("__browse__");
+  await page.locator(".custom-modal-list").getByRole("button", { name: "Open Droid", exact: true }).click();
+  await expect(copy.locator("input")).toBeEnabled();
+  await copy.locator("input").check();
+  await page.locator("#pbMediaApply").click();
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect(page.locator("#pbMediaSummary")).toContainText("2 queued");
+  expect(await page.evaluate(() => window.mediaCleanupUploaded.sort())).toEqual(["mc-open", "mc-rip"]);
+});
+
+test("different diagrams for one play require an explicit choose-one review", async ({ page }) => {
+  await page.locator("#pbMediaFiles").setInputFiles([
+    imageFile("rip-halo.png"), imageFile("rip-halo-revised.png"),
+  ]);
+  await page.locator(".pb-media-match").nth(1).locator("select").selectOption("mc-rip");
+  await page.locator("#pbMediaApproveExact").click();
+  await expect(page.locator(".pb-media-match input:checked")).toHaveCount(0);
+  await expect(page.locator("#pbMediaFeedback")).toContainText("Choose one diagram per play");
+  const review = page.locator("#pbMediaDuplicates");
+  await review.getByRole("radio", { name: "Approve and use rip-halo.png", exact: true }).check();
+  await review.getByRole("radio", { name: "Approve and use rip-halo-revised.png", exact: true }).check();
+  await expect(page.locator(".pb-media-match").first()).toContainText("Skipped in favor of rip-halo-revised.png");
   await expect(page.locator("#pbMediaSummary")).toContainText("1 approved");
   await page.locator("#pbMediaApply").click();
   await page.locator('[id^="modalConfirmBtn"]').click();
-  await expect(page.locator("#pbMediaSummary")).toContainText("21 queued");
-  expect(await page.evaluate(() => window.mediaCleanupUploaded.length)).toBe(21);
+  await expect(page.locator("#pbMediaSummary")).toContainText("1 queued");
+  expect(await page.evaluate(() => window.mediaCleanupUploaded)).toEqual(["mc-rip"]);
+});
+
+test("parallel processing is bounded and an individual failure does not stop other files", async ({ page }) => {
+  await page.evaluate(async () => {
+    closePlaybookMediaCleanup();
+    plays = Array.from({ length: 7 }, (_, index) => ({
+      id: `parallel-${index}`, mediaId: `parallel-media-${index}`, formation: "Parallel", play: `Play ${index}`,
+    }));
+    filteredPlays = plays.slice();
+    await openPlaybookMediaCleanup();
+    window.mediaActive = 0;
+    window.mediaMaxActive = 0;
+    window.mediaRelease = [];
+    window.mediaHold = true;
+    playImages.compress = async (file) => {
+      window.mediaActive += 1;
+      window.mediaMaxActive = Math.max(window.mediaMaxActive, window.mediaActive);
+      if (window.mediaHold) await new Promise((resolve) => window.mediaRelease.push(resolve));
+      window.mediaActive -= 1;
+      if (file.name === "parallel-play-1.png") throw new Error("Unreadable diagram");
+      return file;
+    };
+    const render = renderPlaybookMediaCleanup;
+    window.mediaRenderCount = 0;
+    renderPlaybookMediaCleanup = () => { window.mediaRenderCount += 1; return render(); };
+  });
+  await page.locator("#pbMediaFiles").setInputFiles(Array.from({ length: 7 }, (_, index) => imageFile(`parallel-play-${index}.png`)));
+  await page.locator("#pbMediaApproveExact").click();
+  await page.evaluate(() => { window.mediaRenderCount = 0; });
+  await page.locator("#pbMediaApply").click();
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect.poll(() => page.evaluate(() => window.mediaRelease.length)).toBe(3);
+  await expect(page.locator("#pbMediaApply")).toBeDisabled();
+  await page.evaluate(() => { window.mediaHold = false; window.mediaRelease.forEach((resolve) => resolve()); });
+  await expect(page.locator("#pbMediaSummary")).toContainText("6 queued");
+  await expect(page.locator("#pbMediaSummary")).toContainText("1 need attention");
+  expect(await page.evaluate(() => window.mediaMaxActive)).toBe(3);
+  expect(await page.evaluate(() => window.mediaRenderCount)).toBe(2);
+  expect(await page.evaluate(() => window.mediaCleanupUploaded.length)).toBe(6);
+});
+
+test("a season change stops new work and waits for in-flight files before unlocking", async ({ page }) => {
+  await page.evaluate(async () => {
+    closePlaybookMediaCleanup();
+    plays = Array.from({ length: 6 }, (_, index) => ({
+      id: `stopped-${index}`, mediaId: `stopped-media-${index}`, formation: "Stopped", play: `Play ${index}`,
+    }));
+    filteredPlays = plays.slice();
+    await openPlaybookMediaCleanup();
+    window.mediaRelease = [];
+    playImages.compress = async (file) => {
+      await new Promise((resolve) => window.mediaRelease.push(resolve));
+      return file;
+    };
+  });
+  await page.locator("#pbMediaFiles").setInputFiles(Array.from({ length: 6 }, (_, index) => imageFile(`stopped-play-${index}.png`)));
+  await page.locator("#pbMediaApproveExact").click();
+  await page.locator("#pbMediaApply").click();
+  await page.locator('[id^="modalConfirmBtn"]').click();
+  await expect.poll(() => page.evaluate(() => window.mediaRelease.length)).toBe(3);
+  await page.evaluate(() => {
+    mediaUploadOutbox.captureOriginEvidence = () => ({ teamId: "test-team", seasonId: "another-season" });
+    window.mediaRelease[0]();
+  });
+  await expect(page.locator("#pbMediaFeedback")).toContainText("season changed");
+  await expect(page.locator("#pbMediaApply")).toBeDisabled();
+  expect(await page.evaluate(() => window.mediaRelease.length)).toBe(3);
+  await page.evaluate(() => window.mediaRelease.slice(1).forEach((resolve) => resolve()));
+  await expect(page.locator("#pbMediaApply")).toBeEnabled();
+  expect(await page.evaluate(() => window.mediaRelease.length)).toBe(3);
+  expect(await page.evaluate(() => window.mediaCleanupSaved)).toEqual([]);
 });
