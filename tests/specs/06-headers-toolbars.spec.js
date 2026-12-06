@@ -297,6 +297,41 @@ test.describe("Header and toolbar contract", () => {
     await expect(page.locator("#pageActionsSheet").getByRole("button", { name: /Display Options/i })).toBeVisible();
   });
 
+  test("desktop call-sheet remove controls stay compact and visible to keyboard users", async ({ page }) => {
+    await login(page, { role: "coach", username: "coach" });
+    await dismissFirstUse(page);
+    await seedTinyPlaybook(page);
+    await goToTab(page, "callsheet");
+    await page.evaluate(() => {
+      callSheet = {
+        "2nd-medium": {
+          left: [{ id: "desktop-remove", formation: "Trips", play: "Power" }],
+          right: [],
+        },
+      };
+      renderCallSheet();
+    });
+
+    const row = page.locator('.callsheet-play[data-category="2nd-medium"]').first();
+    const remove = row.locator(".remove-play");
+    await expect(remove).toBeVisible();
+
+    const size = await remove.boundingBox();
+    expect(size).not.toBeNull();
+    expect(size.width).toBeLessThanOrEqual(24);
+    expect(size.height).toBeLessThanOrEqual(24);
+
+    await row.locator(".cs-cell-menu-btn").focus();
+    await page.keyboard.press("Tab");
+    await expect(remove).toBeFocused();
+    const focusStyle = await remove.evaluate((button) => ({
+      focusVisible: button.matches(":focus-visible"),
+      opacity: getComputedStyle(button).opacity,
+    }));
+    expect(focusStyle.focusVisible).toBe(true);
+    expect(focusStyle.opacity).toBe("1");
+  });
+
   test("player playbook shows study actions and hides staff tools", async ({ page }) => {
     await login(page, { role: "player", username: "player" });
     await dismissFirstUse(page);
