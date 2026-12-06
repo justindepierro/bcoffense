@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { onRequestPost as postLogin } from "../functions/auth/login.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const authSource = await readFile(new URL("js/auth.js", `file://${root}/`), "utf8");
@@ -167,5 +169,68 @@ assert.match(
   /const PLAYER_DATA_MANAGEMENT_ACTIONS = new Set\([\s\S]*?"exportPlaybookCSV"[\s\S]*?"showStorageInfo"[\s\S]*?"openCloudSyncModal"[\s\S]*?"retryWorkspaceSyncWork"[\s\S]*?if \(currentAuthUser\.role === "player" && PLAYER_DATA_MANAGEMENT_ACTIONS\.has\(action\)\) return false;/,
   "players cannot invoke export, storage, recovery, or workspace-sync controls even when a stale menu node exists",
 );
+
+const teamId = "fixture-team";
+const seasonId = "2027 & preseason";
+const password = "fixture-password";
+const hashCredential = (role) => createHash("sha256").update(`${role}:${password}`).digest("hex");
+const workspaceLookups = [];
+let seasonScope = 1;
+let workspaceUnavailable = false;
+const env = {
+  AUTH_PRIMARY_TEAM_ID: teamId,
+  AUTH_SESSION_SECRET: "fixture-signing-secret",
+  AUTH_COACH_PASSWORD_SHA256: hashCredential("coach"),
+  AUTH_PLAYER_PASSWORD_SHA256: hashCredential("player"),
+  DB: {
+    async batch() { throw new Error("Sign-in must only read the workspace pointer."); },
+    prepare(sql) {
+      return {
+        bind(...params) {
+          return {
+            run: async () => ({ success: true }),
+            first: async () => {
+              if (sql.includes("FROM login_attempts")) return { n: 0 };
+              assert.match(sql, /FROM team_workspace_current/);
+              workspaceLookups.push(params[0]);
+              if (workspaceUnavailable) throw new Error("Fixture lookup unavailable");
+              return {
+                team_id: teamId, season_id: seasonId, season_scope_required: seasonScope,
+                workspace_revision: "a".repeat(64), player_release_revision: "b".repeat(64),
+              };
+            },
+          };
+        },
+      };
+    },
+  },
+};
+
+function signInRedirect(username, next) {
+  const url = new URL("https://bcoffense.example/auth/login");
+  url.searchParams.set("next", next);
+  return postLogin({
+    request: new Request(url, { method: "POST", body: new URLSearchParams({ username, password }) }),
+    env,
+  });
+}
+
+const coachLogin = await signInRedirect("coach", "/?view=playbook#mainApp");
+assert.equal(coachLogin.status, 302);
+assert.equal(coachLogin.headers.get("Location"), "/?view=playbook&seasonTeam=fixture-team&seasonId=2027+%26+preseason#mainApp");
+assert.match(coachLogin.headers.get("Set-Cookie"), /^__Host-bc_auth=/);
+assert.deepEqual(workspaceLookups, [teamId], "an unscoped coach sign-in resolves the team workspace once");
+
+const seasonLink = "/?seasonTeam=fixture-team&seasonId=2026";
+assert.equal((await signInRedirect("coach", seasonLink)).headers.get("Location"), seasonLink);
+assert.equal((await signInRedirect("player", "/")).headers.get("Location"), "/");
+assert.equal(workspaceLookups.length, 1, "preserve a selected season and avoid a staff lookup for players");
+
+seasonScope = 0;
+assert.equal((await signInRedirect("coach", "/")).headers.get("Location"), "/", "unscoped legacy workspaces keep the original destination");
+workspaceUnavailable = true;
+const fallbackLogin = await signInRedirect("coach", "/");
+assert.equal(fallbackLogin.headers.get("Location"), "/");
+assert.match(fallbackLogin.headers.get("Set-Cookie"), /^__Host-bc_auth=/, "a failed workspace lookup still completes sign-in");
 
 console.log("auth login workspace contract passed");

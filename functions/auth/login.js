@@ -9,6 +9,7 @@ import {
 } from "../_lib/auth.js";
 import { RequestBodyError } from "../_lib/request-body.js";
 import { getPrimaryTeamId } from "../_lib/team-context.js";
+import { readCurrentWorkspacePointer } from "../_lib/workspace-revisions.js";
 
 // ── Rate limit config ─────────────────────────────────────────────────────────
 const RATE_WINDOW_SECONDS = 15 * 60; // 15-minute window
@@ -26,6 +27,31 @@ function safeRedirectTarget(value) {
   const target = String(value || "/");
   if (!target.startsWith("/") || target.startsWith("//")) return "/";
   return target;
+}
+
+async function signedInRedirect(request, user, env) {
+  const loginUrl = new URL(request.url);
+  const target = safeRedirectTarget(loginUrl.searchParams.get("next"));
+  if (!["admin", "coach", "assistant_coach"].includes(user.role) || !/^\/(?:[?#]|$)/.test(target)) {
+    return target;
+  }
+  const destination = new URL(target, loginUrl.origin);
+  if (destination.searchParams.has("seasonTeam") || destination.searchParams.has("seasonId")) return target;
+
+  try {
+    const teamId = user.teamId || (user.d1 ? "" : await getPrimaryTeamId(env));
+    if (!teamId) return target;
+    const pointer = await readCurrentWorkspacePointer(env, teamId);
+    if (pointer?.storageScope !== "season-v1" || !pointer.seasonId) return target;
+    // Resolve the season before the browser loads the shell so a fresh staff
+    // sign-in opens the right storage namespace on the first navigation.
+    destination.searchParams.set("seasonTeam", teamId);
+    destination.searchParams.set("seasonId", pointer.seasonId);
+    return `${destination.pathname}${destination.search}${destination.hash}`;
+  } catch (_err) {
+    // The app can discover its season after sign-in if the lookup failed.
+    return target;
+  }
 }
 
 function getClientIp(request) {
@@ -153,11 +179,10 @@ export async function onRequestPost(context) {
     );
   }
 
-  const url = new URL(request.url);
   return new Response(null, {
     status: 302,
     headers: {
-      "Location": safeRedirectTarget(url.searchParams.get("next")),
+      "Location": await signedInRedirect(request, user, env),
       "Set-Cookie": cookie,
       "Cache-Control": "no-store",
     },
