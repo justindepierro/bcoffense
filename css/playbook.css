@@ -4422,8 +4422,7 @@ body.shell-tablet #playbook .pb-card-actions {
   .pb-editor-section-body.collapsed {
     display: none;
   }
-  /* Phone footer: Save leads at full width, quick-create pairs share rows,
-     Delete drops to its own full-width row away from Save. */
+  /* Phone footer keeps related actions together on touch-sized rows. */
   .pb-editor-actions {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -4441,7 +4440,6 @@ body.shell-tablet #playbook .pb-card-actions {
   }
   .pb-editor-actions > [data-action="deletePlayFromEditor"] {
     grid-column: 1 / -1;
-    order: 10;
   }
   .pb-editor-actions .pb-editor-action-prefix {
     display: none;
@@ -4451,6 +4449,31 @@ body.shell-tablet #playbook .pb-card-actions {
     height: 22px;
     min-width: 22px;
     margin: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  body.is-phone-screen #pbFilterDrawer select,
+  body.is-phone-screen #playEditorOverlay .pb-editor-field select,
+  body.is-phone-screen #playEditorOverlay .team-package-slot select {
+    height: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+
+  body.is-phone-screen #playEditorOverlay .pb-editor-nav {
+    width: var(--tap-min);
+    min-width: var(--tap-min);
+    height: var(--tap-min);
+  }
+
+  body.is-phone-screen #playEditorOverlay .pb-personnel-variant-choice,
+  body.is-phone-screen #playEditorOverlay .pb-resp-toggle {
+    min-height: var(--tap-min);
+  }
+
+  body.is-phone-screen #playEditorOverlay .pb-editor-actions > [data-action="savePlayEditor"],
+  body.is-phone-screen #playEditorOverlay .pb-editor-actions > [data-action="deletePlayFromEditor"] {
+    grid-column: auto;
   }
 }
 
@@ -7253,6 +7276,14 @@ body.shell-tablet #playbook .pb-card-actions {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-xs);
+  width: 100%;
+  padding-left: 0;
+  padding-right: 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-border-light);
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
 }
 
 .pb-resp-toggle:hover {
@@ -7436,11 +7467,10 @@ body.shell-tablet #playbook .pb-card-actions {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  /* Keep the staff action row clear of the fixed Quick Tools launcher, which
-     sits at the bottom-right edge and would otherwise cover Edit. */
+  /* Reserve room for both fixed Quick Tools buttons without clipping labels. */
   .pb-card-actions--staff {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    margin-right: 50px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-right: calc(2 * var(--tap-min) + var(--space-xs));
   }
 
   .pb-card-actions--staff .pb-card-action {

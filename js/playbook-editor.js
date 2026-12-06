@@ -611,12 +611,12 @@ function _buildPlayEditorResponsibilitiesSection(play) {
 
   return `
     <div class="pb-editor-section">
-      <div class="pb-editor-section-title pb-resp-toggle"
+      <button type="button" class="pb-editor-section-title pb-resp-toggle"
            data-action="toggleCollapsiblePanel"
            aria-expanded="${startOpen ? "true" : "false"}"
            title="Click to expand/collapse">
         Player Responsibilities <span class="toggle-icon">${startOpen ? "▼" : "▶"}</span>
-      </div>
+      </button>
       <div class="pb-resp-body${startOpen ? "" : " collapsed"}">
         <div class="pb-resp-tools">
           <p class="pb-editor-lineup-hint">Fill in each player's assignment — used when printing Player Wristbands.</p>
