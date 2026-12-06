@@ -14,6 +14,7 @@ let promptAction = () => "New";
 let renders = 0;
 const dropdown = { value: "Existing", innerHTML: "" };
 const context = vm.createContext({
+  window: { addEventListener() {} },
   STORAGE_KEYS: { PLAY_COLLECTIONS: "collections", SORT_PRESETS: "presets" },
   storageManager: {
     get(key, fallback, options) {
@@ -117,6 +118,7 @@ let periodPicker = () => 0;
 let sheetSave = true;
 let sheetPending = false;
 const transferContext = vm.createContext({
+  window: { addEventListener() {} },
   STORAGE_KEYS: { PLAY_COLLECTIONS: "collections" },
   storageManager: {
     get: () => structuredClone(data.collections),
