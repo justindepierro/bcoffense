@@ -79,9 +79,8 @@ test("legacy hydration stays local and a Game Plan edit enters team sync", async
       publishes.push(request.postDataJSON());
       return route.fulfill({ status: 503, json: { error: "Fixture keeps the local journal pending for inspection." } });
     }
-    if (request.headers()["if-none-match"] === headHeaders.ETag) {
-      return route.fulfill({ status: 304, headers: headHeaders });
-    }
+    // Return the full head on both browsers. WebKit cannot intercept a 304
+    // in this fixture, and the test exercises local hydration and journal entry.
     return route.fulfill({ headers: headHeaders, json: {
       ok: true,
       revision,

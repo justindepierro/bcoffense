@@ -1,7 +1,7 @@
 // Shared journal access for the app and the inactive pre-shell admission prototype.
 (function () {
   if (window.workspaceRecoveryLedger) {
-    if (window.workspaceRecoveryLedger.protocolVersion !== 2 ||
+    if (window.workspaceRecoveryLedger.protocolVersion !== 3 ||
         !window.workspaceRecoveryLedger.config ||
         typeof window.workspaceRecoveryLedger.open !== "function" ||
         typeof window.workspaceRecoveryLedger.recoveryPrefixes !== "function" ||
@@ -14,9 +14,13 @@
 
   const config = Object.freeze({
     dbName: window.workspaceScope?.databaseName("bcoffense-workspace-sync-ledger") || "bcoffense-workspace-sync-ledger",
-    dbVersion: 1,
+    // The coach announcement is now authoritative here. Older app clients
+    // must fail closed rather than publish a stale Local Storage value and
+    // acknowledge the new journal entry.
+    dbVersion: 2,
     pendingStore: "pendingWorkspaceSync",
     metadataStore: "metadata",
+    legacyAnnouncementKey: "workspace-announcement-legacy-v1",
     transitionPrefix: "season-transition-v1:",
     importPrefix: "season-playbook-import-v1:",
     videoCopyPrefix: "season-video-copy-v1:",
@@ -36,8 +40,9 @@
       return Promise.reject(error);
     }
     let settled = false;
+    let upgradeError;
     const pending = new Promise((resolve, reject) => {
-      request.onupgradeneeded = () => {
+      request.onupgradeneeded = (event) => {
         if (settled) {
           request.transaction.abort();
           return;
@@ -48,6 +53,24 @@
         }
         if (!db.objectStoreNames.contains(config.metadataStore)) {
           db.createObjectStore(config.metadataStore, { keyPath: "key" });
+        }
+        if (event.oldVersion < 2) {
+          try {
+            // A managed coach may replace the generic browser fields before
+            // editable staff return. Preserve the one pre-v2 ownership witness
+            // before any such restore, without interpreting compressed data.
+            const encodedAnnouncement = localStorage.getItem(window.workspaceScope?.key("motd") ?? "motd");
+            if (encodedAnnouncement === null) return;
+            const encodedSettings = localStorage.getItem(window.workspaceScope?.key("cloudSyncSettings") ?? "cloudSyncSettings");
+            request.transaction.objectStore(config.metadataStore).add({
+              key: config.legacyAnnouncementKey,
+              encodedAnnouncement,
+              encodedSettings,
+            });
+          } catch (error) {
+            upgradeError = error;
+            request.transaction.abort();
+          }
         }
       };
       request.onsuccess = () => {
@@ -75,7 +98,7 @@
         if (settled) return;
         settled = true;
         if (dbPromise === pending) dbPromise = null;
-        reject(request.error || new Error("Could not open the pending team-sync journal."));
+        reject(upgradeError || request.error || new Error("Could not open the pending team-sync journal."));
       };
     });
     dbPromise = pending;
@@ -113,6 +136,6 @@
 
   // Retained across document.open() so the pre-shell check and app share a connection.
   window.workspaceRecoveryLedger = Object.freeze({
-    protocolVersion: 2, config, open, recoveryPrefixes, isRecoveryKey, hasRecoveryRecords,
+    protocolVersion: 3, config, open, recoveryPrefixes, isRecoveryKey, hasRecoveryRecords,
   });
 })();

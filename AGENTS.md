@@ -482,6 +482,7 @@ window.renderSignalAvailabilityForPlay
 window.resolveSignalsForPlay
 window.saveCloudSyncSettings
 window.saveSignalDetails
+window.saveWorkspaceAnnouncement
 window.setWorkspaceSyncStatus
 window.runWorkspaceSyncJob
 window.startAuthoritativePlayerQuiz

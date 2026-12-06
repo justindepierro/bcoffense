@@ -22,6 +22,47 @@ async function enableBlockedEditorCaptureForTest(page) {
   });
 }
 
+async function routeAnnouncementWorkspace(page, { teamId, revision, role = "coach", managedCoach = false }) {
+  let publishRequests = 0;
+  await page.route("**/auth/me", (route) => route.fulfill({ headers: { "cache-control": "no-store" }, json: {
+    authenticated: true,
+    user: { teamId, d1UserId: managedCoach ? "read-only-coach" : "startup-coach", username: "coach@example.invalid", role, managedCoach },
+  } }));
+  await page.route("**/workspace/revision", (route) => {
+    if (route.request().method() === "PUT") {
+      publishRequests += 1;
+      return route.fulfill({ status: 503, json: { error: "Fixture workspace is temporarily unavailable for writes." } });
+    }
+    return route.fulfill({ json: {
+      ok: true,
+      revision,
+      seasonId: null,
+      workspace: {
+        app: "BCOffense",
+        version: 3,
+        playbook: JSON.stringify([{ id: "startup-play", play: "Power", formation: "Trips", type: "Run" }]),
+        teamName: JSON.stringify("Startup team"),
+        motd: JSON.stringify("Previously published notice"),
+      },
+    } });
+  });
+  return () => publishRequests;
+}
+
+async function readAnnouncementRecords(page, teamId) {
+  return page.evaluate(async (team) => {
+    const db = await workspaceRecoveryLedger.open();
+    const { metadataStore, pendingStore } = workspaceRecoveryLedger.config;
+    const tx = db.transaction([metadataStore, pendingStore], "readonly");
+    const authored = tx.objectStore(metadataStore).get(`workspace-announcement-v1:${team}`);
+    const pending = tx.objectStore(pendingStore).get(team);
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = () => resolve({ authored: authored.result ?? null, pending: pending.result ?? null });
+      tx.onabort = () => reject(tx.error || new Error("Could not read the announcement records."));
+    });
+  }, teamId);
+}
+
 test.describe("pending workspace sync ledger", () => {
   test.skip(!E2E_LOCAL, "The device-only ledger regression requires the local app server.");
 
@@ -29,46 +70,25 @@ test.describe("pending workspace sync ledger", () => {
     const teamId = "startup-journal-team";
     const revision = "b".repeat(64);
     const motd = "Bring your wristband to Friday practice.";
-    let publishRequests = 0;
-    await page.route("**/auth/me", (route) => route.fulfill({ json: {
-      authenticated: true,
-      user: { teamId, d1UserId: "startup-coach", username: "coach@example.invalid", role: "coach" },
-    } }));
-    await page.route("**/workspace/revision", (route) => {
-      if (route.request().method() === "PUT") {
-        publishRequests += 1;
-        return route.fulfill({ status: 503, json: { error: "Fixture workspace is temporarily unavailable for writes." } });
-      }
-      return route.fulfill({ json: {
-        ok: true,
-        revision,
-        seasonId: null,
-        workspace: {
-          app: "BCOffense",
-          version: 3,
-          playbook: JSON.stringify([{ id: "startup-play", play: "Power", formation: "Trips", type: "Run" }]),
-          teamName: JSON.stringify("Startup team"),
-          motd: JSON.stringify("Previously published notice"),
-        },
-      } });
-    });
+    const publishRequests = await routeAnnouncementWorkspace(page, { teamId, revision });
     await page.addInitScript((coachMessage) => {
       document.addEventListener("DOMContentLoaded", () => {
         // A real UI action can arrive as soon as the cover is released. Time
         // the normal Settings save to that boundary without sleeping or
         // calling the journal API on behalf of the editor.
-        const observer = new MutationObserver(() => {
+        const observer = new MutationObserver(async () => {
           if (!document.body.classList.contains("app-ready")) return;
           observer.disconnect();
           if (sessionStorage.getItem("test-startup-coach-edit")) return;
           sessionStorage.setItem("test-startup-coach-edit", "1");
           const startup = window.appStartup.getState();
           const before = storageManager.get(STORAGE_KEYS.MOTD, "");
-          savePortalMotd(coachMessage);
+          const saved = await savePortalMotd(coachMessage);
           window.testStartupCoachEdit = {
             firstPaintReleased: startup.firstPaintReleased,
             postStartupStarted: startup.postStartupStarted,
             before,
+            saved,
             after: storageManager.get(STORAGE_KEYS.MOTD, ""),
           };
         });
@@ -81,19 +101,248 @@ test.describe("pending workspace sync ledger", () => {
       firstPaintReleased: true,
       postStartupStarted: false,
       before: "Previously published notice",
+      saved: true,
       after: motd,
     });
-    expect(publishRequests).toBe(0);
+    expect(publishRequests()).toBe(0);
 
-    const readIntent = () => page.evaluate((team) => storageManager.getPendingWorkspaceSyncLedger(team), teamId);
-    await expect.poll(readIntent).toMatchObject({ teamId, generation: 1, baseRevision: revision, keys: ["motd"] });
-    const intent = await readIntent();
-    expect(intent.intentId).toEqual(expect.any(String));
+    const records = await readAnnouncementRecords(page, teamId);
+    expect(records).toMatchObject({
+      authored: { key: `workspace-announcement-v1:${teamId}`, value: motd },
+      pending: { teamId, generation: 1, baseRevision: revision, keys: ["motd"] },
+    });
 
+    await page.evaluate(() => localStorage.removeItem(_localStorageKeyFor(STORAGE_KEYS.MOTD)));
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.waitForFunction(() => document.body.classList.contains("app-ready"));
     expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.MOTD, ""))).toBe(motd);
-    expect(await readIntent()).toMatchObject({ intentId: intent.intentId, generation: 1, keys: ["motd"] });
+    expect(await readAnnouncementRecords(page, teamId)).toMatchObject({
+      authored: { value: motd }, pending: { intentId: records.pending.intentId, generation: 1, keys: ["motd"] },
+    });
+  });
+
+  test("an aborted announcement transaction keeps the Settings edit for its author and one committed retry", async ({ page }) => {
+    const teamId = "atomic-announcement-team";
+    const revision = "a".repeat(64);
+    const previous = "Watch the walkthrough before practice.";
+    const edited = "Practice moves to the gym today.";
+    await routeAnnouncementWorkspace(page, { teamId, revision, role: "admin" });
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+    await dismissFirstUse(page);
+    await page.evaluate(() => {
+      showUpload();
+      setTeamSettingsSurface("portal");
+    });
+    const input = page.locator("#portalMotdInput");
+    await expect(input).toHaveValue("Previously published notice");
+    expect(await page.evaluate((message) => savePortalMotd(message), previous)).toBe(true);
+    const before = await readAnnouncementRecords(page, teamId);
+    expect(before).toMatchObject({ authored: { value: previous }, pending: { keys: expect.arrayContaining(["motd"]) } });
+    await page.evaluate(async (team) => {
+      const db = await workspaceRecoveryLedger.open();
+      const { metadataStore, pendingStore } = workspaceRecoveryLedger.config;
+      const transaction = db.transaction.bind(db);
+      window.testAnnouncementAbort = true;
+      window.testAnnouncementTransactions = [];
+      db.transaction = (stores, mode, options) => {
+        const tx = transaction(stores, mode, options);
+        if (mode !== "readwrite" || !tx.objectStoreNames.contains(metadataStore) || !tx.objectStoreNames.contains(pendingStore)) return tx;
+        const objectStore = tx.objectStore.bind(tx);
+        const writes = new Set();
+        tx.objectStore = (name) => {
+          const store = objectStore(name);
+          const put = store.put.bind(store);
+          store.put = (...args) => {
+            const request = put(...args);
+            const [value] = args;
+            if ((name === metadataStore && value?.key === `workspace-announcement-v1:${team}`) ||
+                (name === pendingStore && value?.teamId === team && value?.keys?.includes("motd"))) {
+              request.addEventListener("success", () => {
+                writes.add(name);
+                if (writes.size === 2 && window.testAnnouncementAbort) tx.abort();
+              });
+            }
+            return request;
+          };
+          return store;
+        };
+        tx.addEventListener("abort", () => window.testAnnouncementTransactions.push({ result: "aborted", writes: writes.size }));
+        tx.addEventListener("complete", () => window.testAnnouncementTransactions.push({ result: "committed", writes: writes.size }));
+        return tx;
+      };
+      const save = window.savePortalMotd;
+      window.savePortalMotd = (value) => {
+        const pending = save(value);
+        window.testAnnouncementSave = pending.then((saved) => ({ saved, transactions: window.testAnnouncementTransactions.slice() }));
+        return pending;
+      };
+    }, teamId);
+
+    await input.fill(edited);
+    const readSave = () => page.evaluate(() => window.testAnnouncementSave);
+    expect(await readSave()).toEqual({ saved: false, transactions: [{ result: "aborted", writes: 2 }] });
+    expect(await readAnnouncementRecords(page, teamId)).toEqual(before);
+    expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.MOTD, ""))).toBe(previous);
+    await expect(input).toHaveValue(edited);
+    await expect(page.locator("#portalMotdSaveStatus")).toHaveText("Could not save the announcement.");
+
+    await page.evaluate(() => {
+      window.testAnnouncementOriginalAuth = window.getCurrentAuthUser;
+      window.getCurrentAuthUser = () => null;
+      window.dispatchEvent(new CustomEvent("bc-auth-context-changed"));
+      window.getCurrentAuthUser = () => ({
+        ...window.testAnnouncementOriginalAuth(),
+        d1UserId: "different-staff-account",
+        username: "other-coach@example.invalid",
+      });
+      window.dispatchEvent(new CustomEvent("bc-auth-context-changed"));
+    });
+    await expect(input).not.toHaveValue(edited);
+    await expect(page.locator("#portalMotdSaveRetry")).toBeHidden();
+    expect(await page.evaluate(() => hasUnsavedPortalMotd(true))).toBe(false);
+
+    await page.evaluate(() => {
+      window.getCurrentAuthUser = window.testAnnouncementOriginalAuth;
+      window.dispatchEvent(new CustomEvent("bc-auth-context-changed"));
+    });
+    await expect(input).toHaveValue(edited);
+    await expect(page.locator("#portalMotdSaveRetry")).toBeVisible();
+    expect(await readAnnouncementRecords(page, teamId)).toEqual(before);
+
+    await page.evaluate(() => { window.testAnnouncementAbort = false; });
+    await page.locator("#portalMotdSaveRetry").click();
+    expect(await readSave()).toEqual({ saved: true, transactions: [
+      { result: "aborted", writes: 2 }, { result: "committed", writes: 2 },
+    ] });
+    await expect(page.locator("#portalMotdSaveStatus")).toHaveText("Saved on this device.");
+    expect(await readAnnouncementRecords(page, teamId)).toMatchObject({
+      authored: { value: edited }, pending: { intentId: before.pending.intentId, generation: before.pending.generation + 1, keys: before.pending.keys },
+    });
+
+    await input.fill("");
+    expect((await readSave()).saved).toBe(true);
+    await page.evaluate((stale) => localStorage.setItem(_localStorageKeyFor(STORAGE_KEYS.MOTD), JSON.stringify(stale)), previous);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+    expect(await page.evaluate(async () => ({
+      motd: storageManager.get(STORAGE_KEYS.MOTD, "missing"),
+      exported: (await storageManager.getAllData({ requireReliableRead: true })).motd,
+    }))).toEqual({ motd: "", exported: JSON.stringify("") });
+    expect(await readAnnouncementRecords(page, teamId)).toMatchObject({
+      authored: { value: "" }, pending: { intentId: before.pending.intentId, generation: before.pending.generation + 2, keys: before.pending.keys },
+    });
+  });
+
+  test.describe("managed coach refresh of a v1 announcement", () => {
+    // Isolate the two account fixtures from the app shell's service worker.
+    test.use({ serviceWorkers: "block" });
+
+    for (const hasPending of [true, false]) {
+      const title = hasPending
+        ? "preserves the pending announcement for normal staff"
+        : "keeps the published announcement when no intent exists";
+      test(title, async ({ page }) => {
+        const teamId = "legacy-announcement-team";
+        const revision = "a".repeat(64);
+        const legacy = "Unpublished v1 announcement.";
+        const pending = hasPending
+          ? { teamId, v: 1, generation: 4, intentId: "e".repeat(32), baseRevision: revision, keys: ["motd"] }
+          : null;
+        await page.goto("/offline.html");
+        await page.evaluate(async ({ team, revision, legacy, pending }) => {
+          localStorage.setItem("cloudSyncSettings", JSON.stringify({ workspaceTeamId: team, lastWorkspaceRevision: revision }));
+          localStorage.setItem("motd", JSON.stringify(legacy));
+          const db = await new Promise((resolve, reject) => {
+            const request = indexedDB.open("bcoffense-workspace-sync-ledger", 1);
+            request.onupgradeneeded = () => {
+              request.result.createObjectStore("pendingWorkspaceSync", { keyPath: "teamId" });
+              request.result.createObjectStore("metadata", { keyPath: "key" });
+            };
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          if (pending) await new Promise((resolve, reject) => {
+            const tx = db.transaction("pendingWorkspaceSync", "readwrite");
+            tx.objectStore("pendingWorkspaceSync").put(pending);
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+          });
+          db.close();
+        }, { team: teamId, revision, legacy, pending });
+
+        await routeAnnouncementWorkspace(page, { teamId, revision, managedCoach: true });
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+        expect(await page.evaluate(() => ({ readOnly: !canEditUser(), motd: storageManager.get(STORAGE_KEYS.MOTD, "") })))
+          .toEqual({ readOnly: true, motd: "Previously published notice" });
+        const migration = await page.evaluate(async () => {
+          const db = await workspaceRecoveryLedger.open();
+          const request = db.transaction("metadata", "readonly").objectStore("metadata").get("workspace-announcement-legacy-v1");
+          const evidence = await new Promise((resolve, reject) => {
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          return {
+            value: JSON.parse(_lzsDecompress(evidence.encodedAnnouncement)),
+            team: JSON.parse(_lzsDecompress(evidence.encodedSettings)).workspaceTeamId,
+          };
+        });
+        expect(migration).toEqual({ value: legacy, team: teamId });
+
+        const staff = await page.context().newPage();
+        try {
+          await routeAnnouncementWorkspace(staff, { teamId, revision, role: "admin" });
+          await staff.bringToFront();
+          await staff.goto("/", { waitUntil: "domcontentloaded" });
+          await staff.waitForFunction(() => document.body.classList.contains("app-ready") && getCurrentAuthUser()?.role === "admin");
+          expect(await staff.evaluate(() => storageManager.get(STORAGE_KEYS.MOTD, "")))
+            .toBe(hasPending ? legacy : "Previously published notice");
+          expect((await readAnnouncementRecords(staff, teamId)).pending).toEqual(pending);
+        } finally {
+          await staff.close();
+        }
+      });
+    }
+  });
+
+  test("portable import restores the announcement and a stale recovery selection preserves a later save", async ({ page }) => {
+    const teamId = "announcement-restore-team";
+    const imported = "Meet in the film room.";
+    const newer = "Meet on the field instead.";
+    await routeAnnouncementWorkspace(page, { teamId, revision: "a".repeat(64), role: "admin" });
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+    await dismissFirstUse(page);
+    const result = await page.evaluate(async ({ imported, newer }) => {
+      const backup = { version: 3, motd: JSON.stringify(imported) };
+      const file = new File([JSON.stringify(backup)], "announcement-backup.json", { type: "application/json" });
+      let importMessage = "";
+      showConfirm = async () => true;
+      showModal = async (message) => { importMessage = message; };
+      await importCompleteBackup({ target: { files: [file], value: file.name } });
+      const restored = storageManager.get(STORAGE_KEYS.MOTD, "");
+      const pendingAfterImport = await storageManager.getPendingWorkspaceSyncLedger(getCurrentAuthUser().teamId);
+      const expectedLocalWorkspace = await storageManager.captureRestoreBaseline(backup);
+      const saved = await savePortalMotd(newer);
+      const staleOutcome = await storageManager.restoreAllData(backup, {
+        confirmOverwrite: false,
+        expectedLocalWorkspace,
+        restoreOnlyKeys: [STORAGE_KEYS.MOTD],
+        assertRestoreContext() {},
+      }).then(() => "unexpected success", (error) => error.message);
+      const after = storageManager.get(STORAGE_KEYS.MOTD, "");
+      return { importMessage, restored, pendingAfterImport, expectedLocalWorkspace, saved, staleOutcome, after };
+    }, { imported, newer });
+
+    expect(result.importMessage).toContain("Backup restored successfully");
+    expect(result.restored).toBe(imported);
+    expect(result.pendingAfterImport).toBeNull();
+    expect(result.expectedLocalWorkspace).toEqual({ motd: JSON.stringify(imported) });
+    expect(result.saved).toBe(true);
+    expect(result.staleOutcome).toMatch(/announcement changed during recovery/i);
+    expect(result.after).toBe(newer);
+    expect(await readAnnouncementRecords(page, teamId)).toMatchObject({ authored: { value: newer }, pending: { generation: 1, keys: ["motd"] } });
   });
 
   test("startup preserves a coach save journaled by another tab during the workspace read", async ({ page }) => {
@@ -131,6 +380,7 @@ test.describe("pending workspace sync ledger", () => {
         await sibling.addScriptTag({ url: `/js/${name}` });
       }
       await sibling.evaluate(async ({ team, revision }) => {
+        window.getCurrentAuthUser = () => ({ teamId: team, role: "coach", username: "second-coach@example.invalid" });
         await workspaceTabCoordinator.startWorkspaceTabLease();
         if (!storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, { workspaceTeamId: team, lastWorkspaceRevision: revision })) {
           throw new Error("Fixture workspace revision could not be saved.");
@@ -155,12 +405,12 @@ test.describe("pending workspace sync ledger", () => {
       const intent = await sibling.evaluate(({ team, revision, message }) => workspaceTabCoordinator.withWorkspaceWriter(async () => {
         // This is another tab's persisted edit and sync intent. Leave the
         // starting tab's process-local dirty state and journal cache alone.
-        if (!storageManager.set(STORAGE_KEYS.MOTD, message)) throw new Error("Fixture edit could not be saved.");
         const now = new Date().toISOString();
-        return storageManager.mutatePendingWorkspaceSyncLedger(team, () => ({
+        const result = await storageManager.mutatePendingWorkspaceSyncLedger(team, () => ({
           v: 1, teamId: team, intentId: "c".repeat(32), baseRevision: revision,
           generation: 1, keys: [STORAGE_KEYS.MOTD], queuedAt: now, updatedAt: now,
-        }));
+        }), { announcement: message });
+        return result.intent;
       }), { team: teamId, revision: baseRevision, message: motd });
 
       workspaceResponse.resolve();
@@ -440,8 +690,9 @@ test.describe("pending workspace sync ledger", () => {
         });
         window.blockerDb.onversionchange = () => {};
         await new Promise((resolve, reject) => {
-          const tx = window.blockerDb.transaction("metadata", "readwrite");
+          const tx = window.blockerDb.transaction(["metadata", "pendingWorkspaceSync"], "readwrite");
           tx.objectStore("metadata").put({ key: "blocked-editor-evidence-v1:preserve" });
+          tx.objectStore("pendingWorkspaceSync").put({ teamId: "evidence-team", generation: 4, keys: ["savedScripts"] });
           tx.oncomplete = resolve;
           tx.onabort = () => reject(tx.error);
         });
@@ -455,10 +706,6 @@ test.describe("pending workspace sync ledger", () => {
       const first = await page.evaluate(async () => {
         const owner = { role: "coach", username: "owner", teamId: "evidence-team" };
         window.getCurrentAuthUser = () => owner;
-        window.originalLedgerOpen = indexedDB.open.bind(indexedDB);
-        indexedDB.open = (name, version) => window.originalLedgerOpen(
-          name, name === "bcoffense-workspace-sync-ledger" ? 2 : version,
-        );
         return _bootstrapCheckSeasonAdmission().then(
           () => "unexpected success", (error) => ({ code: error.code, message: error.message }),
         );
@@ -466,7 +713,6 @@ test.describe("pending workspace sync ledger", () => {
       expect(first.code).toBe("BC_WORKSPACE_SYNC_LEDGER_UNAVAILABLE");
       expect(first.message).toContain("blocked by another tab");
       await page.evaluate(() => {
-        indexedDB.open = window.originalLedgerOpen;
         window.retryAdmission = _bootstrapCheckSeasonAdmission().then(
           () => "unexpected success", (error) => error.code,
         );
@@ -481,13 +727,23 @@ test.describe("pending workspace sync ledger", () => {
           req.onsuccess = () => resolve(req.result);
           req.onerror = () => reject(req.error);
         });
-        return { result, version: db.version, retained };
+        return { result, version: db.version, retained, pending: await storageManager.getPendingWorkspaceSyncLedger("evidence-team") };
       });
       expect(retry).toEqual({
         result: "BC_STARTUP_RECOVERY_REQUIRED",
-        version: 1,
+        version: 2,
         retained: { key: "blocked-editor-evidence-v1:preserve" },
+        pending: { teamId: "evidence-team", generation: 4, keys: ["savedScripts"] },
       });
+      const oldClient = await blocker.evaluate(() => new Promise((resolve, reject) => {
+        const request = indexedDB.open("bcoffense-workspace-sync-ledger", 1);
+        request.onerror = () => resolve(request.error.name);
+        request.onsuccess = () => {
+          request.result.close();
+          reject(new Error("An old journal client can still open the upgraded database."));
+        };
+      }));
+      expect(oldClient).toBe("VersionError");
     } finally {
       await blocker.close();
     }

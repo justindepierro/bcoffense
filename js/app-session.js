@@ -668,7 +668,9 @@ window.addEventListener("beforeunload", (e) => {
   const callSheetPending = typeof hasUnsavedCallSheetWrites === "function" && hasUnsavedCallSheetWrites();
   const callSheetNoteDraft = typeof hasUnsavedCallSheetNoteDraft === "function" && hasUnsavedCallSheetNoteDraft();
   const callSheetTargetDraft = typeof hasUnsavedCallSheetTargetDraft === "function" && hasUnsavedCallSheetTargetDraft();
-  if (scriptDirty || wristbandDirty || workspaceSyncPending || callSheetPending || callSheetNoteDraft || callSheetTargetDraft || cleanupPending || blockedWorkspaceWrites) {
+  const announcementPending = typeof hasUnsavedPortalMotd === "function" && hasUnsavedPortalMotd();
+  if (scriptDirty || wristbandDirty || workspaceSyncPending || callSheetPending || callSheetNoteDraft ||
+      callSheetTargetDraft || announcementPending || cleanupPending || blockedWorkspaceWrites) {
     e.preventDefault();
     e.returnValue = "";
   }

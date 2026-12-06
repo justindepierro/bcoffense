@@ -610,7 +610,9 @@ test.describe("portable backup import", () => {
     });
     await page.waitForFunction(() => typeof window.resumeSnapshot === "function");
     const result = await page.evaluate(async () => {
-      storageManager.set(STORAGE_KEYS.TEAM_NAME, "Changed during snapshot");
+      // Isolate a data change so this case reaches the snapshot comparison.
+      // The separate sync-settings case exercises an earlier identity check.
+      storageManager.set(STORAGE_KEYS.TEAM_NAME, "Changed during snapshot", { skipCloudAutoPush: true });
       window.resumeSnapshot();
       await window.importPromise;
       return {

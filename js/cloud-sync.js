@@ -444,8 +444,8 @@
     }
   }
 
-  function getCloudSyncSettings() {
-    const stored = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+  function getCloudSyncSettings(options) {
+    const stored = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {}, options);
     const source = stored && typeof stored === "object" ? stored : {};
     const pendingWorkspaceSyncByTeam = normalizePendingWorkspaceSyncByTeam(
       source.pendingWorkspaceSyncByTeam,
@@ -654,23 +654,26 @@
     return normalizedTeamId ? pendingWorkspaceSyncLedgerMutationTails.get(normalizedTeamId) || null : null;
   }
 
-  function queuePendingWorkspaceSyncLedgerMutation(teamId, mutate) {
+  function queuePendingWorkspaceSyncLedgerMutation(teamId, mutate, options) {
     const normalizedTeamId = normalizeWorkspaceTeamId(teamId);
     if (!normalizedTeamId || typeof mutate !== "function") return Promise.resolve(null);
     const previous = getPendingWorkspaceSyncLedgerTail(normalizedTeamId) || Promise.resolve();
     const next = previous
       .catch(() => null)
       .then(() => ensurePendingWorkspaceSyncLedgerMigrated())
-      .then(() => storageManager.mutatePendingWorkspaceSyncLedger(normalizedTeamId, (current) => {
+      .then(() => storageManager.mutatePendingWorkspaceSyncLedger(normalizedTeamId, (current, details) => {
         const normalizedCurrent = validateStoredPendingWorkspaceSyncIntent(current, normalizedTeamId);
-        return mutate(normalizedCurrent);
-      }))
-      .then((intent) => {
+        return mutate(normalizedCurrent, details);
+      }, options))
+      .then((result) => {
         setPendingWorkspaceSyncLedgerError(normalizedTeamId, null);
-        return cachePendingWorkspaceSyncIntent(normalizedTeamId, intent);
+        if (!options) return cachePendingWorkspaceSyncIntent(normalizedTeamId, result);
+        const intent = cachePendingWorkspaceSyncIntent(normalizedTeamId, result.intent);
+        return { ...result, intent };
       })
       .catch((err) => {
-        setPendingWorkspaceSyncLedgerError(normalizedTeamId, err);
+        // An aborted atomic write did not leave a local edit without an intent.
+        if (!options) setPendingWorkspaceSyncLedgerError(normalizedTeamId, err);
         throw err;
       });
     pendingWorkspaceSyncLedgerMutationTails.set(normalizedTeamId, next);
@@ -737,6 +740,16 @@
     return intent;
   }
 
+  function preparePendingWorkspaceSyncEdit(context, key) {
+    const reviewAtQueueTime = isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict;
+    return (current, settings) => {
+      const intent = buildNextPendingWorkspaceSyncIntent(current, context.teamId, key, settings);
+      const needsReview = reviewAtQueueTime || pendingWorkspaceSyncUnjournaledErrors.has(context.teamId) ||
+        (isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict);
+      return intent && needsReview ? { ...intent, reviewRequired: true } : intent;
+    };
+  }
+
   // Start the transaction before the debounce begins. The timer remains the
   // same 2.5 seconds, but its eventual flush waits for this tiny IDB commit;
   // an iPad can therefore suspend a tab between a local save and its next
@@ -754,19 +767,10 @@
     if (!context || !isWorkspaceAuthContextCurrent(context) || !CLOUD_AUTO_PUSH_KEYS.has(normalizedKey)) return null;
 
     const settings = getCloudSyncSettings();
-    const reviewAtQueueTime = isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict;
-    const holdIfNeeded = (intent) => intent && (
-      reviewAtQueueTime || pendingWorkspaceSyncUnjournaledErrors.has(teamId) ||
-      (isCloudAutoPushContextActive(context) && cloudAutoPushSeasonConflict)
-    ) ? { ...intent, reviewRequired: true } : intent;
+    const buildEdit = preparePendingWorkspaceSyncEdit(context, normalizedKey);
     let optimistic = null;
     try {
-      optimistic = holdIfNeeded(buildNextPendingWorkspaceSyncIntent(
-        getCachedPendingWorkspaceSyncIntent(teamId),
-        teamId,
-        normalizedKey,
-        settings,
-      ));
+      optimistic = buildEdit(getCachedPendingWorkspaceSyncIntent(teamId), settings);
     } catch (err) {
       console.warn("Could not prepare an optimistic team-sync journal update:", err);
     }
@@ -797,7 +801,7 @@
       try {
         await queuePendingWorkspaceSyncLedgerMutation(teamId, (current) => {
           assertReady();
-          return holdIfNeeded(buildNextPendingWorkspaceSyncIntent(current, teamId, normalizedKey, settings));
+          return buildEdit(current, settings);
         });
         assertReady();
       } catch (err) {
@@ -1031,6 +1035,12 @@
       cloudAutoPushFirstQueuedAt = getPendingWorkspaceSyncQueuedAt(resumableIntent);
     }
     return resumableIntent;
+  }
+
+  async function hydrateWorkspaceAnnouncementForContext(context) {
+    assertWorkspaceAuthContext(context);
+    await storageManager.hydrateWorkspaceAnnouncement();
+    assertWorkspaceAuthContext(context);
   }
 
   async function schedulePendingWorkspaceSyncResume(user = null) {
@@ -1622,11 +1632,11 @@
     return getCurrentAuthUser()?.label || "";
   }
 
-  function userCanPushCloudBackup() {
-    const role = typeof getCurrentAuthUser === "function"
-      ? getCurrentAuthUser()?.role
-      : "";
-    return role === "admin" || role === "coach" || role === "assistant_coach";
+  function userCanPushCloudBackup(user = null) {
+    const currentUser = user || (typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null);
+    if (!["admin", "coach", "assistant_coach"].includes(currentUser?.role)) return false;
+    return currentUser.managedCoach !== true ||
+      (Array.isArray(currentUser.permissions) && currentUser.permissions.includes("feature:edit_workspace"));
   }
 
   function userCanOpenRecoveryTools() {
@@ -3421,7 +3431,7 @@
         // other writer has intervened. An older journal base only means this
         // device's own earlier publish advanced the head; that is not a
         // conflict and must not hold the coach's work.
-        const journalIntent = opts.pendingWorkspaceSyncIntent &&
+        const journalIntent = opts.pendingWorkspaceSyncIntent && !needsLocalRefresh &&
           localRevision && remoteBeforePush.revision === localRevision &&
           opts.pendingWorkspaceSyncIntent.baseRevision !== localRevision
           ? { ...opts.pendingWorkspaceSyncIntent, baseRevision: localRevision }
@@ -4457,7 +4467,7 @@
           // downloading must be published, never replaced.
           if (opts.skipIfLocalEdits === true) {
             if (hasLocalTeamEditInProgress()) return false;
-            if (authContext && authContext.user.managedCoach !== true) {
+            if (authContext && userCanPushCloudBackup(authContext.user)) {
               // Another tab can leave a durable edit after our startup read.
               await waitForPendingWorkspaceSyncLedger(authContext.teamId);
               assertRestoreContext();
@@ -4468,6 +4478,7 @@
           // workspace. Clear its old origin first so partial or rollback data can
           // never inherit the season of the workspace it replaced.
           restoreAttempted = true;
+          const settingsBeforeRestore = getCloudSyncSettings();
           saveCloudSyncSettingsObject({ workspaceSeasonOrigin: null });
           if (getCloudSyncSettings().workspaceSeasonOrigin) {
             throw new Error("This device could not protect its workspace season. No restore was attempted.");
@@ -4484,6 +4495,7 @@
               replaceMissingKeys: opts.replaceMissingKeys === false ? undefined : (restoreOnlyKeys || canonicalKeys),
               restoreOnlyKeys,
               expectedLocalWorkspace: opts.expectedLocalWorkspace,
+              protectPendingWorkspaceAnnouncement: opts.skipIfLocalEdits === true,
               assertRestoreContext,
             }))) {
               return false;
@@ -4532,7 +4544,15 @@
             await reloadAppFromStorage(targetTab ? { targetTab } : {});
             assertRestoreContext();
             if (!opts.localRollback && opts.replaceMissingKeys !== false && remote.revision) {
-              saveCloudSyncSettingsObject({ lastWorkspaceRevision: remote.revision, workspaceNeedsLocalRefresh: false });
+              // A view-only coach has the published workspace for study. The
+              // next editor still needs to reconcile the editable announcement.
+              const user = authContext?.user;
+              const needsEditableRefresh = user?.managedCoach === true && !userCanPushCloudBackup(user);
+              saveCloudSyncSettingsObject({
+                lastWorkspaceRevision: remote.revision,
+                workspaceNeedsLocalRefresh: needsEditableRefresh,
+                workspaceUnappliedKeys: needsEditableRefresh ? [] : null,
+              });
             }
             if (targetTab && typeof setWorkspaceSurface === "function") {
               setWorkspaceSurface("app", { initModules: false });
@@ -4563,6 +4583,22 @@
             }
             return true;
           } catch (error) {
+            if (!workspaceRestored && opts.skipIfLocalEdits === true &&
+                error?.code === "BC_WORKSPACE_ANNOUNCEMENT_PENDING") {
+              // The storage transaction rejected before any workspace field changed.
+              assertRestoreContext();
+              if (settingsBeforeRestore.workspaceSeasonOrigin) {
+                saveCloudSyncSettingsObject({
+                  workspaceSeasonOrigin: settingsBeforeRestore.workspaceSeasonOrigin,
+                  workspaceSeasonName: settingsBeforeRestore.workspaceSeasonName,
+                });
+              }
+              if (authContext) {
+                await waitForPendingWorkspaceSyncLedger(authContext.teamId);
+                assertRestoreContext();
+              }
+              return false;
+            }
             if (!workspaceRestored) throw error;
             console.error("Team workspace was restored but follow-up processing failed:", error);
             const failure = new Error(`The workspace was restored on this device, but follow-up processing failed: ${error.message}`);
@@ -4832,9 +4868,12 @@
     const context = getWorkspaceAuthContext();
     if (!context || !activateCloudAutoPushContext(context) || !canAutoPushCloudBackup()) return false;
 
+    return scheduleQueuedCloudAutoPush(key, context, persistPendingWorkspaceSyncIntent(key, context.user));
+  }
+
+  function scheduleQueuedCloudAutoPush(key, context, pendingIntent) {
     cloudAutoPushDirtyKeys.add(key);
     cloudAutoPushPending = true;
-    const pendingIntent = persistPendingWorkspaceSyncIntent(key, context.user);
     if (cloudAutoPushSeasonConflict) {
       if (!cloudAutoPushTimer) scheduleCloudAutoPushTimer(WORKSPACE_HOLD_RECHECK_MS, context);
       renderCloudSyncStatus();
@@ -4871,6 +4910,64 @@
     renderCloudSyncStatus();
 
     return true;
+  }
+
+  function readAnnouncementWriteSettings(context) {
+    assertWorkspaceAuthContext(context);
+    if (cloudAutoPushSuppress || window.appStartup?.shouldSuppressCloudAutoPush(STORAGE_KEYS.MOTD, "set")) {
+      throw new Error("Team announcement saving is paused while this workspace is loading or recovering.");
+    }
+    window.workspaceScope?.assertWritable();
+    const settings = getCloudSyncSettings({ throwOnError: true });
+    const scope = window.workspaceScope?.origin;
+    if ((settings.workspaceTeamId && settings.workspaceTeamId !== context.teamId) ||
+        (settings.workspaceSeasonOrigin && settings.workspaceSeasonOrigin.teamId !== context.teamId) ||
+        (scope && (scope.teamId !== context.teamId || !workspaceSeasonOriginsMatch(scope, settings.workspaceSeasonOrigin)))) {
+      throw new Error("The current team or season does not match this device's saved workspace.");
+    }
+    return settings;
+  }
+
+  // Announcement content and the matching publish generation commit together.
+  async function saveWorkspaceAnnouncement(value) {
+    if (typeof value !== "string") throw new TypeError("An announcement must be text.");
+    const context = getWorkspaceAuthContext();
+    if (!context || context.user.managedCoach === true || !canAutoPushCloudBackup()) {
+      throw new Error("A signed-in team workspace editor is required to save this announcement.");
+    }
+    window.workspaceTabCoordinator.assertWorkspaceMutationReady();
+    const { teamId } = context;
+    const { workspaceSeasonOrigin: originalOrigin } = readAnnouncementWriteSettings(context);
+    if (!activateCloudAutoPushContext(context)) throw workspaceAuthContextChangedError(context);
+    const buildEdit = preparePendingWorkspaceSyncEdit(context, STORAGE_KEYS.MOTD);
+    let committed = false;
+    try {
+      return await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
+        const assertCurrent = () => {
+          assertReady();
+          const settings = readAnnouncementWriteSettings(context);
+          if ((originalOrigin || settings.workspaceSeasonOrigin) &&
+              !workspaceSeasonOriginsMatch(originalOrigin, settings.workspaceSeasonOrigin)) {
+            throw new Error("The workspace season changed while saving the announcement.");
+          }
+          return settings;
+        };
+        const result = await queuePendingWorkspaceSyncLedgerMutation(teamId, (current, { changed }) => {
+          const settings = assertCurrent();
+          return changed ? buildEdit(current, settings) : current;
+        }, { announcement: value, assertReady: assertCurrent });
+        committed = result.changed;
+        const settings = assertCurrent();
+        if (committed) {
+          if (!settings.workspaceTeamId) saveCloudSyncSettingsObject({ workspaceTeamId: teamId });
+          scheduleQueuedCloudAutoPush(STORAGE_KEYS.MOTD, context, result.intent);
+        }
+        return { changed: committed };
+      });
+    } catch (error) {
+      if (committed) error.committed = true;
+      throw error;
+    }
   }
 
   // Used after a player-visible handoff (diagram, clip, quiz, or published
@@ -5425,9 +5522,10 @@
       const settings = cacheBelongsToAnotherTeam
         ? { ...storedSettings, lastWorkspaceRevision: "" }
         : storedSettings;
+      const needsLocalRefresh = settings.workspaceNeedsLocalRefresh && userCanPushCloudBackup(currentUser);
       let remote = await fetchCanonicalWorkspace({
         allowMissing: true,
-        ifNoneMatch: settings.workspaceNeedsLocalRefresh ? "" : (settings.lastWorkspaceRevision || ""),
+        ifNoneMatch: needsLocalRefresh ? "" : (settings.lastWorkspaceRevision || ""),
         authContext,
       });
       if (authContext) assertWorkspaceAuthContext(authContext);
@@ -5455,7 +5553,7 @@
       }
       if (!remote || remote.notModified || !remote.revision ||
           (remote.revision === settings.lastWorkspaceRevision && !seasonChanged &&
-            !settings.workspaceNeedsLocalRefresh &&
+            !needsLocalRefresh &&
             !(remote.seasonOrigin?.seasonId != null && !settings.workspaceSeasonOrigin))) return remote;
 
       // A browser with no recorded canonical head may be an older offline
@@ -5538,12 +5636,14 @@
     if (authContext) activateCloudAutoPushContext(authContext);
 
     // Rebuild a durable staff-write intent before the startup read decides
-    // whether this browser is safe to replace. Do not resume a managed coach:
-    // that role is intentionally canonical-read-only on a shared device.
-    const canResumePendingWorkspaceSync = currentUser.role !== "player" && currentUser.managedCoach !== true;
+    // whether this browser is safe to replace. A managed coach without
+    // workspace edit access follows the published copy and cannot drain it.
+    const canResumePendingWorkspaceSync = userCanPushCloudBackup(currentUser);
+    let announcementIntentAtHydration = null;
     if (canResumePendingWorkspaceSync) {
       try {
-        await hydratePendingWorkspaceSyncIntent(currentUser);
+        announcementIntentAtHydration = await hydratePendingWorkspaceSyncIntent(currentUser);
+        if (authContext) await hydrateWorkspaceAnnouncementForContext(authContext);
       } catch (ledgerError) {
         // Do not let an automatic startup pull replace local coach work when
         // this browser cannot first read its durable retry ledger. The local
@@ -5559,10 +5659,16 @@
       }
     }
     const resumePendingWorkspaceSync = async () => {
-      if (!canResumePendingWorkspaceSync || !getResumablePendingWorkspaceSyncIntent(currentUser, authContext)) {
-        return false;
-      }
+      if (!canResumePendingWorkspaceSync || !authContext) return false;
+      const intent = getResumablePendingWorkspaceSyncIntent(currentUser, authContext);
+      if (!intent) return false;
       try {
+        if (intent.keys.includes(STORAGE_KEYS.MOTD) &&
+            (intent.intentId !== announcementIntentAtHydration?.intentId ||
+             intent.generation !== announcementIntentAtHydration?.generation)) {
+          await hydrateWorkspaceAnnouncementForContext(authContext);
+          announcementIntentAtHydration = intent;
+        }
         return await schedulePendingWorkspaceSyncResume(currentUser);
       } catch (ledgerError) {
         if (authContext && isCloudAutoPushContextActive(authContext)) {
@@ -5626,12 +5732,9 @@
         return false;
       }
 
-      // Managed coaches are deliberately read-only. Their browser is a study
-      // surface, not an independent team workspace, so always hydrate it from
-      // the canonical published head at sign-in. This prevents a brand-new
-      // coach profile (or a browser that previously held player data) from
-      // opening an empty/local shell instead of the team's scripts and boards.
-      if (currentUser.role === "coach" && currentUser.managedCoach === true) {
+      // A managed coach without workspace edit access always opens the
+      // canonical published head so the study surface has current team data.
+      if (currentUser.managedCoach === true && !canResumePendingWorkspaceSync) {
         const restored = await restoreCloudBackup(remote, {
           auto: true,
           confirm: false,
@@ -6157,6 +6260,7 @@
   window.getLatestPublishActivity = getLatestPublishActivity;
   window.recordPublishActivity = recordPublishActivity;
   window.queueCloudAutoPush = queueCloudAutoPush;
+  window.saveWorkspaceAnnouncement = saveWorkspaceAnnouncement;
   window.requestImmediateTeamPublish = requestImmediateTeamPublish;
   window.flushCloudAutoPush = flushCloudAutoPush;
 })();

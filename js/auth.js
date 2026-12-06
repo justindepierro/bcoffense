@@ -1648,6 +1648,7 @@
       });
       return false;
     }
+    const announcementDraft = typeof hasUnsavedPortalMotd === "function" && hasUnsavedPortalMotd(true);
     currentAuthUser = null;
     announceAuthContextChange();
     if (typeof clearPlayPresentationResume === "function") {
@@ -1660,7 +1661,9 @@
     }
     applyRoleUi();
     showLoginOverlay("", {
-      statusMsg: "Signed out. Team data remains safely locked on this device until an authorized sign-in.",
+      statusMsg: announcementDraft
+        ? "Signed out. Sign back in with the same account to retry the unsaved announcement. Keep this tab open."
+        : "Signed out. Team data remains safely locked on this device until an authorized sign-in.",
       messageIsStatus: true,
     });
     return true;
@@ -1687,6 +1690,7 @@
         callSheetSaveFailed = true;
       }
     }
+    const announcementDraft = typeof hasUnsavedPortalMotd === "function" && hasUnsavedPortalMotd(true);
     currentAuthUser = null;
     announceAuthContextChange();
     clearStoredAuthUser();
@@ -1694,9 +1698,11 @@
       resetCloudSyncAutoPull();
     }
     applyRoleUi();
-    const statusMsg = callSheetSaveFailed
-      ? `${message} Call Sheet changes could not be saved and may be lost.`
-      : message;
+    const statusMsg = [
+      message,
+      callSheetSaveFailed ? "Call Sheet changes could not be saved and may be lost." : "",
+      announcementDraft ? "Sign back in with the same account to retry the unsaved announcement. Keep this tab open." : "",
+    ].filter(Boolean).join(" ");
     showLoginOverlay("", { statusMsg, messageIsStatus: true });
   }
 

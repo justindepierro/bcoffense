@@ -140,6 +140,10 @@ checklist records deployment and live verification separately.
   and a second tab's saved edit arriving during the workspace download.
 - [ ] Put authored records and pending sync intents in one local transaction.
   Move one artifact at a time and verify existing records before switching.
+  - [x] Pilot with the player announcement. The text and its sync intent commit
+    together. Tests cover transaction abort and retry, account changes,
+    reload, competing tabs, the journal upgrade, and an announcement changed
+    after a restore preview.
 - [ ] Give unnamed Scripts and Wristbands a local recovery checkpoint with
   explicit resume. Keep those checkpoints out of the Library and player release.
 - [x] Require verified workspace reads for portable exports. Report the actual
@@ -171,8 +175,8 @@ checklist records deployment and live verification separately.
 - [ ] Reuse the player release for coach-only changes. Apply each new player
   snapshot atomically, retain valid downloaded media, and discard late refreshes
   from older releases or accounts.
-- [ ] Acknowledge the commit before media readiness checks. Record alerts with
-  the publication and verify retries deliver one alert per intended update.
+- [ ] Acknowledge the commit before media readiness checks. Bind alerts to the
+  team and published release, and verify retries deliver one alert per update.
 - [ ] Preserve script-specific player fields such as rep counts. Pin verified
   quiz starts to the source season and keep media authorization tied to the
   active release while reducing the data each media request reads.
@@ -190,6 +194,9 @@ checklist records deployment and live verification separately.
 
 **Release checklist**
 
+- [ ] Verify that open editing tabs reload onto journal v2 and keep v2
+  compatibility in any rollback build after the announcement pilot ships.
+  An older client cannot reopen an upgraded journal.
 - [ ] Restore a green exact-commit gate. Diagnose the deployment mock timeout,
   tablet-matrix timeout, hydration retries, and standalone test contract drift
   found in the audit. Preserve the existing release checks.

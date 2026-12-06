@@ -562,19 +562,23 @@ test("an uncertain completed new-play save keeps its editor and draft visible", 
   await page.evaluate(() => {
     closePlayEditor();
     addNewPlay();
-    const coordinator = window.workspaceTabCoordinator;
-    const original = coordinator.trackWorkspaceWriter;
-    let outer = true;
-    coordinator.trackWorkspaceWriter = (operation) => {
-      if (!outer) return original(operation);
-      outer = false;
-      return original(operation).then(() => {
-        throw Object.assign(new Error("lost after save"), { code: "BC_TAB_LOCK_LOST" });
-      });
-    };
   });
   await page.locator("#pe-play").fill("Uncertain new call");
-  expect(await page.evaluate(() => savePlayEditor({ keepOpen: true }))).toBe(false);
+  expect(await page.evaluate(async () => {
+    const coordinator = window.workspaceTabCoordinator;
+    const original = coordinator.trackWorkspaceWriter;
+    coordinator.trackWorkspaceWriter = async (operation) => {
+      // Restore the normal writer before the editor reaches nested writes.
+      coordinator.trackWorkspaceWriter = original;
+      await original(operation);
+      throw Object.assign(new Error("lost after save"), { code: "BC_TAB_LOCK_LOST" });
+    };
+    try {
+      return await savePlayEditor({ keepOpen: true });
+    } finally {
+      coordinator.trackWorkspaceWriter = original;
+    }
+  })).toBe(false);
   await expect(page.locator("#playEditorOverlay")).toBeVisible();
   await expect(page.locator("#pe-play")).toHaveValue("Uncertain new call");
   await expect(page.locator(".toast-error")).toContainText("The save may have completed");
