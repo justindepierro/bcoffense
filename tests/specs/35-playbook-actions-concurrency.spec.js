@@ -13,6 +13,22 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test("desktop collections retain their nonblocking drawer behavior", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Requires the desktop shell.");
+  await page.locator("#pbFilterToggleBtn").click();
+  const trigger = page.locator("#pbCollectionsTrigger");
+  await trigger.click();
+  const panel = page.locator("#pbCollectionsPanel");
+  await expect(panel).toHaveClass(/open/);
+  await expect(panel).not.toHaveAttribute("inert", "");
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+  await page.keyboard.press("Escape");
+  await expect(panel).not.toHaveClass(/open/);
+  await expect(panel).toHaveAttribute("inert", "");
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+});
+
 test("restoring a playbook refreshes counts and available filters", async ({ page }) => {
   const result = await page.evaluate(async () => {
     const restored = [{ id: "restored", play: "Restored Play", type: "Pass", personnel: "11" }];

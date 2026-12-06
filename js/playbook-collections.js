@@ -460,13 +460,48 @@ function _addPlaysToCallSheet(playList) {
   return totalPlaced;
 }
 
+function _pbCollectionsFocusClose(panel) {
+  if (panel.dataset.layerOpen !== "true" || !panel.classList.contains("open") ||
+      getActiveLayerState()?.element !== panel || panel.contains(document.activeElement)) return;
+  const close = panel.querySelector(".pb-drawer-close");
+  if (close) focusLayerElement(close);
+}
+
+function _syncPbCollectionsLayer(panel, isOpen) {
+  const isPhone = document.body.classList.contains("is-phone-screen");
+  if (isOpen && isPhone && panel.dataset.layerOpen !== "true") {
+    openLayer(panel, {
+      id: "pb-collections-panel",
+      exclusive: false,
+      blocking: true,
+      scrollElement: panel.querySelector(".pb-drawer-body"),
+      initialFocus: panel.querySelector(".pb-drawer-close"),
+      returnFocus: document.getElementById("pbCollectionsTrigger"),
+      onEscape: () => toggleCollectionsPanel(),
+    });
+    requestAnimationFrame(() => _pbCollectionsFocusClose(panel));
+    // A just-closed shared prompt restores its old focus after 200ms.
+    setTimeout(() => _pbCollectionsFocusClose(panel), 240);
+  } else if ((!isOpen || !isPhone) && panel.dataset.layerOpen === "true") {
+    closeLayer("pb-collections-panel", { returnFocus: !isOpen });
+  }
+}
+
 function toggleCollectionsPanel() {
   const panel = document.getElementById("pbCollectionsPanel");
   if (!panel) return;
   const isOpen = panel.classList.toggle("open");
   panel.setAttribute("aria-hidden", isOpen ? "false" : "true");
+  panel.toggleAttribute("inert", !isOpen);
+  document.getElementById("pbCollectionsTrigger")?.setAttribute("aria-expanded", String(isOpen));
   if (isOpen) renderCollectionsPanel();
+  _syncPbCollectionsLayer(panel, isOpen);
 }
+
+window.addEventListener("bc:layoutchange", () => {
+  const panel = document.getElementById("pbCollectionsPanel");
+  if (panel?.classList.contains("open")) _syncPbCollectionsLayer(panel, true);
+});
 
 function updateCollectionsBadge() {
   const badge = document.getElementById("pbCollectionCount");

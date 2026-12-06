@@ -77,6 +77,7 @@ const UI_SURFACES = Object.freeze({
   obDetailPanel: { owner: "js/offensebuilder.js", pattern: "workspace-panel", scrollOwner: "workspace" },
   pageActionsSheet: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
   pbActionSheet: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
+  // Collections is a contextual drawer on desktop/tablet and a managed blocking layer on phones.
   pbCollectionsPanel: { owner: "index.html", pattern: "nonblocking-drawer", scrollOwner: "panel" },
   pbFilterDrawer: { owner: "index.html", pattern: "nonblocking-drawer", scrollOwner: "panel" },
   pbPrintPanel: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },

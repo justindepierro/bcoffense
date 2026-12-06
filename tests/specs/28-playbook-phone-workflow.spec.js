@@ -206,3 +206,85 @@ test("phone filter and print controls stay tappable above navigation", async ({ 
   await expect(page.locator("#quickTools")).toBeVisible();
   await assertNoHorizontalOverflow(page);
 });
+
+test("phone sort presets and collections remain usable inside filters", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  test.skip(!["webkit-iphone", "phone-narrow"].includes(testInfo.project.name), "Requires a phone project.");
+
+  await login(page, { role: "admin", username: "admin" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  await page.locator("#pbFilterToggleBtn").click();
+  const drawer = page.locator("#pbFilterDrawer");
+  await expectTouchSize(drawer.locator(".pb-sort-dir, .pb-sort-preset-row button"), 5);
+  await drawer.locator("#pbSortPrimary").selectOption("formation");
+  await drawer.locator("#pbSortPrimaryDir").click();
+  await drawer.locator('[data-action="pbSaveSortPreset"]').click();
+  let prompt = page.getByRole("dialog", { name: "Save Sort Preset" });
+  await expect(prompt).toBeVisible();
+  await prompt.locator("input").fill("Mobile sort");
+  await prompt.getByRole("button", { name: "OK" }).click();
+  await expect(drawer.locator("#pbSortPresetSelect")).toContainText("Mobile sort");
+  await drawer.locator("#pbSortPrimary").selectOption("type");
+  await drawer.locator('[data-action="pbLoadSortPreset"]').click();
+  await expect(drawer.locator("#pbSortPrimary")).toHaveValue("formation");
+  await expect(drawer.locator("#pbSortPrimaryDir")).toHaveAttribute("aria-label", /descending/i);
+
+  await drawer.locator('[data-action="savePlayCollection"]').click();
+  prompt = page.getByRole("dialog", { name: "Save Collection" });
+  await expect(prompt).toBeVisible();
+  await prompt.locator("input").fill("A very long mobile collection name for the playbook");
+  await prompt.getByRole("button", { name: "Save" }).click();
+  await drawer.locator('[data-action="toggleCollectionsPanel"]').click();
+  const collections = page.locator("#pbCollectionsPanel");
+  await expect(collections).toHaveClass(/open/);
+  await expect(collections).toHaveAttribute("data-layer-open", "true");
+  await expect(collections.locator(".pb-drawer-close")).toBeFocused();
+  await expectTouchSize(collections.locator(".pb-coll-btn"), 4);
+  expect(await collections.locator(".pb-drawer-body").evaluate((body) => body.scrollWidth <= body.clientWidth)).toBe(true);
+  await expect(collections.locator(".pb-coll-name")).toHaveText("A very long mobile collection name for the playbook");
+  expect(await collections.locator(".pb-coll-name").evaluate((name) =>
+    name.scrollHeight <= name.clientHeight && getComputedStyle(name).whiteSpace === "normal",
+  )).toBe(true);
+  await page.keyboard.press("Shift+Tab");
+  await expect(collections.getByRole("button", { name: /^Delete collection/ })).toBeFocused();
+  await collections.getByRole("button", { name: /^Load collection/ }).click();
+  await collections.getByRole("button", { name: /^Delete collection/ }).click();
+  const confirm = page.getByRole("dialog", { name: "Delete Collection" });
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(collections.locator(".pb-coll-card")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(collections).not.toHaveClass(/open/);
+  await expect(drawer.locator("#pbCollectionsTrigger")).toBeFocused();
+  await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
+  await drawer.locator("#pbCollectionsTrigger").click();
+  await collections.getByRole("button", { name: /^Delete collection/ }).click();
+  await confirm.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(collections.locator(".pb-collection-empty")).toBeVisible();
+  await collections.locator(".pb-drawer-close").click();
+  await drawer.locator(".pb-filter-drawer-close").click();
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+});
+
+test("phone collections reconcile their layer when the viewport changes", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  test.skip(testInfo.project.name !== "phone-narrow", "Requires the resizable narrow-phone project.");
+
+  await login(page, { role: "admin", username: "admin" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  await page.locator("#pbFilterToggleBtn").click();
+  await page.locator("#pbCollectionsTrigger").click();
+  const panel = page.locator("#pbCollectionsPanel");
+  await expect(panel).toHaveAttribute("data-layer-open", "true");
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(panel).toHaveAttribute("data-layer-open", "false");
+  await expect(panel).toHaveClass(/open/);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(panel).toHaveAttribute("data-layer-open", "true");
+  await page.keyboard.press("Escape");
+  await expect(panel).not.toHaveClass(/open/);
+  await page.locator("#pbFilterDrawer .pb-filter-drawer-close").click();
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+});
