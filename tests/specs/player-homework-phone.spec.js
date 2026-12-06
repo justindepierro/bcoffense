@@ -8,10 +8,12 @@ test("players open and submit private homework from their phone", async ({ page 
   let completed = false;
   let unavailable = false;
   let sessionStarts = 0;
+  let homeworkChecks = 0;
   await page.route("**/auth/me", (route) => route.fulfill({ json: {
     authenticated: true, user: { username: "player", role: "player", teamId: "team-e2e", label: "Player", d1UserId: "player-phone" },
   } }));
   await page.route("**/api/quiz-assignments", async (route) => {
+    homeworkChecks += 1;
     if (unavailable) {
       await route.fulfill({ status: 503, json: { ok: false } });
       return;
@@ -70,4 +72,10 @@ test("players open and submit private homework from their phone", async ({ page 
   await quizHomework.getByRole("button", { name: "Refresh homework" }).click();
   await expect(quizHomework).toContainText("Showing the last update.");
   await expect(quizHomework).toContainText(title);
+  await goToTab(page, "dashboard");
+  const checksBeforeRefresh = homeworkChecks;
+  await page.getByText("Practice details", { exact: true }).click();
+  await page.getByRole("button", { name: "Check for coach updates", exact: true }).click();
+  await expect.poll(() => homeworkChecks).toBeGreaterThan(checksBeforeRefresh);
+  await expect(page.getByRole("button", { name: "Homework Check unavailable" })).toBeVisible();
 });

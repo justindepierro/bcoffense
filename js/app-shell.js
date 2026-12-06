@@ -2834,6 +2834,7 @@ async function runPlayerTeamBootstrap(opts = {}) {
   const quiet = Boolean(opts.quiet);
   const startup = Boolean(opts.startup);
   const quietStartup = quiet && startup;
+  const checkHomework = !quiet && !startup;
   const stateOpts = quietStartup ? { render: false } : {};
   const result = {
     ok: false,
@@ -2982,16 +2983,16 @@ async function runPlayerTeamBootstrap(opts = {}) {
     const alertsCheck = typeof refreshNotificationStatus === "function"
       ? refreshNotificationStatus({ render: !quietStartup }).catch((err) => ({ error: err?.message || "Updates will retry later" }))
       : null;
-    if (!startup) _setPlayerBootstrapStep(result, "homework", "checking", "Checking assignments");
-    const homeworkCheck = !startup && typeof refreshQuizAssignments === "function"
+    if (checkHomework) _setPlayerBootstrapStep(result, "homework", "checking", "Checking assignments");
+    const homeworkCheck = checkHomework && typeof refreshQuizAssignments === "function"
       ? Promise.race([
         Promise.resolve(refreshQuizAssignments({ quiet: true })).catch(() => null),
         new Promise((resolve) => setTimeout(() => resolve(null), PLAYER_BOOTSTRAP_TIMEOUT_MS * 2)),
       ])
       : null;
     [result.notifications, result.homework] = await Promise.all([alertsCheck, homeworkCheck]);
-    _setPlayerBootstrapStep(result, "homework", startup ? "skipped" : result.homework ? "ready" : "warn",
-      startup ? "Loads on demand" : result.homework ? "Assignments checked" : "Could not check assignments");
+    _setPlayerBootstrapStep(result, "homework", !checkHomework ? "skipped" : result.homework ? "ready" : "warn",
+      !checkHomework ? "Loads on demand" : result.homework ? "Assignments checked" : "Could not check assignments");
     result.freshness.notifications = _getPlayerBootstrapNotificationFreshness(result.notifications);
     _setPlayerBootstrapStep(
       result,
@@ -3002,7 +3003,7 @@ async function runPlayerTeamBootstrap(opts = {}) {
 
     const dataOk = !result.data || result.data.ok;
     const shellOk = !result.app || result.app.status === "current" || result.app.status === "unsupported";
-    const messagesOk = startup || (result.homework && result.freshness.notifications.status === "ready");
+    const messagesOk = !checkHomework || (result.homework && result.freshness.notifications.status === "ready");
     result.status = dataOk && shellOk && messagesOk ? "ready" : "needs-retry";
     return _finishPlayerBootstrapState(result, { stateOpts });
   } catch (err) {
