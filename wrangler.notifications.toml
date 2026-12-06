@@ -31,7 +31,9 @@ queue = "bcoffense-notifications"
 
 [[queues.consumers]]
 queue = "bcoffense-notifications"
-max_batch_size = 10
+# Each claim and push outcome uses multiple D1 queries. Leave headroom
+# under the Free plan's 50 queries per invocation, including retry paths.
+max_batch_size = 6
 max_batch_timeout = 5
 max_retries = 8
 retry_delay = 60

@@ -426,6 +426,7 @@ let _discScopeSequence = 0;
 // should not be left in persistent browser storage after logout.
 const _discThreadCache = new Map();
 const _discLoadControllers = new WeakMap();
+const _discFocusRequests = new WeakMap();
 
 // A play thread can legitimately be open in the playbook, Game Plan, and the
 // swipe drawer at the same time.  Those surfaces used to share document-wide
@@ -508,7 +509,7 @@ function _discCountInScope(scopeRoot) {
 
 function _discCacheKey(playId) {
   const user = _discAuthUser();
-  return `${String(user?.username || user?.d1UserId || user?.label || "session")}::${String(playId || "")}`;
+  return JSON.stringify([user?.teamId, user?.d1UserId || user?.username, user?.role, playId]);
 }
 
 function _discInvalidateThreadCache(playId) {
@@ -561,7 +562,7 @@ function _discGetPlayerPosition() {
   return entry?.position ? String(entry.position).toUpperCase() : null;
 }
 
-async function renderDiscussionSection(play, container) {
+async function renderDiscussionSection(play, container, options = {}) {
   if (!play || !container) return;
 
   const playId = getPlayThreadId(play);
@@ -582,14 +583,17 @@ async function renderDiscussionSection(play, container) {
   container.appendChild(section);
 
   await _discEnsureUserId();
-  await _discLoadBody(playId, playSig, section.querySelector(".disc-body"));
+  return _discLoadBody(playId, playSig, section.querySelector(".disc-body"), options);
 }
 
-async function _discLoadBody(playId, playSig, bodyEl) {
+async function _discLoadBody(playId, playSig, bodyEl, options = {}) {
   if (!bodyEl) return;
   _discEnsureScope(bodyEl);
   bodyEl.dataset.discPlayId = String(playId);
   bodyEl.dataset.discPlaySig = String(playSig || "");
+  const targetPostId = String(options.postId || "");
+  if (targetPostId) _discFocusRequests.set(bodyEl, options);
+  else _discFocusRequests.delete(bodyEl);
 
   // A panel can be destroyed or reused while a request is still in flight.
   // Abort its older request so a slow response can never repaint the wrong play.
@@ -597,43 +601,57 @@ async function _discLoadBody(playId, playSig, bodyEl) {
   const controller = new AbortController();
   _discLoadControllers.set(bodyEl, controller);
   const cacheKey = _discCacheKey(playId);
-  const cached = _discThreadCache.get(cacheKey) || null;
+  // A focused response contains one branch and never replaces the paged feed.
+  const cached = targetPostId ? null : _discThreadCache.get(cacheKey) || null;
 
   if (cached?.data) {
     _discRenderBody(bodyEl, cached.data, playId, playSig);
-    _discApplyDeepLink(playId, bodyEl);
   } else {
     setInnerHTML(bodyEl, `<p class="disc-loading">Loading…</p>`);
   }
 
   try {
     const headers = cached?.etag ? { "If-None-Match": cached.etag } : {};
-    const res = await fetch(`/api/threads/${playId}`, { headers, signal: controller.signal });
+    const targetQuery = targetPostId ? `?post=${encodeURIComponent(targetPostId)}` : "";
+    const res = await fetch(`/api/threads/${playId}${targetQuery}`, { headers, signal: controller.signal });
     if (controller.signal.aborted || _discLoadControllers.get(bodyEl) !== controller || !bodyEl.isConnected) return;
-    if (res.status === 304 && cached?.data) {
-      _discApplyDeepLink(playId, bodyEl);
-      return;
-    }
+    if (res.status === 304 && cached?.data) return cached.data;
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
+    if (controller.signal.aborted || !bodyEl.isConnected || _discCacheKey(playId) !== cacheKey) return;
     if (!data.ok) throw new Error(data.error || "Failed to load");
 
-    _discThreadCache.set(cacheKey, {
-      data,
-      etag: res.headers.get("ETag") || "",
-      receivedAt: Date.now(),
-    });
+    if (!targetPostId) {
+      _discThreadCache.set(cacheKey, {
+        data,
+        etag: res.headers.get("ETag") || "",
+        receivedAt: Date.now(),
+      });
+    }
 
     const countEl = _discCountInScope(bodyEl);
     if (countEl && data.thread) countEl.textContent = String(data.thread.total);
 
-    _discRenderBody(bodyEl, data, playId, playSig);
-    _discApplyDeepLink(playId, bodyEl);
+    _discRenderBody(bodyEl, data, playId, playSig, targetPostId);
+    if (targetPostId) {
+      const post = _discPostInScope(bodyEl, targetPostId);
+      if (post) {
+        _discHighlightPost(post);
+        options.onOpen?.();
+      } else {
+        const status = bodyEl.querySelector(".disc-focused-status");
+        if (status) {
+          status.focus({ preventScroll: true });
+          scrollElementWithinPanel(status, { block: "nearest" });
+        }
+      }
+    }
+    return data;
   } catch (err) {
     if (err?.name === "AbortError" || controller.signal.aborted) return;
     // A cached thread is still useful if a quiet revalidation fails. Keep the
     // conversation readable instead of replacing it with a failure screen.
-    if (cached?.data) return;
+    if (cached?.data) return cached.data;
     setInnerHTML(
       bodyEl,
       `<p class="disc-error">Couldn't load discussion: ${escapeHtml(err.message)}</p>` +
@@ -642,7 +660,7 @@ async function _discLoadBody(playId, playSig, bodyEl) {
   }
 }
 
-function _discRenderBody(container, data, playId, playSig) {
+function _discRenderBody(container, data, playId, playSig, targetPostId = "") {
   const { thread, posts, hasMore } = data;
   _discEnsureScope(container);
   const isPresentationDrawer = container.id === "ppDiscDrawerBody";
@@ -660,11 +678,19 @@ function _discRenderBody(container, data, playId, playSig) {
     `</div>`
     : "";
 
+  const fullDiscussion = targetPostId
+    ? `<button type="button" class="btn btn-xs disc-full-discussion" data-action="retryDiscussion" data-arg="full">Show full discussion</button>`
+    : "";
+  if (targetPostId && !posts.length) {
+    setInnerHTML(container, `<p class="disc-empty disc-focused-status" role="status" tabindex="-1">This message is no longer available.</p>${fullDiscussion}`);
+    return;
+  }
+
   const postsHtml = posts.length
     ? posts.map((p) => _discPostHtml(p, playId)).join("")
     : `<p class="disc-empty">No comments yet. Be the first!</p>`;
 
-  const filterBar = posts.length
+  const filterBar = posts.length && !targetPostId
     ? `<div class="disc-filter-bar" role="group" aria-label="Filter discussion">` +
     `<button class="disc-filter-btn active" data-action="setDiscFilter" data-arg="all::${escapeHtml(playId)}" aria-pressed="true">All</button>` +
     `<button class="disc-filter-btn" data-action="setDiscFilter" data-arg="comment::${escapeHtml(playId)}" aria-pressed="false">💬 Comments</button>` +
@@ -703,6 +729,7 @@ function _discRenderBody(container, data, playId, playSig) {
   setInnerHTML(
     container,
     modBanner +
+    fullDiscussion +
     filterBar +
     `<div class="disc-posts" data-disc-posts role="feed" aria-label="Discussion thread">${postsHtml}</div>` +
     loadMore +
@@ -1052,6 +1079,7 @@ function _discComposerHtml(playId, playSig, parentPostId = null) {
     `<option value="read">Read</option>` +
     `</select></div>`
     : "";
+  const audience = isStaff ? "" : `<p class="disc-position-ctx">Teammates and coaches can see approved messages on this play.</p>`;
 
   // Coach-only attachment buttons (hidden input + markup overlay trigger)
   const attachBtns = isStaff
@@ -1080,6 +1108,7 @@ function _discComposerHtml(playId, playSig, parentPostId = null) {
     rootComposerMode +
     typeSelect +
     questionCategory +
+    audience +
     `<textarea class="disc-textarea"` +
     ` placeholder="${escapeHtml(placeholder)}" rows="2" maxlength="2000" aria-label="${escapeHtml(placeholder)}"></textarea>` +
     `<div class="disc-composer-actions">` +
@@ -1569,9 +1598,11 @@ async function submitDiscReply(arg, el) {
 
 async function loadMoreDiscReplies(arg, el) {
   const btn = (el instanceof Element) ? el : (arg instanceof Element ? arg : null);
+  const scopeRoot = _discResolveScope(btn);
+  const playId = scopeRoot?.dataset?.discPlayId;
   const rootPostId = btn?.dataset?.arg || String(arg || "");
   const cursor = btn?.dataset?.cursor || "";
-  if (!rootPostId) return;
+  if (!btn || !playId || !rootPostId) return;
 
   btn.disabled = true;
   btn.textContent = "Loading…";
@@ -1579,16 +1610,12 @@ async function loadMoreDiscReplies(arg, el) {
   try {
     const params = new URLSearchParams({ parentId: rootPostId });
     if (cursor) params.set("cursor", cursor);
-    const res = await fetch(`/api/threads/_/replies?${params}`);
+    const res = await fetch(`/api/threads/${playId}/replies?${params}`);
     const data = await res.json();
     if (!data.ok) throw new Error(data.error);
 
-    const scopeRoot = _discResolveScope(btn);
     const repliesEl = _discRepliesInScope(scopeRoot, rootPostId);
     if (repliesEl && data.replies.length) {
-      // Find current play
-      const discSection = repliesEl.closest("[data-play-id]");
-      const playId = discSection?.dataset?.playId || _discLastPlayId || "";
       data.replies.forEach((r) => {
         const wrap = document.createElement("div");
         wrap.innerHTML = _discPostHtml(r, playId, true);
@@ -2003,13 +2030,20 @@ async function loadMoreDiscussion(arg, el) {
 
 /** Retry loading the discussion after an error. */
 function retryDiscussion(arg, el) {
-  const bodyEl = _discResolveScope(el, _discLastPlayId);
+  const trigger = el || (arg instanceof Element ? arg : null);
+  const bodyEl = _discResolveScope(trigger, _discLastPlayId);
   const playId = bodyEl?.dataset?.discPlayId || _discLastPlayId;
   const playSig = _discScopePlaySignature(bodyEl, _discLastPlaySig);
   if (!playId) return;
   if (bodyEl) {
     bodyEl.innerHTML = `<p class="disc-loading">Loading…</p>`;
-    _discLoadBody(playId, playSig, bodyEl);
+    const options = arg === "full" ? {} : _discFocusRequests.get(bodyEl);
+    _discLoadBody(playId, playSig, bodyEl, options).then(() => {
+      if (arg === "full" && document.activeElement === document.body) {
+        const focus = bodyEl.querySelector(".disc-filter-btn, .disc-textarea");
+        focus?.focus({ preventScroll: true });
+      }
+    });
   }
 }
 
@@ -2500,7 +2534,7 @@ function _ppCurrentPlay() {
  * Open (or refresh) the discussion drawer for the current presentation play.
  * Called by the 💬 button and by syncPresentationDiscussion() on navigation.
  */
-async function openPresentationDiscussion() {
+async function openPresentationDiscussion(options = {}) {
   const play = _ppCurrentPlay();
   const drawer = document.getElementById("ppDiscDrawer");
   const btn = document.getElementById("playPresentationDiscBtn");
@@ -2532,8 +2566,7 @@ async function openPresentationDiscussion() {
 
   // Re-use the same cache-aware, abortable load path as the workflow panel.
   if (body) {
-    await _discLoadBody(playId, playSig, body);
-    const data = _discThreadCache.get(_discCacheKey(playId))?.data || null;
+    const data = await _discLoadBody(playId, playSig, body, options);
     if (btn && data?.thread) {
       if (data.thread.total > 0) btn.dataset.count = data.thread.total;
       else delete btn.dataset.count;
@@ -2544,6 +2577,8 @@ async function openPresentationDiscussion() {
 function closePresentationDiscussion() {
   const drawer = document.getElementById("ppDiscDrawer");
   if (drawer) {
+    const body = document.getElementById("ppDiscDrawerBody");
+    if (body) _discLoadControllers.get(body)?.abort();
     drawer.hidden = true;
     drawer.setAttribute("aria-hidden", "true");
   }
@@ -2822,42 +2857,12 @@ async function discCopyQuestionLink(postId) {
 }
 
 // ── URL deep-link: ?disc={playId}&post={postId} ───────────────────────────────
-// When the app loads with these params, store them and highlight the target post
-// once the matching discussion renders.
-
-let _discDeepLinkPlayId = null;
-let _discDeepLinkPostId = null;
-
-// In-app notification routing uses the same scoped highlight contract as a
-// shared URL, without mutating browser history or leaking a stale target into
-// a later discussion surface.
-function setDiscussionDeepLink(playId, postId = "") {
-  _discDeepLinkPlayId = String(playId || "") || null;
-  _discDeepLinkPostId = String(postId || "") || null;
-}
-
-(function _discParseDeepLink() {
-  try {
-    const p = new URLSearchParams(window.location.search);
-    _discDeepLinkPlayId = p.get("disc") || null;
-    _discDeepLinkPostId = p.get("post") || null;
-  } catch (_) { /* benign: malformed query string */ }
-})();
-
-/**
- * Called after a discussion section renders — if deep-link params match the
- * current playId, scroll to and highlight the target post.
- */
-function _discApplyDeepLink(playId, bodyEl = null) {
-  if (!_discDeepLinkPlayId || _discDeepLinkPlayId !== playId || !_discDeepLinkPostId) return;
-  const targetEl = _discPostInScope(bodyEl || _discCurrentBodyForPlay(playId), _discDeepLinkPostId);
-  if (!targetEl) return;
+function _discHighlightPost(targetEl) {
   targetEl.classList.add("disc-post--highlighted");
+  targetEl.tabIndex = -1;
+  targetEl.focus({ preventScroll: true });
   scrollElementWithinPanel(targetEl, { behavior: "smooth", block: "center" });
   setTimeout(() => targetEl.classList.remove("disc-post--highlighted"), 4000);
-  // Clear so we don't re-apply on subsequent renders
-  _discDeepLinkPlayId = null;
-  _discDeepLinkPostId = null;
 }
 
 // ── Wire file inputs whenever a composer is rendered ─────────────────────────
@@ -2868,7 +2873,9 @@ function _discApplyDeepLink(playId, bodyEl = null) {
  * Runs after DOMContentLoaded so the playbook is accessible.
  */
 document.addEventListener("DOMContentLoaded", () => {
-  if (!_discDeepLinkPlayId) return;
+  const params = new URLSearchParams(window.location.search);
+  const playId = params.get("disc");
+  if (!playId) return;
   // Poll briefly until plays array is populated (async playbook load)
   let attempts = 0;
   const interval = setInterval(() => {
@@ -2877,12 +2884,8 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     clearInterval(interval);
-    const idx = plays.findIndex(
-      (p) => getPlayThreadId(p) === _discDeepLinkPlayId
-    );
-    if (idx === -1) return; // play not found — deep link post highlight will still work if panel opens
-    if (typeof openPlayWorkflowPanel === "function") {
-      openPlayWorkflowPanel(idx);
+    if (typeof openDiscussionForPlayId === "function") {
+      openDiscussionForPlayId(playId, { postId: params.get("post") });
     }
   }, 250);
 });

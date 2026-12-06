@@ -1432,6 +1432,10 @@
 }
 
 /* ── Player monitoring notice ───────────────────────────────────────────────── */
+.disc-full-discussion {
+  align-self: flex-start;
+  margin-block-end: var(--space-xs);
+}
 .disc-monitoring-notice {
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);

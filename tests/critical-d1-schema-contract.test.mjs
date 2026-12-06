@@ -42,8 +42,35 @@ const migrations = (await readdir(migrationsDir))
   .sort();
 const db = new DatabaseSync(":memory:");
 for (const migration of migrations) {
+  if (migration.startsWith("0048_")) {
+    db.exec(`
+      INSERT INTO teams (id, name) VALUES ('existing-team', 'Existing team');
+      INSERT INTO users (id, email, display_name, role, team_id)
+      VALUES ('existing-player', 'existing@example.test', 'Existing player', 'player', 'existing-team');
+      INSERT INTO quiz_assignments (id, team_id, title, items_json)
+      VALUES ('existing-homework', 'existing-team', 'Existing homework', '[]');
+      INSERT INTO quiz_assignment_recipients (assignment_id, user_id)
+      VALUES ('existing-homework', 'existing-player');
+      INSERT INTO notification_outbox_events (event_key, team_id, delivery_kind, homework_assignment_id)
+      VALUES ('existing-event', 'existing-team', 'quiz_homework', 'existing-homework');
+      INSERT INTO notification_outbox (
+        id, event_key, team_id, recipient_user_id, delivery_kind, notification_type, title,
+        homework_assignment_id, homework_delivery_event_type, state, attempt_count, available_at
+      ) VALUES ('existing-delivery', 'existing-event', 'existing-team', 'existing-player',
+        'quiz_homework', 'quiz_homework', 'Existing notification', 'existing-homework', 'reminded', 'queued', 2, 120);
+      UPDATE notifications SET read_at = 121 WHERE id = 'existing-delivery';
+    `);
+  }
   db.exec(await readFile(path.join(migrationsDir, migration), "utf8"));
 }
+
+const oldDelivery = db.prepare("SELECT event_key, state, attempt_count, available_at FROM notification_outbox WHERE id = 'existing-delivery'").get();
+assert.deepEqual({ ...oldDelivery }, { event_key: "existing-event", state: "queued", attempt_count: 2, available_at: 120 });
+assert.equal(db.prepare("SELECT read_at FROM notifications WHERE id = 'existing-delivery'").get().read_at, 121);
+assert.equal(db.prepare("SELECT COUNT(*) AS receipts FROM quiz_assignment_delivery_events WHERE notification_outbox_id = 'existing-delivery'").get().receipts, 1);
+assert.equal(db.prepare("SELECT notification_count FROM quiz_assignment_recipients WHERE assignment_id = 'existing-homework'").get().notification_count, 2);
+assert.equal(db.prepare("SELECT homework_assignment_id FROM notification_outbox_events WHERE event_key = 'existing-event'").get().homework_assignment_id, "existing-homework");
+assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 
 const localRows = criticalSchemaProbeStatements().flatMap((statement) => db.prepare(statement).all());
 const freshSchemaResult = verifyCriticalSchemaRows(localRows);

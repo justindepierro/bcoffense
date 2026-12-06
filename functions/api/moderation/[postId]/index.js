@@ -11,6 +11,7 @@
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../../_lib/auth.js";
 import { getTeamId, moderatePostAction } from "../../../_lib/d1-threads.js";
+import { publishDiscussionNotificationEvents } from "../../../_lib/discussion-notification-events.js";
 
 export async function onRequest(context) {
   const { request, env, params } = context;
@@ -50,6 +51,7 @@ export async function onRequest(context) {
   const result = await moderatePostAction(env.DB, teamId, postId, action, reason, moderatorId, { editedBody, muteDays });
 
   if (result.error) return authJson({ ok: false, error: result.error }, { status: 422 });
+  if (result.newStatus === "approved") await publishDiscussionNotificationEvents(context, postId);
   return withSecurityHeaders(authJson({ ok: true, newStatus: result.newStatus }));
 }
 

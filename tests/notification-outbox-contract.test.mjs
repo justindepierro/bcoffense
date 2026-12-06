@@ -20,6 +20,12 @@ import {
   retryNotificationOutboxDelivery,
 } from "../functions/_lib/notification-outbox.js";
 
+import { createPost, moderatePostAction, setQuestionState } from "../functions/_lib/d1-threads.js";
+import {
+  getPendingDiscussionNotificationEvents,
+  reconcileDiscussionNotificationEvent,
+} from "../functions/_lib/discussion-notification-events.js";
+
 const root = fileURLToPath(new URL("..", import.meta.url));
 const migrationsDir = path.join(root, "migrations");
 const NOW = 1_700_000_000;
@@ -585,6 +591,105 @@ assert.ok(
   db.calls.some((call) => call.sql.includes("json_each(?)")),
   "large fanout uses SQLite json_each over one bounded JSON parameter",
 );
+
+// Durable question-to-reply workflow. Exercise the real write and audience
+// helpers against all migrations, without touching any push provider.
+seedUser("question-player");
+seedUser("teammate-player");
+seedUser("discussion-admin", { role: "admin" });
+seedUser("eligible-coach", { role: "coach" });
+seedUser("restricted-coach", { role: "coach" });
+seedUser("disabled-coach", { role: "coach", status: "disabled" });
+seedUser("other-team-coach", { role: "coach", teamId: "team-b" });
+db.raw.prepare("INSERT INTO staff_access (user_id, team_id, permissions_json) VALUES (?, ?, ?)")
+  .run("eligible-coach", "team-a", '["feature:questions","feature:comments"]');
+db.raw.prepare("INSERT INTO staff_access (user_id, team_id, permissions_json) VALUES (?, ?, ?)")
+  .run("restricted-coach", "team-a", '["feature:comments"]');
+const threadId = "discussion-thread";
+const playId = "11::Trips::Swing";
+db.raw.prepare("INSERT INTO play_threads (id, team_id, play_id) VALUES (?, ?, ?)")
+  .run(threadId, "team-a", playId);
+
+const questionInput = {
+  threadId,
+  authorId: "question-player",
+  postType: "question",
+  body: "Which route should I take against quarters?",
+  clientPostId: crypto.randomUUID(),
+};
+db.raw.exec(`CREATE TRIGGER force_discussion_marker_failure
+  BEFORE INSERT ON discussion_notification_events BEGIN
+    SELECT RAISE(ABORT, 'forced marker failure');
+  END;`);
+await assert.rejects(createPost(db, questionInput), /forced marker failure/);
+assert.equal(
+  db.raw.prepare("SELECT COUNT(*) AS count FROM discussion_posts WHERE id = ?").get(questionInput.clientPostId).count,
+  0,
+  "the post rolls back if its durable notification marker cannot commit",
+);
+db.raw.exec("DROP TRIGGER force_discussion_marker_failure;");
+const questionResults = await Promise.all([createPost(db, questionInput), createPost(db, questionInput)]);
+const [question] = questionResults;
+assert.equal(questionResults.filter((result) => result._idempotent).length, 1, "concurrent retry recovers one committed question");
+const questionKey = `discussion:posted:${question.id}`;
+assert.deepEqual(await getPendingDiscussionNotificationEvents(db, { postId: question.id }), [questionKey]);
+const questionIds = await reconcileDiscussionNotificationEvent(db, questionKey);
+assert.equal(questionIds.length, 2, "only eligible active staff in the current team get the question");
+assert.deepEqual(
+  db.raw.prepare("SELECT recipient_user_id FROM notification_outbox WHERE event_key = ? ORDER BY recipient_user_id")
+    .all(questionKey).map((row) => row.recipient_user_id),
+  ["discussion-admin", "eligible-coach"],
+);
+const questionAlert = () => db.raw.prepare("SELECT title, body, deep_link FROM notifications WHERE id = ?").get(questionIds[0]);
+assert.equal(questionAlert().deep_link, `play:${encodeURIComponent(playId)}?post=${question.id}`);
+assert.doesNotMatch(JSON.stringify(questionAlert()), /quarters/);
+assert.deepEqual(await reconcileDiscussionNotificationEvent(db, questionKey), questionIds, "event replay reuses both recipient outbox IDs");
+
+const state = () => db.raw.prepare("SELECT question_state FROM discussion_posts WHERE id = ?").get(question.id).question_state;
+const clarification = await createPost(db, {
+  threadId,
+  authorId: "eligible-coach",
+  postType: "coach_clarification",
+  parentPostId: question.id,
+  body: "Which coverage look did you see?",
+});
+assert.equal(clarification.post_type, "coach_clarification");
+assert.equal(state(), "open", "clarifications leave a question waiting for an answer");
+const heldReply = await createPost(db, {
+  threadId,
+  authorId: "eligible-coach",
+  postType: "comment",
+  parentPostId: question.id,
+  body: "Use the outside route in zebra coverage.",
+  moderationOpts: { extraBlocked: [{ re: /zebra/, category: "profanity", severity: 2 }] },
+});
+assert.equal(heldReply.moderation_status, "pending_review");
+assert.equal(state(), "open", "a moderation-held reply does not answer the question");
+assert.deepEqual(await getPendingDiscussionNotificationEvents(db, { postId: heldReply.id }), []);
+const approval = await moderatePostAction(db, "team-a", heldReply.id, "edit_approve", null, "discussion-admin", {
+  editedBody: "Use the outside route in quarters coverage.",
+});
+assert.equal(approval.newStatus, "approved");
+assert.equal(state(), "answered", "approving a direct staff reply updates question state");
+const [replyKey] = await getPendingDiscussionNotificationEvents(db, { postId: heldReply.id });
+const [replyId] = await reconcileDiscussionNotificationEvent(db, replyKey);
+const replyAlert = db.raw.prepare("SELECT user_id, type, deep_link FROM notifications WHERE id = ?").get(replyId);
+assert.equal(replyAlert.user_id, "question-player");
+assert.equal(replyAlert.type, "coach_reply");
+assert.equal(replyAlert.deep_link, `play:${encodeURIComponent(playId)}?post=${heldReply.id}`, "reply alert points to the actual approved coach reply");
+db.raw.prepare("UPDATE users SET team_id = 'team-b' WHERE id = 'question-player'").run();
+assert.deepEqual(await claimNotificationOutboxDelivery(db, replyId), { state: "cancelled" }, "a reassigned player is ineligible before push");
+db.raw.prepare("UPDATE users SET team_id = 'team-a' WHERE id = 'question-player'").run();
+
+const coach = { role: "coach", d1UserId: "eligible-coach", managedCoach: true, permissions: ["feature:questions", "feature:comments"] };
+await setQuestionState(db, "team-a", question.id, "resolved", coach);
+await setQuestionState(db, "team-a", question.id, "resolved", coach);
+const resolvedKeys = await getPendingDiscussionNotificationEvents(db, { postId: question.id });
+assert.equal(resolvedKeys.length, 1, "repeated resolution posts one notification event");
+const [resolvedId] = await reconcileDiscussionNotificationEvent(db, resolvedKeys[0]);
+const claimedResolution = await claimNotificationOutboxDelivery(db, resolvedId);
+assert.equal(claimedResolution.state, "claimed", "a valid discussion delivery claims through the shared Worker path");
+assert.equal(claimedResolution.delivery.notification.type, "question_resolved");
 
 db.raw.close();
 console.log("notification outbox contract: atomic intents, opaque Queue payloads, leases, retries, and delivery revalidation verified");

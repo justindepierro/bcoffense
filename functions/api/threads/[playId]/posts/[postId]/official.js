@@ -8,7 +8,7 @@
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../../../../_lib/auth.js";
 import { setOfficialAnswer } from "../../../../../_lib/d1-threads.js";
-import { notifyOnOfficialAnswer } from "../../../../../_lib/d1-notifications.js";
+import { publishDiscussionNotificationEvents } from "../../../../../_lib/discussion-notification-events.js";
 
 export async function onRequestPost(context) {
   const { request, env, params } = context;
@@ -42,11 +42,7 @@ export async function onRequestPost(context) {
   const result = await setOfficialAnswer(env.DB, teamId, playId, postId, official, session);
   if (result.error) return authJson({ ok: false, error: result.error }, { status: 403 });
 
-  // Fire notifications when marking official (fire-and-forget)
-  if (official && result.questionId) {
-    const coachName = session.label || session.username;
-    notifyOnOfficialAnswer(env.DB, result.questionId, coachName, playId, env).catch(() => { });
-  }
+  if (official) await publishDiscussionNotificationEvents(context, postId);
 
   return withSecurityHeaders(authJson({ ok: true, official: result.official }));
 }

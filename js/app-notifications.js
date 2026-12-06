@@ -19,6 +19,7 @@ let _notifItems = [];
 let _notifFilter = "all";
 let _pushDeepLinkRoutingBound = false;
 let _pendingPushDeepLink = "";
+let _discussionRouteGeneration = 0;
 const _notifRecentBroadcasts = new Map();
 const NOTIF_POLL_INTERVAL_MS = 60_000; // 60 s
 const NOTIF_BROADCAST_DEDUPE_MS = 45_000;
@@ -322,6 +323,7 @@ const _NOTIF_ICONS = {
   player_reply: "↩️",
   coach_reply: "💬",
   question_resolved: "✅",
+  question_reopened: "↩️",
   official_answer: "✅",
   reply: "💬",
   visual_reply: "🖼️",
@@ -340,6 +342,7 @@ const _NOTIF_LABELS = {
   player_reply: "Player reply",
   coach_reply: "Coach reply",
   question_resolved: "Question resolved",
+  question_reopened: "Question reopened",
   official_answer: "Official answer",
   reply: "New reply",
   visual_reply: "Coach markup",
@@ -368,17 +371,12 @@ function _isPlayerNotificationUser() {
 // grouped so one busy save session cannot bury a player asking for help.
 const _NOTIF_CONVERSATION_TYPES = new Set([
   "player_comment", "player_question", "player_reply", "coach_reply",
-  "question_resolved", "official_answer", "reply", "visual_reply",
+  "question_resolved", "question_reopened", "official_answer", "reply", "visual_reply",
 ]);
 const _NOTIF_PRACTICE_TYPES = new Set([
   "team_update", "script_published", "new_quiz", "quiz_homework", "media_update", "team_announcement",
 ]);
 const _NOTIF_GROUPABLE_TYPES = new Set(["team_update", "script_published", "new_quiz", "media_update"]);
-const _NOTIF_STAFF_INBOX_TYPES = new Set(["player_comment", "player_question", "player_reply"]);
-
-function _notifNeedsStaffReply(item) {
-  return _isStaffNotificationUser() && _NOTIF_STAFF_INBOX_TYPES.has(item?.type);
-}
 
 function _notifBucket(item) {
   if (_isPlayerNotificationUser()) {
@@ -387,7 +385,6 @@ function _notifBucket(item) {
     if (item?.type === "script_published" || String(item?.deepLink || "").startsWith("script")) return "practice";
     return "updates";
   }
-  if (item?.inboxGroup) return "inbox";
   if (_NOTIF_CONVERSATION_TYPES.has(item?.type)) return "conversation";
   if (_NOTIF_PRACTICE_TYPES.has(item?.type)) return "practice";
   return "other";
@@ -397,10 +394,9 @@ function _notifGroupItems(items) {
   const grouped = [];
   const byKey = new Map();
   for (const item of items) {
-    const inbox = _notifNeedsStaffReply(item);
     const key = _NOTIF_GROUPABLE_TYPES.has(item?.type)
       ? `${item.type}|${item.deepLink || ""}`
-      : (inbox ? `coach-inbox|${item.deepLink || ""}` : "");
+      : "";
     const existing = key ? byKey.get(key) : null;
     if (existing) {
       existing.notificationIds.push(String(item.id));
@@ -408,14 +404,9 @@ function _notifGroupItems(items) {
       // A grouped card is unread until every underlying receipt is read.
       // That keeps a quiet older update from disappearing behind a newer read one.
       existing.read = Boolean(existing.read && item.read);
-      existing.inboxGroup = Boolean(existing.inboxGroup || inbox);
-      if (inbox) {
-        existing.title = `${existing.groupCount} player updates need review`;
-        existing.body = "Open this play conversation to respond or follow up.";
-      }
       continue;
     }
-    const next = { ...item, notificationIds: [String(item.id)], groupCount: 1, inboxGroup: inbox };
+    const next = { ...item, notificationIds: [String(item.id)], groupCount: 1 };
     grouped.push(next);
     if (key) byKey.set(key, next);
   }
@@ -434,13 +425,28 @@ function _syncNotifDrawerRoleLabels() {
   const player = _isPlayerNotificationUser();
   const labels = player
     ? [["inbox", "Questions", "questions"], ["conversation", "Quiz", "quiz"], ["practice", "Practice", "practice"]]
-    : [["inbox", "Coach inbox", "inbox"], ["conversation", "Messages", "conversation"], ["practice", "Practice", "practice"]];
+    : [["conversation", "Messages", "conversation"], ["practice", "Practice", "practice"]];
+  const questionFilter = document.querySelector('.notif-filter-btn[data-slot="inbox"]');
+  if (questionFilter) questionFilter.hidden = !player;
   labels.forEach(([slot, label, filter]) => {
     const button = document.querySelector(`.notif-filter-btn[data-slot="${slot}"]`);
     if (!button) return;
     button.textContent = label;
     button.dataset.arg = filter;
   });
+  const toolbar = document.querySelector("#notifDrawer .notif-filter-bar");
+  if (!toolbar) return;
+  let inbox = toolbar.querySelector('[data-action="openQuestionInbox"]');
+  if (!inbox) {
+    inbox = document.createElement("button");
+    inbox.type = "button";
+    inbox.className = "btn btn-xs notif-player-inbox-btn";
+    inbox.dataset.action = "openQuestionInbox";
+    inbox.dataset.arg = "needs_response";
+    inbox.textContent = "Player Inbox";
+    toolbar.appendChild(inbox);
+  }
+  inbox.hidden = typeof canAccessCoachInbox !== "function" || !canAccessCoachInbox();
 }
 
 function _notifDestination(item) {
@@ -460,14 +466,14 @@ function _notifSectionLabel(bucket) {
 function _renderNotificationList(listEl = document.getElementById("notifList")) {
   if (!listEl) return;
   const notifications = _notifGroupItems(_notifItems)
-    .filter((item) => _notifFilter === "all" || _notifBucket(item) === _notifFilter || (_notifFilter === "conversation" && _NOTIF_CONVERSATION_TYPES.has(item?.type)));
+    .filter((item) => _notifFilter === "all" || _notifBucket(item) === _notifFilter);
   if (!notifications.length) {
     const hasItems = _notifItems.length > 0;
     listEl.innerHTML = _notifStateHtml({
       icon: hasItems ? "🗂️" : "✅",
-      title: hasItems ? (_notifFilter === "inbox" ? "No coach follow-ups" : "Nothing in this view") : (_isPlayerNotificationUser() ? "No new practice updates" : "All caught up"),
+      title: hasItems ? "Nothing in this view" : (_isPlayerNotificationUser() ? "No new practice updates" : "All caught up"),
       body: hasItems
-        ? (_notifFilter === "inbox" ? "Player comments and questions that need attention will appear here." : "Try All to see every update.")
+        ? "Try All to see every update."
         : (_isPlayerNotificationUser()
           ? "When coach publishes a practice, replies to a question, or sends a quiz, it will land here."
           : "New messages and practice updates will show here when there is something to review."),
@@ -522,17 +528,14 @@ function _notifItemHtml(n) {
     ? ` data-action="openNotifDeepLink" data-arg="${escapeHtml(notificationIds.join(","))}::${escapeHtml(n.deepLink)}"`
     : "";
   const grouped = Number(n.groupCount || 1) > 1;
-  const inbox = Boolean(n.inboxGroup);
   const groupLabel = grouped
-    ? `<div class="notif-item-group">${inbox ? `${escapeHtml(String(n.groupCount))} player updates in this conversation` : `${escapeHtml(String(n.groupCount))} similar practice updates`}</div>`
+    ? `<div class="notif-item-group">${escapeHtml(String(n.groupCount))} similar practice updates</div>`
     : "";
-  const inboxLabel = inbox ? `<div class="notif-item-priority">Coach follow-up</div>` : "";
   return (
-    `<li class="notif-item${unreadCls}${typeCls}${grouped ? " notif-item--grouped" : ""}${inbox ? " notif-item--inbox" : ""}" id="notif-${escapeHtml(n.id)}"${link} role="button" tabindex="0">` +
+    `<li class="notif-item${unreadCls}${typeCls}${grouped ? " notif-item--grouped" : ""}" id="notif-${escapeHtml(n.id)}"${link} role="button" tabindex="0">` +
     `<div class="notif-item-icon" aria-hidden="true">${icon}</div>` +
     `<div class="notif-item-content">` +
     `<div class="notif-item-kicker">${escapeHtml(label)}${n.read ? "" : `<span>New</span>`}</div>` +
-    inboxLabel +
     `<div class="notif-item-title">${escapeHtml(n.title)}</div>` +
     (n.body ? `<div class="notif-item-body">${escapeHtml(n.body)}</div>` : "") +
     groupLabel +
@@ -546,23 +549,26 @@ function _notifItemHtml(n) {
 
 // ── Actions ───────────────────────────────────────────────────────────────────
 
+async function _markOpenedNotificationsRead(notifIds) {
+  if (!notifIds.length) return;
+  const results = await Promise.all(notifIds.map(async (id) => {
+    const response = await fetch(`/api/notifications/${encodeURIComponent(id)}`, { method: "PATCH" }).catch(() => null);
+    return response?.ok ? id : null;
+  }));
+  const confirmed = new Set(results.filter(Boolean));
+  _notifItems = _notifItems.map((item) => confirmed.has(String(item.id)) ? { ...item, read: true } : item);
+  if (_notifDrawerOpen) _renderNotificationList();
+  _pollUnreadCount({ render: false });
+}
+
 async function openNotifDeepLink(arg) {
   const sep = String(arg || "").indexOf("::");
   if (sep < 0) return;
   const notifIds = arg.slice(0, sep).split(",").map((id) => id.trim()).filter(Boolean);
   const deepLink = arg.slice(sep + 2);
-
-  // A grouped practice item may represent several noisy publish receipts.
-  // Opening it acknowledges each receipt, while conversation alerts always
-  // remain individual and therefore never get collapsed.
-  const itemEl = document.getElementById(`notif-${notifIds[0] || ""}`);
-  if (itemEl) {
-    itemEl.classList.remove("notif-item--unread");
-    itemEl.querySelector(".notif-unread-dot")?.remove();
-  }
-  Promise.all(notifIds.map((notifId) =>
-    fetch(`/api/notifications/${encodeURIComponent(notifId)}`, { method: "PATCH" }).catch(() => null),
-  )).finally(() => _pollUnreadCount({ render: false }));
+  const discussionTarget = _parseNotificationDiscussionTarget(deepLink);
+  const acknowledge = () => _markOpenedNotificationsRead(notifIds);
+  if (!discussionTarget.postId) acknowledge();
 
   closeNotifDrawer();
 
@@ -618,10 +624,8 @@ async function openNotifDeepLink(arg) {
     return;
   }
 
-  const discussionTarget = _parseNotificationDiscussionTarget(deepLink);
-  const playId = discussionTarget.playId;
-  if (playId) {
-    openDiscussionForPlayId(playId, { postId: discussionTarget.postId });
+  if (discussionTarget.playId) {
+    await openDiscussionForPlayId(discussionTarget.playId, { postId: discussionTarget.postId, onOpen: acknowledge });
   }
 }
 
@@ -674,7 +678,7 @@ function retryNotifs() {
 function setNotifFilter(filter = "all") {
   const allowed = _isPlayerNotificationUser()
     ? ["all", "questions", "quiz", "practice"]
-    : ["all", "inbox", "conversation", "practice"];
+    : ["all", "conversation", "practice"];
   _notifFilter = allowed.includes(filter) ? filter : "all";
   _syncNotifFilterButtons();
   _renderNotificationList();
@@ -796,9 +800,7 @@ async function _openPlayerDiscussionForPlayId(playId, opts = {}) {
   if (typeof refreshPlayerRelease === "function") {
     await refreshPlayerRelease({ force: true, navigate: false }).catch(() => null);
   }
-  if (opts.postId && typeof setDiscussionDeepLink === "function") {
-    setDiscussionDeepLink(playId, opts.postId);
-  }
+  if (opts.isCurrent?.() === false) return false;
   const locateInLoadedScript = () => typeof script !== "undefined" && Array.isArray(script)
     ? script.findIndex((entry) => entry && !entry.isSeparator && _discussionPlayMatchesId(entry, playId))
     : -1;
@@ -815,16 +817,20 @@ async function _openPlayerDiscussionForPlayId(playId, opts = {}) {
       scriptIndex = locateInLoadedScript();
     }
   }
-  if (scriptIndex < 0 || typeof openScriptPresentation !== "function") return false;
-
-  if (typeof showTab === "function") showTab("script");
-  window.setTimeout(() => {
+  if (typeof openPresentationDiscussion !== "function") return false;
+  if (scriptIndex >= 0 && typeof openScriptPresentation === "function") {
+    if (typeof showTab === "function") showTab("script");
+    if (!openScriptPresentation(scriptIndex)) return false;
+  } else {
+    const play = typeof plays !== "undefined" && Array.isArray(plays)
+      ? plays.find((candidate) => _discussionPlayMatchesId(candidate, playId))
+      : null;
+    if (!play || typeof openPlayPresentation !== "function") return false;
+    if (typeof showTab === "function") showTab("playbook");
     if (typeof setPlayPresentationMode === "function") setPlayPresentationMode("player");
-    if (!openScriptPresentation(scriptIndex)) return;
-    window.setTimeout(() => {
-      if (typeof openPresentationDiscussion === "function") openPresentationDiscussion();
-    }, 180);
-  }, 0);
+    if (!openPlayPresentation([{ play, number: 1 }], 0, "playbook")) return false;
+  }
+  await openPresentationDiscussion(opts);
   return true;
 }
 
@@ -834,45 +840,28 @@ async function _openPlayerDiscussionForPlayId(playId, opts = {}) {
  */
 async function openDiscussionForPlayId(playId, opts = {}) {
   if (!playId) return;
+  const generation = ++_discussionRouteGeneration;
 
   if (_isPlayerNotificationUser()) {
-    if (await _openPlayerDiscussionForPlayId(playId, opts)) return;
+    const isCurrent = () => generation === _discussionRouteGeneration && _isPlayerNotificationUser();
+    if (await _openPlayerDiscussionForPlayId(playId, { ...opts, isCurrent }) || !isCurrent()) return;
     // A practice may have been retired after an alert was delivered. The
     // player's question hub is the useful, non-destructive fallback.
     if (typeof openPlayerPortal === "function") openPlayerPortal();
+    if (opts.postId && typeof showToast === "function") showToast("This play is no longer available.", { type: "info" });
     return;
   }
 
-  // Switch to playbook tab
-  if (typeof showTab === "function") showTab("playbook");
-
-  // Attempt to find and open the workflow panel for the play. Notification
-  // parsing decodes the deep link, while discussion IDs are URL-safe, so use
-  // both forms and the canonical thread-ID helper instead of guessing fields.
   if (typeof plays === "undefined" || !Array.isArray(plays)) return;
-
-  const decoded = (() => { try { return decodeURIComponent(playId); } catch (_) { return playId; } })();
-  const encoded = encodeURIComponent(decoded);
-  const matchIndex = plays.findIndex((play) => {
-    if (!play) return false;
-    if (typeof getPlayThreadId === "function" && getPlayThreadId(play) === encoded) return true;
-    return String(play._id || "") === decoded ||
-      [play.personnel, play.formation, play.play].map((value) => String(value || "")).join("::") === decoded;
-  });
-
-  if (matchIndex >= 0 && typeof openPlayWorkflowPanel === "function") {
-    if (opts.postId && typeof setDiscussionDeepLink === "function") {
-      setDiscussionDeepLink(encoded, opts.postId);
-    }
-    // Scroll to the play in the table first
-    setTimeout(() => {
-      openPlayWorkflowPanel(matchIndex);
-      // Scroll to discussion section inside the panel
-      setTimeout(() => {
-        const discussion = document.querySelector(".disc-body[data-disc-play-id]");
-        if (discussion) scrollElementWithinPanel(discussion, { behavior: "smooth", block: "start" });
-      }, 400);
-    }, 300);
+  const play = plays.find((candidate) => _discussionPlayMatchesId(candidate, playId));
+  if (play && typeof openPlayWorkflowPanel === "function") {
+    if (typeof showTab === "function") showTab("playbook");
+    // Workflow row actions use filtered indices. A message can target a play
+    // that the current filters hide, so pass the resolved play as well.
+    const matchIndex = typeof filteredPlays !== "undefined" && Array.isArray(filteredPlays) ? filteredPlays.indexOf(play) : -1;
+    openPlayWorkflowPanel(matchIndex, { ...opts, play, showDiscussion: true });
+  } else if (opts.postId && typeof showToast === "function") {
+    showToast("This play is no longer available.", { type: "info" });
   }
 }
 

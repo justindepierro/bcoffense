@@ -1028,6 +1028,12 @@
 
   function isActionAllowedForRole(action) {
     if (!currentAuthUser) return false;
+    if (action === "openQuestionInbox" || action === "loadMoreQInbox") {
+      return typeof canAccessCoachInbox === "function" && canAccessCoachInbox(currentAuthUser);
+    }
+    if (["qInboxShowReply", "qInboxSendReply", "qInboxResolve", "qInboxReview", "qInboxOpenPlay"].includes(action)) {
+      return typeof canRespondInCoachInbox === "function" && canRespondInCoachInbox(currentAuthUser);
+    }
     if (currentAuthUser.role === "player" && PLAYER_DATA_MANAGEMENT_ACTIONS.has(action)) return false;
     if (ADMIN_ONLY_ACTIONS.has(action)) return isAdminUser();
     if (isManagedCoachUser()) {

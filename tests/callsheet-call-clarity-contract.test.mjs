@@ -31,7 +31,7 @@ assert.match(render, /buildCallSheetPersonnelColumns\(personnelGroups\)/, "Perso
 assert.match(print, /if \(mode === "all"\) return \["front", "back", "personnel"\]/, "three-page jobs include the Personnel sheet after Front and Back");
 assert.match(print, /safePage === "personnel"[\s\S]*?renderPersonnelCallSheet\(opts\.printOptions\)/, "Personnel print uses the same classified play renderer as the screen");
 assert.match(gamePlanRender, /id="gpLibrarySearch"[\s\S]*?placeholder="Search library…"/, "Game Plan library always exposes its search field");
-assert.match(notifications, /const matchIndex = plays\.findIndex[\s\S]*?openPlayWorkflowPanel\(matchIndex\)/, "staff question notifications resolve a play then open its workflow panel by index");
+assert.match(notifications, /const play = plays\.find\(\(candidate\) => _discussionPlayMatchesId\(candidate, playId\)\);[\s\S]*?openPlayWorkflowPanel\(matchIndex, \{ \.\.\.opts, play, showDiscussion: true \}\)/, "staff notifications resolve the exact play even when it is filtered out");
 assert.match(indexCards, /data-action="openCallSheetIndexCardBucketPicker"[\s\S]*?data-drop="csHashDrop"/, "index-card buckets accept the normal Call Sheet drag/drop and picker pipeline");
 assert.match(indexCards, /const addControl = editable[\s\S]*?cs-index-bucket-actions[\s\S]*?\$\{addControl\}/, "index-card add-play control stays in the editor header rather than consuming printable bucket height");
 assert.match(indexCards, /cs-index-empty-add[\s\S]*?Add play, divider, or write-in row/, "empty Index Card buckets provide an explicit multi-row add path");

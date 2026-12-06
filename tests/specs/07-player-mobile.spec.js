@@ -395,11 +395,12 @@ test.describe("Player mobile experience", () => {
           createdAt: Math.floor(Date.now() / 1000) - 120,
         }]
         : [{
-          id: "q-2",
+          postId: "q-2",
           playId: "10::Doubles::Verts",
           state: "answered",
           body: "Do I convert versus cloud?",
           coachReply: "Yes, flatten into the window and expect the ball now.",
+          coachReplyId: "coach-reply-2",
           coachName: "Coach",
           createdAt: Math.floor(Date.now() / 1000) - 240,
         }];
@@ -435,6 +436,7 @@ test.describe("Player mobile experience", () => {
 
     const overlay = page.locator("#playerPortalOverlay");
     await expect(overlay).toBeVisible();
+    await expect(overlay.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
     if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) {
       const close = await overlay.getByRole("button", { name: /^Close$/i }).boundingBox();
       expect(close.width).toBeGreaterThanOrEqual(44);
@@ -446,6 +448,7 @@ test.describe("Player mobile experience", () => {
 
     await page.getByRole("button", { name: /Load more/i }).click();
     await expect(page.getByText("Do I convert versus cloud?")).toBeVisible();
+    await expect(overlay.getByRole("button", { name: /View Discussion/i }).last()).toHaveAttribute("data-arg", /::coach-reply-2$/);
 
     await overlay.getByRole("button", { name: /^Close$/i }).click();
     await expect(overlay).toBeHidden();
@@ -1774,6 +1777,56 @@ test.describe("Player mobile experience", () => {
     expect(metrics.minFontSize).toBeGreaterThanOrEqual(12);
     expect(metrics.allClamped).toBe(true);
     await assertNoHorizontalOverflow(page);
+  });
+
+  test("opens an exact coach reply before marking its alert read", async ({ page }) => {
+    await login(page, { role: "player", username: "player" });
+    await dismissFirstUse(page);
+    await seedPlayerPractice(page);
+    const playId = await page.evaluate(() => getPlayThreadId(plays[0]));
+    const targetPostId = "reply-after-the-first-page";
+    let requestedPost = "";
+    let markReadCount = 0;
+    let finishRequest;
+    const gate = new Promise((resolve) => { finishRequest = resolve; });
+    const makePost = (id, body) => ({ id, body, postType: "comment", authorName: "Coach", authorRole: "coach", createdAt: 100 });
+    await page.route("**/api/notifications?**", (route) => route.fulfill({ json: {
+      ok: true, unread: 1, hasMore: false,
+      notifications: [{ id: "focused-alert", type: "coach_reply", title: "Coach answered your question",
+        deepLink: `play:${playId}?post=${targetPostId}`, createdAt: 100, read: false }],
+    } }));
+    await page.route("**/api/notifications/focused-alert", (route) => {
+      expect(route.request().method()).toBe("PATCH");
+      markReadCount++;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route(`**/api/threads/${playId}*`, async (route) => {
+      const target = new URL(route.request().url()).searchParams.get("post");
+      if (target) {
+        requestedPost = target;
+        await gate;
+      }
+      const posts = target
+        ? [{ ...makePost("question-26", "Where is my landmark?"), replies: [makePost(targetPostId, "Aim for the outside hip.")], replyCount: 1 }]
+        : [makePost("post-1", "First message in the full discussion.")];
+      await route.fulfill({ json: { ok: true, thread: { id: "focus-thread", total: 27 }, posts, hasMore: !target } });
+    });
+
+    await page.locator("#notifBellBtn").click();
+    await page.getByText("Coach answered your question", { exact: true }).click();
+    await expect.poll(() => requestedPost).toBe(targetPostId);
+    expect(markReadCount).toBe(0);
+    finishRequest();
+    const discussion = page.locator("#ppDiscDrawer");
+    const exactPost = discussion.locator(`[data-post-id="${targetPostId}"]`);
+    await expect(exactPost).toBeFocused();
+    await expect(exactPost).toContainText("Aim for the outside hip.");
+    await expect(discussion).toContainText("Teammates and coaches can see approved messages on this play.");
+    await expect.poll(() => markReadCount).toBe(1);
+
+    await discussion.getByRole("button", { name: "Show full discussion" }).click();
+    await expect(discussion).toContainText("First message in the full discussion.");
+    await expect(discussion.getByRole("button", { name: "Load more…" })).toBeVisible();
   });
 
   test("makes player notifications and offline states clear", async ({ page, context }) => {

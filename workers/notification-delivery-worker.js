@@ -40,6 +40,12 @@ import {
   reconcileQuizAssignmentInitialDispatch,
 } from "../functions/_lib/d1-quiz-assignments.js";
 
+import {
+  deferDiscussionNotificationEvent,
+  getPendingDiscussionNotificationEvents,
+  reconcileDiscussionNotificationEvent,
+} from "../functions/_lib/discussion-notification-events.js";
+
 const OUTBOX_MESSAGE_VERSION = 1;
 const OUTBOX_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TERMINAL_CLAIM_STATES = new Set(["missing", "terminal", "not_due", "cancelled"]);
@@ -136,8 +142,10 @@ function buildPushNotification(delivery) {
   const deepLink = typeof notification.deepLink === "string" ? notification.deepLink.trim() : "";
   const type = String(notification.type || "notification").trim() || "notification";
   return {
-    title: notification.title.trim(),
-    body: typeof notification.body === "string" ? notification.body : "",
+    title: delivery.deliveryKind === "discussion" ? "BCOffense" : notification.title.trim(),
+    body: delivery.deliveryKind === "discussion"
+      ? "You have a team discussion update."
+      : (typeof notification.body === "string" ? notification.body : ""),
     url: pushUrlForDeepLink(deepLink),
     deepLink,
     tag: typeof notification.tag === "string" && notification.tag.trim()
@@ -385,6 +393,23 @@ export async function sweepNotificationOutbox(env) {
       });
     }
   }
+  // One interrupted discussion event can have both staff and player
+  // audiences. Bound recovery work independently of the normal queue batch.
+  const discussionKeys = await getPendingDiscussionNotificationEvents(env.DB, { limit: 1 });
+  for (const eventKey of discussionKeys) {
+    try {
+      reconciledOutboxIds.push(...await reconcileDiscussionNotificationEvent(env.DB, eventKey, sweepNow));
+      markerReconciled += 1;
+    } catch (error) {
+      markerFailed += 1;
+      log("error", "discussion_notification_dispatch_deferred", { error: safeErrorDetail(error) });
+      try {
+        await deferDiscussionNotificationEvent(env.DB, eventKey, sweepNow);
+      } catch (deferralError) {
+        log("error", "discussion_notification_deferral_failed", { error: safeErrorDetail(deferralError) });
+      }
+    }
+  }
   const rows = await findDueNotificationOutboxIds(env.DB, sweepNow, SWEEP_LIMIT);
   const ids = [...new Set([
     ...reconciledOutboxIds,
@@ -402,7 +427,7 @@ export async function sweepNotificationOutbox(env) {
     found: ids.length,
     enqueued,
     failed,
-    markerFound: pendingDispatches.length,
+    markerFound: pendingDispatches.length + discussionKeys.length,
     markerReconciled,
     markerFailed,
   });
@@ -410,7 +435,7 @@ export async function sweepNotificationOutbox(env) {
     found: ids.length,
     enqueued,
     failed,
-    markerFound: pendingDispatches.length,
+    markerFound: pendingDispatches.length + discussionKeys.length,
     markerReconciled,
     markerFailed,
   };

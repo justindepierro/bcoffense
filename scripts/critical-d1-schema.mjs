@@ -57,6 +57,8 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     notification_outbox_events: Object.freeze([
       "event_key", "team_id", "delivery_kind", "homework_assignment_id", "created_at", "updated_at",
     ]),
+    discussion_comment_reviews: Object.freeze(["post_id", "reviewed_by", "reviewed_at"]),
+    discussion_notification_events: Object.freeze(["event_key", "post_id", "event_type", "created_at", "processed_at", "retry_at"]),
     quiz_assignment_delivery_events: Object.freeze([
       "id", "assignment_id", "user_id", "event_type", "created_at", "notification_outbox_id",
     ]),
@@ -72,6 +74,10 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     season_legacy_media_retention_cutover: "team_season_legacy_media_retention",
     season_legacy_media_retention_immutable_update: "team_season_legacy_media_retention",
     season_legacy_media_retention_immutable_delete: "team_season_legacy_media_retention",
+    trg_notification_outbox_insert_notification: "notification_outbox",
+    trg_notification_outbox_insert_homework_receipt: "notification_outbox",
+    trg_notification_outbox_delete_notification: "notification_outbox",
+    trg_notification_outbox_reminder_receipt: "quiz_assignment_delivery_events",
   }),
   indexes: Object.freeze({
     idx_login_attempts_ip: Object.freeze({ table: "login_attempts", columns: Object.freeze(["ip_addr", "attempted_at"]) }),
@@ -116,6 +122,13 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     }),
     idx_notification_outbox_lease: Object.freeze({
       table: "notification_outbox", columns: Object.freeze(["state", "lease_expires_at"]),
+    }),
+    idx_discussion_notification_events_pending: Object.freeze({
+      table: "discussion_notification_events", columns: Object.freeze(["retry_at", "created_at", "event_key"]),
+      where: "where processed_at is null",
+    }),
+    idx_discussion_notification_events_post: Object.freeze({
+      table: "discussion_notification_events", columns: Object.freeze(["post_id", "event_type"]),
     }),
     idx_quiz_assignment_delivery_events_outbox: Object.freeze({
       table: "quiz_assignment_delivery_events",

@@ -9,6 +9,8 @@
  * bell entries even if Queue delivers a message more than once.
  */
 
+import { discussionDeliveryRecipientsSql } from "./discussion-notification-audience.js";
+
 export const NOTIFICATION_OUTBOX_QUEUE_VERSION = 1;
 export const NOTIFICATION_OUTBOX_LEASE_SECONDS = 120;
 export const NOTIFICATION_OUTBOX_MAX_ATTEMPTS = 8;
@@ -32,7 +34,7 @@ const MAX_HOMEWORK_ID_LENGTH = 180;
 const MAX_ERROR_LENGTH = 240;
 const MAX_QUEUE_PAYLOAD_BYTES = 256;
 const OUTBOX_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const DELIVERY_KINDS = new Set(["team_broadcast", "quiz_homework"]);
+const DELIVERY_KINDS = new Set(["team_broadcast", "quiz_homework", "discussion"]);
 const TERMINAL_STATES = new Set(["delivered", "dead"]);
 
 const OUTBOX_COLUMNS = `
@@ -256,7 +258,7 @@ async function findCurrentOutboxRows(db, input, recipientPayload) {
         AND o.delivery_kind = ?
         AND o.homework_assignment_id IS ?
         AND u.team_id = o.team_id
-        AND u.role = 'player'
+        ${input.deliveryKind === "discussion" ? "" : "AND u.role = 'player'"}
         AND u.status = 'active'
         ${eligibility}
       ORDER BY requested.ordinal ASC`,
@@ -273,6 +275,7 @@ function toClaimedDelivery(row) {
     id: String(row.id),
     recipientUserId: String(row.recipient_user_id),
     teamId: String(row.team_id),
+    deliveryKind: String(row.delivery_kind),
     // This token is intentionally not a Queue payload. It is scoped to one
     // D1 lease and must be echoed to terminal transitions so an expired worker
     // can never complete a newer claimant's delivery.
@@ -306,6 +309,13 @@ function terminalClaimState(row) {
 async function currentDeliveryEligibility(db, row) {
   if (!row || !DELIVERY_KINDS.has(String(row.delivery_kind || ""))) {
     return { ok: false, reason: "invalid_delivery_kind" };
+  }
+
+  if (row.delivery_kind === "discussion") {
+    const recipient = await db.prepare(discussionDeliveryRecipientsSql(
+      "?", "recipient.id = ? AND source.team_id = ?",
+    )).bind(row.event_key, row.recipient_user_id, row.team_id).first();
+    return recipient ? { ok: true } : { ok: false, reason: "discussion_recipient_ineligible" };
   }
 
   const recipient = await db.prepare(
@@ -416,6 +426,11 @@ function outboxInsertStatement(db, normalized, recipientPayload, now) {
             AND a.status = 'published'
        )`
     : "";
+  const discussionEligibility = normalized.deliveryKind === "discussion"
+    ? `AND EXISTS (${discussionDeliveryRecipientsSql(
+      "?", "recipient.id = requested.recipient_user_id AND source.team_id = u.team_id",
+    )})`
+    : "AND u.role = 'player'";
   const values = [
     recipientPayload,
     normalized.eventKey,
@@ -436,6 +451,7 @@ function outboxInsertStatement(db, normalized, recipientPayload, now) {
   if (normalized.deliveryKind === "quiz_homework") {
     values.push(normalized.homeworkAssignmentId, normalized.teamId);
   }
+  if (normalized.deliveryKind === "discussion") values.push(normalized.eventKey);
   values.push(
     normalized.eventKey,
     normalized.teamId,
@@ -455,9 +471,9 @@ function outboxInsertStatement(db, normalized, recipientPayload, now) {
        FROM requested
        JOIN users u ON u.id = requested.recipient_user_id
       WHERE u.team_id = ?
-        AND u.role = 'player'
         AND u.status = 'active'
         ${homeworkEligibility}
+        ${discussionEligibility}
         AND ${scopeCheck}`,
   ).bind(...values);
 }
@@ -586,21 +602,12 @@ export async function claimNotificationOutboxDelivery(db, outboxId, now = Date.n
   // cancellation reason; this correlated condition closes the race where a
   // player is disabled or a homework assignment is archived between read and
   // claim.
-  const result = await db.prepare(
-    `UPDATE notification_outbox
-        SET state = 'processing',
-            attempt_count = attempt_count + 1,
-            lease_token = ?,
-            lease_expires_at = ?,
-            updated_at = ?
-      WHERE id = ?
-        AND available_at <= ?
-        AND attempt_count < ?
-        AND (
-          state IN ('pending', 'queued')
-          OR (state = 'processing' AND (lease_expires_at IS NULL OR lease_expires_at <= ?))
-        )
-        AND EXISTS (
+  const recipientStillEligible = current.delivery_kind === "discussion"
+    ? `AND delivery_kind = 'discussion' AND EXISTS (${discussionDeliveryRecipientsSql(
+      "notification_outbox.event_key",
+      "recipient.id = notification_outbox.recipient_user_id AND source.team_id = notification_outbox.team_id",
+    )})`
+    : `AND EXISTS (
           SELECT 1 FROM users u
            WHERE u.id = notification_outbox.recipient_user_id
              AND u.team_id = notification_outbox.team_id
@@ -626,7 +633,22 @@ export async function claimNotificationOutboxDelivery(db, outboxId, now = Date.n
                  AND u.status = 'active'
             )
           )
-        )`,
+        )`;
+  const result = await db.prepare(
+    `UPDATE notification_outbox
+        SET state = 'processing',
+            attempt_count = attempt_count + 1,
+            lease_token = ?,
+            lease_expires_at = ?,
+            updated_at = ?
+      WHERE id = ?
+        AND available_at <= ?
+        AND attempt_count < ?
+        AND (
+          state IN ('pending', 'queued')
+          OR (state = 'processing' AND (lease_expires_at IS NULL OR lease_expires_at <= ?))
+        )
+        ${recipientStillEligible}`,
   ).bind(
     leaseToken,
     leaseExpiresAt,

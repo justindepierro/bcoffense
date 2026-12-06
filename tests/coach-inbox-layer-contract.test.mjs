@@ -5,7 +5,11 @@
  * behave like a managed blocking dialog rather than a free-floating drawer.
  */
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { createSessionCookie } from "../functions/_lib/auth.js";
+import { canRespondInCoachInbox } from "../functions/_lib/staff-access.js";
+import { onRequestGet, onRequestPatch } from "../functions/api/questions/index.js";
 
 const read = (relativePath) => readFile(new URL(`../${relativePath}`, import.meta.url), "utf8");
 const [markup, inbox, events, css, inventory] = await Promise.all([
@@ -63,3 +67,96 @@ assert.match(
 );
 
 console.log("coach inbox layer contract: managed iPad triage surface passed");
+
+const sqlite = new DatabaseSync(":memory:");
+const migrations = await readdir(new URL("../migrations", import.meta.url));
+for (const name of migrations.filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort()) {
+  sqlite.exec(await read(`migrations/${name}`));
+}
+sqlite.exec(`
+  INSERT INTO teams (id, name) VALUES ('a', 'Team A'), ('b', 'Team B');
+  INSERT INTO users (id, email, display_name, role, team_id, status) VALUES
+    ('coach', 'coach@example.test', 'Coach', 'coach', 'a', 'active'),
+    ('reviewer', 'reviewer@example.test', 'Reviewer', 'coach', 'a', 'active'),
+    ('questions-only', 'questions-only@example.test', 'Questions only', 'coach', 'a', 'active'),
+    ('no-inbox', 'no-inbox@example.test', 'Other coach', 'coach', 'a', 'active'),
+    ('assistant', 'assistant@example.test', 'Assistant', 'assistant_coach', 'a', 'active'),
+    ('player-a', 'player-a@example.test', 'Player A', 'player', 'a', 'active'),
+    ('player-b', 'player-b@example.test', 'Player B', 'player', 'b', 'active'),
+    ('disabled', 'disabled@example.test', 'Disabled', 'player', 'a', 'disabled');
+  INSERT INTO staff_access (user_id, team_id, permissions_json) VALUES
+    ('coach', 'a', '["feature:comments","feature:questions"]'),
+    ('reviewer', 'a', '["feature:comments","feature:questions"]'),
+    ('questions-only', 'a', '["feature:questions"]'),
+    ('no-inbox', 'a', '["feature:comments"]');
+  INSERT INTO play_threads (id, team_id, play_id, play_signature) VALUES
+    ('play-a', 'a', '11::Trips::Power', 'Trips Power'),
+    ('play-b', 'b', '11::Trips::Power', 'Trips Power');
+  INSERT INTO discussion_posts (id, thread_id, author_id, post_type, body, question_state, moderation_status, created_at)
+  VALUES
+    ('question', 'play-a', 'player-a', 'question', 'What is my landmark?', 'open', 'approved', 102),
+    ('comment', 'play-a', 'player-a', 'comment', 'My old comment', NULL, 'approved', 101),
+    ('answered', 'play-a', 'player-a', 'question', 'Where do I line up?', 'answered', 'approved', 100),
+    ('legacy-answered', 'play-a', 'player-a', 'question', 'What is the split?', 'answered', 'approved', 99),
+    ('held', 'play-a', 'player-a', 'comment', 'Held', NULL, 'pending_review', 110),
+    ('moved', 'play-a', 'player-b', 'comment', 'Transferred', NULL, 'approved', 110),
+    ('disabled-comment', 'play-a', 'disabled', 'comment', 'Inactive', NULL, 'approved', 110),
+    ('other-team', 'play-b', 'player-b', 'comment', 'Another team', NULL, 'approved', 110);
+  INSERT INTO discussion_posts (id, thread_id, author_id, post_type, body, parent_post_id, root_post_id, depth, moderation_status)
+  VALUES ('coach-reply', 'play-a', 'coach', 'comment', 'Inside of the numbers', 'answered', 'answered', 1, 'approved'),
+         ('held-coach-reply', 'play-a', 'coach', 'comment', 'Held', 'legacy-answered', 'legacy-answered', 1, 'pending_review');
+  INSERT INTO notifications (id, user_id, type, title, read_at)
+  VALUES ('comment-alert', 'coach', 'player_comment', 'New comment', NULL);
+`);
+
+const env = {
+  AUTH_SESSION_SECRET: "coach-inbox-test-session-secret",
+  DB: {
+    prepare(query) {
+      const stmt = sqlite.prepare(query);
+      return { bind: (...args) => ({ first: async () => stmt.get(...args), all: async () => ({ results: stmt.all(...args) }) }) };
+    },
+  },
+};
+
+async function inboxRequest(handler, user, { postId, filter = "needs_response" } = {}) {
+  const role = user === "assistant" ? "assistant_coach" : user.startsWith("player") ? "player" : "coach";
+  const cookie = await createSessionCookie({ username: `${user}@example.test`, d1: true, d1_user_id: user, role }, env);
+  const request = new Request(`https://example.test/api/questions?type=all&state=${filter}`, {
+    method: postId ? "PATCH" : "GET",
+    headers: { Cookie: cookie.split(";")[0], "Content-Type": "application/json" },
+    body: postId ? JSON.stringify({ postId }) : undefined,
+  });
+  return handler({ request, env });
+}
+
+const initialInbox = await (await inboxRequest(onRequestGet, "coach")).json();
+assert.deepEqual(initialInbox.questions.map(({ id }) => id), ["question", "comment", "legacy-answered"]);
+assert.equal(initialInbox.questions.find(({ id }) => id === "legacy-answered").state, "open");
+assert.equal(initialInbox.summary.needsResponse, 3);
+assert.equal(initialInbox.summary.unreviewedComments, 1);
+assert.equal((await inboxRequest(onRequestGet, "assistant")).status, 200);
+assert.equal((await inboxRequest(onRequestGet, "no-inbox")).status, 403);
+const limitedInbox = await (await inboxRequest(onRequestGet, "questions-only")).json();
+assert.deepEqual(limitedInbox.questions.map(({ id }) => id), ["question", "legacy-answered"]);
+assert.equal(limitedInbox.summary.unreviewedComments, 0);
+assert.equal((await inboxRequest(onRequestPatch, "questions-only", { postId: "comment" })).status, 403);
+assert.equal((await inboxRequest(onRequestPatch, "player-a", { postId: "comment" })).status, 403);
+assert.equal(canRespondInCoachInbox({ role: "coach", managedCoach: true, permissions: ["feature:questions"] }), false);
+for (const postId of ["held", "question", "moved", "disabled-comment", "other-team"]) {
+  assert.equal((await inboxRequest(onRequestPatch, "reviewer", { postId })).status, 404);
+}
+
+const review = await (await inboxRequest(onRequestPatch, "reviewer", { postId: "comment" })).json();
+assert.equal(review.ok, true);
+assert.equal((await (await inboxRequest(onRequestPatch, "coach", { postId: "comment" })).json()).reviewedAt, review.reviewedAt);
+assert.equal(sqlite.prepare("SELECT reviewed_by FROM discussion_comment_reviews WHERE post_id = 'comment'").get().reviewed_by, "reviewer");
+assert.equal(sqlite.prepare("SELECT read_at FROM notifications WHERE id = 'comment-alert'").get().read_at, null);
+
+const pending = await (await inboxRequest(onRequestGet, "coach")).json();
+assert.deepEqual(pending.questions.map(({ id }) => id), ["question", "legacy-answered"]);
+assert.equal(pending.summary.needsResponse, 2);
+const all = await (await inboxRequest(onRequestGet, "coach", { filter: "all" })).json();
+assert.deepEqual(all.questions.map(({ id }) => id), ["question", "comment", "answered", "legacy-answered"]);
+assert.equal(all.questions.find(({ id }) => id === "comment").reviewedAt, review.reviewedAt);
+sqlite.close();

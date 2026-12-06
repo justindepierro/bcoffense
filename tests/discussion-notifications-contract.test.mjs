@@ -33,31 +33,14 @@ const [notifications, threads, threadRoute, countRoute, indexRoute, itemRoute, c
 
 assert.match(
   notifications,
-  /export async function notifyTeamStaffOfPlayerPost[\s\S]*status = 'active'[\s\S]*role IN \('admin', 'coach', 'assistant', 'assistant_coach'\)/,
-  "player discussion alerts target every active team staff account",
-);
-assert.match(
-  notifications,
-  /postType === "question"[\s\S]*player_\$\{kind\}/,
-  "questions and ordinary comments receive distinct staff notification types",
-);
-assert.match(
-  notifications,
   /export async function ensureNotificationUser[\s\S]*INSERT INTO users/,
   "static staff accounts get a durable notification identity automatically",
 );
 assert.match(
   threadRoute,
-  /if \(!isIdempotentRetry && !isStaff && modInfo\.outcome !== "block"\)[\s\S]*await notifyTeamStaffOfPlayerPost/,
-  "every deliverable player post invokes staff notification delivery",
+  /result\.moderation_status === "approved"[\s\S]*await publishDiscussionNotificationEvents\(context, result\.id\)/,
+  "approved posts dispatch through the durable event path, including safe retries",
 );
-assert.match(threadRoute, /playId,[\s\S]*playLabel: playSig,[\s\S]*body: postBody/, "staff alerts include a play deep link and post context");
-assert.match(notifications, /DISCUSSION_COMMENT_DEDUPE_SECONDS = 15 \* 60/, "repeat player comments coalesce into one fresh staff alert");
-assert.match(notifications, /createOrRefreshDiscussionCommentNotification/, "discussion comment notifications use their focused dedupe helper");
-assert.match(notifications, /skipStaffRecipient && STAFF_NOTIFICATION_ROLES\.includes\(post\.role\)/, "staff do not receive a duplicate direct reply after player activity already reaches the staff feed");
-assert.match(threadRoute, /if \(!isIdempotentRetry && isStaff && !parentPostId\)/, "only a new top-level coach note fans out to prior thread participants");
-assert.match(threadRoute, /notificationType: isStaff \? "coach_reply" : "reply"/, "direct coach replies retain a clear coach-reply receipt for the addressed player");
-assert.match(threadRoute, /skipPlayerRecipient: isCoachVisualReply/, "marked-up coach replies avoid a second generic reply receipt");
 assert.match(threads, /role IN \('coach', 'admin', 'assistant', 'assistant_coach'\)/, "legacy assistant staff are included in discussion safety escalation recipients");
 assert.match(threads, /DELETE FROM reactions WHERE post_id = \? AND user_id = \?/, "a new reaction replaces an older reaction from the same person on that post");
 assert.match(threads, /UPDATE discussion_posts SET updated_at = \? WHERE id = \?/, "reaction changes advance the discussion revision used by fresh readers");
@@ -79,8 +62,8 @@ assert.match(client, /canAttemptBackgroundRequest\("notification-count"\)/, "not
 assert.match(client, /recordBackgroundRequestFailure\?\.\("notification-count", err\)/, "temporary notification service failures are recorded for a calm retry");
 assert.match(client, /const _NOTIF_CONVERSATION_TYPES = new Set/, "discussion alerts are explicitly classified as conversation work");
 assert.match(client, /function _notifGroupItems\(items\)/, "repeated practice publish receipts are grouped in the feed");
-assert.match(client, /_NOTIF_STAFF_INBOX_TYPES/, "staff discussion activity has a dedicated coach-inbox classification");
-assert.match(client, /Coach follow-up/, "the notification drawer clearly labels player activity requiring staff review");
+assert.match(client, /inbox\.dataset\.action = "openQuestionInbox"[\s\S]*canAccessCoachInbox\(\)/, "authorized staff can open the Player Inbox from notifications");
+assert.doesNotMatch(client, /Coach follow-up/, "notification receipts do not imply unanswered work");
 assert.match(client, /function setNotifFilter\(filter = "all"\)/, "the mobile drawer can focus on messages or practice work");
 assert.match(client, /Promise\.all\(notifIds\.map/, "opening a grouped update acknowledges every collapsed receipt");
 assert.match(client, /closeNotifDrawer\(\);[\s\S]*if \(deepLink === "script"/, "opening an alert closes the mobile drawer before routing to its destination");
@@ -89,9 +72,7 @@ assert.match(client, /async function _openPlayerDiscussionForPlayId\(playId, opt
 assert.match(client, /function _parseNotificationDiscussionTarget\(deepLink\)/, "notification routing parses an exact discussion destination safely");
 assert.match(client, /type: "script_published"[\s\S]*deepLink: `script:\$\{encodeURIComponent\(scriptId\)\}`/, "published scripts carry their immutable script id into the player notification");
 assert.match(client, /presentPublishedPlayerScript\(scriptId\)/, "a player opens a published-script alert directly in Swipe View");
-assert.match(notifications, /postId = null,[\s\S]*deepLink: `play:\$\{encodeURIComponent\(playId\)\}\$\{postId \?/, "staff discussion alerts carry a post-specific, encoded deep link");
-assert.match(threadRoute, /postId: result\.id,[\s\S]*playId,/, "staff discussion alerts receive the durable post id after it is stored");
-assert.match(discussionClient, /function setDiscussionDeepLink\(playId, postId = ""\)/, "in-app alerts can highlight the exact post without mutating browser history");
+assert.match(discussionClient, /targetPostId \? `\?post=\$\{encodeURIComponent\(targetPostId\)\}`[\s\S]*_discHighlightPost\(post\)/, "in-app alerts fetch and highlight the exact post without mutating browser history");
 assert.match(notifications, /script_published: 24 \* 60 \* 60/, "script publish alerts coalesce for a full day");
 assert.match(notifications, /media_update: 24 \* 60 \* 60/, "media alerts coalesce for a full day");
 assert.match(notifications, /team_update: 20 \* 60/, "one player-facing team update coalesces a publish burst");

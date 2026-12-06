@@ -87,6 +87,17 @@ export function hasCoachPermission(session, permission) {
   return Array.isArray(session.permissions) && session.permissions.includes(permission);
 }
 
+export function canAccessCoachInbox(session) {
+  // Legacy assistant_coach is already a staff discussion role. Managed
+  // assistant coaches use role=coach and retain their explicit access grants.
+  return session?.role === "assistant_coach" || hasCoachPermission(session, "feature:questions");
+}
+
+export function canRespondInCoachInbox(session) {
+  return canAccessCoachInbox(session) &&
+    (session.role === "assistant_coach" || hasCoachPermission(session, "feature:comments"));
+}
+
 export function canManagedCoachWrite(session) {
   return hasCoachPermission(session, "feature:edit_workspace");
 }

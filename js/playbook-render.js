@@ -1336,12 +1336,13 @@ function updateStatsBar() {
 }
 
 // ── #115: Workflow Side Panel ─────────────────────────────────────────────
-function openPlayWorkflowPanel(idx) {
+function openPlayWorkflowPanel(idx, discussion = {}) {
   const filteredIdx = parseInt(idx, 10);
-  const play =
+  const filteredPlay =
     Number.isInteger(filteredIdx) && Array.isArray(filteredPlays)
       ? filteredPlays[filteredIdx]
       : null;
+  const play = discussion.play || filteredPlay;
   if (!play) return;
   const panel = document.getElementById("pbWorkflowPanel");
   const titleEl = document.getElementById("pbWfPanelTitle");
@@ -1375,7 +1376,7 @@ function openPlayWorkflowPanel(idx) {
   } else {
     sections.push(_wfSection("📋 Practice Script", false,
       `<span class="pb-wf-s-empty">Not in current script</span>` +
-      `<button class="btn btn-xs btn-primary" data-action="addPlayToWeek" data-arg="${idx}">Add…</button>`
+      (play === filteredPlay ? `<button class="btn btn-xs btn-primary" data-action="addPlayToWeek" data-arg="${idx}">Add…</button>` : "")
     ));
   }
 
@@ -1439,7 +1440,11 @@ function openPlayWorkflowPanel(idx) {
 
   // Async Discussion section — appended after static sections
   if (typeof renderDiscussionSection === "function") {
-    renderDiscussionSection(play, body);
+    renderDiscussionSection(play, body, discussion);
+    if (discussion.showDiscussion && !discussion.postId) {
+      const section = body.querySelector(".disc-section");
+      if (section) scrollElementWithinPanel(section, { behavior: "smooth", block: "start" });
+    }
   }
 
   // Async Like state

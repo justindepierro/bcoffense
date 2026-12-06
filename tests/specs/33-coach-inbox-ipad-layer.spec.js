@@ -98,4 +98,83 @@ test.describe("Coach Inbox iPad layer", () => {
     expect(afterClose.locked).toBe(false);
     expect(afterClose.scrollOwner).not.toBe("layer");
   });
+
+  test("replies, resolves, and reviews from the shared queue", async ({ page }, testInfo) => {
+    test.skip(!process.env.BCOFFENSE_E2E_LOCAL || !["ipad-portrait", "webkit-iphone"].includes(testInfo.project.name),
+      "Use the local iPad or iPhone WebKit project for the mocked coach workflow.");
+    const playId = "11::Trips::Power";
+    const items = [
+      { id: "question-1", playId, postType: "question", state: "open", authorName: "Player One", body: "What is my landmark?" },
+      { id: "comment-2", playId, postType: "comment", authorName: "Player Two", body: "I reviewed the footwork." },
+    ].map((item) => ({ ...item, createdAt: 1500000000, reviewedAt: null }));
+    const [question, comment] = items;
+    let posted;
+    let rejectReview = true;
+    await page.route(/\/api\/questions(?:\?|$)/, async (route) => {
+      const request = route.request();
+      if (request.method() === "PATCH") {
+        expect(request.postDataJSON()).toEqual({ postId: comment.id });
+        if (rejectReview) {
+          rejectReview = false;
+          return route.fulfill({ status: 503, json: { ok: false, error: "Try review again." } });
+        }
+        comment.reviewedAt = 1700000000;
+        return route.fulfill({ json: { ok: true, reviewedAt: comment.reviewedAt } });
+      }
+      const state = new URL(request.url()).searchParams.get("state");
+      const open = Number(question.state === "open");
+      const unreviewedComments = Number(comment.reviewedAt === null);
+      const questions = state === "all" ? items
+        : state === "answered" ? items.filter((item) => item.state === "answered")
+          : items.filter((item) => item.state === "open" || item.postType === "comment" && !item.reviewedAt);
+      return route.fulfill({ json: { ok: true, questions, summary: { open, unreviewedComments, needsResponse: open + unreviewedComments } } });
+    });
+    await page.route("**/api/threads/**", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      posted = route.request().postDataJSON();
+      question.state = "answered";
+      return route.fulfill({ json: { ok: true, post: { id: "reply-3", moderationStatus: "approved" } } });
+    });
+    await page.route("**/api/posts/question-1", async (route) => {
+      expect(route.request().postDataJSON()).toEqual({ action: "resolve" });
+      question.state = "resolved";
+      return route.fulfill({ json: { ok: true, questionState: "resolved" } });
+    });
+
+    await login(page, { role: "coach", username: "coach", password: "password" });
+    await dismissFirstUse(page);
+    await goToTab(page, "dashboard");
+    await openInboxFromFocusedTrigger(page);
+    const inbox = page.getByRole("dialog", { name: "Player Inbox" });
+    const questionRow = inbox.locator('[data-q-id="question-1"]');
+    const commentRow = inbox.locator('[data-q-id="comment-2"]');
+    await expect(inbox.getByRole("combobox", { name: "Filter by state" })).toHaveValue("needs_response");
+    await questionRow.getByRole("button", { name: "Reply", exact: true }).click();
+    const editor = questionRow.getByRole("textbox", { name: "Reply in the team discussion" });
+    await expect(editor).toBeFocused();
+    await editor.fill("First step goes to the near hip.");
+    await questionRow.getByRole("button", { name: "Send reply" }).click();
+    await expect(questionRow).toHaveCount(0);
+    expect(posted).toMatchObject({ body: "First step goes to the near hip.", parent_post_id: question.id, post_type: "comment", client_post_id: expect.any(String) });
+
+    await commentRow.getByRole("button", { name: "Mark reviewed" }).click();
+    await expect(commentRow.getByRole("alert")).toHaveText("Try review again.");
+    await expect(commentRow).toBeVisible();
+    await commentRow.getByRole("button", { name: "Mark reviewed" }).click();
+    await expect(commentRow).toHaveCount(0);
+
+    await inbox.getByRole("combobox", { name: "Filter by state" }).selectOption("answered");
+    await questionRow.getByRole("button", { name: "Resolve" }).click();
+    await expect(questionRow).toHaveCount(0);
+    await expect(inbox.getByRole("combobox", { name: "Filter by state" })).toHaveValue("answered");
+
+    await inbox.getByRole("combobox", { name: "Filter by state" }).selectOption("all");
+    await expect(commentRow).toContainText("Reviewed");
+    await page.evaluate(() => {
+      window.openDiscussionForPlayId = (id, { postId }) => { window.__coachInboxTarget = [id, postId]; };
+    });
+    await commentRow.getByRole("button", { name: "Open discussion" }).click();
+    await expect.poll(() => page.evaluate(() => window.__coachInboxTarget)).toEqual([playId, comment.id]);
+    await expect(inbox).toBeHidden();
+  });
 });

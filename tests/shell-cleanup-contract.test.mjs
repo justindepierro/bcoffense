@@ -18,7 +18,6 @@ const sort = (items) => [...items].sort();
 
 const panelScrollSources = [
   "js/app-command.js",
-  "js/app-notifications.js",
   "js/play-discussion.js",
   "js/playbook-render.js",
   "js/script-add.js",

@@ -258,8 +258,8 @@ assert.match(
 );
 assert.match(
   playerPortal,
-  /encodeURIComponent\(q\.playId \|\| ""\).*encodeURIComponent\(q\.postId \|\| ""\)[\s\S]*?function pportOpenDiscussion\(arg\)[\s\S]*?openDiscussionForPlayId\(playId, \{ postId \}\)/,
-  "My Questions preserves the exact question post when reopening a player discussion",
+  /encodeURIComponent\(q\.playId \|\| ""\).*encodeURIComponent\(q\.coachReplyId \|\| q\.postId \|\| ""\)[\s\S]*?function pportOpenDiscussion\(arg\)[\s\S]*?openDiscussionForPlayId\(playId, \{ postId \}\)/,
+  "My Questions opens the selected coach reply or its original question by post ID",
 );
 assert.match(
   storage,

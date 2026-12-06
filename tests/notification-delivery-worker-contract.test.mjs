@@ -37,7 +37,7 @@ assert.match(config, /^name = "bcoffense-notification-delivery"$/m, "the consume
 assert.match(config, /^workers_dev = false$/m, "the queue consumer does not create a public workers.dev endpoint");
 assert.match(config, /^crons = \[ "\*\/5 \* \* \* \*" \]$/m, "the durable repair sweep runs on a bounded schedule");
 assert.match(config, /binding = "NOTIFICATION_QUEUE"[\s\S]*?queue = "bcoffense-notifications"/, "the consumer can re-enqueue to the canonical notification queue");
-assert.match(config, /\[\[queues\.consumers\]\][\s\S]*?queue = "bcoffense-notifications"[\s\S]*?max_batch_size = 10[\s\S]*?max_retries = 8[\s\S]*?dead_letter_queue = "bcoffense-notifications-dlq"/, "the queue consumer has bounded batches, retries, and a DLQ");
+assert.match(config, /\[\[queues\.consumers\]\][\s\S]*?queue = "bcoffense-notifications"[\s\S]*?max_batch_size = 6[\s\S]*?max_retries = 8[\s\S]*?dead_letter_queue = "bcoffense-notifications-dlq"/, "the queue consumer has bounded batches, retries, and a DLQ");
 assert.match(config, /\[observability\][\s\S]*?enabled = true/, "production observability is enabled for delivery failures");
 assert.match(config, /\[\[d1_databases\]\][\s\S]*?binding = "DB"/, "the worker uses the authoritative D1 binding");
 
@@ -163,6 +163,7 @@ function makeD1() {
 const db = makeD1();
 const outboxMigration = await source("migrations/0030_notification_outbox.sql");
 db.raw.exec(outboxMigration);
+db.raw.exec(await source("migrations/0048_discussion_notification_events.sql"));
 db.raw.prepare("INSERT INTO teams (id, name) VALUES (?, ?)").run("team-a", "Burke Catholic");
 db.raw.prepare("INSERT INTO users (id, team_id, role, status) VALUES (?, ?, 'player', 'active')").run("player-a", "team-a");
 const now = Math.floor(Date.now() / 1000);

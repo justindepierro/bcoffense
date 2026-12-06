@@ -3,6 +3,9 @@
  */
 
 import { moderateContent, outcomeToStatus } from "./moderation.js";
+import { insertDiscussionNotificationEvent } from "./discussion-notification-events.js";
+import { visibleQuestionStateSql } from "./discussion-question-state.js";
+import { canRespondInCoachInbox } from "./staff-access.js";
 
 const MAX_POST_LENGTH = 2000;
 const PLAYER_EDIT_WINDOW_SECONDS = 900; // 15 minutes
@@ -76,13 +79,11 @@ export async function getOrCreateThread(db, teamId, playId, playSig) {
 
   const id = crypto.randomUUID();
   const now = Math.floor(Date.now() / 1000);
-  await db
-    .prepare(
-      `INSERT INTO play_threads (id, team_id, play_id, play_signature, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(id, teamId, playId, playSig || null, now, now)
-    .run();
+  const write = await db.prepare(
+    `INSERT INTO play_threads (id, team_id, play_id, play_signature, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(team_id, play_id) DO NOTHING`,
+  ).bind(id, teamId, playId, playSig || null, now, now).run();
+  if (!write?.meta?.changes) return getThread(db, teamId, playId);
   return { id, team_id: teamId, play_id: playId, enabled: 1, locked: 0, comments_enabled: 1, questions_enabled: 1 };
 }
 
@@ -97,12 +98,56 @@ export async function getThread(db, teamId, playId) {
 
 const POST_SELECT = `
   p.id, p.thread_id, p.parent_post_id, p.root_post_id, p.depth,
-  p.post_type, p.body, p.question_state, p.question_category,
+  p.post_type, p.body, ${visibleQuestionStateSql("p")} AS question_state, p.question_category,
   p.is_official, p.is_branch_locked,
   p.created_at, p.updated_at, p.edited_at, p.deleted_at,
   p.author_id, p.moderation_status,
   u.display_name AS author_name, u.role AS author_role
 `;
+
+/** Return the visible root, immediate parent, and exact target in one thread. */
+export async function getFocusedThreadPost(db, threadId, targetId, userId = null) {
+  const { results = [] } = await db.prepare(
+    `WITH RECURSIVE approved_branch(id, thread_id, parent_post_id) AS (
+       SELECT id, thread_id, parent_post_id
+       FROM discussion_posts
+       WHERE id = ? AND thread_id = ? AND deleted_at IS NULL AND moderation_status = 'approved'
+       UNION
+       SELECT parent.id, parent.thread_id, parent.parent_post_id
+       FROM discussion_posts parent
+       JOIN approved_branch child ON parent.id = child.parent_post_id AND parent.thread_id = child.thread_id
+       WHERE parent.deleted_at IS NULL AND parent.moderation_status = 'approved'
+     ), target AS (
+       SELECT p.id, p.thread_id, p.root_post_id, p.parent_post_id
+       FROM discussion_posts p
+       JOIN approved_branch b ON b.id = p.id
+       WHERE p.id = ? AND EXISTS (
+         SELECT 1 FROM approved_branch root
+         WHERE root.id = COALESCE(p.root_post_id, p.id) AND root.parent_post_id IS NULL
+       )
+     )
+     SELECT ${POST_SELECT}
+     FROM target
+     JOIN discussion_posts p ON p.thread_id = target.thread_id
+       AND p.id IN (target.id, target.root_post_id, target.parent_post_id)
+     JOIN users u ON u.id = p.author_id
+     WHERE p.deleted_at IS NULL AND p.moderation_status = 'approved'
+     ORDER BY CASE WHEN p.id = target.id THEN 2 WHEN p.id = target.parent_post_id THEN 1 ELSE 0 END`,
+  ).bind(targetId, threadId, targetId).all();
+
+  if (!results.length) return null;
+  const ids = results.map((post) => post.id);
+  const [reactions, attachments] = await Promise.all([
+    getReactionsForPosts(db, ids, userId),
+    getAttachmentsForPosts(db, ids),
+  ]);
+  const [post, ...replies] = results.map((row) => ({
+    ...row,
+    reactions: reactions[row.id] || [],
+    attachments: attachments[row.id] || [],
+  }));
+  return { ...post, replies, replyCount: replies.length };
+}
 
 /**
  * Load root posts for a thread (paginated, depth=0, oldest first).
@@ -112,17 +157,17 @@ export async function getThreadPosts(db, threadId, { limit = 20, afterId = null,
   let query, binds;
   if (afterId) {
     const cursor = await db
-      .prepare("SELECT created_at FROM discussion_posts WHERE id = ? LIMIT 1")
-      .bind(afterId).first();
+      .prepare("SELECT id, created_at FROM discussion_posts WHERE id = ? AND thread_id = ? AND depth = 0 LIMIT 1")
+      .bind(afterId, threadId).first();
     if (cursor) {
       query = `SELECT ${POST_SELECT} FROM discussion_posts p
                JOIN users u ON u.id = p.author_id
                WHERE p.thread_id = ? AND p.deleted_at IS NULL
                  AND p.moderation_status = 'approved'
                  AND (p.parent_post_id IS NULL OR p.depth = 0)
-                 AND p.created_at > ?
-               ORDER BY p.created_at ASC LIMIT ?`;
-      binds = [threadId, cursor.created_at, limit + 1];
+                 AND (p.created_at, p.id) > (?, ?)
+               ORDER BY p.created_at ASC, p.id ASC LIMIT ?`;
+      binds = [threadId, cursor.created_at, cursor.id, limit + 1];
     }
   }
   if (!query) {
@@ -131,7 +176,7 @@ export async function getThreadPosts(db, threadId, { limit = 20, afterId = null,
              WHERE p.thread_id = ? AND p.deleted_at IS NULL
                AND p.moderation_status = 'approved'
                AND (p.parent_post_id IS NULL OR p.depth = 0)
-             ORDER BY p.created_at ASC LIMIT ?`;
+             ORDER BY p.created_at ASC, p.id ASC LIMIT ?`;
     binds = [threadId, limit + 1];
   }
 
@@ -158,7 +203,7 @@ export async function getThreadPosts(db, threadId, { limit = 20, afterId = null,
        WHERE p.root_post_id IN (${postIds.map(() => '?').join(',')})
          AND p.deleted_at IS NULL AND p.moderation_status = 'approved'
          AND p.depth > 0
-       ORDER BY p.created_at ASC`,
+       ORDER BY p.created_at ASC, p.id ASC`,
     )
     .bind(...postIds)
     .all();
@@ -215,6 +260,7 @@ export async function getPostReplies(db, teamId, playId, rootPostId, { limit = 2
      WHERE p.id = ?
        AND p.depth = 0
        AND p.deleted_at IS NULL
+       AND p.moderation_status = 'approved'
        AND t.team_id = ?
        AND t.play_id = ?
      LIMIT 1`,
@@ -227,17 +273,17 @@ export async function getPostReplies(db, teamId, playId, rootPostId, { limit = 2
   let query, binds;
   if (afterId) {
     const cursor = await db
-      .prepare("SELECT created_at FROM discussion_posts WHERE id = ? AND thread_id = ? LIMIT 1")
-      .bind(afterId, root.thread_id).first();
+      .prepare("SELECT id, created_at FROM discussion_posts WHERE id = ? AND thread_id = ? AND root_post_id = ? LIMIT 1")
+      .bind(afterId, root.thread_id, rootPostId).first();
     if (cursor) {
       query = `SELECT ${POST_SELECT} FROM discussion_posts p
                JOIN users u ON u.id = p.author_id
                WHERE p.root_post_id = ? AND p.deleted_at IS NULL
                  AND p.thread_id = ?
                  AND p.moderation_status = 'approved' AND p.depth > 0
-                 AND p.created_at > ?
-               ORDER BY p.created_at ASC LIMIT ?`;
-      binds = [rootPostId, root.thread_id, cursor.created_at, limit + 1];
+                 AND (p.created_at, p.id) > (?, ?)
+               ORDER BY p.created_at ASC, p.id ASC LIMIT ?`;
+      binds = [rootPostId, root.thread_id, cursor.created_at, cursor.id, limit + 1];
     }
   }
   if (!query) {
@@ -246,7 +292,7 @@ export async function getPostReplies(db, teamId, playId, rootPostId, { limit = 2
              WHERE p.root_post_id = ? AND p.deleted_at IS NULL
                AND p.thread_id = ?
                AND p.moderation_status = 'approved' AND p.depth > 0
-             ORDER BY p.created_at ASC LIMIT ?`;
+             ORDER BY p.created_at ASC, p.id ASC LIMIT ?`;
     binds = [rootPostId, root.thread_id, limit + 1];
   }
   const rows = await db.prepare(query).bind(...binds).all();
@@ -271,7 +317,7 @@ export async function getPostReplies(db, teamId, playId, rootPostId, { limit = 2
  * Create a new post (or reply). Returns the new post row + moderation info.
  * parentPostId: set to create a reply; omit for root posts.
  */
-export async function createPost(db, { threadId, authorId, postType, body, parentPostId = null, questionCategory = null, moderationOpts = {}, clientPostId = null }) {
+export async function createPost(db, { threadId, authorId, postType, body, parentPostId = null, questionCategory = null, moderationOpts = {}, clientPostId = null, attachment = null }) {
   const trimmed = sanitizePostBody(body);
   if (!trimmed) return { error: "Post body is required." };
   if (trimmed.length > MAX_POST_LENGTH) return { error: `Posts must be ${MAX_POST_LENGTH} characters or fewer.` };
@@ -295,7 +341,7 @@ export async function createPost(db, { threadId, authorId, postType, body, paren
     if (!existing) return { error: "Could not recover the previous message." };
     const outcome = existing.moderation_status === "blocked"
       ? "block"
-      : existing.moderation_status === "held" ? "review" : "allow";
+      : existing.moderation_status === "pending_review" || existing.moderation_status === "pending" ? "review" : "allow";
     return { ...existing, _moderation: { outcome, displayWarning: null }, _idempotent: true };
   }
 
@@ -304,7 +350,13 @@ export async function createPost(db, { threadId, authorId, postType, body, paren
   let depth = 0;
   if (parentPostId) {
     const parent = await db
-      .prepare("SELECT id, root_post_id, depth FROM discussion_posts WHERE id = ? AND thread_id = ? AND deleted_at IS NULL LIMIT 1")
+      .prepare(`SELECT p.id, p.root_post_id, p.depth
+                FROM discussion_posts p
+                LEFT JOIN discussion_posts root ON root.id = p.root_post_id AND root.thread_id = p.thread_id
+               WHERE p.id = ? AND p.thread_id = ? AND p.deleted_at IS NULL
+                 AND p.moderation_status = 'approved'
+                 AND (p.root_post_id IS NULL OR (root.deleted_at IS NULL AND root.moderation_status = 'approved'))
+               LIMIT 1`)
       .bind(parentPostId, threadId).first();
     if (!parent) return { error: "Parent post not found." };
     rootPostId = parent.root_post_id || parent.id; // parent is root if it has no root_post_id
@@ -316,20 +368,39 @@ export async function createPost(db, { threadId, authorId, postType, body, paren
   const moderationStatus = outcomeToStatus(modResult.outcome);
 
   const now = Math.floor(Date.now() / 1000);
-  const type = postType === "question" ? "question" : "comment";
+  const type = postType === "question" ? "question"
+    : postType === "coach_clarification" && parentPostId ? "coach_clarification"
+      : "comment";
   const questionState = type === "question" ? "open" : null;
   const qCategory = (type === "question" && questionCategory) ? String(questionCategory).slice(0, 64) : null;
 
-  await db.prepare(
+  const insert = db.prepare(
     `INSERT INTO discussion_posts
        (id, thread_id, author_id, post_type, body, question_state, question_category,
-        parent_post_id, root_post_id, depth, moderation_status,
-        created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        parent_post_id, root_post_id, depth, moderation_status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO NOTHING`,
   ).bind(id, threadId, authorId, type, trimmed, questionState, qCategory,
-    parentPostId, rootPostId, depth, moderationStatus, now, now).run();
+    parentPostId, rootPostId, depth, moderationStatus, now, now);
+  const statements = [insert];
+  if (attachment) {
+    statements.push(db.prepare(
+      `INSERT OR IGNORE INTO post_attachments (id, post_id, type, r2_key, caption, source_play_id, size_bytes, created_at)
+       SELECT ?, id, ?, ?, ?, ?, ?, ? FROM discussion_posts WHERE id = ? AND changes() > 0`,
+    ).bind(attachment.id, attachment.type, attachment.r2Key, attachment.caption || null,
+      attachment.sourcePlayId || null, attachment.sizeBytes || null, now, id));
+  }
+  if (moderationStatus === "approved") {
+    statements.push(insertDiscussionNotificationEvent(db, id, "posted", now, { authorId, threadId }));
+    if (parentPostId && type === "comment") statements.push(markQuestionAnsweredByReply(db, id, now));
+  }
+  statements.push(db.prepare("UPDATE play_threads SET updated_at = ? WHERE id = ?").bind(now, threadId));
+  const writes = await db.batch(statements);
+  if (!writes[0]?.meta?.changes) {
+    return createPost(db, { threadId, authorId, postType, body, parentPostId, questionCategory, moderationOpts, clientPostId: id, attachment });
+  }
 
-  // ── Store moderation action if held/blocked ──────────────────────────────
+  // Store moderation details for the committed held/blocked message.
   if (modResult.outcome === "review" || modResult.outcome === "block") {
     const actionId = crypto.randomUUID();
     const actionType = modResult.outcome === "block" ? "auto_block" : "auto_review";
@@ -342,14 +413,39 @@ export async function createPost(db, { threadId, authorId, postType, body, paren
     ).bind(actionId, id, actionType, reason, trimmed, now).run();
   }
 
-  // Update thread updated_at (even for held posts — activity still happened)
-  await db.prepare("UPDATE play_threads SET updated_at = ? WHERE id = ?").bind(now, threadId).run();
-
   // Return the post with author info
   const row = await db.prepare(`SELECT ${POST_SELECT} FROM discussion_posts p
     JOIN users u ON u.id = p.author_id WHERE p.id = ? LIMIT 1`).bind(id).first();
 
   return { ...row, _moderation: modResult };
+}
+
+// Only a visible staff reply addressed directly to a question can answer
+// it. Clarifications, held posts, and replies to a sibling leave it open.
+function markQuestionAnsweredByReply(db, replyId, now) {
+  return db.prepare(
+    `UPDATE discussion_posts AS question
+        SET question_state = 'answered', updated_at = ?
+      WHERE changes() > 0 AND question.post_type = 'question' AND question.question_state IN ('open', 'reopened')
+        AND question.deleted_at IS NULL AND question.moderation_status = 'approved'
+        AND EXISTS (
+          SELECT 1 FROM discussion_posts reply
+          JOIN play_threads thread ON thread.id = reply.thread_id
+          JOIN users author ON author.id = reply.author_id
+          LEFT JOIN staff_access staff ON staff.user_id = author.id
+           WHERE reply.id = ? AND reply.thread_id = question.thread_id AND reply.parent_post_id = question.id
+             AND reply.post_type = 'comment' AND reply.deleted_at IS NULL AND reply.moderation_status = 'approved'
+             AND author.team_id = thread.team_id AND author.status = 'active'
+             AND author.role IN ('coach', 'admin', 'assistant', 'assistant_coach')
+             AND (author.role = 'admin' OR staff.user_id IS NULL OR (
+               staff.team_id = thread.team_id AND 2 = (
+                 SELECT COUNT(DISTINCT value)
+                   FROM json_each(CASE WHEN json_valid(staff.permissions_json) THEN staff.permissions_json ELSE '[]' END)
+                  WHERE value IN ('feature:comments', 'feature:questions')
+               )
+             ))
+        )`,
+  ).bind(now, replyId);
 }
 
 /** Edit a post. Runs moderation on new body. Returns updated post or { error }. */
@@ -377,8 +473,14 @@ export async function editPost(db, teamId, postId, newBody, session) {
   const newStatus = outcomeToStatus(modResult.outcome);
 
   const now = Math.floor(Date.now() / 1000);
-  await db.prepare("UPDATE discussion_posts SET body = ?, edited_at = ?, updated_at = ?, moderation_status = ? WHERE id = ?")
-    .bind(trimmed, now, now, newStatus, postId).run();
+  const statements = [db.prepare(
+    "UPDATE discussion_posts SET body = ?, edited_at = ?, updated_at = ?, moderation_status = ? WHERE id = ? AND deleted_at IS NULL",
+  ).bind(trimmed, now, now, newStatus, postId)];
+  if (newStatus === "approved" && post.moderation_status !== "approved") {
+    statements.push(insertDiscussionNotificationEvent(db, postId, "posted", now, { afterChange: true }));
+    statements.push(markQuestionAnsweredByReply(db, postId, now));
+  }
+  await db.batch(statements);
 
   // Store moderation action if edited content is held/blocked
   if (modResult.outcome === "review" || modResult.outcome === "block") {
@@ -528,24 +630,33 @@ export async function setQuestionState(db, teamId, postId, newState, session) {
   if (!post) return { error: "Post not found." };
   if (post.post_type !== "question") return { error: "Only questions have a state." };
 
-  const isStaff = session.role === "coach" || session.role === "admin";
+  const isStaff = canRespondInCoachInbox(session);
   const isAuthor = session.d1UserId === post.author_id;
   if (!isStaff && !isAuthor) return { error: "Not authorized." };
-  // Players can only reopen, not resolve
   if (!isStaff && newState !== "reopened") return { error: "Players can only reopen questions." };
+  if (post.moderation_status !== "approved") return { error: "The question must be approved first." };
+  if (post.question_state === newState) return { ok: true, questionState: newState };
 
   const now = Math.floor(Date.now() / 1000);
-  await db.prepare("UPDATE discussion_posts SET question_state = ?, updated_at = ? WHERE id = ?")
-    .bind(newState, now, postId).run();
-
-  // Write state transition to history (best-effort)
+  const revision = crypto.randomUUID();
+  const statements = [db.prepare(
+    `UPDATE discussion_posts SET question_state = ?, updated_at = ?
+      WHERE id = ? AND question_state IS ? AND moderation_status = 'approved' AND deleted_at IS NULL`,
+  ).bind(newState, now, postId, post.question_state)];
   const changedById = session.d1UserId || null;
   if (changedById) {
-    const histId = crypto.randomUUID();
-    await db.prepare(
+    statements.push(db.prepare(
       `INSERT INTO question_state_history (id, post_id, from_state, to_state, changed_by, changed_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).bind(histId, postId, post.question_state, newState, changedById, now).run();
+       SELECT ?, ?, ?, ?, ?, ? WHERE changes() > 0`,
+    ).bind(revision, postId, post.question_state, newState, changedById, now));
+  }
+  if (newState === "resolved" || newState === "reopened") {
+    statements.push(insertDiscussionNotificationEvent(db, postId, newState, now, { afterChange: true, revision }));
+  }
+  const writes = await db.batch(statements);
+  if (!writes[0]?.meta?.changes) {
+    const current = await getTeamScopedPost(db, teamId, postId);
+    if (current?.question_state !== newState) return { error: "Question changed. Refresh and try again." };
   }
 
   return { ok: true, questionState: newState };
@@ -623,16 +734,19 @@ export async function moderatePostAction(db, teamId, postId, action, reason, mod
     newStatus = post.moderation_status; // account_review / lock_thread — no visibility change
   }
 
-  // ── Update post ──────────────────────────────────────────────────────────
-  if (action === "edit_approve" && opts.editedBody) {
-    const sanitized = sanitizePostBody(opts.editedBody);
-    if (!sanitized) return { error: "Edited body is empty." };
-    await db.prepare("UPDATE discussion_posts SET body = ?, moderation_status = ?, edited_at = ?, updated_at = ? WHERE id = ?")
-      .bind(sanitized, newStatus, now, now, postId).run();
-  } else {
-    await db.prepare("UPDATE discussion_posts SET moderation_status = ?, updated_at = ? WHERE id = ?")
-      .bind(newStatus, now, postId).run();
+  const sanitized = action === "edit_approve" ? sanitizePostBody(opts.editedBody) : null;
+  if (action === "edit_approve" && !sanitized) return { error: "Edited body is empty." };
+  const update = sanitized
+    ? db.prepare("UPDATE discussion_posts SET body = ?, moderation_status = ?, edited_at = ?, updated_at = ? WHERE id = ?")
+      .bind(sanitized, newStatus, now, now, postId)
+    : db.prepare("UPDATE discussion_posts SET moderation_status = ?, updated_at = ? WHERE id = ?")
+      .bind(newStatus, now, postId);
+  const statements = [update];
+  if (newStatus === "approved" && post.moderation_status !== "approved") {
+    statements.push(insertDiscussionNotificationEvent(db, postId, "posted", now, { afterChange: true }));
+    statements.push(markQuestionAnsweredByReply(db, postId, now));
   }
+  await db.batch(statements);
 
   // ── Apply mute if requested ──────────────────────────────────────────────
   if (action === "mute" && post.author_id) {
@@ -820,57 +934,45 @@ export async function setOfficialAnswer(db, teamId, playId, postId, official, se
 
   const now = Math.floor(Date.now() / 1000);
 
-  // Load the reply post and verify it belongs to this team
-  const post = await db
-    .prepare(
-      `SELECT p.id, p.thread_id, p.root_post_id, p.parent_post_id, p.depth
+  const post = await db.prepare(
+    `SELECT p.id, p.depth, root.id AS question_id
        FROM discussion_posts p
        JOIN play_threads t ON t.id = p.thread_id
-       WHERE p.id = ? AND t.team_id = ? AND t.play_id = ? AND p.deleted_at IS NULL LIMIT 1`,
-    )
-    .bind(postId, teamId, playId)
-    .first();
-  if (!post) return { error: "Post not found." };
-  if (post.depth === 0) return { error: "Cannot mark a root post as the official answer." };
+       LEFT JOIN discussion_posts root ON root.id = COALESCE(p.root_post_id, p.parent_post_id)
+         AND root.thread_id = p.thread_id AND root.post_type = 'question'
+         AND root.moderation_status = 'approved' AND root.deleted_at IS NULL
+       WHERE p.id = ? AND t.team_id = ? AND t.play_id = ?
+         AND p.deleted_at IS NULL AND p.moderation_status = 'approved' LIMIT 1`,
+  ).bind(postId, teamId, playId).first();
+  if (!post) return { error: "Approved reply not found." };
+  if (!post.question_id || post.depth === 0) return { error: "Choose a reply to an approved question." };
 
-  const questionId = post.root_post_id || post.parent_post_id;
-
+  const questionId = post.question_id;
   if (official) {
-    // Clear any existing official answer on this question (only one allowed)
-    await db
-      .prepare(
+    await db.batch([
+      db.prepare(
+        `UPDATE discussion_posts SET is_official = 1, updated_at = ?
+          WHERE id = ? AND is_official = 0 AND moderation_status = 'approved' AND deleted_at IS NULL`,
+      ).bind(now, postId),
+      insertDiscussionNotificationEvent(db, postId, "official", now, { afterChange: true }),
+      db.prepare(
         `UPDATE discussion_posts SET is_official = 0, updated_at = ?
-         WHERE root_post_id = ? AND is_official = 1 AND id != ?`,
-      )
-      .bind(now, questionId, postId)
-      .run();
-
-    // Mark this reply as official
-    await db
-      .prepare(`UPDATE discussion_posts SET is_official = 1, updated_at = ? WHERE id = ?`)
-      .bind(now, postId)
-      .run();
-
-    // Pin it on the parent question
-    await db
-      .prepare(`UPDATE discussion_posts SET pinned_reply_id = ?, updated_at = ? WHERE id = ?`)
-      .bind(postId, now, questionId)
-      .run();
+          WHERE root_post_id = ? AND is_official = 1 AND id != ?
+            AND EXISTS (SELECT 1 FROM discussion_posts target WHERE target.id = ? AND target.is_official = 1)`,
+      ).bind(now, questionId, postId, postId),
+      db.prepare(
+        `UPDATE discussion_posts SET pinned_reply_id = ?, updated_at = ?
+          WHERE id = ?
+            AND EXISTS (SELECT 1 FROM discussion_posts target WHERE target.id = ? AND target.is_official = 1)`,
+      ).bind(postId, now, questionId, postId),
+    ]);
   } else {
-    // Unmark official
-    await db
-      .prepare(`UPDATE discussion_posts SET is_official = 0, updated_at = ? WHERE id = ?`)
-      .bind(now, postId)
-      .run();
-
-    // Clear pinned_reply_id on the question only if it pointed to this post
-    await db
-      .prepare(
-        `UPDATE discussion_posts SET pinned_reply_id = NULL, updated_at = ?
-         WHERE id = ? AND pinned_reply_id = ?`,
-      )
-      .bind(now, questionId, postId)
-      .run();
+    await db.batch([
+      db.prepare(`UPDATE discussion_posts SET is_official = 0, updated_at = ? WHERE id = ?`).bind(now, postId),
+      db.prepare(
+        `UPDATE discussion_posts SET pinned_reply_id = NULL, updated_at = ? WHERE id = ? AND pinned_reply_id = ?`,
+      ).bind(now, questionId, postId),
+    ]);
   }
 
   return { ok: true, official: !!official, questionId };
@@ -923,40 +1025,7 @@ export async function getPostContext(db, postId) {
     .first();
 }
 
-/**
- * Get all user IDs who reacted with a specific key on a given post.
- * Used to target "same question" reactors when a question is answered.
- */
-export async function getReactorsByKey(db, postId, reactionKey) {
-  const rows = await db
-    .prepare(
-      `SELECT r.user_id FROM reactions r
-       WHERE r.post_id = ? AND r.reaction_key = ?
-       AND NOT EXISTS (
-         SELECT 1 FROM reactions newer
-         WHERE newer.post_id = r.post_id AND newer.user_id = r.user_id
-           AND (newer.created_at > r.created_at OR (newer.created_at = r.created_at AND newer.id > r.id))
-       )`,
-    )
-    .bind(postId, reactionKey)
-    .all();
-  return (rows.results || []).map((r) => r.user_id);
-}
-
 // ── Attachment helpers ────────────────────────────────────────────────────────
-
-/**
- * Create a post_attachments record after a post has been created.
- */
-export async function createPostAttachment(db, { id, postId, type, r2Key, caption, sourcePlayId, sizeBytes }) {
-  await db
-    .prepare(
-      `INSERT OR IGNORE INTO post_attachments (id, post_id, type, r2_key, caption, source_play_id, size_bytes, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())`,
-    )
-    .bind(id, postId, type, r2Key, caption || null, sourcePlayId || null, sizeBytes || null)
-    .run();
-}
 
 /**
  * Load attachments for a list of post IDs.

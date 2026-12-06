@@ -12,22 +12,22 @@ import {
   getOrCreateThread,
   getThread,
   getThreadPosts,
+  getFocusedThreadPost,
   createPost,
   countThreadPosts,
-  setQuestionState,
   getPostReplies,
   getRecentFlaggedCount,
   getRecentSevereCount,
   getPlayerMuteUntil,
   getActiveCoachIds,
   getCustomTermOpts,
-  createPostAttachment,
 } from "../../_lib/d1-threads.js";
 import {
   isCanonicalDiscussionAttachmentKey,
   normalizeDiscussionAttachmentId,
 } from "../../_lib/discussion-attachments.js";
-import { notifyOnCoachPost, notifyOnReply, notifyOnVisualReply, notifyTeamStaffOfPlayerPost, createNotification } from "../../_lib/d1-notifications.js";
+import { createNotification } from "../../_lib/d1-notifications.js";
+import { publishDiscussionNotificationEvents } from "../../_lib/discussion-notification-events.js";
 
 export async function onRequest(context) {
   const { request, env, params } = context;
@@ -49,8 +49,19 @@ export async function onRequest(context) {
     const url = new URL(request.url);
     const afterId = url.searchParams.get("cursor") || null;
     const limit = Math.min(parseInt(url.searchParams.get("limit") || "25", 10), 50);
+    const targetId = url.searchParams.get("post")?.trim() || "";
+    const userId = session.d1UserId || null;
 
     const thread = await getThread(env.DB, teamId, playId);
+    if (targetId) {
+      const post = thread ? await getFocusedThreadPost(env.DB, thread.id, targetId, userId) : null;
+      return authJson({
+        ok: true,
+        thread: thread ? await formatThread(env.DB, thread) : null,
+        posts: post ? [formatPost(post)] : [],
+        hasMore: false,
+      }, { headers: { "Cache-Control": "private, no-store" } });
+    }
     if (!thread) {
       const emptyEtag = `"disc-empty-${encodeURIComponent(playId)}"`;
       if (request.headers.get("If-None-Match") === emptyEtag) {
@@ -64,14 +75,13 @@ export async function onRequest(context) {
       });
     }
 
-    const userId = session.d1UserId || null;
     const { posts, hasMore } = await getThreadPosts(env.DB, thread.id, { limit, afterId, userId });
-    const total = await countThreadPosts(env.DB, thread.id);
+    const threadDetails = await formatThread(env.DB, thread);
     const revision = await env.DB.prepare(
       `SELECT COALESCE(MAX(updated_at), 0) AS post_updated_at
        FROM discussion_posts WHERE thread_id = ?`,
     ).bind(thread.id).first();
-    const etag = `"disc-${thread.id}-${thread.updated_at || 0}-${revision?.post_updated_at || 0}-${total}"`;
+    const etag = `"disc-${thread.id}-${thread.updated_at || 0}-${revision?.post_updated_at || 0}-${threadDetails.total}"`;
     if (request.headers.get("If-None-Match") === etag) {
       return withSecurityHeaders(new Response(null, {
         status: 304,
@@ -81,14 +91,7 @@ export async function onRequest(context) {
 
     return authJson({
         ok: true,
-        thread: {
-          id: thread.id,
-          enabled: !!thread.enabled,
-          locked: !!thread.locked,
-          commentsEnabled: !!thread.comments_enabled,
-          questionsEnabled: !!thread.questions_enabled,
-          total,
-        },
+        thread: threadDetails,
         posts: posts.map(formatPost),
         hasMore,
       }, { headers: { "ETag": etag, "Cache-Control": "private, no-cache" } });
@@ -113,13 +116,13 @@ export async function onRequest(context) {
     }
 
     const postBody = String(body.body || "").trim();
-    const _validTypes = ["question", "comment", "coach_clarification"];
+    const isStaff = ["coach", "admin", "assistant", "assistant_coach"].includes(session.role);
+    const _validTypes = isStaff ? ["question", "comment", "coach_clarification"] : ["question", "comment"];
     const postType = _validTypes.includes(body.post_type) ? body.post_type : "comment";
     const playSig = String(body.play_signature || "").trim() || null;
     const parentPostId = String(body.parent_post_id || "").trim() || null;
     const questionCategory = String(body.question_category || "").trim() || null;
     const clientPostId = String(body.client_post_id || "").trim() || null;
-    const isStaff = ["coach", "admin", "assistant", "assistant_coach"].includes(session.role);
     // Optional attachment: { id, r2_key, type, caption, sourcePlayId, sizeBytes }
     const attachmentMeta = body.attachment && typeof body.attachment === "object"
       ? body.attachment : null;
@@ -183,89 +186,27 @@ export async function onRequest(context) {
       questionCategory,
       moderationOpts,
       clientPostId,
+      attachment,
     });
 
     if (result?.error) return authJson({ ok: false, error: result.error }, { status: 422 });
 
-    // ── Create attachment record if image was uploaded before posting ──────
-    if (attachment) {
-      await createPostAttachment(env.DB, {
-        id: attachment.id,
-        postId: result.id,
-        type: attachment.type,
-        r2Key: attachment.r2Key,
-        caption: attachment.caption,
-        sourcePlayId: attachment.sourcePlayId,
-        sizeBytes: attachment.sizeBytes,
-      }).catch(() => { /* non-fatal — attachment metadata loss is acceptable */ });
-    }
-
     const isIdempotentRetry = result._idempotent === true;
-
-    // A response can be lost after the server stored a post. Retries carry the
-    // same client UUID, so only the original request may fan out alerts or
-    // change question state. This keeps weak mobile connections duplicate-safe.
-    if (!isIdempotentRetry && isStaff && parentPostId && postType !== "coach_clarification") {
-      const parent = await env.DB.prepare(
-        "SELECT post_type, question_state FROM discussion_posts WHERE id = ? AND deleted_at IS NULL LIMIT 1"
-      ).bind(parentPostId).first();
-      if (parent?.post_type === "question" && (parent.question_state === "open" || parent.question_state === "reopened")) {
-        await setQuestionState(env.DB, teamId, parentPostId, "answered", session);
-      }
-    }
-
     const modInfo = result._moderation || {};
-
-    // Player comments and questions both belong in every active staff
-    // notification feed. Do this after the post has been stored, but never
-    // make a successful player post fail just because its alert cannot be
-    // written. The bell will surface the durable notification on its next
-    // normal poll.
-    if (!isIdempotentRetry && !isStaff && modInfo.outcome !== "block") {
-      await notifyTeamStaffOfPlayerPost(env.DB, teamId, {
-        authorId,
-        authorName: session.label || session.username,
-        postType,
-        parentPostId,
-        postId: result.id,
-        playId,
-        playLabel: playSig,
-        body: postBody,
-      }, env).catch((err) => console.error("[discussion] staff notification failed", err));
-    }
-
-    // A coach's top-level note is relevant to players already participating
-    // in this play discussion. A reply is intentionally narrower: it belongs
-    // to the player being answered, not every player who ever posted here.
-    const isCoachVisualReply = Boolean(isStaff && parentPostId && attachment);
-    if (!isIdempotentRetry && isStaff && !parentPostId) {
-      const posterName = session.label || session.username;
-      notifyOnCoachPost(env.DB, thread.id, authorId, posterName, playId, postBody, env).catch(() => { });
-    }
-
-    // Notify the parent author only when the activity did not already produce
-    // a more specific receipt. Player replies are delivered to all staff by
-    // notifyTeamStaffOfPlayerPost; marked-up coach replies have visual_reply.
-    if (!isIdempotentRetry && parentPostId) {
-      const posterName = session.label || session.username;
-      notifyOnReply(env.DB, parentPostId, authorId, posterName, playId, postBody, env, {
-        notificationType: isStaff ? "coach_reply" : "reply",
-        skipPlayerRecipient: isCoachVisualReply,
-        skipStaffRecipient: !isStaff,
-      }).catch(() => { });
-    }
-
-    // Notify when a coach posts a visual (markup/image) reply (fire-and-forget)
-    if (!isIdempotentRetry && isStaff && parentPostId && attachment) {
-      const posterName = session.label || session.username;
-      notifyOnVisualReply(env.DB, parentPostId, posterName, playId, env).catch(() => { });
+    // Reconcile even on an idempotent post retry. The atomic marker and its
+    // per-recipient outbox keys prevent duplicate bell entries.
+    if (result.moderation_status === "approved") {
+      await publishDiscussionNotificationEvents(context, result.id);
     }
 
     const postData = formatPost(result);
 
     // ── Notify coaches on repeated severe violations (fire-and-forget) ────
     if (!isIdempotentRetry && modInfo.outcome === "block") {
-      _notifyCoachesOnRepeatedViolation(env.DB, authorId, teamId, session, result.id).catch(() => { });
+      const escalation = _notifyCoachesOnRepeatedViolation(env.DB, authorId, teamId, session, result.id)
+        .catch((error) => console.warn("[discussion] moderation escalation failed", error));
+      if (typeof context.waitUntil === "function") context.waitUntil(escalation);
+      else await escalation;
     }
 
     return withSecurityHeaders(authJson({
@@ -316,6 +257,17 @@ async function validateUploadedAttachment(env, teamId, attachmentMeta) {
       sourcePlayId: String(attachmentMeta.sourcePlayId || "").slice(0, 512).trim() || null,
       sizeBytes: Number(attachmentMeta.sizeBytes) || null,
     },
+  };
+}
+
+async function formatThread(db, thread) {
+  return {
+    id: thread.id,
+    enabled: !!thread.enabled,
+    locked: !!thread.locked,
+    commentsEnabled: !!thread.comments_enabled,
+    questionsEnabled: !!thread.questions_enabled,
+    total: await countThreadPosts(db, thread.id),
   };
 }
 

@@ -3,11 +3,11 @@
 // Shows the logged-in player's questions with coach replies, filterable by state.
 // Opened via openPlayerPortal() → data-action="openPlayerPortal"
 
-let _pportState = "open"; // current filter: "open" | "answered" | "resolved" | ""
+let _pportState = ""; // current filter: "open" | "answered" | "resolved" | ""
 let _pportQuestions = [];
 let _pportOffset = 0;
 let _pportHasMore = false;
-let _pportLoading = false;
+let _pportRequest = null;
 
 function _syncPlayerPortalFilterButtons() {
   document.querySelectorAll(".pport-filter-btn").forEach((btn) => {
@@ -22,7 +22,7 @@ function _syncPlayerPortalFilterButtons() {
 function openPlayerPortal() {
   const overlay = document.getElementById("playerPortalOverlay");
   if (!overlay) return;
-  _pportState = "open";
+  _pportState = "";
   _syncPlayerPortalFilterButtons();
   overlay.hidden = false;
   overlay.removeAttribute("aria-hidden");
@@ -42,6 +42,8 @@ function openPlayerPortal() {
 function closePlayerPortal() {
   const overlay = document.getElementById("playerPortalOverlay");
   if (!overlay) return;
+  _pportRequest?.abort();
+  _pportRequest = null;
   if (typeof closeLayer === "function") {
     closeLayer(overlay);
   }
@@ -72,11 +74,13 @@ function ppFilter(state) {
 // ── Load & Render ─────────────────────────────────────────────────────────────
 
 async function _loadPlayerPortal(append = false) {
-  if (_pportLoading) return;
-  _pportLoading = true;
-
+  if (append && _pportRequest) return;
   const body = document.getElementById("playerPortalBody");
-  if (!body) { _pportLoading = false; return; }
+  if (!body) return;
+
+  _pportRequest?.abort();
+  const request = new AbortController();
+  _pportRequest = request;
 
   if (!append) {
     body.innerHTML = '<p class="pport-loading">Loading your questions…</p>';
@@ -88,9 +92,10 @@ async function _loadPlayerPortal(append = false) {
   try {
     const params = new URLSearchParams({ limit: 20, offset: _pportOffset });
     if (_pportState) params.set("state", _pportState);
-    const res = await fetch(`/api/questions/mine?${params}`, { credentials: "same-origin" });
+    const res = await fetch(`/api/questions/mine?${params}`, { credentials: "same-origin", signal: request.signal });
     const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Failed to load");
+    if (_pportRequest !== request) return;
+    if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load");
 
     _pportHasMore = Boolean(data.hasMore ?? data.has_more);
     const nextQuestions = Array.isArray(data.questions) ? data.questions : [];
@@ -105,13 +110,18 @@ async function _loadPlayerPortal(append = false) {
       _renderPlayerPortal(data.summary, false, nextQuestions);
     }
   } catch (err) {
+    if (_pportRequest !== request) return;
     if (!append) {
       body.innerHTML = `<div class="pport-empty">
         <p>Could not load questions. <button class="btn btn-sm" data-action="retryPlayerPortal">Retry</button></p>
       </div>`;
+    } else {
+      showToast("Could not load more questions. Try again.", { type: "error" });
+      const loadMore = document.getElementById("pportLoadMore");
+      if (loadMore) loadMore.disabled = false;
     }
   } finally {
-    _pportLoading = false;
+    if (_pportRequest === request) _pportRequest = null;
   }
 }
 
@@ -122,7 +132,7 @@ function retryPlayerPortal() {
 }
 
 function loadMorePlayerPortal() {
-  if (_pportHasMore && !_pportLoading) _loadPlayerPortal(true);
+  if (_pportHasMore && !_pportRequest) _loadPlayerPortal(true);
 }
 
 function _renderPlayerPortal(summary, append, renderedQuestions = _pportQuestions) {
@@ -171,19 +181,27 @@ function _renderPlayerPortal(summary, append, renderedQuestions = _pportQuestion
 }
 
 function _renderQuestion(q) {
-  const stateLabel = { open: "Open", reopened: "Reopened", answered: "Answered", resolved: "Resolved ✅" }[q.state] || q.state;
-  const stateClass = { open: "pport-state-open", reopened: "pport-state-open", answered: "pport-state-answered", resolved: "pport-state-resolved" }[q.state] || "";
+  const moderationStatus = q.moderationStatus || "approved";
+  const visible = moderationStatus === "approved";
+  const awaitingReview = moderationStatus === "pending_review" || moderationStatus === "pending";
+  const stateLabel = visible
+    ? ({ open: "Open", reopened: "Reopened", answered: "Answered", resolved: "Resolved" }[q.state] || "Open")
+    : (awaitingReview ? "Awaiting review" : "Hidden");
+  const stateClass = visible
+    ? ({ open: "pport-state-open", reopened: "pport-state-open", answered: "pport-state-answered", resolved: "pport-state-resolved" }[q.state] || "")
+    : "";
   const date = new Date(q.createdAt * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
   // Try to find play display name from client-side plays array
   const playLabel = _resolvePlayLabel(q.playId);
 
-  const replyHtml = q.coachReply
+  const replyHtml = !visible ? "" : q.coachReply
     ? `<div class="pport-reply">
         <span class="pport-reply-label">Coach reply${q.coachName ? ` (${escapeHtml(q.coachName)})` : ""}:</span>
         <p class="pport-reply-body">${escapeHtml(q.coachReply)}</p>
        </div>`
     : `<p class="pport-no-reply">No coach reply yet.</p>`;
+  const playTarget = `${encodeURIComponent(q.playId || "")}::${encodeURIComponent(q.coachReplyId || q.postId || "")}`;
 
   return `<li class="pport-item">
     <div class="pport-item-head">
@@ -194,7 +212,7 @@ function _renderQuestion(q) {
     ${replyHtml}
     <div class="pport-item-foot">
       <span class="pport-date">Asked ${escapeHtml(date)}</span>
-      <button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(encodeURIComponent(q.playId || ""))}::${escapeHtml(encodeURIComponent(q.postId || ""))}">View Discussion →</button>
+      ${visible ? `<button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(playTarget)}">View Discussion →</button>` : ""}
     </div>
   </li>`;
 }

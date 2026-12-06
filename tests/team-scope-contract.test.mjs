@@ -33,7 +33,7 @@ assert.match(
 );
 assert.match(
   threads,
-  /parentPostId[\s\S]*WHERE id = \? AND thread_id = \? AND deleted_at IS NULL/,
+  /parentPostId[\s\S]*WHERE p\.id = \? AND p\.thread_id = \? AND p\.deleted_at IS NULL/,
   "a reply parent must belong to the destination thread",
 );
 assert.match(
