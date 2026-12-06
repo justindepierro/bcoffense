@@ -142,10 +142,10 @@
   per-play lists server-side).
 - [x] The user signed in as a player and confirmed video and sound playback
   for an already-released play on 2026-12-05.
-- [ ] Verify the released-play gate with a two-role live test.
+- [x] Verify the released-play gate with a two-role live test.
   - The gate is per released play, not per video: a new tutorial for an
     already-released play can become visible as soon as it is ready, without
-    another publish. A before/after test still needs an unreleased play.
+    another publish. The before/after test therefore used an unreleased play.
   - On 2026-12-05, the coach reported a test tutorial ready and the hidden
     test play absent from the player UI. The VS Code browser later showed the
     play as visible among 97 local plays, but a read-only production check found
@@ -154,9 +154,13 @@
     approved its republish. The published workspace matched the backup, and
     both it and the player release contained 97 plays including the visible
     test play. The user confirmed its video and sound worked on a player device.
-    The earlier hidden UI check does not verify direct API or token denial;
-    that part of the gate remains unverified. Keep the test play and video
-    until the user separately approves their removal.
+    In a subsequent test, the approved hidden publish contained 97 workspace
+    plays but only 96 released plays, excluding the test play. The user showed
+    the test video's direct token URL returning "Tutorial video not found."
+    while hidden, then confirmed that the same player account received a token
+    after the play was restored and republished. The restored workspace matched
+    the local backup and both workspace and release contained 97 plays. Keep
+    the test play and video until the user separately approves their removal.
   - The republish reported readiness warnings: 20 of 43 diagrams ready,
     43 clip gaps, no player quiz source, and no published signal clips.
     These warnings still require review.
