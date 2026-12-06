@@ -53,6 +53,61 @@ test.beforeEach(async ({ page }) => {
   await seed(page);
 });
 
+test("phone staff can find filtered relationship cleanup and retain links after reload", async ({ page }, testInfo) => {
+  test.skip(!["webkit-iphone", "phone-narrow"].includes(testInfo.project.name), "Phone workflow.");
+  await page.locator("#searchPlay").fill("11 Rip");
+  await expect(page.locator("#pbCards .pb-card")).toHaveCount(1);
+  await page.locator("#pbActionSheetToggle").click();
+  await page.locator('#pbActionSheet [data-action="openPlaybookSanitizeFiltered"]').click();
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await expect(cleanup).toBeVisible();
+  await expect(cleanup.locator("#playbookSanitizeFilteredToggle")).toBeChecked();
+  await cleanup.locator("#playbookSanitizeField").selectOption("relatedPlays");
+  await expect(cleanup.locator(".pb-sanitize-rel-row")).toHaveCount(1);
+  await cleanup.locator("#playbookSanitizeOppositeFilter").selectOption("none");
+  await cleanup.getByRole("button", { name: /Find or create opposite for Rip/ }).click();
+  await picker(page).locator("#playRelationSearch").fill("Liz");
+  await picker(page).locator(".pb-rel-result", { hasText: "Liz" }).click();
+  await expect(picker(page)).toHaveCount(0);
+  await expect(cleanup.locator(".pb-sanitize-rel-row")).toHaveCount(0);
+  await expect(cleanup).toContainText("No plays match these relationship filters.");
+  await cleanup.getByRole("button", { name: "Done" }).click();
+  await page.reload();
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  expect(await relationsOf(page, "rel-rip")).toMatchObject({ opposite: "rel-liz" });
+  expect(await relationsOf(page, "rel-liz")).toMatchObject({ opposite: "rel-rip" });
+});
+
+test("relationship cleanup keeps long play names and controls usable on a narrow Safari viewport", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "webkit-iphone", "Narrow Safari viewport.");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.evaluate(async () => {
+    plays[0].play = "A".repeat(90);
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Could not save long-name fixture.");
+    filterPlays();
+    await openPlaybookSanitize();
+  });
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await cleanup.locator("#playbookSanitizeField").selectOption("relatedPlays");
+  const body = cleanup.locator("#playbookSanitizeBody");
+  expect(await body.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect((await body.boundingBox()).height).toBeGreaterThanOrEqual(150);
+  const row = cleanup.locator('.pb-sanitize-rel-row[data-master-idx="0"]');
+  await expect(row.locator(".pb-sanitize-row-name")).toContainText("A".repeat(90));
+  for (const control of await cleanup.locator(".pb-sanitize-rel-filters select, .pb-sanitize-rel-actions button").all()) {
+    await expect.poll(async () => (await control.boundingBox()).width).toBeGreaterThanOrEqual(44);
+    await expect.poll(async () => (await control.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  }
+  await row.getByRole("button", { name: /Find or create same-as/ }).click();
+  await expect(picker(page)).toBeVisible();
+  await picker(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(picker(page)).toHaveCount(0);
+  await expect(row.getByRole("button", { name: /Find or create same-as/ })).toBeFocused();
+  await cleanup.getByRole("button", { name: "Done" }).click();
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+});
+
 test("related-play cleanup filters a fixed workset and manages reciprocal links", async ({ page }, testInfo) => {
   test.skip(!["chromium-desktop", "webkit-iphone", "phone-narrow", "ipad-portrait", "ipad-landscape"].includes(testInfo.project.name), "Desktop and mobile coverage.");
   await page.evaluate(async () => {
