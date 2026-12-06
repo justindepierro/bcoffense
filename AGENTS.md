@@ -1041,7 +1041,7 @@ showUndoToast(message, undoCallback, duration); // Toast with undo button (defau
 ```
 
 `showToast()` treats messages as text. Use `{ actionLabel, action }` for interactive toasts instead of embedding HTML.
-Warnings and errors shown during a blocking modal default to dismissible notices above the modal. Set `persistent: false` explicitly only when expiration is intentional.
+Warnings and errors shown during a blocking modal default to dismissible notices above that modal and retire when it closes. Explicit `persistent: true` safety notices survive modal closure; `persistent: false` opts into expiration.
 
 ### Other Important Utils
 

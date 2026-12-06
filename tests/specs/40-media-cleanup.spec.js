@@ -4,7 +4,7 @@ const { login, dismissFirstUse, goToTab } = require("./helpers");
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8WQAAAAASUVORK5CYII=", "base64");
 const imageFile = (name) => ({ name, mimeType: "image/png", buffer: PNG });
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses isolated media fixtures.");
   await login(page, { role: "coach", username: "coach", password: "password" });
   await dismissFirstUse(page);
@@ -46,7 +46,9 @@ test.beforeEach(async ({ page }) => {
       return { ok: true, queued: true };
     };
   });
-  if (await page.locator("#pbActionSheetToggle").isVisible()) {
+  if (testInfo.project.name === "ipad-portrait") {
+    await page.evaluate(() => openPlaybookMediaCleanup());
+  } else if (await page.locator("#pbActionSheetToggle").isVisible()) {
     await page.locator("#pbActionSheetToggle").click();
     await page.locator('#pbActionSheet [data-action="openPlaybookMediaCleanup"]').click();
   } else {
@@ -210,6 +212,24 @@ test("warning toasts stay above nested modals until dismissed", async ({ page })
   await page.evaluate(() => showToast("Explicit temporary error", { type: "error", persistent: false, duration: 100 }));
   await expect(page.locator(".toast-error")).toHaveCount(0);
   await page.locator('[id^="modalCancelBtn"]').click();
+});
+
+test("automatic warnings retire with their modal but explicit safety notices remain", async ({ page }) => {
+  await page.evaluate(() => {
+    showConfirm("First modal");
+    showToast("Warning for this modal", { type: "warning" });
+  });
+  await expect(page.locator(".toast-warning")).toBeVisible();
+  await page.locator('[id^="modalCancelBtn"]').click();
+  await expect(page.locator(".toast-warning")).toHaveCount(0);
+  await expect(page.locator('[id^="modalCancelBtn"]')).toHaveCount(0);
+  await page.evaluate(() => {
+    showConfirm("Second modal");
+    showToast("Explicit safety notice", { type: "warning", persistent: true });
+  });
+  await page.locator('[id^="modalCancelBtn"]').click();
+  await expect(page.locator(".toast-warning")).toBeVisible();
+  await page.locator(".toast-warning").getByRole("button", { name: "Dismiss notification" }).click();
 });
 
 test("a file can be matched to a play outside the filename suggestions", async ({ page }) => {

@@ -424,6 +424,7 @@ function showToast(message, durationOrOpts = 2000) {
   let actionLabel = "";
   let action = "";
   let persistent = false;
+  let dismissWithLayer = "";
 
   if (typeof durationOrOpts === "object") {
     duration = durationOrOpts.duration || 2000;
@@ -437,6 +438,7 @@ function showToast(message, durationOrOpts = 2000) {
         (type === "warning" || type === "error") &&
         document.body.classList.contains("app-layer-locked")) {
       persistent = true;
+      dismissWithLayer = getActiveLayerState()?.id || "";
     }
   } else {
     duration = durationOrOpts;
@@ -454,6 +456,7 @@ function showToast(message, durationOrOpts = 2000) {
     toast.classList.add("toast-persistent");
     toast.dataset.persistent = "true";
   }
+  if (dismissWithLayer) toast.dataset.dismissWithLayer = dismissWithLayer;
   if (type) toast.classList.add("toast-" + type);
   if (type === "error") vibrateHaptic([8, 40, 8]);
 

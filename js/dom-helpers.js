@@ -604,6 +604,8 @@ function closeLayer(layer, options = {}) {
   if (!state) return false;
 
   activeAppLayers.delete(id);
+  const toast = document.querySelector(".toast");
+  if (toast?.dataset.dismissWithLayer === id) toast.remove();
   if (state.escapeHandler) {
     document.removeEventListener("keydown", state.escapeHandler, true);
   }
