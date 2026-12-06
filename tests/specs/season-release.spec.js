@@ -216,7 +216,8 @@ test.describe("new season release", () => {
           v: 1, teamId: origin.teamId, seasonOrigin: origin,
           baseRevision: settings.lastWorkspaceRevision, seasonOriginConflict: false,
           reviewRequired: true, generation: 1, intentId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          keys: ["teamPersonnelPackages", "teamSettingsCollapsed"],
+          // A review-only hold requires explicit resolution even when the team revision still matches.
+          keys: [],
           queuedAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
           lastAttemptAt: "",
         };
@@ -237,8 +238,9 @@ test.describe("new season release", () => {
       await expect(page.locator("#backToAppBtn")).toBeVisible();
       await page.locator("#backToAppBtn").click();
       await expect(page.locator("#playbook")).toBeVisible();
-      expect(await page.evaluate(() => storageManager.getPendingWorkspaceSyncLedger(workspaceScope.origin.teamId)))
-        .toEqual(heldIntent);
+      const retainedIntent = await page.evaluate(() => storageManager.getPendingWorkspaceSyncLedger(workspaceScope.origin.teamId));
+      // The background sync check can record an attempt without resolving the hold.
+      expect({ ...retainedIntent, lastAttemptAt: "" }).toEqual(heldIntent);
       await page.evaluate(() => storageManager.mutatePendingWorkspaceSyncLedger(workspaceScope.origin.teamId, () => null));
       await page.reload();
       await page.waitForFunction(() => document.body.classList.contains("app-ready"));
