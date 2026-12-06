@@ -4455,7 +4455,15 @@
           // A background refresh checked for local edits before its download.
           // Check again under the lock: an edit made while the team copy was
           // downloading must be published, never replaced.
-          if (opts.skipIfLocalEdits === true && hasLocalTeamEditInProgress()) return false;
+          if (opts.skipIfLocalEdits === true) {
+            if (hasLocalTeamEditInProgress()) return false;
+            if (authContext && authContext.user.managedCoach !== true) {
+              // Another tab can leave a durable edit after our startup read.
+              await waitForPendingWorkspaceSyncLedger(authContext.teamId);
+              assertRestoreContext();
+              if (hasLocalTeamEditInProgress()) return false;
+            }
+          }
           // A restore can be interrupted after replacing only part of the local
           // workspace. Clear its old origin first so partial or rollback data can
           // never inherit the season of the workspace it replaced.
@@ -5532,10 +5540,10 @@
     // Rebuild a durable staff-write intent before the startup read decides
     // whether this browser is safe to replace. Do not resume a managed coach:
     // that role is intentionally canonical-read-only on a shared device.
-    let pendingWorkspaceSyncIntent = null;
-    if (currentUser.role !== "player" && currentUser.managedCoach !== true) {
+    const canResumePendingWorkspaceSync = currentUser.role !== "player" && currentUser.managedCoach !== true;
+    if (canResumePendingWorkspaceSync) {
       try {
-        pendingWorkspaceSyncIntent = await hydratePendingWorkspaceSyncIntent(currentUser);
+        await hydratePendingWorkspaceSyncIntent(currentUser);
       } catch (ledgerError) {
         // Do not let an automatic startup pull replace local coach work when
         // this browser cannot first read its durable retry ledger. The local
@@ -5551,8 +5559,9 @@
       }
     }
     const resumePendingWorkspaceSync = async () => {
-      if (!pendingWorkspaceSyncIntent) return false;
-      if (authContext && !isWorkspaceAuthContextCurrent(authContext)) return false;
+      if (!canResumePendingWorkspaceSync || !getResumablePendingWorkspaceSyncIntent(currentUser, authContext)) {
+        return false;
+      }
       try {
         return await schedulePendingWorkspaceSyncResume(currentUser);
       } catch (ledgerError) {
@@ -5737,6 +5746,7 @@
             auto: true,
             confirm: false,
             notify: false,
+            skipIfLocalEdits: true,
             authContext,
           });
           if (restored) {
@@ -5747,6 +5757,8 @@
               lastRemoteSize: remote.size,
               workspaceTeamId: authContext?.teamId || getCurrentWorkspaceSyncTeamId(currentUser),
             });
+          } else {
+            await resumePendingWorkspaceSync();
           }
           return restored;
         }
@@ -5790,6 +5802,7 @@
         auto: true,
         confirm: false,
         notify: false,
+        skipIfLocalEdits: true,
         authContext,
       });
       if (restored) {
@@ -5800,6 +5813,8 @@
           lastRemoteSize: remote.size,
           workspaceTeamId: authContext?.teamId || getCurrentWorkspaceSyncTeamId(currentUser),
         });
+      } else {
+        await resumePendingWorkspaceSync();
       }
       return restored;
     } catch (err) {

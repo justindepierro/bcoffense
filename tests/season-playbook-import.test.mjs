@@ -174,6 +174,7 @@ context._gpActiveOpponentKey = () => "opponent";
 context._gpLoadBoards = () => ({ opponent: structuredClone(context.board) });
 context._gpSaveBoards = (boards) => { context.board = boards.opponent; };
 context.saveCallSheet = () => {};
+context._csHasPendingAuthoredWrites = () => false;
 context.CALLSHEET_CELL_DISPLAY_OVERRIDE_PROPS = [];
 context._csReconcileIndexCardRefresh = () => {};
 for (const [master, row, matched] of [

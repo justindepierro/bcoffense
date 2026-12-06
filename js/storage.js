@@ -2812,7 +2812,8 @@ const storageManager = {
       .then(async () => {
         committed = true;
         const queuePublish = () => {
-          if (!opts.assertFirstSeason && typeof window.queueCloudAutoPush === "function") {
+          if (!opts.assertFirstSeason && opts.skipCloudAutoPush !== true &&
+              typeof window.queueCloudAutoPush === "function") {
             window.queueCloudAutoPush(STORAGE_KEYS.PLAYBOOK, "set");
           }
         };
@@ -2872,7 +2873,7 @@ const storageManager = {
           return false;
         }
         console.error("setPlaybook IDB error, falling back to localStorage:", err);
-        this.set(STORAGE_KEYS.PLAYBOOK, data);
+        this.set(STORAGE_KEYS.PLAYBOOK, data, { skipCloudAutoPush: opts.skipCloudAutoPush });
         // A stale IndexedDB copy may still take precedence over this fallback.
         return false;
       });
@@ -3644,6 +3645,7 @@ async function normalizeHydratedPlaybook(storedPlaybook, context = _capturePlayb
     if (await storageManager.setPlaybook(candidate, {
       expectedPlaybookJson: expectedJson,
       preservePlayerRelease: context.isPlayer,
+      skipCloudAutoPush: true,
     }) !== true) {
       throw new Error("The normalized playbook could not be saved.");
     }
@@ -3658,9 +3660,7 @@ async function reloadAppFromStorage(opts = {}) {
     window.appStartup &&
     typeof window.appStartup.runCritical === "function"
   ) {
-    return window.appStartup.runCritical("storage-reload", run, {
-      suppressCloudAutoPush: true,
-    });
+    return window.appStartup.runCritical("storage-reload", run);
   }
   return run();
 }
@@ -3811,7 +3811,7 @@ async function _reloadAppFromStorageInternal(opts = {}) {
       populateFilters();
     }
     if (typeof filterPlays === "function") {
-      filterPlays();
+      filterPlays({ persistViewState: false });
     } else if (Array.isArray(plays)) {
       filteredPlays = [...plays];
     }

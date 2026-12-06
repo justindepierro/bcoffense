@@ -1194,11 +1194,11 @@ function setCallSheetOrientation(orient) {
 /**
  * Save call sheet settings
  */
-function saveCallSheetSettings() {
-  if (!_csWriteWorkingRecord(STORAGE_KEYS.CALL_SHEET_SETTINGS, callSheetSettings)) return false;
+function saveCallSheetSettings({ localOnly = false } = {}) {
+  if (!_csWriteWorkingRecord(STORAGE_KEYS.CALL_SHEET_SETTINGS, callSheetSettings, { localOnly })) return false;
   // Settings are canonical as soon as they are written. An older full Call
   // Sheet draft could otherwise restore stale Index Card state over them.
-  if (!hasUnsavedCallSheetWrites() && !_csHoldDraftRetirement && typeof retireCallSheetRecoveryDraft === "function") {
+  if (!localOnly && !hasUnsavedCallSheetWrites() && !_csHoldDraftRetirement && typeof retireCallSheetRecoveryDraft === "function") {
     retireCallSheetRecoveryDraft();
   }
   return true;

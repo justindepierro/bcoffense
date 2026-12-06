@@ -641,8 +641,8 @@ function _gpLoadBoards() {
   return storageManager.get(_gpStorageKey(), {});
 }
 
-function _gpSaveBoards(boards) {
-  return storageManager.set(_gpStorageKey(), boards);
+function _gpSaveBoards(boards, options) {
+  return storageManager.set(_gpStorageKey(), boards, options);
 }
 
 function _gpActiveOpponentKey() {
@@ -774,7 +774,7 @@ function _gpEnsureBoard() {
       }
     });
   }
-  if (changed) _gpSaveBoards(all);
+  if (changed) _gpSaveBoards(all, { skipCloudAutoPush: true });
   return all[key];
 }
 
@@ -1610,7 +1610,7 @@ function refreshGamePlanFromPlaybook() {
       updated += 1;
     });
   }
-  if (updated) _gpSaveBoards(boards);
+  if (updated) _gpSaveBoards(boards, { skipCloudAutoPush: true });
   return updated;
 }
 

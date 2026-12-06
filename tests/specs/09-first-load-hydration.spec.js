@@ -57,6 +57,107 @@ const HYDRATION_TABS = [
   },
 ];
 
+test("legacy hydration stays local and a Game Plan edit enters team sync", async ({ page }) => {
+  test.skip(!E2E_LOCAL, "The workspace and authenticated coach are loopback fixtures.");
+  const teamId = "lazy-hydration-team";
+  const revision = "a".repeat(64);
+  const opponent = "Legacy Opponent";
+  const playName = "Hydrated Power";
+  const headHeaders = {
+    ETag: '"' + revision + '"',
+    "X-BC-Workspace-Release": "b".repeat(64),
+    "X-BC-Workspace-Season": "null",
+  };
+  const publishes = [];
+  await page.route("**/auth/me", (route) => route.fulfill({ json: {
+    authenticated: true,
+    user: { teamId, d1UserId: "fixture-coach", username: "coach", role: "coach" },
+  } }));
+  await page.route("**/workspace/revision", (route) => {
+    const request = route.request();
+    if (request.method() === "PUT") {
+      publishes.push(request.postDataJSON());
+      return route.fulfill({ status: 503, json: { error: "Fixture keeps the local journal pending for inspection." } });
+    }
+    if (request.headers()["if-none-match"] === headHeaders.ETag) {
+      return route.fulfill({ status: 304, headers: headHeaders });
+    }
+    return route.fulfill({ headers: headHeaders, json: {
+      ok: true,
+      revision,
+      seasonId: null,
+      workspace: {
+        app: "BCOffense",
+        version: 3,
+        playbook: JSON.stringify([{ play: playName, formation: "Trips", type: "Run" }]),
+        defensiveTendencies: JSON.stringify([{ name: opponent, plays: [] }]),
+        gameWeek: JSON.stringify({ opponentName: opponent, opponentIndex: 0 }),
+      },
+    } });
+  });
+
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => appStartup.getState().firstPaintReleased);
+  await dismissFirstUse(page);
+  const hydrated = await page.evaluate(async () => ({
+    playbook: await storageManager.getPlaybook(),
+    opponents: storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []),
+  }));
+  expect(hydrated.playbook).toMatchObject([{ id: expect.any(String), mediaId: expect.any(String), play: playName }]);
+  expect(hydrated.opponents).toMatchObject([{ id: expect.any(String), name: opponent, plays: [] }]);
+
+  // Put the old records in storage after first paint so tab entry exercises
+  // their lazy repairs even if another startup task has already rendered.
+  await page.evaluate(({ opponent, playId }) => {
+    storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, {
+      [opponent]: {
+        assignments: { Run: [{ playbookId: playId, play: "Old call", _gpFlags: { keep: true } }] },
+        notes: { Run: "Keep the coach note." },
+      },
+    }, { skipCloudAutoPush: true });
+    storageManager.set(STORAGE_KEYS.SCRIPT_DISPLAY_OPTIONS, {
+      scriptShowWbNum: false,
+    }, { skipCloudAutoPush: true });
+  }, { opponent, playId: hydrated.playbook[0].id });
+
+  await page.evaluate(() => showTab("gameplan"));
+  await expect(page.locator("#gameplan.panel.active")).toContainText(playName);
+  const gamePlan = await page.evaluate((name) =>
+    storageManager.get(STORAGE_KEYS.GAME_PLAN_BOARDS, {})[name], opponent);
+  expect(gamePlan).toMatchObject({
+    assignments: {
+      Pass: [],
+      Run: [{ play: playName, mediaId: hydrated.playbook[0].mediaId, _gpFlags: { keep: true } }],
+    },
+    notes: { Run: "Keep the coach note." },
+  });
+
+  await page.evaluate(() => showTab("script"));
+  await expect(page.locator("#script.panel.active")).toBeVisible();
+  expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.SCRIPT_DISPLAY_OPTIONS))).toMatchObject({
+    scriptShowWbNum: false,
+    coachGridLibraryVersion: 2,
+    previewRowsVersion: 2,
+  });
+
+  const readJournal = () => page.evaluate((team) => storageManager.getPendingWorkspaceSyncLedger(team), teamId);
+  await page.evaluate(() => flushCloudAutoPush());
+  expect(await readJournal()).toBeNull();
+  expect(publishes).toHaveLength(0);
+
+  await page.evaluate(() => {
+    showTab("gameplan");
+    void setGamePlanBoxTarget("Run");
+  });
+  const target = page.getByRole("dialog", { name: "Box Target" });
+  await target.getByRole("textbox").fill("4");
+  await target.getByRole("button", { name: "OK", exact: true }).click();
+  await expect.poll(readJournal).toMatchObject({ teamId, baseRevision: revision, keys: ["gamePlanBoards"] });
+  await page.evaluate(() => flushCloudAutoPush());
+  expect(publishes).toHaveLength(1);
+  expect(JSON.parse(publishes[0].gamePlanBoards)[opponent].targets.Run).toBe(4);
+});
+
 test.describe("Local first-load hydration", () => {
   test.skip(!E2E_LOCAL, "First-load hydration tests require the local E2E server.");
 

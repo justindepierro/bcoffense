@@ -418,6 +418,11 @@ function getCallSheetScopePlays(categoryId, scope) {
  */
 function initCallSheet() {
   try {
+    // Opening the tab must not retry or replace an unfinished coach edit.
+    if (_csHasPendingAuthoredWrites()) {
+      renderCallSheet();
+      return true;
+    }
     // Load settings
     const savedSettings = _csReadWorkingRecord(
       STORAGE_KEYS.CALL_SHEET_SETTINGS,
@@ -434,7 +439,7 @@ function initCallSheet() {
         savedSettings.orientation !== callSheetSettings.orientation),
     );
     if (settingsRepaired) {
-      saveCallSheetSettings();
+      saveCallSheetSettings({ localOnly: true });
     }
 
     rebuildCallSheetCategoryRegistry();
@@ -461,6 +466,7 @@ function initCallSheet() {
         _csWriteWorkingRecord(
           STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER,
           csCategoryOrder,
+          { localOnly: true },
         );
       }
     } else {
@@ -1232,12 +1238,17 @@ function togglePlayHighlight(categoryId, hash, index) {
  */
 let _csUndoInProgress = false;
 const _csFailedWrites = new Map();
+const _csFailedLocalRepairs = new Set();
 let _csHoldDraftRetirement = false;
 let _csAuthGeneration = 0;
 let _csFailureToast = null;
 
 function hasUnsavedCallSheetWrites() {
   return _csFailedWrites.size > 0;
+}
+
+function _csHasPendingAuthoredWrites() {
+  return _csFailedWrites.size > _csFailedLocalRepairs.size;
 }
 
 function _csTransferSnapshot() {
@@ -1298,21 +1309,25 @@ function _csReadWorkingRecord(key, fallback) {
     : storageManager.get(key, fallback, { throwOnError: true });
 }
 
-function _csWriteWorkingRecord(key, value) {
+function _csWriteWorkingRecord(key, value, { localOnly = false } = {}) {
+  if (localOnly && _csFailedWrites.has(key) && !_csFailedLocalRepairs.has(key)) return false;
   let saved = false;
   try {
-    saved = storageManager.set(key, value) === true;
+    saved = storageManager.set(key, value, { skipCloudAutoPush: localOnly }) === true;
   } catch (error) {
     console.error(`Call Sheet write failed for ${key}:`, error);
   }
   if (saved) {
     _csFailedWrites.delete(key);
+    _csFailedLocalRepairs.delete(key);
     if (!hasUnsavedCallSheetWrites() && _csFailureToast) {
       _csFailureToast.remove();
       _csFailureToast = null;
     }
   } else {
     _csFailedWrites.set(key, safeDeepClone(value));
+    if (localOnly) _csFailedLocalRepairs.add(key);
+    else _csFailedLocalRepairs.delete(key);
   }
   if (typeof updateSaveStatus === "function") {
     updateSaveStatus(hasUnsavedCallSheetWrites() ? "unsaved" : "saved", "callsheet");
@@ -1321,7 +1336,7 @@ function _csWriteWorkingRecord(key, value) {
     _csShowRecoveryCaptureStatus("Call Sheet changes could not be saved. Keep this page open and retry.");
   }
   if (typeof _sessionScheduleBlockedEditorCapture === "function") {
-    if (hasUnsavedCallSheetWrites()) _sessionScheduleBlockedEditorCapture("callsheet");
+    if (_csHasPendingAuthoredWrites()) _sessionScheduleBlockedEditorCapture("callsheet");
     else _sessionCancelCallSheetCapture();
   }
   return saved;
@@ -1337,13 +1352,15 @@ function _csShowRecoveryCaptureStatus(message) {
 
 function retryCallSheetWrites() {
   if (!hasUnsavedCallSheetWrites()) return true;
+  const hadAuthoredWrites = _csHasPendingAuthoredWrites();
   for (const [key, value] of [..._csFailedWrites]) {
-    if (key === STORAGE_KEYS.CALL_SHEET) saveCallSheet();
+    if (_csFailedLocalRepairs.has(key)) _csWriteWorkingRecord(key, value, { localOnly: true });
+    else if (key === STORAGE_KEYS.CALL_SHEET) saveCallSheet();
     else if (key === STORAGE_KEYS.CALL_SHEET_SETTINGS) saveCallSheetSettings();
     else _csWriteWorkingRecord(key, value);
   }
   if (!hasUnsavedCallSheetWrites()) {
-    retireCallSheetRecoveryDraft();
+    if (hadAuthoredWrites) retireCallSheetRecoveryDraft();
     return true;
   }
   return false;
@@ -1355,6 +1372,7 @@ window.addEventListener("bc-auth-context-changed", () => {
     console.warn("Account change interrupted unsaved Call Sheet writes.");
     showToast("Account change interrupted unsaved Call Sheet changes. Those changes could not be saved and may be lost.", { type: "error", persistent: true });
     _csFailedWrites.clear();
+    _csFailedLocalRepairs.clear();
   }
 });
 
@@ -1384,15 +1402,15 @@ function saveCallSheetState() {
   callSheetHistoryBaselineJson = currentJson;
 }
 
-function saveCallSheet() {
+function saveCallSheet({ localOnly = false } = {}) {
   saveCallSheetState();
-  if (!_csWriteWorkingRecord(STORAGE_KEYS.CALL_SHEET, callSheet)) return false;
-  if (!hasUnsavedCallSheetWrites() && !_csHoldDraftRetirement) retireCallSheetRecoveryDraft();
-  // Persist constraints snapshot alongside call sheet
-  if (typeof saveConstraintsSnapshot === "function") saveConstraintsSnapshot();
-  // Record artifact modified timestamp (#38)
-  if (typeof completeArtifactSaveLifecycle === "function") completeArtifactSaveLifecycle("callsheet");
-  else if (typeof recordArtifactModified === "function") recordArtifactModified("callsheet");
+  if (!_csWriteWorkingRecord(STORAGE_KEYS.CALL_SHEET, callSheet, { localOnly })) return false;
+  if (!localOnly) {
+    if (!hasUnsavedCallSheetWrites() && !_csHoldDraftRetirement) retireCallSheetRecoveryDraft();
+    if (typeof saveConstraintsSnapshot === "function") saveConstraintsSnapshot();
+    if (typeof completeArtifactSaveLifecycle === "function") completeArtifactSaveLifecycle("callsheet");
+    else if (typeof recordArtifactModified === "function") recordArtifactModified("callsheet");
+  }
   if (typeof refreshCallSheetGamePlanDrawer === "function") {
     refreshCallSheetGamePlanDrawer();
   }
@@ -1591,6 +1609,7 @@ function getCallSheetUsedPlayKeys() {
 function refreshCallSheetFromPlaybook() {
   if (!Array.isArray(plays) || plays.length === 0) return 0;
   if (!callSheet || typeof callSheet !== "object") return 0;
+  if (_csHasPendingAuthoredWrites()) return 0;
   // Keep a legacy comparison map for imported sheets, but a placed play's
   // source ID is authoritative. Play-call fields can change after placement
   // (or differ on a linked surface), while the source ID and media pointer do
@@ -1645,7 +1664,7 @@ function refreshCallSheetFromPlaybook() {
   if (changes.length > 0) {
     _csReconcileIndexCardRefresh(changes);
     changes.forEach(({ array, index, newPlay }) => { array[index] = newPlay; });
-    saveCallSheet();
+    saveCallSheet({ localOnly: true });
   }
   return changes.length;
 }
