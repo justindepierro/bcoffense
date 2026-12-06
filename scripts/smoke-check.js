@@ -4432,7 +4432,9 @@ function checkWorkspaceSyncContracts() {
     !/data-action="openMediaInventoryReport"/.test(html) ||
     !/Media Status/.test(html) ||
     !/data-action="publishPlayerMedia"/.test(playImages) ||
-    !/function buildPlayerMediaPublishReport\(\)/.test(playImages) ||
+    !/function buildPlayerMediaPublishReport\(options = \{\}\)/.test(playImages) ||
+    !/readPlayerReleaseForReadiness\(expectedRevision = ""\)/.test(playImages) ||
+    !/buildPlayerMediaPublishReport\(\{ publishedScripts: release\.scripts, teamId: release\.teamId, revision: release\.revision \}\)/.test(playImages) ||
     !/function renderPlayerMediaPublishReport\(report\)/.test(playImages) ||
     !/window\.openPublishMediaModal = async function/.test(playImages) ||
     !/window\.publishPlayerMedia = async function/.test(playImages) ||
