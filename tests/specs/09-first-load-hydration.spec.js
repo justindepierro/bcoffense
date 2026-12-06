@@ -510,6 +510,9 @@ test.describe("Local first-load hydration", () => {
   for (const target of HYDRATION_TABS) {
     test(`${target.tab} renders seeded data on first load`, async ({ page }) => {
       await seedHydrationFixture(page, target.tab);
+      // Finish the previous document's optional script preloads so the
+      // runtime guards below measure the document opened by this reload.
+      await page.evaluate(() => window.loadQuizSuite());
       await resetRuntimeErrorGuards(page);
       // The previous Dashboard render schedules a non-critical summary fetch.
       // If it starts in the same turn as this intentional reload, Chromium

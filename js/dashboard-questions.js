@@ -165,8 +165,7 @@ function _qUpdateDashboardCard(summary) {
 // ── Refresh dashboard card ─────────────────────────────────────────────────────
 async function refreshQuestionsCard() {
   _qUpdateDashboardCard();
-  if (!canAccessCoachInbox()) return;
-  _qSummaryRequest?.abort();
+  if (!canAccessCoachInbox() || (_qSummaryRequest && !_qSummaryRequest.signal.aborted)) return;
   const controller = new AbortController();
   _qSummaryRequest = controller;
 
