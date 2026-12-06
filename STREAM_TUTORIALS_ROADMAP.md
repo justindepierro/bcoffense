@@ -163,7 +163,13 @@
     the test play and video until the user separately approves their removal.
   - The republish reported readiness warnings: 20 of 43 diagrams ready,
     43 clip gaps, no player quiz source, and no published signal clips.
-    These warnings still require review.
+    A later snapshot check found those 43 rows in one coach-side saved script
+    still marked player-visible, but the current player release contains no
+    scripts because its plays do not match the current playbook. The media
+    readiness report counts the coach-side script rather than the filtered
+    release, so its counts do not describe current player script gaps. Align
+    the report with the actual release; quiz and signal readiness still need
+    separate review.
 - [x] Resolve the 2027 player Playbook count discrepancy while retaining
   coach-owned practice material. A read-only check on 2026-12-05 found 96 plays
   in the published coach workspace and 130 in its corresponding player
@@ -210,6 +216,10 @@
     scripts. This is read-only evidence, not a complete reference check or
     permission to remove anything. Cross-season reference checks and a safe
     removal workflow remain open.
+  - A read-only production check on 2026-12-05 found three ready tutorial
+    pointers; all three media IDs were present in the current player release.
+    No asset was removed. This check did not establish Stream asset health or
+    cover archived releases, other seasons, or offline devices.
 - [ ] Cost guardrail review: storage/delivery minutes from the Stream
   dashboard; add per-play caps if needed.
   - On 2026-12-05 the dashboard showed 0 videos and 0 of 8,000 storage minutes
