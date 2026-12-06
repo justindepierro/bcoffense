@@ -14,6 +14,7 @@ const QUESTION_STATE_SQL = visibleQuestionStateSql("p");
 const OPEN_QUESTION = `p.post_type = 'question' AND (${QUESTION_STATE_SQL}) IN ('open', 'reopened')`;
 const ANSWERED_QUESTION = `p.post_type = 'question' AND (${QUESTION_STATE_SQL}) = 'answered'`;
 const UNREVIEWED_COMMENT = "p.post_type = 'comment' AND review.post_id IS NULL";
+const SAME_QUESTION_COUNT = "(SELECT COUNT(*) FROM reactions r WHERE r.post_id = p.id AND r.reaction_key = 'same_question')";
 const PLAYER_INBOX_SOURCE = `
   FROM discussion_posts p
   JOIN play_threads t ON t.id = p.thread_id
@@ -23,6 +24,15 @@ const PLAYER_INBOX_SOURCE = `
     AND u.role = 'player' AND u.status = 'active'
     AND p.deleted_at IS NULL AND p.moderation_status = 'approved'
 `;
+const LATEST_STAFF_REPLY = `(SELECT json_object('id', reply.id, 'body', reply.body,
+    'postType', reply.post_type, 'authorName', staff.display_name)
+  FROM discussion_posts reply
+  JOIN users staff ON staff.id = reply.author_id AND staff.team_id = inbox.team_id
+  WHERE reply.parent_post_id = inbox.id AND reply.thread_id = inbox.thread_id
+    AND reply.deleted_at IS NULL AND reply.moderation_status = 'approved'
+    AND reply.post_type IN ('comment', 'coach_clarification')
+    AND staff.role IN ('admin', 'coach', 'assistant', 'assistant_coach')
+  ORDER BY reply.created_at DESC, reply.id DESC LIMIT 1)`;
 
 async function getCoachInboxContext(context) {
   const { request, env } = context;
@@ -96,26 +106,48 @@ export async function onRequestGet(context) {
     const state = url.searchParams.get("state") ?? "open";
     const sort = url.searchParams.get("sort");
     const limit = Math.max(1, Math.min(parseInt(url.searchParams.get("limit"), 10) || 30, 100));
-    const offset = Math.max(parseInt(url.searchParams.get("offset"), 10) || 0, 0);
-    const summary = await getCoachInboxSummary(db, teamId, includeComments);
     if (url.searchParams.get("summary") === "1") {
+      const summary = await getCoachInboxSummary(db, teamId, includeComments);
       return withSecurityHeaders(authJson({ ok: true, summary }));
     }
 
-    const orderBy = sort === "same_question"
+    const cursorValue = url.searchParams.get("cursor");
+    let cursor = null;
+    if (cursorValue !== null) {
+      try { cursor = JSON.parse(cursorValue); } catch (_) { /* validated below */ }
+      if (!Array.isArray(cursor) || cursor.length !== 3 ||
+          !Number.isSafeInteger(cursor[0]) || cursor[0] < 0 || !Number.isSafeInteger(cursor[1]) || cursor[1] < 0 ||
+          typeof cursor[2] !== "string" || !cursor[2] || cursor[2].length > 128) {
+        return authJson({ ok: false, error: "Invalid Player Inbox position." }, { status: 400 });
+      }
+    }
+    const offset = cursor ? 0 : Math.max(parseInt(url.searchParams.get("offset"), 10) || 0, 0);
+    const mostAsked = sort === "same_question";
+    const orderBy = mostAsked
       ? "same_q_count DESC, p.created_at DESC, p.id DESC"
       : sort === "oldest" ? "p.created_at ASC, p.id ASC" : "p.created_at DESC, p.id DESC";
-    const rows = await db.prepare(`
-      SELECT p.id, p.body, p.post_type, ${QUESTION_STATE_SQL} AS question_state, p.created_at, p.edited_at,
-             p.parent_post_id, p.root_post_id, p.author_id,
-             review.reviewed_at, u.display_name AS author_name, u.role AS author_role,
-             t.play_id, t.play_signature, t.id AS thread_id,
-             (SELECT COUNT(*) FROM reactions r WHERE r.post_id = p.id AND r.reaction_key = 'same_question') AS same_q_count
-      ${PLAYER_INBOX_SOURCE}
-        AND (${coachInboxPostPredicate(type, state)})
-      ORDER BY ${orderBy}
-      LIMIT ? OFFSET ?
-    `).bind(teamId, limit + 1, offset).all();
+    const cursorFields = mostAsked ? `${SAME_QUESTION_COUNT}, p.created_at, p.id` : "p.created_at, p.id";
+    const cursorArgs = !cursor ? [] : mostAsked ? cursor : cursor.slice(1);
+    const cursorFilter = cursor ? `AND (${cursorFields}) ${sort === "oldest" ? ">" : "<"} (${cursorArgs.map(() => "?").join(", ")})` : "";
+    const [rows, summary] = await Promise.all([
+      db.prepare(`
+        WITH inbox AS (
+          SELECT p.id, p.body, p.post_type, ${QUESTION_STATE_SQL} AS question_state, p.created_at, p.edited_at,
+                 p.parent_post_id, p.root_post_id, p.author_id,
+                 review.reviewed_at, u.display_name AS author_name, u.role AS author_role,
+                 t.team_id, t.play_id, t.play_signature, t.id AS thread_id,
+                 ${SAME_QUESTION_COUNT} AS same_q_count
+          ${PLAYER_INBOX_SOURCE}
+            AND (${coachInboxPostPredicate(type, state)})
+            ${cursorFilter}
+          ORDER BY ${orderBy}
+          LIMIT ? OFFSET ?
+        )
+        SELECT inbox.*, ${includeComments ? LATEST_STAFF_REPLY : "NULL"} AS latest_reply
+        FROM inbox ORDER BY ${orderBy.replaceAll("p.", "inbox.")}
+      `).bind(teamId, ...cursorArgs, limit + 1, offset).all(),
+      getCoachInboxSummary(db, teamId, includeComments),
+    ]);
     const all = rows.results || [];
     const questions = all.slice(0, limit).map((q) => ({
       id: q.id,
@@ -134,8 +166,12 @@ export async function onRequestGet(context) {
       rootPostId: q.root_post_id,
       reviewedAt: q.reviewed_at,
       sameQuestionCount: q.same_q_count || 0,
+      latestReply: q.latest_reply ? JSON.parse(q.latest_reply) : null,
     }));
-    return withSecurityHeaders(authJson({ ok: true, questions, hasMore: all.length > limit, summary }));
+    const hasMore = all.length > limit;
+    const last = questions.at(-1);
+    const nextCursor = hasMore ? JSON.stringify([last.sameQuestionCount, last.createdAt, last.id]) : null;
+    return withSecurityHeaders(authJson({ ok: true, questions, hasMore, nextCursor, summary }));
   } catch (err) {
     console.error("[GET /api/questions]", err);
     return authJson({ ok: false, error: "Could not load Player Inbox." }, { status: 500 });

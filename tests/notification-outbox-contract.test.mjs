@@ -774,6 +774,18 @@ const announcementEnv = { DB: dispatchBlockedDb, AUTH_SESSION_SECRET: "tests-ann
 const adminSession = await createSessionCookie({
   username: "discussion-admin@example.test", label: "Admin", role: "admin", d1: true, d1_user_id: "discussion-admin",
 }, announcementEnv);
+const invalidAnnouncementId = crypto.randomUUID();
+const invalidAnnouncement = await postAnnouncement({
+  env: announcementEnv,
+  request: new Request("https://test.example/api/announcements", {
+    method: "POST",
+    headers: { Cookie: adminSession.split(";")[0], "Content-Type": "application/json" },
+    body: JSON.stringify({ id: invalidAnnouncementId, teamId: "team-a", actor: "discussion-admin", body: "Clipboard\0message" }),
+  }),
+  waitUntil: () => assert.fail("invalid announcement must never dispatch"),
+});
+assert.equal(invalidAnnouncement.status, 422);
+assert.equal(await getTeamAnnouncement(db, "team-a", invalidAnnouncementId), null);
 const playerSession = await createSessionCookie({
   username: "announcement-player@example.test", label: "Player", role: "player", d1: true, d1_user_id: "announcement-player",
 }, announcementEnv);
@@ -819,8 +831,21 @@ const newestHistory = await (await readAnnouncementRoute("history=1")).json();
 const earlierHistory = await (await readAnnouncementRoute(`history=1&before=${encodeURIComponent(newestHistory.nextCursor)}`)).json();
 assert.equal(newestHistory.announcements[0].id, queuedAnnouncementId);
 assert.equal(newestHistory.announcements[0].published, true);
+assert.equal(newestHistory.announcements[0].noRecipients, false);
 assert.equal(new Set([...newestHistory.announcements, ...earlierHistory.announcements].map((entry) => entry.id)).size, 23);
 assert.equal(earlierHistory.nextCursor, null);
+
+db.raw.prepare("INSERT INTO teams (id,name,created_at,updated_at) VALUES (?,?,?,?)").run("team-empty", "Empty team", NOW, NOW);
+seedUser("empty-admin", { teamId: "team-empty", role: "admin" });
+const emptyAdminSession = await createSessionCookie({
+  username: "empty-admin@example.test", label: "Admin", role: "admin", d1: true, d1_user_id: "empty-admin",
+}, announcementEnv);
+const noAudience = await saveTeamAnnouncement(db, { teamId: "team-empty", id: crypto.randomUUID(), body: "Season starts soon." });
+await dispatchTeamAnnouncement(db, noAudience);
+const emptyHistory = await (await readAnnouncementRoute("history=1", emptyAdminSession)).json();
+assert.deepEqual(emptyHistory.announcements.map(({ id, published, noRecipients }) => ({ id, published, noRecipients })), [
+  { id: noAudience.id, published: true, noRecipients: true },
+]);
 
 db.raw.close();
 console.log("notification outbox contract: atomic intents, opaque Queue payloads, leases, retries, and delivery revalidation verified");

@@ -33,7 +33,7 @@ function _pportOpen(outboxOnly) {
   const overlay = document.getElementById("playerPortalOverlay");
   const body = document.getElementById("playerPortalBody");
   if (!overlay || !body) return;
-  _pportRequest?.abort();
+  _pportRequest?.controller.abort();
   _pportRequest = null;
   _pportOutboxOnly = outboxOnly;
   const title = outboxOnly ? "Outbox" : "My Questions";
@@ -65,7 +65,7 @@ function _pportOpen(outboxOnly) {
 function closePlayerPortal() {
   const overlay = document.getElementById("playerPortalOverlay");
   if (!overlay) return;
-  _pportRequest?.abort();
+  _pportRequest?.controller.abort();
   _pportRequest = null;
   _pportQuestions = [];
   document.getElementById("playerPortalBody")?.replaceChildren();
@@ -93,7 +93,7 @@ function ppFilter(state) {
   _pportOffset = 0;
   _pportQuestions = [];
   _syncPlayerPortalFilterButtons();
-  _pportRequest?.abort();
+  _pportRequest?.controller.abort();
   _pportRequest = null;
   _restorePlayerPortalQuestions();
 }
@@ -127,12 +127,12 @@ function _pportRefreshVisibleQuestions() {
 }
 
 async function _loadPlayerPortal(append = false, quiet = false) {
-  if ((append || quiet) && _pportRequest) return;
+  if (_pportRequest && (quiet || (append && !_pportRequest.quiet))) return;
   const body = document.getElementById("pportQuestions");
   if (!body) return;
 
-  _pportRequest?.abort();
-  const request = new AbortController();
+  _pportRequest?.controller.abort();
+  const request = { controller: new AbortController(), quiet };
   _pportRequest = request;
   const key = _pportCacheKey();
 
@@ -147,7 +147,7 @@ async function _loadPlayerPortal(append = false, quiet = false) {
     const limit = quiet ? Math.min(100, Math.max(20, _pportOffset)) : 20;
     const params = new URLSearchParams({ limit, offset: append ? _pportOffset : 0 });
     if (_pportState) params.set("state", _pportState);
-    const res = await fetch(`/api/questions/mine?${params}`, { credentials: "same-origin", signal: request.signal });
+    const res = await fetch(`/api/questions/mine?${params}`, { credentials: "same-origin", signal: request.controller.signal });
     const data = await res.json();
     if (_pportRequest !== request || key !== _pportCacheKey()) return;
     if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load");
@@ -194,7 +194,7 @@ function retryPlayerPortal() {
 }
 
 function loadMorePlayerPortal() {
-  if (_pportHasMore && !_pportRequest) _loadPlayerPortal(true);
+  if (_pportHasMore) _loadPlayerPortal(true);
 }
 
 function _renderPlayerPortal(summary) {
@@ -285,7 +285,7 @@ function _renderQuestion(q) {
   const replyHtml = !visible ? "" : q.coachReply
     ? `<div class="pport-reply">
         <span class="pport-reply-label">Coach reply${q.coachName ? ` (${escapeHtml(q.coachName)})` : ""}:</span>
-        <p class="pport-reply-body">${escapeHtml(q.coachReply)}</p>
+        <p class="pport-reply-body">${escapeHtml(_discStoredBodyText(q.coachReply))}</p>
        </div>`
     : `<p class="pport-no-reply">No coach reply yet.</p>`;
   const postId = q.postId || q.id || "";
@@ -298,7 +298,7 @@ function _renderQuestion(q) {
       <span class="pport-play-label">${escapeHtml(playLabel)}</span>
       <span class="pport-state-badge ${stateClass}">${stateLabel}</span>
     </div>
-    <p class="pport-question-body">${escapeHtml(q.body)}</p>
+    <p class="pport-question-body">${escapeHtml(_discStoredBodyText(q.body))}</p>
     ${replyHtml}
     <div class="pport-item-foot">
       <span class="pport-date">Asked ${escapeHtml(date)}</span>
@@ -400,27 +400,42 @@ async function _pportFillOutgoing(region, { playId, standalone = false } = {}) {
     const jobs = (await window.discussionOutbox.list()).filter((job) => !playId || job.playId === playId);
     if (!current()) return;
     const awaiting = (job) => job.state === "sent" && ["pending", "pending_review"].includes(job.moderationStatus);
-    const visibleQuestions = new Set(_pportQuestions.map(_pportQuestionId));
+    const visibleQuestions = new Map(_pportQuestions.map((question) => [_pportQuestionId(question), question]));
+    const updatedReviews = new Map();
+    for (const job of jobs) {
+      const id = job.sentPostId || job.id;
+      const moderationStatus = visibleQuestions.get(id)?.moderationStatus;
+      if (!awaiting(job) || !moderationStatus || ["pending", "pending_review"].includes(moderationStatus)) continue;
+      if (!updatedReviews.has(job.playId)) updatedReviews.set(job.playId, []);
+      updatedReviews.get(job.playId).push({ id, moderationStatus });
+    }
+    for (const [id, states] of updatedReviews) window.discussionOutbox.applyReviewStates(id, states).catch(() => {});
     const waiting = jobs.filter((job) => job.state !== "sent" ||
       (awaiting(job) && !visibleQuestions.has(job.sentPostId || job.id)));
     const sent = playId ? [] : jobs.filter((job) => job.state === "sent" && !awaiting(job));
     if (!waiting.length && !sent.length && !standalone) {
       region.hidden = true;
+      region._pportMarkup = "";
       region.replaceChildren();
       return;
     }
     const recentWasOpen = region.querySelector("details")?.open;
     region.hidden = false;
-    region.innerHTML = `${standalone ? "" : "<h3>Outbox</h3>"}
+    const markup = `${standalone ? "" : "<h3>Outbox</h3>"}
       ${waiting.length ? `<ul class="pport-list">${waiting.map(_pportOutgoingCard).join("")}</ul>` : ""}
       ${sent.length ? `<details class="disc-outbox-recent"${recentWasOpen ? " open" : ""}>
         <summary>Recently sent (${sent.length})</summary>
         <ul class="pport-list">${sent.map(_pportOutgoingCard).join("")}</ul>
       </details>` : ""}
       ${standalone && !waiting.length && !sent.length ? '<p class="pport-empty">Your Outbox is empty.</p>' : ""}`;
+    if (region._pportMarkup !== markup) {
+      region._pportMarkup = markup;
+      region.innerHTML = markup;
+    }
   } catch (_) {
     if (!current() || !standalone) return;
     region.hidden = false;
+    region._pportMarkup = "";
     region.textContent = "Could not open the Outbox on this device.";
   }
 }

@@ -22,6 +22,13 @@ function getPlayThreadId(play) {
   return encodeURIComponent(key);
 }
 
+// The discussion API returns D1's stored entities. Decode a single pass before
+// rendering as text so a literal entity typed by a player stays literal.
+function _discStoredBodyText(value) {
+  const entities = { "&amp;": "&", "&lt;": "<", "&gt;": ">" };
+  return String(value ?? "").replace(/&(?:amp|lt|gt);/g, (entity) => entities[entity]);
+}
+
 // ── Current auth user ───────────────────────────────────────────────────────────
 // auth.js exposes window.getCurrentAuthUser(); window.currentAuthUser is never set.
 function _discAuthUser() {
@@ -610,6 +617,7 @@ async function _discLoadBody(playId, playSig, bodyEl, options = {}) {
   const cached = targetPostId ? null : _discThreadCache.get(cacheKey) || null;
   const sameView = bodyEl.dataset.discPlayId === String(playId) && bodyEl._discView?.targetPostId === targetPostId;
   if (!sameView || !_discPostsRoot(bodyEl)) {
+    _discCloseAllReplyComposers(bodyEl);
     bodyEl.dataset.discPlayId = String(playId);
     bodyEl.dataset.discPlaySig = String(playSig || "");
     _discRenderBody(bodyEl, cached?.data || null, playId, playSig, targetPostId);
@@ -627,9 +635,9 @@ async function _discLoadBody(playId, playSig, bodyEl, options = {}) {
     const reviewIds = [..._discOutgoing.values()].filter((job) => job.playId === playId && _discAwaitingReview(job))
       .slice(0, 20).map((job) => ["own", job.sentPostId || job.id]);
     const headers = cached?.etag && !reviewIds.length ? { "If-None-Match": cached.etag } : {};
-    const targetQuery = targetPostId ? `?post=${encodeURIComponent(targetPostId)}`
-      : reviewIds.length ? `?${new URLSearchParams(reviewIds)}` : "";
-    const res = await fetch(`/api/threads/${playId}${targetQuery}`, { headers, signal: controller.signal });
+    const targetQuery = targetPostId ? `?post=${encodeURIComponent(targetPostId)}` : "";
+    const reviewQuery = reviewIds.length ? `${targetQuery ? "&" : "?"}${new URLSearchParams(reviewIds)}` : "";
+    const res = await fetch(`/api/threads/${playId}${targetQuery}${reviewQuery}`, { headers, signal: controller.signal });
     if (controller.signal.aborted || _discLoadControllers.get(bodyEl) !== controller || !bodyEl.isConnected ||
         options.isCurrent?.() === false || _discCacheKey(playId) !== cacheKey) return;
     if (res.status === 304 && cached?.data) {
@@ -718,7 +726,7 @@ function _discRenderBody(container, data, playId, playSig, targetPostId = "") {
     filterBar +
     `<div class="disc-thread-status" data-disc-thread-status role="status" tabindex="-1">` +
       `<span data-disc-thread-status-text>Loading messages…</span><button type="button" class="btn btn-xs" data-action="retryDiscussion" hidden>Retry</button></div>` +
-    `<div class="disc-posts" data-disc-posts role="feed" aria-label="Discussion thread">` +
+    `<div class="disc-posts" data-disc-posts role="feed" aria-label="Discussion thread" tabindex="-1">` +
       `<button type="button" class="btn btn-xs disc-load-more" data-action="loadMoreDiscussion" data-play-id="${escapeAttr(playId)}" hidden>Earlier messages</button></div>` +
     `<div class="disc-compose-area" data-disc-compose-area${targetPostId ? " hidden" : ""}>` +
       (_discAuthUser() ? _discComposerHtml(playId, playSig) : "") +
@@ -787,7 +795,10 @@ function _discMergePost(bodyEl, list, post, isReply = false) {
   for (const id of node._discPreviewIds || []) {
     if (!previewIds.has(id)) {
       const reply = _discPostInScope(bodyEl, id);
-      if (reply?.parentElement === replies && !reply.contains(document.activeElement)) reply.remove();
+      if (reply?.parentElement === replies) {
+        if (reply.contains(document.activeElement)) _discPostsRoot(bodyEl)?.focus({ preventScroll: true });
+        reply.remove();
+      }
     }
   }
   node._discPreviewIds = previewIds;
@@ -819,15 +830,18 @@ function _discMergeThread(bodyEl, data) {
   const currentIds = new Set(posts.map((post) => post.id));
   const stickToEnd = !view.loaded || list.scrollHeight - list.clientHeight - list.scrollTop <= 32;
   const first = posts[0];
+  let focusRemoved = false;
   for (const id of view.latestIds) {
     if (currentIds.has(id)) continue;
     const node = _discPostInScope(bodyEl, id);
-    if (node && !node.contains(document.activeElement) &&
+    if (node &&
         (view.targetPostId || !data.hasMore || (first && _discOrderPosts(node.dataset.createdAt, id, first.createdAt, first.id) >= 0))) {
+      focusRemoved ||= node.contains(document.activeElement);
       node.remove();
     }
   }
   for (const post of posts) _discMergePost(bodyEl, list, post);
+  for (const job of _discOutgoing.values()) _discPaintSenderRow(bodyEl, job);
   view.latestIds = currentIds;
   view.loaded = true;
 
@@ -842,11 +856,23 @@ function _discMergeThread(bodyEl, data) {
   bodyEl.dataset.discPostingLocked = blocked ? "true" : "false";
   const composer = _discRootComposer(bodyEl);
   if (composer) composer.hidden = blocked;
+  bodyEl.querySelector("[data-disc-compose-area]").hidden = Boolean(view.targetPostId && !blocked);
   bodyEl.querySelector("[data-disc-locked]").hidden = !blocked;
   bodyEl.querySelectorAll(".disc-reply-btn").forEach((button) => { button.hidden = Boolean(blocked); });
   const count = _discCountInScope(bodyEl);
   if (count) count.textContent = data.thread ? String(data.thread.total) : "";
-  _discThreadNotice(bodyEl, view.targetPostId && !posts.length ? "This message is no longer available." : "");
+  const missingTarget = view.targetPostId && !_discPostInScope(bodyEl, view.targetPostId);
+  _discThreadNotice(bodyEl, missingTarget ? "This message is no longer available." : "");
+
+  const sheet = document.getElementById("discReplySheet");
+  if (sheet?.dataset.discScope === bodyEl.dataset.discScope && !_discPostInScope(bodyEl, sheet.dataset.parentPostId)) {
+    focusRemoved ||= sheet.contains(document.activeElement);
+    _discCloseAllReplyComposers(bodyEl);
+  }
+  if (focusRemoved) {
+    const focus = missingTarget ? bodyEl.querySelector("[data-disc-thread-status]") : list;
+    focus?.focus({ preventScroll: true });
+  }
 
   const hasPosts = Boolean(list.querySelector(".disc-post"));
   const empty = list.querySelector(".disc-empty:not(.disc-filter-empty)");
@@ -935,9 +961,10 @@ function _discPostHtml(p, playId, isReply = false) {
 
   // Moderation — held posts show a neutral placeholder to non-authors
   const isMine = p.authorId === _discCurrentUserId;
+  const bodyText = _discStoredBodyText(p.body);
   const bodyContent = (p.moderationStatus === "pending_review" && !isStaff && !isMine)
     ? `<em class="disc-mod-placeholder">This post is under review.</em>`
-    : escapeHtml(p.body);
+    : escapeHtml(bodyText);
 
   const qStateBadge = isQuestion ? _discQStateBadge(p.questionState) : "";
   const qCatBadge = isQuestion ? _discQCategoryBadge(p.questionCategory) : "";
@@ -1012,7 +1039,7 @@ function _discPostHtml(p, playId, isReply = false) {
     (p.questionCategory ? ` data-q-category="${escapeHtml(p.questionCategory)}"` : "") +
     ` data-is-official="${isOfficial ? "1" : "0"}"` +
     ` role="article"` +
-    ` data-author-name="${escapeHtml(p.authorName)}" data-author-role="${escapeHtml(p.authorRole || "")}" data-body-text="${escapeHtml((p.body || "").slice(0, 120))}">` +
+    ` data-author-name="${escapeHtml(p.authorName)}" data-author-role="${escapeHtml(p.authorRole || "")}" data-body-text="${escapeHtml(bodyText.slice(0, 120))}">` +
     `<div class="disc-post-avatar" style="background:${_DISC_ROLE_COLORS[p.authorRole] || "var(--color-text-muted)"}" aria-hidden="true">${escapeHtml(_discInitials(p.authorName))}</div>` +
     `<div class="disc-post-content">` +
     (isOfficial ? `<div class="disc-official-badge">⭐ Official Answer</div>` : "") +
@@ -1372,11 +1399,15 @@ async function _discSubmitComposer(btn) {
 
 function _discCloseAllReplyComposers(scopeRoot = null) {
   // Close any open inline composers
-  (scopeRoot || document).querySelectorAll(".disc-composer--reply").forEach((c) => c.remove());
+  (scopeRoot || document).querySelectorAll("[data-disc-reply-slot]").forEach((slot) => {
+    if (slot.querySelector(".disc-composer--reply")) slot.replaceChildren();
+  });
   // Force-close bottom sheet without confirm (used when opening a new one)
   const sheet = document.getElementById("discReplySheet");
   const sameScope = !scopeRoot || sheet?.dataset?.discScope === scopeRoot.dataset.discScope;
-  if (sheet?.classList.contains("visible") && sameScope) {
+  if (sameScope && (sheet?.classList.contains("visible") || sheet?._discOpenFrame)) {
+    cancelAnimationFrame(sheet._discOpenFrame);
+    delete sheet._discOpenFrame;
     if (typeof closeLayer === "function") {
       closeLayer(sheet, { returnFocus: false });
     }
@@ -1387,6 +1418,7 @@ function _discCloseAllReplyComposers(scopeRoot = null) {
     overlay?.setAttribute("aria-hidden", "true");
     _discRemoveVpListeners(sheet);
     _discClearClosedReplySheet(sheet);
+    _discReplyTrigger = null;
   }
 }
 
@@ -1409,7 +1441,7 @@ function _discWireTextDraft(composer, playId, parentPostId = "") {
   let textChanged = false;
   let settingsChanged = false;
   const persist = () => {
-    if (loading || composer._discDraftClosed) return;
+    if ((loading && !textChanged) || composer._discDraftClosed) return;
     const result = textarea.value
       ? draft.save({ body: textarea.value, type: type?.value, category: category?.value })
       : draft.clear();
@@ -1434,9 +1466,7 @@ function _discWireTextDraft(composer, playId, parentPostId = "") {
         if (category && restored.category) category.value = restored.category;
         if (!parentPostId && type) discToggleQCategory(type);
       }
-      textarea.dispatchEvent(new Event("input", { bubbles: true }));
-    } else if (textChanged) {
-      persist();
+      _discRefreshCharCount(textarea);
     }
   }).catch(() => { loading = false; });
 }
@@ -1499,12 +1529,13 @@ function openDiscReplyComposer(arg, el) {
   if (isMobile) {
     // If sheet is already open for this post, just re-focus
     const existingSheet = document.getElementById("discReplySheet");
-    if (existingSheet?.classList.contains("visible") && existingSheet.dataset.parentPostId === String(parentPostId)) {
+    if (existingSheet?.classList.contains("visible") && existingSheet.dataset.parentPostId === String(parentPostId) &&
+        existingSheet.dataset.discScope === scopeRoot?.dataset.discScope) {
       existingSheet.querySelector("textarea.disc-textarea")?.focus();
       return;
     }
     // Close any other open composers first
-    _discCloseAllReplyComposers(scopeRoot);
+    _discCloseAllReplyComposers();
     _discReplyTrigger = el instanceof Element ? el : null;
 
     const slot = _discReplySlotInScope(scopeRoot, parentPostId);
@@ -1551,7 +1582,8 @@ function openDiscReplyComposer(arg, el) {
       `</div>` + bannerHtml + _discComposerHtml(playId, playSig, parentPostId);
     overlay.classList.add("visible");
     overlay.setAttribute("aria-hidden", "false");
-    requestAnimationFrame(() => {
+    sheet._discOpenFrame = requestAnimationFrame(() => {
+      delete sheet._discOpenFrame;
       sheet.classList.add("visible");
       sheet.setAttribute("aria-hidden", "false");
       if (typeof openLayer === "function") {
@@ -1673,6 +1705,7 @@ let _discModerationCountRequest = null;
 let _discModerationQueueRequest = null;
 let _discModerationCursor = null;
 let _discModerationTrigger = null;
+let _discModerationTarget = null;
 const _discModerationBusy = new Set();
 
 function canModerateDiscussions(user = _discAuthUser()) {
@@ -1725,7 +1758,7 @@ function _discModerationCardHtml(post) {
       ${category ? `<span class="disc-mod-category">${escapeHtml(category)}</span>` : ""}
       <span class="disc-mod-status">${status}</span>
     </div>
-    <p class="disc-mod-body">${escapeHtml(post.body)}</p>
+    <p class="disc-mod-body">${escapeHtml(_discStoredBodyText(post.body))}</p>
     <p class="disc-mod-receipt" role="status" hidden></p>
     ${pending ? `<div class="disc-mod-actions" role="group" aria-label="Moderate post by ${author}">
       <button type="button" class="btn btn-sm btn-success" data-action="approveDiscPost" data-arg="${id}">Publish post</button>
@@ -1746,17 +1779,20 @@ function closeDiscModerationQueue({ returnFocus = true } = {}) {
   _discModerationQueueRequest?.abort();
   _discModerationQueueRequest = null;
   _discModerationCursor = null;
+  _discModerationTarget = null;
   if (overlay && typeof closeLayer === "function") closeLayer("discModerationOverlay", { returnFocus: false });
   overlay?.remove();
   if (returnFocus && _discModerationTrigger?.isConnected) _discModerationTrigger.focus({ preventScroll: true });
   _discModerationTrigger = null;
 }
 
-async function openDiscModerationQueue({ postId = "", isCurrent = () => true } = {}) {
+async function openDiscModerationQueue(options = {}) {
+  const { postId = "", isCurrent = () => true, onOpen } = options instanceof HTMLElement ? {} : options;
   if (!canModerateDiscussions() || !isCurrent()) return false;
-  const trigger = document.activeElement;
+  const trigger = _discModerationTrigger || (options instanceof HTMLElement ? options : document.activeElement);
   closeDiscModerationQueue({ returnFocus: false });
   _discModerationTrigger = trigger;
+  if (postId) _discModerationTarget = { postId, isCurrent, onOpen };
   const overlay = document.createElement("div");
   overlay.id = "discModerationOverlay";
   overlay.className = "custom-modal-overlay visible disc-moderation-overlay";
@@ -1778,10 +1814,10 @@ async function openDiscModerationQueue({ postId = "", isCurrent = () => true } =
     scrollElement: "discModerationBody", initialFocus: close, onEscape: () => closeDiscModerationQueue(),
   });
   else close.focus();
-  return _discLoadModerationPage({ postId, isCurrent });
+  return _discLoadModerationPage(_discModerationTarget || {});
 }
 
-async function _discLoadModerationPage({ postId = "", isCurrent = () => true, append = false } = {}) {
+async function _discLoadModerationPage({ postId = "", isCurrent = () => true, onOpen, append = false } = {}) {
   const list = document.getElementById("discModerationBody");
   if (!list || !canModerateDiscussions() || (append && (!_discModerationCursor || _discModerationQueueRequest))) return false;
   const user = _discAuthUser();
@@ -1791,6 +1827,7 @@ async function _discLoadModerationPage({ postId = "", isCurrent = () => true, ap
   const current = () => !controller.signal.aborted && _discModerationQueueRequest === controller &&
     list.isConnected && user === _discAuthUser() && isCurrent();
   const button = list.querySelector("[data-action=loadMoreDiscModeration]");
+  const loadMoreFocused = document.activeElement === button;
   if (button) button.disabled = true;
   if (!append) list.innerHTML = '<p class="disc-loading" role="status">Checking messages for review…</p>';
   const params = new URLSearchParams();
@@ -1804,7 +1841,8 @@ async function _discLoadModerationPage({ postId = "", isCurrent = () => true, ap
     _discSetModerationCount(Number(data.count) || 0);
     _discModerationCursor = data.nextCursor || null;
     const existing = new Set([...list.querySelectorAll(".disc-mod-item")].map((row) => row.dataset.postId));
-    const html = (data.posts || []).filter((post) => !append || !existing.has(post.id)).map(_discModerationCardHtml).join("");
+    const posts = (data.posts || []).filter((post) => postId ? post.id === postId : !existing.has(post.id));
+    const html = posts.map(_discModerationCardHtml).join("");
     if (append) {
       button?.remove();
       list.insertAdjacentHTML("beforeend", html);
@@ -1813,13 +1851,24 @@ async function _discLoadModerationPage({ postId = "", isCurrent = () => true, ap
     }
     if (_discModerationCursor) list.insertAdjacentHTML("beforeend",
       '<button type="button" class="btn btn-sm" data-action="loadMoreDiscModeration">Load more</button>');
-    if (postId && html) list.querySelector(".disc-mod-item")?.focus({ preventScroll: true });
+    if (loadMoreFocused) {
+      (_discModerationRow(posts[0]?.id) || list.querySelector("[data-action=loadMoreDiscModeration]"))?.focus();
+    }
+    if (postId && html) {
+      _discModerationRow(postId)?.focus({ preventScroll: true });
+      if (onOpen) Promise.resolve().then(() => {
+        if (list.isConnected && user === _discAuthUser() && isCurrent()) return onOpen();
+      }).catch(() => {});
+    }
     return !postId || Boolean(html);
   } catch (err) {
     if (current()) {
       if (append) showToast(err.message || "Could not load more items.", { type: "error" });
-      else list.innerHTML = `<p class="disc-error" role="alert">${escapeHtml(err.message || "Could not load moderation.")}</p>
-        <button type="button" class="btn btn-sm" data-action="retryDiscModeration" data-arg="${escapeAttr(postId)}">Try again</button>`;
+      else {
+        list.innerHTML = `<p class="disc-error" role="alert">${escapeHtml(err.message || "Could not load moderation.")}</p>
+          <button type="button" class="btn btn-sm" data-action="retryDiscModeration">Try again</button>`;
+        if (postId || document.activeElement === document.body) list.querySelector("button")?.focus({ preventScroll: true });
+      }
     }
     return false;
   } finally {
@@ -1835,8 +1884,8 @@ function loadMoreDiscModeration() {
   return _discLoadModerationPage({ append: true });
 }
 
-function retryDiscModeration(postId) {
-  return _discLoadModerationPage({ postId });
+function retryDiscModeration() {
+  return _discLoadModerationPage(_discModerationTarget || {});
 }
 
 window.addEventListener("bc-auth-context-changed", () => {
@@ -1973,7 +2022,7 @@ async function deleteCustomModTerm(termId) {
 }
 
 function _discModerationRow(postId) {
-  return document.querySelector(`#discModerationOverlay [data-post-id="${CSS.escape(String(postId))}"]`);
+  return postId ? document.querySelector(`#discModerationOverlay [data-post-id="${CSS.escape(String(postId))}"]`) : null;
 }
 
 async function _discModerationAction(postId, action, reason, extras = {}) {
@@ -2006,6 +2055,7 @@ async function _discModerationAction(postId, action, reason, extras = {}) {
     }[action] || "Post updated.";
     showReceipt(data.reviewPending ? `${outcome} Post remains in review.` : outcome);
     if (row?.isConnected) {
+      if (typeof data.editedBody === "string") row.querySelector(".disc-mod-body").textContent = _discStoredBodyText(data.editedBody);
       const status = row.querySelector(".disc-mod-status");
       if (!data.reviewPending) {
         status.textContent = data.newStatus === "approved" ? "Published" : "Reviewed · hidden";
@@ -2112,12 +2162,14 @@ async function _discSaveEdit(postId, textarea, actionsEl) {
 
     const div = document.createElement("div");
     div.className = "disc-post-body";
-    div.textContent = data.post.body;
+    div.textContent = _discStoredBodyText(data.post.body);
     textarea.replaceWith(div);
     actionsEl?.remove();
 
     const scopeRoot = _discEditState?.scopeRoot || _discScopeRoot(textarea);
-    const meta = _discPostInScope(scopeRoot, postId)?.querySelector(".disc-post-meta");
+    const post = _discPostInScope(scopeRoot, postId);
+    if (post) post.dataset.bodyText = div.textContent.slice(0, 120);
+    const meta = post?.querySelector(".disc-post-meta");
     if (meta && !meta.querySelector(".disc-edited")) {
       const span = document.createElement("span");
       span.className = "disc-edited";
@@ -2715,7 +2767,10 @@ function closePresentationDiscussion() {
   const drawer = document.getElementById("ppDiscDrawer");
   if (drawer) {
     const body = document.getElementById("ppDiscDrawerBody");
-    if (body) _discLoadControllers.get(body)?.abort();
+    if (body) {
+      _discLoadControllers.get(body)?.abort();
+      _discCloseAllReplyComposers(body);
+    }
     drawer.hidden = true;
     drawer.setAttribute("aria-hidden", "true");
   }
@@ -3076,9 +3131,18 @@ function _discEnsureReplyList(bodyEl, rootId) {
   return list;
 }
 
+function _discOutgoingFitsView(bodyEl, job) {
+  const target = bodyEl._discView?.targetPostId;
+  return !target || target === (job.sentPostId || job.id) || Boolean(_discPostInScope(bodyEl, job.parentPostId));
+}
+
 function _discPaintSenderRow(bodyEl, job) {
-  if (bodyEl.dataset.discPlayId !== job.playId || _discPostInScope(bodyEl, job.sentPostId || job.id)) return;
+  if (bodyEl.dataset.discPlayId !== job.playId) return;
   let row = _discSenderRow(bodyEl, job.id);
+  if (!_discOutgoingFitsView(bodyEl, job) || _discPostInScope(bodyEl, job.sentPostId || job.id)) {
+    row?.remove();
+    return;
+  }
   if (row?.querySelector("[data-outgoing-edit]")) return;
   const list = _discPostsRoot(bodyEl);
   if (!list) return;
@@ -3151,6 +3215,7 @@ function _discAppendDelivered(job, post) {
   document.querySelectorAll("[data-disc-scope][data-disc-play-id]").forEach((bodyEl) => {
     if (bodyEl.dataset.discPlayId !== String(job.playId)) return;
     const outgoing = _discSenderRow(bodyEl, job.id);
+    if (!_discOutgoingFitsView(bodyEl, job)) { outgoing?.remove(); return; }
     if (_discPostInScope(bodyEl, post.id)) { outgoing?.remove(); return; }
     const parent = post.parentPostId || job.parentPostId;
     const rootId = post.rootPostId || job.rootPostId || parent;

@@ -4508,6 +4508,10 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
   display: none;
 }
 
+.q-inbox-receipt--history .q-inbox-receipt-body {
+  margin-top: 4px;
+}
+
 .q-inbox-receipts {
   display: grid;
   gap: var(--space-xs);

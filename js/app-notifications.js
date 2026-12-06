@@ -11,6 +11,7 @@ let _notifDrawerOpen = false;
 let _notifListRequest = null;
 let _notifRefreshPending = false;
 let _notifCountRequest = 0;
+let _notifCountFlight = null;
 let _notifReadVersion = 0;
 let _notifNextCursor = null;
 let _notifHasMore = false;
@@ -23,7 +24,7 @@ let _notifItems = [];
 let _notifFilter = "all";
 const _notifFilterCache = new Map();
 let _pendingPushDeepLink = null;
-let _openingPush = false;
+let _openingPush = null;
 let _notifRouteGeneration = 0;
 let _discussionRouteGeneration = 0;
 let _notifReleaseRefresh = null;
@@ -31,6 +32,7 @@ const PENDING_PUSH_KEY = "bcPendingUpdatesReceipt";
 const PENDING_PUSH_TTL_MS = 30 * 60_000;
 const _notifRecentBroadcasts = new Map();
 const NOTIF_POLL_INTERVAL_MS = 60_000; // 60 s
+const NOTIF_REQUEST_TIMEOUT_MS = 10_000;
 const NOTIF_BROADCAST_DEDUPE_MS = 45_000;
 
 // ── Init ──────────────────────────────────────────────────────────────────────
@@ -38,6 +40,11 @@ const NOTIF_BROADCAST_DEDUPE_MS = 45_000;
 function _notificationUserKey() {
   const user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
   return user ? JSON.stringify([user.role, user.teamId, user.d1UserId || user.username]) : "";
+}
+
+function _notificationAccountHeaders(account) {
+  const [, teamId, actor] = account ? JSON.parse(account) : [];
+  return actor && teamId ? { "X-BC-Expected-Actor": actor, "X-BC-Expected-Team": teamId } : {};
 }
 
 function initNotifications(opts = {}) {
@@ -53,13 +60,14 @@ function initNotifications(opts = {}) {
     _consumePendingPushDeepLink();
   };
   setInterval(() => {
-    if (!document.hidden) _refreshVisibleNotifications();
+    if (!document.hidden) resume();
   }, NOTIF_POLL_INTERVAL_MS);
   document.addEventListener("visibilitychange", resume);
   window.addEventListener("pageshow", resume);
   window.addEventListener("online", resume);
   window.addEventListener("offline", () => {
     _notifCountRequest += 1;
+    _notifCountFlight?.controller.abort();
     _setNotificationState({ verified: false, error: "Offline", online: false });
     if (_notifDrawerOpen) _loadNotifications(false, { keepList: _notifFilterCache.has(_notifFilter) });
   });
@@ -68,6 +76,11 @@ function initNotifications(opts = {}) {
 function _refreshVisibleNotifications({ followUp = false } = {}) {
   if (document.hidden || navigator.onLine === false) return;
   if (!_notifDrawerOpen) {
+    if (followUp && _notifCountFlight?.account === _notificationUserKey() &&
+        _notifCountFlight.request === _notifCountRequest && !_notifCountFlight.controller.signal.aborted) {
+      _notifCountFlight.followUp = true;
+      return;
+    }
     _pollUnreadCount();
     return;
   }
@@ -83,6 +96,8 @@ function _syncNotificationAccount() {
   if (key === _notifUserKey) return;
   _notifUserKey = key;
   _notifCountRequest += 1;
+  _notifCountFlight?.controller.abort();
+  _openingPush?.controller.abort();
   _notifRouteGeneration += 1;
   _discussionRouteGeneration += 1;
   if (_notifDrawerOpen) closeNotifDrawer();
@@ -122,6 +137,9 @@ function initPushDeepLinkRouting() {
       : target === _pendingPushDeepLink.deepLink)) return;
     const expiresAt = Date.now() + PENDING_PUSH_TTL_MS;
     _pendingPushDeepLink = id ? { id, expiresAt } : { deepLink: target, expiresAt };
+    _notifRouteGeneration += 1;
+    _discussionRouteGeneration += 1;
+    _openingPush?.controller.abort();
     try {
       if (id) sessionStorage.setItem(PENDING_PUSH_KEY, JSON.stringify(_pendingPushDeepLink));
       else sessionStorage.removeItem(PENDING_PUSH_KEY);
@@ -171,12 +189,17 @@ async function _consumePendingPushDeepLink() {
   const account = _notificationUserKey();
   if (!account || navigator.onLine === false || !document.body.classList.contains("app-ready")
       || document.body.classList.contains("auth-locked") || document.getElementById("authLoginOverlay")) return;
-  _openingPush = true;
+  if (receipt.retryAt > Date.now() || receipt.unavailableAccount === account) return;
+  const controller = new AbortController();
+  const open = { controller };
+  _openingPush = open;
+  const timeout = setTimeout(() => controller.abort(), NOTIF_REQUEST_TIMEOUT_MS);
   const isCurrent = () => receipt === _pendingPushDeepLink && account === _notificationUserKey();
   try {
     if (!receipt.id) {
       if (isCurrent()) {
         _clearPendingPushReceipt(receipt);
+        _openingPush = null;
         await openNotifDeepLink(`::${receipt.deepLink}`);
       }
       return;
@@ -184,16 +207,25 @@ async function _consumePendingPushDeepLink() {
     const response = await fetch(`/api/notifications/${encodeURIComponent(receipt.id)}`, {
       credentials: "same-origin",
       cache: "no-store",
-      headers: { Accept: "application/json" },
+      signal: controller.signal,
+      headers: { Accept: "application/json", ..._notificationAccountHeaders(account) },
     });
-    if (!isCurrent() || response.status === 401 || response.status === 429 || response.status >= 500) return;
+    if (!isCurrent()) return;
+    if ([401, 409, 429].includes(response.status) || response.status >= 500) {
+      receipt.retryAt = Date.now() + 5000;
+      return;
+    }
     const data = await response.json().catch(() => null);
     if (!isCurrent()) return;
-    _clearPendingPushReceipt(receipt);
     if (!response.ok || data?.notification?.id !== receipt.id) {
+      // A shared device may first reopen under a different account. Keep the
+      // opaque receipt available for sign-in to the owning account.
+      receipt.unavailableAccount = account;
       showToast("This update is no longer available for this account.", { type: "info" });
       return;
     }
+    _clearPendingPushReceipt(receipt);
+    _openingPush = null;
     const item = data.notification;
     if (!item.deepLink) {
       await openNotifDrawer();
@@ -201,10 +233,13 @@ async function _consumePendingPushDeepLink() {
     }
     await openNotifDeepLink(`${item.id}::${item.deepLink}`, item);
   } catch (_) {
-    // Retain a pending receipt if the connection drops before we can verify it.
+    if (isCurrent()) receipt.retryAt = Date.now() + 5000;
   } finally {
-    _openingPush = false;
-    if (_pendingPushDeepLink && _pendingPushDeepLink !== receipt) _consumePendingPushDeepLink();
+    clearTimeout(timeout);
+    if (_openingPush === open) _openingPush = null;
+    if (_pendingPushDeepLink && (_pendingPushDeepLink !== receipt || account !== _notificationUserKey())) {
+      _consumePendingPushDeepLink();
+    }
   }
 }
 
@@ -218,38 +253,55 @@ async function _pollUnreadCount(opts = {}) {
     return;
   }
   if (window.workspaceSync?.canAttemptBackgroundRequest?.("notification-count") === false) return;
+  if (_notifCountFlight?.account === account && _notifCountFlight.request === _notifCountRequest &&
+      !_notifCountFlight.controller.signal.aborted) return _notifCountFlight.work;
+  _notifCountFlight?.controller.abort();
   const request = ++_notifCountRequest;
   const isCurrent = () => request === _notifCountRequest && account === _notificationUserKey();
-  try {
-    const res = await fetch("/api/notifications/count", {
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-    });
-    const data = await res.json().catch(() => null);
-    if (!isCurrent()) return;
-    if (res.status === 401) {
-      _setNotificationState({ verified: false, error: "Sign in to check alerts." }, opts);
-      return;
+  const controller = new AbortController();
+  const flight = { account, request, controller, work: null };
+  _notifCountFlight = flight;
+  const timeout = setTimeout(() => controller.abort(), NOTIF_REQUEST_TIMEOUT_MS);
+  flight.work = (async () => {
+    try {
+      const res = await fetch("/api/notifications/count", {
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: controller.signal,
+        headers: { Accept: "application/json", ..._notificationAccountHeaders(account) },
+      });
+      const data = await res.json().catch(() => null);
+      if (!isCurrent()) return;
+      if (res.status === 401) {
+        _setNotificationState({ verified: false, error: "Sign in to check alerts." }, opts);
+        return;
+      }
+      if (!res.ok || data?.ok !== true || !Number.isInteger(data.unread)) {
+        const err = new Error(data?.error || `Alert request failed with ${res.status}`);
+        err.status = res.status;
+        err.retryable = res.status === 429 || res.status >= 500;
+        throw err;
+      }
+      window.workspaceSync?.recordBackgroundRequestSuccess?.("notification-count");
+      const changed = data.unread !== _notifLastUnread;
+      _setNotificationState({ unread: data.unread, checkedAt: new Date().toISOString(), error: "", verified: true, online: true }, opts);
+      if (changed && _notifDrawerOpen) _refreshVisibleNotifications({ followUp: true });
+    } catch (err) {
+      if (!isCurrent()) return;
+      window.workspaceSync?.recordBackgroundRequestFailure?.("notification-count", err);
+      _setNotificationState({
+        error: err.retryable ? "Alerts will reconnect automatically." : "Could not check alerts.",
+        verified: false,
+      }, opts);
+    } finally {
+      clearTimeout(timeout);
+      if (_notifCountFlight === flight) {
+        _notifCountFlight = null;
+        if (flight.followUp && isCurrent()) _refreshVisibleNotifications();
+      }
     }
-    if (!res.ok || data?.ok !== true || !Number.isInteger(data.unread)) {
-      const err = new Error(data?.error || `Alert request failed with ${res.status}`);
-      err.status = res.status;
-      err.retryable = res.status === 429 || res.status >= 500;
-      throw err;
-    }
-    window.workspaceSync?.recordBackgroundRequestSuccess?.("notification-count");
-    const changed = data.unread !== _notifLastUnread;
-    _setNotificationState({ unread: data.unread, checkedAt: new Date().toISOString(), error: "", verified: true, online: true }, opts);
-    if (changed && _notifDrawerOpen) _refreshVisibleNotifications({ followUp: true });
-  } catch (err) {
-    if (!isCurrent()) return;
-    window.workspaceSync?.recordBackgroundRequestFailure?.("notification-count", err);
-    _setNotificationState({
-      error: err.retryable ? "Alerts will reconnect automatically." : "Could not check alerts.",
-      verified: false,
-    }, opts);
-  }
+  })();
+  return flight.work;
 }
 
 function _updateBellBadge(count) {
@@ -389,6 +441,7 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
 
   _notifListRequest?.abort();
   const request = new AbortController();
+  const timeout = setTimeout(() => request.abort(), NOTIF_REQUEST_TIMEOUT_MS);
   _notifListRequest = request;
   const activeFilter = _notifFilter;
   const isCurrent = () => request === _notifListRequest && _notifDrawerOpen && account === _notificationUserKey() &&
@@ -433,7 +486,7 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
     const res = await fetch(`/api/notifications?${params}`, {
       credentials: "same-origin",
       cache: "no-store",
-      headers: { Accept: "application/json" },
+      headers: { Accept: "application/json", ..._notificationAccountHeaders(account) },
       signal: request.signal,
     });
     const data = await res.json().catch(() => null);
@@ -476,6 +529,7 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
       action: "retryNotifs", actionLabel: "Retry", tone: "error",
     });
   } finally {
+    clearTimeout(timeout);
     if (isCurrent()) {
       _notifListRequest = null;
       listEl.setAttribute("aria-busy", "false");
@@ -699,21 +753,51 @@ function _notifItemHtml(n) {
 
 // ── Actions ───────────────────────────────────────────────────────────────────
 
-async function _markOpenedNotificationsRead(notifIds, isCurrent) {
+function _notificationReadRevision(item) {
+  return Number.isInteger(item?.createdAt) && typeof item.title === "string" ? {
+    createdAt: item.createdAt,
+    title: item.title,
+    body: item.body || null,
+    deepLink: item.deepLink || null,
+  } : null;
+}
+
+async function _markOpenedNotificationsRead(notifIds, isCurrent, viewedItem) {
   if (!notifIds.length || !isCurrent()) return;
   const account = _notificationUserKey();
-  const results = await Promise.all(notifIds.map(async (id) => {
-    const response = await fetch(`/api/notifications/${encodeURIComponent(id)}`, {
-      method: "PATCH", credentials: "same-origin",
-    }).catch(() => null);
-    const data = await response?.json().catch(() => null);
-    return response?.ok && data?.ok === true ? id : null;
-  }));
-  if (account !== _notificationUserKey() || !results.some(Boolean)) return;
-  const confirmed = new Set(results.filter(Boolean));
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), NOTIF_REQUEST_TIMEOUT_MS);
+  const accountHeaders = _notificationAccountHeaders(account);
+  let results;
+  try {
+    results = await Promise.all(notifIds.map(async (id) => {
+      const item = id === String(viewedItem?.id) ? viewedItem : _notifItems.find((entry) => String(entry.id) === id);
+      const viewed = _notificationReadRevision(item);
+      const response = await fetch(`/api/notifications/${encodeURIComponent(id)}`, {
+        method: "PATCH", credentials: "same-origin", signal: controller.signal,
+        headers: viewed ? { ...accountHeaders, "Content-Type": "application/json" } : accountHeaders,
+        ...(viewed ? { body: JSON.stringify(viewed) } : {}),
+      }).catch(() => null);
+      const data = await response?.json().catch(() => null);
+      return { id, viewed, confirmed: response?.ok && data?.ok === true, changed: data?.code === "update_changed" };
+    }));
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (account !== _notificationUserKey()) return;
+  const confirmed = new Map(results.filter((result) => result.confirmed).map((result) => [result.id, result.viewed]));
+  const changed = results.some((result) => result.changed);
+  if (changed && isCurrent()) showToast("This update changed. Open Updates to see the latest version.", {
+    type: "info", action: "openNotifDrawer", actionLabel: "Updates",
+  });
+  if (!confirmed.size && !changed) return;
   _notifCountRequest += 1;
   _notifReadVersion += 1;
-  _updateCachedNotificationReads((item) => confirmed.has(String(item.id)));
+  _updateCachedNotificationReads((item) => {
+    const id = String(item.id);
+    const revision = confirmed.get(id);
+    return confirmed.has(id) && (!revision || JSON.stringify(revision) === JSON.stringify(_notificationReadRevision(item)));
+  });
   if (_notifDrawerOpen) _loadNotifications(false, { keepList: true });
   else _pollUnreadCount();
 }
@@ -775,13 +859,22 @@ async function openNotifDeepLink(arg, receipt = null) {
   const sep = value.indexOf("::");
   if (sep < 0 || !_notificationUserKey()) return;
   const notifIds = value.slice(0, sep).split(",").map((id) => id.trim()).filter(Boolean);
+  if (!receipt && _pendingPushDeepLink && _openingPush) {
+    _clearPendingPushReceipt(_pendingPushDeepLink);
+    _openingPush.controller.abort();
+  }
   const item = receipt || _notifItems.find((entry) => notifIds.includes(String(entry.id)));
   const target = value.slice(sep + 2);
   const deepLink = item?.type === "team_announcement" && target === "script" ? "dashboard" : target;
   const generation = ++_notifRouteGeneration;
   const account = _notificationUserKey();
   const isCurrent = () => generation === _notifRouteGeneration && account === _notificationUserKey();
-  const acknowledge = () => _markOpenedNotificationsRead(item?.read ? [] : notifIds, isCurrent);
+  let acknowledging = false;
+  const acknowledge = () => {
+    if (acknowledging || !isCurrent()) return;
+    acknowledging = true;
+    return _markOpenedNotificationsRead(item?.read ? [] : notifIds, isCurrent, item);
+  };
   let opened = false;
   let unavailable = "This update is no longer available.";
 
@@ -798,8 +891,8 @@ async function openNotifDeepLink(arg, receipt = null) {
       }
     } else if (deepLink.startsWith("moderation:")) {
       if (typeof openDiscModerationQueue === "function" && typeof canModerateDiscussions === "function" && canModerateDiscussions()) {
-        opened = await openDiscModerationQueue({ postId: _notificationTargetId(deepLink), isCurrent });
-        if (!opened) return;
+        await openDiscModerationQueue({ postId: _notificationTargetId(deepLink), isCurrent, onOpen: acknowledge });
+        return;
       }
     } else if (deepLink.startsWith("quiz-assignment:")) {
       if (typeof openPlayerQuizAssignmentDetails !== "function" && typeof window.loadQuizSuite === "function") {
@@ -850,8 +943,13 @@ async function markAllNotifsRead() {
   const button = document.querySelector("#notifDrawer [data-action='markAllNotifsRead']");
   if (button?.disabled) return;
   if (button) button.disabled = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), NOTIF_REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch("/api/notifications", { method: "POST", credentials: "same-origin" });
+    const response = await fetch("/api/notifications", {
+      method: "POST", credentials: "same-origin", signal: controller.signal,
+      headers: _notificationAccountHeaders(account),
+    });
     const data = await response.json().catch(() => null);
     if (account !== _notificationUserKey()) return;
     if (!response.ok || data?.ok !== true) throw new Error("Could not mark updates read.");
@@ -864,6 +962,7 @@ async function markAllNotifsRead() {
   } catch (_) {
     if (account === _notificationUserKey()) showToast("Could not mark updates read. Try again.", { duration: 2500, type: "error" });
   } finally {
+    clearTimeout(timeout);
     if (button) button.disabled = false;
   }
 }
@@ -889,14 +988,11 @@ function setNotifFilter(filter = "all") {
   _loadNotifications(false, { keepList: _restoreNotificationFilter() });
 }
 
-async function openPlayerNotificationSettings() {
+function openPlayerNotificationSettings() {
   if (typeof initPushNotifications === "function") initPushNotifications();
-  await openNotifDrawer();
+  openNotifDrawer();
   const footer = document.getElementById("pushNotifFooter");
-  if (!footer) return;
-  const drawerBody = document.getElementById("notifDrawerBody");
-  if (drawerBody) drawerBody.scrollTop = drawerBody.scrollHeight;
-  footer.querySelector("button")?.focus();
+  footer?.querySelector("button")?.focus({ preventScroll: true });
 }
 
 async function refreshNotificationStatus(opts = {}) {

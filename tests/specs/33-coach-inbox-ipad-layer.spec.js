@@ -54,6 +54,8 @@ async function inboxState(page) {
 }
 
 test.describe("Coach Inbox iPad layer", () => {
+  test.use({ serviceWorkers: "block" });
+
   test("keeps Player Inbox focused, safe-height bounded, and return-focus managed", async ({ page }, testInfo) => {
     test.skip(
       !["ipad-portrait", "ipad-landscape"].includes(testInfo.project.name),
@@ -106,7 +108,7 @@ test.describe("Coach Inbox iPad layer", () => {
     const items = [
       { id: "question-1", playId, postType: "question", state: "open", authorName: "Player One", body: "What is my landmark?" },
       { id: "comment-2", playId, postType: "comment", authorName: "Player Two", body: "I reviewed the footwork." },
-    ].map((item) => ({ ...item, createdAt: 1500000000, reviewedAt: null }));
+    ].map((item) => ({ ...item, createdAt: 1500000000, reviewedAt: null, latestReply: null }));
     const [question, comment] = items;
     const posted = [];
     let finishAnswer;
@@ -139,7 +141,9 @@ test.describe("Coach Inbox iPad layer", () => {
         await answerResponse;
         question.state = "answered";
       }
-      return route.fulfill({ json: { ok: true, post: { id: `reply-${posted.length}`, moderationStatus: "approved" } } });
+      const id = `reply-${posted.length}`;
+      question.latestReply = { id, body: payload.body, postType: payload.post_type, authorName: "Coach" };
+      return route.fulfill({ json: { ok: true, post: { id, moderationStatus: "approved" } } });
     });
     await page.route("**/api/posts/question-1", async (route) => {
       expect(route.request().postDataJSON()).toEqual({ action: "resolve" });
@@ -186,7 +190,14 @@ test.describe("Coach Inbox iPad layer", () => {
     await commentRow.getByRole("button", { name: "Mark reviewed" }).click();
     await expect(commentRow).toHaveCount(0);
 
+    await page.reload();
+    await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+    await openInboxFromFocusedTrigger(page);
+    const refreshedAnswers = page.waitForResponse((response) =>
+      response.url().includes("/api/questions?") && new URL(response.url()).searchParams.get("state") === "answered");
     await inbox.getByRole("combobox", { name: "Filter by state" }).selectOption("answered");
+    expect((await (await refreshedAnswers).json()).questions).toMatchObject([{ id: question.id, latestReply: { body: "First step goes to the near hip." } }]);
+    await expect(questionRow.getByText("First step goes to the near hip.", { exact: true })).toBeVisible();
     await questionRow.getByRole("button", { name: "Resolve" }).click();
     await expect(questionRow).toHaveCount(0);
     await expect(inbox.getByRole("combobox", { name: "Filter by state" })).toHaveValue("answered");
@@ -207,6 +218,8 @@ test.describe("Coach Inbox iPad layer", () => {
         "Use the local iPhone WebKit project for the mocked moderation workflow.");
       const post = { id: "blocked-player-post", authorName: "Player One", body: "Review fixture", playId: "11::Trips::Power",
         moderationStatus: "blocked", reviewPending: true, moderationCategory: "test_flag" };
+      const editPost = { ...post, id: "held-for-edit", body: "Original held text", moderationStatus: "pending_review" };
+      const posts = role === "admin" ? [post, editPost] : [post];
       await page.route("**/auth/me", (route) => route.fulfill({ json: {
         authenticated: true,
         user: { username: role, role, label: role, teamId: "team-e2e" },
@@ -216,18 +229,23 @@ test.describe("Coach Inbox iPad layer", () => {
       const actions = [];
       await page.route("**/api/moderation/**", async (route) => {
         const request = route.request();
-        if (request.method() === "GET") return route.fulfill({ json: { ok: true, posts: [post], count: Number(post.reviewPending) } });
+        if (request.method() === "GET") return route.fulfill({ json: { ok: true, posts, count: posts.filter((row) => row.reviewPending).length } });
         const { action } = request.postDataJSON();
         actions.push(action);
         if (action === "warn") await warningResponse;
         if (action === "reject") post.reviewPending = false;
+        if (action === "edit_approve") {
+          editPost.reviewPending = false;
+          return route.fulfill({ json: { ok: true, newStatus: "approved", reviewPending: false, editedBody: "Published &amp; reviewed" } });
+        }
         return route.fulfill({ json: { ok: true, newStatus: "blocked", reviewPending: post.reviewPending } });
       });
       await login(page, { role, password: "password" });
       await dismissFirstUse(page);
       await goToTab(page, "dashboard");
       await openInboxFromFocusedTrigger(page);
-      await page.getByRole("dialog", { name: "Player Inbox" }).getByRole("button", { name: "Moderation queue" }).click();
+      const moderationButton = page.getByRole("dialog", { name: "Player Inbox" }).getByRole("button", { name: "Moderation queue" });
+      await moderationButton.click();
       const queue = page.getByRole("dialog", { name: "Moderation queue" });
       const card = queue.locator(`[data-post-id="${post.id}"]`);
       await expect(card.locator(".disc-mod-status")).toHaveText("Hidden");
@@ -247,7 +265,67 @@ test.describe("Coach Inbox iPad layer", () => {
       await expect(card.locator(".disc-mod-status")).toHaveText("Reviewed · hidden");
       await expect(card.getByRole("button", { name: "Publish post" })).toHaveCount(0);
       expect(actions).toEqual(["warn", "reject"]);
+      if (role === "admin") {
+        const editCard = queue.locator(`[data-post-id="${editPost.id}"]`);
+        await editCard.getByText("More actions").click();
+        await editCard.getByRole("button", { name: "Edit and publish" }).click();
+        const edit = page.getByRole("dialog", { name: "Edit & Approve" });
+        await edit.getByRole("textbox").fill("Proposed text");
+        await edit.getByRole("button", { name: "OK" }).click();
+        await expect(editCard.getByRole("status")).toHaveText("Edited post published.");
+        await expect(editCard.locator(".disc-mod-body")).toHaveText("Published & reviewed");
+      }
+      await queue.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(moderationButton).toBeFocused();
       await assertNoHorizontalOverflow(page);
     });
   }
+
+  test("keeps a moderation alert unread until its exact retried item opens", async ({ page }, testInfo) => {
+    test.skip(!process.env.BCOFFENSE_E2E_LOCAL || testInfo.project.name !== "webkit-iphone",
+      "Use the local iPhone WebKit project for the mocked moderation notification.");
+    const postId = "review-target";
+    const notification = { id: "flagged-alert", type: "moderation_alert", title: "A message needs review",
+      deepLink: `moderation:${postId}`, createdAt: 1710000000, read: false };
+    const post = { id: postId, authorName: "Player", body: "Flagged message fixture", moderationStatus: "blocked", reviewPending: true };
+    let readCount = 0;
+    let attempts = 0;
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true,
+      user: { username: "coach", role: "coach", label: "Coach", teamId: "team-e2e" },
+    } }));
+    await page.route(/\/api\/notifications(?:\/|\?|$)/, async (route) => {
+      const request = route.request();
+      if (request.method() === "PATCH") {
+        expect(new URL(request.url()).pathname).toBe(`/api/notifications/${notification.id}`);
+        expect(await page.locator(`[data-post-id="${postId}"]`).evaluate((row) => row === document.activeElement)).toBe(true);
+        readCount += 1;
+        return route.fulfill({ json: { ok: true } });
+      }
+      return route.fulfill({ json: { ok: true, notifications: [{ ...notification, read: Boolean(readCount) }], unread: Number(!readCount) } });
+    });
+    await page.route("**/api/moderation/queue?**", (route) => {
+      const target = new URL(route.request().url()).searchParams.get("postId");
+      if (!target) return route.fulfill({ json: { ok: true, count: 1, posts: [] } });
+      expect(target).toBe(postId);
+      attempts += 1;
+      if (attempts === 1) return route.fulfill({ status: 503, json: { ok: false, error: "Try review again." } });
+      return route.fulfill({ json: { ok: true, count: 1, posts: [post] } });
+    });
+
+    await login(page, { role: "coach", password: "password" });
+    await dismissFirstUse(page);
+    await goToTab(page, "dashboard");
+    await page.locator("#notifBellBtn").click();
+    await page.locator(`#notif-${notification.id}`).click();
+    const queue = page.getByRole("dialog", { name: "Moderation queue" });
+    const retry = queue.getByRole("button", { name: "Try again" });
+    await expect(queue.getByRole("alert")).toHaveText("Try review again.");
+    await expect(retry).toBeFocused();
+    expect(readCount).toBe(0);
+    await retry.click();
+    await expect(queue.getByText(post.body)).toBeVisible();
+    await expect.poll(() => readCount).toBe(1);
+    expect(attempts).toBe(2);
+  });
 });

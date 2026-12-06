@@ -382,9 +382,13 @@ test.describe("Player mobile experience", () => {
   });
 
   test("locks My Questions overlay, appends more questions, and returns to practice", async ({ page }) => {
+    let holdRefresh = false;
+    let releaseRefresh;
+    const refreshGate = new Promise((resolve) => { releaseRefresh = resolve; });
     await page.route("**/api/questions/mine?**", async (route) => {
       const url = new URL(route.request().url());
       const offset = Number(url.searchParams.get("offset") || "0");
+      if (offset === 0 && holdRefresh) await refreshGate;
       const questions = offset === 0
         ? [{
           id: "q-1",
@@ -399,7 +403,7 @@ test.describe("Player mobile experience", () => {
           playId: "10::Doubles::Verts",
           state: "answered",
           body: "Do I convert versus cloud?",
-          coachReply: "Yes, flatten into the window and expect the ball now.",
+          coachReply: "Yes, Q &amp; H flatten into the window and expect the ball now.",
           coachReplyId: "coach-reply-2",
           coachName: "Coach",
           createdAt: Math.floor(Date.now() / 1000) - 240,
@@ -415,7 +419,7 @@ test.describe("Player mobile experience", () => {
           hasMore: offset === 0,
           has_more: offset === 0,
         }),
-      });
+      }).catch(() => {});
     });
 
     await login(page, { role: "player", username: "player" });
@@ -446,8 +450,22 @@ test.describe("Player mobile experience", () => {
     await expect.poll(() => page.evaluate(() => document.body.dataset.scrollOwner)).toBe("layer");
     await expect(page.getByText("What is my rule if the edge widens?")).toBeVisible();
 
-    await page.getByRole("button", { name: /Load more/i }).click();
-    await expect(page.getByText("Do I convert versus cloud?")).toBeVisible();
+    // A fast cached reopen starts a refresh in the background. Paging must still respond to the user's tap.
+    await overlay.getByRole("button", { name: /^Close$/i }).click();
+    holdRefresh = true;
+    const backgroundRefresh = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname === "/api/questions/mine" && url.searchParams.get("offset") === "0";
+    });
+    try {
+      await portalButton.click();
+      await backgroundRefresh;
+      await page.getByRole("button", { name: /Load more/i }).click();
+      await expect(page.getByText("Do I convert versus cloud?")).toBeVisible();
+      await expect(overlay.getByText("Yes, Q & H flatten into the window and expect the ball now.")).toBeVisible();
+    } finally {
+      releaseRefresh();
+    }
     await expect(overlay.getByRole("button", { name: /View Discussion/i }).last()).toHaveAttribute("data-arg", /::coach-reply-2$/);
 
     await overlay.getByRole("button", { name: /^Close$/i }).click();
@@ -1954,6 +1972,41 @@ test.describe("Player mobile experience", () => {
     await expect(page.locator("body")).toHaveAttribute("data-active-tab", "quiz");
   });
 
+  test("a newer push tap can open while an older receipt check is slow", async ({ page }) => {
+    const reads = [];
+    let finishOlder;
+    const older = new Promise((resolve) => { finishOlder = resolve; });
+    await page.route("**/api/notifications/older-push", async (route) => {
+      reads.push(`older:${route.request().method()}`);
+      await older;
+      await route.fulfill({ json: { ok: true, notification: {
+        id: "older-push", type: "team_update", title: "Older update", deepLink: "dashboard", createdAt: 100, read: false,
+      } } }).catch(() => {});
+    });
+    await page.route("**/api/notifications/newer-push", (route) => {
+      reads.push(`newer:${route.request().method()}`);
+      return route.fulfill({ json: { ok: true, notification: {
+        id: "newer-push", type: "new_quiz", title: "New quiz", deepLink: "quiz", createdAt: 101, read: false,
+      } } });
+    });
+    await login(page, { role: "player", username: "player" });
+    await dismissFirstUse(page);
+    await seedPlayerPractice(page);
+    const tap = (id) => page.evaluate((notificationId) => {
+      navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "PUSH_NOTIFICATION_CLICK", notificationId } }));
+    }, id);
+
+    try {
+      await tap("older-push");
+      await expect.poll(() => reads).toContain("older:GET");
+      await tap("newer-push");
+      await expect.poll(() => reads).toEqual(["older:GET", "newer:GET", "newer:PATCH"]);
+      await expect(page.locator("body")).toHaveAttribute("data-active-tab", "quiz");
+    } finally {
+      finishOlder();
+    }
+  });
+
   test("makes player notifications and offline states clear", async ({ page, context }) => {
     await page.route("**/api/notifications/count", async (route) => {
       await route.fulfill({
@@ -2021,7 +2074,7 @@ test.describe("Player mobile experience", () => {
   });
 
   test("shows a sent question on the tap and merges the receipt and earlier messages in place", async ({ page }) => {
-    const text = "Which shoulder should I aim for here?";
+    const text = "If Q & H see a safety < 5 steps away, who takes it? The note reads &lt;.";
     const makePost = (id, body, createdAt) => ({
       id, body, createdAt, postType: "comment", moderationStatus: "approved",
       authorName: "Coach", authorRole: "coach", reactions: [], replies: [], replyCount: 0,
@@ -2035,6 +2088,7 @@ test.describe("Player mobile experience", () => {
     const receiptGate = new Promise((resolve) => { confirmPost = resolve; });
     const historyGate = new Promise((resolve) => { sendHistory = resolve; });
     let receipt;
+    let authorId;
     const earlierRequests = [];
     await page.route("**/api/posts/latest/react", async (route) => {
       const choice = route.request().postDataJSON();
@@ -2045,8 +2099,9 @@ test.describe("Player mobile experience", () => {
       if (route.request().method() === "POST") {
         const payload = route.request().postDataJSON();
         await receiptGate;
-        receipt = { ...makePost(payload.client_post_id, payload.body, 102),
-          postType: "question", questionState: "open", authorName: "Player", authorRole: "player" };
+        const storedBody = payload.body.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+        receipt = { ...makePost(payload.client_post_id, storedBody, 102),
+          postType: "question", questionState: "open", authorId, authorName: "Player", authorRole: "player" };
         await route.fulfill({ json: { ok: true, post: receipt } });
         return;
       }
@@ -2061,6 +2116,7 @@ test.describe("Player mobile experience", () => {
       await login(page, { role: "player", username: "player" });
       await dismissFirstUse(page);
       await seedPlayerPractice(page);
+      authorId = await page.evaluate(() => getCurrentAuthUser().d1UserId || null);
       await page.evaluate(() => askCoachAboutPlay("0"));
       const panel = page.locator("#pbWorkflowPanel");
       const composer = panel.locator("textarea.disc-textarea");
@@ -2095,8 +2151,13 @@ test.describe("Player mobile experience", () => {
       await expect(panel.locator(`[data-post-id="${clientId}"]`)).toHaveCount(0);
       await expect(composer).toHaveValue("");
       confirmPost();
-      await expect(panel.locator(`[data-post-id="${clientId}"]`)).toContainText(text);
-      await expect(panel.locator(`[data-post-id="${clientId}"]`).getByRole("button", { name: "Same question", exact: true })).toBeVisible();
+      const sentPost = panel.locator(`[data-post-id="${clientId}"]`);
+      await expect(sentPost.locator(".disc-post-body")).toHaveText(text);
+      await expect(sentPost.getByRole("button", { name: "Same question", exact: true })).toBeVisible();
+      await sentPost.locator("summary.disc-more-btn").click();
+      await sentPost.locator('[data-action="startEditPost"]').click();
+      await expect(sentPost.locator(".disc-edit-textarea")).toHaveValue(text);
+      await sentPost.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(senderRow).toHaveCount(0);
       await panel.getByRole("button", { name: "Earlier messages", exact: true }).click();
       await expect(panel.locator("[data-disc-posts] > .disc-post > .disc-post-content > .disc-post-body")).toHaveText([earlier.body, latest.body, text]);
@@ -2105,6 +2166,77 @@ test.describe("Player mobile experience", () => {
       sendHistory();
       confirmPost();
     }
+  });
+
+  test("keeps a focused My Questions reply scoped and saves quick typing through a drawer close", async ({ page }) => {
+    await login(page, { role: "player", username: "player" });
+    await dismissFirstUse(page);
+    await seedPlayerPractice(page);
+    const questionId = "question-to-answer";
+    const unrelatedId = "877ba71d-b4d0-4c53-9904-400a0a9d6ab2";
+    const unrelatedBody = "My other question is waiting for review.";
+    const draftBody = "Does that rule change if they shift late?";
+    const playId = await page.evaluate((parentId) => {
+      const auth = getCurrentAuthUser();
+      storageManager.set(STORAGE_KEYS.PLAYER_RELEASE_STATE, {
+        schema: "bcoffense.player-release/v1", teamId: auth.teamId,
+        revision: "question-reply-mobile", releaseKey: "question-reply-mobile",
+      });
+      // Hold only the first reply draft read. A player can type before the device finishes reading it.
+      const createDraft = window.discussionOutbox.draft;
+      let held = false;
+      window.discussionOutbox.draft = (play, parent) => {
+        const draft = createDraft(play, parent);
+        if (held || parent !== parentId) return draft;
+        held = true;
+        return { ...draft, load: () => new Promise(() => {}) };
+      };
+      return getPlayThreadId(plays[0]);
+    }, questionId);
+    const question = { id: questionId, postId: questionId, playId: decodeURIComponent(playId),
+      postType: "question", moderationStatus: "approved", body: "What is my rule on this play?",
+      authorName: "Player", authorRole: "player", createdAt: 100, replies: [], replyCount: 0 };
+    let published = true;
+    let checkedOwnStatus = false;
+    await page.route("**/api/questions/mine?**", (route) => route.fulfill({ json: { ok: true,
+      questions: [question], hasMore: false, summary: { open: 1, answered: 0, resolved: 0 } } }));
+    await page.route(`**/api/threads/${playId}*`, (route) => {
+      if (route.request().method() === "POST") {
+        return route.fulfill({ json: { ok: true, post: { id: unrelatedId, moderationStatus: "pending_review" } } });
+      }
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get("post") === questionId && params.getAll("own").includes(unrelatedId)) checkedOwnStatus = true;
+      return route.fulfill({ json: { ok: true, thread: { id: "questions-thread", total: published ? 1 : 0 },
+        posts: published ? [question] : [],
+        hasMore: false, ownPostStates: [{ id: unrelatedId, moderationStatus: "pending_review" }] } });
+    });
+    await page.evaluate(({ id, playId, body }) => window.discussionOutbox.send({ id, playId, body, postType: "question" }),
+      { id: unrelatedId, playId, body: unrelatedBody });
+
+    await page.locator("#playerPortalBtn").click();
+    const portal = page.locator("#playerPortalOverlay");
+    await expect(portal.getByText(unrelatedBody)).toBeVisible();
+    await portal.locator("#pportList").getByRole("button", { name: "Reply", exact: true }).click();
+    const reply = page.getByRole("dialog", { name: "Reply composer" });
+    await expect(reply).toBeVisible();
+    expect(checkedOwnStatus).toBe(true);
+    await expect(page.locator("#ppDiscDrawer").getByText(unrelatedBody)).toHaveCount(0);
+
+    await reply.getByRole("textbox").fill(draftBody);
+    await page.evaluate(() => closePresentationDiscussion());
+    await expect(reply).toBeHidden();
+    await expect.poll(() => page.evaluate(async ({ playId, questionId }) =>
+      (await window.discussionOutbox.draft(playId, questionId).load())?.body, { playId, questionId })).toBe(draftBody);
+
+    await page.evaluate((postId) => openPresentationDiscussion({ postId }), questionId);
+    const discussion = page.locator("#ppDiscDrawer");
+    const post = discussion.locator(`[data-post-id="${questionId}"]`);
+    await expect(post).toBeFocused();
+    published = false;
+    await page.evaluate(() => _discRefreshVisibleThreads());
+    await expect(post).toHaveCount(0);
+    await expect(discussion.getByRole("status")).toContainText("This message is no longer available.");
+    await expect(discussion.getByRole("status")).toBeFocused();
   });
 
   test("recovers a Playbook question after a draft reload and a rejected send", async ({ page }) => {

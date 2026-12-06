@@ -58,7 +58,7 @@ export async function onRequest(context) {
     else await fanout;
   }
   return withSecurityHeaders(authJson({ ok: true, newStatus: result.newStatus,
-    reviewPending: result.reviewPending, threadLocked: result.threadLocked }));
+    reviewPending: result.reviewPending, threadLocked: result.threadLocked, editedBody: result.editedBody }));
 }
 
 async function resolveModeratorId(db, session, teamId) {

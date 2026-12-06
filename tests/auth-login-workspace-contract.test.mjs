@@ -66,6 +66,11 @@ assert.match(
 );
 assert.match(
   authSource,
+  /const requestUser = currentAuthUser;\s*const response = await nativeFetch\(input, init\);[\s\S]*?response\?\.status === 401\s*&&\s*requestUser && requestUser === currentAuthUser/,
+  "a delayed 401 can only end the session that started its request",
+);
+assert.match(
+  authSource,
   /\["\/admin\/", "\/api\/", "\/clips\/", "\/images\/", "\/media\/", "\/player\/", "\/sync\/", "\/workspace\/"\]/,
   "the shared 401 boundary covers every authenticated application route family",
 );

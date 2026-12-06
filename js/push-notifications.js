@@ -1,7 +1,7 @@
 // Player device settings shared by Home and the Updates drawer.
 let _pushInitialized = false;
 let _pushCheck = null;
-let _pushChanging = false;
+let _pushChanging = null;
 let _pushRegistration = null;
 let _pushPublicKey = null;
 let _pushStatus = null;
@@ -96,6 +96,8 @@ function initPushNotifications() {
   window.addEventListener("bc-auth-context-changed", () => {
     _pushCheck?.abort();
     _pushCheck = null;
+    _pushChanging?.controller.abort();
+    _pushChanging = null;
     _pushRegistration = null;
     _setPushStatus(null);
     resume();
@@ -118,6 +120,7 @@ async function _refreshPushUI({ showChecking = false } = {}) {
   _pushCheck?.abort();
   const check = new AbortController();
   _pushCheck = check;
+  const timeout = setTimeout(() => check.abort(), NOTIF_REQUEST_TIMEOUT_MS);
   const account = _notificationUserKey();
   const isCurrent = () => check === _pushCheck && account === _notificationUserKey() && !_pushDeviceContext();
   if (showChecking) _setPushStatus(_PUSH_CHECKING);
@@ -133,7 +136,7 @@ async function _refreshPushUI({ showChecking = false } = {}) {
     if (!isCurrent()) return;
     _pushRegistration = registration;
     if (Notification.permission === "granted" && subscription) {
-      const data = await _pushAccountRequest("status", subscription.toJSON(), { signal: check.signal });
+      const data = await _pushAccountRequest("status", subscription.toJSON(), { account, signal: check.signal });
       if (!isCurrent()) return;
       if (data.registered === true) {
         _setPushStatus(_PUSH_ON);
@@ -150,22 +153,33 @@ async function _refreshPushUI({ showChecking = false } = {}) {
   } catch (_) {
     if (isCurrent()) _setPushStatus(_PUSH_UNVERIFIED);
   } finally {
+    clearTimeout(timeout);
     if (_pushCheck === check) _pushCheck = null;
   }
 }
 
-async function _pushAccountRequest(action, body, options = {}) {
-  const response = await fetch(`/api/push/${action}`, {
-    ...options,
-    method: "POST",
-    credentials: "same-origin",
-    cache: "no-store",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || data?.ok !== true || data.skipped) throw new Error("Alert settings request failed.");
-  return data;
+async function _pushAccountRequest(action, body, { account, signal }) {
+  const request = new AbortController();
+  const abort = () => request.abort();
+  const timeout = setTimeout(abort, NOTIF_REQUEST_TIMEOUT_MS);
+  signal.addEventListener("abort", abort, { once: true });
+  if (signal.aborted) abort();
+  try {
+    const response = await fetch(`/api/push/${action}`, {
+      signal: request.signal,
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", Accept: "application/json", ..._notificationAccountHeaders(account) },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || data?.ok !== true || data.skipped) throw new Error("Alert settings request failed.");
+    return data;
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener("abort", abort);
+  }
 }
 
 async function enablePushNotifications() {
@@ -173,10 +187,11 @@ async function enablePushNotifications() {
   const registration = _pushRegistration;
   const account = _notificationUserKey();
   if (!registration?.active || !_pushPublicKey || !account) return;
-  _pushChanging = true;
+  const change = { controller: new AbortController() };
+  _pushChanging = change;
   _pushCheck?.abort();
   _pushCheck = null;
-  const isCurrent = () => account === _notificationUserKey();
+  const isCurrent = () => _pushChanging === change && account === _notificationUserKey();
   try {
     // Mobile browsers require the subscription call itself to run within
     // the tap. The worker registration and public key are prepared ahead.
@@ -187,7 +202,7 @@ async function enablePushNotifications() {
     _setPushStatus(_PUSH_CHECKING);
     const subscription = await subscribing;
     if (!isCurrent()) return;
-    await _pushAccountRequest("subscribe", subscription.toJSON());
+    await _pushAccountRequest("subscribe", subscription.toJSON(), { account, signal: change.controller.signal });
     if (!isCurrent()) return;
     _setPushStatus(_PUSH_ON);
     showToast("Practice alerts are on for this device.", { type: "success" });
@@ -202,8 +217,7 @@ async function enablePushNotifications() {
       if (Notification.permission !== "denied") showToast("Could not turn on alerts. Try again.", { type: "info" });
     }
   } finally {
-    _pushChanging = false;
-    if (!isCurrent()) _refreshPushUI();
+    if (_pushChanging === change) _pushChanging = null;
   }
 }
 
@@ -212,16 +226,17 @@ async function disablePushNotifications() {
   const registration = _pushRegistration;
   const account = _notificationUserKey();
   if (!registration || !account) return;
-  _pushChanging = true;
+  const change = { controller: new AbortController() };
+  _pushChanging = change;
   _pushCheck?.abort();
   _pushCheck = null;
-  const isCurrent = () => account === _notificationUserKey();
+  const isCurrent = () => _pushChanging === change && account === _notificationUserKey();
   try {
     _setPushStatus(_PUSH_CHECKING);
     const subscription = await registration.pushManager.getSubscription();
     if (!isCurrent()) return;
     if (subscription) {
-      await _pushAccountRequest("unsubscribe", { endpoint: subscription.endpoint });
+      await _pushAccountRequest("unsubscribe", { endpoint: subscription.endpoint }, { account, signal: change.controller.signal });
       if (!isCurrent()) return;
       // The server has stopped sending to this endpoint even if the browser
       // declines to release its local subscription immediately.
@@ -231,8 +246,10 @@ async function disablePushNotifications() {
   } catch (_) {
     if (isCurrent()) showToast("Could not turn off alerts. Try again.", { type: "error" });
   } finally {
-    _pushChanging = false;
-    _refreshPushUI();
+    if (_pushChanging === change) {
+      _pushChanging = null;
+      _refreshPushUI();
+    }
   }
 }
 

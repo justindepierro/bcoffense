@@ -5,7 +5,8 @@
  * Body: { endpoint: string }
  */
 
-import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
+import { getSessionFromContext, authJson, withSecurityHeaders } from "../../_lib/auth.js";
+import { matchesExpectedNotificationAccount } from "../../_lib/notification-account.js";
 import { readPushSubscription, removePushSubscription } from "../../_lib/d1-push.js";
 
 export async function onRequest(context) {
@@ -15,9 +16,12 @@ export async function onRequest(context) {
     return authJson({ ok: false, error: "Method not allowed." }, { status: 405 });
   }
 
-  const session = await getSessionFromRequest(request, env);
+  const session = await getSessionFromContext(context);
   if (!session) {
     return authJson({ ok: false, error: "Authentication required." }, { status: 401 });
+  }
+  if (!matchesExpectedNotificationAccount(request, session)) {
+    return authJson({ ok: false, error: "Your alert account changed." }, { status: 409 });
   }
 
   if (!env.DB) {

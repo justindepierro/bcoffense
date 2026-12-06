@@ -81,6 +81,7 @@ sqlite.exec(`
     ('questions-only', 'questions-only@example.test', 'Questions only', 'coach', 'a', 'active'),
     ('no-inbox', 'no-inbox@example.test', 'Other coach', 'coach', 'a', 'active'),
     ('assistant', 'assistant@example.test', 'Assistant', 'assistant_coach', 'a', 'active'),
+    ('moved-coach', 'moved-coach@example.test', 'Moved coach', 'coach', 'b', 'active'),
     ('player-a', 'player-a@example.test', 'Player A', 'player', 'a', 'active'),
     ('player-b', 'player-b@example.test', 'Player B', 'player', 'b', 'active'),
     ('disabled', 'disabled@example.test', 'Disabled', 'player', 'a', 'disabled');
@@ -104,7 +105,12 @@ sqlite.exec(`
     ('other-team', 'play-b', 'player-b', 'comment', 'Another team', NULL, 'approved', 110);
   INSERT INTO discussion_posts (id, thread_id, author_id, post_type, body, parent_post_id, root_post_id, depth, moderation_status)
   VALUES ('coach-reply', 'play-a', 'coach', 'comment', 'Inside of the numbers', 'answered', 'answered', 1, 'approved'),
-         ('held-coach-reply', 'play-a', 'coach', 'comment', 'Held', 'legacy-answered', 'legacy-answered', 1, 'pending_review');
+         ('held-coach-reply', 'play-a', 'coach', 'comment', 'Held', 'legacy-answered', 'legacy-answered', 1, 'pending_review'),
+         ('clarify', 'play-a', 'assistant', 'coach_clarification', 'Which look did you see?', 'question', 'question', 1, 'approved');
+  INSERT INTO discussion_posts (id, thread_id, author_id, post_type, body, parent_post_id, root_post_id, depth, moderation_status, created_at, deleted_at)
+  VALUES ('blocked-preview', 'play-a', 'coach', 'comment', 'Blocked', 'question', 'question', 1, 'blocked', 2200000000, NULL),
+         ('deleted-preview', 'play-a', 'coach', 'comment', 'Deleted', 'question', 'question', 1, 'approved', 2200000000, 2200000010),
+         ('moved-preview', 'play-a', 'moved-coach', 'comment', 'Moved', 'question', 'question', 1, 'approved', 2200000000, NULL);
   INSERT INTO notifications (id, user_id, type, title, read_at)
   VALUES ('comment-alert', 'coach', 'player_comment', 'New comment', NULL);
 `);
@@ -119,10 +125,11 @@ const env = {
   },
 };
 
-async function inboxRequest(handler, user, { postId, filter = "needs_response" } = {}) {
+async function inboxRequest(handler, user, { postId, filter = "needs_response", params = {} } = {}) {
   const role = user === "assistant" ? "assistant_coach" : user.startsWith("player") ? "player" : "coach";
   const cookie = await createSessionCookie({ username: `${user}@example.test`, d1: true, d1_user_id: user, role }, env);
-  const request = new Request(`https://example.test/api/questions?type=all&state=${filter}`, {
+  const search = new URLSearchParams({ type: "all", state: filter, ...params });
+  const request = new Request(`https://example.test/api/questions?${search}`, {
     method: postId ? "PATCH" : "GET",
     headers: { Cookie: cookie.split(";")[0], "Content-Type": "application/json" },
     body: postId ? JSON.stringify({ postId }) : undefined,
@@ -133,12 +140,17 @@ async function inboxRequest(handler, user, { postId, filter = "needs_response" }
 const initialInbox = await (await inboxRequest(onRequestGet, "coach")).json();
 assert.deepEqual(initialInbox.questions.map(({ id }) => id), ["question", "comment", "legacy-answered"]);
 assert.equal(initialInbox.questions.find(({ id }) => id === "legacy-answered").state, "open");
+assert.equal(initialInbox.questions.find(({ id }) => id === "legacy-answered").latestReply, null);
+assert.deepEqual(initialInbox.questions[0].latestReply, {
+  id: "clarify", body: "Which look did you see?", postType: "coach_clarification", authorName: "Assistant",
+}, "latest staff reply can be read from the server while held/deleted/out-of-team previews stay private");
 assert.equal(initialInbox.summary.needsResponse, 3);
 assert.equal(initialInbox.summary.unreviewedComments, 1);
 assert.equal((await inboxRequest(onRequestGet, "assistant")).status, 200);
 assert.equal((await inboxRequest(onRequestGet, "no-inbox")).status, 403);
 const limitedInbox = await (await inboxRequest(onRequestGet, "questions-only")).json();
 assert.deepEqual(limitedInbox.questions.map(({ id }) => id), ["question", "legacy-answered"]);
+assert.ok(limitedInbox.questions.every(({ latestReply }) => latestReply === null));
 assert.equal(limitedInbox.summary.unreviewedComments, 0);
 assert.equal((await inboxRequest(onRequestPatch, "questions-only", { postId: "comment" })).status, 403);
 assert.equal((await inboxRequest(onRequestPatch, "player-a", { postId: "comment" })).status, 403);
@@ -159,4 +171,18 @@ assert.equal(pending.summary.needsResponse, 2);
 const all = await (await inboxRequest(onRequestGet, "coach", { filter: "all" })).json();
 assert.deepEqual(all.questions.map(({ id }) => id), ["question", "comment", "answered", "legacy-answered"]);
 assert.equal(all.questions.find(({ id }) => id === "comment").reviewedAt, review.reviewedAt);
+assert.equal(all.questions.find(({ id }) => id === "answered").latestReply.body, "Inside of the numbers");
+
+for (const [sort, first, second] of [["newest", "question", "comment"], ["oldest", "legacy-answered", "answered"],
+  ["same_question", "question", "comment"]]) {
+  const firstPage = await (await inboxRequest(onRequestGet, "coach", { filter: "all", params: { sort, limit: 1 } })).json();
+  assert.equal(firstPage.questions[0].id, first);
+  sqlite.prepare("UPDATE discussion_posts SET deleted_at = 123 WHERE id = ?").run(first);
+  const secondPage = await (await inboxRequest(onRequestGet, "coach", {
+    filter: "all", params: { sort, limit: 1, cursor: firstPage.nextCursor },
+  })).json();
+  assert.equal(secondPage.questions[0].id, second, `${sort} cursor continues even if the anchor was removed`);
+  sqlite.prepare("UPDATE discussion_posts SET deleted_at = NULL WHERE id = ?").run(first);
+}
+assert.equal((await inboxRequest(onRequestGet, "coach", { params: { cursor: "corrupt" } })).status, 400);
 sqlite.close();

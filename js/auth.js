@@ -447,10 +447,11 @@
     authFetchBoundaryInstalled = true;
     const nativeFetch = window.fetch.bind(window);
     window.fetch = async function authenticatedFetch(input, init) {
+      const requestUser = currentAuthUser;
       const response = await nativeFetch(input, init);
       if (
         response?.status === 401 &&
-        currentAuthUser &&
+        requestUser && requestUser === currentAuthUser &&
         !authSessionRecoverySignaled &&
         isProtectedSameOriginRequest(input)
       ) {
@@ -461,6 +462,13 @@
       }
       return response;
     };
+  }
+
+  function privateTeamMessageDraftNotice() {
+    const announcement = typeof hasUnsavedTeamAnnouncementDraft === "function" && hasUnsavedTeamAnnouncementDraft();
+    const homeNote = typeof hasUnsavedPortalMotd === "function" && hasUnsavedPortalMotd(true);
+    const drafts = [announcement && "announcement", homeNote && "Home note"].filter(Boolean);
+    return drafts.length ? `Keep this tab open and sign back in with the same account to recover your ${drafts.join(" and ")}.` : "";
   }
 
   function normalizeAuthUser(user) {
@@ -1667,7 +1675,7 @@
       });
       return false;
     }
-    const announcementDraft = typeof hasUnsavedPortalMotd === "function" && hasUnsavedPortalMotd(true);
+    const messageDraftNotice = privateTeamMessageDraftNotice();
     currentAuthUser = null;
     announceAuthContextChange();
     if (typeof clearPlayPresentationResume === "function") {
@@ -1680,8 +1688,8 @@
     }
     applyRoleUi();
     showLoginOverlay("", {
-      statusMsg: announcementDraft
-        ? "Signed out. Sign back in with the same account to retry the unsaved announcement. Keep this tab open."
+      statusMsg: messageDraftNotice
+        ? `Signed out. ${messageDraftNotice}`
         : "Signed out. Team data remains safely locked on this device until an authorized sign-in.",
       messageIsStatus: true,
     });
@@ -1709,7 +1717,7 @@
         callSheetSaveFailed = true;
       }
     }
-    const announcementDraft = typeof hasUnsavedPortalMotd === "function" && hasUnsavedPortalMotd(true);
+    const messageDraftNotice = privateTeamMessageDraftNotice();
     currentAuthUser = null;
     announceAuthContextChange();
     clearStoredAuthUser();
@@ -1720,7 +1728,7 @@
     const statusMsg = [
       message,
       callSheetSaveFailed ? "Call Sheet changes could not be saved and may be lost." : "",
-      announcementDraft ? "Sign back in with the same account to retry the unsaved announcement. Keep this tab open." : "",
+      messageDraftNotice,
     ].filter(Boolean).join(" ");
     showLoginOverlay("", { statusMsg, messageIsStatus: true });
   }

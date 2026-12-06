@@ -20,6 +20,8 @@ let _qState = "needs_response";
 let _qType = "all";
 let _qSort = "newest";
 let _qOffset = 0;
+let _qHasMore = false;
+let _qNextCursor = null;
 let _qListRequest = null;
 let _qSummaryRequest = null;
 let _qInboxCloseTimer = null;
@@ -29,6 +31,7 @@ const _qReplyDrafts = new Map();
 const _qBusyPosts = new Set();
 const _qInboxItems = new Map();
 const _qReplyReceipts = new Map();
+const _qStickyReplies = new Set();
 
 const Q_PAGE_SIZE = 25;
 const Q_INBOX_POLL_MS = 5000;
@@ -89,7 +92,7 @@ function _qPlayLabel({ playId, playSignature }) {
 function _qItemHtml(q) {
   const playLabel = escapeHtml(_qPlayLabel(q));
   const author = escapeHtml(q.authorName || "Player");
-  const body = escapeHtml(q.body || "");
+  const body = escapeHtml(_discStoredBodyText(q.body));
   const time = _qRelTime(q.createdAt);
   const isQuestion = q.postType === "question";
   const sameQ = isQuestion && q.sameQuestionCount > 0
@@ -128,7 +131,7 @@ function _qItemHtml(q) {
       <div class="q-inbox-actions">${replyBtn}${resolveBtn}${reviewBtn}${openBtn}</div>
     </div>
     <p class="q-inbox-reply-error" role="alert" data-q-action-error hidden></p>
-    <div class="q-inbox-receipts" role="status">${_qReplyReceiptsHtml(q.id)}</div>
+    <div class="q-inbox-receipts" role="status">${_qReplyReceiptsHtml(q.id, q.latestReply)}</div>
     <div class="q-inbox-reply-slot">${_qReplyEditorHtml(q.id, draft, isQuestion)}</div>
   </li>`;
 }
@@ -141,6 +144,7 @@ function _qRenderItemState(item) {
   if (state && state.innerHTML !== html) state.innerHTML = html;
   if (item.state === "resolved") row.querySelector("[data-action=qInboxResolve]")?.remove();
   if (item.reviewedAt) row.querySelector("[data-action=qInboxReview]")?.remove();
+  _qRenderReceipts(item.id);
 }
 
 // ── Dashboard card HTML ────────────────────────────────────────────────────────
@@ -309,6 +313,10 @@ async function _loadQInbox(append = false, { preserve = false, quiet = false } =
   _qListRequest = controller;
   if (!append && !preserve) {
     _qInboxItems.clear();
+    _qStickyReplies.clear();
+    _qOffset = 0;
+    _qHasMore = false;
+    _qNextCursor = null;
     body.scrollTop = 0;
     list.innerHTML = '<li class="q-inbox-loading">Loading Player Inbox…</li>';
   }
@@ -321,8 +329,9 @@ async function _loadQInbox(append = false, { preserve = false, quiet = false } =
       state: _qState,
       sort: _qSort,
       limit: preserve ? Math.min(100, Math.max(Q_PAGE_SIZE, _qOffset)) : Q_PAGE_SIZE,
-      offset: append ? _qOffset : 0,
     });
+    if (append && _qNextCursor) params.set("cursor", _qNextCursor);
+    else if (append) params.set("offset", _qOffset);
     const res = await fetch(`/api/questions?${params}`, { credentials: "same-origin", signal: controller.signal });
     const data = await res.json();
     if (controller.signal.aborted) return;
@@ -340,9 +349,14 @@ async function _loadQInbox(append = false, { preserve = false, quiet = false } =
     const scrollTop = body.scrollTop;
     list.querySelector(".q-inbox-load-more")?.remove();
 
-    _qOffset = append ? _qOffset + questions.length : questions.length;
-    _qReconcileInboxRows(list, questions, { append, preserve });
-    if (data.hasMore) {
+    const keepTail = preserve && _qOffset > 100;
+    if (!keepTail) {
+      _qOffset = append ? _qOffset + questions.length : questions.length;
+      _qHasMore = data.hasMore === true;
+      _qNextCursor = data.nextCursor || null;
+    }
+    _qReconcileInboxRows(list, questions, { append, preserve, keepTail });
+    if (_qHasMore) {
       list.insertAdjacentHTML("beforeend",
         '<li class="q-inbox-load-more"><button type="button" class="btn btn-sm" data-action="loadMoreQInbox">Load more</button></li>');
     }
@@ -378,7 +392,7 @@ async function _loadQInbox(append = false, { preserve = false, quiet = false } =
   }
 }
 
-function _qReconcileInboxRows(list, questions, { append, preserve }) {
+function _qReconcileInboxRows(list, questions, { append, preserve, keepTail }) {
   list.querySelector(".q-inbox-loading, .q-inbox-empty, .q-inbox-error")?.remove();
   const incoming = new Set(questions.map((item) => item.id));
   let nextRow = preserve ? list.firstElementChild : null;
@@ -404,10 +418,10 @@ function _qReconcileInboxRows(list, questions, { append, preserve }) {
       list.insertAdjacentHTML("beforeend", _qItemHtml(item));
     }
   }
-  if (preserve && !append) {
+  if (preserve && !append && !keepTail) {
     list.querySelectorAll(".q-inbox-item").forEach((row) => {
       const postId = row.dataset.qId;
-      if (!incoming.has(postId) && !_qReplyReceipts.has(postId) &&
+      if (!incoming.has(postId) && !_qStickyReplies.has(postId) &&
           !_qReplyDrafts.get(postId)?.open && !_qBusyPosts.has(postId)) {
         row.remove();
         _qInboxItems.delete(postId);
@@ -489,19 +503,28 @@ function _qReplyEditorHtml(postId, draft, isQuestion) {
   </div>`;
 }
 
-function _qReplyReceiptsHtml(postId) {
+function _qReplyReceiptsHtml(postId, latestReply = _qInboxItems.get(postId)?.latestReply) {
   const statuses = {
     saving: "Saving…", sending: "Sending…", queued: "Waiting to send", review: "Awaiting review",
     "waiting-sign-in": "Sign in to send", sent: "Sent", failed: "Couldn’t send", removed: "Removed",
   };
-  return (_qReplyReceipts.get(postId) || []).map((receipt) => {
+  const receipts = _qReplyReceipts.get(postId) || [];
+  const hasLocalPreview = receipts.some((receipt) => receipt.state === "sent" && receipt.sentPostId === latestReply?.id);
+  const preview = latestReply && !hasLocalPreview ? `<article class="q-inbox-receipt q-inbox-receipt--history">
+    <div class="q-inbox-receipt-meta"><strong>${latestReply.postType === "coach_clarification" ? "Latest clarification" : "Latest staff reply"}</strong>
+      <span>${escapeHtml(latestReply.authorName || "Staff")}</span></div>
+    <p class="q-inbox-receipt-body">${escapeHtml(_discStoredBodyText(latestReply.body))}</p>
+  </article>` : "";
+  const outgoing = receipts.map((receipt) => {
     const arg = escapeHtml(`${postId}::${receipt.id}`);
+    const body = latestReply && receipt.state === "sent" && receipt.sentPostId === latestReply.id
+      ? _discStoredBodyText(latestReply.body) : receipt.body;
     const action = receipt.state === "failed" && receipt.editable
       ? '<button type="button" class="btn btn-xs" data-action="qInboxOpenOutbox">Edit in Outbox</button>'
       : ["failed", "queued", "waiting-sign-in"].includes(receipt.state)
         ? `<button type="button" class="btn btn-xs" data-action="qInboxRetryReply" data-arg="${arg}">Retry reply</button>` : "";
     return `<article class="q-inbox-receipt" data-q-reply-id="${escapeHtml(receipt.id)}">
-      ${receipt.body ? `<p class="q-inbox-receipt-body">${escapeHtml(receipt.body)}</p>` : ""}
+      ${body ? `<p class="q-inbox-receipt-body">${escapeHtml(body)}</p>` : ""}
       <div class="q-inbox-receipt-meta">
         <span>${receipt.postType === "coach_clarification" ? "Your clarification" : "Your reply"}</span>
         <strong>${statuses[receipt.state] || statuses.queued}</strong>
@@ -510,6 +533,7 @@ function _qReplyReceiptsHtml(postId) {
       ${receipt.error ? `<p class="q-inbox-reply-error">${escapeHtml(receipt.error)}</p>` : ""}
     </article>`;
   }).join("");
+  return preview + outgoing;
 }
 
 function _qSetReceipt(postId, patch) {
@@ -666,6 +690,7 @@ async function qInboxSendReply(postId) {
   const id = crypto.randomUUID();
   const postType = draft.postType || "comment";
   _qBusyPosts.add(postId);
+  _qStickyReplies.add(postId);
   const generation = _qAuthGeneration;
   draft.error = "";
   draft.open = false;
@@ -701,6 +726,7 @@ async function qInboxSendReply(postId) {
       const receipts = _qReplyReceipts.get(postId)?.filter((receipt) => receipt.id !== id);
       if (receipts?.length) _qReplyReceipts.set(postId, receipts);
       else _qReplyReceipts.delete(postId);
+      _qStickyReplies.delete(postId);
       _qRenderReceipts(postId);
       draft.open = true;
       draft.error = err.message || "Could not save the reply. Your draft is still here.";
@@ -878,6 +904,7 @@ window.addEventListener("bc-auth-context-changed", () => {
   _qBusyPosts.clear();
   _qInboxItems.clear();
   _qReplyReceipts.clear();
+  _qStickyReplies.clear();
   if (document.querySelector("#qInboxOverlay.is-open")) closeQuestionInbox({ returnFocus: false });
   document.getElementById("qInboxList")?.replaceChildren();
   document.getElementById("dashQuestionsCard")?.remove();

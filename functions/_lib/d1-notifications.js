@@ -322,12 +322,15 @@ export async function countUnread(db, userId) {
 /**
  * Mark a single notification read. Verifies ownership.
  */
-export async function markRead(db, notifId, userId) {
+export async function markRead(db, notifId, userId, viewed = null) {
   const now = Math.floor(Date.now() / 1000);
+  // A coalesced alert can keep the same ID while replacing its content.
+  const revisionCheck = viewed ? "AND created_at = ? AND title = ? AND COALESCE(body, '') = ? AND COALESCE(deep_link, '') = ?" : "";
+  const revision = viewed ? [viewed.createdAt, viewed.title, viewed.body || "", viewed.deepLink || ""] : [];
   const row = await db
     .prepare(`UPDATE notifications SET read_at = COALESCE(read_at, ?)
-      WHERE id = ? AND user_id = ? AND (expires_at IS NULL OR expires_at > ?) RETURNING id`)
-    .bind(now, notifId, userId, now).first();
+      WHERE id = ? AND user_id = ? AND (expires_at IS NULL OR expires_at > ?) ${revisionCheck} RETURNING id`)
+    .bind(now, notifId, userId, now, ...revision).first();
   return Boolean(row);
 }
 

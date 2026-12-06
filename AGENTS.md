@@ -557,6 +557,7 @@ const _ELEMENT_FNS = new Set([
   "openPlayersAdmin",
   "openCoachAccessManager",
   "openQuestionInbox",
+  "openDiscModerationQueue",
   // Discussion actions (need both arg + element)
   "submitDiscPost",
   "deleteDiscPost",

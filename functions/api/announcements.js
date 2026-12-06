@@ -9,17 +9,30 @@ function canPublishAnnouncement(session) {
     (!isManagedCoachSession(session) || hasCoachPermission(session, "feature:publish_team"));
 }
 
-function publicAnnouncement(announcement) {
+function publicAnnouncement(announcement, dispatched = null) {
+  const published = announcement.processed_at != null;
   return {
     id: announcement.id,
     body: announcement.body,
     createdAt: announcement.created_at,
-    published: announcement.processed_at != null,
+    published,
+    ...(published && dispatched ? { noRecipients: !dispatched.has(announcement.id) } : {}),
   };
 }
 
-function respondWithAnnouncement(announcement, status = 200) {
-  return authJson({ ok: true, announcement: publicAnnouncement(announcement) }, { status });
+async function readDispatchedIds(db, teamId, announcements) {
+  const prefix = `team-announcement:${teamId}:`;
+  const keys = announcements.filter((item) => item.processed_at != null).map((item) => prefix + item.id);
+  if (keys.length === 0) return new Set();
+  const { results = [] } = await db.prepare(`SELECT event_key FROM notification_outbox_events
+    WHERE team_id = ? AND delivery_kind = 'team_broadcast' AND event_key IN (SELECT value FROM json_each(?))`)
+    .bind(teamId, JSON.stringify(keys)).all();
+  return new Set(results.map((row) => row.event_key.slice(prefix.length)));
+}
+
+async function respondWithAnnouncement(db, session, announcement, status = 200) {
+  const dispatched = canPublishAnnouncement(session) ? await readDispatchedIds(db, session.teamId, [announcement]) : null;
+  return authJson({ ok: true, announcement: publicAnnouncement(announcement, dispatched) }, { status });
 }
 
 export async function onRequestGet(context) {
@@ -40,13 +53,15 @@ export async function onRequestGet(context) {
       before = { createdAt, id };
     }
     const result = await listTeamAnnouncements(context.env.DB, session.teamId, before);
-    return authJson({ ok: true, announcements: result.announcements.map(publicAnnouncement), nextCursor: result.nextCursor });
+    const dispatched = await readDispatchedIds(context.env.DB, session.teamId, result.announcements);
+    return authJson({ ok: true, announcements: result.announcements.map((item) =>
+      publicAnnouncement(item, dispatched)), nextCursor: result.nextCursor });
   }
 
   const id = params.get("id") || "";
   if (!TEAM_ANNOUNCEMENT_ID_PATTERN.test(id)) return authJson({ ok: false, error: "Announcement not found." }, { status: 404 });
   const announcement = await getTeamAnnouncement(context.env.DB, session.teamId, id);
-  return announcement ? respondWithAnnouncement(announcement)
+  return announcement ? respondWithAnnouncement(context.env.DB, session, announcement)
     : authJson({ ok: false, error: "Announcement not found." }, { status: 404 });
 }
 
@@ -66,12 +81,17 @@ export async function onRequestPost(context) {
     return authJson({ ok: false, error: "Invalid announcement request." }, { status: error instanceof RequestBodyError ? error.status : 400 });
   }
   if (input.teamId !== session.teamId || input.actor !== (session.d1UserId || session.username)) {
-    return authJson({ ok: false, error: "Team or account changed. Open Settings and try again." }, { status: 409 });
+    return authJson({ ok: false, error: "Team or account changed. Reopen Team announcements and try again." }, { status: 409 });
   }
   const id = typeof input.id === "string" ? input.id : "";
   const body = typeof input.body === "string" ? input.body.trim() : "";
   if (!TEAM_ANNOUNCEMENT_ID_PATTERN.test(id) || !body || body.length > 2000) {
     return authJson({ ok: false, error: "Enter an announcement of 1 to 2,000 characters." }, { status: 422 });
+  }
+  // The notification outbox rejects NUL, so reject it before creating a
+  // durable announcement that could never be published.
+  if (body.includes("\0")) {
+    return authJson({ ok: false, error: "This announcement contains an invalid character. Check the pasted text and try again." }, { status: 422 });
   }
   const announcement = await saveTeamAnnouncement(env.DB, { teamId: session.teamId, id, body });
   if (announcement.body !== body) {
@@ -86,5 +106,5 @@ export async function onRequestPost(context) {
     if (typeof context.waitUntil === "function") context.waitUntil(publish);
     else await publish;
   }
-  return respondWithAnnouncement(announcement, 201);
+  return respondWithAnnouncement(env.DB, session, announcement, 201);
 }

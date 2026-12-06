@@ -4,6 +4,7 @@
  */
 
 import { getSessionFromContext, authJson, withSecurityHeaders } from "../../_lib/auth.js";
+import { matchesExpectedNotificationAccount } from "../../_lib/notification-account.js";
 import {
   getNotifications, countUnread, markAllRead, ensureNotificationUser,
   formatNotification, NOTIFICATION_FILTERS, parseNotificationCursor,
@@ -14,6 +15,9 @@ export async function onRequestGet(context) {
 
   const session = await getSessionFromContext(context);
   if (!session) return authJson({ ok: false, error: "Authentication required." }, { status: 401 });
+  if (!matchesExpectedNotificationAccount(request, session)) {
+    return authJson({ ok: false, error: "Your Updates account changed." }, { status: 409 });
+  }
   if (!env.DB) return authJson({ ok: false, error: "Database not configured." }, { status: 503 });
 
   const userId = await ensureNotificationUser(env.DB, session);
@@ -46,10 +50,13 @@ export async function onRequestGet(context) {
 }
 
 export async function onRequestPost(context) {
-  const { env } = context;
+  const { request, env } = context;
 
   const session = await getSessionFromContext(context);
   if (!session) return authJson({ ok: false, error: "Authentication required." }, { status: 401 });
+  if (!matchesExpectedNotificationAccount(request, session)) {
+    return authJson({ ok: false, error: "Your Updates account changed." }, { status: 409 });
+  }
   if (!env.DB) return authJson({ ok: false, error: "Database not configured." }, { status: 503 });
 
   const userId = await ensureNotificationUser(env.DB, session);

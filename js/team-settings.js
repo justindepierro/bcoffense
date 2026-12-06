@@ -1966,6 +1966,11 @@ function getTeamAnnouncementDraft(owner) {
   return draft;
 }
 
+function hasUnsavedTeamAnnouncementDraft() {
+  const owner = teamAnnouncementOwner();
+  return Boolean(owner && getTeamAnnouncementDraft(owner).text.trim());
+}
+
 function saveTeamAnnouncementDraft(owner, draft) {
   teamAnnouncementDrafts.set(owner, draft);
   try {
@@ -1983,6 +1988,7 @@ function updateTeamAnnouncementDraft(value) {
   const text = String(value ?? "").slice(0, 2000);
   const sameBody = text.trim() === draft.text.trim();
   saveTeamAnnouncementDraft(owner, sameBody ? { ...draft, text } : { text, id: "" });
+  if (teamAnnouncementView?.owner === owner) teamAnnouncementView.statusReceiptId = null;
   if (draft.id && !sameBody) renderTeamAnnouncementHistory();
   const status = document.getElementById("teamAnnouncementStatus");
   if (status) status.textContent = "";
@@ -2001,10 +2007,13 @@ function openTeamAnnouncementComposer() {
   overlay.setAttribute("aria-hidden", "false");
   overlay.classList.add("visible");
   const input = document.getElementById("teamAnnouncementInput");
-  input.value = getTeamAnnouncementDraft(owner).text;
+  const draft = getTeamAnnouncementDraft(owner);
+  teamAnnouncementView.statusReceiptId = null;
+  input.value = draft.text;
   input.readOnly = teamAnnouncementSends.has(owner);
   document.getElementById("teamAnnouncementSend").disabled = input.readOnly;
-  document.getElementById("teamAnnouncementStatus").textContent = input.readOnly ? "Sending announcement…" : "";
+  document.getElementById("teamAnnouncementStatus").textContent = input.readOnly ? "Sending announcement…"
+    : draft.id ? "Send unconfirmed. Checking for a receipt…" : "";
   openLayer(overlay, {
     id: overlay.id,
     exclusive: false,
@@ -2014,7 +2023,7 @@ function openTeamAnnouncementComposer() {
     onEscape: closeTeamAnnouncementComposer,
   });
   renderTeamAnnouncementHistory();
-  void refreshTeamAnnouncementHistory();
+  resumeTeamAnnouncementComposer();
   return true;
 }
 
@@ -2024,6 +2033,8 @@ function closeTeamAnnouncementComposer({ returnFocus = true } = {}) {
   if (teamAnnouncementView) {
     teamAnnouncementView.request?.abort();
     teamAnnouncementView.request = null;
+    teamAnnouncementView.receiptRequest?.abort();
+    teamAnnouncementView.receiptRequest = null;
     clearTimeout(teamAnnouncementView.timer);
   }
   closeLayer(overlay, { returnFocus });
@@ -2050,12 +2061,81 @@ function renderTeamAnnouncementHistory() {
     });
     const delivery = record.local
       ? (teamAnnouncementSends.has(view.owner) ? "Sending…" : "Send unconfirmed. Tap Send to players to retry.")
-      : (record.published ? "Published to Updates" : "Publishing to Updates");
+      : (record.noRecipients ? "No active player recipients" : record.published ? "Published to Updates" : "Publishing to Updates");
     return `<li><p>${escapeHtml(record.body)}</p><small>${escapeHtml(date)} · ${delivery}</small></li>`;
   }).join("");
   const more = document.getElementById("teamAnnouncementHistoryMore");
   more.hidden = !view.nextCursor;
   more.disabled = Boolean(view.request);
+}
+
+function acceptTeamAnnouncementReceipt(view, received) {
+  const draft = getTeamAnnouncementDraft(view.owner);
+  if (!draft.id || draft.id !== received?.id || draft.text.trim() !== received.body ||
+      teamAnnouncementSends.has(view.owner) || teamAnnouncementOwner() !== view.owner ||
+      teamAnnouncementView !== view || document.getElementById("teamAnnouncementOverlay").hidden) return;
+  saveTeamAnnouncementDraft(view.owner, { id: "", text: "" });
+  view.records.set(received.id, received);
+  document.getElementById("teamAnnouncementInput").value = "";
+  displayTeamAnnouncementReceipt(view, received);
+  renderTeamAnnouncementHistory();
+  if (!received.published && !view.request) {
+    clearTimeout(view.timer);
+    view.timer = setTimeout(() => { void refreshTeamAnnouncementHistory(); }, 1200);
+  }
+}
+
+function displayTeamAnnouncementReceipt(view, received) {
+  view.statusReceiptId = received.id;
+  document.getElementById("teamAnnouncementStatus").textContent = received.noRecipients
+    ? "Announcement saved. There were no active players to receive it."
+    : received.published ? "Announcement saved and published to Updates." : "Announcement saved. Publishing to Updates…";
+}
+
+async function checkTeamAnnouncementReceipt(view) {
+  const draft = getTeamAnnouncementDraft(view.owner);
+  if (!draft.id || view.receiptRequest || teamAnnouncementSends.has(view.owner)) return;
+  const local = view.records.get(draft.id);
+  if (local) {
+    acceptTeamAnnouncementReceipt(view, local);
+    return;
+  }
+  const request = new AbortController();
+  view.receiptRequest = request;
+  const current = () => view.receiptRequest === request && view === teamAnnouncementView &&
+    teamAnnouncementOwner() === view.owner && getTeamAnnouncementDraft(view.owner).id === draft.id &&
+    !teamAnnouncementSends.has(view.owner) && !document.getElementById("teamAnnouncementOverlay").hidden;
+  const timeout = setTimeout(() => request.abort(), 7000);
+  try {
+    const response = await fetch(`/api/announcements?${new URLSearchParams({ id: draft.id })}`, {
+      cache: "no-store", signal: request.signal,
+    });
+    if (response.ok) {
+      const data = await response.json();
+      if (current() && data.ok) acceptTeamAnnouncementReceipt(view, data.announcement);
+    }
+  } catch (_) { /* Leave an unconfirmed send available for a retry. */ }
+  finally {
+    clearTimeout(timeout);
+    if (current() && document.getElementById("teamAnnouncementStatus").textContent.includes("Checking")) {
+      document.getElementById("teamAnnouncementStatus").textContent = "Send unconfirmed. Tap Send to players to retry.";
+    }
+    if (view.receiptRequest === request) view.receiptRequest = null;
+  }
+}
+
+function resumeTeamAnnouncementComposer() {
+  const view = teamAnnouncementView;
+  if (!view || view.owner !== teamAnnouncementOwner() || document.visibilityState === "hidden" ||
+      document.getElementById("teamAnnouncementOverlay").hidden) return;
+  if (navigator.onLine === false) {
+    if (getTeamAnnouncementDraft(view.owner).id && !teamAnnouncementSends.has(view.owner)) {
+      document.getElementById("teamAnnouncementStatus").textContent = "Send unconfirmed. Reconnect to check the receipt.";
+    }
+    return;
+  }
+  void checkTeamAnnouncementReceipt(view);
+  void refreshTeamAnnouncementHistory();
 }
 
 async function refreshTeamAnnouncementHistory({ append = false } = {}) {
@@ -2080,13 +2160,12 @@ async function refreshTeamAnnouncementHistory({ append = false } = {}) {
     const data = await response.json();
     if (!response.ok || !data.ok || !Array.isArray(data.announcements)) throw new Error("History unavailable");
     if (!current()) return false;
-    for (const item of data.announcements) view.records.set(item.id, item);
-    const draft = getTeamAnnouncementDraft(view.owner);
-    if (draft.id && view.records.has(draft.id) && !teamAnnouncementSends.has(view.owner)) {
-      saveTeamAnnouncementDraft(view.owner, { id: "", text: "" });
-      document.getElementById("teamAnnouncementInput").value = "";
-      document.getElementById("teamAnnouncementStatus").textContent = "Announcement saved. Players will receive it in Updates.";
+    for (const item of data.announcements) {
+      if (!view.records.get(item.id)?.published || item.published) view.records.set(item.id, item);
     }
+    acceptTeamAnnouncementReceipt(view, view.records.get(getTeamAnnouncementDraft(view.owner).id));
+    const latestReceipt = view.records.get(view.statusReceiptId);
+    if (latestReceipt?.published && !teamAnnouncementSends.has(view.owner)) displayTeamAnnouncementReceipt(view, latestReceipt);
     if (append || !view.loadedEarlier) view.nextCursor = data.nextCursor || null;
     if (append) view.loadedEarlier = true;
     status.textContent = view.records.size || getTeamAnnouncementDraft(view.owner).id ? "" : "No announcements yet.";
@@ -2138,8 +2217,14 @@ async function sendTeamAnnouncement() {
 
   const draft = getTeamAnnouncementDraft(owner);
   let id = draft.text.trim() === body ? draft.id : "";
+  let needsReceiptCheck = false;
   let timeout;
+  if (navigator.onLine === false) {
+    status.textContent = "You’re offline. Your draft is saved. Reconnect to send.";
+    return false;
+  }
   teamAnnouncementSends.add(owner);
+  view.statusReceiptId = null;
   button.disabled = true;
   input.readOnly = true;
   try {
@@ -2163,15 +2248,18 @@ async function sendTeamAnnouncement() {
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.ok !== true || result.announcement?.id !== id) {
+      if (response.status === 422) saveTeamAnnouncementDraft(owner, { id: "", text: body });
       throw new Error(result?.error || "Couldn’t confirm the send. Tap Send to players to retry.");
     }
     saveTeamAnnouncementDraft(owner, { id: "", text: "" });
     if (teamAnnouncementOwner() === owner && teamAnnouncementView === view) {
-      view.records.set(id, result.announcement);
+      const previous = view.records.get(id);
+      const receipt = previous?.published ? previous : result.announcement;
+      view.records.set(id, receipt);
       input.value = "";
-      status.textContent = "Announcement saved. Players will receive it in Updates.";
+      displayTeamAnnouncementReceipt(view, receipt);
       renderTeamAnnouncementHistory();
-      if (!result.announcement.published && !document.getElementById("teamAnnouncementOverlay").hidden) {
+      if (!receipt.published && !document.getElementById("teamAnnouncementOverlay").hidden) {
         clearTimeout(view.timer);
         view.timer = setTimeout(() => { void refreshTeamAnnouncementHistory(); }, 1200);
       }
@@ -2180,6 +2268,7 @@ async function sendTeamAnnouncement() {
   } catch (error) {
     if (teamAnnouncementOwner() === owner && teamAnnouncementView === view) {
       status.textContent = error.name === "Error" ? error.message : "Couldn’t confirm the send. Tap Send to players to retry.";
+      needsReceiptCheck = Boolean(getTeamAnnouncementDraft(owner).id);
     }
     return false;
   } finally {
@@ -2189,9 +2278,15 @@ async function sendTeamAnnouncement() {
       button.disabled = false;
       input.readOnly = false;
       renderTeamAnnouncementHistory();
+      if (needsReceiptCheck && !document.getElementById("teamAnnouncementOverlay").hidden && navigator.onLine !== false) {
+        void checkTeamAnnouncementReceipt(view);
+      }
     }
   }
 }
+
+window.addEventListener("online", resumeTeamAnnouncementComposer);
+document.addEventListener("visibilitychange", resumeTeamAnnouncementComposer);
 
 function hasUnsavedPortalMotd(currentAccountOnly = false) {
   return currentAccountOnly ? Boolean(getCurrentPortalMotdDraft()) : teamPortalMotdDrafts.size > 0;

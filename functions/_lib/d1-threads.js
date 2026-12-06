@@ -796,7 +796,7 @@ export async function moderatePostAction(db, teamId, postId, action, reason, mod
 
   const pending = await getPendingPosts(db, teamId, { postId });
   return { ok: true, newStatus: pending[0]?.moderation_status || newStatus, reviewPending: Boolean(pending[0]?.review_pending),
-    threadLocked: action === "lock_thread" || Boolean(pending[0]?.thread_locked) };
+    threadLocked: action === "lock_thread" || Boolean(pending[0]?.thread_locked), editedBody: sanitized };
 }
 
 // ── Rate-limit helpers ────────────────────────────────────────────────────────

@@ -123,6 +123,7 @@ test.describe("Staff account task surfaces", () => {
     await page.route(/\/api\/announcements\?history=1(?:&.*)?$/, (route) => route.fulfill({ json: {
       ok: true, nextCursor: null, announcements: [{
         id: "earlier", body: "Remember your wristbands.", createdAt: 100, published: true,
+        noRecipients: true,
       }],
     } }));
     await page.route("**/api/announcements", async (route) => {
@@ -143,6 +144,7 @@ test.describe("Staff account task surfaces", () => {
     await shortcut.click();
     const composer = page.getByRole("dialog", { name: "Team announcements" });
     await expect(composer).toContainText("Remember your wristbands.");
+    await expect(composer).toContainText("No active player recipients");
     await composer.getByRole("textbox", { name: "New announcement" }).fill(body);
     await composer.getByRole("button", { name: "Close team announcements" }).click();
     await shortcut.click();
@@ -171,6 +173,79 @@ test.describe("Staff account task surfaces", () => {
     expect(requests).toHaveLength(2);
     expect(requests[1]).toEqual(requests[0]);
     expect(requests[0].body).toBe(body);
+  });
+
+  test("recovers a saved announcement after reconnect without reposting", async ({ page }) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local E2E server.");
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true,
+      user: { username: "admin", role: "admin", label: "Admin", teamId: "team-e2e" },
+    } }));
+    await login(page, { role: "admin" });
+    await dismissFirstUse(page);
+    let exactAvailable = false;
+    let published = false;
+    const posts = [];
+    const checked = [];
+    const body = "Friday walkthrough is in the field house.";
+    const receipt = (id) => ({ id, body, createdAt: 300, published });
+    await page.route(/\/api\/announcements(?:\?|$)/, async (route) => {
+      const request = route.request();
+      if (request.method() === "POST") {
+        posts.push(request.postDataJSON());
+        await route.fulfill({ status: 503, json: { ok: false } });
+        return;
+      }
+      const params = new URL(request.url()).searchParams;
+      if (params.has("history")) {
+        await route.fulfill({ json: { ok: true, nextCursor: null,
+          announcements: published ? posts.map((post) => receipt(post.id)) : [],
+        } });
+        return;
+      }
+      checked.push(params.get("id"));
+      await route.fulfill(exactAvailable
+        ? { json: { ok: true, announcement: receipt(params.get("id")) } }
+        : { status: 404, json: { ok: false } });
+    });
+    await page.evaluate(() => openTeamAnnouncementComposer());
+    const composer = page.getByRole("dialog", { name: "Team announcements" });
+    const draft = composer.getByRole("textbox", { name: "New announcement" });
+    const send = composer.getByRole("button", { name: "Send to players", exact: true });
+    const status = composer.locator("#teamAnnouncementStatus");
+    const row = composer.locator("#teamAnnouncementHistoryList li").filter({ hasText: body });
+    await draft.fill(body);
+    await page.evaluate(() => Object.defineProperty(navigator, "onLine", { value: false, configurable: true }));
+    await send.click();
+    await expect(status).toContainText("You’re offline");
+    expect(posts).toHaveLength(0);
+
+    await page.evaluate(() => delete navigator.onLine);
+    await send.click();
+    await page.getByRole("dialog", { name: "Send team announcement" })
+      .getByRole("button", { name: "Send announcement", exact: true }).click();
+    await expect(status).toContainText("Couldn’t confirm the send");
+    await expect.poll(() => checked.length).toBe(1);
+    await composer.getByRole("button", { name: "Close team announcements" }).click();
+
+    exactAvailable = true;
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+      openTeamAnnouncementComposer();
+    });
+    await expect(status).toContainText("Reconnect to check the receipt");
+    await page.evaluate(() => {
+      delete navigator.onLine;
+      window.dispatchEvent(new Event("online"));
+    });
+    await expect(draft).toHaveValue("");
+    await expect(status).toContainText("Publishing to Updates");
+    await expect(row).toHaveCount(1);
+    published = true;
+    await expect(row).toContainText("Published to Updates");
+    await expect(status).toContainText("Announcement saved and published to Updates");
+    expect(posts).toHaveLength(1);
+    expect(checked).toEqual([posts[0].id, posts[0].id]);
   });
 
   test("invitation results remain visible after refreshing the account list", async ({ page }) => {
