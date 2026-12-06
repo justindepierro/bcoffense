@@ -420,10 +420,10 @@ assert.deepEqual(
   {
     completedAt: playerAssignments[0]?.recipient?.completedAt,
     bestPercent: playerAssignments[0]?.recipient?.bestPercent,
-    verificationState: playerAssignments[0]?.recipient?.verificationState,
+    verificationMode: playerAssignments[0]?.verificationMode,
   },
-  { completedAt: null, bestPercent: 0, verificationState: "authoritative-session-required" },
-  "historic client-trusted homework scores are hidden until authoritative quiz sessions exist",
+  { completedAt: null, bestPercent: 0, verificationMode: "practice" },
+  "historic client-trusted homework scores remain hidden and the assignment remains available for practice",
 );
 
 const weekKey = storedSticker.week_key;

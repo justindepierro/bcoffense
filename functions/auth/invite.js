@@ -12,7 +12,7 @@
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../_lib/auth.js";
 import { createD1User, createVerificationToken, findUserByEmail, validateEmail } from "../_lib/d1-auth.js";
-import { sendEmail, inviteEmailHtml, inviteEmailText } from "../_lib/email.js";
+import { sendInvitationEmail } from "../_lib/email.js";
 import { RequestBodyError, readBoundedJsonOrFormObject } from "../_lib/request-body.js";
 
 const MAX_INVITE_REQUEST_BYTES = 8 * 1024;
@@ -122,20 +122,18 @@ export async function onRequest(context) {
   const inviteUrl = `${origin}/auth/accept-invite?token=${encodeURIComponent(rawToken)}`;
 
   // Send invitation email (non-fatal if not configured)
-  const emailResult = await sendEmail(env, {
+  const invitation = await sendInvitationEmail(env, {
     to: email,
     subject: "You're invited to BCOffense 🏈",
-    html: inviteEmailHtml(displayName, inviteUrl),
-    text: inviteEmailText(displayName, inviteUrl),
+    displayName,
+    inviteUrl,
   });
 
   return withSecurityHeaders(
     authJson({
       ok: true,
       userId,
-      inviteSent: emailResult.ok,
-      // In dev (no email key), return the link so coach can share it manually
-      inviteUrl: emailResult.skipped ? inviteUrl : undefined,
+      ...invitation,
     }),
   );
 }

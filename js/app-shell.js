@@ -2037,25 +2037,39 @@ function _findMobileCoachCurrentSavedScript() {
       String(record?.name || "").trim().toLowerCase() === name.toLowerCase(),
   );
   if (!byName.length) return null;
-  return byName.find((record) => (record.date || "") === date) || byName[0];
+  return byName.find((record) => (record.date || "") === date) || null;
 }
 
-function _isMobileCoachScriptPublished(record) {
+function _isMobileCoachScriptPlayerVisible(record) {
   if (!record) return false;
   return typeof isSavedScriptPlayerVisible === "function"
     ? isSavedScriptPlayerVisible(record)
     : Boolean(record.playerVisible);
 }
 
+let mobileCoachPublishInFlight = false;
+
 function _updateMobileCoachPublishStatus() {
   const button = document.getElementById("mobileScriptCoachPublish");
   const label = document.getElementById("mobileScriptCoachPublishLabel");
   if (!button || !label) return;
   const record = _findMobileCoachCurrentSavedScript();
-  const published = _isMobileCoachScriptPublished(record);
+  const visible = _isMobileCoachScriptPlayerVisible(record);
+  const pending = isPlayerScriptPublishPending(record);
+  const published = visible && !pending;
+  button.disabled = mobileCoachPublishInFlight;
+  button.setAttribute("aria-busy", String(mobileCoachPublishInFlight));
   button.classList.toggle("is-on", published);
   button.setAttribute("aria-pressed", published ? "true" : "false");
-  if (published) {
+  if (mobileCoachPublishInFlight) {
+    label.textContent = "Saving…";
+    button.title = "Waiting for Team Sync confirmation";
+    button.setAttribute("aria-label", button.title);
+  } else if (pending) {
+    label.textContent = visible ? "Retry publish" : "Retry removal";
+    button.title = "Saved on this device. Tap to retry Team Sync.";
+    button.setAttribute("aria-label", `${label.textContent}. ${button.title}`);
+  } else if (published) {
     label.textContent = "Published";
     button.title = "Players can load this practice. Tap to unpublish.";
     button.setAttribute("aria-label", "Unpublish this practice from players");
@@ -2074,57 +2088,30 @@ function _updateMobileCoachPublishStatus() {
 }
 
 async function mobileCoachTogglePublish() {
-  if (typeof getSavedScripts !== "function") return;
-  let record = _findMobileCoachCurrentSavedScript();
-  if (!record) {
-    const ok =
-      typeof showConfirm === "function"
-        ? await showConfirm(
-          "Save this practice before publishing it to players?",
-          { title: "Publish Practice", icon: "📣", confirmText: "Save & Publish" },
-        )
-        : true;
-    if (!ok) return;
-    if (typeof saveScript === "function") {
-      const saved = await saveScript();
-      if (!saved) return;
-    }
-    record = _findMobileCoachCurrentSavedScript();
-    if (!record) return;
-  }
-
-  const saved = getSavedScripts();
-  const target = saved.find((entry) => String(entry.id) === String(record.id));
-  if (!target) return;
-  const nowPublished = !_isMobileCoachScriptPublished(target);
-  target.playerVisible = nowPublished;
-  if (nowPublished) {
-    target.playerPublishedAt = new Date().toISOString();
-  } else {
-    target.playerUnpublishedAt = new Date().toISOString();
-  }
-  storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, saved);
-  if (typeof recordPlayerPublishStatus === "function") {
-    await recordPlayerPublishStatus("scripts", {
-      updatedAt: nowPublished ? target.playerPublishedAt : target.playerUnpublishedAt,
-      label: nowPublished
-        ? (target.name || "Practice script")
-        : `${target.name || "Practice script"} removed from player logins`,
-      id: target.id || "",
-      visibility: nowPublished ? "published" : "unpublished",
-    }, { awaitCompletion: true });
-  }
-  if (typeof loadSavedScriptsList === "function") loadSavedScriptsList();
+  if (mobileCoachPublishInFlight || typeof getSavedScripts !== "function") return;
+  mobileCoachPublishInFlight = true;
   _updateMobileCoachPublishStatus();
-  if (typeof showToast === "function") {
-    showToast(
-      nowPublished
-        ? `Published "${target.name}" to player logins.`
-        : `Unpublished "${target.name}" from player logins.`,
-      { type: nowPublished ? "success" : "warning", duration: 2400 },
-    );
+  try {
+    let record = _findMobileCoachCurrentSavedScript();
+    if (!record) {
+      const ok = await showConfirm("Save this practice before publishing it to players?", {
+        title: "Publish Practice", icon: "📣", confirmText: "Save & Publish",
+      });
+      if (!ok || !await saveScript()) return;
+      record = _findMobileCoachCurrentSavedScript();
+      if (!record) return;
+    }
+    const visible = _isMobileCoachScriptPlayerVisible(record);
+    return await togglePlayerScriptAccess(record.id, {
+      target: { checked: isPlayerScriptPublishPending(record) ? visible : !visible },
+    });
+  } finally {
+    mobileCoachPublishInFlight = false;
+    _updateMobileCoachPublishStatus();
   }
 }
+
+document.addEventListener("bc-team-workspace-published", _updateMobileCoachPublishStatus);
 
 function updateMobileCoachScriptNow() {
   const panel = document.getElementById("mobileScriptCoachNow");
@@ -2574,7 +2561,9 @@ function getPlayerA2HSActionState() {
 }
 
 function showPlayerA2HSInstallHelp() {
-  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+  const isIOS = typeof _pushCanUseHomeScreen === "function"
+    ? _pushCanUseHomeScreen()
+    : /iPad|iPhone|iPod/.test(navigator.userAgent);
   const msg = isIOS
     ? "On iPhone or iPad, tap Share, then choose Add to Home Screen. That keeps BCOffense available like an app without taking over this page."
     : "In Chrome, use the Install button in the address bar, or open the browser menu and choose Install BCOffense. This uses the browser's normal secure install flow.";
@@ -2605,6 +2594,7 @@ const PLAYER_BOOTSTRAP_STEPS = [
   { key: "shell", label: "App shell" },
   { key: "media", label: "Media manifest" },
   { key: "quiz", label: "Quizzes" },
+  { key: "homework", label: "Homework" },
   { key: "notifications", label: "Notifications" },
 ];
 
@@ -2808,7 +2798,7 @@ function _getPlayerBootstrapQuizFreshness() {
 function _getPlayerBootstrapNotificationFreshness(notificationResult = null) {
   const state = notificationResult || window.playerNotificationState || {};
   return {
-    status: state?.ok === false || state?.error ? "warn" : "ready",
+    status: state.verified && !state.error ? "ready" : "warn",
     unread: Math.max(0, Number(state?.unread) || 0),
     updatedAt: state?.checkedAt || "",
     error: state?.error || "",
@@ -2989,23 +2979,31 @@ async function runPlayerTeamBootstrap(opts = {}) {
       stateOpts,
       title: "Checking notifications...",
     });
-    if (typeof refreshNotificationStatus === "function") {
-      result.notifications = await refreshNotificationStatus({ render: !quietStartup }).catch((err) => ({
-        ok: false,
-        error: err?.message || "Alerts will retry later",
-      }));
-    }
+    const alertsCheck = typeof refreshNotificationStatus === "function"
+      ? refreshNotificationStatus({ render: !quietStartup }).catch((err) => ({ error: err?.message || "Updates will retry later" }))
+      : null;
+    if (!startup) _setPlayerBootstrapStep(result, "homework", "checking", "Checking assignments");
+    const homeworkCheck = !startup && typeof refreshQuizAssignments === "function"
+      ? Promise.race([
+        Promise.resolve(refreshQuizAssignments({ quiet: true })).catch(() => null),
+        new Promise((resolve) => setTimeout(() => resolve(null), PLAYER_BOOTSTRAP_TIMEOUT_MS * 2)),
+      ])
+      : null;
+    [result.notifications, result.homework] = await Promise.all([alertsCheck, homeworkCheck]);
+    _setPlayerBootstrapStep(result, "homework", startup ? "skipped" : result.homework ? "ready" : "warn",
+      startup ? "Loads on demand" : result.homework ? "Assignments checked" : "Could not check assignments");
     result.freshness.notifications = _getPlayerBootstrapNotificationFreshness(result.notifications);
     _setPlayerBootstrapStep(
       result,
       "notifications",
-      result.notifications?.ok === false ? "warn" : "ready",
-      result.notifications?.ok === false ? "Alerts will retry later" : "Ready",
+      result.freshness.notifications.status,
+      result.freshness.notifications.status === "warn" ? "Could not check Updates" : "Updates checked",
     );
 
     const dataOk = !result.data || result.data.ok;
     const shellOk = !result.app || result.app.status === "current" || result.app.status === "unsupported";
-    result.status = dataOk && shellOk ? "ready" : "needs-retry";
+    const messagesOk = startup || (result.homework && result.freshness.notifications.status === "ready");
+    result.status = dataOk && shellOk && messagesOk ? "ready" : "needs-retry";
     return _finishPlayerBootstrapState(result, { stateOpts });
   } catch (err) {
     _refreshPlayerTeamSurfaces();

@@ -6,7 +6,7 @@
  */
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
-import { removePushSubscription } from "../../_lib/d1-push.js";
+import { readPushSubscription, removePushSubscription } from "../../_lib/d1-push.js";
 
 export async function onRequest(context) {
   const { request, env } = context;
@@ -24,25 +24,20 @@ export async function onRequest(context) {
     return authJson({ ok: false, error: "Database not configured." }, { status: 503 });
   }
 
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return authJson({ ok: false, error: "Invalid JSON." }, { status: 400 });
-  }
-
-  const { endpoint } = body || {};
-  if (!endpoint) {
-    return authJson({ ok: false, error: "Missing endpoint." }, { status: 422 });
-  }
-
   const userId = session.d1UserId;
-  if (!userId) {
-    return withSecurityHeaders(authJson({ ok: true })); // No-op for staff
+  if (session.role !== "player" || !userId) {
+    return withSecurityHeaders(authJson({ ok: true, skipped: true }));
+  }
+
+  let subscription;
+  try {
+    subscription = await readPushSubscription(request, { includeKeys: false });
+  } catch (error) {
+    return authJson({ ok: false, error: error.message }, { status: error.status || 400 });
   }
 
   try {
-    await removePushSubscription(env.DB, userId, endpoint);
+    await removePushSubscription(env.DB, userId, subscription.endpoint);
     return withSecurityHeaders(authJson({ ok: true }));
   } catch (err) {
     console.error("[push/unsubscribe] Error:", err);

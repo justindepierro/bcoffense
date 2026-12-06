@@ -58,14 +58,14 @@ assert.match(client, /player_question: "❓"/, "the bell has an icon for player 
 assert.match(client, /player_reply: "↩️"/, "the bell has an icon for player replies");
 assert.match(client, /getCurrentAuthUser === "function" \? getCurrentAuthUser\(\) : null/, "the unread poll waits for a verified session before calling its protected endpoint");
 assert.match(client, /credentials: "same-origin"[\s\S]*cache: "no-store"/, "notification reads use the current same-site session and never reuse a stale count");
-assert.match(client, /canAttemptBackgroundRequest\("notification-count"\)/, "notification polling respects the shared background service cooldown");
+assert.match(client, /canAttemptBackgroundRequest\?\.\("notification-count"\)/, "notification polling respects the shared background service cooldown");
 assert.match(client, /recordBackgroundRequestFailure\?\.\("notification-count", err\)/, "temporary notification service failures are recorded for a calm retry");
 assert.match(client, /const _NOTIF_CONVERSATION_TYPES = new Set/, "discussion alerts are explicitly classified as conversation work");
-assert.match(client, /function _notifGroupItems\(items\)/, "repeated practice publish receipts are grouped in the feed");
+assert.match(notifications, /ORDER BY rank ASC, created_at DESC, id DESC/, "actionable unread updates stay ahead of read history");
 assert.match(client, /inbox\.dataset\.action = "openQuestionInbox"[\s\S]*canAccessCoachInbox\(\)/, "authorized staff can open the Player Inbox from notifications");
 assert.doesNotMatch(client, /Coach follow-up/, "notification receipts do not imply unanswered work");
 assert.match(client, /function setNotifFilter\(filter = "all"\)/, "the mobile drawer can focus on messages or practice work");
-assert.match(client, /Promise\.all\(notifIds\.map/, "opening a grouped update acknowledges every collapsed receipt");
+assert.match(client, /isCurrent, onOpen: acknowledge/, "opening an exact reply acknowledges it only after the discussion view renders it");
 assert.match(client, /closeNotifDrawer\(\);[\s\S]*if \(deepLink === "script"/, "opening an alert closes the mobile drawer before routing to its destination");
 assert.match(client, /openLayer\(drawer, \{[\s\S]*id: "notification-drawer"/, "the notification drawer uses the shared modal and scroll-lock contract");
 assert.match(client, /async function _openPlayerDiscussionForPlayId\(playId, opts = \{\}\)[\s\S]*refreshPlayerRelease\(\{ force: true, navigate: false \}\)[\s\S]*openPresentationDiscussion/, "player discussion alerts refresh the released practice, then reopen the notified play in Swipe View instead of the coach editor");

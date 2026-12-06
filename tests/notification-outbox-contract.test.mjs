@@ -21,6 +21,7 @@ import {
 } from "../functions/_lib/notification-outbox.js";
 
 import { createPost, moderatePostAction, setQuestionState } from "../functions/_lib/d1-threads.js";
+import { dispatchTeamAnnouncement, getTeamAnnouncement, reconcilePendingTeamAnnouncements, saveTeamAnnouncement } from "../functions/_lib/team-announcements.js";
 import {
   getPendingDiscussionNotificationEvents,
   reconcileDiscussionNotificationEvent,
@@ -412,6 +413,7 @@ db.raw.prepare(
     (id, team_id, title, items_json, question_types_json, custom_questions_json, quiz_mode, required_score, status, created_at, updated_at)
    VALUES (?, ?, ?, ?, '[]', '[]', 'quick', 0, 'published', ?, ?)`,
 ).run("homework-2", "team-a", "Reminder homework", "[]", NOW, NOW);
+db.raw.prepare("UPDATE quiz_assignments SET verification_mode = 'verified' WHERE id = 'homework-2'").run();
 db.raw.prepare(
   "INSERT INTO quiz_assignment_recipients (assignment_id, user_id, assigned_at, notification_count) VALUES (?, ?, ?, 1)",
 ).run("homework-2", "active-player", NOW);
@@ -452,6 +454,11 @@ assert.equal(
   1,
   "outbox-keyed unique receipt prevents duplicate reminder events",
 );
+db.raw.prepare("UPDATE quiz_assignment_recipients SET verified_completed_at = ? WHERE assignment_id = 'homework-2'").run(NOW + 4);
+assert.equal((await claimNotificationOutboxDelivery(db, reminderId, NOW + 5)).state, "cancelled",
+  "a pending reminder is cancelled if the player has since completed the homework");
+assert.equal(db.raw.prepare("SELECT COUNT(*) AS count FROM notifications WHERE id = ?").get(reminderId).count, 0,
+  "cancelling a stale reminder clears the inbox copy");
 
 db.raw.prepare(
   `INSERT INTO quiz_assignments
@@ -690,6 +697,26 @@ const [resolvedId] = await reconcileDiscussionNotificationEvent(db, resolvedKeys
 const claimedResolution = await claimNotificationOutboxDelivery(db, resolvedId);
 assert.equal(claimedResolution.state, "claimed", "a valid discussion delivery claims through the shared Worker path");
 assert.equal(claimedResolution.delivery.notification.type, "question_resolved");
+
+const announcementId = "4dcedccf-2b1a-43d7-b139-13850f58be81";
+const anotherAnnouncementId = "4dcedccf-2b1a-43d7-b139-13850f58be82";
+seedUser("announcement-player");
+const announcement = await saveTeamAnnouncement(db, { teamId: "team-a", id: announcementId, body: "Meet on the field at 4." });
+const retry = await saveTeamAnnouncement(db, { teamId: "team-a", id: announcementId, body: "A different note." });
+assert.equal(retry.body, announcement.body, "an ambiguous retry cannot replace an announcement");
+assert.equal(await getTeamAnnouncement(db, "team-b", announcementId), null);
+await dispatchTeamAnnouncement(db, announcement);
+await dispatchTeamAnnouncement(db, announcement);
+await saveTeamAnnouncement(db, { teamId: "team-a", id: anotherAnnouncementId, body: "Bring both jerseys." });
+assert.ok((await reconcilePendingTeamAnnouncements(db)).length, "a persisted announcement gets an inbox entry after interrupted fan-out");
+const playerAnnouncements = db.raw.prepare(`SELECT body, deep_link FROM notifications
+  WHERE user_id = 'announcement-player' AND type = 'team_announcement' ORDER BY deep_link`).all();
+assert.deepEqual(playerAnnouncements.map((row) => ({ ...row })), [
+  { body: "Meet on the field at 4.", deep_link: `announcement:${announcementId}` },
+  { body: "Bring both jerseys.", deep_link: `announcement:${anotherAnnouncementId}` },
+]);
+assert.equal(db.raw.prepare(`SELECT COUNT(*) AS count FROM notifications WHERE type = 'team_announcement'
+  AND user_id IN ('inactive-player', 'other-team-player', 'eligible-coach')`).get().count, 0);
 
 db.raw.close();
 console.log("notification outbox contract: atomic intents, opaque Queue payloads, leases, retries, and delivery revalidation verified");

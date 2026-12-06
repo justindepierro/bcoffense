@@ -581,6 +581,9 @@ const _ELEMENT_FNS = new Set([
   "discOpenMarkupOverlay",
   "discRemovePendingAttachment",
   "discRetryAttachmentUpload",
+  "pportEditOutgoing",
+  "pportSaveOutgoing",
+  "pportCancelOutgoingEdit",
 ]);
 const _BOOL_FNS = new Set(["toggleAllPbPrintOptions", "csSelectAllFields"]);
 ```

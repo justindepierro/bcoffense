@@ -12,6 +12,7 @@ import {
   getOrCreateThread,
   getThread,
   getThreadPosts,
+  getAuthoredThreadPostReceipt,
   getFocusedThreadPost,
   createPost,
   countThreadPosts,
@@ -99,6 +100,16 @@ export async function onRequest(context) {
 
   // ── POST — create post ────────────────────────────────────────────────────
   if (request.method === "POST") {
+    const expectedActor = request.headers.get("X-BC-Expected-Actor");
+    const expectedTeam = request.headers.get("X-BC-Expected-Team");
+    if ((expectedActor !== null || expectedTeam !== null) &&
+        (expectedActor !== String(session.d1UserId || session.username || "") || expectedTeam !== teamId)) {
+      return authJson({
+        ok: false,
+        code: "discussion_account_changed",
+        error: "This message belongs to another account or team.",
+      }, { status: 409 });
+    }
     // Players need an account to post
     if (session.role === "player" && !session.d1UserId) {
       return authJson({ ok: false, error: "Player account required to post." }, { status: 403 });
@@ -128,6 +139,13 @@ export async function onRequest(context) {
       ? body.attachment : null;
 
     if (!postBody) return authJson({ ok: false, error: "Post body required." }, { status: 422 });
+
+    // A retry may arrive after the thread was locked or an attachment expired.
+    // A matching receipt confirms an earlier write without allowing a new one.
+    if (clientPostId) {
+      const receipt = await getAuthoredThreadPostReceipt(env.DB, { teamId, playId, authorId, clientPostId });
+      if (receipt) return discussionPostResponse(context, receipt);
+    }
 
     // An attachment upload happens before the discussion post is created. Bind
     // it back to the post only when its opaque R2 key is exactly the canonical
@@ -191,36 +209,33 @@ export async function onRequest(context) {
 
     if (result?.error) return authJson({ ok: false, error: result.error }, { status: 422 });
 
-    const isIdempotentRetry = result._idempotent === true;
-    const modInfo = result._moderation || {};
-    // Reconcile even on an idempotent post retry. The atomic marker and its
-    // per-recipient outbox keys prevent duplicate bell entries.
-    if (result.moderation_status === "approved") {
-      await publishDiscussionNotificationEvents(context, result.id);
-    }
-
-    const postData = formatPost(result);
-
     // ── Notify coaches on repeated severe violations (fire-and-forget) ────
-    if (!isIdempotentRetry && modInfo.outcome === "block") {
+    const isIdempotentRetry = result._idempotent === true;
+    if (!isIdempotentRetry && result._moderation?.outcome === "block") {
       const escalation = _notifyCoachesOnRepeatedViolation(env.DB, authorId, teamId, session, result.id)
         .catch((error) => console.warn("[discussion] moderation escalation failed", error));
       if (typeof context.waitUntil === "function") context.waitUntil(escalation);
       else await escalation;
     }
 
-    return withSecurityHeaders(authJson({
-      ok: true,
-      post: postData,
-      moderation: {
-        outcome: modInfo.outcome || "allow",
-        displayWarning: modInfo.displayWarning || null,
-      },
-      idempotent: isIdempotentRetry,
-    }));
+    return discussionPostResponse(context, result);
   }
 
   return authJson({ ok: false, error: "Method not allowed." }, { status: 405 });
+}
+
+async function discussionPostResponse(context, result) {
+  // Retry pending fan-out without duplicating alerts for a confirmed post.
+  if (result.moderation_status === "approved") await publishDiscussionNotificationEvents(context, result.id);
+  return withSecurityHeaders(authJson({
+    ok: true,
+    post: formatPost(result),
+    moderation: {
+      outcome: result._moderation?.outcome || "allow",
+      displayWarning: result._moderation?.displayWarning || null,
+    },
+    idempotent: result._idempotent === true,
+  }));
 }
 
 async function validateUploadedAttachment(env, teamId, attachmentMeta) {

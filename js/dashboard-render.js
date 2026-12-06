@@ -1357,47 +1357,22 @@ function getPlayerDashboardLoadedScriptSummary() {
 function getPlayerHomeNotificationStatus() {
   const state = window.playerNotificationState || {};
   const unread = Number(state.unread || 0);
-  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+  if (navigator.onLine === false) {
     return {
       tone: "offline",
       title: "Offline Practice",
       body: "Loaded practice works here. New alerts wait until you reconnect.",
     };
   }
-  if (unread > 0) {
+  if (unread > 0 && state.verified) {
     return {
       tone: "on",
       title: `${unread} Coach Update${unread === 1 ? "" : "s"}`,
-      body: "Open alerts to see the latest practice note or reply.",
+      body: "Open Updates for practice, coach replies, and homework.",
     };
   }
-  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
-    return {
-      tone: "muted",
-      title: "Home Has Updates",
-      body: "This browser cannot send alerts, but Home will still show coach posts.",
-    };
-  }
-  if (Notification.permission === "granted") {
-    return {
-      tone: "on",
-      title: "Alerts On",
-      body: state.checkedAt
-        ? `Coach posts can reach this device. Checked ${_dashFormatRelativeTime(state.checkedAt)}.`
-        : "Coach posts and replies can reach this device.",
-    };
-  }
-  if (Notification.permission === "denied") {
-    return {
-      tone: "blocked",
-      title: "Alerts Off In Browser",
-      body: "Home still shows updates. Turn alerts back on in browser settings anytime.",
-    };
-  }
-  return {
-    tone: "ready",
-    title: "Turn On Practice Alerts",
-    body: "Get a heads-up when practice is posted or coach replies.",
+  return typeof getPlayerPushStatus === "function" ? getPlayerPushStatus() : {
+    tone: "muted", title: "Checking alert settings", body: "Coach posts and replies are available in Updates.",
   };
 }
 
@@ -1573,10 +1548,11 @@ function renderPlayerDashboardHome() {
     ? `<img class="player-home-hero-logo" src="${escapeAttr(_logoUrl)}" alt="Team logo" />`
     : "";
 
-  // Item 48: I'm Ready — check prior confirmation for this script
+  // A review is local to this device and applies to this version of practice.
   const _readyData = storageManager.get(STORAGE_KEYS.PLAYER_READY, null);
   const _isReady = featuredScript && _readyData &&
-    String(_readyData.scriptId) === String(featuredScript.id);
+    String(_readyData.scriptId) === String(featuredScript.id) &&
+    _readyData.version === getPlayerPracticeReviewVersion(featuredScript);
 
   // Item 21: time-of-day greeting
   const _hour = new Date().getHours();
@@ -1592,12 +1568,16 @@ function renderPlayerDashboardHome() {
   // Player Home is the daily launch point, not another navigation menu. Pick
   // one useful next step from the work already delivered to this player, then
   // leave the rest of the study tools as secondary choices below it.
-  const homeworkAssignments = typeof _quizAssignmentState !== "undefined" &&
-    Array.isArray(_quizAssignmentState?.assignments)
-    ? _quizAssignmentState.assignments
-    : [];
-  const pendingHomework = homeworkAssignments.find((assignment) => !assignment?.recipient?.completedAt) || null;
-  const unreadUpdates = Math.max(0, Number(window.playerNotificationState?.unread || 0));
+  const homeworkState = typeof getPlayerQuizHomeworkState === "function" ? getPlayerQuizHomeworkState() : {};
+  const pendingAssignments = (homeworkState.assignments || []).filter((assignment) =>
+    !assignment.recipient?.completedAt && !assignment.recipient?.practiceRecordedAt);
+  const pendingHomework = pendingAssignments.find((assignment) => assignment.verificationMode === "verified")
+    || pendingAssignments[0];
+  const updatesState = window.playerNotificationState || {};
+  const unreadUpdates = Math.max(0, Number(updatesState.unread) || 0);
+  const offline = navigator.onLine === false;
+  const updatesChecked = !offline && updatesState.verified && !updatesState.error;
+  const homeworkChecked = !offline && homeworkState.loaded && !homeworkState.error;
 
   // Contextual hero description
   const heroDesc = featuredScript
@@ -1660,17 +1640,28 @@ function renderPlayerDashboardHome() {
     : null;
   const homeworkTitle = pendingHomework?.title || "Homework quiz";
   const homeworkAction = pendingHomework
-    ? `data-action="startPlayerQuizAssignment" data-arg="${escapeAttr(String(pendingHomework.id))}"`
+    ? `data-action="openPlayerQuizAssignmentDetails" data-arg="${escapeAttr(String(pendingHomework.id))}"`
     : 'data-action="openPlayerQuizHub"';
   const nextStep = (() => {
-    if (pendingHomework?.recipient?.startedAt) {
+    if (pendingHomework && homeworkChecked && pendingHomework.verificationMode === "verified") {
       return {
         eyebrow: "Next up",
-        title: "Finish your homework",
-        body: `${homeworkTitle} · ${homeworkStatus?.label || "In progress"}`,
-        action: "Continue homework",
+        title: homeworkTitle,
+        body: [homeworkStatus?.label, typeof _quizAssignmentDueLabel === "function" && pendingHomework.dueAt
+          ? _quizAssignmentDueLabel(pendingHomework.dueAt) : ""].filter(Boolean).join(" · "),
+        action: "View homework",
         attrs: homeworkAction,
         tone: "homework",
+      };
+    }
+    if (unreadUpdates && updatesChecked) {
+      return {
+        eyebrow: "Next up",
+        title: `${unreadUpdates} coach update${unreadUpdates === 1 ? "" : "s"} to read`,
+        body: "See new coach messages, quiz work, or practice changes.",
+        action: "Read updates",
+        attrs: 'data-action="openNotifDrawer"',
+        tone: "updates",
       };
     }
     if (featuredScript || loadedScript) {
@@ -1685,30 +1676,20 @@ function renderPlayerDashboardHome() {
         tone: "practice",
       };
     }
-    if (pendingHomework) {
+    if (pendingHomework && homeworkChecked) {
       return {
         eyebrow: "Next up",
-        title: "Start your homework",
-        body: `${homeworkTitle} · ${homeworkStatus?.label || "Ready to start"}`,
-        action: "Start homework",
+        title: homeworkTitle,
+        body: homeworkStatus?.label || "Ready to start",
+        action: "View homework",
         attrs: homeworkAction,
         tone: "homework",
-      };
-    }
-    if (unreadUpdates) {
-      return {
-        eyebrow: "Next up",
-        title: `${unreadUpdates} coach update${unreadUpdates === 1 ? "" : "s"} to read`,
-        body: "Open your updates to see new coach messages, quiz work, or practice changes.",
-        action: "Read updates",
-        attrs: 'data-action="openNotifDrawer"',
-        tone: "updates",
       };
     }
     return {
       eyebrow: "Next up",
       title: "Get ahead on the playbook",
-      body: "No new practice or homework is waiting. Review calls before the next install.",
+      body: "Review calls before the next install.",
       action: "Open playbook",
       attrs: playbookAction,
       tone: "study",
@@ -1732,11 +1713,14 @@ function renderPlayerDashboardHome() {
       </button>
       <button type="button" class="player-home-command__status-item" ${homeworkAction}>
         <span>Homework</span>
-        <strong>${pendingHomework ? (homeworkStatus?.tone === "late" ? "Past due" : "To do") : "Clear"}</strong>
+        <strong>${escapeHtml(offline || homeworkState.error ? "Check unavailable"
+          : homeworkState.loading || !homeworkChecked ? "Check homework"
+            : pendingHomework ? (homeworkStatus?.tone === "late" ? "Past due" : "To do") : "Clear")}</strong>
       </button>
       <button type="button" class="player-home-command__status-item" data-action="openNotifDrawer">
         <span>Updates</span>
-        <strong>${unreadUpdates ? `${unreadUpdates} unread` : "Caught up"}</strong>
+        <strong>${escapeHtml(offline || updatesState.error ? "Check unavailable"
+          : !updatesChecked ? "Check updates" : unreadUpdates ? `${unreadUpdates} unread` : "Caught up")}</strong>
       </button>
     </div>
   </section>`;
@@ -1833,14 +1817,14 @@ function renderPlayerDashboardHome() {
         ? `<div class="player-ready-confirmed" role="status">
             <span class="player-ready-icon">&#10003;</span>
             <div>
-              <strong>You're confirmed ready</strong>
-              <span>Since ${escapeHtml(_getTimeAgo(_readyData.timestamp))}</span>
+              <strong>Reviewed on this device</strong>
+              <span>${escapeHtml(_getTimeAgo(_readyData.timestamp))}</span>
             </div>
           </div>`
         : `<button type="button" class="player-ready-btn"
             data-action="setPlayerReady" data-arg="${featuredScriptId}">
-            <span>I&#39;m Ready</span>
-            <small>Confirm today&#39;s practice</small>
+            <span>Mark practice reviewed</span>
+            <small>Saved on this device</small>
           </button>`}
     </div>` : ""}
     <details class="player-home-details">

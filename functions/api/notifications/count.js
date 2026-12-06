@@ -10,10 +10,11 @@ export async function onRequestGet(context) {
 
   const session = await getSessionFromContext(context);
   if (!session) return authJson({ ok: false, unread: 0 }, { status: 401 });
-  if (!env.DB) return authJson({ ok: true, unread: 0 });
+  if (!env.DB) return authJson({ ok: false, error: "Updates are unavailable." }, { status: 503 });
 
   const userId = await ensureNotificationUser(env.DB, session);
-  const unread = userId ? await countUnread(env.DB, userId) : 0;
+  if (!userId) return authJson({ ok: false, error: "Updates are unavailable for this account." }, { status: 503 });
+  const unread = await countUnread(env.DB, userId);
 
   return withSecurityHeaders(authJson({ ok: true, unread }));
 }

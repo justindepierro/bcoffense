@@ -742,6 +742,7 @@ function _renderPlayerQuizScriptPicker(options) {
 }
 
 function _renderPlayerQuizHub() {
+  if (typeof renderPlayerQuizHomeworkCenter === "function") renderPlayerQuizHomeworkCenter();
   const summary = _summarizeQuizAttempts();
   const settings = _getPlayerQuizSettings();
   const badgeFloor = Math.min(settings.honorRollMin, settings.highHonorRollMin, settings.coachesListMin);
@@ -942,6 +943,7 @@ function _renderPlayerQuizHub() {
 function openPlayerQuizHub() {
   if (typeof showTab === "function") showTab("quiz");
   else if (typeof renderQuizPage === "function") renderQuizPage();
+  if (typeof refreshQuizAssignments === "function") void refreshQuizAssignments({ quiet: true });
 }
 
 // Leaderboard launchers use the same source/mode chooser as every other
@@ -1607,7 +1609,7 @@ function _quizMeaningfulTokens(value = "") {
 function _quizQuestionClueText(question, item) {
   const play = item?.play || item;
   const profile = _quizQuestionScenarioProfile(question);
-  const downLabel = play?.preferredDown ? `${_ordinalDown(play.preferredDown)} Down` : "";
+  const downLabel = play?.preferredDown ? `${formatDownOrdinal(play.preferredDown)} Down` : "";
   const distLabel = play?.preferredDistance ? `& ${play.preferredDistance}` : "";
   const situationParts = profile.showSituation
     ? [downLabel && distLabel ? `${downLabel} ${distLabel}` : downLabel || distLabel, play?.preferredFieldPosition, play?.preferredHash, play?.preferredSituation]
@@ -2869,6 +2871,7 @@ async function startScriptQuiz(options = {}) {
   _startQuizTimerIfNeeded();
   _preloadUpcomingQuizSignalMedia(0);
   renderScriptQuizPlay();
+  return true;
 }
 
 function closeScriptQuiz() {
@@ -3449,7 +3452,16 @@ function _saveQuizAttempt(summary) {
   _savePlayerQuizAttempts(attempts);
   _quizSavedAttemptId = summary.id;
   if (_quizAssignmentId && typeof recordQuizAssignmentAttempt === "function") {
-    Promise.resolve(recordQuizAssignmentAttempt(_quizAssignmentId, summary)).catch(() => { });
+    const attemptId = summary.id;
+    void recordQuizAssignmentAttempt(_quizAssignmentId)
+      .then((receipt) => {
+        const status = document.getElementById("playerHomeworkPracticeReceipt");
+        if (status?.dataset.attempt === attemptId && receipt?.practiceRecordedAt) status.textContent = "Practice recorded for your coach.";
+      })
+      .catch(() => {
+        const status = document.getElementById("playerHomeworkPracticeReceipt");
+        if (status?.dataset.attempt === attemptId) status.textContent = "Practice saved here. Your coach’s receipt could not be sent.";
+      });
   }
   return summary;
 }
@@ -3606,7 +3618,10 @@ function _renderQuizResults(summary) {
   const answerEl = document.getElementById("scriptQuizAnswer");
   const revealRow = document.querySelector(".script-quiz-reveal-row");
   const sourceLabel = _getQuizSourceLabel(summary.sourceType);
-  const statusLabel = summary.completed === false ? `${sourceLabel} Ended` : `${sourceLabel} Complete`;
+  const homeworkPractice = summary.sourceType === "assignment";
+  const statusLabel = homeworkPractice
+    ? (summary.completed === false ? "Practice ended" : "Practice finished")
+    : (summary.completed === false ? `${sourceLabel} Ended` : `${sourceLabel} Complete`);
   const tierAfter = _getQuizTier(_summarizeQuizAttempts().weeklyPoints);
   const review = _summarizeQuizReviewRows(_getQuizAnswerReviewRows());
   if (scenarioEl) {
@@ -3615,6 +3630,7 @@ function _renderQuizResults(summary) {
         <div class="sq-result-kicker">${escapeHtml(statusLabel)}</div>
         <div class="sq-result-score">${summary.percent}%</div>
         <div class="sq-result-title">${escapeHtml(summary.badge)}</div>
+        ${homeworkPractice && summary.answered ? `<p id="playerHomeworkPracticeReceipt" role="status" data-attempt="${escapeAttr(summary.id)}">Sending your practice receipt…</p>` : ""}
         <div class="sq-result-grid">
           <span><strong>${summary.correct}</strong><small>Correct</small></span>
           <span><strong>${summary.wrong || 0}</strong><small>Wrong</small></span>
@@ -3766,7 +3782,7 @@ function renderScriptQuizPlay() {
   }
 
   // Scenario — show the SITUATION without revealing the call
-  const downLabel = play.preferredDown ? `${_ordinalDown(play.preferredDown)} Down` : "";
+  const downLabel = play.preferredDown ? `${formatDownOrdinal(play.preferredDown)} Down` : "";
   const distLabel = play.preferredDistance ? `& ${play.preferredDistance}` : "";
   const posLabel = play.preferredFieldPosition ? play.preferredFieldPosition : "";
   const hashLabel = play.preferredHash ? play.preferredHash : "";
@@ -3963,9 +3979,4 @@ function renderScriptQuizPlay() {
       hasSignal: Boolean(signalPromptHtml),
     });
   }
-}
-
-function _ordinalDown(n) {
-  const map = { "1": "1st", "2": "2nd", "3": "3rd", "4": "4th" };
-  return map[String(n)] || `${n}th`;
 }

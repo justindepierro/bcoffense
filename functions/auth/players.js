@@ -5,7 +5,7 @@
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../_lib/auth.js";
 import { createD1User, findUserByEmail, createVerificationToken, validateEmail } from "../_lib/d1-auth.js";
-import { sendEmail, inviteEmailHtml, inviteEmailText } from "../_lib/email.js";
+import { sendInvitationEmail } from "../_lib/email.js";
 import { DEFAULT_MANAGED_COACH_PERMISSIONS, hasCoachPermission, parseCoachPermissions } from "../_lib/staff-access.js";
 import { RequestBodyError, readBoundedJsonOrFormObject } from "../_lib/request-body.js";
 
@@ -179,11 +179,11 @@ export async function onRequest(context) {
     const origin = new URL(request.url).origin;
     const inviteUrl = `${origin}/auth/accept-invite?token=${encodeURIComponent(rawToken)}`;
 
-    const emailResult = await sendEmail(env, {
+    const invitation = await sendInvitationEmail(env, {
       to: email,
       subject: requestedRole === "coach" ? "You're invited to the BCOffense coaching staff 🏈" : "You're invited to BCOffense 🏈",
-      html: inviteEmailHtml(displayName, inviteUrl),
-      text: inviteEmailText(displayName, inviteUrl),
+      displayName,
+      inviteUrl,
     });
 
     return withSecurityHeaders(
@@ -191,8 +191,7 @@ export async function onRequest(context) {
         ok: true,
         userId,
         role: requestedRole,
-        inviteSent: emailResult.ok,
-        inviteUrl: emailResult.skipped ? inviteUrl : undefined,
+        ...invitation,
       }),
     );
   }

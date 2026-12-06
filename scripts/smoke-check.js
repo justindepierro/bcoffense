@@ -2940,7 +2940,8 @@ function checkMobileCapabilityMatrix() {
       html,
     ) ||
     !/function mobileCoachTogglePublish\(\)/.test(appShell) ||
-    !/target\.playerVisible = nowPublished/.test(appShell)
+    !/await togglePlayerScriptAccess\(record\.id/.test(appShell) ||
+    !/isPlayerScriptPublishPending\(record\) \? visible : !visible/.test(appShell)
   ) {
     fail("coach phone publish/lock status controls are incomplete");
   }

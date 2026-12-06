@@ -58,7 +58,7 @@ export async function onRequest(context) {
   const mainQuery = `
     WITH RECURSIVE question_page AS (
       SELECT dp.id AS post_id, dp.thread_id, dp.body, ${QUESTION_STATE_SQL} AS state,
-             dp.created_at, dp.updated_at, dp.moderation_status, pt.play_id,
+             dp.created_at, dp.updated_at, dp.moderation_status, pt.play_id, pt.play_signature,
              dp.pinned_reply_id
         FROM discussion_posts dp JOIN play_threads pt ON pt.id = dp.thread_id
        WHERE dp.author_id = ? AND pt.team_id = ? AND dp.post_type = 'question'
@@ -99,6 +99,7 @@ export async function onRequest(context) {
     postId: r.post_id,
     threadId: r.thread_id,
     playId: r.play_id,
+    playLabel: r.play_signature || null,
     body: r.body,
     state: r.state,
     moderationStatus: r.moderation_status,

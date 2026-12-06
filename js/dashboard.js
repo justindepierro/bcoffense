@@ -64,17 +64,46 @@ const debouncedOnDashSearchInput =
   typeof debounce === "function" ? debounce(onDashSearchInput, 120) : onDashSearchInput;
 window.debouncedOnDashSearchInput = debouncedOnDashSearchInput;
 
-// Item 48: Player "I'm Ready" confirmation
+async function openTeamAnnouncement(id, { isCurrent = () => true } = {}) {
+  if (!id || !isCurrent()) return false;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`/api/announcements?id=${encodeURIComponent(id)}`, {
+      signal: controller.signal,
+    });
+    const data = response.ok ? await response.json() : null;
+    if (data?.announcement?.id !== id) throw new Error("Announcement unavailable");
+    if (!isCurrent()) return false;
+    showModal(escapeHtml(data.announcement.body), { title: "Team announcement", icon: "📣" });
+    return true;
+  } catch (_) {
+    if (isCurrent()) showToast("Could not open this announcement. Try again when you’re connected.", { type: "warning" });
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function getPlayerPracticeReviewVersion(practice) {
+  return JSON.stringify([practice?.savedAt || "", practice?.playerPublishedAt || "", practice?.updatedAt || ""]);
+}
+
 function setPlayerReady(scriptId) {
   const scripts = typeof getPlayerPublishedScripts === "function" ? getPlayerPublishedScripts() : [];
   const target = scripts.find((s) => String(s.id) === String(scriptId));
-  storageManager.set(STORAGE_KEYS.PLAYER_READY, {
-    scriptId: String(scriptId || ""),
-    scriptName: target?.name || "Today's Practice",
+  if (!target) return;
+  const saved = storageManager.set(STORAGE_KEYS.PLAYER_READY, {
+    scriptId: String(target.id),
+    version: getPlayerPracticeReviewVersion(target),
     timestamp: new Date().toISOString(),
   });
+  if (saved === false) {
+    showToast("Could not save your review on this device.", { type: "error" });
+    return;
+  }
   if (typeof renderPlayerDashboardHome === "function") renderPlayerDashboardHome();
-  showToast("Ready confirmed \u2014 you\u2019re all set \u2713", { type: "success", duration: 3000 });
+  showToast("Practice marked reviewed on this device.", { type: "success", duration: 3000 });
   if (typeof vibrateHaptic === "function") vibrateHaptic("medium");
 }
 

@@ -245,6 +245,7 @@ async function findCurrentOutboxRows(db, input, recipientPayload) {
             AND r.user_id = o.recipient_user_id
             AND a.team_id = o.team_id
             AND a.status = 'published'
+            ${input.homeworkDeliveryEventType === "reminded" ? "AND a.verification_mode = 'verified' AND r.verified_completed_at IS NULL" : ""}
        )`
     : "";
   const result = await db.prepare(
@@ -329,7 +330,7 @@ async function currentDeliveryEligibility(db, row) {
   if (!row.homework_assignment_id) return { ok: false, reason: "homework_assignment_missing" };
 
   const assignment = await db.prepare(
-    `SELECT a.id
+    `SELECT a.id ${row.homework_delivery_event_type === "reminded" ? ", a.verification_mode, r.verified_completed_at" : ""}
        FROM quiz_assignments a
        JOIN quiz_assignment_recipients r ON r.assignment_id = a.id
        JOIN users u ON u.id = r.user_id
@@ -347,7 +348,12 @@ async function currentDeliveryEligibility(db, row) {
     row.recipient_user_id,
     row.team_id,
   ).first();
-  return assignment ? { ok: true } : { ok: false, reason: "homework_no_longer_assigned" };
+  if (!assignment) return { ok: false, reason: "homework_no_longer_assigned" };
+  if (row.homework_delivery_event_type === "reminded") {
+    if (assignment.verification_mode !== "verified") return { ok: false, reason: "homework_practice_only" };
+    if (assignment.verified_completed_at) return { ok: false, reason: "homework_already_completed" };
+  }
+  return { ok: true };
 }
 
 function leaseTokenFrom(value) {
@@ -424,6 +430,7 @@ function outboxInsertStatement(db, normalized, recipientPayload, now) {
             AND r.user_id = requested.recipient_user_id
             AND a.team_id = ?
             AND a.status = 'published'
+            ${normalized.homeworkDeliveryEventType === "reminded" ? "AND a.verification_mode = 'verified' AND r.verified_completed_at IS NULL" : ""}
        )`
     : "";
   const discussionEligibility = normalized.deliveryKind === "discussion"
@@ -631,6 +638,7 @@ export async function claimNotificationOutboxDelivery(db, outboxId, now = Date.n
                  AND u.team_id = notification_outbox.team_id
                  AND u.role = 'player'
                  AND u.status = 'active'
+                 ${current.homework_delivery_event_type === "reminded" ? "AND a.verification_mode = 'verified' AND r.verified_completed_at IS NULL" : ""}
             )
           )
         )`;

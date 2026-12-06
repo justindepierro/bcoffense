@@ -8,6 +8,7 @@ import { visibleQuestionStateSql } from "./discussion-question-state.js";
 import { canRespondInCoachInbox } from "./staff-access.js";
 
 const MAX_POST_LENGTH = 2000;
+const CLIENT_POST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PLAYER_EDIT_WINDOW_SECONDS = 900; // 15 minutes
 
 /** Allowed reaction keys. Existing keys remain accepted for old reactions. */
@@ -104,6 +105,26 @@ const POST_SELECT = `
   p.author_id, p.moderation_status,
   u.display_name AS author_name, u.role AS author_role
 `;
+
+function asPostReceipt(post) {
+  if (!post) return null;
+  const status = post.deleted_at != null ? "removed" : post.moderation_status;
+  const outcome = status === "blocked" ? "block"
+    : status === "pending_review" || status === "pending" ? "review" : "allow";
+  return { ...post, body: status === "removed" ? "" : post.body, moderation_status: status,
+    _moderation: { outcome, displayWarning: null }, _idempotent: true };
+}
+
+/** Verify an earlier write without applying the posting rules for new messages. */
+export async function getAuthoredThreadPostReceipt(db, { teamId, playId, authorId, clientPostId }) {
+  if (!CLIENT_POST_ID.test(clientPostId)) return null;
+  const post = await db.prepare(`SELECT ${POST_SELECT} FROM discussion_posts p
+    JOIN users u ON u.id = p.author_id
+    JOIN play_threads t ON t.id = p.thread_id
+    WHERE p.id = ? AND p.author_id = ? AND t.team_id = ? AND t.play_id = ? LIMIT 1`)
+    .bind(clientPostId, authorId, teamId, playId).first();
+  return asPostReceipt(post);
+}
 
 /** Return the visible root, immediate parent, and exact target in one thread. */
 export async function getFocusedThreadPost(db, threadId, targetId, userId = null) {
@@ -323,7 +344,7 @@ export async function createPost(db, { threadId, authorId, postType, body, paren
   if (trimmed.length > MAX_POST_LENGTH) return { error: `Posts must be ${MAX_POST_LENGTH} characters or fewer.` };
 
   const id = clientPostId ? String(clientPostId).trim() : crypto.randomUUID();
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+  if (!CLIENT_POST_ID.test(id)) {
     return { error: "Invalid message retry identifier." };
   }
   // The browser saves this UUID before sending. A lost mobile response may
@@ -338,11 +359,7 @@ export async function createPost(db, { threadId, authorId, postType, body, paren
     }
     const existing = await db.prepare(`SELECT ${POST_SELECT} FROM discussion_posts p
       JOIN users u ON u.id = p.author_id WHERE p.id = ? LIMIT 1`).bind(id).first();
-    if (!existing) return { error: "Could not recover the previous message." };
-    const outcome = existing.moderation_status === "blocked"
-      ? "block"
-      : existing.moderation_status === "pending_review" || existing.moderation_status === "pending" ? "review" : "allow";
-    return { ...existing, _moderation: { outcome, displayWarning: null }, _idempotent: true };
+    return asPostReceipt(existing) || { error: "Could not recover the previous message." };
   }
 
   // ── Reply ancestry ──────────────────────────────────────────────────────

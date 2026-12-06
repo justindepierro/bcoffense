@@ -391,6 +391,43 @@ function renderInviteForm() {
 
 // ── Actions ───────────────────────────────────────────────────────────────────
 
+function getAccountInviteFeedback(data, email = "") {
+  const inviteUrl = data.inviteUrl ? getSafeAdminBootstrapInviteUrl(data.inviteUrl) : "";
+  if (data.inviteSent === true) {
+    return { message: email ? `Invite emailed to ${email}.` : "Invitation email sent.", inviteUrl: "", sent: true };
+  }
+  let message;
+  if (inviteUrl && (data.inviteDelivery === "manual" || !data.inviteDelivery)) {
+    message = "Email is unavailable. Share the invitation link privately.";
+  } else if (inviteUrl) {
+    message = "Email delivery could not be confirmed. Share the invitation link privately or tap Resend in Accounts.";
+  } else if (data.inviteUrl) {
+    message = "Invite created, but its link could not be displayed. Use Copy Link in Accounts.";
+  } else {
+    message = "Invitation created. Email delivery could not be confirmed. Use Resend or Copy Link in Accounts.";
+  }
+  return { message, inviteUrl, sent: false };
+}
+
+function accountInviteFeedbackHtml(feedback) {
+  const link = feedback.inviteUrl
+    ? ` <a href="${escapeAttr(feedback.inviteUrl)}" target="_blank" rel="noopener noreferrer">Open invitation</a>
+        <button type="button" class="btn btn-sm" data-action="copyAccountInvitationLink" data-arg="${escapeAttr(feedback.inviteUrl)}">Copy invitation link</button>`
+    : "";
+  return escapeHtml(feedback.message) + link;
+}
+
+async function copyAccountInvitationLink(value) {
+  const inviteUrl = getSafeAdminBootstrapInviteUrl(value);
+  if (!inviteUrl) return;
+  try {
+    await navigator.clipboard.writeText(inviteUrl);
+    showToast("Invitation link copied.", { type: "success" });
+  } catch {
+    await showModal(escapeHtml(inviteUrl), { title: "Copy This Link", icon: "🔗" });
+  }
+}
+
 async function submitPlayerInvite() {
   const emailEl = document.getElementById("paInviteEmail");
   const nameEl = document.getElementById("paInviteName");
@@ -434,7 +471,7 @@ async function submitPlayerInvite() {
       showToast("Sign-in changed during the invitation. Check Player Accounts before retrying.", { type: "warning", duration: 6000 });
       return;
     }
-    if (!data.ok) {
+    if (!res.ok || !data.ok) {
       statusEl.textContent = data.error || "Failed to invite player.";
       statusEl.className = "pa-invite-status pa-invite-status--error";
       if (!statusEl.isConnected || !overlay?.classList.contains("visible")) {
@@ -445,13 +482,11 @@ async function submitPlayerInvite() {
 
     emailEl.value = "";
     nameEl.value = "";
-    const inviteUrl = data.inviteUrl ? getSafeAdminBootstrapInviteUrl(data.inviteUrl) : "";
-    const message = data.inviteUrl
-      ? (inviteUrl ? `Invite link (email not configured): ${inviteUrl}` : "Invite created, but its link could not be displayed. Use Copy Link from Player Accounts.")
-      : `Invite sent to ${email}!`;
+    const feedback = getAccountInviteFeedback(data, email);
 
     if (!overlay?.classList.contains("visible")) {
-      showToast("Invitation created. Open Player Accounts to check its status.", { type: "info", duration: 6000 });
+      if (feedback.inviteUrl) showModal(accountInviteFeedbackHtml(feedback), { title: "Player Invitation", icon: "📨" });
+      else showToast(feedback.message, { type: feedback.sent ? "success" : "warning", duration: 6000 });
       return;
     }
     if (statusEl.isConnected) await loadPlayersAdminList();
@@ -460,22 +495,17 @@ async function submitPlayerInvite() {
       return;
     }
     if (!overlay.classList.contains("visible")) {
-      showToast("Invitation created. Open Player Accounts to check its status.", { type: "info", duration: 6000 });
+      if (feedback.inviteUrl) showModal(accountInviteFeedbackHtml(feedback), { title: "Player Invitation", icon: "📨" });
+      else showToast(feedback.message, { type: feedback.sent ? "success" : "warning", duration: 6000 });
       return;
     }
     const currentStatus = document.getElementById("paInviteStatus");
     if (!currentStatus) {
-      await showModal(escapeHtml(message), { title: "Player Invitation", icon: "📨" });
+      await showModal(accountInviteFeedbackHtml(feedback), { title: "Player Invitation", icon: "📨" });
       return;
     }
-    if (inviteUrl) {
-      currentStatus.innerHTML = `Invite link (email not configured): <a href="${escapeHtml(inviteUrl)}" target="_blank" rel="noopener">${escapeHtml(inviteUrl)}</a>`;
-    } else {
-      currentStatus.textContent = message;
-    }
-    currentStatus.className = data.inviteUrl && !inviteUrl
-      ? "pa-invite-status pa-invite-status--error"
-      : "pa-invite-status pa-invite-status--success";
+    currentStatus.innerHTML = accountInviteFeedbackHtml(feedback);
+    currentStatus.className = `pa-invite-status pa-invite-status--${feedback.sent ? "success" : "error"}`;
   } catch (err) {
     console.error("Could not confirm player invitation:", err);
     statusEl.textContent = "Could not confirm the invitation. Check Player Accounts before retrying.";
@@ -491,28 +521,14 @@ async function submitPlayerInvite() {
 
 async function playerAdminResend(userId) {
   await _playerAction(userId, "resend", async (data) => {
-    if (data.inviteUrl) {
-      await showModal(
-        `Email not configured. Share this link manually:\n\n${data.inviteUrl}`,
-        { title: "Invite Link", icon: "🔗" },
-      );
-    } else {
-      showToast("Invite resent!", { duration: 2500, type: "success" });
-    }
+    const feedback = getAccountInviteFeedback(data);
+    if (feedback.sent) showToast("Invitation email resent.", { duration: 2500, type: "success" });
+    else await showModal(accountInviteFeedbackHtml(feedback), { title: "Invitation Email", icon: "🔗" });
   });
 }
 
 async function playerAdminCopyLink(userId) {
-  await _playerAction(userId, "copy-link", async (data) => {
-    if (data.inviteUrl) {
-      try {
-        await navigator.clipboard.writeText(data.inviteUrl);
-        showToast("Invite link copied!", { duration: 2500, type: "success" });
-      } catch (_) {
-        await showModal(data.inviteUrl, { title: "Copy This Link", icon: "🔗" });
-      }
-    }
-  });
+  await _playerAction(userId, "copy-link", (data) => copyAccountInvitationLink(data.inviteUrl));
 }
 
 async function playerAdminDisable(userId) {
@@ -533,6 +549,7 @@ async function playerAdminEnable(userId) {
 }
 
 async function _playerAction(userId, action, onSuccess) {
+  const session = _pbPlaybookWriteSession();
   try {
     const res = await fetch(`/auth/players/${encodeURIComponent(userId)}`, {
       method: "POST",
@@ -540,12 +557,13 @@ async function _playerAction(userId, action, onSuccess) {
       body: JSON.stringify({ action }),
     });
     const data = await res.json();
-    if (!data.ok) {
+    if (_pbPlaybookWriteSession() !== session) return;
+    if (!res.ok || !data.ok) {
       await showModal(data.error || "Action failed.", { title: "Error", icon: "⚠️" });
       return;
     }
     if (onSuccess) await onSuccess(data);
-    await loadPlayersAdminList();
+    if (_pbPlaybookWriteSession() === session) await loadPlayersAdminList();
   } catch (_) {
     await showModal("Network error — try again.", { title: "Error", icon: "⚠️" });
   }

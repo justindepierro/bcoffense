@@ -1108,6 +1108,11 @@ function toggleCollapsiblePanel(headerEl) {
   if (icon) icon.textContent = isCollapsed ? "▶" : "▼";
 }
 
+function formatDownOrdinal(down) {
+  const labels = { "1": "1st", "2": "2nd", "3": "3rd", "4": "4th" };
+  return Object.hasOwn(labels, down) ? labels[down] : `${down}th`;
+}
+
 /**
  * Escape HTML for safe insertion — shared across all modules
  */

@@ -4,7 +4,10 @@
  */
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
-import { getNotifications, countUnread, markAllRead, ensureNotificationUser } from "../../_lib/d1-notifications.js";
+import {
+  getNotifications, countUnread, markAllRead, ensureNotificationUser,
+  formatNotification, NOTIFICATION_FILTERS, parseNotificationCursor,
+} from "../../_lib/d1-notifications.js";
 
 export async function onRequestGet(context) {
   const { request, env } = context;
@@ -14,22 +17,29 @@ export async function onRequestGet(context) {
   if (!env.DB) return authJson({ ok: false, error: "Database not configured." }, { status: 503 });
 
   const userId = await ensureNotificationUser(env.DB, session);
-  if (!userId) return withSecurityHeaders(authJson({ ok: true, notifications: [], hasMore: false, unread: 0 }));
+  if (!userId) return authJson({ ok: false, error: "Updates are unavailable for this account." }, { status: 503 });
 
   const url = new URL(request.url);
-  const offset = parseInt(url.searchParams.get("offset") || "0", 10);
-  const limit = Math.min(parseInt(url.searchParams.get("limit") || "25", 10), 50);
+  const offset = Math.max(0, parseInt(url.searchParams.get("offset"), 10) || 0);
+  const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get("limit"), 10) || 25));
+  const filter = url.searchParams.get("filter") || "all";
+  const rawCursor = url.searchParams.get("cursor");
+  const cursor = parseNotificationCursor(rawCursor);
+  if (!NOTIFICATION_FILTERS.has(filter) || (rawCursor && !cursor)) {
+    return authJson({ ok: false, error: "Invalid update filter or page." }, { status: 400 });
+  }
 
-  const [{ notifications, hasMore }, unread] = await Promise.all([
-    getNotifications(env.DB, userId, { limit, offset }),
+  const [{ notifications, hasMore, nextCursor }, unread] = await Promise.all([
+    getNotifications(env.DB, userId, { limit, offset, filter, cursor }),
     countUnread(env.DB, userId),
   ]);
 
   return withSecurityHeaders(
     authJson({
       ok: true,
-      notifications: notifications.map(formatNotif),
+      notifications: notifications.map(formatNotification),
       hasMore,
+      nextCursor,
       unread,
     }),
   );
@@ -43,20 +53,8 @@ export async function onRequestPost(context) {
   if (!env.DB) return authJson({ ok: false, error: "Database not configured." }, { status: 503 });
 
   const userId = await ensureNotificationUser(env.DB, session);
-  if (!userId) return withSecurityHeaders(authJson({ ok: true }));
+  if (!userId) return authJson({ ok: false, error: "Updates are unavailable for this account." }, { status: 503 });
 
   await markAllRead(env.DB, userId);
   return withSecurityHeaders(authJson({ ok: true }));
-}
-
-function formatNotif(n) {
-  return {
-    id: n.id,
-    type: n.type,
-    title: n.title,
-    body: n.body || null,
-    deepLink: n.deep_link || null,
-    read: !!n.read_at,
-    createdAt: n.created_at,
-  };
 }

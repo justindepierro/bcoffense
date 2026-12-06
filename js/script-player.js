@@ -314,6 +314,14 @@ function _playerPublishTimestamp(value) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function isPlayerScriptPublishPending(savedScript) {
+  const changedAt = _playerPublishTimestamp(savedScript?.playerVisible
+    ? savedScript.playerPublishedAt : savedScript?.playerUnpublishedAt);
+  if (!changedAt) return false;
+  const settings = storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {});
+  return _playerPublishTimestamp(settings?.lastRemoteExportDate) < changedAt;
+}
+
 function _formatCoachPublishTime(value) {
   const ts = _playerPublishTimestamp(value);
   if (!ts) return "Not tracked yet";
@@ -369,7 +377,7 @@ async function recordPlayerPublishStatus(kind, details = {}, opts = {}) {
   // The status write above is part of the canonical workspace. Media, quiz,
   // and script handoffs should reach player devices promptly rather than wait
   // for the ordinary edit autosave batch.
-  let publishResult = true;
+  let publishResult = opts.awaitCompletion !== true;
   if (typeof window.requestImmediateTeamPublish === "function") {
     try {
       publishResult = await window.requestImmediateTeamPublish(kind, {
@@ -404,7 +412,7 @@ async function recordPlayerPublishStatus(kind, details = {}, opts = {}) {
 }
 
 function _getLatestPlayerScriptPublish(savedScripts = getSavedScripts({ repair: false })) {
-  const visible = savedScripts.filter((savedScript) => savedScript.playerVisible);
+  const visible = savedScripts.filter((savedScript) => savedScript.playerVisible && !isPlayerScriptPublishPending(savedScript));
   const latest = visible
     .map((savedScript) => ({
       savedScript,
@@ -514,6 +522,12 @@ function renderCoachPublishStatus() {
 function renderSavedScriptPublishMeta(savedScript) {
   const publishedAt = savedScript.playerPublishedAt || "";
   const unpublishedAt = savedScript.playerUnpublishedAt || "";
+  if (isPlayerScriptPublishPending(savedScript)) {
+    return `<div class="saved-card-publish-meta" role="status">
+      <span>${savedScript.playerVisible ? "Publish pending" : "Removal pending"}</span>
+      <strong>Waiting for Team Sync</strong>
+    </div>`;
+  }
   if (savedScript.playerVisible && publishedAt) {
     return `<div class="saved-card-publish-meta saved-card-publish-meta--visible">
       <span>Published to players</span>
@@ -933,7 +947,7 @@ function loadSavedScriptsList() {
 	                  <div class="saved-card-title-row">
 	                    <div class="saved-card-title">${escapeHtml(savedScript.name)}</div>
 	                    ${isCurrent ? '<span class="saved-card-badge">Current</span>' : ""}
-                      ${savedScript.playerVisible ? '<span class="saved-card-badge saved-card-badge-player">Player Login</span>' : ""}
+                      ${savedScript.playerVisible && !isPlayerScriptPublishPending(savedScript) ? '<span class="saved-card-badge saved-card-badge-player">Player Login</span>' : ""}
 	                  </div>
 	                  <div class="saved-card-meta">
 	                    <span>📅 ${stats.dateStr}</span>
@@ -1349,20 +1363,24 @@ async function togglePlayerScriptAccess(id, event) {
   const savedScript = savedScripts.find(
     (candidate) => String(candidate.id) === String(id),
   );
-  if (!savedScript) return;
+  if (!savedScript) return false;
 
-  if (typeof markSavedScriptUpdated === "function") {
-    markSavedScriptUpdated(savedScript, savedScript.playerVisible ? "unpublish" : "publish");
-  } else {
-    savedScript.updatedAt = new Date().toISOString();
+  const visible = Boolean(event?.target?.checked);
+  if (Boolean(savedScript.playerVisible) !== visible) {
+    if (typeof markSavedScriptUpdated === "function") {
+      markSavedScriptUpdated(savedScript, visible ? "publish" : "unpublish");
+    } else {
+      savedScript.updatedAt = new Date().toISOString();
+    }
+    savedScript.playerVisible = visible;
+    if (visible) savedScript.playerPublishedAt = new Date().toISOString();
+    else savedScript.playerUnpublishedAt = new Date().toISOString();
+    if (storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts) === false) {
+      showToast("Could not save the player access change on this device.", { type: "error" });
+      loadSavedScriptsList();
+      return false;
+    }
   }
-  savedScript.playerVisible = Boolean(event?.target?.checked);
-  if (savedScript.playerVisible) {
-    savedScript.playerPublishedAt = new Date().toISOString();
-  } else {
-    savedScript.playerUnpublishedAt = new Date().toISOString();
-  }
-  storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts);
   const publishConfirmed = await recordPlayerPublishStatus("scripts", {
     updatedAt: savedScript.playerVisible ? savedScript.playerPublishedAt : savedScript.playerUnpublishedAt,
     label: savedScript.playerVisible

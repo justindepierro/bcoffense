@@ -274,7 +274,7 @@ function classifyPushResponse(response) {
  *
  * @param {object} env - Cloudflare env (VAPID_PRIVATE_KEY, VAPID_PUBLIC_KEY, VAPID_SUBJECT)
  * @param {{ endpoint: string, p256dh: string, auth: string }} subscription
- * @param {{ title: string, body: string, url?: string, deepLink?: string, tag?: string }} notification
+ * @param {{ title: string, body: string, url?: string, deepLink?: string, notificationId?: string, tag?: string }} notification
  * @returns {Promise<{ ok: boolean, gone: boolean, outcome: string, retryable: boolean, status: number|null, retryAfterSeconds: number|null }>}
  *   `gone` remains the legacy compatibility flag for 404/410. `outcome` is
  *   safe to aggregate for durable delivery: sent, permanent, retryable,
@@ -311,6 +311,7 @@ export async function sendWebPush(env, subscription, notification) {
     body: notification.body || "",
     url: notification.url || "/",
     deepLink: notification.deepLink || "",
+    notificationId: notification.notificationId || "",
     tag: notification.tag || "bcoffense",
     badge: notification.badge || "./icons/icon-192.png",
   });

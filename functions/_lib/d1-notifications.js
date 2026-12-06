@@ -238,22 +238,70 @@ export async function notifyTeamPlayers(db, teamId, notification = {}, env = nul
   };
 }
 
-/**
- * Return paginated notifications for a user (newest first).
- */
-export async function getNotifications(db, userId, { limit = 25, offset = 0 } = {}) {
+const NOTIFICATION_CATEGORY_SQL = `CASE
+  WHEN type = 'team_announcement' THEN 'announcements'
+  WHEN type IN ('new_quiz', 'quiz_homework') OR deep_link = 'quiz' OR deep_link LIKE 'quiz-assignment:%' THEN 'quiz'
+  WHEN type IN ('player_comment', 'player_question', 'player_reply', 'coach_reply',
+                'question_resolved', 'question_reopened', 'official_answer', 'reply', 'visual_reply')
+    OR deep_link LIKE 'play:%' THEN 'questions'
+  WHEN type = 'script_published' OR deep_link = 'script' OR deep_link LIKE 'script:%' THEN 'practice'
+  ELSE 'updates'
+END`;
+
+export const NOTIFICATION_FILTERS = new Set(["all", "questions", "quiz", "practice", "announcements"]);
+
+export function parseNotificationCursor(value) {
+  const match = /^([012])\.(\d{1,12})\.(.{1,160})$/u.exec(value || "");
+  return match ? { rank: Number(match[1]), createdAt: Number(match[2]), id: match[3] } : null;
+}
+
+export function formatNotification(row) {
+  return {
+    id: row.id,
+    type: row.type,
+    title: row.title,
+    body: row.body || null,
+    deepLink: row.deep_link || null,
+    category: row.category,
+    read: row.read_at != null,
+    createdAt: row.created_at,
+  };
+}
+
+/** Order unread actionable updates first, then unread and read history. */
+export async function getNotifications(db, userId, { limit = 25, offset = 0, filter = "all", cursor = null } = {}) {
   const now = Math.floor(Date.now() / 1000);
   const rows = await db
     .prepare(
-      `SELECT * FROM notifications
-       WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)
-       ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+      `WITH inbox AS (
+        SELECT id, type, title, body, deep_link, created_at, read_at,
+               ${NOTIFICATION_CATEGORY_SQL} AS category
+        FROM notifications WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)
+      ), prioritized AS (
+        SELECT *, CASE
+          WHEN read_at IS NOT NULL THEN 2
+          WHEN category IN ('questions', 'announcements') OR type IN ('script_published', 'quiz_homework') THEN 0
+          ELSE 1 END AS rank
+        FROM inbox WHERE (? = 'all' OR category = ?)
+      )
+      SELECT * FROM prioritized
+      WHERE (? IS NULL OR rank > ? OR (rank = ? AND (created_at, id) < (?, ?)))
+      ORDER BY rank ASC, created_at DESC, id DESC LIMIT ? OFFSET ?`,
     )
-    .bind(userId, now, limit + 1, offset)
+    .bind(userId, now, filter, filter, cursor?.rank ?? null, cursor?.rank ?? null,
+      cursor?.rank ?? null, cursor?.createdAt ?? null, cursor?.id ?? null, limit + 1, cursor ? 0 : offset)
     .all();
-  const all = rows.results || [];
-  const hasMore = all.length > limit;
-  return { notifications: hasMore ? all.slice(0, limit) : all, hasMore };
+  const notifications = (rows.results || []).slice(0, limit);
+  const last = notifications.at(-1);
+  const nextCursor = last && rows.results.length > limit ? `${last.rank}.${last.created_at}.${last.id}` : null;
+  return { notifications, hasMore: Boolean(nextCursor), nextCursor };
+}
+
+export async function getNotification(db, notifId, userId) {
+  const now = Math.floor(Date.now() / 1000);
+  return db.prepare(`SELECT *, ${NOTIFICATION_CATEGORY_SQL} AS category FROM notifications
+    WHERE id = ? AND user_id = ? AND (expires_at IS NULL OR expires_at > ?)`)
+    .bind(notifId, userId, now).first();
 }
 
 /**
@@ -276,10 +324,11 @@ export async function countUnread(db, userId) {
  */
 export async function markRead(db, notifId, userId) {
   const now = Math.floor(Date.now() / 1000);
-  await db
-    .prepare(`UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL`)
-    .bind(now, notifId, userId)
-    .run();
+  const row = await db
+    .prepare(`UPDATE notifications SET read_at = COALESCE(read_at, ?)
+      WHERE id = ? AND user_id = ? AND (expires_at IS NULL OR expires_at > ?) RETURNING id`)
+    .bind(now, notifId, userId, now).first();
+  return Boolean(row);
 }
 
 /**

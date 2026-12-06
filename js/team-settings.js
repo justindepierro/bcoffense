@@ -1,10 +1,9 @@
 let teamSettingsAutosaveTimer = null;
 let teamDepthDragState = null;
 let teamSettingsViewState = null;
-let teamPortalMotdNotifyTimer = null;
-let teamPortalMotdLastNotified = "";
 let teamPortalMotdEditVersion = 0;
 const teamPortalMotdDrafts = new Map();
+let teamAnnouncementInFlight = false;
 const teamRosterBrowseState = { query: "", filter: "all", editingPlayerId: "" };
 const TEAM_ROSTER_FILTERS = new Set([
   "all",
@@ -1916,8 +1915,6 @@ async function savePortalMotd(value) {
   const clearDraft = () => {
     if (teamPortalMotdDrafts.get(owner) === draft) teamPortalMotdDrafts.delete(owner);
   };
-  clearTimeout(teamPortalMotdNotifyTimer);
-  teamPortalMotdNotifyTimer = null;
   setPortalMotdSaveStatus("Saving…");
 
   try {
@@ -1929,31 +1926,68 @@ async function savePortalMotd(value) {
   } catch (error) {
     if (error?.committed) clearDraft();
     if (edit !== teamPortalMotdEditVersion) return false;
-    console.warn("Could not save the player announcement:", error);
+    console.warn("Could not save the player Home note:", error);
     if (error?.committed) {
       setPortalMotdSaveStatus("Saved on this device. Check team sync before continuing.");
       return true;
     }
-    setPortalMotdSaveStatus("Could not save the announcement.", { retry: true });
+    setPortalMotdSaveStatus("Could not save the Home note.", { retry: true });
     return false;
   }
 
-  if (!nextValue || nextValue === teamPortalMotdLastNotified) return true;
-  teamPortalMotdNotifyTimer = setTimeout(async () => {
-    teamPortalMotdNotifyTimer = null;
-    try {
-      await storageManager.hydrateWorkspaceAnnouncement();
-      if (edit !== teamPortalMotdEditVersion ||
-          nextValue !== storageManager.get(STORAGE_KEYS.MOTD, "") ||
-          nextValue === teamPortalMotdLastNotified ||
-          typeof notifyPlayersOfTeamUpdate !== "function") return;
-      teamPortalMotdLastNotified = nextValue;
-      await notifyPlayersOfTeamUpdate("announcements", { label: nextValue.slice(0, 180) });
-    } catch (error) {
-      console.warn("Could not confirm the saved player announcement for notification:", error);
-    }
-  }, 3000);
   return true;
+}
+
+async function sendPortalTeamAnnouncement() {
+  const owner = getPortalMotdDraftOwner();
+  const user = getCurrentAuthUser();
+  const status = document.getElementById("portalTeamAnnouncementStatus");
+  const button = document.getElementById("portalTeamAnnouncementSend");
+  const body = document.getElementById("portalMotdInput")?.value.trim();
+  if (teamAnnouncementInFlight || !owner || !isActionAllowedForRole("sendPortalTeamAnnouncement")) return false;
+  if (!body || body.length > 2000) {
+    status.textContent = "Enter a note of 1 to 2,000 characters to send.";
+    return false;
+  }
+
+  const retryKey = `bcoffense:announcement-send:${owner}`;
+  let pending;
+  try { pending = JSON.parse(sessionStorage.getItem(retryKey) || "null"); } catch (_) { /* Storage may be unavailable. */ }
+  let id = pending?.body === body ? pending.id : "";
+  let timeout;
+  teamAnnouncementInFlight = true;
+  button.disabled = true;
+  try {
+    const confirmed = id || await showConfirm("Send this note to all active player accounts?", {
+      title: "Send team announcement", confirmText: "Send announcement",
+    });
+    if (!confirmed || getPortalMotdDraftOwner() !== owner) return false;
+    id = id || crypto.randomUUID();
+    try { sessionStorage.setItem(retryKey, JSON.stringify({ id, body })); } catch (_) { /* The current request can still send. */ }
+    status.textContent = "Sending announcement…";
+    const controller = new AbortController();
+    timeout = setTimeout(() => controller.abort(), 15000);
+    const response = await fetch("/api/announcements", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, body, teamId: user.teamId, actor: user.d1UserId || user.username }),
+      signal: controller.signal,
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || result?.ok !== true) throw new Error(result?.error || "Could not confirm the send. Tap Send team announcement to retry.");
+    try { sessionStorage.removeItem(retryKey); } catch (_) { /* The server has accepted this ID. */ }
+    if (getPortalMotdDraftOwner() === owner) status.textContent = "Announcement accepted. Players will receive it in Updates.";
+    return true;
+  } catch (error) {
+    if (getPortalMotdDraftOwner() === owner) {
+      status.textContent = error.name === "Error" ? error.message : "Could not confirm the send. Tap Send team announcement to retry.";
+    }
+    return false;
+  } finally {
+    clearTimeout(timeout);
+    teamAnnouncementInFlight = false;
+    button.disabled = false;
+  }
 }
 
 function hasUnsavedPortalMotd(currentAccountOnly = false) {
@@ -1967,13 +2001,12 @@ function retryPortalMotdSave() {
 
 window.addEventListener("bc-auth-context-changed", () => {
   teamPortalMotdEditVersion += 1;
-  teamPortalMotdLastNotified = "";
-  clearTimeout(teamPortalMotdNotifyTimer);
-  teamPortalMotdNotifyTimer = null;
+  const announcementStatus = document.getElementById("portalTeamAnnouncementStatus");
+  if (announcementStatus) announcementStatus.textContent = "";
   const draft = getCurrentPortalMotdDraft();
   const input = document.getElementById("portalMotdInput");
   if (input) input.value = draft?.text ?? "";
-  setPortalMotdSaveStatus(draft ? "Could not save the announcement." : "", { retry: Boolean(draft) });
+  setPortalMotdSaveStatus(draft ? "Could not save the Home note." : "", { retry: Boolean(draft) });
 });
 
 function savePortalWelcomeMessage(value) {

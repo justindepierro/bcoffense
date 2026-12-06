@@ -10,6 +10,7 @@
   "tests/discussion-notifications-contract.test.mjs",
   "tests/discussion-post-focus.test.mjs",
   "tests/push-deep-link-contract.test.mjs",
+  "tests/player-updates-inbox.test.mjs",
   "tests/invite-team-scope-contract.test.mjs",
   "tests/clip-retention-contract.test.mjs",
   "tests/signal-upload-contract.test.mjs",

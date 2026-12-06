@@ -8,6 +8,7 @@ let _pportQuestions = [];
 let _pportOffset = 0;
 let _pportHasMore = false;
 let _pportRequest = null;
+let _pportOutboxOnly = false;
 
 function _syncPlayerPortalFilterButtons() {
   document.querySelectorAll(".pport-filter-btn").forEach((btn) => {
@@ -20,8 +21,25 @@ function _syncPlayerPortalFilterButtons() {
 // ── Open / Close ─────────────────────────────────────────────────────────────
 
 function openPlayerPortal() {
+  _pportOpen(false);
+}
+
+function openPendingDiscussionOutbox() {
+  _pportOpen(true);
+}
+
+function _pportOpen(outboxOnly) {
   const overlay = document.getElementById("playerPortalOverlay");
-  if (!overlay) return;
+  const body = document.getElementById("playerPortalBody");
+  if (!overlay || !body) return;
+  _pportOutboxOnly = outboxOnly;
+  const title = outboxOnly ? "Outbox" : "My Questions";
+  overlay.querySelector(".pport-title").textContent = title;
+  overlay.querySelector(".pport-panel").setAttribute("aria-label", title);
+  overlay.querySelector(".pport-filter-bar").classList.toggle("hidden", outboxOnly);
+  document.getElementById("pportSummary").replaceChildren();
+  body.innerHTML = `<section id="pportOutbox" class="disc-outbox" aria-label="Outbox" hidden></section>
+    <div id="pportQuestions"></div>`;
   _pportState = "";
   _syncPlayerPortalFilterButtons();
   overlay.hidden = false;
@@ -36,7 +54,8 @@ function openPlayerPortal() {
   }
   _pportOffset = 0;
   _pportQuestions = [];
-  _loadPlayerPortal();
+  _pportRefreshOutgoing();
+  if (!outboxOnly) _loadPlayerPortal();
 }
 
 function closePlayerPortal() {
@@ -44,6 +63,9 @@ function closePlayerPortal() {
   if (!overlay) return;
   _pportRequest?.abort();
   _pportRequest = null;
+  _pportQuestions = [];
+  document.getElementById("playerPortalBody")?.replaceChildren();
+  document.getElementById("pportSummary")?.replaceChildren();
   if (typeof closeLayer === "function") {
     closeLayer(overlay);
   }
@@ -75,7 +97,7 @@ function ppFilter(state) {
 
 async function _loadPlayerPortal(append = false) {
   if (append && _pportRequest) return;
-  const body = document.getElementById("playerPortalBody");
+  const body = document.getElementById("pportQuestions");
   if (!body) return;
 
   _pportRequest?.abort();
@@ -136,7 +158,7 @@ function loadMorePlayerPortal() {
 }
 
 function _renderPlayerPortal(summary, append, renderedQuestions = _pportQuestions) {
-  const body = document.getElementById("playerPortalBody");
+  const body = document.getElementById("pportQuestions");
   if (!body) return;
 
   // Update summary badges
@@ -192,8 +214,7 @@ function _renderQuestion(q) {
     : "";
   const date = new Date(q.createdAt * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-  // Try to find play display name from client-side plays array
-  const playLabel = _resolvePlayLabel(q.playId);
+  const playLabel = _resolvePlayLabel(q.playId, q.playLabel);
 
   const replyHtml = !visible ? "" : q.coachReply
     ? `<div class="pport-reply">
@@ -217,20 +238,16 @@ function _renderQuestion(q) {
   </li>`;
 }
 
-function _resolvePlayLabel(playId) {
-  if (!playId) return "Unknown play";
-  // Try to match against client-side plays[] global (loaded plays array)
-  if (typeof plays !== "undefined" && Array.isArray(plays) && plays.length) {
-    // playId in the thread table is typically set to something the client uses to identify a play
-    // Try matching by index or by a computed slug
-    const idx = parseInt(playId, 10);
-    if (!isNaN(idx) && plays[idx]) {
-      const p = plays[idx];
-      return [p.formation, p.play].filter(Boolean).join(" ") || playId;
-    }
-  }
-  // Fallback: humanize the slug
-  return String(playId).replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+function _resolvePlayLabel(playId, savedLabel = "") {
+  const match = (play) => typeof _discussionPlayMatchesId === "function" && _discussionPlayMatchesId(play, playId);
+  const play = (typeof plays !== "undefined" && Array.isArray(plays) && plays.find(match)) ||
+    (typeof script !== "undefined" && Array.isArray(script) && script.find(match));
+  const localLabel = play && [play.formation, play.play].filter(Boolean).join(" ");
+  if (localLabel || savedLabel) return localLabel || savedLabel;
+  let decoded = String(playId || "");
+  try { decoded = decodeURIComponent(decoded); } catch (_) { /* Keep the original identifier. */ }
+  const [, formation, ...name] = decoded.split("::");
+  return [formation, name.join("::")].filter(Boolean).join(" ") || "Play discussion";
 }
 
 // ── Open play discussion ──────────────────────────────────────────────────────
@@ -256,3 +273,182 @@ function pportOpenDiscussion(arg) {
     openPlayPresentation(playId);
   }
 }
+
+const _pportOutboxReads = new WeakMap();
+
+function _pportOutgoingStatus(job) {
+  if (!job.teamId) return "Review before sending";
+  if (job.state === "sent") {
+    return ["pending", "pending_review"].includes(job.moderationStatus) ? "Awaiting review" : "Sent";
+  }
+  if (job.state === "failed") return "Couldn’t send";
+  if (job.state === "waiting-sign-in") return "Sign in to send";
+  if (Number(job.leaseUntil) > Date.now()) return "Sending…";
+  return "Waiting to send";
+}
+
+function _pportOutgoingCard(job) {
+  const id = escapeHtml(job.id);
+  const status = _pportOutgoingStatus(job);
+  const sent = job.state === "sent";
+  const sending = status === "Sending…";
+  const play = escapeHtml(_resolvePlayLabel(job.playId, job.playSig));
+  const kind = job.parentPostId ? "Reply" : job.postType === "question" ? "Question" : "Message";
+  const pill = job.state === "failed" ? "pport-state-open" : sent ? "pport-state-resolved" : "pport-state-answered";
+  const link = escapeHtml(`${encodeURIComponent(job.playId || "")}::${encodeURIComponent(job.sentPostId || "")}`);
+  const controls = sent
+    ? job.moderationStatus === "approved"
+      ? `<button class="btn btn-sm pport-view-btn" data-action="pportOpenDiscussion" data-arg="${link}">View Discussion</button>`
+      : ""
+    : sending ? "" : `
+      <button class="btn btn-sm" data-action="pportRetryOutgoing" data-arg="${id}">${job.teamId ? "Retry" : "Review &amp; send"}</button>
+      ${job.editable && job.teamId ? `<button class="btn btn-sm" data-action="pportEditOutgoing" data-arg="${id}">Edit</button>` : ""}
+      <button class="btn btn-sm" data-action="pportDiscardOutgoing" data-arg="${id}">Discard</button>`;
+  const date = new Date(job.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return `<li class="pport-item" data-outgoing-id="${id}">
+    <div class="pport-item-head">
+      <span class="pport-play-label">${play} · ${kind}</span>
+      <span class="pport-state-badge ${pill}">${status}</span>
+    </div>
+    ${sent ? `<p class="pport-date">Sent ${escapeHtml(date)}</p>` : `
+      <p class="disc-outbox-message">${escapeHtml(job.body)}</p>
+      ${job.attachment ? '<p class="pport-date">Includes attachment</p>' : ""}
+      ${job.lastError && job.state === "failed" ? `<p class="pport-date">${escapeHtml(job.lastError)}</p>` : ""}`}
+    ${controls ? `<div class="disc-outbox-controls">${controls}</div>` : ""}
+  </li>`;
+}
+
+async function _pportFillOutgoing(region, { playId, standalone = false } = {}) {
+  if (!region || !window.discussionOutbox) return;
+  const request = Symbol();
+  const user = getCurrentAuthUser();
+  _pportOutboxReads.set(region, request);
+  const current = () => region.isConnected && user === getCurrentAuthUser() &&
+    _pportOutboxReads.get(region) === request && !region.querySelector("[data-outgoing-edit]");
+  try {
+    const jobs = (await window.discussionOutbox.list()).filter((job) => !playId || job.playId === playId);
+    if (!current()) return;
+    const waiting = jobs.filter((job) => job.state !== "sent");
+    const sent = playId ? [] : jobs.filter((job) => job.state === "sent");
+    if (!waiting.length && !sent.length && !standalone) {
+      region.hidden = true;
+      region.replaceChildren();
+      return;
+    }
+    const recentWasOpen = region.querySelector("details")?.open;
+    region.hidden = false;
+    region.innerHTML = `${standalone ? "" : "<h3>Outbox</h3>"}
+      ${waiting.length ? `<ul class="pport-list">${waiting.map(_pportOutgoingCard).join("")}</ul>` : ""}
+      ${sent.length ? `<details class="disc-outbox-recent"${recentWasOpen ? " open" : ""}>
+        <summary>Recently sent (${sent.length})</summary>
+        <ul class="pport-list">${sent.map(_pportOutgoingCard).join("")}</ul>
+      </details>` : ""}
+      ${standalone && !waiting.length && !sent.length ? '<p class="pport-empty">Your Outbox is empty.</p>' : ""}`;
+  } catch (_) {
+    if (!current() || !standalone) return;
+    region.hidden = false;
+    region.textContent = "Could not open the Outbox on this device.";
+  }
+}
+
+function _pportRefreshOutgoing() {
+  return _pportFillOutgoing(document.getElementById("pportOutbox"), { standalone: _pportOutboxOnly });
+}
+
+function _pportNotifyOutgoingUpdate() {
+  document.dispatchEvent(new CustomEvent("discussion-outbox-changed"));
+}
+
+async function pportRetryOutgoing(id) {
+  const user = getCurrentAuthUser();
+  try {
+    const job = (await window.discussionOutbox.list()).find((entry) => entry.id === id);
+    if (!job || user !== getCurrentAuthUser()) return;
+    if (!job.teamId) {
+      const agreed = await showConfirm("Send this previously saved message to your current team?", {
+        confirmText: "Send to current team",
+        cancelText: "Cancel",
+      });
+      if (!agreed || user !== getCurrentAuthUser()) return;
+    }
+    const outcome = await window.discussionOutbox.retry(id, { adoptLegacy: !job.teamId });
+    if (user !== getCurrentAuthUser()) return;
+    if (outcome.queued && navigator.onLine === false) showToast("The message will send when you’re back online.", { type: "info" });
+  } catch (err) {
+    if (user === getCurrentAuthUser()) showToast(err.message, { type: "error" });
+  }
+}
+
+function pportEditOutgoing(id, button) {
+  const card = button?.closest("[data-outgoing-id]");
+  if (!card) return;
+  card.querySelector(".disc-outbox-controls").hidden = true;
+  const controls = document.createElement("div");
+  controls.dataset.outgoingEdit = "";
+  controls.innerHTML = `<label class="disc-outbox-label">Edit message
+    <textarea maxlength="2000" class="disc-textarea" rows="4"></textarea>
+  </label><div class="disc-outbox-controls">
+    <button class="btn btn-sm btn-primary" data-action="pportSaveOutgoing" data-arg="${escapeHtml(id)}">Save &amp; retry</button>
+    <button class="btn btn-sm" data-action="pportCancelOutgoingEdit" data-arg="${escapeHtml(id)}">Cancel</button>
+  </div>`;
+  const text = controls.querySelector("textarea");
+  text.value = card.querySelector(".disc-outbox-message").textContent;
+  card.append(controls);
+  text.focus();
+}
+
+async function pportSaveOutgoing(id, button) {
+  const editor = button?.closest("[data-outgoing-edit]");
+  const textarea = editor?.querySelector("textarea");
+  if (!textarea || button.disabled) return;
+  const user = getCurrentAuthUser();
+  button.disabled = true;
+  textarea.readOnly = true;
+  try {
+    await window.discussionOutbox.edit(id, textarea.value);
+    editor.remove();
+    _pportNotifyOutgoingUpdate();
+  } catch (err) {
+    if (user === getCurrentAuthUser()) showToast(err.message, { type: "error" });
+    button.disabled = false;
+    textarea.readOnly = false;
+  }
+}
+
+function pportCancelOutgoingEdit(_id, button) {
+  const editor = button?.closest("[data-outgoing-edit]");
+  if (!editor || editor.querySelector("textarea")?.readOnly) return;
+  const original = editor.closest("[data-outgoing-id]")?.querySelector(".disc-outbox-controls");
+  editor.remove();
+  if (original) {
+    original.hidden = false;
+    original.querySelector("[data-action='pportEditOutgoing']")?.focus();
+  }
+}
+
+async function pportDiscardOutgoing(id) {
+  const user = getCurrentAuthUser();
+  const confirmed = await showConfirm("Discard this saved message?", {
+    danger: true,
+    confirmText: "Discard",
+    cancelText: "Keep message",
+  });
+  if (!confirmed || user !== getCurrentAuthUser()) return;
+  try {
+    const discarded = await window.discussionOutbox.discard(id);
+    if (!discarded && user === getCurrentAuthUser()) {
+      showToast("This message changed. Check its status in the Outbox.", { type: "info" });
+    }
+  } catch (err) {
+    if (user === getCurrentAuthUser()) showToast(err.message, { type: "error" });
+  }
+}
+
+document.addEventListener("discussion-outbox-changed", _pportRefreshOutgoing);
+document.addEventListener("discussion-outbox-delivered", (event) => {
+  if (!_pportOutboxOnly && document.getElementById("pportQuestions") &&
+      event.detail?.job?.postType === "question") retryPlayerPortal();
+});
+window.addEventListener("bc-auth-context-changed", () => {
+  if (!document.getElementById("playerPortalOverlay")?.hidden) closePlayerPortal();
+});

@@ -48,6 +48,7 @@ function authUser(role) {
   return {
     username: role,
     role,
+    teamId: "team-e2e",
     label: role.charAt(0).toUpperCase() + role.slice(1),
   };
 }

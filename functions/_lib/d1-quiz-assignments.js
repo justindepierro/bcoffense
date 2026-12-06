@@ -19,6 +19,10 @@ function cleanText(value, max = 500) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 }
 
+function cleanInstructions(value) {
+  return typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim().slice(0, 800) : "";
+}
+
 function cleanInt(value, min = 0, max = 100) {
   const number = Math.round(Number(value));
   return Number.isFinite(number) ? Math.max(min, Math.min(max, number)) : min;
@@ -26,8 +30,10 @@ function cleanInt(value, min = 0, max = 100) {
 
 function cleanUnix(value) {
   if (!value) return null;
-  const parsed = typeof value === "number" ? value : Date.parse(String(value));
-  if (!Number.isFinite(parsed)) return null;
+  const text = typeof value === "string" ? value.trim() : "";
+  const parsed = typeof value === "number" ? value
+    : /(?:Z|[+-]\d{2}:\d{2})$/i.test(text) ? Date.parse(text) : NaN;
+  if (!Number.isFinite(parsed) || parsed <= 0) throw new Error("Choose a valid due date with a time zone.");
   return Math.floor(parsed > 100000000000 ? parsed / 1000 : parsed);
 }
 
@@ -65,10 +71,10 @@ async function sha256Hex(value) {
 }
 
 function publishedAssignmentInput(teamId, session, input, id, now) {
-  return {
+  const assignment = {
     id, teamId,
     title: cleanText(input.title, 120),
-    instructions: cleanText(input.instructions, 800),
+    instructions: cleanInstructions(input.instructions),
     items: safeItems(input.items),
     questionTypes: safeQuestionTypes(input.questionTypes),
     customQuestions: safeCustomQuestions(input.customQuestions),
@@ -81,6 +87,18 @@ function publishedAssignmentInput(teamId, session, input, id, now) {
     createdBy: session?.d1UserId || null,
     now,
   };
+  return { ...assignment, ...quizHomeworkVerification(assignment) };
+}
+
+export function previewQuizAssignment(input) {
+  const { verificationMode, questionCount } = publishedAssignmentInput("", null, input, "", 0);
+  return { verificationMode, questionCount };
+}
+
+function requireExpectedVerification(input, assignment) {
+  if (input.expectedVerificationMode && input.expectedVerificationMode !== assignment.verificationMode) {
+    throw new Error("The homework scoring mode changed. Review the preview before sending.");
+  }
 }
 
 async function initialDispatchFor(assignment, requestedRecipientIds) {
@@ -169,8 +187,11 @@ function safeQuestionTypes(value) {
 function safeCustomQuestions(value) {
   return (Array.isArray(value) ? value : []).slice(0, 20).map((question) => {
     const prompt = cleanText(question?.prompt, 320);
-    const options = (Array.isArray(question?.options) ? question.options : []).map((option) => cleanText(option, 180)).filter(Boolean).slice(0, 4);
-    const correctIndex = cleanInt(question?.correctIndex, 0, Math.max(0, options.length - 1));
+    const slots = (Array.isArray(question?.options) ? question.options : []).slice(0, 4).map((option) => cleanText(option, 180));
+    const chosenSlot = cleanInt(question?.correctIndex, 0, 3);
+    if (!slots[chosenSlot]) return null;
+    const options = slots.filter(Boolean);
+    const correctIndex = slots.slice(0, chosenSlot).filter(Boolean).length;
     if (!prompt || options.length < 2 || !options[correctIndex]) return null;
     return { prompt, options, correctIndex };
   }).filter(Boolean);
@@ -195,9 +216,116 @@ function parseJsonList(value, fallback = []) {
   try { const parsed = JSON.parse(value || "[]"); return Array.isArray(parsed) ? parsed : fallback; } catch (_) { return fallback; }
 }
 
+const VERIFIED_HOMEWORK_TYPES = new Set(["call", "responsibility", "play_from_rule"]);
+
+function homeworkChoices(correct, pool) {
+  const key = correct.toLowerCase();
+  const different = new Map();
+  for (const value of pool) {
+    const label = value.toLowerCase();
+    if (value && label !== key && !different.has(label)) different.set(label, value);
+  }
+  return different.size ? [correct, ...different.values()] : [];
+}
+
+function homeworkAutomaticQuestion(item, type, assignment, items) {
+  const call = cleanText(item.play.play || item.play.oneWord, 240);
+  const label = (entry) => cleanText(entry.play.play || entry.play.oneWord, 240);
+  const position = assignment.positionKey;
+  const ruleFor = (entry) => /^resp[A-Z][A-Za-z0-9]*$/.test(position) ? cleanText(entry.play[position], 240) : "";
+  const rule = ruleFor(item);
+  if (!call) return null;
+  const formation = cleanText(item.play.formation, 240);
+  const personnel = cleanText(item.play.personnel, 120);
+  const motion = cleanText(item.play.motion, 240);
+  const period = cleanText(item.period, 160);
+  const prompt = { kind: type, formation, personnel, motion, period };
+  if (type === "responsibility") {
+    if (!rule) return null;
+    const options = homeworkChoices(rule, items.map(ruleFor));
+    const ambiguous = items.some((other) => label(other) === call &&
+      cleanText(other.play.formation, 240) === formation && ruleFor(other) && ruleFor(other) !== rule);
+    if (!options.length || ambiguous) return null;
+    return { prompt: { ...prompt, text: `What is the ${position.slice(4)} assignment on ${call}?` }, options, correctIndex: 0 };
+  }
+  if (type === "play_from_rule") {
+    if (!rule || items.some((other) => ruleFor(other).toLowerCase() === rule.toLowerCase() && label(other).toLowerCase() !== call.toLowerCase())) return null;
+    const options = homeworkChoices(call, items.map(label));
+    return options.length ? { prompt: { kind: type, text: `Which call uses this ${position.slice(4)} assignment? ${rule}` }, options, correctIndex: 0 } : null;
+  }
+  const options = homeworkChoices(call, items.map(label));
+  if (!options.length) return null;
+  const cuesFor = (entry) => [entry.play.personnel, entry.play.formation, entry.play.motion, entry.period, entry.play.protection, entry.play.type]
+    .map((cue) => cleanText(cue, 160).toLowerCase()).join("\u001f");
+  const cues = cuesFor(item);
+  if (items.some((other) => cuesFor(other) === cues && label(other).toLowerCase() !== call.toLowerCase())) return null;
+  const details = [cleanText(item.play.protection, 100), cleanText(item.play.type, 80)].filter(Boolean);
+  return {
+    prompt: { ...prompt, text: details.length ? `What is the call? ${details.join(" · ")}` : "What is the call?" },
+    options,
+    correctIndex: 0,
+  };
+}
+
+/** The same question blueprint determines availability and owns the score key. */
+export function quizHomeworkQuestionBlueprint(assignment) {
+  const items = assignment.items;
+  const types = items.length ? assignment.questionTypes : [];
+  if (types.some((type) => !VERIFIED_HOMEWORK_TYPES.has(type))) return null;
+  const custom = assignment.customQuestions.map(({ prompt, options, correctIndex }) => ({
+    prompt: { kind: "coach-question", text: prompt },
+    options,
+    correctIndex,
+  }));
+  if (custom.some(({ options }) => new Set(options.map((option) => option.toLowerCase())).size !== options.length)) return null;
+  const automatic = [];
+  const coverage = new Set();
+  for (const [index, item] of items.entries()) {
+    if (!types.length) break;
+    const orderedTypes = [...types.slice(index % types.length), ...types.slice(0, index % types.length)];
+    for (const type of orderedTypes) {
+      const question = homeworkAutomaticQuestion(item, type, assignment, items);
+      if (!question) continue;
+      automatic.push(question);
+      coverage.add(type);
+      break;
+    }
+  }
+  if (coverage.size !== types.length) return null;
+  const questions = [...automatic, ...custom];
+  return questions.length ? questions : null;
+}
+
+function quizHomeworkVerification(assignment, allowVerified = true) {
+  const questions = allowVerified && quizHomeworkQuestionBlueprint(assignment);
+  return {
+    verificationMode: questions ? "verified" : "practice",
+    questionCount: questions?.length || assignment.items.length + assignment.customQuestions.length,
+  };
+}
+
+function mapRecipient(row = {}) {
+  if (!row.user_id) return null;
+  return {
+    userId: row.user_id,
+    name: row.display_name || "Player",
+    assignedAt: Number(row.assigned_at || 0),
+    startedAt: row.started_at ? Number(row.started_at) : null,
+    completedAt: row.verified_completed_at ? Number(row.verified_completed_at) : null,
+    bestPercent: Number(row.verified_best_percent || 0),
+    attemptsCount: Number(row.verified_attempts_count || 0),
+    practiceRecordedAt: row.practice_recorded_at ? Number(row.practice_recorded_at) : null,
+    lastRemindedAt: row.last_reminded_at ? Number(row.last_reminded_at) : null,
+    notificationCount: Number(row.notification_count || 0),
+  };
+}
+
+const PRACTICE_RECEIPT = `(SELECT MAX(e.created_at) FROM quiz_assignment_delivery_events e
+  WHERE e.assignment_id = r.assignment_id AND e.user_id = r.user_id AND e.event_type = 'attempted') AS practice_recorded_at`;
+
 function mapAssignment(row, recipient = {}) {
   const dueAt = row.due_at ? Number(row.due_at) : null;
-  return {
+  const assignment = {
     id: row.id,
     title: row.title,
     instructions: row.instructions || "",
@@ -212,21 +340,11 @@ function mapAssignment(row, recipient = {}) {
     dueAt,
     status: row.status,
     createdAt: Number(row.created_at || 0),
-    recipient: recipient.user_id ? {
-      userId: recipient.user_id,
-      name: recipient.display_name || "Player",
-      assignedAt: Number(recipient.assigned_at || 0),
-      startedAt: recipient.started_at ? Number(recipient.started_at) : null,
-      // Historic client-reported attempt data was never verified server-side.
-      // Until authoritative quiz sessions exist, it must not appear as an
-      // assignment score or completion state to either players or staff.
-      completedAt: null,
-      bestPercent: 0,
-      verificationState: "authoritative-session-required",
-      attemptsCount: 0,
-      lastRemindedAt: recipient.last_reminded_at ? Number(recipient.last_reminded_at) : null,
-      notificationCount: Number(recipient.notification_count || 0),
-    } : null,
+    recipient: mapRecipient(recipient),
+  };
+  return {
+    ...assignment,
+    ...quizHomeworkVerification(assignment, row.status === "draft" || row.verification_mode === "verified"),
   };
 }
 
@@ -261,14 +379,14 @@ export async function getCoachQuizAssignments(db, teamId) {
   if (!ids.length) return [];
   const placeholders = ids.map(() => "?").join(",");
   const recipients = await db.prepare(
-    `SELECT r.*, u.display_name FROM quiz_assignment_recipients r
+    `SELECT r.*, u.display_name, ${PRACTICE_RECEIPT} FROM quiz_assignment_recipients r
      JOIN users u ON u.id = r.user_id
      WHERE r.assignment_id IN (${placeholders}) ORDER BY u.display_name COLLATE NOCASE`,
   ).bind(...ids).all();
   const byAssignment = new Map();
   for (const recipient of recipients.results || []) {
     const list = byAssignment.get(recipient.assignment_id) || [];
-    list.push(mapAssignment({ items_json: "[]" }, recipient).recipient);
+    list.push(mapRecipient(recipient));
     byAssignment.set(recipient.assignment_id, list);
   }
   return (assignments.results || []).map((row) => ({ ...mapAssignment(row), recipients: byAssignment.get(row.id) || [] }));
@@ -276,14 +394,31 @@ export async function getCoachQuizAssignments(db, teamId) {
 
 export async function getPlayerQuizAssignments(db, teamId, userId) {
   const result = await db.prepare(
-    `SELECT a.*, r.user_id, r.assigned_at, r.started_at, r.completed_at, r.best_percent, r.attempts_count, u.display_name
+    `SELECT a.*, r.*, u.display_name, ${PRACTICE_RECEIPT}
      FROM quiz_assignment_recipients r
      JOIN quiz_assignments a ON a.id = r.assignment_id
      JOIN users u ON u.id = r.user_id
      WHERE r.user_id = ? AND a.team_id = ? AND a.status = 'published'
+       AND u.team_id = a.team_id AND u.role = 'player' AND u.status = 'active'
      ORDER BY a.due_at ASC, a.created_at DESC LIMIT 100`,
   ).bind(userId, teamId).all();
-  return (result.results || []).map((row) => mapAssignment(row, row));
+  return (result.results || []).map((row) => {
+    const { items, customQuestions, ...assignment } = mapAssignment(row, row);
+    if (row.verification_mode === "verified") return assignment;
+    return { ...assignment, requiredScore: 0, items, customQuestions };
+  });
+}
+
+export async function getAuthoritativeHomeworkAssignment(db, teamId, userId, assignmentId) {
+  const row = await db.prepare(
+    `SELECT a.* FROM quiz_assignments a
+      JOIN quiz_assignment_recipients r ON r.assignment_id = a.id
+      JOIN users u ON u.id = r.user_id
+      WHERE a.id = ? AND a.team_id = ? AND r.user_id = ? AND a.status = 'published'
+        AND a.verification_mode = 'verified' AND u.team_id = a.team_id
+        AND u.role = 'player' AND u.status = 'active' LIMIT 1`,
+  ).bind(assignmentId, teamId, userId).first();
+  return row ? mapAssignment(row) : null;
 }
 
 export async function getQuizAssignmentForStaff(db, teamId, assignmentId) {
@@ -294,11 +429,11 @@ export async function getQuizAssignmentForStaff(db, teamId, assignmentId) {
   ).bind(id, teamId).first();
   if (!row) throw new Error("Homework assignment is unavailable.");
   const recipients = await db.prepare(
-    `SELECT r.*, u.display_name FROM quiz_assignment_recipients r
+    `SELECT r.*, u.display_name, ${PRACTICE_RECEIPT} FROM quiz_assignment_recipients r
      JOIN users u ON u.id = r.user_id
      WHERE r.assignment_id = ? ORDER BY u.display_name COLLATE NOCASE`,
   ).bind(id).all();
-  return { ...mapAssignment(row), recipients: (recipients.results || []).map((recipient) => mapAssignment({ items_json: "[]" }, recipient).recipient) };
+  return { ...mapAssignment(row), recipients: (recipients.results || []).map(mapRecipient) };
 }
 
 /**
@@ -392,9 +527,12 @@ export async function markQuizAssignmentInitialDispatchPersisted(db, teamId, ass
   return Number(result?.meta?.changes || result?.changes || 0) === 1;
 }
 
-function homeworkDispatchBody(assignment) {
-  const questionCount = Number(assignment?.items?.length || 0) + Number(assignment?.customQuestions?.length || 0);
-  return `${questionCount} question${questionCount === 1 ? "" : "s"}${assignment?.dueAt ? " · check the due date" : ""}`;
+export function quizAssignmentNotificationBody(assignment) {
+  const questionCount = assignment.questionCount;
+  const detail = assignment.verificationMode === "verified"
+    ? `${questionCount} verified question${questionCount === 1 ? "" : "s"}`
+    : "Practice quiz";
+  return `${detail}${assignment.dueAt ? " · check the due date" : ""}`;
 }
 
 /**
@@ -421,7 +559,7 @@ export async function reconcileQuizAssignmentInitialDispatch(db, teamId, assignm
     notification: {
       type: "quiz_homework",
       title: `Homework: ${assignment.title}`,
-      body: homeworkDispatchBody(assignment),
+      body: quizAssignmentNotificationBody(assignment),
       deepLink: `quiz-assignment:${assignment.id}`,
       tag: `quiz-homework-${assignment.id}`,
     },
@@ -474,11 +612,12 @@ export async function markQuizAssignmentOpened(db, teamId, userId, assignmentId)
   const id = cleanText(assignmentId, 128);
   if (!id) throw new Error("Homework assignment is missing its identity.");
   const assignment = await db.prepare(
-    `SELECT a.id FROM quiz_assignments a
+    `SELECT a.* FROM quiz_assignments a
      JOIN quiz_assignment_recipients r ON r.assignment_id = a.id
      WHERE a.id = ? AND a.team_id = ? AND a.status = 'published' AND r.user_id = ? LIMIT 1`,
   ).bind(id, teamId, userId).first();
   if (!assignment) throw new Error("This homework assignment is unavailable.");
+  if (assignment.verification_mode === "verified") throw new Error("Open this homework through the verified quiz.");
   const now = nowUnix();
   await db.batch([
     db.prepare(
@@ -510,16 +649,17 @@ export async function createQuizAssignment(db, teamId, session, input = {}, opti
   const id = requestedId || crypto.randomUUID();
   const now = nowUnix();
   const assignment = publishedAssignmentInput(teamId, session, input, id, now);
+  requireExpectedVerification(input, assignment);
   if (!assignment.title) throw new Error("Give the homework a title.");
   if (!assignment.items.length && !assignment.customQuestions.length) throw new Error("Add a play or a complete custom question.");
   if (!assignment.questionTypes.length && !assignment.customQuestions.length) throw new Error("Choose a question type or add a complete custom question.");
   const initialDispatch = await initialDispatchFor(assignment, requestedRecipientIds);
   const statements = [db.prepare(
-    `INSERT INTO quiz_assignments (id, team_id, title, instructions, items_json, question_types_json, custom_questions_json, source_kind, source_id, quiz_mode, position_key, required_score, due_at, status, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?)`,
+    `INSERT INTO quiz_assignments (id, team_id, title, instructions, items_json, question_types_json, custom_questions_json, source_kind, source_id, quiz_mode, position_key, required_score, due_at, status, created_by, created_at, updated_at, verification_mode)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?, ?)`,
   ).bind(id, teamId, assignment.title, assignment.instructions || null, JSON.stringify(assignment.items), JSON.stringify(assignment.questionTypes), JSON.stringify(assignment.customQuestions),
     assignment.sourceKind, assignment.sourceId, assignment.quizMode,
-    assignment.positionKey || null, assignment.requiredScore, assignment.dueAt, assignment.createdBy, now, now)];
+    assignment.positionKey || null, assignment.requiredScore, assignment.dueAt, assignment.createdBy, now, now, assignment.verificationMode)];
   for (const userId of recipients) {
     statements.push(db.prepare(
       `INSERT INTO quiz_assignment_recipients (assignment_id, user_id, assigned_by, assigned_at)
@@ -551,7 +691,7 @@ function draftAssignmentInput(teamId, session, input, id, now) {
   return {
     id, teamId,
     title: cleanText(input.title, 120) || "Untitled homework",
-    instructions: cleanText(input.instructions, 800),
+    instructions: cleanInstructions(input.instructions),
     items: safeItems(input.items),
     questionTypes: safeQuestionTypes(input.questionTypes),
     customQuestions: safeDraftCustomQuestions(input.customQuestions),
@@ -600,7 +740,7 @@ export async function publishQuizAssignment(db, teamId, session, input = {}) {
   const draftId = cleanText(input.assignmentId, 128);
   if (!draftId) return createQuizAssignment(db, teamId, session, input);
   const existing = await db.prepare(
-    `SELECT id, status FROM quiz_assignments WHERE id = ? AND team_id = ? LIMIT 1`,
+    `SELECT id, status, verification_mode FROM quiz_assignments WHERE id = ? AND team_id = ? LIMIT 1`,
   ).bind(draftId, teamId).first();
   if (!existing) return createQuizAssignment(db, teamId, session, input, { assignmentId: draftId });
   if (!["draft", "published"].includes(existing.status)) throw new Error("Homework draft is unavailable.");
@@ -608,6 +748,8 @@ export async function publishQuizAssignment(db, teamId, session, input = {}) {
   const requestedRecipientIds = cleanRecipientIds(input.recipientIds);
   const now = nowUnix();
   const assignment = publishedAssignmentInput(teamId, session, input, draftId, now);
+  if (existing.status === "published") assignment.verificationMode = existing.verification_mode || "practice";
+  requireExpectedVerification(input, assignment);
   if (!assignment.title) throw new Error("Give the homework a title.");
   if (!assignment.items.length && !assignment.customQuestions.length) throw new Error("Add a play or a complete custom question.");
   if (!assignment.questionTypes.length && !assignment.customQuestions.length) throw new Error("Choose a question type or add a complete custom question.");
@@ -642,11 +784,11 @@ export async function publishQuizAssignment(db, teamId, session, input = {}) {
   if (!recipients.length) throw new Error("Choose at least one player.");
   const statements = [db.prepare(
     `UPDATE quiz_assignments SET title = ?, instructions = ?, items_json = ?, question_types_json = ?, custom_questions_json = ?,
-      source_kind = ?, source_id = ?, quiz_mode = ?, position_key = ?, required_score = ?, due_at = ?, status = 'published', updated_at = ?
+      source_kind = ?, source_id = ?, quiz_mode = ?, position_key = ?, required_score = ?, due_at = ?, status = 'published', updated_at = ?, verification_mode = ?
      WHERE id = ? AND team_id = ? AND status = 'draft'`,
   ).bind(assignment.title, assignment.instructions || null, JSON.stringify(assignment.items), JSON.stringify(assignment.questionTypes), JSON.stringify(assignment.customQuestions),
     assignment.sourceKind, assignment.sourceId,
-    assignment.quizMode, assignment.positionKey || null, assignment.requiredScore, assignment.dueAt, now, draftId, teamId),
+    assignment.quizMode, assignment.positionKey || null, assignment.requiredScore, assignment.dueAt, now, assignment.verificationMode, draftId, teamId),
   db.prepare(`DELETE FROM quiz_assignment_recipients WHERE assignment_id = ?`).bind(draftId)];
   recipients.forEach((userId) => statements.push(db.prepare(
     `INSERT INTO quiz_assignment_recipients (assignment_id, user_id, assigned_by, assigned_at) VALUES (?, ?, ?, ?)`,
@@ -669,11 +811,12 @@ export async function recordLegacyQuizAssignmentPractice(db, teamId, userId, inp
   const assignmentId = cleanText(input.assignmentId, 128);
   if (!assignmentId) throw new Error("Homework assignment is missing its identity.");
   const assignment = await db.prepare(
-    `SELECT a.id, a.required_score FROM quiz_assignments a
+    `SELECT a.* FROM quiz_assignments a
      JOIN quiz_assignment_recipients r ON r.assignment_id = a.id
      WHERE a.id = ? AND a.team_id = ? AND a.status = 'published' AND r.user_id = ? LIMIT 1`,
   ).bind(assignmentId, teamId, userId).first();
   if (!assignment) throw new Error("This homework assignment is unavailable.");
+  if (assignment.verification_mode === "verified") throw new Error("Submit this homework through the verified quiz.");
   const now = nowUnix();
   await db.batch([
     db.prepare(
@@ -695,7 +838,7 @@ export async function recordLegacyQuizAssignmentPractice(db, teamId, userId, inp
     practiceOnly: true,
     verified: false,
     completed: false,
-    requiredScore: Number(assignment.required_score || 0),
+    practiceRecordedAt: now,
   };
 }
 

@@ -8,15 +8,27 @@
  */
 
 import { readCanonicalPlayerRelease } from "./player-release.js";
+import { getAuthoritativeHomeworkAssignment, quizHomeworkQuestionBlueprint } from "./d1-quiz-assignments.js";
 
 export const MAX_AUTHORITATIVE_QUIZ_PAYLOAD_BYTES = 8 * 1024;
 export const AUTHORITATIVE_QUIZ_SESSION_TTL_SECONDS = 20 * 60;
 export const AUTHORITATIVE_QUIZ_MAX_QUESTIONS = 10;
+const HOMEWORK_MAX_QUESTIONS = 80;
 
 const MAX_CHOICES_PER_QUESTION = 4;
 const POINTS_PER_CORRECT_ANSWER = 10;
 const OPAQUE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+
+const HOMEWORK_SESSION_ACCESS = `(s.source_type != 'assignment' OR EXISTS (
+  SELECT 1 FROM quiz_assignment_recipients r
+    JOIN quiz_assignments a ON a.id = r.assignment_id
+    JOIN users u ON u.id = r.user_id
+    WHERE a.id = s.source_id AND a.team_id = s.team_id
+      AND a.status = 'published' AND a.verification_mode = 'verified'
+      AND r.user_id = s.user_id AND u.team_id = s.team_id
+      AND u.role = 'player' AND u.status = 'active'
+))`;
 
 export class AuthoritativeQuizError extends Error {
   constructor(message, status = 400, code = "invalid_request") {
@@ -61,7 +73,7 @@ function requiredSourceId(value) {
 function requiredOrdinal(value) {
   // Ordinals are public, one-based question numbers. The D1 snapshot stores
   // zero-based ordinals only to make its composite key compact and ordered.
-  if (!Number.isSafeInteger(value) || value < 1 || value > AUTHORITATIVE_QUIZ_MAX_QUESTIONS) {
+  if (!Number.isSafeInteger(value) || value < 1 || value > HOMEWORK_MAX_QUESTIONS) {
     throw new AuthoritativeQuizError("ordinal must identify a quiz question.", 400);
   }
   return value;
@@ -177,8 +189,8 @@ export function validateAuthoritativeQuizStartInput(input) {
   if (!isPlainObject(input)) throw new AuthoritativeQuizError("Quiz request must be an object.", 400);
   assertOnlyKeys(input, new Set(["sourceType", "sourceId", "idempotencyKey"]));
   const sourceType = requiredText(input.sourceType, "sourceType", 24).toLowerCase();
-  if (sourceType !== "script" && sourceType !== "gameplan") {
-    throw new AuthoritativeQuizError("sourceType must be script or gameplan.", 400);
+  if (!["script", "gameplan", "assignment"].includes(sourceType)) {
+    throw new AuthoritativeQuizError("sourceType must be script, gameplan, or assignment.", 400);
   }
   return {
     sourceType,
@@ -294,6 +306,33 @@ function createQuestionSnapshots(candidates) {
         correctChoiceId: correct.id,
       };
     });
+}
+
+async function homeworkSource(db, teamId, userId, assignmentId) {
+  const assignment = await getAuthoritativeHomeworkAssignment(db, teamId, userId, assignmentId);
+  if (!assignment) throw new AuthoritativeQuizError("This homework is unavailable.", 404, "homework_unavailable");
+  const blueprint = quizHomeworkQuestionBlueprint(assignment);
+  if (!blueprint) throw new AuthoritativeQuizError("This homework cannot be scored right now.", 409, "homework_unscorable");
+  const questions = blueprint.map(({ prompt, options, correctIndex }, ordinal) => {
+    const correct = { id: crypto.randomUUID(), label: options[correctIndex] };
+    const distractors = secureShuffle(options.filter((_, index) => index !== correctIndex))
+      .slice(0, MAX_CHOICES_PER_QUESTION - 1)
+      .map((label) => ({ id: crypto.randomUUID(), label }));
+    return { ordinal, prompt, choices: secureShuffle([correct, ...distractors]), correctChoiceId: correct.id };
+  });
+  return { title: assignment.title, releaseRevision: assignment.id, questions, requiredScore: assignment.requiredScore };
+}
+
+async function releasedSource(env, teamId, input) {
+  if (!env?.CLIPS) throw new AuthoritativeQuizError("Verified quiz source storage is unavailable.", 503, "source_unavailable");
+  let release;
+  try {
+    release = await readCanonicalPlayerRelease(env, teamId);
+  } catch (err) {
+    console.error(JSON.stringify({ event: "authoritative_quiz_release_read_failed", message: String(err?.message || err) }));
+    throw new Error("The verified quiz source is temporarily unavailable.");
+  }
+  return sourceFromRelease(release, input);
 }
 
 function sourceFromRelease(release, input) {
@@ -506,6 +545,10 @@ function publicSession(row) {
       weekKey: cleanText(row.week_key, 20),
       dateKey: cleanText(row.date_key, 20),
     };
+    if (row.source_type === "assignment") {
+      session.result.requiredScore = numberOrZero(row.required_score);
+      session.result.homeworkCompleted = session.result.percent >= session.result.requiredScore;
+    }
   }
   return session;
 }
@@ -529,6 +572,9 @@ async function loadOwnedSession(db, teamId, userId, sessionId, now = currentUnix
   await expireSessionIfNeeded(db, teamId, userId, sessionId, now);
   const row = await loadSessionWithMetrics(db, teamId, userId, sessionId);
   if (!row) throw new AuthoritativeQuizError("Quiz session not found.", 404, "not_found");
+  if (row.source_type === "assignment" && !await getAuthoritativeHomeworkAssignment(db, teamId, userId, row.source_id)) {
+    throw new AuthoritativeQuizError("This homework is unavailable.", 404, "homework_unavailable");
+  }
   return row;
 }
 
@@ -542,6 +588,10 @@ export async function startAuthoritativeQuizSession(env, teamId, session, input)
   const player = await resolveNamedPlayer(db, teamId, session);
   const now = new Date();
   const timestamp = currentUnixSeconds(now);
+  const isHomework = normalized.sourceType === "assignment";
+  if (isHomework && !await getAuthoritativeHomeworkAssignment(db, teamId, player.userId, normalized.sourceId)) {
+    throw new AuthoritativeQuizError("This homework is unavailable.", 404, "homework_unavailable");
+  }
 
   await expireSessionIfNeeded(db, teamId, player.userId, "", timestamp);
 
@@ -553,7 +603,15 @@ export async function startAuthoritativeQuizSession(env, teamId, session, input)
     return publicSessionResponse(db, idempotent, { resumed: true });
   }
 
-  const active = await loadActiveSessionWithMetrics(db, teamId, player.userId);
+  let active = await loadActiveSessionWithMetrics(db, teamId, player.userId);
+  if (active?.source_type === "assignment" &&
+      !await getAuthoritativeHomeworkAssignment(db, teamId, player.userId, active.source_id)) {
+    await db.prepare(
+      `UPDATE authoritative_quiz_sessions SET status = 'expired', updated_at = ?
+        WHERE id = ? AND status = 'active'`,
+    ).bind(timestamp, active.id).run();
+    active = null;
+  }
   if (active && active.status === "active") {
     if (active.source_type === normalized.sourceType && active.source_id === normalized.sourceId) {
       return publicSessionResponse(db, active, { resumed: true });
@@ -565,17 +623,12 @@ export async function startAuthoritativeQuizSession(env, teamId, session, input)
     );
   }
 
-  let release;
-  try {
-    release = await readCanonicalPlayerRelease(env, teamId);
-  } catch (err) {
-    console.error(JSON.stringify({ event: "authoritative_quiz_release_read_failed", message: String(err?.message || err) }));
-    throw new Error("The verified quiz source is temporarily unavailable.");
-  }
-  const source = sourceFromRelease(release, normalized);
+  const source = isHomework
+    ? await homeworkSource(db, teamId, player.userId, normalized.sourceId)
+    : await releasedSource(env, teamId, normalized);
   const sessionId = crypto.randomUUID();
   const expiresAt = timestamp + AUTHORITATIVE_QUIZ_SESSION_TTL_SECONDS;
-  const sessionInsert = db.prepare(
+  let sessionInsert = db.prepare(
     `INSERT INTO authoritative_quiz_sessions (
        id, team_id, user_id, player_name, source_type, source_id, source_title,
        release_revision, start_key, status, question_count, started_at, expires_at, updated_at
@@ -593,8 +646,32 @@ export async function startAuthoritativeQuizSession(env, teamId, session, input)
     sessionId, question.ordinal, JSON.stringify(question.prompt), JSON.stringify(question.choices), question.correctChoiceId,
   ));
 
+  let statements = [sessionInsert, ...questionStatements];
+  if (isHomework) {
+    sessionInsert = db.prepare(
+      `INSERT INTO authoritative_quiz_sessions (
+         id, team_id, user_id, player_name, source_type, source_id, source_title,
+         release_revision, start_key, status, question_count, started_at, expires_at, updated_at, required_score
+       ) SELECT ?, s.team_id, s.user_id, ?, s.source_type, s.source_id, ?,
+                ?, ?, 'active', ?, ?, ?, ?, ?
+           FROM (SELECT ? AS team_id, ? AS user_id, 'assignment' AS source_type, ? AS source_id) s
+          WHERE ${HOMEWORK_SESSION_ACCESS}`,
+    ).bind(sessionId, player.playerName, source.title, source.releaseRevision, normalized.idempotencyKey,
+      source.questions.length, timestamp, expiresAt, timestamp, source.requiredScore, teamId, player.userId, normalized.sourceId);
+    const insertQuestions = db.prepare(
+      `INSERT INTO authoritative_quiz_questions (session_id, ordinal, prompt_json, choices_json, correct_choice_id)
+       SELECT ?, value ->> '$.ordinal', value -> '$.prompt', value -> '$.choices', value ->> '$.correctChoiceId'
+         FROM json_each(?)`,
+    ).bind(sessionId, JSON.stringify(source.questions));
+    const markStarted = db.prepare(
+      `UPDATE quiz_assignment_recipients SET started_at = COALESCE(started_at, ?)
+        WHERE assignment_id = ? AND user_id = ?`,
+    ).bind(timestamp, normalized.sourceId, player.userId);
+    statements = [sessionInsert, insertQuestions, markStarted];
+  }
+
   try {
-    await runAtomicBatch(db, [sessionInsert, ...questionStatements]);
+    await runAtomicBatch(db, statements);
   } catch (err) {
     // Always re-read durable state after a failed start batch. A D1 adapter
     // may report a unique-index collision as a failed result array rather than
@@ -686,6 +763,7 @@ export async function answerAuthoritativeQuizSession(db, teamId, session, sessio
     throw new AuthoritativeQuizError("Answer the current quiz question before moving ahead.", 409, "out_of_order");
   }
 
+  const homeworkAccess = sessionRow.source_type === "assignment" ? `AND ${HOMEWORK_SESSION_ACCESS}` : "";
   const update = await db.prepare(
     `UPDATE authoritative_quiz_questions
         SET answered_choice_id = ?, answered_at = ?,
@@ -694,7 +772,7 @@ export async function answerAuthoritativeQuizSession(db, teamId, session, sessio
         AND EXISTS (
           SELECT 1 FROM authoritative_quiz_sessions s
            WHERE s.id = ? AND s.team_id = ? AND s.user_id = ?
-             AND s.status = 'active' AND s.expires_at > ?
+             AND s.status = 'active' AND s.expires_at > ? ${homeworkAccess}
         )`,
   ).bind(answer.choiceId, now, answer.choiceId, id, databaseOrdinal, id, teamId, player.userId, now).run();
 
@@ -771,20 +849,31 @@ export async function completeAuthoritativeQuizSession(db, teamId, session, sess
   // The conditional transition and attempt insert share one D1 transaction.
   // A racing completion sees the committed row, then the unique session index
   // makes its insert a no-op; both callers receive the one stored result.
+  const isHomework = sessionRow.source_type === "assignment";
+  const homeworkAccess = isHomework ? `AND ${HOMEWORK_SESSION_ACCESS}` : "";
   const claim = db.prepare(
-    `UPDATE authoritative_quiz_sessions
+    `UPDATE authoritative_quiz_sessions AS s
         SET status = 'completed', score = ?, total_points = ?, answered_count = ?,
             correct_count = ?, wrong_count = ?, percent = ?, date_key = ?, week_key = ?,
             attempt_id = ?, completed_at = ?, updated_at = ?
       WHERE id = ? AND team_id = ? AND user_id = ?
-        AND status = 'active' AND expires_at > ? AND question_count = ?
+        AND status = 'active' AND expires_at > ? AND question_count = ? ${homeworkAccess}
         AND (SELECT COUNT(*) FROM authoritative_quiz_questions
               WHERE session_id = ? AND answered_choice_id IS NOT NULL) = ?`,
   ).bind(
     score, score, answered, correct, wrong, percent, dateKey, weekKey,
     attemptId, now, now, id, teamId, player.userId, now, totalQuestions, id, totalQuestions,
   );
-  const attemptInsert = db.prepare(
+  const persistResult = isHomework ? db.prepare(
+    `UPDATE quiz_assignment_recipients AS r
+        SET verified_attempts_count = r.verified_attempts_count + 1,
+            verified_best_percent = MAX(r.verified_best_percent, s.percent),
+            verified_completed_at = CASE WHEN s.percent >= s.required_score
+              THEN COALESCE(r.verified_completed_at, s.completed_at) ELSE r.verified_completed_at END
+       FROM authoritative_quiz_sessions s
+      WHERE s.id = ? AND s.attempt_id = ? AND s.status = 'completed'
+        AND r.assignment_id = s.source_id AND r.user_id = s.user_id`,
+  ).bind(id, attemptId) : db.prepare(
     `INSERT INTO player_quiz_attempts (
        id, team_id, user_id, player_name, source_type, source_id, title,
        position_key, position_label, score, bonus_points, total_points,
@@ -805,7 +894,18 @@ export async function completeAuthoritativeQuizSession(db, teamId, session, sess
         AND s.status = 'completed' AND s.attempt_id IS NOT NULL
      ON CONFLICT DO NOTHING`,
   ).bind(now, id, teamId, player.userId);
-  const results = await runAtomicBatch(db, [claim, attemptInsert]);
+  const statements = [claim];
+  if (isHomework) {
+    statements.push(db.prepare(
+      `INSERT INTO quiz_assignment_delivery_events (id, assignment_id, user_id, event_type, created_at)
+       SELECT ?, r.assignment_id, r.user_id, 'completed', s.completed_at
+         FROM authoritative_quiz_sessions s
+         JOIN quiz_assignment_recipients r ON r.assignment_id = s.source_id AND r.user_id = s.user_id
+        WHERE s.id = ? AND s.attempt_id = ? AND s.status = 'completed'
+          AND s.percent >= s.required_score AND r.verified_completed_at IS NULL`,
+    ).bind(crypto.randomUUID(), id, attemptId));
+  }
+  const results = await runAtomicBatch(db, [...statements, persistResult]);
   const claimed = changes(results[0]) === 1;
   const refreshed = await loadOwnedSession(db, teamId, player.userId, id, now);
   if (refreshed.status === "expired") {

@@ -77,6 +77,66 @@ async function getSurfaceState(page, overlayId) {
 }
 
 test.describe("Staff account task surfaces", () => {
+  test("keeps phone practice publishing pending until Team Sync confirms", async ({ page }) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local E2E server.");
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    const labels = await page.evaluate(async () => {
+      const name = "Fixture practice";
+      const date = "2026-06-01";
+      const id = 814;
+      const initial = { id, name, date, plays: [], playerVisible: false };
+      const readLabel = () => document.getElementById("mobileScriptCoachPublishLabel").textContent;
+      window.queueCloudAutoPush = () => false;
+      window.notifyPlayersOfTeamUpdate = async () => {};
+      window.requestImmediateTeamPublish = async () => false;
+      storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [initial]);
+      storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, { lastRemoteExportDate: "" });
+      document.getElementById("scriptName").value = name;
+      document.getElementById("scriptDate").value = date;
+      await mobileCoachTogglePublish();
+      const pending = readLabel();
+      const saved = getSavedScripts({ repair: false })[0];
+      window.requestImmediateTeamPublish = async () => {
+        storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, { lastRemoteExportDate: new Date().toISOString() });
+        return true;
+      };
+      await mobileCoachTogglePublish();
+      const confirmed = readLabel();
+      const retried = getSavedScripts({ repair: false })[0];
+      return { pending, confirmed, sameVersion: saved.playerPublishedAt === retried.playerPublishedAt };
+    });
+    expect(labels).toEqual({ pending: "Retry publish", confirmed: "Published", sameVersion: true });
+  });
+
+  test("keeps a Home note edit quiet and retries an explicit announcement with the same ID", async ({ page }) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local E2E server.");
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    const requests = [];
+    await page.route("**/api/announcements", async (route) => {
+      requests.push(route.request().postDataJSON());
+      await route.fulfill({ status: requests.length === 1 ? 503 : 201, json: { ok: requests.length > 1 } });
+    });
+    const body = "Fixture announcement for Friday";
+    await page.evaluate(async (note) => {
+      const input = document.getElementById("portalMotdInput");
+      input.value = note;
+      await savePortalMotd(note);
+    }, body);
+    expect(requests).toHaveLength(0);
+
+    await page.evaluate(() => { sendPortalTeamAnnouncement(); });
+    await page.getByRole("button", { name: "Send announcement", exact: true }).click();
+    const status = page.locator("#portalTeamAnnouncementStatus");
+    await expect(status).toContainText("Could not confirm the send");
+    await page.evaluate(() => sendPortalTeamAnnouncement());
+    await expect(status).toContainText("Announcement accepted");
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toEqual(requests[0]);
+    expect(requests[0].body).toBe(body);
+  });
+
   test("invitation results remain visible after refreshing the account list", async ({ page }) => {
     test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local E2E server.");
     await login(page, { role: "admin" });
@@ -95,8 +155,9 @@ test.describe("Staff account task surfaces", () => {
     await expect(body.locator("#paInviteEmail")).toBeVisible();
     const inviteUrl = new URL("/auth/accept-invite?token=synthetic-test", page.url()).href;
     for (const result of [
-      { response: { inviteUrl }, expected: "Invite link (email not configured):" },
-      { response: {}, expected: "Invite sent to player@example.test!" },
+      { response: { inviteUrl, inviteSent: false, inviteDelivery: "manual" }, expected: "Share the invitation link privately" },
+      { response: { inviteUrl, inviteSent: false, inviteDelivery: "failed" }, expected: "Email delivery could not be confirmed" },
+      { response: { inviteSent: true }, expected: "Invite emailed to player@example.test" },
       { response: { inviteUrl: "https://example.test/unsafe" }, expected: "link could not be displayed" },
     ]) {
       response = result.response;
@@ -106,7 +167,8 @@ test.describe("Staff account task surfaces", () => {
       const status = body.locator("#paInviteStatus");
       await expect(status).toContainText(result.expected);
       if (result.response.inviteUrl === inviteUrl) {
-        await expect(status.locator("a")).toHaveAttribute("href", inviteUrl);
+        await expect(status.getByRole("link", { name: "Open invitation" })).toHaveAttribute("href", inviteUrl);
+        await expect(status.getByRole("button", { name: "Copy invitation link" })).toBeVisible();
       } else {
         await expect(status.locator("a")).toHaveCount(0);
       }
@@ -136,7 +198,7 @@ test.describe("Staff account task surfaces", () => {
     await body.locator("#paInviteName").fill("Test Player");
     await body.locator('[data-action="submitPlayerInvite"]').click();
     await expect(body.locator(".pa-error")).toContainText("Failed to load players");
-    await expect(page.getByRole("dialog", { name: "Player Invitation" })).toContainText(inviteUrl);
+    await expect(page.getByRole("dialog", { name: "Player Invitation" }).getByRole("link", { name: "Open invitation" })).toHaveAttribute("href", inviteUrl);
   });
 
   test("does not send a second invitation while an uncertain request is pending", async ({ page }) => {

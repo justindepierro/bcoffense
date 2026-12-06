@@ -9,7 +9,7 @@ import { enqueueNotificationOutboxDeliveries } from "../../_lib/notification-out
 import {
   archiveQuizAssignment, createQuizAssignment, getAssignmentPlayers, getCoachQuizAssignments,
   getActiveQuizAssignmentRecipientIds, getPendingQuizAssignmentInitialDispatches, getPlayerQuizAssignments, getQuizAssignmentForStaff, isQuizAssignmentStaff,
-  markQuizAssignmentOpened, publishQuizAssignment, reconcileQuizAssignmentInitialDispatch, recordLegacyQuizAssignmentPractice, saveQuizAssignmentDraft,
+  markQuizAssignmentOpened, previewQuizAssignment, publishQuizAssignment, quizAssignmentNotificationBody, reconcileQuizAssignmentInitialDispatch, recordLegacyQuizAssignmentPractice, saveQuizAssignmentDraft,
 } from "../../_lib/d1-quiz-assignments.js";
 
 // Quiz payloads include a frozen set of up to 60 full play records and
@@ -66,11 +66,6 @@ async function homeworkEventKey(teamId, assignmentId, eventType, now) {
   const bucket = eventType === "reminded" ? Math.floor(now / REMINDER_EVENT_BUCKET_SECONDS) : "initial";
   const digest = await shortEventHash(`${teamId}\u0000${assignmentId}\u0000${eventType}\u0000${bucket}`);
   return `quiz-homework:${eventType}:${digest}`;
-}
-
-function homeworkBodyCopy(assignment) {
-  const questionCount = Number(assignment?.items?.length || 0) + Number(assignment?.customQuestions?.length || 0);
-  return `${questionCount} question${questionCount === 1 ? "" : "s"}${assignment?.dueAt ? " · check the due date" : ""}`;
 }
 
 async function queueHomeworkDelivery(context, teamId, assignment, recipientIds, eventType, bodyCopy, options = {}) {
@@ -179,7 +174,7 @@ export async function onRequestGet(context) {
       ]);
       return withSecurityHeaders(authJson({ ok: true, role: "staff", assignments, players }));
     }
-    if (!ctx.session.d1UserId) return authJson({ ok: true, role: "player", assignments: [] });
+    if (ctx.session.role !== "player" || !ctx.session.d1UserId) return authJson({ ok: true, role: "player", assignments: [] });
     const assignments = await getPlayerQuizAssignments(context.env.DB, ctx.teamId, ctx.session.d1UserId);
     return withSecurityHeaders(authJson({ ok: true, role: "player", assignments }));
   } catch (err) {
@@ -205,6 +200,7 @@ export async function onRequestPost(context) {
       return withSecurityHeaders(authJson({ ok: true, result }));
     }
     if (!canManageQuizAssignments(ctx.session)) return authJson({ ok: false, error: "Coach quiz access required." }, { status: 403 });
+    if (body.action === "preview") return withSecurityHeaders(authJson({ ok: true, ...previewQuizAssignment(body) }));
     if (body.action === "archive") {
       const result = await archiveQuizAssignment(context.env.DB, ctx.teamId, body.assignmentId);
       return withSecurityHeaders(authJson({ ok: true, result }));
@@ -212,14 +208,15 @@ export async function onRequestPost(context) {
     if (body.action === "resend") {
       const assignment = await getQuizAssignmentForStaff(context.env.DB, ctx.teamId, body.assignmentId);
       if (assignment.status !== "published") throw new Error("Only active homework can be resent.");
+      if (assignment.verificationMode !== "verified") throw new Error("Completion reminders are available for verified homework.");
       const activeRecipientIds = new Set(
         await getActiveQuizAssignmentRecipientIds(context.env.DB, ctx.teamId, assignment.id),
       );
       const recipients = (assignment.recipients || [])
         .filter((recipient) => !recipient.completedAt && activeRecipientIds.has(recipient.userId))
         .map((recipient) => recipient.userId);
-      if (!recipients.length) throw new Error("Everyone has completed this homework.");
-      const bodyCopy = homeworkBodyCopy(assignment);
+      if (!recipients.length) return withSecurityHeaders(authJson({ ok: true, recipients: 0 }));
+      const bodyCopy = quizAssignmentNotificationBody(assignment);
       const delivery = await queueHomeworkDelivery(context, ctx.teamId, assignment, recipients, "reminded", bodyCopy);
       return withSecurityHeaders(authJson({ ok: true, ...delivery }));
     }
@@ -234,7 +231,7 @@ export async function onRequestPost(context) {
     return withSecurityHeaders(authJson({ ok: true, assignment: created.assignment, ...delivery }));
   } catch (err) {
     const message = String(err?.message || "Could not save homework assignment.");
-    const status = /Give the homework|Add a play|Choose at least|selected players|unavailable|missing/.test(message) ? 422 : 500;
+    const status = /Give the homework|Add a play|Choose at least|selected players|unavailable|missing|due date|scoring mode changed|through the verified quiz|Only active homework|Completion reminders/.test(message) ? 422 : 500;
     if (status === 500) console.error("[POST /api/quiz-assignments]", err);
     return authJson({ ok: false, error: message }, { status });
   }

@@ -483,4 +483,105 @@ assert.equal(
   "D1 batch rollback leaves no partial session when a question insert fails",
 );
 
+// Apply the homework migration over exercised, attributed sessions with
+// foreign keys enabled, including an already completed released quiz.
+for (const name of [
+  "0020_quiz_assignments.sql", "0021_quiz_assignment_question_config.sql",
+  "0022_quiz_assignment_delivery_lifecycle.sql",
+]) {
+  db.raw.exec(await readFile(new URL(`../migrations/${name}`, import.meta.url), "utf8"));
+}
+db.raw.exec("CREATE TABLE team_season_transitions (team_id TEXT)");
+const history = (table) => db.raw.prepare(`SELECT * FROM ${table} ORDER BY 1, 2`).all();
+const questionsBefore = history("authoritative_quiz_questions");
+const attributionBefore = history("team_season_quiz_sessions");
+db.raw.exec(await readFile(new URL("../migrations/0050_authoritative_homework.sql", import.meta.url), "utf8"));
+assert.deepEqual(history("authoritative_quiz_questions"), questionsBefore, "migration retains stored questions and answers");
+assert.deepEqual(history("team_season_quiz_sessions"), attributionBefore, "migration preserves historic quiz season attribution");
+assert.deepEqual(db.raw.prepare("PRAGMA foreign_key_check").all(), [], "foreign keys survive the quiz migration");
+
+const assignmentId = "assigned-install";
+const questionsForHomework = Array.from({ length: 12 }, (_, index) => ({
+  prompt: `Coach question ${index + 1}`, options: ["Mesh", "Power"], correctIndex: 0,
+}));
+db.raw.prepare(`INSERT INTO quiz_assignments
+  (id, team_id, title, instructions, items_json, custom_questions_json, verification_mode, required_score, due_at)
+  VALUES (?, 'team-a', 'Private install', 'Study the first install.', '[]', ?, 'verified', 80, 1)`)
+  .run(assignmentId, JSON.stringify(questionsForHomework));
+db.raw.prepare("INSERT INTO quiz_assignment_recipients (assignment_id, user_id) VALUES (?, 'player-one')").run(assignmentId);
+
+const { onRequestGet: getHomework, onRequestPost: postHomework } = await import("../functions/api/quiz-assignments/index.js");
+const homeworkEnv = { ...env, CLIPS: undefined };
+const homeworkRequest = (cookie, body) => ({ request: request("/api/quiz-assignments", cookie, body), env: homeworkEnv });
+const homework = (await (await getHomework({
+  request: request("/api/quiz-assignments", playerOneCookie, undefined, { method: "GET" }), env: homeworkEnv,
+})).json()).assignments[0];
+assert.equal(homework.verificationMode, "verified");
+assert.equal(homework.questionCount, 12, "homework can contain more than the ten regular verified quiz questions");
+assert.equal(homework.instructions, "Study the first install.");
+assert.equal(homework.customQuestions, undefined, "player assignment listings never expose the coach's answer key");
+assert.equal(homework.items, undefined, "the player receives one server-issued question at a time");
+
+const browserScore = await postHomework(homeworkRequest(playerOneCookie, { action: "record-attempt", assignmentId, percent: 100 }));
+assert.equal(browserScore.status, 422, "a browser-scored attempt cannot record progress on verified homework");
+const wrongPlayer = await startSession(startContext(playerTwoCookie, {
+  sourceType: "assignment", sourceId: assignmentId, idempotencyKey: "other-homework",
+}, homeworkEnv));
+assert.equal(wrongPlayer.status, 404, "other players cannot start a private homework assignment");
+
+const savedProgress = () => db.raw.prepare(`SELECT started_at, verified_completed_at, verified_best_percent,
+  verified_attempts_count FROM quiz_assignment_recipients WHERE assignment_id = ? AND user_id = 'player-one'`).get(assignmentId);
+async function answerHomework(key, correct) {
+  const response = await startSession(startContext(playerOneCookie, {
+    sourceType: "assignment", sourceId: assignmentId, idempotencyKey: key,
+  }, homeworkEnv));
+  const started = await response.json();
+  assert.equal(response.status, 201, JSON.stringify(started));
+  assert.equal(started.session.sourceType, "assignment");
+  assert.equal(started.session.questionCount, 12);
+  assert.equal(started.question.correctChoiceId, undefined, "question response keeps the answer key private");
+  assert.ok(savedProgress().started_at);
+  let question = started.question;
+  while (question) {
+    const choice = question.choices.find((entry) => entry.label === (correct ? "Mesh" : "Power"));
+    const answered = await answerSession(answerContext(playerOneCookie, started.session.id,
+      { ordinal: question.ordinal, choiceId: choice.id }, homeworkEnv));
+    const next = await answered.json();
+    assert.equal(answered.status, 200, JSON.stringify(next));
+    question = next.nextQuestion;
+    if (!question) assert.equal(next.completeReady, true);
+  }
+  return started.session.id;
+}
+
+const firstHomeworkId = await answerHomework("homework-try-one", false);
+const firstSubmit = await completeSession(completeContext(playerOneCookie, firstHomeworkId, {}, homeworkEnv));
+const firstResult = (await firstSubmit.json()).session.result;
+assert.equal(firstResult.percent, 0);
+assert.equal(firstResult.homeworkCompleted, false, "below-target homework stays open");
+assert.equal(savedProgress().verified_attempts_count, 1);
+assert.equal(savedProgress().verified_completed_at, null);
+
+const passedHomeworkId = await answerHomework("homework-try-two", true);
+const posts = await Promise.all([
+  completeSession(completeContext(playerOneCookie, passedHomeworkId, {}, homeworkEnv)),
+  completeSession(completeContext(playerOneCookie, passedHomeworkId, {}, homeworkEnv)),
+]);
+for (const response of posts) {
+  const submitted = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(submitted));
+  assert.equal(submitted.session.result.homeworkCompleted, true, "posting after the deadline records an earned completion");
+}
+assert.equal(savedProgress().verified_attempts_count, 2, "retrying completion does not count a second attempt");
+assert.ok(savedProgress().verified_completed_at > 1, "the coach can distinguish a late submission");
+assert.equal(savedProgress().verified_best_percent, 100);
+assert.equal(db.raw.prepare("SELECT COUNT(*) AS count FROM quiz_assignment_delivery_events WHERE event_type = 'completed'").get().count, 1);
+assert.equal(db.raw.prepare("SELECT COUNT(*) AS count FROM player_quiz_attempts WHERE source_type = 'assignment'").get().count, 0,
+  "private homework stays out of the shared leaderboard");
+db.raw.prepare("UPDATE quiz_assignments SET status = 'archived' WHERE id = ?").run(assignmentId);
+const afterArchive = await startSession(startContext(playerOneCookie, {
+  sourceType: "assignment", sourceId: assignmentId, idempotencyKey: "homework-try-three",
+}, homeworkEnv));
+assert.equal(afterArchive.status, 404, "the homework destination is unavailable after archive");
+
 console.log("authoritative quiz sessions: auth, release pinning, opaque answers, and server-only scoring verified");

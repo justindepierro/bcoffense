@@ -1829,6 +1829,73 @@ test.describe("Player mobile experience", () => {
     await expect(discussion.getByRole("button", { name: "Load more…" })).toBeVisible();
   });
 
+  test("filters Updates across pages and ignores a slow previous filter", async ({ page }) => {
+    await login(page, { role: "player", username: "player" });
+    await dismissFirstUse(page);
+    const item = (id, title, type = "coach_reply") => ({ id, title, type, createdAt: 100, read: false });
+    let practiceRequested = false;
+    let releasePractice;
+    const practiceGate = new Promise((resolve) => { releasePractice = resolve; });
+    await page.route("**/api/notifications?**", async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (query.get("filter") === "practice") {
+        practiceRequested = true;
+        await practiceGate;
+        await route.fulfill({ json: { ok: true, unread: 2, notifications: [item("p1", "Old practice response", "script_published")] } }).catch(() => {});
+        return;
+      }
+      const question = query.get("filter") === "questions";
+      const cursor = query.get("cursor");
+      const notifications = question
+        ? [cursor ? item("q2", "Another coach reply") : item("q1", "Your coach replied")]
+        : [];
+      await route.fulfill({ json: {
+        ok: true, unread: 2, notifications, hasMore: question && !cursor,
+        nextCursor: question && !cursor ? "0.100.q1" : null,
+      } });
+    });
+    await page.route("**/api/notifications", (route) => route.fulfill({
+      status: 503, json: { ok: false, error: "Try again later." },
+    }));
+    await page.locator("#notifBellBtn").click();
+    const updates = page.getByRole("dialog", { name: "Updates", exact: true });
+    await updates.getByRole("button", { name: "Practice", exact: true }).click();
+    await expect.poll(() => practiceRequested).toBe(true);
+    await updates.getByRole("button", { name: "Questions", exact: true }).click();
+    await expect(updates.getByText("Your coach replied")).toBeVisible();
+    releasePractice();
+    await expect(updates.getByText("Old practice response")).toHaveCount(0);
+    await updates.getByRole("button", { name: "Load more", exact: true }).click();
+    await expect(updates.getByText("Another coach reply")).toBeVisible();
+    await updates.getByRole("button", { name: "Mark all read" }).click();
+    await expect(page.locator(".toast").filter({ hasText: "Could not mark updates read. Try again." })).toBeVisible();
+    await expect(updates.locator(".notif-item--unread")).toHaveCount(2);
+    await assertNoHorizontalOverflow(page);
+  });
+
+  test("resumes a cold push receipt only after secure sign-in", async ({ page }) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback fixture's signed-out entry path.");
+    const reads = [];
+    await page.route("**/api/notifications/pending-quiz-alert", async (route) => {
+      reads.push(route.request().method());
+      await route.fulfill({ json: {
+        ok: true,
+        notification: { id: "pending-quiz-alert", type: "new_quiz", title: "Quiz ready", deepLink: "quiz", read: false },
+      } });
+    });
+    await page.goto("/?pushId=pending-quiz-alert&push=script%3Auntrusted-hint");
+    const loginOverlay = page.locator("#authLoginOverlay");
+    await expect(loginOverlay).toBeVisible();
+    expect(reads).toEqual([]);
+    const roleButton = loginOverlay.locator('[data-login-role="player"]');
+    if (await roleButton.count()) await roleButton.click();
+    await loginOverlay.locator("#authUsername").fill("player");
+    await loginOverlay.locator("#authPassword").fill("password");
+    await loginOverlay.locator("#authLoginForm").evaluate((form) => form.requestSubmit());
+    await expect.poll(() => reads, { timeout: 25_000 }).toEqual(["GET", "PATCH"]);
+    await expect(page.locator("body")).toHaveAttribute("data-active-tab", "quiz");
+  });
+
   test("makes player notifications and offline states clear", async ({ page, context }) => {
     await page.route("**/api/notifications/count", async (route) => {
       await route.fulfill({
@@ -1893,6 +1960,100 @@ test.describe("Player mobile experience", () => {
     await expect(drawer).toContainText(/loaded practice still works/i);
     await expect(drawer.locator("#pushNotifStatus")).toContainText(/Alert settings wait for connection|Home will show your updates/i);
     await assertNoHorizontalOverflow(page);
+  });
+
+  test("recovers a Playbook question after a draft reload and a rejected send", async ({ page }) => {
+    const original = "Where do I line up on Buck Sweep?";
+    const edited = "What is my alignment when the edge widens?";
+    const playId = encodeURIComponent("11::Trips Rt::Buck Sweep");
+    const attempts = [];
+    let rejectSend = true;
+    let slowThread = true;
+    await page.context().route("**/sw.js*", (route) => route.abort());
+    await page.context().route((url) => decodeURIComponent(url.pathname) === `/api/threads/${decodeURIComponent(playId)}`, async (route) => {
+      const request = route.request();
+      if (request.method() === "GET") {
+        if (slowThread) {
+          slowThread = false;
+          // This response intentionally outlasts the old Ask Coach timer.
+          await new Promise((resolve) => setTimeout(resolve, 750));
+        }
+        await route.fulfill({ status: 503, json: { ok: false } });
+        return;
+      }
+      const payload = request.postDataJSON();
+      attempts.push({ payload, headers: request.headers() });
+      if (rejectSend) {
+        await route.fulfill({ status: 403, json: { ok: false, error: "This thread is locked." } });
+        return;
+      }
+      await route.fulfill({ json: {
+        ok: true,
+        post: {
+          id: payload.client_post_id, body: payload.body, postType: "question",
+          moderationStatus: "approved", questionState: "open", authorName: "Player",
+          authorRole: "player", reactions: [], replies: [], replyCount: 0, createdAt: 100,
+        },
+      } });
+    });
+
+    const setOfflineAndAsk = async () => {
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+        askCoachAboutPlay("0");
+      });
+    };
+    const reloadPlayer = async () => {
+      await page.reload();
+      await page.waitForFunction(() =>
+        window.getCurrentAuthUser?.()?.role === "player" && document.body.classList.contains("app-ready"));
+      await seedPlayerPractice(page);
+    };
+    const panel = page.locator("#pbWorkflowPanel");
+    const textarea = panel.locator("textarea.disc-textarea").first();
+
+    await login(page, { role: "player", username: "player" });
+    await dismissFirstUse(page);
+    await seedPlayerPractice(page);
+    await setOfflineAndAsk();
+    await page.evaluate(() => { filteredPlays.reverse(); });
+    await expect(panel.locator("#pbWfPanelTitle")).toContainText("Buck Sweep");
+    await expect(panel.locator(".disc-type-select")).toHaveValue("question");
+    await textarea.fill(original);
+    await expect.poll(() => page.evaluate(async (id) => (
+      await window.discussionOutbox.draft(id).load()
+    )?.body, playId)).toBe(original);
+
+    await reloadPlayer();
+    await setOfflineAndAsk();
+    await expect(textarea).toHaveValue(original);
+    await panel.getByRole("button", { name: /^Post$/ }).click();
+    await expect(textarea).toHaveValue("");
+    await expect(panel.getByText("Waiting to send", { exact: true })).toBeVisible();
+    await expect(panel.getByText(original)).toBeVisible();
+    expect(attempts).toHaveLength(0);
+
+    await reloadPlayer();
+    await page.evaluate(() => openPlayerPortal());
+    const outbox = page.locator("#pportOutbox");
+    await expect(outbox.getByText("This thread is locked.")).toBeVisible();
+    await expect(outbox.getByText(original)).toBeVisible();
+    await expect(outbox.getByText("Trips Rt Buck Sweep · Question")).toBeVisible();
+    expect(attempts).toHaveLength(1);
+    const identity = await page.evaluate(() => window.getCurrentAuthUser());
+    expect(attempts[0].headers["x-bc-expected-actor"]).toBe(identity.d1UserId || identity.username);
+    expect(attempts[0].headers["x-bc-expected-team"]).toBe(identity.teamId);
+    expect(attempts[0].payload.post_type).toBe("question");
+
+    rejectSend = false;
+    await outbox.getByRole("button", { name: "Edit" }).click();
+    await outbox.getByRole("textbox", { name: "Edit message" }).fill(edited);
+    await outbox.getByRole("button", { name: "Save & retry" }).click();
+    await outbox.getByText("Recently sent (1)", { exact: true }).click();
+    await expect(outbox.getByText("Sent", { exact: true })).toBeVisible();
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1].payload.body).toBe(edited);
+    expect(attempts[1].payload.client_post_id).not.toBe(attempts[0].payload.client_post_id);
   });
 
   test("keeps Swipe View discussion and play navigation stable", async ({ page }) => {
@@ -1996,7 +2157,7 @@ test.describe("Player mobile experience", () => {
     await expect(drawer.locator(".disc-type-select")).toHaveValue("question");
     await drawer.locator(".disc-textarea").fill("What should I do if the edge widens?");
     await drawer.getByRole("button", { name: /^Post$/i }).click();
-    await expect(drawer.getByText("What should I do if the edge widens?")).toBeVisible();
+    await expect(drawer.locator(".disc-post-body").getByText("What should I do if the edge widens?")).toBeVisible();
 
     await drawer.getByRole("button", { name: /Close discussion/i }).click();
     await expect(drawer).toBeHidden();

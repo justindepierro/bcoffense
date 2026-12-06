@@ -11,6 +11,7 @@ import {
   withSecurityHeaders,
 } from "../_lib/auth.js";
 import {
+  readVerificationToken,
   verifyAndConsumeToken,
   findUserById,
   activateD1User,
@@ -103,14 +104,14 @@ function escHtml(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-function errorPage(message) {
+function errorPage(message, status = 400) {
   return withSecurityHeaders(
     new Response(
-      `<!doctype html><html><body style="font-family:sans-serif;max-width:400px;margin:80px auto;padding:24px;text-align:center">
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Invitation — BCOffense</title></head><body style="font-family:sans-serif;max-width:400px;margin:48px auto;padding:24px;text-align:center">
         <h2>🔗 Link Problem</h2><p>${escHtml(message)}</p>
         <a href="/auth/login" style="color:#192a51">Back to Login</a>
       </body></html>`,
-      { status: 400, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
+      { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
     ),
   );
 }
@@ -125,6 +126,13 @@ export async function onRequest(context) {
   if (request.method === "GET") {
     const token = url.searchParams.get("token") || "";
     if (!token) return errorPage("Missing invitation token.");
+    try {
+      if (!await readVerificationToken(env.DB, token, "invitation")) {
+        return errorPage("This invitation has expired or was already used. Sign in or ask your coach for a fresh link.");
+      }
+    } catch {
+      return errorPage("The invitation could not be checked. Open this link again when you have a connection.", 503);
+    }
     return renderForm({ token });
   }
 

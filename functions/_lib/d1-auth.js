@@ -390,17 +390,22 @@ export async function createVerificationToken(db, userId, type, expiresInSeconds
 }
 
 /**
- * Verify and consume a one-time token.
- * Returns the token record on success, null if invalid/expired/used.
+ * Read a live one-time token without consuming it, including for link previews.
  */
-export async function verifyAndConsumeToken(db, rawToken, type) {
+export async function readVerificationToken(db, rawToken, type) {
+  if (!rawToken || rawToken.length > 256) return null;
   const tokenHash = await hashToken(rawToken);
   const now = Math.floor(Date.now() / 1000);
-  const record = await db
+  return db
     .prepare("SELECT * FROM verification_tokens WHERE token_hash = ? AND type = ? AND expires_at > ? AND used_at IS NULL LIMIT 1")
     .bind(tokenHash, type, now)
     .first();
+}
+
+export async function verifyAndConsumeToken(db, rawToken, type) {
+  const record = await readVerificationToken(db, rawToken, type);
   if (!record) return null;
+  const now = Math.floor(Date.now() / 1000);
 
   // The initial read makes it possible to return the owning user, but this
   // conditional update is the authority. Two simultaneous requests can no

@@ -41,7 +41,7 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
       "id", "team_id", "user_id", "player_name", "source_type", "source_id", "source_title",
       "release_revision", "start_key", "status", "question_count", "score", "total_points",
       "answered_count", "correct_count", "wrong_count", "percent", "date_key", "week_key",
-      "attempt_id", "started_at", "expires_at", "completed_at", "updated_at",
+      "attempt_id", "started_at", "expires_at", "completed_at", "updated_at", "required_score",
     ]),
     authoritative_quiz_questions: Object.freeze([
       "session_id", "ordinal", "prompt_json", "choices_json", "correct_choice_id",
@@ -59,6 +59,11 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     ]),
     discussion_comment_reviews: Object.freeze(["post_id", "reviewed_by", "reviewed_at"]),
     discussion_notification_events: Object.freeze(["event_key", "post_id", "event_type", "created_at", "processed_at", "retry_at"]),
+    team_announcements: Object.freeze(["team_id", "id", "body", "created_at", "processed_at", "retry_at"]),
+    quiz_assignments: Object.freeze(["id", "team_id", "verification_mode"]),
+    quiz_assignment_recipients: Object.freeze([
+      "assignment_id", "user_id", "verified_completed_at", "verified_best_percent", "verified_attempts_count",
+    ]),
     quiz_assignment_delivery_events: Object.freeze([
       "id", "assignment_id", "user_id", "event_type", "created_at", "notification_outbox_id",
     ]),
@@ -80,6 +85,7 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     trg_notification_outbox_reminder_receipt: "quiz_assignment_delivery_events",
   }),
   indexes: Object.freeze({
+    idx_team_announcements_pending: Object.freeze({ table: "team_announcements", columns: Object.freeze(["retry_at", "created_at"]) }),
     idx_login_attempts_ip: Object.freeze({ table: "login_attempts", columns: Object.freeze(["ip_addr", "attempted_at"]) }),
     idx_login_attempts_user: Object.freeze({ table: "login_attempts", columns: Object.freeze(["username", "attempted_at"]) }),
     idx_login_attempts_attempted_at: Object.freeze({ table: "login_attempts", columns: Object.freeze(["attempted_at"]) }),

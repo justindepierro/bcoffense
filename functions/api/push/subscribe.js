@@ -6,7 +6,7 @@
  */
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
-import { savePushSubscription } from "../../_lib/d1-push.js";
+import { readPushSubscription, savePushSubscription } from "../../_lib/d1-push.js";
 
 export async function onRequest(context) {
   const { request, env } = context;
@@ -24,35 +24,22 @@ export async function onRequest(context) {
     return authJson({ ok: false, error: "Database not configured." }, { status: 503 });
   }
 
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return authJson({ ok: false, error: "Invalid JSON." }, { status: 400 });
-  }
-
-  const { endpoint, keys } = body || {};
-  if (!endpoint || !keys?.p256dh || !keys?.auth) {
-    return authJson(
-      { ok: false, error: "Missing endpoint or keys." },
-      { status: 422 },
-    );
-  }
-
-  // Resolve the actual D1 user ID
-  // session.d1UserId is set for player accounts; staff accounts use a synthetic internal user
   const userId = session.d1UserId;
-  if (!userId) {
-    // Staff accounts (coach/admin) don't have D1 user IDs — push is for players only for now
-    return withSecurityHeaders(
-      authJson({ ok: true, skipped: true, reason: "Staff accounts do not receive push notifications." }),
-    );
+  if (session.role !== "player" || !userId) {
+    return withSecurityHeaders(authJson({ ok: true, skipped: true }));
+  }
+
+  let subscription;
+  try {
+    subscription = await readPushSubscription(request);
+  } catch (error) {
+    return authJson({ ok: false, error: error.message }, { status: error.status || 400 });
   }
 
   const userAgent = request.headers.get("User-Agent") || null;
 
   try {
-    await savePushSubscription(env.DB, userId, { endpoint, keys }, userAgent);
+    await savePushSubscription(env.DB, userId, subscription, userAgent);
     return withSecurityHeaders(authJson({ ok: true }));
   } catch (err) {
     console.error("[push/subscribe] Error:", err);

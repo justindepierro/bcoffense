@@ -35,6 +35,7 @@ import {
 } from "../functions/_lib/notification-outbox.js";
 import { sendPushToUser } from "../functions/_lib/d1-push.js";
 import { enqueueNotificationOutboxDeliveries } from "../functions/_lib/notification-outbox-queue.js";
+import { reconcilePendingTeamAnnouncements } from "../functions/_lib/team-announcements.js";
 import {
   getPendingQuizAssignmentInitialDispatches,
   reconcileQuizAssignmentInitialDispatch,
@@ -132,9 +133,12 @@ function isPermanentDeliveryError(error) {
   return ["invalid_outbox_delivery", "recipient_ineligible", "recipient_missing"].includes(String(error?.code || ""));
 }
 
-function pushUrlForDeepLink(deepLink) {
+function pushUrlForDeepLink(deepLink, notificationId) {
   const target = String(deepLink || "").trim();
-  return target ? `/?push=${encodeURIComponent(target)}` : "/";
+  const query = new URLSearchParams({ pushId: notificationId });
+  // Keep the destination for devices running the previous app shell.
+  if (target) query.set("push", target);
+  return `/?${query}`;
 }
 
 function buildPushNotification(delivery) {
@@ -142,12 +146,11 @@ function buildPushNotification(delivery) {
   const deepLink = typeof notification.deepLink === "string" ? notification.deepLink.trim() : "";
   const type = String(notification.type || "notification").trim() || "notification";
   return {
-    title: delivery.deliveryKind === "discussion" ? "BCOffense" : notification.title.trim(),
-    body: delivery.deliveryKind === "discussion"
-      ? "You have a team discussion update."
-      : (typeof notification.body === "string" ? notification.body : ""),
-    url: pushUrlForDeepLink(deepLink),
+    title: "BCOffense",
+    body: "You have a new team update.",
+    url: pushUrlForDeepLink(deepLink, delivery.id),
     deepLink,
+    notificationId: delivery.id,
     tag: typeof notification.tag === "string" && notification.tag.trim()
       ? notification.tag.trim()
       : `${type}-${delivery.id}`,
@@ -411,6 +414,11 @@ export async function sweepNotificationOutbox(env) {
     }
   }
   const rows = await findDueNotificationOutboxIds(env.DB, sweepNow, SWEEP_LIMIT);
+  try {
+    reconciledOutboxIds.push(...await reconcilePendingTeamAnnouncements(env.DB, sweepNow));
+  } catch (error) {
+    log("error", "team_announcement_dispatch_deferred", { error: safeErrorDetail(error) });
+  }
   const ids = [...new Set([
     ...reconciledOutboxIds,
     ...(rows || []).map((row) => String(row?.id || row || "").trim()),

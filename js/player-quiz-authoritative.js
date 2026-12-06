@@ -153,7 +153,7 @@
       total,
       expiresAt,
       status,
-      sourceType: AQZ_SOURCE_TYPES.has(sourceType) ? sourceType : "",
+      sourceType: AQZ_SOURCE_TYPES.has(sourceType) || sourceType === "assignment" ? sourceType : "",
       sourceId,
     };
   }
@@ -189,6 +189,8 @@
       correct: Number.isFinite(correct) ? Math.max(0, Math.floor(correct)) : null,
       total: Number.isFinite(total) ? Math.max(0, Math.floor(total)) : null,
       points: Number.isFinite(points) ? Math.max(0, Math.round(points)) : null,
+      homeworkCompleted: value.homeworkCompleted === true,
+      requiredScore: Math.max(0, Math.min(100, Number(value.requiredScore) || 0)),
       title,
     };
   }
@@ -283,6 +285,7 @@
     return Boolean(
       aqzState.session &&
       aqzState.session.status === "active" &&
+      aqzState.playerId === _aqzNamedPlayer()?.d1UserId &&
       aqzState.sourceType === source?.sourceType &&
       aqzState.sourceId === source?.sourceId &&
       !_aqzSessionExpired(),
@@ -305,6 +308,7 @@
     aqzState.media = null;
     delete aqzState.sourceType;
     delete aqzState.sourceId;
+    delete aqzState.playerId;
   }
 
   function _aqzOverlay() {
@@ -366,7 +370,8 @@
     if (!bodyEl) return;
 
     const session = aqzState.session;
-    if (titleEl) titleEl.textContent = session?.title || "Verified Call Recognition";
+    const homework = session?.sourceType === "assignment" || aqzState.sourceType === "assignment";
+    if (titleEl) titleEl.textContent = session?.title || (homework ? "Verified homework" : "Verified Call Recognition");
     if (progressEl) {
       progressEl.textContent = aqzState.summary
         ? "Verified"
@@ -382,7 +387,7 @@
         <div class="aqz-state-card" role="status">
           <span class="aqz-state-card__icon" aria-hidden="true">⏳</span>
           <h3>Preparing your verified quiz</h3>
-          <p>The server is locking this released source and building your questions.</p>
+          <p>${homework ? "Loading the questions your coach assigned." : "Loading questions from the released play list."}</p>
         </div>`;
       return;
     }
@@ -394,13 +399,16 @@
         resultParts.push(`<span><strong>${summary.correct}</strong><small>correct</small></span>`);
         resultParts.push(`<span><strong>${summary.total}</strong><small>questions</small></span>`);
       }
-      if (summary.points !== null) resultParts.push(`<span><strong>${summary.points}</strong><small>verified points</small></span>`);
+      if (!homework && summary.points !== null) resultParts.push(`<span><strong>${summary.points}</strong><small>verified points</small></span>`);
+      const resultCopy = !homework ? "Your score is ready for the verified leaderboard."
+        : summary.homeworkCompleted ? "Homework complete. Your coach can see your result."
+        : `Attempt submitted. Score ${summary.requiredScore}% or higher to complete this homework.`;
       bodyEl.innerHTML = `
         <div class="aqz-result-card">
           <span class="aqz-result-card__kicker">Server verified</span>
           <div class="aqz-result-card__score">${summary.percent !== null ? `${summary.percent}%` : "Complete"}</div>
           <h3>${escapeHtml(summary.title || session?.title || "Verified Call Recognition")}</h3>
-          <p>Your result was scored by the server and is ready for the verified leaderboard.</p>
+          <p>${escapeHtml(resultCopy)}</p>
           ${resultParts.length ? `<div class="aqz-result-card__grid">${resultParts.join("")}</div>` : ""}
           <div class="aqz-result-card__actions">
             <button type="button" class="btn btn-primary" data-action="closeAuthoritativeQuiz">Back to Quiz Center</button>
@@ -414,7 +422,7 @@
         <div class="aqz-state-card aqz-state-card--expired" role="alert">
           <span class="aqz-state-card__icon" aria-hidden="true">⌛</span>
           <h3>Verified quiz session expired</h3>
-          <p>Verified questions are online-only. Return to Quiz Center to start a new session from a released source.</p>
+          <p>${escapeHtml(aqzState.error || "Return to Quiz Center to start a fresh session.")}</p>
           <button type="button" class="btn btn-primary" data-action="closeAuthoritativeQuiz">Back to Quiz Center</button>
         </div>`;
       return;
@@ -580,44 +588,48 @@
       })
       .catch((error) => {
         if (error.status === 401) return false;
-        if (error.status === 404 || error.status === 410) aqzState.expired = true;
+      if (error.data?.code === "homework_unavailable") {
+        aqzState.session = null;
+        aqzState.question = null;
+        aqzState.completeReady = false;
+        _aqzClearExpiryTimer();
+      } else if (error.status === 404 || error.status === 410) aqzState.expired = true;
         aqzState.error = error.message;
         _aqzRender();
         return false;
       });
   }
 
-  async function startAuthoritativePlayerQuiz() {
-    if (aqzState.launchPending) return;
+  async function startAuthoritativePlayerQuiz(assignmentId = "") {
+    if (aqzState.launchPending) return false;
     if (typeof window.whenAuthReady === "function") await window.whenAuthReady();
     const player = _aqzNamedPlayer();
     if (!player) {
       _aqzToast("Verified quizzes require a named player account.");
       _aqzRefreshLauncher();
-      return;
+      return false;
     }
     if (!_aqzIsOnline()) {
       _aqzToast("Reconnect to the internet before starting a verified quiz.");
       _aqzRefreshLauncher();
-      return;
+      return false;
     }
-    const source = _aqzSelectedSource();
+    const source = assignmentId
+      ? { sourceType: "assignment", sourceId: String(assignmentId) }
+      : _aqzSelectedSource();
     if (source.error) {
       _aqzToast(source.error, "info");
       _aqzRefreshLauncher();
-      return;
+      return false;
     }
     if (_aqzCurrentSourceMatches(source)) {
       _aqzOpenOverlay();
       _aqzRender();
-      return;
-    }
-    if (aqzState.session && aqzState.session.status === "active" && !_aqzSessionExpired()) {
-      _aqzToast("Finish your open verified quiz before starting another source.");
-      return;
+      return true;
     }
 
     _aqzResetState();
+    aqzState.playerId = player.d1UserId;
     aqzState.launchPending = true;
     aqzState.sourceType = source.sourceType;
     aqzState.sourceId = source.sourceId;
@@ -635,19 +647,25 @@
       });
       const session = _aqzSessionFrom(data.session);
       const question = _aqzQuestionFrom(data.question || data.nextQuestion);
-      if (!session || !question) {
+      const summary = _aqzSummaryFrom(data.session?.result || data.result);
+      if (!session || (!question && data.completeReady !== true && !summary)) {
         throw _aqzMakeError("The verified quiz server did not return a playable session.");
       }
       _aqzAdoptSession(session);
       aqzState.question = question;
+      aqzState.summary = summary;
+      aqzState.completeReady = data.completeReady === true;
       aqzState.expired = String(session.status).includes("expired");
       aqzState.error = "";
       _aqzScheduleExpiry();
+      if (assignmentId && typeof refreshQuizAssignments === "function") void refreshQuizAssignments({ quiet: true });
+      return true;
     } catch (error) {
       aqzState.error = error.message || "Could not start this verified quiz.";
       aqzState.session = null;
       aqzState.question = null;
       _aqzToast(aqzState.error);
+      return false;
     } finally {
       aqzState.launchPending = false;
       _aqzRender();
@@ -737,7 +755,9 @@
       aqzState.question = null;
       aqzState.completeReady = false;
       _aqzClearExpiryTimer();
-      if (typeof window.refreshPlayerLeaderboardSummary === "function") {
+      if (aqzState.session.sourceType === "assignment" && typeof refreshQuizAssignments === "function") {
+        void refreshQuizAssignments({ quiet: true });
+      } else if (typeof window.refreshPlayerLeaderboardSummary === "function") {
         void window.refreshPlayerLeaderboardSummary({ quiet: true });
       }
     } catch (error) {

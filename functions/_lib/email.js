@@ -5,7 +5,7 @@
  *   RESEND_API_KEY   — from resend.com (free tier: 3,000/mo, 100/day)
  *   EMAIL_FROM       — verified sender address, e.g. "BCOffense <noreply@yourdomain.com>"
  *
- * If RESEND_API_KEY is not set, emails are logged to console and skipped.
+ * If RESEND_API_KEY is not set, sending is skipped.
  * This means the invite/reset flow works in development without email.
  */
 
@@ -21,7 +21,7 @@ function esc(s) {
 export async function sendEmail(env, { to, subject, html, text }) {
   const apiKey = env.RESEND_API_KEY;
   if (!apiKey) {
-    console.warn(`[email] RESEND_API_KEY not set — skipping email to ${to}: ${subject}`);
+    console.warn("[email] RESEND_API_KEY not set. Sending skipped.");
     return { ok: false, skipped: true };
   }
 
@@ -34,11 +34,11 @@ export async function sendEmail(env, { to, subject, html, text }) {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ from, to, subject, html, text }),
+    signal: AbortSignal.timeout(8000),
   });
 
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    console.error(`[email] Resend error ${res.status}:`, body);
+    console.error(`[email] Resend rejected the request (${res.status}).`);
     return { ok: false, status: res.status };
   }
 
@@ -64,6 +64,25 @@ export function inviteEmailHtml(displayName, inviteUrl) {
 
 export function inviteEmailText(displayName, inviteUrl) {
   return `Hey ${displayName},\n\nYour coach has added you to BCOffense.\n\nAccept your invitation and set a password here:\n${inviteUrl}\n\nThis link expires in 48 hours.`;
+}
+
+/** The account and its invite already exist when the mail provider is called. */
+export async function sendInvitationEmail(env, { to, subject, displayName, inviteUrl }) {
+  try {
+    const receipt = await sendEmail(env, {
+      to,
+      subject,
+      html: inviteEmailHtml(displayName, inviteUrl),
+      text: inviteEmailText(displayName, inviteUrl),
+    });
+    if (receipt.ok) return { inviteSent: true, inviteDelivery: "sent" };
+    return { inviteSent: false, inviteDelivery: receipt.skipped ? "manual" : "failed", inviteUrl };
+  } catch {
+    // A connection loss can happen after acceptance. The same private link
+    // still works, and the caller can present an honest recovery action.
+    console.warn("[invite] Email provider did not confirm the invitation.");
+    return { inviteSent: false, inviteDelivery: "unconfirmed", inviteUrl };
+  }
 }
 
 export function resetEmailHtml(displayName, resetUrl) {

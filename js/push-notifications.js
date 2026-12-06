@@ -1,278 +1,267 @@
-// ── push-notifications.js ─────────────────────────────────────────────────────
-// Web Push subscription management for player accounts.
-// Adds an "Enable Push" footer to the notification drawer.
-//
-// Requires: utils.js (showToast, escapeHtml), app-notifications.js (drawer HTML)
-
+// Player device settings shared by Home and the Updates drawer.
 let _pushInitialized = false;
-let _vapidPublicKey = null; // base64url string, fetched once
-let _pushConnectionListenersBound = false;
+let _pushCheck = null;
+let _pushChanging = false;
+let _pushRegistration = null;
+let _pushPublicKey = null;
+let _pushStatus = null;
 
-// ── Init ─────────────────────────────────────────────────────────────────────
+function _pushCanUseHomeScreen() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
 
-async function initPushNotifications() {
+function _pushRequiresHomeScreen() {
+  return _pushCanUseHomeScreen()
+    && navigator.standalone !== true
+    && !window.matchMedia?.("(display-mode: standalone)").matches;
+}
+
+function _pushDeviceContext() {
+  if (getCurrentAuthUser()?.role !== "player") return { tone: "muted" };
+  if (navigator.onLine === false) {
+    return {
+      icon: "📵", tone: "offline", title: "Alert settings wait for connection",
+      body: "Your loaded practice works offline. Reconnect to check alert settings.",
+    };
+  }
+  if (_pushRequiresHomeScreen()) {
+    return {
+      icon: "📱", tone: "ready", title: "Install for practice alerts",
+      body: "Add BCOffense to your Home Screen, then open it to enable alerts.",
+      action: "installPlayerA2HS", actionLabel: "How to install",
+    };
+  }
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    return {
+      icon: "📱", tone: "muted", title: "Home will show your updates",
+      body: "Open Updates in BCOffense for coach posts and replies.",
+    };
+  }
+  if (Notification.permission === "denied") {
+    return {
+      icon: "🔕", tone: "blocked", title: "Alerts are off in browser",
+      body: "You can allow notifications in your device settings. Coach updates are still available here.",
+    };
+  }
+  return null;
+}
+
+const _PUSH_CHECKING = {
+  icon: "🔔", tone: "muted", title: "Checking alert settings",
+  body: "Checking this device and your player account.",
+};
+const _PUSH_ON = {
+  icon: "🔔", tone: "on", title: "Practice alerts are on",
+  body: "Coach updates can reach this device.",
+  action: "disablePushNotifications", actionLabel: "Turn off", actionClass: "push-notif-off-btn",
+};
+const _PUSH_READY = {
+  icon: "🔔", tone: "ready", title: "Practice alerts are off",
+  body: "Get a heads-up when coach publishes practice, assigns homework, or replies.",
+  action: "enablePushNotifications", actionLabel: "Enable alerts", actionClass: "btn-primary push-notif-enable-btn",
+};
+const _PUSH_UNVERIFIED = {
+  icon: "🔔", tone: "warning", title: "Could not verify practice alerts",
+  body: "You can still see coach updates here.",
+  action: "refreshPushAlertSettings", actionLabel: "Check again",
+};
+
+function getPlayerPushStatus() {
+  return _pushDeviceContext() || _pushStatus || _PUSH_CHECKING;
+}
+
+function initPushNotifications() {
   if (_pushInitialized) return;
   _pushInitialized = true;
 
-  _injectPushFooter();
-  _bindPushConnectionListeners();
-  await _refreshPushUI();
-}
-
-// ── DOM injection ─────────────────────────────────────────────────────────────
-
-function _injectPushFooter() {
   const drawer = document.querySelector(".notif-drawer-inner");
-  if (!drawer || document.getElementById("pushNotifFooter")) return;
-
-  const footer = document.createElement("footer");
-  footer.id = "pushNotifFooter";
-  footer.className = "push-notif-footer";
-  footer.innerHTML = `<div id="pushNotifStatus" class="push-notif-status"></div>`;
-  drawer.appendChild(footer);
-}
-
-// ── UI state ─────────────────────────────────────────────────────────────────
-
-async function _refreshPushUI() {
-  const el = document.getElementById("pushNotifStatus");
-  if (!el) return;
-
-  if (document.body?.dataset?.authRole && document.body.dataset.authRole !== "player") {
-    el.innerHTML = "";
-    document.getElementById("pushNotifFooter")?.setAttribute("hidden", "hidden");
-    return;
+  if (drawer) {
+    const footer = document.createElement("footer");
+    footer.id = "pushNotifFooter";
+    footer.className = "push-notif-footer";
+    footer.innerHTML = '<div id="pushNotifStatus" class="push-notif-status" aria-live="polite"></div>';
+    drawer.appendChild(footer);
   }
-  document.getElementById("pushNotifFooter")?.removeAttribute("hidden");
-
-  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
-    _setPushStatus({
-      icon: "📱",
-      title: "Home will show your updates",
-      body: "This browser cannot send alerts, but Home still shows coach posts and replies.",
-      tone: "muted",
-    });
-    return;
-  }
-
-  if (navigator.onLine === false) {
-    _setPushStatus({
-      icon: "📵",
-      title: "Alert settings wait for connection",
-      body: "Your loaded practice still works offline. Reconnect to change alert settings.",
-      tone: "warning",
-    });
-    return;
-  }
-
-  const permission = Notification.permission;
-
-  if (permission === "denied") {
-    _setPushStatus({
-      icon: "🔕",
-      title: "Alerts are off in browser",
-      body: "Home still shows updates. To get push alerts, allow notifications in browser settings.",
-      tone: "blocked",
-    });
-    return;
-  }
-
-  _setPushStatus({
-    icon: "⏳",
-    title: "Checking alert settings",
-    body: "One second while we check this device.",
-    tone: "muted",
+  const resume = () => { if (!document.hidden) _refreshPushUI(); };
+  window.addEventListener("online", resume);
+  window.addEventListener("offline", () => {
+    _pushCheck?.abort();
+    _pushCheck = null;
+    _setPushStatus(null);
   });
-
-  const registration = await navigator.serviceWorker.ready.catch(() => null);
-  if (!registration) {
-    _setPushStatus({
-      icon: "📱",
-      title: "Alerts are not ready on this device",
-      body: "Home and Practice still work normally. Try again after the app finishes loading.",
-      tone: "muted",
-    });
-    return;
-  }
-
-  const existing = await registration.pushManager.getSubscription().catch(() => null);
-
-  if (existing) {
-    _setPushStatus({
-      icon: "🔔",
-      title: "Practice alerts are on",
-      body: "Coach posts and replies can reach this device.",
-      tone: "on",
-      action: "disablePushNotifications",
-      actionLabel: "Turn Off",
-      actionClass: "push-notif-off-btn",
-    });
-  } else {
-    _setPushStatus({
-      icon: "🔔",
-      title: "Practice alerts",
-      body: "Get a heads-up when coach publishes practice or replies to a question.",
-      tone: "ready",
-      action: "enablePushNotifications",
-      actionLabel: "Enable Alerts",
-      actionClass: "btn-primary push-notif-enable-btn",
-    });
-  }
+  window.addEventListener("pageshow", resume);
+  document.addEventListener("visibilitychange", resume);
+  navigator.serviceWorker?.addEventListener("controllerchange", resume);
+  window.addEventListener("bc-auth-context-changed", () => {
+    _pushCheck?.abort();
+    _pushCheck = null;
+    _pushRegistration = null;
+    _setPushStatus(null);
+    resume();
+  });
+  _refreshPushUI();
 }
 
-// ── Enable ────────────────────────────────────────────────────────────────────
+function refreshPushAlertSettings() {
+  return _refreshPushUI({ showChecking: true });
+}
 
-async function enablePushNotifications() {
-  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
-    await _refreshPushUI();
+async function _refreshPushUI({ showChecking = false } = {}) {
+  if (_pushChanging) return;
+  const context = _pushDeviceContext();
+  if (context) {
+    _setPushStatus(null);
     return;
   }
-  if (navigator.onLine === false) {
-    await _refreshPushUI();
-    return;
-  }
 
-  // Ensure permission is granted
-  const permission = await Notification.requestPermission();
-  if (permission !== "granted") {
-    await _refreshPushUI();
-    if (permission === "denied") {
-      showToast("Alerts are off in browser settings.", { type: "info", duration: 3500 });
+  _pushCheck?.abort();
+  const check = new AbortController();
+  _pushCheck = check;
+  const account = _notificationUserKey();
+  const isCurrent = () => check === _pushCheck && account === _notificationUserKey() && !_pushDeviceContext();
+  if (showChecking) _setPushStatus(_PUSH_CHECKING);
+
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    if (!isCurrent()) return;
+    if (!registration?.active || !registration.pushManager) {
+      _setPushStatus(_PUSH_UNVERIFIED);
+      return;
     }
-    return;
-  }
-
-  // Fetch VAPID public key (cached)
-  if (!_vapidPublicKey) {
-    try {
-      const res = await fetch("/api/push/vapid-key");
-      const data = await res.json();
-      if (!data.ok || !data.publicKey) {
-        _setPushStatus({
-          icon: "🛠️",
-          title: "Team alerts are not fully configured yet",
-          body: "You can still check Home for practices and replies.",
-          tone: "warning",
-        });
-        showToast("Team alerts are not fully configured yet.", { type: "info" });
+    const subscription = await registration.pushManager.getSubscription();
+    if (!isCurrent()) return;
+    _pushRegistration = registration;
+    if (Notification.permission === "granted" && subscription) {
+      const data = await _pushAccountRequest("status", subscription.toJSON(), { signal: check.signal });
+      if (!isCurrent()) return;
+      if (data.registered === true) {
+        _setPushStatus(_PUSH_ON);
         return;
       }
-      _vapidPublicKey = data.publicKey;
-    } catch {
-      _setPushStatus({
-        icon: "📵",
-        title: "Alert service paused",
-        body: "Your practice is still available. Try again when the connection is stronger.",
-        tone: "warning",
-      });
-      showToast("Alert setup paused. Practice still works.", { type: "info" });
-      return;
     }
+    if (!_pushPublicKey) {
+      const response = await fetch("/api/push/vapid-key", { signal: check.signal, cache: "no-store" });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data?.ok !== true || !data.publicKey) throw new Error("Push service unavailable.");
+      _pushPublicKey = _b64uToUint8Array(data.publicKey);
+    }
+    if (isCurrent()) _setPushStatus(_PUSH_READY);
+  } catch (_) {
+    if (isCurrent()) _setPushStatus(_PUSH_UNVERIFIED);
+  } finally {
+    if (_pushCheck === check) _pushCheck = null;
   }
+}
 
-  // Convert base64url VAPID public key to Uint8Array
-  const applicationServerKey = _b64uToUint8Array(_vapidPublicKey);
+async function _pushAccountRequest(action, body, options = {}) {
+  const response = await fetch(`/api/push/${action}`, {
+    ...options,
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || data?.ok !== true || data.skipped) throw new Error("Alert settings request failed.");
+  return data;
+}
 
+async function enablePushNotifications() {
+  if (_pushChanging || _pushDeviceContext() || _pushStatus?.action !== "enablePushNotifications") return;
+  const registration = _pushRegistration;
+  const account = _notificationUserKey();
+  if (!registration?.active || !_pushPublicKey || !account) return;
+  _pushChanging = true;
+  _pushCheck?.abort();
+  _pushCheck = null;
+  const isCurrent = () => account === _notificationUserKey();
   try {
-    const registration = await navigator.serviceWorker.ready;
-    const subscription = await registration.pushManager.subscribe({
+    // Mobile browsers require the subscription call itself to run within
+    // the tap. The worker registration and public key are prepared ahead.
+    const subscribing = registration.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey,
+      applicationServerKey: _pushPublicKey,
     });
-
-    // Save subscription to server
-    const res = await fetch("/api/push/subscribe", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(subscription.toJSON()),
-    });
-    const data = await res.json();
-
-    if (data.ok) {
-      showToast("Push notifications enabled.", { type: "success" });
-    } else if (data.skipped) {
-      showToast("Push is for player accounts only.", { duration: 3000 });
+    _setPushStatus(_PUSH_CHECKING);
+    const subscription = await subscribing;
+    if (!isCurrent()) return;
+    await _pushAccountRequest("subscribe", subscription.toJSON());
+    if (!isCurrent()) return;
+    _setPushStatus(_PUSH_ON);
+    showToast("Practice alerts are on for this device.", { type: "success" });
+  } catch (_) {
+    if (!isCurrent()) return;
+    if (Notification.permission === "default") {
+      _setPushStatus(_PUSH_READY);
     } else {
       _setPushStatus({
-        icon: "🛠️",
-        title: "Alert settings did not save",
-        body: "Practice still works. Try enabling alerts again later.",
-        tone: "warning",
+        ..._PUSH_READY, tone: "warning", title: "Alert setup did not finish", actionLabel: "Try again",
       });
-      showToast(data.error || "Alert settings did not save.", { type: "info" });
+      if (Notification.permission !== "denied") showToast("Could not turn on alerts. Try again.", { type: "info" });
     }
-  } catch (err) {
-    console.error("[push] Subscribe error:", err);
-    _setPushStatus({
-      icon: "⚠️",
-      title: "Alert setup paused",
-      body: "No problem. Use Home before practice and try alerts again later.",
-      tone: "warning",
-    });
-    showToast("Alert setup paused. Practice still works.", { type: "info" });
+  } finally {
+    _pushChanging = false;
+    if (!isCurrent()) _refreshPushUI();
   }
-
-  await _refreshPushUI();
 }
-
-// ── Disable ───────────────────────────────────────────────────────────────────
 
 async function disablePushNotifications() {
+  if (_pushChanging || _pushDeviceContext() || _pushStatus !== _PUSH_ON) return;
+  const registration = _pushRegistration;
+  const account = _notificationUserKey();
+  if (!registration || !account) return;
+  _pushChanging = true;
+  _pushCheck?.abort();
+  _pushCheck = null;
+  const isCurrent = () => account === _notificationUserKey();
   try {
-    const registration = await navigator.serviceWorker.ready;
+    _setPushStatus(_PUSH_CHECKING);
     const subscription = await registration.pushManager.getSubscription();
-    if (!subscription) {
-      await _refreshPushUI();
-      return;
+    if (!isCurrent()) return;
+    if (subscription) {
+      await _pushAccountRequest("unsubscribe", { endpoint: subscription.endpoint });
+      if (!isCurrent()) return;
+      // The server has stopped sending to this endpoint even if the browser
+      // declines to release its local subscription immediately.
+      await subscription.unsubscribe().catch(() => false);
     }
-
-    // Remove from server first
-    await fetch("/api/push/unsubscribe", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ endpoint: subscription.endpoint }),
-    }).catch(() => { });
-
-    // Unsubscribe from browser
-    await subscription.unsubscribe();
-    showToast("Push notifications disabled.", { duration: 2000 });
-  } catch (err) {
-    console.error("[push] Unsubscribe error:", err);
-    showToast("Could not disable push notifications.", { type: "error" });
+    if (isCurrent()) showToast("Practice alerts are off for this device.", { type: "success" });
+  } catch (_) {
+    if (isCurrent()) showToast("Could not turn off alerts. Try again.", { type: "error" });
+  } finally {
+    _pushChanging = false;
+    _refreshPushUI();
   }
-
-  await _refreshPushUI();
 }
-
-// ── Utility ───────────────────────────────────────────────────────────────────
 
 function _b64uToUint8Array(base64url) {
   const base64 = base64url.replace(/-/g, "+").replace(/_/g, "/");
   const pad = base64.length % 4 === 0 ? "" : "=".repeat(4 - (base64.length % 4));
   const binary = atob(base64 + pad);
-  return Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
-function _bindPushConnectionListeners() {
-  if (_pushConnectionListenersBound) return;
-  _pushConnectionListenersBound = true;
-  window.addEventListener("online", () => _refreshPushUI());
-  window.addEventListener("offline", () => _refreshPushUI());
-}
-
-function _setPushStatus({ icon, title, body, tone = "", action = "", actionLabel = "", actionClass = "" }) {
+function _setPushStatus(status) {
+  _pushStatus = status;
+  const footer = document.getElementById("pushNotifFooter");
   const el = document.getElementById("pushNotifStatus");
-  if (!el) return;
-  const actionMarkup = action
-    ? `<button class="btn btn-xs ${escapeHtml(actionClass || "btn-secondary")}" data-action="${escapeHtml(action)}">${escapeHtml(actionLabel)}</button>`
-    : "";
-  el.innerHTML = `
-    <span class="push-notif-status__icon" aria-hidden="true">${icon}</span>
-    <span class="push-notif-copy push-notif-copy--${escapeHtml(tone)}">
-      <strong>${escapeHtml(title)}</strong>
-      <small>${escapeHtml(body)}</small>
-    </span>
-    ${actionMarkup}`;
+  const player = getCurrentAuthUser()?.role === "player";
+  if (footer) footer.hidden = !player;
+  if (el && player) {
+    const { icon, title, body, tone, action, actionLabel, actionClass } = getPlayerPushStatus();
+    if (el.dataset.status !== title) {
+      el.dataset.status = title;
+      el.innerHTML = `
+        <span class="push-notif-status__icon" aria-hidden="true">${icon}</span>
+        <span class="push-notif-copy push-notif-copy--${escapeHtml(tone)}">
+          <strong>${escapeHtml(title)}</strong><small>${escapeHtml(body)}</small>
+        </span>
+        ${action ? `<button type="button" class="btn btn-xs ${escapeHtml(actionClass || "btn-secondary")}" data-action="${escapeHtml(action)}">${escapeHtml(actionLabel)}</button>` : ""}`;
+      if (document.body.dataset.activeTab === "dashboard" && typeof renderPlayerDashboardHome === "function") {
+        renderPlayerDashboardHome();
+      }
+    }
+  }
 }

@@ -259,9 +259,13 @@ async function submitCoachInvite() {
     if (!response.ok || !data.ok) throw new Error(data.error || "Unable to invite coach.");
     document.getElementById("coachInviteEmail").value = "";
     document.getElementById("coachInviteName").value = "";
-    status.textContent = data.inviteUrl ? "Coach created. Email is not configured; use the invite link from the account list." : `Invite sent to ${email}.`;
-    status.className = "pa-invite-status pa-invite-status--success";
+    const feedback = getAccountInviteFeedback(data, email);
     await loadCoachAccessAccounts();
+    const currentStatus = document.getElementById("coachInviteStatus");
+    if (currentStatus) {
+      currentStatus.innerHTML = accountInviteFeedbackHtml(feedback);
+      currentStatus.className = `pa-invite-status pa-invite-status--${feedback.sent ? "success" : "error"}`;
+    }
   } catch (error) {
     status.textContent = error.message || "Network error — try again.";
     status.className = "pa-invite-status pa-invite-status--error";

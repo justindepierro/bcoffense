@@ -377,6 +377,7 @@ function switchDiscComposerType(arg) {
   if (!select) return;
   select.value = type;
   discToggleQCategory(select);
+  select.dispatchEvent(new Event("change", { bubbles: true }));
   const textarea = composer?.querySelector("textarea.disc-textarea") || null;
   if (textarea) {
     textarea.placeholder = type === "question"
@@ -399,18 +400,12 @@ function _discRoleBadge(role) {
 
 // ── Session helper ────────────────────────────────────────────────────────────
 
-// Cached current user D1 ID — fetched once per session
+// Compose and post ownership share the authenticated account in the shell.
 let _discCurrentUserId = undefined;
 
 async function _discEnsureUserId() {
-  if (_discCurrentUserId !== undefined) return;
-  try {
-    const res = await fetch("/auth/me");
-    const data = await res.json();
-    _discCurrentUserId = data?.user?.d1UserId || null;
-  } catch (_) {
-    _discCurrentUserId = null;
-  }
+  if (!_discAuthUser()) await window.whenAuthReady?.();
+  _discCurrentUserId = _discAuthUser()?.d1UserId || null;
 }
 
 // ── Module state ──────────────────────────────────────────────────────────────
@@ -522,7 +517,7 @@ function _discScopePlaySignature(scopeRoot, fallback = "") {
 }
 
 function _discCurrentBodyForPlay(playId) {
-  const bodies = Array.from(document.querySelectorAll(".disc-body[data-disc-play-id]"));
+  const bodies = Array.from(document.querySelectorAll("[data-disc-scope][data-disc-play-id]"));
   return bodies.find((body) => body.dataset.discPlayId === String(playId)) || null;
 }
 
@@ -592,7 +587,7 @@ async function _discLoadBody(playId, playSig, bodyEl, options = {}) {
   bodyEl.dataset.discPlayId = String(playId);
   bodyEl.dataset.discPlaySig = String(playSig || "");
   const targetPostId = String(options.postId || "");
-  if (targetPostId) _discFocusRequests.set(bodyEl, options);
+  if (targetPostId || options.onOpen || options.composeQuestion) _discFocusRequests.set(bodyEl, options);
   else _discFocusRequests.delete(bodyEl);
 
   // A panel can be destroyed or reused while a request is still in flight.
@@ -606,6 +601,7 @@ async function _discLoadBody(playId, playSig, bodyEl, options = {}) {
 
   if (cached?.data) {
     _discRenderBody(bodyEl, cached.data, playId, playSig);
+    if (options.composeQuestion) discAskCoachQuestion(playId, bodyEl);
   } else {
     setInnerHTML(bodyEl, `<p class="disc-loading">Loading…</p>`);
   }
@@ -614,11 +610,16 @@ async function _discLoadBody(playId, playSig, bodyEl, options = {}) {
     const headers = cached?.etag ? { "If-None-Match": cached.etag } : {};
     const targetQuery = targetPostId ? `?post=${encodeURIComponent(targetPostId)}` : "";
     const res = await fetch(`/api/threads/${playId}${targetQuery}`, { headers, signal: controller.signal });
-    if (controller.signal.aborted || _discLoadControllers.get(bodyEl) !== controller || !bodyEl.isConnected) return;
-    if (res.status === 304 && cached?.data) return cached.data;
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (controller.signal.aborted || _discLoadControllers.get(bodyEl) !== controller || !bodyEl.isConnected ||
+        options.isCurrent?.() === false || _discCacheKey(playId) !== cacheKey) return;
+    if (res.status === 304 && cached?.data) {
+      options.onOpen?.();
+      return cached.data;
+    }
+    if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
     const data = await res.json();
-    if (controller.signal.aborted || !bodyEl.isConnected || _discCacheKey(playId) !== cacheKey) return;
+    if (controller.signal.aborted || !bodyEl.isConnected || options.isCurrent?.() === false ||
+        _discCacheKey(playId) !== cacheKey) return;
     if (!data.ok) throw new Error(data.error || "Failed to load");
 
     if (!targetPostId) {
@@ -632,7 +633,19 @@ async function _discLoadBody(playId, playSig, bodyEl, options = {}) {
     const countEl = _discCountInScope(bodyEl);
     if (countEl && data.thread) countEl.textContent = String(data.thread.total);
 
+    // Keep reachable input and uploaded attachments in the current composer
+    // when the cache has already given the player a place to write.
+    const composer = _discRootComposer(bodyEl);
+    const composing = composer?.contains(document.activeElement) ||
+      composer?.querySelector("textarea")?.value ||
+      (composer && _discPendingAttachments.has(_discComposerKey(composer))) ||
+      bodyEl.querySelector(".disc-composer--reply");
+    if (!targetPostId && cached?.data && composing) {
+      options.onOpen?.();
+      return data;
+    }
     _discRenderBody(bodyEl, data, playId, playSig, targetPostId);
+    if (options.composeQuestion) discAskCoachQuestion(playId, bodyEl);
     if (targetPostId) {
       const post = _discPostInScope(bodyEl, targetPostId);
       if (post) {
@@ -645,13 +658,23 @@ async function _discLoadBody(playId, playSig, bodyEl, options = {}) {
           scrollElementWithinPanel(status, { block: "nearest" });
         }
       }
+    } else {
+      options.onOpen?.();
     }
     return data;
   } catch (err) {
-    if (err?.name === "AbortError" || controller.signal.aborted) return;
+    if (err?.name === "AbortError" || controller.signal.aborted || !bodyEl.isConnected ||
+        _discCacheKey(playId) !== cacheKey || options.isCurrent?.() === false) return;
     // A cached thread is still useful if a quiet revalidation fails. Keep the
     // conversation readable instead of replacing it with a failure screen.
     if (cached?.data) return cached.data;
+    if (!targetPostId && _discAuthUser() && (navigator.onLine === false || err instanceof TypeError || err.status >= 500)) {
+      _discRenderBody(bodyEl, { posts: [], hasMore: false }, playId, playSig);
+      bodyEl.querySelector(".disc-empty")?.replaceChildren(
+        "Discussion can’t load right now. You can still write and save a message.");
+      if (options.composeQuestion) discAskCoachQuestion(playId, bodyEl);
+      return;
+    }
     setInnerHTML(
       bodyEl,
       `<p class="disc-error">Couldn't load discussion: ${escapeHtml(err.message)}</p>` +
@@ -733,11 +756,14 @@ function _discRenderBody(container, data, playId, playSig, targetPostId = "") {
     filterBar +
     `<div class="disc-posts" data-disc-posts role="feed" aria-label="Discussion thread">${postsHtml}</div>` +
     loadMore +
+    `<section class="disc-outbox" data-disc-outgoing hidden aria-label="Outbox"></section>` +
     askCoachBtn +
     composer +
     monitoringNotice +
     lockCtrl,
   );
+  _discWireTextDraft(_discRootComposer(container), playId);
+  _discRefreshOutgoing(container);
   _discWireComposerAttachments(container);
 
   // Auto-restore previously expanded reply threads from sessionStorage
@@ -1132,7 +1158,7 @@ async function _discSendDurable(payload) {
   // exact post for a safe retry. The small fallback preserves discussion
   // posting if IndexedDB is unavailable in an unusually restricted browser.
   if (window.discussionOutbox?.send) return window.discussionOutbox.send(payload);
-  const res = await fetch(`/api/threads/${encodeURIComponent(payload.playId)}`, {
+  const res = await fetch(`/api/threads/${payload.playId}`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
@@ -1152,122 +1178,80 @@ async function _discSendDurable(payload) {
     : { rejected: true, error: data.error || `HTTP ${res.status}`, data };
 }
 
-async function submitDiscPost(arg, el) {
-  // When called from _ELEMENT_FNS with no data-arg, element is first param
-  const btn = (el instanceof Element) ? el : (arg instanceof Element ? arg : null);
+function submitDiscPost(arg, el) {
+  return _discSubmitComposer(el instanceof Element ? el : arg);
+}
+
+function submitDiscReply(arg, el) {
+  return _discSubmitComposer(el instanceof Element ? el : arg);
+}
+
+async function _discSubmitComposer(btn) {
   const playId = btn?.dataset?.playId;
   const playSig = btn?.dataset?.playSig || "";
-  if (!playId) return;
-
-  const scopeRoot = _discResolveScope(btn, playId);
-  const composer = _discRootComposer(scopeRoot);
-  const textarea = composer?.querySelector("textarea.disc-textarea") || null;
-  const typeSelect = composer?.querySelector(".disc-type-select") || null;
-  if (!textarea) return;
+  const parentPostId = btn?.dataset?.postId || "";
+  const composer = btn?.closest(".disc-composer");
+  const textarea = composer?.querySelector("textarea.disc-textarea");
+  if (!playId || !textarea || btn.disabled) return;
 
   const body = textarea.value.trim();
   if (!body) { textarea.focus(); return; }
 
+  const composerKey = _discComposerKey(composer);
+  const attachment = _discPendingAttachments.get(composerKey) || undefined;
+  const user = _discAuthUser();
+  const id = crypto.randomUUID();
+  let saved = false;
   btn.disabled = true;
-  btn.textContent = "Posting…";
+  btn.textContent = "Saving…";
+  textarea.readOnly = true;
 
-  // ── Optimistic render ──────────────────────────────────────────────────────
-  const optimisticPost = {
-    id: crypto.randomUUID(),
-    body,
-    postType: typeSelect?.value || "comment",
-    questionCategory: composer?.querySelector(".disc-cat-select")?.value || "",
-    authorName: _discAuthUser()?.name || _discAuthUser()?.username || "You",
-    authorRole: _discAuthUser()?.role || "player",
-    authorId: _discCurrentUserId || "me",
-    reactions: [], replyCount: 0, replies: [],
-    createdAt: new Date().toISOString(),
+  const release = () => {
+    btn.disabled = false;
+    btn.textContent = parentPostId ? "Reply" : "Post";
+    textarea.readOnly = false;
   };
-  const list = _discPostsRoot(scopeRoot);
-  let optimisticNode = null;
-  if (list) {
-    list.querySelector(".disc-empty")?.remove();
-    const wrap = document.createElement("div");
-    wrap.innerHTML = _discPostHtml(optimisticPost, playId);
-    optimisticNode = wrap.firstElementChild;
-    if (optimisticNode) {
-      optimisticNode.classList.add("disc-post--pending");
-      list.appendChild(optimisticNode);
-      scrollElementWithinPanel(optimisticNode, { behavior: "smooth", block: "nearest" });
-    }
-  }
-  // Clear composer immediately for snappy feel
-  textarea.value = "";
-  const charElOpt = composer?.querySelector(".disc-char-count") || null;
-  if (charElOpt) { charElOpt.textContent = "0 / 2000"; charElOpt.classList.remove("disc-char-warn", "disc-char-limit"); }
+  const onSaved = () => {
+    saved = true;
+    textarea.value = "";
+    _discRefreshCharCount(textarea);
+    _discPendingAttachments.delete(composerKey);
+    _discClearPendingAttachmentUI(composerKey);
+    release();
+    if (parentPostId && composer.isConnected) closeDiscReplyComposer(parentPostId, btn, { accepted: true });
+  };
 
   try {
-    const composerKey = _discComposerKey(composer);
-    const pendingAttach = _discPendingAttachments.get(composerKey) || null;
     const outcome = await _discSendDurable({
-      id: optimisticPost.id,
-      playId,
-      body,
-      postType: typeSelect?.value || "comment",
-      questionCategory: composer?.querySelector(".disc-cat-select")?.value || null,
-      playSig,
-      attachment: pendingAttach || undefined,
+      id, playId, playSig, parentPostId, body, attachment, onSaved, draftBody: textarea.value,
+      postType: composer.querySelector(".disc-type-select")?.value || "comment",
+      questionCategory: composer.querySelector(".disc-cat-select")?.value || null,
     });
-    if (outcome.queued) {
-      _discPendingAttachments.delete(composerKey);
-      _discClearPendingAttachmentUI(composerKey);
-      optimisticNode?.classList.remove("disc-post--pending");
-      optimisticNode?.classList.add("disc-post--queued");
-      showToast("Saved on this device — it will send automatically.", { duration: 3500, type: "info" });
-      return;
+    if (user !== _discAuthUser()) return;
+    if (outcome.sent && !saved) {
+      composer._discDraft?.clear().catch(() => {});
+      onSaved();
+      _discAppendDelivered({ id, playId, parentPostId }, outcome.data?.post);
     }
     const data = outcome.data || {};
-    if (outcome.rejected || !data.ok) {
-      optimisticNode?.remove();
-      // Restore composer text on hard failure
-      if (textarea && !textarea.value) textarea.value = body;
-      if (data.rateLimited) {
-        showToast(data.error || "Too many flagged messages. Please try again later.", { duration: 6000, type: "error" });
-      } else if (data.muted) {
-        showToast(data.error || "You are temporarily unable to post.", { duration: 6000, type: "error" });
-      } else {
-        showToast(outcome.error || data.error || "Failed to post.", { duration: 3000, type: "error" });
-      }
-      return;
+    if (outcome.rejected || outcome.job?.state === "failed") {
+      const reason = outcome.error || outcome.job?.lastError || "Could not send this message.";
+      showToast(saved ? reason + " Your message is in the Outbox." : reason,
+        { duration: 5000, type: "error" });
+    } else if (outcome.queued) {
+      showToast(outcome.job?.state === "waiting-sign-in"
+        ? "Message saved. Sign in again to send it."
+        : "Message saved in the Outbox.", { duration: 3500, type: "info" });
+    } else if (data.moderation?.displayWarning) {
+      showToast(data.moderation.displayWarning, { duration: 5000, type: "warning" });
     }
-
-    // Show moderation warning if content was held or warned
-    const mod = data.moderation || {};
-    if (mod.displayWarning) {
-      showToast(mod.displayWarning, { duration: 5000, type: mod.outcome === "block" ? "error" : "warning" });
+  } catch (err) {
+    if (user === _discAuthUser()) {
+      showToast(err?.message || "Could not save the message. Your draft is still here.",
+        { duration: 5000, type: "error" });
     }
-
-    if (data.post?.moderationStatus === "approved") {
-      _discInvalidateThreadCache(playId);
-      // Clear pending attachment after successful post
-      _discPendingAttachments.delete(composerKey);
-      _discClearPendingAttachmentUI(composerKey);
-      // Replace optimistic node with real post from server
-      if (optimisticNode && list) {
-        const realWrap = document.createElement("div");
-        realWrap.innerHTML = _discPostHtml(data.post, playId);
-        const realNode = realWrap.firstElementChild;
-        if (realNode) list.replaceChild(realNode, optimisticNode);
-        else optimisticNode.classList.remove("disc-post--pending");
-      }
-      const countEl = _discCountInScope(scopeRoot);
-      if (countEl) countEl.textContent = String(Math.max(0, parseInt(countEl.textContent || "0", 10) + 1));
-    } else {
-      // Held or blocked — remove optimistic post
-      optimisticNode?.remove();
-    }
-  } catch (_) {
-    optimisticNode?.remove();
-    if (textarea && !textarea.value) textarea.value = body;
-    showToast("Network error — try again.", { duration: 3000, type: "error" });
   } finally {
-    btn.disabled = false;
-    btn.textContent = "Post";
+    if (!saved) release();
   }
 }
 
@@ -1282,7 +1266,6 @@ function _discCloseAllReplyComposers(scopeRoot = null) {
   const sheet = document.getElementById("discReplySheet");
   const sameScope = !scopeRoot || sheet?.dataset?.discScope === scopeRoot.dataset.discScope;
   if (sheet?.classList.contains("visible") && sameScope) {
-    const pid = sheet.dataset.parentPostId;
     if (typeof closeLayer === "function") {
       closeLayer(sheet, { returnFocus: false });
     }
@@ -1292,8 +1275,7 @@ function _discCloseAllReplyComposers(scopeRoot = null) {
     overlay?.classList.remove("visible");
     overlay?.setAttribute("aria-hidden", "true");
     _discRemoveVpListeners(sheet);
-    if (pid) try { sessionStorage.removeItem(`disc-reply-draft-${pid}`); } catch (_) { /* benign: sessionStorage blocked (private mode) */ }
-    setTimeout(() => { sheet.innerHTML = ""; delete sheet.dataset.parentPostId; delete sheet.dataset.discScope; }, 220);
+    _discClearClosedReplySheet(sheet);
   }
 }
 
@@ -1305,23 +1287,68 @@ function _discRemoveVpListeners(sheet) {
   }
 }
 
-function _discWireReplyComposerDraft(container, parentPostId) {
-  const ta = container.querySelector("textarea.disc-textarea");
-  if (!ta) return;
-  try {
-    const draft = sessionStorage.getItem(`disc-reply-draft-${parentPostId}`);
-    if (draft) {
-      ta.value = draft;
-      const charEl = container.querySelector(".disc-char-count") || null;
-      if (charEl) charEl.textContent = `${draft.length} / 2000`;
-    }
-  } catch (_) { /* benign: sessionStorage blocked (private mode) */ }
-  ta.addEventListener("input", () => {
-    try { sessionStorage.setItem(`disc-reply-draft-${parentPostId}`, ta.value); } catch (_) { /* benign: sessionStorage blocked (private mode) */ }
+function _discWireTextDraft(composer, playId, parentPostId = "") {
+  const textarea = composer?.querySelector("textarea.disc-textarea");
+  const draft = window.discussionOutbox?.draft(playId, parentPostId);
+  if (!textarea || !draft) return;
+  const type = composer.querySelector(".disc-type-select");
+  const category = composer.querySelector(".disc-cat-select");
+  composer._discDraft = draft;
+  let loading = true;
+  let textChanged = false;
+  let settingsChanged = false;
+  const persist = () => {
+    if (loading || composer._discDraftClosed) return;
+    const result = textarea.value
+      ? draft.save({ body: textarea.value, type: type?.value, category: category?.value })
+      : draft.clear();
+    result.catch(() => {});
+  };
+  textarea.addEventListener("input", () => {
+    textChanged = true;
+    persist();
   });
+  composer.addEventListener("change", (event) => {
+    if (event.target !== type && event.target !== category) return;
+    settingsChanged = true;
+    persist();
+  });
+  draft.load().then((restored) => {
+    loading = false;
+    if (composer._discDraftClosed || !composer.isConnected) return;
+    if (restored?.body && !textChanged) {
+      textarea.value = restored.body;
+      if (!settingsChanged) {
+        if (type && restored.type) type.value = restored.type;
+        if (category && restored.category) category.value = restored.category;
+        if (!parentPostId && type) discToggleQCategory(type);
+      }
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    } else if (textChanged) {
+      persist();
+    }
+  }).catch(() => { loading = false; });
+}
+
+function _discClearClosedReplySheet(sheet) {
+  const closedComposer = sheet.querySelector(".disc-composer");
+  if (closedComposer) closedComposer._discDraftClosed = true;
+  setTimeout(() => {
+    if (sheet.querySelector(".disc-composer") !== closedComposer || sheet.classList.contains("visible")) return;
+    sheet.innerHTML = "";
+    delete sheet.dataset.parentPostId;
+    delete sheet.dataset.discScope;
+  }, 220);
+}
+
+function _discWireReplyComposerDraft(container, playId, parentPostId) {
+  const composer = container.querySelector(".disc-composer");
+  const ta = composer?.querySelector("textarea.disc-textarea");
+  if (!ta) return;
+  _discWireTextDraft(composer, playId, parentPostId);
   // Adjust sheet position when on-screen keyboard resizes the viewport
   const sheet = document.getElementById("discReplySheet");
-  if (sheet && window.visualViewport) {
+  if (sheet === container && window.visualViewport) {
     const adjust = () => {
       const offset = Math.max(0, window.innerHeight - window.visualViewport.height - window.visualViewport.offsetTop);
       sheet.style.paddingBottom = offset > 0
@@ -1426,7 +1453,7 @@ function openDiscReplyComposer(arg, el) {
       }
       sheet.querySelector("textarea.disc-textarea")?.focus();
     });
-    _discWireReplyComposerDraft(sheet, parentPostId);
+    _discWireReplyComposerDraft(sheet, playId, parentPostId);
     _discWireComposerAttachments(sheet);
     return;
   }
@@ -1436,16 +1463,17 @@ function openDiscReplyComposer(arg, el) {
   const slot = _discReplySlotInScope(scopeRoot, parentPostId);
   if (!slot) return;
   slot.innerHTML = bannerHtml + _discComposerHtml(playId, playSig, parentPostId);
-  _discWireReplyComposerDraft(slot, parentPostId);
+  _discWireReplyComposerDraft(slot, playId, parentPostId);
   _discWireComposerAttachments(slot);
 }
 
-async function closeDiscReplyComposer(parentPostId, el) {
+async function closeDiscReplyComposer(parentPostId, el, { accepted = false } = {}) {
   const scopeRoot = _discResolveScope(el);
   // Handle bottom sheet mode first
   const sheet = document.getElementById("discReplySheet");
   if (sheet?.classList.contains("visible") && sheet.dataset.parentPostId === String(parentPostId)) {
     const textarea = sheet.querySelector("textarea.disc-textarea");
+    if (textarea?.readOnly) return;
     if (textarea?.value?.trim()) {
       const confirmed = await showConfirm("Discard your unsaved reply?", {
         confirmText: "Discard",
@@ -1463,8 +1491,8 @@ async function closeDiscReplyComposer(parentPostId, el) {
     const overlay = document.getElementById("discReplySheetOverlay");
     overlay?.classList.remove("visible");
     overlay?.setAttribute("aria-hidden", "true");
-    try { sessionStorage.removeItem(`disc-reply-draft-${parentPostId}`); } catch (_) { /* benign: sessionStorage blocked (private mode) */ }
-    setTimeout(() => { sheet.innerHTML = ""; delete sheet.dataset.parentPostId; delete sheet.dataset.discScope; }, 220);
+    if (!accepted) textarea?.closest(".disc-composer")?._discDraft?.clear().catch(() => {});
+    _discClearClosedReplySheet(sheet);
     _discReplyTrigger?.focus?.();
     _discReplyTrigger = null;
     return;
@@ -1473,6 +1501,7 @@ async function closeDiscReplyComposer(parentPostId, el) {
   const slot = _discReplySlotInScope(scopeRoot, parentPostId);
   if (!slot) return;
   const textarea = slot.querySelector("textarea.disc-textarea");
+  if (textarea?.readOnly) return;
   if (textarea?.value?.trim()) {
     const confirmed = await showConfirm("Discard your unsaved reply?", {
       confirmText: "Discard",
@@ -1481,119 +1510,8 @@ async function closeDiscReplyComposer(parentPostId, el) {
     });
     if (!confirmed) return;
   }
-  try { sessionStorage.removeItem(`disc-reply-draft-${parentPostId}`); } catch (_) { /* benign: sessionStorage blocked (private mode) */ }
+  if (!accepted) textarea?.closest(".disc-composer")?._discDraft?.clear().catch(() => {});
   slot.innerHTML = "";
-}
-
-async function submitDiscReply(arg, el) {
-  const btn = (el instanceof Element) ? el : (arg instanceof Element ? arg : null);
-  const parentPostId = btn?.dataset?.postId;
-  const playId = btn?.dataset?.playId;
-  const playSig = btn?.dataset?.playSig || "";
-  if (!parentPostId || !playId) return;
-
-  const scopeRoot = _discResolveScope(btn, playId);
-  const replyComposer = btn?.closest(".disc-composer") || scopeRoot?.querySelector(".disc-composer--reply");
-  const textarea = replyComposer?.querySelector("textarea.disc-textarea") || null;
-  if (!textarea) return;
-
-  const body = textarea.value.trim();
-  if (!body) { textarea.focus(); return; }
-
-  btn.disabled = true;
-  btn.textContent = "Posting…";
-
-  // ── Optimistic reply render ────────────────────────────────────────────────
-  const optimisticReply = {
-    id: crypto.randomUUID(),
-    body,
-    postType: "comment",
-    authorName: _discAuthUser()?.name || _discAuthUser()?.username || "You",
-    authorRole: _discAuthUser()?.role || "player",
-    authorId: _discCurrentUserId || "me",
-    reactions: [], replyCount: 0, replies: [],
-    createdAt: new Date().toISOString(),
-  };
-  let repliesEl = _discRepliesInScope(scopeRoot, parentPostId);
-  if (!repliesEl) {
-    repliesEl = document.createElement("div");
-    repliesEl.className = "disc-replies";
-    repliesEl.dataset.discReplies = String(parentPostId);
-    const slot = _discReplySlotInScope(scopeRoot, parentPostId);
-    slot?.insertAdjacentElement("beforebegin", repliesEl);
-  }
-  const optWrap = document.createElement("div");
-  optWrap.innerHTML = _discPostHtml(optimisticReply, playId, true);
-  let optimisticReplyNode = optWrap.firstElementChild;
-  if (optimisticReplyNode) {
-    optimisticReplyNode.classList.add("disc-post--pending");
-    repliesEl.querySelector(".disc-load-replies")?.remove();
-    repliesEl.appendChild(optimisticReplyNode);
-    scrollElementWithinPanel(optimisticReplyNode, { behavior: "smooth", block: "nearest" });
-  }
-
-  // Close the reply composer immediately (clear text first to skip confirm)
-  const _replyTa = textarea;
-  if (_replyTa) _replyTa.value = "";
-  closeDiscReplyComposer(parentPostId, btn);
-
-  try {
-    const composerKey = _discComposerKey(replyComposer);
-    const pendingAttach = _discPendingAttachments.get(composerKey) || null;
-    const replyTypeEl = replyComposer?.querySelector(".disc-type-select") || null;
-    const replyPostType = replyTypeEl?.value === "coach_clarification" ? "coach_clarification" : "comment";
-    const outcome = await _discSendDurable({
-      id: optimisticReply.id,
-      playId,
-      body,
-      postType: replyPostType,
-      playSig,
-      parentPostId,
-      attachment: pendingAttach || undefined,
-    });
-    if (outcome.queued) {
-      _discPendingAttachments.delete(composerKey);
-      _discClearPendingAttachmentUI(composerKey);
-      optimisticReplyNode?.classList.remove("disc-post--pending");
-      optimisticReplyNode?.classList.add("disc-post--queued");
-      showToast("Saved on this device — it will send automatically.", { duration: 3500, type: "info" });
-      return;
-    }
-    const data = outcome.data || {};
-    if (outcome.rejected || !data.ok) {
-      optimisticReplyNode?.remove();
-      showToast(outcome.error || data.error || "Failed to post.", { duration: 3000, type: "error" });
-      return;
-    }
-
-    const mod = data.moderation || {};
-    if (mod.displayWarning) {
-      showToast(mod.displayWarning, { duration: 5000, type: mod.outcome === "block" ? "error" : "warning" });
-    }
-
-    if (data.post?.moderationStatus === "approved") {
-      _discInvalidateThreadCache(playId);
-      // Clear pending attachment
-      _discPendingAttachments.delete(composerKey);
-      _discClearPendingAttachmentUI(composerKey);
-      // Replace optimistic with real reply
-      if (optimisticReplyNode && repliesEl) {
-        const realWrap = document.createElement("div");
-        realWrap.innerHTML = _discPostHtml(data.post, playId, true);
-        const realNode = realWrap.firstElementChild;
-        if (realNode) repliesEl.replaceChild(realNode, optimisticReplyNode);
-        else optimisticReplyNode.classList.remove("disc-post--pending");
-      }
-    } else {
-      optimisticReplyNode?.remove();
-    }
-  } catch (_) {
-    optimisticReplyNode?.remove();
-    showToast("Network error — try again.", { duration: 3000, type: "error" });
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "Reply";
-  }
 }
 
 async function loadMoreDiscReplies(arg, el) {
@@ -2464,58 +2382,28 @@ async function loadScriptDiscussionCounts() {
  * Open the swipe presentation at idx and immediately open the discussion drawer.
  * Used by data-action="openScriptDiscussion".
  */
-async function openScriptDiscussion(idxStr) {
+async function openScriptDiscussion(idxStr, options = {}) {
   const idx = parseInt(idxStr, 10);
-  if (isNaN(idx)) return;
-
-  // Capture script context so composer can show period + opponent
+  if (!Number.isInteger(idx)) return;
   const periodName = _discGetScriptPeriodForIdx(idx);
   _discScriptContext = periodName ? { periodName, playIndex: idx } : null;
-
-  if (typeof openScriptPresentation === "function") {
-    openScriptPresentation(idx);
-  }
-
-  // Brief wait for the presentation overlay to render
-  await new Promise((r) => setTimeout(r, 250));
-
-  openPresentationDiscussion();
-}
-
-/**
- * Open the script discussion and immediately pre-select the Question type.
- * data-action="scriptAskCoachQuestion" data-arg="{scriptIndex}"
- */
-async function scriptAskCoachQuestion(idxStr) {
-  await openScriptDiscussion(idxStr);
-  // Give discussion body a moment to render before pre-selecting question type
-  await new Promise((r) => setTimeout(r, 400));
-  if (typeof _discLastPlayId === "string" && _discLastPlayId) {
-    discAskCoachQuestion(_discLastPlayId);
+  if (typeof openScriptPresentation === "function" && openScriptPresentation(idx)) {
+    return openPresentationDiscussion(options);
   }
 }
 
-/**
- * Open the playbook workflow panel for a play index, then pre-select Question type.
- * data-action="askCoachAboutPlay" data-arg="{playbookIndex}"
- */
-async function askCoachAboutPlay(idxStr) {
+function scriptAskCoachQuestion(idxStr) {
+  return openScriptDiscussion(idxStr, { composeQuestion: true });
+}
+
+function askCoachAboutPlay(idxStr) {
   const idx = parseInt(idxStr, 10);
-  if (isNaN(idx)) return;
-  if (typeof openPlayWorkflowPanel !== "function") return;
-  _discScriptContext = null; // playbook context, not script
-  openPlayWorkflowPanel(idx);
-  // Give workflow panel + discussion time to render
-  await new Promise((r) => setTimeout(r, 600));
-  const play =
-    typeof filteredPlays !== "undefined" && Array.isArray(filteredPlays)
-      ? filteredPlays[idx]
-      : typeof plays !== "undefined" && Array.isArray(plays)
-        ? plays[idx]
-        : null;
+  if (!Number.isInteger(idx) || typeof openPlayWorkflowPanel !== "function") return;
+  const play = (typeof filteredPlays !== "undefined" ? filteredPlays?.[idx] : null) ||
+    (typeof plays !== "undefined" ? plays?.[idx] : null);
   if (!play) return;
-  const playId = getPlayThreadId(play);
-  discAskCoachQuestion(playId);
+  _discScriptContext = null;
+  return openPlayWorkflowPanel(idx, { play, showDiscussion: true, composeQuestion: true });
 }
 
 // ── Presentation (Swipe View) Discussion Drawer ───────────────────────────────
@@ -2565,7 +2453,8 @@ async function openPresentationDiscussion(options = {}) {
   await _discEnsureUserId();
 
   // Re-use the same cache-aware, abortable load path as the workflow panel.
-  if (body) {
+  const currentPlay = _ppCurrentPlay();
+  if (body && !drawer.hidden && currentPlay && getPlayThreadId(currentPlay) === playId && options.isCurrent?.() !== false) {
     const data = await _discLoadBody(playId, playSig, body, options);
     if (btn && data?.thread) {
       if (data.thread.total > 0) btn.dataset.count = data.thread.total;
@@ -2609,18 +2498,13 @@ function retryPresentationDiscussion() {
   openPresentationDiscussion();
 }
 
-async function askPresentationQuestion() {
-  await openPresentationDiscussion();
-  await new Promise((resolve) => setTimeout(resolve, 250));
-  const play = _ppCurrentPlay();
-  if (!play) return;
-  discAskCoachQuestion(getPlayThreadId(play), document.getElementById("ppDiscDrawerBody"));
+function askPresentationQuestion() {
+  return openPresentationDiscussion({ composeQuestion: true });
 }
 
 // ── Char count + keyboard shortcut ───────────────────────────────────────────
 
-document.addEventListener("input", (e) => {
-  const ta = e.target;
+function _discRefreshCharCount(ta) {
   if (!ta.classList.contains("disc-textarea") || ta.classList.contains("disc-edit-textarea")) return;
   const el = ta.closest(".disc-composer")?.querySelector(".disc-char-count") || null;
   if (el) {
@@ -2629,7 +2513,9 @@ document.addEventListener("input", (e) => {
     el.classList.toggle("disc-char-warn", len > 1800 && len < 1950);
     el.classList.toggle("disc-char-limit", len >= 1950);
   }
-});
+}
+
+document.addEventListener("input", (e) => _discRefreshCharCount(e.target));
 
 document.addEventListener("keydown", (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.key !== "Enter") return;
@@ -2890,38 +2776,61 @@ document.addEventListener("DOMContentLoaded", () => {
   }, 250);
 });
 
-// A queued post may finish after the phone has reconnected or after the app
-// resumes. Replace only that optimistic card; never re-render the whole panel
-// and risk throwing away a coach's reply draft.
-document.addEventListener("discussion-outbox-delivered", (event) => {
-  const job = event.detail?.job;
-  const post = event.detail?.data?.post;
-  if (!job?.id || !job.playId || !post) return;
+function _discRefreshOutgoing(bodyEl) {
+  const region = bodyEl.querySelector("[data-disc-outgoing]");
+  if (!region || typeof _pportFillOutgoing !== "function") return;
+  _pportFillOutgoing(region, { playId: bodyEl.dataset.discPlayId });
+}
+
+function _discAppendDelivered(job, post) {
+  if (!job?.playId || !post || post.moderationStatus !== "approved") return;
   _discInvalidateThreadCache(job.playId);
-  document.querySelectorAll(".disc-body[data-disc-play-id]").forEach((bodyEl) => {
-    if (bodyEl.dataset.discPlayId !== String(job.playId)) return;
-    const queuedNode = _discPostInScope(bodyEl, job.id);
-    if (!queuedNode?.classList.contains("disc-post--queued")) return;
-    const wrap = document.createElement("div");
-    wrap.innerHTML = _discPostHtml(post, job.playId, Boolean(post.parentPostId));
-    const realNode = wrap.firstElementChild;
-    if (!realNode) return;
-    queuedNode.replaceWith(realNode);
+  document.querySelectorAll("[data-disc-scope][data-disc-play-id]").forEach((bodyEl) => {
+    if (bodyEl.dataset.discPlayId !== String(job.playId) || _discPostInScope(bodyEl, post.id)) return;
+    const region = bodyEl.querySelector("[data-disc-outgoing]");
+    const outgoing = Array.from(region?.querySelectorAll("[data-outgoing-id]") || [])
+      .find((item) => item.dataset.outgoingId === job.id);
+    if (outgoing) {
+      outgoing.remove();
+      if (!region.querySelector("[data-outgoing-id]")) region.hidden = true;
+    }
+    const parent = post.parentPostId || job.parentPostId;
+    let list = _discPostsRoot(bodyEl);
+    if (parent) {
+      const parentSlot = _discReplySlotInScope(bodyEl, parent);
+      if (!parentSlot) return;
+      list = _discRepliesInScope(bodyEl, parent);
+      if (!list) {
+        list = document.createElement("div");
+        list.className = "disc-replies";
+        list.dataset.discReplies = String(parent);
+        parentSlot.before(list);
+      }
+    }
+    if (!list) return;
+    list.querySelector(".disc-empty")?.remove();
+    list.insertAdjacentHTML("beforeend", _discPostHtml(post, job.playId, Boolean(parent)));
     const countEl = _discCountInScope(bodyEl);
-    if (countEl && !post.parentPostId) {
+    if (countEl && !parent) {
       countEl.textContent = String(Math.max(0, parseInt(countEl.textContent || "0", 10) + 1));
     }
   });
-});
+}
 
-document.addEventListener("discussion-outbox-rejected", (event) => {
-  const job = event.detail?.job;
-  if (!job?.id || !job?.playId) return;
-  document.querySelectorAll(".disc-body[data-disc-play-id]").forEach((bodyEl) => {
-    if (bodyEl.dataset.discPlayId !== String(job.playId)) return;
-    _discPostInScope(bodyEl, job.id)?.remove();
+document.addEventListener("discussion-outbox-delivered", (event) => {
+  _discAppendDelivered(event.detail?.job, event.detail?.data?.post);
+});
+document.addEventListener("discussion-outbox-changed", () => {
+  document.querySelectorAll("[data-disc-scope][data-disc-play-id]").forEach(_discRefreshOutgoing);
+});
+window.addEventListener("bc-auth-context-changed", () => {
+  _discThreadCache.clear();
+  _discCurrentUserId = undefined;
+  _discCloseAllReplyComposers();
+  document.querySelectorAll("[data-disc-scope][data-disc-play-id]").forEach((bodyEl) => {
+    _discLoadControllers.get(bodyEl)?.abort();
+    bodyEl.replaceChildren();
   });
-  showToast(event.detail?.error || "That saved message could not be posted.", { duration: 5000, type: "error" });
 });
 
 /**

@@ -185,7 +185,7 @@ test.describe("pending workspace sync ledger", () => {
     expect(await readAnnouncementRecords(page, teamId)).toEqual(before);
     expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.MOTD, ""))).toBe(previous);
     await expect(input).toHaveValue(edited);
-    await expect(page.locator("#portalMotdSaveStatus")).toHaveText("Could not save the announcement.");
+    await expect(page.locator("#portalMotdSaveStatus")).toHaveText("Could not save the Home note.");
 
     await page.evaluate(() => {
       window.testAnnouncementOriginalAuth = window.getCurrentAuthUser;

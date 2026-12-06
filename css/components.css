@@ -7112,6 +7112,7 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
 }
 .notif-filter-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 8px var(--space-md);
   border-bottom: 1px solid var(--color-border-light);
@@ -7134,6 +7135,10 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   border-color: var(--color-primary);
   background: color-mix(in srgb, var(--color-primary) 10%, var(--color-bg-body));
   color: var(--color-primary);
+}
+.notif-filter-btn[hidden],
+.notif-player-inbox-btn[hidden] {
+  display: none;
 }
 .notif-player-inbox-btn {
   flex-shrink: 0;
@@ -7167,18 +7172,6 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   margin: 0;
   padding: 0;
 }
-.notif-section-label {
-  padding: 12px var(--space-md) 6px;
-  border-bottom: 1px solid var(--color-border-light);
-  background: var(--color-bg-light);
-  color: var(--color-text-muted);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: .08em;
-  line-height: 1.2;
-  text-transform: uppercase;
-}
-
 /* ── Notification items ───────────────────────────────────────────────────── */
 .notif-item {
   display: grid;
@@ -7267,16 +7260,6 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   font-weight: 800;
   line-height: 1.2;
 }
-.notif-item-group {
-  margin-top: 5px;
-  color: var(--color-primary);
-  font-size: 11px;
-  font-weight: 700;
-}
-.notif-item--grouped .notif-item-icon {
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
-}
 .notif-unread-dot {
   width: 8px;
   height: 8px;
@@ -7287,17 +7270,6 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
 }
 
 /* States */
-.notif-loading,
-.notif-empty,
-.notif-error {
-  text-align: center;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-sm);
-  padding: var(--space-xl) var(--space-md);
-}
-.notif-error {
-  color: var(--color-danger);
-}
 .notif-state {
   display: grid;
   justify-items: center;
@@ -7365,24 +7337,21 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
     gap: 4px;
   }
   .notif-drawer-head-actions .btn {
-    min-height: 38px;
+    min-height: 44px;
     padding-inline: 9px;
     white-space: nowrap;
   }
   .notif-close-btn {
-    min-width: 38px;
-    min-height: 38px;
+    min-width: 44px;
+    min-height: 44px;
   }
   .notif-filter-bar {
-    overflow-x: auto;
     padding: 8px var(--space-md);
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
   }
-  .notif-filter-bar::-webkit-scrollbar { display: none; }
-  .notif-filter-btn {
+  .notif-filter-btn,
+  .notif-player-inbox-btn {
     flex: 0 0 auto;
-    min-height: 38px;
+    min-height: 44px;
   }
   .notif-item {
     grid-template-columns: 34px minmax(0, 1fr);
@@ -7408,7 +7377,6 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   }
   .notif-item-body { font-size: 12px; line-height: 1.4; -webkit-line-clamp: 3; }
   .notif-item-time { margin-top: 6px; font-weight: 650; }
-  .notif-item-group { line-height: 1.35; }
   .notif-unread-dot { position: absolute; right: 14px; top: 14px; }
   .notif-drawer-body { padding-bottom: max(var(--space-md), env(safe-area-inset-bottom, 0px)); }
 }
@@ -7461,16 +7429,6 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
 .push-notif-copy--warning strong {
   color: var(--color-text);
 }
-.push-notif-on {
-  color: var(--color-success);
-  font-weight: 600;
-  flex: 1;
-}
-.push-notif-blocked {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-xs);
-  line-height: 1.4;
-}
 .push-notif-enable-btn {
   width: 100%;
 }
@@ -7484,6 +7442,7 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   }
   .push-notif-status .btn {
     grid-column: 1 / -1;
+    min-height: 44px;
     min-height: 42px;
     width: 100%;
   }

@@ -12,7 +12,7 @@
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
 import { findUserById, createVerificationToken, setD1SessionInvalidBefore } from "../../_lib/d1-auth.js";
-import { sendEmail, inviteEmailHtml, inviteEmailText } from "../../_lib/email.js";
+import { sendInvitationEmail } from "../../_lib/email.js";
 import { hasCoachPermission, parseCoachPermissions } from "../../_lib/staff-access.js";
 import { RequestBodyError, readBoundedJsonOrFormObject } from "../../_lib/request-body.js";
 
@@ -181,18 +181,17 @@ export async function onRequest(context) {
     }
 
     // resend — send email
-    const emailResult = await sendEmail(env, {
+    const invitation = await sendInvitationEmail(env, {
       to: user.email,
       subject: "You're invited to BCOffense 🏈",
-      html: inviteEmailHtml(user.display_name, inviteUrl),
-      text: inviteEmailText(user.display_name, inviteUrl),
+      displayName: user.display_name,
+      inviteUrl,
     });
 
     return withSecurityHeaders(
       authJson({
         ok: true,
-        inviteSent: emailResult.ok,
-        inviteUrl: emailResult.skipped ? inviteUrl : undefined,
+        ...invitation,
       }),
     );
   }

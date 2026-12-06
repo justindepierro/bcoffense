@@ -57,6 +57,21 @@ test("a focused thread request opens an approved post independently of regular p
       },
     };
     const cookie = await createSessionCookie({ username: "player@example.test", role: "player", d1: true, d1_user_id: "player" }, env);
+    for (const [actor, team] of [["teammate", "team-a"], ["player", "team-b"], ["player", ""]]) {
+      const request = new Request("https://bcoffense.example.test/api/threads/play-a", {
+        method: "POST",
+        headers: {
+          Cookie: cookie.split(";")[0],
+          "Content-Type": "application/json",
+          "X-BC-Expected-Actor": actor,
+          "X-BC-Expected-Team": team,
+        },
+        body: JSON.stringify({ body: "Queued for my original account." }),
+      });
+      const rejected = await getThread({ request, env, params: { playId: "play-a" } });
+      assert.equal(rejected.status, 409);
+      assert.equal((await rejected.json()).code, "discussion_account_changed");
+    }
     async function read(url, endpoint = getThread, headers = {}) {
       const request = new Request(`https://bcoffense.example.test/api/threads/play-a${url}`, {
         headers: { Cookie: cookie.split(";")[0], ...headers },
@@ -87,6 +102,44 @@ test("a focused thread request opens an approved post independently of regular p
     assert.equal((await read("?post=post-26")).data.posts[0].id, "post-26");
     for (const hidden of ["missing", "held", "held-child", "held-grandchild", "deleted", "other-play", "other-team"]) {
       assert.deepEqual((await read(`?post=${hidden}`)).data.posts, [], hidden);
+    }
+
+    const previousMessage = crypto.randomUUID();
+    const removedMessage = crypto.randomUUID();
+    const differentAuthor = crypto.randomUUID();
+    const differentTeam = crypto.randomUUID();
+    addPost(previousMessage, { author: "player" });
+    addPost(removedMessage, { author: "player", deleted: 101 });
+    addPost(differentAuthor);
+    addPost(differentTeam, { thread: "thread-b", author: "player" });
+    sqlite.prepare("UPDATE users SET muted_until = ? WHERE id = 'player'").run(Math.floor(Date.now() / 1000) + 900);
+    sqlite.exec("UPDATE play_threads SET locked = 1 WHERE team_id = 'team-a'");
+
+    async function retry(id, playId = "play-a") {
+      const request = new Request(`https://bcoffense.example.test/api/threads/${playId}`, {
+        method: "POST",
+        headers: { Cookie: cookie.split(";")[0], "Content-Type": "application/json",
+          "X-BC-Expected-Actor": "player", "X-BC-Expected-Team": "team-a" },
+        body: JSON.stringify({ body: "Retry from a lost response.", client_post_id: id }),
+      });
+      const response = await getThread({ request, env, params: { playId } });
+      return { status: response.status, data: await response.json() };
+    }
+    const confirmed = await retry(previousMessage);
+    assert.equal(confirmed.status, 200);
+    assert.equal(confirmed.data.idempotent, true);
+    assert.equal(confirmed.data.post.id, previousMessage);
+    assert.equal(confirmed.data.post.body, previousMessage);
+    const removed = await retry(removedMessage);
+    assert.equal(removed.data.post.moderationStatus, "removed");
+    assert.equal(removed.data.post.body, "");
+    assert.equal((await retry(crypto.randomUUID())).data.muted, true);
+    sqlite.exec("UPDATE users SET muted_until = NULL WHERE id = 'player'");
+    for (const [id, playId] of [[previousMessage, "play-b"], [differentAuthor], [differentTeam], [crypto.randomUUID()]]) {
+      const rejected = await retry(id, playId);
+      assert.equal(rejected.status, 403);
+      assert.equal(rejected.data.error, "This thread is locked.");
+      assert.equal(rejected.data.post, undefined);
     }
   } finally {
     sqlite.close();

@@ -2,141 +2,230 @@
  * app-notifications.js
  * In-app notification center: bell badge, drawer, polling, deep links.
  *
- * Phase 13 — ROADMAP_TWO_OMG
  */
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
-let _notifPollInterval = null;
 let _notifInitialized = false;
 let _notifDrawerOpen = false;
-let _notifOffset = 0;
+let _notifListRequest = null;
+let _notifCountRequest = 0;
+let _notifReadVersion = 0;
+let _notifNextCursor = null;
 let _notifHasMore = false;
 let _notifLastCheckedAt = "";
 let _notifLastError = "";
 let _notifLastUnread = 0;
+let _notifVerified = false;
+let _notifUserKey = "";
 let _notifItems = [];
 let _notifFilter = "all";
-let _pushDeepLinkRoutingBound = false;
-let _pendingPushDeepLink = "";
+let _pendingPushDeepLink = null;
+let _openingPush = false;
+let _notifRouteGeneration = 0;
 let _discussionRouteGeneration = 0;
+const PENDING_PUSH_KEY = "bcPendingUpdatesReceipt";
+const PENDING_PUSH_TTL_MS = 30 * 60_000;
 const _notifRecentBroadcasts = new Map();
 const NOTIF_POLL_INTERVAL_MS = 60_000; // 60 s
 const NOTIF_BROADCAST_DEDUPE_MS = 45_000;
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 
-/**
- * Call once after login is confirmed. Starts the unread poll and wires
- * the bell button.
- */
-function initNotifications(opts = {}) {
-  if (_notifInitialized) {
-    // Already running — just trigger an immediate poll for fresh count
-    if (!opts.deferFirstPoll) _pollUnreadCount();
-    return;
-  }
-  _notifInitialized = true;
-  if (!opts.deferFirstPoll) _pollUnreadCount();
-  initPushDeepLinkRouting();
-  clearInterval(_notifPollInterval);
-  _notifPollInterval = setInterval(_pollUnreadCount, NOTIF_POLL_INTERVAL_MS);
+function _notificationUserKey() {
+  const user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
+  return user ? JSON.stringify([user.role, user.teamId, user.d1UserId || user.username]) : "";
+}
 
-  // Stop polling when tab is hidden, resume when visible
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      clearInterval(_notifPollInterval);
-    } else {
-      _pollUnreadCount();
-      _notifPollInterval = setInterval(_pollUnreadCount, NOTIF_POLL_INTERVAL_MS);
-    }
+function initNotifications(opts = {}) {
+  _syncNotificationAccount();
+  if (!opts.deferFirstPoll) _pollUnreadCount();
+  _consumePendingPushDeepLink();
+  if (_notifInitialized) return;
+  _notifInitialized = true;
+
+  const resume = () => {
+    if (document.hidden) return;
+    _pollUnreadCount();
+    _consumePendingPushDeepLink();
+    if (_notifDrawerOpen && !_notifListRequest) _loadNotifications(false, { keepList: true });
+  };
+  setInterval(() => {
+    if (!document.hidden) _pollUnreadCount();
+  }, NOTIF_POLL_INTERVAL_MS);
+  document.addEventListener("visibilitychange", resume);
+  window.addEventListener("pageshow", resume);
+  window.addEventListener("online", resume);
+  window.addEventListener("offline", () => {
+    _notifCountRequest += 1;
+    _setNotificationState({ verified: false, error: "Offline", online: false });
+    if (_notifDrawerOpen) _loadNotifications(false);
   });
 }
 
-function initPushDeepLinkRouting() {
-  if (_pushDeepLinkRoutingBound) return;
-  _pushDeepLinkRoutingBound = true;
+function _syncNotificationAccount() {
+  const key = _notificationUserKey();
+  if (key === _notifUserKey) return;
+  _notifUserKey = key;
+  _notifCountRequest += 1;
+  _notifRouteGeneration += 1;
+  _discussionRouteGeneration += 1;
+  if (_notifDrawerOpen) closeNotifDrawer();
+  _notifItems = [];
+  _notifNextCursor = null;
+  _notifHasMore = false;
+  _notifFilter = "all";
+  _setNotificationState({ unread: 0, checkedAt: "", error: "", verified: false }, { render: false });
+}
 
-  const route = (deepLink) => {
+function _readStoredPushReceipt() {
+  try {
+    const receipt = JSON.parse(sessionStorage.getItem(PENDING_PUSH_KEY) || "null");
+    if (receipt?.id && Number(receipt.expiresAt) > Date.now()) return receipt;
+    sessionStorage.removeItem(PENDING_PUSH_KEY);
+  } catch (_) { /* Storage may be unavailable in private browsing. */ }
+  return null;
+}
+
+function _clearPendingPushReceipt(receipt) {
+  if (_pendingPushDeepLink !== receipt) return;
+  _pendingPushDeepLink = null;
+  try { sessionStorage.removeItem(PENDING_PUSH_KEY); } catch (_) { /* Optional resume storage. */ }
+}
+
+function initPushDeepLinkRouting() {
+  const route = (notificationId, deepLink) => {
+    const id = String(notificationId || "").trim();
     const target = String(deepLink || "").trim();
-    if (!target) return;
-    _pendingPushDeepLink = target;
+    if (id && !/^[a-zA-Z0-9_-]{1,160}$/.test(id)) return;
+    if (!id && (!target || target.length > 2000)) return;
+    if (_pendingPushDeepLink && (id
+      ? id === _pendingPushDeepLink.id
+      : target === _pendingPushDeepLink.deepLink)) return;
+    const expiresAt = Date.now() + PENDING_PUSH_TTL_MS;
+    _pendingPushDeepLink = id ? { id, expiresAt } : { deepLink: target, expiresAt };
+    try {
+      if (id) sessionStorage.setItem(PENDING_PUSH_KEY, JSON.stringify(_pendingPushDeepLink));
+      else sessionStorage.removeItem(PENDING_PUSH_KEY);
+    } catch (_) { /* The in-memory route still works after sign-in. */ }
     _consumePendingPushDeepLink();
   };
 
+  _pendingPushDeepLink = _readStoredPushReceipt();
   try {
     const url = new URL(window.location.href);
+    const id = url.searchParams.get("pushId") || "";
     const deepLink = url.searchParams.get("push") || "";
-    if (deepLink) {
+    if (id || deepLink) {
+      route(id, deepLink);
+      url.searchParams.delete("pushId");
       url.searchParams.delete("push");
       window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
-      route(deepLink);
     }
   } catch (_) { /* A malformed address must never block the app shell. */ }
 
   navigator.serviceWorker?.addEventListener("message", (event) => {
-    if (event.data?.type === "PUSH_NOTIFICATION_CLICK") route(event.data.deepLink);
+    if (event.data?.type === "PUSH_NOTIFICATION_CLICK") {
+      route(event.data.notificationId, event.data.deepLink);
+    }
   });
+  window.addEventListener("bc-auth-context-changed", () => {
+    _syncNotificationAccount();
+    _consumePendingPushDeepLink();
+  });
+  // A cold push can arrive before the player release or the sign-in screen
+  // finishes loading. Re-check when the app shell unlocks.
+  const startup = new MutationObserver(() => {
+    if (_pendingPushDeepLink) _consumePendingPushDeepLink();
+  });
+  startup.observe(document.body, { attributes: true, attributeFilter: ["class"], childList: true });
 }
 
 async function _consumePendingPushDeepLink() {
-  const deepLink = _pendingPushDeepLink;
-  if (!deepLink) return;
-  const user = typeof whenAuthReady === "function"
-    ? await whenAuthReady()
-    : (typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null);
-  if (!user) return;
-  _pendingPushDeepLink = "";
-  // Reuse the normal, role-restricted notification router. There is no inbox
-  // record to mark read here; the next inbox refresh reconciles that state.
-  await openNotifDeepLink(`::${deepLink}`);
+  const receipt = _pendingPushDeepLink;
+  if (!receipt || _openingPush) return;
+  if (receipt.expiresAt <= Date.now()) {
+    _clearPendingPushReceipt(receipt);
+    return;
+  }
+  const account = _notificationUserKey();
+  if (!account || navigator.onLine === false || !document.body.classList.contains("app-ready")
+      || document.body.classList.contains("auth-locked") || document.getElementById("authLoginOverlay")) return;
+  _openingPush = true;
+  const isCurrent = () => receipt === _pendingPushDeepLink && account === _notificationUserKey();
+  try {
+    if (!receipt.id) {
+      if (isCurrent()) {
+        _clearPendingPushReceipt(receipt);
+        await openNotifDeepLink(`::${receipt.deepLink}`);
+      }
+      return;
+    }
+    const response = await fetch(`/api/notifications/${encodeURIComponent(receipt.id)}`, {
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!isCurrent() || response.status === 401 || response.status === 429 || response.status >= 500) return;
+    const data = await response.json().catch(() => null);
+    if (!isCurrent()) return;
+    _clearPendingPushReceipt(receipt);
+    if (!response.ok || data?.notification?.id !== receipt.id) {
+      showToast("This update is no longer available for this account.", { type: "info" });
+      return;
+    }
+    const item = data.notification;
+    if (!item.deepLink) {
+      await openNotifDrawer();
+      return;
+    }
+    await openNotifDeepLink(`${item.id}::${item.deepLink}`, item);
+  } catch (_) {
+    // Retain a pending receipt if the connection drops before we can verify it.
+  } finally {
+    _openingPush = false;
+    if (_pendingPushDeepLink && _pendingPushDeepLink !== receipt) _consumePendingPushDeepLink();
+  }
 }
 
 // ── Badge ─────────────────────────────────────────────────────────────────────
 
 async function _pollUnreadCount(opts = {}) {
-  // The shell can mount before auth.js completes its secure-cookie check.
-  // A notification poll without a verified identity is neither useful nor a
-  // failure, so skip it and let the authenticated render start polling.
-  const authUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
-  if (!authUser) return;
-  if (typeof window.workspaceSync?.canAttemptBackgroundRequest === "function" &&
-      !window.workspaceSync.canAttemptBackgroundRequest("notification-count")) return;
+  const account = _notificationUserKey();
+  if (!account) return;
+  if (navigator.onLine === false) {
+    _setNotificationState({ verified: false, error: "Offline", online: false }, opts);
+    return;
+  }
+  if (window.workspaceSync?.canAttemptBackgroundRequest?.("notification-count") === false) return;
+  const request = ++_notifCountRequest;
+  const isCurrent = () => request === _notifCountRequest && account === _notificationUserKey();
   try {
     const res = await fetch("/api/notifications/count", {
       credentials: "same-origin",
       cache: "no-store",
       headers: { Accept: "application/json" },
     });
-    if (res.status === 401) return;
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      const err = new Error(data.error || `Alert request failed with ${res.status}`);
-      err.status = res.status;
-      err.data = data;
-      err.retryable = res.status === 429 || (res.status >= 500 && res.status < 600);
-      window.workspaceSync?.recordBackgroundRequestFailure?.("notification-count", err);
-      _setNotificationState({
-        checkedAt: new Date().toISOString(),
-        error: err.retryable ? "Alerts will reconnect automatically." : "Could not check alerts.",
-        online: typeof navigator === "undefined" || navigator.onLine !== false,
-      }, opts);
+    const data = await res.json().catch(() => null);
+    if (!isCurrent()) return;
+    if (res.status === 401) {
+      _setNotificationState({ verified: false, error: "Sign in to check alerts." }, opts);
       return;
     }
-    const data = await res.json();
+    if (!res.ok || data?.ok !== true || !Number.isInteger(data.unread)) {
+      const err = new Error(data?.error || `Alert request failed with ${res.status}`);
+      err.status = res.status;
+      err.retryable = res.status === 429 || res.status >= 500;
+      throw err;
+    }
     window.workspaceSync?.recordBackgroundRequestSuccess?.("notification-count");
-    _setNotificationState({
-      unread: data.unread || 0,
-      checkedAt: new Date().toISOString(),
-      error: "",
-      online: typeof navigator === "undefined" || navigator.onLine !== false,
-    }, opts);
+    _setNotificationState({ unread: data.unread, checkedAt: new Date().toISOString(), error: "", verified: true, online: true }, opts);
   } catch (err) {
+    if (!isCurrent()) return;
     window.workspaceSync?.recordBackgroundRequestFailure?.("notification-count", err);
     _setNotificationState({
-      checkedAt: new Date().toISOString(),
-      error: "Could not check alerts.",
-      online: typeof navigator === "undefined" || navigator.onLine !== false,
+      error: err.retryable ? "Alerts will reconnect automatically." : "Could not check alerts.",
+      verified: false,
     }, opts);
   }
 }
@@ -144,32 +233,28 @@ async function _pollUnreadCount(opts = {}) {
 function _updateBellBadge(count) {
   const btn = document.getElementById("notifBellBtn");
   if (!btn) return;
-  if (count > 0) {
-    btn.setAttribute("data-count", Math.min(count, 99));
-  } else {
-    btn.removeAttribute("data-count");
-  }
-  btn.setAttribute("aria-label", count > 0 ? `Notifications — ${count} unread` : "Notifications");
+  if (count > 0) btn.setAttribute("data-count", Math.min(count, 99));
+  else btn.removeAttribute("data-count");
+  const label = _isPlayerNotificationUser() ? "Updates" : "Notifications";
+  btn.setAttribute("aria-label", count > 0 ? `${label} — ${count} unread` : label);
 }
 
 function _setNotificationState(state = {}, opts = {}) {
-  if (Object.prototype.hasOwnProperty.call(state, "unread")) {
-    _notifLastUnread = Math.max(0, Number(state.unread) || 0);
-    _updateBellBadge(_notifLastUnread);
-  }
-  if (state.checkedAt) _notifLastCheckedAt = state.checkedAt;
-  if (Object.prototype.hasOwnProperty.call(state, "error")) _notifLastError = state.error || "";
+  const previous = window.playerNotificationState;
+  if (Object.hasOwn(state, "unread")) _notifLastUnread = Math.max(0, Number(state.unread) || 0);
+  if (Object.hasOwn(state, "checkedAt")) _notifLastCheckedAt = state.checkedAt;
+  if (Object.hasOwn(state, "error")) _notifLastError = state.error || "";
+  if (Object.hasOwn(state, "verified")) _notifVerified = state.verified;
   window.playerNotificationState = {
     unread: _notifLastUnread,
     checkedAt: _notifLastCheckedAt,
     error: _notifLastError,
-    online: state.online ?? (typeof navigator === "undefined" || navigator.onLine !== false),
+    verified: _notifVerified,
+    online: state.online ?? navigator.onLine !== false,
   };
-  if (
-    opts.render !== false &&
-    document.body?.dataset?.authRole === "player" &&
-    typeof renderPlayerDashboardHome === "function"
-  ) {
+  _updateBellBadge(_notifLastUnread);
+  if (opts.render !== false && _isPlayerNotificationUser() && typeof renderPlayerDashboardHome === "function"
+      && ["unread", "error", "online", "verified"].some((key) => previous?.[key] !== window.playerNotificationState[key])) {
     renderPlayerDashboardHome();
   }
 }
@@ -178,10 +263,11 @@ function _setNotificationState(state = {}, opts = {}) {
 
 async function openNotifDrawer() {
   const drawer = document.getElementById("notifDrawer");
-  if (!drawer) return;
+  if (!drawer || !_notificationUserKey()) return;
+  if (_notifDrawerOpen) return;
   const backdrop = document.getElementById("notifBackdrop");
   _notifDrawerOpen = true;
-  _notifOffset = 0;
+  _notifNextCursor = null;
   _notifItems = [];
   _notifFilter = "all";
   _syncNotifDrawerRoleLabels();
@@ -213,6 +299,8 @@ function closeNotifDrawer() {
   if (!drawer) return;
   const backdrop = document.getElementById("notifBackdrop");
   _notifDrawerOpen = false;
+  _notifListRequest?.abort();
+  _notifListRequest = null;
   drawer.classList.remove("is-open");
   drawer.setAttribute("aria-hidden", "true");
   drawer.setAttribute("aria-modal", "false");
@@ -227,92 +315,111 @@ function toggleNotifDrawer() {
 
 // ── Load notifications ─────────────────────────────────────────────────────────
 
-async function _loadNotifications(append = false) {
+async function _loadNotifications(append = false, { keepList = false } = {}) {
   const listEl = document.getElementById("notifList");
-  if (!listEl) return;
+  const account = _notificationUserKey();
+  if (!listEl || !_notifDrawerOpen || !account || (append && (_notifListRequest || !_notifHasMore))) return;
 
-  document.getElementById("notifLoadMore")?.remove();
-
-  if (!append) {
-    listEl.innerHTML = _notifStateHtml({
-      icon: "⏳",
-      title: "Checking updates",
-      body: "Looking for new practice notes, coach replies, and quizzes.",
-      tone: "loading",
-    });
+  _notifListRequest?.abort();
+  const request = new AbortController();
+  _notifListRequest = request;
+  const isCurrent = () => request === _notifListRequest && _notifDrawerOpen && account === _notificationUserKey();
+  const listCountRequest = ++_notifCountRequest;
+  const readVersion = _notifReadVersion;
+  const loadMore = document.getElementById("notifLoadMore");
+  if (append && loadMore) {
+    loadMore.disabled = true;
+    loadMore.textContent = "Loading…";
+  } else {
+    loadMore?.remove();
   }
-
-  if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    _setNotificationState({
-      checkedAt: new Date().toISOString(),
-      error: "Offline",
-      online: false,
-    });
+  listEl.setAttribute("aria-busy", "true");
+  if (!append && !keepList) {
     listEl.innerHTML = _notifStateHtml({
-      icon: "📵",
-      title: "Offline practice is available",
-      body: _isPlayerNotificationUser()
-        ? "Your loaded practice still works. New coach replies and published practices will show here after you reconnect."
-        : "Local work is still available. New notifications will show when you reconnect.",
-      action: "retryNotifs",
-      actionLabel: "Check again",
-      tone: "offline",
+      icon: "⏳", title: "Checking updates",
+      body: "Looking for practice, coach replies, assignments, and announcements.", tone: "loading",
     });
-    return;
   }
 
   try {
-    const res = await fetch(`/api/notifications?limit=25&offset=${_notifOffset}`, {
+    if (navigator.onLine === false) {
+      listEl.innerHTML = _notifStateHtml({
+        icon: "📵",
+        title: _isPlayerNotificationUser() ? "Offline practice is available" : "Updates are offline",
+        body: _isPlayerNotificationUser()
+          ? "Your loaded practice still works. Updates will show here after you reconnect."
+          : "Local work is still available. New notifications will show when you reconnect.",
+        action: "retryNotifs", actionLabel: "Check again", tone: "offline",
+      });
+      _setNotificationState({ verified: false, error: "Offline", online: false });
+      return;
+    }
+    const filter = _notifFilter === "conversation" ? "questions" : _notifFilter;
+    const params = new URLSearchParams({ limit: 25, offset: 0, filter });
+    if (append && _notifNextCursor) params.set("cursor", _notifNextCursor);
+    else if (append) params.set("offset", String(_notifItems.length));
+    const res = await fetch(`/api/notifications?${params}`, {
       credentials: "same-origin",
       cache: "no-store",
       headers: { Accept: "application/json" },
+      signal: request.signal,
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Failed to load");
-    const notifications = Array.isArray(data.notifications) ? data.notifications : [];
+    const data = await res.json().catch(() => null);
+    if (!isCurrent()) return;
+    if (!res.ok || data?.ok !== true || !Array.isArray(data.notifications)) throw new Error(`HTTP ${res.status}`);
 
-    _notifHasMore = Boolean(data.hasMore || data.has_more);
-    _notifOffset += notifications.length;
-
-    _notifItems = append ? [..._notifItems, ...notifications] : notifications;
+    _notifHasMore = Boolean(data.hasMore ?? data.has_more);
+    _notifNextCursor = data.nextCursor || null;
+    const items = new Map((append ? _notifItems : []).map((item) => [String(item.id), item]));
+    for (const item of data.notifications) items.set(String(item.id), item);
+    _notifItems = Array.from(items.values());
     _renderNotificationList(listEl);
 
-    // Update unread badge from fresh count
-    _setNotificationState({
-      unread: data.unread || 0,
-      checkedAt: new Date().toISOString(),
-      error: "",
-      online: true,
-    });
-
-    // Load More button
-    if (_notifHasMore) {
-      const btn = document.createElement("button");
-      btn.id = "notifLoadMore";
-      btn.className = "btn btn-xs notif-load-more";
-      btn.textContent = "Load more";
-      btn.dataset.action = "loadMoreNotifs";
-      document.getElementById("notifDrawerBody")?.appendChild(btn);
+    if (listCountRequest === _notifCountRequest && readVersion === _notifReadVersion && Number.isInteger(data.unread)) {
+      _setNotificationState({ unread: data.unread, checkedAt: new Date().toISOString(), error: "", verified: true, online: true });
     }
+    if (_notifHasMore) _showNotificationMore();
+    else loadMore?.remove();
   } catch (err) {
-    _setNotificationState({
-      checkedAt: new Date().toISOString(),
-      error: "Could not load alerts.",
-      online: typeof navigator === "undefined" || navigator.onLine !== false,
-    });
+    if (!isCurrent()) return;
+    if (append) {
+      _showNotificationMore("Retry loading more");
+      return;
+    }
+    if (listCountRequest === _notifCountRequest && readVersion === _notifReadVersion) {
+      _setNotificationState({ error: "Could not load alerts.", verified: false });
+    }
+    if (keepList && _notifItems.length) {
+      _showNotificationMore("Retry checking updates", "retryNotifs");
+      return;
+    }
     const unavailable = /\b(?:503|404)\b/.test(String(err?.message || ""));
     listEl.innerHTML = _notifStateHtml({
       icon: unavailable ? "🛠️" : "📵",
-      title: unavailable ? "Alerts are not set up here yet" : "Updates paused",
-      body: unavailable
-        ? "Practice, Playbook, Swipe View, and Questions still work. Alerts will appear once the team notification service is available."
-        : "This does not affect your saved practice. Try again when your connection is stronger.",
-      action: "retryNotifs",
-      actionLabel: "Retry",
-      tone: "error",
+      title: unavailable ? "Alerts are unavailable right now" : "Updates paused",
+      body: "Loaded practice is still available. Try checking updates again.",
+      action: "retryNotifs", actionLabel: "Retry", tone: "error",
     });
+  } finally {
+    if (isCurrent()) {
+      _notifListRequest = null;
+      listEl.setAttribute("aria-busy", "false");
+    }
   }
+}
+
+function _showNotificationMore(label = "Load more", action = "loadMoreNotifs") {
+  let button = document.getElementById("notifLoadMore");
+  if (!button) {
+    button = document.createElement("button");
+    button.type = "button";
+    button.id = "notifLoadMore";
+    button.className = "btn btn-xs notif-load-more";
+    document.getElementById("notifDrawerBody")?.appendChild(button);
+  }
+  button.dataset.action = action;
+  button.disabled = false;
+  button.textContent = label;
 }
 
 // ── HTML helpers ──────────────────────────────────────────────────────────────
@@ -367,51 +474,10 @@ function _isPlayerNotificationUser() {
   return document.body?.dataset?.authRole === "player";
 }
 
-// Conversations are always shown one-by-one. Mechanical publish activity is
-// grouped so one busy save session cannot bury a player asking for help.
 const _NOTIF_CONVERSATION_TYPES = new Set([
   "player_comment", "player_question", "player_reply", "coach_reply",
   "question_resolved", "question_reopened", "official_answer", "reply", "visual_reply",
 ]);
-const _NOTIF_PRACTICE_TYPES = new Set([
-  "team_update", "script_published", "new_quiz", "quiz_homework", "media_update", "team_announcement",
-]);
-const _NOTIF_GROUPABLE_TYPES = new Set(["team_update", "script_published", "new_quiz", "media_update"]);
-
-function _notifBucket(item) {
-  if (_isPlayerNotificationUser()) {
-    if (item?.type === "new_quiz" || item?.type === "quiz_homework" || String(item?.deepLink || "").startsWith("quiz")) return "quiz";
-    if (_NOTIF_CONVERSATION_TYPES.has(item?.type) || String(item?.deepLink || "").startsWith("play:")) return "questions";
-    if (item?.type === "script_published" || String(item?.deepLink || "").startsWith("script")) return "practice";
-    return "updates";
-  }
-  if (_NOTIF_CONVERSATION_TYPES.has(item?.type)) return "conversation";
-  if (_NOTIF_PRACTICE_TYPES.has(item?.type)) return "practice";
-  return "other";
-}
-
-function _notifGroupItems(items) {
-  const grouped = [];
-  const byKey = new Map();
-  for (const item of items) {
-    const key = _NOTIF_GROUPABLE_TYPES.has(item?.type)
-      ? `${item.type}|${item.deepLink || ""}`
-      : "";
-    const existing = key ? byKey.get(key) : null;
-    if (existing) {
-      existing.notificationIds.push(String(item.id));
-      existing.groupCount += 1;
-      // A grouped card is unread until every underlying receipt is read.
-      // That keeps a quiet older update from disappearing behind a newer read one.
-      existing.read = Boolean(existing.read && item.read);
-      continue;
-    }
-    const next = { ...item, notificationIds: [String(item.id)], groupCount: 1 };
-    grouped.push(next);
-    if (key) byKey.set(key, next);
-  }
-  return grouped;
-}
 
 function _syncNotifFilterButtons() {
   document.querySelectorAll(".notif-filter-btn").forEach((btn) => {
@@ -423,6 +489,10 @@ function _syncNotifFilterButtons() {
 
 function _syncNotifDrawerRoleLabels() {
   const player = _isPlayerNotificationUser();
+  const drawer = document.getElementById("notifDrawer");
+  const title = drawer?.querySelector(".notif-drawer-title");
+  if (title) title.textContent = player ? "Updates" : "Notifications";
+  drawer?.setAttribute("aria-label", player ? "Updates" : "Notifications");
   const labels = player
     ? [["inbox", "Questions", "questions"], ["conversation", "Quiz", "quiz"], ["practice", "Practice", "practice"]]
     : [["conversation", "Messages", "conversation"], ["practice", "Practice", "practice"]];
@@ -451,7 +521,9 @@ function _syncNotifDrawerRoleLabels() {
 
 function _notifDestination(item) {
   const deepLink = String(item?.deepLink || "");
+  if (item?.type === "team_announcement" || deepLink.startsWith("announcement:")) return "Read announcement";
   if (deepLink.startsWith("script") || item?.type === "script_published") return "Open practice";
+  if (deepLink.startsWith("quiz-assignment:")) return "View assignment";
   if (deepLink.startsWith("quiz") || item?.type === "new_quiz" || item?.type === "quiz_homework") return "Open quiz";
   if (deepLink.startsWith("play:") || _NOTIF_CONVERSATION_TYPES.has(item?.type)) return "Open question";
   if (deepLink === "dashboard") return "Open Player Home";
@@ -459,45 +531,25 @@ function _notifDestination(item) {
   return "Open update";
 }
 
-function _notifSectionLabel(bucket) {
-  return ({ practice: "Practice", quiz: "Quiz", questions: "Questions", updates: "Team updates" })[bucket] || "Updates";
-}
-
 function _renderNotificationList(listEl = document.getElementById("notifList")) {
   if (!listEl) return;
-  const notifications = _notifGroupItems(_notifItems)
-    .filter((item) => _notifFilter === "all" || _notifBucket(item) === _notifFilter);
-  if (!notifications.length) {
-    const hasItems = _notifItems.length > 0;
-    listEl.innerHTML = _notifStateHtml({
-      icon: hasItems ? "🗂️" : "✅",
-      title: hasItems ? "Nothing in this view" : (_isPlayerNotificationUser() ? "No new practice updates" : "All caught up"),
-      body: hasItems
-        ? "Try All to see every update."
-        : (_isPlayerNotificationUser()
-          ? "When coach publishes a practice, replies to a question, or sends a quiz, it will land here."
-          : "New messages and practice updates will show here when there is something to review."),
-      action: hasItems ? "setNotifFilter" : (_isPlayerNotificationUser() ? "showTab" : ""),
-      actionArg: hasItems ? "all" : (_isPlayerNotificationUser() ? "script" : ""),
-      actionLabel: hasItems ? "Show all" : (_isPlayerNotificationUser() ? "Open Practice" : ""),
-      tone: "empty",
-    });
+  if (_notifItems.length) {
+    listEl.innerHTML = _notifItems.map(_notifItemHtml).join("");
     return;
   }
-  if (!_isPlayerNotificationUser()) {
-    listEl.innerHTML = notifications.map(_notifItemHtml).join("");
-    return;
-  }
-  const groups = new Map();
-  notifications.forEach((item) => {
-    const bucket = _notifBucket(item);
-    if (!groups.has(bucket)) groups.set(bucket, []);
-    groups.get(bucket).push(item);
+  const category = {
+    questions: "question updates", conversation: "messages", practice: "practice updates",
+    quiz: "quiz updates", announcements: "announcements",
+  }[_notifFilter];
+  listEl.innerHTML = _notifStateHtml({
+    icon: "✅",
+    title: category ? `No ${category} yet` : "No updates yet",
+    body: category ? "Choose All to see your other updates." : "Coach replies, practice, assignments, and announcements will appear here.",
+    action: category ? "setNotifFilter" : (_isPlayerNotificationUser() ? "showTab" : ""),
+    actionArg: category ? "all" : "script",
+    actionLabel: category ? "Show all" : "Open Practice",
+    tone: "empty",
   });
-  const order = ["practice", "quiz", "questions", "updates"];
-  listEl.innerHTML = order.filter((bucket) => groups.has(bucket)).map((bucket) =>
-    `<li class="notif-section-label" aria-hidden="true">${_notifSectionLabel(bucket)}</li>${groups.get(bucket).map(_notifItemHtml).join("")}`,
-  ).join("");
 }
 
 function _notifStateHtml({ icon, title, body, action = "", actionArg = "", actionLabel = "", tone = "" }) {
@@ -521,24 +573,16 @@ function _notifItemHtml(n) {
   const label = _NOTIF_LABELS[n.type] || "Team update";
   const unreadCls = n.read ? "" : " notif-item--unread";
   const typeCls = n.type ? ` notif-item--${escapeHtml(String(n.type).replace(/[^a-z0-9_-]/gi, "-"))}` : "";
-  const notificationIds = Array.isArray(n.notificationIds) && n.notificationIds.length
-    ? n.notificationIds
-    : [n.id];
   const link = n.deepLink
-    ? ` data-action="openNotifDeepLink" data-arg="${escapeHtml(notificationIds.join(","))}::${escapeHtml(n.deepLink)}"`
-    : "";
-  const grouped = Number(n.groupCount || 1) > 1;
-  const groupLabel = grouped
-    ? `<div class="notif-item-group">${escapeHtml(String(n.groupCount))} similar practice updates</div>`
+    ? ` data-action="openNotifDeepLink" data-arg="${escapeHtml(n.id)}::${escapeHtml(n.deepLink)}" role="button" tabindex="0"`
     : "";
   return (
-    `<li class="notif-item${unreadCls}${typeCls}${grouped ? " notif-item--grouped" : ""}" id="notif-${escapeHtml(n.id)}"${link} role="button" tabindex="0">` +
+    `<li class="notif-item${unreadCls}${typeCls}" id="notif-${escapeHtml(n.id)}"${link}>` +
     `<div class="notif-item-icon" aria-hidden="true">${icon}</div>` +
     `<div class="notif-item-content">` +
     `<div class="notif-item-kicker">${escapeHtml(label)}${n.read ? "" : `<span>New</span>`}</div>` +
     `<div class="notif-item-title">${escapeHtml(n.title)}</div>` +
     (n.body ? `<div class="notif-item-body">${escapeHtml(n.body)}</div>` : "") +
-    groupLabel +
     (n.deepLink ? `<div class="notif-item-destination">${escapeHtml(_notifDestination(n))}<span aria-hidden="true">→</span></div>` : "") +
     `<div class="notif-item-time">${escapeHtml(_notifRelTime(n.createdAt))}</div>` +
     `</div>` +
@@ -549,83 +593,110 @@ function _notifItemHtml(n) {
 
 // ── Actions ───────────────────────────────────────────────────────────────────
 
-async function _markOpenedNotificationsRead(notifIds) {
-  if (!notifIds.length) return;
+async function _markOpenedNotificationsRead(notifIds, isCurrent) {
+  if (!notifIds.length || !isCurrent()) return;
+  const account = _notificationUserKey();
   const results = await Promise.all(notifIds.map(async (id) => {
-    const response = await fetch(`/api/notifications/${encodeURIComponent(id)}`, { method: "PATCH" }).catch(() => null);
-    return response?.ok ? id : null;
+    const response = await fetch(`/api/notifications/${encodeURIComponent(id)}`, {
+      method: "PATCH", credentials: "same-origin",
+    }).catch(() => null);
+    const data = await response?.json().catch(() => null);
+    return response?.ok && data?.ok === true ? id : null;
   }));
+  if (account !== _notificationUserKey() || !results.some(Boolean)) return;
   const confirmed = new Set(results.filter(Boolean));
+  _notifCountRequest += 1;
+  _notifReadVersion += 1;
   _notifItems = _notifItems.map((item) => confirmed.has(String(item.id)) ? { ...item, read: true } : item);
-  if (_notifDrawerOpen) _renderNotificationList();
-  _pollUnreadCount({ render: false });
+  if (_notifDrawerOpen) _loadNotifications(false, { keepList: true });
+  else _pollUnreadCount();
 }
 
-async function openNotifDeepLink(arg) {
-  const sep = String(arg || "").indexOf("::");
-  if (sep < 0) return;
-  const notifIds = arg.slice(0, sep).split(",").map((id) => id.trim()).filter(Boolean);
-  const deepLink = arg.slice(sep + 2);
-  const discussionTarget = _parseNotificationDiscussionTarget(deepLink);
-  const acknowledge = () => _markOpenedNotificationsRead(notifIds);
-  if (!discussionTarget.postId) acknowledge();
+function _openNotificationTab(tab) {
+  if (typeof showTab !== "function" || (typeof canAccessTab === "function" && !canAccessTab(tab))) return false;
+  showTab(tab);
+  return document.body.dataset.activeTab === tab;
+}
 
-  closeNotifDrawer();
+function _notificationTargetId(deepLink) {
+  const value = deepLink.slice(deepLink.indexOf(":") + 1);
+  try { return decodeURIComponent(value); } catch (_) { return value; }
+}
 
-  if (deepLink === "script" || deepLink.startsWith("script:")) {
-    const rawScriptId = deepLink.includes(":") ? deepLink.slice(deepLink.indexOf(":") + 1) : "";
-    const scriptId = (() => {
-      try { return decodeURIComponent(rawScriptId); } catch (_) { return rawScriptId; }
-    })();
-    // A notification can arrive while the device still has yesterday's
-    // release. Refresh the narrow player projection before resolving the
-    // script ID so the alert, library, and destination stay in lockstep.
-    const authUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
-    if (authUser?.role === "player" && typeof refreshPlayerRelease === "function") {
-      await refreshPlayerRelease({ force: true, navigate: false }).catch(() => null);
+async function _openNotificationPractice(deepLink, isCurrent) {
+  if (deepLink === "script") return _openNotificationTab("script");
+  const scriptId = _notificationTargetId(deepLink);
+  if (!scriptId) return false;
+  if (!_isPlayerNotificationUser()) return Boolean(await loadPublishedPlayerScript(scriptId));
+
+  if (document.getElementById("playPresentationOverlay")?.classList.contains("is-open")) {
+    closePlayPresentation({ preserveDestination: true });
+  }
+  const release = await refreshPlayerRelease({ force: true, navigate: false });
+  if (!isCurrent()) return false;
+  if (release?.ok !== true || release.status === "deferred") throw new Error("Practice check unavailable.");
+  if (release.status === "waiting" || !getPlayerPublishedScriptById(scriptId)) {
+    showPlayerPracticeLanding();
+    return false;
+  }
+  if (!presentPublishedPlayerScript(scriptId)) throw new Error("Practice could not open.");
+  return true;
+}
+
+async function openNotifDeepLink(arg, receipt = null) {
+  const value = String(arg || "");
+  const sep = value.indexOf("::");
+  if (sep < 0 || !_notificationUserKey()) return;
+  const notifIds = value.slice(0, sep).split(",").map((id) => id.trim()).filter(Boolean);
+  const item = receipt || _notifItems.find((entry) => notifIds.includes(String(entry.id)));
+  const target = value.slice(sep + 2);
+  const deepLink = item?.type === "team_announcement" && target === "script" ? "dashboard" : target;
+  const generation = ++_notifRouteGeneration;
+  const account = _notificationUserKey();
+  const isCurrent = () => generation === _notifRouteGeneration && account === _notificationUserKey();
+  const acknowledge = () => _markOpenedNotificationsRead(item?.read ? [] : notifIds, isCurrent);
+  let opened = false;
+  let unavailable = "This update is no longer available.";
+
+  if (_notifDrawerOpen) closeNotifDrawer();
+  try {
+    if (deepLink === "script" || deepLink.startsWith("script:")) {
+      unavailable = "This practice is no longer available.";
+      opened = await _openNotificationPractice(deepLink, isCurrent);
+    } else if (deepLink.startsWith("announcement:")) {
+      if (typeof openTeamAnnouncement === "function") {
+        // The announcement view confirms the record belongs to this team.
+        opened = await openTeamAnnouncement(_notificationTargetId(deepLink), { isCurrent });
+        if (!opened) return;
+      }
+    } else if (deepLink.startsWith("quiz-assignment:")) {
+      if (typeof openPlayerQuizAssignmentDetails !== "function" && typeof window.loadQuizSuite === "function") {
+        await window.loadQuizSuite();
+      }
+      if (!isCurrent()) return;
+      if (typeof openPlayerQuizAssignmentDetails === "function") {
+        opened = await openPlayerQuizAssignmentDetails(_notificationTargetId(deepLink), { isCurrent });
+        if (!opened) return;
+      }
+    } else if (deepLink === "quiz" || deepLink === "dashboard") {
+      opened = _openNotificationTab(deepLink);
+    } else if (deepLink === "questions" && typeof openPlayerPortal === "function") {
+      openPlayerPortal();
+      opened = document.getElementById("playerPortalOverlay")?.hidden === false;
+    } else if (deepLink) {
+      const discussionTarget = _parseNotificationDiscussionTarget(deepLink);
+      if (!discussionTarget.playId) return;
+      await openDiscussionForPlayId(discussionTarget.playId, {
+        postId: discussionTarget.postId, isCurrent, onOpen: acknowledge,
+      });
+      return;
     }
-    if (scriptId && _isPlayerNotificationUser() && typeof presentPublishedPlayerScript === "function") {
-      // A player alert is an invitation to study, so open the exact released
-      // practice directly in Swipe View rather than leaving the player on a
-      // generic script landing page.
-      presentPublishedPlayerScript(scriptId);
-    } else if (scriptId && typeof loadPublishedPlayerScript === "function") {
-      loadPublishedPlayerScript(scriptId);
-    } else if (typeof showTab === "function") {
-      showTab("script");
-    }
-    return;
-  }
 
-  if (deepLink === "quiz") {
-    if (typeof openPlayerQuizHub === "function") openPlayerQuizHub();
-    else if (typeof showTab === "function") showTab("dashboard");
-    return;
-  }
-
-  if (deepLink === "dashboard") {
-    if (typeof showTab === "function") showTab("dashboard");
-    return;
-  }
-
-  if (deepLink.startsWith("quiz-assignment:")) {
-    const assignmentId = deepLink.slice("quiz-assignment:".length);
-    if (typeof refreshQuizAssignments === "function") await refreshQuizAssignments({ quiet: true });
-    if (assignmentId && typeof startPlayerQuizAssignment === "function") {
-      startPlayerQuizAssignment(assignmentId);
-    } else if (typeof openPlayerQuizHub === "function") {
-      openPlayerQuizHub();
-    }
-    return;
-  }
-
-  if (deepLink === "questions") {
-    if (typeof openPlayerPortal === "function") openPlayerPortal();
-    return;
-  }
-
-  if (discussionTarget.playId) {
-    await openDiscussionForPlayId(discussionTarget.playId, { postId: discussionTarget.postId, onOpen: acknowledge });
+    if (!isCurrent()) return;
+    if (opened) await acknowledge();
+    else showToast(unavailable, { type: "info" });
+  } catch (_) {
+    if (isCurrent()) showToast("Could not open this update. Try again when you are connected.", { type: "info" });
   }
 }
 
@@ -642,50 +713,54 @@ function _parseNotificationDiscussionTarget(deepLink) {
 }
 
 async function markAllNotifsRead() {
+  const account = _notificationUserKey();
+  if (!account) return;
+  const button = document.querySelector("#notifDrawer [data-action='markAllNotifsRead']");
+  if (button?.disabled) return;
+  if (button) button.disabled = true;
   try {
-    await fetch("/api/notifications", { method: "POST" });
-    // Clear all unread indicators
-    document.querySelectorAll(".notif-item--unread").forEach((el) => {
-      el.classList.remove("notif-item--unread");
-      el.querySelector(".notif-unread-dot")?.remove();
-    });
-    _setNotificationState({
-      unread: 0,
-      checkedAt: new Date().toISOString(),
-      error: "",
-      online: typeof navigator === "undefined" || navigator.onLine !== false,
-    });
+    const response = await fetch("/api/notifications", { method: "POST", credentials: "same-origin" });
+    const data = await response.json().catch(() => null);
+    if (account !== _notificationUserKey()) return;
+    if (!response.ok || data?.ok !== true) throw new Error("Could not mark updates read.");
+    _notifCountRequest += 1;
+    _notifReadVersion += 1;
+    _notifItems = _notifItems.map((item) => ({ ...item, read: true }));
+    _setNotificationState({ unread: 0, error: "", verified: true, checkedAt: new Date().toISOString() });
+    if (_notifDrawerOpen) _loadNotifications(false, { keepList: true });
+    else _pollUnreadCount();
   } catch (_) {
-    showToast("Couldn't mark as read.", { duration: 2500, type: "error" });
+    if (account === _notificationUserKey()) showToast("Could not mark updates read. Try again.", { duration: 2500, type: "error" });
+  } finally {
+    if (button) button.disabled = false;
   }
 }
 
-async function loadMoreNotifs() {
-  document.getElementById("notifLoadMore")?.remove();
-  const loadingEl = document.createElement("p");
-  loadingEl.className = "notif-loading";
-  loadingEl.textContent = "Loading…";
-  document.getElementById("notifList")?.appendChild(loadingEl);
-  await _loadNotifications(true);
+function loadMoreNotifs() {
+  return _loadNotifications(true);
 }
 
 function retryNotifs() {
-  _notifOffset = 0;
+  _notifNextCursor = null;
   _notifItems = [];
-  _loadNotifications(false);
+  return _loadNotifications(false);
 }
 
 function setNotifFilter(filter = "all") {
   const allowed = _isPlayerNotificationUser()
-    ? ["all", "questions", "quiz", "practice"]
-    : ["all", "conversation", "practice"];
-  _notifFilter = allowed.includes(filter) ? filter : "all";
+    ? ["all", "questions", "quiz", "practice", "announcements"]
+    : ["all", "conversation", "practice", "announcements"];
+  const nextFilter = allowed.includes(filter) ? filter : "all";
+  if (_notifFilter === nextFilter) return;
+  _notifFilter = nextFilter;
   _syncNotifFilterButtons();
-  _renderNotificationList();
+  const body = document.getElementById("notifDrawerBody");
+  if (body) body.scrollTop = 0;
+  retryNotifs();
 }
 
 async function openPlayerNotificationSettings() {
-  if (typeof initPushNotifications === "function") await initPushNotifications();
+  if (typeof initPushNotifications === "function") initPushNotifications();
   await openNotifDrawer();
   const footer = document.getElementById("pushNotifFooter");
   if (!footer) return;
@@ -736,15 +811,6 @@ function _notificationPayloadForPublish(kind, details = {}) {
       body,
       deepLink: "dashboard",
       tag: "team-practice-update",
-    };
-  }
-  if (kind === "announcements") {
-    return {
-      type: "team_announcement",
-      title: "Coach posted an announcement",
-      body: label || "Open Player Home to read the message.",
-      deepLink: "script",
-      tag: "team-announcement",
     };
   }
   return null;
@@ -830,6 +896,7 @@ async function _openPlayerDiscussionForPlayId(playId, opts = {}) {
     if (typeof setPlayPresentationMode === "function") setPlayPresentationMode("player");
     if (!openPlayPresentation([{ play, number: 1 }], 0, "playbook")) return false;
   }
+  if (!_discussionPlayMatchesId(_ppCurrentPlay(), playId)) return false;
   await openPresentationDiscussion(opts);
   return true;
 }
@@ -843,12 +910,12 @@ async function openDiscussionForPlayId(playId, opts = {}) {
   const generation = ++_discussionRouteGeneration;
 
   if (_isPlayerNotificationUser()) {
-    const isCurrent = () => generation === _discussionRouteGeneration && _isPlayerNotificationUser();
+    const isCurrent = () => generation === _discussionRouteGeneration && _isPlayerNotificationUser() && opts.isCurrent?.() !== false;
     if (await _openPlayerDiscussionForPlayId(playId, { ...opts, isCurrent }) || !isCurrent()) return;
     // A practice may have been retired after an alert was delivered. The
     // player's question hub is the useful, non-destructive fallback.
     if (typeof openPlayerPortal === "function") openPlayerPortal();
-    if (opts.postId && typeof showToast === "function") showToast("This play is no longer available.", { type: "info" });
+    if ((opts.postId || opts.onOpen) && typeof showToast === "function") showToast("This play is no longer available.", { type: "info" });
     return;
   }
 
@@ -860,12 +927,14 @@ async function openDiscussionForPlayId(playId, opts = {}) {
     // that the current filters hide, so pass the resolved play as well.
     const matchIndex = typeof filteredPlays !== "undefined" && Array.isArray(filteredPlays) ? filteredPlays.indexOf(play) : -1;
     openPlayWorkflowPanel(matchIndex, { ...opts, play, showDiscussion: true });
-  } else if (opts.postId && typeof showToast === "function") {
+  } else if ((opts.postId || opts.onOpen) && typeof showToast === "function") {
     showToast("This play is no longer available.", { type: "info" });
   }
 }
 
 // ── Keyboard ──────────────────────────────────────────────────────────────────
+
+initPushDeepLinkRouting();
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && _notifDrawerOpen) closeNotifDrawer();

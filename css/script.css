@@ -17,6 +17,10 @@
 .player-homework__list { display:grid; gap:8px; margin-top:12px; }
 .player-homework__item { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border:1px solid var(--color-border-light); border-radius:var(--radius-md); background:var(--color-surface); }
 .player-homework__item small { display:block; margin-top:3px; color:var(--color-text-muted); }
+.player-homework__item > div, .quiz-assignment-detail-modal header > div { min-width: 0; overflow-wrap: anywhere; }
+.player-homework__item > button, .player-homework__head > button { flex-shrink: 0; min-height: 44px; }
+.player-homework__head { flex-wrap: wrap; }
+.player-homework__instructions { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .player-homework__complete { color:var(--color-success, #208a3b); font-weight:800; }
 .coach-quiz-homework__grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:10px; }
 .coach-quiz-homework-card { border:1px solid var(--color-border-light); background:var(--color-surface); border-radius:var(--radius-md); padding:12px; display:grid; gap:8px; }

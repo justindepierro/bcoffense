@@ -4,8 +4,33 @@
  */
 
 import { sendWebPush } from "./web-push.js";
+import { readBoundedJsonObject, RequestBodyError } from "./request-body.js";
 
 // ── Subscription CRUD ────────────────────────────────────────────────────────
+
+export async function readPushSubscription(request, { includeKeys = true } = {}) {
+  const { endpoint, keys } = await readBoundedJsonObject(request, { maxBytes: 4096 });
+  let url;
+  try { if (typeof endpoint === "string" && endpoint.length <= 2048) url = new URL(endpoint); }
+  catch { /* Report the same validation error below. */ }
+  if (url?.protocol !== "https:" || url.username || url.password || url.hash) {
+    throw new RequestBodyError("Invalid push endpoint.", 422);
+  }
+  if (includeKeys && ![keys?.p256dh, keys?.auth].every((key) =>
+    typeof key === "string" && /^[a-zA-Z0-9_-]{1,256}={0,2}$/.test(key)
+  )) {
+    throw new RequestBodyError("Invalid notification keys.", 422);
+  }
+  return { endpoint, keys };
+}
+
+export async function hasActivePushSubscription(db, userId, { endpoint, keys }) {
+  const row = await db.prepare(
+    `SELECT 1 AS active FROM push_subscriptions
+     WHERE user_id = ? AND endpoint = ? AND p256dh = ? AND auth = ? AND failed_at IS NULL`,
+  ).bind(userId, endpoint, keys.p256dh, keys.auth).first();
+  return Boolean(row?.active);
+}
 
 /**
  * Save or update a push subscription for a user.

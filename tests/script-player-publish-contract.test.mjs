@@ -233,7 +233,7 @@ assert.doesNotMatch(
 );
 assert.match(
   notifications,
-  /authUser\?\.role === "player" && typeof refreshPlayerRelease === "function"[\s\S]*?await refreshPlayerRelease\(\{ force: true, navigate: false \}\)[\s\S]*?loadPublishedPlayerScript\(scriptId\)/,
+  /async function _openNotificationPractice[\s\S]*?await refreshPlayerRelease\(\{ force: true, navigate: false \}\)[\s\S]*?release\.status === "waiting"[\s\S]*?presentPublishedPlayerScript\(scriptId\)/,
   "opening a player practice notification refreshes the release before resolving its script",
 );
 assert.match(
@@ -248,8 +248,8 @@ assert.match(
 );
 assert.match(
   notifications,
-  /const order = \["practice", "quiz", "questions", "updates"\];[\s\S]*?notif-section-label/,
-  "player notifications are grouped into study-oriented sections without changing the staff inbox",
+  /const params = new URLSearchParams\(\{ limit: 25, offset: 0, filter \}\)[\s\S]*?_notifItems\.map\(_notifItemHtml\)/,
+  "player notifications filter at the server and retain the server priority order",
 );
 assert.match(
   notifications,

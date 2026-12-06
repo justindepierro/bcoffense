@@ -30,7 +30,7 @@ assert.match(
 );
 assert.match(
   middlewareSource,
-  /pathname === "\/api\/notifications\/broadcast"\) return hasCoachPermission\(session, "feature:publish_team"\)/,
+  /pathname === "\/api\/notifications\/broadcast" \|\| pathname === "\/api\/announcements"\) return hasCoachPermission\(session, "feature:publish_team"\)/,
   "middleware applies the same capability before a managed coach reaches broadcast",
 );
 assert.match(
@@ -146,6 +146,7 @@ function makeD1() {
       required_score INTEGER NOT NULL DEFAULT 0,
       due_at INTEGER,
       status TEXT NOT NULL DEFAULT 'published',
+      verification_mode TEXT NOT NULL DEFAULT 'practice',
       created_by TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
@@ -160,6 +161,9 @@ function makeD1() {
       latest_attempt_id TEXT,
       best_percent INTEGER NOT NULL DEFAULT 0,
       attempts_count INTEGER NOT NULL DEFAULT 0,
+      verified_completed_at INTEGER,
+      verified_best_percent INTEGER NOT NULL DEFAULT 0,
+      verified_attempts_count INTEGER NOT NULL DEFAULT 0,
       last_reminded_at INTEGER,
       notification_count INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (assignment_id, user_id)
@@ -363,8 +367,8 @@ const legacyCoachBroadcast = await broadcastNotification({
 assert.equal(legacyCoachBroadcast.status, 200, "a full legacy coach retains existing broadcast access");
 
 db.raw.prepare(`INSERT INTO quiz_assignments
-  (id, team_id, title, items_json, question_types_json, custom_questions_json, quiz_mode, required_score, status, created_by, created_at, updated_at)
-  VALUES (?, ?, ?, '[]', '[]', '[]', 'quick', 0, 'published', ?, 1, 1)`)
+  (id, team_id, title, items_json, question_types_json, custom_questions_json, quiz_mode, required_score, status, verification_mode, created_by, created_at, updated_at)
+  VALUES (?, ?, ?, '[]', '[]', '[{"prompt":"What is the call?","options":["Mesh","Power"],"correctIndex":0}]', 'quick', 0, 'published', 'verified', ?, 1, 1)`)
   .run("homework-1", "team-a", "Install one", "admin");
 for (const userId of ["active-player", "inactive-player", "cross-team-player"]) {
   db.raw.prepare(
@@ -545,5 +549,47 @@ const oversizedBody = await postQuizAssignment({
 assert.equal(oversizedBody.status, 413, "quiz assignment writes reject payloads beyond the finite request ceiling");
 assert.equal((await oversizedBody.json()).error, "Homework request is too large.", "oversized homework payloads retain a safe JSON error");
 
+db.raw.prepare("UPDATE quiz_assignment_recipients SET verified_completed_at = 1 WHERE assignment_id = ? AND user_id = ?")
+  .run("homework-1", "active-player");
+const completedResend = await postQuizAssignment({
+  request: request("/api/quiz-assignments", adminCookie, { action: "resend", assignmentId: "homework-1" }), env,
+});
+assert.equal((await completedResend.json()).recipients, 0, "verified completion prevents new reminders");
+db.raw.prepare("UPDATE quiz_assignments SET verification_mode = 'practice' WHERE id = 'homework-1'").run();
+const practiceResend = await postQuizAssignment({
+  request: request("/api/quiz-assignments", adminCookie, { action: "resend", assignmentId: "homework-1" }), env,
+});
+assert.equal(practiceResend.status, 422, "practice-only homework has no completion reminders");
+db.raw.prepare("UPDATE quiz_assignments SET verification_mode = 'verified' WHERE id = 'homework-1'").run();
+
+const deadline = "2026-12-06T18:30:00-05:00";
+const draftPayload = {
+  title: "Deadline exercise", dueAt: deadline, recipientIds: ["active-player"],
+  customQuestions: [{ prompt: "Which call?", options: ["Mesh", "Power"], correctIndex: 0 }],
+};
+const saveWithDate = await postQuizAssignment({
+  request: request("/api/quiz-assignments", adminCookie, { action: "save-draft", ...draftPayload }), env,
+});
+const savedDeadline = (await saveWithDate.json()).assignment;
+assert.equal(savedDeadline.dueAt, Date.parse(deadline) / 1000, "the coach's timezone offset survives draft save");
+const preview = await postQuizAssignment({
+  request: request("/api/quiz-assignments", adminCookie, { action: "preview", ...draftPayload }), env,
+});
+assert.equal((await preview.json()).verificationMode, "verified", "the coach sees the server-computed scoring mode before send");
+const publishWithDate = await postQuizAssignment({
+  request: request("/api/quiz-assignments", adminCookie, {
+    action: "publish", ...draftPayload, assignmentId: savedDeadline.id, dueAt: savedDeadline.dueAt,
+    expectedVerificationMode: "verified",
+  }), env,
+});
+assert.equal((await publishWithDate.json()).assignment.dueAt, savedDeadline.dueAt, "reopening and sending a draft retains the instant");
+const missingOffset = await postQuizAssignment({
+  request: request("/api/quiz-assignments", adminCookie, {
+    action: "save-draft", ...draftPayload, dueAt: "2026-12-06T18:30",
+  }), env,
+});
+assert.equal(missingOffset.status, 422, "timezone-free due dates do not get silently interpreted by the Worker");
+
 db.raw.close();
+
 console.log("notification safety contract: broadcast capabilities, recipient revalidation, and bounded homework input verified");

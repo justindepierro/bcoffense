@@ -2691,9 +2691,9 @@ function getPlayPresentationPlayerMarkup(item) {
     displayPlay.type,
     displayPlay.personnel ? `${displayPlay.personnel} pers` : "",
     displayPlay.preferredDown && displayPlay.preferredDistance
-      ? `${_ordinalDown(displayPlay.preferredDown)} & ${displayPlay.preferredDistance}`
+      ? `${formatDownOrdinal(displayPlay.preferredDown)} & ${displayPlay.preferredDistance}`
       : displayPlay.preferredDown
-        ? `${_ordinalDown(displayPlay.preferredDown)} down`
+        ? `${formatDownOrdinal(displayPlay.preferredDown)} down`
         : "",
     displayPlay.preferredFieldPosition,
   ].filter(Boolean);

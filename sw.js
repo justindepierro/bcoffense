@@ -10,7 +10,7 @@
  *   - Stale-while-revalidate for other same-origin assets
  */
 
-const CACHE_NAME = "bcoffense-v2058";
+const CACHE_NAME = "bcoffense-v2059";
 
 const NETWORK_FIRST_PATTERNS = [
   /\/index\.html$/,
@@ -85,7 +85,10 @@ self.addEventListener("push", (event) => {
     badge: "./icons/icon-192.png",
     tag: payload.tag || "practice-update",
     renotify: true,
-    data: { url: safePushTarget(payload.url), deepLink: String(payload.deepLink || "") },
+    data: {
+      url: safePushTarget(payload.url), deepLink: String(payload.deepLink || ""),
+      notificationId: String(payload.notificationId || ""),
+    },
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
@@ -94,11 +97,13 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url = safePushTarget(event.notification.data?.url);
   const deepLink = String(event.notification.data?.deepLink || "");
+  const notificationId = String(event.notification.data?.notificationId || "");
   event.waitUntil(
     clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
       for (const client of windowClients) {
-        if (new URL(client.url).origin === self.location.origin && "focus" in client) {
-          client.postMessage({ type: "PUSH_NOTIFICATION_CLICK", deepLink });
+        const clientUrl = new URL(client.url);
+        if (clientUrl.origin === self.location.origin && ["/", "/index.html"].includes(clientUrl.pathname) && "focus" in client) {
+          client.postMessage({ type: "PUSH_NOTIFICATION_CLICK", deepLink, notificationId });
           return client.focus();
         }
       }

@@ -1969,3 +1969,51 @@ label.disc-attach-btn {
   }
 }
 
+
+.disc-outbox {
+  display: grid;
+  gap: var(--space-xs);
+  margin-block: var(--space-sm);
+}
+
+.disc-outbox[hidden],
+.disc-outbox-controls[hidden] {
+  display: none;
+}
+
+.disc-outbox h3,
+.disc-outbox summary {
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+}
+
+.disc-outbox-message {
+  margin-block: 0 var(--space-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.disc-outbox-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-top: var(--space-xs);
+}
+
+.disc-outbox-label {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.disc-outbox summary {
+  display: list-item;
+  align-content: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .disc-outbox-controls .btn {
+    min-height: 44px;
+  }
+}
