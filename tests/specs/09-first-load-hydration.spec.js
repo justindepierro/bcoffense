@@ -49,6 +49,36 @@ test("player startup skips coach tools and a later coach login prepares them for
   await expect.poll(cachedCoachToolCount).toBe(coachAssets.length);
 });
 
+test("player Playbook keeps deferred coach panels out of the page", async ({ page }) => {
+  test.skip(!E2E_LOCAL, "Uses a synthetic player release on loopback.");
+  const user = { username: "player", role: "player", teamId: "player-layout-team" };
+  const play = { id: "player-layout-power", play: "Player Layout Power", formation: "Trips", type: "Run" };
+  await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user } }));
+  await page.route("**/player/release", (route) => route.fulfill({ json: {
+    ok: true,
+    release: {
+      schema: "bcoffense.player-release/v1",
+      release: { teamId: user.teamId, revision: "player-layout-r1" },
+      playbook: [play],
+      scripts: [],
+      media: { diagramMediaIds: [], diagrams: [], clipSigs: [] },
+    },
+  } }));
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.locator('body.app-ready[data-auth-role="player"]')).toBeAttached();
+  await page.evaluate(() => showTab("playbook"));
+
+  const staffStylesheet = page.locator('link[data-staff-stylesheet="css/callsheet.css"]');
+  expect(await staffStylesheet.getAttribute("href")).toBeNull();
+  const visibleCoachPanels = page.locator(":is(#csDisplayPanel, #gpDrawerToggleBtn, #gpDrawer, #constraintPanel):visible");
+  await expect(visibleCoachPanels).toHaveCount(0);
+  const releasedPlay = page.locator("#playbook.panel.active").getByText(play.play, { exact: true })
+    .filter({ visible: true }).first();
+  await expect(releasedPlay).toBeVisible();
+  await releasedPlay.scrollIntoViewIfNeeded();
+  await expect(releasedPlay).toBeInViewport();
+});
+
 const HYDRATION_TABS = [
   {
     tab: "dashboard",

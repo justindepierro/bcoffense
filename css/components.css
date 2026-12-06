@@ -1040,6 +1040,11 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
   display: none !important;
 }
 
+/* These Call Sheet controls live outside their tab. Players skip callsheet.css. */
+[data-auth-role="player"] :is(#csDisplayPanel, #gpDrawer, #gpDrawerToggleBtn, #constraintPanel) {
+  display: none;
+}
+
 /* CSV Template Modal */
 .csv-tpl-modal {
   max-width: 700px;
