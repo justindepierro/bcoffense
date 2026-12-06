@@ -1243,6 +1243,7 @@ refactor: Code restructuring, no behavior change
 - `playbook-editor.js` owns play edit/create modal behavior.
 - `playbook-import.js` owns CSV import, parser logic, imported state hydration, and import loading overlay UI.
 - `playbook-sanitize.js` also owns the Related Plays cleanup view; it uses the shared relationship picker and keeps the filtered cleanup workset fixed, including when the current view has zero plays.
+- `playbook-media-cleanup.js` is loaded by the deferred playbook analytics bundle, not an eager script tag or default SW precache. It owns Data → Media Cleanup, verified image/video availability and coach-reviewed filename matching in 20-file batches. Unknown media is never classified as missing; attachment uses the existing image writer/outbox with `createOnly`, preserved in durable retry metadata, and never replaces existing diagrams.
 - `playbook-export.js` owns playbook export flows.
 - `playbook-chrome.js` owns toolbar-level playbook actions and status UI.
 - `playbook-reports.js` owns all five analytics report engines: Balance, Situations, Touches, Complements, and Identity.

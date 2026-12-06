@@ -445,6 +445,65 @@ await imageRuntime.window.playImages.checkRemoteForPlays([knownPlay, ...failedPl
 assert.equal(batchAttempts, 2, "fresh retry sends a new request before the transient cache expires");
 assert.deepEqual(sentBatches[1].sort(), failedPlays.map((play) => play.mediaId).sort(), "fresh retry retains definitive cached manifests");
 assert.equal(imageRuntime.window.playImages.getCachedRemoteManifestForPlay(failedPlays[0]).status, "published");
+
+{
+  const records = new Map();
+  const jobs = [];
+  const uploads = [];
+  const retryResults = [];
+  const origin = { teamId: "team-a", seasonId: "season-a" };
+  const runtime = vm.createContext({
+    console, setTimeout, clearTimeout, AbortController, crypto, Blob,
+    location: { protocol: "https:" },
+    getPlayMediaId: (play) => play.mediaId,
+    STORAGE_KEYS: { DIAGRAM_UPLOAD_QUEUE: "diagramUploadQueue" },
+    storageManager: {
+      get: (key, fallback) => records.get(key) || fallback,
+      set: (key, value) => records.set(key, value),
+    },
+    document: { addEventListener() {}, getElementById() { return null; } },
+    window: {
+      addEventListener() {},
+      getCurrentAuthUser: () => ({ role: "coach" }),
+      mediaUploadOutbox: {
+        captureOriginEvidence: () => origin,
+        sameOriginEvidence: (a, b) => a?.teamId === b?.teamId && a?.seasonId === b?.seasonId,
+        beginWorkspaceMediaWrite: async () => ({ teamId: "team-a", headers: {} }),
+        checkWorkspaceMediaWriteAfterRequest: async () => {},
+        enqueue: async (job) => { const saved = { ...job, id: "upload", state: "queued" }; jobs.push(saved); return saved; },
+        pending: async () => jobs,
+        checkLocalRetryOrigin: async () => ({ ok: true }),
+        isBlobReadable: async () => true,
+        markRetry: async (id, message, opts) => { retryResults.push(opts); },
+        refreshHealth: async () => {},
+      },
+    },
+    fetch: async (url, options) => {
+      if (options?.method !== "PUT") return new Response(JSON.stringify({
+        ok: true, published: true, available: true, version: "another-coachs-image",
+      }));
+      uploads.push(options.headers["X-BC-Expected-Version"]);
+      return new Response(JSON.stringify({ error: "Diagram already exists" }), { status: 409 });
+    },
+  });
+  vm.runInContext(images.replace("window.playImages = {", `
+    window.testImageWrites = { put: _putRemoteImageCurrent, queue: _queueDiagramUpload, flush: _flushQueuedDiagramUploads };
+    window.playImages = {`), runtime);
+  await runtime.window.playImages.checkRemoteForPlay({ mediaId: "create-only" }, { fresh: true });
+  const blob = new Blob([ORIGINAL_BYTES], { type: "image/png" });
+  const result = await runtime.window.testImageWrites.put("create-only", blob, { createOnly: true, originEvidence: origin });
+  assert.equal(result.status, 409);
+  assert.equal(uploads[0], "", "create-only upload never adopts a cached replacement version");
+  await runtime.window.testImageWrites.put("create-only", blob, { originEvidence: origin });
+  assert.equal(uploads[1], "another-coachs-image", "ordinary edits retain their observed-version condition");
+  await runtime.window.testImageWrites.queue("create-only", "create-only", "Offline", {
+    blob, originEvidence: origin, createOnly: true,
+  });
+  await runtime.window.testImageWrites.flush(() => {});
+  assert.equal(uploads[2], "", "durable retry preserves the create-only condition");
+  assert.equal(retryResults[0].terminal, true, "a conflicting image stops retries for coach review");
+}
+
 assert.match(
   filters,
   /remote\?\.published && remote\?\.available !== false/,

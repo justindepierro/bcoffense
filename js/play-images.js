@@ -22,6 +22,7 @@
      playImages.buildSyncPlan()                  → manual sync scope counts
      playImages.prefetchAll()                    → load every blob into URL cache
      playImages.compress(file, opts)             → Blob (resize + JPEG re-encode)
+     playImages.pushRemote(play, blob, opts)      → upload/queue; createOnly forbids replacement, including retries
 */
 
 (function () {
@@ -828,7 +829,9 @@
     // version explicit. The server also performs a compare-and-swap for older
     // clients that lack this header, but sending it avoids an unnecessary R2
     // candidate upload when another coach has already replaced the diagram.
-    if (knownManifest) {
+    if (options.createOnly === true) {
+      headers["X-BC-Expected-Version"] = "";
+    } else if (knownManifest) {
       headers["X-BC-Expected-Version"] = knownManifest.published
         ? String(knownManifest.version || "")
         : "";
@@ -976,6 +979,7 @@
         checksum: opts.checksum || "",
         originEvidence: opts.originEvidence || null,
         workspaceRevisionEvidence,
+        metadata: { createOnly: opts.createOnly === true },
         preserveSeparate: opts.preserveSeparate === true,
         blocked: opts.blocked === true,
         lastError: error,
@@ -1002,6 +1006,7 @@
       outboxGeneration,
       originEvidence: opts.originEvidence || null,
       workspaceRevisionEvidence,
+      createOnly: opts.createOnly === true,
       queuedAt: new Date().toISOString(),
       lastError: queueError,
       blocked,
@@ -1165,7 +1170,7 @@
           }
           const playerBlob = await _playerPublishBlob(job.blob);
           assertReady();
-          const result = await _putRemoteImageCurrent(job.target, playerBlob, { originEvidence: job.originEvidence, assertWriterReady: assertReady });
+          const result = await _putRemoteImageCurrent(job.target, playerBlob, { originEvidence: job.originEvidence, createOnly: job.metadata?.createOnly === true, assertWriterReady: assertReady });
           assertReady();
           if (!result.ok) {
             const blocked = !_isRetryableUploadFailure(result);
@@ -1251,7 +1256,7 @@
       try {
         const playerBlob = await _playerPublishBlob(blob);
         assertReady();
-        const result = await _putRemoteImageCurrent(entry.identityKey, playerBlob, { originEvidence: entry.originEvidence, assertWriterReady: assertReady });
+        const result = await _putRemoteImageCurrent(entry.identityKey, playerBlob, { originEvidence: entry.originEvidence, createOnly: entry.createOnly === true, assertWriterReady: assertReady });
         assertReady();
         if (!result.ok) {
           if (_isRetryableUploadFailure(result)) throw new Error(result.error || "Cloud upload failed.");
@@ -1261,7 +1266,7 @@
               entry.localSig,
               entry.identityKey,
               result.error || "This diagram changed on another device.",
-              { blocked: true, originEvidence: entry.originEvidence, workspaceRevisionEvidence: entry.workspaceRevisionEvidence, replaceEntry: entry, preserveSeparate: true, assertWriterReady: assertReady },
+              { blocked: true, originEvidence: entry.originEvidence, workspaceRevisionEvidence: entry.workspaceRevisionEvidence, createOnly: entry.createOnly === true, replaceEntry: entry, preserveSeparate: true, assertWriterReady: assertReady },
             );
             assertReady();
             terminalFailure = true;
@@ -1281,6 +1286,7 @@
           }
           await _queueDiagramUpload(entry.localSig, entry.identityKey, result.error || "Diagram upload needs attention", {
             blocked: true, originEvidence: entry.originEvidence, workspaceRevisionEvidence: entry.workspaceRevisionEvidence, replaceEntry: entry, preserveSeparate: true,
+            createOnly: entry.createOnly === true,
             assertWriterReady: assertReady,
           });
           assertReady();
@@ -1303,6 +1309,7 @@
         await _queueDiagramUpload(entry.localSig, entry.identityKey, err?.message || err, {
           originEvidence: entry.originEvidence,
           workspaceRevisionEvidence: entry.workspaceRevisionEvidence,
+          createOnly: entry.createOnly === true,
           replaceEntry: entry,
           assertWriterReady: assertReady,
         });
@@ -1743,11 +1750,11 @@
       );
       playerBlob = await _playerPublishBlob(blob);
       assertReady();
-      result = await _putRemoteImageCurrent(identityKey, playerBlob, { originEvidence, assertWriterReady: assertReady });
+      result = await _putRemoteImageCurrent(identityKey, playerBlob, { originEvidence, createOnly: options.createOnly === true, assertWriterReady: assertReady });
       assertReady();
     } catch (err) {
       assertReady();
-      const queued = await _queueDiagramUpload(storedDisplaySignatureForPlay(play) || identityKey, identityKey, err?.message || err, { blob, originEvidence, workspaceRevisionEvidence, assertWriterReady: assertReady });
+      const queued = await _queueDiagramUpload(storedDisplaySignatureForPlay(play) || identityKey, identityKey, err?.message || err, { blob, originEvidence, workspaceRevisionEvidence, createOnly: options.createOnly === true, assertWriterReady: assertReady });
       assertReady();
       if (queued.blocked) return { ok: false, queued: true, blocked: true, error: queued.error };
       return {
@@ -1766,6 +1773,7 @@
       const error = result.error || "The team or season changed during the diagram upload. Keep this device and review the result before retrying.";
       await _queueDiagramUpload(localSig, identityKey, error, {
         blob: result.code === "BC_MEDIA_ORIGIN_CHANGED_BEFORE_UPLOAD" ? blob : playerBlob,
+        createOnly: options.createOnly === true,
         originEvidence, workspaceRevisionEvidence, blocked: true, preserveSeparate: true, assertWriterReady: assertReady,
       });
       assertReady();
@@ -1775,7 +1783,7 @@
       _applyRemoteManifest(identityKey, result.current);
     }
     if (!result.ok && _isRetryableUploadFailure(result)) {
-      const queued = await _queueDiagramUpload(storedDisplaySignatureForPlay(play) || identityKey, identityKey, result.error || "Network unavailable", { blob: playerBlob, originEvidence, workspaceRevisionEvidence, assertWriterReady: assertReady });
+      const queued = await _queueDiagramUpload(storedDisplaySignatureForPlay(play) || identityKey, identityKey, result.error || "Network unavailable", { blob: playerBlob, originEvidence, workspaceRevisionEvidence, createOnly: options.createOnly === true, assertWriterReady: assertReady });
       assertReady();
       if (queued.blocked) return { ok: false, queued: true, blocked: true, error: queued.error };
       if (result.code === "BC_MEDIA_JOURNAL_UNAVAILABLE") {

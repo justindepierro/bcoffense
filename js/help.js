@@ -19,6 +19,7 @@ function getHelpDataForTab(tab) {
             { key: "Analytics", desc: "Run data health, balance, situations, touches, complements, and identity reports" },
             { key: "Actions", desc: "On phones, use the Actions sheet for add, print, analytics, cleanup, and data tools" },
             { key: "Related Plays cleanup", desc: "Use Data → Cleanup Opposite & Same As to find or create links; select Only filtered plays in the cleanup tool to limit the review set" },
+            { key: "Media Cleanup", desc: "Use Data → Media Cleanup to filter by image/video coverage and review diagram filename matches in batches. Choose a folder or files, approve each attachment, then attach checked images. Existing diagrams are skipped; video means clips or ready tutorials." },
             { key: "New Play", desc: "Use + beside floating Tools or Add Play to create a call; Save & Add Another enters several. Cancelling unsaved edits asks before discarding them" },
             { key: "Add to Week", desc: "Send a play to the Script or open the other week-planning tools; add all filtered plays to one Script period at once" },
           ],

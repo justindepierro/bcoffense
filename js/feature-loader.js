@@ -271,6 +271,7 @@ registerDeferredBundle(
     "js/playbook-analytics-render.js",
     "js/playbook-identity.js",
     "js/playbook-responsibilities-cleanup.js",
+    "js/playbook-media-cleanup.js",
   ],
   [
     "openPlaybookBalanceReport",
@@ -284,6 +285,7 @@ registerDeferredBundle(
     "openPlaybookRelatedPlaysCleanup",
     "openPlaybookCategoryCleanup",
     "openPlaybookResponsibilitiesCleanup",
+    "openPlaybookMediaCleanup",
     "openPlaybookHealthEdit",
   ],
 );
