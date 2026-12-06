@@ -183,17 +183,19 @@ function importTendenciesJSON() {
           { title: "Import", icon: "📥", confirmText: "Import" },
         );
         if (!mode) return;
+        const nextOpponents = safeDeepClone(tendenciesOpponents);
         data.forEach((imported) => {
-          const existing = tendenciesOpponents.find(
+          const existing = nextOpponents.find(
             (o) => o.name.toLowerCase() === imported.name.toLowerCase(),
           );
           if (existing) {
             existing.plays.push(...imported.plays);
           } else {
-            tendenciesOpponents.push(imported);
+            nextOpponents.push(imported);
           }
         });
-        saveTendencies();
+        if (!_tdConfirmWrite(() => saveTendencies(nextOpponents), "The imported scouting data could not be saved. Keep the original file and try again.")) return;
+        tendenciesOpponents = nextOpponents;
         renderTendenciesHome();
         showToast("📥 Import complete!");
       } catch (err) {
@@ -262,18 +264,20 @@ function importTendenciesCSV() {
         );
         if (!ok) return;
 
+        const nextOpponents = safeDeepClone(tendenciesOpponents);
         Object.entries(grouped).forEach(([name, oppPlays]) => {
-          const existing = tendenciesOpponents.find(
+          const existing = nextOpponents.find(
             (o) => o.name.toLowerCase() === name.toLowerCase(),
           );
           if (existing) {
             existing.plays.push(...oppPlays);
           } else {
-            tendenciesOpponents.push({ name, plays: oppPlays });
+            nextOpponents.push({ name, plays: oppPlays });
           }
         });
 
-        saveTendencies();
+        if (!_tdConfirmWrite(() => saveTendencies(nextOpponents), "The imported scouting data could not be saved. Keep the original file and try again.")) return;
+        tendenciesOpponents = nextOpponents;
         renderTendenciesHome();
         showToast(`📥 Imported ${plays.length} plays`);
       } catch (err) {

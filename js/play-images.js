@@ -2872,7 +2872,9 @@
   /* Backup helpers — base64 data URLs so they survive a JSON backup file. */
   async function exportAll(opts = {}) {
     const out = {};
-    const allKeys = await loadKeys();
+    // Recovery exports enumerate durable records even if the display cache
+    // was already warmed. A disappearing record must be reported as omitted.
+    const allKeys = await (opts.requireReliableRead ? _keys() : loadKeys());
     const total = allKeys.length;
     let done = 0;
     const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
@@ -2882,6 +2884,8 @@
         const blob = await _get(sig);
         if (blob) {
           out[sig] = await _blobToDataURL(blob);
+        } else if (opts.requireReliableRead) {
+          throw new Error("A local diagram changed while the backup was being prepared.");
         } else {
           _knownKeys.delete(sig);
         }

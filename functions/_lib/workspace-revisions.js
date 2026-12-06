@@ -251,10 +251,12 @@ export async function readCurrentWorkspaceRevision(env, bucket, teamId) {
   return { pointer, ...result };
 }
 
-export async function readCurrentPlayerReleaseRevision(env, bucket, teamId) {
-  const pointer = await readCurrentPlayerReleasePointer(env, teamId);
-  if (!pointer) return { pointer: null, metadata: null, payload: null };
-  const result = await readPlayerReleaseRevision(env, bucket, pointer.teamId, pointer.playerReleaseRevision);
+export async function readCurrentPlayerReleaseRevision(env, bucket, teamId, knownPointer) {
+  // Keep the response bytes and season metadata pinned to the head used for its ETag.
+  const cleanTeamId = requireWorkspaceTeamId(teamId);
+  const pointer = knownPointer ?? await readCurrentPlayerReleasePointer(env, cleanTeamId);
+  if (!pointer || pointer.teamId !== cleanTeamId) return { pointer: null, metadata: null, payload: null };
+  const result = await readPlayerReleaseRevision(env, bucket, cleanTeamId, pointer.playerReleaseRevision);
   return { pointer, ...result };
 }
 

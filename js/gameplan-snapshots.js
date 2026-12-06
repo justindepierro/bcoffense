@@ -12,7 +12,7 @@ function _gpLoadAllSnapshots() {
 }
 
 function _gpSaveAllSnapshots(all) {
-  storageManager.set(GP_SNAPSHOTS_KEY, all);
+  return storageManager.set(GP_SNAPSHOTS_KEY, all);
 }
 
 function _gpSnapshotsForOpponent() {
@@ -28,14 +28,17 @@ function _gpBoardWithActiveSnapshot(board, snapshot) {
   return copy;
 }
 
-function _gpSetActiveSnapshot(snapshot) {
+function _gpSetActiveSnapshot(snapshot, key = _gpActiveOpponentKey()) {
   const boards = _gpLoadBoards();
-  const key = _gpActiveOpponentKey();
-  if (!boards[key]) boards[key] = _gpCreateEmptyBoard();
-  boards[key].activeSnapshotId = String(snapshot?.id || "");
-  boards[key].activeSnapshotName = String(snapshot?.name || "");
-  if (snapshot?.name) boards[key].sheetTitle = String(snapshot.name);
-  _gpSaveBoards(boards);
+  const board = boards[key] || _gpCreateEmptyBoard();
+  const id = String(snapshot?.id || "");
+  const name = String(snapshot?.name || "");
+  const title = name || board.sheetTitle;
+  if (boards[key] && board.activeSnapshotId === id && board.activeSnapshotName === name && board.sheetTitle === title) {
+    return true;
+  }
+  boards[key] = { ...board, activeSnapshotId: id, activeSnapshotName: name, sheetTitle: title };
+  return _gpSaveBoards(boards);
 }
 
 function _gpActiveSnapshotForBoard(board, snapshots) {
@@ -89,66 +92,45 @@ function _gpPrepareBoardForSnapshot(board, snapshot) {
   return _gpBoardWithActiveSnapshot(board, snapshot);
 }
 
-// Older game-plan boards could retain an active snapshot name after the
-// matching snapshot list was restored, cleared, or migrated. That made the
-// UI say "current saved plan" while Save had no record to update and asked
-// the coach to name it again. Repair the pointer only when the coach chooses
-// the normal Save action: reuse a same-named record when possible, otherwise
-// recreate the intended record under the saved name.
-function _gpRepairActiveSnapshotForSave(board, all, key) {
-  const snapshots = Array.isArray(all?.[key]) ? all[key] : [];
-  const active = _gpActiveSnapshotForBoard(board, snapshots);
-  if (active) return active;
+// Resolve legacy pointers and unnamed sheets in the candidate collection.
+// The collection and its active pointer are written only after preparation.
+function _gpResolveCurrentSnapshotForSave(board, all, key) {
+  const snapshots = all[key];
+  const sheetName = _gpCurrentSheetName(board, key);
+  const existing = _gpActiveSnapshotForBoard(board, snapshots) || _gpFindSnapshotByName(snapshots, sheetName);
+  if (existing) return existing;
 
-  const legacyName = String(board?.activeSnapshotName || "").trim();
-  if (!legacyName) return null;
-  const matchingSnapshot = _gpFindSnapshotByName(snapshots, legacyName);
-  if (matchingSnapshot) {
-    _gpSetActiveSnapshot(matchingSnapshot);
-    return matchingSnapshot;
-  }
-
-  const snapshot = {
-    id: _gpSnapshotId(),
-    name: legacyName,
-    savedAt: new Date().toISOString(),
-    board: null,
-  };
-  snapshot.board = _gpPrepareBoardForSnapshot(board, snapshot);
+  const snapshot = { id: _gpSnapshotId(), name: sheetName };
   snapshots.push(snapshot);
-  all[key] = snapshots;
-  _gpSaveAllSnapshots(all);
-  _gpSetActiveSnapshot(snapshot);
   return snapshot;
 }
 
-function _gpResolveCurrentSnapshotForSave(board, all, key) {
-  const repaired = _gpRepairActiveSnapshotForSave(board, all, key);
-  if (repaired) return repaired;
-
-  const snapshots = Array.isArray(all?.[key]) ? all[key] : [];
-  const sheetName = _gpCurrentSheetName(board, key);
-  const matchingSnapshot = _gpFindSnapshotByName(snapshots, sheetName);
-  if (matchingSnapshot) {
-    _gpSetActiveSnapshot(matchingSnapshot);
-    return matchingSnapshot;
+function _gpConfirmPlanWrite(write, failureMessage) {
+  try {
+    if (write() === true) return true;
+  } catch (error) {
+    console.error("Game Plan storage write failed:", error);
   }
+  showToast(failureMessage, { type: "error", persistent: true });
+  return false;
+}
 
-  const snapshot = {
-    id: _gpSnapshotId(),
-    name: sheetName,
-    savedAt: new Date().toISOString(),
-    board: null,
-  };
-  snapshot.board = _gpPrepareBoardForSnapshot(board, snapshot);
-  snapshots.push(snapshot);
-  all[key] = snapshots;
-  _gpSaveAllSnapshots(all);
-  _gpSetActiveSnapshot(snapshot);
-  return snapshot;
+function _gpCommitNamedSnapshot(all, key, snapshot) {
+  if (!_gpConfirmPlanWrite(() => _gpSaveAllSnapshots(all), "The plan could not be saved. Your current board is still open. Try Save again.")) {
+    return false;
+  }
+  // Keep the saved copy if selecting it fails. Loading it from Saved Plans
+  // lets the coach finish selecting it without creating another copy.
+  if (!_gpConfirmPlanWrite(() => _gpSetActiveSnapshot(snapshot, key), `“${snapshot.name}” is in Saved Plans. Open it there to make it the current plan.`)) {
+    return false;
+  }
+  if (typeof completeArtifactSaveLifecycle === "function") completeArtifactSaveLifecycle("gameplan");
+  else if (typeof recordArtifactModified === "function") recordArtifactModified("gameplan");
+  return true;
 }
 
 async function saveGamePlanSnapshot(options = {}) {
+  const key = _gpActiveOpponentKey();
   const board = _gpEnsureBoard();
   const total = _gpAllAssignedSigs(board).size;
   if (total === 0) {
@@ -156,8 +138,24 @@ async function saveGamePlanSnapshot(options = {}) {
       { title: "Save Plan", icon: "💾" });
     if (!ok) return;
   }
+  let name = "";
+  if (options.asNew) {
+    name = await showPrompt("Name this plan:", `${_gpCurrentSheetName(board, key)} copy`, {
+      title: "Save Game Plan as New",
+      icon: "💾",
+      placeholder: "e.g. v1 base, blitz-heavy, etc.",
+    });
+    if (!name || !name.trim()) return;
+  }
+  if (key !== _gpActiveOpponentKey()) {
+    showToast("The active opponent changed. Review the current board before saving.", { type: "warning" });
+    return false;
+  }
+  if ((total === 0 || options.asNew) && JSON.stringify(_gpEnsureBoard()) !== JSON.stringify(board)) {
+    showToast("The board changed while Save was open. Review it and save again.", { type: "warning" });
+    return false;
+  }
   const all = _gpLoadAllSnapshots();
-  const key = _gpActiveOpponentKey();
   if (!Array.isArray(all[key])) all[key] = [];
   const fallbackName = String(board.activeSnapshotName || _gpCurrentSheetName(board, key)).trim();
   const hasActiveSnapshot = Boolean(_gpActiveSnapshotForBoard(board, all[key]));
@@ -173,21 +171,11 @@ async function saveGamePlanSnapshot(options = {}) {
     const savedAt = new Date().toISOString();
     activeSnapshot.savedAt = savedAt;
     activeSnapshot.board = _gpPrepareBoardForSnapshot(board, activeSnapshot);
-    _gpSaveAllSnapshots(all);
-    _gpSetActiveSnapshot(activeSnapshot);
-    if (typeof completeArtifactSaveLifecycle === "function") completeArtifactSaveLifecycle("gameplan");
-    else if (typeof recordArtifactModified === "function") recordArtifactModified("gameplan");
+    if (!_gpCommitNamedSnapshot(all, key, activeSnapshot)) return false;
     showToast(`✅ “${activeSnapshot.name}” updated`, { type: "success" });
     return true;
   }
 
-  const defaultName = `${_gpCurrentSheetName(board, key)} copy`;
-  const name = await showPrompt("Name this plan:", defaultName, {
-    title: "Save Game Plan as New",
-    icon: "💾",
-    placeholder: "e.g. v1 base, blitz-heavy, etc.",
-  });
-  if (!name || !name.trim()) return;
   const snapshot = {
     id: _gpSnapshotId(),
     name: name.trim(),
@@ -196,10 +184,7 @@ async function saveGamePlanSnapshot(options = {}) {
   };
   snapshot.board = _gpPrepareBoardForSnapshot(board, snapshot);
   all[key].push(snapshot);
-  _gpSaveAllSnapshots(all);
-  _gpSetActiveSnapshot(snapshot);
-  if (typeof completeArtifactSaveLifecycle === "function") completeArtifactSaveLifecycle("gameplan");
-  else if (typeof recordArtifactModified === "function") recordArtifactModified("gameplan");
+  if (!_gpCommitNamedSnapshot(all, key, snapshot)) return false;
   showToast(`✅ Saved “${snapshot.name}” — future Save updates this plan`, { type: "success" });
   return true;
 }
@@ -251,9 +236,10 @@ async function _gpLoadSnapshot(snapId) {
   if (!ok) return;
   const boards = _gpLoadBoards();
   boards[key] = _gpBoardWithActiveSnapshot(snap.board, snap);
-  _gpSaveBoards(boards);
+  if (!_gpConfirmPlanWrite(() => _gpSaveBoards(boards), "The saved plan could not be opened. Your current board is still open.")) return false;
   renderGamePlan();
   showToast(`Loaded “${snap.name}” · Save updates this plan`, { type: "success" });
+  return true;
 }
 
 async function _gpDeleteSnapshot(snapId) {
@@ -267,12 +253,13 @@ async function _gpDeleteSnapshot(snapId) {
   );
   if (!ok) return;
   all[key] = (all[key] || []).filter((s) => s.id !== snapId);
-  _gpSaveAllSnapshots(all);
+  if (!_gpConfirmPlanWrite(() => _gpSaveAllSnapshots(all), "The plan could not be deleted. It is still in Saved Plans.")) return false;
   const board = _gpEnsureBoard();
   if (String(board.activeSnapshotId || "") === String(snapId)) {
-    _gpSetActiveSnapshot(null);
+    if (!_gpConfirmPlanWrite(() => _gpSetActiveSnapshot(null, key), "The saved plan was deleted. Its board is still open, and Save can create a new saved plan.")) return false;
   }
   showToast("Plan deleted", { type: "success" });
+  return true;
 }
 
 /* -------------------------------------------------------------------------
@@ -480,7 +467,7 @@ function _gpAvailableTemplates() {
 }
 
 function _gpSaveTemplates(templates) {
-  storageManager.set(GP_TEMPLATES_KEY, Array.isArray(templates) ? templates : []);
+  return storageManager.set(GP_TEMPLATES_KEY, Array.isArray(templates) ? templates : []);
 }
 
 function _gpTemplateBoxIds(board) {
@@ -640,8 +627,9 @@ async function saveGamePlanTemplate() {
     templates.unshift(nextTemplate);
   }
 
-  _gpSaveTemplates(templates);
+  if (!_gpConfirmPlanWrite(() => _gpSaveTemplates(templates), "The Game Plan template could not be saved. Try again.")) return false;
   showToast(`Saved template "${nextTemplate.name}"`, { type: "success" });
+  return true;
 }
 
 async function openGamePlanTemplatesMenu() {
@@ -699,7 +687,7 @@ async function _gpLoadTemplate(templateId) {
 
   const all = _gpLoadBoards();
   all[key] = _gpBoardFromTemplate(template);
-  _gpSaveBoards(all);
+  if (!_gpConfirmPlanWrite(() => _gpSaveBoards(all), "The Game Plan template could not be opened. Your current board is still open.")) return false;
   if (template.filterPreset) {
     clearGamePlanFilters();
     _gpFilters.type = safeDeepClone(template.filterPreset.type || []);
@@ -718,6 +706,7 @@ async function _gpLoadTemplate(templateId) {
       : `Loaded template "${template.name}"`,
     { type: "success", duration: template.builtIn ? 4000 : 2000 },
   );
+  return true;
 }
 
 async function _gpDeleteTemplate(templateId) {
@@ -735,6 +724,7 @@ async function _gpDeleteTemplate(templateId) {
     },
   );
   if (!ok) return;
-  _gpSaveTemplates(templates.filter((item) => item.id !== templateId));
+  if (!_gpConfirmPlanWrite(() => _gpSaveTemplates(templates.filter((item) => item.id !== templateId)), "The Game Plan template could not be deleted. It is still in Templates.")) return false;
   showToast("Template deleted", { type: "success" });
+  return true;
 }

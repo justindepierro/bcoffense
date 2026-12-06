@@ -562,28 +562,37 @@ async function loadGamePlanSnapshotFromActions(snapshotId) {
 
 async function renameGamePlanSnapshotFromActions(snapshotId) {
   if (typeof _gpLoadAllSnapshots !== "function" || typeof _gpSaveAllSnapshots !== "function") return;
-  const all = _gpLoadAllSnapshots();
   const key = typeof _gpActiveOpponentKey === "function" ? _gpActiveOpponentKey() : "__unassigned__";
-  const snapshot = (all[key] || []).find((item) => String(item?.id || "") === String(snapshotId));
-  if (!snapshot) return;
-  const nextName = await showPrompt("Name this plan:", snapshot.name || "", {
+  const original = (_gpLoadAllSnapshots()[key] || []).find((item) => String(item?.id || "") === String(snapshotId));
+  if (!original) return;
+  const nextName = await showPrompt("Name this plan:", original.name || "", {
     title: "Rename Game Plan",
     icon: "✎",
     placeholder: "e.g. Base plan, blitz answers",
   });
   if (!nextName || !nextName.trim()) return;
+  const all = _gpLoadAllSnapshots();
+  const snapshot = (all[key] || []).find((item) => String(item?.id || "") === String(snapshotId));
+  if (key !== _gpActiveOpponentKey() || !snapshot || snapshot.name !== original.name) {
+    showToast("The saved plan changed. Open Saved Plans and try again.", { type: "warning" });
+    return false;
+  }
   snapshot.name = nextName.trim();
   if (typeof _gpBoardWithActiveSnapshot === "function") {
     snapshot.board = _gpBoardWithActiveSnapshot(snapshot.board, snapshot);
   }
-  _gpSaveAllSnapshots(all);
+  if (!_gpConfirmPlanWrite(() => _gpSaveAllSnapshots(all), "The plan could not be renamed. Try again.")) return false;
   const board = typeof _gpEnsureBoard === "function" ? _gpEnsureBoard() : null;
   if (String(board?.activeSnapshotId || "") === String(snapshot.id) && typeof _gpSetActiveSnapshot === "function") {
-    _gpSetActiveSnapshot(snapshot);
+    if (!_gpConfirmPlanWrite(() => _gpSetActiveSnapshot(snapshot, key), `The saved plan is now “${snapshot.name}”. Open it from Saved Plans to update the current board title.`)) {
+      _paRenderGamePlanPlanCenter();
+      return false;
+    }
   }
   if (typeof recordArtifactModified === "function") recordArtifactModified("gameplan");
   showToast(`Renamed plan to “${snapshot.name}”`, { type: "success" });
   _paRenderGamePlanPlanCenter();
+  return true;
 }
 
 async function deleteGamePlanSnapshotFromActions(snapshotId) {
