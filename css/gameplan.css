@@ -4271,13 +4271,67 @@ body.gp-printing .gp-print-detail-val {
   body.gp-index-printing .gp-index-bucket li { margin-bottom: .025in; }
 }
 
-/* Tablet-only controls are rendered with the board so their disclosure state
-   can stay local to Game Plan. They are intentionally absent from desktop,
-   portrait, player, and print presentations. */
+/* Compact controls are rendered with the board so their disclosure state
+   stays local to Game Plan. */
 .gp-library-rail-toggle,
 .gp-library-rail-close,
-.gp-box-tablet-actions {
+.gp-box-tablet-actions,
+.gp-box-more-label {
   display: none;
+}
+
+@media screen and (max-width: 640px) {
+  body.shell-phone #gameplan :is(
+    .gp-command-group-primary,
+    .gp-command-group-label,
+    .gp-filter-add-selection,
+    .gp-box-header > .gp-box-actions:not(.gp-box-tablet-actions)
+  ) {
+    display: none;
+  }
+
+  body.shell-phone #gameplan .gp-jump-bar {
+    margin-inline: 0;
+  }
+
+  body.shell-phone #gameplan .gp-box-tablet-actions {
+    display: grid;
+    gap: var(--space-xs);
+    min-width: 0;
+    overflow: visible;
+  }
+
+  body.shell-phone #gameplan .gp-box-tablet-action-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-xs);
+  }
+
+  body.shell-phone #gameplan .gp-box-more-menu {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-xs);
+    padding-top: var(--space-xs);
+    border-top: 1px solid var(--color-border-light);
+  }
+
+  body.shell-phone #gameplan .gp-box-more-label {
+    display: inline;
+  }
+
+  body.shell-phone #gameplan .gp-box-tablet-actions :is(button, select) {
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+    max-width: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  body.shell-phone #gameplan .gp-box-more-menu .gp-box-sort {
+    grid-column: 1 / -1;
+    width: 100%;
+    height: var(--tap-min);
+  }
 }
 
 /* ============ Staff tablet landscape: Game Plan ============

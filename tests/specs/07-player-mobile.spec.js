@@ -1168,9 +1168,7 @@ test.describe("Player mobile experience", () => {
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Answers");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Gifted");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Lucas");
-    await expect(page.locator("#playerLeaderboardPage")).toContainText("#7");
-    await expect(page.locator("#playerLeaderboardPage")).toContainText("QB");
-    await expect(page.locator("#playerLeaderboardPage")).toContainText("@player");
+    await expect(page.locator("#playerLeaderboardPage")).toContainText("#7 · Q · @player");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Do Your Job");
     await expect(page.locator("#playerLeaderboardPage")).toContainText("Handled the assignment");
     await page.locator("#playerLeaderboardPage").getByRole("button", { name: /Lucas/i }).click();
@@ -1178,9 +1176,7 @@ test.describe("Player mobile experience", () => {
     await expect(profile).toBeVisible();
     await expect(profile).toContainText("Player profile");
     await expect(profile).toContainText("Lucas");
-    await expect(profile).toContainText("#7");
-    await expect(profile).toContainText("QB");
-    await expect(profile).toContainText("@player");
+    await expect(profile).toContainText("#7 · Q · @player");
     await expect(profile).toContainText("Best quiz");
     await expect(profile).toContainText("Champion stars");
     await expect(profile).toContainText("Champion Star");
@@ -1227,7 +1223,8 @@ test.describe("Player mobile experience", () => {
       const summary = document.querySelector("#playerPlaybookSummary")?.getBoundingClientRect();
       return Boolean(summary && summary.height < 150);
     })).toBe(true);
-    await expect(page.getByRole("button", { name: /^Filters$/i })).toBeVisible();
+    const playbookFilters = page.locator("#pbFilterToggleBtn");
+    await expect(playbookFilters).toBeVisible();
     await expect(page.getByRole("button", { name: /Present Showing/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Diagrams$/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Coach Notes$/i })).toBeVisible();
@@ -1241,7 +1238,7 @@ test.describe("Player mobile experience", () => {
     await page.getByRole("button", { name: /^Diagrams$/i }).click();
     await expect(page.locator("#pbActivePills")).toContainText("Diagram ready");
     await expect(page.getByRole("button", { name: /^Diagrams$/i })).toHaveClass(/is-active/);
-    await page.getByRole("button", { name: /^Filters$/i }).click();
+    await playbookFilters.click();
     await expect(page.locator("#playerPlaybookFilterOverlay")).toBeVisible();
     await expect(page.locator("[data-filter-group='study']")).toContainText("Study Status");
     await page.locator("#playerPlaybookFilterOverlay").getByRole("button", { name: /Close filters/i }).click();

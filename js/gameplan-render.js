@@ -124,6 +124,7 @@ function _gpRenderMultiFilterDropdown(field, label, values) {
 function renderGamePlan() {
   const root = document.getElementById("gameplan");
   if (!root) return;
+  const focusedDisclosureId = document.activeElement?.closest(".gp-bulk-trigger, .gp-box-more-toggle")?.id;
   const libraryCollapsed = root.classList.contains("gp-library-collapsed");
   if (typeof plays === "undefined" || !Array.isArray(plays) || plays.length === 0) {
     // The phone Bulk sheet is portaled to <body>, so a playbook reset cannot
@@ -286,7 +287,7 @@ function renderGamePlan() {
           title="Show only plays marked Good vs. Okie">🤠 Okie</button>
       </span>
       <button class="btn btn-sm btn-secondary" data-action="clearGamePlanFilters" title="Reset all filters">Reset</button>
-      <button class="btn btn-sm" data-action="assignSelectedToGamePlanBox" title="Add selected plays to a box you choose">
+      <button class="btn btn-sm gp-filter-add-selection" data-action="assignSelectedToGamePlanBox" title="Add selected plays to a box you choose">
         ➕ Add Selected to…
       </button>
     </div>
@@ -386,6 +387,10 @@ function renderGamePlan() {
   _gpAttachTrashZoneHandlers();
   if (typeof restoreGamePlanLibrarySearchFocus === "function") {
     restoreGamePlanLibrarySearchFocus();
+  }
+  // Background media checks can redraw the board after an action returns focus.
+  if (focusedDisclosureId) {
+    document.getElementById(focusedDisclosureId)?.focus({ preventScroll: true });
   }
   if (typeof syncGamePlanBulkSheetForViewport === "function") {
     syncGamePlanBulkSheetForViewport();
@@ -756,7 +761,7 @@ function _gpRenderBox(box, board, renderCtx) {
     : "";
 
   const sortDropdown = `
-    <select class="gp-box-sort" title="Sort plays in this box"
+    <select class="gp-box-sort" title="Sort plays in this box" aria-label="Sort plays in this box"
       data-onchange="setGamePlanBoxSort" data-arg="${escapeHtml(box.id)}" data-pass="value">
       <option value="manual" ${sortMode === "manual" ? "selected" : ""}>Manual</option>
       <option value="type" ${sortMode === "type" ? "selected" : ""}>Type</option>
@@ -787,33 +792,33 @@ function _gpRenderBox(box, board, renderCtx) {
     const hasRules = _gpHasCriteria(meta.criteria) || !!meta.callSheetCategoryId;
     const summary = _gpFormatBoxMetaSummary(meta);
     return `<button class="btn btn-sm btn-secondary${hasRules ? " gp-btn-active" : ""}" title="${hasRules ? `Matching rules: ${escapeHtml(summary)}` : "Set matching rules — auto-route plays into this box and Push to Call Sheet"}"
-          data-action="editGamePlanBoxMatching" data-arg="${escapeHtml(box.id)}">🧩</button>`;
+          data-action="editGamePlanBoxMatching" data-arg="${escapeHtml(box.id)}">🧩<span class="gp-box-more-label"> Matching rules</span></button>`;
   })() : "";
   const targetAction = `<button class="btn btn-sm btn-secondary" title="${target > 0 ? `Edit target (currently ${target})` : "Set target count"}"
-          data-action="setGamePlanBoxTarget" data-arg="${escapeHtml(box.id)}">🎯</button>`;
+          data-action="setGamePlanBoxTarget" data-arg="${escapeHtml(box.id)}">🎯<span class="gp-box-more-label"> ${target > 0 ? "Edit target" : "Set target"}</span></button>`;
   const noteAction = `<button class="btn btn-sm btn-secondary" title="${note ? "Edit note" : "Add a note for this box"}"
-          data-action="editGamePlanBoxNote" data-arg="${escapeHtml(box.id)}">${note ? "📝" : "📄"}</button>`;
+          data-action="editGamePlanBoxNote" data-arg="${escapeHtml(box.id)}">${note ? "📝" : "📄"}<span class="gp-box-more-label"> ${note ? "Edit note" : "Add note"}</span></button>`;
   const infoAction = `<button class="btn btn-sm btn-secondary" title="What goes in this box? View stats and breakdown"
-          data-action="showGamePlanBoxInfo" data-arg="${escapeHtml(box.id)}">ℹ️</button>`;
+          data-action="showGamePlanBoxInfo" data-arg="${escapeHtml(box.id)}">ℹ️<span class="gp-box-more-label"> Bucket info</span></button>`;
   const reorderActions = !isHolding ? `
           <button class="btn btn-sm btn-secondary" title="Move up"
-            data-action="moveGamePlanBoxUp" data-arg="${escapeHtml(box.id)}">↑</button>
+            data-action="moveGamePlanBoxUp" data-arg="${escapeHtml(box.id)}">↑<span class="gp-box-more-label"> Move up</span></button>
           <button class="btn btn-sm btn-secondary" title="Move down"
-            data-action="moveGamePlanBoxDown" data-arg="${escapeHtml(box.id)}">↓</button>
+            data-action="moveGamePlanBoxDown" data-arg="${escapeHtml(box.id)}">↓<span class="gp-box-more-label"> Move down</span></button>
           <button class="btn btn-sm btn-secondary" title="Rename this box"
-            data-action="renameAnyGamePlanBox" data-arg="${escapeHtml(box.id)}">✏️</button>
+            data-action="renameAnyGamePlanBox" data-arg="${escapeHtml(box.id)}">✏️<span class="gp-box-more-label"> Rename</span></button>
           <button class="btn btn-sm btn-secondary" title="Hide this box (Manage Boxes to restore)"
-            data-action="hideGamePlanBox" data-arg="${escapeHtml(box.id)}">👁️‍🗨️</button>
+            data-action="hideGamePlanBox" data-arg="${escapeHtml(box.id)}">👁️‍🗨️<span class="gp-box-more-label"> Hide bucket</span></button>
         ` : "";
   const deleteAction = isCustom
     ? `<button class="btn btn-sm btn-danger" title="Delete box"
-              data-action="deleteGamePlanBox" data-arg="${escapeHtml(box.id)}">🗑️</button>`
+              data-action="deleteGamePlanBox" data-arg="${escapeHtml(box.id)}">🗑️<span class="gp-box-more-label"> Delete bucket</span></button>`
     : "";
   const clearAction = `<button class="btn btn-sm" title="Clear plays in this box"
-          data-action="clearGamePlanBox" data-arg="${escapeHtml(box.id)}">⨯</button>`;
+          data-action="clearGamePlanBox" data-arg="${escapeHtml(box.id)}">⨯<span class="gp-box-more-label"> Clear plays</span></button>`;
   const boxMoreOpen = _gpOpenBoxMoreId === box.id;
   const boxMoreMenuId = _gpBoxMoreMenuId(box.id);
-  const tabletHeaderActions = `
+  const compactHeaderActions = `
       <div class="gp-box-actions gp-box-tablet-actions${boxMoreOpen ? " is-open" : ""}" data-stop-toggle="1">
         <div class="gp-box-tablet-action-row">
           ${addPlayAction}
@@ -822,9 +827,9 @@ function _gpRenderBox(box, board, renderCtx) {
             data-arg="${escapeHtml(box.id)}" aria-controls="${escapeHtml(boxMoreMenuId)}"
             aria-expanded="${boxMoreOpen ? "true" : "false"}">⋯ More</button>
         </div>
-        ${boxMoreOpen ? `
           <div class="gp-box-more-menu" id="${escapeHtml(boxMoreMenuId)}" role="group"
-            aria-label="More actions for ${escapeHtml(box.label)}">
+            aria-label="More actions for ${escapeHtml(box.label)}"${boxMoreOpen ? "" : " hidden"}>
+          ${boxMoreOpen ? `
             ${suggestAction}
             ${sortDropdown}
             ${holdingAutoBtn}
@@ -837,7 +842,8 @@ function _gpRenderBox(box, board, renderCtx) {
             ${reorderActions}
             ${deleteAction}
             ${clearAction}
-          </div>` : ""}
+          ` : ""}
+          </div>
       </div>`;
   const countTitle = boxFilterActive
     ? `${visibleList.length} visible of ${list.length} total plays`
@@ -872,7 +878,7 @@ function _gpRenderBox(box, board, renderCtx) {
         ${deleteAction}
         ${clearAction}
       </div>
-      ${tabletHeaderActions}
+      ${compactHeaderActions}
     </div>
     ${progressHtml}
     ${hashHtml}
@@ -1127,6 +1133,7 @@ function _gpBulkSheetMarkup() {
         <button class="btn btn-secondary" data-action="gpSelectAllVisible" title="Check every play matching current filters">☑ All visible</button>
         <button class="btn btn-secondary" data-action="gpClearLibrarySelection" title="Uncheck all">▢ None</button>
         <button class="btn btn-secondary" data-action="gpInvertVisibleSelection" title="Invert selection within visible">⇄ Invert</button>
+        <button class="btn" data-action="assignSelectedToGamePlanBox" ${_gpSelected.size ? "" : "disabled"}>➕ Add selected to…</button>
         <button class="btn" data-action="gpAddAllVisibleToBox" title="Add every visible play to a box you pick">➕ Add all visible to…</button>
       </div>
     </section>`;
@@ -1243,9 +1250,13 @@ function toggleGamePlanBulkSheet() {
 }
 
 function syncGamePlanBulkSheetForViewport() {
-  if (_gpShowBulkSheet && !_gpIsPhoneBulkSheetViewport()) {
+  if (!_gpShowBulkSheet) return;
+  if (!_gpIsPhoneBulkSheetViewport()) {
     closeGamePlanBulkSheet({ returnFocus: false, immediate: true });
+    return;
   }
+  const addSelected = document.querySelector('#gpBulkSheetOverlay [data-action="assignSelectedToGamePlanBox"]');
+  if (addSelected) addSelected.disabled = _gpSelected.size === 0;
 }
 
 if (typeof window !== "undefined") {

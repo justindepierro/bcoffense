@@ -160,14 +160,30 @@ function _syncPbFilterDrawerLayer(drawer, isOpen, options = {}) {
   }
 }
 
-// One entry point for the compact filter button. Players stay in the
-// player-safe filter sheet; staff retain the full playbook filter drawer.
-function openPlaybookFilters() {
-  const isStudyPortal =
-    document.body?.dataset?.authStudyPortal === "true" ||
+function _usesPlaybookStudyFilters() {
+  return document.body?.dataset?.authStudyPortal === "true" ||
     document.body?.dataset?.authRole === "player";
-  if (isStudyPortal && typeof openPlayerPlaybookFilters === "function") {
-    openPlayerPlaybookFilters();
+}
+
+function syncPlaybookFilterTrigger(button = document.getElementById("pbFilterToggleBtn")) {
+  if (!button) return;
+  if (_usesPlaybookStudyFilters()) {
+    button.setAttribute("aria-haspopup", "dialog");
+    button.removeAttribute("aria-controls");
+    button.removeAttribute("aria-expanded");
+    button.removeAttribute("aria-pressed");
+    return;
+  }
+  button.removeAttribute("aria-haspopup");
+  button.setAttribute("aria-controls", "pbFilterDrawer");
+  button.setAttribute("aria-expanded", String(_pbFilterDrawerOpen));
+  button.setAttribute("aria-pressed", String(_pbFilterDrawerOpen));
+}
+
+// The study sheet and the staff drawer share the same toolbar control.
+function openPlaybookFilters() {
+  if (_usesPlaybookStudyFilters()) {
+    openPlayerPlaybookFilters("", { returnFocus: document.getElementById("pbFilterToggleBtn") });
     return;
   }
   togglePbFilterDrawer();
@@ -217,10 +233,7 @@ function _applyPbFilterDrawerState() {
     backdrop.setAttribute("aria-hidden", _pbFilterDrawerOpen ? "false" : "true");
     backdrop.tabIndex = _pbFilterDrawerOpen ? 0 : -1;
   }
-  if (btn) {
-    btn.setAttribute("aria-pressed", _pbFilterDrawerOpen ? "true" : "false");
-    btn.setAttribute("aria-expanded", _pbFilterDrawerOpen ? "true" : "false");
-  }
+  syncPlaybookFilterTrigger(btn);
   _syncPbFilterDrawerLayer(drawer, _pbFilterDrawerOpen);
   if (_pbFilterDrawerOpen) {
     requestAnimationFrame(() => drawer.querySelector(".pb-filter-drawer-close")?.focus());

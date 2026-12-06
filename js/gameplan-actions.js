@@ -353,6 +353,9 @@ async function assignSelectedToGamePlanBox() {
     { title: "Add to Box", icon: "➕" },
   );
   if (!choice) return;
+  if (_gpShowBulkSheet) {
+    document.querySelector("#gpBulkSheetOverlay .gp-bulk-close")?.focus({ preventScroll: true });
+  }
   _gpAddSigsToBox(Array.from(_gpSelected), choice, { boardWide: true });
 }
 

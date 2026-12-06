@@ -67,6 +67,18 @@ test.describe("Tab navigation (#10)", () => {
         await expect(menu).toBeHidden();
       }
       await expect(page.locator(`#${tab}.panel.active`)).toBeVisible();
+
+      if (usePhone && ["script", "callsheet", "wristband", "gameplan"].includes(tab)) {
+        await expect(page.locator("#pageActionsFab")).toBeVisible();
+        await expect.poll(() => page.locator("#pageFabCluster button:visible").evaluateAll((buttons) => {
+          const navTop = document.getElementById("mobilePrimaryNav").getBoundingClientRect().top;
+          return buttons.length > 0 && buttons.every((button) => {
+            const { left, top, width, height, bottom } = button.getBoundingClientRect();
+            const hit = document.elementFromPoint(left + width / 2, top + height / 2);
+            return bottom <= navTop && button.contains(hit);
+          });
+        }), { message: `${tab} action buttons are above navigation and tappable` }).toBe(true);
+      }
     }
 
     if (usePhone) {

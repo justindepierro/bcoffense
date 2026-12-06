@@ -7,6 +7,8 @@
 const { test, expect } = require("@playwright/test");
 const { login, dismissFirstUse, goToTab, assertNoHorizontalOverflow } = require("./helpers");
 
+test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses a seeded loopback workspace.");
+
 const BULK_FIXTURE_PLAYS = Array.from({ length: 34 }, (_, index) => ({
   id: `phone-bulk-${index + 1}`,
   type: ["Run", "Pass", "Screen", "Quick"][index % 4],
@@ -90,8 +92,10 @@ test.describe("Game Plan phone Bulk Actions layer", () => {
 
     const overlay = page.locator("#gpBulkSheetOverlay");
     const close = overlay.locator(".gp-bulk-close");
+    const addSelected = overlay.locator('[data-action="assignSelectedToGamePlanBox"]');
     await expect(overlay).toBeVisible();
     await expect(close).toBeFocused();
+    await expect(addSelected).toBeDisabled();
     // The production sheet has a short bottom-up transition. Inspect settled
     // safe geometry rather than its intentionally off-canvas first frame.
     await page.waitForTimeout(230);
@@ -117,6 +121,7 @@ test.describe("Game Plan phone Bulk Actions layer", () => {
     expect(afterRerender.layerOpen).toBe("true");
     expect(afterRerender.parentIsBody).toBe(true);
     await expect(overlay).toBeVisible();
+    await expect(addSelected).toBeEnabled();
 
     // Existing `showListPicker()` is deliberately nonexclusive, so it layers
     // above (rather than destroys) the still-open Bulk Actions sheet.
@@ -128,6 +133,23 @@ test.describe("Game Plan phone Bulk Actions layer", () => {
     await picker.getByRole("button", { name: "Cancel" }).click();
     await expect(picker).toBeHidden();
     await expect(overlay).toBeVisible();
+
+    await overlay.locator('[data-action="gpClearLibrarySelection"]').click();
+    await close.click();
+    await expect(overlay).toBeHidden();
+    const firstPlay = page.locator("#gpLibraryList .gp-play-row-checkbox").first();
+    const selectedPlay = await firstPlay.evaluate((checkbox) => _gpFindPlayBySig(checkbox.dataset.arg).play);
+    await firstPlay.check();
+    await trigger.click();
+    await addSelected.click();
+    await expect(picker.getByRole("dialog", { name: "Add to Box" })).toBeVisible();
+    await picker.getByRole("button", { name: "Run", exact: true }).click();
+    await expect(picker).toBeHidden();
+    const runBox = page.locator('#gpBoxes > [data-box-id="Run"]');
+    await expect(runBox.locator(".gp-box-play")).toHaveCount(1);
+    expect(await page.evaluate(() => _gpLoadBoards()[_gpActiveOpponentKey()].assignments.Run.map((play) => play.play)))
+      .toEqual([selectedPlay]);
+    await expect(addSelected).toBeDisabled();
 
     await page.keyboard.press("Escape");
     await expect(overlay).toBeHidden();
@@ -176,4 +198,72 @@ test.describe("Game Plan phone Bulk Actions layer", () => {
     expect(tabletOpenResult).toBe(false);
     await expect(page.locator("#gpBulkSheetOverlay")).toHaveCount(0);
   });
+});
+
+test("phone bucket actions fit the board and keep Add Play, sort, reorder, and print reachable", async ({ page, browserName }, testInfo) => {
+  test.skip(!["iphone", "phone-narrow", "webkit-iphone"].includes(testInfo.project.name), "Phone Game Plan layout.");
+
+  await login(page, { role: "coach", username: "coach" });
+  await dismissFirstUse(page);
+  await seedPhoneBulkBoard(page);
+  await page.evaluate(() => {
+    const board = _gpEnsureBoard();
+    board.assignments.Run = plays.slice(0, 2);
+    storageManager.set(STORAGE_KEYS.GAME_PLAN_BOARDS, { [_gpActiveOpponentKey()]: board });
+  });
+  await page.locator("#mobilePrimaryNav [data-mobile-more]").click();
+  await page.locator('#mobilePrimaryMoreOverlay [data-arg="gameplan"]').click();
+
+  const bucket = page.locator('#gpBoxes > [data-box-id="Run"]');
+  const header = bucket.locator(".gp-box-header");
+  const add = header.getByRole("button", { name: /Add Play/ });
+  const more = header.getByRole("button", { name: /More/ });
+  const options = header.getByRole("group", { name: /More actions for/ });
+  const firstAction = options.getByRole("button", { name: /Suggest/ });
+  await expect(add).toHaveCount(1);
+  await expect(header.locator(".gp-box-actions:not(.gp-box-tablet-actions)")).toBeHidden();
+  await expect(options).toBeHidden();
+
+  await add.click();
+  const addDialog = page.getByRole("dialog", { name: "Add Play" });
+  await expect(addDialog).toBeVisible();
+  await addDialog.getByRole("button", { name: "Cancel" }).click();
+
+  await more.focus();
+  await page.keyboard.press("Enter");
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect(more).toBeFocused();
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  await expect(firstAction).toBeFocused();
+
+  const geometry = await options.evaluate((group) => ({
+    clipped: group.scrollWidth > group.clientWidth,
+    targets: [...group.querySelectorAll("button, select")].map((element) => {
+      const { width, height } = element.getBoundingClientRect();
+      return { width, height };
+    }),
+  }));
+  expect(geometry.clipped).toBe(false);
+  expect(geometry.targets.length).toBeGreaterThan(10);
+  for (const target of geometry.targets) {
+    expect(target.width).toBeGreaterThanOrEqual(44);
+    expect(target.height).toBeGreaterThanOrEqual(44);
+  }
+
+  const sort = options.getByRole("combobox", { name: "Sort plays in this box" });
+  await sort.selectOption("formation");
+  await expect(sort).toHaveValue("formation");
+  await options.getByRole("button", { name: /Move down/ }).click();
+  await expect(page.locator("#gpBoxes > .gp-box:not(.gp-box-holding)").first()).toHaveAttribute("data-box-id", "Pass");
+
+  await page.keyboard.press("Escape");
+  await expect(options).toBeHidden();
+  await expect(more).toBeFocused();
+  await page.locator("#pageActionsFab").click();
+  const actions = page.locator("#pageActionsSheet");
+  await expect(actions.getByText("Save", { exact: true })).toBeVisible();
+  await actions.getByText("Print", { exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Print Game Plan Board" })).toBeVisible();
+  await page.locator("#gpPrintCancel").click();
+  await assertNoHorizontalOverflow(page);
 });

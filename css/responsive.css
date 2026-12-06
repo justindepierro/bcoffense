@@ -300,6 +300,10 @@ body[data-auth-role="player"] .player-study-state strong {
 }
 
 @media (max-width: 560px) {
+  :root {
+    --phone-primary-nav-height: 66px;
+  }
+
   body.is-mobile-screen:not(.play-presentation-open) #mainApp > .tabs {
     display: none;
   }
@@ -312,7 +316,7 @@ body[data-auth-role="player"] .player-study-state strong {
     display: grid;
     grid-auto-flow: column;
     grid-auto-columns: minmax(0, 1fr);
-    min-height: calc(66px + env(safe-area-inset-bottom, 0px));
+    min-height: calc(var(--phone-primary-nav-height) + var(--safe-area-bottom));
     padding: 7px max(10px, env(safe-area-inset-right, 0px)) calc(7px + env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
     background: color-mix(in srgb, var(--color-surface) 88%, transparent);
     border-top: 1px solid var(--color-border);
@@ -340,7 +344,15 @@ body[data-auth-role="player"] .player-study-state strong {
   .mobile-primary-nav button.active { color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 10%, transparent); }
   .mobile-primary-nav button.active::before { opacity: 1; transform: scaleX(1); }
   .mobile-primary-nav button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
-  body.is-mobile-screen:not(.play-presentation-open) { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+  body.is-mobile-screen:not(.play-presentation-open) {
+    padding-bottom: calc(var(--phone-primary-nav-height) + var(--safe-area-bottom) + 10px);
+  }
+
+  /* Page actions share a row with the fixed Quick Tools button above navigation. */
+  body.shell-phone:not(.play-presentation-open) .page-fab-cluster {
+    right: calc(max(12px, var(--safe-area-right)) + var(--tap-min) + var(--space-sm));
+    bottom: calc(var(--phone-primary-nav-height) + var(--safe-area-bottom) + var(--space-md));
+  }
   .mobile-primary-more-overlay { position: fixed; z-index: calc(var(--z-modal) + 1); inset: 0; display: flex; align-items: end; background: color-mix(in srgb, var(--color-primary-dark) 76%, transparent); opacity: 0; transition: opacity .16s ease; backdrop-filter: blur(5px); }
   .mobile-primary-more-overlay.visible { opacity: 1; }
   .mobile-primary-more-sheet {

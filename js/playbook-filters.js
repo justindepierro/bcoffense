@@ -613,7 +613,7 @@ function _decodePlayerPlaybookFilterArg(arg) {
   }
 }
 
-function openPlayerPlaybookFilters(focusKey = "") {
+function openPlayerPlaybookFilters(focusKey = "", options = {}) {
   closePlayerPlaybookFilters({ returnFocus: false, immediate: true });
   if (typeof ensurePlaybookImageBadgesReady === "function") {
     ensurePlaybookImageBadgesReady();
@@ -683,6 +683,7 @@ function openPlayerPlaybookFilters(focusKey = "") {
       scrollElement: overlay.querySelector(".pb-player-filter-body"),
       blocking: true,
       initialFocus: ".pb-player-filter-close",
+      returnFocus: options.returnFocus,
       onEscape: () => closePlayerPlaybookFilters(),
     });
   } else if (typeof trapFocus === "function") {

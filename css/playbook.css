@@ -4593,6 +4593,10 @@ body.shell-tablet #playbook .pb-card-actions {
     touch-action: manipulation;
   }
 
+  body.shell-phone #playbook .pb-player-summary__actions > [data-action="openPlayerPlaybookFilters"] {
+    display: none;
+  }
+
   .pb-player-summary__stats {
     display: none;
   }

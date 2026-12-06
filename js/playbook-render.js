@@ -1049,6 +1049,7 @@ function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, curre
 
   const isStudyPortal = currentUser?.role === "player" ||
     (currentUser?.role === "coach" && currentUser?.managedCoach === true);
+  syncPlaybookFilterTrigger();
   if (!isStudyPortal) {
     section.hidden = true;
     section.innerHTML = "";
@@ -1120,7 +1121,7 @@ function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, curre
       ? `<button type="button" class="btn btn-primary" data-action="loadPublishedPlayerScript" data-arg="${featuredScriptId}">Load Latest Practice</button>`
       : '<button type="button" class="btn btn-secondary" data-action="showTab" data-arg="dashboard">Team Home</button>';
   const playbookFilterAction =
-    '<button type="button" class="btn btn-primary" data-action="openPlayerPlaybookFilters">Filters</button>';
+    '<button type="button" class="btn btn-primary" data-action="openPlayerPlaybookFilters" aria-haspopup="dialog">Filters</button>';
   const playbookPresentAction =
     '<button type="button" class="btn btn-secondary" data-action="openSelectedPlaybookPresentation">Present Showing</button>';
   const tertiaryAction = hasFilters

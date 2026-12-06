@@ -16,6 +16,57 @@ async function expectTouchSize(locator, minimum = 1) {
   }
 }
 
+test("phone players use one filter button next to search", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  test.skip(!["webkit-iphone", "phone-narrow"].includes(testInfo.project.name), "Requires a phone project.");
+
+  await login(page, { role: "player", username: "player" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+
+  const panel = page.locator("#playbook.panel.active");
+  const summary = panel.locator("#playerPlaybookSummary");
+  const filter = panel.locator("#pbFilterToggleBtn");
+  const search = panel.locator("#searchPlay");
+  const cards = panel.locator("#pbCards .pb-card");
+  const sheet = page.getByRole("dialog", { name: "Filter plays" });
+  const visibleFilterTriggers = panel.locator(
+    '#pbFilterToggleBtn, .pb-player-summary__actions [data-action="openPlayerPlaybookFilters"]',
+  ).filter({ visible: true });
+
+  await expect(cards).toHaveCount(3);
+  await expect(visibleFilterTriggers).toHaveCount(1);
+  await expect(filter).toHaveAttribute("aria-haspopup", "dialog");
+  await expect(filter).not.toHaveAttribute("aria-controls", "pbFilterDrawer");
+  await expectTouchSize(filter);
+  await search.fill("Buck");
+  await expect(cards).toHaveCount(1);
+  await filter.click();
+  await expect(sheet).toBeVisible();
+  await expect(sheet.locator("#playerPlaybookFilterApply")).toHaveText("Show 1 play");
+  await sheet.getByRole("button", { name: "Clear Filters", exact: true }).click();
+  await expect(search).toHaveValue("");
+  await expect(sheet.locator("#playerPlaybookFilterApply")).toHaveText("Show 3 plays");
+
+  const run = sheet.locator('[data-filter-group="type"]').getByRole("button", { name: "Run", exact: true });
+  await run.click();
+  await expect(run).toHaveAttribute("aria-pressed", "true");
+  await expect(sheet.locator("#playerPlaybookFilterApply")).toHaveText("Show 1 play");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(filter).toBeFocused();
+  await expect(cards).toHaveCount(1);
+  await expect(filter.locator("#pbFilterCount")).toHaveText("1");
+  await summary.getByRole("button", { name: "Clear Filters", exact: true }).click();
+  await expect(cards).toHaveCount(3);
+
+  await summary.getByRole("button", { name: "Personnel", exact: true }).click();
+  await expect(sheet.locator("[data-filter-group]").first()).toHaveAttribute("data-filter-group", "personnel");
+  await sheet.getByRole("button", { name: "Close filters", exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await assertNoHorizontalOverflow(page);
+});
+
 test("phone staff can search, filter, and edit without obscured controls", async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
   test.skip(!["webkit-iphone", "phone-narrow"].includes(testInfo.project.name), "Requires a phone project.");
