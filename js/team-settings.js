@@ -3,6 +3,8 @@ let teamDepthDragState = null;
 let teamSettingsViewState = null;
 let teamPortalMotdNotifyTimer = null;
 let teamPortalMotdLastNotified = "";
+let teamPortalMotdEditVersion = 0;
+const teamPortalMotdDrafts = new Map();
 const teamRosterBrowseState = { query: "", filter: "all", editingPlayerId: "" };
 const TEAM_ROSTER_FILTERS = new Set([
   "all",
@@ -1879,30 +1881,100 @@ function _refreshPortalSettingsFields() {
   const accentEl = document.getElementById("portalAccentInput");
   const accentHexEl = document.getElementById("portalAccentHex");
   const logoEl = document.getElementById("portalLogoUrlInput");
-  if (motdEl && motdEl !== document.activeElement) motdEl.value = motd;
+  if (motdEl && motdEl !== document.activeElement) motdEl.value = getCurrentPortalMotdDraft()?.text ?? motd;
   if (welcomeEl && welcomeEl !== document.activeElement) welcomeEl.value = branding.welcomeMessage || "";
   if (accentEl && accentEl !== document.activeElement) accentEl.value = branding.accent || "#1d6cd9";
   if (accentHexEl) accentHexEl.textContent = branding.accent || "#1d6cd9";
   if (logoEl && logoEl !== document.activeElement) logoEl.value = branding.logoUrl || "";
 }
 
-function savePortalMotd(value) {
-  const nextValue = String(value || "").trim();
-  storageManager.set(STORAGE_KEYS.MOTD, nextValue);
-  updateTeamSettingsAutosaveStatus();
-  if (teamPortalMotdNotifyTimer) clearTimeout(teamPortalMotdNotifyTimer);
-  if (!nextValue || nextValue === teamPortalMotdLastNotified) return;
-  teamPortalMotdNotifyTimer = setTimeout(() => {
+function setPortalMotdSaveStatus(message, { retry = false } = {}) {
+  const status = document.getElementById("portalMotdSaveStatus");
+  if (status) status.textContent = message;
+  const retryButton = document.getElementById("portalMotdSaveRetry");
+  if (retryButton) retryButton.hidden = !retry;
+}
+
+function getPortalMotdDraftOwner() {
+  const user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
+  const actor = user?.d1UserId || user?.username;
+  if (!user?.teamId || !actor || !["admin", "coach", "assistant_coach"].includes(user.role)) return null;
+  return JSON.stringify([user.teamId, actor, user.role]);
+}
+
+function getCurrentPortalMotdDraft() {
+  return teamPortalMotdDrafts.get(getPortalMotdDraftOwner());
+}
+
+async function savePortalMotd(value) {
+  const owner = getPortalMotdDraftOwner();
+  if (!owner) return false;
+  const edit = ++teamPortalMotdEditVersion;
+  const draft = { text: String(value ?? "") };
+  const nextValue = draft.text.trim();
+  teamPortalMotdDrafts.set(owner, draft);
+  const clearDraft = () => {
+    if (teamPortalMotdDrafts.get(owner) === draft) teamPortalMotdDrafts.delete(owner);
+  };
+  clearTimeout(teamPortalMotdNotifyTimer);
+  teamPortalMotdNotifyTimer = null;
+  setPortalMotdSaveStatus("Saving…");
+
+  try {
+    const result = await window.saveWorkspaceAnnouncement(nextValue);
+    clearDraft();
+    if (edit !== teamPortalMotdEditVersion) return false;
+    setPortalMotdSaveStatus("Saved on this device.");
+    if (result.changed) updateTeamSettingsAutosaveStatus();
+  } catch (error) {
+    if (error?.committed) clearDraft();
+    if (edit !== teamPortalMotdEditVersion) return false;
+    console.warn("Could not save the player announcement:", error);
+    if (error?.committed) {
+      setPortalMotdSaveStatus("Saved on this device. Check team sync before continuing.");
+      return true;
+    }
+    setPortalMotdSaveStatus("Could not save the announcement.", { retry: true });
+    return false;
+  }
+
+  if (!nextValue || nextValue === teamPortalMotdLastNotified) return true;
+  teamPortalMotdNotifyTimer = setTimeout(async () => {
     teamPortalMotdNotifyTimer = null;
-    if (nextValue === teamPortalMotdLastNotified) return;
-    teamPortalMotdLastNotified = nextValue;
-    if (typeof notifyPlayersOfTeamUpdate === "function") {
-      notifyPlayersOfTeamUpdate("announcements", {
-        label: nextValue.slice(0, 180),
-      }).catch(() => { });
+    try {
+      await storageManager.hydrateWorkspaceAnnouncement();
+      if (edit !== teamPortalMotdEditVersion ||
+          nextValue !== storageManager.get(STORAGE_KEYS.MOTD, "") ||
+          nextValue === teamPortalMotdLastNotified ||
+          typeof notifyPlayersOfTeamUpdate !== "function") return;
+      teamPortalMotdLastNotified = nextValue;
+      await notifyPlayersOfTeamUpdate("announcements", { label: nextValue.slice(0, 180) });
+    } catch (error) {
+      console.warn("Could not confirm the saved player announcement for notification:", error);
     }
   }, 3000);
+  return true;
 }
+
+function hasUnsavedPortalMotd(currentAccountOnly = false) {
+  return currentAccountOnly ? Boolean(getCurrentPortalMotdDraft()) : teamPortalMotdDrafts.size > 0;
+}
+
+function retryPortalMotdSave() {
+  const draft = getCurrentPortalMotdDraft();
+  if (draft) return savePortalMotd(draft.text);
+}
+
+window.addEventListener("bc-auth-context-changed", () => {
+  teamPortalMotdEditVersion += 1;
+  teamPortalMotdLastNotified = "";
+  clearTimeout(teamPortalMotdNotifyTimer);
+  teamPortalMotdNotifyTimer = null;
+  const draft = getCurrentPortalMotdDraft();
+  const input = document.getElementById("portalMotdInput");
+  if (input) input.value = draft?.text ?? "";
+  setPortalMotdSaveStatus(draft ? "Could not save the announcement." : "", { retry: Boolean(draft) });
+});
 
 function savePortalWelcomeMessage(value) {
   const branding = getPortalBranding();

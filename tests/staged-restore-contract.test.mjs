@@ -41,7 +41,10 @@ function section(source, start, end) {
 }
 
 const storageRuntime = vm.createContext({
-  STORAGE_KEYS: { PLAYBOOK: "playbook", PLAYER_RELEASE_STATE: "release" },
+  STORAGE_KEYS: { PLAYBOOK: "playbook", MOTD: "motd", PLAYER_RELEASE_STATE: "release" },
+  _isPlayerStorageRuntime: () => false,
+  _workspaceAnnouncementOwner: () => null,
+  _assertWorkspaceAnnouncementOwner() {},
   _storageKeysForCurrentRole: () => [],
   TEAM_BACKUP_EXCLUDED_KEYS: new Set(),
   _localStorageKeyFor: (key) => key,
@@ -77,6 +80,11 @@ await assert.rejects(manager.getAllData({ requireReliableRead: true }), /read fa
 storageRuntime._idbGetPlaybook = async () => null;
 assert.equal((await manager.getAllData({ requireReliableRead: true })).playbook, undefined,
   "an accessible, empty playbook remains a valid snapshot");
+storageRuntime._workspaceAnnouncementOwner = () => ({ teamId: "team" });
+storageRuntime._readWorkspaceAnnouncement = async () => { throw new Error("announcement read failed"); };
+await assert.rejects(manager.getAllData({ requireReliableRead: true }), /announcement read failed/,
+  "a safety snapshot cannot silently omit an unreadable authoritative announcement");
+storageRuntime._workspaceAnnouncementOwner = () => null;
 storageRuntime._idbGetPlaybook = async () => ({ invalid: true });
 await assert.rejects(manager.getAllData({ requireReliableRead: true }), /invalid/,
   "a malformed IndexedDB record is not an empty playbook");

@@ -769,6 +769,141 @@ function _workspaceSyncLedgerStoredRecord(value) {
   return record;
 }
 
+const _WORKSPACE_ANNOUNCEMENT_PREFIX = "workspace-announcement-v1:";
+const _WORKSPACE_ANNOUNCEMENT_LEGACY_KEY = window.workspaceRecoveryLedger.config.legacyAnnouncementKey;
+let _workspaceAnnouncementCache = null;
+let _workspaceAnnouncementCacheEpoch = 0;
+
+function _workspaceAnnouncementOwner() {
+  const user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
+  if (!["admin", "coach", "assistant_coach"].includes(user?.role) ||
+      (user.managedCoach === true && !(Array.isArray(user.permissions) &&
+        user.permissions.includes("feature:edit_workspace")))) return null;
+  const teamId = _normalizeWorkspaceSyncLedgerTeamId(user.teamId);
+  const actor = String(user.d1UserId || user.username || "").trim();
+  const origin = window.workspaceScope?.origin;
+  if (!teamId || !actor || (origin && origin.teamId !== teamId)) return null;
+  return {
+    teamId,
+    identity: JSON.stringify([teamId, origin?.seasonId ?? null, actor, user.role,
+      user.loginAt || user.expiresAt || "", user.managedCoach === true, _blockedEditorEvidenceAuthGeneration]),
+  };
+}
+
+function _assertWorkspaceAnnouncementOwner(owner) {
+  if (!owner || _workspaceAnnouncementOwner()?.identity !== owner.identity) {
+    throw new Error("The team session changed while checking the announcement.");
+  }
+}
+
+function _workspaceAnnouncementLegacyValue(record, owner) {
+  if (record === undefined) return null;
+  if (!record || record.key !== _WORKSPACE_ANNOUNCEMENT_LEGACY_KEY ||
+      typeof record.encodedAnnouncement !== "string" ||
+      (record.encodedSettings !== null && typeof record.encodedSettings !== "string")) {
+    throw new Error("The legacy team announcement migration record is invalid.");
+  }
+  const settings = _parseStoredJson(record.encodedSettings, null);
+  if (settings?.workspaceTeamId !== owner.teamId) return null;
+  const encoded = _lzsDecompress(record.encodedAnnouncement);
+  const value = typeof encoded === "string" ? JSON.parse(encoded) : null;
+  if (typeof value !== "string") throw new Error("The old announcement could not be read reliably.");
+  return value;
+}
+
+function _workspaceAnnouncementStoredValue(record, legacyRecord, key, owner) {
+  if (record === undefined) return _workspaceAnnouncementLegacyValue(legacyRecord, owner);
+  if (!record || record.key !== key || (record.value !== null && typeof record.value !== "string")) {
+    throw new Error("The saved team announcement is invalid.");
+  }
+  return record.value;
+}
+
+async function _readWorkspaceAnnouncement(owner) {
+  const db = await _openWorkspaceSyncLedgerDB();
+  _assertWorkspaceAnnouncementOwner(owner);
+  const key = _WORKSPACE_ANNOUNCEMENT_PREFIX + owner.teamId;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(_WORKSPACE_SYNC_LEDGER_META_STORE, "readonly");
+    const metadata = tx.objectStore(_WORKSPACE_SYNC_LEDGER_META_STORE);
+    const legacy = metadata.get(_WORKSPACE_ANNOUNCEMENT_LEGACY_KEY);
+    const request = metadata.get(key);
+    let value;
+    let failure;
+    request.onsuccess = () => {
+      try {
+        _assertWorkspaceAnnouncementOwner(owner);
+        value = _workspaceAnnouncementStoredValue(request.result, legacy.result, key, owner);
+      } catch (error) {
+        failure = error;
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => resolve(value);
+    tx.onabort = () => reject(failure || tx.error || new Error("The team announcement could not be read."));
+  });
+}
+
+function _cacheWorkspaceAnnouncement(owner, value) {
+  if (_workspaceAnnouncementOwner()?.identity !== owner.identity) return;
+  _workspaceAnnouncementCacheEpoch += 1;
+  _workspaceAnnouncementCache = { identity: owner.identity, value };
+}
+
+function _openWorkspaceAnnouncementTransaction(db) {
+  const stores = [_WORKSPACE_SYNC_LEDGER_META_STORE, _WORKSPACE_SYNC_LEDGER_STORE];
+  try {
+    return db.transaction(stores, "readwrite", { durability: "strict" });
+  } catch (error) {
+    if (error.name !== "TypeError" && error.name !== "NotSupportedError") throw error;
+    return db.transaction(stores, "readwrite");
+  }
+}
+
+async function _mutateWorkspaceAnnouncement(owner, mutate, assertReady = null) {
+  const db = await _openWorkspaceSyncLedgerDB();
+  _assertWorkspaceAnnouncementOwner(owner);
+  if (assertReady) assertReady();
+  const key = _WORKSPACE_ANNOUNCEMENT_PREFIX + owner.teamId;
+  return new Promise((resolve, reject) => {
+    const tx = _openWorkspaceAnnouncementTransaction(db);
+    const metadata = tx.objectStore(_WORKSPACE_SYNC_LEDGER_META_STORE);
+    const journal = tx.objectStore(_WORKSPACE_SYNC_LEDGER_STORE);
+    const legacy = metadata.get(_WORKSPACE_ANNOUNCEMENT_LEGACY_KEY);
+    const stored = metadata.get(key);
+    const pending = journal.get(owner.teamId);
+    let remaining = 2;
+    let result;
+    let value;
+    let failure;
+    const completeRead = () => {
+      if (--remaining) return;
+      try {
+        _assertWorkspaceAnnouncementOwner(owner);
+        if (assertReady) assertReady();
+        value = _workspaceAnnouncementStoredValue(stored.result, legacy.result, key, owner);
+        const existing = _workspaceSyncLedgerStoredRecord(pending.result);
+        result = mutate(value, existing);
+        if (Object.hasOwn(result, "announcement")) {
+          value = result.announcement;
+          metadata.put({ key, value });
+        }
+        if (Object.hasOwn(result, "pending")) journal.put(result.pending);
+      } catch (error) {
+        failure = error;
+        tx.abort();
+      }
+    };
+    stored.onsuccess = completeRead;
+    pending.onsuccess = completeRead;
+    tx.oncomplete = () => {
+      _cacheWorkspaceAnnouncement(owner, value);
+      resolve(result);
+    };
+    tx.onabort = () => reject(failure || tx.error || new Error("The team announcement could not be saved."));
+  });
+}
+
 async function _getWorkspaceSyncLedgerRecord(teamId) {
   const normalizedTeamId = _normalizeWorkspaceSyncLedgerTeamId(teamId);
   if (!normalizedTeamId) return null;
@@ -2511,16 +2646,50 @@ const storageManager = {
     return _getWorkspaceSyncLedgerRecord(teamId);
   },
 
-  mutatePendingWorkspaceSyncLedger(teamId, mutate) {
-    return _mutateWorkspaceSyncLedgerRecord(teamId, mutate);
+  async mutatePendingWorkspaceSyncLedger(teamId, mutate, options = {}) {
+    if (!Object.hasOwn(options, "announcement")) return _mutateWorkspaceSyncLedgerRecord(teamId, mutate);
+    const owner = _workspaceAnnouncementOwner();
+    if (!owner || owner.teamId !== _normalizeWorkspaceSyncLedgerTeamId(teamId) ||
+        typeof options.announcement !== "string" || typeof mutate !== "function") {
+      throw new Error("An active team workspace is required to save this announcement.");
+    }
+    const assertWriteReady = () => {
+      _storageAssertWriteReady(STORAGE_KEYS.MOTD);
+      if (typeof options.assertReady === "function") options.assertReady();
+    };
+    const result = await _mutateWorkspaceAnnouncement(owner, (currentValue, currentIntent) => {
+      const changed = currentValue !== options.announcement;
+      const next = mutate(currentIntent, { changed });
+      if (!changed) return { intent: currentIntent, changed };
+      const pending = _workspaceSyncLedgerClone(next);
+      if (!Array.isArray(pending?.keys) || !pending.keys.includes(STORAGE_KEYS.MOTD)) {
+        throw new Error("The announcement could not be added to the team's pending sync journal.");
+      }
+      const intent = { ...pending, teamId: owner.teamId };
+      return { announcement: options.announcement, pending: intent, intent, changed };
+    }, assertWriteReady);
+    return { intent: result.intent, changed: result.changed };
+  },
+
+  async hydrateWorkspaceAnnouncement() {
+    const owner = _workspaceAnnouncementOwner();
+    if (!owner) return null;
+    const requested = ++_workspaceAnnouncementCacheEpoch;
+    const value = await _readWorkspaceAnnouncement(owner);
+    _assertWorkspaceAnnouncementOwner(owner);
+    if (requested === _workspaceAnnouncementCacheEpoch) _cacheWorkspaceAnnouncement(owner, value);
+    return value;
   },
 
   migratePendingWorkspaceSyncLedger(legacyRecords) {
     return _migrateWorkspaceSyncLedgerRecords(legacyRecords);
   },
 
-  clearPendingWorkspaceSyncLedger(assertReady) {
-    return _clearWorkspaceSyncLedgerRecords(assertReady);
+  async clearPendingWorkspaceSyncLedger(assertReady) {
+    const cleared = await _clearWorkspaceSyncLedgerRecords(assertReady);
+    _workspaceAnnouncementCacheEpoch += 1;
+    _workspaceAnnouncementCache = null;
+    return cleared;
   },
 
   hasSeasonRecoveryRecords() {
@@ -2596,6 +2765,14 @@ const storageManager = {
 
   get(key, defaultValue = null, options = {}) {
     try {
+      if (key === STORAGE_KEYS.MOTD) {
+        const owner = _workspaceAnnouncementOwner();
+        if (owner) {
+          return _workspaceAnnouncementCache?.identity === owner.identity
+            ? _workspaceAnnouncementCache.value ?? defaultValue
+            : defaultValue;
+        }
+      }
       const raw = localStorage.getItem(_localStorageKeyFor(key));
       if (raw === null) return defaultValue;
       const value = _lzsDecompress(raw);
@@ -3021,8 +3198,9 @@ const storageManager = {
       exportDate: new Date().toISOString(),
     };
 
+    const announcementOwner = _workspaceAnnouncementOwner();
     _storageKeysForCurrentRole(true).forEach((key) => {
-      if (TEAM_BACKUP_EXCLUDED_KEYS.has(key)) return;
+      if (TEAM_BACKUP_EXCLUDED_KEYS.has(key) || (key === STORAGE_KEYS.MOTD && announcementOwner)) return;
       const raw = localStorage.getItem(_localStorageKeyFor(key));
       if (raw !== null) {
         // Always store decompressed JSON strings in backups for portability.
@@ -3035,6 +3213,12 @@ const storageManager = {
         data[key] = value;
       }
     });
+
+    if (announcementOwner) {
+      const value = await _readWorkspaceAnnouncement(announcementOwner);
+      _assertWorkspaceAnnouncementOwner(announcementOwner);
+      if (value !== null) data[STORAGE_KEYS.MOTD] = JSON.stringify(value);
+    }
 
     // Resolve through the active role-aware store. A player export can never
     // reach the separate editable coach database on a shared browser.
@@ -3074,8 +3258,10 @@ const storageManager = {
 
   async captureRestoreBaseline(backup) {
     const baseline = {};
+    const announcementOwner = _workspaceAnnouncementOwner();
     Object.values(STORAGE_KEYS).forEach((key) => {
-      if (key === STORAGE_KEYS.PLAYBOOK || backup[key] === undefined) return;
+      if (key === STORAGE_KEYS.PLAYBOOK || backup[key] === undefined ||
+          (key === STORAGE_KEYS.MOTD && announcementOwner)) return;
       const raw = localStorage.getItem(_localStorageKeyFor(key));
       if (raw === null) return;
       const value = _lzsDecompress(raw);
@@ -3083,6 +3269,11 @@ const storageManager = {
       JSON.parse(value);
       baseline[key] = value;
     });
+    if (announcementOwner && backup[STORAGE_KEYS.MOTD] !== undefined) {
+      const value = await _readWorkspaceAnnouncement(announcementOwner);
+      _assertWorkspaceAnnouncementOwner(announcementOwner);
+      if (value !== null) baseline[STORAGE_KEYS.MOTD] = JSON.stringify(value);
+    }
     if (backup[STORAGE_KEYS.PLAYBOOK] !== undefined) {
       const playbook = await this.getPlaybook({ requireReliableRead: true });
       if (playbook !== null) baseline[STORAGE_KEYS.PLAYBOOK] = JSON.stringify(playbook);
@@ -3126,6 +3317,44 @@ const storageManager = {
     if (restoreOnlyKeys && (!guardedRestore || typeof options.assertRestoreContext !== "function")) {
       throw new Error("A guarded recovery context is required for selected fields. No restore was attempted.");
     }
+    const announcementOwner = _workspaceAnnouncementOwner();
+    const rawAnnouncement = backup[STORAGE_KEYS.MOTD];
+    const includesAnnouncement = (!restoreOnlyKeys || restoreOnlyKeys.has(STORAGE_KEYS.MOTD)) &&
+      (rawAnnouncement !== undefined || replaceMissingKeys?.has(STORAGE_KEYS.MOTD));
+    const restoresAnnouncement = Boolean(announcementOwner && includesAnnouncement);
+    const managedCoach = typeof getCurrentAuthUser === "function" && getCurrentAuthUser()?.managedCoach === true;
+    if (includesAnnouncement && !restoresAnnouncement && managedCoach) {
+      // Read-only managed restore still writes its local view. Upgrade first
+      // so it cannot replace the preceding editor's legacy migration input.
+      await _openWorkspaceSyncLedgerDB();
+      if (typeof options.assertRestoreContext === "function") options.assertRestoreContext();
+    }
+    const expectedAnnouncementRaw = guardedRestore && restoresAnnouncement ? expectedWorkspace[STORAGE_KEYS.MOTD] : undefined;
+    const expectedAnnouncement = expectedAnnouncementRaw === undefined ? null :
+      (typeof expectedAnnouncementRaw === "string" ? JSON.parse(expectedAnnouncementRaw) : expectedAnnouncementRaw);
+    if (expectedAnnouncement !== null && typeof expectedAnnouncement !== "string") {
+      throw new Error("The recovery snapshot has an invalid announcement.");
+    }
+    const assertAnnouncementUnchanged = (current) => {
+      if (guardedRestore && current !== expectedAnnouncement) {
+        throw new Error("The saved announcement changed during recovery. Close recovery and review it again.");
+      }
+    };
+    const restoreAnnouncement = async () => {
+      const value = rawAnnouncement === undefined ? null : normalizeBackupValueForRestore(STORAGE_KEYS.MOTD,
+        typeof rawAnnouncement === "string" ? JSON.parse(rawAnnouncement) : rawAnnouncement, restoreWarnings).value;
+      return _mutateWorkspaceAnnouncement(announcementOwner, (current, pending) => {
+        if (options.protectPendingWorkspaceAnnouncement === true && pending &&
+            (!Array.isArray(pending.keys) || pending.keys.includes(STORAGE_KEYS.MOTD) ||
+             (pending.reviewRequired && pending.keys.length === 0))) {
+          const error = new Error("The device has a pending team announcement. Review or publish it before updating the workspace.");
+          error.code = "BC_WORKSPACE_ANNOUNCEMENT_PENDING";
+          throw error;
+        }
+        assertAnnouncementUnchanged(current);
+        return { announcement: value, changed: value !== current };
+      }, options.assertRestoreContext);
+    };
     let guardedPlaybookCommitted = false;
     let guardedWritesStarted = false;
     let guardedPlaybookValue = null;
@@ -3134,6 +3363,7 @@ const storageManager = {
       if (!guardedRestore) return;
       Object.values(STORAGE_KEYS).forEach((key) => {
         if ((restoreOnlyKeys && !restoreOnlyKeys.has(key)) || key === STORAGE_KEYS.PLAYBOOK ||
+            (key === STORAGE_KEYS.MOTD && announcementOwner) ||
             (backup[key] === undefined && !replaceMissingKeys?.has(key))) return;
         const expected = Object.prototype.hasOwnProperty.call(expectedWorkspace, key)
           ? expectedWorkspace[key] : null;
@@ -3152,6 +3382,10 @@ const storageManager = {
         : typeof expectedRaw === "string" ? JSON.parse(expectedRaw) : expectedRaw;
       if (expected !== null && !Array.isArray(expected)) {
         throw new Error("The recovery snapshot has an invalid playbook.");
+      }
+      if (restoresAnnouncement) {
+        assertAnnouncementUnchanged(await _readWorkspaceAnnouncement(announcementOwner));
+        assertRestoreUnchanged();
       }
       if (typeof options.beforeGuardedRestore === "function") options.beforeGuardedRestore();
       const raw = backup[STORAGE_KEYS.PLAYBOOK];
@@ -3181,10 +3415,13 @@ const storageManager = {
           _pbEstimatedBytes = new Blob([JSON.stringify(guardedPlaybookValue)]).size;
         }
         assertRestoreUnchanged();
+        if (restoresAnnouncement) guardedWritesStarted = (await restoreAnnouncement()).changed;
       } catch (error) {
         if (!guardedPlaybookCommitted) throw error;
         throw new Error(`${error.message} The playbook was restored, but other workspace fields were not; review this device before trying again.`);
       }
+    } else if (restoresAnnouncement) {
+      guardedWritesStarted = (await restoreAnnouncement()).changed;
     }
 
     try {
@@ -3202,7 +3439,7 @@ const storageManager = {
       // removed again when rolling back to a snapshot that does not contain it.
       if (replaceMissingKeys) {
         replaceMissingKeys.forEach((key) => {
-          if (key === STORAGE_KEYS.PLAYBOOK) return;
+          if (key === STORAGE_KEYS.PLAYBOOK || (key === STORAGE_KEYS.MOTD && announcementOwner)) return;
           if (!Object.prototype.hasOwnProperty.call(backup, key)) {
             localStorage.removeItem(_localStorageKeyFor(key));
           }
@@ -3210,7 +3447,8 @@ const storageManager = {
       }
 
       Object.values(STORAGE_KEYS).forEach((key) => {
-        if (key === STORAGE_KEYS.PLAYBOOK || (restoreOnlyKeys && !restoreOnlyKeys.has(key))) return;
+        if (key === STORAGE_KEYS.PLAYBOOK || (key === STORAGE_KEYS.MOTD && announcementOwner) ||
+            (restoreOnlyKeys && !restoreOnlyKeys.has(key))) return;
         if (backup[key] !== undefined) {
           const value =
             typeof backup[key] === "string"
