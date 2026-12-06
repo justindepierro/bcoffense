@@ -48,7 +48,9 @@ function authUser(role) {
   return {
     username: role,
     role,
-    teamId: "team-e2e",
+    // Player outbox fixtures need a team. Staff fixtures that publish use their
+    // own scoped workspace route so ordinary editor tests stay local.
+    ...(role === "player" ? { teamId: "team-e2e" } : {}),
     label: role.charAt(0).toUpperCase() + role.slice(1),
   };
 }

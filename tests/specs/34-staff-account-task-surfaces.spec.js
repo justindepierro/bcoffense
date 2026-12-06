@@ -111,6 +111,10 @@ test.describe("Staff account task surfaces", () => {
 
   test("keeps a Home note edit quiet and retries an explicit announcement with the same ID", async ({ page }) => {
     test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local E2E server.");
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true,
+      user: { username: "coach", role: "coach", label: "Coach", teamId: "team-e2e" },
+    } }));
     await login(page, { role: "coach" });
     await dismissFirstUse(page);
     const requests = [];

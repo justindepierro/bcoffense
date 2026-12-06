@@ -140,6 +140,10 @@ test.describe("Coach Inbox iPad layer", () => {
       question.state = "resolved";
       return route.fulfill({ json: { ok: true, questionState: "resolved" } });
     });
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true,
+      user: { username: "coach", role: "coach", label: "Coach", teamId: "team-e2e" },
+    } }));
 
     await login(page, { role: "coach", username: "coach", password: "password" });
     await dismissFirstUse(page);
