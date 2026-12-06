@@ -3568,8 +3568,8 @@ function checkSevenOnSevenTemplate() {
   ) {
     fail("game plan print does not share screen box visibility/order rules");
   }
-  if (!/if \(changed\) _gpSaveBoards\(all\)/.test(gameplan)) {
-    fail("game plan reads still rewrite unchanged board storage");
+  if (!/if \(changed\) _gpSaveBoards\(all, \{ skipCloudAutoPush: true \}\)/.test(gameplan)) {
+    fail("game plan read repairs should save only changes and avoid scheduling a publish");
   }
 
   const callSheetCategories = callsheetRender.match(
@@ -6218,8 +6218,8 @@ function checkPlayerPlaybookVisibilityContracts() {
     fail("play editor player visibility field is missing");
   }
 
-  if (!/typeof filterPlays === "function"[\s\S]*filterPlays\(\)/.test(auth)) {
-    fail("auth role UI does not refresh playbook filters");
+  if (!/typeof filterPlays === "function"[\s\S]*filterPlays\(\{ persistViewState: false \}\)/.test(auth)) {
+    fail("auth role UI should refresh playbook filters without saving view state");
   }
 
   if (

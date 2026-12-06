@@ -56,7 +56,7 @@ function initAllModules() {
   if (typeof initPlaybookSearch === "function") initPlaybookSearch();
   if (typeof restorePlaybookState === "function") restorePlaybookState();
   restoreColumnVisibility();
-  filterPlays();
+  filterPlays({ persistViewState: false });
   scriptWorkspaceNeedsInit = true;
   tendenciesNeedsInit = true;
   callSheetNeedsInit = true;

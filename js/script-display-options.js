@@ -95,7 +95,9 @@ function restoreScriptDisplayOptions() {
     const sortSel = document.getElementById("scriptSortField");
     if (sortSel) sortSel.value = opts.lastSortField;
   }
-  if (shouldSaveUpdatedOptions) storageManager.set(STORAGE_KEYS.SCRIPT_DISPLAY_OPTIONS, opts);
+  if (shouldSaveUpdatedOptions) {
+    storageManager.set(STORAGE_KEYS.SCRIPT_DISPLAY_OPTIONS, opts, { skipCloudAutoPush: true });
+  }
   applyScriptFiltersCollapsedState();
   applyScriptPlayRailState();
   applyScriptLibraryPinState();

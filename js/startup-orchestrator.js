@@ -1,7 +1,6 @@
 // Startup orchestration: one queue for boot-adjacent sync, update, and media work.
 
 const appStartup = (() => {
-  const DEFAULT_STABILIZE_MS = 1600;
   const tasks = [];
   const completed = [];
   const failed = [];
@@ -10,13 +9,6 @@ const appStartup = (() => {
   let running = false;
   let drainTimer = 0;
   let criticalDepth = 0;
-  let cloudSuppressUntil = Number.POSITIVE_INFINITY;
-
-  function _startupNow() {
-    return typeof performance !== "undefined" && performance.now
-      ? performance.now()
-      : Date.now();
-  }
 
   function _startupMark(name, meta = {}) {
     if (typeof appDiagnostics !== "undefined" && appDiagnostics?.mark) {
@@ -28,26 +20,20 @@ const appStartup = (() => {
     return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms || 0)));
   }
 
-  function beginCritical(label = "critical", opts = {}) {
+  function beginCritical(label = "critical") {
     criticalDepth += 1;
-    if (opts.suppressCloudAutoPush !== false) {
-      cloudSuppressUntil = Math.max(cloudSuppressUntil, _startupNow() + DEFAULT_STABILIZE_MS);
-    }
     _startupMark("critical:start", { label, criticalDepth });
     let released = false;
     return () => {
       if (released) return;
       released = true;
       criticalDepth = Math.max(0, criticalDepth - 1);
-      if (criticalDepth === 0 && firstPaintReleased) {
-        cloudSuppressUntil = Math.max(cloudSuppressUntil, _startupNow() + DEFAULT_STABILIZE_MS);
-      }
       _startupMark("critical:done", { label, criticalDepth });
     };
   }
 
-  async function runCritical(label, callback, opts = {}) {
-    const done = beginCritical(label, opts);
+  async function runCritical(label, callback) {
+    const done = beginCritical(label);
     try {
       return await callback();
     } finally {
@@ -56,12 +42,10 @@ const appStartup = (() => {
   }
 
   function shouldSuppressCloudAutoPush(key = "", reason = "") {
-    // A verified, explicit first play is not a startup backfill. It may queue
-    // after first paint, but never inside a critical restore.
-    const suppress =
-      criticalDepth > 0 ||
-      !firstPaintReleased ||
-      (_startupNow() < cloudSuppressUntil && !(key === "playbook" && reason === "first-season-play"));
+    // The shell is editable after first paint. A save must reach the durable
+    // journal even while deferred startup tasks run. Hydration writes opt out
+    // at their source, and an active storage reload is still fenced.
+    const suppress = criticalDepth > 0 || !firstPaintReleased;
     if (suppress) {
       _startupMark("cloud-autopush:suppressed", {
         key,
@@ -102,9 +86,6 @@ const appStartup = (() => {
     if (!firstPaintReleased || running) return;
     running = true;
     postStartupStarted = true;
-    if (!Number.isFinite(cloudSuppressUntil)) {
-      cloudSuppressUntil = _startupNow() + DEFAULT_STABILIZE_MS;
-    }
     _startupMark("post-startup:start", { count: tasks.length });
 
     try {
@@ -150,7 +131,6 @@ const appStartup = (() => {
   function markFirstPaintReleased(opts = {}) {
     if (firstPaintReleased) return;
     firstPaintReleased = true;
-    cloudSuppressUntil = _startupNow() + Number(opts.stabilizeMs || DEFAULT_STABILIZE_MS);
     _startupMark("first-paint-released", {
       error: Boolean(opts.error),
       queued: tasks.length,
@@ -159,10 +139,6 @@ const appStartup = (() => {
   }
 
   function getState() {
-    const cloudAutoPushSuppressed =
-      criticalDepth > 0 ||
-      !firstPaintReleased ||
-      _startupNow() < cloudSuppressUntil;
     return {
       firstPaintReleased,
       postStartupStarted,
@@ -171,7 +147,7 @@ const appStartup = (() => {
       queued: tasks.map((task) => task.name),
       completed: [...completed],
       failed: [...failed],
-      cloudAutoPushSuppressed,
+      cloudAutoPushSuppressed: criticalDepth > 0 || !firstPaintReleased,
     };
   }
 

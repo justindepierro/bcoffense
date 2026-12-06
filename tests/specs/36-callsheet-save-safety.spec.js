@@ -2796,6 +2796,83 @@ test("paired sorting respects one-sided dividers and two-blank boundaries", asyn
   ]);
 });
 
+test("opening a legacy Call Sheet repairs its local records without journaling or retiring the draft", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const category = "2nd-medium";
+    const draft = { timestamp: Date.now(), callSheet: { [category]: { left: [{ play: "Draft call" }] } } };
+    const originalQueue = window.queueCloudAutoPush;
+    const queued = [];
+    window.queueCloudAutoPush = (key) => { queued.push(key); return true; };
+    try {
+      const localOnly = { skipCloudAutoPush: true };
+      storageManager.set(STORAGE_KEYS.CALLSHEET_DRAFT, draft, localOnly);
+      storageManager.set(STORAGE_KEYS.CALL_SHEET_SETTINGS, { currentPage: "old-page", orientation: "old-format" }, localOnly);
+      storageManager.set(STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER, { front: ["old-category"] }, localOnly);
+      storageManager.set(STORAGE_KEYS.CALL_SHEET, { [category]: { left: [{ playbookId: "linked-main", play: "Legacy call" }], right: [] } }, localOnly);
+      plays = [{ id: "linked-main", play: "Current call" }];
+      const initialized = initCallSheet();
+      return {
+        initialized,
+        queued,
+        settings: storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS),
+        order: storageManager.get(STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER).front,
+        saved: storageManager.get(STORAGE_KEYS.CALL_SHEET)[category].left[0].play,
+        draftPreserved: JSON.stringify(storageManager.get(STORAGE_KEYS.CALLSHEET_DRAFT)) === JSON.stringify(draft),
+      };
+    } finally {
+      window.queueCloudAutoPush = originalQueue;
+    }
+  });
+  expect(result.initialized).toBe(true);
+  expect(result.queued).toEqual([]);
+  expect(result.settings).toMatchObject({ currentPage: "front", orientation: "landscape" });
+  expect(result.order).toContain("2nd-medium");
+  expect(result.order).not.toContain("old-category");
+  expect(result.saved).toBe("Current call");
+  expect(result.draftPreserved).toBe(true);
+});
+
+test("opening and refreshing the Call Sheet preserves a failed coach write until explicit retry", async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const category = "2nd-medium";
+    const draft = { timestamp: Date.now(), callSheet: {} };
+    const originalQueue = window.queueCloudAutoPush;
+    const originalSet = storageManager.set;
+    const queued = [];
+    window.queueCloudAutoPush = (key) => { queued.push(key); return true; };
+    try {
+      const localOnly = { skipCloudAutoPush: true };
+      storageManager.set(STORAGE_KEYS.CALLSHEET_DRAFT, draft, localOnly);
+      storageManager.set(STORAGE_KEYS.CALL_SHEET, { [category]: { left: [{ play: "Previous saved call" }], right: [] } }, localOnly);
+      callSheet[category].left = [{ playbookId: "linked-main", play: "My unsaved call" }];
+      storageManager.set = function (key, value, options) {
+        return key === STORAGE_KEYS.CALL_SHEET ? false : originalSet.call(this, key, value, options);
+      };
+      const failed = saveCallSheet();
+      storageManager.set = originalSet;
+      plays = [{ id: "linked-main", play: "Playbook call" }];
+      initCallSheet();
+      const refreshed = refreshCallSheetFromPlaybook();
+      const beforeRetry = {
+        pending: hasUnsavedCallSheetWrites(),
+        call: callSheet[category].left[0].play,
+        draftPreserved: JSON.stringify(storageManager.get(STORAGE_KEYS.CALLSHEET_DRAFT)) === JSON.stringify(draft),
+        queued: [...queued],
+      };
+      const retried = retryCallSheetWrites();
+      return { failed, refreshed, beforeRetry, retried, queued, saved: storageManager.get(STORAGE_KEYS.CALL_SHEET)[category].left[0].play };
+    } finally {
+      window.queueCloudAutoPush = originalQueue;
+      storageManager.set = originalSet;
+    }
+  });
+  expect(result).toMatchObject({
+    failed: false, refreshed: 0, retried: true, saved: "My unsaved call",
+    beforeRetry: { pending: true, call: "My unsaved call", draftPreserved: true, queued: [] },
+  });
+  expect(result.queued).toContain("callSheet");
+});
+
 test("refresh never replaces structural rows with a legacy empty play", async ({ page }) => {
   const result = await page.evaluate(() => {
     plays = [{ id: "legacy-empty" }];
@@ -2915,6 +2992,11 @@ test("Index Card refresh aliases remain retryable after settings and library wri
     _csIndexCardId = card.id;
     _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, [{ id: card.libraryId, name: card.name, card: _csSnapshotIndexCard(card) }]);
     const originalSet = storageManager.set;
+    const originalQueue = window.queueCloudAutoPush;
+    const queued = [];
+    window.queueCloudAutoPush = (key) => { queued.push(key); return true; };
+    const draft = { timestamp: Date.now(), callSheet: {} };
+    storageManager.set(STORAGE_KEYS.CALLSHEET_DRAFT, draft, { skipCloudAutoPush: true });
     const blocked = new Set([STORAGE_KEYS.CALL_SHEET_SETTINGS, STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY]);
     storageManager.set = function (key, value, options) {
       return blocked.has(key) ? false : originalSet.call(this, key, value, options);
@@ -2927,12 +3009,14 @@ test("Index Card refresh aliases remain retryable after settings and library wri
       blocked.clear();
       const retried = retryCallSheetWrites();
       const library = storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY)[0].card;
-      return { visible, pending, retried, savedLibrary: _csBucketRows(library.front[0]).map((row) => row.play.play) };
+      return { visible, pending, retried, queued, draftPreserved: JSON.stringify(storageManager.get(STORAGE_KEYS.CALLSHEET_DRAFT)) === JSON.stringify(draft),
+        savedLibrary: _csBucketRows(library.front[0]).map((row) => row.play.play) };
     } finally {
       storageManager.set = originalSet;
+      window.queueCloudAutoPush = originalQueue;
     }
   });
-  expect(result).toEqual({ visible: ["After"], pending: true, retried: true, savedLibrary: ["After"] });
+  expect(result).toEqual({ visible: ["After"], pending: true, retried: true, queued: [], draftPreserved: true, savedLibrary: ["After"] });
   await page.reload();
   await goToTab(page, "callsheet");
   expect(await page.evaluate(() => _csBucketRows(callSheetSettings.indexCards[0].front[0]).map((row) => row.play.play))).toEqual(["After"]);

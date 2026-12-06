@@ -26,8 +26,8 @@ assert.match(
 );
 assert.match(
   callSheet,
-  /function saveCallSheet\(\)[\s\S]*?if \(!_csWriteWorkingRecord\(STORAGE_KEYS\.CALL_SHEET, callSheet\)\) return false;[\s\S]*?retireCallSheetRecoveryDraft\(\);/,
-  "a canonical Call Sheet save retires an older recovery draft",
+  /function saveCallSheet\(\{ localOnly = false \} = \{\}\)[\s\S]*?if \(!_csWriteWorkingRecord\(STORAGE_KEYS\.CALL_SHEET, callSheet, \{ localOnly \}\)\) return false;\s*if \(!localOnly\) \{\s*if \(!hasUnsavedCallSheetWrites\(\) && !_csHoldDraftRetirement\) retireCallSheetRecoveryDraft\(\);/,
+  "only a successful authored Call Sheet save retires an older recovery draft",
 );
 assert.doesNotMatch(
   callSheet,
@@ -36,8 +36,8 @@ assert.doesNotMatch(
 );
 assert.match(
   render,
-  /function saveCallSheetSettings\(\)[\s\S]*?if \(!_csWriteWorkingRecord\(STORAGE_KEYS\.CALL_SHEET_SETTINGS, callSheetSettings\)\) return false;[\s\S]*?retireCallSheetRecoveryDraft\(\);/,
-  "a settings-only save cannot leave an old draft eligible to overwrite Index Card state",
+  /function saveCallSheetSettings\(\{ localOnly = false \} = \{\}\)[\s\S]*?if \(!_csWriteWorkingRecord\(STORAGE_KEYS\.CALL_SHEET_SETTINGS, callSheetSettings, \{ localOnly \}\)\) return false;[\s\S]*?if \(!localOnly && !hasUnsavedCallSheetWrites\(\) && !_csHoldDraftRetirement[^\n]*\) \{\s*retireCallSheetRecoveryDraft\(\);/,
+  "a settings edit retires the older Index Card draft while a passive repair leaves it intact",
 );
 
 console.log("draft recovery safety contract: passed");

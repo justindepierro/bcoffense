@@ -25,6 +25,162 @@ async function enableBlockedEditorCaptureForTest(page) {
 test.describe("pending workspace sync ledger", () => {
   test.skip(!E2E_LOCAL, "The device-only ledger regression requires the local app server.");
 
+  test("an early coach save survives a reload without journaling canonical startup work", async ({ page }) => {
+    const teamId = "startup-journal-team";
+    const revision = "b".repeat(64);
+    const motd = "Bring your wristband to Friday practice.";
+    let publishRequests = 0;
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true,
+      user: { teamId, d1UserId: "startup-coach", username: "coach@example.invalid", role: "coach" },
+    } }));
+    await page.route("**/workspace/revision", (route) => {
+      if (route.request().method() === "PUT") {
+        publishRequests += 1;
+        return route.fulfill({ status: 503, json: { error: "Fixture workspace is temporarily unavailable for writes." } });
+      }
+      return route.fulfill({ json: {
+        ok: true,
+        revision,
+        seasonId: null,
+        workspace: {
+          app: "BCOffense",
+          version: 3,
+          playbook: JSON.stringify([{ id: "startup-play", play: "Power", formation: "Trips", type: "Run" }]),
+          teamName: JSON.stringify("Startup team"),
+          motd: JSON.stringify("Previously published notice"),
+        },
+      } });
+    });
+    await page.addInitScript((coachMessage) => {
+      document.addEventListener("DOMContentLoaded", () => {
+        // A real UI action can arrive as soon as the cover is released. Time
+        // the normal Settings save to that boundary without sleeping or
+        // calling the journal API on behalf of the editor.
+        const observer = new MutationObserver(() => {
+          if (!document.body.classList.contains("app-ready")) return;
+          observer.disconnect();
+          if (sessionStorage.getItem("test-startup-coach-edit")) return;
+          sessionStorage.setItem("test-startup-coach-edit", "1");
+          const startup = window.appStartup.getState();
+          const before = storageManager.get(STORAGE_KEYS.MOTD, "");
+          savePortalMotd(coachMessage);
+          window.testStartupCoachEdit = {
+            firstPaintReleased: startup.firstPaintReleased,
+            postStartupStarted: startup.postStartupStarted,
+            before,
+            after: storageManager.get(STORAGE_KEYS.MOTD, ""),
+          };
+        });
+        observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+      }, { once: true });
+    }, motd);
+
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect.poll(() => page.evaluate(() => window.testStartupCoachEdit)).toEqual({
+      firstPaintReleased: true,
+      postStartupStarted: false,
+      before: "Previously published notice",
+      after: motd,
+    });
+    expect(publishRequests).toBe(0);
+
+    const readIntent = () => page.evaluate((team) => storageManager.getPendingWorkspaceSyncLedger(team), teamId);
+    await expect.poll(readIntent).toMatchObject({ teamId, generation: 1, baseRevision: revision, keys: ["motd"] });
+    const intent = await readIntent();
+    expect(intent.intentId).toEqual(expect.any(String));
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+    expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.MOTD, ""))).toBe(motd);
+    expect(await readIntent()).toMatchObject({ intentId: intent.intentId, generation: 1, keys: ["motd"] });
+  });
+
+  test("startup preserves a coach save journaled by another tab during the workspace read", async ({ page }) => {
+    const teamId = "startup-journal-race-team";
+    const baseRevision = "a".repeat(64);
+    const remoteRevision = "b".repeat(64);
+    const motd = "Use the new sideline packet.";
+    const workspaceResponse = Promise.withResolvers();
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true,
+      user: { teamId, d1UserId: "startup-coach", username: "coach@example.invalid", role: "coach" },
+    } }));
+    await page.route("**/workspace/revision", async (route) => {
+      if (route.request().method() !== "GET") {
+        return route.fulfill({ status: 503, json: { error: "Fixture workspace is temporarily unavailable for writes." } });
+      }
+      await workspaceResponse.promise;
+      return route.fulfill({ json: {
+        ok: true,
+        revision: remoteRevision,
+        seasonId: null,
+        workspace: {
+          app: "BCOffense",
+          version: 3,
+          playbook: JSON.stringify([{ id: "older-play", play: "Power", formation: "Trips", type: "Run" }]),
+          motd: JSON.stringify("Use the old sideline packet."),
+        },
+      } });
+    });
+
+    const sibling = await page.context().newPage();
+    try {
+      await sibling.goto("/offline.html");
+      for (const name of ["utils.js", "lz-string.min.js", "workspace-tab-coordinator.js", "workspace-recovery-ledger.js", "storage.js"]) {
+        await sibling.addScriptTag({ url: `/js/${name}` });
+      }
+      await sibling.evaluate(async ({ team, revision }) => {
+        await workspaceTabCoordinator.startWorkspaceTabLease();
+        if (!storageManager.set(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, { workspaceTeamId: team, lastWorkspaceRevision: revision })) {
+          throw new Error("Fixture workspace revision could not be saved.");
+        }
+      }, { team: teamId, revision: baseRevision });
+
+      await page.bringToFront();
+      const startupRead = page.waitForRequest((request) => request.method() === "GET" && new URL(request.url()).pathname === "/workspace/revision");
+      await page.goto("/", { waitUntil: "domcontentloaded" });
+      await startupRead;
+      await page.evaluate(() => {
+        // Observe entry to the actual Web Lock, without changing admission.
+        window.testStartupApplyLocks = 0;
+        const acquire = workspaceSync.withTeamWorkspaceWriteLock;
+        workspaceSync.withTeamWorkspaceWriteLock = (apply) => acquire(() => {
+          window.testStartupApplyLocks += 1;
+          return apply();
+        });
+      });
+      expect(await sibling.evaluate((team) => storageManager.getPendingWorkspaceSyncLedger(team), teamId)).toBeNull();
+
+      const intent = await sibling.evaluate(({ team, revision, message }) => workspaceTabCoordinator.withWorkspaceWriter(async () => {
+        // This is another tab's persisted edit and sync intent. Leave the
+        // starting tab's process-local dirty state and journal cache alone.
+        if (!storageManager.set(STORAGE_KEYS.MOTD, message)) throw new Error("Fixture edit could not be saved.");
+        const now = new Date().toISOString();
+        return storageManager.mutatePendingWorkspaceSyncLedger(team, () => ({
+          v: 1, teamId: team, intentId: "c".repeat(32), baseRevision: revision,
+          generation: 1, keys: [STORAGE_KEYS.MOTD], queuedAt: now, updatedAt: now,
+        }));
+      }), { team: teamId, revision: baseRevision, message: motd });
+
+      workspaceResponse.resolve();
+      await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+      const observed = await page.evaluate(async (team) => ({
+        applyLocks: window.testStartupApplyLocks,
+        motd: storageManager.get(STORAGE_KEYS.MOTD, ""),
+        revision: storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS, {}).lastWorkspaceRevision,
+        journal: await storageManager.getPendingWorkspaceSyncLedger(team),
+      }), teamId);
+      expect(observed.applyLocks).toBeGreaterThan(0);
+      expect(observed.motd).toBe(motd);
+      expect(observed.revision).toBe(baseRevision);
+      expect(observed.journal).toMatchObject({ intentId: intent.intentId, generation: 1, keys: ["motd"] });
+    } finally {
+      workspaceResponse.resolve();
+      await sibling.close();
+    }
+  });
+
   test("blocked editor evidence survives reload, stays actor-scoped, and blocks normal clearing", async ({ page }) => {
     await login(page, { role: "coach", username: "coach", password: "password" });
     const user = { role: "coach", username: "evidence-coach", teamId: "evidence-team" };

@@ -299,7 +299,7 @@ function _isPlayerPlaybookViewer() {
     (currentUser?.role === "coach" && currentUser?.managedCoach === true);
 }
 
-function filterPlays() {
+function filterPlays(options = {}) {
   const selectedPlay = filteredPlays[selectedRowIndex];
   const activeTypes = activeTypeChips;
   const activePersonnel = activePersonnelChips;
@@ -463,7 +463,7 @@ function filterPlays() {
   selectedRowIndex = selectedPlay ? filteredPlays.indexOf(selectedPlay) : -1;
   applyCurrentSort();
   requestRenderPlaybook();
-  savePlaybookState();
+  if (options?.persistViewState !== false) savePlaybookState();
   updateActiveFilterBar();
   const clearBtn = document.getElementById("clearPbSearch");
   if (clearBtn) clearBtn.classList.toggle("hidden", !search);

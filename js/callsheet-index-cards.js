@@ -120,11 +120,11 @@ function _csReconcileIndexCardRefresh(changes) {
     return changed;
   };
   const cards = _csCards();
-  if (cards.map(updateCard).some(Boolean)) saveCallSheetSettings();
+  if (cards.map(updateCard).some(Boolean)) saveCallSheetSettings({ localOnly: true });
   const linkedIds = new Set(cards.map((card) => String(card?.libraryId || "")).filter(Boolean));
   const library = _csIndexCardLibrary();
   if (library.map((item) => linkedIds.has(String(item.id)) && updateCard(item.card)).some(Boolean)) {
-    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, library);
+    _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, library, { localOnly: true });
   }
   if (ambiguous) {
     showToast("Some Index Card calls could not be matched after the Playbook changed. Review those cards.", { type: "warning", persistent: true });
@@ -1248,8 +1248,8 @@ function printCallSheetIndexCards() { openCallSheetIndexCardPrintModal(); }
 // call identities. It deliberately never copies the full Call Sheet or its
 // plays, so loading an item cannot replace a coach's active sheet.
 function _csIndexCardLibrary() {
-  const library = _csFailedWrites.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY)
-    || storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, []);
+  const pending = _csFailedWrites.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY);
+  const library = pending ? safeDeepClone(pending) : storageManager.get(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, []);
   return Array.isArray(library) ? library.filter((item) => item && typeof item === "object" && item.card && typeof item.card === "object") : [];
 }
 function _csNewIndexLibraryId() {

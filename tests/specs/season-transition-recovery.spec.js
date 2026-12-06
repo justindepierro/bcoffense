@@ -1240,29 +1240,25 @@ test.describe("season transition device recovery", () => {
     expect(await page.evaluate(() => storageManager.getPlaybook())).toEqual([]);
   });
 
-  test("first-season edits can queue after first paint but never during a critical restore", async ({ page }) => {
+  test("coach edits queue after first paint and after critical restores finish", async ({ page }) => {
     await page.goto("/offline.html");
     await page.addScriptTag({ url: "/js/startup-orchestrator.js" });
     expect(await page.evaluate(async () => {
-      const canQueue = (reason) => !appStartup.shouldSuppressCloudAutoPush("playbook", reason);
-      const before = canQueue("first-season-play");
-      appStartup.markFirstPaintReleased({ stabilizeMs: 60000 });
-      return { before, after: canQueue("first-season-play"), backfill: canQueue("set"),
-        restoring: await appStartup.runCritical("restore", () => canQueue("first-season-play")) };
-    })).toEqual({ before: false, after: true, backfill: false, restoring: false });
-  });
-
-  test("normal edits can queue after a post-startup storage reload settles", async ({ page }) => {
-    await page.clock.install();
-    await page.goto("/offline.html");
-    await page.addScriptTag({ url: "/js/startup-orchestrator.js" });
-    await page.evaluate(() => appStartup.markFirstPaintReleased());
-    await page.clock.fastForward(5000);
-    expect(await page.evaluate(() => appStartup.shouldSuppressCloudAutoPush("playbook", "set"))).toBe(false);
-    await page.evaluate(() => appStartup.runCritical("storage-reload", () => {}));
-    expect(await page.evaluate(() => appStartup.shouldSuppressCloudAutoPush("playbook", "set"))).toBe(true);
-    await page.clock.fastForward(5000);
-    expect(await page.evaluate(() => appStartup.shouldSuppressCloudAutoPush("playbook", "set"))).toBe(false);
+      const admissions = () => ({
+        firstSeason: !appStartup.shouldSuppressCloudAutoPush("playbook", "first-season-play"),
+        normalSave: !appStartup.shouldSuppressCloudAutoPush("playbook", "set"),
+      });
+      const before = admissions();
+      appStartup.markFirstPaintReleased();
+      const afterPaint = admissions();
+      const restoring = await appStartup.runCritical("storage-reload", admissions);
+      return { before, afterPaint, restoring, afterRestore: admissions() };
+    })).toEqual({
+      before: { firstSeason: false, normalSave: false },
+      afterPaint: { firstSeason: true, normalSave: true },
+      restoring: { firstSeason: false, normalSave: false },
+      afterRestore: { firstSeason: true, normalSave: true },
+    });
   });
 
   for (const completeHandoff of [false, true]) test(completeHandoff

@@ -358,7 +358,7 @@ async function restoreStoredPlaybookSession(storedPlaybook, hydrationContext) {
   if (typeof ensureOpponentIds === "function") {
     const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
     if (ensureOpponentIds(opponents) > 0) {
-      storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, opponents);
+      storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, opponents, { skipCloudAutoPush: true });
     }
   }
   invalidateFilterCache();

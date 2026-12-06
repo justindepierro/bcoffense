@@ -134,8 +134,10 @@ checklist records deployment and live verification separately.
 - [x] Require confirmed writes before Game Plan or Scouting reports success.
   Fault tests cover both Game Plan writes and Scouting chart, archive, restore,
   and import failures. Retrying keeps existing work intact.
-- [ ] Journal coach edits during startup without queuing hydration and migration
-  writes. Test the first edit after unlock and restarting with an edit queued.
+- [x] Journal coach edits as soon as the workspace unlocks. Hydration and local
+  compatibility repairs do not schedule a publish. Browser regressions cover
+  reload with pending work, ordinary and first-season edits around a restore,
+  and a second tab's saved edit arriving during the workspace download.
 - [ ] Put authored records and pending sync intents in one local transaction.
   Move one artifact at a time and verify existing records before switching.
 - [ ] Give unnamed Scripts and Wristbands a local recovery checkpoint with

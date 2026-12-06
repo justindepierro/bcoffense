@@ -1206,7 +1206,7 @@
       renderPlayerScriptLauncher();
     }
     if (typeof filterPlays === "function") {
-      filterPlays();
+      filterPlays({ persistViewState: false });
     } else if (typeof requestRenderPlaybook === "function") {
       requestRenderPlaybook();
     }
