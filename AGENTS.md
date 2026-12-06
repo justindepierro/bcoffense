@@ -1182,8 +1182,13 @@ refactor: Code restructuring, no behavior change
 
 ### Workflow
 
-- Single branch: `main`
-- No PRs, no CI — direct commit and push
+- Work directly on `main` for the normal commit and push workflow.
+- While editing, run `npm run check:quick` for the static checks and Node
+  tests, plus the local browser specs that cover the changed behavior.
+- GitHub Actions runs the full set of checks on pushes to `main` and on PRs.
+  Each job tests an exact commit snapshot, and `verify` requires the quick
+  pass and every browser job to pass. A new run for the same ref cancels the
+  superseded run.
 - After completing and validating a requested change, commit and push to `main` unless the user explicitly asks to keep changes local.
 - After every successful commit and push, run `./scripts/deploy-cloudflare.sh`. This applies to code, documentation, configuration, and agent-instruction commits.
 - Do not report the task complete until the deploy script confirms Cloudflare production points to the current commit.
@@ -1505,7 +1510,7 @@ for `!important` only for utility/override classes (`.wb-hidden`,
    `grep -rhoE "^(async )?function [A-Za-z0-9_]+" js/*.js | sed -E 's/async //; s/function //' | sort | uniq -d`
    → must be empty.
 6. Bump `CACHE_NAME` in `sw.js` AND restamp `?v=N` in `index.html`.
-7. `./ship.sh "message (SW vN)"` and confirm
+7. Commit and push, then run `./ship.sh` and confirm
    `Verified Cloudflare production source: <hash>` matches `HEAD`.
 
 ### Pre-season player-release gate

@@ -3808,11 +3808,11 @@ function checkE2eLocalHarness() {
   const hydrationLauncher = read("tests/run-local-hydration.mjs");
   const server = read("scripts/e2e-local-server.mjs");
 
-  if (pkg.scripts?.["test:e2e:local"] !== "npm --prefix tests run test:local") {
+  if (pkg.scripts?.["test:e2e:local"] !== "npm --prefix tests run test:local --") {
     fail("root package does not expose npm run test:e2e:local");
   }
   ["phone", "ipad", "all"].forEach((target) => {
-    if (pkg.scripts?.[`test:e2e:local:${target}`] !== `npm --prefix tests run test:local:${target}`) {
+    if (pkg.scripts?.[`test:e2e:local:${target}`] !== `npm --prefix tests run test:local:${target} --`) {
       fail(`root package does not expose npm run test:e2e:local:${target}`);
     }
   });

@@ -8,20 +8,83 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  verify:
+  quick:
+    name: Static checks and Node tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: tests/package-lock.json
-      - name: Install browser-test dependencies
-        run: npm --prefix tests ci
-      - name: Install Chromium and WebKit
-        run: npm --prefix tests exec -- playwright install --with-deps chromium webkit
-      - name: Run release quality gate
-        run: npm run release:quality
+      - name: Run quick checks
+        run: ./scripts/run-in-head-snapshot.sh -- npm run check:quick
+
+  chromium:
+    name: Chromium viewport and hydration
+    uses: ./.github/workflows/quality-browser.yml
+    with:
+      suite: chromium
+
+  season:
+    name: Season release
+    uses: ./.github/workflows/quality-browser.yml
+    with:
+      suite: season
+
+  # Separate jobs give verify a result for each partition, even when a runner
+  # never starts one of the jobs.
+  webkit_1:
+    name: WebKit iPad 1/6
+    uses: ./.github/workflows/quality-browser.yml
+    with:
+      suite: webkit
+      partition: 1/6
+  webkit_2:
+    name: WebKit iPad 2/6
+    uses: ./.github/workflows/quality-browser.yml
+    with:
+      suite: webkit
+      partition: 2/6
+  webkit_3:
+    name: WebKit iPad 3/6
+    uses: ./.github/workflows/quality-browser.yml
+    with:
+      suite: webkit
+      partition: 3/6
+  webkit_4:
+    name: WebKit iPad 4/6
+    uses: ./.github/workflows/quality-browser.yml
+    with:
+      suite: webkit
+      partition: 4/6
+  webkit_5:
+    name: WebKit iPad 5/6
+    uses: ./.github/workflows/quality-browser.yml
+    with:
+      suite: webkit
+      partition: 5/6
+  webkit_6:
+    name: WebKit iPad 6/6
+    uses: ./.github/workflows/quality-browser.yml
+    with:
+      suite: webkit
+      partition: 6/6
+
+  verify:
+    needs: [quick, chromium, season, webkit_1, webkit_2, webkit_3, webkit_4, webkit_5, webkit_6]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every check to pass
+        env:
+          CHECK_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$CHECK_RESULTS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$CHECK_RESULTS"

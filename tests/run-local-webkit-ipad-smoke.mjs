@@ -40,11 +40,9 @@ const ARTIFACT_ROOT = process.env.BCOFFENSE_E2E_ARTIFACT_DIR
 const FLAKE_LOG = process.env.BCOFFENSE_FLAKE_LOG || path.join(GATE_ARTIFACT_ROOT, "flakes.log");
 
 // macOS WebKit can lose document state after many unrelated app lifecycles in
-// a single browser process. Run each required spec once in a fresh, owned
-// process instead. Every batch runs with --retries=0, so every assertion runs
-// exactly once. The only second chance is the flake policy below: a failed
-// batch's failing tests (a few at most) are re-run once in isolation; a
-// pass is recorded loudly as a FLAKE, a repeat failure fails the gate.
+// a single browser process. Run each spec or portion of a long spec in a fresh
+// process. Every batch runs with --retries=0. The flake policy re-runs a failed
+// batch's failing tests once in isolation and fails the gate if they fail again.
 const REQUIRED_SPECS = [
   "specs/19-player-presentation-diagram-cache.spec.js",
   "specs/04-responsive.spec.js",
@@ -72,48 +70,62 @@ const REQUIRED_SPECS = [
   "specs/35-pending-workspace-ledger.spec.js",
   "specs/36-callsheet-save-safety.spec.js",
 ];
-const SMOKE_BATCHES = REQUIRED_SPECS.map((spec) => [spec]);
 const IPAD_PROJECT_ARGS = ["--project=ipad-portrait", "--project=ipad-landscape"];
-// With concurrency, the longest spec runs as one fresh process per iPad
-// project so it is not the critical path. Every test still runs exactly once.
-const SPLIT_BY_PROJECT_SPECS = new Set(["specs/36-callsheet-save-safety.spec.js"]);
-// Launch order only (never membership): the presentation-cache regression
-// stays first, then the longest specs start before the short ones so a
-// concurrent run is not bounded by a long batch that begins last.
-const LONGEST_SPECS_FIRST = [
-  "specs/36-callsheet-save-safety.spec.js",
+const PARTITION_COUNT = 6;
+const CALL_SHEET_SPEC = "specs/36-callsheet-save-safety.spec.js";
+const CALL_SHEET_SHARDS = 4;
+const SPLIT_BY_PROJECT_SPECS = [
   "specs/35-pending-workspace-ledger.spec.js",
   "specs/35-playbook-key-player-roster.spec.js",
   "specs/34-formatting-and-callsheet-switch.spec.js",
   "specs/35-playbook-actions-concurrency.spec.js",
 ];
 
-function buildSmokeRuns(concurrency) {
-  const runs = [];
-  SMOKE_BATCHES.forEach((specs, batchIndex) => {
-    const split = concurrency > 1 && specs.every((spec) => SPLIT_BY_PROJECT_SPECS.has(spec));
-    const projectSets = split
-      ? IPAD_PROJECT_ARGS.map((arg) => [arg])
-      : [IPAD_PROJECT_ARGS];
-    for (const projectArgs of projectSets) {
-      runs.push({
-        batchIndex,
-        specs,
-        projectArgs,
-        label: split ? `${projectArgs[0].slice("--project=".length)}` : "",
+function readPartition(args) {
+  if (!args.length) return null;
+  const match = args.length === 1 && /^--partition=(\d+)\/(\d+)$/.exec(args[0]);
+  const index = match && Number(match[1]);
+  if (!match || Number(match[2]) !== PARTITION_COUNT || index < 1 || index > PARTITION_COUNT) {
+    throw new Error(`Expected --partition=1/${PARTITION_COUNT} through --partition=${PARTITION_COUNT}/${PARTITION_COUNT}, or no arguments for the full suite.`);
+  }
+  return index;
+}
+
+function buildSmokeRuns(partition) {
+  // Distribute the four Call Sheet shards and both workspace ledger
+  // orientations to different runners first, then round-robin the other
+  // batches. Every partition uses the same plan as the full local run.
+  const slowSpecs = [CALL_SHEET_SPEC, ...SPLIT_BY_PROJECT_SPECS].filter((spec) => REQUIRED_SPECS.includes(spec));
+  const orderedSpecs = [...slowSpecs, ...REQUIRED_SPECS.filter((spec) => !slowSpecs.includes(spec))];
+  const runs = orderedSpecs.flatMap((spec) => {
+    const batchIndex = REQUIRED_SPECS.indexOf(spec);
+    if (spec === CALL_SHEET_SPEC) {
+      // Both projects participate in a test-level partition. All Call Sheet
+      // tests are independent, so a file-level split would leave one runner
+      // with an entire slow orientation.
+      return Array.from({ length: CALL_SHEET_SHARDS }, (_, index) => {
+        const shard = index + 1;
+        return {
+          batchIndex,
+          spec,
+          projectArgs: IPAD_PROJECT_ARGS,
+          shardArgs: ["--fully-parallel", `--shard=${shard}/${CALL_SHEET_SHARDS}`],
+          label: `shard-${shard}-of-${CALL_SHEET_SHARDS}`,
+        };
       });
     }
+    if (SPLIT_BY_PROJECT_SPECS.includes(spec)) {
+      return IPAD_PROJECT_ARGS.map((project) => ({
+        batchIndex, spec, projectArgs: [project], label: project.slice("--project=".length),
+      }));
+    }
+    return [{ batchIndex, spec, projectArgs: IPAD_PROJECT_ARGS, label: "" }];
   });
-  if (concurrency <= 1) return runs;
-  const rank = (run) => (run.batchIndex === 0
-    ? -1
-    : LONGEST_SPECS_FIRST.includes(run.specs[0])
-      ? LONGEST_SPECS_FIRST.indexOf(run.specs[0])
-      : LONGEST_SPECS_FIRST.length);
-  return runs
-    .map((run, order) => ({ run, order }))
-    .sort((a, b) => rank(a.run) - rank(b.run) || a.order - b.order)
-    .map(({ run }) => run);
+  const selected = partition
+    ? runs.filter((_, index) => index % PARTITION_COUNT === partition - 1)
+    : runs;
+  // Start the presentation-cache regression before any other selected batch.
+  return [...selected.filter((run) => run.batchIndex === 0), ...selected.filter((run) => run.batchIndex !== 0)];
 }
 const WEBKIT_PROCESS_SETTLE_MS = process.env.BCOFFENSE_TEST_ONLY_SETTLE_MS === undefined
   ? 1_000
@@ -149,7 +161,7 @@ function readConcurrency(value) {
   if (!Number.isInteger(concurrency) || concurrency < 1) {
     throw new Error("BCOFFENSE_WEBKIT_CONCURRENCY must be a positive integer.");
   }
-  return Math.min(concurrency, SMOKE_BATCHES.length);
+  return concurrency;
 }
 
 function pipeWithPrefix(stream, target, prefix) {
@@ -166,7 +178,7 @@ function pipeWithPrefix(stream, target, prefix) {
   });
 }
 
-const batchName = (run) => `${run.batchIndex + 1}/${SMOKE_BATCHES.length}${run.label ? ` ${run.label}` : ""}`;
+const batchName = (run) => `${run.batchIndex + 1}/${REQUIRED_SPECS.length}${run.label ? ` ${run.label}` : ""}`;
 const batchArtifactDir = (run) => path.join(
   ARTIFACT_ROOT,
   `batch-${String(run.batchIndex + 1).padStart(2, "0")}${run.label ? `-${run.label}` : ""}`,
@@ -174,7 +186,7 @@ const batchArtifactDir = (run) => path.join(
 
 // One fresh Playwright process on its own port. The JSON report is removed
 // first so a crash can never be mistaken for a previous run's failure list.
-function spawnPlaywright({ port, projectArgs, targets, artifactDir, outputPrefix, pipeOutput }) {
+function spawnPlaywright({ port, projectArgs, shardArgs = [], targets, artifactDir, outputPrefix, pipeOutput }) {
   const baseUrl = `http://127.0.0.1:${port}`;
   const jsonReport = path.join(artifactDir, "results.json");
   rmSync(jsonReport, { force: true });
@@ -186,6 +198,7 @@ function spawnPlaywright({ port, projectArgs, targets, artifactDir, outputPrefix
       ...projectArgs,
       "--workers=1",
       "--retries=0",
+      ...shardArgs,
       ...targets,
     ],
     {
@@ -225,7 +238,8 @@ function runWebKitIpadSmokeBatch(port, run, concurrency) {
   return spawnPlaywright({
     port,
     projectArgs: run.projectArgs,
-    targets: run.specs,
+    shardArgs: run.shardArgs,
+    targets: [run.spec],
     artifactDir: batchArtifactDir(run),
     outputPrefix: `[batch ${name}]`,
     pipeOutput: concurrency > 1,
@@ -289,9 +303,12 @@ process.once("SIGINT", () => forwardSignal("SIGINT"));
 process.once("SIGTERM", () => forwardSignal("SIGTERM"));
 
 try {
+  const partition = readPartition(process.argv.slice(2));
   const requestedPort = readRequestedPort(process.env.BCOFFENSE_E2E_PORT);
-  const concurrency = readConcurrency(process.env.BCOFFENSE_WEBKIT_CONCURRENCY);
-  const runs = buildSmokeRuns(concurrency);
+  const runs = buildSmokeRuns(partition);
+  if (runs.length === 0) throw new Error("The WebKit iPad plan does not contain any batches for this run.");
+  const concurrency = Math.min(readConcurrency(process.env.BCOFFENSE_WEBKIT_CONCURRENCY), runs.length);
+  if (partition) console.log(`[webkit-ipad-smoke] Partition ${partition}/${PARTITION_COUNT}: ${runs.length} batches`);
   let nextRun = 0;
   let failed = false;
   let completedBatches = 0;

@@ -53,23 +53,30 @@ Data authority is deliberately split:
 
 ## Development and verification
 
-There is no build step. Use the local server for auth, service-worker, and
-Playwright checks.
+Run the quick pass against your working tree while editing. It runs the static
+smoke check, strict global audit, and both Node test suites in parallel. It
+requires Node.js 22.13 or newer and has no browser dependencies.
 
 ```sh
-node scripts/cleanup-audit.mjs
-node scripts/smoke-check.js
-npm run test:e2e:local:hydration
-npm run test:e2e:local:phone
-npm run test:e2e:local:all
+npm run check:quick
 ```
 
-Deploy through:
+For a browser change, pass the relevant spec to a local Playwright command.
+Install the test dependencies and browsers once per Playwright version.
+
+```sh
+npm --prefix tests ci
+npm --prefix tests exec -- playwright install chromium webkit
+npm run test:e2e:local -- specs/01-tabs.spec.js
+npm run test:e2e:local:ipad -- specs/28-callsheet-ipad-portrait-controls.spec.js
+```
+
+The deploy script runs the full release gate for the exact commit and verifies
+the production deployment.
 
 ```sh
 git switch main
 git pull --ff-only origin main
-npm run release:quality
 ./scripts/deploy-cloudflare.sh
 ```
 

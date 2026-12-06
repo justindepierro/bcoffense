@@ -177,6 +177,13 @@ try {
   const auditCwd = /^AUDIT_CWD=(.+)$/m.exec(out.stdout)?.[1];
   assert(auditCwd && auditCwd !== repo && auditCwd.includes("bcoffense-gate-"), "the gate's checks ran inside the snapshot, not the working tree");
   assert(!existsSync(auditCwd), "the gate's snapshot is removed on failure");
+
+  const editLauncher = 'printf "# edited while running\n" > "$REPO_MAIN/scripts/run-in-head-snapshot.sh"; exit 13';
+  out = snapshot(["--", "bash", "-c", editLauncher]);
+  assert.equal(out.status, 13, "editing the launcher itself must preserve an in-flight check's exit status");
+  assert.match(out.stdout, /FAIL \(exit 13\) for commit .* \(\d+s\)/);
+  assert.match(readFileSync(join(repo, ".gate-artifacts/gate-runs.log"), "utf8"),
+    new RegExp(`commit=${second} exit=13 elapsed=\\d+s`), "editing the launcher cannot interrupt result logging");
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }
@@ -220,14 +227,15 @@ const args = process.argv.slice(3);
 const targets = args.filter((arg) => arg.startsWith("specs/"));
 const projects = args.filter((arg) => arg.startsWith("--project=")).map((arg) => arg.slice(10));
 const rerun = targets.some((target) => /:\\d+$/.test(target));
+const shard = args.find((arg) => arg.startsWith("--shard="));
 appendFileSync(process.env.FAKE_INVOCATIONS, JSON.stringify({ args, rerun, port: process.env.BCOFFENSE_E2E_PORT }) + "\\n");
 const mode = process.env.FAKE_MODE;
-const failSpec = "19-player-presentation-diagram-cache";
+const failSpec = mode === "shard-flake" ? "36-callsheet-save-safety" : "19-player-presentation-diagram-cache";
 const tests = [];
 for (const target of targets) {
   const file = target.replace(/^specs\\//, "").replace(/:\\d+$/, "");
   for (const project of projects) {
-    const bad = target.includes(failSpec) && project === "ipad-landscape";
+    const bad = target.includes(failSpec) && project === "ipad-landscape" && (!shard || shard === "--shard=2/4");
     const failing = bad && (!rerun ? mode !== "pass" : mode === "persistent");
     const count = mode === "many" && bad && !rerun ? 4 : 1;
     for (let n = 0; n < count; n += 1) {
@@ -249,10 +257,11 @@ if (mode !== "crash" || !targets.some((target) => target.includes(failSpec))) {
 }
 process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((target) => target.includes(failSpec))) ? 1 : 0);
 `);
-  const launch = (mode) => {
-    const dir = join(flakeDir, mode);
+  let invocation = 0;
+  const launch = (mode, ...args) => {
+    const dir = join(flakeDir, `${mode}-${invocation++}`);
     mkdirSync(dir, { recursive: true });
-    const out = spawnSync(process.execPath, ["tests/run-local-webkit-ipad-smoke.mjs"], {
+    const out = spawnSync(process.execPath, ["tests/run-local-webkit-ipad-smoke.mjs", ...args], {
       cwd: root,
       encoding: "utf8",
       timeout: 120_000,
@@ -277,10 +286,36 @@ process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((
 
   let launched = launch("pass");
   assert.equal(launched.out.status, 0, launched.all);
-  assert.equal(launched.invocations.length, 26, "a clean run runs every batch exactly once");
+  assert.equal(launched.invocations.length, 32, "a clean run runs every batch exactly once");
   assert.equal(launched.invocations.filter((call) => call.rerun).length, 0);
   assert.equal(launched.flakeLog.length, 0, "a clean run records no flakes");
   assert(launched.invocations.every((call) => call.args.includes("--retries=0") && call.args.includes("--workers=1")), "batches still run with --retries=0 and one worker");
+
+  const fullRun = launched.invocations;
+  const partitions = Array.from({ length: 6 }, (_, index) => launch("pass", `--partition=${index + 1}/6`));
+  for (const partition of partitions) assert.equal(partition.out.status, 0, partition.all);
+  const callKey = ({ args }) => args.join(" ");
+  const combined = partitions.flatMap((partition) => partition.invocations.map(callKey)).sort();
+  assert.deepEqual(combined, fullRun.map(callKey).sort(), "the six CI partitions cover the complete local plan exactly once");
+  assert.equal(new Set(combined).size, combined.length, "no batch is duplicated between or within partitions");
+  const acrossProjects = ["--project=ipad-portrait", "--project=ipad-landscape"];
+  const heavyBatchFiles = ["specs/36-callsheet-save-safety.spec.js", "specs/35-pending-workspace-ledger.spec.js"];
+  for (const partition of partitions) {
+    const heavyBatches = partition.invocations.filter(({ args }) => heavyBatchFiles.some((file) => args.includes(file)));
+    assert.equal(heavyBatches.length, 1, "each runner receives one Call Sheet or workspace ledger batch");
+  }
+  const callSheetShards = fullRun.filter(({ args }) => args.includes(heavyBatchFiles[0]));
+  assert.deepEqual(callSheetShards.map(({ args }) => args.find((arg) => arg.startsWith("--shard="))).sort(), [
+    "--shard=1/4", "--shard=2/4", "--shard=3/4", "--shard=4/4",
+  ]);
+  assert(callSheetShards.every(({ args }) => args.includes("--fully-parallel") && acrossProjects.every((project) => args.includes(project))),
+    "Call Sheet shards partition tests across both iPad projects");
+
+  for (const args of [["--partition=0/6"], ["--partition=7/6"], ["--partition=1/5"], ["--partition=1/6", "--partition=2/6"], ["--grep=anything"]]) {
+    const invalid = launch("pass", ...args);
+    assert.notEqual(invalid.out.status, 0, `invalid arguments (${args}) fail`);
+    assert.equal(invalid.invocations.length, 0, "invalid arguments fail before opening a browser");
+  }
 
   launched = launch("flake");
   assert.equal(launched.out.status, 0, "a failure that passes in isolation does not fail the gate: " + launched.all);
@@ -288,8 +323,8 @@ process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((
   assert.equal(reruns.length, 1, "exactly one isolated rerun happens");
   assert.deepEqual(reruns[0].args.filter((arg) => arg !== "test"), ["--project=ipad-landscape", "--workers=1", "--retries=0", "specs/19-player-presentation-diagram-cache.spec.js:42"],
     "the rerun is only the failing test, in one project, with one worker and no retries");
-  assert.equal(launched.invocations.length, 27, "every batch still ran once, plus the single rerun");
-  assert.equal(new Set(launched.invocations.map((call) => call.port)).size, 27, "the rerun gets a fresh server port");
+  assert.equal(launched.invocations.length, 33, "every batch still ran once, plus the single rerun");
+  assert.equal(new Set(launched.invocations.map((call) => call.port)).size, 33, "the rerun gets a fresh server port");
   assert.match(launched.out.stderr, /FLAKE: 19-player-presentation-diagram-cache\.spec\.js › Group › keeps the thing working 0 \[ipad-landscape\]/, "a loud FLAKE record names spec, test and project");
   assert.match(launched.out.stderr, /first failure: Test timeout of 45000ms exceeded under load/, "the FLAKE record carries the first-failure message");
   assert.match(launched.out.stderr, /FLAKE SUMMARY: 1 test\(s\)/);
@@ -298,7 +333,14 @@ process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((
     [launched.flakeLog[0].spec, launched.flakeLog[0].title, launched.flakeLog[0].project, launched.flakeLog[0].firstFailure],
     ["19-player-presentation-diagram-cache.spec.js", "Group › keeps the thing working 0", "ipad-landscape", "Test timeout of 45000ms exceeded under load"],
   );
-  assert.match(launched.out.stdout, /26\/26 batches completed/);
+  assert.match(launched.out.stdout, /32\/32 batches completed/);
+
+  launched = launch("shard-flake", "--partition=2/6");
+  assert.equal(launched.out.status, 0, launched.all);
+  const shardReruns = launched.invocations.filter((call) => call.rerun);
+  assert.equal(shardReruns.length, 1, "a sharded failure gets one fresh rerun");
+  assert.deepEqual(shardReruns[0].args, ["--project=ipad-landscape", "--workers=1", "--retries=0", "specs/36-callsheet-save-safety.spec.js:42"],
+    "the isolated rerun targets the exact failure without inheriting shard arguments");
 
   launched = launch("persistent");
   assert.notEqual(launched.out.status, 0, "a test that fails again in isolation fails the gate");

@@ -18,6 +18,7 @@
 # status is returned unchanged; any setup problem is a non-zero exit (fail
 # closed).
 set -euo pipefail
+started_at=$SECONDS
 
 if [[ "${1:-}" != "--" || $# -lt 2 ]]; then
   printf 'usage: %s -- <command> [args...]\n' "${0##*/}" >&2
@@ -87,30 +88,41 @@ export BCOFFENSE_GATE_COMMIT="$commit"
 export BCOFFENSE_GATE_ARTIFACT_ROOT="$artifact_root"
 export BCOFFENSE_FLAKE_LOG="$flake_log"
 
-set +e
-( cd "$snapshot" && exec "$@" ) &
-child_pid=$!
-wait "$child_pid"
-status=$?
-set -e
-child_pid=""
-
-head_after="$(git rev-parse HEAD 2>/dev/null || true)"
-if [[ "$commit" != "$head_after" ]]; then
-  printf '[gate-snapshot] note: HEAD moved to %s during the run; this result is for %s only.\n' "${head_after:-unknown}" "$commit" >&2
-fi
-
-if [[ -f "$flake_log" ]]; then
-  new_flakes="$(tail -n +"$((flakes_before + 1))" "$flake_log" || true)"
-  if [[ -n "$new_flakes" ]]; then
-    {
-      printf '\n######## FLAKES RECORDED DURING THIS GATE RUN (%s) ########\n' "$flake_log"
-      printf '%s\n' "$new_flakes"
-      printf '######## the gate passed only because each failing test passed in isolation ########\n\n'
-    } >&2
+# Bash parses this function before starting the child, so edits to the
+# launcher itself during the wait cannot interrupt logging the result.
+run_snapshot() {
+  local status
+  ( cd "$snapshot" && exec "$@" ) &
+  child_pid=$!
+  if wait "$child_pid"; then
+    status=0
+  else
+    status=$?
   fi
-fi
+  child_pid=""
 
-printf '%s commit=%s exit=%s command=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$commit" "$status" "$*" >> "$artifact_root/gate-runs.log"
-printf '[gate-snapshot] %s for commit %s\n' "$([[ $status -eq 0 ]] && echo PASS || echo "FAIL (exit $status)")" "$commit"
-exit "$status"
+  local head_after
+  head_after="$(git rev-parse HEAD 2>/dev/null || true)"
+  if [[ "$commit" != "$head_after" ]]; then
+    printf '[gate-snapshot] note: HEAD moved to %s during the run; this result is for %s only.\n' "${head_after:-unknown}" "$commit" >&2
+  fi
+
+  if [[ -f "$flake_log" ]]; then
+    local new_flakes
+    new_flakes="$(tail -n +"$((flakes_before + 1))" "$flake_log" || true)"
+    if [[ -n "$new_flakes" ]]; then
+      {
+        printf '\n######## FLAKES RECORDED DURING THIS GATE RUN (%s) ########\n' "$flake_log"
+        printf '%s\n' "$new_flakes"
+        printf '######## the gate passed only because each failing test passed in isolation ########\n\n'
+      } >&2
+    fi
+  fi
+
+  local elapsed=$(( SECONDS - started_at ))
+  printf '%s commit=%s exit=%s elapsed=%ss command=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$commit" "$status" "$elapsed" "$*" >> "$artifact_root/gate-runs.log"
+  printf '[gate-snapshot] %s for commit %s (%ss)\n' "$([[ $status -eq 0 ]] && echo PASS || echo "FAIL (exit $status)")" "$commit" "$elapsed"
+  exit "$status"
+}
+
+run_snapshot "$@"

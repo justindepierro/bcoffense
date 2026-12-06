@@ -21,9 +21,9 @@ npm run audit:globals
 # SQLite only), so they run concurrently. The runner fails if any test fails
 # or if the number run differs from the number listed.
 node scripts/run-parallel.mjs --label=release-contracts --list=scripts/release-contract-tests.json
-# The suites have independent servers and artifacts. On GitHub Actions, run
-# one browser suite at a time so the tablet matrix and season spec can finish
-# within their time limits. WebKit still runs up to two independent batches.
+# The suites have independent servers and artifacts. Manual deployment jobs
+# that use the full gate on one GitHub runner serialize the browser suites to
+# limit resource contention. WebKit still runs two independent batches there.
 release_browser_concurrency=2
 quality_browser_concurrency=3
 webkit_concurrency=4

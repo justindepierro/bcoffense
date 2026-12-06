@@ -7,14 +7,14 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const source = (path) => readFile(new URL(path, `file://${root}/`), "utf8");
-const [workflow, deployScript, qualityGate, preflight, authRunbook, packageJson, qualityWorkflow] = await Promise.all([
+const [workflow, deployScript, qualityGate, preflight, authRunbook, packageJson, browserQualityWorkflow] = await Promise.all([
   source(".github/workflows/deploy-production.yml"),
   source("scripts/deploy-cloudflare.sh"),
   source("scripts/release-quality-gate.sh"),
   source("scripts/cloudflare-preflight.sh"),
   source("CLOUDFLARE_AUTH.md"),
   source("package.json"),
-  source(".github/workflows/quality.yml"),
+  source(".github/workflows/quality-browser.yml"),
 ]);
 const packageScripts = JSON.parse(packageJson).scripts || {};
 
@@ -72,8 +72,8 @@ assert.match(tabletCommand, /--roles=admin,coach,player/, "the required tablet m
 assert.match(tabletCommand, /--ipad-viewports/, "the required tablet matrix uses the named iPad viewport set");
 assert.doesNotMatch(tabletCommand, /--warn-only/, "tablet failures remain release-blocking instead of advisory");
 assert.match(qualityCommand, /npm run test:tablet/, "the full quality command includes the required tablet matrix");
-assert.match(qualityWorkflow, /npm --prefix tests exec -- playwright install --with-deps chromium/, "the PR/main quality workflow installs Chromium for the required tablet matrix");
-assert.match(qualityWorkflow, /run:\s+npm run release:quality/, "the PR/main quality workflow reaches the canonical tablet release gate");
+assert.match(browserQualityWorkflow, /chromium\) browsers=\(chromium\)/, "the PR/main quality workflow installs Chromium for the required tablet matrix");
+assert.match(browserQualityWorkflow, /run-in-head-snapshot\.sh -- npm run test:tablet -- --port=0/, "the PR/main quality workflow runs the required tablet matrix against an exact commit snapshot");
 assert.match(preflight, /--command "SELECT name FROM \$\{MIGRATIONS_TABLE\} ORDER BY id;"/, "the D1 preflight reads the migration ledger without applying migrations");
 assert.match(authRunbook, /AUTH_SESSION_SECRET\nAUTH_PRIMARY_TEAM_ID/, "the runbook lists every Pages secret the guarded deploy script requires");
 
