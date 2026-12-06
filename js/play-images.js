@@ -2173,19 +2173,66 @@
     return "Missing";
   }
 
-  async function buildPlayerMediaPublishReport() {
+  async function readPlayerReleaseForReadiness(expectedRevision = "") {
+    const origin = window.workspaceScope?.origin;
+    const response = await fetch("/media/player-readiness", {
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: origin ? {
+        "X-BC-Readiness-Team": encodeURIComponent(origin.teamId),
+        "X-BC-Readiness-Season": encodeURIComponent(origin.seasonId),
+      } : {},
+    });
+    const data = await response.json();
+    if (!response.ok || !data?.ok) {
+      throw new Error(data?.error || "The current player release could not be checked.");
+    }
+    if (typeof data.revision !== "string" || !data.revision ||
+        !Array.isArray(data.scripts) || !Array.isArray(data.signals) ||
+        !Array.isArray(data.mediaIds) || data.mediaIds.some((id) => typeof id !== "string") ||
+        !data.quizSourceSettings || typeof data.quizSourceSettings !== "object" ||
+        Array.isArray(data.quizSourceSettings)) {
+      throw new Error("The current player release readiness response is invalid.");
+    }
+    const user = window.getCurrentAuthUser?.();
+    if (user?.teamId && user.teamId !== data.teamId) {
+      throw new Error("The player release belongs to a different team.");
+    }
+    if (origin && (origin.teamId !== data.teamId || origin.seasonId !== data.seasonId)) {
+      throw new Error("The player release belongs to a different team or season.");
+    }
+    if (expectedRevision && data.revision !== expectedRevision) {
+      throw new Error("The player release changed while readiness was being checked.");
+    }
+    return data;
+  }
+
+  async function buildPlayerMediaPublishReport(options = {}) {
+    const releaseScope = Array.isArray(options.publishedScripts);
     const allKeys = await loadKeys();
-    if (window.playClips && typeof window.playClips.loadIndex === "function") {
+    if (!releaseScope && window.playClips && typeof window.playClips.loadIndex === "function") {
       try { await window.playClips.loadIndex(); } catch (_err) { /* keep report best-effort */ }
     }
-    const publishedScripts = typeof getPlayerPublishedScripts === "function"
-      ? getPlayerPublishedScripts()
-      : [];
+    const publishedScripts = options.publishedScripts ||
+      (typeof getPlayerPublishedScripts === "function" ? getPlayerPublishedScripts() : []);
     const publishedPlayEntries = publishedScripts.flatMap((savedScript) =>
       (Array.isArray(savedScript?.plays) ? savedScript.plays : [])
         .filter((play) => play && !play.isSeparator)
         .map((play) => ({ play, script: savedScript })),
     );
+    let releasedClipSigs = null;
+    if (releaseScope && publishedPlayEntries.length) {
+      const response = await fetch("/clips/sigs?readiness=1", {
+        credentials: "same-origin", cache: "no-store",
+        headers: { "X-BC-Readiness-Team": encodeURIComponent(options.teamId || "") },
+      });
+      const data = await response.json();
+      if (!response.ok || !data?.ok || !Array.isArray(data.sigs) ||
+          data.sigs.some((sig) => typeof sig !== "string") || data.teamId !== options.teamId) {
+        throw new Error(data?.error || "The player clip index could not be checked.");
+      }
+      releasedClipSigs = new Set(data.sigs);
+    }
     const latestScriptAt = publishedScripts.reduce((max, savedScript) => {
       const ts = Math.max(
         _publishMediaTimestamp(savedScript.playerPublishedAt),
@@ -2205,18 +2252,24 @@
       : {};
     const rows = publishedPlayEntries.map(({ play, script }, index) => {
       const localSig = storedDisplaySignatureForPlay(play);
-      const identityKey = _remoteIdentityKey(play);
+      const identityKey = releaseScope ? _normalizeSig(play.mediaId) : _remoteIdentityKey(play);
       const remoteStatus = identityKey ? remoteManifestMap[identityKey] : null;
       const remotePublished = Boolean(remoteStatus?.published);
       const remoteAvailable = remoteStatus?.available !== false;
-      const hasClip = Boolean(
-        window.playClips &&
-        typeof window.playClips.hasForPlay === "function" &&
-        window.playClips.hasForPlay(play)
-      );
+      const hasClip = releaseScope
+        ? releasedClipSigs.has(identityKey)
+        : Boolean(window.playClips &&
+          typeof window.playClips.hasForPlay === "function" &&
+          window.playClips.hasForPlay(play));
       let diagramStatusName = "missing";
       let detail = "No local player-safe diagram found on this device.";
-      if (localSig && !identityKey) {
+      if (releaseScope && (!identityKey || _remoteIdentityKey(play) !== identityKey)) {
+        diagramStatusName = "failed";
+        detail = "This device's playbook does not match the released play. Refresh before checking its media.";
+      } else if (releaseScope && (!remoteStatus || ["error", "offline", "unauthorized"].includes(remoteStatus.status))) {
+        diagramStatusName = "failed";
+        detail = "The published diagram could not be checked. Try again when online.";
+      } else if (localSig && !identityKey) {
         diagramStatusName = "failed";
         detail = "Diagram exists locally, but this play does not have a stable cloud media key.";
       } else if (remotePublished && !remoteAvailable) {
@@ -2225,7 +2278,7 @@
       } else if (remotePublished) {
         diagramStatusName = "ready";
         detail = "Diagram is published for player devices.";
-      } else if (localSig && !lastDiagramPublishAt) {
+      } else if (localSig && (releaseScope || !lastDiagramPublishAt)) {
         diagramStatusName = "unpublished";
         detail = "Diagram is local and ready to publish.";
       } else if (localSig && latestScriptAt > lastDiagramPublishAt + 500) {
@@ -2235,7 +2288,11 @@
         diagramStatusName = "ready";
         detail = "Diagram publish is current for the player-visible scripts.";
       }
-      if (localSig && identityKey && ["unpublished", "stale", "failed"].includes(diagramStatusName)) {
+      const releaseCanPublish = !releaseScope ||
+        (_remoteIdentityKey(play) === identityKey &&
+          (diagramStatusName !== "failed" || (remotePublished && !remoteAvailable)));
+      if (localSig && identityKey && releaseCanPublish &&
+          ["unpublished", "stale", "failed"].includes(diagramStatusName)) {
         publishableKeys.add(localSig);
       }
       return {
@@ -2265,6 +2322,12 @@
       clipReady: 0,
       clipMissing: 0,
     });
+    if (releaseScope && options.revision) {
+      const currentRelease = await readPlayerReleaseForReadiness(options.revision);
+      if (currentRelease.teamId !== options.teamId) {
+        throw new Error("The team session changed while readiness was being checked.");
+      }
+    }
     const playerKeys = _playListDiagramKeys(rows.map((row) => row.play), allKeys);
     return {
       publishedScripts,
@@ -3459,6 +3522,7 @@
     loadKeys,
     isKeyCacheReady,
     buildSyncPlan,
+    readPlayerReleaseForReadiness,
     buildPlayerMediaPublishReport,
     prefetchAll,
     prefetchForPlays,
@@ -3730,9 +3794,16 @@
     const body = document.getElementById("publishMediaBody");
     if (!body) return null;
     body.innerHTML = `<div class="pb-health-empty">Checking player-visible media...</div>`;
-    const report = await buildPlayerMediaPublishReport();
-    body.innerHTML = renderPlayerMediaPublishReport(report);
-    return report;
+    try {
+      const release = await readPlayerReleaseForReadiness();
+      const report = await buildPlayerMediaPublishReport({ publishedScripts: release.scripts, teamId: release.teamId, revision: release.revision });
+      body.innerHTML = renderPlayerMediaPublishReport(report);
+      return report;
+    } catch (error) {
+      console.warn("Player media readiness could not be checked:", error);
+      body.innerHTML = `<div class="pb-health-empty">Media readiness could not be checked: ${escapeHtml(error?.message || "Unknown error")}</div>`;
+      return null;
+    }
   }
 
   window.openPublishMediaModal = async function () {
@@ -3759,14 +3830,7 @@
         </div>
       </div>`;
     _piOpenOverlayLayer(overlay);
-    try {
-      await _renderPublishMediaModalBody();
-    } catch (err) {
-      const body = document.getElementById("publishMediaBody");
-      if (body) {
-        body.innerHTML = `<div class="pb-health-empty">Media readiness could not be checked: ${escapeHtml(err?.message || "Unknown error")}</div>`;
-      }
-    }
+    await _renderPublishMediaModalBody();
   };
 
   window.closePublishMedia = function () {
@@ -3780,7 +3844,15 @@
       }
       return;
     }
-    const report = await buildPlayerMediaPublishReport();
+    let report;
+    try {
+      const release = await readPlayerReleaseForReadiness();
+      report = await buildPlayerMediaPublishReport({ publishedScripts: release.scripts, teamId: release.teamId, revision: release.revision });
+    } catch (error) {
+      console.warn("Player media readiness could not be checked:", error);
+      showToast(error?.message || "Player media readiness could not be checked.", { type: "error", duration: 7000 });
+      return;
+    }
     if (!report.publishedScripts.length) {
       if (typeof showModal === "function") {
         showModal("No practice scripts are currently visible to players. Publish a script first, then publish media.", { title: "Nothing To Publish", icon: "ℹ️" });
@@ -3789,11 +3861,13 @@
       return;
     }
     if (!report.publishableKeys.length) {
-      const message = report.counts.missing
+      const message = report.counts.failed
+        ? "Some player media checks need attention. Review the report before publishing."
+        : report.counts.missing
         ? `${report.counts.missing} player-visible play${report.counts.missing === 1 ? "" : "s"} still need diagrams attached on this device. Nothing can be uploaded until those diagrams exist locally.`
         : "No stale or unpublished local diagrams were found for player-visible scripts.";
       if (typeof showToast === "function") {
-        showToast(message, { type: report.counts.missing ? "warning" : "success", duration: 4500 });
+        showToast(message, { type: report.counts.failed || report.counts.missing ? "warning" : "success", duration: 4500 });
       }
       await _renderPublishMediaModalBody();
       return;

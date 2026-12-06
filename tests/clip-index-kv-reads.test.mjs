@@ -79,10 +79,10 @@ assert(calls.get === 0, "does not perform per-manifest KV reads for current entr
 const coach = (await createSessionCookie({ username: "coach", role: "coach" }, env)).split(";")[0];
 const otherCoach = (await createSessionCookie({ username: "admin", role: "admin" }, env)).split(";")[0];
 const player = (await createSessionCookie({ username: "player", role: "player" }, env)).split(";")[0];
-async function request(cookie, headers = {}, bindings = env) {
+async function request(cookie, headers = {}, bindings = env, query = "") {
   return onRequestGet({
     env: bindings,
-    request: new Request("https://bcoffense.test/clips/sigs", {
+    request: new Request(`https://bcoffense.test/clips/sigs${query}`, {
       headers: { ...(cookie ? { Cookie: cookie } : {}), ...headers },
     }),
   });
@@ -130,6 +130,12 @@ assert(legacy.status === 200 && !("context" in legacyBody) && legacyBody.sigs.in
 const noDatabase = await request(coach, {}, { ...env, DB: null });
 assert(noDatabase.status === 503, "ordinary staff index fails closed rather than exposing legacy clips without season authority");
 const noStore = { ...env, SYNC_KV: null };
+const readinessHeaders = { "X-BC-Readiness-Team": encodeURIComponent(teamId) };
+const readiness = await request(coach, readinessHeaders, env, "?readiness=1");
+assert(readiness.status === 200 && (await readiness.json()).teamId === teamId, "readiness index identifies its authenticated team");
+assert((await request(coach, { "X-BC-Readiness-Team": "other" }, env, "?readiness=1")).status === 409, "readiness rejects a switched team");
+assert((await request(player, readinessHeaders, env, "?readiness=1")).status !== 200, "readiness requires staff access");
+assert((await request(coach, readinessHeaders, noStore, "?readiness=1")).status === 503, "readiness fails closed when storage is unavailable");
 assert((await request(coach, scoped, noStore)).status === 503, "scoped index fails closed when storage is unavailable");
 const oldEmpty = await request(coach, {}, noStore);
 assert(oldEmpty.status === 200 && (await oldEmpty.json()).sigs.length === 0, "ordinary index retains its existing unavailable-store behavior");

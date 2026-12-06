@@ -110,16 +110,6 @@
     return _miArray(raw);
   }
 
-  function _miGetPublishedScripts(savedScripts) {
-    if (typeof getPlayerPublishedScripts === "function") return getPlayerPublishedScripts();
-    return _miArray(savedScripts).filter((scriptRecord) =>
-      scriptRecord?.playerVisible === true ||
-      scriptRecord?.playerVisible === "true" ||
-      scriptRecord?.playerVisible === 1 ||
-      scriptRecord?.playerVisible === "1"
-    );
-  }
-
   function _miCurrentPlaybook() {
     return typeof plays !== "undefined" && Array.isArray(plays) ? plays : [];
   }
@@ -452,9 +442,8 @@
     }
   }
 
-  function _miLoadSignalRecords() {
-    const raw = _miStorageGet(STORAGE_KEYS.SIGNALS, []);
-    return _miArray(raw)
+  function _miLoadSignalRecords(records) {
+    return _miArray(records)
       .filter((record) => record && typeof record === "object")
       .map((record) => ({
         id: String(record.id || ""),
@@ -534,14 +523,27 @@
 
   async function buildMediaInventoryReport() {
     const savedScripts = _miGetSavedScripts();
-    const publishedScripts = _miGetPublishedScripts(savedScripts);
+    let playerRelease = null;
+    let readinessError = "";
+    try {
+      playerRelease = await window.playImages.readPlayerReleaseForReadiness();
+    } catch (error) {
+      console.warn("Player release readiness could not be checked:", error);
+      readinessError = error?.message || "The player release could not be checked.";
+    }
+    const publishedScripts = playerRelease?.scripts || [];
     const knownPlays = _miCollectKnownPlays(savedScripts, publishedScripts);
     const playerPlays = _miCollectPlayerPlays(publishedScripts);
+    let mediaReadinessError = "";
     const [diagramInventory, publishReport, cloudMedia, scheduledHealth, tutorialInventory, outboxHealth] = await Promise.all([
       _miBuildDiagramInventory(knownPlays),
-      window.playImages && typeof window.playImages.buildPlayerMediaPublishReport === "function"
-        ? window.playImages.buildPlayerMediaPublishReport()
-        : Promise.resolve({ publishedScripts, rows: [], counts: {} }),
+      playerRelease
+        ? window.playImages.buildPlayerMediaPublishReport({ publishedScripts, teamId: playerRelease.teamId, revision: playerRelease.revision }).catch((error) => {
+          console.warn("Player media readiness could not be checked:", error);
+          mediaReadinessError = error?.message || "Player media readiness could not be checked.";
+          return null;
+        })
+        : Promise.resolve(null),
       _miFetchCloudMediaInventory(),
       _miFetchScheduledMediaHealth(),
       _miFetchTutorialInventory(),
@@ -554,7 +556,7 @@
       : cloudMedia;
     const reconciliation = _miBuildMediaReconciliation(playerPlays, diagramInventory, cloudDiagrams);
     const legacyRecovery = _miBuildLegacyRecoveryCandidates(knownPlays, cloudDiagrams);
-    const signalRecords = _miLoadSignalRecords();
+    const signalRecords = _miLoadSignalRecords(playerRelease?.signals);
     const clipInventory = await _miBuildClipInventory(playerPlays, signalRecords);
     const quizInventory = _miBuildQuizInventory(
       savedScripts,
@@ -564,6 +566,9 @@
     );
     return {
       generatedAt: new Date().toISOString(),
+      readinessError,
+      mediaReadinessError,
+      releasedMediaIds: playerRelease?.mediaIds || null,
       playbookPlayCount: _miCurrentPlaybook().filter(_miIsPlayable).length,
       knownPlayCount: knownPlays.length,
       knownPlays,
@@ -622,6 +627,9 @@
   function _miRenderTutorialPointers(report, tutorials) {
     const pointers = _miArray(tutorials.pointers);
     if (!pointers.length) return "";
+    const releasedIds = Array.isArray(report.releasedMediaIds)
+      ? new Set(report.releasedMediaIds)
+      : null;
     const localPlays = [
       ..._miCurrentPlaybook(),
       ..._miArray(report.savedScripts).flatMap((record) => _miArray(record?.plays)),
@@ -636,12 +644,13 @@
       return `<div class="pb-publish-media-row"><div>
         <strong>${_miEscape(pointer.label || "Untitled tutorial")}</strong>
         <span>${_miEscape(playLabel ? `On this device: ${playLabel}` : "Not found in this device's playbook or saved scripts")}</span>
+        <span>${_miEscape(!releasedIds ? "Player release check unavailable" : releasedIds.has(pointer.mediaId) ? "Included in the checked player release" : "Not in the checked player release")}</span>
         <small>${_miEscape(`Media ID: ${pointer.mediaId} · Video ID: ${pointer.uid} · Status: ${pointer.status}`)}</small>
       </div></div>`;
     }).join("");
     return `<details>
       <summary>Review tutorial pointers (${pointers.length}${tutorials.pointersComplete ? "" : "+"})</summary>
-      <div class="pb-health-guidance">This list is read-only. Local matches do not cover other devices, releases, or seasons and do not establish whether a tutorial is safe to remove. ${tutorials.pointersComplete ? "" : "Only the first 1,000 pointers are shown."}</div>
+      <div class="pb-health-guidance">This list is read-only. The player release is a snapshot; local and release matches do not cover offline devices, archived releases, or other seasons and do not establish whether a tutorial is safe to remove. ${tutorials.pointersComplete ? "" : "Only the first 1,000 pointers are shown."}</div>
       ${rows}
     </details>`;
   }
@@ -659,6 +668,8 @@
   }
 
   function renderMediaInventoryReport(report) {
+    const readinessAvailable = !report.readinessError;
+    const mediaReadinessAvailable = readinessAvailable && !report.mediaReadinessError;
     const publishCounts = report.publishReport?.counts || {};
     const totalPlayerRows = _miArray(report.publishReport?.rows).length;
     const mediaReadyPct = totalPlayerRows
@@ -713,7 +724,7 @@
       <div class="pb-health-summary pb-publish-media-summary">
         <div class="pb-health-score ${scoreClass}">
           <strong>${totalPlayerRows ? `${mediaReadyPct}%` : "—"}</strong>
-          <span>${totalPlayerRows ? "Player media ready" : "No player-visible scripts"}</span>
+          <span>${!mediaReadinessAvailable ? "Player readiness unavailable" : totalPlayerRows ? "Player media ready" : "No player-visible scripts"}</span>
         </div>
         ${_miRenderCard(report.diagrams.count, "Local diagrams")}
         ${_miRenderCard(_miFormatBytes(report.diagrams.totalBytes), "Diagram storage")}
@@ -723,8 +734,8 @@
         ${_miRenderCard(cloud.available && diagramIntegrity.available ? (diagramIntegrity.pointerCount || 0) : "—", "Current D1 pointers")}
         ${_miRenderCard(cloud.available ? (cloudClips.clipCount || 0) : report.clips.clipCount, "Cloud clips")}
         ${_miRenderCard(_miFormatBytes(report.clips.totalBytes), "Clip manifests")}
-        ${_miRenderCard(report.quiz.publishedScriptCount, "Player scripts")}
-        ${_miRenderCard(report.quiz.uniquePlayerPlayCount, "Quiz source plays")}
+        ${_miRenderCard(readinessAvailable ? report.quiz.publishedScriptCount : "—", "Player scripts")}
+        ${_miRenderCard(readinessAvailable ? report.quiz.uniquePlayerPlayCount : "—", "Quiz source plays")}
         ${_miRenderCard(outboxHealth.pending || 0, outboxHealth.needsAttention ? "Uploads need attention" : "This device uploads")}
       </div>
       <div class="pb-health-guidance">
@@ -800,7 +811,7 @@
             <div class="pb-health-guidance">This compares every current team D1 diagram pointer with the immutable R2 object list. A partial R2 scan never reports missing bytes as a failure.</div>
             ${_miRenderPlayRows(integrityIssues, "Every current canonical diagram pointer resolves to an immutable R2 object.")}
           ` : `<div class="pb-health-empty">${_miEscape(diagramIntegrity.error || "Current diagram pointers could not be audited.")}</div>`}
-          ${_miRenderPlayRows(migrationRows, "Every player-visible call has a canonical cloud diagram object.")}
+          ${_miRenderPlayRows(migrationRows, readinessAvailable ? "Every player-visible call has a canonical cloud diagram object." : "Player release readiness is unavailable.")}
           ${migrationRows.length > MEDIA_INVENTORY_SAMPLE_LIMIT ? `<div class="pb-health-more">Showing ${MEDIA_INVENTORY_SAMPLE_LIMIT} of ${migrationRows.length} migration items.</div>` : ""}
           ${(typeof isAdminUser === "function" && isAdminUser() && (reconciliation.counts.legacy || 0))
             ? `<div class="pb-health-actions"><button type="button" class="btn btn-sm btn-primary" data-action="openLegacyDiagramRecoveryWizard">Recover archived diagrams</button></div>`
@@ -860,9 +871,9 @@
       <section class="pb-health-section">
         <div class="pb-health-section-head">
           <h4>Player-Visible Readiness</h4>
-          <span>${totalPlayerRows ? `${issueRows.length} issues` : "Nothing to check"}</span>
+          <span>${!mediaReadinessAvailable ? "Unavailable" : totalPlayerRows ? `${issueRows.length} issues` : "Nothing to check"}</span>
         </div>
-        ${_miRenderPlayRows(issueRows, totalPlayerRows ? "Player-visible scripts have ready diagrams and clips." : "No scripts are published to players, so there is nothing to check here. Publish a script to see its readiness.")}
+        ${_miRenderPlayRows(issueRows, !mediaReadinessAvailable ? (report.readinessError || report.mediaReadinessError) : totalPlayerRows ? "Player-visible scripts have ready diagrams and clips." : "No scripts are published to players, so there is nothing to check here. Publish a script to see its readiness.")}
         ${issueRows.length > MEDIA_INVENTORY_SAMPLE_LIMIT ? `<div class="pb-health-more">Showing ${MEDIA_INVENTORY_SAMPLE_LIMIT} of ${issueRows.length} issues.</div>` : ""}
       </section>
       <section class="pb-health-section">
@@ -882,9 +893,9 @@
       <section class="pb-health-section">
         <div class="pb-health-section-head">
           <h4>Signal Clip Gaps</h4>
-          <span>${report.clips.signalClipMissing.length} signals</span>
+          <span>${readinessAvailable ? `${report.clips.signalClipMissing.length} signals` : "Unavailable"}</span>
         </div>
-        ${_miRenderSignalRows(report.clips.signalClipMissing, "Every published signal record has a playable clip.")}
+        ${_miRenderSignalRows(report.clips.signalClipMissing, readinessAvailable ? "Every published signal record has a playable clip." : report.readinessError)}
       </section>
       <section class="pb-health-section">
         <div class="pb-health-section-head">

@@ -30,6 +30,7 @@ test.describe("workspace publish coordination", () => {
         window.rebuildRequests++;
         return new Promise((resolve) => { window.finishRebuildRequest = resolve; });
       };
+      window.testTeamReadiness = buildTeamPublishReadinessReport;
       buildTeamPublishReadinessReport = async () => ({ items: [] });
       getPlayerReleaseReceipt = () => ({ label: "Published" });
       publishReadinessHasIssues = () => false;
@@ -102,6 +103,33 @@ test.describe("workspace publish coordination", () => {
       }));
       await workspaceTabCoordinator.startWorkspaceTabLease();
     });
+  });
+
+  test("publish readiness uses the committed player release and surfaces failed checks", async ({ page }) => {
+    const result = await page.evaluate(async () => {
+      const release = {
+        scripts: [], quizSourceSettings: {}, signals: [],
+      };
+      let requestedRevision;
+      let reportedScripts;
+      window.playImages = {
+        readPlayerReleaseForReadiness: async (revision) => { requestedRevision = revision; return release; },
+        buildPlayerMediaPublishReport: async (options) => {
+          reportedScripts = options.publishedScripts;
+          return { rows: [], counts: {} };
+        },
+      };
+      const report = await window.testTeamReadiness({ summary: { itemCount: 1 }, release: { revision: "released" } });
+      window.playImages.readPlayerReleaseForReadiness = async () => { throw new Error("release changed"); };
+      const failed = await window.testTeamReadiness({ release: { revision: "released" } });
+      return { requestedRevision, reportedScripts, items: report.items, failed: failed.items };
+    });
+    expect(result.requestedRevision).toBe("released");
+    expect(result.reportedScripts).toEqual([]);
+    expect(result.items.find((item) => item.domain === "media").detail).toContain("No player-visible scripts");
+    for (const domain of ["media", "quizzes", "signals"]) {
+      expect(result.failed.find((item) => item.domain === domain)).toMatchObject({ status: "error", detail: "release changed" });
+    }
   });
 
   for (const scenario of [

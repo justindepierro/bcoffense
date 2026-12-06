@@ -685,7 +685,7 @@ export function isPlayerRelease(value, teamId = "") {
   );
 }
 
-export async function readCanonicalPlayerRelease(env, teamId) {
+export async function readCanonicalPlayerReleaseWithPointer(env, teamId) {
   const result = await readCurrentPlayerReleaseRevision(env, env?.CLIPS, teamId);
   if (!result?.metadata || !result?.payload) return null;
   let text = "";
@@ -705,7 +705,15 @@ export async function readCanonicalPlayerRelease(env, teamId) {
   if (!isPlayerRelease(release, teamId)) return null;
   // Display metadata follows the same pointer as the verified bytes, not a
   // later head lookup (which could already belong to a different season).
-  return { ...release, seasonName: result.pointer.seasonName };
+  return {
+    release: { ...release, seasonName: result.pointer.seasonName },
+    pointer: result.pointer,
+  };
+}
+
+export async function readCanonicalPlayerRelease(env, teamId) {
+  const result = await readCanonicalPlayerReleaseWithPointer(env, teamId);
+  return result?.release || null;
 }
 
 // Compatibility export retained for media-access callers. It reads the D1/R2

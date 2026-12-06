@@ -23,6 +23,13 @@ async function legacySignalRepairIsOpen(env, teamId) {
 export async function onRequestGet(context) {
   const principal = await getMediaPrincipal(context.request, context.env);
   if (!principal.ok) return authJson({ ok: false, error: principal.error }, { status: principal.status });
+  const readiness = new URL(context.request.url).searchParams.get("readiness") === "1";
+  if (readiness && !isStaffSession(principal.session)) {
+    return authJson({ ok: false, error: "Coach access is required." }, { status: 403 });
+  }
+  if (readiness && context.request.headers.get("X-BC-Readiness-Team") !== encodeURIComponent(principal.teamId)) {
+    return authJson({ ok: false, error: "The team session changed. Refresh before checking readiness." }, { status: 409 });
+  }
   const expectedTeam = context.request.headers.get("X-BC-Expected-Team");
   const expectedActor = context.request.headers.get("X-BC-Expected-Actor");
   const scoped = expectedTeam !== null || expectedActor !== null;
@@ -33,7 +40,7 @@ export async function onRequestGet(context) {
   }
   const store = context.env && context.env.SYNC_KV;
   if (!store) {
-    if (scoped) return authJson({ ok: false, error: "The clip index is temporarily unavailable." }, { status: 503 });
+    if (scoped || readiness) return authJson({ ok: false, error: "The clip index is temporarily unavailable." }, { status: 503 });
     return authJson({ ok: true, sigs: [] });
   }
 
@@ -74,5 +81,5 @@ export async function onRequestGet(context) {
       : []);
     return authJson({ ok: true, sigs: sigs.filter((sig) => allowed.has(sig)) });
   }
-  return authJson(scoped ? { ok: true, sigs, context: { teamId: principal.teamId, actorId: actor, season: "legacy" } } : { ok: true, sigs });
+  return authJson(scoped ? { ok: true, sigs, context: { teamId: principal.teamId, actorId: actor, season: "legacy" } } : readiness ? { ok: true, sigs, teamId: principal.teamId } : { ok: true, sigs });
 }

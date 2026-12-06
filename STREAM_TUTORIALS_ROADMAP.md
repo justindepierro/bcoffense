@@ -167,9 +167,10 @@
     still marked player-visible, but the current player release contains no
     scripts because its plays do not match the current playbook. The media
     readiness report counts the coach-side script rather than the filtered
-    release, so its counts do not describe current player script gaps. Align
-    the report with the actual release; quiz and signal readiness still need
-    separate review.
+    release, so those counts did not describe current player script gaps. The
+    publish and media inventory reports now check the verified player release
+    instead; an unavailable or changed release is reported as an error rather
+    than an empty success. Quiz and signal readiness still need separate review.
 - [x] Resolve the 2027 player Playbook count discrepancy while retaining
   coach-owned practice material. A read-only check on 2026-12-05 found 96 plays
   in the published coach workspace and 130 in its corresponding player
@@ -220,16 +221,22 @@
     pointers; all three media IDs were present in the current player release.
     No asset was removed. This check did not establish Stream asset health or
     cover archived releases, other seasons, or offline devices.
+  - The pointer review now shows whether each media ID was in the checked
+    player release. This is a snapshot, not permission to remove it. The user
+    chose to preserve videos whenever all references cannot be verified,
+    including references on offline devices.
 - [ ] Cost guardrail review: storage/delivery minutes from the Stream
   dashboard; add per-play caps if needed.
-  - On 2026-12-05 the dashboard showed 0 videos and 0 of 8,000 storage minutes
-    used; delivery analytics for the last 24 hours showed no data. Invoice
-    charges and longer-term delivery usage have not been verified. Storage is
-    prepaid capacity; these usage numbers do not establish the bill. Cloudflare
-    lists storage at $5/month per 1,000 minutes of capacity and delivery at
-    $1 per 1,000 minutes delivered. Unfinished direct-upload URLs reserve
-    their maximum duration until upload completion or expiry, and buffered
-    video counts toward delivery. Verify actual charges before setting caps:
+  - On 2026-12-05 the dashboard showed three videos and 0 of 8,000 storage
+    minutes used. The user shared an invoice showing prorated Stream capacity
+    and a separate Images charge. The user confirmed the chosen Stream
+    capacity; the next renewal amount has not been verified.
+  - The last-24-hour delivery chart displayed zero despite reported playback.
+    Recheck longer-term delivery usage and reporting before setting caps.
+    Cloudflare lists storage at $5/month per 1,000 minutes of capacity and
+    delivery at $1 per 1,000 minutes delivered. Unfinished direct-upload URLs
+    reserve their maximum duration until upload completion or expiry, and
+    buffered video counts toward delivery:
     https://developers.cloudflare.com/stream/pricing/
 
 ## Phase 5 — Cloudflare Images (deferred, independent)

@@ -93,6 +93,10 @@ test("media inventory shows partial Stream scans without false missing totals", 
     label: index === 0 ? '<img src=x onerror="alert(1)">' : `Retained ${index}`,
     status: "ready",
   }));
+  await page.route("**/media/player-readiness", (route) => route.fulfill({
+    json: { ok: true, teamId: "", seasonId: null, revision: "released", scripts: [],
+      mediaIds: ["play:retained-1"], quizSourceSettings: {}, signals: [] },
+  }));
   await page.route("**/media/health", (route) => route.fulfill({
     json: { ok: true, available: true, health: { status: "attention", completedAt: 1,
       detail: { tutorials: { available: true, complete: false, stuckCount: 1,
@@ -122,6 +126,8 @@ test("media inventory shows partial Stream scans without false missing totals", 
   await section.locator("summary").click();
   await expect(section).toContainText("Retained 11");
   await expect(section).toContainText("On this device: Trips Jet Buck Sweep");
+  await expect(section).toContainText("Included in the checked player release");
+  await expect(section).toContainText("Not in the checked player release");
   await expect(section).toContainText("Not found in this device's playbook or saved scripts");
   await expect(section).toContainText("do not establish whether a tutorial is safe to remove");
   await expect(section).toContainText("Only the first 1,000 pointers are shown");
@@ -132,4 +138,40 @@ test("media inventory shows partial Stream scans without false missing totals", 
   for (const label of ["Tutorial pointers", "Team Stream assets", "Pointers not found", "Unlinked tutorials", "Stuck tutorials"]) {
     await expect(section.locator(".pb-health-card").filter({ hasText: label }).locator("strong")).toHaveText("0");
   }
+});
+
+test("media inventory reports released scripts and surfaces an unavailable release", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires the local app.");
+  let release = { ok: true, teamId: "", seasonId: null, revision: "released", scripts: [], mediaIds: [], quizSourceSettings: {}, signals: [] };
+  await page.route("**/media/player-readiness", (route) => route.fulfill(
+    release ? { json: release } : { status: 503, json: { ok: false, error: "Release check unavailable" } },
+  ));
+  await login(page, { role: "coach", username: "coach" });
+  await dismissFirstUse(page);
+  const play = await page.evaluate(() => {
+    getPlayerPublishedScripts = () => [{ id: "local-only", plays: [plays[0]] }];
+    return { ...plays[0], mediaId: getPlayMediaId(plays[0]) };
+  });
+  await page.evaluate(() => window.openMediaInventoryReport());
+  const section = page.locator(".pb-health-section").filter({ hasText: "Player-Visible Readiness" });
+  await expect(section).toContainText("No scripts are published to players");
+  await expect(page.locator(".pb-health-card").filter({ hasText: "Player scripts" }).locator("strong")).toHaveText("0");
+
+  release = { ...release, scripts: [{ id: "released", name: "Released script", plays: [play] }] };
+  await page.evaluate(() => window.openMediaInventoryReport());
+  await expect(page.locator(".pb-health-card").filter({ hasText: "Player scripts" }).locator("strong")).toHaveText("1");
+  await expect(section).not.toContainText("No scripts are published to players");
+
+  await page.route("**/clips/sigs?readiness=1", (route) => route.fulfill({
+    status: 503, json: { ok: false, error: "Clip check unavailable" },
+  }));
+  await page.evaluate(() => window.openMediaInventoryReport());
+  await expect(section).toContainText("Clip check unavailable");
+  await expect(page.locator(".pb-health-card").filter({ hasText: "Player scripts" }).locator("strong")).toHaveText("1");
+  await expect(page.locator(".pb-health-card").filter({ hasText: "Local diagrams" })).toBeVisible();
+
+  release = null;
+  await page.evaluate(() => window.openMediaInventoryReport());
+  await expect(section).toContainText("Release check unavailable");
+  await expect(page.locator(".pb-health-card").filter({ hasText: "Player scripts" }).locator("strong")).toHaveText("—");
 });

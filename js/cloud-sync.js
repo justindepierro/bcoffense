@@ -1152,23 +1152,6 @@
     return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   }
 
-  function getStoredQuizSourceSettings() {
-    const raw = storageManager.get(STORAGE_KEYS.PLAYER_QUIZ_SOURCE_SETTINGS, {});
-    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  }
-
-  function getStoredSignalPublishSummary() {
-    const records = storageManager.get(STORAGE_KEYS.SIGNALS, []);
-    const list = Array.isArray(records) ? records : [];
-    const published = list.filter((record) =>
-      record?.visibility === "published" && Number(record?.clipCount || 0) > 0,
-    );
-    return {
-      total: list.length,
-      published: published.length,
-    };
-  }
-
   function buildReadinessItem(domain, status, label, detail = "") {
     return { domain, status, label, detail };
   }
@@ -1208,9 +1191,26 @@
       metadataDomains.length ? metadataDomains.join(", ") : "No player publish metadata has been recorded yet",
     ));
 
-    if (window.playImages && typeof window.playImages.buildPlayerMediaPublishReport === "function") {
+    let playerRelease;
+    try {
+      if (!pushResult.release?.revision) {
+        throw new Error("The published player release revision was not returned.");
+      }
+      playerRelease = await window.playImages.readPlayerReleaseForReadiness(pushResult.release.revision);
+    } catch (err) {
+      const detail = err?.message || "Could not check the current player release";
+      ["Media", "Quizzes", "Signals"].forEach((label) =>
+        items.push(buildReadinessItem(label.toLowerCase(), "error", label, detail)),
+      );
+    }
+
+    if (playerRelease) {
       try {
-        const media = await window.playImages.buildPlayerMediaPublishReport();
+        const media = await window.playImages.buildPlayerMediaPublishReport({
+          publishedScripts: playerRelease.scripts,
+          teamId: playerRelease.teamId,
+          revision: playerRelease.revision,
+        });
         const counts = media?.counts || {};
         const diagramIssues =
           Number(counts.stale || 0) +
@@ -1227,26 +1227,25 @@
       } catch (err) {
         items.push(buildReadinessItem("media", "error", "Media", err?.message || "Could not check player media readiness"));
       }
-    } else {
-      items.push(buildReadinessItem("media", "warn", "Media", "Media readiness checker is unavailable"));
+      const quizSources = Object.values(playerRelease.quizSourceSettings)
+        .filter((entry) => entry && entry.state && entry.state !== "coach");
+      items.push(buildReadinessItem(
+        "quizzes",
+        quizSources.length ? "ready" : "warn",
+        "Quizzes",
+        quizSources.length ? `${quizSources.length} player quiz source${quizSources.length === 1 ? "" : "s"} available` : "No player quiz source is currently available",
+      ));
+
+      const publishedSignals = playerRelease.signals.filter((record) =>
+        record?.visibility === "published" && Number(record?.clipCount || 0) > 0,
+      ).length;
+      items.push(buildReadinessItem(
+        "signals",
+        publishedSignals ? "ready" : "warn",
+        "Signals",
+        publishedSignals ? `${publishedSignals} published signal clip${publishedSignals === 1 ? "" : "s"}` : "No published signal clips recorded",
+      ));
     }
-
-    const quizSettings = getStoredQuizSourceSettings();
-    const quizSources = Object.values(quizSettings).filter((entry) => entry && entry.state && entry.state !== "coach");
-    items.push(buildReadinessItem(
-      "quizzes",
-      quizSources.length ? "ready" : "warn",
-      "Quizzes",
-      quizSources.length ? `${quizSources.length} player quiz source${quizSources.length === 1 ? "" : "s"} available` : "No player quiz source is currently available",
-    ));
-
-    const signals = getStoredSignalPublishSummary();
-    items.push(buildReadinessItem(
-      "signals",
-      signals.published ? "ready" : "warn",
-      "Signals",
-      signals.published ? `${signals.published} published signal clip${signals.published === 1 ? "" : "s"}` : "No published signal clips recorded",
-    ));
 
     const notificationsReady = typeof notifyPlayersOfTeamUpdate === "function" &&
       (typeof navigator === "undefined" || navigator.onLine !== false);

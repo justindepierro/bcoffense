@@ -504,4 +504,66 @@ assert.match(
   "player presentation hides recovery jargon while staff retain the actionable recovery diagnostic",
 );
 
+{
+  const release = {
+    ok: true, teamId: "team-1", seasonId: "season-1", revision: "release-1",
+    scripts: [], mediaIds: [], quizSourceSettings: {}, signals: [],
+  };
+  imageRuntime.window.workspaceScope = { origin: { teamId: "team-1", seasonId: "season-1" } };
+  imageRuntime.getPlayerPublishedScripts = () => [{ id: "local-only", plays: [{ mediaId: "play:old" }] }];
+  imageRuntime.fetch = async () => Response.json(release);
+  imageRuntime.indexedDB = {
+    open() {
+      const request = {};
+      queueMicrotask(() => {
+        request.result = {
+          transaction() {
+            return { objectStore() { return { getAllKeys() {
+              const keys = {};
+              queueMicrotask(() => { keys.result = []; keys.onsuccess(); });
+              return keys;
+            } }; } };
+          },
+        };
+        request.onsuccess();
+      });
+      return request;
+    },
+  };
+  const snapshot = await imageRuntime.window.playImages.readPlayerReleaseForReadiness("release-1");
+  const report = await imageRuntime.window.playImages.buildPlayerMediaPublishReport({ publishedScripts: snapshot.scripts });
+  assert.equal(report.rows.length, 0, "a local visible script excluded from the release is not reported as a player gap");
+  imageRuntime.fetch = async (url) => {
+    if (url === "/clips/sigs?readiness=1") return Response.json({ ok: true, teamId: "team-1", sigs: ["play:known"] });
+    return Response.json(release);
+  };
+  const partial = await imageRuntime.window.playImages.buildPlayerMediaPublishReport({
+    publishedScripts: [{ id: "released", plays: [{ mediaId: "play:known" }] }], teamId: "team-1",
+  });
+  assert.equal(partial.rows.length, 1, "only projected release rows are checked");
+  assert.equal(partial.counts.ready, 1);
+  assert.equal(partial.counts.clipReady, 1);
+  imageRuntime.fetch = async (url) => url === "/clips/sigs?readiness=1"
+    ? Response.json({ ok: true, teamId: "team-1", sigs: ["play:known"] })
+    : Response.json({ ...release, revision: "new-release" });
+  await assert.rejects(() => imageRuntime.window.playImages.buildPlayerMediaPublishReport({
+    publishedScripts: [{ id: "released", plays: [{ mediaId: "play:known" }] }],
+    teamId: "team-1", revision: "release-1",
+  }), /release changed/i);
+  imageRuntime.fetch = async () => new Response(JSON.stringify({ ok: false, error: "clip check unavailable" }), { status: 503 });
+  await assert.rejects(() => imageRuntime.window.playImages.buildPlayerMediaPublishReport({
+    publishedScripts: [{ id: "released", plays: [{ mediaId: "play:known" }] }], teamId: "team-1",
+  }), /clip check unavailable/i);
+  imageRuntime.fetch = async () => Response.json(release);
+  await assert.rejects(() => imageRuntime.window.playImages.readPlayerReleaseForReadiness("other"), /release changed/i);
+  release.seasonId = "other-season";
+  await assert.rejects(() => imageRuntime.window.playImages.readPlayerReleaseForReadiness(), /different team or season/i);
+  release.seasonId = "season-1";
+  imageRuntime.window.getCurrentAuthUser = () => ({ teamId: "other-team" });
+  await assert.rejects(() => imageRuntime.window.playImages.readPlayerReleaseForReadiness(), /different team/i);
+  delete imageRuntime.window.getCurrentAuthUser;
+  imageRuntime.fetch = async () => new Response(JSON.stringify({ ok: false, error: "release unavailable" }), { status: 503 });
+  await assert.rejects(() => imageRuntime.window.playImages.readPlayerReleaseForReadiness(), /release unavailable/i);
+}
+
 console.log("diagram cloud availability contract: dangling pointers, exact repair, and mismatch containment passed");

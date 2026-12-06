@@ -7,6 +7,8 @@ import {
 } from "../functions/_lib/player-release.js";
 import { readFile } from "node:fs/promises";
 import strictAssert from "node:assert/strict";
+import { createSessionCookie } from "../functions/_lib/auth.js";
+import { onRequestGet as readinessGet } from "../functions/media/player-readiness.js";
 
 const playerReleaseRoute = await readFile(new URL("../functions/player/release.js", import.meta.url), "utf8");
 
@@ -253,6 +255,52 @@ assert(
   /readCurrentPlayerReleasePointer\(context\.env, teamId\)[\s\S]*?If-None-Match[\s\S]*?status: 304[\s\S]*?const release = await loadRelease/s.test(playerReleaseRoute),
   "an unchanged player poll returns from the compact committed pointer before reading the release payload",
 );
+
+{
+  const text = JSON.stringify(aliasRelease);
+  const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
+    .map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const env = {
+    AUTH_SESSION_SECRET: "player-readiness-test-secret",
+    AUTH_PRIMARY_TEAM_ID: "team-1",
+    DB: {
+      async batch() { return []; },
+      prepare(sql) {
+        return { bind() { return { async first() {
+          if (sql.includes("team_player_release_current")) {
+            return { team_id: "team-1", workspace_revision: "w1", player_release_revision: aliasRelease.release.revision, season_id: "season-1" };
+          }
+          if (sql.includes("FROM team_player_release_revisions")) {
+            return { team_id: "team-1", revision: aliasRelease.release.revision, r2_key: "release", checksum: hash };
+          }
+          throw new Error(`Unexpected query: ${sql}`);
+        } }; } };
+      },
+    },
+    CLIPS: { async get() { return { async text() { return text; } }; } },
+  };
+  const request = async (role, headers = {}) => {
+    const cookie = (await createSessionCookie({ username: role, role }, env)).split(";")[0];
+    return new Request("https://bcoffense.test/media/player-readiness", { headers: { Cookie: cookie, ...headers } });
+  };
+  const response = await readinessGet({ request: await request("coach"), env });
+  strictAssert.equal(response.status, 200);
+  const data = await response.json();
+  strictAssert.equal(data.seasonId, "season-1");
+  strictAssert.equal(data.revision, aliasRelease.release.revision);
+  strictAssert.deepEqual(data.scripts.map((script) => script.id), ["alias"]);
+  strictAssert.equal((await readinessGet({ request: await request("coach", {
+    "X-BC-Readiness-Team": "other", "X-BC-Readiness-Season": "season-1",
+  }), env })).status, 409);
+  strictAssert.equal((await readinessGet({ request: await request("coach", {
+    "X-BC-Readiness-Team": "team-1", "X-BC-Readiness-Season": "other",
+  }), env })).status, 409);
+  strictAssert.equal((await readinessGet({ request: await request("coach", {
+    "X-BC-Readiness-Team": "team-1",
+  }), env })).status, 400);
+  strictAssert.equal((await readinessGet({ request: await request("player"), env })).status, 403);
+  strictAssert.equal((await readinessGet({ request: new Request("https://bcoffense.test/media/player-readiness"), env })).status, 403);
+}
 
 if (failed) {
   console.error(`\n${failed} player-release contract assertion${failed === 1 ? "" : "s"} failed.`);

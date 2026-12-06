@@ -241,6 +241,12 @@ function handleApiStub(req, parsed, res) {
     sendJson(res, { ok: true, count: 0, manifests: {} });
     return true;
   }
+  if (parsed.pathname === "/media/player-readiness") {
+    sendJson(res, { ok: true, teamId: decodeURIComponent(req.headers["x-bc-readiness-team"] || ""),
+      seasonId: req.headers["x-bc-readiness-season"] ? decodeURIComponent(req.headers["x-bc-readiness-season"]) : null, revision: "local-e2e",
+      scripts: [], mediaIds: [], quizSourceSettings: {}, signals: [] });
+    return true;
+  }
   if (
     parsed.pathname.startsWith("/sync/") ||
     parsed.pathname.startsWith("/clips/") ||
@@ -267,6 +273,10 @@ const server = createServer((req, res) => {
 
   if (parsed.pathname === "/auth/login") {
     handleAuthLogin(req, res);
+    return;
+  }
+  if (parsed.pathname === "/clips/sigs" && parsed.searchParams.get("readiness") === "1") {
+    sendJson(res, { ok: true, sigs: [], teamId: decodeURIComponent(req.headers["x-bc-readiness-team"] || "") });
     return;
   }
   if (handleApiStub(req, parsed, res)) return;
