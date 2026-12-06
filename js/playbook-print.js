@@ -50,10 +50,10 @@ function renderPbPrintSort() {
       <div class="sort-criteria-item" draggable="true" data-idx="${idx}"
            data-drag="pbSort">
         <span class="drag-handle">☰</span>
-        <select data-onchange="_pbSortUpdateField" data-key="${idx}" data-pass="value">${fieldOpts}</select>
-        <button class="sort-dir-btn" data-action="_pbSortToggleDir" data-idx="${idx}" title="${dirTitle}">${dirIcon}</button>
-        <button class="custom-order-btn custom-order-btn-compact" data-action="openCustomOrderModal" data-sort-field="${criterion.field}" title="${customTitle}">${customIcon}</button>
-        <button class="remove-sort-btn" data-action="_pbSortRemove" data-idx="${idx}">✕</button>
+        <select data-onchange="_pbSortUpdateField" data-key="${idx}" data-pass="value" aria-label="Sort field ${idx + 1}">${fieldOpts}</select>
+        <button class="sort-dir-btn" data-action="_pbSortToggleDir" data-idx="${idx}" title="${dirTitle}" aria-label="${dirTitle}">${dirIcon}</button>
+        <button class="custom-order-btn custom-order-btn-compact" data-action="openCustomOrderModal" data-sort-field="${criterion.field}" title="${customTitle}" aria-label="${customTitle}">${customIcon}</button>
+        <button class="remove-sort-btn" data-action="_pbSortRemove" data-idx="${idx}" aria-label="Remove sort field ${idx + 1}">✕</button>
       </div>`;
     })
     .join("");

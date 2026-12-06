@@ -8330,6 +8330,112 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
   display: none !important;
 }
 
+@media (max-width: 560px) {
+  body.shell-phone:has(#playbook.pb-filter-open) :is(.quick-tools, .mobile-primary-nav) {
+    visibility: hidden;
+  }
+
+  body.is-phone-screen :is(#pbPrintPanel, #pbCollectionsPanel) .pb-drawer-close,
+  body.is-phone-screen #playbookSanitizeOverlay .pb-sanitize-close-btn {
+    flex: 0 0 var(--tap-min);
+    width: var(--tap-min);
+    height: var(--tap-min);
+  }
+
+  body.is-phone-screen #pbPrintPanel .pb-print-options-grid label,
+  body.is-phone-screen #pbPrintPanel .pb-print-actions .btn,
+  body.is-phone-screen #playbookSanitizeOverlay .pb-sanitize-toggle,
+  body.is-phone-screen #playbookSanitizeOverlay .pb-sanitize-input,
+  body.is-phone-screen #playbookSanitizeOverlay .pb-sanitize-edit-btn,
+  body.is-phone-screen #playbookCatCleanupOverlay :is(.cat-cleanup-scope label, .cat-cleanup-pill, .cat-cleanup-chip),
+  body.is-phone-screen #playbookDataHealthOverlay .pb-health-play-link {
+    min-height: var(--tap-min);
+  }
+
+  body.is-phone-screen #pbPrintPanel .sort-criteria-item {
+    flex-wrap: wrap;
+  }
+
+  body.is-phone-screen #pbPrintPanel .pb-print-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  body.is-phone-screen #pbPrintPanel .sort-criteria-item select {
+    flex: 1 1 calc(100% - var(--tap-min));
+    min-width: 0;
+  }
+
+  body.is-phone-screen #pbPrintPanel .sort-criteria-item select,
+  body.is-phone-screen #playbookSanitizeOverlay select,
+  body.is-phone-screen #playbookCatCleanupOverlay #catCleanupSelect,
+  body.is-phone-screen #playbookRespCleanupOverlay #rcScope {
+    height: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+
+  body.is-phone-screen #pbPrintPanel .sort-criteria-item button {
+    flex: 1 1 0;
+    min-width: var(--tap-min);
+    min-height: var(--tap-min);
+  }
+
+  body.is-phone-screen #playbookCatCleanupOverlay .cat-cleanup-cat-label {
+    flex: 1 1 100%;
+    min-width: 0;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  body.is-phone-screen #playbookCatCleanupOverlay #catCleanupSelect {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  body.is-phone-screen #playbookCatCleanupOverlay .cat-cleanup-search-wrap {
+    min-width: 0;
+  }
+
+  body.is-phone-screen #playbookCatCleanupOverlay .cat-cleanup-search-wrap input {
+    padding-right: calc(var(--tap-min) + var(--space-sm));
+  }
+
+  body.is-phone-screen #playbookCatCleanupOverlay .cat-cleanup-search-clear {
+    right: 0;
+    width: var(--tap-min);
+    height: var(--tap-min);
+  }
+
+  body.is-phone-screen #playbookCatCleanupOverlay .cat-cleanup-show {
+    display: flex;
+    width: 100%;
+  }
+
+  body.is-phone-screen #playbookCatCleanupOverlay .cat-cleanup-bulk {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  body.is-phone-screen #playbookCatCleanupOverlay .cat-cleanup-bulk .btn {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
+  body.is-phone-screen #playbookCatCleanupOverlay .cat-cleanup-pill {
+    flex: 1 1 0;
+    min-width: var(--tap-min);
+    padding: var(--space-xs);
+  }
+
+  body.is-phone-screen #playbookDataHealthOverlay .pb-health-play-link {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+  }
+}
+
 /* T-009 P1 — Playbook authoring and cleanup touch targets.
    These are coach-only working controls that remain intentionally compact on
    desktop and phone. A real coarse-pointer tablet needs each independent
