@@ -1,5 +1,7 @@
 let currentEditingCell = { cardIdx: null, cellIdx: null };
+let lastCellPopupOpenedAt = 0;
 let pendingBgColor = "";
+let pendingBorderColor = "";
 let pendingTextColor = UI_COLORS.textBlack;
 let pendingPlaySelection = null;
 let pendingMarkers = [];
@@ -238,6 +240,7 @@ function initWbBackTagInput() {
 
 function resetWristbandCellPopupPendingState() {
   pendingBgColor = "";
+  pendingBorderColor = "";
   pendingTextColor = UI_COLORS.textBlack;
   pendingPlaySelection = null;
   pendingMarkers = [];
@@ -261,6 +264,7 @@ function resetWristbandCellPopupPendingState() {
 function setWristbandCellPopupPendingState(currentPlay, existing = {}) {
   resetWristbandCellPopupPendingState();
   pendingBgColor = existing.bgColor || "";
+  pendingBorderColor = existing.borderColor || "";
   pendingTextColor = existing.textColor || UI_COLORS.textBlack;
   pendingMarkers = getCellMarkerValues(existing);
   pendingMarkerPlacement = getCellMarkerPlacement(
@@ -300,6 +304,7 @@ function getWristbandPendingCellCustomization() {
   return (
     buildWristbandCellCustomization({
       bgColor: pendingBgColor,
+      borderColor: pendingBorderColor,
       textColor: pendingTextColor,
       markers: pendingMarkers,
       markerPlacement: pendingMarkerPlacement,
@@ -404,6 +409,17 @@ function toggleWbNoVowelsAll(event) {
   refreshWbCellPopupPreview();
 }
 
+function renderWbBorderColorSwatches() {
+  const container = document.getElementById("borderColorSwatches");
+  if (!container || container.dataset.rendered === "true") return;
+  container.dataset.rendered = "true";
+  container.innerHTML = WB_CELL_BORDER_OPTIONS.map((option) => {
+    const background = option.value || "var(--color-bg-lighter)";
+    const label = option.value ? `Border color: ${option.label}` : "No border color";
+    return `<button type="button" class="color-swatch" data-color="${escapeHtml(option.value)}" style="background:${background};" title="${escapeHtml(option.label)}" aria-label="${escapeHtml(label)}"></button>`;
+  }).join("");
+}
+
 // ---- Text color ----
 const WB_TEXT_COLOR_OPTIONS = Object.freeze([
   { value: "#000", label: "Black" },
@@ -460,6 +476,10 @@ function syncCellPopupForSelection(cardIdx, cellIdx, play, custom = {}) {
   document.getElementById("cellPopupPlayInfo").classList.toggle("hidden", !hasPlay);
   document.getElementById("cellPopupPlaySelector").classList.toggle("hidden", hasPlay);
   document.getElementById("cellPopupColors").classList.toggle("hidden", !hasPlay);
+  const copyButton = document.getElementById("cellPopupCopyBtn");
+  if (copyButton) copyButton.disabled = !hasPlay;
+  const pasteButton = document.getElementById("cellPopupPasteBtn");
+  if (pasteButton) pasteButton.disabled = !copiedCell;
 
   if (hasPlay) {
     document.getElementById("cellPopupPlayName").innerHTML =
@@ -503,6 +523,17 @@ function openCellPopup(cardIdx, cellIdx, event) {
   currentEditingCell = { cardIdx, cellIdx };
 
   const overlay = document.getElementById("cellPopupOverlay");
+  lastCellPopupOpenedAt = Date.now();
+  document.querySelector(".cs-context-menu")?.remove();
+  if (!overlay._cellPopupOpenGuardAdded) {
+    overlay.addEventListener("click", (e) => {
+      if (e.target === overlay && Date.now() - lastCellPopupOpenedAt < 350) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+    overlay._cellPopupOpenGuardAdded = true;
+  }
   if (!overlay._focusTrapAdded) {
     trapFocus(overlay);
     overlay.addEventListener("keydown", (e) => {
@@ -526,7 +557,9 @@ function openCellPopup(cardIdx, cellIdx, event) {
   }
 
   renderWbTextColorSwatches();
+  renderWbBorderColorSwatches();
   updateSwatchSelection("bgColorSwatches", pendingBgColor);
+  updateSwatchSelection("borderColorSwatches", pendingBorderColor);
   setWbPendingTextColor(pendingTextColor, { manual: false });
   updateCellMarkerSelection(pendingMarkers);
   updateCellMarkerPlacementSelection(pendingMarkerPlacement);
@@ -626,6 +659,20 @@ function removeCellPlayFromPopup() {
   });
 
   closeCellPopup();
+}
+
+function copyWbCellFromPopup() {
+  const { cardIdx, cellIdx } = currentEditingCell;
+  if (cardIdx === null || cellIdx === null || !wristbandCards[cardIdx]?.data[cellIdx]) return;
+  applyCellStyle();
+  copyWbCell(cardIdx, cellIdx);
+}
+
+function pasteWbCellFromPopup() {
+  const { cardIdx, cellIdx } = currentEditingCell;
+  if (cardIdx === null || cellIdx === null || !copiedCell) return;
+  applyCellStyle();
+  pasteWbCell(cardIdx, cellIdx);
 }
 
 function closeCellPopup(event) {
@@ -922,6 +969,7 @@ function applyCellStyle() {
   mutateWristbandState(() => {
     setWristbandCellCustomization(key, {
       bgColor: pendingBgColor,
+      borderColor: pendingBorderColor,
       textColor: pendingTextColor,
       markers,
       markerPlacement,
@@ -1048,10 +1096,12 @@ function populateWbBatchMarkerOptions() {
 
 function initSwatchHandlers() {
   const bgSwatches = document.getElementById("bgColorSwatches");
+  const borderSwatches = document.getElementById("borderColorSwatches");
   const textSwatches = document.getElementById("textColorSwatches");
 
-  if (!bgSwatches || !textSwatches) return;
+  if (!bgSwatches || !borderSwatches || !textSwatches) return;
   renderWbTextColorSwatches();
+  renderWbBorderColorSwatches();
 
   bgSwatches.addEventListener("click", (event) => {
     const swatch = event.target.closest?.(".color-swatch");
@@ -1068,6 +1118,13 @@ function initSwatchHandlers() {
       }
     }
     refreshWbCellPopupPreview();
+  });
+
+  borderSwatches.addEventListener("click", (event) => {
+    const swatch = event.target.closest?.(".color-swatch");
+    if (!swatch) return;
+    pendingBorderColor = swatch.dataset.color;
+    updateSwatchSelection("borderColorSwatches", pendingBorderColor);
   });
 
   textSwatches.addEventListener("click", (event) => {

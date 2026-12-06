@@ -293,16 +293,6 @@ function finalizeWristbandGridRender(grid, cardData, cellsPerCard) {
   updateWristbandNumberStyleControl();
   historyManager.updateButtons("wristband");
 
-  grid.querySelectorAll("[data-drag='wbCell']").forEach((cell) => {
-    const cardIdx = parseInt(cell.dataset.card, 10);
-    const cellIdx = parseInt(cell.dataset.cellIdx, 10);
-    if (Number.isInteger(cardIdx) && Number.isInteger(cellIdx)) {
-      addLongPress(cell, (event) =>
-        _showWbCellContextMenu(event, cardIdx, cellIdx),
-      );
-    }
-  });
-
   syncWbSelectedCellVisuals(grid);
   updateWbStats();
   syncWristbandZoom();
@@ -405,6 +395,7 @@ function renderWristbandGrid() {
         play.tempo.toLowerCase() === "candy";
       const bg = getCellBgColor(custom, isHuddle, isCandy, rowIndex, cardColor, columnColors[index % getWristbandColumnCount()]);
       let style = bg ? `background:${bg};` : "";
+      style += custom.borderColor ? `border:2px solid ${custom.borderColor};` : "";
       style += custom.textColor ? `color:${custom.textColor};` : "";
       const numBg = bg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);
       const numFg = bg
@@ -456,6 +447,7 @@ function renderWristbandGrid() {
         highlightCandy && play && play.tempo && play.tempo.toLowerCase() === "candy";
       const bg = getCellBgColor(custom, isHuddle, isCandy, row, cardColor, columnColors[column]);
       let style = bg ? `background:${bg};` : "";
+      style += custom.borderColor ? `border:2px solid ${custom.borderColor};` : "";
       style += custom.textColor ? `color:${custom.textColor};` : "";
       // The anchor's play track also covers the absorbed column's number and play tracks.
       if (anchorCells.has(index)) style += "grid-column: span 3;";

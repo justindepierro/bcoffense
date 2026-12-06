@@ -9,6 +9,16 @@ let wbPlayerCardPos = "respQ";
 let selectedWristbandPlay = null;
 let wristbandHeaderColor = "transparent";
 
+const WB_CELL_BORDER_OPTIONS = Object.freeze([
+  { value: "", label: "None" },
+  { value: "#dc3545", label: "Red" },
+  { value: "#007bff", label: "Blue" },
+  { value: "#28a745", label: "Green" },
+  { value: "#ffc107", label: "Yellow" },
+  { value: "#fd7e14", label: "Orange" },
+  { value: "#6f42c1", label: "Purple" },
+]);
+
 const PLAYER_WRISTBAND_POSITIONS = RESP_POSITIONS.map((position) => ({
   key: position.key,
   label: position.label,
@@ -1548,6 +1558,9 @@ function buildWristbandCellCustomization(custom = {}) {
   const hasCustomOrder = Array.isArray(custom.componentOrder) && custom.componentOrder.length > 0;
   const normalized = {
     bgColor: custom.bgColor || "",
+    borderColor: WB_CELL_BORDER_OPTIONS.some((option) => option.value === custom.borderColor)
+      ? custom.borderColor
+      : "",
     textColor: custom.textColor || UI_COLORS.textBlack,
     markers: uniqueStrings(
       Array.isArray(custom.markers)
@@ -1578,6 +1591,7 @@ function buildWristbandCellCustomization(custom = {}) {
 
   const hasValue =
     normalized.bgColor ||
+    normalized.borderColor ||
     normalized.textColor !== UI_COLORS.textBlack ||
     normalized.markers.length > 0 ||
     normalized.extraPersonnel ||

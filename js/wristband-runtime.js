@@ -1,24 +1,3 @@
-function _quickSetWbCellBg(cardIdx, cellIdx, color) {
-  const key = `${cardIdx}-${cellIdx}`;
-  const existing = cellCustomizations[key] || {};
-  const custom = { ...existing };
-  const hasManualTextColor =
-    existing.textColor && existing.textColor !== UI_COLORS.textBlack;
-  if (!color) {
-    delete custom.bgColor;
-    if (!hasManualTextColor) custom.textColor = UI_COLORS.textBlack;
-  } else {
-    custom.bgColor = color;
-    if (!hasManualTextColor) {
-      custom.textColor =
-        typeof isColorDark === "function" && isColorDark(color)
-          ? UI_COLORS.textWhite
-          : UI_COLORS.textBlack;
-    }
-  }
-  mutateWristbandState(() => setWristbandCellCustomization(key, custom));
-}
-
 function _showWbActionContextMenu(e, menuItems) {
   const menu = document.createElement("div");
   menu.className = "cs-context-menu";
@@ -41,70 +20,13 @@ function _showWbActionContextMenu(e, menuItems) {
   showContextMenu(e, menu);
 }
 
-function _showWbCellContextMenu(e, cardIdx, cellIdx) {
-  const hasPlay = wristbandCards[cardIdx]?.data[cellIdx] !== null;
-  const menuItems = [];
-
-  // ── Quick cell colors ──────────────────────────────────────────────────
-  // Always show color shortcuts so users can tint a cell in one right-click.
-  const QUICK_COLORS = [
-    { label: "⬜ Clear color", color: "" },
-    { label: "🟡 Butter", color: "#fef3c7" },
-    { label: "🟠 Peach", color: "#fde2d5" },
-    { label: "🌸 Rose", color: "#fce7f3" },
-    { label: "🟢 Mint", color: "#dcfce7" },
-    { label: "🔵 Sky", color: "#dbeafe" },
-    { label: "🟣 Lavender", color: "#ede9fe" },
-    { label: "⬜ Mist", color: "#e2e8f0" },
-  ];
-  QUICK_COLORS.forEach(({ label, color }) => {
-    menuItems.push({
-      label,
-      action: () => _quickSetWbCellBg(cardIdx, cellIdx, color),
-    });
-  });
-
-  // ── Full editor ────────────────────────────────────────────────────────
-  menuItems.push({
-    label: "🎨 Edit Style (popup)…",
-    action: () => openCellPopup(cardIdx, cellIdx, e),
-  });
-
-  if (hasPlay && typeof pickPlayRelation === "function") {
-    menuItems.push({
-      label: "⇄ Add opposite play…",
-      action: () => wristbandAddRelatedPlay("opposite", cardIdx, cellIdx),
-    });
-    menuItems.push({
-      label: "＝ Add same-as play…",
-      action: () => wristbandAddRelatedPlay("sameAs", cardIdx, cellIdx),
-    });
-  }
-  if (hasPlay) {
-    menuItems.push({
-      label: "📋 Copy Cell",
-      action: () => copyWbCell(cardIdx, cellIdx),
-    });
-  }
-  if (copiedCell) {
-    menuItems.push({ label: "📌 Paste Cell", action: () => pasteWbCell(cardIdx, cellIdx) });
-  }
-  if (hasPlay) {
-    menuItems.push({
-      label: "🗑️ Clear Cell",
-      action: () => clearWristbandCell(cardIdx, cellIdx),
-    });
-  }
-
-  _showWbActionContextMenu(e, menuItems);
-}
-
 document.addEventListener("DOMContentLoaded", () => {
   _initBatchBarSwatches();
 
   const grid = document.getElementById("wristbandGrid");
   if (grid) {
     grid.addEventListener("click", (e) => {
+      if (e.ctrlKey) return;
       // The related-play buttons act on their own; they must not open the editor.
       if (e.target.closest(".wb-cell-relate")) return;
       const cell = e.target.closest("[data-drag='wbCell']");
@@ -145,7 +67,7 @@ document.addEventListener("DOMContentLoaded", () => {
       e.preventDefault();
       const cardIdx = parseInt(cell.dataset.card, 10);
       const cellIdx = parseInt(cell.dataset.cellIdx, 10);
-      _showWbCellContextMenu(e, cardIdx, cellIdx);
+      openCellPopup(cardIdx, cellIdx, e);
     });
 
     grid.addEventListener("dragstart", (e) => {

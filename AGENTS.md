@@ -1277,6 +1277,7 @@ refactor: Code restructuring, no behavior change
 - `wristband-modals.js` owns help and find/replace overlays.
 - `wristband-cell-popup.js` owns the cell editor popup and pending tag/color state.
   Per-cell display is a cell customization: `wordRules` (`{t, i, w, a}` hide / remove vowels for one word of one play field; a rule stops applying if the word moves or changes) and `noVowelsAll`. Text color swatches are rendered from `WB_TEXT_COLOR_OPTIONS`; picking a background never overrides a text color chosen on purpose.
+  Cell click, keyboard activation, right-click, and Control-click all open this editor; do not add a separate cell formatting menu. Border colors use `WB_CELL_BORDER_OPTIONS` and must render in live classic/player cards and print. Copy, paste, and remove actions also live in this editor.
 - `wristband-cell-actions.js` owns cell mutations, drag/drop, copy/paste, and batch actions.
   It also owns the related-play buttons (`wbRelateOpposite` / `wbRelateSameAs`), which use `pickPlayRelation` from `play-relations.js` and place the chosen play in the next empty cell.
 - `wristband-sort.js` owns wristband sorting helpers.
@@ -1291,6 +1292,7 @@ refactor: Code restructuring, no behavior change
 - `callsheet-layout.js` owns category ordering persistence, layout modal draft state, drag-drop helpers, smart category reorder, and reset-to-default.
 - `callsheet-templates.js` owns built-in call sheet templates, template CRUD (save/load/delete), and template apply flow.
 - `callsheet-picker-runtime.js` owns picker search/filter flows, wristband loading, call sheet play drag/drop, and callsheet-specific runtime listeners.
+  Occupied calls use the same formatter for ordinary click, double-click, right-click, Control-click, and the ⋯ action; double-click no longer toggles highlight.
 
 ## Refactor Guardrails
 

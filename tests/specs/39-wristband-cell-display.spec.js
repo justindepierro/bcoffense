@@ -114,7 +114,7 @@ test.describe("Wristband cell display", () => {
     colors.dangers.forEach((color) => expect(color).not.toBe("rgb(33, 150, 243)"));
   });
 
-  test("right-click color shortcuts retain a manually chosen text color", async ({ page }) => {
+  test("right-click opens the full editor and preserves manual text color when changing background", async ({ page }) => {
     await seedCard(page);
     await openCell(page, 0);
     await page.locator("#textColorSwatches .color-swatch[data-color='#2196f3']").click();
@@ -122,10 +122,9 @@ test.describe("Wristband cell display", () => {
 
     const cell = page.locator("#wristbandGrid [data-drag='wbCell'][data-cell-idx='0']");
     await cell.click({ button: "right" });
-    const menu = page.locator(".cs-context-menu");
-    await expect(menu).toBeVisible();
-    await expect(menu.getByRole("button", { name: /Edit Style/ })).toBeVisible();
-    await menu.getByRole("button", { name: "🔵 Sky" }).click();
+    await expect(page.locator("#cellPopupOverlay")).toBeVisible();
+    await page.locator("#bgColorSwatches .color-swatch[data-color='#dbeafe']").click();
+    await page.locator("#cellPopupApplyBtn").click();
 
     await expect(cell).toHaveCSS("background-color", "rgb(219, 234, 254)");
     await expect(cell).toHaveCSS("color", "rgb(33, 150, 243)");
@@ -144,13 +143,73 @@ test.describe("Wristband cell display", () => {
     await expect(menu.getByRole("button", { name: /Edit Description/ })).toBeVisible();
 
     await first.click({ button: "right" });
-    await expect(menu.getByRole("button", { name: /Edit Style/ })).toBeVisible();
-    await menu.getByRole("button", { name: /Edit Style/ }).click();
     await expect(page.locator("#cellPopupOverlay")).toBeVisible();
     await page.locator("#textColorSwatches .color-swatch[data-color='#2196f3']").click();
     await page.locator("#cellPopupApplyBtn").click();
     await expect(first).toHaveCSS("color", "rgb(33, 150, 243)");
     expect(await page.evaluate(() => cellCustomizations["0-0"].textColor)).toBe("#2196f3");
+  });
+
+  test("single, double, and right click open the same cell editor", async ({ page }) => {
+    await seedCard(page);
+    const cell = page.locator("#wristbandGrid [data-drag='wbCell'][data-cell-idx='0']");
+
+    await cell.click();
+    await expect(page.locator("#cellPopupOverlay")).toBeVisible();
+    await page.locator("#cellPopupApplyBtn").click();
+
+    await cell.click({ button: "right" });
+    await expect(page.locator("#cellPopupOverlay")).toBeVisible();
+    await page.locator("#cellPopupApplyBtn").click();
+
+    await cell.dblclick();
+    await expect(page.locator("#cellPopupOverlay")).toBeVisible();
+  });
+
+  test("border colors round-trip through saved wristbands and print for wristband cells", async ({ page }) => {
+    await seedCard(page);
+    const cell = page.locator("#wristbandGrid [data-drag='wbCell'][data-cell-idx='0']");
+    await cell.click({ button: "right" });
+    await expect(page.locator("#cellPopupOverlay")).toBeVisible();
+    await page.locator("#borderColorSwatches .color-swatch[data-color='#dc3545']").click();
+    await page.locator("#cellPopupApplyBtn").click();
+
+    await expect(cell).toHaveCSS("border-top-color", "rgb(220, 53, 69)");
+    await expect(cell).toHaveCSS("border-top-width", "2px");
+    expect(await page.evaluate(() => cellCustomizations["0-0"].borderColor)).toBe("#dc3545");
+
+    const printedStyle = await page.evaluate(() => {
+      window.print = () => {};
+      _executeClassicWristbandPrint([0], "one-per-page");
+      return document.querySelector("#wristbandPrintCards .wristband-cell.filled")?.getAttribute("style");
+    });
+    expect(printedStyle).toContain("border:2px solid #dc3545");
+
+    const savedRecord = await page.evaluate(() => buildWristbandSaveRecord("Border Test"));
+    expect(savedRecord.cellStyles["0-0"].borderColor).toBe("#dc3545");
+    const restoredBorder = await page.evaluate((record) => {
+      hydrateWristbandState(record);
+      return cellCustomizations["0-0"].borderColor;
+    }, savedRecord);
+    expect(restoredBorder).toBe("#dc3545");
+    await expect(cell).toHaveCSS("border-top-color", "rgb(220, 53, 69)");
+  });
+
+  test("copy and paste remain available in the unified cell editor", async ({ page }) => {
+    await seedCard(page);
+    const first = page.locator("#wristbandGrid [data-drag='wbCell'][data-cell-idx='0']");
+    const second = page.locator("#wristbandGrid [data-drag='wbCell'][data-cell-idx='1']");
+
+    await first.click();
+    await page.locator("#borderColorSwatches .color-swatch[data-color='#dc3545']").click();
+    await page.locator("#cellPopupCopyBtn").click();
+    await expect(page.locator("#cellPopupOverlay")).toBeHidden();
+
+    await second.click({ button: "right" });
+    await expect(page.locator("#cellPopupPasteBtn")).toBeEnabled();
+    await page.locator("#cellPopupPasteBtn").click();
+    await expect(second).toContainText("Inside Zone Right");
+    expect(await page.evaluate(() => cellCustomizations["0-1"].borderColor)).toBe("#dc3545");
   });
 
   test("a chosen text color is not forced back to black when printing", async ({ page }) => {

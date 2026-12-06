@@ -1174,14 +1174,25 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
   return showContextMenu(event, menu, ".cs-context-menu", {
     canDismiss,
     replaceMenu: replacingMenu,
+    ignoreDismissEvent: (dismissEvent) =>
+      dismissEvent.button !== 0 || (dismissEvent.ctrlKey && dismissEvent.button === 0),
   }) ? menu : null;
 }
 
-function openCallSheetCellMenu(button) {
-  const row = button.closest(".callsheet-play");
-  const rect = button.getBoundingClientRect();
+function openCallSheetCellMenu(button, event = null) {
+  const row = button?.closest?.(".callsheet-play")
+    || event?.target?.closest?.(".callsheet-play");
+  if (!row) return null;
+  const rect = (button?.getBoundingClientRect && button.getBoundingClientRect())
+    || row.getBoundingClientRect();
+  const menuEvent = event || {
+    preventDefault() {},
+    clientX: rect.left,
+    clientY: rect.bottom,
+    button: 0,
+  };
   showPlayContextMenu(
-    { preventDefault() {}, clientX: rect.left, clientY: rect.bottom },
+    menuEvent,
     row.dataset.category,
     row.dataset.hash,
     parseInt(row.dataset.index, 10),

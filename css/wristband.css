@@ -1647,6 +1647,7 @@ body.app-ready:not(.is-mobile-screen)
 
 .cell-popup-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 20px;
   justify-content: flex-end;

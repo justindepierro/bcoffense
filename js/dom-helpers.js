@@ -697,6 +697,9 @@ function showContextMenu(event, menu, selector = ".cs-context-menu", options = {
       document.removeEventListener("click", closeHandler, Boolean(options.canDismiss));
       return;
     }
+    if (typeof options.ignoreDismissEvent === "function" && options.ignoreDismissEvent(e)) {
+      return;
+    }
     if (!menu.contains(e.target)) {
       if (options.canDismiss && !options.canDismiss()) {
         e.preventDefault();

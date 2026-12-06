@@ -182,6 +182,7 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
             highlightCandy && play && play.tempo && play.tempo.toLowerCase() === "candy";
           const bg = getCellBgColor(custom, isHuddle, isCandy, row, pCardColor, columnColors[column]);
           let style = bg ? `background:${bg};` : "";
+          style += custom.borderColor ? `border:2px solid ${custom.borderColor};` : "";
           style += custom.textColor ? `color:${custom.textColor};` : "";
           const numBg = bg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);
           const numFg = bg ? (isColorDark(bg) ? "white" : UI_COLORS.textDark) : (wristbandHeaderColor === "transparent" ? UI_COLORS.textDark : "white");
@@ -386,11 +387,12 @@ function _buildPlayerPrintCard(card, cardIdx, posKey, opts, printOpts = {}) {
 
     if (play) {
       let cellStyle = bg ? `background:${bg};` : "";
+      cellStyle += custom.borderColor ? `border:2px solid ${custom.borderColor};` : "";
       cellStyle += custom.textColor ? `color:${custom.textColor};` : "";
       const cellInner = renderWristbandCellCall(play, custom, opts);
       cells += `<div class="wristband-cell filled" style="${cellStyle}"><span class="cell-play">${cellInner}</span></div>`;
     } else {
-      cells += `<div class="wristband-cell"></div>`;
+      cells += `<div class="wristband-cell" style="${custom.borderColor ? `border:2px solid ${custom.borderColor};` : ""}"></div>`;
     }
 
     cells += blankRules

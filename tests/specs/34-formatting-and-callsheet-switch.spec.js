@@ -390,7 +390,7 @@ test("cell formatting affects the visible call and survives reload and print", a
   })).toEqual([undefined, undefined, undefined, undefined, undefined]);
 });
 
-test("right-clicking a call opens its formatter and applies style choices", async ({ page }) => {
+test("cell clicks share the formatter and no longer toggle highlight on double-click", async ({ page }) => {
   await goToTab(page, "callsheet");
   await page.evaluate(() => {
     callSheet["2nd-medium"].left = [{ id: "right-click-format", formation: "Trips", play: "Power" }];
@@ -398,8 +398,19 @@ test("right-clicking a call opens its formatter and applies style choices", asyn
   });
 
   const row = page.locator('.callsheet-play[data-category="2nd-medium"][data-hash="left"]').first();
-  await row.click({ button: "right" });
   const menu = page.locator(".cs-context-menu");
+  await row.locator(".play-text").click();
+  await expect(menu).toBeVisible();
+  await expect(row).not.toHaveClass(/highlighted/);
+  await page.evaluate(() => document.querySelector(".cs-context-menu")?.remove());
+
+  await row.dblclick();
+  await expect(menu).toBeVisible();
+  await expect(row).not.toHaveClass(/highlighted/);
+  await page.evaluate(() => document.querySelector(".cs-context-menu")?.remove());
+
+  await row.click({ button: "right" });
+  await expect(menu).toBeVisible();
   const bold = menu.locator('[data-action="toggleStyle"][data-prop="cellBold"]');
   await expect(bold).toBeVisible();
   await bold.click();
@@ -412,6 +423,35 @@ test("right-clicking a call opens its formatter and applies style choices", asyn
     cellBold: true,
     cellTextColor: "#dc3545",
   });
+});
+
+test("Control-click opens and keeps the same Call Sheet formatter", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  await page.evaluate(() => {
+    callSheet["2nd-medium"].left = [{ id: "control-click-format", formation: "Trips", play: "Power" }];
+    renderCallSheet();
+    const row = document.querySelector('.callsheet-play[data-category="2nd-medium"][data-hash="left"]');
+    row.dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      ctrlKey: true,
+      clientX: 400,
+      clientY: 300,
+    }));
+    row.dispatchEvent(new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      ctrlKey: true,
+      detail: 1,
+      clientX: 400,
+      clientY: 300,
+    }));
+  });
+  await expect(page.locator(".cs-context-menu")).toBeVisible();
+  await expect(page.locator('.cs-context-menu [data-action="toggleStyle"][data-prop="cellBold"]'))
+    .toBeVisible();
 });
 
 test("cell hide choices and forced under-center indicator work across views", async ({ page }) => {

@@ -344,6 +344,7 @@ function renderPlayerCardGrid() {
     // Play call cell — data-drag attrs required for click/drag handlers
     if (play) {
       let cellStyle = bg ? `background:${bg};` : "";
+      cellStyle += custom.borderColor ? `border:2px solid ${custom.borderColor};` : "";
       cellStyle += custom.textColor ? `color:${custom.textColor};` : "";
       const cellInner = renderWristbandCellCall(play, custom, opts);
       html += `<div class="wristband-cell filled" style="${cellStyle}"
@@ -354,6 +355,7 @@ function renderPlayerCardGrid() {
       </div>`;
     } else {
       html += `<div class="wristband-cell" role="gridcell" tabindex="0"
+        style="${custom.borderColor ? `border:2px solid ${custom.borderColor};` : ""}"
         aria-label="${escapeHtml(getWristbandCellAriaLabel(null, playNum))}"
         data-drag="wbCell" data-cell-idx="${i}" data-card="${currentCardIndex}"></div>`;
     }

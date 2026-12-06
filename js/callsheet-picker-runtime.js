@@ -1020,19 +1020,18 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!play) return;
       const { category, hash, index } = play.dataset;
       if (category && hash && index !== undefined) {
-        showPlayContextMenu(event, category, hash, parseInt(index, 10));
+        openCallSheetCellMenu(play, event);
       }
     });
-    if (typeof addLongPress === "function") {
-      addLongPress(grid, (event) => {
-        const play = event.target?.closest && event.target.closest(".callsheet-play");
-        if (!play) return;
-        const { category, hash, index } = play.dataset;
-        if (category && hash && index !== undefined) {
-          showPlayContextMenu(event, category, hash, parseInt(index, 10));
-        }
-      });
-    }
+    grid.addEventListener("click", (event) => {
+      if (event.ctrlKey && event.button === 0) return;
+      const play = event.target.closest(".callsheet-play:not(.cs-index-divider)");
+      if (!play || event.target.closest("button, a, input, select, textarea, [data-action], .cs-reorder-grip, .cs-disc-warning")) return;
+      const { category, hash, index } = play.dataset;
+      if (category && hash && index !== undefined) {
+        openCallSheetCellMenu(play, event);
+      }
+    });
 
     grid.addEventListener("dragstart", (event) => {
       const catDrag = event.target.closest("[data-drag='catDrag']");
@@ -1094,15 +1093,6 @@ document.addEventListener("DOMContentLoaded", () => {
       clearCallSheetDropIndicators();
     });
 
-    grid.addEventListener("dblclick", (event) => {
-      const play = event.target.closest(".callsheet-play");
-      if (play && !event.target.closest("[data-dblaction]")) {
-        const { category, hash, index } = play.dataset;
-        if (category && hash && index !== undefined) {
-          togglePlayHighlight(category, hash, parseInt(index, 10));
-        }
-      }
-    });
   }
 
   document.body.addEventListener("dragstart", (event) => {
