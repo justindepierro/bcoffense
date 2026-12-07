@@ -5,11 +5,24 @@ import { teamStreamDeliveryRecipientsSql } from "./team-stream-notification-audi
 const NOTIFICATIONS = {
   post: { type: "team_announcement", title: "New Bulletin Board post" },
   correction: { type: "team_announcement", title: "Bulletin Board post updated" },
+  eventUpdated: { type: "team_announcement", title: "Team event updated", body: "Open Bulletin Board for the latest event details." },
+  eventCanceled: { type: "team_announcement", title: "Team event canceled", body: "Open Bulletin Board for the cancellation." },
   question: { type: "player_question", title: "New Bulletin Board question" },
   answer: { type: "coach_reply", title: "A coach answered your Bulletin Board question" },
   reply: { type: "reply", title: "New reply on Bulletin Board" },
   mention: { type: "mention", title: "You were tagged on Bulletin Board" },
 };
+
+function streamNotificationCopy(eventKey, row) {
+  if (row.is_correction) {
+    const scope = `${row.team_id}:${row.post_id}:`;
+    if (eventKey.startsWith(`bulletin:correction:event-updated:${scope}`)) return NOTIFICATIONS.eventUpdated;
+    if (eventKey.startsWith(`bulletin:correction:event-canceled:${scope}`)) return NOTIFICATIONS.eventCanceled;
+    return NOTIFICATIONS.correction;
+  }
+  const type = row.event_type === "answer" && row.author_role === "player" ? "reply" : row.event_type;
+  return NOTIFICATIONS[type];
+}
 
 export async function getPendingTeamStreamNotificationEvents(db, { teamId, postId, limit = 3, now = Math.floor(Date.now() / 1000) } = {}) {
   const scope = teamId && postId;
@@ -27,9 +40,7 @@ export async function reconcileTeamStreamNotificationEvent(db, eventKey, now = M
   const pendingIds = [];
   if (first) {
     const message = first.message_id ? `?message=${encodeURIComponent(first.message_id)}` : "";
-    const type = first.is_correction ? "correction"
-      : first.event_type === "answer" && first.author_role === "player" ? "reply" : first.event_type;
-    const copy = NOTIFICATIONS[type];
+    const copy = streamNotificationCopy(eventKey, first);
     // Preserve the team broadcast ceiling. A threaded alert can also have
     // one immediate parent recipient outside the 500 roster tags.
     const recipients = first.event_type === "post" ? results.slice(0, 500) : results;
@@ -42,8 +53,8 @@ export async function reconcileTeamStreamNotificationEvent(db, eventKey, now = M
         deliveryKind: "discussion",
         recipientUserIds,
         notification: {
-          ...notification,
           body: "Open Bulletin Board to see the update.",
+          ...notification,
           deepLink: `bulletin:${encodeURIComponent(first.post_id)}${message}`,
         },
         now,

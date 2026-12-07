@@ -422,6 +422,32 @@ assert.deepEqual(correctionAlerts.map(({ recipient_user_id, deep_link, notificat
 ]);
 assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "recovery does not duplicate a correction alert");
 
+db.raw.exec(await source("migrations/0059_team_stream_post_events.sql"));
+const beforeEventMigration = db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all();
+db.raw.exec(await source("migrations/0061_team_stream_event_notifications.sql"));
+assert.deepEqual(db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all(), beforeEventMigration);
+db.raw.prepare(`INSERT INTO team_stream_posts
+  (team_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, event_json)
+  VALUES ('board-team', 'event-post', 'account:board-coach', 'Coach', 'Practice', '[]', '[]', ?, ?)`).run(now,
+  JSON.stringify({ details: { date: "2026-12-07" } }));
+const changeEvent = db.raw.prepare(`UPDATE team_stream_posts SET event_json = ?, revision = ?, edited_at = ?,
+  edit_operation_id = ?, edit_digest = ?, edit_notify_team = 1 WHERE team_id = 'board-team' AND id = 'event-post'`);
+const movedId = "4dd97ae0-a0dc-47e6-9a86-f1d0470d9a03";
+const canceledId = "b3075731-7626-4329-bc34-3baacf10f212";
+changeEvent.run(JSON.stringify({ details: { date: "2026-12-10" }, sequence: 1, status: "scheduled" }), 1, now, movedId, "c".repeat(64));
+changeEvent.run(JSON.stringify({ details: { date: "2026-12-10" }, sequence: 2, status: "canceled" }), 2, now, canceledId, "d".repeat(64));
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 2, "the first event alert informs each active player");
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 2, "the second event alert informs each active player");
+const lifecycleAlerts = db.raw.prepare(`SELECT event_key, recipient_user_id, deep_link, title FROM notification_outbox
+  WHERE deep_link = 'bulletin:event-post' ORDER BY event_key, recipient_user_id`).all();
+assert.deepEqual(lifecycleAlerts.map(({ event_key, recipient_user_id, deep_link, title }) => [event_key, recipient_user_id, deep_link, title]), [
+  [`bulletin:correction:event-canceled:board-team:event-post:${canceledId}`, "board-player", "bulletin:event-post", "Team event canceled"],
+  [`bulletin:correction:event-canceled:board-team:event-post:${canceledId}`, "other-player", "bulletin:event-post", "Team event canceled"],
+  [`bulletin:correction:event-updated:board-team:event-post:${movedId}`, "board-player", "bulletin:event-post", "Team event updated"],
+  [`bulletin:correction:event-updated:board-team:event-post:${movedId}`, "other-player", "bulletin:event-post", "Team event updated"],
+]);
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "recovery does not duplicate lifecycle alerts");
+
 db.raw.exec("UPDATE users SET status = 'inactive' WHERE id = 'other-player'");
 const tagActions = [];
 await worker.queue({ messages: [{

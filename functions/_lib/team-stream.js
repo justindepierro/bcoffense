@@ -1,7 +1,7 @@
 import { readCanonicalPlayerReleaseWithPointer } from "./player-release.js";
 import { hasCoachPermission, isManagedCoachSession } from "./staff-access.js";
 import { TeamStreamError } from "./team-stream-errors.js";
-import { normalizeTeamStreamEvent } from "./team-stream-events.js";
+import { normalizeTeamStreamEvent, teamStreamEventLifecycle } from "./team-stream-events.js";
 import { normalizeTeamStreamTags, teamStreamTagsChanged, validateTeamStreamTags } from "./team-stream-tags.js";
 import {
   TEAM_STREAM_TUTORIAL_FENCE, TUTORIAL_ONLY_BODY, assertTeamStreamTutorialFence, formatTeamStreamTutorials,
@@ -26,6 +26,10 @@ const CURRENT_PUBLISHER_SQL = `(? IS NULL OR EXISTS (
       WHERE value = 'feature:publish_team'
     ))
 ))`;
+const POST_EDIT_FENCE = `team_id = ? AND season_id IS ? AND id = ? AND author_key = ? AND revision = ?
+  AND season_id IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
+  AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
+  AND ${CURRENT_PUBLISHER_SQL}`;
 const MAX_SHARE_CANDIDATES = 256;
 
 export const TEAM_STREAM_TAG_FENCE = `(? = 0 OR (
@@ -107,23 +111,62 @@ export function isTeamStreamReference(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 512 && value.trim() === value && !CONTROL_CHARACTER.test(value);
 }
 
-export function normalizeTeamStreamPost(input, { edit = false } = {}) {
+function normalizePostIdentity(input) {
   if (!TEAM_STREAM_POST_ID.test(typeof input.id === "string" ? input.id : "")) {
     throw new TeamStreamError("A valid post ID is required.");
   }
   if (input.seasonId !== null && !isTeamStreamReference(input.seasonId)) {
     throw new TeamStreamError("A valid Bulletin Board season is required.");
   }
-  if (input.notifyTeam !== undefined && typeof input.notifyTeam !== "boolean") {
-    throw new TeamStreamError("Choose whether to notify the team.");
-  }
+  return { id: input.id.toLowerCase(), seasonId: input.seasonId };
+}
 
-  const event = edit && input.event === undefined ? undefined : normalizeTeamStreamEvent(input.event);
-  const tutorials = edit && input.tutorials === undefined ? undefined : normalizeTeamStreamTutorials(input.tutorials, isTeamStreamReference);
+function normalizePostReleaseRevision(releaseRevision) {
+  const revision = releaseRevision ?? null;
+  if (revision !== null && (typeof revision !== "string" || !RELEASE_REVISION.test(revision))) {
+    throw new TeamStreamError("A valid player release is required.");
+  }
+  return revision;
+}
+
+function normalizePostEditIdentity(input) {
+  if (typeof input.editId !== "string" || !TEAM_STREAM_POST_ID.test(input.editId) ||
+      !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 || input.expectedRevision >= Number.MAX_SAFE_INTEGER) {
+    throw new TeamStreamError("A valid Bulletin Board edit and revision are required.");
+  }
+  return { editId: input.editId.toLowerCase(), expectedRevision: input.expectedRevision };
+}
+
+function normalizePostEvent(input) {
+  const event = normalizeTeamStreamEvent(input);
   const practiceId = event?.details.practiceId;
   if (practiceId !== undefined && !isTeamStreamReference(practiceId)) {
     throw new TeamStreamError("Choose a valid published practice.", 422, "stream_invalid_reference");
   }
+  return event;
+}
+
+export function normalizeTeamStreamEventEdit(input) {
+  const identity = { ...normalizePostIdentity(input), ...normalizePostEditIdentity(input) };
+  const releaseRevision = normalizePostReleaseRevision(input.releaseRevision);
+  if (input.action === "event-cancel") {
+    if (input.event != null) throw new TeamStreamError("Cancel the event separately from changes to its details.", 400, "stream_invalid_event");
+    return { ...identity, action: input.action, releaseRevision, event: null };
+  }
+  const event = normalizePostEvent(input.event);
+  if (!event) throw new TeamStreamError("Choose the updated event details.", 400, "stream_invalid_event");
+  return { ...identity, action: input.action, releaseRevision, event };
+}
+
+export function normalizeTeamStreamPost(input, { edit = false } = {}) {
+  const identity = normalizePostIdentity(input);
+  if (input.notifyTeam !== undefined && typeof input.notifyTeam !== "boolean") {
+    throw new TeamStreamError("Choose whether to notify the team.");
+  }
+
+  const event = edit && input.event === undefined ? undefined : normalizePostEvent(input.event);
+  const tutorials = edit && input.tutorials === undefined ? undefined : normalizeTeamStreamTutorials(input.tutorials, isTeamStreamReference);
+  const practiceId = event?.details.practiceId;
   let body = input.body === undefined && (event || edit || tutorials?.length) ? "" : input.body;
   if (typeof body !== "string" || body.length > 2000 || /[\u0000\uD800-\uDFFF]/u.test(body)) {
     throw new TeamStreamError("Enter up to 2,000 valid characters.");
@@ -154,18 +197,11 @@ export function normalizeTeamStreamPost(input, { edit = false } = {}) {
   });
 
   const hasReferences = Boolean(playIds.length || mentions.length || practiceId || tutorials?.length);
-  const releaseRevision = input.releaseRevision ?? null;
-  if (releaseRevision !== null && (typeof releaseRevision !== "string" || !RELEASE_REVISION.test(releaseRevision))) {
-    throw new TeamStreamError("A valid player release is required.");
-  }
-  const post = { id: input.id.toLowerCase(), seasonId: input.seasonId, releaseRevision, body, playIds, mentions, event, tutorials, hasReferences,
+  const releaseRevision = normalizePostReleaseRevision(input.releaseRevision);
+  const post = { ...identity, releaseRevision, body, playIds, mentions, event, tutorials, hasReferences,
     notifyTeam: Boolean(input.notifyTeam), ...normalizeTeamStreamTags(input, body, mentions, { allowMissingRevision: edit }) };
   if (!edit) return post;
-  if (typeof input.editId !== "string" || !TEAM_STREAM_POST_ID.test(input.editId) ||
-      !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 || input.expectedRevision >= Number.MAX_SAFE_INTEGER) {
-    throw new TeamStreamError("A valid Bulletin Board edit and revision are required.");
-  }
-  return { ...post, editId: input.editId.toLowerCase(), expectedRevision: input.expectedRevision };
+  return { ...post, ...normalizePostEditIdentity(input) };
 }
 
 function playLabel(play) {
@@ -430,40 +466,82 @@ function editConflict() {
   return new TeamStreamError("This post was updated while you were editing. Review the latest post before saving.", 409, "stream_edit_conflict");
 }
 
+function editIdConflict() {
+  return new TeamStreamError("This edit ID was already used for different changes.", 409, "stream_id_conflict");
+}
+
+function postEditUnavailable() {
+  return new TeamStreamError("This Bulletin Board post or its link is unavailable.", 404, "stream_post_unavailable");
+}
+
 async function findPostEditReceipt(db, teamId, postId, editId) {
   return db.prepare(`SELECT input_digest, revision FROM team_stream_post_edit_receipts
     WHERE team_id = ? AND post_id = ? AND operation_id = ?`).bind(teamId, postId, editId).first();
 }
 
-export async function editTeamStreamPost(env, session, scope, input) {
+async function readPostEditTarget(db, session, scope, input) {
   if (scope.seasonId !== input.seasonId) throw seasonAdvanced();
-  const { teamId } = session;
-  const { DB: db } = env;
-  const original = await readTeamStreamPost(db, teamId, scope.seasonId, input.id);
-  if (!original) throw new TeamStreamError("This Bulletin Board post or its link is unavailable.", 404, "stream_post_unavailable");
+  const original = await readTeamStreamPost(db, session.teamId, scope.seasonId, input.id);
+  if (!original) throw postEditUnavailable();
   if (!canEditTeamStreamPost(session, original)) {
     throw new TeamStreamError("Only the author can edit this Bulletin Board post.", 403, "stream_edit_denied");
   }
-  if (input.event !== undefined && !sameEvent(original.event, input.event)) {
-    throw new TeamStreamError("Event details cannot be changed in a post edit.", 422, "stream_event_locked");
-  }
+  return original;
+}
+
+async function replayPostEdit(db, teamId, scope, id, receipt) {
+  await assertTeamStreamScope(db, teamId, scope, false);
+  const post = await readTeamStreamPost(db, teamId, scope.seasonId, id);
+  if (!post) throw postEditUnavailable();
+  return { post, catalog: null, appliedRevision: receipt.revision };
+}
+
+function postEditFenceBinds(session, scope, input, original, validateRelease) {
+  const { teamId } = session;
+  const staffUserId = session.d1UserId || null;
+  return [teamId, scope.seasonId, input.id, original.author_key, input.expectedRevision, teamId, Number(validateRelease),
+    scope.releaseRevision, teamId, staffUserId, staffUserId, teamId, session.role];
+}
+
+async function postEditAfterWriteMiss(db, teamId, scope, input, validateRelease, replay) {
+  await assertTeamStreamScope(db, teamId, scope, false);
+  const concurrent = await findPostEditReceipt(db, teamId, input.id, input.editId);
+  if (concurrent) return replay(concurrent);
+  const latest = await readTeamStreamPost(db, teamId, scope.seasonId, input.id);
+  if (!latest) throw postEditUnavailable();
+  if (latest.revision !== input.expectedRevision) throw editConflict();
+  if (validateRelease) await assertTeamStreamScope(db, teamId, scope, true);
+  return null;
+}
+
+export async function editTeamStreamPost(env, session, scope, input) {
+  const { teamId } = session;
+  const { DB: db } = env;
+  const original = await readPostEditTarget(db, session, scope, input);
+  const requestedEvent = input.event;
   const requestedTutorials = input.tutorials;
   input = { ...input, event: original.event, body: original.event && !input.body.trim() ? "" : input.body };
-  const requestContent = canonicalPostContent(input);
-  const inputDigest = await sha256Hex(JSON.stringify([input.expectedRevision, requestContent, input.notifyTeam,
+  const editDigestForEvent = (event) => sha256Hex(JSON.stringify([input.expectedRevision,
+    canonicalPostContent({ ...input, event, tutorials: requestedTutorials }), input.notifyTeam,
     ...(requestedTutorials?.length === 0 ? ["clear-tutorials"] : [])]));
+  const inputDigest = await editDigestForEvent(requestedEvent);
   const replay = async (receipt) => {
     if (receipt.input_digest !== inputDigest) {
-      throw new TeamStreamError("This edit ID was already used for different changes.", 409, "stream_id_conflict");
+      // Before events could move, a note edit's receipt included the original
+      // immutable event even when the author omitted it from the request.
+      const legacyEvent = original.event?.initialDetails ? { details: original.event.initialDetails } : original.event;
+      if (requestedEvent !== undefined || !legacyEvent || receipt.input_digest !== await editDigestForEvent(legacyEvent)) {
+        throw editIdConflict();
+      }
     }
-    await assertTeamStreamScope(db, teamId, scope, false);
-    const post = await readTeamStreamPost(db, teamId, scope.seasonId, input.id);
-    if (!post) throw new TeamStreamError("This Bulletin Board post or its link is unavailable.", 404, "stream_post_unavailable");
-    return { post, catalog: null, appliedRevision: receipt.revision };
+    return replayPostEdit(db, teamId, scope, input.id, receipt);
   };
   const receipt = await findPostEditReceipt(db, teamId, input.id, input.editId);
   if (receipt) return replay(receipt);
   if (original.revision !== input.expectedRevision) throw editConflict();
+  if (requestedEvent !== undefined && !sameEvent(original.event, requestedEvent)) {
+    throw new TeamStreamError("Edit the event separately from the post.", 422, "stream_event_locked");
+  }
   input.tutorials = requestedTutorials ?? original.tutorials;
   if (!input.body.trim() && input.tutorials.length) input.body = "";
   if (!input.body.trim() && !input.playIds.length && !input.event && !input.tutorials.length) {
@@ -501,34 +579,73 @@ export async function editTeamStreamPost(env, session, scope, input) {
 
   // The post, retry receipt and optional correction marker change together.
   // Keep the publish-time audience snapshot on previously queued alerts.
-  const staffUserId = session.d1UserId || null;
   const { storedBody, eventJson, tutorialOnly } = postBodyStorage(input);
   const changed = await db.prepare(`UPDATE team_stream_posts
     SET body = ?, play_ids_json = ?, mentions_json = ?, tags_json = ?, event_json = ?, tutorials_json = ?, tutorial_only = ?, edited_at = ?,
         revision = revision + 1, edit_operation_id = ?, edit_digest = ?, edit_notify_team = ?, publish_digest = ?
-    WHERE team_id = ? AND season_id IS ? AND id = ? AND author_key = ? AND revision = ?
-      AND season_id IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
-      AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
-      AND ${CURRENT_PUBLISHER_SQL}
+    WHERE ${POST_EDIT_FENCE}
       AND ${TEAM_STREAM_TAG_FENCE}
       AND ${TEAM_STREAM_TUTORIAL_FENCE}
     RETURNING *`)
     .bind(storedBody, JSON.stringify(input.playIds), JSON.stringify(input.mentions), JSON.stringify(tags), eventJson,
       JSON.stringify(tutorials), Number(tutorialOnly), Math.floor(Date.now() / 1000),
-      input.editId, inputDigest, Number(notifyTeam), publishDigest, teamId, scope.seasonId, input.id, original.author_key,
-      input.expectedRevision, teamId, Number(validateRelease), scope.releaseRevision, teamId, staffUserId, staffUserId, teamId, session.role,
+      input.editId, inputDigest, Number(notifyTeam), publishDigest, ...postEditFenceBinds(session, scope, input, original, validateRelease),
       ...teamStreamTagFenceBinds(teamId, selection), ...teamStreamTutorialFenceBinds(teamId, newTutorials)).first();
   if (changed) return { post: decodePost(changed), catalog, appliedRevision: changed.revision };
 
-  await assertTeamStreamScope(db, teamId, scope, false);
-  const concurrentReceipt = await findPostEditReceipt(db, teamId, input.id, input.editId);
-  if (concurrentReceipt) return replay(concurrentReceipt);
-  const latest = await readTeamStreamPost(db, teamId, scope.seasonId, input.id);
-  if (!latest) throw new TeamStreamError("This Bulletin Board post or its link is unavailable.", 404, "stream_post_unavailable");
-  if (latest.revision !== input.expectedRevision) throw editConflict();
-  if (validateRelease) await assertTeamStreamScope(db, teamId, scope, true);
+  const concurrent = await postEditAfterWriteMiss(db, teamId, scope, input, validateRelease, replay);
+  if (concurrent) return concurrent;
   await assertTeamStreamTagFence(db, teamId, selection);
   await assertTeamStreamTutorialFence(db, teamId, newTutorials);
+  throw new TeamStreamError("Your team publishing access changed.", 403, "stream_publish_denied");
+}
+
+export async function editTeamStreamEvent(env, session, scope, input) {
+  const { teamId } = session;
+  const { DB: db } = env;
+  const original = await readPostEditTarget(db, session, scope, input);
+  if (!original.event) throw new TeamStreamError("This Bulletin Board post has no event to change.", 422, "stream_event_required");
+
+  const inputDigest = await sha256Hex(JSON.stringify([input.action, input.expectedRevision, input.event?.details ?? null]));
+  const replay = (receipt) => {
+    if (receipt.input_digest !== inputDigest) throw editIdConflict();
+    return replayPostEdit(db, teamId, scope, input.id, receipt);
+  };
+  const receipt = await findPostEditReceipt(db, teamId, input.id, input.editId);
+  if (receipt) return replay(receipt);
+  if (original.revision !== input.expectedRevision) throw editConflict();
+  const { sequence, status } = teamStreamEventLifecycle(original.event);
+  if (status === "canceled") throw new TeamStreamError("This Bulletin Board event has already been canceled.", 409, "stream_event_canceled");
+
+  const cancel = input.action === "event-cancel";
+  const detailsChanged = cancel || !sameEvent(original.event, input.event);
+  const practiceId = input.event?.details.practiceId;
+  const validateRelease = Boolean(practiceId && practiceId !== original.event.details.practiceId);
+  let catalog = null;
+  if (validateRelease) {
+    validateTeamStreamReleaseSelection(scope, input.releaseRevision);
+    catalog = await readReleasedTeamStreamCatalog(env, teamId, scope);
+    validateReferences({ playIds: [], mentions: [], event: input.event }, catalog);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const event = detailsChanged ? { ...(input.event ?? original.event),
+    initialDetails: original.event.initialDetails ?? original.event.details,
+    sequence: sequence + 1, status: cancel ? "canceled" : "scheduled", changedAt: now } : original.event;
+  const { storedBody, eventJson } = postBodyStorage({ ...original, event });
+  const publishDigest = original.publish_digest || await sha256Hex(JSON.stringify([
+    canonicalPostContent({ ...original, tags: JSON.parse(original.tags_json || "[]") }), Boolean(original.notify_team),
+  ]));
+  const changed = await db.prepare(`UPDATE team_stream_posts
+    SET body = ?, event_json = ?, edited_at = ?, revision = revision + 1,
+        edit_operation_id = ?, edit_digest = ?, edit_notify_team = ?, publish_digest = ?
+    WHERE ${POST_EDIT_FENCE} RETURNING *`)
+    .bind(storedBody, eventJson, now, input.editId, inputDigest, Number(detailsChanged), publishDigest,
+      ...postEditFenceBinds(session, scope, input, original, validateRelease)).first();
+  if (changed) return { post: decodePost(changed), catalog, appliedRevision: changed.revision };
+
+  const concurrent = await postEditAfterWriteMiss(db, teamId, scope, input, validateRelease, replay);
+  if (concurrent) return concurrent;
   throw new TeamStreamError("Your team publishing access changed.", 403, "stream_publish_denied");
 }
 
@@ -546,7 +663,8 @@ export function formatTeamStreamPost(post, catalog, session, tutorialRows) {
     revision: post.revision ?? 0,
     editedAt: post.edited_at ?? null,
     canEdit: canEditTeamStreamPost(session, post),
-    ...(event ? { event: { ...event, ...(event.practiceId ? { practiceAvailable: catalog.practices.has(event.practiceId) } : {}) } } : {}),
+    ...(event ? { event: { ...event, ...teamStreamEventLifecycle(post.event),
+      ...(event.practiceId ? { practiceAvailable: catalog.practices.has(event.practiceId) } : {}) } } : {}),
     ...(post.tutorials.length ? { tutorials: formatTeamStreamTutorials(post.tutorials, catalog, tutorialRows) } : {}),
     tags: publicTeamStreamTags(post.tags_json),
     plays: post.playIds.map((id) => {

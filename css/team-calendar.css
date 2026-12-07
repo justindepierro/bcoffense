@@ -117,6 +117,10 @@
   background: currentColor;
 }
 
+.team-calendar-day[aria-pressed="false"] .team-calendar-dot.is-canceled {
+  background: var(--color-danger);
+}
+
 .team-calendar-day:focus-visible,
 .team-calendar-event:focus-visible {
   outline: 2px solid var(--color-primary);
@@ -171,6 +175,14 @@
 
 button.team-calendar-event {
   cursor: pointer;
+}
+
+.team-calendar-event.is-canceled {
+  border-inline-start-color: var(--color-danger);
+}
+
+.team-calendar-event.is-canceled .team-calendar-kind {
+  color: var(--color-danger);
 }
 
 .team-calendar-kind {

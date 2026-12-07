@@ -28,9 +28,10 @@ function calendarCursor(cursor) {
   return [date, time, id.toLowerCase()];
 }
 
-function compactEvent({ id, details }) {
+function compactEvent({ id, details, sequence, status, changed_at }) {
   const { kind, title, date, startTime, endDate, endTime, timeZone, location } = JSON.parse(details);
-  return { id, event: { kind, title, date, startTime, endDate, endTime, timeZone, location } };
+  return { id, event: { kind, title, date, startTime, endDate, endTime, timeZone, location,
+    ...(sequence > 0 ? { sequence, status, changedAt: changed_at } : {}) } };
 }
 
 export async function onRequestGet(context) {
@@ -55,13 +56,16 @@ export async function onRequestGet(context) {
     const scope = await readTeamStreamScope(db, session.teamId);
     const { results } = await db.prepare(`WITH events AS (
       SELECT id, json_extract(event_json, '$.details') AS details,
+        json_extract(event_json, '$.sequence') AS sequence,
+        json_extract(event_json, '$.status') AS status,
+        json_extract(event_json, '$.changedAt') AS changed_at,
         json_extract(event_json, '$.details.date') AS start_date,
         COALESCE(json_extract(event_json, '$.details.startTime'), '') AS start_time,
         COALESCE(NULLIF(json_extract(event_json, '$.details.endDate'), ''), json_extract(event_json, '$.details.date')) AS end_date
       FROM team_stream_posts
       WHERE team_id = ? AND season_id IS ? AND event_json IS NOT NULL
     )
-    SELECT id, details FROM events
+    SELECT id, details, sequence, status, changed_at FROM events
     WHERE start_date <= ? AND end_date >= ? AND (start_date, start_time, id) > (?, ?, ?)
     ORDER BY start_date, start_time, id
     LIMIT ?`).bind(session.teamId, scope.seasonId, last, first, ...after, PAGE_SIZE + 1).all();

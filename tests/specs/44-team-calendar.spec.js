@@ -116,3 +116,142 @@ test("Team calendar shows published dates on Home and lets staff add an event on
     await playerContext.close();
   }
 });
+
+test("moves a published event between months and cancels it on the original Bulletin Board post", async ({ page: coach, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
+  test.setTimeout(90_000);
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const playerContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
+    viewport: coach.viewportSize(), serviceWorkers: "block" });
+  const player = await playerContext.newPage();
+  const movedDate = "2027-01-09";
+  const reply = { id: "e6232449-d78f-4a7a-85ea-0609ec814d50", postId: PUBLISHED.id, kind: "comment", depth: 0,
+    body: "I have the calls ready.", authorName: "Fixture player", authorRole: "player", createdAt: PUBLISHED.createdAt + 1, moderationStatus: "approved" };
+  let post = { ...PUBLISHED, revision: 0, event: { ...PUBLISHED.event },
+    feedback: { liked: true, reaction: "like", likeCount: 1, reactionCounts: { like: 1 }, commentCount: 1 } };
+  const writes = [];
+  const receipts = new Map();
+  const releaseRevision = "a".repeat(64);
+  let loseUpdateResponse = true;
+
+  async function install(page, role) {
+    const identity = { username: role, role, label: `Fixture ${role}`, teamId: "calendar-team", d1UserId: `calendar-${role}` };
+    const canPublish = role === "coach";
+    const card = () => ({ ...post, canEdit: canPublish });
+    await page.clock.setFixedTime(new Date("2026-12-08T15:00:00Z"));
+    await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
+    await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => {
+      const month = new URL(route.request().url()).searchParams.get("month");
+      const events = post.event.date.startsWith(month) ? [{ id: post.id, event: post.event }] : [];
+      return route.fulfill({ json: { ok: true, month, seasonId: SEASON, events, nextCursor: null } });
+    });
+    await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+      const request = route.request();
+      const query = new URL(request.url()).searchParams;
+      if (request.method() === "POST") {
+        const body = request.postDataJSON();
+        writes.push({ role, body });
+        const receipt = receipts.get(body.editId);
+        if (receipt) {
+          expect(body).toEqual(receipt.body);
+          return route.fulfill({ json: { ok: true, post: card(), appliedRevision: receipt.revision } });
+        }
+        expect(role).toBe("coach");
+        expect(body).toMatchObject({ id: post.id, expectedRevision: post.revision, expectedActor: identity.d1UserId,
+          expectedTeamId: identity.teamId, seasonId: SEASON });
+        const canceled = body.action === "event-cancel";
+        expect(body.action).toBe(canceled ? "event-cancel" : "event-update");
+        post = { ...post, revision: post.revision + 1,
+          event: { ...(canceled ? post.event : body.event), sequence: (post.event.sequence || 0) + 1,
+            status: canceled ? "canceled" : "scheduled", changedAt: post.createdAt + 60 + post.revision } };
+        receipts.set(body.editId, { body, revision: post.revision });
+        if (!canceled && loseUpdateResponse) {
+          loseUpdateResponse = false;
+          return route.fulfill({ status: 503, json: { ok: false, error: "Fixture lost the response after saving." } });
+        }
+        return route.fulfill({ json: { ok: true, post: card(), appliedRevision: post.revision } });
+      }
+      if (query.has("catalog")) {
+        return route.fulfill({ json: { ok: true, seasonId: SEASON, releaseRevision, plays: [], practices: [] } });
+      }
+      if (query.get("post") === PUBLISHED.id) {
+        const thread = { messages: [reply], nextCursor: null, canAsk: true, canComment: true };
+        return route.fulfill({ json: { ok: true, seasonId: SEASON, releaseRevision, post: card(), canPublish, thread, editTags: [] } });
+      }
+      return route.fulfill({ json: { ok: true, seasonId: SEASON, canPublish, posts: [card()], nextCursor: null } });
+    });
+    await login(page, { role });
+    await dismissFirstUse(page);
+    await goToTab(page, "dashboard");
+  }
+
+  const calendar = (page) => page.getByRole("region", { name: "Team calendar", exact: true });
+  const source = (page) => calendar(page).getByRole("button", { name: `Open ${PUBLISHED.event.title} on Bulletin Board`, exact: true });
+  const detail = (page) => page.locator("#bulletinboard").getByRole("region", { name: "Team post", exact: true });
+  const card = (page) => detail(page).locator(`[data-team-stream-post="${PUBLISHED.id}"]`);
+  const edit = (page) => card(page).getByRole("button", { name: "Edit event", exact: true });
+  const editor = coach.getByRole("dialog", { name: "Edit event", exact: true });
+
+  try {
+    await install(coach, "coach");
+    await source(coach).click();
+    await expect(detail(coach).getByText(reply.body, { exact: true })).toBeVisible();
+    await edit(coach).click();
+    const date = editor.getByLabel("Event date", { exact: true });
+    await expect(date).toHaveValue(PUBLISHED.event.date);
+    await date.fill(movedDate);
+    await editor.getByLabel(/^Location/).fill("South field");
+    await editor.getByRole("button", { name: "Save event", exact: true }).click();
+    await expect(editor.getByRole("button", { name: "Retry save", exact: true })).toBeVisible();
+    await editor.getByRole("button", { name: "Retry save", exact: true }).click();
+    await expect(editor).toBeHidden();
+    expect(writes.map(({ body }) => body.action)).toEqual(["event-update", "event-update"]);
+    expect(writes[1].body).toEqual(writes[0].body);
+    expect(writes[0].body.event).toMatchObject({ date: movedDate, location: "South field" });
+    await expect(card(coach).getByText("Event updated", { exact: true })).toBeVisible();
+    await expect(card(coach).getByRole("link", { name: "Add updated date", exact: true })).toBeVisible();
+    await expect(detail(coach).getByText(reply.body, { exact: true })).toBeVisible();
+    await goToTab(coach, "dashboard");
+    await expect(calendar(coach).getByText("No events this month.", { exact: true })).toBeVisible();
+    await calendar(coach).getByRole("button", { name: "Next month", exact: true }).click();
+    await expect(source(coach)).toContainText("Updated");
+    await source(coach).click();
+
+    await install(player, "player");
+    await expect(calendar(player).getByText("No events this month.", { exact: true })).toBeVisible();
+    await calendar(player).getByRole("button", { name: "Next month", exact: true }).click();
+    await expect(source(player)).toContainText("Updated");
+    await expect(source(player)).toContainText("South field");
+    await source(player).click();
+    await expect(card(player).getByText("Event updated", { exact: true })).toBeVisible();
+    await expect(edit(player)).toHaveCount(0);
+    await expect(detail(player).getByText(reply.body, { exact: true })).toBeVisible();
+
+    await edit(coach).click();
+    await editor.getByRole("button", { name: "Cancel event", exact: true }).click();
+    const confirmation = coach.getByRole("dialog", { name: "Cancel event?", exact: true });
+    await confirmation.getByRole("button", { name: "Keep event", exact: true }).click();
+    expect(writes).toHaveLength(2);
+    await editor.getByRole("button", { name: "Cancel event", exact: true }).click();
+    await confirmation.getByRole("button", { name: "Cancel event", exact: true }).click();
+    await expect(editor).toBeHidden();
+    expect(writes.map(({ body }) => body.action)).toEqual(["event-update", "event-update", "event-cancel"]);
+    await expect(card(coach).getByText("Event canceled", { exact: true })).toBeVisible();
+    await expect(edit(coach)).toHaveCount(0);
+    await expect(detail(coach).getByText(reply.body, { exact: true })).toBeVisible();
+    await goToTab(coach, "dashboard");
+    await expect(source(coach)).toContainText("Canceled");
+
+    await goToTab(player, "dashboard");
+    await calendar(player).getByRole("button", { name: "Previous month", exact: true }).click();
+    await calendar(player).getByRole("button", { name: "Next month", exact: true }).click();
+    await expect(source(player)).toContainText("Canceled");
+    await source(player).click();
+    await expect(card(player).getByText("Event canceled", { exact: true })).toBeVisible();
+    await expect(card(player).getByRole("link", { name: /calendar|updated date/i })).toHaveCount(0);
+    await expect(card(player).getByText(PUBLISHED.body, { exact: true })).toBeVisible();
+    await assertNoHorizontalOverflow(player);
+  } finally {
+    await playerContext.close();
+  }
+});

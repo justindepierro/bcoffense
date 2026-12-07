@@ -73,7 +73,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 6. [x] **Add to phone calendar.** Give each event an **Add to calendar** action for a one-time `.ics` import and a **Google Calendar** action that opens a prefilled event. Each includes a link back to the signed-in event card, where players can read the instructions.
    - **Dashboard Team Calendar.** Browse all published events by month on coach and player Home. Open the original post from any event, or start a new event on a selected day with publishing access.
 7. [ ] **RSVP for events.** Let players choose **Going**, **Can’t make it**, or **Unsure**, then change their answer. Give staff a private roster view of responses and who has yet to respond.
-8. [ ] **Update or cancel an event.** Keep the original card and mark the changed details or cancellation prominently. Notify the event audience and offer an updated calendar entry when the event moves.
+8. [x] **Update or cancel an event.** Keep the original card and conversation, mark the change on Bulletin Board and Team Calendar, alert players, and offer an updated one-time calendar entry when the event moves.
 
 ### Milestone 9 — Player follow-through
 

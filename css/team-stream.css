@@ -253,6 +253,36 @@
   font-weight: 700;
 }
 
+.team-stream-event-kinds {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.team-stream-event-status {
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-warning-light);
+  color: var(--color-warning);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+}
+
+.team-stream-event[data-team-stream-event-status="canceled"] {
+  border-inline-start-color: var(--color-danger);
+}
+
+.team-stream-event[data-team-stream-event-status="canceled"] .team-stream-event-status {
+  background: var(--color-danger-light);
+  color: var(--color-danger);
+}
+
+.team-stream-event-copy {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
 .team-stream-event-when {
   font-weight: 650;
 }

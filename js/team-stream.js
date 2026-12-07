@@ -554,25 +554,32 @@ function _teamStreamEventWhen(event) {
 function _teamStreamEventHtml(post) {
   const event = post.event;
   if (!event || !Object.hasOwn(TEAM_STREAM_EVENT_LABELS, event.kind) || !event.title || !event.date) return "";
+  const canceled = event.status === "canceled";
+  const updated = !canceled && event.sequence > 0;
   const calendar = `/api/team-stream?${new URLSearchParams({ post: post.id, calendar: "1" })}`;
+  const calendarLinks = post.pending || canceled ? "" : `<a class="btn btn-primary" data-team-stream-calendar="ical"
+    href="${escapeAttr(calendar)}" target="_blank" rel="noopener noreferrer">${updated ? "Add updated date" : "Add to calendar"}</a>
+    <a class="btn btn-ghost" data-team-stream-calendar="google" href="${escapeAttr(`${calendar}&provider=google`)}"
+      target="_blank" rel="noopener noreferrer" aria-label="Add to Google Calendar">Google Calendar</a>`;
   const practice = event.practiceId && !post.pending
     ? event.practiceAvailable === false
       ? '<span class="team-stream-event-unavailable">Published practice unavailable</span>'
       : `<button type="button" class="btn btn-ghost" ${_teamStreamStudyAttrs(post.id, { practice: event.practiceId })}>Open published practice</button>`
     : "";
-  return `<section class="team-stream-event" data-team-stream-event="${event.kind}">
+  const edit = !post.pending && !canceled && post.canEdit === true
+    ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamEventEditor" data-arg="${escapeAttr(post.id)}">Edit event</button>` : "";
+  const status = canceled ? "Event canceled" : updated ? "Event updated" : "";
+  return `<section class="team-stream-event" data-team-stream-event="${event.kind}"${status ? ` data-team-stream-event-status="${canceled ? "canceled" : "updated"}"` : ""}>
     <div class="team-stream-event-details">
-      <p class="team-stream-event-type">${TEAM_STREAM_EVENT_LABELS[event.kind]}</p>
+      <div class="team-stream-event-kinds"><p class="team-stream-event-type">${TEAM_STREAM_EVENT_LABELS[event.kind]}</p>
+        ${status ? `<span class="team-stream-event-status">${status}</span>` : ""}</div>
       <h3>${escapeHtml(event.title)}</h3>
       <p class="team-stream-event-when">${_teamStreamEventWhen(event)}</p>
       ${event.location ? `<p>${escapeHtml(event.location)}</p>` : ""}
+      ${canceled ? '<p class="team-stream-event-copy">Remove any copy you saved to your personal calendar.</p>' :
+        updated ? '<p class="team-stream-event-copy">If you saved the original date, check your calendar after adding the updated date.</p>' : ""}
     </div>
-    ${post.pending ? "" : `<div class="team-stream-event-actions">
-      <a class="btn btn-primary" data-team-stream-calendar="ical" href="${escapeAttr(calendar)}" target="_blank" rel="noopener noreferrer">Add to calendar</a>
-      <a class="btn btn-ghost" data-team-stream-calendar="google" href="${escapeAttr(`${calendar}&provider=google`)}"
-        target="_blank" rel="noopener noreferrer" aria-label="Add to Google Calendar">Google Calendar</a>
-      ${practice}
-    </div>`}
+    ${calendarLinks || practice || edit ? `<div class="team-stream-event-actions">${calendarLinks}${practice}${edit}</div>` : ""}
   </section>`;
 }
 

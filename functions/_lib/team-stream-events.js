@@ -114,6 +114,10 @@ export function normalizeTeamStreamEvent(input) {
     ...(practiceId !== null ? { practiceId } : {}) }, startsAt, endsAt };
 }
 
+export function teamStreamEventLifecycle(event) {
+  return { sequence: event.sequence ?? 0, status: event.status ?? "scheduled", changedAt: event.changedAt ?? null };
+}
+
 function calendarTimestamp(time) {
   return new Date(time).toISOString().replace(/[-:]|\.\d{3}/g, "");
 }
@@ -139,6 +143,8 @@ function foldCalendarLine(line) {
 
 export async function teamStreamCalendarResponse(post, request, provider) {
   const { details, startsAt, endsAt } = post.event;
+  const { sequence, status, changedAt } = teamStreamEventLifecycle(post.event);
+  const canceled = status === "canceled";
   const link = new URL("/", request.url);
   link.searchParams.set("push", `bulletin:${post.id}`);
   const allDay = !details.startTime;
@@ -146,6 +152,7 @@ export async function teamStreamCalendarResponse(post, request, provider) {
   const headers = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
 
   if (provider === "google") {
+    if (canceled) throw new TeamStreamError("This Bulletin Board event has been canceled.", 410, "stream_event_canceled");
     const url = new URL("https://calendar.google.com/calendar/render");
     url.searchParams.set("action", "TEMPLATE");
     url.searchParams.set("text", details.title);
@@ -169,7 +176,10 @@ export async function teamStreamCalendarResponse(post, request, provider) {
     "PRODID:-//BCOffense//Bulletin Board//EN",
     "BEGIN:VEVENT",
     `UID:${uid}@bcoffense.com`,
-    `DTSTAMP:${calendarTimestamp(post.created_at * 1000)}`,
+    `DTSTAMP:${calendarTimestamp((changedAt ?? post.created_at) * 1000)}`,
+    `SEQUENCE:${sequence}`,
+    `STATUS:${canceled ? "CANCELLED" : "CONFIRMED"}`,
+    ...(changedAt === null ? [] : [`LAST-MODIFIED:${calendarTimestamp(changedAt * 1000)}`]),
     `DTSTART${dateType}:${calendarDate(startsAt)}`,
     ...(endsAt === null ? [] : [`DTEND${dateType}:${calendarDate(endsAt)}`]),
     `SUMMARY:${calendarText(details.title)}`,

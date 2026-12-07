@@ -2,6 +2,10 @@
   display: none;
 }
 
+.team-stream-composer-overlay[data-editing-event] [data-stream-post-content] {
+  display: none;
+}
+
 .team-stream-composer-overlay.app-layer-active {
   height: var(--app-visual-viewport-height, 100dvh);
   overflow: hidden;
@@ -173,6 +177,11 @@
 
 .team-stream-composer-event [hidden] {
   display: none;
+}
+
+.team-stream-composer-event .team-stream-event-alert {
+  margin-block-end: var(--space-sm);
+  font-size: var(--font-size-sm);
 }
 
 .team-stream-composer-event-fields {

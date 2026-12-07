@@ -1054,7 +1054,7 @@
   function isActionAllowedForRole(action) {
     if (!currentAuthUser) return false;
     if (action === "toggleTeamStreamPin") return typeof canPublishTeamStream === "function" && canPublishTeamStream();
-    if (["openTeamStreamComposer", "openTeamStreamPostEditor", "loadLatestTeamStreamPostEdit",
+    if (["openTeamStreamComposer", "openTeamStreamPostEditor", "openTeamStreamEventEditor", "loadLatestTeamStreamPostEdit",
       "publishTeamStreamPost", "retryTeamStreamPost", "retryTeamStreamComposerCatalog",
       "selectTeamStreamComposerMention", "addTeamStreamComposerPlay", "removeTeamStreamComposerPlay",
       "moveTeamStreamComposerPlay", "unlinkTeamStreamComposerMention", "reviewTeamStreamComposerTags", "sharePlayToBulletin", "shareCollectionToBulletin",

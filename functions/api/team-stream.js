@@ -3,7 +3,8 @@ import { RequestBodyError, readBoundedJsonObject } from "../_lib/request-body.js
 import { StreamApiError, StreamConfigError, signedTutorialPlayback } from "../_lib/stream.js";
 import {
   TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, canEditTeamStreamPost, canPublishTeamStream,
-  editTeamStreamPost, formatTeamStreamPost, isTeamStreamReference, listTeamStreamPosts, normalizeTeamStreamPost,
+  editTeamStreamEvent, editTeamStreamPost, formatTeamStreamPost, isTeamStreamReference, listTeamStreamPosts,
+  normalizeTeamStreamEventEdit, normalizeTeamStreamPost,
   publishTeamStreamPost, readReleasedTeamStreamCatalog, readTeamStreamPin, readTeamStreamPost, readTeamStreamScope,
   resolveTeamStreamShare, searchTeamStreamCatalog, setTeamStreamPin, teamStreamPostHasReferences, teamStreamPresentation,
 } from "../_lib/team-stream.js";
@@ -285,7 +286,10 @@ export async function onRequestPost(context) {
     const publish = body.action === undefined || body.action === "publish";
     const previewShare = body.action === "preview-share";
     const edit = body.action === "edit";
-    if ((publish || previewShare || edit) && !canPublishTeamStream(session)) throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
+    const eventEdit = body.action === "event-update" || body.action === "event-cancel";
+    if ((publish || previewShare || edit || eventEdit) && !canPublishTeamStream(session)) {
+      throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
+    }
     if (body.expectedActor !== (session.d1UserId || session.username) || body.expectedTeamId !== teamId) {
       throw new TeamStreamError("Your team or account changed. Reopen Bulletin Board and try again.", 409, "stream_account_changed");
     }
@@ -294,14 +298,16 @@ export async function onRequestPost(context) {
       const catalog = await readReleasedTeamStreamCatalog(context.env, teamId, scope);
       return authJson({ ok: true, ...scope, ...resolveTeamStreamShare(catalog, body) });
     }
-    if (!publish && !edit) return await mutateFeedback(context, session, body);
-    const input = normalizeTeamStreamPost(body, { edit });
+    if (!publish && !edit && !eventEdit) return await mutateFeedback(context, session, body);
+    const input = eventEdit ? normalizeTeamStreamEventEdit(body) : normalizeTeamStreamPost(body, { edit });
     const scope = await readTeamStreamScope(context.env.DB, teamId);
-    const { post, catalog, appliedRevision } = edit ? await editTeamStreamPost(context.env, session, scope, input)
-      : await publishTeamStreamPost(context.env, session, teamId, scope, input);
-    if (input.notifyTeam || (!edit && input.tags.length)) await scheduleStreamAlerts(context, teamId, post.id);
+    const revise = eventEdit ? editTeamStreamEvent : editTeamStreamPost;
+    const { post, catalog, appliedRevision } = await (publish
+      ? publishTeamStreamPost(context.env, session, teamId, scope, input)
+      : revise(context.env, session, scope, input));
+    if (eventEdit || input.notifyTeam || (publish && input.tags.length)) await scheduleStreamAlerts(context, teamId, post.id);
     const [card] = await loadCards(context, session, scope, [post], streamCatalogReader(context, teamId, scope, catalog), catalog);
-    return edit ? authJson({ ok: true, post: card, appliedRevision }) : authJson({ ok: true, post: card }, { status: 201 });
+    return publish ? authJson({ ok: true, post: card }, { status: 201 }) : authJson({ ok: true, post: card, appliedRevision });
   } catch (error) {
     return streamError(error);
   }

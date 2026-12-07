@@ -116,3 +116,22 @@ test("Team Calendar pages events with the same date and time without losing or r
   assert.deepEqual(second.events.map(({ id }) => id), ids.slice(100));
   assert.equal(second.nextCursor, null);
 });
+
+test("Team Calendar shows the revised date and keeps the canceled event under the original link", async (t) => {
+  const { sql, get, add } = await calendarFixture(t);
+  const id = add({ event: event("2026-12-31") });
+  assert.deepEqual((await get("player-a", "2026-12")).data.events.map((item) => item.id), [id]);
+
+  const details = event("2027-01-02", { title: "Walkthrough" });
+  const change = sql.prepare("UPDATE team_stream_posts SET event_json = ? WHERE team_id = 'team-a' AND id = ?");
+  change.run(JSON.stringify({ details, sequence: 1, status: "scheduled", changedAt: 10 }), id);
+  assert.deepEqual((await get("player-a", "2026-12")).data.events, []);
+  assert.deepEqual((await get("player-a", "2027-01")).data.events, [
+    { id, event: { ...details, sequence: 1, status: "scheduled", changedAt: 10 } },
+  ]);
+
+  change.run(JSON.stringify({ details, sequence: 2, status: "canceled", changedAt: 20 }), id);
+  assert.deepEqual((await get("player-a", "2027-01")).data.events, [
+    { id, event: { ...details, sequence: 2, status: "canceled", changedAt: 20 } },
+  ]);
+});

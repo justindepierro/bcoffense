@@ -90,6 +90,7 @@ function renderTeamCalendar(stream, home, canCompose) {
     _teamCalendar = {
       owner: stream.owner, section, month: _teamCalendarToday().slice(0, 7), selectedDay: "", focusDay: "",
       events: new Map(), pending: new Map(), accepted: new Map(), checkedAt: 0, checked: false, error: "",
+      sequences: new Map(),
       expanded: false, failedCursor: "", nextCursor: null, request: null, season: undefined, responseSeason: undefined,
     };
   }
@@ -102,14 +103,21 @@ function renderTeamCalendar(stream, home, canCompose) {
       _teamCalendarClearMonth(state);
       state.pending.clear();
       state.accepted.clear();
+      state.sequences.clear();
     }
   }
   const pending = new Map();
   if (state.responseSeason === undefined || state.season === undefined || state.responseSeason === state.season) {
     for (const post of stream.posts.values()) {
       if (!post.event) continue;
-      if (post.pending) pending.set(post.id, { id: post.id, event: post.event, pending: post.status || "sending" });
-      else if (state.pending.has(post.id)) {
+      if (post.pending) {
+        pending.set(post.id, { id: post.id, event: post.event, pending: post.status || "sending" });
+        continue;
+      }
+      const sequence = post.event.sequence || 0;
+      const previous = state.sequences.get(post.id) || 0;
+      if (sequence > previous) state.sequences.set(post.id, sequence);
+      if (state.pending.has(post.id) || (sequence > previous && sequence > (state.events.get(post.id)?.event.sequence || 0))) {
         state.accepted.set(post.id, { id: post.id, event: post.event });
         _teamCalendarInvalidate(state);
       }
@@ -217,26 +225,33 @@ function _teamCalendarGrid(state, events) {
   const days = Array.from({ length: last.getUTCDate() }, (_, index) => {
     const number = index + 1;
     const date = `${state.month}-${String(number).padStart(2, "0")}`;
-    const count = events.filter(({ event }) => _teamCalendarAt(date, event)).length;
-    const label = `${TEAM_CALENDAR_DATE_TOOLS.day.format(_teamCalendarDate(date))}${count ? `, ${count} ${count === 1 ? "event" : "events"}` : ""}`;
+    const onDay = events.filter(({ event }) => _teamCalendarAt(date, event));
+    const canceled = onDay.filter(({ event }) => event.status === "canceled").length;
+    const count = onDay.length - canceled;
+    const label = [TEAM_CALENDAR_DATE_TOOLS.day.format(_teamCalendarDate(date)),
+      count ? `${count} ${count === 1 ? "event" : "events"}` : "",
+      canceled ? `${canceled} canceled ${canceled === 1 ? "event" : "events"}` : ""].filter(Boolean).join(", ");
     return `<button type="button" class="team-calendar-day" data-team-calendar-day="${date}" tabindex="${date === focusDay ? 0 : -1}"
       aria-label="${escapeAttr(label)}" aria-pressed="${date === state.selectedDay}"${date === today ? ' aria-current="date"' : ""}>
-      <span>${number}</span>${count ? '<span class="team-calendar-dot" aria-hidden="true"></span>' : ""}</button>`;
+      <span>${number}</span>${onDay.length ? `<span class="team-calendar-dot${!count ? " is-canceled" : ""}" aria-hidden="true"></span>` : ""}</button>`;
   });
   return [...headings, ...leading, ...days].join("");
 }
 
 function _teamCalendarEventHtml({ id, event, pending }) {
   const label = TEAM_STREAM_EVENT_LABELS[event.kind] || "Event";
+  const canceled = event.status === "canceled";
+  const status = canceled ? "Canceled" : event.sequence > 0 ? "Updated" : "";
+  const kindId = `teamCalendarKind-${escapeAttr(id)}`;
   const whenId = `teamCalendarWhen-${escapeAttr(id)}`;
   const placeId = `teamCalendarPlace-${escapeAttr(id)}`;
-  const summary = `<span class="team-calendar-kind">${label}</span>
+  const summary = `<span class="team-calendar-kind" id="${kindId}">${label}${status ? ` · ${status}` : ""}</span>
     <strong>${escapeHtml(event.title)}</strong><span class="team-calendar-event-when" id="${whenId}">${_teamStreamEventWhen(event)}</span>
     ${event.location ? `<span class="team-calendar-location" id="${placeId}">${escapeHtml(event.location)}</span>` : ""}`;
   const pendingText = { retry: "Send unconfirmed", queued: "Waiting to send", sending: "Posting…" }[pending] || "Posting…";
   return `<li>${pending ? `<div class="team-calendar-event">${summary}<span class="team-calendar-pending" role="status">${pendingText}</span></div>` :
-    `<button type="button" class="team-calendar-event" data-team-calendar-post="${escapeAttr(id)}"
-      aria-label="Open ${escapeAttr(event.title)} on Bulletin Board" aria-describedby="${whenId}${event.location ? ` ${placeId}` : ""}">${summary}</button>`}</li>`;
+    `<button type="button" class="team-calendar-event${canceled ? " is-canceled" : ""}" data-team-calendar-post="${escapeAttr(id)}"
+      aria-label="Open ${escapeAttr(event.title)} on Bulletin Board" aria-describedby="${status ? `${kindId} ` : ""}${whenId}${event.location ? ` ${placeId}` : ""}">${summary}</button>`}</li>`;
 }
 
 function _teamCalendarRender(state) {

@@ -7,6 +7,7 @@ import { createSessionCookie } from "../functions/_lib/auth.js";
 import { PLAYER_RELEASE_SCHEMA } from "../functions/_lib/player-release.js";
 import { commitWorkspaceAndPlayerRelease } from "../functions/_lib/workspace-revisions.js";
 import { onRequestGet, onRequestPost } from "../functions/api/team-stream.js";
+import { onRequestGet as getTeamCalendar } from "../functions/api/team-calendar.js";
 import { onRequest as getModerationQueue } from "../functions/api/moderation/queue.js";
 
 const migrationDir = new URL("../migrations/", import.meta.url);
@@ -105,7 +106,11 @@ async function fixture(t) {
       body: form ? JSON.stringify(form) : undefined,
     });
     const context = { request, env, data: {} };
-    context.next = () => endpoint === "moderation/queue" ? getModerationQueue(context) : form ? onRequestPost(context) : onRequestGet(context);
+    context.next = () => {
+      if (endpoint === "moderation/queue") return getModerationQueue(context);
+      if (endpoint === "team-calendar") return getTeamCalendar(context);
+      return form ? onRequestPost(context) : onRequestGet(context);
+    };
     const response = await middleware(context);
     const contentType = response.headers.get("Content-Type") || "";
     const body = contentType.includes("application/json") ? await response.json() : await response.text();
@@ -278,6 +283,10 @@ const walkthroughEvent = {
   endDate: "2026-11-06", endTime: "17:00", timeZone: "America/New_York", location: "Field 2, east gate",
 };
 
+function calendarField(body, key) {
+  return body.replace(/\r\n[ \t]/g, "").match(new RegExp(`(?:^|\\r\\n)${key}:([^\\r\\n]+)`))?.[1];
+}
+
 test("Bulletin Board event calendars are private and keep the latest event attached to its post", async (t) => {
   const { call, sqlite, release } = await fixture(t);
   const released = await release("team-a", "practice event", [buck, verts], [walk]);
@@ -315,7 +324,6 @@ test("Bulletin Board event calendars are private and keep the latest event attac
   assert.match(file.body, /\r\nDTSTART:20261106T203000Z\r\nDTEND:20261106T220000Z\r\n/);
   assert.ok(file.body.includes("SUMMARY:Friday\\, offense\\; walkthrough\r\n"));
   assert.ok(file.body.includes("LOCATION:Field 2\\, east gate\\\\North\\nBuses at Gate 3\r\n"));
-  const calendarField = (body, key) => body.replace(/\r\n[ \t]/g, "").match(new RegExp(`(?:^|\\r\\n)${key}:([^\\r\\n]+)`))?.[1];
   assert.ok(!file.body.replace(/\r\n[ \t]/g, "").includes(post.body));
   const uid = calendarField(file.body, "UID");
   assert.ok(uid, "calendar entries have a stable UID");
@@ -401,6 +409,163 @@ test("Bulletin Board supports date-only events and rejects invalid wall times an
   const rejected = await call("coach-a", "", hiddenPractice);
   assert.equal(rejected.status, 422);
   assert.equal(rejected.body.code, "stream_invalid_reference");
+});
+
+test("Bulletin Board rescheduling and cancellation preserve the post and calendar identity across retries", async (t) => {
+  const { call, sqlite, release, beforeEdit } = await fixture(t);
+  const released = await release("team-a", "lifecycle", [buck, verts], [walk]);
+  const releaseRevision = released.playerRelease.revision;
+  const event = { ...walkthroughEvent, practiceId: walk.id };
+  const original = message({ body: "Keep the same game-day instructions here.", event, playIds: [buck.mediaId], releaseRevision });
+  const detail = `?post=${original.id}`;
+  const calendar = `${detail}&calendar=1`;
+  const agenda = async (month) => (await call("player-a", `?month=${month}`, null,
+    { "X-BC-Expected-Actor": "player-a", "X-BC-Expected-Team": "team-a" }, "team-calendar")).body.events;
+  const posted = await call("coach-a", "", original);
+  assert.equal(posted.status, 201);
+  const firstFile = (await call("player-a", calendar)).body;
+  const uid = calendarField(firstFile, "UID");
+  assert.ok(uid);
+  assert.equal(calendarField(firstFile, "SEQUENCE"), "0");
+  assert.equal((await agenda("2026-11"))[0].id, original.id);
+
+  const feedback = (actor, action) => call(actor, "", { ...action, expectedActor: actor, expectedTeamId: "team-a", seasonId: null, postId: original.id });
+  assert.equal((await feedback("coach-a", { action: "pin", pinned: true, pinRevision: 0 })).status, 200);
+  assert.equal((await feedback("player-a", { action: "react", reaction: "like" })).status, 200);
+  const commentId = crypto.randomUUID();
+  assert.equal((await feedback("player-a", { action: "comment", id: commentId, body: "I have the plays ready." })).status, 200);
+
+  const change = { action: "event-update", id: original.id, editId: crypto.randomUUID(), expectedRevision: 1,
+    expectedActor: "coach-a", expectedTeamId: "team-a", seasonId: null, releaseRevision,
+    event: { ...event, date: "2026-12-12", endDate: "2026-12-12", startTime: "17:00", endTime: "18:30", location: "Field 3" } };
+  const markerKeys = () => sqlite.prepare("SELECT event_key FROM team_stream_notification_events WHERE event_key LIKE 'bulletin:correction:event-%' ORDER BY rowid")
+    .all().map(({ event_key }) => event_key);
+
+  const ordinary = message();
+  assert.equal((await call("coach-a", "", ordinary)).status, 201);
+  assert.equal((await call("coach-a", "", { ...change, id: ordinary.id, expectedRevision: 0 })).body.code, "stream_event_required");
+  for (const actor of ["player-a", "coach-a-default", "admin-a"]) {
+    assert.equal((await call(actor, "", { ...change, expectedActor: actor })).status, 403);
+  }
+  assert.equal((await call("admin-b", "", { ...change, expectedActor: "admin-b", expectedTeamId: "team-b" })).status, 404);
+  assert.equal((await call("coach-a", "", { ...change, expectedActor: "admin-a" })).body.code, "stream_account_changed");
+  assert.equal((await call("coach-a", "", { ...change, seasonId: "old-season" })).body.code, "stream_season_changed");
+  assert.equal((await call("coach-a", "", { ...change, event: { ...change.event, date: "2026-02-30" } })).status, 400);
+  const sameEvent = { ...change, editId: crypto.randomUUID(), expectedRevision: 0, event };
+  const noOp = await call("coach-a", "", sameEvent);
+  assert.equal(noOp.status, 200);
+  assert.equal(noOp.body.appliedRevision, 1);
+  assert.equal(calendarField((await call("player-a", calendar)).body, "SEQUENCE"), "0");
+  assert.deepEqual(markerKeys(), []);
+
+  const moved = await call("coach-a", "", change);
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.appliedRevision, 2);
+  assert.equal(moved.body.post.id, original.id);
+  assert.equal(moved.body.post.createdAt, posted.body.post.createdAt);
+  assert.equal(moved.body.post.body, original.body);
+  assert.equal(moved.body.post.event.sequence, 1);
+  assert.equal(moved.body.post.event.status, "scheduled");
+  assert.ok(moved.body.post.event.changedAt >= posted.body.post.createdAt);
+  assert.equal(moved.body.post.event.date, change.event.date);
+  assert.equal(moved.body.post.event.practiceId, walk.id);
+  assert.deepEqual(moved.body.post.plays, posted.body.post.plays);
+  assert.equal((await call("coach-a", "", change)).body.appliedRevision, 2);
+  assert.equal((await call("coach-a", "", { ...change, event: { ...change.event, location: "Different retry" } })).body.code, "stream_id_conflict");
+  assert.deepEqual(markerKeys(), [`bulletin:correction:event-updated:team-a:${original.id}:${change.editId}`]);
+  const movedFile = (await call("player-a", calendar)).body;
+  assert.equal(calendarField(movedFile, "UID"), uid);
+  assert.equal(calendarField(movedFile, "SEQUENCE"), "1");
+  assert.equal(calendarField(movedFile, "DTSTART"), "20261212T220000Z");
+  assert.equal(calendarField(movedFile, "STATUS"), "CONFIRMED");
+  assert.deepEqual(await agenda("2026-11"), []);
+  const [movedAgenda] = await agenda("2026-12");
+  assert.equal(movedAgenda.id, original.id);
+  assert.equal(movedAgenda.event.sequence, 1);
+
+  const notes = { ...original, action: "edit", editId: crypto.randomUUID(), expectedRevision: 2, body: "Bring your wristband, too." };
+  delete notes.event;
+  assert.equal((await call("coach-a", "", notes)).body.appliedRevision, 3);
+  assert.equal(calendarField((await call("player-a", calendar)).body, "SEQUENCE"), "1");
+
+  const cancel = { action: "event-cancel", id: original.id, editId: crypto.randomUUID(), expectedRevision: 3,
+    expectedActor: "coach-a", expectedTeamId: "team-a", seasonId: null };
+  beforeEdit(async () => assert.equal((await call("coach-a", "", cancel)).body.appliedRevision, 4));
+  const canceled = await call("coach-a", "", cancel);
+  assert.equal(canceled.status, 200);
+  assert.equal(canceled.body.appliedRevision, 4);
+  assert.equal(canceled.body.post.event.status, "canceled");
+  assert.equal(canceled.body.post.event.sequence, 2);
+  assert.equal(canceled.body.post.event.date, change.event.date);
+  assert.equal((await call("coach-a", "", cancel)).body.appliedRevision, 4);
+  assert.equal((await call("coach-a", "", { ...cancel, editId: crypto.randomUUID(), expectedRevision: 4 })).body.code, "stream_event_canceled");
+  const replay = (await call("coach-a", "", change)).body;
+  assert.equal(replay.appliedRevision, 2);
+  assert.equal(replay.post.event.status, "canceled");
+  assert.equal((await call("coach-a", "", sameEvent)).body.appliedRevision, 1);
+  const noteReplay = (await call("coach-a", "", notes)).body;
+  assert.equal(noteReplay.appliedRevision, 3);
+  assert.equal(noteReplay.post.event.status, "canceled");
+  const publishReplay = await call("coach-a", "", original);
+  assert.equal(publishReplay.status, 201);
+  assert.equal(publishReplay.body.post.event.status, "canceled");
+  assert.equal((await call("coach-a", "", { ...change, editId: crypto.randomUUID(), expectedRevision: 4 })).body.code, "stream_event_canceled");
+  assert.deepEqual(markerKeys(), [
+    `bulletin:correction:event-updated:team-a:${original.id}:${change.editId}`,
+    `bulletin:correction:event-canceled:team-a:${original.id}:${cancel.editId}`,
+  ]);
+
+  const result = (await call("player-a", `${detail}&thread=1&message=${commentId}`)).body;
+  assert.equal(result.post.id, original.id);
+  assert.equal(result.post.body, notes.body);
+  assert.equal(result.pinnedPostId, original.id);
+  assert.equal(result.post.feedback.liked, true);
+  assert.equal(result.thread.messages.find(({ id }) => id === commentId).body, "I have the plays ready.");
+  const canceledFile = (await call("player-a", calendar)).body;
+  assert.equal(calendarField(canceledFile, "UID"), uid);
+  assert.equal(calendarField(canceledFile, "SEQUENCE"), "2");
+  assert.equal(calendarField(canceledFile, "STATUS"), "CANCELLED");
+  assert.equal(calendarField(canceledFile, "DTSTART"), "20261212T220000Z");
+  assert.ok(!canceledFile.includes(notes.body));
+  const [canceledAgenda] = await agenda("2026-12");
+  assert.equal(canceledAgenda.id, original.id);
+  assert.equal(canceledAgenda.event.status, "canceled");
+  assert.equal(canceledAgenda.event.sequence, 2);
+  const canceledGoogle = await call("player-a", `${calendar}&provider=google`);
+  assert.equal(canceledGoogle.headers.get("Location"), null);
+  assert.equal(canceledGoogle.status, 410);
+  assert.equal((await call("player-b", calendar)).status, 404);
+});
+
+test("Bulletin Board event mutations fence competing edits, permissions and season changes", async (t) => {
+  const { call, sqlite, beforeEdit, release } = await fixture(t);
+  const alternatePractice = { ...walk, id: "alternate-script" };
+  const initial = await release("team-a", "initial lifecycle practice", [buck, verts], [walk, alternatePractice]);
+  const event = { ...walkthroughEvent, practiceId: walk.id };
+  const post = message({ event, releaseRevision: initial.playerRelease.revision });
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  const change = { action: "event-update", id: post.id, editId: crypto.randomUUID(), expectedRevision: 0,
+    expectedActor: "coach-a", expectedTeamId: "team-a", seasonId: null, event: { ...event, location: "West gate" } };
+  const unavailablePractice = { ...change, event: { ...event, practiceId: "unreleased-practice" } };
+  assert.equal((await call("coach-a", "", unavailablePractice)).body.code, "stream_release_changed");
+  assert.equal((await call("coach-a", "", { ...unavailablePractice, releaseRevision: initial.playerRelease.revision })).body.code, "stream_invalid_reference");
+  beforeEdit(() => release("team-a", "alternate practice withdrawn", [buck, verts], [walk], initial));
+  const practiceRace = await call("coach-a", "", { ...change, editId: crypto.randomUUID(), releaseRevision: initial.playerRelease.revision,
+    event: { ...event, practiceId: alternatePractice.id } });
+  assert.equal(practiceRace.body.code, "stream_release_changed");
+  const competing = { ...change, editId: crypto.randomUUID(), event: { ...event, location: "East gate" } };
+  beforeEdit(async () => assert.equal((await call("coach-a", "", competing)).body.appliedRevision, 1));
+  assert.equal((await call("coach-a", "", change)).body.code, "stream_edit_conflict");
+
+  const cancel = { action: "event-cancel", id: post.id, editId: crypto.randomUUID(), expectedRevision: 1,
+    expectedActor: "coach-a", expectedTeamId: "team-a", seasonId: null };
+  beforeEdit(() => sqlite.exec("UPDATE staff_access SET permissions_json = '[]' WHERE user_id = 'coach-a'"));
+  assert.equal((await call("coach-a", "", cancel)).status, 403);
+  sqlite.exec(`UPDATE staff_access SET permissions_json = '["feature:publish_team"]' WHERE user_id = 'coach-a'`);
+  beforeEdit(() => sqlite.exec("INSERT INTO team_seasons(team_id,season_id,name) VALUES ('team-a','new-season','New Season')"));
+  assert.equal((await call("coach-a", "", cancel)).body.code, "stream_season_changed");
+  assert.equal((await call("player-a", `?post=${post.id}&calendar=1`)).status, 404);
+  assert.equal(sqlite.prepare("SELECT revision FROM team_stream_posts WHERE id = ?").get(post.id).revision, 1);
 });
 
 test("Bulletin Board edits keep the original post, enforce author revisions and send only explicit corrections", async (t) => {
