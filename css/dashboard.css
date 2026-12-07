@@ -427,6 +427,10 @@
   overflow: visible;
 }
 
+.player-home-render-slot {
+  display: contents;
+}
+
 .player-home-hero {
   display: flex;
   align-items: center;

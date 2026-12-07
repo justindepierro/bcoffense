@@ -1,0 +1,586 @@
+/* The Team Stream keeps authenticated posts in memory for the active account. */
+const TEAM_STREAM_REFRESH_MS = 20_000;
+let _teamStream = null;
+let _teamStreamReturn = null;
+
+function _teamStreamOwner() {
+  const user = getCurrentAuthUser();
+  const actor = user?.d1UserId || user?.username;
+  return user?.teamId && actor ? JSON.stringify([user.teamId, actor, user.role]) : "";
+}
+
+function _teamStreamState() {
+  const owner = _teamStreamOwner();
+  if (!owner) return null;
+  if (_teamStream?.owner !== owner) {
+    _teamStream?.load?.controller.abort();
+    _teamStream?.detailRequest?.abort();
+    _teamStream?.presentation?.abort();
+    _teamStream = {
+      owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
+      nextCursor: null, canPublish: false, checkedAt: 0, checked: false, paged: false,
+      load: null, detailId: "", detailRequest: null, detailTrigger: null, detailError: "",
+      feedScroll: 0, layerTrigger: null, presentation: null, error: "",
+    };
+  }
+  return _teamStream;
+}
+
+function _teamStreamIsCurrent(state) {
+  return _teamStream === state && state.owner === _teamStreamOwner();
+}
+
+async function _teamStreamRead(query, controller) {
+  const [teamId, actor] = JSON.parse(_teamStreamOwner() || "[]");
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const response = await fetch(`/api/team-stream${query ? `?${query}` : ""}`, {
+      credentials: "same-origin", cache: "no-store", signal: controller.signal,
+      headers: { Accept: "application/json", "X-BC-Expected-Team": teamId, "X-BC-Expected-Actor": actor },
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.ok) {
+      throw Object.assign(new Error(data?.error || "Team Stream is temporarily unavailable."), { status: response.status });
+    }
+    return data;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function _teamStreamNewestFirst(a, b) {
+  return Number(b.createdAt) - Number(a.createdAt) || String(b.id).localeCompare(String(a.id));
+}
+
+function _teamStreamAcceptSeason(state, seasonId) {
+  if (seasonId !== null && typeof seasonId !== "string") throw new Error("Team Stream season unavailable");
+  if (state.seasonVerified && seasonId === state.seasonId) return;
+  if (state.seasonId !== undefined && state.seasonId !== seasonId) {
+    state.posts.clear();
+    state.writes.clear();
+    state.detailId = "";
+    state.feedScroll = 0;
+  }
+  state.nextCursor = null;
+  state.paged = false;
+  state.seasonId = seasonId;
+  state.seasonVerified = true;
+  if (typeof restoreTeamStreamPendingPost === "function") {
+    Promise.resolve().then(() => restoreTeamStreamPendingPost(seasonId)).catch(() => {});
+  }
+}
+
+async function _teamStreamLoad(state, { append = false } = {}) {
+  if (!state || (append && !state.nextCursor) || state.detailRequest) return;
+  if (state.load) {
+    if (!append || state.load.append) return;
+    state.load.controller.abort();
+  }
+  if (navigator.onLine === false) {
+    state.error = "You’re offline. Reconnect to check team posts.";
+    _teamStreamRender(state);
+    return;
+  }
+  const request = { controller: new AbortController(), append, version: state.version };
+  const previousSeason = state.seasonId;
+  state.load = request;
+  state.checkedAt = Date.now();
+  state.error = "";
+  _teamStreamRender(state);
+  try {
+    const query = append ? new URLSearchParams({ before: state.nextCursor }) : null;
+    const data = await _teamStreamRead(query, request.controller);
+    if (!_teamStreamIsCurrent(state) || state.load !== request) return;
+    _teamStreamAcceptSeason(state, data.seasonId);
+    if (append && data.seasonId !== previousSeason) {
+      state.load = null;
+      return _teamStreamLoad(state);
+    }
+    state.canPublish = data.canPublish === true;
+    const posts = Array.isArray(data.posts) ? data.posts : [];
+    const incomingIds = new Set(posts.map((post) => post.id));
+    if (!append) {
+      const oldest = posts.at(-1);
+      for (const post of state.posts.values()) {
+        if (!incomingIds.has(post.id) && !post.pending && !(state.writes.get(post.id) > request.version) &&
+            (!data.nextCursor || (oldest && _teamStreamNewestFirst(post, oldest) <= 0))) {
+          state.posts.delete(post.id);
+          state.writes.delete(post.id);
+        }
+      }
+    }
+    for (const post of posts) {
+      if (!(state.writes.get(post.id) > request.version) || state.posts.get(post.id)?.pending) {
+        state.posts.set(post.id, post);
+        state.writes.delete(post.id);
+      }
+    }
+    if (append) state.paged = true;
+    if (append || !state.paged) state.nextCursor = data.nextCursor || null;
+    state.checked = true;
+  } catch (_) {
+    if (!_teamStreamIsCurrent(state) || state.load !== request) return;
+    state.error = navigator.onLine === false ? "You’re offline. Reconnect to check team posts."
+      : "Couldn’t load team posts. Try again.";
+  } finally {
+    if (_teamStreamIsCurrent(state) && state.load === request) {
+      state.load = null;
+      _teamStreamRender(state);
+    }
+  }
+}
+
+function teamStreamUpsertPost(post) {
+  const state = _teamStreamState();
+  if (!state || !post?.id || (state.seasonId !== undefined && Object.hasOwn(post, "seasonId") &&
+      state.seasonId !== post.seasonId)) return false;
+  if (state.seasonId === undefined && Object.hasOwn(post, "seasonId")) state.seasonId = post.seasonId;
+  if (post.pending && state.posts.has(post.id) && !state.posts.get(post.id).pending) return true;
+  state.writes.set(post.id, ++state.version);
+  state.posts.set(post.id, { ...post });
+  _teamStreamRender(state);
+  return true;
+}
+
+function teamStreamRemovePendingPost(id) {
+  const state = _teamStream;
+  if (!state || !_teamStreamIsCurrent(state) || !state.posts.get(id)?.pending) return false;
+  state.posts.delete(id);
+  state.writes.delete(id);
+  _teamStreamRender(state);
+  return true;
+}
+
+function _teamStreamStudyAttrs(postId, selector = {}) {
+  return `data-action="openTeamStreamPresentation" data-arg="${escapeAttr(JSON.stringify({ postId, ...selector }))}"`;
+}
+
+function _teamStreamBodyHtml(post, limit) {
+  const original = String(post.body || "");
+  const body = original.slice(0, limit);
+  const mentions = Array.isArray(post.mentions) ? [...post.mentions] : [];
+  let markup = "";
+  let position = 0;
+  for (const item of mentions.sort((a, b) => a.start - b.start)) {
+    const { start, end, kind, id } = item;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < position || end > body.length ||
+        end <= start || !["play", "practice"].includes(kind) || !id) continue;
+    markup += escapeHtml(body.slice(position, start));
+    const text = escapeHtml(body.slice(start, end));
+    markup += item.available === false || post.pending
+      ? `<span class="team-stream-mention${item.available === false ? " is-unavailable" : ""}">${text}${item.available === false ? " (unavailable)" : ""}</span>`
+      : `<button type="button" class="team-stream-mention" ${_teamStreamStudyAttrs(post.id, { [kind]: id })}>${text}</button>`;
+    position = end;
+  }
+  return markup + escapeHtml(body.slice(position)) + (original.length > body.length ? "…" : "");
+}
+
+function _teamStreamPlayTile(post, play) {
+  const available = play.available !== false;
+  const playType = String(play.type || "").trim();
+  const kind = playType.toLowerCase().replace(/[^a-z]/g, "");
+  const icon = { run: "🏃", pass: "🏈", rpo: "🔀", playaction: "🎭", screen: "🛡️" }[kind] || "🏈";
+  const image = available && !post.pending && play.diagramVersion
+    ? `<img src="/images/file?${escapeAttr(new URLSearchParams({ sig: play.id, expectedVersion: play.diagramVersion }).toString())}" alt="" loading="lazy" decoding="async">` : "";
+  const label = escapeHtml(play.label || "Play");
+  const contents = `<span class="team-stream-thumbnail" aria-hidden="true"><span>${icon}</span>${image}</span>
+    <span class="team-stream-play-name">${label}${playType ? `<small>${escapeHtml(playType)}</small>` : ""}${available ? "" : "<small>Unavailable</small>"}</span>`;
+  return available && !post.pending
+    ? `<button type="button" class="team-stream-play" aria-label="Study ${label}" ${_teamStreamStudyAttrs(post.id, { play: play.id })}>${contents}</button>`
+    : `<div class="team-stream-play">${contents}</div>`;
+}
+
+function _teamStreamCardHtml(post, view) {
+  const plays = Array.isArray(post.plays) ? post.plays : [];
+  const available = plays.filter((play) => play.available !== false).length;
+  const limit = view === "home" ? 1 : plays.length;
+  const bodyLimit = view === "home" ? 160 : view === "feed" ? 340 : Infinity;
+  const date = new Date(Number(post.createdAt) * 1000);
+  const dateMarkup = Number.isFinite(date.getTime()) ? `<time datetime="${date.toISOString()}">${escapeHtml(
+    date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
+  )}</time>` : "";
+  const pendingCopy = { retry: "Send unconfirmed", queued: "Waiting to send", sending: "Posting…" }[post.status] || "Posting…";
+  const pending = post.pending
+    ? `<span class="team-stream-post-status" role="status">${pendingCopy}</span>` : "";
+  const group = available && !post.pending
+    ? `<button type="button" class="btn btn-primary team-stream-study" ${_teamStreamStudyAttrs(post.id)}>Study ${available} ${available === 1 ? "play" : "plays"}</button>` : "";
+  const details = view !== "detail" && !post.pending && (view === "home" || String(post.body || "").length > bodyLimit)
+    ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamPost" data-arg="${escapeAttr(post.id)}">Read post</button>` : "";
+  const retry = post.pending && post.status === "retry"
+    ? `<button type="button" class="btn btn-secondary" data-action="retryTeamStreamPost" data-arg="${escapeAttr(post.id)}">Retry post</button>` : "";
+  return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"${post.pending ? ' data-team-stream-pending="true"' : ""}>
+    <header class="team-stream-card-head"><strong>${escapeHtml(post.authorName || "Coach")}</strong>${dateMarkup}${pending}</header>
+    ${post.body ? `<div class="team-stream-card-copy">${_teamStreamBodyHtml(post, bodyLimit)}</div>` : ""}
+    ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
+    ${plays.length > limit ? `<p class="team-stream-more-plays">+ ${plays.length - limit} ${plays.length - limit === 1 ? "play" : "plays"}</p>` : ""}
+    ${group || details || retry ? `<footer class="team-stream-card-actions">${group}${details}${retry}</footer>` : ""}
+  </article>`;
+}
+
+function _teamStreamImageFallback(container) {
+  container.addEventListener("error", (event) => {
+    if (event.target.matches?.(".team-stream-thumbnail img")) event.target.hidden = true;
+  }, true);
+}
+
+function _teamStreamRenderCards(region, posts, view) {
+  const existing = new Map(Array.from(region.children).map((card) => [card.dataset.teamStreamPost, card]));
+  let cursor = region.firstElementChild;
+  for (const post of posts) {
+    let card = existing.get(post.id);
+    const signature = JSON.stringify(post);
+    if (!card || card._teamStreamSignature !== signature) {
+      const active = card?.contains(document.activeElement) ? document.activeElement : null;
+      const template = document.createElement("template");
+      template.innerHTML = _teamStreamCardHtml(post, view);
+      const update = template.content.firstElementChild;
+      update._teamStreamSignature = signature;
+      card?.replaceWith(update);
+      if (cursor === card) cursor = update;
+      card = update;
+      if (active) {
+        const replacement = Array.from(update.querySelectorAll("button")).find((button) =>
+          button.dataset.action === active.dataset.action && button.dataset.arg === active.dataset.arg);
+        replacement?.focus({ preventScroll: true });
+      }
+    }
+    if (card !== cursor) region.insertBefore(card, cursor);
+    existing.delete(post.id);
+    cursor = card.nextElementSibling;
+  }
+  for (const card of existing.values()) card.remove();
+}
+
+function _teamStreamHomeShell(home) {
+  if (home.querySelector("[data-team-stream-home-posts]")) return;
+  home.innerHTML = `<div class="team-stream-home-head">
+    <h3>Team posts</h3><div class="team-stream-home-actions">
+      <button type="button" class="btn btn-primary" data-action="openTeamStreamComposer" data-arg="home" hidden>New team post</button>
+      <button type="button" class="btn btn-secondary" data-action="openTeamStream">Team Stream</button>
+    </div>
+  </div><div data-team-stream-home-posts></div><p class="team-stream-status" data-team-stream-home-status role="status"></p>`;
+  _teamStreamImageFallback(home);
+}
+
+function _teamStreamFeedShell(body) {
+  if (body.querySelector("[data-team-stream-feed]")) return;
+  body.innerHTML = `<section data-team-stream-feed aria-label="Team posts">
+    <div class="team-stream-feedback"><p class="team-stream-status" data-team-stream-status role="status"></p>
+      <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button></div>
+    <div class="team-stream-posts" data-team-stream-posts></div>
+    <button type="button" class="btn btn-secondary team-stream-load-more" data-action="loadMoreTeamStream" hidden>Load more posts</button>
+  </section><section data-team-stream-detail aria-label="Team post" hidden>
+    <button type="button" class="btn btn-ghost team-stream-back" data-action="showTeamStreamFeed">← Back to Team Stream</button>
+    <p class="team-stream-status" data-team-stream-detail-status role="status"></p>
+    <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button><div data-team-stream-detail-post></div>
+  </section>`;
+  _teamStreamImageFallback(body);
+}
+
+function _teamStreamRender(state) {
+  if (!state || !_teamStreamIsCurrent(state)) return;
+  const posts = Array.from(state.posts.values()).sort(_teamStreamNewestFirst);
+  const canCompose = typeof canPublishTeamStream === "function" && canPublishTeamStream() && (!state.checked || state.canPublish);
+  const home = document.getElementById("teamStreamHome");
+  if (home && !home.hidden) {
+    _teamStreamHomeShell(home);
+    home.querySelector('[data-action="openTeamStreamComposer"]').hidden = !canCompose;
+    _teamStreamRenderCards(home.querySelector("[data-team-stream-home-posts]"), posts.slice(0, 1), "home");
+    const status = home.querySelector("[data-team-stream-home-status]");
+    const message = !posts.length ? state.error || (state.checked ? "No team posts yet." : "Checking team posts…") : "";
+    if (status.textContent !== message) status.textContent = message;
+    status.hidden = !message;
+  }
+  const overlay = document.getElementById("teamStreamOverlay");
+  const body = document.getElementById("teamStreamBody");
+  if (!overlay || !body) return;
+  _teamStreamFeedShell(body);
+  if (overlay.hidden) return;
+  const compose = document.getElementById("teamStreamComposeBtn");
+  if (compose) compose.hidden = !canCompose;
+  const feed = body.querySelector("[data-team-stream-feed]");
+  const detail = body.querySelector("[data-team-stream-detail]");
+  feed.hidden = Boolean(state.detailId);
+  detail.hidden = !state.detailId;
+  const status = body.querySelector("[data-team-stream-status]");
+  const message = state.error || (!posts.length ? (state.checked ? "No team posts yet." : "Loading team posts…") : "");
+  if (status.textContent !== message) status.textContent = message;
+  status.hidden = !message;
+  feed.querySelector('[data-action="refreshTeamStream"]').hidden = !state.error;
+  const more = body.querySelector('[data-action="loadMoreTeamStream"]');
+  more.hidden = !state.nextCursor;
+  more.disabled = state.load?.append === true;
+  more.textContent = state.load?.append ? "Loading posts…" : "Load more posts";
+  const list = body.querySelector("[data-team-stream-posts]");
+  const anchor = !state.detailId && body.scrollTop > 0 && Array.from(list.children).find((card) =>
+    card.getBoundingClientRect().bottom > body.getBoundingClientRect().top);
+  const anchorTop = anchor && anchor.getBoundingClientRect().top;
+  _teamStreamRenderCards(list, posts, "feed");
+  const nextAnchor = anchor && Array.from(list.children).find((card) => card.dataset.teamStreamPost === anchor.dataset.teamStreamPost);
+  if (nextAnchor) body.scrollTop += nextAnchor.getBoundingClientRect().top - anchorTop;
+  if (state.detailId) {
+    const selected = state.posts.get(state.detailId);
+    const detailStatus = body.querySelector("[data-team-stream-detail-status]");
+    detailStatus.textContent = state.detailError || (selected ? "" : "Loading post…");
+    detailStatus.hidden = !detailStatus.textContent;
+    detail.querySelector('[data-action="refreshTeamStream"]').hidden = !state.detailError;
+    _teamStreamRenderCards(body.querySelector("[data-team-stream-detail-post]"), selected ? [selected] : [], "detail");
+  }
+}
+
+function initTeamStreamHome() {
+  const home = document.getElementById("teamStreamHome");
+  const state = _teamStreamState();
+  if (!home) return;
+  home.hidden = !state;
+  if (!state) return;
+  _teamStreamRender(state);
+  if (Date.now() - state.checkedAt >= TEAM_STREAM_REFRESH_MS && !state.load && navigator.onLine !== false) {
+    void _teamStreamLoad(state);
+  } else if (navigator.onLine === false && !state.checked) {
+    state.error = "You’re offline. Reconnect to check team posts.";
+    _teamStreamRender(state);
+  }
+}
+
+function _teamStreamShowLayer(overlay, trigger) {
+  overlay.hidden = false;
+  overlay.classList.add("visible");
+  overlay.removeAttribute("inert");
+  overlay.setAttribute("aria-hidden", "false");
+  openLayer(overlay, {
+    id: "teamStreamOverlay", scrollElement: "teamStreamBody", blocking: true,
+    exclusive: false, initialFocus: "#teamStreamCloseBtn", onEscape: closeTeamStream,
+    ...(trigger instanceof Element ? { returnFocus: trigger } : {}),
+  });
+}
+
+function _teamStreamHideLayer(overlay, returnFocus) {
+  closeLayer(overlay, { returnFocus });
+  overlay.classList.remove("visible");
+  overlay.hidden = true;
+  overlay.setAttribute("inert", "");
+  overlay.setAttribute("aria-hidden", "true");
+}
+
+function openTeamStream(arg, el) {
+  const state = _teamStreamState();
+  const overlay = document.getElementById("teamStreamOverlay");
+  if (!state || !overlay) return false;
+  const trigger = el || (arg instanceof Element ? arg : null);
+  if (overlay.hidden) {
+    state.layerTrigger = trigger;
+    _teamStreamShowLayer(overlay, trigger);
+  }
+  state.detailId = "";
+  state.detailError = "";
+  _teamStreamRender(state);
+  void _teamStreamLoad(state);
+  return true;
+}
+
+function closeTeamStream() {
+  const overlay = document.getElementById("teamStreamOverlay");
+  if (!overlay) return;
+  if (_teamStream) {
+    const state = _teamStream;
+    state.detailRequest?.abort();
+    state.detailRequest = null;
+    state.presentation?.abort();
+    state.presentation = null;
+    state.detailId = "";
+  }
+  _teamStreamReturn = null;
+  _teamStreamHideLayer(overlay, true);
+}
+
+function refreshTeamStream() {
+  const state = _teamStreamState();
+  if (!state) return;
+  return state.detailId ? openTeamStreamPost(state.detailId) : _teamStreamLoad(state);
+}
+
+function loadMoreTeamStream() {
+  const state = _teamStreamState();
+  if (state && !state.detailId) return _teamStreamLoad(state, { append: true });
+}
+
+async function openTeamStreamPost(id, trigger) {
+  const state = _teamStreamState();
+  const overlay = document.getElementById("teamStreamOverlay");
+  const body = document.getElementById("teamStreamBody");
+  if (!id || !state || !overlay || !body) return false;
+  if (!state.detailId) {
+    state.feedScroll = overlay.hidden ? 0 : body.scrollTop;
+    state.detailTrigger = overlay.hidden ? null : trigger;
+  }
+  if (overlay.hidden) {
+    state.layerTrigger = trigger;
+    _teamStreamShowLayer(overlay, trigger);
+  }
+  const changedDetail = state.detailId !== id;
+  state.detailId = id;
+  state.detailError = "";
+  _teamStreamRender(state);
+  if (changedDetail) {
+    body.scrollTop = 0;
+    body.querySelector(".team-stream-back")?.focus({ preventScroll: true });
+  }
+  if (navigator.onLine === false) {
+    state.detailError = "You’re offline. Reconnect to check this post.";
+    _teamStreamRender(state);
+    return false;
+  }
+  state.detailRequest?.abort();
+  const controller = new AbortController();
+  state.detailRequest = controller;
+  try {
+    const data = await _teamStreamRead(new URLSearchParams({ post: id }), controller);
+    if (!_teamStreamIsCurrent(state) || state.detailRequest !== controller || state.detailId !== id) return false;
+    _teamStreamAcceptSeason(state, data.seasonId);
+    state.detailId = id;
+    if (typeof data.canPublish === "boolean") state.canPublish = data.canPublish;
+    if (data.post?.id !== id) throw new Error("Team post unavailable");
+    state.posts.set(id, data.post);
+    state.writes.delete(id);
+    _teamStreamRender(state);
+    return true;
+  } catch (error) {
+    if (!_teamStreamIsCurrent(state) || state.detailRequest !== controller || state.detailId !== id) return false;
+    if (error.status === 404 || error.status === 403) {
+      state.posts.delete(id);
+      state.writes.delete(id);
+      state.detailError = "This team post is no longer available.";
+    } else {
+      state.detailError = "Couldn’t load this post. Try again.";
+    }
+    _teamStreamRender(state);
+    return false;
+  } finally {
+    if (state.detailRequest === controller) state.detailRequest = null;
+  }
+}
+
+function showTeamStreamFeed() {
+  const state = _teamStream;
+  const body = document.getElementById("teamStreamBody");
+  if (!state || !body) return;
+  state.detailRequest?.abort();
+  state.detailRequest = null;
+  state.detailId = "";
+  state.detailError = "";
+  _teamStreamRender(state);
+  body.scrollTop = state.feedScroll;
+  const target = state.detailTrigger?.isConnected ? state.detailTrigger : document.getElementById("teamStreamCloseBtn");
+  target?.focus({ preventScroll: true });
+  state.detailTrigger = null;
+  if (!state.checked) void _teamStreamLoad(state);
+}
+
+async function openTeamStreamPresentation(arg, trigger) {
+  const state = _teamStreamState();
+  if (!state || state.presentation || typeof openPlayPresentation !== "function") return false;
+  let target;
+  try { target = JSON.parse(arg); } catch (_) { return false; }
+  const { postId, play, practice } = target || {};
+  const post = state.posts.get(postId);
+  if (!post || post.pending) return false;
+  if (navigator.onLine === false) {
+    showToast("Reconnect to study these shared plays.", { type: "info" });
+    return false;
+  }
+  const query = new URLSearchParams({ post: postId, presentation: "1" });
+  if (play) query.set("play", play);
+  if (practice) query.set("practice", practice);
+  const controller = new AbortController();
+  const seasonId = state.seasonId;
+  state.presentation = controller;
+  const button = trigger instanceof Element ? trigger : document.activeElement;
+  if (button instanceof HTMLButtonElement) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+  }
+  try {
+    const data = await _teamStreamRead(query, controller);
+    if (!_teamStreamIsCurrent(state) || state.presentation !== controller || state.seasonId !== seasonId) return false;
+    const items = (Array.isArray(data.plays) ? data.plays : []).filter((entry) => entry && !entry.isSeparator)
+      .map((entry, index) => ({ play: entry, number: index + 1 }));
+    if (!items.length) throw new Error("Shared plays unavailable");
+    const overlay = document.getElementById("teamStreamOverlay");
+    const body = document.getElementById("teamStreamBody");
+    const fromFeed = Boolean(overlay && !overlay.hidden);
+    _teamStreamReturn = { state, seasonId, fromFeed, postId, button, arg, scroll: body?.scrollTop || 0 };
+    if (fromFeed) _teamStreamHideLayer(overlay, false);
+    const opened = openPlayPresentation(items, data.startIndex, "team-stream", { sourceLabel: data.title });
+    if (!opened) _teamStreamRestoreAfterPresentation();
+    return opened;
+  } catch (error) {
+    if (!_teamStreamIsCurrent(state) || state.presentation !== controller) return false;
+    showToast(error.status === 404 || error.status === 403
+      ? "These shared plays are no longer available." : "Couldn’t open the shared plays. Try again.", { type: "warning" });
+    if (error.status === 404 || error.status === 403) {
+      if (state.detailId) void openTeamStreamPost(state.detailId);
+      else void _teamStreamLoad(state);
+    }
+    return false;
+  } finally {
+    if (state.presentation === controller) state.presentation = null;
+    if (button instanceof HTMLButtonElement) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+}
+
+function _teamStreamRestoreAfterPresentation() {
+  const previous = _teamStreamReturn;
+  _teamStreamReturn = null;
+  if (!previous || !_teamStreamIsCurrent(previous.state) || previous.seasonId !== previous.state.seasonId) return;
+  let focus = previous.button;
+  if (previous.fromFeed) {
+    const overlay = document.getElementById("teamStreamOverlay");
+    const body = document.getElementById("teamStreamBody");
+    if (!overlay || !body) return;
+    const trigger = previous.state.layerTrigger?.isConnected ? previous.state.layerTrigger
+      : document.querySelector('#teamStreamHome [data-action="openTeamStream"]');
+    _teamStreamShowLayer(overlay, trigger);
+    _teamStreamRender(previous.state);
+    body.scrollTop = previous.scroll;
+    if (!focus?.isConnected) {
+      focus = Array.from(body.querySelectorAll('[data-action="openTeamStreamPresentation"]')).find((button) =>
+        button.getClientRects().length && button.dataset.arg === previous.arg);
+    }
+  } else if (!focus?.isConnected) {
+    focus = document.querySelector('#teamStreamHome [data-action="openTeamStream"]');
+  }
+  focus?.focus({ preventScroll: true });
+}
+
+function _teamStreamRefreshVisible() {
+  const state = _teamStream;
+  const overlay = document.getElementById("teamStreamOverlay");
+  const home = document.getElementById("teamStreamHome");
+  if (document.hidden || !state || !_teamStreamIsCurrent(state) || state.presentation || _teamStreamReturn ||
+      (overlay?.hidden && !home?.getClientRects().length)) return;
+  if (state.detailId && !overlay?.hidden) return;
+  void _teamStreamLoad(state);
+}
+
+setInterval(_teamStreamRefreshVisible, TEAM_STREAM_REFRESH_MS);
+document.addEventListener("visibilitychange", _teamStreamRefreshVisible);
+window.addEventListener("online", _teamStreamRefreshVisible);
+window.addEventListener("offline", _teamStreamRefreshVisible);
+document.addEventListener("play-presentation-closed", ({ detail }) => {
+  if (detail?.source === "team-stream") _teamStreamRestoreAfterPresentation();
+});
+window.addEventListener("bc-auth-context-changed", () => {
+  _teamStream?.load?.controller.abort();
+  closeTeamStream();
+  _teamStream = null;
+  document.getElementById("teamStreamHome")?.replaceChildren();
+  document.getElementById("teamStreamBody")?.replaceChildren();
+  if (typeof playPresentationState !== "undefined" && playPresentationState.source === "team-stream" &&
+      document.getElementById("playPresentationOverlay")?.classList.contains("is-open")) {
+    closePlayPresentation({ preserveDestination: true });
+  }
+});

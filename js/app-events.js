@@ -118,6 +118,11 @@ const _ELEMENT_FNS = new Set([
   "openCoachAccessManager",
   "openQuestionInbox",
   "openDiscModerationQueue",
+  "openTeamStream",
+  "openTeamStreamComposer",
+  "openTeamStreamPost",
+  "openTeamStreamPresentation",
+  "retryTeamStreamPost",
   // Discussion actions (need both arg + element)
   "submitDiscPost",
   "deleteDiscPost",

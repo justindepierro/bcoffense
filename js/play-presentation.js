@@ -11,6 +11,7 @@ const PLAY_PRESENTATION_RESUME_KEY = "bc.play-presentation-resume/v1";
 
 let playPresentationState = {
   source: "playbook",
+  sourceLabel: "",
   items: [],
   index: 0,
   mode: "minimum",
@@ -38,7 +39,8 @@ function getPlayPresentationResumeOwner() {
 // sign-in; no play data is persisted as a resume shortcut.
 function capturePlayPresentationResume() {
   const overlay = document.getElementById("playPresentationOverlay");
-  if (!overlay?.classList.contains("is-open") || !playPresentationState.items.length) return false;
+  if (!overlay?.classList.contains("is-open") || !playPresentationState.items.length ||
+      playPresentationState.source === "team-stream") return false;
   const owner = getPlayPresentationResumeOwner();
   if (!owner.username) return false;
   try {
@@ -1490,6 +1492,7 @@ function getPlayPresentationHeaderTitle(item) {
 // is this?"  The period remains useful context, but it is never a substitute
 // for the actual published script name.
 function getPlayPresentationSourceLabel(item) {
+  if (playPresentationState.source === "team-stream") return playPresentationState.sourceLabel || "Team Stream";
   if (playPresentationState.source !== "script") return "Playbook";
   const scriptName = String(document.getElementById("scriptName")?.value || "").trim();
   const period = String(item?.context || "").trim();
@@ -1811,17 +1814,18 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
         : null,
     }
     : null;
-  const ordered = applyPlayPresentationOrder(
-    items,
-    Math.max(0, Math.min(parseInt(startIndex, 10) || 0, items.length - 1)),
-  );
+  const isTeamStream = source === "team-stream";
+  const safeStart = Math.max(0, Math.min(parseInt(startIndex, 10) || 0, items.length - 1));
+  const ordered = isTeamStream ? { items, startIndex: safeStart } : applyPlayPresentationOrder(items, safeStart);
   playPresentationState.items = ordered.items;
   playPresentationState.index = ordered.startIndex;
-  playPresentationState.source = source === "script" ? "script" : "playbook";
+  playPresentationState.source = isTeamStream ? "team-stream" : source === "script" ? "script" : "playbook";
+  playPresentationState.sourceLabel = isTeamStream ? String(options.sourceLabel || "Team Stream") : "";
   playPresentationState.mode = ensurePlayPresentationModeAllowed(
     playPresentationState.mode,
   );
-  if (isPlayerPresentationRole() && playPresentationState.source === "script") {
+  if (isTeamStream) clearPlayPresentationResume();
+  if (isTeamStream || (isPlayerPresentationRole() && playPresentationState.source === "script")) {
     playPresentationState.mode = "player";
   } else if (
     playPresentationState.source === "script" &&
@@ -1858,7 +1862,7 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
   syncPlayPresentationMobileLandscape();
   renderPlayPresentation();
   applyPlayPresentationTheme();
-  startPlayPresentationAutoAdvance();
+  if (!isTeamStream) startPlayPresentationAutoAdvance();
   const overlayVisible = ensurePlayPresentationOverlayDisplayed(
     overlay,
     "after-render",
@@ -3508,8 +3512,8 @@ function renderPlayPresentationSetup() {
   const body = document.getElementById("playPresentationSetupBody");
   if (!body) return;
   const opts = playPresentationOptions;
-  const sourceLabel =
-    playPresentationState.source === "script" ? "Practice Script" : "Playbook";
+  const isTeamStream = playPresentationState.source === "team-stream";
+  const sourceLabel = isTeamStream ? "Team Stream" : playPresentationState.source === "script" ? "Practice Script" : "Playbook";
 
   const startOptions = playPresentationState.items
     .map(
@@ -3551,13 +3555,13 @@ function renderPlayPresentationSetup() {
       <div class="pp-setup-label">Source</div>
       <div class="pp-setup-source">${escapeHtml(sourceLabel)} • ${playPresentationState.items.length} plays</div>
     </div>
-    <div class="pp-setup-section">
+    ${isTeamStream ? "" : `<div class="pp-setup-section">
       <div class="pp-setup-label">Order</div>
       <div class="pp-setup-chip-row">
         ${orderBtn("listed", "As listed")}
         ${orderBtn("reverse", "Reverse")}
       </div>
-    </div>
+    </div>`}
     <div class="pp-setup-section">
       <label class="pp-setup-label" for="playPresentationStartSelect">Starting play</label>
       <select id="playPresentationStartSelect" class="pp-setup-select"
@@ -3596,6 +3600,7 @@ function renderPlayPresentationSetup() {
 }
 
 function setPlayPresentationOrder(value) {
+  if (playPresentationState.source === "team-stream") return;
   if (value !== "listed" && value !== "reverse") return;
   if (playPresentationOptions.order === value) return;
   // Re-apply order to the live item list, keeping the same play in view.

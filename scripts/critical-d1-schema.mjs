@@ -60,6 +60,7 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     discussion_comment_reviews: Object.freeze(["post_id", "reviewed_by", "reviewed_at"]),
     discussion_notification_events: Object.freeze(["event_key", "post_id", "event_type", "created_at", "processed_at", "retry_at"]),
     team_announcements: Object.freeze(["team_id", "id", "body", "created_at", "processed_at", "retry_at"]),
+    team_stream_posts: Object.freeze(["team_id", "season_id", "id", "author_key", "author_name", "body", "play_ids_json", "mentions_json", "created_at"]),
     quiz_assignments: Object.freeze(["id", "team_id", "verification_mode"]),
     quiz_assignment_recipients: Object.freeze([
       "assignment_id", "user_id", "verified_completed_at", "verified_best_percent", "verified_attempts_count",
@@ -86,6 +87,7 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
   }),
   indexes: Object.freeze({
     idx_team_announcements_pending: Object.freeze({ table: "team_announcements", columns: Object.freeze(["retry_at", "created_at"]) }),
+    idx_team_stream_posts_recent: Object.freeze({ table: "team_stream_posts", columns: Object.freeze(["team_id", "season_id", "created_at", "id"]) }),
     idx_login_attempts_ip: Object.freeze({ table: "login_attempts", columns: Object.freeze(["ip_addr", "attempted_at"]) }),
     idx_login_attempts_user: Object.freeze({ table: "login_attempts", columns: Object.freeze(["username", "attempted_at"]) }),
     idx_login_attempts_attempted_at: Object.freeze({ table: "login_attempts", columns: Object.freeze(["attempted_at"]) }),

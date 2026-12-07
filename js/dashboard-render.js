@@ -1506,12 +1506,18 @@ function _dashBuildPlayerHomeFocus(savedScript, stats) {
 
 function renderPlayerDashboardHome() {
   const section = document.getElementById("playerDashboardHome");
-  if (!section) return;
+  const intro = document.getElementById("playerDashboardIntro");
+  const study = document.getElementById("playerDashboardStudy");
+  if (!section || !intro || !study) return;
   if (!isPlayerDashboardRole()) {
     section.hidden = true;
-    section.innerHTML = "";
+    intro.replaceChildren();
+    study.replaceChildren();
     return;
   }
+  const stream = document.getElementById("teamStreamHome");
+  if (stream && stream.parentElement !== section) intro.after(stream);
+  if (typeof initTeamStreamHome === "function") initTeamStreamHome();
 
   const publishedScripts =
     typeof getPlayerPublishedScripts === "function" ? getPlayerPublishedScripts() : [];
@@ -1757,7 +1763,7 @@ function renderPlayerDashboardHome() {
       </div>`;
 
   section.hidden = false;
-  section.innerHTML = `
+  intro.innerHTML = `
     ${motdMarkup}
     ${featuredScript ? `<div class="player-sticky-bar" id="playerStickyBar" aria-hidden="true">
       <span class="player-sticky-bar__title">${escapeHtml(featuredScript.name)}</span>
@@ -1785,6 +1791,8 @@ function renderPlayerDashboardHome() {
     ${freshnessMarkup}
     ${refreshMarkup}
     ${commandCenterMarkup}
+  `;
+  study.innerHTML = `
     ${homeworkMarkup}
     <div class="player-home-section-heading">
       <span>Study tools</span>
@@ -2225,12 +2233,15 @@ function renderDashboard() {
       renderPlayerDashboardHome();
       return;
     }
-
     const playerHome = document.getElementById("playerDashboardHome");
     if (playerHome) {
+      const stream = document.getElementById("teamStreamHome");
+      if (stream && playerHome.contains(stream)) playerHome.before(stream);
       playerHome.hidden = true;
-      playerHome.innerHTML = "";
+      document.getElementById("playerDashboardIntro")?.replaceChildren();
+      document.getElementById("playerDashboardStudy")?.replaceChildren();
     }
+    if (typeof initTeamStreamHome === "function") initTeamStreamHome();
 
     // Populate opponent dropdown
     const select = document.getElementById("dashOpponentSelect");

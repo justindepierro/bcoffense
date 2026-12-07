@@ -1,0 +1,278 @@
+import { readCanonicalPlayerReleaseWithPointer } from "./player-release.js";
+import { hasCoachPermission, isManagedCoachSession } from "./staff-access.js";
+
+export const TEAM_STREAM_POST_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const RELEASE_REVISION = /^[0-9a-f]{64}$/;
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/u;
+const PAGE_SIZE = 20;
+const MAX_ATTACHMENTS = 8;
+const MAX_MENTIONS = 12;
+
+export class TeamStreamError extends Error {
+  constructor(message, status = 422, code = "stream_invalid_request") {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function canPublishTeamStream(session) {
+  return ["admin", "coach", "assistant", "assistant_coach"].includes(session?.role) &&
+    (!isManagedCoachSession(session) || hasCoachPermission(session, "feature:publish_team"));
+}
+
+export async function readTeamStreamScope(db, teamId) {
+  const scope = await db.prepare(`SELECT
+    (SELECT season_id FROM team_seasons WHERE team_id = teams.id AND archived_at IS NULL) AS seasonId,
+    (SELECT player_release_revision FROM team_player_release_current WHERE team_id = teams.id) AS releaseRevision
+    FROM teams WHERE id = ?`).bind(teamId).first();
+  if (!scope) throw new TeamStreamError("Team Stream is unavailable for this account.", 503, "stream_unavailable");
+  return scope;
+}
+
+function seasonAdvanced() {
+  return new TeamStreamError("The active season changed. Reopen Team Stream and try again.", 409, "stream_season_changed");
+}
+
+function releaseAdvanced() {
+  return new TeamStreamError("Player practice changed. Select released plays or practices again.", 409, "stream_release_changed");
+}
+
+export async function assertTeamStreamScope(db, teamId, expected, checkRelease) {
+  const current = await readTeamStreamScope(db, teamId);
+  if (current.seasonId !== expected.seasonId) throw seasonAdvanced();
+  if (checkRelease && current.releaseRevision !== expected.releaseRevision) throw releaseAdvanced();
+}
+
+export function isTeamStreamReference(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 512 && value.trim() === value && !CONTROL_CHARACTER.test(value);
+}
+
+export function normalizeTeamStreamPost(input) {
+  if (!TEAM_STREAM_POST_ID.test(typeof input.id === "string" ? input.id : "")) {
+    throw new TeamStreamError("A valid post ID is required.");
+  }
+  if (input.seasonId !== null && !isTeamStreamReference(input.seasonId)) {
+    throw new TeamStreamError("A valid Team Stream season is required.");
+  }
+
+  const body = input.body;
+  if (typeof body !== "string" || body.length > 2000 || /[\u0000\uD800-\uDFFF]/u.test(body)) {
+    throw new TeamStreamError("Enter up to 2,000 valid characters.");
+  }
+  const requestedPlays = input.playIds ?? [];
+  if (!Array.isArray(requestedPlays) || requestedPlays.length > MAX_ATTACHMENTS || !requestedPlays.every(isTeamStreamReference)) {
+    throw new TeamStreamError("Attach up to eight released plays.");
+  }
+  const playIds = [...new Set(requestedPlays)];
+  if (!body.trim() && !playIds.length) throw new TeamStreamError("Enter a post or attach a released play.");
+
+  const requestedMentions = input.mentions ?? [];
+  if (!Array.isArray(requestedMentions) || requestedMentions.length > MAX_MENTIONS) {
+    throw new TeamStreamError("Include up to twelve play or practice mentions.");
+  }
+  let previousEnd = 0;
+  const mentions = requestedMentions.map((mention) => {
+    if (!mention || !["play", "practice"].includes(mention.kind) || !isTeamStreamReference(mention.id) ||
+        !Number.isInteger(mention.start) || !Number.isInteger(mention.end) || mention.start < previousEnd ||
+        mention.end <= mention.start + 1 || mention.end > body.length || body[mention.start] !== "@") {
+      throw new TeamStreamError("A play or practice mention is invalid. Select it again.", 422, "stream_invalid_reference");
+    }
+    previousEnd = mention.end;
+    return { kind: mention.kind, id: mention.id, start: mention.start, end: mention.end };
+  });
+
+  const hasReferences = playIds.length > 0 || mentions.length > 0;
+  const releaseRevision = input.releaseRevision ?? null;
+  if (releaseRevision !== null && (typeof releaseRevision !== "string" || !RELEASE_REVISION.test(releaseRevision))) {
+    throw new TeamStreamError("A valid player release is required.");
+  }
+  return { id: input.id.toLowerCase(), seasonId: input.seasonId, releaseRevision, body, playIds, mentions, hasReferences };
+}
+
+function playLabel(play) {
+  return [play.formation, play.play].filter(Boolean).join(" ") || play.basePlay || "Released play";
+}
+
+function collectReleasedCatalog(release) {
+  const plays = new Map();
+  const practices = new Map();
+  if (!release) return { plays, practices };
+
+  const media = new Set(release.media.diagramMediaIds);
+  const versions = new Map(release.media.diagrams.map((diagram) => [diagram.mediaId, diagram.version]));
+  for (const play of release.playbook || []) {
+    if (!play || play.isSeparator || !isTeamStreamReference(play.mediaId) || !media.has(play.mediaId)) continue;
+    const id = play.mediaId;
+    plays.set(id, { id, label: playLabel(play), type: play.type || "", diagramVersion: versions.get(id) || null, play });
+  }
+  for (const practice of release.scripts || []) {
+    if (!practice?.playerVisible || !isTeamStreamReference(practice.id) || !Array.isArray(practice.plays)) continue;
+    // Preserve the released personnel variant and call order from the packet.
+    const calls = practice.plays.filter((play) => play && !play.isSeparator && plays.has(play.mediaId));
+    if (calls.length) practices.set(practice.id, {
+      id: practice.id, label: practice.name || "Released practice", date: practice.date || "", playCount: calls.length, plays: calls,
+    });
+  }
+  return { plays, practices };
+}
+
+export async function readReleasedTeamStreamCatalog(env, teamId, scope) {
+  if (!scope.releaseRevision) {
+    await assertTeamStreamScope(env.DB, teamId, scope, true);
+    return collectReleasedCatalog(null);
+  }
+  let snapshot;
+  try {
+    snapshot = await readCanonicalPlayerReleaseWithPointer(env, teamId);
+  } catch (error) {
+    console.warn("[team stream] player release unavailable", error);
+    throw new TeamStreamError("The released play catalog could not be checked. Try again.", 503, "stream_unavailable");
+  }
+  await assertTeamStreamScope(env.DB, teamId, scope, true);
+  if (!snapshot) throw new TeamStreamError("The released play catalog is unavailable.", 503, "stream_unavailable");
+  if (snapshot.pointer.seasonId !== scope.seasonId) throw seasonAdvanced();
+  if (snapshot.pointer.playerReleaseRevision !== scope.releaseRevision) throw releaseAdvanced();
+  return collectReleasedCatalog(snapshot.release);
+}
+
+function playCard(play) {
+  return { id: play.id, label: play.label, type: play.type, diagramVersion: play.diagramVersion };
+}
+
+export function searchTeamStreamCatalog(catalog, query) {
+  const needle = String(query || "").trim().slice(0, 200).toLowerCase();
+  const matches = (...parts) => parts.join(" ").toLowerCase().includes(needle);
+  return {
+    plays: Array.from(catalog.plays.values()).filter(({ label, type }) => matches(label, type)).slice(0, 30).map(playCard),
+    practices: Array.from(catalog.practices.values()).filter(({ label, date }) => matches(label, date)).slice(0, 20)
+      .map(({ id, label, date, playCount }) => ({ id, label, date, playCount })),
+  };
+}
+
+function mentionTarget(catalog, mention) {
+  return (mention.kind === "play" ? catalog.plays : catalog.practices).get(mention.id);
+}
+
+function validateReferences(input, catalog) {
+  const unknownPlay = input.playIds.some((id) => !catalog.plays.has(id));
+  const unknownMention = input.mentions.some((mention) => {
+    const target = mentionTarget(catalog, mention);
+    return !target || input.body.slice(mention.start, mention.end) !== `@${target.label}`;
+  });
+  if (unknownPlay || unknownMention) {
+    throw new TeamStreamError("A play or practice has changed. Select it from the current player release.", 422, "stream_invalid_reference");
+  }
+}
+
+function decodePost(row) {
+  return { ...row, playIds: JSON.parse(row.play_ids_json), mentions: JSON.parse(row.mentions_json) };
+}
+
+export async function readTeamStreamPost(db, teamId, seasonId, id) {
+  const row = await db.prepare(`SELECT * FROM team_stream_posts WHERE team_id = ? AND season_id IS ? AND id = ?`)
+    .bind(teamId, seasonId, id).first();
+  return row ? decodePost(row) : null;
+}
+
+export async function listTeamStreamPosts(db, teamId, seasonId, before) {
+  const bounds = before ? [before.createdAt, before.id] : [];
+  const { results = [] } = await db.prepare(`SELECT * FROM team_stream_posts WHERE team_id = ? AND season_id IS ?
+    ${before ? "AND (created_at, id) < (?, ?)" : ""} ORDER BY created_at DESC, id DESC LIMIT ?`)
+    .bind(teamId, seasonId, ...bounds, PAGE_SIZE + 1).all();
+  const posts = results.slice(0, PAGE_SIZE).map(decodePost);
+  const last = posts.at(-1);
+  return { posts, nextCursor: last && results.length > PAGE_SIZE ? `${last.created_at}:${last.id}` : null };
+}
+
+export async function publishTeamStreamPost(env, session, teamId, scope, input) {
+  const authorKey = session.d1UserId ? `account:${session.d1UserId}` : `staff:${session.username}`;
+  const plays = JSON.stringify(input.playIds);
+  const mentions = JSON.stringify(input.mentions);
+  const verifyReplay = (post) => {
+    if (!post || post.author_key !== authorKey || post.body !== input.body || post.play_ids_json !== plays || post.mentions_json !== mentions) {
+      throw new TeamStreamError("This post ID is unavailable. Start a new post to send different content.", 409, "stream_id_conflict");
+    }
+    return { post, catalog: null };
+  };
+
+  if (scope.seasonId !== input.seasonId) throw seasonAdvanced();
+  const original = await readTeamStreamPost(env.DB, teamId, scope.seasonId, input.id);
+  if (original) return verifyReplay(original);
+  let catalog = null;
+  if (input.hasReferences) {
+    if (!scope.releaseRevision || scope.releaseRevision !== input.releaseRevision) throw releaseAdvanced();
+    catalog = await readReleasedTeamStreamCatalog(env, teamId, scope);
+    validateReferences(input, catalog);
+  }
+
+  // Fence the committed season and the exact release used to authorize links.
+  // A managed coach's grant can also change while R2 is reading the release.
+  const staffUserId = session.d1UserId || null;
+  const authorName = String(session.label || "Coach").trim().slice(0, 160) || "Coach";
+  const now = Math.floor(Date.now() / 1000);
+  const seasonId = scope.seasonId;
+  const result = await env.DB.prepare(`INSERT INTO team_stream_posts
+    (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+    WHERE ? IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
+      AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
+      AND (? IS NULL OR EXISTS (
+        SELECT 1 FROM users u LEFT JOIN staff_access staff ON staff.user_id = u.id AND staff.team_id = u.team_id
+        WHERE u.id = ? AND u.team_id = ? AND u.role = ? AND u.status = 'active'
+          AND (u.role != 'coach' OR EXISTS (
+            SELECT 1 FROM json_each(CASE WHEN json_valid(staff.permissions_json) THEN staff.permissions_json ELSE '[]' END)
+            WHERE value = 'feature:publish_team'
+          ))
+      ))
+    ON CONFLICT(team_id, id) DO NOTHING
+    RETURNING *`)
+    .bind(teamId, seasonId, input.id, authorKey, authorName, input.body, plays, mentions, now, seasonId, teamId,
+      Number(input.hasReferences), scope.releaseRevision, teamId, staffUserId, staffUserId, teamId, session.role).first();
+  if (result) return { post: decodePost(result), catalog };
+
+  await assertTeamStreamScope(env.DB, teamId, scope, input.hasReferences);
+  const concurrent = await readTeamStreamPost(env.DB, teamId, seasonId, input.id);
+  if (concurrent) return verifyReplay(concurrent);
+  const reserved = await env.DB.prepare("SELECT 1 FROM team_stream_posts WHERE team_id = ? AND id = ?")
+    .bind(teamId, input.id).first();
+  if (reserved) return verifyReplay(null);
+  throw new TeamStreamError("Your team publishing access changed.", 403, "stream_publish_denied");
+}
+
+export function teamStreamPostHasReferences(post) {
+  return Boolean(post.playIds.length || post.mentions.length);
+}
+
+export function formatTeamStreamPost(post, catalog) {
+  return {
+    id: post.id,
+    authorName: post.author_name,
+    body: post.body,
+    createdAt: post.created_at,
+    plays: post.playIds.map((id) => {
+      const play = catalog.plays.get(id);
+      return play ? { ...playCard(play), available: true } : { id, label: "Play unavailable", type: "", diagramVersion: null, available: false };
+    }),
+    mentions: post.mentions.map((mention) => {
+      const target = mentionTarget(catalog, mention);
+      return { ...mention, label: target?.label || (mention.kind === "play" ? "Play unavailable" : "Practice unavailable"), available: Boolean(target) };
+    }),
+  };
+}
+
+export function teamStreamPresentation(post, catalog, playId, practiceId) {
+  if (practiceId) {
+    if (!post.mentions.some((mention) => mention.kind === "practice" && mention.id === practiceId)) return null;
+    const practice = catalog.practices.get(practiceId);
+    return practice ? { title: practice.label, plays: practice.plays, startIndex: 0 } : null;
+  }
+
+  const references = playId
+    ? [...new Set([...post.playIds, ...post.mentions.filter(({ kind }) => kind === "play").map(({ id }) => id)])]
+    : post.playIds;
+  const playable = references.map((id) => catalog.plays.get(id)).filter(Boolean);
+  const startIndex = playId ? playable.findIndex(({ id }) => id === playId) : 0;
+  if (!playable.length || startIndex < 0) return null;
+  return { title: playId ? playable[startIndex].label : "Team Stream plays", plays: playable.map(({ play }) => play), startIndex };
+}

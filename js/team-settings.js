@@ -1947,6 +1947,10 @@ function canPublishTeamAnnouncement() {
     (!user.managedCoach || user.permissions?.includes("feature:publish_team")));
 }
 
+function canPublishTeamStream() {
+  return canPublishTeamAnnouncement();
+}
+
 function teamAnnouncementOwner() {
   if (!canPublishTeamAnnouncement()) return "";
   const user = getCurrentAuthUser();

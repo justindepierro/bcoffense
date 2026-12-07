@@ -69,6 +69,7 @@ const REQUIRED_SPECS = [
   "specs/35-playbook-key-player-roster.spec.js",
   "specs/35-pending-workspace-ledger.spec.js",
   "specs/36-callsheet-save-safety.spec.js",
+  "specs/41-team-stream.spec.js",
 ];
 const IPAD_PROJECT_ARGS = ["--project=ipad-portrait", "--project=ipad-landscape"];
 const PARTITION_COUNT = 6;

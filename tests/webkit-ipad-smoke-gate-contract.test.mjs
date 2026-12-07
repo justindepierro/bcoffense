@@ -46,6 +46,7 @@ const requiredSpecs = [
   "33-coach-inbox-ipad-layer.spec.js",
   "34-staff-account-task-surfaces.spec.js",
   "35-pending-workspace-ledger.spec.js",
+  "41-team-stream.spec.js",
 ];
 
 assert.equal(

@@ -135,6 +135,8 @@ const UI_SURFACES = Object.freeze({
   stagedRestoreOverlay: { owner: "js/staged-restore.js", pattern: "blocking-layer", scrollOwner: "layer" },
   tdColumnPanel: { owner: "js/tendencies-render.js", pattern: "nonblocking-drawer", scrollOwner: "panel" },
   teamAnnouncementOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
+  teamStreamComposerOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
+  teamStreamOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
   teamPortalSettingsPanel: { owner: "index.html", pattern: "workspace-panel", scrollOwner: "workspace" },
   visionRepPanel: { owner: "js/script-vision.js", pattern: "workspace-panel", scrollOwner: "workspace" },
   wbFindReplaceOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },

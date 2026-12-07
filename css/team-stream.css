@@ -1,0 +1,241 @@
+/* Team Stream previews on Player Home and the full scrollable feed. */
+.team-stream-home[hidden],
+.team-stream-overlay[hidden],
+.team-stream-overlay [hidden],
+.team-stream-home [hidden] {
+  display: none;
+}
+
+.team-stream-home {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  margin-block: var(--space-md);
+}
+
+.team-stream-home-head,
+.team-stream-home-actions,
+.team-stream-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.team-stream-home-head h3 {
+  color: var(--color-text);
+  font-size: var(--font-size-md);
+  margin: 0;
+}
+
+.custom-modal-overlay.team-stream-overlay {
+  align-items: center;
+  overflow: hidden;
+}
+
+.team-stream-overlay .team-stream-panel {
+  width: min(100%, 680px);
+  max-width: 680px;
+  height: min(820px, calc(var(--app-vh, 1vh) * 100 - 64px));
+}
+
+.team-stream-overlay .team-stream-header {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.team-stream-header .custom-modal-title {
+  flex: 1 1 8rem;
+}
+
+.team-stream-overlay .team-stream-body {
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  background: var(--color-surface-muted);
+  padding: var(--space-md);
+}
+
+.team-stream-home button,
+.team-stream-overlay button {
+  min-height: 44px;
+}
+
+#teamStreamCloseBtn {
+  min-width: 44px;
+}
+
+.team-stream-posts {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.team-stream-card {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-md);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.team-stream-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: var(--space-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-stream-card-head time,
+.team-stream-status,
+.team-stream-post-status,
+.team-stream-more-plays {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.team-stream-status {
+  margin: 0;
+}
+
+.team-stream-post-status {
+  margin-inline-start: auto;
+}
+
+.team-stream-card[data-team-stream-pending="true"] {
+  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border));
+}
+
+.team-stream-card-copy {
+  margin: 0;
+  min-width: 0;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.team-stream-mention {
+  color: var(--color-primary);
+  font: inherit;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+button.team-stream-mention {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-light);
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+
+.team-stream-mention.is-unavailable {
+  color: var(--color-text-muted);
+}
+
+.team-stream-plays {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.team-stream-play {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: 6px var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  text-align: left;
+  color: var(--color-text);
+  min-width: 0;
+}
+
+button.team-stream-play:hover,
+button.team-stream-play:focus-visible {
+  border-color: var(--color-primary);
+}
+
+.team-stream-thumbnail {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: 0 0 64px;
+  width: 64px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--color-surface-muted);
+  font-size: 22px;
+}
+
+.team-stream-thumbnail img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--color-white);
+}
+
+.team-stream-play-name {
+  min-width: 0;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.team-stream-play-name small {
+  display: block;
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+.team-stream-card-actions,
+.team-stream-feedback {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.team-stream-load-more,
+.team-stream-back {
+  margin-block: var(--space-sm);
+}
+
+@media (max-width: 600px) {
+  .custom-modal-overlay.team-stream-overlay.app-layer-active {
+    align-items: stretch;
+    padding: max(8px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
+      max(8px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  }
+
+  .team-stream-overlay .team-stream-panel {
+    height: auto;
+    max-height: none;
+  }
+
+  .team-stream-overlay .team-stream-header {
+    padding: 8px 12px;
+  }
+
+  .team-stream-overlay .team-stream-body,
+  .team-stream-card {
+    padding: 12px;
+  }
+}

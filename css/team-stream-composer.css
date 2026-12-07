@@ -1,0 +1,196 @@
+.team-stream-composer-overlay[hidden] {
+  display: none;
+}
+
+.team-stream-composer-overlay.app-layer-active {
+  height: var(--app-visual-viewport-height, 100dvh);
+  overflow: hidden;
+}
+
+.team-stream-composer-overlay .team-stream-composer-panel {
+  max-width: 620px;
+  max-height: var(--app-layer-usable-height, calc(100dvh - 56px));
+}
+
+.team-stream-composer-header {
+  justify-content: space-between;
+  padding-bottom: var(--space-sm);
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.team-stream-composer-body {
+  padding-block: var(--space-md);
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.team-stream-composer-body > label {
+  display: block;
+  font-weight: 650;
+  color: var(--color-text);
+}
+
+.team-stream-composer-body > input,
+.team-stream-composer-body > textarea {
+  margin-block: var(--space-xs);
+  font-size: max(16px, var(--font-size-base));
+}
+
+.team-stream-composer-body > textarea {
+  resize: vertical;
+}
+
+.team-stream-composer-body #teamStreamComposerHelp,
+.team-stream-composer-selection-count {
+  font-size: var(--font-size-sm);
+}
+
+.team-stream-composer-play-options,
+.team-stream-composer-mention-options,
+.team-stream-composer-link-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-stream-composer-play-options,
+.team-stream-composer-mention-options {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.team-stream-composer-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-input);
+  color: var(--color-text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.team-stream-composer-choice:hover:not(:disabled),
+.team-stream-composer-choice.is-highlighted {
+  border-color: var(--color-primary);
+}
+
+.team-stream-composer-choice:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.team-stream-composer-choice strong,
+.team-stream-composer-play-selected strong,
+.team-stream-composer-link-list span {
+  overflow-wrap: anywhere;
+}
+
+.team-stream-composer-choice small {
+  display: block;
+  color: var(--color-text-muted);
+}
+
+.team-stream-composer-choice-action {
+  flex: 0 0 auto;
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.team-stream-composer-selection-count {
+  color: var(--color-text-muted);
+}
+
+.team-stream-composer-play-selected {
+  margin: 0;
+  padding-left: var(--space-lg);
+}
+
+.team-stream-composer-play-selected > li {
+  margin-block: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+}
+
+.team-stream-composer-pick-actions,
+.team-stream-composer-link-list > li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.team-stream-composer-link-list > li {
+  justify-content: space-between;
+  margin-block: var(--space-xs);
+}
+
+#teamStreamComposerSelected {
+  margin: var(--space-md) 0;
+  padding: 0;
+}
+
+.team-stream-composer-sent {
+  margin-top: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+}
+
+.team-stream-composer-sent p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.team-stream-composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  border-top: 1px solid var(--color-border-light);
+}
+
+.team-stream-composer-footer p {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.team-stream-composer-footer p:empty {
+  display: none;
+}
+
+.team-stream-composer-panel button {
+  min-height: 44px;
+}
+
+@media (max-width: 600px) {
+  .team-stream-composer-overlay.app-layer-safe-area {
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+
+  .team-stream-composer-overlay .team-stream-composer-panel {
+    flex: 1 1 100%;
+    height: 100%;
+    max-height: 100%;
+    border-radius: 0;
+  }
+
+  .team-stream-composer-footer {
+    flex-wrap: wrap;
+  }
+
+  .team-stream-composer-footer p {
+    flex-basis: 100%;
+  }
+}

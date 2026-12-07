@@ -350,6 +350,19 @@ assert.deepEqual(
   [...ORIGINAL_BYTES],
   "the file route serves the exact repaired bytes",
 );
+const previewQuery = new URLSearchParams({ sig: MEDIA_ID, expectedVersion: VERSION });
+const releasedPreview = await getDiagramFile({
+  request: fixture.request(`/images/file?${previewQuery}`), env: fixture.env,
+});
+assert.equal(releasedPreview.status, 200, "a released preview may display the exact diagram version");
+await releasedPreview.arrayBuffer();
+previewQuery.set("expectedVersion", "older-release-version");
+const readsBeforeChangedPreview = fixture.env.CLIPS.calls.get.length;
+const changedPreview = await getDiagramFile({
+  request: fixture.request(`/images/file?${previewQuery}`), env: fixture.env,
+});
+assert.equal(changedPreview.status, 404, "a released preview does not load a newer diagram pointer");
+assert.equal(fixture.env.CLIPS.calls.get.length, readsBeforeChangedPreview, "the changed diagram is never read for the preview");
 
 fixture.env.CLIPS.remove(fixture.manifest.r2_key);
 const putsBeforeMismatch = fixture.env.CLIPS.calls.put.length;

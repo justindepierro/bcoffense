@@ -1045,6 +1045,11 @@
 
   function isActionAllowedForRole(action) {
     if (!currentAuthUser) return false;
+    if (["openTeamStreamComposer", "publishTeamStreamPost", "retryTeamStreamPost", "retryTeamStreamComposerCatalog",
+      "selectTeamStreamComposerMention", "addTeamStreamComposerPlay", "removeTeamStreamComposerPlay",
+      "moveTeamStreamComposerPlay", "unlinkTeamStreamComposerMention"].includes(action)) {
+      return typeof canPublishTeamStream === "function" && canPublishTeamStream();
+    }
     if (["openTeamAnnouncementComposer", "sendTeamAnnouncement", "loadMoreTeamAnnouncements", "retryTeamAnnouncementHistory"].includes(action)) {
       return typeof canPublishTeamAnnouncement === "function" && canPublishTeamAnnouncement();
     }

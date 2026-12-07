@@ -30,8 +30,8 @@ assert.match(
 );
 assert.match(
   middlewareSource,
-  /pathname === "\/api\/notifications\/broadcast" \|\| pathname === "\/api\/announcements"\) return hasCoachPermission\(session, "feature:publish_team"\)/,
-  "middleware applies the same capability before a managed coach reaches broadcast",
+  /\["\/api\/notifications\/broadcast", "\/api\/announcements", "\/api\/team-stream"\]\.includes\(pathname\)\) return hasCoachPermission\(session, "feature:publish_team"\)/,
+  "middleware applies the publishing capability to managed coaches across announcement and stream entry points",
 );
 assert.match(
   assignmentRouteSource,

@@ -77,7 +77,10 @@ export async function onRequestGet(context) {
   if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
   try {
     const resolved = await resolveImageManifest(context.env, bucket, access.teamId, sig);
-    if (!resolved.manifest) return new Response(null, { status: 404 });
+    const expectedVersion = new URL(context.request.url).searchParams.get("expectedVersion");
+    if (!resolved.manifest || (expectedVersion !== null && expectedVersion !== resolved.manifest.version)) {
+      return new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+    }
     const object = await bucket.get(resolved.manifest.r2key);
     if (!object?.body) {
       return authJson({
