@@ -235,6 +235,14 @@
   display: none;
 }
 
+.team-stream-composer-footer:has(#teamStreamComposerEditRecovery:not([hidden])) {
+  flex-wrap: wrap;
+}
+
+.team-stream-composer-footer:has(#teamStreamComposerEditRecovery:not([hidden])) p {
+  flex-basis: 100%;
+}
+
 .team-stream-composer-panel button {
   min-height: 44px;
 }

@@ -400,6 +400,28 @@ assert.deepEqual(tagAlerts.map(({ user_id, deep_link, type }) => [user_id, deep_
   ["other-player", "bulletin:alert-post?message=reply-with-tags", "mention"],
   ["other-player", "bulletin:tagged-post", "mention"],
 ]);
+
+const beforeEditEvents = db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all();
+db.raw.exec(await source("migrations/0058_team_stream_post_edits.sql"));
+assert.deepEqual(db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all(), beforeEditEvents);
+const editPost = db.raw.prepare(`UPDATE team_stream_posts
+  SET body = ?, revision = ?, edited_at = ?, edit_operation_id = ?, edit_digest = ?, edit_notify_team = ?
+  WHERE team_id = 'board-team' AND id = 'tagged-post'`);
+editPost.run("Quiet correction", 1, now, "e26fcdc8-4319-4672-a33e-403db1248aaf", "a".repeat(64), 0);
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "a quiet edit never repeats the original tag alerts");
+const correctionId = "087ef76d-b40e-4eb6-9c70-874320027e63";
+const correctionEvent = `bulletin:correction:board-team:tagged-post:${correctionId}`;
+editPost.run("New kickoff time", 2, now, correctionId, "b".repeat(64), 1);
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 2, "the correction alerts all active players once");
+const correctionAlerts = db.raw.prepare(`SELECT id, recipient_user_id, deep_link, notification_type, title
+  FROM notification_outbox WHERE event_key = ? ORDER BY recipient_user_id`).all(correctionEvent);
+assert.deepEqual(correctionAlerts.map(({ recipient_user_id, deep_link, notification_type, title }) =>
+  [recipient_user_id, deep_link, notification_type, title]), [
+  ["board-player", "bulletin:tagged-post", "team_announcement", "Bulletin Board post updated"],
+  ["other-player", "bulletin:tagged-post", "team_announcement", "Bulletin Board post updated"],
+]);
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "recovery does not duplicate a correction alert");
+
 db.raw.exec("UPDATE users SET status = 'inactive' WHERE id = 'other-player'");
 const tagActions = [];
 await worker.queue({ messages: [{
@@ -418,9 +440,15 @@ await worker.queue({ messages: [{
   body: { v: 1, id: boardAnswerId },
   ack() { staleBoardActions.push("ack"); },
   retry() { staleBoardActions.push("retry"); },
+}, {
+  id: "board-correction-queue-message",
+  body: { v: 1, id: correctionAlerts[0].id },
+  ack() { staleBoardActions.push("correction-ack"); },
+  retry() { staleBoardActions.push("correction-retry"); },
 }] }, boardSweepEnv);
-assert.deepEqual(staleBoardActions, ["ack"]);
+assert.deepEqual(staleBoardActions.sort(), ["ack", "correction-ack"]);
 assert.equal((await getNotificationOutboxDeliveryState(db, boardAnswerId)).state, "cancelled", "rollover cancels delivery of a stale Bulletin Board alert");
+assert.equal((await getNotificationOutboxDeliveryState(db, correctionAlerts[0].id)).state, "cancelled", "rollover cancels a queued correction");
 db.raw.close();
 
 console.log("notification delivery worker contract: opaque queue delivery, retry, sweep, and Worker config verified");

@@ -33,6 +33,7 @@ async function fixture(t) {
   const objects = new Map();
   let beforeInsert;
   let beforePin;
+  let beforeEdit;
   const env = {
     AUTH_SESSION_SECRET: "team-stream-route-contract-test-only",
     DB: {
@@ -49,6 +50,11 @@ async function fixture(t) {
             if (beforePin && sql.startsWith("INSERT INTO team_stream_pins")) {
               const pause = beforePin;
               beforePin = null;
+              await pause();
+            }
+            if (beforeEdit && sql.startsWith("UPDATE team_stream_posts")) {
+              const pause = beforeEdit;
+              beforeEdit = null;
               await pause();
             }
             return sqlite.prepare(sql).get(...args) ?? null;
@@ -112,7 +118,8 @@ async function fixture(t) {
       }),
     });
   }
-  return { sqlite, call, release, beforeInsert(callback) { beforeInsert = callback; }, beforePin(callback) { beforePin = callback; } };
+  return { sqlite, call, release, beforeInsert(callback) { beforeInsert = callback; }, beforePin(callback) { beforePin = callback; },
+    beforeEdit(callback) { beforeEdit = callback; } };
 }
 
 const buck = { mediaId: "play:a", play: "Buck Sweep", formation: "Gun", type: "Run" };
@@ -129,6 +136,120 @@ function message(overrides = {}) {
     body: "A note from coach", playIds: [], mentions: [], ...overrides,
   };
 }
+
+test("Bulletin Board edits keep the original post, enforce author revisions and send only explicit corrections", async (t) => {
+  const { call, sqlite, beforeEdit } = await fixture(t);
+  const form = message({ body: "Walkthrough at four." });
+  const posted = (await call("coach-a", "", form)).body.post;
+  const detail = `?post=${form.id}`;
+  assert.equal(posted.revision, 0);
+  assert.equal(posted.editedAt, null);
+  assert.equal(posted.canEdit, true);
+  assert.equal((await call("player-a", detail)).body.post.canEdit, false);
+  assert.equal((await call("admin-a", detail)).body.post.canEdit, false);
+  assert.equal((await call("coach-a", `${detail}&edit=1`)).body.post.id, form.id);
+  assert.equal((await call("player-a", `${detail}&edit=1`)).status, 403);
+  assert.equal((await call("admin-b", `${detail}&edit=1`)).status, 404);
+
+  const feedback = (actor, action) => call(actor, "", { expectedActor: actor, expectedTeamId: "team-a", seasonId: null, postId: form.id, ...action });
+  assert.equal((await feedback("coach-a", { action: "pin", pinned: true, pinRevision: 0 })).status, 200);
+  assert.equal((await feedback("player-a", { action: "react", reaction: "like" })).status, 200);
+  const commentId = crypto.randomUUID();
+  assert.equal((await feedback("player-a", { action: "comment", id: commentId, body: "I can make it." })).status, 200);
+
+  const edit = { ...form, action: "edit", editId: crypto.randomUUID(), expectedRevision: 0, body: "Walkthrough at five." };
+  assert.equal((await call("admin-a", "", { ...edit, expectedActor: "admin-a" })).body.code, "stream_edit_denied");
+  assert.equal((await call("player-a", "", { ...edit, expectedActor: "player-a" })).status, 403);
+  const edited = await call("coach-a", "", edit);
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.appliedRevision, 1);
+  assert.equal(edited.body.post.revision, 1);
+  assert.equal(edited.body.post.id, form.id);
+  assert.equal(edited.body.post.createdAt, posted.createdAt);
+  assert.ok(edited.body.post.editedAt >= posted.createdAt);
+  assert.equal(edited.body.post.body, edit.body);
+  const shared = await call("player-a", `${detail}&thread=1&message=${commentId}`);
+  assert.equal(shared.body.post.feedback.liked, true);
+  assert.equal(shared.body.pinnedPostId, form.id);
+  assert.equal(shared.body.thread.messages.find(({ id }) => id === commentId).body, "I can make it.");
+  assert.equal(shared.body.post.revision, 1);
+  assert.equal((await call("coach-a", "", form)).body.post.body, edit.body, "original create replay can confirm without restoring older copy");
+  assert.equal((await call("coach-a", "", { ...form, body: edit.body })).body.code, "stream_id_conflict");
+
+  const markers = () => sqlite.prepare("SELECT event_key FROM team_stream_notification_events WHERE event_key LIKE 'bulletin:correction:%' ORDER BY event_key")
+    .all().map(({ event_key }) => event_key);
+  assert.deepEqual(markers(), []);
+  assert.equal((await call("coach-a", "", { ...edit, body: "Different payload" })).body.code, "stream_id_conflict");
+  const correction = { ...edit, editId: crypto.randomUUID(), expectedRevision: 1, body: "Walkthrough at six.", notifyTeam: true };
+  assert.equal((await call("coach-a", "", correction)).body.appliedRevision, 2);
+  assert.equal((await call("coach-a", "", correction)).body.appliedRevision, 2);
+  assert.deepEqual(markers(), [`bulletin:correction:team-a:${form.id}:${correction.editId}`]);
+
+  const racing = { ...edit, editId: crypto.randomUUID(), expectedRevision: 2, body: "Stale kickoff." };
+  const winner = { ...racing, editId: crypto.randomUUID(), body: "Meet at the stadium." };
+  beforeEdit(async () => assert.equal((await call("coach-a", "", winner)).body.appliedRevision, 3));
+  assert.equal((await call("coach-a", "", racing)).body.code, "stream_edit_conflict");
+  const receipt = (await call("coach-a", "", correction)).body;
+  assert.equal(receipt.appliedRevision, 2);
+  assert.equal(receipt.post.revision, 3);
+  assert.equal(receipt.post.body, winner.body);
+  assert.equal(markers().length, 1);
+
+  const unchanged = { ...winner, editId: crypto.randomUUID(), expectedRevision: 3, notifyTeam: true };
+  assert.equal((await call("coach-a", "", unchanged)).body.appliedRevision, 4);
+  assert.equal(markers().length, 1, "saving identical content cannot trigger a correction alert");
+  beforeEdit(() => sqlite.prepare("UPDATE staff_access SET permissions_json = '[]' WHERE user_id = 'coach-a'").run());
+  assert.equal((await call("coach-a", "", { ...racing, editId: crypto.randomUUID(), expectedRevision: 4 })).status, 403);
+  assert.equal((await call("player-a", detail)).body.post.revision, 4);
+  assert.equal((await call("coach-a", `${detail}&edit=1`)).status, 403);
+});
+
+test("Bulletin Board text edits can retain withdrawn references without reactivating access or tag alerts", async (t) => {
+  const { call, sqlite, release, beforeEdit } = await fixture(t);
+  const roster = [{ id: "roster-j", name: "Jordan", primaryPosition: "WR", accountUsername: "pa@example.test" }];
+  const originalRelease = await release("team-a", "original", [buck, verts], [walk], null, roster);
+  const tagDirectory = (await call("coach-a", "?tags=1")).body;
+  const body = "@Jordan check @Friday Walkthrough";
+  const original = message({ body, releaseRevision: originalRelease.playerRelease.revision, playIds: [verts.mediaId, buck.mediaId],
+    mentions: [{ kind: "practice", id: walk.id, start: body.indexOf("@Friday"), end: body.length }],
+    tags: [{ kind: "player", id: "player-a", start: 0, end: "@Jordan".length }], tagsRevision: tagDirectory.revision });
+  assert.equal((await call("coach-a", "", original)).status, 201);
+  assert.deepEqual((await call("coach-a", `?post=${original.id}&edit=1`)).body.editTags,
+    [{ ...original.tags[0], label: "Jordan" }]);
+  assert.equal((await call("player-a", `?post=${original.id}`)).body.post.tags[0].id, undefined);
+
+  const withdrawn = await release("team-a", "withdrawn", [buck, screen, privatePlay], [], originalRelease, []);
+  const prefix = "🏈 Update for ";
+  const move = ({ start, end, ...reference }) => ({ ...reference, start: start + prefix.length, end: end + prefix.length });
+  const edit = { ...original, action: "edit", editId: crypto.randomUUID(), expectedRevision: 0,
+    releaseRevision: withdrawn.playerRelease.revision, body: prefix + body, playIds: [buck.mediaId, verts.mediaId, screen.mediaId],
+    mentions: original.mentions.map(move), tags: original.tags.map(move), tagsRevision: null };
+  const update = await call("coach-a", "", edit);
+  assert.equal(update.status, 200);
+  assert.deepEqual(update.body.post.plays.map(({ id, available }) => [id, available]),
+    [[buck.mediaId, true], [verts.mediaId, false], [screen.mediaId, true]]);
+  assert.equal(update.body.post.mentions[0].available, false);
+  assert.equal(update.body.post.tags[0].label, "Jordan");
+  assert.equal((await call("player-a", `?post=${original.id}&presentation=1&practice=${walk.id}`)).status, 404);
+  assert.equal(sqlite.prepare("SELECT tag_recipients_json FROM team_stream_posts WHERE id = ?").get(original.id).tag_recipients_json,
+    '["player-a"]', "original dispatch stays bound to its initial tag audience");
+
+  const next = { ...edit, editId: crypto.randomUUID(), expectedRevision: 1 };
+  assert.equal((await call("coach-a", "", { ...next, playIds: [...next.playIds, privatePlay.mediaId] })).body.code, "stream_invalid_reference");
+  assert.equal((await call("coach-a", "", { ...next, tags: [{ ...next.tags[0], id: "player-a-other" }] })).body.code, "stream_tags_changed");
+  assert.equal((await call("coach-a", "", next)).body.post.revision, 2);
+
+  const activeRelease = await release("team-a", "shared again", [buck, verts, screen], [walk], withdrawn);
+  const racing = { ...next, editId: crypto.randomUUID(), expectedRevision: 2, releaseRevision: activeRelease.playerRelease.revision,
+    playIds: [buck.mediaId, verts.mediaId], body: `${next.body} @Trips Screen`,
+    mentions: [...next.mentions, { kind: "play", id: screen.mediaId, start: next.body.length + 1, end: next.body.length + 14 }] };
+  beforeEdit(() => release("team-a", "new release during edit", [buck, verts], [walk], activeRelease));
+  assert.equal((await call("coach-a", "", racing)).body.code, "stream_release_changed");
+  beforeEdit(() => sqlite.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('team-a', 'new-season', 'New season')"));
+  assert.equal((await call("coach-a", "", { ...next, editId: crypto.randomUUID(), expectedRevision: 2, body: `${next.body} added` })).body.code,
+    "stream_season_changed");
+  assert.equal(sqlite.prepare("SELECT revision FROM team_stream_posts WHERE id = ?").get(original.id).revision, 2);
+});
 
 test("Bulletin Board sends roster tags with current scoped recipients and stable replay", async (t) => {
   const { call, sqlite, release, beforeInsert } = await fixture(t);

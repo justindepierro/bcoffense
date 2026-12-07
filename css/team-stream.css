@@ -167,6 +167,18 @@
   font-weight: 730;
 }
 
+.team-stream-post-date {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px var(--space-xs);
+}
+
+.team-stream-edited-label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
 .team-stream-post-labels {
   display: grid;
   justify-items: end;

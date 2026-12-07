@@ -25,14 +25,15 @@ function invalidTag() {
   return new TeamStreamError("A player or group tag is invalid. Choose it again.", 422, "stream_invalid_tag");
 }
 
-export function normalizeTeamStreamTags(input, body, otherRanges = []) {
+export function normalizeTeamStreamTags(input, body, otherRanges = [], { allowMissingRevision = false } = {}) {
   const requested = input.tags ?? [];
   if (!Array.isArray(requested) || requested.length > MAX_TAGS) {
     throw new TeamStreamError("Include up to twelve player and group tags.", 422, "stream_invalid_tag");
   }
   if (!requested.length) return { tags: [], tagsRevision: null };
-  const { tagsRevision } = input;
-  if (typeof tagsRevision !== "string" || !WORKSPACE_REVISION.test(tagsRevision)) throw teamStreamTagsChanged();
+  const tagsRevision = input.tagsRevision ?? null;
+  if (!(allowMissingRevision && tagsRevision === null) &&
+      (typeof tagsRevision !== "string" || !WORKSPACE_REVISION.test(tagsRevision))) throw teamStreamTagsChanged();
   let previousEnd = 0;
   const tags = requested.map((tag) => {
     if (!tag || !["player", "group"].includes(tag.kind)) throw invalidTag();

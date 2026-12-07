@@ -4,6 +4,7 @@ import { teamStreamDeliveryRecipientsSql } from "./team-stream-notification-audi
 
 const NOTIFICATIONS = {
   post: { type: "team_announcement", title: "New Bulletin Board post" },
+  correction: { type: "team_announcement", title: "Bulletin Board post updated" },
   question: { type: "player_question", title: "New Bulletin Board question" },
   answer: { type: "coach_reply", title: "A coach answered your Bulletin Board question" },
   reply: { type: "reply", title: "New reply on Bulletin Board" },
@@ -26,9 +27,9 @@ export async function reconcileTeamStreamNotificationEvent(db, eventKey, now = M
   const pendingIds = [];
   if (first) {
     const message = first.message_id ? `?message=${encodeURIComponent(first.message_id)}` : "";
-    const isCoachAnswer = first.event_type === "answer" && first.author_role !== "player";
-    const copy = first.event_type === "answer" || first.event_type === "reply"
-      ? NOTIFICATIONS[isCoachAnswer ? "answer" : "reply"] : NOTIFICATIONS[first.event_type];
+    const type = first.is_correction ? "correction"
+      : first.event_type === "answer" && first.author_role === "player" ? "reply" : first.event_type;
+    const copy = NOTIFICATIONS[type];
     // Preserve the team broadcast ceiling. A threaded alert can also have
     // one immediate parent recipient outside the 500 roster tags.
     const recipients = first.event_type === "post" ? results.slice(0, 500) : results;

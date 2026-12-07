@@ -563,6 +563,7 @@ const _ELEMENT_FNS = new Set([
   "openDiscModerationQueue",
   "openTeamStream",
   "openTeamStreamComposer",
+  "openTeamStreamPostEditor",
   "sharePlayToBulletin",
   "shareCollectionToBulletin",
   "shareSavedPracticeToBulletin",

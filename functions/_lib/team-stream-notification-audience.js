@@ -2,6 +2,7 @@
 export function teamStreamDeliveryRecipientsSql(eventKey, recipientFilter = "1") {
   return `WITH RECURSIVE source AS (
     SELECT e.team_id, e.post_id, e.message_id, e.event_type, post.author_key, post.notify_team,
+           (e.event_type = 'post' AND e.event_key GLOB 'bulletin:correction:*') AS is_correction,
            message.author_id, author.role AS author_role, parent.id AS parent_id,
            parent.author_id AS parent_author_id,
            CASE WHEN e.event_type = 'post' THEN post.tag_recipients_json ELSE message.tag_recipients_json END AS tag_recipients
@@ -46,8 +47,9 @@ export function teamStreamDeliveryRecipientsSql(eventKey, recipientFilter = "1")
        )))
   ), tagged AS (
     SELECT DISTINCT value AS user_id FROM source, json_each(source.tag_recipients)
+    WHERE NOT source.is_correction
   )
-  SELECT source.team_id, source.post_id, source.message_id, source.event_type, source.author_role,
+  SELECT source.team_id, source.post_id, source.message_id, source.event_type, source.author_role, source.is_correction,
     recipient.id AS recipient_user_id,
     (tagged.user_id IS NOT NULL AND recipient.role = 'player' AND
       (source.parent_author_id IS NULL OR source.parent_author_id != recipient.id)) AS tag_alert
@@ -56,7 +58,8 @@ export function teamStreamDeliveryRecipientsSql(eventKey, recipientFilter = "1")
    WHERE (${recipientFilter}) AND NOT EXISTS (
      SELECT 1 FROM ancestors WHERE moderation_status != 'approved' OR (depth = 16 AND parent_id IS NOT NULL)
    ) AND (
-     (recipient.role = 'player' AND (tagged.user_id IS NOT NULL OR (source.event_type = 'post' AND source.notify_team = 1))) OR
+     (recipient.role = 'player' AND (tagged.user_id IS NOT NULL OR
+       (source.event_type = 'post' AND (source.notify_team = 1 OR source.is_correction)))) OR
      (source.event_type IN ('answer', 'reply') AND recipient.id = source.parent_author_id
        AND recipient.id != source.author_id AND recipient.role IN ('player', 'admin', 'coach', 'assistant', 'assistant_coach')) OR
      (source.event_type = 'question' AND EXISTS (SELECT 1 FROM coach_candidates coach

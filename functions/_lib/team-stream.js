@@ -2,6 +2,7 @@ import { readCanonicalPlayerReleaseWithPointer } from "./player-release.js";
 import { hasCoachPermission, isManagedCoachSession } from "./staff-access.js";
 import { TeamStreamError } from "./team-stream-errors.js";
 import { normalizeTeamStreamTags, teamStreamTagsChanged, validateTeamStreamTags } from "./team-stream-tags.js";
+import { sha256Hex } from "./workspace-revisions.js";
 
 export { TeamStreamError } from "./team-stream-errors.js";
 
@@ -61,6 +62,14 @@ export function canPublishTeamStream(session) {
     (!isManagedCoachSession(session) || hasCoachPermission(session, "feature:publish_team"));
 }
 
+function teamStreamAuthorKey(session) {
+  return session.d1UserId ? `account:${session.d1UserId}` : `staff:${session.username}`;
+}
+
+export function canEditTeamStreamPost(session, post) {
+  return canPublishTeamStream(session) && teamStreamAuthorKey(session) === post.author_key;
+}
+
 export async function readTeamStreamScope(db, teamId) {
   const scope = await db.prepare(`SELECT
     (SELECT season_id FROM team_seasons WHERE team_id = teams.id AND archived_at IS NULL) AS seasonId,
@@ -88,7 +97,7 @@ export function isTeamStreamReference(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 512 && value.trim() === value && !CONTROL_CHARACTER.test(value);
 }
 
-export function normalizeTeamStreamPost(input) {
+export function normalizeTeamStreamPost(input, { edit = false } = {}) {
   if (!TEAM_STREAM_POST_ID.test(typeof input.id === "string" ? input.id : "")) {
     throw new TeamStreamError("A valid post ID is required.");
   }
@@ -130,8 +139,14 @@ export function normalizeTeamStreamPost(input) {
   if (releaseRevision !== null && (typeof releaseRevision !== "string" || !RELEASE_REVISION.test(releaseRevision))) {
     throw new TeamStreamError("A valid player release is required.");
   }
-  return { id: input.id.toLowerCase(), seasonId: input.seasonId, releaseRevision, body, playIds, mentions, hasReferences,
-    notifyTeam: Boolean(input.notifyTeam), ...normalizeTeamStreamTags(input, body, mentions) };
+  const post = { id: input.id.toLowerCase(), seasonId: input.seasonId, releaseRevision, body, playIds, mentions, hasReferences,
+    notifyTeam: Boolean(input.notifyTeam), ...normalizeTeamStreamTags(input, body, mentions, { allowMissingRevision: edit }) };
+  if (!edit) return post;
+  if (typeof input.editId !== "string" || !TEAM_STREAM_POST_ID.test(input.editId) ||
+      !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0 || input.expectedRevision >= Number.MAX_SAFE_INTEGER) {
+    throw new TeamStreamError("A valid Bulletin Board edit and revision are required.");
+  }
+  return { ...post, editId: input.editId.toLowerCase(), expectedRevision: input.expectedRevision };
 }
 
 function playLabel(play) {
@@ -237,6 +252,11 @@ function decodePost(row) {
   return { ...row, playIds: JSON.parse(row.play_ids_json), mentions: JSON.parse(row.mentions_json) };
 }
 
+function canonicalPostContent({ body, playIds, mentions, tags }) {
+  const bind = ({ kind, id, start, end }) => [kind, id, start, end];
+  return [body, playIds, mentions.map(bind), tags.map(bind)];
+}
+
 export async function readTeamStreamPost(db, teamId, seasonId, id) {
   const row = await db.prepare(`SELECT * FROM team_stream_posts WHERE team_id = ? AND season_id IS ? AND id = ?`)
     .bind(teamId, seasonId, id).first();
@@ -293,16 +313,18 @@ export async function setTeamStreamPin(db, session, scope, postId, { pinned, pin
 }
 
 export async function publishTeamStreamPost(env, session, teamId, scope, input) {
-  const authorKey = session.d1UserId ? `account:${session.d1UserId}` : `staff:${session.username}`;
+  const authorKey = teamStreamAuthorKey(session);
   const plays = JSON.stringify(input.playIds);
   const mentions = JSON.stringify(input.mentions);
-  const verifyReplay = (post) => {
-    if (!post || post.author_key !== authorKey || post.body !== input.body || post.play_ids_json !== plays ||
-        post.mentions_json !== mentions || Boolean(post.notify_team) !== input.notifyTeam ||
-        !teamStreamTagsMatch(post.tags_json, input.tags)) {
-      throw new TeamStreamError("This post ID is unavailable. Start a new post to send different content.", 409, "stream_id_conflict");
+  const verifyReplay = async (post) => {
+    if (post?.author_key === authorKey && post.publish_digest) {
+      const digest = await sha256Hex(JSON.stringify([canonicalPostContent(input), input.notifyTeam]));
+      if (post.publish_digest === digest) return { post, catalog: null };
+    } else if (post?.author_key === authorKey && post.body === input.body && post.play_ids_json === plays &&
+        post.mentions_json === mentions && Boolean(post.notify_team) === input.notifyTeam && teamStreamTagsMatch(post.tags_json, input.tags)) {
+      return { post, catalog: null };
     }
-    return { post, catalog: null };
+    throw new TeamStreamError("This post ID is unavailable. Start a new post to send different content.", 409, "stream_id_conflict");
   };
 
   if (scope.seasonId !== input.seasonId) throw seasonAdvanced();
@@ -348,16 +370,116 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
   throw new TeamStreamError("Your team publishing access changed.", 403, "stream_publish_denied");
 }
 
+function retainedBindings(original, originalBody, requested, requestedBody) {
+  // Match each prior bound token once, even when text around it shifts.
+  const key = ({ kind, id, start, end }, body) => JSON.stringify([kind, id, body.slice(start, end)]);
+  const saved = new Map();
+  for (const binding of original) {
+    const token = key(binding, originalBody);
+    if (!saved.has(token)) saved.set(token, []);
+    saved.get(token).push(binding);
+  }
+  return requested.map((binding) => saved.get(key(binding, requestedBody))?.pop() || null);
+}
+
+function editConflict() {
+  return new TeamStreamError("This post was updated while you were editing. Review the latest post before saving.", 409, "stream_edit_conflict");
+}
+
+async function findPostEditReceipt(db, teamId, postId, editId) {
+  return db.prepare(`SELECT input_digest, revision FROM team_stream_post_edit_receipts
+    WHERE team_id = ? AND post_id = ? AND operation_id = ?`).bind(teamId, postId, editId).first();
+}
+
+export async function editTeamStreamPost(env, session, scope, input) {
+  if (scope.seasonId !== input.seasonId) throw seasonAdvanced();
+  const { teamId } = session;
+  const { DB: db } = env;
+  const original = await readTeamStreamPost(db, teamId, scope.seasonId, input.id);
+  if (!original) throw new TeamStreamError("This Bulletin Board post or its link is unavailable.", 404, "stream_post_unavailable");
+  if (!canEditTeamStreamPost(session, original)) {
+    throw new TeamStreamError("Only the author can edit this Bulletin Board post.", 403, "stream_edit_denied");
+  }
+
+  const inputContent = canonicalPostContent(input);
+  const inputDigest = await sha256Hex(JSON.stringify([input.expectedRevision, inputContent, input.notifyTeam]));
+  const replay = async (receipt) => {
+    if (receipt.input_digest !== inputDigest) {
+      throw new TeamStreamError("This edit ID was already used for different changes.", 409, "stream_id_conflict");
+    }
+    await assertTeamStreamScope(db, teamId, scope, false);
+    const post = await readTeamStreamPost(db, teamId, scope.seasonId, input.id);
+    if (!post) throw new TeamStreamError("This Bulletin Board post or its link is unavailable.", 404, "stream_post_unavailable");
+    return { post, catalog: null, appliedRevision: receipt.revision };
+  };
+  const receipt = await findPostEditReceipt(db, teamId, input.id, input.editId);
+  if (receipt) return replay(receipt);
+  if (original.revision !== input.expectedRevision) throw editConflict();
+
+  const originalTags = JSON.parse(original.tags_json || "[]");
+  const originalContent = canonicalPostContent({ ...original, tags: originalTags });
+  const publishDigest = original.publish_digest || await sha256Hex(JSON.stringify([originalContent, Boolean(original.notify_team)]));
+  const newPlays = input.playIds.filter((id) => !original.playIds.includes(id));
+  const oldMentions = retainedBindings(original.mentions, original.body, input.mentions, input.body);
+  const newMentions = input.mentions.filter((_, index) => !oldMentions[index]);
+  const oldTags = retainedBindings(originalTags, original.body, input.tags, input.body);
+  const newTags = input.tags.filter((_, index) => !oldTags[index]);
+  const validateRelease = Boolean(newPlays.length || newMentions.length);
+  let catalog = null;
+  if (validateRelease) {
+    if (!scope.releaseRevision || scope.releaseRevision !== input.releaseRevision) throw releaseAdvanced();
+    catalog = await readReleasedTeamStreamCatalog(env, teamId, scope);
+    validateReferences({ ...input, playIds: newPlays, mentions: newMentions }, catalog);
+  }
+  if (newTags.length && !input.tagsRevision) throw teamStreamTagsChanged();
+  const selection = await validateTeamStreamTags(env, teamId, scope, { ...input, tags: newTags });
+  let selectedIndex = 0;
+  const tags = input.tags.map((tag, index) => oldTags[index]
+    ? { ...tag, label: oldTags[index].label } : selection.tags[selectedIndex++]);
+  const notifyTeam = input.notifyTeam && JSON.stringify(inputContent) !== JSON.stringify(originalContent);
+
+  // The post, retry receipt and optional correction marker change together.
+  // Keep the publish-time audience snapshot on previously queued alerts.
+  const staffUserId = session.d1UserId || null;
+  const changed = await db.prepare(`UPDATE team_stream_posts
+    SET body = ?, play_ids_json = ?, mentions_json = ?, tags_json = ?, edited_at = ?,
+        revision = revision + 1, edit_operation_id = ?, edit_digest = ?, edit_notify_team = ?, publish_digest = ?
+    WHERE team_id = ? AND season_id IS ? AND id = ? AND author_key = ? AND revision = ?
+      AND season_id IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
+      AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
+      AND ${CURRENT_PUBLISHER_SQL}
+      AND ${TEAM_STREAM_TAG_FENCE}
+    RETURNING *`)
+    .bind(input.body, JSON.stringify(input.playIds), JSON.stringify(input.mentions), JSON.stringify(tags), Math.floor(Date.now() / 1000),
+      input.editId, inputDigest, Number(notifyTeam), publishDigest, teamId, scope.seasonId, input.id, original.author_key,
+      input.expectedRevision, teamId, Number(validateRelease), scope.releaseRevision, teamId, staffUserId, staffUserId, teamId, session.role,
+      ...teamStreamTagFenceBinds(teamId, selection)).first();
+  if (changed) return { post: decodePost(changed), catalog, appliedRevision: changed.revision };
+
+  await assertTeamStreamScope(db, teamId, scope, false);
+  const concurrentReceipt = await findPostEditReceipt(db, teamId, input.id, input.editId);
+  if (concurrentReceipt) return replay(concurrentReceipt);
+  const latest = await readTeamStreamPost(db, teamId, scope.seasonId, input.id);
+  if (!latest) throw new TeamStreamError("This Bulletin Board post or its link is unavailable.", 404, "stream_post_unavailable");
+  if (latest.revision !== input.expectedRevision) throw editConflict();
+  if (validateRelease) await assertTeamStreamScope(db, teamId, scope, true);
+  await assertTeamStreamTagFence(db, teamId, selection);
+  throw new TeamStreamError("Your team publishing access changed.", 403, "stream_publish_denied");
+}
+
 export function teamStreamPostHasReferences(post) {
   return Boolean(post.playIds.length || post.mentions.length);
 }
 
-export function formatTeamStreamPost(post, catalog) {
+export function formatTeamStreamPost(post, catalog, session) {
   return {
     id: post.id,
     authorName: post.author_name,
     body: post.body,
     createdAt: post.created_at,
+    revision: post.revision ?? 0,
+    editedAt: post.edited_at ?? null,
+    canEdit: canEditTeamStreamPost(session, post),
     tags: publicTeamStreamTags(post.tags_json),
     plays: post.playIds.map((id) => {
       const play = catalog.plays.get(id);

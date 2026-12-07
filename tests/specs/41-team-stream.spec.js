@@ -243,9 +243,9 @@ const LEGACY_QUESTION = { id: "older-play-question", postId: "older-play-questio
   playId: "11::Trips::Buck Sweep", playLabel: "Trips Buck Sweep", playSignature: "Trips Buck Sweep", state: "open",
   body: "Where should I line up on Buck Sweep?", authorName: "Fixture player", createdAt: 1796563100 };
 
-function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost = null, initialMessages = [] } = {}) {
+function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost = null, initialMessages = [], authorEdits = false } = {}) {
   const messages = [...initialMessages];
-  const reactions = new Map();
+  const reactions = new Map(authorEdits ? [["player", "like"]] : []);
   const writes = [];
   const notifications = { coach: [], player: [] };
   const released = { react: Promise.withResolvers(), question: Promise.withResolvers(), replyWrite: Promise.withResolvers(),
@@ -253,6 +253,21 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
   const detailRequests = [];
   let post = seedPost ? { id: "8f637e10-2f70-4f24-a3db-f29d1cc9d1ca", body: POST_COPY, authorName: "Fixture coach",
     createdAt: 1796563200, plays: RELEASED_CARDS, mentions: [] } : null;
+  let editTags = [];
+  const editReceipts = new Map();
+  let loseEditResponse = false;
+  if (authorEdits && post) {
+    const playLink = `@${PRACTICE.label}`;
+    const groupTag = `#${TAGGED_GROUP.id}`;
+    post.body = `Check the calls before ${playLink} with ${groupTag}.`;
+    post.plays = RELEASED_CARDS.slice(0, 2);
+    post.revision = 0;
+    post.editedAt = null;
+    const range = (literal) => ({ start: post.body.indexOf(literal), end: post.body.indexOf(literal) + literal.length });
+    post.mentions = [{ kind: "practice", id: PRACTICE.id, label: PRACTICE.label, available: true, ...range(playLink) }];
+    editTags = [{ kind: "group", id: TAGGED_GROUP.id, label: TAGGED_GROUP.label, ...range(groupTag) }];
+    post.tags = editTags.map(({ id, ...tag }) => tag);
+  }
   let asked = false;
   let delayedTaggedReply = false;
   const tagRequests = [];
@@ -287,6 +302,11 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
       replyCount: messages.filter((item) => item.parentId && item.moderationStatus === "approved").length };
   }
 
+  function postFor(role) {
+    if (!post) return null;
+    return { ...post, feedback: feedback(role), ...(authorEdits ? { canEdit: role === "coach" } : {}) };
+  }
+
   function approvedAnswer(item) {
     return messages.find((message) => message.parentId === item.id && message.authorRole !== item.authorRole &&
       message.moderationStatus === "approved");
@@ -319,6 +339,39 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
     const body = route.request().postDataJSON();
     expect(body).toMatchObject({ expectedActor: SESSION_USER[role], expectedTeamId: "team-e2e", seasonId: SEASON });
     writes.push(body);
+    if (authorEdits && body.action === "edit") {
+      if (role !== "coach" || body.id !== post.id) {
+        return route.fulfill({ status: 403, json: { ok: false, code: "stream_edit_forbidden" } });
+      }
+      expect(body.editId).toMatch(/^[a-f0-9-]{36}$/);
+      const receipt = editReceipts.get(body.editId);
+      if (receipt) {
+        expect(body).toEqual(receipt.body);
+        return route.fulfill({ json: { ok: true, post: postFor(role), appliedRevision: receipt.appliedRevision } });
+      }
+      if (body.expectedRevision !== post.revision) {
+        return route.fulfill({ status: 409, json: { ok: false, code: "stream_edit_conflict",
+          error: "This post was edited while you were working. Load the latest version before saving." } });
+      }
+      editTags = (body.tags || []).map((tag) => {
+        expect(tag).toMatchObject({ kind: "group", id: TAGGED_GROUP.id });
+        expect(body.body.slice(tag.start, tag.end)).toBe(`#${TAGGED_GROUP.id}`);
+        return { ...tag, label: TAGGED_GROUP.label };
+      });
+      const mentions = body.mentions.map((mention) => {
+        expect(body.body.slice(mention.start, mention.end)).toBe(`@${PRACTICE.label}`);
+        return { ...mention, label: PRACTICE.label, available: true };
+      });
+      post = { ...post, body: body.body, plays: body.playIds.map((id) => RELEASED_CARDS.find((card) => card.id === id)),
+        mentions, tags: editTags.map(({ id, ...tag }) => tag), revision: post.revision + 1, editedAt: post.createdAt + post.revision + 1 };
+      editReceipts.set(body.editId, { body, appliedRevision: post.revision });
+      if (body.notifyTeam) notify("player", "team_announcement", "Bulletin Board post updated");
+      if (loseEditResponse) {
+        loseEditResponse = false;
+        return route.fulfill({ status: 503, json: { ok: false, error: "Fixture response lost after saving" } });
+      }
+      return route.fulfill({ json: { ok: true, post: postFor(role), appliedRevision: post.revision } });
+    }
     if (allowTags && body.tags?.length && body.tagsRevision !== tagRevision) {
       return route.fulfill({ status: 409, json: { ok: false, code: "stream_tags_changed", error: "Review roster tags before sending." } });
     }
@@ -417,9 +470,15 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
         return route.fulfill({ json: { ok: true, seasonId: SEASON, releaseRevision: "a".repeat(64),
           plays: RELEASED_CARDS, practices: allowTags ? [PRACTICE] : [] } });
       }
-      const card = post ? { ...post, feedback: feedback(role) } : null;
+      const card = postFor(role);
+      if (authorEdits && params.get("edit") === "1") {
+        if (!canPublish || params.get("post") !== card?.id) {
+          return route.fulfill({ status: 403, json: { ok: false, code: "stream_edit_forbidden" } });
+        }
+        return route.fulfill({ json: { ok: true, seasonId: SEASON, releaseRevision: "a".repeat(64), post: card, editTags } });
+      }
       if (!params.has("post")) return route.fulfill({ json: { ok: true, seasonId: SEASON, canPublish,
-        posts: [card, secondPost].filter(Boolean), nextCursor: null } });
+        posts: [card, secondPost].filter(Boolean), nextCursor: null, ...(authorEdits ? { pinnedPost: card, pinRevision: 1 } : {}) } });
 
       const targetMessage = params.get("message");
       detailRequests.push({ role, post: params.get("post"), targetMessage });
@@ -433,7 +492,8 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
       const thread = params.get("thread") === "1" ? { messages: available.map((item) => messageFor(item, role)),
         nextCursor: null, canAsk: true, canComment: true, canReply: true, canAnswer: true,
         canModerate: canPublish, canTag: allowTags && canPublish, maxReplyDepth: 16 } : undefined;
-      return route.fulfill({ json: { ok: true, seasonId: SEASON, post: card, canPublish, thread } });
+      return route.fulfill({ json: { ok: true, seasonId: SEASON, post: card, canPublish, thread,
+        ...(authorEdits ? { pinnedPostId: card.id, pinRevision: 1 } : {}) } });
     });
     await page.route(/\/api\/questions(?:\/mine)?(?:\?|$)/, (route) => {
       const state = new URL(route.request().url()).searchParams.get("state");
@@ -480,8 +540,149 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
   }
 
   return { install, writes, detailRequests, released, notifications, tagRequests, updateTagGroup,
+    loseNextEditResponse() { loseEditResponse = true; },
+    editElsewhere(suffix) {
+      post = { ...post, body: post.body + suffix, revision: post.revision + 1, editedAt: post.createdAt + post.revision + 1 };
+      return post.body;
+    },
     tagRevision: () => tagRevision, postId: () => post?.id };
 }
+
+test("edits a Bulletin Board post in place with conflict recovery and one correction alert", async ({ page: coach, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(85_000);
+  const comment = { id: "796a38a0-405f-40cc-9bc2-25097d926914", kind: "comment", body: "I have the calls ready.",
+    authorName: "Fixture player", authorRole: "player", createdAt: 1796563201, moderationStatus: "approved", depth: 0 };
+  const secondPost = { id: "93b30525-4e28-42dc-ac76-01b2d353a7e3", body: "A different coach's update.",
+    authorName: "Coach Riley", createdAt: 1796563210, plays: [], mentions: [], canEdit: false, revision: 0 };
+  const fixture = boardFeedbackFixture({ seedPost: true, allowTags: true, authorEdits: true, initialMessages: [comment], secondPost });
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const playerContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
+    viewport: coach.viewportSize(), serviceWorkers: "block" });
+  const player = await playerContext.newPage();
+  const board = (page) => page.locator("#bulletinboard");
+  const feed = (page) => board(page).getByRole("region", { name: "Team posts", exact: true });
+  const card = (root) => root.locator(`[data-team-stream-post="${fixture.postId()}"]`);
+  const button = (root, name) => root.getByRole("button", { name, exact: typeof name === "string" });
+  const edits = () => fixture.writes.filter(({ action }) => action === "edit");
+  const edit = coach.getByRole("dialog", { name: "Edit post", exact: true });
+  const text = edit.getByRole("textbox", { name: "Message" });
+  const alertToggle = edit.getByRole("checkbox", { name: "Notify team of correction", exact: true });
+
+  try {
+    await fixture.install(coach, "coach");
+    await fixture.install(player, "player");
+    await login(coach, { role: "coach" });
+    await dismissFirstUse(coach);
+    await goToTab(coach, "bulletinboard");
+
+    const post = card(feed(coach));
+    const openEditor = button(post, "Edit post");
+    await expect(openEditor).toBeVisible();
+    await expect(button(feed(coach).locator(`[data-team-stream-post="${secondPost.id}"]`), "Edit post")).toHaveCount(0);
+    await expect(post).toHaveAttribute("data-team-stream-pinned", "");
+    await expect(post.locator("[data-team-stream-likes]")).toHaveText("1");
+
+    const regularDraft = "A separate post for next week.";
+    await button(board(coach), "New team post").click();
+    const composer = coach.getByRole("dialog", { name: "New team post", exact: true });
+    await composer.getByRole("textbox", { name: "Message" }).fill(regularDraft);
+    await button(composer, "Close team post composer").click();
+
+    await button(post, /1 comment/).click();
+    const thread = post.locator(":scope > [data-team-stream-thread]");
+    const message = thread.locator(`[data-team-stream-message="${comment.id}"]`);
+    await expect(message).toContainText(comment.body);
+    const originalCard = await post.evaluateHandle((element) => element);
+    const originalThread = await thread.evaluateHandle((element) => element);
+
+    try {
+      await openEditor.click();
+      await expect(text).toHaveValue("Check the calls before @Friday Walkthrough with #receivers.");
+      await expect(alertToggle).not.toBeChecked();
+      await expect(edit.locator("#teamStreamComposerSelected li")).toHaveCount(2);
+      await text.fill(`🏈 ${await text.inputValue()}`);
+      await button(edit, `Remove ${RELEASED_CARDS[0].label}`).click();
+      await button(edit.locator("#teamStreamComposerCatalog"), /Trips Counter/).click();
+      await button(edit, "Save changes").click();
+      await expect(edit).toBeHidden();
+      const [first] = edits();
+      expect(edits()).toHaveLength(1);
+      expect(first).toMatchObject({ id: fixture.postId(), expectedRevision: 0, notifyTeam: false,
+        playIds: [RELEASED_CARDS[1].id, RELEASED_CARDS[2].id],
+        mentions: [expect.objectContaining({ kind: "practice", id: PRACTICE.id })],
+        tags: [expect.objectContaining({ kind: "group", id: TAGGED_GROUP.id })],
+      });
+      expect(fixture.notifications.player).toHaveLength(0);
+      await expect(post.getByText("Edited", { exact: true })).toBeVisible();
+      await expect(button(post, "@Friday Walkthrough")).toBeVisible();
+      await expect(button(post, `Study ${RELEASED_CARDS[0].label}`)).toHaveCount(0);
+      await expect(button(post, `Study ${RELEASED_CARDS[2].label}`)).toBeVisible();
+      await expect(post.locator("[data-team-stream-likes]")).toHaveText("1");
+      await expect(post).toHaveAttribute("data-team-stream-pinned", "");
+      await expect(message).toBeVisible();
+      expect(await post.evaluate((element, original) => element === original, originalCard)).toBe(true);
+      expect(await thread.evaluate((element, original) => element === original, originalThread)).toBe(true);
+
+      await openEditor.click();
+      const staleDraft = `${first.body} Start with the inside step.`;
+      await text.fill(staleDraft);
+      const newerBody = fixture.editElsewhere(" Meet at 3:15.");
+      await button(edit, "Save changes").click();
+      await expect(button(edit, "Load latest version")).toBeVisible();
+      await expect(text).toHaveValue(staleDraft);
+      expect(edits()[1]).toMatchObject({ expectedRevision: 1, body: staleDraft });
+      await button(edit, "Load latest version").click();
+      await expect(text).toHaveValue(newerBody);
+      await expect(alertToggle).not.toBeChecked();
+
+      const correction = `${newerBody} Bring your wristbands.`;
+      await text.fill(correction);
+      await alertToggle.check();
+      fixture.loseNextEditResponse();
+      await button(edit, "Save changes").click();
+      await expect(button(edit, "Retry save")).toBeVisible();
+      await button(edit, /Close.*post/).click();
+      await openEditor.click();
+      await expect(text).toHaveValue(correction);
+      await button(edit, "Retry save").click();
+      await expect(edit).toBeHidden();
+      expect(edits()).toHaveLength(4);
+      expect(edits()[2]).toMatchObject({ id: fixture.postId(), expectedRevision: 2, body: correction, notifyTeam: true });
+      expect(edits()[3]).toEqual(edits()[2]);
+      expect(fixture.notifications.player).toHaveLength(1);
+      await expect(post).toContainText("Bring your wristbands.");
+      await expect(message).toBeVisible();
+      await expect(card(feed(coach))).toHaveCount(1);
+
+      await button(board(coach), "New team post").click();
+      await expect(composer.getByRole("textbox", { name: "Message" })).toHaveValue(regularDraft);
+      await button(composer, "Close team post composer").click();
+    } finally {
+      await originalCard.dispose();
+      await originalThread.dispose();
+    }
+
+    await login(player, { role: "player" });
+    await dismissFirstUse(player);
+    await goToTab(player, "bulletinboard");
+    await expect(button(card(feed(player)), "Edit post")).toHaveCount(0);
+    const alert = fixture.notifications.player[0];
+    expect(alert).toMatchObject({ type: "team_announcement", deepLink: `bulletin:${fixture.postId()}`, read: false });
+    await player.locator("#notifBellBtn").click();
+    await player.locator(`#notif-${alert.id}`).click();
+    const linkedPost = card(board(player).getByRole("region", { name: "Team post", exact: true }));
+    await expect(linkedPost).toContainText("Bring your wristbands.");
+    await expect(linkedPost.getByText("Edited", { exact: true })).toBeVisible();
+    await expect(button(linkedPost, "Edit post")).toHaveCount(0);
+    await expect.poll(() => alert.read).toBe(true);
+    await assertNoHorizontalOverflow(player);
+    await coach.bringToFront();
+    await assertNoHorizontalOverflow(coach);
+  } finally {
+    await playerContext.close();
+  }
+});
 
 test("opens a slow thread in place and keeps both feed cards mounted", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
