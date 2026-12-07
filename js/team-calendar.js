@@ -22,6 +22,10 @@ function _teamCalendarAt(date, event) {
   return event.date <= date && date <= (event.endDate || event.date);
 }
 
+function _teamCalendarEventKind(event) {
+  return Object.hasOwn(TEAM_STREAM_EVENT_LABELS, event.kind) ? event.kind : "";
+}
+
 function _teamCalendarSection(home) {
   let section = document.getElementById("teamCalendarHome");
   if (!section) {
@@ -250,14 +254,18 @@ function _teamCalendarGrid(state, events) {
     const number = index + 1;
     const date = `${state.month}-${String(number).padStart(2, "0")}`;
     const onDay = events.filter(({ event }) => _teamCalendarAt(date, event));
-    const canceled = onDay.filter(({ event }) => event.status === "canceled").length;
-    const count = onDay.length - canceled;
+    const scheduled = onDay.filter(({ event }) => event.status !== "canceled");
+    const count = scheduled.length;
+    const canceled = onDay.length - count;
     const label = [TEAM_CALENDAR_DATE_TOOLS.day.format(_teamCalendarDate(date)),
       count ? `${count} ${count === 1 ? "event" : "events"}` : "",
       canceled ? `${canceled} canceled ${canceled === 1 ? "event" : "events"}` : ""].filter(Boolean).join(", ");
+    const markers = count ? scheduled.slice(0, 2).map(({ event }) =>
+      `<span class="team-calendar-dot" data-team-calendar-kind="${_teamCalendarEventKind(event)}"></span>`).join("") :
+      canceled ? '<span class="team-calendar-dot is-canceled"></span>' : "";
     return `<button type="button" class="team-calendar-day" data-team-calendar-day="${date}" tabindex="${date === focusDay ? 0 : -1}"
       aria-label="${escapeAttr(label)}" aria-pressed="${date === state.selectedDay}"${date === today ? ' aria-current="date"' : ""}>
-      <span>${number}</span>${onDay.length ? `<span class="team-calendar-dot${!count ? " is-canceled" : count > 1 ? " has-multiple" : ""}" aria-hidden="true"></span>` : ""}</button>`;
+      <span>${number}</span>${markers ? `<span class="team-calendar-markers" aria-hidden="true">${markers}</span>` : ""}</button>`;
   });
   return [...headings, ...leading, ...days].join("");
 }
@@ -272,7 +280,7 @@ function _teamCalendarEventTime(event) {
 }
 
 function _teamCalendarEventHtml({ id, event, pending }, dayId, canCopy, copying) {
-  const kind = Object.hasOwn(TEAM_STREAM_EVENT_LABELS, event.kind) ? event.kind : "";
+  const kind = _teamCalendarEventKind(event);
   const label = TEAM_STREAM_EVENT_LABELS[kind] || "Event";
   const canceled = event.status === "canceled";
   const status = canceled ? "Canceled" : event.sequence > 0 ? "Updated" : "";

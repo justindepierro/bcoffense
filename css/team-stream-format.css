@@ -1,5 +1,5 @@
 .team-post-format {
-  margin-block: var(--space-xs) var(--space-sm);
+  margin-block: 0 var(--space-sm);
   min-width: 0;
 }
 
@@ -23,8 +23,9 @@
   display: flex;
   flex-wrap: wrap;
   border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-raised);
+  border-block-start: 0;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  background: var(--color-surface-muted);
 }
 
 .team-post-format-toolbar > .btn,
@@ -80,7 +81,11 @@
 }
 
 .team-post-format-panel {
-  padding-block: var(--space-sm);
+  margin-block-start: var(--space-xs);
+  padding: var(--space-xs);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
 }
 
 .team-post-format-panel label,
@@ -141,4 +146,20 @@
 
 [data-theme="dark"] :is(.team-post-format, .team-stream-card-copy) [data-post-color]:not([data-post-highlight]) {
   color: var(--team-ink-dark);
+}
+
+.team-post-format-panel .btn:is([data-post-color], [data-post-highlight]) {
+  gap: var(--space-xs);
+  background: var(--color-bg-input);
+  color: var(--color-text);
+}
+
+.team-post-format-panel .btn:is([data-post-color], [data-post-highlight])::before {
+  inline-size: .85rem;
+  block-size: .85rem;
+  flex: none;
+  border: 1px solid var(--color-border-med);
+  border-radius: var(--radius-pill);
+  background: var(--team-highlight, var(--team-ink));
+  content: "";
 }
