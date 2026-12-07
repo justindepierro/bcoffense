@@ -58,7 +58,8 @@ Bulletin Board is the dedicated tab for the live team feed. Player Home brings p
 
 ## Feed presentation
 
-- Give each post its own card with an author, time, reactions, and a link to read its conversation. Keep the conversation and its reply branches inside that post’s detail card.
+- Give each post its own card with an author, time, reactions, and a conversation count. Expand the thread beneath the post’s actions while keeping the feed in place. Show conversation loading and retry inside the card.
+- Keep replies close to their parent. Fold longer comment branches behind their reply count, and expand the branch when someone opens a link to a specific reply.
 - Show released diagrams as play thumbnails. Use a football diagram icon and the play type’s color when an image is missing or fails to load.
 - Offer quick emoji reactions and an emoji picker for posts and replies.
 

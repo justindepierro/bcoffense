@@ -243,8 +243,8 @@ const LEGACY_QUESTION = { id: "older-play-question", postId: "older-play-questio
   playId: "11::Trips::Buck Sweep", playLabel: "Trips Buck Sweep", playSignature: "Trips Buck Sweep", state: "open",
   body: "Where should I line up on Buck Sweep?", authorName: "Fixture player", createdAt: 1796563100 };
 
-function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost = null } = {}) {
-  const messages = [];
+function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost = null, initialMessages = [] } = {}) {
+  const messages = [...initialMessages];
   const reactions = new Map();
   const writes = [];
   const notifications = { coach: [], player: [] };
@@ -483,6 +483,128 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
     tagRevision: () => tagRevision, postId: () => post?.id };
 }
 
+test("opens a slow thread in place and keeps both feed cards mounted", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  const comment = { id: "1402897d-3299-4579-9481-5d98489cf65a", kind: "comment", body: "Got it. Ready for tomorrow.",
+    authorName: "Fixture player", authorRole: "player", createdAt: 1796563201, moderationStatus: "approved", depth: 0 };
+  const firstReply = { ...comment, id: "d3efc830-18b5-422a-a087-925333858370", parentId: comment.id,
+    kind: "reply", body: "Bring your playbook too.", authorName: "Fixture coach", authorRole: "coach", createdAt: 1796563202, depth: 1 };
+  const nestedReply = { ...comment, id: "677df14a-dfad-4887-859c-63341891bce2", parentId: firstReply.id,
+    kind: "reply", body: "I put it in my bag.", createdAt: 1796563203, depth: 2 };
+  const anotherReply = { ...firstReply, id: "8e081922-2b10-43c5-a37a-cd262b6330fc",
+    body: "See you at practice.", createdAt: 1796563204 };
+  const replies = [firstReply, nestedReply, anotherReply];
+  const secondPost = { id: "82686253-8fc2-4ac7-aadb-13c879b3e350", body: "Reminder to bring a wristband.",
+    authorName: "Coach Riley", createdAt: 1796563190, plays: [], mentions: [] };
+  const fixture = boardFeedbackFixture({ seedPost: true, secondPost, initialMessages: [comment, ...replies] });
+  const pending = Promise.withResolvers();
+  let readStarted = false;
+  await fixture.install(page, "coach");
+  await page.route((url) => url.pathname === "/api/team-stream" && url.searchParams.get("post") === fixture.postId() &&
+    url.searchParams.get("thread") === "1", async (route) => {
+    if (readStarted) return route.fallback();
+    readStarted = true;
+    await pending.promise;
+    return route.fulfill({ status: 503, json: { ok: false } });
+  });
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+
+  const board = page.locator("#bulletinboard");
+  const feed = board.getByRole("region", { name: "Team posts", exact: true });
+  const cards = feed.locator("[data-team-stream-post]");
+  const featured = feed.locator(`[data-team-stream-post="${fixture.postId()}"]`);
+  const count = featured.getByRole("button", { name: /1 comment/ });
+  const thread = featured.locator(":scope > [data-team-stream-thread]");
+  await expect(cards).toHaveCount(2);
+  await count.scrollIntoViewIfNeeded();
+  const navigations = [];
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) navigations.push(frame.url());
+  });
+  const feedState = await feed.evaluateHandle((element) => {
+    const children = Array.from(element.querySelectorAll("[data-team-stream-post]"));
+    const trigger = children[0].querySelector("[data-team-stream-conversation-count]");
+    let initialTop;
+    // WebKit can scroll the button into view as part of tapping it. Start
+    // measuring after that scroll and before the delegated click runs.
+    trigger.addEventListener("click", () => { initialTop = trigger.getBoundingClientRect().top; }, { capture: true, once: true });
+    let changed = false;
+    const observer = new MutationObserver((records) => {
+      changed ||= records.some((record) => record.type === "attributes" ? element.hidden || record.oldValue !== null :
+        Array.from(record.removedNodes).some((node) => children.includes(node)));
+    });
+    observer.observe(element, { attributes: true, attributeFilter: ["hidden"], attributeOldValue: true });
+    observer.observe(children[0].parentElement, { childList: true });
+    return {
+      stable() {
+        return !changed && !element.hidden && element.isConnected && children.every((child) => element.contains(child));
+      },
+      triggerMovement() { return Math.abs(trigger.getBoundingClientRect().top - initialTop); },
+      stop() { observer.disconnect(); },
+    };
+  });
+
+  try {
+    await count.click();
+    await expect.poll(() => readStarted).toBe(true);
+    await expect(thread.locator("[data-team-stream-thread-loading]")).toBeVisible();
+    await expect(count).toHaveAttribute("aria-expanded", "true");
+    await expect(feed).toBeVisible();
+    await expect(board.getByRole("region", { name: "Team post", exact: true })).toBeHidden();
+    expect(await feedState.evaluate((state) => state.stable())).toBe(true);
+    expect(await feedState.evaluate((state) => state.triggerMovement())).toBeLessThan(4);
+
+    pending.resolve();
+    await expect(thread.locator("[data-team-stream-thread-error]")).toBeVisible();
+    await expect(thread.locator("[data-team-stream-thread-loading]")).toBeHidden();
+    await thread.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(thread.locator(`[data-team-stream-message="${comment.id}"]`)).toContainText(comment.body);
+    await expect(thread.getByRole("heading", { name: "Thread", exact: true })).toBeFocused();
+    expect(await feedState.evaluate((state) => state.stable())).toBe(true);
+    expect(navigations).toHaveLength(0);
+
+    const viewReplies = thread.getByRole("button", { name: "View 3 replies", exact: true });
+    await expect(viewReplies).toHaveAttribute("aria-expanded", "false");
+    await expect(thread.getByText(nestedReply.body, { exact: true })).toBeHidden();
+    await viewReplies.click();
+    const hideReplies = thread.getByRole("button", { name: "Hide 3 replies", exact: true });
+    await expect(hideReplies).toHaveAttribute("aria-expanded", "true");
+    for (const reply of replies) await expect(thread.getByText(reply.body, { exact: true })).toBeVisible();
+    await hideReplies.click();
+    await expect(viewReplies).toHaveAttribute("aria-expanded", "false");
+    await expect(thread.getByText(nestedReply.body, { exact: true })).toBeHidden();
+
+    await thread.getByRole("button", { name: "Close thread", exact: true }).click();
+    await expect(thread).toBeHidden();
+    await expect(count).toHaveAttribute("aria-expanded", "false");
+    await expect(count).toBeFocused();
+    await expect(cards).toHaveCount(2);
+    await count.click();
+    await expect(thread.getByText(comment.body, { exact: true })).toBeVisible();
+    await count.click();
+    await expect(thread).toBeHidden();
+    expect(await feedState.evaluate((state) => state.stable())).toBe(true);
+    expect(navigations).toHaveLength(0);
+  } finally {
+    pending.resolve();
+    await feedState.evaluate((state) => state.stop()).catch(() => {});
+    await feedState.dispose();
+  }
+
+  const alert = { id: "branch-nested-reply", type: "reply", title: "New Bulletin Board reply", read: false,
+    deepLink: `bulletin:${fixture.postId()}?message=${nestedReply.id}`, createdAt: nestedReply.createdAt };
+  fixture.notifications.coach.push(alert);
+  await page.locator("#notifBellBtn").click();
+  await page.locator(`#notif-${alert.id}`).click();
+  const exact = board.getByRole("region", { name: "Team post", exact: true })
+    .locator(`[data-team-stream-message="${nestedReply.id}"]`);
+  await expect(exact).toContainText(nestedReply.body);
+  await expect(exact).toBeFocused();
+  await expect.poll(() => alert.read).toBe(true);
+});
+
 test("separates posts, offers emoji reactions, and keeps the conversation in its post card", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   const secondPost = { id: "f6b22ccd-9d04-4d1d-9aee-d199206216ca", body: "Bring your wristbands tomorrow.",
@@ -526,11 +648,9 @@ test("separates posts, offers emoji reactions, and keeps the conversation in its
   await expect(card(feed, secondPost.id).locator('[data-action="toggleTeamStreamLike"]')).toHaveAttribute("aria-pressed", "false");
 
   await featured.getByRole("button", { name: "Comment", exact: true }).click();
-  const detail = board.getByRole("region", { name: "Team post", exact: true });
-  const contained = detail.locator(".team-stream-detail-card");
-  const thread = contained.locator("[data-team-stream-thread]");
-  await expect(card(contained, fixture.postId())).toBeVisible();
-  await expect(card(detail, secondPost.id)).toHaveCount(0);
+  const thread = featured.locator(":scope > [data-team-stream-thread]");
+  await expect(featured).toBeVisible();
+  await expect(card(feed, secondPost.id)).toBeVisible();
   const comment = thread.getByRole("textbox", { name: "Your comment" });
   await comment.fill("Good work ");
   await thread.getByRole("button", { name: "Add emoji" }).click();
@@ -540,7 +660,7 @@ test("separates posts, offers emoji reactions, and keeps the conversation in its
   const saved = thread.locator("[data-team-stream-message]");
   await expect(saved).toContainText("Good work 👏");
   await expect(saved).not.toContainText("Sending…");
-  await detail.getByRole("button", { name: "Back to Bulletin Board" }).click();
+  await thread.getByRole("button", { name: "Close thread", exact: true }).click();
   await expect(feed.locator(".team-stream-posts > article")).toHaveCount(2);
   await featured.getByRole("button", { name: /1 comment/ }).click();
   await expect(thread.getByRole("heading", { name: "Thread" })).toBeFocused();
@@ -725,7 +845,7 @@ test("lets the poster and players discuss a post and confirm understanding after
   const coachReply = "Exactly. Use that landmark on both sides.";
   const findWrite = (body) => writes.find((item) => item.body === body);
   const highlight = (row) => row.evaluate((element) => {
-    const style = getComputedStyle(element);
+    const style = getComputedStyle(element.querySelector(".team-stream-thread-bubble"));
     return [style.backgroundColor, style.borderInlineStartColor];
   });
 
@@ -747,7 +867,7 @@ test("lets the poster and players discuss a post and confirm understanding after
     await expect.poll(() => findWrite(coachComment)).toMatchObject({ action: "comment", postId: postId() });
     await expect(message(coach, findWrite(coachComment).id)).not.toHaveAttribute("data-team-stream-question-state");
 
-    await button(postCard(coach, "Team post"), "Ask a question").click();
+    await button(coachFeedCard, "Ask a question").click();
     const coachQuestionInput = thread(coach).getByRole("textbox", { name: "Your question", exact: true });
     await expect(coachQuestionInput).toBeFocused();
     await coachQuestionInput.fill(coachQuestion);
@@ -971,7 +1091,7 @@ test("tags roster players and groups in posts and replies with exact notificatio
     await coach.bringToFront();
     await assertNoHorizontalOverflow(coach);
 
-    await button(detail(coach), "Back to Bulletin Board").click();
+    await button(thread(coach), "Close thread").click();
     await button(board(coach), "New team post").click();
     await body.fill("Coach draft for #rece");
     await button(postPicker, /Receivers/i).click();

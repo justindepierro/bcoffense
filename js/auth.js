@@ -1063,7 +1063,8 @@
     if (["toggleTeamStreamLike", "toggleTeamStreamReactionPicker", "selectTeamStreamReaction", "toggleTeamStreamEmoji",
       "insertTeamStreamEmoji", "retryTeamStreamMessage", "editTeamStreamMessage",
       "submitTeamStreamMessage", "selectTeamStreamQuestionMention", "selectTeamStreamThreadTag", "unlinkTeamStreamThreadTag",
-      "reviewTeamStreamThreadTags", "startTeamStreamReply",
+      "reviewTeamStreamThreadTags", "startTeamStreamReply", "closeInlineTeamStreamThread", "retryInlineTeamStreamThread",
+      "toggleTeamStreamReplyBranch",
       "cancelTeamStreamMessage", "acknowledgeTeamStreamQuestion"].includes(action)) {
       return canAccessTab("bulletinboard");
     }

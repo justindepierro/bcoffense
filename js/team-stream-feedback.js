@@ -98,7 +98,8 @@ function _teamStreamRenderReactions(state, card, post) {
   const conversation = card.querySelector("[data-team-stream-conversation-count]");
   const conversationText = _teamStreamConversationCounts(feedback).filter(Boolean).join(" · ");
   if (conversation.textContent !== conversationText) conversation.textContent = conversationText;
-  const conversationLabel = conversationText ? `${conversationText}, open thread` : "Open thread";
+  const expanded = card.classList.contains("team-stream-card--feed") && !state.detailId && state.inlineThread?.postId === post.id;
+  const conversationLabel = conversationText ? `${conversationText}, ${expanded ? "close" : "open"} thread` : "Open thread";
   if (conversation.getAttribute("aria-label") !== conversationLabel) conversation.setAttribute("aria-label", conversationLabel);
   conversation.hidden = !conversationText;
   card.querySelector("[data-team-stream-engagement-summary]").hidden = !(total || conversationText);
@@ -265,31 +266,39 @@ async function _teamStreamSendReactions(state, postId, reaction) {
 }
 
 function _teamStreamThreadHtml() {
-  return `<section class="team-stream-thread" data-team-stream-thread aria-labelledby="teamStreamThreadTitle" hidden>
+  return `<section class="team-stream-thread" id="teamStreamThread" data-team-stream-thread aria-labelledby="teamStreamThreadTitle" hidden>
     <div class="team-stream-thread-heading">
       <h3 id="teamStreamThreadTitle" tabindex="-1"><span aria-hidden="true">💬</span> Thread</h3>
-      <button type="button" class="btn btn-ghost" data-action="loadMoreTeamStreamThread" hidden>Earlier messages</button>
+      <div class="team-stream-thread-controls">
+        <button type="button" class="btn btn-quiet" data-action="loadMoreTeamStreamThread" hidden>Earlier messages</button>
+        <button type="button" class="btn btn-quiet" data-team-stream-thread-retry data-action="retryInlineTeamStreamThread" hidden>Retry</button>
+        <button type="button" class="btn btn-quiet" data-action="closeInlineTeamStreamThread" hidden>Close thread</button>
+      </div>
     </div>
-    <div class="team-stream-thread-messages" data-team-stream-thread-messages></div>
-    <p class="team-stream-status" data-team-stream-thread-empty>No comments or questions yet.</p>
+    <p class="team-stream-status" role="status" data-team-stream-thread-loading hidden>Loading conversation…</p>
+    <p class="team-stream-status" role="status" data-team-stream-thread-error hidden></p>
+    <p class="team-stream-status" role="status" data-team-stream-thread-status hidden></p>
     <div class="team-stream-thread-compose" data-team-stream-compose hidden>
       <p class="team-stream-thread-replying" data-team-stream-replying hidden><span aria-hidden="true">↳</span> <span data-team-stream-reply-label></span></p>
       <label><span data-team-stream-compose-label>Your message</span>
-        <textarea id="teamStreamThreadText" name="board-message" rows="3" maxlength="${TEAM_STREAM_MESSAGE_LIMIT}" data-team-stream-message-text data-auth-allow-input="true"></textarea>
+        <textarea id="teamStreamThreadText" name="board-message" rows="2" maxlength="${TEAM_STREAM_MESSAGE_LIMIT}" data-team-stream-message-text data-auth-allow-input="true"></textarea>
       </label>
-      ${_teamStreamEmojiHtml("teamStreamThreadText")}
       <p class="team-stream-status" id="teamStreamThreadTagHelp" hidden>Type @ to tag a player or # to tag a roster group.</p>
       <div class="team-stream-thread-mentions" id="teamStreamThreadMentions" data-team-stream-thread-mentions aria-label="Tag and play suggestions" hidden></div>
       <div data-team-stream-thread-tags hidden></div>
       <label data-team-stream-play-control hidden>Related play
         <select name="board-question-play" data-team-stream-question-play data-auth-allow-input="true"><option value="">No related play</option></select>
       </label>
-      <div class="team-stream-thread-actions">
-        <button type="button" class="btn btn-primary" data-action="submitTeamStreamMessage">Send</button>
-        <button type="button" class="btn btn-ghost" data-action="cancelTeamStreamMessage">Cancel</button>
+      <div class="team-stream-thread-compose-controls">
+        ${_teamStreamEmojiHtml("teamStreamThreadText")}
+        <div class="team-stream-thread-actions">
+          <button type="button" class="btn btn-quiet" data-action="cancelTeamStreamMessage">Cancel</button>
+          <button type="button" class="btn btn-primary" data-action="submitTeamStreamMessage">Send</button>
+        </div>
       </div>
     </div>
-    <p class="team-stream-status" role="status" data-team-stream-thread-status></p>
+    <div class="team-stream-thread-messages" data-team-stream-thread-messages></div>
+    <p class="team-stream-status" data-team-stream-thread-empty hidden>No comments or questions yet.</p>
   </section>`;
 }
 
@@ -309,6 +318,7 @@ function _teamStreamThread(state, postId) {
     .map((entry) => [entry.id, { ...entry, delivery: entry.delivery === "sending" ? "retry" : entry.delivery }]));
   const thread = {
     key, postId, pending, drafts, tagDrafts, messages: new Map(), writes: new Map(), review: new Set(), confirm: new Set(),
+    expandedBranches: new Set(),
     playId: String(draft.playId || ""), compose: null,
     canComment: false, canAsk: false, canAnswer: false, canReply: false, canModerate: false, ready: false,
     canTag: false, mentionToken: null, mentionChoices: [], mentionStatus: "",
@@ -363,6 +373,7 @@ function _teamStreamAcceptThread(state, postId, data, { before, messageId, versi
     }
     if (thread.pending.delete(message.id)) confirmed = true;
   }
+  if (messageId) _teamStreamExpandReplyBranch(thread, messageId);
   if (confirmed) _teamStreamSaveThreadDraft(thread);
   if (navigator.onLine !== false) _teamStreamSendQueued(state, thread);
 }
@@ -390,7 +401,7 @@ function _teamStreamIsAnswerTo(reply, id) {
     (reply.kind === "answer" || reply.kind === "reply");
 }
 
-function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, parent, replies) {
+function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, parent, replies, fold) {
   const { id, delivery, moderationStatus } = message;
   const author = message.authorName || "Team member";
   const question = message.kind === "question";
@@ -414,7 +425,7 @@ function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, paren
   }
   if (_teamStreamCanReplyTo(thread, message, depth)) {
     const label = _teamStreamReplyKind(message) === "answer" ? "Answer" : "Reply";
-    actions.push(`<button type="button" class="btn btn-ghost" data-action="startTeamStreamReply" data-arg="${escapeAttr(id)}"><span aria-hidden="true">↪</span> ${label}</button>`);
+    actions.push(`<button type="button" class="btn btn-quiet" data-action="startTeamStreamReply" data-arg="${escapeAttr(id)}"><span aria-hidden="true">↪</span> ${label}</button>`);
   }
   if (questionState === "answered" && moderationStatus === "approved" && message.isMine) {
     const answer = replies.find((reply) => _teamStreamIsAnswerTo(reply, id));
@@ -429,19 +440,39 @@ function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, paren
     }
   }
   const branchClass = depth ? depth === 1 ? " is-reply" : " is-reply is-nested" : "";
-  return `<article tabindex="-1" class="team-stream-thread-message${branchClass}" data-team-stream-message="${escapeAttr(id)}"${question ? ` data-team-stream-question-state="${questionState}"` : ""}>
+  const parentAttr = replies.length ? " data-team-stream-has-replies" : "";
+  return `<article tabindex="-1" class="team-stream-thread-message${branchClass}" data-team-stream-message="${escapeAttr(id)}"${parentAttr}${question ? ` data-team-stream-question-state="${questionState}"` : ""}>
     ${_teamStreamAvatarHtml(author)}
     <div class="team-stream-thread-entry">
-      <header class="team-stream-thread-meta"><strong>${escapeHtml(author)}</strong>${_teamStreamDateHtml(message.createdAt)}</header>
-      ${parent ? `<p class="team-stream-thread-parent"><span aria-hidden="true">↳</span> Reply to ${escapeHtml(parent.authorName || "team member")}</p>` : ""}
-      ${question ? `<p class="team-stream-question-state"><span aria-hidden="true">${questionState === "understood" ? "✅" : "❔"}</span> Question · ${questionLabel}</p>` : ""}
-      <p class="team-stream-thread-copy">${_teamStreamBodyHtml(message, Infinity)}</p>
-      ${play}
-      ${status ? `<p class="team-stream-thread-delivery" role="status">${status}</p>` : ""}
-      ${message.deliveryError || message.displayWarning ? `<p class="team-stream-status">${escapeHtml(message.deliveryError || message.displayWarning)}</p>` : ""}
+      <div class="team-stream-thread-bubble">
+        <header class="team-stream-thread-meta"><strong>${escapeHtml(author)}</strong>${_teamStreamDateHtml(message.createdAt)}</header>
+        ${parent ? `<p class="team-stream-thread-parent"><span aria-hidden="true">↳</span> Reply to ${escapeHtml(parent.authorName || "team member")}</p>` : ""}
+        ${question ? `<p class="team-stream-question-state"><span aria-hidden="true">${questionState === "understood" ? "✅" : "❔"}</span> Question · ${questionLabel}</p>` : ""}
+        <p class="team-stream-thread-copy">${_teamStreamBodyHtml(message, Infinity)}</p>
+        ${play}
+        ${status ? `<p class="team-stream-thread-delivery" role="status">${status}</p>` : ""}
+        ${message.deliveryError || message.displayWarning ? `<p class="team-stream-status">${escapeHtml(message.deliveryError || message.displayWarning)}</p>` : ""}
+      </div>
       ${actions.length ? `<div class="team-stream-thread-actions">${actions.join("")}</div>` : ""}
+      ${fold ? `<button type="button" class="btn btn-quiet team-stream-thread-branch-toggle" data-action="toggleTeamStreamReplyBranch"
+        data-arg="${escapeAttr(id)}" aria-expanded="${fold.expanded}">${fold.expanded ? "Hide" : "View"} ${fold.count} replies</button>` : ""}
     </div>
   </article>`;
+}
+
+function _teamStreamExpandReplyBranch(thread, messageId) {
+  let message = thread.messages.get(messageId);
+  for (let depth = 0; message?.parentId && depth < thread.maxReplyDepth; depth++) {
+    message = thread.messages.get(message.parentId);
+  }
+  if (message?.kind === "comment" && message.id !== messageId) thread.expandedBranches.add(message.id);
+}
+
+function toggleTeamStreamReplyBranch(id) {
+  const { state, thread } = _teamStreamOpenThread();
+  if (thread?.messages.get(id)?.kind !== "comment") return;
+  if (!thread.expandedBranches.delete(id)) thread.expandedBranches.add(id);
+  _teamStreamRender(state);
 }
 
 function _teamStreamThreadRows(thread, list, playOptions) {
@@ -454,16 +485,31 @@ function _teamStreamThreadRows(thread, list, playOptions) {
     branches.get(message.parentId).push(message);
   }
   const visible = [];
-  function visit(message, depth, parent) {
-    visible.push({ message, depth, parent });
-    for (const reply of branches.get(message.id) || []) visit(reply, depth + 1, message);
+  function visit(entries, message, depth, parent) {
+    entries.push({ message, depth, parent });
+    for (const reply of branches.get(message.id) || []) visit(entries, reply, depth + 1, message);
   }
-  for (const root of ordered) if (!root.parentId) visit(root, 0, null);
+  for (const root of ordered) {
+    if (root.parentId) continue;
+    const branch = [];
+    visit(branch, root, 0, null);
+    // Keep questions and private review or sending receipts visible.
+    const foldable = root.kind === "comment" && branch.length >= 4 &&
+      branch.every(({ message }) => !message.delivery && message.moderationStatus === "approved");
+    if (!foldable) {
+      if (root.kind === "comment") thread.expandedBranches.add(root.id);
+      visible.push(...branch);
+      continue;
+    }
+    const expanded = thread.expandedBranches.has(root.id);
+    branch[0].fold = { count: branch.length - 1, expanded };
+    visible.push(...(expanded ? branch : branch.slice(0, 1)));
+  }
   const old = new Map(Array.from(list.children).map((element) => [element.dataset.teamStreamMessage, element]));
   let cursor = list.firstElementChild;
-  for (const { message, depth, parent } of visible) {
+  for (const { message, depth, parent, fold } of visible) {
     let row = old.get(message.id);
-    const html = _teamStreamThreadMessageHtml(thread, message, playOptions, depth, parent, branches.get(message.id) || []);
+    const html = _teamStreamThreadMessageHtml(thread, message, playOptions, depth, parent, branches.get(message.id) || [], fold);
     if (!row || row._teamStreamMessageHtml !== html) {
       const active = row?.contains(document.activeElement) ? document.activeElement : null;
       const template = document.createElement("template");
@@ -500,6 +546,19 @@ function _teamStreamThreadViewportTop(scroller) {
 function _teamStreamThreadScroll(element) {
   const scroller = _teamStreamScrollOwner(element);
   if (scroller) scroller.scrollTop += element.getBoundingClientRect().top - _teamStreamThreadViewportTop(scroller) - 16;
+}
+
+function _teamStreamRevealThreadControl(element) {
+  const scroller = _teamStreamScrollOwner(element);
+  if (!scroller) return;
+  const nav = document.getElementById("mobilePrimaryNav");
+  const top = _teamStreamThreadViewportTop(scroller) + 8;
+  const bottom = Math.min(window.innerHeight,
+    scroller === document.scrollingElement ? Infinity : scroller.getBoundingClientRect().bottom,
+    nav?.getClientRects().length ? nav.getBoundingClientRect().top : Infinity) - 8;
+  const rect = element.getBoundingClientRect();
+  if (rect.top < top) scroller.scrollTop += rect.top - top;
+  else if (rect.bottom > bottom && bottom > top) scroller.scrollTop += Math.min(rect.bottom - bottom, rect.top - top);
 }
 
 function _teamStreamWireThread(state, region, thread, post) {
@@ -574,7 +633,7 @@ function _teamStreamSearchThreadMentions(state, region, thread, post) {
   _teamStreamRenderThreadMentions(thread, region);
   if (!token || !tagRoom) return;
   void _teamStreamTagDirectory(state.seasonId).catch(() => null).then((data) => {
-    if (!_teamStreamIsCurrent(state) || !_teamStreamBoardVisible() || state.detailId !== thread.postId ||
+    if (!_teamStreamIsCurrent(state) || !_teamStreamBoardVisible() || (state.detailId || state.inlineThread?.postId) !== thread.postId ||
         !region.isConnected || thread.mentionToken !== token || _teamStreamComposeKey(thread.compose) !== key) return;
     const tags = data ? _teamStreamTagChoices(data, token) : [];
     thread.mentionChoices = [...tags, ...plays];
@@ -683,23 +742,39 @@ function _teamStreamRenderCompose(thread, panel, options, fresh) {
   if (play.value !== playId) play.value = playId;
 }
 
-function _teamStreamRenderThread(state, region, post) {
+function _teamStreamRenderThread(state, region, post, inline, moved) {
   const thread = post && state.threads.get(post.id);
-  region.hidden = !thread?.ready;
-  if (region.hidden) return;
   const list = region.querySelector("[data-team-stream-thread-messages]");
   const compose = region.querySelector("[data-team-stream-compose]");
   const status = region.querySelector("[data-team-stream-thread-status]");
+  const loading = region.querySelector("[data-team-stream-thread-loading]");
+  const error = region.querySelector("[data-team-stream-thread-error]");
+  const retry = region.querySelector("[data-team-stream-thread-retry]");
+  const empty = region.querySelector("[data-team-stream-thread-empty]");
   const more = region.querySelector('[data-action="loadMoreTeamStreamThread"]');
+  region.hidden = !inline && !thread?.ready;
+  region.querySelector('[data-action="closeInlineTeamStreamThread"]').hidden = !inline;
+  loading.hidden = !inline || Boolean(thread?.ready || inline.error);
+  const errorText = inline?.error || "";
+  if (error.textContent !== errorText) error.textContent = errorText;
+  error.hidden = retry.hidden = !errorText;
+  if (!thread?.ready) {
+    region._teamStreamThreadListeners?.abort();
+    region._teamStreamThread = null;
+    list.hidden = compose.hidden = empty.hidden = more.hidden = status.hidden = true;
+    return;
+  }
+  list.hidden = false;
   const scroller = _teamStreamScrollOwner(region);
-  const fresh = region.dataset.postId !== post.id;
+  const fresh = region._teamStreamThread !== thread;
   const top = _teamStreamThreadViewportTop(scroller);
   const active = document.activeElement;
   const activeCompose = compose.contains(active) && active.getBoundingClientRect().bottom > top;
-  const anchor = !fresh && scroller?.scrollTop > 0 && (activeCompose ? active :
+  const anchor = !fresh && !moved && scroller?.scrollTop > 0 && (activeCompose ? active :
     Array.from(list.children).find((row) => row.getBoundingClientRect().bottom > top));
   const anchorTop = anchor && anchor.getBoundingClientRect().top;
   if (fresh) {
+    region._teamStreamThread = thread;
     region.dataset.postId = post.id;
     _teamStreamWireThread(state, region, thread, post);
   }
@@ -708,7 +783,7 @@ function _teamStreamRenderThread(state, region, post) {
   more.hidden = !thread.nextCursor;
   more.disabled = thread.loadingOlder;
   const count = _teamStreamThreadRows(thread, list, options);
-  region.querySelector("[data-team-stream-thread-empty]").hidden = count > 0;
+  empty.hidden = count > 0;
   if (status.textContent !== thread.status) status.textContent = thread.status;
   status.hidden = !thread.status;
   if (anchor) {
@@ -719,20 +794,95 @@ function _teamStreamRenderThread(state, region, post) {
 }
 
 async function openTeamStreamThread(postId, trigger) {
+  const state = _teamStreamState();
+  if (!state) return false;
+  if (_teamStreamBoardVisible() && !state.detailId && trigger?.closest("[data-team-stream-posts]") &&
+      _teamStreamPost(state, postId)) return _teamStreamOpenInline(state, postId, trigger);
   const alreadyOpen = _teamStream?.detailId === postId && _teamStream.threads.get(postId)?.ready &&
     _teamStreamBoardVisible() && _teamStreamIsCurrent(_teamStream);
   if (!alreadyOpen && !(await openTeamStreamPost(postId, trigger))) return false;
+  return _teamStreamFocusConversation(postId, trigger?.dataset.compose);
+}
+
+function _teamStreamFocusConversation(postId, kind) {
   const { state, thread, region } = _teamStreamOpenThread();
   if (thread?.postId !== postId) return false;
-  const kind = trigger?.dataset.compose;
   if (kind && _teamStreamCanCompose(thread, kind)) {
     _teamStreamStartCompose(state, thread, region, { kind });
     return true;
   }
+  if (thread.compose) {
+    thread.compose = null;
+    _teamStreamRender(state);
+  }
   const title = document.getElementById("teamStreamThreadTitle");
   if (!title?.getClientRects().length) return false;
-  _teamStreamThreadScroll(title);
+  _teamStreamRevealThreadControl(title);
   title.focus({ preventScroll: true });
+  return true;
+}
+
+function _teamStreamOpenInline(state, postId, trigger) {
+  const current = state.inlineThread;
+  const kind = trigger.dataset.compose;
+  if (current?.postId === postId) {
+    if (!kind) return closeInlineTeamStreamThread();
+    current.kind = kind;
+    current.trigger = trigger;
+    if (_teamStreamFocusConversation(postId, kind) || state.detailRequest) return true;
+    return retryInlineTeamStreamThread();
+  }
+
+  // The thread read now owns the active season. No view or scroll reset is needed.
+  state.load?.controller.abort();
+  state.load = null;
+  state.detailRequest?.abort();
+  state.detailRequest = null;
+  state.inlineThread = { postId, kind, trigger, error: "" };
+  const inline = state.inlineThread;
+  const scroller = _teamStreamScrollOwner(trigger);
+  const top = trigger.getBoundingClientRect().top;
+  // Mount the thread synchronously, keeping the clicked card in place if
+  // expanding it closes a conversation above it.
+  const read = _teamStreamLoadDetail(state, postId);
+  if (trigger.isConnected) {
+    if (scroller) scroller.scrollTop += trigger.getBoundingClientRect().top - top;
+    trigger.focus({ preventScroll: true });
+  }
+  if (_teamStreamFocusConversation(postId, kind)) return true;
+  return _teamStreamFocusAfterInlineRead(state, inline, read);
+}
+
+async function _teamStreamFocusAfterInlineRead(state, inline, read) {
+  if (!await read || !_teamStreamIsCurrent(state) || state.inlineThread !== inline || state.detailId) return false;
+  return _teamStreamFocusConversation(inline.postId, inline.kind);
+}
+
+function retryInlineTeamStreamThread() {
+  const state = _teamStreamState();
+  const inline = state?.inlineThread;
+  if (!inline || state.detailId || state.detailRequest || !_teamStreamBoardVisible()) return false;
+  return _teamStreamFocusAfterInlineRead(state, inline, _teamStreamLoadDetail(state, inline.postId));
+}
+
+function closeInlineTeamStreamThread() {
+  const state = _teamStreamState();
+  const inline = state?.inlineThread;
+  if (!inline || state.detailId || !_teamStreamBoardVisible()) return false;
+  const card = document.querySelector(`#teamStreamBody [data-team-stream-posts] [data-team-stream-post="${CSS.escape(inline.postId)}"]`);
+  const buttons = card?.firstElementChild.querySelectorAll('[data-action="openTeamStreamThread"]');
+  const target = inline.trigger?.isConnected ? inline.trigger : Array.from(buttons || []).find((button) =>
+    button.dataset.compose === inline.kind && !button.hidden);
+  state.detailRequest?.abort();
+  state.detailRequest = null;
+  const thread = state.threads.get(inline.postId);
+  if (thread) thread.compose = null;
+  state.inlineThread = null;
+  _teamStreamRender(state);
+  if (target?.getClientRects().length) {
+    _teamStreamRevealThreadControl(target);
+    target.focus({ preventScroll: true });
+  }
   return true;
 }
 
@@ -751,9 +901,9 @@ async function openTeamStreamThreadMessage(postId, messageId, { isCurrent = () =
 
 function _teamStreamOpenThread() {
   const state = _teamStreamState();
-  const thread = state?.threads.get(state.detailId);
+  const thread = state?.threads.get(state.detailId || state.inlineThread?.postId);
   const region = document.querySelector("#teamStreamBody [data-team-stream-thread]");
-  if (!thread || !_teamStreamBoardVisible() || region?.hidden || region?.dataset.postId !== thread.postId) return {};
+  if (!thread?.ready || !_teamStreamBoardVisible() || region?.hidden || region?.dataset.postId !== thread.postId) return {};
   return { state, thread, region };
 }
 
@@ -863,7 +1013,7 @@ function _teamStreamStartCompose(state, thread, region, target) {
   thread.compose = target;
   _teamStreamRender(state);
   const input = region.querySelector("[data-team-stream-message-text]");
-  _teamStreamThreadScroll(input);
+  _teamStreamRevealThreadControl(input);
   input.focus({ preventScroll: true });
 }
 
