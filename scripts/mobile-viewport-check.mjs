@@ -955,8 +955,8 @@ async function probeRoleRestrictions(page) {
 async function probeTapDispatch(page) {
   const role = await page.evaluate(() => document.body?.dataset.authRole || "");
   const tabsByRole = {
-    admin: ["playbook", "signals", "script", "wristband", "callsheet", "bulletinboard"],
-    coach: ["playbook", "signals", "script", "wristband", "callsheet", "bulletinboard"],
+    admin: ["bulletinboard", "signals", "playbook", "script", "wristband", "callsheet"],
+    coach: ["bulletinboard", "signals", "playbook", "script", "wristband", "callsheet"],
     player: ["dashboard", "bulletinboard", "playbook", "signals", "script"],
   };
   const taps = [];
