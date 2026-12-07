@@ -1,5 +1,6 @@
 /* Bulletin Board keeps authenticated team posts in memory for the active account. */
 const TEAM_STREAM_REFRESH_MS = 20_000;
+const TEAM_STREAM_TAG_LIMIT = 12;
 let _teamStream = null;
 let _teamStreamReturn = null;
 
@@ -16,6 +17,7 @@ function _teamStreamState() {
     _teamStream?.load?.controller.abort();
     _teamStream?.detailRequest?.abort();
     _teamStream?.presentation?.abort();
+    _teamStream?.tagDirectoryRequest?.controller.abort();
     _teamStream = {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
       reactions: new Map(), threads: new Map(),
@@ -67,6 +69,162 @@ async function _teamStreamRead(query, controller) {
   }
 }
 
+function _teamStreamShiftMentions(before, after, mentions) {
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start += 1;
+  let oldEnd = before.length;
+  let newEnd = after.length;
+  while (oldEnd > start && newEnd > start && before[oldEnd - 1] === after[newEnd - 1]) {
+    oldEnd -= 1;
+    newEnd -= 1;
+  }
+  const delta = newEnd - oldEnd;
+  return mentions.flatMap((mention) => {
+    if (mention.end <= start) return [mention];
+    if (mention.start >= oldEnd) return [{ ...mention, start: mention.start + delta, end: mention.end + delta }];
+    return [];
+  });
+}
+
+function _teamStreamMentionToken(text, bindings = [], markers = "@#") {
+  const end = text.selectionStart;
+  if (end !== text.selectionEnd || !end) return null;
+  const start = Math.max(...Array.from(markers, (marker) => text.value.lastIndexOf(marker, end - 1)));
+  if (start < 0 || (start > 0 && !/[\s([{–—]/u.test(text.value[start - 1]))) return null;
+  const query = text.value.slice(start + 1, end);
+  if (query.length > 120 || /[\r\n@#]/u.test(query) || /^\s/u.test(query) ||
+      bindings.some((binding) => start >= binding.start && start < binding.end)) return null;
+  return { start, end, query, marker: text.value[start] };
+}
+
+function _teamStreamSameToken(a, b) {
+  return a && b && a.start === b.start && a.end === b.end && a.query === b.query && a.marker === b.marker;
+}
+
+function _teamStreamTagText(tag) {
+  return tag.kind === "group" ? `#${tag.id}` : `@${tag.label}`;
+}
+
+function _teamStreamInsertMention(text, token, choice, limit) {
+  const insertion = _teamStreamTagText(choice);
+  const end = token.start + insertion.length;
+  const tail = text.value.slice(token.end);
+  const spacer = /^\s/u.test(tail) ? "" : " ";
+  const body = text.value.slice(0, token.start) + insertion + spacer + tail;
+  return body.length <= limit ? { body, caret: end + spacer.length, binding: { ...choice, start: token.start, end } } : null;
+}
+
+async function _teamStreamReadTags(seasonId, options, controller) {
+  if (navigator.onLine === false) throw new Error("Reconnect to load roster tags.");
+  const query = new URLSearchParams({ tags: "1" });
+  if (options.selected) query.set("selected", JSON.stringify(options.selected));
+  const data = await _teamStreamRead(query, controller);
+  if (data.seasonId !== seasonId || typeof data.revision !== "string" || !Array.isArray(data.tags)) {
+    throw new Error("Couldn’t check the current roster tags.");
+  }
+  return data;
+}
+
+function _teamStreamInvalidateTagDirectory(state) {
+  state.tagDirectoryRequest?.controller.abort();
+  state.tagDirectoryRequest = null;
+  state.tagDirectory = null;
+}
+
+function _teamStreamTagDirectory(seasonId) {
+  const state = _teamStreamState();
+  if (state.tagDirectory?.seasonId === seasonId) return Promise.resolve(state.tagDirectory);
+  const existing = state.tagDirectoryRequest;
+  if (existing?.seasonId === seasonId) return existing.promise;
+  _teamStreamInvalidateTagDirectory(state);
+  const controller = new AbortController();
+  const request = { seasonId, controller };
+  request.promise = _teamStreamReadTags(seasonId, {}, controller).then((data) => {
+    if (_teamStreamIsCurrent(state) && state.tagDirectoryRequest === request) state.tagDirectory = data;
+    return data;
+  }).finally(() => {
+    if (state.tagDirectoryRequest === request) state.tagDirectoryRequest = null;
+  });
+  state.tagDirectoryRequest = request;
+  return request.promise;
+}
+
+function _teamStreamTagChoices(data, token) {
+  const kind = token.marker === "#" ? "group" : "player";
+  const query = token.query.trim().toLowerCase();
+  return data.tags.filter((tag) => tag.kind === kind &&
+    [tag.label, kind === "group" ? tag.id : tag.position].some((value) => String(value || "").toLowerCase().includes(query)))
+    .slice(0, 6).map((tag) => ({ ...tag, revision: data.revision }));
+}
+
+function _teamStreamTagPayload(tags, offset = 0) {
+  if (!tags.length) return {};
+  return {
+    tagsRevision: tags[0].revision,
+    tags: tags.map(({ kind, id, start, end }) => ({ kind, id, start: start - offset, end: end - offset })),
+  };
+}
+
+function _teamStreamTagsNeedReview(tags) {
+  return tags.some((tag) => !tag.revision || tag.revision !== tags[0].revision);
+}
+
+function _teamStreamTagDescription(tag) {
+  if (tag.kind === "player") return ["Player", tag.number !== undefined && tag.number !== "" ? `#${tag.number}` : "", tag.position].filter(Boolean).join(" · ");
+  const count = tag.memberCount;
+  return Number.isInteger(count) ? `${count} ${count === 1 ? "player" : "players"}` : "Group";
+}
+
+function _teamStreamTagMemberNames(tag) {
+  return tag.kind === "group" && Array.isArray(tag.memberLabels) ? tag.memberLabels.join(", ") : "";
+}
+
+function _teamStreamTagPreviewHtml(tags, action, locked) {
+  if (!tags.length) return "";
+  return `<ul class="team-stream-tag-preview" aria-label="Roster tag recipients">${tags.map((tag) => {
+    const token = _teamStreamTagText(tag);
+    const summary = tag.kind === "player" ? "Receives an alert" : _teamStreamTagDescription(tag);
+    const members = _teamStreamTagMemberNames(tag);
+    return `<li><span><strong>${escapeHtml(token)}</strong> <small>${escapeHtml(summary)}</small>
+      ${members ? `<small class="team-stream-tag-members">${escapeHtml(members)}</small>` : ""}</span>
+      <button type="button" class="btn btn-sm" data-action="${action}" data-arg="${tag.start}"
+        aria-label="Remove tag ${escapeAttr(token)}"${locked ? " disabled" : ""}>Remove tag</button></li>`;
+  }).join("")}</ul>`;
+}
+
+function _teamStreamSelectedTags(tags) {
+  const unique = new Map(tags.map(({ kind, id }) => [`${kind}:${id}`, { kind, id }]));
+  return [...unique.values()];
+}
+
+function _teamStreamRefreshTags(body, mentions, tags, data) {
+  const fresh = new Map(data.tags.map((tag) => [`${tag.kind}:${tag.id}`, tag]));
+  let next = "";
+  let position = 0;
+  let shifted = 0;
+  const bindings = [];
+  const kept = [];
+  for (const tag of tags) {
+    const entry = fresh.get(`${tag.kind}:${tag.id}`);
+    if (!entry) continue;
+    next += body.slice(position, tag.start);
+    const text = _teamStreamTagText(entry);
+    const start = next.length;
+    next += text;
+    kept.push({ ...entry, revision: data.revision, start, end: next.length });
+    while (mentions[bindings.length]?.start < tag.start) {
+      const mention = mentions[bindings.length];
+      bindings.push({ ...mention, start: mention.start + shifted, end: mention.end + shifted });
+    }
+    shifted = next.length - tag.end;
+    position = tag.end;
+  }
+  for (const mention of mentions.slice(bindings.length)) {
+    bindings.push({ ...mention, start: mention.start + shifted, end: mention.end + shifted });
+  }
+  return { body: next + body.slice(position), mentions: bindings, tags: kept };
+}
+
 function _teamStreamNewestFirst(a, b) {
   return Number(b.createdAt) - Number(a.createdAt) || String(b.id).localeCompare(String(a.id));
 }
@@ -102,6 +260,7 @@ function _teamStreamAcceptSeason(state, seasonId) {
   if (seasonId !== null && typeof seasonId !== "string") throw new Error("Bulletin Board season unavailable");
   if (state.seasonVerified && seasonId === state.seasonId) return;
   if (state.seasonId !== undefined && state.seasonId !== seasonId) {
+    _teamStreamInvalidateTagDirectory(state);
     state.posts.clear();
     state.writes.clear();
     state.reactions.clear();
@@ -213,16 +372,18 @@ function _teamStreamStudyAttrs(postId, selector = {}) {
 function _teamStreamBodyHtml(post, limit) {
   const original = String(post.body || "");
   const body = original.slice(0, limit);
-  const mentions = Array.isArray(post.mentions) ? [...post.mentions] : [];
+  const mentions = [...(Array.isArray(post.mentions) ? post.mentions : []), ...(Array.isArray(post.tags) ? post.tags : [])];
   let markup = "";
   let position = 0;
   for (const item of mentions.sort((a, b) => a.start - b.start)) {
     const { start, end, kind, id } = item;
+    const tag = kind === "player" || kind === "group";
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < position || end > body.length ||
-        end <= start || !["play", "practice"].includes(kind) || !id) continue;
+        end <= start || (!tag && (!["play", "practice"].includes(kind) || !id))) continue;
     markup += escapeHtml(body.slice(position, start));
     const text = escapeHtml(body.slice(start, end));
-    markup += item.available === false || post.pending
+    markup += tag ? `<span class="team-stream-mention" data-team-stream-tag="${kind}">${text}</span>`
+      : item.available === false || post.pending
       ? `<span class="team-stream-mention${item.available === false ? " is-unavailable" : ""}">${text}${item.available === false ? " (unavailable)" : ""}</span>`
       : `<button type="button" class="team-stream-mention" ${_teamStreamStudyAttrs(post.id, { [kind]: id })}>${text}</button>`;
     position = end;
@@ -698,6 +859,7 @@ window.addEventListener("bc-auth-context-changed", () => {
   _teamStream?.load?.controller.abort();
   _teamStream?.detailRequest?.abort();
   _teamStream?.presentation?.abort();
+  if (_teamStream) _teamStreamInvalidateTagDirectory(_teamStream);
   _teamStreamReturn = null;
   _teamStream = null;
   const home = document.getElementById("teamStreamHome");

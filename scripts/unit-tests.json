@@ -12,6 +12,7 @@
   "tests/push-deep-link-contract.test.mjs",
   "tests/player-updates-inbox.test.mjs",
   "tests/team-stream.test.mjs",
+  "tests/team-stream-tags.test.mjs",
   "tests/invite-team-scope-contract.test.mjs",
   "tests/clip-retention-contract.test.mjs",
   "tests/signal-upload-contract.test.mjs",

@@ -7,10 +7,11 @@ import {
   resolveTeamStreamShare, searchTeamStreamCatalog, setTeamStreamPin, teamStreamPostHasReferences, teamStreamPresentation,
 } from "../_lib/team-stream.js";
 import {
-  acknowledgeTeamStreamQuestion, createTeamStreamMessage, moderateTeamStreamMessage, readTeamStreamFeedback, readTeamStreamThread,
+  acknowledgeTeamStreamQuestion, canTagTeamStreamThread, createTeamStreamMessage, moderateTeamStreamMessage, readTeamStreamFeedback, readTeamStreamThread,
   setTeamStreamReaction, validateTeamStreamFeedbackScope,
 } from "../_lib/team-stream-feedback.js";
 import { publishTeamStreamNotificationEvents } from "../_lib/team-stream-notification-events.js";
+import { readTeamStreamTagDirectory, searchTeamStreamTags } from "../_lib/team-stream-tags.js";
 
 const READ_ROLES = new Set(["player", "admin", "coach", "assistant", "assistant_coach"]);
 const EMPTY_CATALOG = { plays: new Map(), practices: new Map() };
@@ -52,6 +53,19 @@ function parseCursor(value) {
   return { createdAt: Number(parts[0]), id: parts[1].toLowerCase() };
 }
 
+function parseSelectedTags(value) {
+  if (value === null) return [];
+  let tags;
+  if (value.length <= 4000) {
+    try { tags = JSON.parse(value); } catch (_) { /* Report an invalid selection below. */ }
+  }
+  if (!Array.isArray(tags) || !tags.length || tags.length > 12 ||
+      tags.some((tag) => !tag || !["player", "group"].includes(tag.kind) || !isTeamStreamReference(tag.id))) {
+    throw new TeamStreamError("Choose valid roster tags to review.", 422, "stream_invalid_tag");
+  }
+  return tags;
+}
+
 async function loadCards(context, session, scope, posts, knownCatalog = null) {
   const { teamId } = session;
   const withReferences = posts.some(teamStreamPostHasReferences);
@@ -80,6 +94,21 @@ export async function onRequestGet(context) {
     const scope = await readTeamStreamScope(db, teamId);
     const { seasonId, releaseRevision } = scope;
     const params = new URL(context.request.url).searchParams;
+
+    if (params.get("tags") === "1") {
+      if (!canPublish && !canTagTeamStreamThread(session)) {
+        throw new TeamStreamError("Staff access is required to tag roster members.", 403, "stream_tag_denied");
+      }
+      const kind = params.get("kind");
+      if (kind !== null && !["player", "group"].includes(kind)) {
+        throw new TeamStreamError("Choose player or group tags.", 422, "stream_invalid_tag");
+      }
+      const selected = parseSelectedTags(params.get("selected"));
+      const directory = await readTeamStreamTagDirectory(context.env, teamId, scope);
+      await assertTeamStreamScope(db, teamId, scope, false);
+      return authJson({ ok: true, seasonId, revision: directory.tagsRevision,
+        tags: searchTeamStreamTags(directory, kind, params.get("q"), selected) });
+    }
 
     if (params.get("catalog") === "1") {
       if (!canPublish) throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
@@ -165,7 +194,7 @@ async function mutateFeedback(context, session, body) {
   }
   const message = result.message;
   if (body.action !== "acknowledge" && message?.moderationStatus === "approved" &&
-      (message.kind === "answer" || message.kind === "reply" || (message.kind === "question" && message.authorRole === "player"))) {
+      (message.tags.length || message.kind === "answer" || message.kind === "reply" || (message.kind === "question" && message.authorRole === "player"))) {
     await scheduleStreamAlerts(context, teamId, id);
   }
   const feedback = (await readTeamStreamFeedback(db, session, [id])).get(id);
@@ -192,7 +221,7 @@ export async function onRequestPost(context) {
     const input = normalizeTeamStreamPost(body);
     const scope = await readTeamStreamScope(context.env.DB, teamId);
     const { post, catalog } = await publishTeamStreamPost(context.env, session, teamId, scope, input);
-    if (input.notifyTeam) await scheduleStreamAlerts(context, teamId, post.id);
+    if (input.notifyTeam || input.tags.length) await scheduleStreamAlerts(context, teamId, post.id);
     const [card] = await loadCards(context, session, scope, [post], catalog);
     return authJson({ ok: true, post: card }, { status: 201 });
   } catch (error) {

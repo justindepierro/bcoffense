@@ -1056,12 +1056,13 @@
     if (action === "toggleTeamStreamPin") return typeof canPublishTeamStream === "function" && canPublishTeamStream();
     if (["openTeamStreamComposer", "publishTeamStreamPost", "retryTeamStreamPost", "retryTeamStreamComposerCatalog",
       "selectTeamStreamComposerMention", "addTeamStreamComposerPlay", "removeTeamStreamComposerPlay",
-      "moveTeamStreamComposerPlay", "unlinkTeamStreamComposerMention", "sharePlayToBulletin", "shareCollectionToBulletin",
+      "moveTeamStreamComposerPlay", "unlinkTeamStreamComposerMention", "reviewTeamStreamComposerTags", "sharePlayToBulletin", "shareCollectionToBulletin",
       "shareSavedPracticeToBulletin", "addTeamStreamShareToDraft", "retryTeamStreamShare", "cancelTeamStreamShare"].includes(action)) {
       return typeof canPublishTeamStream === "function" && canPublishTeamStream();
     }
     if (["toggleTeamStreamLike", "retryTeamStreamMessage", "editTeamStreamMessage",
-      "submitTeamStreamMessage", "selectTeamStreamQuestionMention", "startTeamStreamReply",
+      "submitTeamStreamMessage", "selectTeamStreamQuestionMention", "selectTeamStreamThreadTag", "unlinkTeamStreamThreadTag",
+      "reviewTeamStreamThreadTags", "startTeamStreamReply",
       "cancelTeamStreamMessage", "acknowledgeTeamStreamQuestion"].includes(action)) {
       return canAccessTab("bulletinboard");
     }

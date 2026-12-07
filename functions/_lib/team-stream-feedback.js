@@ -6,8 +6,10 @@ import {
   hasCoachPermission, isManagedCoachSession,
 } from "./staff-access.js";
 import {
-  TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, isTeamStreamReference, readReleasedTeamStreamCatalog,
+  TEAM_STREAM_POST_ID, TEAM_STREAM_TAG_FENCE, TeamStreamError, assertTeamStreamScope, assertTeamStreamTagFence,
+  isTeamStreamReference, publicTeamStreamTags, readReleasedTeamStreamCatalog, teamStreamTagFenceBinds, teamStreamTagsMatch,
 } from "./team-stream.js";
+import { normalizeTeamStreamTags, validateTeamStreamTags } from "./team-stream-tags.js";
 
 const MESSAGE_PAGE_SIZE = 25;
 const MAX_REPLY_DEPTH = 16;
@@ -45,13 +47,19 @@ function feedbackUnavailable() {
 function threadCapabilities(session) {
   const participant = session.role === "player" ? Boolean(session.d1UserId) : session.role === "assistant";
   const canComment = participant || session.role === "assistant_coach" || hasCoachPermission(session, "feature:comments");
+  const canAsk = participant || canAccessCoachInbox(session);
   return {
     canComment,
-    canAsk: participant || canAccessCoachInbox(session),
+    canAsk,
     canReply: canComment,
     canAnswer: participant || canRespondInCoachInbox(session),
     canModerate: canModerateDiscussions(session),
+    canTag: session.role !== "player" && (canComment || canAsk),
   };
+}
+
+export function canTagTeamStreamThread(session) {
+  return threadCapabilities(session).canTag;
 }
 
 export function validateTeamStreamFeedbackScope(body, scope) {
@@ -96,6 +104,7 @@ function formatMessage(row, authorId) {
     id: row.id, postId: row.post_id, parentId: row.parent_id, kind: row.kind, body: row.body,
     authorName: row.author_name, authorRole: row.author_role, createdAt: row.created_at,
     moderationStatus: row.moderation_status, isMine: row.author_id === authorId,
+    tags: publicTeamStreamTags(row.tags_json),
     playId: row.play_id, playLabel: row.play_label, hasAnswers: Boolean(row.has_answers),
     depth: row.depth ?? 0, understoodAt: row.effective_understood_at ?? null,
   };
@@ -167,7 +176,8 @@ function normalizeMessage(input) {
   if (playId !== null && (kind !== "question" || !isTeamStreamReference(playId))) {
     throw new TeamStreamError("Choose a released play from this post.", 422, "stream_invalid_reference");
   }
-  return { id, parentId, playId, kind, body: body.trim() };
+  const text = body.trim();
+  return { id, parentId, playId, kind, body: text, ...normalizeTeamStreamTags(input, text) };
 }
 
 function scopedActorSql(keys, rateLimited) {
@@ -245,13 +255,17 @@ export async function createTeamStreamMessage(env, session, scope, post, input) 
   const { teamId } = session;
   const isQuestion = message.kind === "question";
   const isPlayer = session.role === "player";
-  const { canAsk, canAnswer, canComment } = threadCapabilities(session);
+  const { canAsk, canAnswer, canComment, canTag } = threadCapabilities(session);
   if (isQuestion ? !canAsk : message.kind === "answer" ? !canAnswer : !canComment) throw feedbackUnavailable();
+  if (message.tags.length && !canTag) {
+    throw new TeamStreamError("Staff access is required to tag roster members.", 403, "stream_tag_denied");
+  }
   const authorId = await ensureNotificationUser(env.DB, session);
   if (!authorId) throw feedbackUnavailable();
   const verifyReplay = (row) => {
     if (row.post_id !== post.id || row.author_id !== authorId || row.kind !== message.kind ||
-        row.body !== message.body || row.parent_id !== message.parentId || row.play_id !== message.playId) {
+        row.body !== message.body || row.parent_id !== message.parentId || row.play_id !== message.playId ||
+        !teamStreamTagsMatch(row.tags_json, message.tags)) {
       throw new TeamStreamError("This message ID is unavailable. Start a new message to send different text.", 409, "stream_id_conflict");
     }
     return { message: formatMessage(row, authorId), moderation: moderationReceipt(row.moderation_status) };
@@ -265,8 +279,9 @@ export async function createTeamStreamMessage(env, session, scope, post, input) 
     throw feedbackUnavailable();
   }
   const keys = isQuestion ? QUESTION_KEYS : parent?.kind === "question" ? STAFF_RESPONSE_KEYS : COMMENT_KEYS;
-  const [playLabel, moderationOptions] = await Promise.all([
+  const [playLabel, moderationOptions, selection] = await Promise.all([
     readPlayContext(env, teamId, scope, post, message.playId), getCustomTermOpts(env.DB, teamId),
+    validateTeamStreamTags(env, teamId, scope, message),
   ]);
   const moderation = moderateContent(message.body, {}, moderationOptions);
   const status = outcomeToStatus(moderation.outcome);
@@ -275,17 +290,20 @@ export async function createTeamStreamMessage(env, session, scope, post, input) 
   const cutoff = now - 3600;
   const row = await env.DB.prepare(`INSERT INTO team_stream_messages
     (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body,
-      play_id, play_label, created_at, updated_at, moderation_status, mod_reason)
-    SELECT ps.team_id, ps.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      play_id, play_label, created_at, updated_at, moderation_status, mod_reason, tags_json, tag_recipients_json)
+    SELECT ps.team_id, ps.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     FROM team_stream_posts ps WHERE ${POST_SQL}
       AND ${scopedActorSql(keys, isPlayer)}
       ${message.parentId ? `AND EXISTS (${approvedReplyPath("ps.team_id", "ps.id", "?")})` : ""}
       AND (? IS NULL OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ps.team_id))
+      AND ${TEAM_STREAM_TAG_FENCE}
     ON CONFLICT(team_id, id) DO NOTHING RETURNING *`)
     .bind(message.id, message.parentId, message.kind, authorId, String(session.label || session.role).trim().slice(0, 160),
-      session.role, message.body, message.playId, playLabel, now, now, status, reason, teamId, post.id, scope.seasonId,
+      session.role, message.body, message.playId, playLabel, now, now, status, reason,
+      JSON.stringify(selection.tags), JSON.stringify(selection.recipients.map(({ id }) => id)), teamId, post.id, scope.seasonId,
       ...scopedActorBinds(session, authorId, keys), ...(isPlayer ? [now, cutoff, cutoff] : []),
-      ...(message.parentId ? [message.parentId] : []), message.playId, scope.releaseRevision).first();
+      ...(message.parentId ? [message.parentId] : []), message.playId, scope.releaseRevision,
+      ...teamStreamTagFenceBinds(teamId, selection)).first();
   if (row) return {
     message: formatMessage({ ...row, depth: parent?.reply_depth ?? 0 }, authorId),
     moderation: moderationReceipt(status, moderation.outcome, moderation.displayWarning),
@@ -294,6 +312,7 @@ export async function createTeamStreamMessage(env, session, scope, post, input) 
   await assertTeamStreamScope(env.DB, teamId, scope, Boolean(message.playId));
   const concurrent = await readMessageReceipt(env.DB, teamId, message.id);
   if (concurrent) return verifyReplay(concurrent);
+  await assertTeamStreamTagFence(env.DB, teamId, selection);
   if (message.parentId && !await readReplyParent(env.DB, teamId, post.id, message.parentId)) {
     throw unavailableMessage();
   }

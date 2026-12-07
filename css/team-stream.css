@@ -151,6 +151,45 @@ button.team-stream-mention {
   color: var(--color-text-muted);
 }
 
+.team-stream-tag-preview {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-stream-tag-preview > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+
+.team-stream-tag-preview small {
+  color: var(--color-text-muted);
+}
+
+.team-stream-tag-preview button {
+  flex: none;
+}
+
+.team-stream-tag-members {
+  display: block;
+}
+
+.team-stream-thread-tag-choice {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: start;
+}
+
 .team-stream-plays {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));

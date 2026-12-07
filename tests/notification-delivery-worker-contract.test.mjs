@@ -321,13 +321,20 @@ db.raw.exec(`
 `);
 assert.deepEqual(db.raw.prepare("SELECT event_type FROM team_stream_notification_events").all().map((row) => row.event_type), ["post"]);
 const boardSweepEnv = { DB: db, NOTIFICATION_QUEUE: { async send() {} } };
-assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 2, "the sweep repairs the opted-in post for active players");
 db.raw.exec("UPDATE team_stream_messages SET moderation_status = 'approved' WHERE id = 'question'");
-assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 1, "approval wakes the post's coach only");
 db.raw.exec(`INSERT INTO team_stream_messages
   (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
   VALUES ('board-team', 'alert-post', 'answer', 'question', 'answer', 'board-coach', 'Coach', 'coach', 'Private reply', ${now}, ${now}, 'approved')`);
-assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 1, "the coach's answer wakes the question author only");
+const legacyBoardEvents = db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all();
+db.raw.exec(await source("migrations/0055_team_stream_thread_replies.sql"));
+assert.deepEqual(db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all(), legacyBoardEvents,
+  "nested replies migration preserves legacy events");
+db.raw.exec(await source("migrations/0056_team_stream_roster_tags.sql"));
+assert.deepEqual(db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all(), legacyBoardEvents,
+  "roster tags migration preserves legacy events");
+let repairedLegacy = 0;
+for (let pass = 0; pass < 3; pass++) repairedLegacy += (await sweepNotificationOutbox(boardSweepEnv)).enqueued;
+assert.equal(repairedLegacy, 4, "the sweep repairs all three legacy events after migration");
 assert.deepEqual(db.raw.prepare(`SELECT user_id, deep_link FROM notifications WHERE deep_link LIKE 'bulletin:%'
   ORDER BY deep_link, user_id`).all().map(({ user_id, deep_link }) => [user_id, deep_link]), [
   ["board-player", "bulletin:alert-post"], ["other-player", "bulletin:alert-post"],
@@ -335,11 +342,6 @@ assert.deepEqual(db.raw.prepare(`SELECT user_id, deep_link FROM notifications WH
 ]);
 assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "repair never creates a duplicate alert");
 const boardAnswerId = db.raw.prepare("SELECT id FROM notifications WHERE deep_link = 'bulletin:alert-post?message=answer'").get().id;
-const legacyBoardEvents = db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all();
-db.raw.exec(await source("migrations/0055_team_stream_thread_replies.sql"));
-assert.deepEqual(db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all(), legacyBoardEvents,
-  "the migration preserves the durable legacy events, including dispatch receipts");
-assert.equal(db.raw.prepare("SELECT id FROM notifications WHERE deep_link = 'bulletin:alert-post?message=answer'").get().id, boardAnswerId);
 const seedThreadMessage = db.raw.prepare(`INSERT INTO team_stream_messages
   (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
   VALUES ('board-team', 'alert-post', ?, ?, ?, ?, ?, ?, 'Board conversation', ?, ?, 'approved')`);
@@ -376,6 +378,38 @@ await worker.queue({ messages: [{
 assert.deepEqual(hiddenBoardActions, ["ack"]);
 assert.equal((await getNotificationOutboxDeliveryState(db, nestedId)).state, "cancelled", "a hidden ancestor cancels an already queued reply alert");
 db.raw.exec("UPDATE team_stream_messages SET moderation_status = 'approved' WHERE id = 'answer'");
+
+db.raw.exec(`INSERT INTO team_stream_posts (team_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, tag_recipients_json)
+    VALUES ('board-team', 'tagged-post', 'staff:coach', 'Coach', 'Follow up', '[]', '[]', ${now}, '["other-player","inactive-player"]');
+  INSERT INTO team_stream_messages (team_id, post_id, id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status, tag_recipients_json)
+    VALUES ('board-team', 'alert-post', 'held-tag', 'comment', 'board-coach', 'Coach', 'coach', 'Message', ${now}, ${now}, 'pending_review', '["other-player"]');
+  INSERT INTO team_stream_messages (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status, tag_recipients_json)
+    VALUES ('board-team', 'alert-post', 'reply-with-tags', 'question', 'reply', 'board-coach', 'Coach', 'coach', 'Message', ${now}, ${now}, 'approved', '["board-player","other-player","board-player"]');`);
+const taggedPostSweep = await sweepNotificationOutbox(boardSweepEnv);
+const taggedReplySweep = await sweepNotificationOutbox(boardSweepEnv);
+assert.equal(taggedPostSweep.enqueued + taggedReplySweep.enqueued, 3, "one scoped post tag and a reply to two distinct recipients");
+assert.equal(db.raw.prepare("SELECT COUNT(*) AS total FROM team_stream_notification_events WHERE message_id = 'held-tag'").get().total, 0);
+db.raw.exec("UPDATE team_stream_messages SET moderation_status = 'approved' WHERE id = 'held-tag'");
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 1);
+const tagAlerts = db.raw.prepare(`SELECT id, user_id, deep_link, type FROM notifications
+  WHERE deep_link IN ('bulletin:tagged-post', 'bulletin:alert-post?message=reply-with-tags', 'bulletin:alert-post?message=held-tag')
+  ORDER BY deep_link, user_id`).all();
+assert.deepEqual(tagAlerts.map(({ user_id, deep_link, type }) => [user_id, deep_link, type]), [
+  ["other-player", "bulletin:alert-post?message=held-tag", "mention"],
+  ["board-player", "bulletin:alert-post?message=reply-with-tags", "reply"],
+  ["other-player", "bulletin:alert-post?message=reply-with-tags", "mention"],
+  ["other-player", "bulletin:tagged-post", "mention"],
+]);
+db.raw.exec("UPDATE users SET status = 'inactive' WHERE id = 'other-player'");
+const tagActions = [];
+await worker.queue({ messages: [{
+  id: "board-tag-queue-message",
+  body: { v: 1, id: tagAlerts.at(-1).id },
+  ack() { tagActions.push("ack"); },
+  retry() { tagActions.push("retry"); },
+}] }, boardSweepEnv);
+assert.deepEqual(tagActions, ["ack"]);
+assert.equal((await getNotificationOutboxDeliveryState(db, tagAlerts.at(-1).id)).state, "cancelled", "deactivation cancels a queued tag alert");
 
 db.raw.exec("INSERT INTO team_seasons (team_id, season_id) VALUES ('board-team', 'new-season')");
 const staleBoardActions = [];

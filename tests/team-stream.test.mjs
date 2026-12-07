@@ -98,10 +98,10 @@ async function fixture(t) {
     return { status: response.status, headers: response.headers, body: await response.json() };
   }
 
-  async function release(team, revisionLabel, basePlays, scripts, previous = null) {
+  async function release(team, revisionLabel, basePlays, scripts, previous = null, teamRoster = undefined) {
     return commitWorkspaceAndPlayerRelease(env, env.CLIPS, {
       teamId: team, expectedWorkspaceRevision: previous?.workspace.revision || "",
-      workspacePayload: JSON.stringify({ revisionLabel }),
+      workspacePayload: JSON.stringify({ revisionLabel, teamRoster }),
       playerReleasePayload: JSON.stringify({
         schema: PLAYER_RELEASE_SCHEMA, release: { teamId: team, revision: "e".repeat(64) },
         playbook: basePlays, scripts,
@@ -129,6 +129,63 @@ function message(overrides = {}) {
     body: "A note from coach", playIds: [], mentions: [], ...overrides,
   };
 }
+
+test("Bulletin Board sends roster tags with current scoped recipients and stable replay", async (t) => {
+  const { call, sqlite, release, beforeInsert } = await fixture(t);
+  const jordan = { id: "roster-j", name: "Jordan", primaryPosition: "WR", accountUsername: "pa@example.test" };
+  const chris = { id: "roster-c", name: "Chris", primaryPosition: "X", accountUsername: "pao@example.test" };
+  const imported = { id: "imported", name: "Other team", primaryPosition: "WR", accountUsername: "pb@example.test" };
+  await release("team-a", "roster", [buck], [walk], null, [jordan, chris, imported]);
+  const directory = await call("coach-a", "?tags=1");
+  assert.equal(directory.status, 200);
+  assert.match(directory.headers.get("cache-control"), /\bno-store\b/);
+  assert.equal((await call("player-a", "?tags=1")).status, 403);
+  assert.equal((await call("coach-a-other", "?tags=1")).status, 403);
+  assert.equal((await call("admin-b", "?tags=1")).body.tags.length, 0);
+  assert.deepEqual(directory.body.tags.find(({ id }) => id === "receivers").memberLabels, ["Chris", "Jordan"]);
+  assert.equal(JSON.stringify(directory.body).includes("@example.test"), false);
+
+  const post = message({ body: "🏈 @Jordan and #receivers", tagsRevision: directory.body.revision,
+    tags: [{ kind: "player", id: "player-a", start: 3, end: 10 }, { kind: "group", id: "receivers", start: 15, end: 25 }] });
+  const storedReceipts = () => sqlite.prepare("SELECT user_id, type FROM notifications WHERE deep_link = ? ORDER BY user_id")
+    .all(`bulletin:${post.id}`).map(({ user_id, type }) => [user_id, type]);
+  beforeInsert(() => sqlite.exec("UPDATE users SET status = 'disabled' WHERE id = 'player-a-other'"));
+  assert.equal((await call("coach-a", "", post)).body.code, "stream_tags_changed", "the committed insert fences active linked accounts");
+  assert.deepEqual(storedReceipts(), []);
+  assert.equal((await call("coach-a", "", post)).body.code, "stream_tags_changed", "the old preview cannot silently pick new recipients");
+  const selected = encodeURIComponent(JSON.stringify([{ kind: "group", id: "receivers" }]));
+  const updated = await call("coach-a", `?tags=1&selected=${selected}`);
+  assert.deepEqual(updated.body.tags.map(({ memberLabels }) => memberLabels), [["Jordan"]]);
+  const reviewed = { ...post, tagsRevision: updated.body.revision };
+  const posted = await call("coach-a", "", reviewed);
+  assert.equal(posted.status, 201);
+  assert.deepEqual(posted.body.post.tags, [
+    { kind: "player", label: "Jordan", start: 3, end: 10 }, { kind: "group", label: "Receivers", start: 15, end: 25 },
+  ]);
+  assert.deepEqual(storedReceipts(), [["player-a", "mention"]], "overlapping player and group tags notify once without Notify team");
+  assert.deepEqual((await call("player-a", `?post=${post.id}`)).body.post.tags, posted.body.post.tags);
+  assert.equal((await call("player-b", `?post=${post.id}`)).status, 404);
+  sqlite.exec("UPDATE users SET status = 'active' WHERE id = 'player-a-other'");
+  assert.equal((await call("coach-a", "", reviewed)).status, 201, "replay after roster membership changes keeps the saved selection");
+  assert.deepEqual(storedReceipts(), [["player-a", "mention"]]);
+  assert.equal((await call("coach-a", "", { ...reviewed, tags: [] })).body.code, "stream_id_conflict");
+
+  const feedback = (actor, form) => call(actor, "", { expectedActor: actor, expectedTeamId: "team-a", seasonId: null,
+    postId: post.id, id: crypto.randomUUID(), ...form });
+  const question = await feedback("player-a", { action: "question", body: "Which group first?" });
+  assert.equal(question.status, 200);
+  const answer = { action: "answer", parentId: question.body.message.id, body: "#receivers first", tagsRevision: directory.body.revision,
+    tags: [{ kind: "group", id: "receivers", start: 0, end: 10 }] };
+  assert.equal((await feedback("player-a", answer)).status, 403, "players cannot send roster tags");
+  const answered = await feedback("coach-a", answer);
+  assert.equal(answered.status, 200);
+  const exact = `bulletin:${post.id}?message=${answered.body.message.id}`;
+  assert.deepEqual(sqlite.prepare("SELECT user_id, type FROM notifications WHERE deep_link = ? ORDER BY user_id").all(exact)
+    .map(({ user_id, type }) => [user_id, type]), [["player-a", "coach_reply"], ["player-a-other", "mention"]]);
+  const thread = await call("player-a-other", `?post=${post.id}&thread=1&message=${answered.body.message.id}`);
+  assert.deepEqual(thread.body.thread.messages.find(({ id }) => id === answered.body.message.id).tags,
+    [{ kind: "group", label: "Receivers", start: 0, end: 10 }]);
+});
 
 test("Bulletin Board preserves scoped coach posts, exact released links, and safe retries", async (t) => {
   const { call, sqlite, release, beforeInsert } = await fixture(t);
@@ -344,7 +401,7 @@ test("Bulletin Board feedback is scoped, replay safe, and only publishes team-ap
     id: question.id, postId: post.id, parentId: null, kind: "question", body: question.body,
     authorName: "Player A", authorRole: "player", createdAt: ask.body.message.createdAt,
     moderationStatus: "approved", isMine: true, playId: buck.mediaId, playLabel: "Gun Buck Sweep", hasAnswers: false,
-    depth: 0, understoodAt: null,
+    depth: 0, understoodAt: null, tags: [],
   });
   assert.deepEqual((await feedback("player-a", question)).body.message, ask.body.message);
   assert.equal((await feedback("player-a", { ...question, body: "A changed question" })).body.code, "stream_id_conflict");

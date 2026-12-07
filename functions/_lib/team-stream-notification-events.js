@@ -7,6 +7,7 @@ const NOTIFICATIONS = {
   question: { type: "player_question", title: "New Bulletin Board question" },
   answer: { type: "coach_reply", title: "A coach answered your Bulletin Board question" },
   reply: { type: "reply", title: "New reply on Bulletin Board" },
+  mention: { type: "mention", title: "You were tagged on Bulletin Board" },
 };
 
 export async function getPendingTeamStreamNotificationEvents(db, { teamId, postId, limit = 3, now = Math.floor(Date.now() / 1000) } = {}) {
@@ -20,27 +21,34 @@ export async function getPendingTeamStreamNotificationEvents(db, { teamId, postI
 
 export async function reconcileTeamStreamNotificationEvent(db, eventKey, now = Math.floor(Date.now() / 1000)) {
   const { results = [] } = await db.prepare(`${teamStreamDeliveryRecipientsSql("?")}
-    ORDER BY recipient_user_id LIMIT 500`).bind(eventKey).all();
+    ORDER BY tag_alert DESC, recipient_user_id LIMIT 501`).bind(eventKey).all();
   const first = results[0];
-  let pendingIds = [];
+  const pendingIds = [];
   if (first) {
     const message = first.message_id ? `?message=${encodeURIComponent(first.message_id)}` : "";
     const isCoachAnswer = first.event_type === "answer" && first.author_role !== "player";
     const copy = first.event_type === "answer" || first.event_type === "reply"
       ? NOTIFICATIONS[isCoachAnswer ? "answer" : "reply"] : NOTIFICATIONS[first.event_type];
-    const outbox = await createNotificationOutboxDeliveries(db, {
-      eventKey,
-      teamId: first.team_id,
-      deliveryKind: "discussion",
-      recipientUserIds: results.map((row) => row.recipient_user_id),
-      notification: {
-        ...copy,
-        body: "Open Bulletin Board to see the update.",
-        deepLink: `bulletin:${encodeURIComponent(first.post_id)}${message}`,
-      },
-      now,
-    });
-    pendingIds = outbox.pendingIds;
+    // Preserve the team broadcast ceiling. A threaded alert can also have
+    // one immediate parent recipient outside the 500 roster tags.
+    const recipients = first.event_type === "post" ? results.slice(0, 500) : results;
+    for (const [isTagged, notification] of [[false, copy], [true, NOTIFICATIONS.mention]]) {
+      const recipientUserIds = recipients.filter((row) => Boolean(row.tag_alert) === isTagged).map((row) => row.recipient_user_id);
+      if (!recipientUserIds.length) continue;
+      const outbox = await createNotificationOutboxDeliveries(db, {
+        eventKey,
+        teamId: first.team_id,
+        deliveryKind: "discussion",
+        recipientUserIds,
+        notification: {
+          ...notification,
+          body: "Open Bulletin Board to see the update.",
+          deepLink: `bulletin:${encodeURIComponent(first.post_id)}${message}`,
+        },
+        now,
+      });
+      pendingIds.push(...outbox.pendingIds);
+    }
   }
   await db.prepare(`UPDATE team_stream_notification_events SET processed_at = ?
     WHERE event_key = ? AND processed_at IS NULL`).bind(now, eventKey).run();

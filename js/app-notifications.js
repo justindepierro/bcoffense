@@ -566,6 +566,7 @@ const _NOTIF_ICONS = {
   question_reopened: "↩️",
   official_answer: "✅",
   reply: "💬",
+  mention: "🏷️",
   visual_reply: "🖼️",
   script_published: "📋",
   new_quiz: "📝",
@@ -585,6 +586,7 @@ const _NOTIF_LABELS = {
   question_reopened: "Question reopened",
   official_answer: "Official answer",
   reply: "New reply",
+  mention: "Tagged you",
   visual_reply: "Coach markup",
   script_published: "Practice ready",
   new_quiz: "New quiz",
@@ -609,7 +611,7 @@ function _isPlayerNotificationUser() {
 
 const _NOTIF_CONVERSATION_TYPES = new Set([
   "player_comment", "player_question", "player_reply", "coach_reply",
-  "question_resolved", "question_reopened", "official_answer", "reply", "visual_reply",
+  "question_resolved", "question_reopened", "official_answer", "reply", "mention", "visual_reply",
 ]);
 
 function _syncNotifFilterButtons() {

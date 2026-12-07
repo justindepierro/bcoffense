@@ -27,7 +27,7 @@ function _streamComposerKey(owner, seasonId) {
 }
 
 function _streamComposerBlank() {
-  return { draft: { body: "", plays: [], mentions: [], notifyTeam: false }, pending: null };
+  return { draft: { body: "", plays: [], mentions: [], tags: [], notifyTeam: false }, pending: null };
 }
 
 function _streamComposerRead(key) {
@@ -138,6 +138,7 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   search.value = "";
   share.hidden = true;
   [share, mentions, selected, catalog, status, receipt].forEach((element) => element.replaceChildren());
+  mentions._teamStreamHtml = null;
 }
 
 function _streamComposerWire(view) {
@@ -206,56 +207,39 @@ function _streamComposerSave(view, draft) {
   return true;
 }
 
-function _streamComposerShiftMentions(before, after, mentions) {
-  let start = 0;
-  while (start < before.length && start < after.length && before[start] === after[start]) start += 1;
-  let oldEnd = before.length;
-  let newEnd = after.length;
-  while (oldEnd > start && newEnd > start && before[oldEnd - 1] === after[newEnd - 1]) {
-    oldEnd -= 1;
-    newEnd -= 1;
-  }
-  const delta = newEnd - oldEnd;
-  return mentions.flatMap((mention) => {
-    if (mention.end <= start) return [mention];
-    if (mention.start >= oldEnd) return [{ ...mention, start: mention.start + delta, end: mention.end + delta }];
-    return [];
-  });
-}
-
 function _streamComposerChangeText(view, body, mention = null) {
   const { draft } = view.record;
-  const mentions = _streamComposerShiftMentions(draft.body, body, draft.mentions);
-  if (mention) mentions.push(mention);
+  const mentions = _teamStreamShiftMentions(draft.body, body, draft.mentions);
+  const tags = _teamStreamShiftMentions(draft.body, body, draft.tags || []);
+  if (mention) (mention.kind === "player" || mention.kind === "group" ? tags : mentions).push(mention);
   mentions.sort((a, b) => a.start - b.start);
-  return _streamComposerSave(view, { ...draft, body, mentions });
+  tags.sort((a, b) => a.start - b.start);
+  return _streamComposerSave(view, { ...draft, body, mentions, tags, reviewTags: tags.length > 0 && draft.reviewTags });
 }
 
 function _streamComposerFindMention(view) {
-  if (!_streamComposerCanEdit(view) || view.composing || view.record.draft.mentions.length >= TEAM_STREAM_MENTION_LIMIT) return null;
-  const { text } = view.els;
-  const end = text.selectionStart;
-  if (end !== text.selectionEnd || !end) return null;
-  const start = text.value.lastIndexOf("@", end - 1);
-  if (start < 0 || (start > 0 && !/[\s([{–—]/u.test(text.value[start - 1]))) return null;
-  const query = text.value.slice(start + 1, end);
-  if (query.length > 120 || /[\r\n@]/u.test(query) || /^\s/u.test(query) ||
-      view.record.draft.mentions.some((mention) => start >= mention.start && start < mention.end)) return null;
-  return { start, end, query };
+  if (!_streamComposerCanEdit(view) || view.composing) return null;
+  const { mentions, tags = [] } = view.record.draft;
+  const hasTagRoom = tags.length < TEAM_STREAM_TAG_LIMIT;
+  if (!hasTagRoom && mentions.length >= TEAM_STREAM_MENTION_LIMIT) return null;
+  return _teamStreamMentionToken(view.els.text, [...mentions, ...tags], hasTagRoom ? "@#" : "@");
 }
 
 function _streamComposerSearchMentions(view) {
   const token = _streamComposerFindMention(view);
-  clearTimeout(view.timers.mention);
-  view.requests.mention?.abort();
+  _streamComposerClearMentions(view);
   view.mentionToken = token;
-  view.mentionChoices = [];
-  view.mentionIndex = -1;
-  view.mentionStatus = token ? "Looking for plays and practices…" : "";
-  _streamComposerRenderMentions(view);
-  if (!token) return;
-  if (!token.query && view.emptyCatalog) _streamComposerUseMentionCatalog(view, token, view.emptyCatalog);
-  else view.timers.mention = setTimeout(() => void _streamComposerLoadCatalog(view, token), 140);
+  if (token) {
+    const { draft } = view.record;
+    const canLink = token.marker === "@" && draft.mentions.length < TEAM_STREAM_MENTION_LIMIT;
+    const canTag = (draft.tags?.length || 0) < TEAM_STREAM_TAG_LIMIT;
+    view.mentionCatalog = canLink ? undefined : null;
+    view.mentionDirectory = canTag ? undefined : null;
+    if (canLink && !token.query && view.emptyCatalog) view.mentionCatalog = view.emptyCatalog;
+    if (canLink && !view.mentionCatalog) view.timers.mention = setTimeout(() => void _streamComposerLoadCatalog(view, token), 140);
+    if (canTag) void _streamComposerLoadMentionDirectory(view, token);
+  }
+  _streamComposerUpdateMentionChoices(view, token);
 }
 
 function _streamComposerClearMentions(view) {
@@ -267,12 +251,26 @@ function _streamComposerClearMentions(view) {
   view.mentionStatus = "";
 }
 
-function _streamComposerUseMentionCatalog(view, token, response) {
+async function _streamComposerLoadMentionDirectory(view, token) {
+  const data = await _teamStreamTagDirectory(view.seasonId).catch(() => null);
   if (!_streamComposerIsOpen(view) || view.mentionToken !== token) return;
-  const plays = response.plays.slice(0, 5).map((item) => ({ ...item, kind: "play" }));
-  const practices = response.practices.slice(0, 4).map((item) => ({ ...item, kind: "practice" }));
-  view.mentionChoices = [...plays, ...practices];
-  view.mentionStatus = view.mentionChoices.length ? "" : "No published plays or practices match.";
+  view.mentionDirectory = data;
+  _streamComposerUpdateMentionChoices(view, token);
+}
+
+function _streamComposerUpdateMentionChoices(view, token) {
+  if (token) {
+    const { mentionCatalog, mentionDirectory } = view;
+    const plays = (mentionCatalog?.plays || []).slice(0, 5).map((item) => ({ ...item, kind: "play" }));
+    const practices = (mentionCatalog?.practices || []).slice(0, 4).map((item) => ({ ...item, kind: "practice" }));
+    const tags = mentionDirectory ? _teamStreamTagChoices(mentionDirectory, token) : [];
+    const selected = view.mentionChoices[view.mentionIndex];
+    view.mentionChoices = [...tags, ...plays, ...practices];
+    view.mentionIndex = selected ? view.mentionChoices.findIndex(({ id, kind }) => id === selected.id && kind === selected.kind) : -1;
+    const loading = mentionCatalog === undefined || mentionDirectory === undefined;
+    view.mentionStatus = loading ? "Loading suggestions…" : view.mentionChoices.length ? ""
+      : navigator.onLine === false ? "Reconnect to load suggestions." : token.marker === "#" ? "No roster groups match." : "No players, plays, or practices match.";
+  }
   _streamComposerRenderMentions(view);
 }
 
@@ -297,24 +295,18 @@ function selectTeamStreamComposerMention(value) {
   if (!_streamComposerCanEdit(view)) return false;
   const token = _streamComposerFindMention(view);
   const choice = view.mentionChoices[Number(value)];
-  if (!choice || !token || token.start !== view.mentionToken?.start || token.end !== view.mentionToken.end ||
-      token.query !== view.mentionToken.query) return false;
+  if (!choice || !_teamStreamSameToken(token, view.mentionToken)) return false;
   const { text } = view.els;
-  const insertion = `@${choice.label}`;
-  const tail = text.value.slice(token.end);
-  const spacer = tail && /^\s/u.test(tail) ? "" : " ";
-  const body = text.value.slice(0, token.start) + insertion + spacer + tail;
-  if (body.length > TEAM_STREAM_BODY_LIMIT) {
-    view.status = "This link would make your post too long.";
+  const next = _teamStreamInsertMention(text, token, choice, TEAM_STREAM_BODY_LIMIT);
+  if (!next) {
+    view.status = "Shorten your post to add this item.";
     _streamComposerRenderControls(view);
     return false;
   }
-  const end = token.start + insertion.length;
-  if (!_streamComposerChangeText(view, body, { kind: choice.kind, id: choice.id, start: token.start, end, label: choice.label })) return false;
-  text.value = body;
-  const caret = end + spacer.length;
+  if (!_streamComposerChangeText(view, next.body, next.binding)) return false;
+  text.value = next.body;
   text.focus({ preventScroll: true });
-  text.setSelectionRange(caret, caret);
+  text.setSelectionRange(next.caret, next.caret);
   _streamComposerClearMentions(view);
   _streamComposerRenderMentions(view);
   return true;
@@ -325,9 +317,42 @@ function unlinkTeamStreamComposerMention(start) {
   if (!_streamComposerCanEdit(view)) return;
   const { draft } = view.record;
   const mentions = draft.mentions.filter((mention) => mention.start !== Number(start));
-  if (!_streamComposerSave(view, { ...draft, mentions })) return;
+  const tags = (draft.tags || []).filter((tag) => tag.start !== Number(start));
+  if (!_streamComposerSave(view, { ...draft, mentions, tags, reviewTags: tags.length > 0 && draft.reviewTags })) return;
   _streamComposerRenderMentions(view);
   view.els.text.focus({ preventScroll: true });
+}
+
+function _streamComposerTagsNeedReview(draft) {
+  return Boolean(draft.tags?.length && (draft.reviewTags || _teamStreamTagsNeedReview(draft.tags)));
+}
+
+async function reviewTeamStreamComposerTags() {
+  const view = _streamComposer.view;
+  if (!_streamComposerCanEdit(view) || view.requests.reviewTags) return false;
+  const { draft } = view.record;
+  if (!_streamComposerTagsNeedReview(draft)) return false;
+  const controller = new AbortController();
+  view.requests.reviewTags = controller;
+  _teamStreamInvalidateTagDirectory(_teamStreamState());
+  _streamComposerClearMentions(view);
+  _streamComposerRenderMentions(view);
+  try {
+    const data = await _teamStreamReadTags(view.seasonId, { selected: _teamStreamSelectedTags(draft.tags) }, controller);
+    if (!_streamComposerCanEdit(view) || draft !== view.record.draft) return false;
+    const refreshed = _teamStreamRefreshTags(draft.body, draft.mentions, draft.tags, data);
+    if (refreshed.body.length > TEAM_STREAM_BODY_LIMIT) throw new Error("Shorten your post to refresh its tags.");
+    if (!_streamComposerSave(view, { ...draft, ...refreshed, reviewTags: false })) return false;
+    view.els.text.value = refreshed.body;
+    view.status = refreshed.tags.length < draft.tags.length ? "Some tags are unavailable. Their text was kept." : "Roster tags updated. Review the recipients before posting.";
+    return true;
+  } catch (error) {
+    if (_streamComposerIsOpen(view)) view.status = error.message || "Couldn’t refresh roster tags.";
+    return false;
+  } finally {
+    delete view.requests.reviewTags;
+    if (_streamComposerIsOpen(view)) _streamComposerRender(view);
+  }
 }
 
 function _streamComposerAcceptRelease(view, data, sequence) {
@@ -534,8 +559,10 @@ async function _streamComposerLoadCatalog(view, token = null) {
     const release = _streamComposerAcceptRelease(view, data, sequence);
     if (!release) return false;
     if (!query) view.emptyCatalog = data;
-    if (token) _streamComposerUseMentionCatalog(view, token, data);
-    else view.catalog = data;
+    if (token) {
+      view.mentionCatalog = data;
+      _streamComposerUpdateMentionChoices(view, token);
+    } else view.catalog = data;
     if (release.firstCatalog) {
       _streamComposerRender(view);
       _streamComposerResumePending(view);
@@ -545,8 +572,8 @@ async function _streamComposerLoadCatalog(view, token = null) {
     if (!active() || (controller.signal.aborted && !timedOut)) return false;
     const message = timedOut ? "The published playbook took too long to load." : error.message;
     if (token) {
-      view.mentionStatus = message;
-      _streamComposerRenderMentions(view);
+      view.mentionCatalog = null;
+      _streamComposerUpdateMentionChoices(view, token);
     } else {
       view.catalogError = message;
       if (!view.key) view.status = "Reconnect to reopen your season’s draft.";
@@ -590,7 +617,8 @@ function _streamComposerRenderControls(view) {
   search.disabled = !view.key || text.readOnly;
   notifyTeam.disabled = search.disabled;
   notifyTeam.checked = draft.notifyTeam === true;
-  publish.disabled = !view.key || Boolean(view.share) || view.waiting || (!pending && !draft.body.trim() && !draft.plays.length);
+  publish.disabled = !view.key || Boolean(view.share) || view.waiting || (!pending &&
+    ((!draft.body.trim() && !draft.plays.length) || _streamComposerTagsNeedReview(draft)));
   if (publish.textContent !== title) publish.textContent = title;
   const message = view.status || (!view.key && !view.share ? "Checking the current season…" : "");
   if (status.textContent !== message) status.textContent = message;
@@ -723,18 +751,29 @@ function _streamComposerRenderMentions(view) {
   const { mentions, text } = view.els;
   const choices = view.mentionChoices;
   const active = view.mentionIndex;
-  const linked = view.record.draft.mentions;
+  const { draft } = view.record;
   const locked = Boolean(view.record.pending || view.share) || view.waiting;
   const status = view.mentionStatus ? `<p role="status">${escapeHtml(view.mentionStatus)}</p>` : "";
-  const options = choices.length ? `<ul class="team-stream-composer-mention-options" id="teamStreamComposerMentionOptions" aria-label="Published links">
-    ${choices.map((choice, index) => `<li><button type="button" id="teamStreamMentionOption-${index}"
+  const options = choices.length ? `<ul class="team-stream-composer-mention-options" id="teamStreamComposerMentionOptions" aria-label="Tag and link suggestions">
+    ${choices.map((choice, index) => {
+      const detail = choice.kind === "practice" ? "Practice" : choice.kind === "play" ? "Play" : _teamStreamTagDescription(choice);
+      const members = _teamStreamTagMemberNames(choice);
+      return `<li><button type="button" id="teamStreamMentionOption-${index}"
       class="team-stream-composer-choice${index === active ? " is-highlighted" : ""}" data-action="selectTeamStreamComposerMention"
-      data-arg="${index}"><strong>${escapeHtml(choice.label)}</strong><small>${choice.kind === "practice" ? "Practice" : "Play"}</small></button></li>`).join("")}</ul>` : "";
-  const links = linked.length ? `<ul class="team-stream-composer-link-list" aria-label="Links in your post">
-    ${linked.map((mention) => `<li><span>${escapeHtml(mention.label)}</span><button type="button" class="btn btn-sm" data-action="unlinkTeamStreamComposerMention"
+      data-arg="${index}"><span><strong>${escapeHtml(choice.label)}</strong><small>${escapeHtml(detail)}</small></span>${members ? `<small>${escapeHtml(members)}</small>` : ""}</button></li>`;
+    }).join("")}</ul>` : "";
+  const links = draft.mentions.length ? `<ul class="team-stream-composer-link-list" aria-label="Links in your post">
+    ${draft.mentions.map((mention) => `<li><span>${escapeHtml(mention.label)}</span><button type="button" class="btn btn-sm" data-action="unlinkTeamStreamComposerMention"
       data-arg="${mention.start}" aria-label="Remove link to ${escapeAttr(mention.label)}"${locked ? " disabled" : ""}>Remove link</button></li>`).join("")}</ul>` : "";
-  mentions.hidden = !status && !options && !links;
-  mentions.innerHTML = status + options + links;
+  const tags = draft.tags?.length ? _teamStreamTagPreviewHtml(draft.tags, "unlinkTeamStreamComposerMention", locked) : "";
+  const review = !locked && _streamComposerTagsNeedReview(draft)
+    ? `<button type="button" class="btn btn-secondary" data-action="reviewTeamStreamComposerTags"${view.requests.reviewTags ? " disabled" : ""}>Review roster tags</button>` : "";
+  const html = status + options + links + tags + review;
+  mentions.hidden = !html;
+  if (mentions._teamStreamHtml !== html) {
+    mentions.innerHTML = html;
+    mentions._teamStreamHtml = html;
+  }
   if (active >= 0 && choices[active]) text.setAttribute("aria-activedescendant", `teamStreamMentionOption-${active}`);
   else text.removeAttribute("aria-activedescendant");
 }
@@ -801,7 +840,7 @@ function _streamComposerPendingInFeed(owner, intent, status) {
   if (typeof teamStreamUpsertPost !== "function") return false;
   return teamStreamUpsertPost({
     id: intent.id, seasonId: intent.payload.seasonId, authorName: owner.authorName,
-    body: intent.payload.body, plays: intent.plays, mentions: intent.mentions,
+    body: intent.payload.body, plays: intent.plays, mentions: intent.mentions, tags: intent.payload.tags,
     createdAt: intent.createdAt, pending: true, status,
   }) !== false;
 }
@@ -837,14 +876,15 @@ function publishTeamStreamPost() {
     return false;
   }
   const { draft } = view.record;
-  if ((!draft.body.trim() && !draft.plays.length) || draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing) return false;
+  if ((!draft.body.trim() && !draft.plays.length) || draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
+      _streamComposerTagsNeedReview(draft)) return false;
   const id = crypto.randomUUID();
   const payload = {
     id, expectedActor: view.owner.actor, expectedTeamId: view.owner.teamId,
     seasonId: view.seasonId, releaseRevision: view.revision, body: draft.body,
     playIds: draft.plays.map((play) => play.id),
     mentions: draft.mentions.map(({ kind, id, start, end }) => ({ kind, id, start, end })),
-    notifyTeam: draft.notifyTeam === true,
+    notifyTeam: draft.notifyTeam === true, ..._teamStreamTagPayload(draft.tags || []),
   };
   const intent = { id, payload, plays: draft.plays, mentions: draft.mentions, createdAt: Math.floor(Date.now() / 1000) };
   const next = { draft, pending: intent };
@@ -885,7 +925,7 @@ async function _streamComposerLookup(intent) {
   return {};
 }
 
-function _streamComposerSettle(view, intent, { post, error = "", rejected = false, queued = false } = {}) {
+function _streamComposerSettle(view, intent, { post, error = "", rejected = false, queued = false, reviewTags = false } = {}) {
   const seasonId = intent.payload.seasonId;
   const scope = _streamComposerKey(view.owner, seasonId);
   const active = _streamComposer.view;
@@ -893,7 +933,9 @@ function _streamComposerSettle(view, intent, { post, error = "", rejected = fals
   const saved = _streamComposerRead(scope);
   if (saved.pending?.id !== intent.id) return;
   if (post || rejected) {
-    const record = post ? _streamComposerBlank() : { ...saved, pending: null };
+    const record = post ? _streamComposerBlank() : {
+      draft: { ...saved.draft, reviewTags: saved.draft.reviewTags || reviewTags }, pending: null,
+    };
     _streamComposerWrite(scope, record);
     if (editor) {
       editor.record = record;
@@ -979,9 +1021,11 @@ async function _streamComposerSend(view, intent, { retry = false } = {}) {
         _streamComposerSettle(view, intent, existing);
         return true;
       }
-      if ((existing.missing && (response.status === 422 || data?.code === "stream_release_changed")) ||
+      const reviewTags = ["stream_tags_changed", "stream_invalid_tag"].includes(data?.code);
+      if ((existing.missing && (response.status === 422 || data?.code === "stream_release_changed" || reviewTags)) ||
           (existing.conflict && data?.code === "stream_id_conflict")) {
-        _streamComposerSettle(view, intent, { rejected: true, error: data?.error || "Review your saved draft before trying again." });
+        if (reviewTags) _teamStreamInvalidateTagDirectory(_teamStreamState());
+        _streamComposerSettle(view, intent, { rejected: true, reviewTags, error: data?.error || "Review your saved draft before trying again." });
         if (data?.code === "stream_release_changed" && _streamComposerIsOpen(view)) void _streamComposerLoadCatalog(view);
         return false;
       }

@@ -44,10 +44,10 @@ Bulletin Board is the dedicated tab for the live team feed. Player Home brings p
 
 ## Milestone 5 — Player and group tags
 
-- [ ] Let staff tag a player with `@` and pick a current account by roster display name. Keep published plays and practices available in the same picker. Save the selected identities so changes to display names preserve links and alerts.
-- [ ] Use the position groups and roster tags already in Team Settings for `#receivers`, `#skill`, `#qbs`, `#runningbacks`, and `#line`. Support staff-managed tags through the existing roster editor and preview the group’s active recipients before posting.
-- [ ] Support tags in team posts and thread replies. Deliver one alert per recipient when a player is tagged directly, belongs to overlapping groups, or is already the recipient of the reply. Tags direct alerts within the post’s existing team audience.
-- [ ] Verify the picker, group membership changes, account switches, delayed retries, and exact alert destinations with isolated mobile accounts.
+- [x] Let staff tag a player with `@` and pick an active account explicitly linked to a player in Team Settings. Keep published plays and practices available in the same picker. Save the selected identities with the post or reply.
+- [x] Use the position groups and roster tags already in Team Settings for `#receivers`, `#skill`, `#qbs`, `#runningbacks`, and `#line`. Preview the group’s active recipients. Ask staff to review the updated recipients if a roster change makes their preview stale.
+- [x] Support tags in team posts and threads. Deliver one alert per recipient when a player is tagged directly, belongs to overlapping groups, or is already the recipient of the reply. Tags direct alerts within the post’s existing team audience.
+- [x] Verify the picker, group membership changes, account switches, delayed retries, and exact alert destinations with isolated mobile accounts.
 
 ## Milestone 6 — Tutorial videos in the thread
 

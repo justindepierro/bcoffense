@@ -1,5 +1,9 @@
 import { readCanonicalPlayerReleaseWithPointer } from "./player-release.js";
 import { hasCoachPermission, isManagedCoachSession } from "./staff-access.js";
+import { TeamStreamError } from "./team-stream-errors.js";
+import { normalizeTeamStreamTags, teamStreamTagsChanged, validateTeamStreamTags } from "./team-stream-tags.js";
+
+export { TeamStreamError } from "./team-stream-errors.js";
 
 export const TEAM_STREAM_POST_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const RELEASE_REVISION = /^[0-9a-f]{64}$/;
@@ -17,12 +21,39 @@ const CURRENT_PUBLISHER_SQL = `(? IS NULL OR EXISTS (
 ))`;
 const MAX_SHARE_CANDIDATES = 256;
 
-export class TeamStreamError extends Error {
-  constructor(message, status = 422, code = "stream_invalid_request") {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
+export const TEAM_STREAM_TAG_FENCE = `(? = 0 OR (
+  ? IS (SELECT workspace_revision FROM team_workspace_current WHERE team_id = ?)
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(?) chosen
+    WHERE NOT EXISTS (
+      SELECT 1 FROM users u WHERE u.id = json_extract(chosen.value, '$.id') AND u.team_id = ?
+        AND u.email = json_extract(chosen.value, '$.accountEmail') AND u.role = 'player' AND u.status = 'active'
+    )
+  )
+))`;
+
+export function teamStreamTagFenceBinds(teamId, { workspaceRevision = null, recipients = [] }) {
+  return [Number(Boolean(workspaceRevision)), workspaceRevision, teamId, JSON.stringify(recipients), teamId];
+}
+
+export async function assertTeamStreamTagFence(db, teamId, selection) {
+  if (!selection.workspaceRevision) return;
+  const row = await db.prepare(`SELECT ${TEAM_STREAM_TAG_FENCE} AS valid`)
+    .bind(...teamStreamTagFenceBinds(teamId, selection)).first();
+  if (!row?.valid) throw teamStreamTagsChanged();
+}
+
+export function publicTeamStreamTags(storedTags) {
+  const tags = JSON.parse(storedTags || "[]");
+  return tags.map(({ kind, label, start, end }) => ({ kind, label, start, end }));
+}
+
+export function teamStreamTagsMatch(storedTags, requested) {
+  const saved = JSON.parse(storedTags || "[]");
+  return saved.length === requested.length && saved.every(({ kind, id, start, end }, i) => {
+    const tag = requested[i];
+    return tag.kind === kind && tag.id === id && tag.start === start && tag.end === end;
+  });
 }
 
 export function canPublishTeamStream(session) {
@@ -99,7 +130,8 @@ export function normalizeTeamStreamPost(input) {
   if (releaseRevision !== null && (typeof releaseRevision !== "string" || !RELEASE_REVISION.test(releaseRevision))) {
     throw new TeamStreamError("A valid player release is required.");
   }
-  return { id: input.id.toLowerCase(), seasonId: input.seasonId, releaseRevision, body, playIds, mentions, hasReferences, notifyTeam: Boolean(input.notifyTeam) };
+  return { id: input.id.toLowerCase(), seasonId: input.seasonId, releaseRevision, body, playIds, mentions, hasReferences,
+    notifyTeam: Boolean(input.notifyTeam), ...normalizeTeamStreamTags(input, body, mentions) };
 }
 
 function playLabel(play) {
@@ -266,7 +298,8 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
   const mentions = JSON.stringify(input.mentions);
   const verifyReplay = (post) => {
     if (!post || post.author_key !== authorKey || post.body !== input.body || post.play_ids_json !== plays ||
-        post.mentions_json !== mentions || Boolean(post.notify_team) !== input.notifyTeam) {
+        post.mentions_json !== mentions || Boolean(post.notify_team) !== input.notifyTeam ||
+        !teamStreamTagsMatch(post.tags_json, input.tags)) {
       throw new TeamStreamError("This post ID is unavailable. Start a new post to send different content.", 409, "stream_id_conflict");
     }
     return { post, catalog: null };
@@ -281,6 +314,7 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
     catalog = await readReleasedTeamStreamCatalog(env, teamId, scope);
     validateReferences(input, catalog);
   }
+  const selection = await validateTeamStreamTags(env, teamId, scope, input);
 
   // Fence the committed season and the exact release used to authorize links.
   // A managed coach's grant can also change while R2 is reading the release.
@@ -289,15 +323,19 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
   const now = Math.floor(Date.now() / 1000);
   const seasonId = scope.seasonId;
   const result = await env.DB.prepare(`INSERT INTO team_stream_posts
-    (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, notify_team)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, notify_team,
+      tags_json, tag_recipients_json)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE ? IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
       AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
       AND ${CURRENT_PUBLISHER_SQL}
+      AND ${TEAM_STREAM_TAG_FENCE}
     ON CONFLICT(team_id, id) DO NOTHING
     RETURNING *`)
-    .bind(teamId, seasonId, input.id, authorKey, authorName, input.body, plays, mentions, now, Number(input.notifyTeam), seasonId, teamId,
-      Number(input.hasReferences), scope.releaseRevision, teamId, staffUserId, staffUserId, teamId, session.role).first();
+    .bind(teamId, seasonId, input.id, authorKey, authorName, input.body, plays, mentions, now, Number(input.notifyTeam),
+      JSON.stringify(selection.tags), JSON.stringify(selection.recipients.map(({ id }) => id)), seasonId, teamId,
+      Number(input.hasReferences), scope.releaseRevision, teamId, staffUserId, staffUserId, teamId, session.role,
+      ...teamStreamTagFenceBinds(teamId, selection)).first();
   if (result) return { post: decodePost(result), catalog };
 
   await assertTeamStreamScope(env.DB, teamId, scope, input.hasReferences);
@@ -306,6 +344,7 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
   const reserved = await env.DB.prepare("SELECT 1 FROM team_stream_posts WHERE team_id = ? AND id = ?")
     .bind(teamId, input.id).first();
   if (reserved) return verifyReplay(null);
+  await assertTeamStreamTagFence(env.DB, teamId, selection);
   throw new TeamStreamError("Your team publishing access changed.", 403, "stream_publish_denied");
 }
 
@@ -319,6 +358,7 @@ export function formatTeamStreamPost(post, catalog) {
     authorName: post.author_name,
     body: post.body,
     createdAt: post.created_at,
+    tags: publicTeamStreamTags(post.tags_json),
     plays: post.playIds.map((id) => {
       const play = catalog.plays.get(id);
       return play ? { ...playCard(play), available: true } : { id, label: "Play unavailable", type: "", diagramVersion: null, available: false };
