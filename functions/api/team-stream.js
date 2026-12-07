@@ -3,8 +3,8 @@ import { RequestBodyError, readBoundedJsonObject } from "../_lib/request-body.js
 import {
   TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, canPublishTeamStream,
   formatTeamStreamPost, isTeamStreamReference, listTeamStreamPosts, normalizeTeamStreamPost,
-  publishTeamStreamPost, readReleasedTeamStreamCatalog, readTeamStreamPost, readTeamStreamScope,
-  searchTeamStreamCatalog, teamStreamPostHasReferences, teamStreamPresentation,
+  publishTeamStreamPost, readReleasedTeamStreamCatalog, readTeamStreamPin, readTeamStreamPost, readTeamStreamScope,
+  resolveTeamStreamShare, searchTeamStreamCatalog, setTeamStreamPin, teamStreamPostHasReferences, teamStreamPresentation,
 } from "../_lib/team-stream.js";
 import {
   createTeamStreamMessage, moderateTeamStreamMessage, readTeamStreamFeedback, readTeamStreamThread,
@@ -97,12 +97,14 @@ export async function onRequestGet(context) {
         const exactId = params.get("message");
         const includeThread = params.get("thread") === "1";
         if (exactId !== null && (!includeThread || !TEAM_STREAM_POST_ID.test(exactId))) return streamPostUnavailable();
-        const [[card], thread] = await Promise.all([
+        const [[card], thread, pin] = await Promise.all([
           loadCards(context, session, scope, [post]),
           includeThread ? readTeamStreamThread(db, session, postId, parseCursor(params.get("before")), exactId?.toLowerCase()) : null,
+          readTeamStreamPin(db, teamId, seasonId),
         ]);
-        if (includeThread) await assertTeamStreamScope(db, teamId, scope, teamStreamPostHasReferences(post));
-        return authJson({ ok: true, seasonId, post: card, canPublish, ...(thread ? { thread } : {}) });
+        await assertTeamStreamScope(db, teamId, scope, teamStreamPostHasReferences(post));
+        return authJson({ ok: true, seasonId, post: card, canPublish, pinnedPostId: pin.pinnedPost?.id || null,
+          pinRevision: pin.pinRevision, ...(thread ? { thread } : {}) });
       }
 
       const playId = params.get("play");
@@ -117,9 +119,15 @@ export async function onRequestGet(context) {
     }
 
     if (params.has("presentation") || params.has("thread") || params.has("message")) return streamPostUnavailable();
-    const result = await listTeamStreamPosts(db, teamId, seasonId, parseCursor(params.get("before")));
-    const posts = await loadCards(context, session, scope, result.posts);
-    return authJson({ ok: true, seasonId, posts, nextCursor: result.nextCursor, canPublish });
+    const [result, pin] = await Promise.all([
+      listTeamStreamPosts(db, teamId, seasonId, parseCursor(params.get("before"))),
+      readTeamStreamPin(db, teamId, seasonId),
+    ]);
+    const pinnedIndex = pin.pinnedPost ? result.posts.findIndex((post) => post.id === pin.pinnedPost.id) : -1;
+    const extraPin = pin.pinnedPost && pinnedIndex === -1;
+    const posts = await loadCards(context, session, scope, extraPin ? [...result.posts, pin.pinnedPost] : result.posts);
+    const pinnedPost = extraPin ? posts.pop() : posts[pinnedIndex] || null;
+    return authJson({ ok: true, seasonId, posts, nextCursor: result.nextCursor, canPublish, pinnedPost, pinRevision: pin.pinRevision });
   } catch (error) {
     return streamError(error);
   }
@@ -134,6 +142,7 @@ async function mutateFeedback(context, session, body) {
   validateTeamStreamFeedbackScope(body, scope);
   const post = await readTeamStreamPost(db, teamId, scope.seasonId, id);
   if (!post) return streamPostUnavailable();
+  if (body.action === "pin") return authJson({ ok: true, ...await setTeamStreamPin(db, session, scope, id, body) });
   let result = {};
   switch (body.action) {
     case "react":
@@ -160,9 +169,15 @@ export async function onRequestPost(context) {
     const { teamId } = session;
     const body = await readBoundedJsonObject(context.request, { maxBytes: 24 * 1024 });
     const publish = body.action === undefined || body.action === "publish";
-    if (publish && !canPublishTeamStream(session)) throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
+    const previewShare = body.action === "preview-share";
+    if ((publish || previewShare) && !canPublishTeamStream(session)) throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
     if (body.expectedActor !== (session.d1UserId || session.username) || body.expectedTeamId !== teamId) {
       throw new TeamStreamError("Your team or account changed. Reopen Bulletin Board and try again.", 409, "stream_account_changed");
+    }
+    if (previewShare) {
+      const scope = await readTeamStreamScope(context.env.DB, teamId);
+      const catalog = await readReleasedTeamStreamCatalog(context.env, teamId, scope);
+      return authJson({ ok: true, ...scope, ...resolveTeamStreamShare(catalog, body) });
     }
     if (!publish) return await mutateFeedback(context, session, body);
     const input = normalizeTeamStreamPost(body);

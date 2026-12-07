@@ -104,6 +104,21 @@
   border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border));
 }
 
+.team-stream-card[data-team-stream-pinned] {
+  border-inline-start: 3px solid var(--color-primary);
+}
+
+.team-stream-pin-label {
+  color: var(--color-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+}
+
+.team-stream-pin[aria-disabled="true"] {
+  opacity: .65;
+  cursor: default;
+}
+
 .team-stream-card-copy {
   margin: 0;
   min-width: 0;

@@ -1053,9 +1053,11 @@
 
   function isActionAllowedForRole(action) {
     if (!currentAuthUser) return false;
+    if (action === "toggleTeamStreamPin") return typeof canPublishTeamStream === "function" && canPublishTeamStream();
     if (["openTeamStreamComposer", "publishTeamStreamPost", "retryTeamStreamPost", "retryTeamStreamComposerCatalog",
       "selectTeamStreamComposerMention", "addTeamStreamComposerPlay", "removeTeamStreamComposerPlay",
-      "moveTeamStreamComposerPlay", "unlinkTeamStreamComposerMention"].includes(action)) {
+      "moveTeamStreamComposerPlay", "unlinkTeamStreamComposerMention", "sharePlayToBulletin", "shareCollectionToBulletin",
+      "shareSavedPracticeToBulletin", "addTeamStreamShareToDraft", "retryTeamStreamShare", "cancelTeamStreamShare"].includes(action)) {
       return typeof canPublishTeamStream === "function" && canPublishTeamStream();
     }
     if (["toggleTeamStreamLike", "retryTeamStreamMessage", "editTeamStreamMessage"].includes(action)) {

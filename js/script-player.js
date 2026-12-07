@@ -734,6 +734,7 @@ function renderPlayerScriptLauncher() {
             title="Open this published practice in Swipe View">
             ${featured ? "Open Swipe View" : "Open practice"}
           </button>
+          ${_renderSavedPracticeShareButton(savedScript, "btn btn-secondary btn-sm")}
           ${featured ? `
             <button type="button" class="btn btn-secondary btn-sm" data-action="openPlayerQuizHubForScript"
               data-arg="${scriptId}" title="Choose position and quiz type before starting">Quiz setup</button>
@@ -912,6 +913,12 @@ function startPlayerScriptQuiz(id = "", options = {}) {
   return false;
 }
 
+function _renderSavedPracticeShareButton(savedScript, className) {
+  if (!savedScript?.id || typeof canPublishTeamStream !== "function" || !canPublishTeamStream()) return "";
+  return `<button type="button" class="${className}" data-action="shareSavedPracticeToBulletin"
+    data-arg="${escapeAttr(savedScript.id)}" title="Share to Bulletin Board" aria-label="Share ${escapeAttr(savedScript.name)} to Bulletin Board">Share</button>`;
+}
+
 function loadSavedScriptsList() {
   const savedScripts = getActiveSavedScripts({ repair: false });
   const deletedScripts = getDeletedSavedScripts({ repair: false });
@@ -972,6 +979,7 @@ function loadSavedScriptsList() {
                         <span>Player login</span>
                       </label>
 	                    <button class="saved-load-btn" data-action="loadScript" data-sid="${savedScript.id}" title="Load this script">Load</button>
+                      ${_renderSavedPracticeShareButton(savedScript, "saved-load-btn")}
 	                    <button class="saved-copy-btn" data-action="duplicateSavedScript" data-sid="${savedScript.id}" title="Create a separate draft copy">Copy</button>
 	                    <button class="saved-rename-btn" data-action="openSavedScriptsArchive" data-sid="${savedScript.id}" title="View version history">🛟</button>
 	                    <button class="saved-rename-btn" data-action="renameSavedScript" data-sid="${savedScript.id}" title="Rename script">✏️</button>

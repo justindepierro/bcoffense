@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { createSessionCookie } from "../functions/_lib/auth.js";
+import { diagramPreviewKey } from "../functions/_lib/diagram-preview.js";
 import { imageVersionedR2Key, sha256Hex } from "../functions/_lib/image-media.js";
 import { onRequestPost as batchManifest } from "../functions/images/batch-manifest.js";
-import { onRequestGet as getDiagramFile, onRequestPut as putDiagramFile } from "../functions/images/file.js";
+import { onRequestGet as getDiagramFile, onRequestPost as saveDiagramPreview, onRequestPut as putDiagramFile } from "../functions/images/file.js";
 import { onRequestGet as getDiagramManifest } from "../functions/images/manifest.js";
 
 const TEAM_ID = "team-a";
@@ -52,11 +53,13 @@ function makeBucket() {
         body: new Response(entry.bytes).body,
         size: entry.bytes.byteLength,
         httpEtag: "\"diagram-test-etag\"",
+        customMetadata: { ...entry.customMetadata },
       };
     },
     async put(key, value, options = {}) {
       const bytes = cloneBytes(value);
       calls.put.push({ key, bytes, options });
+      if (options.onlyIf?.get?.("If-None-Match") === "*" && objects.has(key)) return null;
       objects.set(key, {
         bytes,
         httpMetadata: { ...(options.httpMetadata || {}) },
@@ -67,12 +70,12 @@ function makeBucket() {
   };
 }
 
-async function makeFixture() {
-  const checksum = await sha256Hex(ORIGINAL_BYTES);
+async function makeFixture(original = ORIGINAL_BYTES) {
+  const checksum = await sha256Hex(original);
   const manifest = {
     version: VERSION,
     r2_key: imageVersionedR2Key(TEAM_ID, MEDIA_ID, VERSION),
-    size: ORIGINAL_BYTES.byteLength,
+    size: original.byteLength,
     content_type: "image/png",
     checksum,
     uploaded_at: "2026-08-14T12:00:00.000Z",
@@ -81,6 +84,7 @@ async function makeFixture() {
   let writes = 0;
   const reads = [];
   let failBatchRead = false;
+  let seasonId = null;
   const env = {
     AUTH_SESSION_SECRET: "diagram-cloud-availability-test-secret",
     AUTH_PRIMARY_TEAM_ID: TEAM_ID,
@@ -90,7 +94,7 @@ async function makeFixture() {
           bind(...args) {
             return {
               async first() {
-                if (sql.includes("AS pointer_version")) return { season_id: null, pointer_version: manifest.version };
+                if (sql.includes("AS pointer_version")) return { season_id: seasonId, pointer_version: manifest.version };
                 return { ...manifest };
               },
               async all() {
@@ -132,6 +136,7 @@ async function makeFixture() {
     request,
     reads,
     failBatchReads() { failBatchRead = true; },
+    useSeason(id) { seasonId = id; },
     get writes() { return writes; },
   };
 }
@@ -152,6 +157,108 @@ async function putRequest(fixture, bytes, options = {}) {
 }
 
 console.log("\n▸ Diagram cloud availability and repair");
+
+{
+  const original = new Uint8Array(49152);
+  original.set(ORIGINAL_BYTES);
+  const preview = Buffer.from("UklGRmIAAABXRUJQVlA4IFYAAADwBACdASpgAEAAPm00lkgkIyIhJqgAgA2JaQAAJhEmKtsHeyDVo9V7wYBJMkMtmIAA/v4ukP/Xd//0Q8v/uylThUuGrpoWp/5uOB2t40Kfg+XwAAAAAA==", "base64");
+  const fixture = await makeFixture(original);
+  const { env, manifest } = fixture;
+  const previewFile = `/images/file?sig=${encodeURIComponent(MEDIA_ID)}&expectedVersion=${VERSION}&preview=1`;
+  const get = (path, headers = {}) => getDiagramFile({ env, request: fixture.request(path, { headers }) });
+  const post = (body, headers = {}, path = previewFile) => saveDiagramPreview({ env, request: fixture.request(path, {
+    method: "POST", body, headers: {
+      "Content-Type": "image/webp", "X-BC-Expected-Team": TEAM_ID, "X-BC-Expected-Actor": "admin",
+      "X-BC-Expected-Workspace-Season": "null", "X-BC-Diagram-Checksum": manifest.checksum, ...headers,
+    },
+  }) });
+  await env.CLIPS.put(manifest.r2_key, original);
+  const before = await get(previewFile);
+  assert.equal(before.headers.get("Content-Type"), "image/png", "missing previews fall back to the authorized original");
+  assert.equal((await before.arrayBuffer()).byteLength, original.byteLength);
+
+  assert.equal((await post(preview, { "X-BC-Expected-Actor": "another-coach" })).status, 409);
+  assert.equal((await post(preview, { "X-BC-Expected-Team": "another-team" })).status, 409);
+  assert.equal((await post(preview, { "X-BC-Diagram-Checksum": "0".repeat(64) })).status, 409);
+  assert.equal((await post(preview, { "X-BC-Expected-Workspace-Season": "%22other-season%22" })).status, 409);
+  const wider = Buffer.from(preview);
+  wider.writeUInt16LE(193, 26);
+  assert.equal((await post(wider)).status, 415, "preview decoding is bounded by dimensions as well as encoded bytes");
+  assert.equal((await post(new Uint8Array(32 * 1024 + 1))).status, 413);
+  assert.equal(env.CLIPS.calls.put.length, 1, "a rejected preview never reaches R2");
+
+  fixture.useSeason("fall");
+  assert.equal((await post(preview)).status, 409, "a preseason response cannot seed a derivative after rollover");
+  const fall = { "X-BC-Expected-Workspace-Season": encodeURIComponent(JSON.stringify("fall")) };
+  assert.equal((await post(preview, fall)).status, 204);
+  const target = await diagramPreviewKey(TEAM_ID, MEDIA_ID, manifest);
+  assert.match(target, /^diagram-previews\/thumb192-v1\//, "previews are separate from original and recovery inventory prefixes");
+  assert.equal(env.CLIPS.calls.put.at(-1).key, target);
+  assert.equal(env.CLIPS.calls.put.at(-1).options.onlyIf.get("If-None-Match"), "*");
+  assert.equal((await post(preview, fall)).status, 204, "the same preview can retry without replacing the object");
+  const small = await get(previewFile);
+  assert.equal(small.headers.get("Content-Type"), "image/webp");
+  assert.equal(small.headers.get("X-BC-Media-Version"), VERSION);
+  assert.equal(small.headers.get("X-BC-Diagram-Preview"), "webp192");
+  assert.equal(small.headers.get("Cache-Control"), "private, no-store");
+  assert.deepEqual(Buffer.from(await small.arrayBuffer()), preview);
+  assert.equal((await get(`/images/file?sig=${encodeURIComponent(MEDIA_ID)}&expectedVersion=${VERSION}`)).headers.get("Content-Type"), "image/png");
+  assert.equal(fixture.writes, 0, "a derivative never changes a manifest or publication state");
+
+  let playerCanRead = true;
+  const originalPrepare = env.DB.prepare;
+  env.DB.prepare = (sql) => {
+    if (sql.includes("FROM users")) return { bind: () => ({ first: async () => ({
+      role: "player", status: "active", team_id: TEAM_ID, session_epoch: "",
+    }) }) };
+    if (sql.includes("AS allowed")) return { bind: () => ({ first: async () => ({
+      player_release_revision: "a".repeat(64), actual_parts: 2, min_parts: 2, max_parts: 2, kinds: 2,
+      allowed: Number(playerCanRead),
+    }) }) };
+    return originalPrepare(sql);
+  };
+  const playerCookie = await createSessionCookie({ username: "team-player", role: "player", d1: true, d1_user_id: "player" }, env);
+  const playerHeaders = { Cookie: playerCookie.split(";", 1)[0] };
+  assert.equal((await get(previewFile, playerHeaders)).headers.get("Content-Type"), "image/webp");
+  assert.equal((await post(preview, { ...fall, ...playerHeaders })).status, 403);
+  playerCanRead = false;
+  const readCount = env.CLIPS.calls.get.length;
+  assert.equal((await get(previewFile, playerHeaders)).status, 404, "a previously approved derivative cannot bypass a withdrawn release");
+  assert.equal(env.CLIPS.calls.get.length, readCount, "do not look up R2 before checking the current player release");
+  playerCanRead = true;
+  manifest.version = "replacement";
+  manifest.r2_key = imageVersionedR2Key(TEAM_ID, MEDIA_ID, manifest.version);
+  await env.CLIPS.put(manifest.r2_key, original);
+  assert.equal((await get(previewFile, playerHeaders)).status, 404, "retained previews are hidden once the canonical version changes");
+  assert.equal((await get(previewFile.replace(VERSION, manifest.version), playerHeaders)).headers.get("Content-Type"), "image/png");
+}
+
+{
+  const original = new Uint8Array(49152);
+  original.set(ORIGINAL_BYTES);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR4nGNgAAIeYYn/AAGhATfnOJLSAAAAAElFTkSuQmCC", "base64");
+  const { env, manifest, request } = await makeFixture(original);
+  const path = `/images/file?sig=${encodeURIComponent(MEDIA_ID)}&expectedVersion=${VERSION}&preview=1`;
+  const save = (body, type = "image/png") => saveDiagramPreview({ env, request: request(path, {
+    method: "POST", body, headers: {
+      "Content-Type": type, "X-BC-Expected-Team": TEAM_ID, "X-BC-Expected-Actor": "admin",
+      "X-BC-Expected-Workspace-Season": "null", "X-BC-Diagram-Checksum": manifest.checksum,
+    },
+  }) });
+  const wider = Buffer.from(png);
+  wider.writeUInt32BE(193, 16);
+  const animationControl = Buffer.from("000000086163544c0000000200000001848aa3e6", "hex");
+  assert.equal((await save(wider)).status, 415, "PNG previews are dimension-bounded");
+  assert.equal((await save(png, "image/webp")).status, 415, "declared preview MIME must match the bytes");
+  assert.equal((await save(Buffer.concat([png.subarray(0, 33), animationControl, png.subarray(33)]))).status, 415, "animated PNG cannot be a preview");
+  assert.equal(env.CLIPS.calls.put.length, 0);
+  assert.equal((await save(png)).status, 204);
+  const response = await getDiagramFile({ env, request: request(path) });
+  assert.equal(response.headers.get("Content-Type"), "image/png");
+  assert.equal(response.headers.get("X-BC-Diagram-Preview"), "png192");
+  assert.equal(response.headers.get("X-BC-Media-Version"), VERSION);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), png, "a static PNG preview preserves the image's original transparency");
+}
 
 {
   const fixture = await makeFixture();
@@ -515,6 +622,74 @@ assert.equal(imageRuntime.window.playImages.getCachedRemoteManifestForPlay(faile
   await runtime.window.testImageWrites.flush(() => {});
   assert.equal(uploads[2], "", "durable retry preserves the create-only condition");
   assert.equal(retryResults[0].terminal, true, "a conflicting image stops retries for coach review");
+}
+
+for (const outputType of ["image/webp", "image/png"]) {
+  const bytes = new Uint8Array(16384);
+  bytes.set(ORIGINAL_BYTES);
+  const blob = new Blob([bytes], { type: "image/png" });
+  const checksum = await sha256Hex(bytes);
+  const thumbnail = new Blob([new Uint8Array(256)], { type: outputType });
+  const requests = [];
+  let finishDecode;
+  const decoded = new Promise((resolve) => { finishDecode = resolve; });
+  const originEvidence = { teamId: TEAM_ID, seasonId: "fall" };
+  const runtime = vm.createContext({
+    console, setTimeout, clearTimeout, AbortController, URLSearchParams, crypto, Blob,
+    location: { protocol: "https:" },
+    document: {
+      addEventListener() {},
+      getElementById() { return null; },
+      createElement(tag) {
+        assert.equal(tag, "canvas");
+        return {
+          getContext: () => ({ drawImage() {} }),
+          toBlob(done, type) {
+            assert.equal(type, "image/webp");
+            assert.deepEqual([this.width, this.height], [192, 96]);
+            done(thumbnail);
+          },
+        };
+      },
+    },
+    createImageBitmap: async (sourceBlob) => {
+      assert.equal(sourceBlob, blob, "downsize the exact uploaded Blob, never a newer local file");
+      return decoded;
+    },
+    window: {
+      addEventListener() {},
+      getCurrentAuthUser: () => ({ role: "coach", d1UserId: "coach", teamId: TEAM_ID }),
+      mediaUploadOutbox: {
+        captureOriginEvidence: () => originEvidence,
+        sameOriginEvidence: () => true,
+        beginWorkspaceMediaWrite: async () => ({ teamId: TEAM_ID, check: async () => {}, headers: {
+          "X-BC-Expected-Workspace-Season": encodeURIComponent(JSON.stringify("fall")),
+        } }),
+        checkWorkspaceMediaWriteAfterRequest: async () => {},
+      },
+    },
+    fetch: async (url, options) => {
+      requests.push({ url, options });
+      if (options.method === "PUT") return Response.json({ ok: true, published: true, sig: MEDIA_ID, version: VERSION, checksum, size: blob.size });
+      return new Response(null, { status: 503 });
+    },
+  });
+  vm.runInContext(images.replace("window.playImages = {", "window.testPutDiagram = _putRemoteImage; window.playImages = {"), runtime);
+  const result = await runtime.window.testPutDiagram(MEDIA_ID, blob, { originEvidence });
+  assert.equal(result.ok, true);
+  assert.equal(requests.length, 1, "a slow thumbnail encode cannot delay the canonical upload receipt");
+  assert.equal(requests[0].options.body, blob);
+  finishDecode({ width: 768, height: 384 });
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 2);
+  const derivative = requests[1];
+  assert.equal(derivative.options.method, "POST");
+  assert.equal(derivative.options.body, thumbnail);
+  assert.equal(derivative.options.headers["Content-Type"], outputType, "upload the encoder's actual preview format");
+  assert.equal(derivative.options.headers["X-BC-Diagram-Checksum"], checksum);
+  assert.equal(derivative.options.headers["X-BC-Expected-Actor"], "coach");
+  assert.equal(derivative.options.headers["X-BC-Expected-Workspace-Season"], encodeURIComponent(JSON.stringify("fall")));
+  assert.equal(new URL(derivative.url, "https://bcoffense.test").searchParams.get("expectedVersion"), VERSION);
 }
 
 assert.match(

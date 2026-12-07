@@ -10,6 +10,7 @@ const _streamComposer = {
 const TEAM_STREAM_BODY_LIMIT = 2000;
 const TEAM_STREAM_PLAY_LIMIT = 8;
 const TEAM_STREAM_MENTION_LIMIT = 12;
+const TEAM_STREAM_SHARE_SOURCE_LIMIT = 256;
 
 function _streamComposerOwner() {
   if (typeof canPublishTeamStream !== "function" || !canPublishTeamStream()) return null;
@@ -65,6 +66,7 @@ function _streamComposerElements() {
   return {
     overlay: document.getElementById("teamStreamComposerOverlay"),
     body: document.getElementById("teamStreamComposerBody"),
+    share: document.getElementById("teamStreamComposerShare"),
     text: document.getElementById("teamStreamComposerText"),
     mentions: document.getElementById("teamStreamComposerMentions"),
     search: document.getElementById("teamStreamComposerPlaySearch"),
@@ -77,7 +79,7 @@ function _streamComposerElements() {
   };
 }
 
-function openTeamStreamComposer(argOrElement, triggerElement) {
+function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null) {
   const owner = _streamComposerOwner();
   const els = _streamComposerElements();
   if (!owner || Object.values(els).some((element) => !element)) return false;
@@ -90,6 +92,7 @@ function openTeamStreamComposer(argOrElement, triggerElement) {
     catalog: null, emptyCatalog: null, mentionChoices: [], mentionToken: null, mentionIndex: -1,
     requests: {}, timers: {}, sequence: 0, catalogVersion: 0,
     catalogError: "", status: "", receipt: null, waiting: false, composing: false,
+    share: shareSource ? { source: shareSource, loading: true } : null,
   };
   _streamComposer.view = view;
   els.overlay.hidden = false;
@@ -103,7 +106,7 @@ function openTeamStreamComposer(argOrElement, triggerElement) {
   openLayer(els.overlay, {
     id: els.overlay.id, exclusive: false, safeArea: true,
     scrollElement: els.body,
-    initialFocus: "[data-action=closeTeamStreamComposer]",
+    initialFocus: shareSource ? "#teamStreamComposerShare" : "[data-action=closeTeamStreamComposer]",
     returnFocus: trigger instanceof HTMLElement ? trigger : undefined,
     onEscape: () => {
       if (view.mentionToken) {
@@ -112,7 +115,8 @@ function openTeamStreamComposer(argOrElement, triggerElement) {
       } else closeTeamStreamComposer();
     },
   });
-  void _streamComposerLoadCatalog(view);
+  if (view.share) void _streamComposerLoadShare(view);
+  else void _streamComposerLoadCatalog(view);
   return true;
 }
 
@@ -123,7 +127,7 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   Object.values(view.requests).forEach((request) => request.abort());
   Object.values(view.timers).forEach(clearTimeout);
   view.listeners?.abort();
-  const { overlay, text, search, mentions, selected, catalog, status, receipt } = view.els;
+  const { overlay, text, search, share, mentions, selected, catalog, status, receipt } = view.els;
   closeLayer(overlay.id, { returnFocus });
   overlay.classList.remove("visible");
   overlay.hidden = true;
@@ -132,17 +136,26 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   overlay.removeAttribute("aria-busy");
   text.value = "";
   search.value = "";
-  [mentions, selected, catalog, status, receipt].forEach((element) => element.replaceChildren());
+  share.hidden = true;
+  [share, mentions, selected, catalog, status, receipt].forEach((element) => element.replaceChildren());
 }
 
 function _streamComposerWire(view) {
-  const { text, search, notifyTeam } = view.els;
+  const { text, search, notifyTeam, share } = view.els;
   text.setAttribute("aria-controls", "teamStreamComposerMentions");
   text.setAttribute("aria-autocomplete", "list");
   view.listeners = new AbortController();
   const options = { signal: view.listeners.signal };
   notifyTeam.addEventListener("change", () => {
     if (_streamComposerCanEdit(view)) _streamComposerSave(view, { ...view.record.draft, notifyTeam: notifyTeam.checked });
+  }, options);
+  share.addEventListener("change", (event) => {
+    const input = event.target.closest("[data-stream-share-pick]");
+    const selected = view.share?.selected;
+    if (!input || !selected || !_streamComposerIsOpen(view)) return;
+    if (input.checked) selected.add(input.value);
+    else selected.delete(input.value);
+    _streamComposerSyncSharePicks(view);
   }, options);
   text.addEventListener("compositionstart", () => { view.composing = true; }, options);
   text.addEventListener("compositionend", () => {
@@ -169,7 +182,7 @@ function _streamComposerWire(view) {
 }
 
 function _streamComposerCanEdit(view) {
-  return view && _streamComposerIsOpen(view) && view.key && !view.record.pending && !view.waiting;
+  return view && _streamComposerIsOpen(view) && view.key && !view.share && !view.record.pending && !view.waiting;
 }
 
 function _streamComposerSave(view, draft) {
@@ -317,6 +330,176 @@ function unlinkTeamStreamComposerMention(start) {
   view.els.text.focus({ preventScroll: true });
 }
 
+function _streamComposerAcceptRelease(view, data, sequence) {
+  const revision = data.releaseRevision ?? null;
+  if (sequence < view.catalogVersion && (view.seasonId !== data.seasonId || view.revision !== revision)) return null;
+  const originSeason = window.workspaceScope?.origin?.seasonId;
+  if (originSeason && originSeason !== data.seasonId) throw new Error("Open the current team season to write a Bulletin Board post.");
+
+  view.catalogVersion = Math.max(sequence, view.catalogVersion);
+  const key = _streamComposerKey(view.owner, data.seasonId);
+  const firstCatalog = view.key !== key;
+  const switchedSeason = view.key && firstCatalog;
+  if (firstCatalog) {
+    view.key = key;
+    view.seasonId = data.seasonId;
+    view.record = _streamComposerRead(key);
+    view.els.text.value = view.record.draft.body;
+    if (switchedSeason) {
+      view.receipt = null;
+      view.waiting = false;
+      _streamComposerClearMentions(view);
+      view.status = "Opened the current season. The previous season’s draft is saved separately.";
+    }
+  } else if (view.revision !== revision && !view.record.pending && view.record.draft.plays.length) {
+    view.status = "The published playbook changed. Review your selected plays before posting.";
+  }
+  if (firstCatalog || view.revision !== revision) view.emptyCatalog = null;
+  view.revision = revision;
+  return { firstCatalog };
+}
+
+function _streamComposerResumePending(view) {
+  const intent = view.record.pending;
+  if (!intent?.id) return;
+  if (view.retryId === intent.id) void _streamComposerSend(view, intent, { retry: true });
+  else void _streamComposerResume(view, intent);
+}
+
+function sharePlayToBulletin(playId, trigger) {
+  if (playId) return openTeamStreamComposer("share", trigger, { playIds: [playId] });
+  return false;
+}
+
+function shareSavedPracticeToBulletin(practiceId, trigger) {
+  if (!practiceId) return false;
+  if (trigger?.closest("#pageActionsSheet")) {
+    trigger = getPageActionsLaunchTrigger();
+    closePageActions();
+  }
+  return openTeamStreamComposer("share", trigger, { practiceId });
+}
+
+function _streamComposerShareCandidates(playIds) {
+  const encoder = new TextEncoder();
+  const candidates = [];
+  let bytes = 0;
+  for (const id of playIds) {
+    const nextBytes = bytes + encoder.encode(JSON.stringify(id)).length + 1;
+    // Leave room for the account and team checks in the bounded request.
+    if (candidates.length >= TEAM_STREAM_SHARE_SOURCE_LIMIT || nextBytes > 20 * 1024) break;
+    candidates.push(id);
+    bytes = nextBytes;
+  }
+  return candidates;
+}
+
+async function _streamComposerLoadShare(view) {
+  const share = view.share;
+  if (!share || !_streamComposerIsOpen(view)) return false;
+  const { source } = share;
+  if (source.playIds?.length === 0) {
+    share.loading = false;
+    _streamComposerRenderControls(view);
+    _streamComposerRenderShare(view);
+    return false;
+  }
+  const controller = new AbortController();
+  view.requests.share?.abort();
+  view.requests.share = controller;
+  const sequence = ++view.sequence;
+  const active = () => _streamComposerIsOpen(view) && view.share === share && view.requests.share === controller;
+  share.loading = true;
+  share.error = "";
+  _streamComposerRenderControls(view);
+  _streamComposerRenderShare(view);
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  try {
+    if (navigator.onLine === false) throw new Error("Reconnect to check what players can see.");
+    const selection = source.practiceId ? { practiceId: source.practiceId } : { playIds: source.playIds };
+    const response = await fetch("/api/team-stream", {
+      method: "POST", cache: "no-store", signal: controller.signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "preview-share", expectedActor: view.owner.actor, expectedTeamId: view.owner.teamId, ...selection }),
+    });
+    const data = await response.json().catch(() => null);
+    if (!active()) return false;
+    if (!response.ok || !data?.ok || !Array.isArray(data.plays) ||
+        (data.seasonId !== null && typeof data.seasonId !== "string")) {
+      throw new Error(data?.error || "Couldn’t check the current player release.");
+    }
+    if (!_streamComposerAcceptRelease(view, data, sequence)) return false;
+    if (view.record.pending) {
+      view.share = null;
+      view.status = "Resolve the pending post before sharing another item.";
+      _streamComposerRender(view);
+      _streamComposerResumePending(view);
+      void _streamComposerLoadCatalog(view);
+      return false;
+    }
+    share.result = data;
+    const picked = new Set(view.record.draft.plays.map(({ id }) => id));
+    share.room = TEAM_STREAM_PLAY_LIMIT - picked.size;
+    share.alreadyPicked = picked;
+    share.selected = new Set(data.plays.filter(({ id }) => !picked.has(id)).slice(0, share.room).map(({ id }) => id));
+    share.loading = false;
+    _streamComposerRender(view);
+    return true;
+  } catch (error) {
+    if (active()) {
+      share.error = controller.signal.aborted ? "Checking the player release took too long." : error.message;
+      share.loading = false;
+      _streamComposerRenderControls(view);
+      _streamComposerRenderShare(view);
+    }
+    return false;
+  } finally {
+    clearTimeout(timeout);
+    if (view.requests.share === controller) delete view.requests.share;
+  }
+}
+
+function cancelTeamStreamShare() {
+  const view = _streamComposer.view;
+  if (!view?.share || !_streamComposerIsOpen(view)) return;
+  view.requests.share?.abort();
+  view.share = null;
+  _streamComposerRender(view);
+  if (!view.catalog) void _streamComposerLoadCatalog(view);
+  (view.key ? view.els.text : view.els.overlay.querySelector("[data-action=closeTeamStreamComposer]")).focus({ preventScroll: true });
+}
+
+function retryTeamStreamShare() {
+  const view = _streamComposer.view;
+  if (view?.share) return _streamComposerLoadShare(view);
+  return false;
+}
+
+function addTeamStreamShareToDraft() {
+  const view = _streamComposer.view;
+  const result = view?.share?.result;
+  if (!result || !view.key || view.record.pending || !_streamComposerIsOpen(view)) return false;
+  const { draft } = view.record;
+  let nextDraft;
+  if (result.practice) {
+    const { id, label } = result.practice;
+    const separator = draft.body && !draft.body.endsWith("\n") ? "\n" : "";
+    const start = draft.body.length + separator.length;
+    const body = `${draft.body}${separator}@${label}`;
+    if (draft.mentions.length >= TEAM_STREAM_MENTION_LIMIT || body.length > TEAM_STREAM_BODY_LIMIT ||
+        draft.mentions.some((mention) => mention.kind === "practice" && mention.id === id)) return false;
+    nextDraft = { ...draft, body, mentions: [...draft.mentions, { kind: "practice", id, label, start, end: body.length }] };
+  } else {
+    const plays = result.plays.filter(({ id }) => view.share.selected.has(id));
+    if (!plays.length || draft.plays.length + plays.length > TEAM_STREAM_PLAY_LIMIT) return false;
+    nextDraft = { ...draft, plays: [...draft.plays, ...plays] };
+  }
+  if (!_streamComposerSave(view, nextDraft)) return false;
+  view.els.text.value = nextDraft.body;
+  cancelTeamStreamShare();
+  return true;
+}
+
 async function _streamComposerLoadCatalog(view, token = null) {
   if (!_streamComposerIsOpen(view)) return false;
   const lane = token ? "mention" : "catalog";
@@ -348,41 +531,14 @@ async function _streamComposerLoadCatalog(view, token = null) {
         (data.seasonId !== null && typeof data.seasonId !== "string")) {
       throw new Error(data?.error || "Couldn’t load the published playbook.");
     }
-    const revision = data.releaseRevision ?? null;
-    if (sequence < view.catalogVersion && (view.seasonId !== data.seasonId || view.revision !== revision)) return false;
-    view.catalogVersion = Math.max(sequence, view.catalogVersion);
-    const originSeason = window.workspaceScope?.origin?.seasonId;
-    if (originSeason && originSeason !== data.seasonId) throw new Error("Open the current team season to write a Bulletin Board post.");
-
-    const key = _streamComposerKey(view.owner, data.seasonId);
-    const switchedSeason = view.key && view.key !== key;
-    const firstCatalog = view.key !== key;
-    if (firstCatalog) {
-      view.key = key;
-      view.seasonId = data.seasonId;
-      view.record = _streamComposerRead(key);
-      view.els.text.value = view.record.draft.body;
-      if (switchedSeason) {
-        view.receipt = null;
-        view.waiting = false;
-        _streamComposerClearMentions(view);
-        view.status = "Opened the current season. The previous season’s draft is saved separately.";
-      }
-    } else if (view.revision !== revision && (!view.record.pending && view.record.draft.plays.length)) {
-      view.status = "The published playbook changed. Review your selected plays before posting.";
-    }
-    if (firstCatalog || view.revision !== revision) view.emptyCatalog = null;
-    view.revision = revision;
+    const release = _streamComposerAcceptRelease(view, data, sequence);
+    if (!release) return false;
     if (!query) view.emptyCatalog = data;
     if (token) _streamComposerUseMentionCatalog(view, token, data);
     else view.catalog = data;
-    if (firstCatalog) {
+    if (release.firstCatalog) {
       _streamComposerRender(view);
-      if (view.record.pending?.id) {
-        const intent = view.record.pending;
-        if (view.retryId === intent.id) void _streamComposerSend(view, intent, { retry: true });
-        else void _streamComposerResume(view, intent);
-      }
+      _streamComposerResumePending(view);
     }
     return true;
   } catch (error) {
@@ -417,6 +573,7 @@ function retryTeamStreamComposerCatalog() {
 
 function _streamComposerRender(view) {
   _streamComposerRenderControls(view);
+  _streamComposerRenderShare(view);
   _streamComposerRenderCatalog(view);
   _streamComposerRenderSelected(view);
   _streamComposerRenderMentions(view);
@@ -429,16 +586,86 @@ function _streamComposerRenderControls(view) {
   const draft = view.record.draft;
   const title = view.waiting ? "Posting…" : pending ? "Retry post" : "Post to Bulletin Board";
   text.disabled = !view.key;
-  text.readOnly = Boolean(pending || view.waiting);
+  text.readOnly = Boolean(pending || view.waiting || view.share);
   search.disabled = !view.key || text.readOnly;
   notifyTeam.disabled = search.disabled;
   notifyTeam.checked = draft.notifyTeam === true;
-  publish.disabled = !view.key || view.waiting || (!pending && !draft.body.trim() && !draft.plays.length);
+  publish.disabled = !view.key || Boolean(view.share) || view.waiting || (!pending && !draft.body.trim() && !draft.plays.length);
   if (publish.textContent !== title) publish.textContent = title;
-  const message = view.status || (!view.key ? "Checking the current season…" : "");
+  const message = view.status || (!view.key && !view.share ? "Checking the current season…" : "");
   if (status.textContent !== message) status.textContent = message;
-  if (!view.key && view.catalogLoading) overlay.setAttribute("aria-busy", "true");
+  if (!view.key && (view.catalogLoading || view.share?.loading)) overlay.setAttribute("aria-busy", "true");
   else overlay.removeAttribute("aria-busy");
+}
+
+function _streamComposerSyncSharePicks(view) {
+  const { share, els } = view;
+  if (!share?.result || share.result.practice || !share.result.plays.length) return;
+  const { room, selected, alreadyPicked } = share;
+  els.share.querySelectorAll("[data-stream-share-pick]").forEach((input) => {
+    input.disabled = alreadyPicked.has(input.value) || (!input.checked && selected.size >= room);
+  });
+  const add = els.share.querySelector('[data-action="addTeamStreamShareToDraft"]');
+  if (add) add.disabled = !selected.size;
+  const count = els.share.querySelector("[data-stream-share-count]");
+  if (count) count.textContent = `${selected.size} of ${room} open ${room === 1 ? "spot" : "spots"} selected`;
+}
+
+function _streamComposerRenderShare(view) {
+  const { share, els } = view;
+  els.share.hidden = !share;
+  if (!share) {
+    els.share.replaceChildren();
+    return;
+  }
+  const { result, source } = share;
+  const title = result?.practice?.label || source.label;
+  const practice = Boolean(source.practiceId);
+  const hasPlays = Boolean(result?.plays.length);
+  let preview = "";
+  let action = "";
+  if (share.loading) {
+    preview = '<p role="status">Checking the player release…</p>';
+  } else if (share.error) {
+    preview = `<p role="alert">${escapeHtml(share.error)}</p>`;
+    action = '<button type="button" class="btn btn-primary" data-action="retryTeamStreamShare">Retry preview</button>';
+  } else if (!hasPlays) {
+    const message = practice ? "This practice is missing from the current player release."
+      : "There are no released plays to add from this selection.";
+    preview = `<p role="status">${message}</p>`;
+  } else {
+    const rows = result.plays.map(({ id, label, type }) => {
+      const alreadyPicked = !practice && share.alreadyPicked.has(id);
+      const text = `<span><strong>${escapeHtml(label)}</strong>${type ? `<small>${escapeHtml(type)}</small>` : ""}</span>`;
+      return practice ? `<li>${text}</li>` : `<li><label>
+        <input type="checkbox" value="${escapeAttr(id)}" data-stream-share-pick data-auth-allow-input="true"${share.selected.has(id) ? " checked" : ""}>
+        ${text}${alreadyPicked ? "<small>In draft</small>" : ""}
+      </label></li>`;
+    }).join("");
+    preview = `<ol class="team-stream-share-list">${rows}</ol>`;
+    if (practice) {
+      const draft = view.record.draft;
+      const linked = draft.mentions.some((mention) => mention.kind === "practice" && mention.id === result.practice.id);
+      const bodyLength = draft.body.length + (draft.body && !draft.body.endsWith("\n") ? 1 : 0) + result.practice.label.length + 1;
+      const full = bodyLength > TEAM_STREAM_BODY_LIMIT || draft.mentions.length >= TEAM_STREAM_MENTION_LIMIT;
+      const note = linked ? "This practice is already linked in the draft."
+        : full ? "Make room in the message or remove a link to add this practice."
+          : `The link opens all ${result.practice.playCount} ${result.practice.playCount === 1 ? "play" : "plays"} in Swipe View.`;
+      preview = `<p>${note}</p>${preview}`;
+      action = `<button type="button" class="btn btn-primary" data-action="addTeamStreamShareToDraft"${linked || full ? " disabled" : ""}>Add practice link</button>`;
+    } else {
+      preview = `<p data-stream-share-count role="status"></p>${preview}`;
+      action = '<button type="button" class="btn btn-primary" data-action="addTeamStreamShareToDraft">Add to draft</button>';
+    }
+  }
+  const unavailable = (source.unavailableCount || 0) + (result?.unavailableCount || 0);
+  const warnings = [];
+  if (unavailable) warnings.push(`${unavailable} ${unavailable === 1 ? "play is" : "plays are"} unavailable in the current release.`);
+  if (source.omittedCount) warnings.push(`Showing the first ${source.playIds.length} collection entries. Add other plays using the draft search.`);
+  els.share.innerHTML = `<h3>Review share</h3>${title ? `<p><strong>${escapeHtml(title)}</strong></p>` : ""}
+    ${preview}${warnings.map((warning) => `<p>${escapeHtml(warning)}</p>`).join("")}
+    <div class="team-stream-share-actions"><button type="button" class="btn btn-secondary" data-action="cancelTeamStreamShare">Back to draft</button>${action}</div>`;
+  _streamComposerSyncSharePicks(view);
 }
 
 function _streamComposerDetails(play) {
@@ -447,6 +674,8 @@ function _streamComposerDetails(play) {
 
 function _streamComposerRenderCatalog(view) {
   const region = view.els.catalog;
+  region.hidden = Boolean(view.share);
+  if (view.share) return;
   if (view.catalogError) {
     region.innerHTML = `<p>${escapeHtml(view.catalogError)}</p><button type="button" class="btn btn-sm" data-action="retryTeamStreamComposerCatalog">Retry loading plays</button>`;
     return;
@@ -478,7 +707,7 @@ function _streamComposerRenderSelected(view) {
     region.innerHTML = "<p>Selected plays appear here in study order.</p>";
     return;
   }
-  const locked = Boolean(view.record.pending) || view.waiting;
+  const locked = Boolean(view.record.pending || view.share) || view.waiting;
   region.innerHTML = `<p class="team-stream-composer-selection-count">${plays.length} of ${TEAM_STREAM_PLAY_LIMIT} plays selected</p>
     <ol class="team-stream-composer-play-selected">${plays.map((play, index) => {
       const button = (direction, caption, unavailable) => `<button type="button" class="btn btn-sm" data-action="moveTeamStreamComposerPlay"
@@ -495,7 +724,7 @@ function _streamComposerRenderMentions(view) {
   const choices = view.mentionChoices;
   const active = view.mentionIndex;
   const linked = view.record.draft.mentions;
-  const locked = Boolean(view.record.pending) || view.waiting;
+  const locked = Boolean(view.record.pending || view.share) || view.waiting;
   const status = view.mentionStatus ? `<p role="status">${escapeHtml(view.mentionStatus)}</p>` : "";
   const options = choices.length ? `<ul class="team-stream-composer-mention-options" id="teamStreamComposerMentionOptions" aria-label="Published links">
     ${choices.map((choice, index) => `<li><button type="button" id="teamStreamMentionOption-${index}"
@@ -597,7 +826,7 @@ function retryTeamStreamPost(id, trigger) {
 
 function publishTeamStreamPost() {
   const view = _streamComposer.view;
-  if (!view?.key || !_streamComposerIsOpen(view) || view.waiting) return false;
+  if (!view?.key || !_streamComposerIsOpen(view) || view.waiting || view.share) return false;
   if (view.record.pending) return _streamComposerSend(view, view.record.pending, { retry: true });
   const stored = _streamComposerRead(view.key);
   if (stored.pending) {

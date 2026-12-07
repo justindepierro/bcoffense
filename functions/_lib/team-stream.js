@@ -7,6 +7,15 @@ const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/u;
 const PAGE_SIZE = 20;
 const MAX_ATTACHMENTS = 8;
 const MAX_MENTIONS = 12;
+const CURRENT_PUBLISHER_SQL = `(? IS NULL OR EXISTS (
+  SELECT 1 FROM users u LEFT JOIN staff_access staff ON staff.user_id = u.id AND staff.team_id = u.team_id
+  WHERE u.id = ? AND u.team_id = ? AND u.role = ? AND u.status = 'active'
+    AND (u.role != 'coach' OR EXISTS (
+      SELECT 1 FROM json_each(CASE WHEN json_valid(staff.permissions_json) THEN staff.permissions_json ELSE '[]' END)
+      WHERE value = 'feature:publish_team'
+    ))
+))`;
+const MAX_SHARE_CANDIDATES = 256;
 
 export class TeamStreamError extends Error {
   constructor(message, status = 422, code = "stream_invalid_request") {
@@ -153,6 +162,30 @@ export function searchTeamStreamCatalog(catalog, query) {
   };
 }
 
+export function resolveTeamStreamShare(catalog, { playIds, practiceId }) {
+  if (practiceId !== undefined) {
+    if (playIds !== undefined || !isTeamStreamReference(practiceId)) {
+      throw new TeamStreamError("Choose a saved practice to share.");
+    }
+    const practice = catalog.practices.get(practiceId);
+    if (!practice) return { practice: null, plays: [], unavailableCount: 0 };
+    return {
+      practice: { id: practice.id, label: practice.label, playCount: practice.playCount },
+      plays: practice.plays.map((call) => ({
+        ...playCard(catalog.plays.get(call.mediaId)), label: playLabel(call),
+      })),
+      unavailableCount: 0,
+    };
+  }
+  if (!Array.isArray(playIds) || !playIds.length || playIds.length > MAX_SHARE_CANDIDATES ||
+      !playIds.every(isTeamStreamReference)) {
+    throw new TeamStreamError("Choose plays from the playbook or a saved collection.");
+  }
+  const ids = [...new Set(playIds)];
+  const plays = ids.map((id) => catalog.plays.get(id)).filter(Boolean).map(playCard);
+  return { practice: null, plays, unavailableCount: ids.length - plays.length };
+}
+
 function mentionTarget(catalog, mention) {
   return (mention.kind === "play" ? catalog.plays : catalog.practices).get(mention.id);
 }
@@ -188,6 +221,45 @@ export async function listTeamStreamPosts(db, teamId, seasonId, before) {
   return { posts, nextCursor: last && results.length > PAGE_SIZE ? `${last.created_at}:${last.id}` : null };
 }
 
+export async function readTeamStreamPin(db, teamId, seasonId) {
+  const row = await db.prepare(`SELECT pin.revision AS pin_revision, post.* FROM team_stream_pins pin
+    LEFT JOIN team_stream_posts post ON post.team_id = pin.team_id AND post.id = pin.post_id AND post.season_id IS pin.season_id
+    WHERE pin.team_id = ? AND pin.season_id IS ?`).bind(teamId, seasonId).first();
+  return { pinnedPost: row?.id ? decodePost(row) : null, pinRevision: row?.pin_revision || 0 };
+}
+
+export async function setTeamStreamPin(db, session, scope, postId, { pinned, pinRevision }) {
+  if (!canPublishTeamStream(session)) throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
+  if (typeof pinned !== "boolean" || !Number.isSafeInteger(pinRevision) || pinRevision < 0 || pinRevision >= Number.MAX_SAFE_INTEGER) {
+    throw new TeamStreamError("A valid Bulletin Board pin is required.");
+  }
+  const { teamId } = session;
+  const { seasonId } = scope;
+  const staffUserId = session.d1UserId || null;
+  const target = pinned ? postId : null;
+  // The revision survives clearing the board so a delayed request cannot
+  // replace a newer decision, even after another coach removed the pin.
+  const changed = await db.prepare(`INSERT INTO team_stream_pins (team_id, season_id, post_id, revision)
+    SELECT post.team_id, post.season_id, ?, ?
+    FROM team_stream_posts post LEFT JOIN team_stream_pins current_pin
+      ON current_pin.team_id = post.team_id AND current_pin.season_id IS post.season_id
+    WHERE post.team_id = ? AND post.season_id IS ? AND post.id = ?
+      AND post.season_id IS (SELECT season_id FROM team_seasons WHERE team_id = post.team_id AND archived_at IS NULL)
+      AND COALESCE(current_pin.revision, 0) = ?
+      AND current_pin.post_id IS NOT ? AND (? = 1 OR current_pin.post_id = post.id)
+      AND ${CURRENT_PUBLISHER_SQL}
+    ON CONFLICT(team_id) DO UPDATE SET season_id = excluded.season_id, post_id = excluded.post_id, revision = excluded.revision
+    RETURNING post_id AS pinnedPostId, revision AS pinRevision`)
+    .bind(target, pinRevision + 1, teamId, seasonId, postId, pinRevision, target, Number(pinned), staffUserId, staffUserId, teamId, session.role).first();
+  await assertTeamStreamScope(db, teamId, scope, false);
+  if (changed) return changed;
+
+  const current = await readTeamStreamPin(db, teamId, seasonId);
+  const pinnedPostId = current.pinnedPost?.id || null;
+  if (target === pinnedPostId && (pinned || current.pinRevision > 0)) return { pinnedPostId, pinRevision: current.pinRevision };
+  throw new TeamStreamError("This pin changed. Check the current post and try again.", 409, "stream_pin_changed");
+}
+
 export async function publishTeamStreamPost(env, session, teamId, scope, input) {
   const authorKey = session.d1UserId ? `account:${session.d1UserId}` : `staff:${session.username}`;
   const plays = JSON.stringify(input.playIds);
@@ -221,14 +293,7 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE ? IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
       AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
-      AND (? IS NULL OR EXISTS (
-        SELECT 1 FROM users u LEFT JOIN staff_access staff ON staff.user_id = u.id AND staff.team_id = u.team_id
-        WHERE u.id = ? AND u.team_id = ? AND u.role = ? AND u.status = 'active'
-          AND (u.role != 'coach' OR EXISTS (
-            SELECT 1 FROM json_each(CASE WHEN json_valid(staff.permissions_json) THEN staff.permissions_json ELSE '[]' END)
-            WHERE value = 'feature:publish_team'
-          ))
-      ))
+      AND ${CURRENT_PUBLISHER_SQL}
     ON CONFLICT(team_id, id) DO NOTHING
     RETURNING *`)
     .bind(teamId, seasonId, input.id, authorKey, authorName, input.body, plays, mentions, now, Number(input.notifyTeam), seasonId, teamId,

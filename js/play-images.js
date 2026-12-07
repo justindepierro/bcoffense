@@ -38,6 +38,9 @@
   const EXPORT_CONCURRENCY = 3;
   const IMPORT_CONCURRENCY = 3;
   const MAX_SOURCE_BYTES = 14 * 1024 * 1024;
+  const BOARD_PREVIEW_DIMENSION = 192;
+  const BOARD_PREVIEW_MAX_BYTES = 32 * 1024;
+  let activeBoardPreviews = 0;
   const DIAGRAM_UPLOAD_QUEUE_LIMIT = 100;
   const REMOTE_MEDIA_TIMEOUT_MS = 8000;
   // Diagram files can be several MB on cellular; a longer window avoids
@@ -906,7 +909,42 @@
         error: "Diagram upload did not return a valid cloud receipt.",
       };
     }
+    if (manifest.sig === identityKey && manifest.checksum === idempotencyKey && manifest.size === blob.size) {
+      // The receipt proves which exact Blob became canonical. Generation and
+      // delivery are optional and never hold the original upload open.
+      void _uploadBoardPreview(identityKey, blob, manifest, guard).catch(() => {});
+    }
     return { ok: true, status: response.status, manifest };
+  }
+
+  async function _uploadBoardPreview(identityKey, blob, manifest, guard) {
+    if (!manifest.checksum || blob.size < 8192 || activeBoardPreviews >= 3) return;
+    const user = window.getCurrentAuthUser?.();
+    const actor = guard.headers["X-BC-Expected-Actor"] || user?.d1UserId || user?.username;
+    if (!actor) return;
+    activeBoardPreviews += 1;
+    try {
+      const preview = await _encodeDiagram(blob, BOARD_PREVIEW_DIMENSION, "image/webp", 0.8);
+      if (!["image/webp", "image/png"].includes(preview.type) || !preview.size || preview.size > BOARD_PREVIEW_MAX_BYTES || preview.size >= blob.size) return;
+      await guard.check();
+      const query = new URLSearchParams({ sig: identityKey, expectedVersion: manifest.version, preview: "1" });
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), REMOTE_MEDIA_TIMEOUT_MS);
+      try {
+        await fetch(`/images/file?${query}`, {
+          method: "POST", credentials: "same-origin", signal: controller.signal, body: preview,
+          headers: {
+            "Content-Type": preview.type, "X-BC-Auth-Mode": "json", "X-BC-Expected-Team": guard.teamId,
+            "X-BC-Expected-Actor": actor, "X-BC-Diagram-Checksum": manifest.checksum,
+            "X-BC-Expected-Workspace-Season": guard.headers["X-BC-Expected-Workspace-Season"] || "null",
+          },
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
+    } finally {
+      activeBoardPreviews -= 1;
+    }
   }
 
   async function _blobChecksum(blob) {
@@ -2787,54 +2825,39 @@
     }
     const maxDim = Math.max(400, Math.min(3200, opts.maxDim || 2400));
     const quality = Math.min(0.96, Math.max(0.7, opts.quality || 0.9));
+    const mime = opts.mime || (file.type === "image/png" && file.size <= 4 * 1024 * 1024 ? "image/png" : "image/webp");
+    return _measure("playImages.compress", () => _encodeDiagram(file, maxDim, mime, quality), { sourceBytes: file.size || 0 });
+  }
 
-    return _measure("playImages.compress", async () => {
-      const bitmap = await _decodeImage(file);
-      const w0 = bitmap.width || bitmap.naturalWidth || 0;
-      const h0 = bitmap.height || bitmap.naturalHeight || 0;
-      if (!w0 || !h0) {
-        if (typeof bitmap.close === "function") bitmap.close();
-        throw new Error("Image dimensions could not be read");
-      }
-      const scale = Math.min(1, maxDim / Math.max(w0, h0));
-      const w = Math.max(1, Math.round(w0 * scale));
-      const h = Math.max(1, Math.round(h0 * scale));
-      const mime =
-        opts.mime ||
-        (file.type === "image/png" && file.size <= 4 * 1024 * 1024
-          ? "image/png"
-          : "image/webp");
-
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
+  async function _encodeDiagram(file, maxDim, mime, quality) {
+    const canvas = document.createElement("canvas");
+    const bitmap = await _decodeImage(file);
+    try {
+      const width = bitmap.width || bitmap.naturalWidth || 0;
+      const height = bitmap.height || bitmap.naturalHeight || 0;
+      if (!width || !height) throw new Error("Image dimensions could not be read");
+      const scale = Math.min(1, maxDim / Math.max(width, height));
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
       const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        if (typeof bitmap.close === "function") bitmap.close();
-        throw new Error("Image canvas could not be created");
-      }
-      try {
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(bitmap, 0, 0, w, h);
-      } finally {
-        if (typeof bitmap.close === "function") bitmap.close();
-      }
-
-      const blob = await new Promise((resolve, reject) => {
-        canvas.toBlob(
-          (encoded) => (encoded ? resolve(encoded) : reject(new Error("Image encode failed"))),
-          mime,
-          quality,
-        );
-      });
-      blob.originalSize = file.size || 0;
-      blob.originalName = file.name || "";
-      blob.outputWidth = w;
-      blob.outputHeight = h;
-      blob.outputMime = blob.type || mime;
-      return blob;
-    }, { sourceBytes: file.size || 0 });
+      if (!ctx) throw new Error("Image canvas could not be created");
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    } finally {
+      if (typeof bitmap.close === "function") bitmap.close();
+    }
+    const blob = await new Promise((resolve, reject) => canvas.toBlob(
+      (encoded) => (encoded ? resolve(encoded) : reject(new Error("Image encode failed"))),
+      mime,
+      quality,
+    ));
+    blob.originalSize = file.size || 0;
+    blob.originalName = file.name || "";
+    blob.outputWidth = canvas.width;
+    blob.outputHeight = canvas.height;
+    blob.outputMime = blob.type || mime;
+    return blob;
   }
 
   // Downscale a stored master diagram to a player-friendly size before cloud

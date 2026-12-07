@@ -610,6 +610,7 @@ function openScriptLoadView() {
 
   const scripts =
     typeof getSavedScripts === "function" ? getSavedScripts({ repair: false }) : [];
+  const canShare = typeof canPublishTeamStream === "function" && canPublishTeamStream();
 
   let html =
     '<div class="page-actions-load-view"><button type="button" class="page-actions-back" data-action="pageActionsBack">← Back</button>';
@@ -641,10 +642,16 @@ function openScriptLoadView() {
       }
       if (stats.playCount != null) metaParts.push(`${stats.playCount} plays`);
       if (stats.periodCount) metaParts.push(`${stats.periodCount} periods`);
-      html += `<button type="button" class="page-actions-list__item" data-action="loadScriptFromActions" data-arg="${escapeHtml(String(savedScript.id))}">
-        <span class="page-actions-list__title">${escapeHtml(savedScript.name || "Untitled")}</span>
+      const scriptId = escapeAttr(String(savedScript.id));
+      const scriptName = savedScript.name || "Untitled";
+      const load = `<button type="button" class="page-actions-list__item" data-action="loadScriptFromActions" data-arg="${scriptId}">
+        <span class="page-actions-list__title">${escapeHtml(scriptName)}</span>
         <span class="page-actions-list__meta">${metaParts.join(" • ")}</span>
       </button>`;
+      html += canShare && savedScript.id != null && !savedScript.deletedAt
+        ? `<div class="page-actions-script-row">${load}<button type="button" class="btn btn-secondary btn-sm"
+          data-action="shareSavedPracticeToBulletin" data-arg="${scriptId}" aria-label="Share ${escapeAttr(scriptName)} to Bulletin Board">Share</button></div>`
+        : load;
     });
     html += "</div>";
   }

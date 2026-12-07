@@ -54,15 +54,51 @@ async function _teamStreamFeedbackWrite(state, seasonId, input) {
 }
 
 function _teamStreamSetFeedback(state, postId, feedback) {
-  const post = state.posts.get(postId);
+  const post = _teamStreamPost(state, postId);
   if (!post || !feedback) return;
-  state.posts.set(postId, { ...post, feedback });
+  const updated = { ...post, feedback };
+  if (state.posts.has(postId)) state.posts.set(postId, updated);
+  if (state.pinPost?.id === postId) state.pinPost = updated;
   state.writes.set(postId, ++state.version);
+}
+
+async function toggleTeamStreamPin(postId) {
+  const state = _teamStreamState();
+  if (!state || !_teamStreamCanPin(state) || state.pinRequest || !_teamStreamBoardVisible()) return false;
+  const post = _teamStreamPost(state, postId);
+  if (!post || post.pending) return false;
+  if (navigator.onLine === false) {
+    showToast("Reconnect to update the pinned post.", { type: "info" });
+    return false;
+  }
+  const seasonId = state.seasonId;
+  const pinned = state.pinnedPostId !== postId;
+  const request = { postId };
+  state.pinRequest = request;
+  const active = () => _teamStreamIsCurrent(state) && seasonId === state.seasonId && state.pinRequest === request;
+  _teamStreamRender(state);
+  try {
+    const data = await _teamStreamFeedbackWrite(state, seasonId, { action: "pin", postId, pinned, pinRevision: state.pinRevision });
+    if (!active()) return false;
+    _teamStreamAcceptPin(state, data);
+    return true;
+  } catch (error) {
+    if (active()) {
+      showToast(error.status ? error.message : "Couldn’t confirm the pinned post. Try again.", { type: "warning" });
+      refreshTeamStream();
+    }
+    return false;
+  } finally {
+    if (active()) {
+      state.pinRequest = null;
+      _teamStreamRender(state);
+    }
+  }
 }
 
 function toggleTeamStreamLike(postId) {
   const state = _teamStreamState();
-  const post = state?.posts.get(postId);
+  const post = state && _teamStreamPost(state, postId);
   if (!post || post.pending || !state.seasonVerified) return;
   if (navigator.onLine === false) {
     showToast("Reconnect to like this post.", { type: "info" });

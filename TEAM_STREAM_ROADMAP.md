@@ -1,6 +1,6 @@
 # Bulletin Board roadmap
 
-Bulletin Board is the dedicated tab for the live team feed. Player Home previews the latest post and keeps practice and homework within easy reach. Coach Home puts a path to the board alongside current prep, publishing, and unanswered questions.
+Bulletin Board is the dedicated tab for the live team feed. Player Home brings practice and homework together above the pinned or latest post. Coach Home puts current prep, practice publishing, and Player Inbox above the same team preview.
 
 ## The daily workflow
 
@@ -29,10 +29,10 @@ Bulletin Board is the dedicated tab for the live team feed. Player Home previews
 
 ## Milestone 3 — Daily Home and rollout
 
-- [ ] Add **Share to Bulletin Board** from Playbook, then preview the resolved released plays before sharing a saved collection or practice.
-- [ ] Let staff pin one current team post. Keep today’s practice and homework compact on Player Home, and keep publishing, unanswered questions, and current prep prominent on Coach Home.
-- [ ] Add smaller versioned previews if measured diagram transfer makes feed cards slow on mobile. Keep the feed responsive during refresh, presentation, and reconnect.
-- [ ] Pilot with one team. Check player, coach, and admin behavior on iPhone WebKit, narrow Chromium, and iPad. Include cold opens, account switches, a season rollover, and a withdrawn play.
+- [x] Add **Share to Bulletin Board** from Playbook and saved collections and practices. Preview what players can open before adding it to the private draft. Preserve collection order and link full practices in published order.
+- [x] Let staff pin one current team post. Keep today’s practice and homework compact on Player Home, and keep publishing, unanswered questions, and current prep prominent on Coach Home.
+- [x] Serve smaller, versioned thumbnails when a matching diagram preview is available. A simulated 320-pixel phone requested about 464 KiB for five full PNG diagrams and about 17 KiB for their 192-pixel WebP previews. Eligible uploads create a small WebP or PNG from the approved diagram bytes. Earlier uploads can still display the approved original.
+- [x] Prepare the rollout for the one active player team. Test player, coach, and admin behavior on iPhone WebKit, narrow Chromium, and iPad with isolated accounts. Verify cold opens, account changes, season rollover, and withdrawn plays.
 
 ## Data and delivery rules
 

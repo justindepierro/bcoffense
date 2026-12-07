@@ -1323,18 +1323,18 @@ function isPlayerDashboardRole() {
   return currentUser?.role === "player";
 }
 
-function getPlayerDashboardFeaturedScript(publishedScripts = []) {
+function _dashLocalDay(now = new Date()) {
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function getPlayerDashboardFeaturedScript(publishedScripts = [], todayValue = _dashLocalDay()) {
   const scripts = Array.isArray(publishedScripts) ? publishedScripts : [];
   if (scripts.length === 0) return null;
-  const todayValue = new Date().toISOString().slice(0, 10);
   const currentName = document.getElementById("scriptName")?.value || "";
   const currentDate = document.getElementById("scriptDate")?.value || "";
-  return scripts.find(
-    (savedScript) =>
-      savedScript.date === todayValue ||
-      (savedScript.name === currentName &&
-        (savedScript.date || "") === currentDate),
-  ) || scripts[0];
+  return scripts.find((savedScript) => savedScript.date === todayValue) ||
+    scripts.find((savedScript) => savedScript.name === currentName && (savedScript.date || "") === currentDate) ||
+    scripts[0];
 }
 
 function getPlayerDashboardLoadedScriptSummary() {
@@ -1467,7 +1467,6 @@ function _dashBuildPlayerHomeFocus(savedScript, stats) {
     : { diagramCount: 0, ruleCount: 0, noteCount: 0 };
   const positionRuleCount = playsForDay.filter((play) => String(play?.[position.key] || "").trim()).length;
   const playCount = Number(stats?.playCount || playsForDay.length || 0);
-  const periodCount = Number(stats?.periodCount || 0);
   const totalReps = Number(stats?.totalReps || 0);
   const scriptLabel = playCount
     ? `${_dashPlural(playCount, "call")} / ${_dashPlural(totalReps, "rep")}`
@@ -1475,9 +1474,6 @@ function _dashBuildPlayerHomeFocus(savedScript, stats) {
   const positionLabel = playCount
     ? `${positionRuleCount}/${playCount} ${position.label} rules`
     : `${position.label} rules`;
-  const periodLabel = periodCount
-    ? _dashPlural(periodCount, "period")
-    : "No periods";
   const diagramLabel = playCount
     ? `${studyStats.diagramCount}/${playCount} diagrams`
     : "No diagrams";
@@ -1485,23 +1481,50 @@ function _dashBuildPlayerHomeFocus(savedScript, stats) {
     ? _dashPlural(studyStats.noteCount, "coach note")
     : "No coach notes";
   return {
-    position,
     scriptLabel,
     positionLabel,
-    periodLabel,
     diagramLabel,
     noteLabel,
-    heroLine: playCount
-      ? `${scriptLabel} with ${positionLabel}.`
-      : "Practice details will appear here when your coach publishes.",
-    studyItems: [
-      { label: "Calls", value: scriptLabel },
-      { label: position.label, value: positionLabel },
-      { label: "Periods", value: periodLabel },
-      { label: "Diagrams", value: diagramLabel },
-      { label: "Notes", value: noteLabel },
-    ],
   };
+}
+
+const _dashHomeMarkup = new WeakMap();
+let _dashPlayerHeroObserver = null;
+
+window.addEventListener("bc-auth-context-changed", () => {
+  _dashPlayerHeroObserver?.disconnect();
+  _dashPlayerHeroObserver = null;
+  for (const id of ["playerDashboardIntro", "playerDashboardStudy"]) {
+    const slot = document.getElementById(id);
+    if (!slot) continue;
+    _dashHomeMarkup.delete(slot);
+    slot.replaceChildren();
+  }
+  for (const id of ["playerDashboardHome", "coachDailyHome"]) {
+    const home = document.getElementById(id);
+    if (home) home.hidden = true;
+  }
+});
+
+function _dashSetPlayerHomeSlot(slot, markup) {
+  if (_dashHomeMarkup.get(slot) === markup && slot.childElementCount) return false;
+  const open = new Set([...slot.querySelectorAll("details[open]")].map((detail) => detail.dataset.homeDetails));
+  const active = slot.contains(document.activeElement) ? document.activeElement : null;
+  const activeDetails = active?.closest("details")?.dataset.homeDetails;
+  const activeTask = active?.closest("[data-daily-task]")?.dataset.dailyTask;
+  _dashHomeMarkup.set(slot, markup);
+  slot.innerHTML = markup;
+  for (const detail of slot.querySelectorAll("details[data-home-details]")) {
+    detail.open = open.has(detail.dataset.homeDetails);
+  }
+  if (active) {
+    const next = [...slot.querySelectorAll("summary, [data-action]")].find((element) =>
+      element.tagName === active.tagName && element.dataset.action === active.dataset.action &&
+      element.dataset.arg === active.dataset.arg && element.closest("details")?.dataset.homeDetails === activeDetails &&
+      element.closest("[data-daily-task]")?.dataset.dailyTask === activeTask && element.getClientRects().length);
+    next?.focus({ preventScroll: true });
+  }
+  return true;
 }
 
 function renderPlayerDashboardHome() {
@@ -1515,24 +1538,27 @@ function renderPlayerDashboardHome() {
     study.replaceChildren();
     return;
   }
+  const coachHome = document.getElementById("coachDailyHome");
+  if (coachHome) coachHome.hidden = true;
   const stream = document.getElementById("teamStreamHome");
   if (stream && stream.parentElement !== section) intro.after(stream);
   if (typeof initTeamStreamHome === "function") initTeamStreamHome();
 
   const publishedScripts =
     typeof getPlayerPublishedScripts === "function" ? getPlayerPublishedScripts() : [];
-  const featuredScript = getPlayerDashboardFeaturedScript(publishedScripts);
+  const now = new Date();
+  const todayValue = _dashLocalDay(now);
+  const featuredScript = getPlayerDashboardFeaturedScript(publishedScripts, todayValue);
   const featuredStats =
     featuredScript && typeof getSavedScriptStats === "function"
       ? getSavedScriptStats(featuredScript)
       : null;
   const loadedScript = getPlayerDashboardLoadedScriptSummary();
-  const todayValue = new Date().toISOString().slice(0, 10);
   const todayLabel = new Intl.DateTimeFormat("en-US", {
     weekday: "long",
     month: "short",
     day: "numeric",
-  }).format(new Date());
+  }).format(now);
   const teamName =
     (storageManager.get(STORAGE_KEYS.TEAM_NAME, "") || "").trim() ||
     "Player Portal";
@@ -1561,7 +1587,7 @@ function renderPlayerDashboardHome() {
     _readyData.version === getPlayerPracticeReviewVersion(featuredScript);
 
   // Item 21: time-of-day greeting
-  const _hour = new Date().getHours();
+  const _hour = now.getHours();
   const playerName = _dashGetCurrentPlayerName();
   const greetingBase =
     _hour < 12 ? "Good morning" : _hour < 17 ? "Good afternoon" : "Good evening";
@@ -1571,9 +1597,6 @@ function renderPlayerDashboardHome() {
   const focusStats = featuredStats || loadedScript?.stats || null;
   const focus = _dashBuildPlayerHomeFocus(focusSource, focusStats);
 
-  // Player Home is the daily launch point, not another navigation menu. Pick
-  // one useful next step from the work already delivered to this player, then
-  // leave the rest of the study tools as secondary choices below it.
   const homeworkState = typeof getPlayerQuizHomeworkState === "function" ? getPlayerQuizHomeworkState() : {};
   const pendingAssignments = (homeworkState.assignments || []).filter((assignment) =>
     !assignment.recipient?.completedAt && !assignment.recipient?.practiceRecordedAt);
@@ -1584,13 +1607,6 @@ function renderPlayerDashboardHome() {
   const offline = navigator.onLine === false;
   const updatesChecked = !offline && updatesState.verified && !updatesState.error;
   const homeworkChecked = !offline && homeworkState.loaded && !homeworkState.error;
-
-  // Contextual hero description
-  const heroDesc = featuredScript
-    ? featuredScript.date === todayValue
-      ? `${todayLabel} \u2022 Today's practice is ready: ${focus.heroLine}`
-      : `${todayLabel} \u2022 Most recent practice: ${focus.heroLine}`
-    : `${todayLabel} \u2022 No practice published yet. Check back with your coach.`;
 
   // Item 30: relative time helper for script card timestamps
   const _getTimeAgo = (isoStr) => {
@@ -1608,7 +1624,7 @@ function renderPlayerDashboardHome() {
   const featuredScriptId = featuredScript ? escapeHtml(String(featuredScript.id)) : "";
   const practiceAction = featuredScript
     ? `data-action="loadPublishedPlayerScript" data-arg="${featuredScriptId}"`
-    : 'data-action="refreshPlayerTeamApp"';
+    : loadedScript ? 'data-action="showTab" data-arg="script"' : 'data-action="refreshPlayerTeamApp"';
   const swipeAction = loadedScript
     ? 'data-action="openPlayerCurrentScriptPresentation"'
     : featuredScript
@@ -1619,115 +1635,51 @@ function renderPlayerDashboardHome() {
   const questionsAction = 'data-action="openPlayerPortal"';
   const statusTitle =
     featuredScript?.name || loadedScript?.name || "No practice published yet";
-  const statusCopy = featuredStats
-    ? `${focus.scriptLabel} • ${focus.positionLabel} • ${focus.periodLabel}`
-    : loadedScript?.stats
-      ? `${focus.scriptLabel} already loaded`
-      : "Practice will appear here when your coach publishes it.";
+  const practiceLabel = featuredScript?.date === todayValue ? "Today’s practice"
+    : featuredScript ? "Recent practice" : loadedScript ? "Loaded practice" : "Practice";
   const notificationStatus = getPlayerHomeNotificationStatus();
   const practiceStatus = getPlayerHomePracticeStatus(featuredScript, loadedScript, todayValue);
-  const practiceStateMarkup = practiceStatus.tone === "offline" || (!featuredScript && !loadedScript)
+  const refreshMarkup = _dashRenderPlayerRefreshAction(featuredScript, loadedScript);
+  const practiceStateMarkup = !refreshMarkup && (practiceStatus.tone === "offline" || (!featuredScript && !loadedScript))
     ? `<section class="player-home-state player-home-state--${escapeHtml(practiceStatus.tone)}" role="status" aria-live="polite">
         <strong>${escapeHtml(practiceStatus.title)}</strong>
         <span>${escapeHtml(practiceStatus.body)}</span>
       </section>`
     : "";
-  // The compact delivery card below owns normal ready/checking/offline state.
-  // Do not stack the old multi-step loader above it during routine refreshes.
-  const freshnessMarkup = "";
-  const refreshMarkup = _dashRenderPlayerRefreshAction(featuredScript, loadedScript);
-  const homeworkMarkup = typeof renderPlayerQuizHomeworkDashboard === "function"
-    ? renderPlayerQuizHomeworkDashboard()
-    : "";
+  const homeworkMarkup = (homeworkState.assignments || []).length > (pendingHomework ? 1 : 0) &&
+    typeof renderPlayerQuizHomeworkDashboard === "function" ? renderPlayerQuizHomeworkDashboard() : "";
   const homeworkStatus = pendingHomework
     ? (typeof _quizAssignmentPlayerStatus === "function"
       ? _quizAssignmentPlayerStatus(pendingHomework)
       : { label: "Ready to start", tone: "new" })
     : null;
-  const homeworkTitle = pendingHomework?.title || "Homework quiz";
   const homeworkAction = pendingHomework
     ? `data-action="openPlayerQuizAssignmentDetails" data-arg="${escapeAttr(String(pendingHomework.id))}"`
     : 'data-action="openPlayerQuizHub"';
-  const nextStep = (() => {
-    if (pendingHomework && homeworkChecked && pendingHomework.verificationMode === "verified") {
-      return {
-        eyebrow: "Next up",
-        title: homeworkTitle,
-        body: [homeworkStatus?.label, typeof _quizAssignmentDueLabel === "function" && pendingHomework.dueAt
-          ? _quizAssignmentDueLabel(pendingHomework.dueAt) : ""].filter(Boolean).join(" · "),
-        action: "View homework",
-        attrs: homeworkAction,
-        tone: "homework",
-      };
-    }
-    if (unreadUpdates && updatesChecked) {
-      return {
-        eyebrow: "Next up",
-        title: `${unreadUpdates} coach update${unreadUpdates === 1 ? "" : "s"} to read`,
-        body: "See new coach messages, quiz work, or practice changes.",
-        action: "Read updates",
-        attrs: 'data-action="openNotifDrawer"',
-        tone: "updates",
-      };
-    }
-    if (featuredScript || loadedScript) {
-      return {
-        eyebrow: "Next up",
-        title: featuredScript?.name || loadedScript?.name || "Open your practice",
-        body: featuredScript
-          ? `${focus.scriptLabel} is ready. Start with the calls, then use Swipe View for your rules.`
-          : "Your loaded practice is ready to review.",
-        action: "Open practice",
-        attrs: practiceAction,
-        tone: "practice",
-      };
-    }
-    if (pendingHomework && homeworkChecked) {
-      return {
-        eyebrow: "Next up",
-        title: homeworkTitle,
-        body: homeworkStatus?.label || "Ready to start",
-        action: "View homework",
-        attrs: homeworkAction,
-        tone: "homework",
-      };
-    }
-    return {
-      eyebrow: "Next up",
-      title: "Get ahead on the playbook",
-      body: "Review calls before the next install.",
-      action: "Open playbook",
-      attrs: playbookAction,
-      tone: "study",
-    };
-  })();
-  const commandCenterMarkup = `<section class="player-home-command" aria-label="Today’s command center">
-    <article class="player-home-command__next player-home-command__next--${escapeAttr(nextStep.tone)}">
-      <div>
-        <span class="player-home-card__eyebrow">${escapeHtml(nextStep.eyebrow)}</span>
-        <h3>${escapeHtml(nextStep.title)}</h3>
-        <p>${escapeHtml(nextStep.body)}</p>
+  const homeworkTitle = pendingHomework?.title || (offline || homeworkState.error ? "Homework check unavailable"
+    : homeworkChecked ? "No homework due" : "Checking homework…");
+  const homeworkMeta = pendingHomework ? [homeworkStatus?.label,
+    typeof _quizAssignmentDueLabel === "function" && pendingHomework.dueAt ? _quizAssignmentDueLabel(pendingHomework.dueAt) : "",
+    pendingAssignments.length > 1 ? `${pendingAssignments.length - 1} more` : "",
+    !homeworkChecked && (offline || homeworkState.error) ? "Last checked" : "",
+  ].filter(Boolean).join(" · ") : "";
+  const commandCenterMarkup = `<section class="player-home-today-card" aria-labelledby="playerDailyWorkTitle">
+    <h3 id="playerDailyWorkTitle">Today's work</h3>
+    <div class="player-home-command">
+      <div class="player-home-day-task" data-daily-task="practice">
+        <div><span class="player-home-day-task__label">${practiceLabel}</span>
+          <strong>${escapeHtml(statusTitle)}</strong>
+          ${focusStats ? `<div class="player-home-today-metrics">${escapeHtml(`${focus.scriptLabel} · ${focus.positionLabel}`)}</div>` : ""}
+        </div>
+        <button type="button" class="btn ${featuredScript || loadedScript ? "btn-primary" : "btn-secondary"} btn-sm" ${practiceAction}>${featuredScript || loadedScript ? "Open practice" : "Check practice"}</button>
       </div>
-      <button type="button" class="player-home-command__cta" ${nextStep.attrs}>
-        <span>${escapeHtml(nextStep.action)}</span><span aria-hidden="true">→</span>
-      </button>
-    </article>
-    <div class="player-home-command__status" aria-label="Today’s status">
-      <button type="button" class="player-home-command__status-item" ${practiceAction}>
-        <span>Practice</span>
-        <strong>${featuredScript || loadedScript ? "Ready" : "Waiting"}</strong>
-      </button>
-      <button type="button" class="player-home-command__status-item" ${homeworkAction}>
-        <span>Homework</span>
-        <strong>${escapeHtml(offline || homeworkState.error ? "Check unavailable"
-          : homeworkState.loading || !homeworkChecked ? "Check homework"
-            : pendingHomework ? (homeworkStatus?.tone === "late" ? "Past due" : "To do") : "Clear")}</strong>
-      </button>
-      <button type="button" class="player-home-command__status-item" data-action="openNotifDrawer">
-        <span>Updates</span>
-        <strong>${escapeHtml(offline || updatesState.error ? "Check unavailable"
-          : !updatesChecked ? "Check updates" : unreadUpdates ? `${unreadUpdates} unread` : "Caught up")}</strong>
-      </button>
+      <div class="player-home-day-task" data-daily-task="homework">
+        <div><span class="player-home-day-task__label">Homework</span>
+          <strong>${escapeHtml(homeworkTitle)}</strong>
+          ${homeworkMeta ? `<small>${escapeHtml(homeworkMeta)}</small>` : ""}
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" ${homeworkAction}>${pendingHomework ? "View homework" : "Quiz Center"}</button>
+      </div>
     </div>
   </section>`;
   const recentScriptsMarkup = publishedScripts.length
@@ -1763,40 +1715,28 @@ function renderPlayerDashboardHome() {
       </div>`;
 
   section.hidden = false;
-  intro.innerHTML = `
+  const updatedIntro = _dashSetPlayerHomeSlot(intro, `
     ${motdMarkup}
-    ${featuredScript ? `<div class="player-sticky-bar" id="playerStickyBar" aria-hidden="true">
+    ${featuredScript ? `<div class="player-sticky-bar" id="playerStickyBar" aria-hidden="true" inert>
       <span class="player-sticky-bar__title">${escapeHtml(featuredScript.name)}</span>
       <button type="button" class="btn btn-sm btn-primary player-sticky-bar__cta" ${practiceAction}>Open</button>
     </div>` : ""}
-    <section class="player-home-hero player-home-hero--pro">
+    <section class="player-home-hero">
       <div class="player-home-hero__copy">
         ${logoMarkup}
         <span class="player-home-eyebrow">${escapeHtml(greeting)}</span>
         <h2>${escapeHtml(displayName)}</h2>
-        <p>${escapeHtml(heroDesc)}</p>
+        <time datetime="${todayValue}">${escapeHtml(todayLabel)}</time>
+        ${unreadUpdates && updatesChecked ? `<button type="button" class="btn btn-ghost btn-sm player-home-updates" data-action="openNotifDrawer">${unreadUpdates} unread ${unreadUpdates === 1 ? "update" : "updates"}</button>` : ""}
       </div>
-      <div class="player-home-today-card" aria-label="Today status">
-        <span>Today's work</span>
-        <strong>${escapeHtml(statusTitle)}</strong>
-        <p>${escapeHtml(statusCopy)}</p>
-        ${focus.studyItems.length ? `<div class="player-home-today-metrics">
-          ${focus.studyItems.slice(0, 3).map((item) => `
-            <span><b>${escapeHtml(item.label)}</b>${escapeHtml(item.value)}</span>
-          `).join("")}
-        </div>` : ""}
-      </div>
+      ${commandCenterMarkup}
     </section>
+  `);
+  _dashSetPlayerHomeSlot(study, `
     ${practiceStateMarkup}
-    ${freshnessMarkup}
     ${refreshMarkup}
-    ${commandCenterMarkup}
-  `;
-  study.innerHTML = `
-    ${homeworkMarkup}
     <div class="player-home-section-heading">
       <span>Study tools</span>
-      <small>Choose how you want to prepare</small>
     </div>
     <section class="player-home-quick-actions" aria-label="Player study tools">
       <button type="button" class="player-home-quick-action player-home-quick-action--film" ${swipeAction}>
@@ -1820,6 +1760,7 @@ function renderPlayerDashboardHome() {
         <small>Search, filter, and study</small>
       </button>
     </section>
+    ${homeworkMarkup ? `<details class="player-home-details" data-home-details="homework"><summary><strong>More homework</strong></summary>${homeworkMarkup}</details>` : ""}
     ${featuredScript ? `<div class="player-ready-section">
       ${_isReady
         ? `<div class="player-ready-confirmed" role="status">
@@ -1835,7 +1776,7 @@ function renderPlayerDashboardHome() {
             <small>Saved on this device</small>
           </button>`}
     </div>` : ""}
-    <details class="player-home-details">
+    <details class="player-home-details" data-home-details="practice">
       <summary>
         <span>
           <strong>Practice details</strong>
@@ -1879,7 +1820,7 @@ function renderPlayerDashboardHome() {
         </button>
       </div>
     </details>
-    <details class="player-home-details player-home-details--library">
+    <details class="player-home-details player-home-details--library" data-home-details="library">
       <summary>
         <span>
           <strong>Practice library</strong>
@@ -1951,20 +1892,22 @@ function renderPlayerDashboardHome() {
         </span>
       </button>
     </div>
-  `;
+  `);
 
   // Item 37: sticky "Today's Practice" banner — observe hero visibility
-  const _hero = section.querySelector(".player-home-hero");
-  const _stickyBar = document.getElementById("playerStickyBar");
-  if (_hero && _stickyBar) {
-    const _heroObs = new IntersectionObserver(
-      ([entry]) => {
-        _stickyBar.classList.toggle("is-visible", !entry.isIntersecting);
-        _stickyBar.setAttribute("aria-hidden", String(entry.isIntersecting));
-      },
-      { threshold: 0 },
-    );
-    _heroObs.observe(_hero);
+  if (updatedIntro) {
+    _dashPlayerHeroObserver?.disconnect();
+    _dashPlayerHeroObserver = null;
+    const hero = section.querySelector(".player-home-hero");
+    const stickyBar = document.getElementById("playerStickyBar");
+    if (hero && stickyBar && typeof IntersectionObserver === "function") {
+      _dashPlayerHeroObserver = new IntersectionObserver(([entry]) => {
+        stickyBar.classList.toggle("is-visible", !entry.isIntersecting);
+        stickyBar.setAttribute("aria-hidden", String(entry.isIntersecting));
+        stickyBar.inert = entry.isIntersecting;
+      });
+      _dashPlayerHeroObserver.observe(hero);
+    }
   }
 
   // Item 22: Show NEW badge on Practice tab when today's script is available and not yet loaded
@@ -2227,6 +2170,34 @@ function renderMobileCoachNotesCard(gw, opponents) {
     </div>`;
 }
 
+function renderCoachDailyHome(gameWeek, opponent) {
+  const home = document.getElementById("coachDailyHome");
+  if (!home) return;
+  home.hidden = typeof getCurrentAuthUser !== "function" || !getCurrentAuthUser();
+  if (home.hidden) return;
+  const opponentName = opponent?.name || gameWeek.opponentName || "";
+  home.querySelector("#coachDailyPrepOpponent").textContent = opponentName || "No opponent selected";
+  home.querySelector("#coachDailyPrepWeek").textContent = gameWeek.weekLabel || "Game week";
+  const prepButton = home.querySelector("#coachDailyPrepButton");
+  const canOpenPlan = opponentName && (typeof canAccessTab !== "function" || canAccessTab("gameplan"));
+  prepButton.dataset.action = canOpenPlan ? "showTab" : "focusDashOpponentSelect";
+  if (canOpenPlan) prepButton.dataset.arg = "gameplan";
+  else delete prepButton.dataset.arg;
+  prepButton.textContent = canOpenPlan ? "Open game plan" : opponentName ? "View opponent" : "Pick opponent";
+
+  const publishing = home.querySelector("#coachDailyPublishing");
+  publishing.hidden = typeof canPublishTeamStream !== "function" || !canPublishTeamStream() ||
+    (typeof canAccessTab === "function" && !canAccessTab("script"));
+  if (publishing.hidden) return;
+  const practice = typeof _getLatestPlayerScriptPublish === "function" ? _getLatestPlayerScriptPublish() : null;
+  const latest = typeof getLatestPublishActivity === "function" ? getLatestPublishActivity() : null;
+  publishing.querySelector("#coachDailyPublishedPractice").textContent = practice?.label ||
+    (practice?.count ? _dashPlural(practice.count, "published practice") : "No published practice");
+  publishing.querySelector("#coachDailyPublishStatus").textContent = latest && latest.result !== "success"
+    ? "Last publish needs attention"
+    : practice?.count ? `${_dashPlural(practice.count, "practice")} visible to players` : "Open Practice to review publishing";
+}
+
 function renderDashboard() {
   try {
     if (isPlayerDashboardRole()) {
@@ -2235,6 +2206,8 @@ function renderDashboard() {
     }
     const playerHome = document.getElementById("playerDashboardHome");
     if (playerHome) {
+      _dashPlayerHeroObserver?.disconnect();
+      _dashPlayerHeroObserver = null;
       const stream = document.getElementById("teamStreamHome");
       if (stream && playerHome.contains(stream)) playerHome.before(stream);
       playerHome.hidden = true;
@@ -2254,6 +2227,7 @@ function renderDashboard() {
     const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
     const gw = getGameWeek();
     const activeOpponent = resolveGameWeekOpponent(opponents, gw);
+    renderCoachDailyHome(gw, activeOpponent.opponent);
     const normalizedSearch = dashSearchTerm.trim().toLowerCase();
 
     if (searchInput && searchInput !== document.activeElement) {

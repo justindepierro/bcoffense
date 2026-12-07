@@ -372,6 +372,7 @@ function renderPlaybook() {
         const readinessButton = item.readinessSummary
           ? `<button type="button" class="pb-readiness-btn" data-action="showPlayReadinessPlaybookHistory" data-arg="${idx}" title="Open readiness for this play" aria-label="Open readiness for ${escapeHtml(play.play || "this play")}">Readiness</button>`
           : "";
+        const shareButton = _renderPlaybookShareButton(play, { compact: true });
 
         return `
             <tr class="${wbClass}${gpClass}${hiddenClass}" data-action="selectPlaybookRow" data-idx="${idx}" data-arg="${idx}"
@@ -385,7 +386,7 @@ function renderPlaybook() {
                 <td class="col-back">${highlight(play.back || "-")}</td>
                 <td class="col-motion">${highlight(play.motion || "-")}</td>
                 <td class="col-protection">${highlight(play.protection || "-")}</td>
-                <td class="col-play play-cell" data-action="copyPlayName" data-play="${escapeHtml(play.play)}"><strong>${highlight(play.play)}</strong> ${escapeHtml([play.playTag1, play.playTag2].filter(Boolean).join(" "))}${item.relationBadge}${item.picturePill}${_renderPlayUsagePills(item.usage, usageIndex?.weekLabel)}${_renderWorkflowChips(play, idx, _wfScriptLookup, _wfScoutLookup)}${item.readinessBadge}${readinessButton}${playerVisibilityButton}${editButton}<button class="pb-present-btn" data-action="openPlaybookPresentation" data-idx="${idx}" data-arg="${idx}" title="Present this play" aria-label="Present ${escapeHtml(getPlayPresentationPlayLabel(play))}">▶</button><button class="pb-add-week-btn" data-action="addPlayToWeek" data-arg="${idx}" title="Add to week — Game Plan, Script, Wristband, or Call Sheet">⊕</button>${typeof askCoachAboutPlay === "function" ? `<button class="pb-ask-coach-btn" data-action="askCoachAboutPlay" data-arg="${idx}" title="Ask a question about this play" aria-label="Ask a question about ${escapeHtml(play.play)}">❓</button>` : ""}</td>
+                <td class="col-play play-cell" data-action="copyPlayName" data-play="${escapeHtml(play.play)}"><strong>${highlight(play.play)}</strong> ${escapeHtml([play.playTag1, play.playTag2].filter(Boolean).join(" "))}${item.relationBadge}${item.picturePill}${_renderPlayUsagePills(item.usage, usageIndex?.weekLabel)}${_renderWorkflowChips(play, idx, _wfScriptLookup, _wfScoutLookup)}${item.readinessBadge}${readinessButton}${playerVisibilityButton}${editButton}<button class="pb-present-btn" data-action="openPlaybookPresentation" data-idx="${idx}" data-arg="${idx}" title="Present this play" aria-label="Present ${escapeHtml(getPlayPresentationPlayLabel(play))}">▶</button><button class="pb-add-week-btn" data-action="addPlayToWeek" data-arg="${idx}" title="Add to week — Game Plan, Script, Wristband, or Call Sheet">⊕</button>${shareButton}${typeof askCoachAboutPlay === "function" ? `<button class="pb-ask-coach-btn" data-action="askCoachAboutPlay" data-arg="${idx}" title="Ask a question about this play" aria-label="Ask a question about ${escapeHtml(play.play)}">❓</button>` : ""}</td>
                 <td class="col-basePlay">${escapeHtml(play.basePlay || "-")}</td>
                 <td class="col-tempo">${escapeHtml(play.tempo || "-")}</td>
             </tr>
@@ -458,6 +459,7 @@ function renderPlaybook() {
               ${cardReadinessButton}
               ${cardPlayerVisibilityButton}
               <button type="button" class="pb-card-action" data-action="addPlayToWeek" data-arg="${idx}" title="Add to week — Game Plan, Script, Wristband, or Call Sheet" aria-label="Add ${escapeHtml(play.play)} to week">Add Week</button>
+              ${_renderPlaybookShareButton(play)}
               ${cardEditButton}
             </div>`;
         const pills = [play.type, play.back, play.motion, play.tempo]
@@ -660,7 +662,17 @@ function _renderPlayerPlaybookCardActions(item) {
       ${askButton}
       ${filmButton}
       ${signalButton}
+      ${_renderPlaybookShareButton(item.play)}
     </div>`;
+}
+
+function _renderPlaybookShareButton(play, { compact = false } = {}) {
+  if (typeof canPublishTeamStream !== "function" || !canPublishTeamStream()) return "";
+  const id = getPlayMediaId(play);
+  if (!id) return "";
+  const label = getPlayPresentationPlayLabel(play);
+  return `<button type="button" class="${compact ? "btn btn-xs pb-share-btn" : "pb-card-action"}" data-action="sharePlayToBulletin"
+    data-arg="${escapeAttr(id)}" title="Share to Bulletin Board" aria-label="Share ${escapeAttr(label)} to Bulletin Board">${compact ? "↗" : "Share"}</button>`;
 }
 
 function _playerPlaybookDiagramTypeMeta(play) {

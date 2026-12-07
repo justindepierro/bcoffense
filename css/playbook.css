@@ -251,6 +251,11 @@ table.sortable th {
   color: color-mix(in srgb, var(--color-warning-hover) 68%, var(--color-dark));
 }
 
+#playbookTable .pb-share-btn {
+  margin-inline-start: var(--space-xs);
+  vertical-align: middle;
+}
+
 /* Add-to-week button (#109) */
 #playbookTable .pb-add-week-btn {
   opacity: 0;

@@ -270,16 +270,35 @@ async function sendCollectionToCallSheet(index) {
   if (placed !== null) showToast(`Placed ${placed} entries on call sheet`, { type: "success" });
 }
 
-function _resolveCollectionPlays(coll) {
-  return plays.filter((play) =>
-    (coll.playKeys || []).some((key) => {
-      if (key.sourceId) return key.sourceId === getStablePlaySourceId(play);
-      return ["formation", "play", "type", "personnel"].every((field) =>
-        !Object.prototype.hasOwnProperty.call(key, field) ||
-        (key[field] || "") === (play[field] || ""),
-      );
-    }),
-  );
+function _resolveCollectionPlays(coll, { savedOrder = false } = {}) {
+  const keys = coll.playKeys || [];
+  const matches = (key, play) => {
+    if (key.sourceId) return key.sourceId === getStablePlaySourceId(play);
+    return ["formation", "play", "type", "personnel"].every((field) =>
+      !Object.prototype.hasOwnProperty.call(key, field) || (key[field] || "") === (play[field] || ""),
+    );
+  };
+  if (!savedOrder) return plays.filter((play) => keys.some((key) => matches(key, play)));
+
+  const bySource = new Map(plays.map((play) => [getStablePlaySourceId(play), play]));
+  return [...new Set(keys.map((key) => {
+    if (key.sourceId) return bySource.get(key.sourceId);
+    const candidates = plays.filter((play) => matches(key, play));
+    return candidates.length === 1 ? candidates[0] : null;
+  }).filter(Boolean))];
+}
+
+function shareCollectionToBulletin(index, trigger) {
+  const collection = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [])[Number(index)];
+  if (!collection) return false;
+  const resolved = [...new Set(_resolveCollectionPlays(collection, { savedOrder: true }).map(getPlayMediaId).filter(Boolean))];
+  const playIds = _streamComposerShareCandidates(resolved);
+  return openTeamStreamComposer("share", trigger, {
+    label: collection.name,
+    playIds,
+    unavailableCount: Math.max(0, (collection.playKeys?.length || 0) - resolved.length),
+    omittedCount: resolved.length - playIds.length,
+  });
 }
 
 function _pbCollectionTransferSnapshot(selected, index = null, collection = null) {
@@ -525,6 +544,8 @@ function renderCollectionsPanel() {
   list.innerHTML = collections
     .map((coll, idx) => {
       const date = coll.created ? new Date(coll.created).toLocaleDateString() : "";
+      const share = typeof canPublishTeamStream === "function" && canPublishTeamStream()
+        ? `<button type="button" class="pb-coll-btn" data-action="shareCollectionToBulletin" data-arg="${idx}" title="Share to Bulletin Board" aria-label="Share ${escapeAttr(coll.name)} to Bulletin Board">Share</button>` : "";
       return `
         <div class="pb-coll-card">
           <div class="pb-coll-info">
@@ -535,6 +556,7 @@ function renderCollectionsPanel() {
             <button class="pb-coll-btn" data-action="loadCollection" data-idx="${idx}" title="Load filters" aria-label="Load collection ${escapeHtml(coll.name)}">Load</button>
             <button class="pb-coll-btn" data-action="sendCollectionToScript" data-idx="${idx}" title="Send to script" aria-label="Send ${escapeHtml(coll.name)} to script">&#128203; Script</button>
             <button class="pb-coll-btn" data-action="sendCollectionToCallSheet" data-idx="${idx}" title="Send to call sheet" aria-label="Send ${escapeHtml(coll.name)} to call sheet">&#128202; Sheet</button>
+            ${share}
             <button class="pb-coll-btn danger" data-action="deleteCollection" data-idx="${idx}" title="Delete" aria-label="Delete collection ${escapeHtml(coll.name)}">&times;</button>
           </div>
         </div>`;

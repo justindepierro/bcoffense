@@ -152,6 +152,9 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   const releasedDiagram = streamPost.locator("img").first();
   await expect(releasedDiagram).toBeVisible();
   await expect.poll(() => releasedDiagram.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+  const diagramUrl = new URL(await releasedDiagram.getAttribute("src"), page.url());
+  expect(diagramUrl.searchParams.get("preview")).toBe("1");
+  expect(diagramUrl.searchParams.get("expectedVersion")).toBe(cards[0].diagramVersion);
   const counter = streamPost.getByRole("button", { name: /Trips Counter/ });
   await expect(counter.getByText("Run", { exact: true })).toBeVisible();
   await expect(counter.locator("img")).toHaveCount(0);
@@ -512,5 +515,302 @@ test("shares Bulletin Board feedback across player and coach accounts and opens 
   } finally {
     for (const gate of Object.values(released)) gate.resolve();
     await playerContext.close();
+  }
+});
+
+const DAILY_ACTORS = { ...SESSION_USER, admin: "stream-admin-user" };
+const DAILY_HOMEWORK = { id: "install-homework", title: "Check the Friday install", verificationMode: "verified",
+  dueAt: 1893456000, recipient: {} };
+const UNRELEASED_PLAY = { id: "draft-only-local", mediaId: "draft-only-media", formation: "Trips", play: "Draft-only option", type: "Run" };
+
+function boardDailyFixture() {
+  const makePost = (id, body, createdAt, plays = []) => ({ id, body, authorName: "Fixture coach", createdAt, plays, mentions: [],
+    feedback: { liked: false, likeCount: 0, questionCount: 0 } });
+  const first = makePost("4ba8f6bb-26aa-45b0-9d03-26fa0a752880", "Start here for this week's install.", 1796563200);
+  const second = makePost("c9ff93d1-4343-45f0-a1c6-e84b0c6572ac", "Walkthrough moved to Friday.", 1796563260,
+    [{ id: "retired-wedge", label: "Play unavailable", available: false }]);
+  const nextSeason = makePost("ed212793-6474-4bc3-a54d-569b425baad9", "The new-season install is ready.", 1796563320);
+  let seasonId = SEASON;
+  let posts = [second, first];
+  let pinnedPostId = null;
+  let pinRevision = 0;
+  const writes = [];
+
+  async function install(page, role) {
+    const canPublish = role !== "player";
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true, user: { username: role, role, label: `Fixture ${role}`, teamId: "team-e2e", d1UserId: DAILY_ACTORS[role] },
+    } }));
+    await page.route(/\/api\/quiz-assignments(?:\?|$)/, (route) => route.fulfill({ json: {
+      ok: true, assignments: role === "player" ? [DAILY_HOMEWORK] : [],
+    } }));
+    await page.route(/\/api\/questions(?:\?|$)/, (route) => route.fulfill({ json: {
+      ok: true, questions: [LEGACY_QUESTION], hasMore: false,
+      summary: { open: 1, needsResponse: 1, unreviewedComments: 0 },
+    } }));
+    await page.route(/\/api\/team-stream(?:\?|$)/, async (route) => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      const releaseRevision = "a".repeat(64);
+      if (request.method() === "POST") {
+        const body = request.postDataJSON();
+        expect(body).toMatchObject({ expectedActor: DAILY_ACTORS[role], expectedTeamId: "team-e2e" });
+        writes.push({ role, body });
+        if (!canPublish) return route.fulfill({ status: 403, json: { ok: false } });
+        if (body.action === "preview-share") {
+          const practice = body.practiceId === PRACTICE.id ? PRACTICE : null;
+          const released = practice ? RELEASED_CARDS.slice(3) : (body.playIds || [])
+            .map((id) => RELEASED_CARDS.find((card) => card.id === id)).filter(Boolean);
+          return route.fulfill({ json: { ok: true, seasonId, releaseRevision, plays: released, practice,
+            unavailableCount: (body.playIds?.length || 0) - (practice ? 0 : released.length) } });
+        }
+        if (body.action === "pin") {
+          const post = posts.find((item) => item.id === body.postId);
+          if (!post || body.seasonId !== seasonId || body.pinRevision !== pinRevision) {
+            return route.fulfill({ status: 409, json: { ok: false, error: "The pinned post changed." } });
+          }
+          pinnedPostId = body.pinned ? post.id : null;
+          pinRevision += 1;
+          return route.fulfill({ json: { ok: true, pinnedPostId, pinRevision } });
+        }
+        const saved = makePost(body.id, body.body, 1796563380,
+          body.playIds.map((id) => RELEASED_CARDS.find((card) => card.id === id)));
+        saved.mentions = body.mentions.map((mention) => ({ ...mention, label: PRACTICE.label, available: true }));
+        posts = [saved, ...posts];
+        return route.fulfill({ status: 201, json: { ok: true, post: saved } });
+      }
+
+      expect(request.headers()["x-bc-expected-actor"]).toBe(DAILY_ACTORS[role]);
+      expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
+      if (params.has("catalog")) return route.fulfill({ json: { ok: true, seasonId, releaseRevision, plays: RELEASED_CARDS, practices: [PRACTICE] } });
+      const pinnedPost = posts.find((post) => post.id === pinnedPostId) || null;
+      if (params.has("post")) {
+        const post = posts.find((item) => item.id === params.get("post"));
+        return post ? route.fulfill({ json: { ok: true, seasonId, post, canPublish, pinnedPostId, pinRevision,
+          thread: { messages: [], canAsk: !canPublish, canReply: canPublish, canModerate: role === "admin" } } })
+          : route.fulfill({ status: 404, json: { ok: false, error: "This post is no longer available." } });
+      }
+      return route.fulfill({ json: { ok: true, seasonId, posts, pinnedPost, pinRevision, canPublish, nextCursor: null } });
+    });
+  }
+
+  function rollSeason() {
+    seasonId = `${SEASON}-next`;
+    posts = [nextSeason];
+    pinnedPostId = null;
+    pinRevision = 0;
+  }
+
+  return { install, first, second, nextSeason, rollSeason, writes };
+}
+
+test("reviews released collection and practice shares before adding them to an existing draft", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(70_000);
+  const fixture = boardDailyFixture();
+  await fixture.install(page, "coach");
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  const sourceOrder = [RELEASED_PLAYS[2], UNRELEASED_PLAY, RELEASED_PLAYS[1]];
+  await page.evaluate(({ released, local, sourceOrder, practice }) => {
+    plays = [...released, local].map((play) => ({ id: play.mediaId, personnel: "11", ...play }));
+    filteredPlays = plays.slice();
+    const collectionKeys = sourceOrder.map((play) => ({ sourceId: getStablePlaySourceId(plays.find((entry) => entry.mediaId === play.mediaId)) }));
+    storageManager.set(STORAGE_KEYS.PLAY_COLLECTIONS, [{ name: "Friday checks", playKeys: collectionKeys, count: sourceOrder.length }],
+      { skipCloudAutoPush: true });
+    storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [
+      { id: practice.id, name: practice.label, date: practice.date, plays: [local, released[4], released[3]], playerVisible: true },
+      { id: "local-practice", name: "Local practice", date: practice.date, plays: [local], playerVisible: true },
+    ], { skipCloudAutoPush: true });
+    invalidateFilterCache();
+    populateFilters();
+    filterPlays();
+  }, { released: RELEASED_PLAYS, local: UNRELEASED_PLAY, sourceOrder, practice: PRACTICE });
+
+  const composer = page.getByRole("dialog", { name: "New team post" });
+  const message = composer.getByRole("textbox", { name: "Message" });
+  const preview = composer.locator("#teamStreamComposerShare");
+  const selected = composer.locator("#teamStreamComposerSelected li");
+  const draftText = "Bring your notes to walkthrough.";
+  const openComposer = page.locator("#bulletinboard").getByRole("button", { name: "New team post" });
+  await goToTab(page, "bulletinboard");
+  await openComposer.click();
+  await message.fill(draftText);
+  await composer.getByRole("button", { name: "Close team post composer" }).click();
+
+  await goToTab(page, "playbook");
+  await page.locator(`[data-action="sharePlayToBulletin"][data-arg="${RELEASED_CARDS[0].id}"]:visible`).first().click({ timeout: 5_000 });
+  await expect(preview).toContainText(RELEASED_CARDS[0].label);
+  await expect(preview.getByRole("button", { name: "Add to draft" })).toBeEnabled();
+  await expect(message).toHaveValue(draftText);
+  await expect(selected).toHaveCount(0);
+  await composer.getByRole("button", { name: "Close team post composer" }).click();
+
+  const filterTrigger = page.getByRole("button", { name: "Filter the playbook", exact: true });
+  const filterDrawer = await filterTrigger.isVisible();
+  if (filterDrawer) await filterTrigger.click();
+  await page.locator("#pbCollectionsTrigger").click({ timeout: 5_000 });
+  await page.locator(".pb-coll-card").filter({ hasText: "Friday checks" }).locator("[data-action=shareCollectionToBulletin]").click();
+  await expect(preview.getByRole("button", { name: "Add to draft" })).toBeEnabled();
+  await expect(preview).toContainText(RELEASED_CARDS[2].label);
+  await expect(preview).toContainText(RELEASED_CARDS[1].label);
+  await expect(preview).toContainText("1 play is unavailable in the current release.");
+  await expect(preview).not.toContainText(UNRELEASED_PLAY.play);
+  await expect(message).toHaveValue(draftText);
+  await expect(selected).toHaveCount(0);
+  expect(fixture.writes).toEqual([[RELEASED_CARDS[0].id], sourceOrder.map((play) => play.mediaId)].map((playIds) =>
+    ({ role: "coach", body: expect.objectContaining({ action: "preview-share", playIds }) })));
+  await preview.getByRole("button", { name: "Add to draft" }).click();
+  await expect(selected).toHaveCount(2);
+  await expect(selected.nth(0)).toContainText(RELEASED_CARDS[2].label);
+  await expect(selected.nth(1)).toContainText(RELEASED_CARDS[1].label);
+  await composer.getByRole("button", { name: "Close team post composer" }).click();
+  const collections = page.getByRole("dialog", { name: "Saved collections" });
+  if (await collections.isVisible()) await collections.getByRole("button", { name: "Close collections" }).click();
+  if (filterDrawer && await filterTrigger.getAttribute("aria-expanded") === "true") {
+    await page.getByRole("button", { name: "Close filters drawer" }).click();
+  }
+
+  await goToTab(page, "script");
+  const actionsButton = page.locator('[data-action="openPageActions"]:visible').first();
+  const actions = page.locator("#pageActionsSheet");
+  const openLibrary = async () => {
+    await actionsButton.click({ timeout: 5_000 });
+    await actions.getByRole("button", { name: "Load", exact: true }).click({ timeout: 5_000 });
+    await expect(actions.getByRole("heading", { name: "Load practice script" })).toBeVisible();
+  };
+  const sharePractice = (name) => actions.getByRole("button", { name: `Share ${name} to Bulletin Board`, exact: true });
+  await openLibrary();
+  await sharePractice("Local practice").click({ timeout: 5_000 });
+  await expect(actions).toBeHidden();
+  await expect(preview).toContainText("This practice is missing from the current player release.");
+  await expect(preview.getByRole("button", { name: "Add practice link" })).toHaveCount(0);
+  await expect(message).toHaveValue(draftText);
+  await composer.getByRole("button", { name: "Close team post composer" }).click();
+  await openLibrary();
+  await sharePractice(PRACTICE.label).click({ timeout: 5_000 });
+  await expect(preview.getByRole("button", { name: "Add practice link" })).toBeEnabled();
+  const practicePreview = await preview.innerText();
+  expect(practicePreview.indexOf(RELEASED_CARDS[3].label)).toBeGreaterThanOrEqual(0);
+  expect(practicePreview.indexOf(RELEASED_CARDS[3].label)).toBeLessThan(practicePreview.indexOf(RELEASED_CARDS[4].label));
+  await expect(preview).not.toContainText(UNRELEASED_PLAY.play);
+  await expect(message).toHaveValue(draftText);
+  await preview.getByRole("button", { name: "Add practice link" }).click();
+  await expect(message).toHaveValue(`${draftText}\n@${PRACTICE.label}`);
+  await expect(selected).toHaveCount(2);
+  expect(fixture.writes.slice(2)).toEqual(["local-practice", PRACTICE.id].map((practiceId) =>
+    ({ role: "coach", body: expect.objectContaining({ action: "preview-share", practiceId }) })));
+
+  await composer.getByRole("button", { name: "Post to Bulletin Board" }).click();
+  await expect.poll(() => fixture.writes.length).toBe(5);
+  expect(fixture.writes[4]).toMatchObject({ body: { playIds: [RELEASED_CARDS[2].id, RELEASED_CARDS[1].id],
+    mentions: [expect.objectContaining({ kind: "practice", id: PRACTICE.id })] } });
+  await assertNoHorizontalOverflow(page);
+});
+
+test("pins one current post across Home and Board, with staff and player boundaries", async ({ page: coach, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(85_000);
+  const fixture = boardDailyFixture();
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const contextOptions = { baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch, viewport: coach.viewportSize(), serviceWorkers: "block" };
+  const playerContext = await browser.newContext(contextOptions);
+  const adminContext = await browser.newContext(contextOptions);
+  const player = await playerContext.newPage();
+  const admin = await adminContext.newPage();
+  const board = (page) => page.locator("#bulletinboard");
+  const home = (page) => page.locator("#teamStreamHome");
+  const post = (root, item) => root.locator(`[data-team-stream-post="${item.id}"]`);
+  const update = (page) => page.evaluate(() => window.dispatchEvent(new Event("online")));
+  try {
+    await fixture.install(coach, "coach");
+    await fixture.install(player, "player");
+    await fixture.install(admin, "admin");
+    await login(coach, { role: "coach" });
+    await dismissFirstUse(coach);
+    await goToTab(coach, "dashboard");
+    const coachHome = coach.locator("#coachDailyHome");
+    await expect(coachHome.getByRole("heading", { name: "Coach Home", exact: true })).toBeVisible();
+    await expect(coachHome.locator("#coachDailyPrep")).toBeVisible();
+    await expect(coachHome.locator("#coachDailyPublishing").getByRole("button", { name: "Open Practice" })).toBeVisible();
+    await expect(coachHome.locator("#dashQuestionsCard").getByRole("button", { name: /Open inbox/ })).toBeVisible();
+    await expect(post(home(coach), fixture.second)).toBeVisible();
+
+    await goToTab(coach, "bulletinboard");
+    await post(board(coach), fixture.first).getByRole("button", { name: "Pin post", exact: true }).click();
+    await expect(post(board(coach), fixture.first)).toHaveAttribute("data-team-stream-pinned", "");
+    await expect(board(coach).locator("[data-team-stream-pinned]")).toHaveCount(1);
+    await expect(post(board(coach), fixture.first)).toHaveCount(1);
+    expect(fixture.writes[0]).toMatchObject({ role: "coach", body: { action: "pin", pinned: true,
+      seasonId: SEASON, pinRevision: 0, postId: fixture.first.id } });
+
+    await login(player, { role: "player" });
+    await dismissFirstUse(player);
+    await player.evaluate(async ({ practice, cards }) => {
+      const date = new Date().toISOString().slice(0, 10);
+      storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [{ id: practice.id, name: practice.label, date,
+        playerVisible: true, savedAt: new Date().toISOString(), plays: cards }], { skipCloudAutoPush: true });
+      if (typeof loadQuizSuite === "function") await loadQuizSuite();
+      if (typeof refreshQuizAssignments === "function") await refreshQuizAssignments({ quiet: true });
+    }, { practice: PRACTICE, cards: RELEASED_PLAYS.slice(3) });
+    await goToTab(player, "dashboard");
+    const daily = player.locator("#playerDashboardHome .player-home-command");
+    const practice = daily.locator("[data-daily-task='practice']");
+    const homework = daily.locator("[data-daily-task='homework']");
+    const practiceAction = practice.getByRole("button", { name: "Open practice" });
+    const homeworkAction = homework.getByRole("button", { name: "View homework" });
+    await expect(practiceAction).toBeVisible();
+    await expect(practice).toContainText(PRACTICE.label);
+    await expect(homeworkAction).toBeVisible();
+    await expect(homework).toContainText(DAILY_HOMEWORK.title);
+    for (const action of [practiceAction, homeworkAction]) {
+      const { width, height } = await action.boundingBox();
+      expect(width).toBeGreaterThanOrEqual(44);
+      expect(height).toBeGreaterThanOrEqual(44);
+    }
+    await expect(post(home(player), fixture.first)).toContainText("Pinned");
+    expect(await daily.evaluate((section) => Boolean(section.compareDocumentPosition(
+      document.getElementById("teamStreamHome")) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+
+    await login(admin, { role: "admin" });
+    await dismissFirstUse(admin);
+    await goToTab(admin, "bulletinboard");
+    await expect(post(board(admin), fixture.first)).toContainText("Pinned");
+    await post(board(admin), fixture.second).getByRole("button", { name: "Pin post", exact: true }).click();
+    await expect(board(admin).locator("[data-team-stream-pinned]")).toHaveCount(1);
+    await expect(post(board(admin), fixture.second)).toContainText("Pinned");
+    expect(fixture.writes[1]).toMatchObject({ role: "admin", body: { action: "pin", pinned: true,
+      seasonId: SEASON, pinRevision: 1, postId: fixture.second.id } });
+
+    await player.bringToFront();
+    await update(player);
+    await expect(post(home(player), fixture.second)).toContainText("Pinned");
+    await expect(post(home(player), fixture.first)).toHaveCount(0);
+    await goToTab(player, "bulletinboard");
+    await expect(board(player).locator("[data-action=toggleTeamStreamPin]:visible")).toHaveCount(0);
+    const retired = post(board(player), fixture.second).locator(".team-stream-play");
+    await expect(retired).toContainText("Unavailable");
+    await expect(retired).toHaveJSProperty("tagName", "DIV");
+
+    await admin.bringToFront();
+    await post(board(admin), fixture.second).getByRole("button", { name: "Unpin post", exact: true }).click();
+    await expect(board(admin).locator("[data-team-stream-pinned]")).toHaveCount(0);
+    expect(fixture.writes[2]).toMatchObject({ role: "admin", body: { action: "pin", pinned: false,
+      seasonId: SEASON, pinRevision: 2, postId: fixture.second.id } });
+    await post(board(admin), fixture.first).getByRole("button", { name: "Pin post", exact: true }).click();
+    await expect(post(board(admin), fixture.first)).toContainText("Pinned");
+
+    fixture.rollSeason();
+    await player.bringToFront();
+    await update(player);
+    await expect(post(board(player), fixture.nextSeason)).toBeVisible();
+    await expect(post(board(player), fixture.first)).toHaveCount(0);
+    await expect(board(player).locator("[data-team-stream-pinned]")).toHaveCount(0);
+    await goToTab(player, "dashboard");
+    await expect(post(home(player), fixture.nextSeason)).toBeVisible();
+    await assertNoHorizontalOverflow(player);
+  } finally {
+    await playerContext.close();
+    await adminContext.close();
   }
 });

@@ -17,6 +17,8 @@ import {
 } from "../_lib/image-media.js";
 import { getMediaAccess, getStaffWriteAccess } from "../_lib/media-access.js";
 import { SeasonMediaError, assertSeasonMediaWriteCurrent, authorizeSeasonMediaWrite } from "../_lib/season-media.js";
+import { DIAGRAM_PREVIEW_MAX_BYTES, DIAGRAM_PREVIEW_TYPES, diagramPreviewKey, isDiagramPreview } from "../_lib/diagram-preview.js";
+import { RequestBodyError, readBoundedBodyBytes } from "../_lib/request-body.js";
 
 const MAX_SIG_LENGTH = 512;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -77,9 +79,20 @@ export async function onRequestGet(context) {
   if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
   try {
     const resolved = await resolveImageManifest(context.env, bucket, access.teamId, sig);
-    const expectedVersion = new URL(context.request.url).searchParams.get("expectedVersion");
+    const params = new URL(context.request.url).searchParams;
+    const expectedVersion = params.get("expectedVersion");
     if (!resolved.manifest || (expectedVersion !== null && expectedVersion !== resolved.manifest.version)) {
       return new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
+    }
+    if (params.get("preview") === "1" && expectedVersion) {
+      // Never make an optional thumbnail failure prevent the authorized
+      // original from loading for posts that predate the derivative.
+      const preview = await bucket.get(await diagramPreviewKey(access.teamId, sig, resolved.manifest)).catch(() => null);
+      const type = preview?.customMetadata?.previewType;
+      if (preview?.body && preview.size > 0 && preview.size <= DIAGRAM_PREVIEW_MAX_BYTES &&
+          preview.customMetadata?.sourceChecksum === resolved.manifest.checksum && DIAGRAM_PREVIEW_TYPES.has(type)) {
+        return diagramResponse(preview, type, resolved.manifest.version, type === "image/png" ? "png192" : "webp192");
+      }
     }
     const object = await bucket.get(resolved.manifest.r2key);
     if (!object?.body) {
@@ -88,22 +101,82 @@ export async function onRequestGet(context) {
         error: "Diagram binary is unavailable. A coach can restore it from Recovery Upload.",
       }, { status: 404 });
     }
-    return new Response(object.body, {
-      status: 200,
-      headers: {
-        // The D1 pointer was checksum- and type-verified before it became
-        // active. Never trust historic R2 httpMetadata at response time.
-        "Content-Type": resolved.manifest.contentType,
-        "Content-Length": String(object.size),
-        "Cache-Control": "private, no-store",
-        "Vary": "Cookie",
-        "ETag": object.httpEtag || `\"${resolved.manifest.version}\"`,
-        "X-BC-Media-Version": resolved.manifest.version,
-      },
-    });
+    return diagramResponse(object, resolved.manifest.contentType, resolved.manifest.version);
   } catch (err) {
     console.error("Diagram read failed:", { mediaId: sig, error: String(err?.message || err) });
     return authJson({ ok: false, error: "Diagram could not be loaded." }, { status: 502 });
+  }
+}
+
+function diagramResponse(object, contentType, version, preview = "") {
+  return new Response(object.body, {
+    status: 200,
+    headers: {
+      // Use the verified manifest or preview content type. Never trust
+      // historic R2 httpMetadata at response time.
+      "Content-Type": contentType,
+      "Content-Length": String(object.size),
+      "Cache-Control": "private, no-store",
+      "Vary": "Cookie",
+      "ETag": object.httpEtag || `\"${version}${preview ? `-${preview}` : ""}\"`,
+      "X-BC-Media-Version": version,
+      ...(preview ? { "X-BC-Diagram-Preview": preview } : {}),
+    },
+  });
+}
+
+// Derivatives never advance the canonical pointer or the workspace. Bind an
+// exact successful upload to the still-current season, version and checksum
+// before storing a separate immutable preview.
+export async function onRequestPost(context) {
+  const { request, env } = context;
+  const bucket = env?.CLIPS;
+  if (!bucket) return authJson({ ok: false, error: "Image storage is not configured." }, { status: 503 });
+  const access = await getStaffWriteAccess(context);
+  if (!access.ok) return authJson({ ok: false, error: access.error }, { status: access.status });
+  const params = new URL(request.url).searchParams;
+  const sig = readSig(request);
+  const version = params.get("expectedVersion");
+  const checksum = request.headers.get("X-BC-Diagram-Checksum");
+  if (params.get("preview") !== "1" || !validSig(sig) || !version || version.length > 512 || !/^[0-9a-f]{64}$/.test(checksum || "")) {
+    return authJson({ ok: false, error: "An exact diagram version is required." }, { status: 400 });
+  }
+  if (request.headers.get("X-BC-Expected-Team") !== access.teamId ||
+      request.headers.get("X-BC-Expected-Actor") !== (access.session.d1UserId || access.session.username)) {
+    return authJson({ ok: false, error: "The team or account changed." }, { status: 409 });
+  }
+  let seasonId;
+  try {
+    seasonId = JSON.parse(decodeURIComponent(request.headers.get("X-BC-Expected-Workspace-Season") || ""));
+  } catch (_) {
+    return authJson({ ok: false, error: "A valid diagram season is required." }, { status: 400 });
+  }
+  if (seasonId !== null && (typeof seasonId !== "string" || !seasonId || seasonId.length > 512)) {
+    return authJson({ ok: false, error: "A valid diagram season is required." }, { status: 400 });
+  }
+  try {
+    const bytes = await readBoundedBodyBytes(request, { maxBytes: DIAGRAM_PREVIEW_MAX_BYTES });
+    const type = request.headers.get("Content-Type");
+    if (!isDiagramPreview(bytes, type)) {
+      return authJson({ ok: false, error: "Use a small static WebP or PNG preview image." }, { status: 415 });
+    }
+    const { manifest } = await resolveImageManifest(env, bucket, access.teamId, sig);
+    const current = await readLegacyDiagramWriteState(env, access.teamId, sig);
+    if (manifest?.version !== version || manifest.checksum !== checksum || current.seasonId !== seasonId || current.pointerVersion !== version) {
+      return authJson({ ok: false, error: "The approved diagram changed." }, { status: 409 });
+    }
+    if (bytes.byteLength >= manifest.size) return new Response(null, { status: 204 });
+    const key = await diagramPreviewKey(access.teamId, sig, manifest);
+    await bucket.put(key, bytes, {
+      onlyIf: new Headers({ "If-None-Match": "*" }),
+      httpMetadata: { contentType: type },
+      customMetadata: { sourceChecksum: checksum, previewType: type },
+    });
+    return new Response(null, { status: 204 });
+  } catch (error) {
+    if (error instanceof RequestBodyError) return authJson({ ok: false, error: error.message }, { status: error.status });
+    console.warn("Diagram preview could not be stored:", String(error?.message || error));
+    return authJson({ ok: false, error: "Diagram preview could not be stored." }, { status: 502 });
   }
 }
 

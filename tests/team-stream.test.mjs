@@ -20,6 +20,8 @@ async function fixture(t) {
   sqlite.exec(`INSERT INTO teams(id, name) VALUES ('team-a', 'A'), ('team-b', 'B');
     INSERT INTO users(id, email, display_name, role, team_id) VALUES
       ('coach-a', 'ca@example.test', 'Coach A', 'coach', 'team-a'),
+      ('admin-a', 'aa@example.test', 'Admin A', 'admin', 'team-a'),
+      ('admin-b', 'ab@example.test', 'Admin B', 'admin', 'team-b'),
       ('coach-a-other', 'cao@example.test', 'Coach Other', 'coach', 'team-a'),
       ('coach-a-default', 'cad@example.test', 'Coach Default', 'coach', 'team-a'),
       ('player-a', 'pa@example.test', 'Player A', 'player', 'team-a'),
@@ -30,6 +32,7 @@ async function fixture(t) {
       ('coach-a-other', 'team-a', '["feature:edit_workspace"]');`);
   const objects = new Map();
   let beforeInsert;
+  let beforePin;
   const env = {
     AUTH_SESSION_SECRET: "team-stream-route-contract-test-only",
     DB: {
@@ -41,6 +44,11 @@ async function fixture(t) {
             if (beforeInsert && sql.startsWith("INSERT INTO team_stream_posts")) {
               const pause = beforeInsert;
               beforeInsert = null;
+              await pause();
+            }
+            if (beforePin && sql.startsWith("INSERT INTO team_stream_pins")) {
+              const pause = beforePin;
+              beforePin = null;
               await pause();
             }
             return sqlite.prepare(sql).get(...args) ?? null;
@@ -104,7 +112,7 @@ async function fixture(t) {
       }),
     });
   }
-  return { sqlite, call, release, beforeInsert(callback) { beforeInsert = callback; } };
+  return { sqlite, call, release, beforeInsert(callback) { beforeInsert = callback; }, beforePin(callback) { beforePin = callback; } };
 }
 
 const buck = { mediaId: "play:a", play: "Buck Sweep", formation: "Gun", type: "Run" };
@@ -236,6 +244,72 @@ test("Bulletin Board pagination keeps its order on tied timestamps", async (t) =
   assert.equal(second.body.nextCursor, null);
   assert.deepEqual([...first.body.posts, ...second.body.posts].map(({ id }) => id), ids.reverse());
   assert.equal((await call("player-a", "?before=bad")).status, 400);
+});
+
+test("Bulletin Board pins stay separate from paging and stale choices cannot replace a newer pin", async (t) => {
+  const { call, sqlite, release, beforePin } = await fixture(t);
+  const published = await release("team-a", "initial", [buck], []);
+  const older = message({ playIds: [buck.mediaId], releaseRevision: published.playerRelease.revision });
+  assert.equal((await call("coach-a", "", older)).status, 201);
+  sqlite.prepare("UPDATE team_stream_posts SET created_at = 1 WHERE id = ?").run(older.id);
+
+  const ids = Array.from({ length: 21 }, () => crypto.randomUUID());
+  const add = sqlite.prepare(`INSERT INTO team_stream_posts
+    (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at)
+    VALUES ('team-a', NULL, ?, 'account:coach-a', 'Coach A', 'New team post', '[]', '[]', ?)`);
+  ids.forEach((id, index) => add.run(id, index + 2));
+  const newer = ids.at(-1);
+  const initial = (await call("player-a")).body;
+  assert.equal(initial.pinnedPost, null);
+  assert.equal(initial.pinRevision, 0);
+
+  const pin = (user, postId, pinned, pinRevision, seasonId = null) => call(user, "", {
+    action: "pin", postId, pinned, pinRevision, seasonId, expectedActor: user, expectedTeamId: user === "admin-b" ? "team-b" : "team-a",
+  });
+  assert.equal((await pin("player-a", older.id, true, 0)).status, 403);
+  assert.equal((await pin("coach-a-other", older.id, true, 0)).status, 403);
+  assert.equal((await pin("admin-b", older.id, true, 0)).status, 404);
+  assert.equal((await pin("coach-a", older.id, 1, 0)).status, 422);
+  assert.equal((await pin("coach-a", older.id, true, "0")).status, 422);
+
+  const pinned = { ok: true, pinnedPostId: older.id, pinRevision: 1 };
+  assert.deepEqual((await pin("coach-a", older.id, true, 0)).body, pinned);
+  assert.deepEqual((await pin("coach-a", older.id, true, 0)).body, pinned, "a lost response can be replayed safely");
+  const page = (await call("player-a")).body;
+  assert.equal(page.pinnedPost.id, older.id);
+  assert.equal(page.pinnedPost.plays[0].available, true);
+  assert.equal(page.pinnedPost.feedback.likeCount, 0);
+  assert.deepEqual(page.posts.map(({ id }) => id), initial.posts.map(({ id }) => id));
+  assert.equal(page.nextCursor, initial.nextCursor);
+  const next = (await call("player-a", `?before=${encodeURIComponent(page.nextCursor)}`)).body;
+  assert.equal(next.pinnedPost.id, older.id);
+  assert.deepEqual(next.posts.map(({ id }) => id), [ids[0], older.id]);
+  assert.equal((await call("player-a", `?post=${older.id}`)).body.pinnedPostId, older.id);
+  assert.equal((await call("admin-b")).body.pinnedPost, null);
+
+  await release("team-a", "withdrawn", [], [], published);
+  assert.equal((await call("player-a")).body.pinnedPost.plays[0].available, false);
+  assert.deepEqual((await pin("admin-a", newer, true, 1)).body, { ok: true, pinnedPostId: newer, pinRevision: 2 });
+  assert.equal((await pin("coach-a", older.id, false, 1)).body.code, "stream_pin_changed");
+  assert.deepEqual((await pin("coach-a", newer, false, 2)).body, { ok: true, pinnedPostId: null, pinRevision: 3 });
+  assert.equal((await pin("coach-a", older.id, true, 0)).body.code, "stream_pin_changed");
+  assert.equal((await call("player-a")).body.pinnedPost, null);
+
+  assert.equal((await pin("coach-a", newer, true, 3)).body.pinRevision, 4);
+  beforePin(() => sqlite.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('team-a', 'new-season', 'New season')"));
+  assert.equal((await pin("coach-a", newer, false, 4)).body.code, "stream_season_changed");
+  assert.equal(sqlite.prepare("SELECT post_id FROM team_stream_pins WHERE team_id = 'team-a'").get().post_id, newer);
+  assert.equal((await call("player-a")).body.pinnedPost, null);
+  assert.equal((await call("player-a")).body.pinRevision, 0);
+  assert.equal((await pin("coach-a", newer, true, 3)).body.code, "stream_season_changed");
+  const newSeasonPost = message({ seasonId: "new-season" });
+  assert.equal((await call("coach-a", "", newSeasonPost)).status, 201);
+  beforePin(() => sqlite.prepare("UPDATE staff_access SET permissions_json = '[]' WHERE user_id = 'coach-a'").run());
+  assert.equal((await pin("coach-a", newSeasonPost.id, true, 0, "new-season")).status, 409);
+  assert.equal((await call("player-a")).body.pinnedPost, null, "a revoked publishing grant cannot pin during a write");
+  assert.equal((await pin("admin-a", newSeasonPost.id, true, 0, "new-season")).body.pinnedPostId, newSeasonPost.id);
+  assert.equal((await call("player-a")).body.pinnedPost.id, newSeasonPost.id);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM notifications").get().count, 0, "changing a pin doesn't send an alert");
 });
 
 test("Bulletin Board feedback is scoped, replay safe, and only publishes team-approved messages", async (t) => {
@@ -392,4 +466,33 @@ test("the moderation queue pages across held play and Bulletin Board messages", 
   assert.deepEqual(exact.posts.map(({ id }) => id), [overlap]);
   sqlite.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('team-a', 'new-season', 'New season')");
   assert.equal((await queue("?summary=1")).body.count, 25);
+});
+
+test("Bulletin Board share preview uses exact released identities without publishing", async (t) => {
+  const { call, sqlite, release } = await fixture(t);
+  const published = await release("team-a", "coll", [buck, verts, screen, privatePlay], [
+    { ...walk, plays: [...walk.plays, { ...buck, personnel: "12" }] },
+    { ...walk, id: "draft-practice", playerVisible: false },
+  ]);
+  const request = { action: "preview-share", expectedActor: "coach-a", expectedTeamId: "team-a" };
+  const collection = { ...request, playIds: [screen.mediaId, privatePlay.mediaId, verts.mediaId, screen.mediaId, buck.mediaId] };
+  const preview = await call("coach-a", "", collection);
+  assert.equal(preview.status, 200);
+  assert.equal(preview.body.releaseRevision, published.playerRelease.revision);
+  assert.deepEqual(preview.body.plays.map(({ id }) => id), [screen.mediaId, verts.mediaId, buck.mediaId]);
+  assert.equal(preview.body.unavailableCount, 1);
+  assert.equal(preview.body.plays.at(-1).diagramVersion, "diagram-v1");
+
+  const practice = await call("coach-a", "", { ...request, practiceId: walk.id });
+  assert.deepEqual(practice.body.practice, { id: walk.id, label: walk.name, playCount: 3 });
+  assert.deepEqual(practice.body.plays.map(({ id }) => id), [buck.mediaId, verts.mediaId, buck.mediaId]);
+  const privatePractice = await call("coach-a", "", { ...request, practiceId: "draft-practice" });
+  assert.equal(privatePractice.body.practice, null);
+  assert.deepEqual(privatePractice.body.plays, []);
+
+  assert.equal((await call("coach-a-other", "", { ...collection, expectedActor: "coach-a-other" })).status, 403);
+  assert.equal((await call("player-a", "", { ...collection, expectedActor: "player-a" })).status, 403);
+  assert.equal((await call("coach-a", "", { ...collection, expectedTeamId: "team-b" })).status, 409);
+  assert.equal((await call("coach-a", "", { ...collection, practiceId: walk.id })).status, 422);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM team_stream_posts").get().total, 0);
 });

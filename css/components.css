@@ -4499,6 +4499,18 @@ kbd {
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
+.page-actions-script-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.page-actions-script-row button {
+  min-height: 44px;
+  min-width: 0;
+}
+.page-actions-script-row .page-actions-list__title {
+  overflow-wrap: anywhere;
+}
 .page-actions-back {
   align-self: flex-start;
   padding: 4px 8px;

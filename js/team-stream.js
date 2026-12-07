@@ -19,6 +19,7 @@ function _teamStreamState() {
     _teamStream = {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
       reactions: new Map(), threads: new Map(),
+      pinnedPostId: null, pinPost: null, pinRevision: undefined, pinRequest: null,
       nextCursor: null, canPublish: false, checkedAt: 0, checked: false, paged: false,
       load: null, detailId: "", detailRequest: null, detailTrigger: null, detailError: "",
       feedScroll: 0, boardScroll: 0, restoreBoardScroll: false, presentation: null, error: "",
@@ -70,6 +71,33 @@ function _teamStreamNewestFirst(a, b) {
   return Number(b.createdAt) - Number(a.createdAt) || String(b.id).localeCompare(String(a.id));
 }
 
+function _teamStreamPost(state, id) {
+  return state.posts.get(id) || (state.pinPost?.id === id ? state.pinPost : null);
+}
+
+function _teamStreamAcceptPin(state, data, version = state.version) {
+  const revision = data.pinRevision;
+  const id = Object.hasOwn(data, "pinnedPost") ? data.pinnedPost?.id || null : data.pinnedPostId;
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision < (state.pinRevision ?? 0) ||
+      (id !== null && typeof id !== "string")) return;
+  if (state.pinnedPostId !== id) state.pinPost = null;
+  state.pinnedPostId = id;
+  state.pinRevision = revision;
+  if (data.pinnedPost) {
+    const previous = _teamStreamPost(state, id);
+    const newerFeedback = state.writes.get(id) > version && previous;
+    const post = newerFeedback ? { ...data.pinnedPost, feedback: previous.feedback } : data.pinnedPost;
+    state.pinPost = post;
+    if (state.posts.has(id)) state.posts.set(id, post);
+  }
+  if (id && !_teamStreamPost(state, id)) state.checkedAt = 0;
+}
+
+function _teamStreamCanPin(state) {
+  return Boolean(state.seasonVerified && state.canPublish && Number.isSafeInteger(state.pinRevision) &&
+    typeof canPublishTeamStream === "function" && canPublishTeamStream());
+}
+
 function _teamStreamAcceptSeason(state, seasonId) {
   if (seasonId !== null && typeof seasonId !== "string") throw new Error("Bulletin Board season unavailable");
   if (state.seasonVerified && seasonId === state.seasonId) return;
@@ -78,6 +106,10 @@ function _teamStreamAcceptSeason(state, seasonId) {
     state.writes.clear();
     state.reactions.clear();
     state.threads.clear();
+    state.pinnedPostId = null;
+    state.pinPost = null;
+    state.pinRevision = undefined;
+    state.pinRequest = null;
     state.detailId = "";
     state.feedScroll = 0;
     state.boardScroll = 0;
@@ -137,6 +169,7 @@ async function _teamStreamLoad(state, { append = false } = {}) {
         state.writes.delete(post.id);
       }
     }
+    _teamStreamAcceptPin(state, data, request.version);
     if (append) state.paged = true;
     if (append || !state.paged) state.nextCursor = data.nextCursor || null;
     state.checked = true;
@@ -203,7 +236,7 @@ function _teamStreamPlayTile(post, play) {
   const kind = playType.toLowerCase().replace(/[^a-z]/g, "");
   const icon = { run: "🏃", pass: "🏈", rpo: "🔀", playaction: "🎭", screen: "🛡️" }[kind] || "🏈";
   const image = available && !post.pending && play.diagramVersion
-    ? `<img src="/images/file?${escapeAttr(new URLSearchParams({ sig: play.id, expectedVersion: play.diagramVersion }).toString())}" alt="" loading="lazy" decoding="async">` : "";
+    ? `<img src="/images/file?${escapeAttr(new URLSearchParams({ sig: play.id, expectedVersion: play.diagramVersion, preview: "1" }).toString())}" alt="" loading="lazy" decoding="async">` : "";
   const label = escapeHtml(play.label || "Play");
   const contents = `<span class="team-stream-thumbnail" aria-hidden="true"><span>${icon}</span>${image}</span>
     <span class="team-stream-play-name">${label}${playType ? `<small>${escapeHtml(playType)}</small>` : ""}${available ? "" : "<small>Unavailable</small>"}</span>`;
@@ -230,12 +263,14 @@ function _teamStreamCardHtml(post, view) {
     ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamPost" data-arg="${escapeAttr(post.id)}">Read post</button>` : "";
   const retry = post.pending && post.status === "retry"
     ? `<button type="button" class="btn btn-secondary" data-action="retryTeamStreamPost" data-arg="${escapeAttr(post.id)}">Retry post</button>` : "";
+  const pin = view !== "home" && !post.pending
+    ? `<button type="button" class="btn btn-ghost team-stream-pin" data-action="toggleTeamStreamPin" data-arg="${escapeAttr(post.id)}" hidden>Pin post</button>` : "";
   return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"${post.pending ? ' data-team-stream-pending="true"' : ""}>
-    <header class="team-stream-card-head"><strong>${escapeHtml(post.authorName || "Coach")}</strong>${dateMarkup}${pending}</header>
+    <header class="team-stream-card-head"><strong>${escapeHtml(post.authorName || "Coach")}</strong>${dateMarkup}${pending}<span class="team-stream-pin-label" data-team-stream-pin-label hidden>Pinned</span></header>
     ${post.body ? `<div class="team-stream-card-copy">${_teamStreamBodyHtml(post, bodyLimit)}</div>` : ""}
     ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
     ${plays.length > limit ? `<p class="team-stream-more-plays">+ ${plays.length - limit} ${plays.length - limit === 1 ? "play" : "plays"}</p>` : ""}
-    ${group || details || retry ? `<footer class="team-stream-card-actions">${group}${details}${retry}</footer>` : ""}
+    ${group || details || retry || pin ? `<footer class="team-stream-card-actions">${group}${details}${retry}${pin}</footer>` : ""}
     ${post.pending ? "" : _teamStreamReactionsHtml(post.id, view)}
   </article>`;
 }
@@ -267,12 +302,27 @@ function _teamStreamRenderCards(state, region, posts, view) {
         replacement?.focus({ preventScroll: true });
       }
     }
+    _teamStreamRenderPin(state, card, post.id);
     _teamStreamRenderReactions(state, card, post);
     if (card !== cursor) region.insertBefore(card, cursor);
     existing.delete(post.id);
     cursor = card.nextElementSibling;
   }
   for (const card of existing.values()) card.remove();
+}
+
+function _teamStreamRenderPin(state, card, id) {
+  const pinned = state.pinnedPostId === id;
+  card.toggleAttribute("data-team-stream-pinned", pinned);
+  card.querySelector("[data-team-stream-pin-label]").hidden = !pinned;
+  const button = card.querySelector('[data-action="toggleTeamStreamPin"]');
+  if (!button) return;
+  const hidden = !_teamStreamCanPin(state);
+  const text = state.pinRequest?.postId === id ? "Saving…" : pinned ? "Unpin post" : "Pin post";
+  const busy = String(Boolean(state.pinRequest));
+  if (button.hidden !== hidden) button.hidden = hidden;
+  if (button.textContent !== text) button.textContent = text;
+  if (button.getAttribute("aria-disabled") !== busy) button.setAttribute("aria-disabled", busy);
 }
 
 function _teamStreamHomeShell(home) {
@@ -304,13 +354,16 @@ function _teamStreamFeedShell(body) {
 
 function _teamStreamRender(state) {
   if (!state || !_teamStreamIsCurrent(state)) return;
-  const posts = Array.from(state.posts.values()).sort(_teamStreamNewestFirst);
+  const chronological = Array.from(state.posts.values()).sort(_teamStreamNewestFirst);
+  const pin = _teamStreamPost(state, state.pinnedPostId);
+  const posts = pin ? [pin, ...chronological.filter((post) => post.id !== pin.id)] : chronological;
   const canCompose = typeof canPublishTeamStream === "function" && canPublishTeamStream() && (!state.checked || state.canPublish);
   const home = document.getElementById("teamStreamHome");
   if (home && !home.hidden) {
     _teamStreamHomeShell(home);
     home.querySelector('[data-action="openTeamStreamComposer"]').hidden = !canCompose;
-    _teamStreamRenderCards(state, home.querySelector("[data-team-stream-home-posts]"), posts.slice(0, 1), "home");
+    const preview = chronological.find((post) => post.pending) || posts[0];
+    _teamStreamRenderCards(state, home.querySelector("[data-team-stream-home-posts]"), preview ? [preview] : [], "home");
     const status = home.querySelector("[data-team-stream-home-status]");
     const message = !posts.length ? state.error || (state.checked ? "No team posts yet." : "Checking team posts…") : "";
     if (status.textContent !== message) status.textContent = message;
@@ -426,6 +479,10 @@ async function openTeamStreamPost(id, trigger, { messageId = "", isCurrent = () 
   const state = _teamStreamState();
   const body = document.getElementById("teamStreamBody");
   if (!id || !state || !body || !isCurrent()) return false;
+  // The detail read now owns the season. A delayed feed response can belong
+  // to the previous season and must not replace it.
+  state.load?.controller.abort();
+  state.load = null;
   const alreadyActive = _teamStreamBoardVisible();
   if (!state.detailId) {
     state.feedScroll = alreadyActive ? _teamStreamScrollOwner(body)?.scrollTop || 0 : 0;
@@ -479,6 +536,7 @@ async function _teamStreamLoadDetail(state, id, { before = "", messageId = "", i
       state.posts.set(id, data.post);
       state.writes.delete(id);
     }
+    _teamStreamAcceptPin(state, data, version);
     if (data.thread) _teamStreamAcceptThread(state, id, data.thread, { before, messageId, version });
     _teamStreamRender(state);
     return true;
@@ -526,7 +584,7 @@ async function openTeamStreamPresentation(arg, trigger) {
   let target;
   try { target = JSON.parse(arg); } catch (_) { return false; }
   const { postId, play, practice } = target || {};
-  const post = state.posts.get(postId);
+  const post = _teamStreamPost(state, postId);
   if (!post || post.pending) return false;
   if (navigator.onLine === false) {
     showToast("Reconnect to study these shared plays.", { type: "info" });

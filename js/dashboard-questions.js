@@ -152,36 +152,26 @@ function _qRenderItemState(item) {
 
 // ── Dashboard card HTML ────────────────────────────────────────────────────────
 function _qUpdateDashboardCard(summary) {
-  const user = getCurrentAuthUser();
-  const managedMount = document.getElementById("dashManagedCoachInbox");
-  if (managedMount) managedMount.hidden = !user?.managedCoach || !canAccessCoachInbox(user);
-  if (!canAccessCoachInbox(user)) {
-    document.getElementById("dashQuestionsCard")?.remove();
-    return;
-  }
-  const cards = user.managedCoach ? managedMount : document.getElementById("dashCards");
+  const cards = document.getElementById("dashCoachInboxMount");
   if (!cards) return;
+  cards.hidden = !canAccessCoachInbox();
+  if (cards.hidden) return;
   let card = document.getElementById("dashQuestionsCard");
-  if (card && card.parentNode !== cards) {
-    card.remove();
-    card = null;
-  }
   if (!card) {
     cards.insertAdjacentHTML("beforeend", `
-      <div class="dash-card dash-card-questions" id="dashQuestionsCard">
-        <div class="dash-card-icon" aria-hidden="true">❓</div>
-        <div class="dash-card-info">
-          <div class="dash-card-value" id="dashQuestionsValue">—</div>
-          <div class="dash-card-label">Player Inbox</div>
-          <div class="dash-card-sub">Questions and comments</div>
-          <button type="button" class="dash-card-link" data-action="openQuestionInbox" data-arg="needs_response">Open inbox →</button>
-        </div>
-      </div>`);
+      <article class="coach-daily-home__tile" id="dashQuestionsCard">
+        <h3>Player Inbox</h3>
+        <strong id="dashQuestionsValue">Checking inbox…</strong>
+        <p>Questions and comments</p>
+        <button type="button" class="btn btn-sm btn-secondary" data-action="openQuestionInbox" data-arg="needs_response">Open inbox</button>
+      </article>`);
     card = document.getElementById("dashQuestionsCard");
   }
   if (!summary) return;
-  card.querySelector("#dashQuestionsValue").textContent = summary.needsResponse ?? summary.needsReview ?? summary.open ?? "—";
-  card.querySelector(".dash-card-sub").textContent = "Need a response or review";
+  const count = summary.needsResponse ?? summary.needsReview ?? summary.open ?? 0;
+  card.querySelector("#dashQuestionsValue").textContent = count
+    ? `${count} ${count === 1 ? "item needs" : "items need"} attention` : "Caught up";
+  card.querySelector("p").textContent = "Questions and comments to review";
 }
 
 // ── Refresh dashboard card ─────────────────────────────────────────────────────
@@ -193,11 +183,16 @@ async function refreshQuestionsCard() {
 
   try {
     const res = await fetch("/api/questions?summary=1", { credentials: "same-origin", signal: controller.signal });
-    if (!res.ok) return;
+    if (!res.ok) throw new Error(`Inbox summary returned ${res.status}`);
     const data = await res.json();
-    if (data.ok && !controller.signal.aborted) _qUpdateDashboardCard(data.summary);
+    if (!data.ok) throw new Error("Inbox summary unavailable");
+    if (!controller.signal.aborted) _qUpdateDashboardCard(data.summary);
   } catch (err) {
-    if (!controller.signal.aborted) console.warn("[coach inbox] Could not refresh the dashboard count.", err);
+    if (!controller.signal.aborted) {
+      const value = document.getElementById("dashQuestionsValue");
+      if (value) value.textContent = "Inbox check unavailable";
+      console.warn("[coach inbox] Could not refresh the dashboard count.", err);
+    }
   } finally {
     if (_qSummaryRequest === controller) _qSummaryRequest = null;
   }
@@ -918,6 +913,6 @@ window.addEventListener("bc-auth-context-changed", () => {
   if (document.querySelector("#qInboxOverlay.is-open")) closeQuestionInbox({ returnFocus: false });
   document.getElementById("qInboxList")?.replaceChildren();
   document.getElementById("dashQuestionsCard")?.remove();
-  const managedMount = document.getElementById("dashManagedCoachInbox");
-  if (managedMount) managedMount.hidden = true;
+  const inboxMount = document.getElementById("dashCoachInboxMount");
+  if (inboxMount) inboxMount.hidden = true;
 });
