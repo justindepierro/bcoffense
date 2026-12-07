@@ -207,8 +207,11 @@ function handleApiStub(req, parsed, res) {
   if (parsed.pathname === "/api/team-stream" && req.method === "GET" &&
       !parsed.searchParams.has("catalog") && !parsed.searchParams.has("post")) {
     const user = getLocalSession(req)?.user;
-    if (!user) sendJson(res, { ok: false, error: "Authentication required." }, 401);
-    else sendJson(res, { ok: true, seasonId: null, posts: [], nextCursor: null, canPublish: user.role !== "player" });
+    // Some browser fixtures supply an authenticated identity through a mocked
+    // /auth/me without issuing a loopback login cookie. Keep the empty feed
+    // deterministic for those fixtures without simulating an expired session.
+    sendJson(res, { ok: true, seasonId: null, posts: [], nextCursor: null,
+      canPublish: Boolean(user && user.role !== "player") });
     return true;
   }
   if (parsed.pathname.startsWith("/api/plays/") && parsed.pathname.endsWith("/like")) {
