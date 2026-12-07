@@ -46,6 +46,14 @@ function _teamCalendarSection(home) {
           <h4 data-team-calendar-agenda-title>Events this month</h4>
           <button type="button" class="btn btn-ghost" data-team-calendar-action="all" hidden>Show all dates</button>
         </div>
+        <div class="team-calendar-copy" data-team-calendar-clipboard hidden>
+          <p class="team-calendar-status" data-team-calendar-copy-status role="status"></p>
+          <div class="team-calendar-copy-actions">
+            <button type="button" class="btn btn-secondary" data-team-calendar-action="paste" hidden>Paste event here</button>
+            <button type="button" class="btn btn-ghost" data-team-calendar-action="clear-copy" hidden>Clear copy</button>
+            <button type="button" class="btn btn-ghost" data-team-calendar-action="discard-copy" hidden>Discard copied draft</button>
+          </div>
+        </div>
         <ul class="team-calendar-events" data-team-calendar-events></ul>
         <p class="team-calendar-status" data-team-calendar-status role="status"></p>
         <button type="button" class="btn btn-secondary" data-team-calendar-action="retry" hidden>Retry</button>
@@ -61,12 +69,14 @@ function _teamCalendarSection(home) {
 
 function resetTeamCalendar() {
   _teamCalendar?.request?.controller.abort();
+  _teamCalendar?.copyRequest?.abort();
   _teamCalendar = null;
   const section = document.getElementById("teamCalendarHome");
   if (section) {
     section.hidden = true;
     section.querySelector("[data-team-calendar-grid]").replaceChildren();
     section.querySelector("[data-team-calendar-events]").replaceChildren();
+    section.querySelector("[data-team-calendar-clipboard]").hidden = true;
   }
 }
 
@@ -92,12 +102,15 @@ function renderTeamCalendar(stream, home, canCompose) {
       events: new Map(), pending: new Map(), accepted: new Map(), checkedAt: 0, checked: false, error: "",
       sequences: new Map(),
       expanded: false, failedCursor: "", nextCursor: null, request: null, season: undefined, responseSeason: undefined,
+      canCompose: false, copied: null, copyRequest: null, copyError: "",
     };
   }
   const state = _teamCalendar;
+  state.canCompose = canCompose;
   section.hidden = false;
   section.querySelector('[data-team-calendar-action="add"]').hidden = !canCompose;
   if (stream.seasonVerified && state.season !== stream.seasonId) {
+    _teamCalendarClearCopy(state);
     state.season = stream.seasonId;
     if (state.responseSeason !== undefined && state.responseSeason !== state.season) {
       _teamCalendarClearMonth(state);
@@ -174,6 +187,8 @@ async function _teamCalendarLoad(state, after = "") {
         state.events.clear();
         state.accepted.clear();
         state.nextCursor = null;
+        state.responseSeason = undefined;
+        _teamCalendarClearCopy(state);
       }
       state.error = "Couldn’t load team events. Try again.";
       return;
@@ -181,11 +196,16 @@ async function _teamCalendarLoad(state, after = "") {
     if (after && state.responseSeason !== data.seasonId) {
       _teamCalendarClearMonth(state);
       state.accepted.clear();
+      state.responseSeason = data.seasonId;
+      _teamCalendarClearCopy(state);
       void _teamCalendarLoad(state);
       return;
     }
     if (!after || state.responseSeason !== data.seasonId) state.events.clear();
-    if (state.responseSeason !== undefined && state.responseSeason !== data.seasonId) state.accepted.clear();
+    if (state.responseSeason !== undefined && state.responseSeason !== data.seasonId) {
+      state.accepted.clear();
+      _teamCalendarClearCopy(state);
+    }
     state.responseSeason = data.seasonId;
     state.nextCursor = data.nextCursor || null;
     for (const item of data.events) state.events.set(item.id, item);
@@ -238,7 +258,7 @@ function _teamCalendarGrid(state, events) {
   return [...headings, ...leading, ...days].join("");
 }
 
-function _teamCalendarEventHtml({ id, event, pending }) {
+function _teamCalendarEventHtml({ id, event, pending }, canCopy, copying) {
   const label = TEAM_STREAM_EVENT_LABELS[event.kind] || "Event";
   const canceled = event.status === "canceled";
   const status = canceled ? "Canceled" : event.sequence > 0 ? "Updated" : "";
@@ -249,9 +269,127 @@ function _teamCalendarEventHtml({ id, event, pending }) {
     <strong>${escapeHtml(event.title)}</strong><span class="team-calendar-event-when" id="${whenId}">${_teamStreamEventWhen(event)}</span>
     ${event.location ? `<span class="team-calendar-location" id="${placeId}">${escapeHtml(event.location)}</span>` : ""}`;
   const pendingText = { retry: "Send unconfirmed", queued: "Waiting to send", sending: "Posting…" }[pending] || "Posting…";
-  return `<li>${pending ? `<div class="team-calendar-event">${summary}<span class="team-calendar-pending" role="status">${pendingText}</span></div>` :
+  return `<li${canCopy && !pending ? ' class="team-calendar-copy-row"' : ""}>${pending ? `<div class="team-calendar-event">${summary}<span class="team-calendar-pending" role="status">${pendingText}</span></div>` :
     `<button type="button" class="team-calendar-event${canceled ? " is-canceled" : ""}" data-team-calendar-post="${escapeAttr(id)}"
-      aria-label="Open ${escapeAttr(event.title)} on Bulletin Board" aria-describedby="${status ? `${kindId} ` : ""}${whenId}${event.location ? ` ${placeId}` : ""}">${summary}</button>`}</li>`;
+      aria-label="Open ${escapeAttr(event.title)} on Bulletin Board" aria-describedby="${kindId} ${whenId}${event.location ? ` ${placeId}` : ""}">${summary}</button>
+      ${canCopy ? `<button type="button" class="btn btn-ghost team-calendar-copy-event" data-team-calendar-copy-event="${escapeAttr(id)}"
+        aria-label="Copy ${escapeAttr(event.title)}" aria-disabled="${copying}">Copy</button>` : ""}`}</li>`;
+}
+
+function _teamCalendarCanCopy(state) {
+  return state.canCompose && state.owner === _teamStreamOwner() && state.season !== undefined && state.season === state.responseSeason;
+}
+
+function _teamCalendarClearCopy(state) {
+  state.copyRequest?.abort();
+  state.copyRequest = null;
+  state.copied = null;
+  state.copyError = "";
+}
+
+function _teamCalendarCopyDraft(state) {
+  const owner = _teamCalendarCanCopy(state) && _streamComposerOwner();
+  if (!owner) return null;
+  const key = _streamComposerCopyKey(owner, state.season);
+  const record = _streamComposerRead(key);
+  return record.copyDraft || record.pending ? { key, record } : null;
+}
+
+function _teamCalendarRenderCopy(state) {
+  const clipboard = state.section.querySelector("[data-team-calendar-clipboard]");
+  const draft = _teamCalendarCopyDraft(state);
+  const { copied, copyError, copyRequest, selectedDay } = state;
+  clipboard.hidden = !_teamCalendarCanCopy(state) || !(draft || copied || copyError || copyRequest);
+  if (clipboard.hidden) return;
+  const status = clipboard.querySelector("[data-team-calendar-copy-status]");
+  const message = copyError || (copyRequest ? "Copying event…" : draft?.record.pending ? "A copied event is waiting to post."
+    : draft ? "A copied event is saved as a draft."
+    : !selectedDay || selectedDay === copied?.event.date ? `${copied.event.title} copied. Select another date to paste.` : `${copied.event.title} copied.`);
+  if (status.textContent !== message) status.textContent = message;
+  const paste = clipboard.querySelector('[data-team-calendar-action="paste"]');
+  paste.textContent = draft ? "Resume copied event" : "Paste event here";
+  paste.hidden = !draft && (!selectedDay || selectedDay === copied?.event.date || !copied);
+  clipboard.querySelector('[data-team-calendar-action="clear-copy"]').hidden = !copied || Boolean(draft);
+  clipboard.querySelector('[data-team-calendar-action="discard-copy"]').hidden = !draft || Boolean(draft.record.pending);
+}
+
+function refreshTeamCalendarCopy() {
+  if (_teamCalendar) _teamCalendarRenderCopy(_teamCalendar);
+}
+
+function _teamCalendarFocusAfterCopy(state, sourceId) {
+  const day = state.selectedDay || state.focusDay;
+  const source = sourceId && state.section.querySelector(`[data-team-calendar-copy-event="${CSS.escape(sourceId)}"]`);
+  const destination = day && state.section.querySelector(`[data-team-calendar-day="${day}"]`);
+  (source || destination || state.section.querySelector('[data-team-calendar-action="add"]'))?.focus({ preventScroll: true });
+}
+
+async function _teamCalendarCopyEvent(state, id) {
+  if (!_teamCalendarCanCopy(state) || state.copyRequest) return;
+  const season = state.season;
+  const controller = new AbortController();
+  state.copyRequest = controller;
+  state.copyError = "";
+  _teamCalendarRender(state);
+  const current = () => _teamCalendar === state && state.copyRequest === controller && state.season === season && _teamCalendarCanCopy(state);
+  try {
+    const { post, seasonId, canPublish } = await _teamStreamRead(new URLSearchParams({ post: id }), controller);
+    if (!current()) return;
+    if (seasonId !== season || canPublish !== true || post?.id !== id || !post.event?.date) {
+      throw new Error("Couldn’t copy this event. Refresh the team calendar and try again.");
+    }
+    state.copied = { id, body: post.body || "", event: post.event, bodyFormat: post.bodyFormat || [] };
+  } catch (error) {
+    if (current()) state.copyError = error.name === "AbortError" ? "Copying this event took too long. Try again."
+      : navigator.onLine === false ? "Reconnect to copy this event." : error.message;
+  } finally {
+    if (_teamCalendar === state && state.copyRequest === controller) {
+      state.copyRequest = null;
+      _teamCalendarRender(state);
+    }
+  }
+}
+
+function _teamCalendarPasteEvent(state, button) {
+  if (!_teamCalendarCanCopy(state)) return;
+  const { copied, selectedDay, season } = state;
+  if (_teamCalendarCopyDraft(state)) {
+    openTeamStreamEventCopy(button, season);
+    return;
+  }
+  if (!selectedDay || !copied || selectedDay === copied.event.date) return;
+  const { kind, title, date, startTime, endDate, endTime, timeZone, location, practiceId } = copied.event;
+  const event = { kind, title, date: selectedDay, startTime, endDate: "", endTime, timeZone, location, dateOnly: !startTime };
+  if (endDate) {
+    const offset = _teamCalendarDate(selectedDay).getTime() - _teamCalendarDate(date).getTime();
+    const end = new Date(_teamCalendarDate(endDate).getTime() + offset);
+    if (!Number.isFinite(end.getTime()) || end.getUTCFullYear() > 9999) {
+      state.copyError = "Choose a date within the supported calendar range.";
+      _teamCalendarRenderCopy(state);
+      return;
+    }
+    event.endDate = end.toISOString().slice(0, 10);
+  }
+  if (practiceId) {
+    event.practiceId = practiceId;
+    event.practiceAvailable = copied.event.practiceAvailable;
+  }
+  state.copyError = "";
+  openTeamStreamEventCopy(button, season, { body: copied.body, bodyFormat: copied.bodyFormat, event });
+}
+
+async function _teamCalendarDiscardCopy(state) {
+  const draft = _teamCalendarCopyDraft(state);
+  if (!draft || draft.record.pending) return;
+  const confirmed = await showConfirm("Discard this copied event draft?", {
+    title: "Discard copied draft?", confirmText: "Discard draft", danger: true,
+  });
+  if (!confirmed || state !== _teamCalendar) return;
+  const current = _teamCalendarCopyDraft(state);
+  if (current?.key !== draft.key || JSON.stringify(current.record) !== JSON.stringify(draft.record)) return;
+  _streamComposerClearEdit(draft.key);
+  _teamCalendarRender(state);
+  _teamCalendarFocusAfterCopy(state, state.copied?.id);
 }
 
 function _teamCalendarRender(state) {
@@ -278,10 +416,14 @@ function _teamCalendarRender(state) {
     grid.querySelector(`[data-team-calendar-day="${focused}"]`)?.focus({ preventScroll: true });
   }
   setText("[data-team-calendar-agenda-title]", title);
+  _teamCalendarRenderCopy(state);
   const agenda = section.querySelector("[data-team-calendar-events]");
-  const activePost = agenda.contains(document.activeElement) ? document.activeElement.dataset.teamCalendarPost : "";
-  if (setHtml(agenda, "agendaHtml", showing.map(_teamCalendarEventHtml).join("")) && activePost) {
-    agenda.querySelector(`[data-team-calendar-post="${CSS.escape(activePost)}"]`)?.focus({ preventScroll: true });
+  const active = agenda.contains(document.activeElement) ? document.activeElement : null;
+  const activeAttr = active?.hasAttribute("data-team-calendar-copy-event") ? "data-team-calendar-copy-event" : "data-team-calendar-post";
+  const activeId = active?.getAttribute(activeAttr);
+  const canCopy = _teamCalendarCanCopy(state);
+  if (setHtml(agenda, "agendaHtml", showing.map((item) => _teamCalendarEventHtml(item, canCopy, Boolean(state.copyRequest))).join("")) && activeId) {
+    agenda.querySelector(`[${activeAttr}="${CSS.escape(activeId)}"]`)?.focus({ preventScroll: true });
   }
   setText("[data-team-calendar-status]", state.error || (!showing.length ? (!state.checked ? "Loading team events…"
     : state.nextCursor ? "Load more events to see additional dates." : selectedDay ? "No events on this day." : "No events this month.") : ""));
@@ -298,15 +440,27 @@ function _teamCalendarClick(event) {
   const state = _teamCalendar;
   const button = event.target.closest("button");
   if (!state || !button || state.owner !== _teamStreamOwner()) return;
-  const { teamCalendarDay, teamCalendarPost, teamCalendarAction } = button.dataset;
+  const { teamCalendarDay, teamCalendarPost, teamCalendarAction, teamCalendarCopyEvent } = button.dataset;
   if (teamCalendarDay) {
     state.selectedDay = state.selectedDay === teamCalendarDay ? "" : teamCalendarDay;
     state.focusDay = teamCalendarDay;
+    state.copyError = "";
     _teamCalendarRender(state);
   } else if (teamCalendarPost) {
     void openTeamStreamPost(teamCalendarPost, button);
+  } else if (teamCalendarCopyEvent) {
+    void _teamCalendarCopyEvent(state, teamCalendarCopyEvent);
   } else if (teamCalendarAction === "add") {
     void openTeamStreamEventComposer(button, state.selectedDay);
+  } else if (teamCalendarAction === "paste") {
+    _teamCalendarPasteEvent(state, button);
+  } else if (teamCalendarAction === "clear-copy") {
+    const sourceId = state.copied?.id;
+    _teamCalendarClearCopy(state);
+    _teamCalendarRender(state);
+    _teamCalendarFocusAfterCopy(state, sourceId);
+  } else if (teamCalendarAction === "discard-copy") {
+    void _teamCalendarDiscardCopy(state);
   } else if (teamCalendarAction === "all") {
     state.selectedDay = "";
     _teamCalendarRender(state);

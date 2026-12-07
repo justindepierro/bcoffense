@@ -474,15 +474,15 @@ function _teamStreamBodyHtml(post, limit) {
     const tag = kind === "player" || kind === "group";
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < position || end > body.length ||
         end <= start || (!tag && (!["play", "practice"].includes(kind) || !id))) continue;
-    markup += escapeHtml(body.slice(position, start));
-    const text = escapeHtml(body.slice(start, end));
+    markup += teamStreamFormattedHtml(body, post.bodyFormat, position, start);
+    const text = teamStreamFormattedHtml(body, post.bodyFormat, start, end, false);
     markup += tag ? `<span class="team-stream-mention" data-team-stream-tag="${kind}">${text}</span>`
       : item.available === false || post.pending
       ? `<span class="team-stream-mention${item.available === false ? " is-unavailable" : ""}">${text}${item.available === false ? " (unavailable)" : ""}</span>`
       : `<button type="button" class="team-stream-mention" ${_teamStreamStudyAttrs(post.id, { [kind]: id })}>${text}</button>`;
     position = end;
   }
-  return markup + escapeHtml(body.slice(position)) + (original.length > body.length ? "…" : "");
+  return markup + teamStreamFormattedHtml(body, post.bodyFormat, position) + (original.length > body.length ? "…" : "");
 }
 
 // These are play-family pictograms. The actual diagram, when released, sits above them.
@@ -527,7 +527,8 @@ function _teamStreamPlayTile(post, play) {
     : `<div ${attrs}>${contents}</div>`;
 }
 
-const TEAM_STREAM_EVENT_LABELS = { practice: "Practice", game: "Game", meeting: "Meeting", deadline: "Deadline" };
+const TEAM_STREAM_EVENT_LABELS = { practice: "Practice", game: "Game", meeting: "Meeting", deadline: "Deadline",
+  weight_room: "Weight room", team_event: "Team event" };
 
 function _teamStreamEventTime(date, time) {
   const value = time ? `${date}T${time}` : date;
@@ -592,8 +593,19 @@ function _teamStreamEventHtml(post, view) {
   </section>`;
 }
 
+function _teamStreamCardType(post, plays) {
+  if (post.event) return ["event", "Calendar event"];
+  if (post.playReview) return ["review", "Play review"];
+  if (post.poll) return ["poll", "Poll"];
+  if (plays.length || post.mentions?.some(({ kind }) => kind === "play" || kind === "practice")) {
+    return ["plays", plays.length > 1 ? "Plays" : "Play"];
+  }
+  return ["post", "Post"];
+}
+
 function _teamStreamCardHtml(post, view) {
   const plays = Array.isArray(post.plays) ? post.plays : [];
+  const [kind, kindLabel] = _teamStreamCardType(post, plays);
   const available = plays.filter((play) => play.available !== false).length;
   const limit = view === "home" ? 1 : plays.length;
   const bodyLimit = view === "home" ? 160 : view === "feed" ? 340 : Infinity;
@@ -612,14 +624,16 @@ function _teamStreamCardHtml(post, view) {
     ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamPostEditor" data-arg="${escapeAttr(post.id)}">Edit post</button>` : "";
   const pin = view !== "home" && !post.pending
     ? `<button type="button" class="btn btn-ghost team-stream-pin" data-action="toggleTeamStreamPin" data-arg="${escapeAttr(post.id)}" hidden>Pin post</button>` : "";
-  return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"${post.pending ? ' data-team-stream-pending="true"' : ""}>
+  return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"
+    data-team-stream-card-kind="${kind}"${post.pending ? ' data-team-stream-pending="true"' : ""}>
     <div class="team-stream-card-content">
     <header class="team-stream-card-head">
       ${_teamStreamAvatarHtml(author)}
       <div class="team-stream-byline"><strong>${escapeHtml(author)}</strong>
         <div class="team-stream-post-date">${_teamStreamDateHtml(post.createdAt)}${post.editedAt ? '<span class="team-stream-edited-label">Edited</span>' : ""}</div>
       </div>
-      <div class="team-stream-post-labels">${pending}<span class="team-stream-pin-label" data-team-stream-pin-label hidden><span aria-hidden="true">📌</span> Pinned</span></div>
+      <div class="team-stream-post-labels"><span class="team-stream-post-type">${kindLabel}</span>${pending}<span class="team-stream-pin-label"
+        data-team-stream-pin-label hidden><span aria-hidden="true">📌</span> Pinned</span></div>
     </header>
     ${_teamStreamEventHtml(post, view)}
     ${post.body ? `<div class="team-stream-card-copy">${_teamStreamBodyHtml(post, bodyLimit)}</div>` : ""}
@@ -630,7 +644,7 @@ function _teamStreamCardHtml(post, view) {
     ${group || details || retry || edit || pin ? `<footer class="team-stream-card-actions">${group}${details}${retry}${edit}${pin}</footer>` : ""}
     ${_teamPlayReviewHtml(post, view)}
     ${_teamPostAcknowledgmentHtml(post, view, truncated)}
-    ${post.pending ? "" : _teamStreamReactionsHtml(post.id)}
+    ${post.pending ? "" : _teamStreamReactionsHtml(post.id, view)}
     </div>
   </article>`;
 }
@@ -655,7 +669,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
     const review = post.playReview;
     const poll = post.poll;
     const signature = JSON.stringify([post.authorName, post.createdAt, post.editedAt, post.canEdit,
-      post.body, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.pending, post.status,
+      post.body, post.bodyFormat, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.pending, post.status,
       post.requiresAcknowledgment === true, post.requiresAcknowledgment ? post.revision : null, typeof post.acknowledged === "boolean",
       review && [review.version, review.dueDate, review.practiceId, review.practiceLabel, review.items, Array.isArray(review.completedPlayIds)],
       poll && [poll.question, poll.options, poll.closesAt, poll.resultsVisibility]]);
@@ -666,6 +680,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
       const update = template.content.firstElementChild;
       if (card) {
         card.firstElementChild.replaceWith(update.firstElementChild);
+        card.dataset.teamStreamCardKind = update.dataset.teamStreamCardKind;
         if (post.pending) card.dataset.teamStreamPending = "true";
         else delete card.dataset.teamStreamPending;
       } else card = update;
@@ -677,7 +692,9 @@ function _teamStreamRenderCards(state, region, posts, view) {
           "data-team-poll-option", "data-team-poll-retry"]
           .find((name) => active.hasAttribute(name));
         let replacement;
-        if (trackedControl) {
+        if (active.closest("[data-team-stream-reaction-picker]")) {
+          replacement = content.querySelector('[data-action="toggleTeamStreamReactionPicker"]');
+        } else if (trackedControl) {
           replacement = Array.from(content.querySelectorAll(`[${trackedControl}]`))
             .find((button) => !button.hidden && button.getAttribute(trackedControl) === active.getAttribute(trackedControl));
           if (!replacement) {
@@ -1054,7 +1071,9 @@ async function openTeamStreamPresentation(arg, trigger) {
     const scroller = _teamStreamScrollOwner(surface);
     _teamStreamReturn = { state, seasonId, fromBoard, button, arg, scroll: scroller?.scrollTop || 0 };
     const sourceLabel = (practice || review) && data.title ? data.title : "Bulletin Board";
-    const opened = openPlayPresentation(items, data.startIndex, "team-stream", { sourceLabel });
+    const opened = openPlayPresentation(items, data.startIndex, "team-stream", {
+      sourceLabel, backLabel: fromBoard ? "Back to Bulletin Board" : "Back to Home", returnContext: { focus: button },
+    });
     if (!opened) _teamStreamRestoreAfterPresentation();
     return opened;
   } catch (error) {

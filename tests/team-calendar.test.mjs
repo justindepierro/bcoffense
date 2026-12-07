@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { onRequest as middleware } from "../functions/_middleware.js";
 import { createSessionCookie } from "../functions/_lib/auth.js";
+import { normalizeTeamStreamEvent } from "../functions/_lib/team-stream-events.js";
 import { onRequestGet } from "../functions/api/team-calendar.js";
 
 const migrationDir = new URL("../migrations/", import.meta.url);
@@ -64,6 +65,16 @@ async function calendarFixture(t) {
 function event(date, options = {}) {
   return { kind: "practice", title: `Practice ${date}`, date, startTime: "", endDate: "", endTime: "", timeZone: "America/New_York", location: "North field", ...options };
 }
+
+test("Weight room and Team event use the same time and calendar validation as other events", () => {
+  for (const [kind, title] of [["weight_room", "Weight room"], ["team_event", "Team event"]]) {
+    const input = event("2026-12-07", { kind, title, startTime: "16:00", endTime: "17:30" });
+    const normalized = normalizeTeamStreamEvent(input);
+    assert.deepEqual(normalized.details, input);
+    assert.equal(normalized.endsAt - normalized.startsAt, 90 * 60 * 1000);
+    assert.throws(() => normalizeTeamStreamEvent({ ...input, startTime: "17:30" }), /end time after its start time/);
+  }
+});
 
 test("Team Calendar returns only compact published events for the authorized active team and month", async (t) => {
   const { sql, get, add } = await calendarFixture(t);

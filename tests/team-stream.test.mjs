@@ -635,6 +635,50 @@ test("Bulletin Board edits keep the original post, enforce author revisions and 
   assert.equal((await call("coach-a", `${detail}&edit=1`)).status, 403);
 });
 
+test("Bulletin Board formats plain text with safe authenticated ranges, edits and retries", async (t) => {
+  const { call } = await fixture(t);
+  const body = "🏈 Review the next practice.";
+  const bodyFormat = [
+    { start: 3, end: 9, bold: true, color: "purple" },
+    { start: 19, end: 27, italic: true, highlight: "yellow", href: "https://example.test/practice" },
+  ];
+  const form = message({ body, bodyFormat });
+  const saved = await call("coach-a", "", form);
+  assert.equal(saved.status, 201, JSON.stringify(saved.body));
+  assert.equal(saved.body.post.body, body);
+  assert.deepEqual(saved.body.post.bodyFormat, bodyFormat);
+  assert.equal((await call("coach-a", "", form)).status, 201);
+  const different = [bodyFormat[0], { ...bodyFormat[1], href: "https://example.test/other" }];
+  assert.equal((await call("coach-a", "", { ...form, bodyFormat: different })).body.code, "stream_id_conflict");
+  const link = `?post=${form.id}`;
+  assert.deepEqual((await call("player-a", link)).body.post.bodyFormat, bodyFormat);
+  assert.equal((await call("player-b", link)).status, 404);
+
+  for (const invalid of [
+    [{ start: 0, end: 1, bold: true }],
+    [{ start: 3, end: 9, color: "inherit" }],
+    [{ start: 3, end: 9, href: "file:///example" }],
+    [{ start: 3, end: 9, href: "https://player@example.test/" }],
+    [{ start: 3, end: 9, style: "font-weight: 700" }],
+    [bodyFormat[0], { start: 8, end: 12, bold: true }],
+  ]) {
+    assert.equal((await call("coach-a", "", message({ body, bodyFormat: invalid }))).body.code, "stream_invalid_format");
+  }
+  const { bodyFormat: _oldClientFormat, ...plainForm } = form;
+  const prefix = "Reminder: ";
+  const olderEdit = { ...plainForm, body: prefix + body, action: "edit", editId: crypto.randomUUID(), expectedRevision: 0 };
+  const moved = await call("coach-a", "", olderEdit);
+  const shifted = bodyFormat.map((range) => ({ ...range, start: range.start + prefix.length, end: range.end + prefix.length }));
+  assert.equal(moved.status, 200);
+  assert.deepEqual(moved.body.post.bodyFormat, shifted, "older edit clients retain formatting over unchanged text");
+  const clear = { ...olderEdit, bodyFormat: [], editId: crypto.randomUUID(), expectedRevision: 1 };
+  assert.equal((await call("coach-a", "", clear)).status, 200);
+  assert.equal((await call("player-a", link)).body.post.bodyFormat, undefined);
+  assert.equal((await call("coach-a", "", clear)).body.appliedRevision, 2);
+  assert.equal((await call("coach-a", "", { ...clear, bodyFormat: shifted })).body.code, "stream_id_conflict");
+  assert.equal((await call("coach-a", "", form)).body.post.revision, 2);
+});
+
 test("Bulletin Board text edits can retain withdrawn references without reactivating access or tag alerts", async (t) => {
   const { call, sqlite, release, beforeEdit } = await fixture(t);
   const roster = [{ id: "roster-j", name: "Jordan", primaryPosition: "WR", accountUsername: "pa@example.test" }];

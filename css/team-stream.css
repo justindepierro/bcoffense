@@ -72,12 +72,35 @@
 
 .team-stream-card,
 .team-stream-detail-card {
+  --team-stream-kind-accent: var(--color-border-med);
+  --team-stream-kind-bg: var(--color-bg-light);
   min-width: 0;
   border: 1px solid var(--color-border-light);
+  border-color: color-mix(in srgb, var(--team-stream-kind-accent) 48%, var(--color-border-light));
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   color: var(--color-text);
   box-shadow: var(--shadow-sm);
+}
+
+:is(.team-stream-card[data-team-stream-card-kind="plays"], .team-stream-detail-card:has([data-team-stream-card-kind="plays"])) {
+  --team-stream-kind-accent: var(--color-type-drop-fg);
+  --team-stream-kind-bg: var(--color-type-drop-bg);
+}
+
+:is(.team-stream-card[data-team-stream-card-kind="event"], .team-stream-detail-card:has([data-team-stream-card-kind="event"])) {
+  --team-stream-kind-accent: var(--color-status-warn-text);
+  --team-stream-kind-bg: var(--color-warning-light);
+}
+
+:is(.team-stream-card[data-team-stream-card-kind="poll"], .team-stream-detail-card:has([data-team-stream-card-kind="poll"])) {
+  --team-stream-kind-accent: var(--color-purple);
+  --team-stream-kind-bg: var(--color-purple-light);
+}
+
+:is(.team-stream-card[data-team-stream-card-kind="review"], .team-stream-detail-card:has([data-team-stream-card-kind="review"])) {
+  --team-stream-kind-accent: var(--color-primary);
+  --team-stream-kind-bg: var(--color-info-light);
 }
 
 .team-stream-card {
@@ -100,7 +123,7 @@
 }
 
 .team-stream-detail-card:has(.team-stream-card--detail[data-team-stream-pinned]) {
-  border-inline-start: 3px solid var(--color-primary);
+  border-inline-start: 3px solid var(--team-stream-kind-accent);
 }
 
 .team-stream-detail-card:not(:has(.team-stream-card)) {
@@ -182,7 +205,19 @@
 .team-stream-post-labels {
   display: grid;
   justify-items: end;
+  max-inline-size: 7rem;
   gap: var(--space-xs);
+}
+
+.team-stream-post-type {
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--team-stream-kind-bg);
+  color: var(--color-text);
+  font-size: .75rem;
+  font-weight: 700;
+  text-align: end;
+  line-height: 1.25;
 }
 
 .team-stream-card-head time,
@@ -202,7 +237,7 @@
 }
 
 .team-stream-card:not(.team-stream-card--detail)[data-team-stream-pinned] {
-  border-inline-start: 3px solid var(--color-primary);
+  border-inline-start: 3px solid var(--team-stream-kind-accent);
 }
 
 .team-stream-pin-label {
@@ -690,16 +725,10 @@ button.team-stream-play:focus-visible {
 .team-stream-engagement-actions {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr) minmax(0, .86fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-xs);
   padding-block-start: var(--space-xs);
   border-block-start: 1px solid var(--color-border-light);
-}
-
-.team-stream-reaction-control {
-  display: flex;
-  min-width: 0;
-  align-items: center;
 }
 
 .team-stream-engagement-actions .btn {
@@ -714,25 +743,18 @@ button.team-stream-play:focus-visible {
   font-size: 1rem;
 }
 
-.team-stream-engagement-actions .team-stream-like {
-  flex: 1;
+.team-stream-engagement-actions .team-stream-reaction-button {
   min-width: 44px;
   padding-inline: 3px;
 }
 
-.team-stream-like > [data-team-stream-reaction-label] {
+.team-stream-reaction-button > [data-team-stream-reaction-label] {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.team-stream-engagement-actions .team-stream-reaction-toggle {
-  flex: 0 0 44px;
-  border-inline-start: 1px solid var(--color-border-light);
-  color: var(--color-text-muted);
-}
-
-.team-stream-reaction-toggle[aria-expanded="true"],
-.team-stream-like[aria-pressed="true"],
+.team-stream-reaction-button[aria-expanded="true"],
+.team-stream-reaction-button[data-team-stream-reaction-selected],
 .team-stream-reaction-picker .btn[aria-pressed="true"] {
   background: var(--color-primary-light);
   color: var(--color-primary);
@@ -740,11 +762,11 @@ button.team-stream-play:focus-visible {
 
 .team-stream-reaction-picker {
   position: absolute;
-  z-index: 1;
+  z-index: 2;
   inset-block-end: calc(100% + var(--space-xs));
   inset-inline-start: 0;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
   width: min(100%, 300px);
   padding: var(--space-xs);
   gap: 2px;
@@ -752,6 +774,11 @@ button.team-stream-play:focus-visible {
   border-radius: var(--radius-lg);
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-md);
+}
+
+.team-stream-reaction-picker[data-team-stream-reaction-below] {
+  inset-block-start: calc(100% + var(--space-xs));
+  inset-block-end: auto;
 }
 
 .team-stream-reaction-picker .btn {

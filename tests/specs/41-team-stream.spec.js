@@ -27,6 +27,7 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   let role = "coach";
   let post = null;
   let newerPost = null;
+  let extraPosts = [];
   let releasePublish;
   const publishGate = new Promise((resolve) => { releasePublish = resolve; });
   const writeBodies = [];
@@ -86,7 +87,7 @@ test("publishes on Bulletin Board and returns from study to the active post", as
         ? route.fulfill({ json: { ok: true, seasonId: SEASON, post: selected, canPublish: role === "coach" } })
         : route.fulfill({ status: 404, json: { ok: false, error: "Fixture post unavailable" } });
     }
-    return route.fulfill({ json: { ok: true, seasonId: SEASON, posts: [newerPost, post].filter(Boolean), nextCursor: null, canPublish: role === "coach" } });
+    return route.fulfill({ json: { ok: true, seasonId: SEASON, posts: [...[newerPost, post].filter(Boolean), ...extraPosts], nextCursor: null, canPublish: role === "coach" } });
   });
 
   const activeTab = page.locator("body");
@@ -172,12 +173,20 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   for (const kind of ["screen", "rpo"]) {
     await expect(streamPost.locator(`[data-team-stream-play-type="${kind}"] [data-team-stream-diagram="fallback"] svg`)).toBeVisible();
   }
-  await counter.click();
   const presenter = page.locator("#playPresentationOverlay");
+  await presenter.evaluate((overlay) => {
+    overlay.requestFullscreen = () => {
+      overlay.dataset.testNativeFullscreenRequested = "true";
+      return Promise.resolve();
+    };
+  });
+  await counter.click();
   await expect(presenter.locator("#playPresentationTitle")).toContainText("Counter");
+  await expect(presenter).not.toHaveAttribute("data-test-native-fullscreen-requested", "true");
   await presenter.locator("#playPresentationNext").click();
   await expect(presenter.locator("#playPresentationTitle")).toContainText("Bubble");
-  await presenter.locator("#playPresentationClose").click();
+  await page.keyboard.press("Escape");
+  await expect(presenter).toBeHidden();
   await expect(activeTab).toHaveAttribute("data-active-tab", "bulletinboard");
   await expect(streamPost).toBeVisible();
   await expect(counter).toBeFocused();
@@ -194,7 +203,7 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   const practiceLink = exactPost.getByRole("button", { name: "@Friday Walkthrough" });
   await practiceLink.click();
   await expect(presenter.locator("#playPresentationTitle")).toContainText("Bubble");
-  await presenter.locator("#playPresentationClose").click();
+  await presenter.getByRole("button", { name: "Back to Bulletin Board", exact: true }).click();
   await expect(activeTab).toHaveAttribute("data-active-tab", "bulletinboard");
   await expect(exactPost).toBeVisible();
   await expect(feed).toBeHidden();
@@ -231,6 +240,21 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   await openFromHome.click();
   await expect(activeTab).toHaveAttribute("data-active-tab", "bulletinboard");
   await expect(newest).toBeVisible();
+
+  if (await activeTab.evaluate((body) => !body.classList.contains("is-mobile-screen"))) {
+    extraPosts = Array.from({ length: 16 }, (_, index) => ({
+      ...post, id: `8f637e10-2f70-4f24-a3db-${String(index).padStart(12, "0")}`,
+      body: "Please review these practice details before tomorrow. ".repeat(25), plays: [], mentions: [],
+      createdAt: post.createdAt - index - 1,
+    }));
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(board.locator(`[data-team-stream-post="${extraPosts.at(-1).id}"]`)).toBeAttached();
+    await expect.poll(() => board.evaluate((panel) => {
+      const shell = document.getElementById("mainApp").getBoundingClientRect();
+      const nav = document.querySelector("#mainApp > .tabs").getBoundingClientRect();
+      return nav.height >= 44 && shell.bottom >= nav.bottom && panel.getBoundingClientRect().top >= nav.bottom;
+    })).toBe(true);
+  }
 });
 
 const POST_COPY = "Check these five plays before tomorrow.";
@@ -362,7 +386,7 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
         expect(body.body.slice(mention.start, mention.end)).toBe(`@${PRACTICE.label}`);
         return { ...mention, label: PRACTICE.label, available: true };
       });
-      post = { ...post, body: body.body, plays: body.playIds.map((id) => RELEASED_CARDS.find((card) => card.id === id)),
+      post = { ...post, body: body.body, bodyFormat: body.bodyFormat ?? post.bodyFormat, plays: body.playIds.map((id) => RELEASED_CARDS.find((card) => card.id === id)),
         mentions, tags: editTags.map(({ id, ...tag }) => tag), revision: post.revision + 1, editedAt: post.createdAt + post.revision + 1 };
       editReceipts.set(body.editId, { body, appliedRevision: post.revision });
       if (body.notifyTeam) notify("player", "team_announcement", "Bulletin Board post updated");
@@ -684,6 +708,61 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
   }
 });
 
+test("formats Bulletin Board text and links without changing play and group mentions", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  const fixture = boardFeedbackFixture({ seedPost: true, allowTags: true, authorEdits: true });
+  await fixture.install(page, "coach");
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+  const post = page.locator(`#bulletinboard [data-team-stream-post="${fixture.postId()}"]`).first();
+  await post.getByRole("button", { name: "Edit post", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit post", exact: true });
+  const message = dialog.getByRole("textbox", { name: "Message" });
+  const select = async (literal) => {
+    await message.focus();
+    await message.evaluate((node, phrase) => {
+      const start = node.value.indexOf(phrase);
+      node.setSelectionRange(start, start + phrase.length);
+    }, literal);
+  };
+  await select("Check");
+  await dialog.getByRole("button", { name: "Bold", exact: true }).click();
+  await select("Check");
+  await dialog.getByRole("button", { name: "Italic", exact: true }).click();
+  await select("Check");
+  await dialog.getByRole("button", { name: "Text color", exact: true }).click();
+  await dialog.getByRole("group", { name: "Text colors" }).getByRole("button", { name: "Purple" }).click();
+  await select("#receivers");
+  await dialog.getByRole("button", { name: "Highlight", exact: true }).click();
+  await dialog.getByRole("group", { name: "Highlight colors" }).getByRole("button", { name: "Yellow" }).click();
+  await select("the calls");
+  await dialog.getByRole("button", { name: "Link", exact: true }).click();
+  await dialog.getByRole("textbox", { name: "Link URL" }).fill("https://coach@example.test/practice");
+  await dialog.getByRole("button", { name: "Save link", exact: true }).click();
+  await expect(dialog.getByRole("status").filter({ hasText: "Enter an HTTP or HTTPS link." })).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Link URL" }).fill("https://example.test/practice");
+  await dialog.getByRole("button", { name: "Save link", exact: true }).click();
+  const preview = dialog.getByRole("region", { name: "Formatted preview" });
+  await expect(preview.locator('[data-post-color="purple"] strong')).toHaveText("Check");
+  await expect(preview.locator('[data-post-highlight="yellow"]')).toHaveText("#receivers");
+  await message.fill(`🏈 ${await message.inputValue()}`);
+  await expect(preview.locator('strong')).toHaveText("Check");
+  fixture.loseNextEditResponse();
+  await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
+  await dialog.getByRole("button", { name: "Retry save", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const edits = fixture.writes.filter(({ action }) => action === "edit");
+  expect(edits).toHaveLength(2);
+  expect(edits[0]).toEqual(edits[1]);
+  const copy = post.locator(".team-stream-card-copy");
+  await expect(copy.locator("em strong")).toHaveText("Check");
+  await expect(copy.getByRole("link", { name: "the calls" })).toHaveAttribute("href", "https://example.test/practice");
+  await expect(copy.getByRole("button", { name: "@Friday Walkthrough" })).toBeVisible();
+  await expect(copy.locator('[data-team-stream-tag="group"] [data-post-highlight="yellow"]')).toHaveText("#receivers");
+  await assertNoHorizontalOverflow(page);
+});
+
 test("confirms important posts and gives staff a private mobile follow-up list", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   test.setTimeout(80_000);
@@ -994,7 +1073,7 @@ test("assigns a practice play review from Bulletin Board and shows private check
     const presenter = player.locator("#playPresentationOverlay");
     await expect(presenter).toBeVisible();
     expect(presentations).toEqual([cards[1].id]);
-    await presenter.getByRole("button", { name: "Close presentation", exact: true }).click();
+    await presenter.getByRole("button", { name: "Back to Bulletin Board", exact: true }).click();
     await expect(presenter).toBeHidden();
     const first = detail.locator(`[data-play-review-item="${cards[0].id}"]`);
     const second = detail.locator(`[data-play-review-item="${cards[1].id}"]`);
@@ -1271,6 +1350,8 @@ test("publishes a practice event and opens its calendar and presentation from th
     await goToTab(player, "bulletinboard");
     await expect(button(board(player), "New team post")).toHaveCount(0);
     const card = feed(player).locator(`[data-team-stream-post="${post.id}"]`);
+    await expect(card).toHaveAttribute("data-team-stream-card-kind", "event");
+    await expect(card.locator(".team-stream-post-type")).toHaveText("Calendar event");
     const eventCard = card.locator("[data-team-stream-event]");
     await expect(eventCard.getByRole("heading", { name: event.title, exact: true })).toBeVisible();
     await expect(eventCard.locator("time").first()).toHaveAttribute("datetime", event.date);
@@ -1552,7 +1633,10 @@ test("separates posts, offers emoji reactions, and keeps the conversation in its
   await dismissFirstUse(page);
   await goToTab(page, "bulletinboard");
   await expect(feed.locator(".team-stream-posts > article")).toHaveCount(2);
-  await expect(card(feed, secondPost.id)).toContainText(secondPost.body);
+  const plain = card(feed, secondPost.id);
+  await expect(plain).toContainText(secondPost.body);
+  await expect(plain).toHaveAttribute("data-team-stream-card-kind", "post");
+  await expect(plain.locator(".team-stream-post-type")).toHaveText("Post");
   await expect(card(feed, fixture.postId()).locator(".team-stream-avatar")).toHaveText("FC");
 
   await board.getByRole("button", { name: "New team post", exact: true }).click();
@@ -1570,16 +1654,37 @@ test("separates posts, offers emoji reactions, and keeps the conversation in its
   await composer.getByRole("button", { name: "Close team post composer" }).click();
 
   const featured = card(feed, fixture.postId());
-  const quickReaction = featured.locator('[data-action="toggleTeamStreamLike"]');
-  await featured.getByRole("button", { name: "Choose a reaction" }).click();
+  await expect(featured).toHaveAttribute("data-team-stream-card-kind", "plays");
+  await expect(featured.locator(".team-stream-post-type")).toHaveText("Plays");
+  expect(await featured.evaluate((element) => getComputedStyle(element).borderTopColor))
+    .not.toBe(await plain.evaluate((element) => getComputedStyle(element).borderTopColor));
+  const quickReaction = featured.locator('[data-action="toggleTeamStreamReactionPicker"]');
+  await expect(quickReaction).toHaveAccessibleName("Like, choose a reaction");
+  await quickReaction.click();
   const picker = featured.getByRole("group", { name: "Post reactions" });
+  await expect(picker).toBeVisible();
+  await expect(picker).toBeInViewport();
+  await expect(quickReaction).toHaveAttribute("aria-expanded", "true");
+  expect(fixture.writes.filter((write) => write.action === "react")).toEqual([]);
+  const likeOption = picker.getByRole("button", { name: "Like", exact: true });
+  await expect(likeOption).toBeFocused();
+  await likeOption.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(quickReaction).toBeFocused();
+  await quickReaction.click();
   await picker.getByRole("button", { name: "Ready", exact: true }).click();
   await expect(picker).toBeHidden();
-  await expect(quickReaction).toHaveAttribute("aria-pressed", "true");
-  await expect(quickReaction).toContainText("Ready");
+  await expect(quickReaction).toHaveAttribute("data-team-stream-reaction-selected", "");
+  await expect(quickReaction).toHaveAccessibleName("Ready, change reaction");
   await expect.poll(() => fixture.writes.find((write) => write.action === "react")).toMatchObject({ reaction: "ready" });
   fixture.released.react.resolve();
-  await expect(card(feed, secondPost.id).locator('[data-action="toggleTeamStreamLike"]')).toHaveAttribute("aria-pressed", "false");
+  await expect(plain.locator('[data-action="toggleTeamStreamReactionPicker"]')).toHaveAccessibleName("Like, choose a reaction");
+  await quickReaction.click();
+  const readyOption = picker.getByRole("button", { name: "Ready", exact: true });
+  await expect(readyOption).toHaveAttribute("aria-pressed", "true");
+  await readyOption.click();
+  await expect(quickReaction).toHaveAccessibleName("Like, choose a reaction");
+  await expect.poll(() => fixture.writes.filter((write) => write.action === "react").at(-1)).toMatchObject({ reaction: null });
 
   await featured.getByRole("button", { name: "Comment", exact: true }).click();
   const thread = featured.locator(":scope > [data-team-stream-thread]");
@@ -1650,10 +1755,10 @@ test("shares Bulletin Board feedback across player and coach accounts and opens 
     await expect(exactPost.getByRole("button", { name: /Study 5 plays/ })).toBeVisible();
     await expect.poll(() => announcement.read).toBe(true);
 
-    const like = exactPost.locator("[data-action=toggleTeamStreamLike]");
-    await expect(like).toHaveAttribute("aria-pressed", "false");
+    const like = exactPost.getByRole("button", { name: "Like, choose a reaction", exact: true });
     await like.click();
-    await expect(like).toHaveAttribute("aria-pressed", "true");
+    await exactPost.getByRole("group", { name: "Post reactions" }).getByRole("button", { name: "Like", exact: true }).click();
+    await expect(exactPost.getByRole("button", { name: "Like, change reaction", exact: true })).toBeVisible();
     await expect.poll(() => writes.some((item) => item.action === "react" && item.liked)).toBe(true);
     released.react.resolve();
 

@@ -1,7 +1,7 @@
 import { TeamStreamError } from "./team-stream-errors.js";
 import { sha256Hex } from "./workspace-revisions.js";
 
-const EVENT_KINDS = new Set(["practice", "game", "meeting", "deadline"]);
+const EVENT_KINDS = new Set(["practice", "game", "meeting", "deadline", "weight_room", "team_event"]);
 const EVENT_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const EVENT_TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
 const ZONE_NAME = /^[A-Za-z][A-Za-z0-9_.+-]*(?:\/[A-Za-z0-9_.+-]+)*$/;

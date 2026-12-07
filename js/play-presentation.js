@@ -165,6 +165,7 @@ let playPresentationSwipeStart = null;
 let playPresentationViewportSyncFrame = 0;
 let playPresentationViewportKey = "";
 let playPresentationRotateHintDismissed = false;
+let playPresentationWasNativeFullscreen = false;
 let playPresentationAutoAdvanceTimer = 0;
 
 // M-042 — Projector Clean View + HUD auto-hide (session-local, reset on open)
@@ -1815,6 +1816,15 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
     }
     : null;
   const isTeamStream = source === "team-stream";
+  playPresentationWasNativeFullscreen = document.fullscreenElement === overlay;
+  const closeButton = document.getElementById("playPresentationClose");
+  if (closeButton) {
+    const label = isTeamStream ? options.backLabel || "Back to Bulletin Board" : "Close presentation";
+    closeButton.textContent = isTeamStream ? "← Back" : "✕";
+    closeButton.title = label;
+    closeButton.setAttribute("aria-label", label);
+    closeButton.toggleAttribute("data-team-stream-return", isTeamStream);
+  }
   const safeStart = Math.max(0, Math.min(parseInt(startIndex, 10) || 0, items.length - 1));
   const ordered = isTeamStream ? { items, startIndex: safeStart } : applyPlayPresentationOrder(items, safeStart);
   playPresentationState.items = ordered.items;
@@ -1871,12 +1881,13 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
     trapFocus(overlay);
     overlay.dataset.focusTrapReady = "true";
   }
-  document.getElementById("playPresentationClose")?.focus();
+  closeButton?.focus({ preventScroll: true });
   updatePlayPresentationFullscreenButton();
   updatePlayPresentationWakeButton();
   maybeShowPlayPresentationIpadHelp();
 
   if (
+    !isTeamStream &&
     !isPlayPresentationMobileViewport() &&
     overlay.requestFullscreen &&
     !document.fullscreenElement
@@ -1963,7 +1974,7 @@ function closePlayPresentation(opts = {}) {
     }
   }
   if (playPresentationState.returnFocus?.isConnected) {
-    playPresentationState.returnFocus.focus();
+    playPresentationState.returnFocus.focus({ preventScroll: playPresentationState.source === "team-stream" });
   }
   playPresentationState.returnFocus = null;
   document.dispatchEvent(new CustomEvent("play-presentation-closed", {
@@ -3271,8 +3282,15 @@ window.visualViewport?.addEventListener(
 );
 document.addEventListener("fullscreenchange", () => {
   const overlay = document.getElementById("playPresentationOverlay");
+  const nativeFullscreen = Boolean(overlay && document.fullscreenElement === overlay);
+  const leftNativeFullscreen = playPresentationWasNativeFullscreen && !nativeFullscreen;
+  playPresentationWasNativeFullscreen = nativeFullscreen;
   queuePlayPresentationViewportSync();
   if (overlay?.classList.contains("is-open")) {
+    if (leftNativeFullscreen && !document.fullscreenElement && playPresentationState.source === "team-stream") {
+      closePlayPresentation();
+      return;
+    }
     updatePlayPresentationFullscreenButton();
   }
   if (

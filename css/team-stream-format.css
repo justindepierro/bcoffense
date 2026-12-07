@@ -1,0 +1,88 @@
+.team-post-format {
+  margin-block: var(--space-xs) var(--space-sm);
+  min-width: 0;
+}
+
+.team-post-format-toolbar,
+.team-post-format-panel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.team-post-format [hidden] { display: none; }
+
+.team-post-format .btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: var(--space-xs) var(--space-sm);
+}
+
+.team-post-format-toolbar .btn[aria-pressed="true"],
+.team-post-format-toolbar .btn[aria-expanded="true"] {
+  color: var(--color-primary);
+  background: var(--color-bg-blue-tint);
+  outline: 1px solid currentColor;
+  outline-offset: -1px;
+}
+
+.team-post-format-panel {
+  padding-block: var(--space-sm);
+}
+
+.team-post-format-panel label,
+.team-post-format-panel input {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+
+.team-post-format [data-team-format-status] {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.team-post-format [data-team-format-status]:empty { display: none; }
+
+.team-post-format-preview {
+  margin-block-start: var(--space-xs);
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+
+.team-post-format-preview > p {
+  margin: 0 0 var(--space-xs);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.team-post-format-preview [data-team-format-preview] { white-space: pre-wrap; }
+
+.team-post-link {
+  color: var(--color-link, var(--color-primary));
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  overflow-wrap: anywhere;
+}
+
+:is(.team-post-format, .team-stream-card-copy) [data-post-color="blue"] { --team-ink: #174898; --team-ink-dark: #a8c7ff; }
+:is(.team-post-format, .team-stream-card-copy) [data-post-color="green"] { --team-ink: #185c37; --team-ink-dark: #82e3b1; }
+:is(.team-post-format, .team-stream-card-copy) [data-post-color="purple"] { --team-ink: #653396; --team-ink-dark: #dcbbff; }
+:is(.team-post-format, .team-stream-card-copy) [data-post-color="red"] { --team-ink: #9e2634; --team-ink-dark: #ffb7c0; }
+:is(.team-post-format, .team-stream-card-copy) [data-post-color] { color: var(--team-ink); }
+:is(.team-post-format, .team-stream-card-copy) [data-post-highlight="yellow"] { --team-highlight: #fff1b2; }
+:is(.team-post-format, .team-stream-card-copy) [data-post-highlight="green"] { --team-highlight: #dbf3d2; }
+:is(.team-post-format, .team-stream-card-copy) [data-post-highlight="blue"] { --team-highlight: #dcecff; }
+:is(.team-post-format, .team-stream-card-copy) [data-post-highlight="pink"] { --team-highlight: #fde0ec; }
+:is(.team-post-format, .team-stream-card-copy) [data-post-highlight] {
+  background: var(--team-highlight);
+  color: var(--team-ink, #182133);
+  border-radius: 0.15em;
+}
+
+[data-theme="dark"] :is(.team-post-format, .team-stream-card-copy) [data-post-color]:not([data-post-highlight]) {
+  color: var(--team-ink-dark);
+}

@@ -1061,7 +1061,7 @@
       "shareSavedPracticeToBulletin", "addTeamStreamShareToDraft", "retryTeamStreamShare", "cancelTeamStreamShare"].includes(action)) {
       return typeof canPublishTeamStream === "function" && canPublishTeamStream();
     }
-    if (["toggleTeamStreamLike", "toggleTeamStreamReactionPicker", "selectTeamStreamReaction", "toggleTeamStreamEmoji",
+    if (["toggleTeamStreamReactionPicker", "selectTeamStreamReaction", "toggleTeamStreamEmoji",
       "insertTeamStreamEmoji", "retryTeamStreamMessage", "editTeamStreamMessage",
       "submitTeamStreamMessage", "selectTeamStreamQuestionMention", "selectTeamStreamThreadTag", "unlinkTeamStreamThreadTag",
       "reviewTeamStreamThreadTags", "startTeamStreamReply", "closeInlineTeamStreamThread", "retryInlineTeamStreamThread",

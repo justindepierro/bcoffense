@@ -126,6 +126,7 @@ const _ELEMENT_FNS = new Set([
   "handleTeamPostAcknowledgment",
   "handleTeamPlayReview",
   "handleTeamPoll",
+  "teamStreamFormatAction",
   "sharePlayToBulletin",
   "shareCollectionToBulletin",
   "shareSavedPracticeToBulletin",

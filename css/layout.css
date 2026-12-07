@@ -910,6 +910,9 @@ body[data-scroll-owner="panel"] #bulletinboard.panel {
 }
 
 @media (min-width: 821px) {
+  /* These panels sit beside #mainApp and should take the available height
+     without shrinking the tab strip when their content grows. */
+  body.app-ready:not(.is-mobile-screen)[data-active-tab="bulletinboard"] #mainApp,
   body.app-ready:not(.is-mobile-screen)[data-active-tab="dashboard"] #mainApp,
   body.app-ready:not(.is-mobile-screen)[data-active-tab="tendencies"] #mainApp,
   body.app-ready:not(.is-mobile-screen)[data-active-tab="gameplan"] #mainApp,

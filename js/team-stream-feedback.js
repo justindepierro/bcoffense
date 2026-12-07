@@ -10,8 +10,9 @@ const TEAM_STREAM_REACTION_CHOICES = {
 let _teamStreamReactionPicker = null;
 window.addEventListener("bc-auth-context-changed", () => _teamStreamCloseReactionPicker());
 
-function _teamStreamReactionsHtml(id) {
+function _teamStreamReactionsHtml(id, view) {
   const postId = escapeAttr(id);
+  const pickerId = `teamStreamReactions-${escapeAttr(view)}-${postId}`;
   return `<div class="team-stream-engagement">
     <div class="team-stream-engagement-summary" data-team-stream-engagement-summary hidden>
       <span class="team-stream-reaction-summary" data-team-stream-reaction-summary hidden>
@@ -22,14 +23,11 @@ function _teamStreamReactionsHtml(id) {
         data-arg="${postId}" data-team-stream-conversation-count aria-label="Open thread" hidden></button>
     </div>
     <div class="team-stream-engagement-actions">
-      <div class="team-stream-reaction-control">
-        <button type="button" class="btn btn-ghost team-stream-like" data-action="toggleTeamStreamLike" data-arg="${postId}" aria-label="Like" aria-pressed="false">
-          <span aria-hidden="true" data-team-stream-reaction-emoji>👍</span> <span data-team-stream-reaction-label>Like</span>
-        </button>
-        <button type="button" class="btn btn-ghost team-stream-reaction-toggle" data-action="toggleTeamStreamReactionPicker"
-          data-arg="${postId}" aria-label="Choose a reaction" aria-expanded="false"><span aria-hidden="true">⌄</span></button>
-      </div>
-      <div class="team-stream-reaction-picker" data-team-stream-reaction-picker role="group" aria-label="Post reactions" hidden>
+      <button type="button" class="btn btn-ghost team-stream-reaction-button" data-action="toggleTeamStreamReactionPicker" data-arg="${postId}"
+        aria-label="Like, choose a reaction" aria-expanded="false" aria-controls="${pickerId}">
+        <span aria-hidden="true" data-team-stream-reaction-emoji>👍</span> <span data-team-stream-reaction-label>Like</span>
+      </button>
+      <div class="team-stream-reaction-picker" id="${pickerId}" data-team-stream-reaction-picker role="group" aria-label="Post reactions" hidden>
         ${Object.entries(TEAM_STREAM_REACTION_CHOICES).map(([key, { emoji, label }]) => `
           <button type="button" class="btn btn-ghost" data-action="selectTeamStreamReaction" data-arg="${key}"
             data-post-id="${postId}" aria-pressed="false"><span aria-hidden="true">${emoji}</span>${label}</button>`).join("")}
@@ -59,21 +57,24 @@ function _teamStreamConversationCounts(feedback) {
 }
 
 function _teamStreamRenderReactions(state, card, post) {
-  const button = card.querySelector('[data-action="toggleTeamStreamLike"]');
+  if (_teamStreamReactionPicker && !_teamStreamReactionPicker.button.isConnected) _teamStreamCloseReactionPicker();
+  const button = card.querySelector('[data-action="toggleTeamStreamReactionPicker"]');
   if (!button) return;
   const feedback = post.feedback || {};
   const pending = state.reactions.get(post.id);
   const confirmed = _teamStreamConfirmedReaction(feedback);
   const selected = pending ? pending.desired : confirmed;
   const { emoji, label } = TEAM_STREAM_REACTION_CHOICES[selected || "like"];
-  const pressed = String(Boolean(selected));
-  if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
-  if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
+  const accessibleLabel = `${label}, ${selected ? "change reaction" : "choose a reaction"}`;
+  button.toggleAttribute("data-team-stream-reaction-selected", Boolean(selected));
+  if (button.getAttribute("aria-label") !== accessibleLabel) button.setAttribute("aria-label", accessibleLabel);
   if (button.firstElementChild.textContent !== emoji) button.firstElementChild.textContent = emoji;
   if (button.lastElementChild.textContent !== label) button.lastElementChild.textContent = label;
   for (const option of card.querySelectorAll('[data-action="selectTeamStreamReaction"]')) {
-    const checked = String(option.dataset.arg === selected);
-    if (option.getAttribute("aria-pressed") !== checked) option.setAttribute("aria-pressed", checked);
+    const checked = option.dataset.arg === selected;
+    if (option.getAttribute("aria-pressed") !== String(checked)) option.setAttribute("aria-pressed", String(checked));
+    if (checked) option.setAttribute("aria-description", "Choose again to remove your reaction.");
+    else option.removeAttribute("aria-description");
   }
 
   const counts = feedback.reactionCounts || { like: feedback.likeCount };
@@ -178,6 +179,21 @@ function _teamStreamCloseReactionPicker(returnFocus = false) {
   if (returnFocus) button.focus({ preventScroll: true });
 }
 
+function _teamStreamPlaceReactionPicker(button, picker) {
+  if (!button.isConnected || !picker.isConnected) {
+    _teamStreamCloseReactionPicker();
+    return;
+  }
+  const anchor = button.closest(".team-stream-engagement-actions").getBoundingClientRect();
+  const scroller = _teamStreamScrollOwner(button)?.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const top = viewport?.offsetTop || 0;
+  const bottom = top + (viewport?.height || window.innerHeight);
+  const above = anchor.top - Math.max(top, scroller?.top ?? top);
+  const below = Math.min(bottom, scroller?.bottom ?? bottom) - anchor.bottom;
+  picker.toggleAttribute("data-team-stream-reaction-below", above < picker.offsetHeight + 8 && below > above);
+}
+
 function toggleTeamStreamReactionPicker(postId, button) {
   const card = button.closest("[data-team-stream-post]");
   const picker = card?.querySelector("[data-team-stream-reaction-picker]");
@@ -192,11 +208,16 @@ function toggleTeamStreamReactionPicker(postId, button) {
   _teamStreamReactionPicker = { button, picker, events };
   picker.hidden = false;
   button.setAttribute("aria-expanded", "true");
+  const reposition = () => _teamStreamPlaceReactionPicker(button, picker);
+  reposition();
   const closeWhenOutside = (event) => {
     if (!picker.contains(event.target) && !button.contains(event.target)) _teamStreamCloseReactionPicker();
   };
   document.addEventListener("pointerdown", closeWhenOutside, options);
   document.addEventListener("focusin", closeWhenOutside, options);
+  document.addEventListener("scroll", reposition, { ...options, capture: true, passive: true });
+  window.addEventListener("resize", reposition, options);
+  window.visualViewport?.addEventListener("resize", reposition, options);
   picker.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     event.stopPropagation();
@@ -212,11 +233,7 @@ function selectTeamStreamReaction(choice, button) {
   _teamStreamChooseReaction(postId, choice);
 }
 
-function toggleTeamStreamLike(postId) {
-  _teamStreamChooseReaction(postId);
-}
-
-function _teamStreamChooseReaction(postId, choice = null) {
+function _teamStreamChooseReaction(postId, choice) {
   const state = _teamStreamState();
   const post = state && _teamStreamPost(state, postId);
   if (!post || post.pending || !state.seasonVerified) return;
@@ -226,9 +243,7 @@ function _teamStreamChooseReaction(postId, choice = null) {
   }
   const existing = state.reactions.get(postId);
   const reaction = existing || { desired: _teamStreamConfirmedReaction(post.feedback) };
-  const next = choice || reaction.desired || "like";
-  // Tap the selected reaction again to remove it, including from the picker.
-  reaction.desired = reaction.desired === next ? null : next;
+  reaction.desired = reaction.desired === choice ? null : choice;
   state.reactions.set(postId, reaction);
   _teamStreamRender(state);
   if (!existing) void _teamStreamSendReactions(state, postId, reaction);

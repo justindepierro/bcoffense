@@ -107,6 +107,14 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 - Keep replies close to their parent. Fold longer comment branches behind their reply count, and expand the branch when someone opens a link to a specific reply.
 - Show released diagrams as play thumbnails. Use a football diagram icon and the play type’s color when an image is missing or fails to load.
 - Offer quick emoji reactions and an emoji picker for posts and replies.
+- Open the post reaction picker from the reaction button. Label and outline posts, play shares, calendar events, polls, and reviews by type.
+- Keep the desktop tab strip above long feeds. Return from Board study in one step and restore the original post and scroll position.
+- Support bold, italic, text colors, highlights, and links in post drafts and published posts, including on phones.
+
+## Calendar improvements
+
+- Include Weight room and Team event as calendar types.
+- Let staff copy an event and paste a new draft on a selected day. Preserve the event details and duration and give the copy its own conversation and attendance.
 
 ## Data and delivery rules
 

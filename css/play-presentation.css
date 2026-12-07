@@ -191,6 +191,12 @@ body.display-mode-installed .pp-header {
   border-color: rgb(255 255 255 / 30%);
 }
 
+#playPresentationClose[data-team-stream-return] {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  white-space: nowrap;
+}
+
 .pp-nav-btn:disabled {
   cursor: not-allowed;
   opacity: 0.35;
