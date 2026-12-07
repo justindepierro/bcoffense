@@ -350,14 +350,15 @@ button.team-calendar-event {
   }
 }
 
-@container (width >= 38rem) {
+@container (width >= 40rem) {
   .team-calendar-head,
   .team-calendar-layout {
     padding-inline: var(--space-md);
   }
 
   .team-calendar-layout {
-    grid-template-columns: minmax(0, min(20rem, 48%)) minmax(0, 1fr);
+    /* Reserve seven 44px day targets and the six 2px gaps between them. */
+    grid-template-columns: 320px minmax(0, 1fr);
     gap: var(--space-md);
     padding-block: var(--space-md);
   }
