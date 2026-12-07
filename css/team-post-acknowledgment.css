@@ -1,0 +1,92 @@
+.team-post-acknowledgment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  margin-block-start: var(--space-sm);
+  padding-block-start: var(--space-sm);
+  border-block-start: 1px solid var(--color-border-light);
+}
+
+.team-post-acknowledgment .btn,
+.team-post-acknowledgment-dialog .btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.team-post-acknowledgment button[aria-disabled="true"] {
+  cursor: default;
+}
+
+.team-post-acknowledgment .btn[data-post-acknowledgment-confirmed] {
+  color: var(--color-text);
+  background: var(--color-success-light);
+  border-color: var(--color-success);
+}
+
+.team-post-acknowledgment-status {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.team-post-acknowledgment-overlay.app-layer-active {
+  height: var(--app-visual-viewport-height, 100dvh);
+  overflow: hidden;
+}
+
+.team-post-acknowledgment-dialog.custom-modal {
+  width: min(100%, 32rem);
+  max-width: 32rem;
+  max-height: var(--app-layer-usable-height, calc(100dvh - 56px));
+}
+
+.team-post-acknowledgment-dialog .custom-modal-header {
+  justify-content: space-between;
+  gap: var(--space-sm);
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.team-post-acknowledgment-dialog .custom-modal-body {
+  padding-block: var(--space-sm);
+}
+
+.team-post-acknowledgment-groups {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.team-post-acknowledgment-group {
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+}
+
+.team-post-acknowledgment-group header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-sm);
+}
+
+.team-post-acknowledgment-group h3 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--font-size-base);
+}
+
+.team-post-acknowledgment-group ul {
+  margin: var(--space-xs) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-post-acknowledgment-group li {
+  padding-block: var(--space-xs);
+  overflow-wrap: anywhere;
+}
+
+.team-post-acknowledgment-group li + li {
+  border-block-start: 1px solid var(--color-border-light);
+}

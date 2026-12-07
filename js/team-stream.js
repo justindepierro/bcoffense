@@ -32,6 +32,7 @@ function _teamStreamState() {
     _teamStream?.tagDirectoryRequest?.controller.abort();
     _teamStreamStopTutorialPlayback();
     _teamEventRsvpReset();
+    _teamPostAcknowledgmentReset();
     _teamStream = {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
       reactions: new Map(), threads: new Map(),
@@ -281,6 +282,7 @@ function _teamStreamAcceptSeason(state, seasonId) {
   if (state.seasonId !== undefined && state.seasonId !== seasonId) {
     _teamStreamInvalidateTagDirectory(state);
     _teamEventRsvpReset();
+    _teamPostAcknowledgmentReset();
     state.posts.clear();
     state.writes.clear();
     state.reactions.clear();
@@ -591,13 +593,14 @@ function _teamStreamCardHtml(post, view) {
   const available = plays.filter((play) => play.available !== false).length;
   const limit = view === "home" ? 1 : plays.length;
   const bodyLimit = view === "home" ? 160 : view === "feed" ? 340 : Infinity;
+  const truncated = String(post.body || "").length > bodyLimit;
   const author = post.authorName || "Coach";
   const pendingCopy = { retry: "Send unconfirmed", queued: "Waiting to send", sending: "Posting…" }[post.status] || "Posting…";
   const pending = post.pending
     ? `<span class="team-stream-post-status" role="status">${pendingCopy}</span>` : "";
   const group = available && !post.pending
     ? `<button type="button" class="btn btn-primary team-stream-study" ${_teamStreamStudyAttrs(post.id)}>Study ${available} ${available === 1 ? "play" : "plays"}</button>` : "";
-  const details = view !== "detail" && !post.pending && (view === "home" || String(post.body || "").length > bodyLimit)
+  const details = view !== "detail" && !post.pending && (view === "home" || truncated)
     ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamPost" data-arg="${escapeAttr(post.id)}">Read post</button>` : "";
   const retry = post.pending && post.status === "retry"
     ? `<button type="button" class="btn btn-secondary" data-action="retryTeamStreamPost" data-arg="${escapeAttr(post.id)}">Retry post</button>` : "";
@@ -620,6 +623,7 @@ function _teamStreamCardHtml(post, view) {
     ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
     ${plays.length > limit ? `<p class="team-stream-more-plays">+ ${plays.length - limit} ${plays.length - limit === 1 ? "play" : "plays"}</p>` : ""}
     ${group || details || retry || edit || pin ? `<footer class="team-stream-card-actions">${group}${details}${retry}${edit}${pin}</footer>` : ""}
+    ${_teamPostAcknowledgmentHtml(post, view, truncated)}
     ${post.pending ? "" : _teamStreamReactionsHtml(post.id)}
     </div>
   </article>`;
@@ -643,7 +647,8 @@ function _teamStreamRenderCards(state, region, posts, view) {
   for (const post of posts) {
     let card = existing.get(post.id);
     const signature = JSON.stringify([post.authorName, post.createdAt, post.editedAt, post.canEdit,
-      post.body, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.pending, post.status]);
+      post.body, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.pending, post.status,
+      post.requiresAcknowledgment === true, post.requiresAcknowledgment ? post.revision : null, typeof post.acknowledged === "boolean"]);
     if (!card || card._teamStreamSignature !== signature) {
       const active = card?.firstElementChild.contains(document.activeElement) ? document.activeElement : null;
       const template = document.createElement("template");
@@ -657,14 +662,15 @@ function _teamStreamRenderCards(state, region, posts, view) {
       card._teamStreamSignature = signature;
       if (active) {
         const content = card.firstElementChild;
-        const rsvpControl = ["data-event-rsvp-choice", "data-event-rsvp-retry", "data-event-rsvp-roster"]
+        const trackedControl = ["data-event-rsvp-choice", "data-event-rsvp-retry", "data-event-rsvp-roster",
+          "data-post-acknowledgment-read", "data-post-acknowledgment-roster"]
           .find((name) => active.hasAttribute(name));
         let replacement;
-        if (rsvpControl) {
-          replacement = Array.from(content.querySelectorAll(`[${rsvpControl}]`))
-            .find((button) => !button.hidden && button.getAttribute(rsvpControl) === active.getAttribute(rsvpControl));
+        if (trackedControl) {
+          replacement = Array.from(content.querySelectorAll(`[${trackedControl}]`))
+            .find((button) => !button.hidden && button.getAttribute(trackedControl) === active.getAttribute(trackedControl));
           if (!replacement) {
-            replacement = content.querySelector(".team-stream-event h3");
+            replacement = content.querySelector(".team-stream-event h3, .team-stream-event h4") || content.querySelector(".team-stream-byline strong");
             if (replacement) replacement.tabIndex = -1;
           }
         } else if (active.dataset.teamStreamCalendar) {
@@ -769,6 +775,7 @@ function _teamStreamRender(state) {
   const body = document.getElementById("teamStreamBody");
   if (!body || !_teamStreamBoardVisible()) {
     _teamEventRsvpRender(state);
+    _teamPostAcknowledgmentRender(state);
     _teamStreamPruneTutorialPlayback();
     return;
   }
@@ -808,6 +815,7 @@ function _teamStreamRender(state) {
   if (anchor?.parentElement === list) scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
   _teamStreamRenderThread(state, threadRegion, post, inline, moved);
   _teamEventRsvpRender(state);
+  _teamPostAcknowledgmentRender(state);
   _teamStreamPruneTutorialPlayback();
 }
 
@@ -1127,6 +1135,7 @@ window.addEventListener("bc-auth-context-changed", () => {
   if (_teamStream) _teamStreamInvalidateTagDirectory(_teamStream);
   _teamStreamStopTutorialPlayback();
   _teamEventRsvpReset();
+  _teamPostAcknowledgmentReset();
   resetTeamCalendar();
   _teamStreamReturn = null;
   _teamStream = null;

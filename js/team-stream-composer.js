@@ -97,6 +97,7 @@ function _streamComposerElements() {
     selected: document.getElementById("teamStreamComposerSelected"),
     notifyTeam: document.getElementById("teamStreamComposerNotifyTeam"),
     notifyTeamLabel: document.getElementById("teamStreamComposerNotifyTeamLabel"),
+    requireAcknowledgment: document.getElementById("teamStreamComposerRequireAcknowledgment"),
     status: document.getElementById("teamStreamComposerStatus"),
     receipt: document.getElementById("teamStreamComposerReceipt"),
     publish: document.getElementById("teamStreamComposerPublish"),
@@ -232,7 +233,7 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
 }
 
 function _streamComposerWire(view) {
-  const { text, search, notifyTeam, share } = view.els;
+  const { text, search, notifyTeam, requireAcknowledgment, share } = view.els;
   text.setAttribute("aria-controls", "teamStreamComposerMentions");
   text.setAttribute("aria-autocomplete", "list");
   view.listeners = new AbortController();
@@ -243,6 +244,11 @@ function _streamComposerWire(view) {
   }
   notifyTeam.addEventListener("change", () => {
     if (_streamComposerCanEdit(view)) _streamComposerSave(view, { ...view.record.draft, notifyTeam: notifyTeam.checked });
+  }, options);
+  requireAcknowledgment.addEventListener("change", () => {
+    if (_streamComposerCanEdit(view)) _streamComposerSave(view, {
+      ...view.record.draft, requiresAcknowledgment: requireAcknowledgment.checked,
+    });
   }, options);
   share.addEventListener("change", (event) => {
     const input = event.target.closest("[data-stream-share-pick]");
@@ -640,7 +646,7 @@ function _streamComposerResumePending(view) {
 function _streamComposerEditContent(draft) {
   const bindings = (items) => items.map(({ kind, id, start, end }) => [kind, id, start, end]);
   return JSON.stringify([draft.body, draft.plays.map(({ id }) => id), bindings(draft.mentions), bindings(draft.tags || []),
-    _teamStreamTutorialRefs(draft.tutorials)]);
+    _teamStreamTutorialRefs(draft.tutorials), draft.requiresAcknowledgment === true]);
 }
 
 function _streamComposerFocusEventCard(card) {
@@ -680,6 +686,7 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
       keepDeadlineRange: post.event.kind === "deadline" && Boolean(post.event.endDate || post.event.endTime),
     } } : {
       body: post.body, plays: post.plays || [], tutorials: post.tutorials || [], notifyTeam: false,
+      requiresAcknowledgment: post.requiresAcknowledgment === true,
       mentions: (post.mentions || []).map((item) => ({ ...item, label: post.body.slice(item.start + 1, item.end) })),
       tags: data.editTags.map((tag) => ({ ...tag, retained: true })),
     };
@@ -691,6 +698,9 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
     else {
       view.record = latest;
       if (replaceDraft) _streamComposerClearEdit(key);
+    }
+    if (!edit.eventOnly && !view.record.pending && view.record.draft.requiresAcknowledgment === undefined) {
+      view.record = { ...view.record, draft: { ...view.record.draft, requiresAcknowledgment: draft.requiresAcknowledgment } };
     }
     view.key = key;
     view.seasonId = seasonId;
@@ -964,7 +974,7 @@ function _streamComposerRender(view) {
 }
 
 function _streamComposerRenderControls(view) {
-  const { overlay, text, emoji, search, notifyTeam, publish, status, editRecovery, eventCancel, eventAlert } = view.els;
+  const { overlay, text, emoji, search, notifyTeam, requireAcknowledgment, publish, status, editRecovery, eventCancel, eventAlert } = view.els;
   const pending = view.record.pending;
   const draft = view.record.draft;
   const edit = view.edit;
@@ -987,6 +997,8 @@ function _streamComposerRenderControls(view) {
   view.tutorialPicker.update(draft.tutorials, search.disabled);
   notifyTeam.disabled = search.disabled;
   notifyTeam.checked = draft.notifyTeam === true;
+  requireAcknowledgment.disabled = search.disabled;
+  requireAcknowledgment.checked = draft.requiresAcknowledgment === true;
   publish.hidden = Boolean(edit?.eventOnly && edit.canceled && !pending);
   publish.disabled = !view.key || Boolean(view.share) || view.waiting || Boolean(blockedEdit) || (!pending &&
     (!hasContent || Boolean(draft.event && !validEvent) || _streamComposerTagsNeedReview(draft) ||
@@ -1342,6 +1354,7 @@ function publishTeamStreamPost() {
     playIds: draft.plays.map((play) => play.id),
     mentions: draft.mentions.map(({ kind, id, start, end }) => ({ kind, id, start, end })),
     notifyTeam: draft.notifyTeam === true, ..._teamStreamTagPayload(draft.tags || []),
+    ...(draft.requiresAcknowledgment === true ? { requiresAcknowledgment: true } : {}),
     ...(event ? { event } : {}),
     ...(draft.tutorials?.length ? { tutorials: _teamStreamTutorialRefs(draft.tutorials) } : {}),
   };
@@ -1421,6 +1434,7 @@ function _streamComposerSaveEdit(view, requestedAction = "") {
       ...scope, action: "edit", releaseRevision: view.revision, body: draft.body, playIds: draft.plays.map((play) => play.id),
       mentions: draft.mentions.map(({ kind, id, start, end }) => ({ kind, id, start, end })),
       notifyTeam: draft.notifyTeam === true, ...tags,
+      requiresAcknowledgment: draft.requiresAcknowledgment === true,
       ...(draft.tutorials?.length || view.edit.hasTutorials ? { tutorials: _teamStreamTutorialRefs(draft.tutorials) } : {}),
     };
   }

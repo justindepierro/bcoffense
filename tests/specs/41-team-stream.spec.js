@@ -684,6 +684,183 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
   }
 });
 
+test("confirms important posts and gives staff a private mobile follow-up list", async ({ page: coach, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(80_000);
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const playerContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
+    viewport: coach.viewportSize(), serviceWorkers: "block" });
+  const player = await playerContext.newPage();
+  const finishFirstSave = Promise.withResolvers();
+  const firstCopy = "Friday arrival instructions. " + "Allow enough time to check in and change before warmups. ".repeat(7) + "Meet at the east gate.";
+  const revisedCopy = "Correction. Meet at the west gate at 3:15 on Friday.";
+  const confirms = [];
+  const confirmed = new Set();
+  const postWrites = [];
+  let lostReply = false;
+  let post = null;
+
+  async function install(page, role) {
+    const member = SESSION_USER[role];
+    const canPublish = role === "coach";
+    const card = () => post && { ...post, canEdit: canPublish,
+      ...(!canPublish && post.requiresAcknowledgment ? { acknowledged: confirmed.has(post.revision) } : {}) };
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true, user: { username: role, role, label: `Fixture ${role}`, teamId: "team-e2e", d1UserId: member },
+    } }));
+    await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      const result = { ok: true, seasonId: SEASON, canPublish };
+      const release = { releaseRevision: "a".repeat(64) };
+      if (request.method() === "POST") {
+        expect(canPublish).toBe(true);
+        const body = request.postDataJSON();
+        expect(body).toMatchObject({ expectedActor: member, expectedTeamId: "team-e2e", seasonId: SEASON, notifyTeam: false });
+        postWrites.push(body);
+        if (body.action === "edit") {
+          expect(body.expectedRevision).toBe(post.revision);
+          post = { ...post, body: body.body, revision: post.revision + 1, editedAt: post.createdAt + post.revision + 1 };
+          if (body.requiresAcknowledgment === true) post.requiresAcknowledgment = true;
+          if (body.requiresAcknowledgment === false) delete post.requiresAcknowledgment;
+          return route.fulfill({ json: { ...result, post: card(), appliedRevision: post.revision } });
+        }
+        expect(body.requiresAcknowledgment).toBe(true);
+        post = { id: body.id, body: body.body, authorName: "Fixture coach", createdAt: 1796563200,
+          plays: [], mentions: [], revision: 0, requiresAcknowledgment: true };
+        return route.fulfill({ status: 201, json: { ...result, post: card() } });
+      }
+      if (params.has("catalog")) return route.fulfill({ json: { ...result, ...release, plays: [], practices: [] } });
+      if (params.has("tags")) return route.fulfill({ json: { ...result, revision: "b".repeat(64), tags: [] } });
+      if (params.has("post")) {
+        expect(params.get("post")).toBe(post.id);
+        return route.fulfill({ json: { ...result, ...release, post: card(), editTags: [] } });
+      }
+      return route.fulfill({ json: { ...result, posts: [card()].filter(Boolean), nextCursor: null } });
+    });
+    await page.route(/\/api\/team-post-acknowledgment(?:\?|$)/, async (route) => {
+      const request = route.request();
+      expect(request.headers()["x-bc-expected-actor"]).toBe(member);
+      expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
+      const result = { ok: true, postId: post.id, seasonId: SEASON, revision: post.revision };
+      if (request.method() === "POST") {
+        expect(canPublish).toBe(false);
+        const body = request.postDataJSON();
+        expect(body).toMatchObject({ postId: post.id, revision: post.revision, seasonId: SEASON,
+          expectedActor: member, expectedTeamId: "team-e2e" });
+        confirms.push(body);
+        await finishFirstSave.promise;
+        confirmed.add(body.revision);
+        if (!lostReply) {
+          lostReply = true;
+          return route.fulfill({ status: 503, json: { ok: false, error: "Fixture confirmation response lost after saving." } });
+        }
+        return route.fulfill({ json: { ...result, acknowledged: true } });
+      }
+      expect(canPublish).toBe(true);
+      expect(new URL(request.url()).searchParams.get("post")).toBe(post.id);
+      return route.fulfill({ json: { ...result, players: [
+        { id: SESSION_USER.player, label: "Riley Smith", acknowledged: confirmed.has(post.revision) },
+        { id: "other-team-member", label: "Jordan Lane", acknowledged: false },
+      ] } });
+    });
+  }
+
+  const board = (page) => page.locator("#bulletinboard");
+  const feed = (page) => board(page).getByRole("region", { name: "Team posts", exact: true });
+  const detail = (page) => board(page).getByRole("region", { name: "Team post", exact: true });
+  const home = (page) => page.locator("#teamStreamHome");
+  const card = (region) => region.locator(`[data-team-stream-post="${post.id}"]`);
+  const button = (region, name) => region.getByRole("button", { name, exact: true });
+  const toggle = (dialog) => dialog.getByRole("checkbox", { name: "Require players to confirm they’ve read this", exact: true });
+  const roster = coach.getByRole("dialog", { name: "Read confirmations", exact: true });
+  const group = (name) => roster.locator(`[data-post-acknowledgment-group="${name}"]`);
+  const edit = coach.getByRole("dialog", { name: "Edit post", exact: true });
+
+  try {
+    await install(coach, "coach");
+    await install(player, "player");
+    await login(coach, { role: "coach" });
+    await dismissFirstUse(coach);
+    await goToTab(coach, "bulletinboard");
+    await button(board(coach), "New team post").click();
+    const create = coach.getByRole("dialog", { name: "New team post", exact: true });
+    await expect(toggle(create)).not.toBeChecked();
+    await create.getByRole("textbox", { name: "Message" }).fill(firstCopy);
+    await toggle(create).check();
+    await button(create, "Close team post composer").click();
+    await button(board(coach), "New team post").click();
+    await expect(toggle(create)).toBeChecked();
+    await expect(create.getByRole("checkbox", { name: "Notify team", exact: true })).not.toBeChecked();
+    await button(create, "Post to Bulletin Board").click();
+    await expect.poll(() => post?.id).toBeTruthy();
+    await expect(create).toBeHidden();
+    const staffPost = card(feed(coach));
+    const viewConfirmations = button(staffPost, "View confirmations");
+    await viewConfirmations.click();
+    await expect(group("pending").getByText("Riley Smith", { exact: true })).toBeVisible();
+    await expect(group("pending").getByText("Jordan Lane", { exact: true })).toBeVisible();
+    await roster.getByRole("button", { name: /Close/ }).click();
+    await expect(viewConfirmations).toBeFocused();
+
+    await login(player, { role: "player" });
+    await dismissFirstUse(player);
+    await goToTab(player, "bulletinboard");
+    const preview = card(feed(player));
+    await expect(preview.getByText("Read confirmation requested", { exact: true })).toBeVisible();
+    await expect(button(preview, "I’ve read this")).toHaveCount(0);
+    await button(preview, "Read post").click();
+    const fullPost = card(detail(player));
+    await expect(fullPost).toContainText("Meet at the east gate.");
+    await expect(button(fullPost, "View confirmations")).toHaveCount(0);
+    await button(fullPost, "I’ve read this").click();
+    await expect.poll(() => confirms.length).toBe(1);
+    await expect(button(fullPost, "Saving…")).toBeVisible();
+    expect(confirmed.size).toBe(0);
+    finishFirstSave.resolve();
+    await button(fullPost, "Retry confirmation").click();
+    await expect(button(fullPost, "Read confirmed")).toBeVisible();
+    expect(confirms[1]).toEqual(confirms[0]);
+    expect(confirmed.size).toBe(1);
+    await assertNoHorizontalOverflow(player);
+
+    await viewConfirmations.click();
+    await expect(group("confirmed").getByText("Riley Smith", { exact: true })).toBeVisible();
+    await expect(group("pending").getByText("Jordan Lane", { exact: true })).toBeVisible();
+    await roster.getByRole("button", { name: /Close/ }).click();
+    await button(staffPost, "Edit post").click();
+    await expect(toggle(edit)).toBeChecked();
+    await edit.getByRole("textbox", { name: "Message" }).fill(revisedCopy);
+    await button(edit, "Save changes").click();
+    await expect(staffPost).toContainText(revisedCopy);
+    await viewConfirmations.click();
+    await expect(group("pending").getByText("Riley Smith", { exact: true })).toBeVisible();
+    await roster.getByRole("button", { name: /Close/ }).click();
+
+    await player.reload({ waitUntil: "domcontentloaded" });
+    await goToTab(player, "dashboard");
+    const homeCard = card(home(player));
+    await expect(homeCard).toContainText(revisedCopy);
+    await button(homeCard, "I’ve read this").click();
+    await expect(button(homeCard, "Read confirmed")).toBeVisible();
+    expect(confirms.map(({ revision }) => revision)).toEqual([0, 0, 1]);
+
+    await button(staffPost, "Edit post").click();
+    await toggle(edit).uncheck();
+    await button(edit, "Save changes").click();
+    await expect(viewConfirmations).toHaveCount(0);
+    expect(postWrites.map(({ requiresAcknowledgment }) => requiresAcknowledgment)).toEqual([true, true, false]);
+    await player.reload({ waitUntil: "domcontentloaded" });
+    await goToTab(player, "bulletinboard");
+    await expect(card(feed(player))).toContainText(revisedCopy);
+    await expect(button(card(feed(player)), "I’ve read this")).toHaveCount(0);
+    await expect(button(card(feed(player)), "Read confirmed")).toHaveCount(0);
+  } finally {
+    finishFirstSave.resolve();
+    await playerContext.close();
+  }
+});
+
 test("publishes a practice event and opens its calendar and presentation from the player feed", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   test.setTimeout(75_000);

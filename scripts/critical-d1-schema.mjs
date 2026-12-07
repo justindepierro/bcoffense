@@ -63,9 +63,10 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     team_stream_posts: Object.freeze([
       "team_id", "season_id", "id", "author_key", "author_name", "body", "play_ids_json", "mentions_json", "created_at", "notify_team",
       "tags_json", "tag_recipients_json", "revision", "edited_at", "edit_operation_id", "edit_digest", "edit_notify_team", "publish_digest", "event_json",
-      "tutorials_json", "tutorial_only",
+      "tutorials_json", "tutorial_only", "requires_acknowledgment",
     ]),
     team_stream_post_edit_receipts: Object.freeze(["team_id", "post_id", "operation_id", "input_digest", "revision", "edited_at"]),
+    team_stream_post_acknowledgments: Object.freeze(["team_id", "post_id", "player_id", "post_revision", "acknowledged_at"]),
     team_event_rsvps: Object.freeze(["team_id", "post_id", "player_id", "status", "event_sequence", "revision", "operation_id", "updated_at"]),
     team_event_rsvp_receipts: Object.freeze(["team_id", "post_id", "player_id", "operation_id", "status", "event_sequence", "revision"]),
     team_stream_pins: Object.freeze(["team_id", "season_id", "post_id", "revision"]),

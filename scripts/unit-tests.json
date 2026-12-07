@@ -14,6 +14,7 @@
   "tests/team-stream.test.mjs",
   "tests/team-calendar.test.mjs",
   "tests/team-rsvp.test.mjs",
+  "tests/team-post-acknowledgment.test.mjs",
   "tests/team-stream-tags.test.mjs",
   "tests/invite-team-scope-contract.test.mjs",
   "tests/clip-retention-contract.test.mjs",

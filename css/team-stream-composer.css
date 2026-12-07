@@ -283,6 +283,14 @@
   accent-color: var(--color-primary);
 }
 
+.team-stream-acknowledgment-option {
+  white-space: normal;
+}
+
+.team-stream-acknowledgment-option input {
+  flex: none;
+}
+
 .team-stream-composer-play-options,
 .team-stream-composer-mention-options {
   display: grid;
