@@ -78,7 +78,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 ### Milestone 9 — Player follow-through
 
 9. [x] **Required acknowledgments.** Let staff ask players to tap **I’ve read this** for a key announcement. Give staff a private list of who confirmed the current version and who still needs a follow-up. Ask players to confirm again when staff update a post that requires it.
-10. [ ] **Assign a play review.** Turn shared plays or a practice into a review checklist with a due date. Let players mark their review complete and give the coach a private completion summary.
+10. [x] **Assign a play review.** Turn attached plays or a published practice into an ordered review checklist with a due date. Players can open and mark each available play reviewed. Staff can see a private completion summary. Changing the assigned plays resets progress, and editing the due date preserves it.
 11. [ ] **Run a team poll.** Add a short multiple-choice poll to a post with a close time. Let the author choose when to show results and let a player update their vote before it closes.
 12. [ ] **Send scheduled reminders.** Let staff set reminders for upcoming events, responses, or review deadlines. Stop reminders when an event is canceled or when the player completes the requested action.
 

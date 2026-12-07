@@ -33,6 +33,7 @@ function _teamStreamState() {
     _teamStreamStopTutorialPlayback();
     _teamEventRsvpReset();
     _teamPostAcknowledgmentReset();
+    _teamPlayReviewReset();
     _teamStream = {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
       reactions: new Map(), threads: new Map(),
@@ -283,6 +284,7 @@ function _teamStreamAcceptSeason(state, seasonId) {
     _teamStreamInvalidateTagDirectory(state);
     _teamEventRsvpReset();
     _teamPostAcknowledgmentReset();
+    _teamPlayReviewReset();
     state.posts.clear();
     state.writes.clear();
     state.reactions.clear();
@@ -600,7 +602,7 @@ function _teamStreamCardHtml(post, view) {
     ? `<span class="team-stream-post-status" role="status">${pendingCopy}</span>` : "";
   const group = available && !post.pending
     ? `<button type="button" class="btn btn-primary team-stream-study" ${_teamStreamStudyAttrs(post.id)}>Study ${available} ${available === 1 ? "play" : "plays"}</button>` : "";
-  const details = view !== "detail" && !post.pending && (view === "home" || truncated)
+  const details = view !== "detail" && !post.pending && !post.playReview && (view === "home" || truncated)
     ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamPost" data-arg="${escapeAttr(post.id)}">Read post</button>` : "";
   const retry = post.pending && post.status === "retry"
     ? `<button type="button" class="btn btn-secondary" data-action="retryTeamStreamPost" data-arg="${escapeAttr(post.id)}">Retry post</button>` : "";
@@ -623,6 +625,7 @@ function _teamStreamCardHtml(post, view) {
     ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
     ${plays.length > limit ? `<p class="team-stream-more-plays">+ ${plays.length - limit} ${plays.length - limit === 1 ? "play" : "plays"}</p>` : ""}
     ${group || details || retry || edit || pin ? `<footer class="team-stream-card-actions">${group}${details}${retry}${edit}${pin}</footer>` : ""}
+    ${_teamPlayReviewHtml(post, view)}
     ${_teamPostAcknowledgmentHtml(post, view, truncated)}
     ${post.pending ? "" : _teamStreamReactionsHtml(post.id)}
     </div>
@@ -646,9 +649,11 @@ function _teamStreamRenderCards(state, region, posts, view) {
   let cursor = region.firstElementChild;
   for (const post of posts) {
     let card = existing.get(post.id);
+    const review = post.playReview;
     const signature = JSON.stringify([post.authorName, post.createdAt, post.editedAt, post.canEdit,
       post.body, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.pending, post.status,
-      post.requiresAcknowledgment === true, post.requiresAcknowledgment ? post.revision : null, typeof post.acknowledged === "boolean"]);
+      post.requiresAcknowledgment === true, post.requiresAcknowledgment ? post.revision : null, typeof post.acknowledged === "boolean",
+      review && [review.version, review.dueDate, review.practiceId, review.practiceLabel, review.items, Array.isArray(review.completedPlayIds)]]);
     if (!card || card._teamStreamSignature !== signature) {
       const active = card?.firstElementChild.contains(document.activeElement) ? document.activeElement : null;
       const template = document.createElement("template");
@@ -663,7 +668,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
       if (active) {
         const content = card.firstElementChild;
         const trackedControl = ["data-event-rsvp-choice", "data-event-rsvp-retry", "data-event-rsvp-roster",
-          "data-post-acknowledgment-read", "data-post-acknowledgment-roster"]
+          "data-post-acknowledgment-read", "data-post-acknowledgment-roster", "data-play-review-item", "data-play-review-roster"]
           .find((name) => active.hasAttribute(name));
         let replacement;
         if (trackedControl) {
@@ -776,6 +781,7 @@ function _teamStreamRender(state) {
   if (!body || !_teamStreamBoardVisible()) {
     _teamEventRsvpRender(state);
     _teamPostAcknowledgmentRender(state);
+    _teamPlayReviewRender(state);
     _teamStreamPruneTutorialPlayback();
     return;
   }
@@ -816,6 +822,7 @@ function _teamStreamRender(state) {
   _teamStreamRenderThread(state, threadRegion, post, inline, moved);
   _teamEventRsvpRender(state);
   _teamPostAcknowledgmentRender(state);
+  _teamPlayReviewRender(state);
   _teamStreamPruneTutorialPlayback();
 }
 
@@ -1009,7 +1016,7 @@ async function openTeamStreamPresentation(arg, trigger) {
   if (!state || state.presentation || typeof openPlayPresentation !== "function") return false;
   let target;
   try { target = JSON.parse(arg); } catch (_) { return false; }
-  const { postId, play, practice } = target || {};
+  const { postId, play, practice, review } = target || {};
   const post = _teamStreamPost(state, postId);
   if (!post || post.pending) return false;
   if (navigator.onLine === false) {
@@ -1019,6 +1026,7 @@ async function openTeamStreamPresentation(arg, trigger) {
   const query = new URLSearchParams({ post: postId, presentation: "1" });
   if (play) query.set("play", play);
   if (practice) query.set("practice", practice);
+  if (review === true) query.set("review", "1");
   const controller = new AbortController();
   const seasonId = state.seasonId;
   state.presentation = controller;
@@ -1037,7 +1045,7 @@ async function openTeamStreamPresentation(arg, trigger) {
     const surface = document.getElementById(fromBoard ? "teamStreamBody" : "teamStreamHome");
     const scroller = _teamStreamScrollOwner(surface);
     _teamStreamReturn = { state, seasonId, fromBoard, button, arg, scroll: scroller?.scrollTop || 0 };
-    const sourceLabel = practice && data.title ? data.title : "Bulletin Board";
+    const sourceLabel = (practice || review) && data.title ? data.title : "Bulletin Board";
     const opened = openPlayPresentation(items, data.startIndex, "team-stream", { sourceLabel });
     if (!opened) _teamStreamRestoreAfterPresentation();
     return opened;
@@ -1136,6 +1144,7 @@ window.addEventListener("bc-auth-context-changed", () => {
   _teamStreamStopTutorialPlayback();
   _teamEventRsvpReset();
   _teamPostAcknowledgmentReset();
+  _teamPlayReviewReset();
   resetTeamCalendar();
   _teamStreamReturn = null;
   _teamStream = null;

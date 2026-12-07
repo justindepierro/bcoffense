@@ -15,6 +15,8 @@ import {
 } from "../_lib/team-stream-feedback.js";
 import { teamStreamCalendarResponse } from "../_lib/team-stream-events.js";
 import { publishTeamStreamNotificationEvents } from "../_lib/team-stream-notification-events.js";
+import { teamStreamReviewPresentation } from "../_lib/team-stream-play-review.js";
+import { readPlayerPlayReviewCards } from "../_lib/team-stream-play-review-progress.js";
 import { readPlayerPostAcknowledgments } from "../_lib/team-stream-post-acknowledgments.js";
 import { readTeamStreamTagDirectory, searchTeamStreamTags } from "../_lib/team-stream-tags.js";
 import {
@@ -84,19 +86,29 @@ async function loadCards(context, session, scope, posts, readCatalog, knownCatal
   const { DB: db } = context.env;
   const withReferences = posts.some(teamStreamPostHasReferences);
   const tutorials = posts.flatMap((post) => post.tutorials);
-  const [catalog, feedback, rows, responses, acknowledgments] = await Promise.all([
+  const [catalog, feedback, rows, responses, acknowledgments, reviews] = await Promise.all([
     withReferences ? readCatalog() : EMPTY_CATALOG,
     readTeamStreamFeedback(db, session, posts.map(({ id }) => id)),
     readReadyTeamStreamTutorials(db, teamId, tutorials),
     readPlayerEventRsvpCards(db, session, posts),
     readPlayerPostAcknowledgments(db, session, posts),
+    readPlayerPlayReviewCards(db, session, posts),
   ]);
   // A text-only page does not need the release bytes or a release-version
   // check, but its posts must still belong to the active season at response.
-  if (!withReferences || knownCatalog || tutorials.length) await assertTeamStreamScope(db, teamId, scope, withReferences);
-  return posts.map((post) => ({ ...formatTeamStreamPost(post, catalog, session, rows), feedback: feedback.get(post.id),
-    ...(responses.has(post.id) ? { rsvp: responses.get(post.id) } : {}),
-    ...(acknowledgments.has(post.id) ? { acknowledged: acknowledgments.get(post.id) } : {}) }));
+  if (!withReferences || knownCatalog || tutorials.length || posts.some(({ playReview }) => playReview)) {
+    await assertTeamStreamScope(db, teamId, scope, withReferences);
+  }
+  return posts.map((post) => {
+    const card = formatTeamStreamPost(post, catalog, session, rows);
+    if (reviews.has(post.id)) {
+      const completed = new Set(reviews.get(post.id));
+      card.playReview.completedPlayIds = card.playReview.items.filter(({ id, available }) => available && completed.has(id)).map(({ id }) => id);
+    }
+    return { ...card, feedback: feedback.get(post.id),
+      ...(responses.has(post.id) ? { rsvp: responses.get(post.id) } : {}),
+      ...(acknowledgments.has(post.id) ? { acknowledged: acknowledgments.get(post.id) } : {}) };
+  });
 }
 
 async function loadMessageTutorials(db, teamId, scope, messages, readCatalog) {
@@ -214,16 +226,25 @@ export async function onRequestGet(context) {
 
       const playId = params.get("play");
       const practiceId = params.get("practice");
+      const review = params.get("review") === "1";
       if ((playId !== null && practiceId !== null) ||
+          (review && (practiceId !== null || !post.playReview)) ||
           (playId !== null && !isTeamStreamReference(playId)) ||
           (practiceId !== null && !isTeamStreamReference(practiceId))) return streamPostUnavailable();
       if (!teamStreamPostHasReferences(post)) return streamPostUnavailable();
       const catalog = await readCatalog();
+      if (review) {
+        const current = await readTeamStreamPost(db, teamId, seasonId, postId);
+        const presentation = teamStreamReviewPresentation(current?.playReview, catalog, playId);
+        await assertTeamStreamScope(db, teamId, scope, true);
+        return presentation ? authJson({ ok: true, ...presentation }) : streamPostUnavailable();
+      }
       const presentation = teamStreamPresentation(post, catalog, playId, practiceId);
       return presentation ? authJson({ ok: true, ...presentation }) : streamPostUnavailable();
     }
 
-    if (params.has("presentation") || params.has("thread") || params.has("message") || params.has("edit") || params.has("calendar") || params.has("tutorial")) {
+    if (params.has("presentation") || params.has("review") || params.has("thread") || params.has("message") ||
+        params.has("edit") || params.has("calendar") || params.has("tutorial")) {
       return streamPostUnavailable();
     }
     const [result, pin] = await Promise.all([

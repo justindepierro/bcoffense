@@ -124,6 +124,7 @@ const _ELEMENT_FNS = new Set([
   "openTeamStreamEventEditor",
   "handleTeamEventRsvp",
   "handleTeamPostAcknowledgment",
+  "handleTeamPlayReview",
   "sharePlayToBulletin",
   "shareCollectionToBulletin",
   "shareSavedPracticeToBulletin",

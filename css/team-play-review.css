@@ -1,0 +1,140 @@
+.team-play-review {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  overflow-wrap: anywhere;
+}
+
+.team-play-review-heading,
+.team-play-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+}
+
+.team-play-review-heading h3,
+.team-play-review-group h3 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--font-size-base);
+}
+
+.team-play-review p {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
+.team-play-review-progress {
+  font-weight: 600;
+}
+
+.team-play-review .btn,
+.team-play-review-dialog .btn {
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+}
+
+.team-play-review-items,
+.team-play-review-group ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-play-review-items li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  min-width: 0;
+  padding-block: var(--space-xs);
+  border-top: 1px solid var(--color-border-light);
+}
+
+.team-play-review-study.btn {
+  flex: 1 1 7rem;
+  justify-content: start;
+  text-align: start;
+}
+
+.team-play-review-items li > span {
+  margin-block: var(--space-sm);
+  color: var(--color-text-muted);
+}
+
+.team-play-review .team-play-review-error {
+  flex: 1 0 100%;
+  font-size: var(--font-size-sm);
+}
+
+.team-play-review button[aria-disabled="true"] {
+  cursor: default;
+}
+
+.team-play-review .btn[data-play-review-completed] {
+  color: var(--color-text);
+  background: var(--color-success-light);
+  border-color: var(--color-success);
+}
+
+.team-play-review-overlay.app-layer-active {
+  height: var(--app-visual-viewport-height, 100dvh);
+  overflow: hidden;
+}
+
+.team-play-review-dialog.custom-modal {
+  width: min(100%, 32rem);
+  max-height: var(--app-layer-usable-height, calc(100dvh - 56px));
+}
+
+.team-play-review-dialog .custom-modal-header {
+  justify-content: space-between;
+  gap: var(--space-sm);
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.team-play-review-dialog .custom-modal-body {
+  padding-block: var(--space-sm);
+}
+
+.team-play-review-groups {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.team-play-review-group {
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+}
+
+.team-play-review-group header,
+.team-play-review-group li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-sm);
+  overflow-wrap: anywhere;
+}
+
+.team-play-review-group li {
+  padding-block: var(--space-xs);
+  border-top: 1px solid var(--color-border-light);
+}
+
+.team-play-review-group li span:last-child {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.team-play-review-group ul {
+  margin-top: var(--space-xs);
+}

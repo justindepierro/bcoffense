@@ -10,7 +10,7 @@
  *   - Stale-while-revalidate for other same-origin assets
  */
 
-const CACHE_NAME = "bcoffense-v2078";
+const CACHE_NAME = "bcoffense-v2079";
 
 const NETWORK_FIRST_PATTERNS = [
   /\/index\.html$/,
@@ -132,6 +132,7 @@ const LOCAL_ASSETS = [
   "./css/team-calendar.css",
   "./css/team-event-rsvp.css",
   "./css/team-post-acknowledgment.css",
+  "./css/team-play-review.css",
   "./css/signals.css",
   "./css/script.css",
   "./css/script-quiz.css",
@@ -241,6 +242,7 @@ const LOCAL_ASSETS = [
   "./js/team-stream-tutorial-player.js",
   "./js/team-event-rsvp.js",
   "./js/team-post-acknowledgment.js",
+  "./js/team-play-review.js",
   "./js/team-stream.js",
   "./js/team-stream-tutorial-picker.js",
   "./js/team-stream-feedback.js",

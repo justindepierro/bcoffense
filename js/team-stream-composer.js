@@ -90,6 +90,7 @@ function _streamComposerElements() {
     mentions: document.getElementById("teamStreamComposerMentions"),
     tutorials: document.getElementById("teamStreamComposerTutorials"),
     event: document.getElementById("teamStreamComposerEvent"),
+    playReview: document.getElementById("teamStreamComposerPlayReview"),
     eventAlert: document.getElementById("teamStreamEventAlert"),
     eventCancel: document.getElementById("teamStreamComposerCancelEvent"),
     search: document.getElementById("teamStreamComposerPlaySearch"),
@@ -149,6 +150,15 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
     };
     fields.elements.practiceSearch.value = "";
     fields.elements.scheduledGame.value = "";
+  }
+  if (!view.edit?.eventOnly) {
+    const fields = els.playReview.querySelector("fieldset");
+    view.reviewForm = { fields, inputs: fields.elements,
+      toggle: els.playReview.querySelector("[data-team-stream-assign-review]"),
+      practice: fields.querySelector("[data-stream-review-practice]"),
+      status: fields.querySelector("[data-stream-review-status]"),
+    };
+    fields.elements.practiceSearch.value = "";
   }
   _streamComposer.view = view;
   els.overlay.hidden = false;
@@ -239,6 +249,7 @@ function _streamComposerWire(view) {
   view.listeners = new AbortController();
   const options = { signal: view.listeners.signal };
   if (view.eventForm) _streamComposerWireEvent(view, options);
+  if (view.reviewForm) _streamComposerWirePlayReview(view, options);
   if (view.edit?.eventOnly) {
     view.els.eventCancel.addEventListener("click", () => void _streamComposerConfirmEventCancel(view), options);
   }
@@ -285,6 +296,51 @@ function _streamComposerWire(view) {
 function _streamComposerCanEdit(view) {
   return view && _streamComposerIsOpen(view) && view.key && !view.share && !view.record.pending && !view.waiting &&
     !view.requests.edit && !view.edit?.conflict && !view.edit?.seasonChanged && !view.edit?.canceled && !view.confirmingCancel;
+}
+
+function _streamComposerWirePlayReview(view, options) {
+  const { fields, inputs, toggle } = view.reviewForm;
+  toggle.addEventListener("change", () => {
+    if (!_streamComposerCanEdit(view)) return;
+    const { draft } = view.record;
+    const mentioned = (draft.mentions || []).filter(({ kind }) => kind === "practice");
+    const practice = draft.event?.practiceId ? { id: draft.event.practiceId, label: draft.event.practiceLabel }
+      : mentioned.length === 1 && !draft.plays.length ? mentioned[0] : null;
+    const playReview = toggle.checked ? { source: practice ? "practice" : "plays", dueDate: "",
+      practiceId: practice?.id || "", practiceLabel: practice?.label || "" } : null;
+    _streamComposerSave(view, { ...draft, playReview });
+    if (playReview) inputs.dueDate.focus({ preventScroll: true });
+  }, options);
+  fields.addEventListener("change", (event) => {
+    if (!_streamComposerCanEdit(view) || !view.record.draft.playReview) return;
+    const { draft } = view.record;
+    const input = event.target;
+    if (input === inputs.source || input === inputs.dueDate) {
+      _streamComposerSave(view, { ...draft, playReview: { ...draft.playReview, [input.name]: input.value } });
+    } else if (input === inputs.practiceId) {
+      const selected = _streamComposerReviewPractices(view).find(({ id }) => id === input.value);
+      _streamComposerSave(view, { ...draft, playReview: { ...draft.playReview, practiceId: input.value,
+        practiceLabel: selected?.label || "" } });
+    }
+  }, options);
+  inputs.practiceSearch.addEventListener("input", () => {
+    clearTimeout(view.timers.reviewPractice);
+    view.requests.reviewPractice?.abort();
+    view.reviewPracticeError = "";
+    view.timers.reviewPractice = setTimeout(() => {
+      delete view.timers.reviewPractice;
+      void _streamComposerLoadCatalog(view, null, "reviewPractice");
+    }, 160);
+  }, options);
+}
+
+function _streamComposerReadPlayReview(draft) {
+  const review = draft.playReview;
+  if (!review) return { payload: null };
+  if (!_streamComposerEventDate(review.dueDate)) return { error: "Choose a due date for the play review." };
+  if (review.source === "practice" && !review.practiceId) return { error: "Select a published practice to review." };
+  if (review.source !== "practice" && !draft.plays.length) return { error: "Attach at least one play to assign a review." };
+  return { payload: { dueDate: review.dueDate, ...(review.source === "practice" ? { practiceId: review.practiceId } : {}) } };
 }
 
 function _streamComposerWireEvent(view, options) {
@@ -625,12 +681,13 @@ function _streamComposerAcceptRelease(view, data, sequence) {
       _streamComposerClearMentions(view);
       view.status = "Opened the current season. The previous season’s draft is saved separately.";
     }
-  } else if (view.revision !== revision && !view.record.pending && view.record.draft.plays.length) {
+  } else if (view.revision !== revision && !view.record.pending && (view.record.draft.plays.length || view.record.draft.playReview)) {
     view.status = "The published playbook changed. Review your selected plays before posting.";
   }
   if (firstCatalog || view.revision !== revision) {
     view.emptyCatalog = null;
     view.eventPracticeCatalog = null;
+    view.reviewPracticeCatalog = null;
   }
   view.revision = revision;
   return { firstCatalog };
@@ -646,7 +703,7 @@ function _streamComposerResumePending(view) {
 function _streamComposerEditContent(draft) {
   const bindings = (items) => items.map(({ kind, id, start, end }) => [kind, id, start, end]);
   return JSON.stringify([draft.body, draft.plays.map(({ id }) => id), bindings(draft.mentions), bindings(draft.tags || []),
-    _teamStreamTutorialRefs(draft.tutorials), draft.requiresAcknowledgment === true]);
+    _teamStreamTutorialRefs(draft.tutorials), draft.requiresAcknowledgment === true, _streamComposerReadPlayReview(draft).payload]);
 }
 
 function _streamComposerFocusEventCard(card) {
@@ -680,6 +737,7 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
     const saved = _streamComposerRead(key);
     edit.hasEvent = Boolean(post.event);
     edit.hasTutorials = Boolean(post.tutorials?.length);
+    edit.hasPlayReview = Boolean(post.playReview);
     edit.canceled = edit.eventOnly && post.event.status === "canceled";
     const draft = edit.eventOnly ? { ..._streamComposerBlank().draft, event: {
       ...post.event, dateOnly: !post.event.startTime,
@@ -687,6 +745,8 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
     } } : {
       body: post.body, plays: post.plays || [], tutorials: post.tutorials || [], notifyTeam: false,
       requiresAcknowledgment: post.requiresAcknowledgment === true,
+      playReview: post.playReview ? { dueDate: post.playReview.dueDate, source: post.playReview.practiceId ? "practice" : "plays",
+        practiceId: post.playReview.practiceId || "", practiceLabel: post.playReview.practiceLabel || "" } : null,
       mentions: (post.mentions || []).map((item) => ({ ...item, label: post.body.slice(item.start + 1, item.end) })),
       tags: data.editTags.map((tag) => ({ ...tag, retained: true })),
     };
@@ -701,6 +761,9 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
     }
     if (!edit.eventOnly && !view.record.pending && view.record.draft.requiresAcknowledgment === undefined) {
       view.record = { ...view.record, draft: { ...view.record.draft, requiresAcknowledgment: draft.requiresAcknowledgment } };
+    }
+    if (!edit.eventOnly && !view.record.pending && view.record.draft.playReview === undefined) {
+      view.record = { ...view.record, draft: { ...view.record.draft, playReview: draft.playReview } };
     }
     view.key = key;
     view.seasonId = seasonId;
@@ -881,7 +944,10 @@ function addTeamStreamShareToDraft() {
 async function _streamComposerLoadCatalog(view, token = null, lane = token ? "mention" : "catalog") {
   if (!_streamComposerIsOpen(view)) return false;
   const eventPractice = lane === "eventPractice";
-  const search = eventPractice ? view.eventForm.inputs.practiceSearch : view.els.search;
+  const reviewPractice = lane === "reviewPractice";
+  const practiceLane = eventPractice || reviewPractice;
+  const search = eventPractice ? view.eventForm.inputs.practiceSearch
+    : reviewPractice ? view.reviewForm.inputs.practiceSearch : view.els.search;
   const query = (token?.query ?? search.value).trim().slice(0, 120);
   const controller = new AbortController();
   const sequence = ++view.sequence;
@@ -893,6 +959,7 @@ async function _streamComposerLoadCatalog(view, token = null, lane = token ? "me
     _streamComposerRenderCatalog(view);
   }
   if (eventPractice) _streamComposerRenderEvent(view);
+  if (reviewPractice) _streamComposerRenderPlayReview(view);
   let timedOut = false;
   const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 9000);
   const active = () => _streamComposerIsOpen(view) && view.requests[lane] === controller &&
@@ -917,9 +984,9 @@ async function _streamComposerLoadCatalog(view, token = null, lane = token ? "me
     if (token) {
       view.mentionCatalog = data;
       _streamComposerUpdateMentionChoices(view, token);
-    } else if (eventPractice) {
-      view.eventPracticeCatalog = data;
-      view.eventPracticeError = "";
+    } else if (practiceLane) {
+      view[`${lane}Catalog`] = data;
+      view[`${lane}Error`] = "";
     } else view.catalog = data;
     if (release.firstCatalog) {
       _streamComposerRender(view);
@@ -936,9 +1003,9 @@ async function _streamComposerLoadCatalog(view, token = null, lane = token ? "me
     if (token) {
       view.mentionCatalog = null;
       _streamComposerUpdateMentionChoices(view, token);
-    } else if (eventPractice) {
-      view.eventPracticeCatalog = null;
-      view.eventPracticeError = message;
+    } else if (practiceLane) {
+      view[`${lane}Catalog`] = null;
+      view[`${lane}Error`] = message;
     } else {
       view.catalogError = message;
       if (!view.key) view.status = "Reconnect to reopen your season’s draft.";
@@ -955,6 +1022,7 @@ async function _streamComposerLoadCatalog(view, token = null, lane = token ? "me
         _streamComposerRenderControls(view);
       }
       if (_streamComposerIsOpen(view) && eventPractice) _streamComposerRenderEvent(view);
+      if (_streamComposerIsOpen(view) && reviewPractice) _streamComposerRenderPlayReview(view);
     }
   }
 }
@@ -985,7 +1053,8 @@ function _streamComposerRenderControls(view) {
     : view.waiting ? "Posting…" : pending ? "Retry post" : "Post to Bulletin Board";
   const blockedEdit = edit && (edit.conflict || edit.seasonChanged || editLoading || (edit.canceled && !pending) || view.confirmingCancel);
   const { payload: validEvent, error: eventError } = _streamComposerReadEvent(draft.event);
-  const hasContent = draft.body.trim() || draft.plays.length || draft.tutorials?.length || edit?.hasEvent || validEvent;
+  const review = _streamComposerReadPlayReview(draft);
+  const hasContent = draft.body.trim() || draft.plays.length || draft.tutorials?.length || edit?.hasEvent || validEvent || review.payload;
   const editedContent = edit?.eventOnly ? JSON.stringify(validEvent) : edit ? _streamComposerEditContent(draft) : "";
   const textLabel = draft.event || edit?.hasEvent ? "Event instructions (optional)" : "Message";
   if (text.labels[0].textContent !== textLabel) text.labels[0].textContent = textLabel;
@@ -1002,7 +1071,7 @@ function _streamComposerRenderControls(view) {
   publish.hidden = Boolean(edit?.eventOnly && edit.canceled && !pending);
   publish.disabled = !view.key || Boolean(view.share) || view.waiting || Boolean(blockedEdit) || (!pending &&
     (!hasContent || Boolean(draft.event && !validEvent) || _streamComposerTagsNeedReview(draft) ||
-      Boolean(edit && edit.baseline === editedContent)));
+      Boolean(review.error) || Boolean(edit && edit.baseline === editedContent)));
   eventCancel.hidden = !edit?.eventOnly || !edit.hasEvent || edit.canceled;
   eventCancel.disabled = !eventCancel.hidden && !_streamComposerCanEdit(view);
   eventAlert.hidden = eventCancel.hidden;
@@ -1015,6 +1084,42 @@ function _streamComposerRenderControls(view) {
   if (editLoading || (!view.key && (view.catalogLoading || view.share?.loading))) overlay.setAttribute("aria-busy", "true");
   else overlay.removeAttribute("aria-busy");
   _streamComposerRenderEvent(view);
+  _streamComposerRenderPlayReview(view);
+}
+
+function _streamComposerReviewPractices(view) {
+  return (view.reviewPracticeCatalog || view.emptyCatalog)?.practices || [];
+}
+
+function _streamComposerRenderPlayReview(view) {
+  const section = view.els.playReview;
+  const form = view.reviewForm;
+  section.hidden = !form || Boolean(view.share);
+  if (section.hidden) return;
+  const { draft } = view.record;
+  const review = draft.playReview;
+  const { toggle, fields, inputs, practice, status } = form;
+  toggle.disabled = !_streamComposerCanEdit(view);
+  toggle.checked = Boolean(review);
+  fields.disabled = toggle.disabled;
+  fields.hidden = !review;
+  if (!review) return;
+  inputs.source.value = review.source;
+  if (inputs.dueDate.value !== review.dueDate) inputs.dueDate.value = review.dueDate;
+  practice.hidden = review.source !== "practice";
+  let practiceStatus = "";
+  if (!practice.hidden) {
+    const choices = _streamComposerReviewPractices(view).map(({ id, label, date }) => [id, [label, date].filter(Boolean).join(" · ")]);
+    if (review.practiceId && !choices.some(([id]) => id === review.practiceId)) {
+      choices.unshift([review.practiceId, review.practiceLabel || "Selected practice"]);
+    }
+    _streamComposerEventOptions(inputs.practiceId, choices, "Select a published practice");
+    inputs.practiceId.value = review.practiceId || "";
+    practiceStatus = view.requests.reviewPractice && !view.requests.reviewPractice.signal.aborted
+      ? "Looking for published practices…" : view.reviewPracticeError || (!choices.length ? "No published practices found." : "");
+  }
+  const message = practiceStatus || _streamComposerReadPlayReview(draft).error || "";
+  if (status.textContent !== message) status.textContent = message;
 }
 
 function _streamComposerEventPractices(view) {
@@ -1344,9 +1449,10 @@ function publishTeamStreamPost() {
   }
   const { draft } = view.record;
   const { payload: event } = _streamComposerReadEvent(draft.event);
-  if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !event) || (draft.event && !event) ||
+  const { payload: playReview, error: reviewError } = _streamComposerReadPlayReview(draft);
+  if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !event && !playReview) || (draft.event && !event) ||
       draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
-      _streamComposerTagsNeedReview(draft)) return false;
+      reviewError || _streamComposerTagsNeedReview(draft)) return false;
   const id = crypto.randomUUID();
   const payload = {
     id, expectedActor: view.owner.actor, expectedTeamId: view.owner.teamId,
@@ -1356,6 +1462,7 @@ function publishTeamStreamPost() {
     notifyTeam: draft.notifyTeam === true, ..._teamStreamTagPayload(draft.tags || []),
     ...(draft.requiresAcknowledgment === true ? { requiresAcknowledgment: true } : {}),
     ...(event ? { event } : {}),
+    ...(playReview ? { playReview } : {}),
     ...(draft.tutorials?.length ? { tutorials: _teamStreamTutorialRefs(draft.tutorials) } : {}),
   };
   const intent = { id, payload, plays: draft.plays, mentions: draft.mentions, tutorials: draft.tutorials, createdAt: Math.floor(Date.now() / 1000) };
@@ -1425,9 +1532,10 @@ function _streamComposerSaveEdit(view, requestedAction = "") {
       payload = { ...scope, action: "event-update", releaseRevision: view.revision, event };
     }
   } else {
-    if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !view.edit.hasEvent) ||
+    const { payload: playReview, error: reviewError } = _streamComposerReadPlayReview(draft);
+    if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !view.edit.hasEvent && !playReview) ||
         draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
-        view.edit.baseline === _streamComposerEditContent(draft) || _streamComposerTagsNeedReview(draft)) return false;
+        reviewError || view.edit.baseline === _streamComposerEditContent(draft) || _streamComposerTagsNeedReview(draft)) return false;
     const tags = _teamStreamTagPayload(draft.tags || []);
     if (tags.tags) tags.tagsRevision = draft.tags.find((tag) => !tag.retained)?.revision;
     payload = {
@@ -1435,6 +1543,7 @@ function _streamComposerSaveEdit(view, requestedAction = "") {
       mentions: draft.mentions.map(({ kind, id, start, end }) => ({ kind, id, start, end })),
       notifyTeam: draft.notifyTeam === true, ...tags,
       requiresAcknowledgment: draft.requiresAcknowledgment === true,
+      ...(playReview || view.edit.hasPlayReview ? { playReview } : {}),
       ...(draft.tutorials?.length || view.edit.hasTutorials ? { tutorials: _teamStreamTutorialRefs(draft.tutorials) } : {}),
     };
   }

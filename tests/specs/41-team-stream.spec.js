@@ -861,6 +861,168 @@ test("confirms important posts and gives staff a private mobile follow-up list",
   }
 });
 
+test("assigns a practice play review from Bulletin Board and shows private checklist progress", async ({ page: coach, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(80_000);
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const playerContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
+    viewport: coach.viewportSize(), serviceWorkers: "block" });
+  const player = await playerContext.newPage();
+  const finishFirstSave = Promise.withResolvers();
+  const cards = [RELEASED_CARDS[1], RELEASED_CARDS[0]];
+  const marks = [];
+  const confirmed = new Set();
+  const presentations = [];
+  let post = null;
+  let replyLost = false;
+
+  async function install(page, role) {
+    const member = SESSION_USER[role];
+    const canPublish = role === "coach";
+    const card = () => post && { ...post, canEdit: canPublish,
+      playReview: { ...post.playReview, ...(canPublish ? {} : { completedPlayIds: [...confirmed] }) } };
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true, user: { username: role, role, label: `Fixture ${role}`, teamId: "team-e2e", d1UserId: member },
+    } }));
+    await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      const scope = { ok: true, seasonId: SEASON, canPublish, releaseRevision: "a".repeat(64) };
+      if (request.method() === "POST") {
+        expect(canPublish).toBe(true);
+        const body = request.postDataJSON();
+        expect(body).toMatchObject({ body: "", expectedActor: member, expectedTeamId: "team-e2e", seasonId: SEASON,
+          playIds: [], mentions: [], playReview: { dueDate: "2026-12-19", practiceId: PRACTICE.id } });
+        post = { id: body.id, body: "", authorName: "Fixture coach", createdAt: 1796563200, revision: 0,
+          plays: [], mentions: [], playReview: { version: 0, dueDate: body.playReview.dueDate,
+            practiceId: PRACTICE.id, practiceLabel: PRACTICE.label, items: cards } };
+        return route.fulfill({ status: 201, json: { ...scope, post: card() } });
+      }
+      if (params.has("catalog")) {
+        const query = (params.get("q") || "").toLowerCase();
+        return route.fulfill({ json: { ...scope, plays: cards.filter(({ label }) => label.toLowerCase().includes(query)),
+          practices: PRACTICE.label.toLowerCase().includes(query) ? [PRACTICE] : [] } });
+      }
+      if (params.has("tags")) return route.fulfill({ json: { ...scope, revision: "b".repeat(64), tags: [] } });
+      if (params.has("presentation")) {
+        expect(params.get("post")).toBe(post.id);
+        expect(params.get("review")).toBe("1");
+        presentations.push(params.get("play"));
+        return route.fulfill({ json: { ...scope, title: PRACTICE.label,
+          plays: cards.map(({ id }) => RELEASED_PLAYS.find(({ mediaId }) => mediaId === id)),
+          startIndex: Math.max(0, cards.findIndex(({ id }) => id === params.get("play"))) } });
+      }
+      if (params.has("post")) {
+        expect(params.get("post")).toBe(post.id);
+        return route.fulfill({ json: { ...scope, post: card(), editTags: [] } });
+      }
+      return route.fulfill({ json: { ...scope, posts: [card()].filter(Boolean), nextCursor: null } });
+    });
+    await page.route(/\/api\/team-play-review(?:\?|$)/, async (route) => {
+      const request = route.request();
+      expect(request.headers()["x-bc-expected-actor"]).toBe(member);
+      expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
+      const scope = { ok: true, postId: post.id, seasonId: SEASON, version: 0 };
+      if (request.method() === "POST") {
+        expect(canPublish).toBe(false);
+        const body = request.postDataJSON();
+        expect(body).toMatchObject({ postId: post.id, seasonId: SEASON, version: 0,
+          expectedTeamId: "team-e2e", expectedActor: member });
+        expect(cards.map(({ id }) => id)).toContain(body.playId);
+        marks.push(body);
+        await finishFirstSave.promise;
+        confirmed.add(body.playId);
+        if (!replyLost) {
+          replyLost = true;
+          return route.fulfill({ status: 503, json: { ok: false, error: "Fixture response lost after marking review." } });
+        }
+        return route.fulfill({ json: { ...scope, playId: body.playId } });
+      }
+      expect(canPublish).toBe(true);
+      expect(new URL(request.url()).searchParams.get("post")).toBe(post.id);
+      return route.fulfill({ json: { ...scope, itemCount: cards.length, players: [
+        { id: SESSION_USER.player, label: "Riley Smith", completedCount: confirmed.size },
+        { id: "other-team-player", label: "Jordan Lane", completedCount: 0 },
+      ] } });
+    });
+  }
+
+  const board = (page) => page.locator("#bulletinboard");
+  const review = (region) => region.locator(`[data-team-stream-post="${post.id}"] [data-team-play-review]`);
+  const roster = coach.getByRole("dialog", { name: "Play review progress", exact: true });
+  const group = (name) => roster.locator(`[data-play-review-group="${name}"]`);
+  const button = (region, name) => region.getByRole("button", { name, exact: true });
+
+  try {
+    await install(coach, "coach");
+    await install(player, "player");
+    await login(coach, { role: "coach" });
+    await dismissFirstUse(coach);
+    await goToTab(coach, "bulletinboard");
+    await button(board(coach), "New team post").click();
+    const composer = coach.getByRole("dialog", { name: "New team post", exact: true });
+    await composer.getByRole("checkbox", { name: "Assign play review", exact: true }).check();
+    await composer.getByLabel("Review due date", { exact: true }).fill("2026-12-19");
+    await composer.getByRole("combobox", { name: "Review source", exact: true }).selectOption("practice");
+    await composer.getByLabel("Find a practice for review", { exact: true }).fill("Friday");
+    await composer.getByRole("combobox", { name: "Practice to review", exact: true }).selectOption(PRACTICE.id);
+    await button(composer, "Post to Bulletin Board").click();
+    await expect.poll(() => post?.id).toBeTruthy();
+    const staffReview = review(board(coach).getByRole("region", { name: "Team posts", exact: true }));
+    const staffProgress = button(staffReview, "View review progress");
+    await expect(staffReview).toContainText(PRACTICE.label);
+    await staffProgress.click();
+    await expect(group("not-started")).toContainText("Riley Smith");
+    await roster.getByRole("button", { name: /Close/ }).click();
+    await expect(staffProgress).toBeFocused();
+
+    await login(player, { role: "player" });
+    await dismissFirstUse(player);
+    await goToTab(player, "dashboard");
+    const home = review(player.locator("#teamStreamHome"));
+    await expect(home.locator("time")).toHaveAttribute("datetime", "2026-12-19");
+    await button(home, "Open play review").click();
+    const detail = review(board(player).getByRole("region", { name: "Team post", exact: true }));
+    const progress = detail.locator("[data-play-review-progress]");
+    await expect(progress).toHaveText("0 of 2 plays reviewed");
+    await expect(button(detail, "View review progress")).toHaveCount(0);
+    const rows = detail.locator("[data-play-review-row]");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toHaveAttribute("data-play-review-row", cards[0].id);
+    await expect(rows.last()).toHaveAttribute("data-play-review-row", cards[1].id);
+    await button(detail, `Study ${cards[1].label}`).click();
+    const presenter = player.locator("#playPresentationOverlay");
+    await expect(presenter).toBeVisible();
+    expect(presentations).toEqual([cards[1].id]);
+    await presenter.getByRole("button", { name: "Close presentation", exact: true }).click();
+    await expect(presenter).toBeHidden();
+    const first = detail.locator(`[data-play-review-item="${cards[0].id}"]`);
+    const second = detail.locator(`[data-play-review-item="${cards[1].id}"]`);
+    await first.click();
+    await expect(first).toHaveText("Saving…");
+    await expect(second).toHaveText("Mark reviewed");
+    finishFirstSave.resolve();
+    await expect(first).toHaveText("Retry review");
+    await first.click();
+    await expect(first).toHaveText("Reviewed");
+    await expect(progress).toHaveText("1 of 2 plays reviewed");
+    expect(marks[0]).toEqual(marks[1]);
+    await staffProgress.click();
+    await expect(group("in-progress")).toContainText("Riley Smith");
+    await roster.getByRole("button", { name: /Close/ }).click();
+    await second.click();
+    await expect(second).toHaveText("Reviewed");
+    await expect(detail).toContainText("Review complete");
+    await staffProgress.click();
+    await expect(group("completed")).toContainText("Riley Smith");
+    await expect(group("not-started")).toContainText("Jordan Lane");
+    await assertNoHorizontalOverflow(player);
+  } finally {
+    finishFirstSave.resolve();
+    await playerContext.close();
+  }
+});
+
 test("publishes a practice event and opens its calendar and presentation from the player feed", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   test.setTimeout(75_000);
