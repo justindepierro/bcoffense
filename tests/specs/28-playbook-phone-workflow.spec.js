@@ -166,7 +166,10 @@ test("Edit Play keeps the active field and save controls above a panned keyboard
   const save = editor.locator('[data-action="savePlayEditor"]');
   const secondary = editor.locator("#playEditorSaveAddOppositeBtn");
   await expect(editor).toBeVisible();
-  await expect(editor.locator("#playEditorTitle")).toBeFocused();
+  const initialFocus = testInfo.project.name.startsWith("ipad-")
+    ? editor.locator("#playEditorBody :is(input, select, textarea)").first()
+    : editor.locator("#playEditorTitle");
+  await expect(initialFocus).toBeFocused();
   await expect(secondary).toBeVisible();
   await playName.focus();
   await page.evaluate(() => {

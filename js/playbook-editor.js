@@ -919,7 +919,7 @@ function _populateEditorForm(play, isNew, options = {}) {
   const icon = document.getElementById("playEditorIcon");
   const deleteBtn = document.getElementById("playEditorDeleteBtn");
   const saveAddAnotherBtn = document.getElementById("playEditorSaveAddAnotherBtn");
-  const touchEditor = document.body.classList.contains("is-mobile-screen");
+  const phoneEditor = document.body.classList.contains("is-phone-screen");
 
   title.textContent = isNew ? "New Play" : "Edit Play";
   icon.textContent = isNew ? "➕" : "✏️";
@@ -1156,8 +1156,8 @@ function _populateEditorForm(play, isNew, options = {}) {
       blocking: true,
       exclusive: options.nestedLayer !== true,
       fitVisualViewport: true,
-      compactForKeyboard: touchEditor,
-      initialFocus: touchEditor ? title : undefined,
+      compactForKeyboard: document.body.classList.contains("is-mobile-screen"),
+      initialFocus: phoneEditor ? title : undefined,
       onEscape: () => requestClosePlayEditor(),
     });
   }
@@ -1192,9 +1192,9 @@ function _populateEditorForm(play, isNew, options = {}) {
 
   const first = body.querySelector("input, select, textarea");
   const initialFocus = document.activeElement;
-  if (touchEditor && getActiveLayerState()?.element === overlay && !overlay.contains(initialFocus)) {
+  if (phoneEditor && getActiveLayerState()?.element === overlay && !overlay.contains(initialFocus)) {
     focusLayerElement(title);
-  } else if (!touchEditor && first) setTimeout(() => {
+  } else if (!phoneEditor && first) setTimeout(() => {
     if (!overlay.classList.contains("visible") || !body.contains(first) ||
         document.activeElement !== initialFocus) return;
     if (typeof getActiveLayerState === "function" && getActiveLayerState()?.element !== overlay) return;

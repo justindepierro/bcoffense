@@ -31,11 +31,12 @@ test("the editor does not steal focus after the coach selects another field", as
   expect(await page.evaluate(() => plays[0].keyPlayer1)).toBe("X");
 });
 
-test("the editor still focuses its first control when focus has not moved", async ({ page }) => {
+test("the editor applies its default focus when focus has not moved", async ({ page }) => {
   await page.evaluate(() => { closePlayEditor(); openPlayEditor(0); });
-  await page.waitForTimeout(200);
-  expect(await page.evaluate(() => document.activeElement ===
-    document.querySelector("#playEditorBody input, #playEditorBody select, #playEditorBody textarea"))).toBe(true);
+  const phone = await page.locator("body").evaluate((body) => body.classList.contains("is-phone-screen"));
+  const target = phone ? page.locator("#playEditorTitle")
+    : page.locator("#playEditorBody :is(input, select, textarea)").first();
+  await expect(target).toBeFocused();
 });
 
 test("key-player names come from the roster and retain the selected identity", async ({ page }) => {
