@@ -1,0 +1,63 @@
+import { createNotificationOutboxDeliveries } from "./notification-outbox.js";
+import { enqueueNotificationOutboxDeliveries } from "./notification-outbox-queue.js";
+import { teamStreamDeliveryRecipientsSql } from "./team-stream-notification-audience.js";
+
+const NOTIFICATIONS = {
+  post: { type: "team_announcement", title: "New Bulletin Board post" },
+  question: { type: "player_question", title: "New Bulletin Board question" },
+  answer: { type: "coach_reply", title: "A coach answered your Bulletin Board question" },
+};
+
+export async function getPendingTeamStreamNotificationEvents(db, { teamId, postId, limit = 3, now = Math.floor(Date.now() / 1000) } = {}) {
+  const scope = teamId && postId;
+  const binds = scope ? [now, teamId, postId, limit] : [now, limit];
+  const { results } = await db.prepare(`SELECT event_key FROM team_stream_notification_events
+    WHERE processed_at IS NULL AND retry_at <= ? ${scope ? "AND team_id = ? AND post_id = ?" : ""}
+    ORDER BY retry_at, created_at, event_key LIMIT ?`).bind(...binds).all();
+  return (results || []).map((row) => row.event_key);
+}
+
+export async function reconcileTeamStreamNotificationEvent(db, eventKey, now = Math.floor(Date.now() / 1000)) {
+  const { results = [] } = await db.prepare(`${teamStreamDeliveryRecipientsSql("?")}
+    ORDER BY recipient_user_id LIMIT 500`).bind(eventKey).all();
+  const first = results[0];
+  let pendingIds = [];
+  if (first) {
+    const message = first.message_id ? `?message=${encodeURIComponent(first.message_id)}` : "";
+    const outbox = await createNotificationOutboxDeliveries(db, {
+      eventKey,
+      teamId: first.team_id,
+      deliveryKind: "discussion",
+      recipientUserIds: results.map((row) => row.recipient_user_id),
+      notification: {
+        ...NOTIFICATIONS[first.event_type],
+        body: "Open Bulletin Board to see the update.",
+        deepLink: `bulletin:${encodeURIComponent(first.post_id)}${message}`,
+      },
+      now,
+    });
+    pendingIds = outbox.pendingIds;
+  }
+  await db.prepare(`UPDATE team_stream_notification_events SET processed_at = ?
+    WHERE event_key = ? AND processed_at IS NULL`).bind(now, eventKey).run();
+  return pendingIds;
+}
+
+export async function deferTeamStreamNotificationEvent(db, eventKey, now) {
+  await db.prepare(`UPDATE team_stream_notification_events SET retry_at = ?
+    WHERE event_key = ? AND processed_at IS NULL`).bind(now + 15 * 60, eventKey).run();
+}
+
+export async function publishTeamStreamNotificationEvents(context, { teamId, postId }) {
+  if (!teamId || !postId) return null;
+  try {
+    const { env } = context;
+    const keys = await getPendingTeamStreamNotificationEvents(env.DB, { teamId, postId });
+    const ids = [];
+    for (const key of keys) ids.push(...await reconcileTeamStreamNotificationEvent(env.DB, key));
+    return await enqueueNotificationOutboxDeliveries(context, env, ids);
+  } catch (error) {
+    console.error("[bulletin] notification dispatch deferred", error);
+    return null;
+  }
+}

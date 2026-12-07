@@ -7,6 +7,7 @@ import { createSessionCookie } from "../functions/_lib/auth.js";
 import { PLAYER_RELEASE_SCHEMA } from "../functions/_lib/player-release.js";
 import { commitWorkspaceAndPlayerRelease } from "../functions/_lib/workspace-revisions.js";
 import { onRequestGet, onRequestPost } from "../functions/api/team-stream.js";
+import { onRequest as getModerationQueue } from "../functions/api/moderation/queue.js";
 
 const migrationDir = new URL("../migrations/", import.meta.url);
 
@@ -20,10 +21,12 @@ async function fixture(t) {
     INSERT INTO users(id, email, display_name, role, team_id) VALUES
       ('coach-a', 'ca@example.test', 'Coach A', 'coach', 'team-a'),
       ('coach-a-other', 'cao@example.test', 'Coach Other', 'coach', 'team-a'),
+      ('coach-a-default', 'cad@example.test', 'Coach Default', 'coach', 'team-a'),
       ('player-a', 'pa@example.test', 'Player A', 'player', 'team-a'),
+      ('player-a-other', 'pao@example.test', 'Player Other', 'player', 'team-a'),
       ('player-b', 'pb@example.test', 'Player B', 'player', 'team-b');
     INSERT INTO staff_access (user_id, team_id, permissions_json) VALUES
-      ('coach-a', 'team-a', '["feature:publish_team"]'),
+      ('coach-a', 'team-a', '["feature:publish_team", "feature:comments", "feature:questions", "feature:edit_workspace"]'),
       ('coach-a-other', 'team-a', '["feature:edit_workspace"]');`);
   const objects = new Map();
   let beforeInsert;
@@ -75,14 +78,14 @@ async function fixture(t) {
     cookies.set(row.id, cookie.split(";")[0]);
   }
 
-  async function call(user, query = "", form = null, extraHeaders = {}) {
-    const request = new Request(`https://bcoffense.test/api/team-stream${query}`, {
+  async function call(user, query = "", form = null, extraHeaders = {}, endpoint = "team-stream") {
+    const request = new Request(`https://bcoffense.test/api/${endpoint}${query}`, {
       method: form ? "POST" : "GET",
       headers: { Cookie: cookies.get(user), "Content-Type": "application/json", Accept: "application/json", ...extraHeaders },
       body: form ? JSON.stringify(form) : undefined,
     });
     const context = { request, env, data: {} };
-    context.next = () => (form ? onRequestPost(context) : onRequestGet(context));
+    context.next = () => endpoint === "moderation/queue" ? getModerationQueue(context) : form ? onRequestPost(context) : onRequestGet(context);
     const response = await middleware(context);
     return { status: response.status, headers: response.headers, body: await response.json() };
   }
@@ -233,4 +236,160 @@ test("Bulletin Board pagination keeps its order on tied timestamps", async (t) =
   assert.equal(second.body.nextCursor, null);
   assert.deepEqual([...first.body.posts, ...second.body.posts].map(({ id }) => id), ids.reverse());
   assert.equal((await call("player-a", "?before=bad")).status, 400);
+});
+
+test("Bulletin Board feedback is scoped, replay safe, and only publishes team-approved messages", async (t) => {
+  const { call, release, sqlite } = await fixture(t);
+  const published = await release("team-a", "released", [buck, verts], []);
+  const post = message({ playIds: [buck.mediaId], releaseRevision: published.playerRelease.revision, notifyTeam: true });
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  assert.equal((await call("coach-a", "", { ...post, notifyTeam: false })).body.code, "stream_id_conflict");
+  const base = `?post=${post.id}`;
+  const thread = `${base}&thread=1`;
+
+  function feedback(user, mutation, scope = {}) {
+    const expectedTeamId = user === "player-b" ? "team-b" : "team-a";
+    return call(user, "", { expectedActor: user, expectedTeamId, seasonId: null, postId: post.id, ...mutation, ...scope });
+  }
+
+  const like = { action: "react", liked: true };
+  assert.equal((await feedback("player-b", like)).status, 404);
+  assert.equal((await feedback("player-a", like, { expectedActor: "player-a-other" })).body.code, "stream_account_changed");
+  assert.deepEqual((await feedback("player-a", like)).body.feedback, { liked: true, likeCount: 1, questionCount: 0 });
+  assert.deepEqual((await feedback("player-a", like)).body.feedback, { liked: true, likeCount: 1, questionCount: 0 });
+  assert.deepEqual((await call("player-a-other", base)).body.post.feedback, { liked: false, likeCount: 1, questionCount: 0 });
+  assert.deepEqual((await feedback("player-a", { ...like, liked: false })).body.feedback, { liked: false, likeCount: 0, questionCount: 0 });
+
+  const question = { action: "question", id: crypto.randomUUID(), body: "Who blocks the linebacker? 🏈", playId: buck.mediaId };
+  assert.equal((await feedback("coach-a", question)).status, 403);
+  assert.equal((await feedback("player-a", { ...question, playId: verts.mediaId })).body.code, "stream_invalid_reference");
+  const ask = await feedback("player-a", question);
+  assert.equal(ask.status, 200);
+  assert.deepEqual(ask.body.feedback, { liked: false, likeCount: 0, questionCount: 1 });
+  assert.deepEqual(ask.body.message, {
+    id: question.id, postId: post.id, parentId: null, kind: "question", body: question.body,
+    authorName: "Player A", authorRole: "player", createdAt: ask.body.message.createdAt,
+    moderationStatus: "approved", isMine: true, playId: buck.mediaId, playLabel: "Gun Buck Sweep", hasAnswers: false,
+  });
+  assert.deepEqual((await feedback("player-a", question)).body.message, ask.body.message);
+  assert.equal((await feedback("player-a", { ...question, body: "A changed question" })).body.code, "stream_id_conflict");
+  assert.equal((await feedback("player-a-other", question)).body.code, "stream_id_conflict");
+
+  const answer = { action: "answer", id: crypto.randomUUID(), body: "The guard pulls and blocks him.", parentId: question.id };
+  assert.equal((await feedback("player-a", answer)).status, 403);
+  assert.equal((await feedback("coach-a-other", answer)).status, 403);
+  assert.equal((await feedback("coach-a", { ...answer, parentId: crypto.randomUUID() })).status, 404);
+  assert.equal((await feedback("coach-a-default", answer)).status, 200, "coaches without a grant row retain default discussion access");
+  const exact = await call("player-a", `${thread}&message=${answer.id}`);
+  assert.equal(exact.status, 200);
+  assert.equal(exact.body.thread.messages.find(({ id }) => id === answer.id).parentId, question.id);
+  assert.equal(exact.body.thread.messages.find(({ id }) => id === question.id).hasAnswers, true);
+  assert.deepEqual([exact.body.thread.canAsk, exact.body.thread.canReply, exact.body.thread.canModerate], [true, false, false]);
+  const coach = (await call("coach-a", thread)).body.thread;
+  assert.deepEqual([coach.canAsk, coach.canReply, coach.canModerate], [false, true, true]);
+
+  sqlite.exec(`INSERT INTO moderation_custom_terms (id, team_id, term_normalized, term_display, type, category, severity)
+    VALUES ('blocked-fixture', 'team-a', 'benchsignal', 'benchsignal', 'blocked', 'profanity', 3)`);
+  const held = { ...question, id: crypto.randomUUID(), body: "What is a benchsignal?" };
+  const pending = await feedback("player-a", held);
+  assert.equal(pending.status, 200);
+  assert.equal(pending.body.message.moderationStatus, "pending_review");
+  assert.equal(pending.body.moderation.outcome, "review");
+  assert.equal(pending.body.feedback.questionCount, 1);
+  assert.equal((await call("player-a", `${thread}&message=${held.id}`)).status, 200);
+  assert.equal((await call("player-a-other", `${thread}&message=${held.id}`)).status, 404);
+  assert.equal((await call("coach-a-other", `${thread}&message=${held.id}`)).status, 404);
+  assert.equal((await call("coach-a", `${thread}&message=${held.id}`)).status, 200);
+  const queue = (user, query = "") => call(user, query, null, {}, "moderation/queue");
+  assert.equal((await queue("player-a")).status, 403);
+  assert.equal((await queue("coach-a-other")).status, 403);
+  assert.equal((await queue("coach-a-default")).status, 403, "default discussion access does not include moderation");
+  const awaiting = await queue("coach-a");
+  assert.equal(awaiting.body.count, 1);
+  assert.deepEqual(awaiting.body.posts.map(({ bulletinPostId, bulletinMessageId }) => [bulletinPostId, bulletinMessageId]), [[post.id, held.id]]);
+  assert.equal((await feedback("coach-a", { ...answer, id: crypto.randomUUID(), parentId: held.id })).status, 404);
+  const approve = { action: "moderate", id: held.id, decision: "approve" };
+  assert.equal((await feedback("coach-a-other", approve)).status, 403);
+  assert.equal((await feedback("coach-a", approve)).body.message.moderationStatus, "approved");
+  assert.equal((await feedback("coach-a", approve)).body.feedback.questionCount, 2);
+  assert.equal((await queue("coach-a", "?summary=1")).body.count, 0);
+  assert.equal((await feedback("coach-a", { ...approve, decision: "reject" })).body.code, "stream_moderation_changed");
+  assert.equal((await call("player-a-other", `${thread}&message=${held.id}`)).status, 200);
+
+  const rejected = { ...held, id: crypto.randomUUID() };
+  assert.equal((await feedback("player-a", rejected)).status, 200);
+  assert.equal((await feedback("coach-a", { ...approve, id: rejected.id, decision: "reject" })).body.message.moderationStatus, "rejected");
+  assert.equal((await feedback("player-a", rejected)).body.message.moderationStatus, "rejected");
+  assert.equal((await call("player-a-other", `${thread}&message=${rejected.id}`)).status, 404);
+
+  assert.deepEqual(sqlite.prepare("SELECT event_type FROM team_stream_notification_events ORDER BY rowid").all().map(({ event_type }) => event_type), [
+    "post", "question", "answer", "question",
+  ]);
+  sqlite.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('team-a', 'new-season', 'New season')");
+  assert.equal((await call("player-a", thread)).status, 404);
+  assert.equal((await feedback("player-a", like)).body.code, "stream_season_changed");
+});
+
+test("Bulletin Board exact feedback keeps the parent on bounded thread pages", async (t) => {
+  const { call, sqlite } = await fixture(t);
+  const post = message();
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  const root = crypto.randomUUID();
+  const olderReply = crypto.randomUUID();
+  const newerReply = crypto.randomUUID();
+  const add = sqlite.prepare(`INSERT INTO team_stream_messages
+    (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+    VALUES ('team-a', ?, ?, ?, ?, ?, 'Author', ?, 'Message', ?, ?, 'approved')`);
+  add.run(post.id, root, null, "question", "player-a", "player", 100, 100);
+  add.run(post.id, olderReply, root, "answer", "coach-a", "coach", 101, 101);
+  for (let index = 102; index < 129; index += 1) {
+    add.run(post.id, crypto.randomUUID(), null, "question", "player-a", "player", index, index);
+  }
+  add.run(post.id, newerReply, root, "answer", "coach-a", "coach", 130, 130);
+  const path = `?post=${post.id}&thread=1`;
+  const first = (await call("player-a", path)).body.thread;
+  assert.ok(first.nextCursor);
+  assert.equal(first.messages.length, 26);
+  assert.ok(first.messages.some(({ id }) => id === root));
+  assert.ok(first.messages.some(({ id }) => id === newerReply));
+  assert.ok(!first.messages.some(({ id }) => id === olderReply));
+  const exact = (await call("player-a", `${path}&message=${olderReply}`)).body.thread;
+  assert.equal(exact.messages.find(({ id }) => id === olderReply).parentId, root);
+  assert.equal(exact.nextCursor, first.nextCursor);
+  const second = (await call("player-a", `${path}&before=${encodeURIComponent(first.nextCursor)}`)).body.thread;
+  assert.equal(second.nextCursor, null);
+  assert.ok(second.messages.some(({ id }) => id === olderReply));
+  assert.equal(new Set([...second.messages, ...first.messages].map(({ id }) => id)).size, 30);
+});
+
+test("the moderation queue pages across held play and Bulletin Board messages", async (t) => {
+  const { call, sqlite } = await fixture(t);
+  const post = message();
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  sqlite.exec(`INSERT INTO play_threads (id, team_id, play_id) VALUES ('play-thread', 'team-a', 'play-a')`);
+  const addPlay = sqlite.prepare(`INSERT INTO discussion_posts
+    (id, thread_id, author_id, post_type, body, created_at, moderation_status)
+    VALUES (?, 'play-thread', 'player-a', 'comment', 'Held play comment', 100, 'pending_review')`);
+  const addBoard = sqlite.prepare(`INSERT INTO team_stream_messages
+    (team_id, post_id, id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+    VALUES ('team-a', ?, ?, 'question', 'player-a', 'Player A', 'player', 'Held question', ?, ?, 'pending_review')`);
+  const overlap = "00000000-0000-4000-8000-000000000000";
+  const legacyIds = [overlap, ...Array.from({ length: 24 }, () => crypto.randomUUID())].sort();
+  legacyIds.forEach((id) => addPlay.run(id));
+  addBoard.run(post.id, overlap, 100, 100);
+  const older = crypto.randomUUID();
+  addBoard.run(post.id, older, 99, 99);
+  const queue = (query = "") => call("coach-a", query, null, {}, "moderation/queue");
+  const first = (await queue()).body;
+  assert.equal(first.count, 27);
+  assert.equal(first.posts.length, 25);
+  assert.equal(first.posts[0].bulletinMessageId, older);
+  const second = (await queue(`?cursor=${encodeURIComponent(first.nextCursor)}`)).body;
+  assert.equal(second.nextCursor, null);
+  assert.equal(second.posts.length, 2);
+  assert.deepEqual(new Set([...first.posts, ...second.posts].map(({ id }) => id)), new Set([...legacyIds, `bulletin:${older}`, `bulletin:${overlap}`]));
+  const exact = (await queue(`?postId=${overlap}`)).body;
+  assert.deepEqual(exact.posts.map(({ id }) => id), [overlap]);
+  sqlite.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('team-a', 'new-season', 'New season')");
+  assert.equal((await queue("?summary=1")).body.count, 25);
 });

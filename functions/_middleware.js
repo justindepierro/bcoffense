@@ -27,7 +27,10 @@ function canManagedCoachUseWriteRoute(session, pathname) {
     return hasCoachPermission(session, "feature:comments");
   }
   if (pathname.startsWith("/api/posts/") && !pathname.includes("/official")) return hasCoachPermission(session, "feature:comments");
-  if (["/api/notifications/broadcast", "/api/announcements", "/api/team-stream"].includes(pathname)) return hasCoachPermission(session, "feature:publish_team");
+  // Bulletin Board combines publishing and feedback. Its handler enforces
+  // the grant for the requested action after parsing the bounded body.
+  if (pathname === "/api/team-stream") return true;
+  if (["/api/notifications/broadcast", "/api/announcements"].includes(pathname)) return hasCoachPermission(session, "feature:publish_team");
   if (pathname === "/api/notifications" || (pathname.startsWith("/api/notifications/") && !pathname.includes("/broadcast"))) return true;
 
   return canManagedCoachWrite(session);

@@ -55,6 +55,9 @@ export function normalizeTeamStreamPost(input) {
   if (input.seasonId !== null && !isTeamStreamReference(input.seasonId)) {
     throw new TeamStreamError("A valid Bulletin Board season is required.");
   }
+  if (input.notifyTeam !== undefined && typeof input.notifyTeam !== "boolean") {
+    throw new TeamStreamError("Choose whether to notify the team.");
+  }
 
   const body = input.body;
   if (typeof body !== "string" || body.length > 2000 || /[\u0000\uD800-\uDFFF]/u.test(body)) {
@@ -87,7 +90,7 @@ export function normalizeTeamStreamPost(input) {
   if (releaseRevision !== null && (typeof releaseRevision !== "string" || !RELEASE_REVISION.test(releaseRevision))) {
     throw new TeamStreamError("A valid player release is required.");
   }
-  return { id: input.id.toLowerCase(), seasonId: input.seasonId, releaseRevision, body, playIds, mentions, hasReferences };
+  return { id: input.id.toLowerCase(), seasonId: input.seasonId, releaseRevision, body, playIds, mentions, hasReferences, notifyTeam: Boolean(input.notifyTeam) };
 }
 
 function playLabel(play) {
@@ -190,7 +193,8 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
   const plays = JSON.stringify(input.playIds);
   const mentions = JSON.stringify(input.mentions);
   const verifyReplay = (post) => {
-    if (!post || post.author_key !== authorKey || post.body !== input.body || post.play_ids_json !== plays || post.mentions_json !== mentions) {
+    if (!post || post.author_key !== authorKey || post.body !== input.body || post.play_ids_json !== plays ||
+        post.mentions_json !== mentions || Boolean(post.notify_team) !== input.notifyTeam) {
       throw new TeamStreamError("This post ID is unavailable. Start a new post to send different content.", 409, "stream_id_conflict");
     }
     return { post, catalog: null };
@@ -213,8 +217,8 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
   const now = Math.floor(Date.now() / 1000);
   const seasonId = scope.seasonId;
   const result = await env.DB.prepare(`INSERT INTO team_stream_posts
-    (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+    (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, notify_team)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE ? IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
       AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
       AND (? IS NULL OR EXISTS (
@@ -227,7 +231,7 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
       ))
     ON CONFLICT(team_id, id) DO NOTHING
     RETURNING *`)
-    .bind(teamId, seasonId, input.id, authorKey, authorName, input.body, plays, mentions, now, seasonId, teamId,
+    .bind(teamId, seasonId, input.id, authorKey, authorName, input.body, plays, mentions, now, Number(input.notifyTeam), seasonId, teamId,
       Number(input.hasReferences), scope.releaseRevision, teamId, staffUserId, staffUserId, teamId, session.role).first();
   if (result) return { post: decodePost(result), catalog };
 

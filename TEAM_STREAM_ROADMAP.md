@@ -21,11 +21,11 @@ Bulletin Board is the dedicated tab for the live team feed. Player Home previews
 
 ## Milestone 2 — Feedback and coach follow-through
 
-- [ ] Add a one-tap 👍 reaction and a single thread per post. Preserve the post and scroll position while a player sends a question or a coach replies.
-- [ ] Give questions optional play context and show unanswered stream questions in Player Inbox. Show a player’s stream questions in My Questions alongside the existing questions.
-- [ ] Apply the same team permissions and moderation decisions used for play discussions. A held contribution has a private sender receipt until staff make a visibility decision.
-- [ ] Add an optional **Notify team** control for important posts. Route question alerts to the relevant coach and answer alerts to the player. Update reaction counts quietly. A notification counts as read after its exact content opens.
-- [ ] Verify a five-play post, player reaction and question, coach answer, and exact reply alert with distinct accounts and a delayed connection.
+- [x] Add a one-tap 👍 reaction and a single thread per post. Preserve the post and scroll position while a player sends a question or a coach replies.
+- [x] Give questions optional play context and show unanswered Bulletin Board questions in Player Inbox. Show a player’s Bulletin Board questions in My Questions alongside play questions.
+- [x] Apply the same team permissions and moderation decisions used for play discussions. A held contribution has a private sender receipt until staff review it from Moderation or the post’s thread.
+- [x] Add an optional **Notify team** control for important posts. Route question alerts to the posting coach when eligible and answer alerts to the player. Update reaction counts quietly. Opening an alert marks it read once the exact post or reply is visible.
+- [x] Verify a five-play post, player reaction and question, coach answer, and exact reply alert with distinct accounts and a delayed connection on narrow Chromium, iPhone WebKit, and iPad WebKit in both orientations.
 
 ## Milestone 3 — Daily Home and rollout
 

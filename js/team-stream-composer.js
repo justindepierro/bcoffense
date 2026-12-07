@@ -26,7 +26,7 @@ function _streamComposerKey(owner, seasonId) {
 }
 
 function _streamComposerBlank() {
-  return { draft: { body: "", plays: [], mentions: [] }, pending: null };
+  return { draft: { body: "", plays: [], mentions: [], notifyTeam: false }, pending: null };
 }
 
 function _streamComposerRead(key) {
@@ -70,6 +70,7 @@ function _streamComposerElements() {
     search: document.getElementById("teamStreamComposerPlaySearch"),
     catalog: document.getElementById("teamStreamComposerCatalog"),
     selected: document.getElementById("teamStreamComposerSelected"),
+    notifyTeam: document.getElementById("teamStreamComposerNotifyTeam"),
     status: document.getElementById("teamStreamComposerStatus"),
     receipt: document.getElementById("teamStreamComposerReceipt"),
     publish: document.getElementById("teamStreamComposerPublish"),
@@ -135,11 +136,14 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
 }
 
 function _streamComposerWire(view) {
-  const { text, search } = view.els;
+  const { text, search, notifyTeam } = view.els;
   text.setAttribute("aria-controls", "teamStreamComposerMentions");
   text.setAttribute("aria-autocomplete", "list");
   view.listeners = new AbortController();
   const options = { signal: view.listeners.signal };
+  notifyTeam.addEventListener("change", () => {
+    if (_streamComposerCanEdit(view)) _streamComposerSave(view, { ...view.record.draft, notifyTeam: notifyTeam.checked });
+  }, options);
   text.addEventListener("compositionstart", () => { view.composing = true; }, options);
   text.addEventListener("compositionend", () => {
     view.composing = false;
@@ -420,13 +424,15 @@ function _streamComposerRender(view) {
 }
 
 function _streamComposerRenderControls(view) {
-  const { overlay, text, search, publish, status } = view.els;
+  const { overlay, text, search, notifyTeam, publish, status } = view.els;
   const pending = view.record.pending;
   const draft = view.record.draft;
   const title = view.waiting ? "Posting…" : pending ? "Retry post" : "Post to Bulletin Board";
   text.disabled = !view.key;
   text.readOnly = Boolean(pending || view.waiting);
   search.disabled = !view.key || text.readOnly;
+  notifyTeam.disabled = search.disabled;
+  notifyTeam.checked = draft.notifyTeam === true;
   publish.disabled = !view.key || view.waiting || (!pending && !draft.body.trim() && !draft.plays.length);
   if (publish.textContent !== title) publish.textContent = title;
   const message = view.status || (!view.key ? "Checking the current season…" : "");
@@ -609,6 +615,7 @@ function publishTeamStreamPost() {
     seasonId: view.seasonId, releaseRevision: view.revision, body: draft.body,
     playIds: draft.plays.map((play) => play.id),
     mentions: draft.mentions.map(({ kind, id, start, end }) => ({ kind, id, start, end })),
+    notifyTeam: draft.notifyTeam === true,
   };
   const intent = { id, payload, plays: draft.plays, mentions: draft.mentions, createdAt: Math.floor(Date.now() / 1000) };
   const next = { draft, pending: intent };

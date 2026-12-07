@@ -5,6 +5,7 @@
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
 import { getTeamId, getPendingPosts, countPendingModerationPosts } from "../../_lib/d1-threads.js";
 import { canModerateDiscussions } from "../../_lib/staff-access.js";
+import { countTeamStreamModerationQueue, listTeamStreamModerationQueue } from "../../_lib/team-stream-feedback.js";
 
 /** Parse the moderation category from an auto-action reason string. */
 function parseModerationCategory(reason) {
@@ -29,7 +30,8 @@ export async function onRequest(context) {
   if (!teamId) return authJson({ ok: false, error: "Team access is not configured for this account." }, { status: 503 });
   const url = new URL(request.url);
   if (url.searchParams.get("summary") === "1") {
-    return withSecurityHeaders(authJson({ ok: true, count: await countPendingModerationPosts(env.DB, teamId) }));
+    const counts = await Promise.all([countPendingModerationPosts(env.DB, teamId), countTeamStreamModerationQueue(env.DB, teamId)]);
+    return withSecurityHeaders(authJson({ ok: true, count: counts[0] + counts[1] }));
   }
   const postId = url.searchParams.get("postId") || "";
   const rawCursor = url.searchParams.get("cursor") || "";
@@ -38,10 +40,15 @@ export async function onRequest(context) {
     return authJson({ ok: false, error: "Invalid moderation queue position." }, { status: 422 });
   }
   const limit = 25;
-  const [rows, count] = await Promise.all([
-    getPendingPosts(env.DB, teamId, { postId, cursor: parsed ? { at: Number(parsed[1]), id: parsed[2] } : null, limit: limit + 1 }),
+  const cursor = parsed ? { at: Number(parsed[1]), id: parsed[2] } : null;
+  const [discussionRows, boardRows, discussionCount, boardCount] = await Promise.all([
+    getPendingPosts(env.DB, teamId, { postId, cursor, limit: limit + 1 }),
+    postId ? [] : listTeamStreamModerationQueue(env.DB, teamId, { cursor, limit: limit + 1 }),
     countPendingModerationPosts(env.DB, teamId),
+    countTeamStreamModerationQueue(env.DB, teamId),
   ]);
+  const rows = [...discussionRows, ...boardRows].sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : Number(a.id !== b.id)));
+  const count = discussionCount + boardCount;
   const posts = rows.slice(0, limit);
   const last = posts.at(-1);
 
@@ -63,6 +70,7 @@ export async function onRequest(context) {
       playSignature: p.play_signature,
       reviewPending: Boolean(p.review_pending),
       threadLocked: Boolean(p.thread_locked),
+      ...(p.bulletin_post_id ? { bulletinPostId: p.bulletin_post_id, bulletinMessageId: p.bulletin_message_id } : {}),
     })),
     count,
     nextCursor: rows.length > limit && last ? `${last.created_at}.${last.id}` : null,

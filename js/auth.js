@@ -140,6 +140,7 @@
     "retryPlayerPortal",
     "loadMorePlayerPortal",
     "pportOpenDiscussion",
+    "pportOpenBulletin",
     "refreshPlayerTeamApp",
     "refreshQuizAssignments",
     "startPlayerQuizAssignment",
@@ -1057,10 +1058,20 @@
       "moveTeamStreamComposerPlay", "unlinkTeamStreamComposerMention"].includes(action)) {
       return typeof canPublishTeamStream === "function" && canPublishTeamStream();
     }
+    if (["toggleTeamStreamLike", "retryTeamStreamMessage", "editTeamStreamMessage"].includes(action)) {
+      return canAccessTab("bulletinboard");
+    }
+    if (["submitTeamStreamQuestion", "selectTeamStreamQuestionMention"].includes(action)) {
+      return currentAuthUser.role === "player";
+    }
+    if (["startTeamStreamAnswer", "submitTeamStreamAnswer", "cancelTeamStreamAnswer"].includes(action)) {
+      return canRespondInCoachInbox(currentAuthUser);
+    }
+    if (action === "reviewTeamStreamMessage") return canModerateDiscussions();
     if (["openTeamAnnouncementComposer", "sendTeamAnnouncement", "loadMoreTeamAnnouncements", "retryTeamAnnouncementHistory"].includes(action)) {
       return typeof canPublishTeamAnnouncement === "function" && canPublishTeamAnnouncement();
     }
-    if (action === "openQuestionInbox" || action === "loadMoreQInbox") {
+    if (["openQuestionInbox", "loadMoreQInbox", "qInboxOpenBulletin"].includes(action)) {
       return typeof canAccessCoachInbox === "function" && canAccessCoachInbox(currentAuthUser);
     }
     if (["qInboxShowReply", "qInboxSendReply", "qInboxResolve", "qInboxReview", "qInboxOpenPlay"].includes(action)) {

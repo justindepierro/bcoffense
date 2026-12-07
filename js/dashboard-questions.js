@@ -90,9 +90,10 @@ function _qPlayLabel({ playId, playSignature }) {
 
 // ── Single question item HTML ──────────────────────────────────────────────────
 function _qItemHtml(q) {
-  const playLabel = escapeHtml(_qPlayLabel(q));
+  const bulletin = q.source === "bulletin";
+  const playLabel = escapeHtml(bulletin ? ["Bulletin Board", q.playSignature].filter(Boolean).join(" · ") : _qPlayLabel(q));
   const author = escapeHtml(q.authorName || "Player");
-  const body = escapeHtml(_discStoredBodyText(q.body));
+  const body = escapeHtml(bulletin ? q.body : _discStoredBodyText(q.body));
   const time = _qRelTime(q.createdAt);
   const isQuestion = q.postType === "question";
   const sameQ = isQuestion && q.sameQuestionCount > 0
@@ -100,7 +101,7 @@ function _qItemHtml(q) {
     : "";
   const typeB = _qTypeBadge(q.postType || "question");
   const stateB = _qStateBadge(isQuestion ? q.state : q.reviewedAt ? "reviewed" : "review");
-  const canRespond = canRespondInCoachInbox();
+  const canRespond = !bulletin && canRespondInCoachInbox();
   const postId = escapeHtml(q.id);
   const draft = _qReplyDrafts.get(q.id);
   const busy = _qBusyPosts.has(q.id) ? " disabled" : "";
@@ -113,7 +114,9 @@ function _qItemHtml(q) {
   const reviewBtn = canRespond && !isQuestion && !q.reviewedAt
     ? `<button type="button" class="btn btn-xs" data-action="qInboxReview" data-arg="${postId}"${busy}>Mark reviewed</button>`
     : "";
-  const openBtn = canRespond
+  const openBtn = bulletin
+    ? `<button type="button" class="btn btn-xs" data-action="qInboxOpenBulletin" data-arg="${postId}">Open thread</button>`
+    : canRespond
     ? `<button type="button" class="btn btn-xs" data-action="qInboxOpenPlay" data-arg="${postId}::${escapeHtml(q.playId)}">Open discussion</button>`
     : "";
 
@@ -131,8 +134,8 @@ function _qItemHtml(q) {
       <div class="q-inbox-actions">${replyBtn}${resolveBtn}${reviewBtn}${openBtn}</div>
     </div>
     <p class="q-inbox-reply-error" role="alert" data-q-action-error hidden></p>
-    <div class="q-inbox-receipts" role="status">${_qReplyReceiptsHtml(q.id, q.latestReply)}</div>
-    <div class="q-inbox-reply-slot">${_qReplyEditorHtml(q.id, draft, isQuestion)}</div>
+    ${bulletin ? "" : `<div class="q-inbox-receipts" role="status">${_qReplyReceiptsHtml(q.id, q.latestReply)}</div>
+    <div class="q-inbox-reply-slot">${_qReplyEditorHtml(q.id, draft, isQuestion)}</div>`}
   </li>`;
 }
 
@@ -474,6 +477,13 @@ function qInboxOpenPlay(arg) {
   const playId = arg.slice(separator + 2);
   closeQuestionInbox({ returnFocus: false });
   if (typeof openDiscussionForPlayId === "function") openDiscussionForPlayId(playId, { postId });
+}
+
+function qInboxOpenBulletin(id) {
+  const q = _qInboxItems.get(id);
+  if (q?.source !== "bulletin" || typeof openTeamStreamThreadMessage !== "function") return;
+  closeQuestionInbox({ returnFocus: false });
+  void openTeamStreamThreadMessage(q.bulletinPostId, q.bulletinMessageId || q.id);
 }
 
 // ── Inline reply ──────────────────────────────────────────────────────────────

@@ -10,7 +10,7 @@
  *   - Stale-while-revalidate for other same-origin assets
  */
 
-const CACHE_NAME = "bcoffense-v2065";
+const CACHE_NAME = "bcoffense-v2066";
 
 const NETWORK_FIRST_PATTERNS = [
   /\/index\.html$/,
@@ -235,6 +235,7 @@ const LOCAL_ASSETS = [
   "./js/dashboard.js",
   "./js/dashboard-questions.js",
   "./js/team-stream.js",
+  "./js/team-stream-feedback.js",
   "./js/team-stream-composer.js",
   "./js/gameplan.js",
   "./js/gameplan-render.js",

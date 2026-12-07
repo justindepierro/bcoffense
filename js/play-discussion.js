@@ -1751,6 +1751,21 @@ function _discModerationCardHtml(post) {
   const pending = post.reviewPending ?? (post.moderationStatus !== "approved");
   const status = pending ? (post.moderationStatus === "blocked" ? "Hidden" : "Held for review")
     : (post.moderationStatus === "approved" ? "Published" : "Reviewed · hidden");
+  if (post.bulletinPostId) {
+    const review = escapeAttr(JSON.stringify({ postId: post.bulletinPostId, messageId: post.bulletinMessageId }));
+    return `<article class="disc-mod-item" data-post-id="${id}" tabindex="-1">
+      <div class="disc-mod-item-meta">
+        <strong>${author}</strong>
+        <span class="disc-mod-play-ctx">Bulletin Board</span>
+        ${category ? `<span class="disc-mod-category">${escapeHtml(category)}</span>` : ""}
+        <span class="disc-mod-status">${status}</span>
+      </div>
+      <p class="disc-mod-body">${escapeHtml(post.body)}</p>
+      <div class="disc-mod-actions">
+        <button type="button" class="btn btn-sm btn-primary" data-action="openDiscBulletinReview" data-arg="${review}">Review on Bulletin Board</button>
+      </div>
+    </article>`;
+  }
   return `<article class="disc-mod-item" data-post-id="${id}" data-play-id="${escapeAttr(post.playId || "")}" tabindex="-1">
     <div class="disc-mod-item-meta">
       <strong>${author}</strong>
@@ -1772,6 +1787,19 @@ function _discModerationCardHtml(post) {
       </div></details>
     </div>` : ""}
   </article>`;
+}
+
+async function openDiscBulletinReview(details) {
+  if (!canModerateDiscussions() || typeof openTeamStreamThreadMessage !== "function") return;
+  const { postId, messageId } = JSON.parse(details);
+  closeDiscModerationQueue({ returnFocus: false });
+  if (document.querySelector("#notifDrawer.is-open") && typeof closeNotifDrawer === "function") closeNotifDrawer();
+  if (document.querySelector("#qInboxOverlay.is-open") && typeof closeQuestionInbox === "function") {
+    closeQuestionInbox({ returnFocus: false });
+  }
+  if (!(await openTeamStreamThreadMessage(postId, messageId))) {
+    showToast("This Bulletin Board message is unavailable.", { type: "error" });
+  }
 }
 
 function closeDiscModerationQueue({ returnFocus = true } = {}) {

@@ -46,6 +46,11 @@ import {
   getPendingDiscussionNotificationEvents,
   reconcileDiscussionNotificationEvent,
 } from "../functions/_lib/discussion-notification-events.js";
+import {
+  deferTeamStreamNotificationEvent,
+  getPendingTeamStreamNotificationEvents,
+  reconcileTeamStreamNotificationEvent,
+} from "../functions/_lib/team-stream-notification-events.js";
 
 const OUTBOX_MESSAGE_VERSION = 1;
 const OUTBOX_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -413,6 +418,21 @@ export async function sweepNotificationOutbox(env) {
       }
     }
   }
+  const bulletinKeys = await getPendingTeamStreamNotificationEvents(env.DB, { limit: 1, now: sweepNow });
+  for (const eventKey of bulletinKeys) {
+    try {
+      reconciledOutboxIds.push(...await reconcileTeamStreamNotificationEvent(env.DB, eventKey, sweepNow));
+      markerReconciled += 1;
+    } catch (error) {
+      markerFailed += 1;
+      log("error", "bulletin_notification_dispatch_deferred", { error: safeErrorDetail(error) });
+      try {
+        await deferTeamStreamNotificationEvent(env.DB, eventKey, sweepNow);
+      } catch (deferralError) {
+        log("error", "bulletin_notification_deferral_failed", { error: safeErrorDetail(deferralError) });
+      }
+    }
+  }
   const rows = await findDueNotificationOutboxIds(env.DB, sweepNow, SWEEP_LIMIT);
   try {
     reconciledOutboxIds.push(...await reconcilePendingTeamAnnouncements(env.DB, sweepNow));
@@ -435,7 +455,7 @@ export async function sweepNotificationOutbox(env) {
     found: ids.length,
     enqueued,
     failed,
-    markerFound: pendingDispatches.length + discussionKeys.length,
+    markerFound: pendingDispatches.length + discussionKeys.length + bulletinKeys.length,
     markerReconciled,
     markerFailed,
   });
@@ -443,7 +463,7 @@ export async function sweepNotificationOutbox(env) {
     found: ids.length,
     enqueued,
     failed,
-    markerFound: pendingDispatches.length + discussionKeys.length,
+    markerFound: pendingDispatches.length + discussionKeys.length + bulletinKeys.length,
     markerReconciled,
     markerFailed,
   };

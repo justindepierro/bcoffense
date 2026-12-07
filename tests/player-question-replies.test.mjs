@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createSessionCookie } from "../functions/_lib/auth.js";
 import { onRequest } from "../functions/api/questions/mine.js";
+import { onRequestGet as coachInbox } from "../functions/api/questions/index.js";
 
 const migrations = new URL("../migrations/", import.meta.url);
 
@@ -66,12 +67,12 @@ test("My Questions shows only the player's questions and approved replies in eac
         },
       },
     };
-    async function getQuestions(role, query = "") {
+    async function getQuestions(role, query = "", { staff = false } = {}) {
       const cookie = await createSessionCookie({ username: `${role}@example.test`, role, d1: true, d1_user_id: role }, env);
-      const request = new Request(`https://bcoffense.example.test/api/questions/mine${query}`, {
+      const request = new Request(`https://bcoffense.example.test/api/questions${staff ? "" : "/mine"}${query}`, {
         headers: { Cookie: cookie.split(";")[0] },
       });
-      const response = await onRequest({ request, env });
+      const response = await (staff ? coachInbox : onRequest)({ request, env });
       assert.equal(response.status, 200);
       return response.json();
     }
@@ -96,6 +97,41 @@ test("My Questions shows only the player's questions and approved replies in eac
     assert.deepEqual([...page.questions, ...next.questions].map((item) => item.postId), data.questions.map((item) => item.postId));
     assert.equal(next.hasMore, false);
     assert.deepEqual((await getQuestions("coach")).questions, []);
+
+    sqlite.exec(`
+      INSERT INTO team_seasons (team_id, season_id, name) VALUES ('team-a', 'current', 'Current');
+      INSERT INTO team_stream_posts (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at)
+      VALUES ('team-a', 'current', 'board', 'account:coach', 'Coach', 'Review these plays', '[]', '[]', 100),
+             ('team-a', NULL, 'old-post', 'account:coach', 'Coach', 'Old install', '[]', '[]', 90);
+      INSERT INTO team_stream_messages
+        (team_id, post_id, id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+      VALUES ('team-a', 'board', 'bulletin-open', 'question', 'player', 'Player', 'player', 'Can we review this?', 112, 112, 'approved'),
+             ('team-a', 'board', 'bulletin-held', 'question', 'player', 'Player', 'player', 'Held question', 113, 113, 'pending_review'),
+             ('team-a', 'board', 'bulletin-answered', 'question', 'player', 'Player', 'player', 'Which step?', 114, 114, 'approved'),
+             ('team-a', 'board', 'other-board-player', 'question', 'teammate', 'Teammate', 'player', 'Teammate question', 110, 110, 'approved'),
+             ('team-a', 'old-post', 'archived-board-question', 'question', 'player', 'Player', 'player', 'Old question', 115, 115, 'approved');
+      INSERT INTO team_stream_messages
+        (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+      VALUES ('team-a', 'board', 'bulletin-reply', 'bulletin-answered', 'answer', 'coach', 'Coach', 'coach', 'The second step', 116, 116, 'approved');
+    `);
+
+    const mixed = await getQuestions("player");
+    assert.deepEqual(mixed.questions.filter((q) => q.source === "bulletin").map((q) => q.postId), [
+      "bulletin-answered", "bulletin-held", "bulletin-open",
+    ]);
+    assert.equal(mixed.questions[0].bulletinPostId, "board");
+    assert.equal(mixed.questions[0].coachReplyId, "bulletin-reply");
+    assert.equal(mixed.questions[0].coachReply, "The second step");
+    assert.equal(mixed.questions[1].moderationStatus, "pending_review");
+    assert.equal(mixed.summary.answered, 2);
+
+    const coachPage = await getQuestions("coach", "?limit=1&state=open", { staff: true });
+    assert.equal(coachPage.questions[0].bulletinMessageId, "bulletin-open");
+    const nextCoachPage = await getQuestions("coach", `?limit=10&state=open&cursor=${encodeURIComponent(coachPage.nextCursor)}`, { staff: true });
+    assert.deepEqual(nextCoachPage.questions.filter((q) => q.source === "bulletin").map((q) => q.bulletinMessageId), ["other-board-player"]);
+    const coachAnswered = await getQuestions("coach", "?state=answered", { staff: true });
+    assert.deepEqual(coachAnswered.questions.filter((q) => q.source === "bulletin").map((q) => q.bulletinMessageId), ["bulletin-answered"]);
+    assert.equal(coachAnswered.summary.answered, 2);
   } finally {
     sqlite.close();
   }

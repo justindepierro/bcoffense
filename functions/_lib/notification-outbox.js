@@ -10,6 +10,7 @@
  */
 
 import { discussionDeliveryRecipientsSql } from "./discussion-notification-audience.js";
+import { teamStreamDeliveryRecipientsSql } from "./team-stream-notification-audience.js";
 
 export const NOTIFICATION_OUTBOX_QUEUE_VERSION = 1;
 export const NOTIFICATION_OUTBOX_LEASE_SECONDS = 120;
@@ -36,6 +37,11 @@ const MAX_QUEUE_PAYLOAD_BYTES = 256;
 const OUTBOX_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DELIVERY_KINDS = new Set(["team_broadcast", "quiz_homework", "discussion"]);
 const TERMINAL_STATES = new Set(["delivered", "dead"]);
+
+function conversationRecipientsSql(eventKey, recipientFilter) {
+  const selectRecipients = eventKey.startsWith("bulletin:") ? teamStreamDeliveryRecipientsSql : discussionDeliveryRecipientsSql;
+  return selectRecipients("?", recipientFilter);
+}
 
 const OUTBOX_COLUMNS = `
   id, event_key, team_id, recipient_user_id, delivery_kind,
@@ -313,8 +319,8 @@ async function currentDeliveryEligibility(db, row) {
   }
 
   if (row.delivery_kind === "discussion") {
-    const recipient = await db.prepare(discussionDeliveryRecipientsSql(
-      "?", "recipient.id = ? AND source.team_id = ?",
+    const recipient = await db.prepare(conversationRecipientsSql(
+      row.event_key, "recipient.id = ? AND source.team_id = ?",
     )).bind(row.event_key, row.recipient_user_id, row.team_id).first();
     return recipient ? { ok: true } : { ok: false, reason: "discussion_recipient_ineligible" };
   }
@@ -434,8 +440,8 @@ function outboxInsertStatement(db, normalized, recipientPayload, now) {
        )`
     : "";
   const discussionEligibility = normalized.deliveryKind === "discussion"
-    ? `AND EXISTS (${discussionDeliveryRecipientsSql(
-      "?", "recipient.id = requested.recipient_user_id AND source.team_id = u.team_id",
+    ? `AND EXISTS (${conversationRecipientsSql(
+      normalized.eventKey, "recipient.id = requested.recipient_user_id AND source.team_id = u.team_id",
     )})`
     : "AND u.role = 'player'";
   const values = [

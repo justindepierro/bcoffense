@@ -86,10 +86,18 @@ function makeD1() {
     CREATE TABLE teams (id TEXT PRIMARY KEY, name TEXT);
     CREATE TABLE users (
       id TEXT PRIMARY KEY,
+      email TEXT,
       team_id TEXT NOT NULL,
       role TEXT NOT NULL,
       status TEXT NOT NULL
     );
+    CREATE TABLE team_seasons (
+      team_id TEXT NOT NULL,
+      season_id TEXT NOT NULL,
+      archived_at INTEGER,
+      PRIMARY KEY (team_id, season_id)
+    );
+    CREATE TABLE staff_access (user_id TEXT PRIMARY KEY, team_id TEXT, permissions_json TEXT);
     CREATE TABLE notifications (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
@@ -164,6 +172,9 @@ const db = makeD1();
 const outboxMigration = await source("migrations/0030_notification_outbox.sql");
 db.raw.exec(outboxMigration);
 db.raw.exec(await source("migrations/0048_discussion_notification_events.sql"));
+for (const migration of ["0049_team_announcements", "0051_team_stream", "0052_team_stream_feedback", "0053_team_stream_notification_events"]) {
+  db.raw.exec(await source(`migrations/${migration}.sql`));
+}
 db.raw.prepare("INSERT INTO teams (id, name) VALUES (?, ?)").run("team-a", "Burke Catholic");
 db.raw.prepare("INSERT INTO users (id, team_id, role, status) VALUES (?, ?, 'player', 'active')").run("player-a", "team-a");
 const now = Math.floor(Date.now() / 1000);
@@ -293,6 +304,47 @@ assert.equal(
   "queued",
   "batched repair advances durable state only after the Queue batch succeeds",
 );
+
+db.raw.exec(`
+  INSERT INTO teams (id, name) VALUES ('board-team', 'Board team');
+  INSERT INTO users (id, email, team_id, role, status) VALUES
+    ('board-coach', 'coach@bcoffense.internal', 'board-team', 'coach', 'active'),
+    ('other-coach', 'other@example.test', 'board-team', 'coach', 'active'),
+    ('board-player', 'player@example.test', 'board-team', 'player', 'active'),
+    ('other-player', 'teammate@example.test', 'board-team', 'player', 'active'),
+    ('inactive-player', 'inactive@example.test', 'board-team', 'player', 'inactive');
+  INSERT INTO team_stream_posts (team_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, notify_team)
+  VALUES ('board-team', 'quiet-post', 'staff:coach', 'Coach', 'Quiet post', '[]', '[]', ${now}, 0),
+    ('board-team', 'alert-post', 'staff:coach', 'Coach', 'Review before practice', '[]', '[]', ${now}, 1);
+  INSERT INTO team_stream_messages (team_id, post_id, id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+  VALUES ('board-team', 'alert-post', 'question', 'question', 'board-player', 'Player', 'player', 'Held question', ${now}, ${now}, 'pending_review');
+`);
+assert.deepEqual(db.raw.prepare("SELECT event_type FROM team_stream_notification_events").all().map((row) => row.event_type), ["post"]);
+const boardSweepEnv = { DB: db, NOTIFICATION_QUEUE: { async send() {} } };
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 2, "the sweep repairs the opted-in post for active players");
+db.raw.exec("UPDATE team_stream_messages SET moderation_status = 'approved' WHERE id = 'question'");
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 1, "approval wakes the post's coach only");
+db.raw.exec(`INSERT INTO team_stream_messages
+  (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+  VALUES ('board-team', 'alert-post', 'answer', 'question', 'answer', 'board-coach', 'Coach', 'coach', 'Private reply', ${now}, ${now}, 'approved')`);
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 1, "the coach's answer wakes the question author only");
+assert.deepEqual(db.raw.prepare(`SELECT user_id, deep_link FROM notifications WHERE deep_link LIKE 'bulletin:%'
+  ORDER BY deep_link, user_id`).all().map(({ user_id, deep_link }) => [user_id, deep_link]), [
+  ["board-player", "bulletin:alert-post"], ["other-player", "bulletin:alert-post"],
+  ["board-player", "bulletin:alert-post?message=answer"], ["board-coach", "bulletin:alert-post?message=question"],
+]);
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "repair never creates a duplicate alert");
+const boardAnswerId = db.raw.prepare("SELECT id FROM notifications WHERE deep_link = 'bulletin:alert-post?message=answer'").get().id;
+db.raw.exec("INSERT INTO team_seasons (team_id, season_id) VALUES ('board-team', 'new-season')");
+const staleBoardActions = [];
+await worker.queue({ messages: [{
+  id: "board-answer-queue-message",
+  body: { v: 1, id: boardAnswerId },
+  ack() { staleBoardActions.push("ack"); },
+  retry() { staleBoardActions.push("retry"); },
+}] }, boardSweepEnv);
+assert.deepEqual(staleBoardActions, ["ack"]);
+assert.equal((await getNotificationOutboxDeliveryState(db, boardAnswerId)).state, "cancelled", "rollover cancels delivery of a stale Bulletin Board alert");
 db.raw.close();
 
 console.log("notification delivery worker contract: opaque queue delivery, retry, sweep, and Worker config verified");

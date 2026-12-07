@@ -670,6 +670,7 @@ function _syncNotifDrawerRoleLabels() {
 
 function _notifDestination(item) {
   const deepLink = String(item?.deepLink || "");
+  if (deepLink.startsWith("bulletin:")) return deepLink.includes("?message=") ? "Open thread" : "Open Bulletin Board post";
   if (item?.type === "team_announcement" || deepLink.startsWith("announcement:")) return "Read announcement";
   if (deepLink.startsWith("script") || item?.type === "script_published") return "Open practice";
   if (deepLink.startsWith("quiz-assignment:")) return "View assignment";
@@ -888,6 +889,15 @@ async function openNotifDeepLink(arg, receipt = null) {
         // The announcement view confirms the record belongs to this team.
         opened = await openTeamAnnouncement(_notificationTargetId(deepLink), { isCurrent });
         if (!opened) return;
+      }
+    } else if (deepLink.startsWith("bulletin:")) {
+      const [postId, search = ""] = deepLink.slice("bulletin:".length).split("?");
+      const messageId = new URLSearchParams(search).get("message");
+      unavailable = "This Bulletin Board update is no longer available.";
+      if (messageId && typeof openTeamStreamThreadMessage === "function") {
+        opened = await openTeamStreamThreadMessage(decodeURIComponent(postId), messageId, { isCurrent });
+      } else if (!search && typeof openTeamStreamPost === "function") {
+        opened = await openTeamStreamPost(decodeURIComponent(postId), null, { isCurrent });
       }
     } else if (deepLink.startsWith("moderation:")) {
       if (typeof openDiscModerationQueue === "function" && typeof canModerateDiscussions === "function" && canModerateDiscussions()) {

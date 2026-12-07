@@ -18,6 +18,7 @@ function _teamStreamState() {
     _teamStream?.presentation?.abort();
     _teamStream = {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
+      reactions: new Map(), threads: new Map(),
       nextCursor: null, canPublish: false, checkedAt: 0, checked: false, paged: false,
       load: null, detailId: "", detailRequest: null, detailTrigger: null, detailError: "",
       feedScroll: 0, boardScroll: 0, restoreBoardScroll: false, presentation: null, error: "",
@@ -75,6 +76,8 @@ function _teamStreamAcceptSeason(state, seasonId) {
   if (state.seasonId !== undefined && state.seasonId !== seasonId) {
     state.posts.clear();
     state.writes.clear();
+    state.reactions.clear();
+    state.threads.clear();
     state.detailId = "";
     state.feedScroll = 0;
     state.boardScroll = 0;
@@ -233,6 +236,7 @@ function _teamStreamCardHtml(post, view) {
     ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
     ${plays.length > limit ? `<p class="team-stream-more-plays">+ ${plays.length - limit} ${plays.length - limit === 1 ? "play" : "plays"}</p>` : ""}
     ${group || details || retry ? `<footer class="team-stream-card-actions">${group}${details}${retry}</footer>` : ""}
+    ${post.pending ? "" : _teamStreamReactionsHtml(post.id, view)}
   </article>`;
 }
 
@@ -242,12 +246,12 @@ function _teamStreamImageFallback(container) {
   }, true);
 }
 
-function _teamStreamRenderCards(region, posts, view) {
+function _teamStreamRenderCards(state, region, posts, view) {
   const existing = new Map(Array.from(region.children).map((card) => [card.dataset.teamStreamPost, card]));
   let cursor = region.firstElementChild;
   for (const post of posts) {
     let card = existing.get(post.id);
-    const signature = JSON.stringify(post);
+    const signature = JSON.stringify({ ...post, feedback: undefined });
     if (!card || card._teamStreamSignature !== signature) {
       const active = card?.contains(document.activeElement) ? document.activeElement : null;
       const template = document.createElement("template");
@@ -263,6 +267,7 @@ function _teamStreamRenderCards(region, posts, view) {
         replacement?.focus({ preventScroll: true });
       }
     }
+    _teamStreamRenderReactions(state, card, post);
     if (card !== cursor) region.insertBefore(card, cursor);
     existing.delete(post.id);
     cursor = card.nextElementSibling;
@@ -291,7 +296,8 @@ function _teamStreamFeedShell(body) {
   </section><section data-team-stream-detail aria-label="Team post" hidden>
     <button type="button" class="btn btn-ghost team-stream-back" data-action="showTeamStreamFeed"><span aria-hidden="true">←</span> Back to Bulletin Board</button>
     <p class="team-stream-status" data-team-stream-detail-status role="status"></p>
-    <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button><div data-team-stream-detail-post></div>
+    <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button>
+    <div data-team-stream-detail-post></div>${_teamStreamThreadHtml()}
   </section>`;
   _teamStreamImageFallback(body);
 }
@@ -304,7 +310,7 @@ function _teamStreamRender(state) {
   if (home && !home.hidden) {
     _teamStreamHomeShell(home);
     home.querySelector('[data-action="openTeamStreamComposer"]').hidden = !canCompose;
-    _teamStreamRenderCards(home.querySelector("[data-team-stream-home-posts]"), posts.slice(0, 1), "home");
+    _teamStreamRenderCards(state, home.querySelector("[data-team-stream-home-posts]"), posts.slice(0, 1), "home");
     const status = home.querySelector("[data-team-stream-home-status]");
     const message = !posts.length ? state.error || (state.checked ? "No team posts yet." : "Checking team posts…") : "";
     if (status.textContent !== message) status.textContent = message;
@@ -334,7 +340,7 @@ function _teamStreamRender(state) {
   const anchor = !state.detailId && scroller?.scrollTop > 0 && Array.from(list.children).find((card) =>
     card.getBoundingClientRect().bottom > viewportTop);
   const anchorTop = anchor && anchor.getBoundingClientRect().top;
-  _teamStreamRenderCards(list, posts, "feed");
+  _teamStreamRenderCards(state, list, posts, "feed");
   const nextAnchor = anchor && Array.from(list.children).find((card) => card.dataset.teamStreamPost === anchor.dataset.teamStreamPost);
   if (nextAnchor) scroller.scrollTop += nextAnchor.getBoundingClientRect().top - anchorTop;
   if (state.detailId) {
@@ -343,7 +349,8 @@ function _teamStreamRender(state) {
     detailStatus.textContent = state.detailError || (selected ? "" : "Loading post…");
     detailStatus.hidden = !detailStatus.textContent;
     detail.querySelector('[data-action="refreshTeamStream"]').hidden = !state.detailError;
-    _teamStreamRenderCards(body.querySelector("[data-team-stream-detail-post]"), selected ? [selected] : [], "detail");
+    _teamStreamRenderCards(state, body.querySelector("[data-team-stream-detail-post]"), selected ? [selected] : [], "detail");
+    _teamStreamRenderThread(state, detail.querySelector("[data-team-stream-thread]"), selected);
   }
 }
 
@@ -415,17 +422,17 @@ function loadMoreTeamStream() {
   if (state && !state.detailId) return _teamStreamLoad(state, { append: true });
 }
 
-async function openTeamStreamPost(id, trigger) {
+async function openTeamStreamPost(id, trigger, { messageId = "", isCurrent = () => true } = {}) {
   const state = _teamStreamState();
   const body = document.getElementById("teamStreamBody");
-  if (!id || !state || !body) return false;
+  if (!id || !state || !body || !isCurrent()) return false;
   const alreadyActive = _teamStreamBoardVisible();
   if (!state.detailId) {
     state.feedScroll = alreadyActive ? _teamStreamScrollOwner(body)?.scrollTop || 0 : 0;
     state.detailTrigger = alreadyActive ? trigger : null;
   }
   const changedDetail = state.detailId !== id;
-  if (changedDetail) {
+  if (changedDetail || messageId || state.detailRequest) {
     state.detailRequest?.abort();
     state.detailRequest = null;
   }
@@ -438,11 +445,11 @@ async function openTeamStreamPost(id, trigger) {
     if (scroller) scroller.scrollTop = 0;
     body.querySelector(".team-stream-back")?.focus({ preventScroll: true });
   }
-  return _teamStreamLoadDetail(state, id);
+  return _teamStreamLoadDetail(state, id, { messageId, isCurrent });
 }
 
-async function _teamStreamLoadDetail(state, id) {
-  if (state.detailRequest || !_teamStreamBoardVisible()) return false;
+async function _teamStreamLoadDetail(state, id, { before = "", messageId = "", isCurrent = () => true } = {}) {
+  if (state.detailRequest || !_teamStreamBoardVisible() || !isCurrent()) return false;
   if (navigator.onLine === false) {
     state.detailError = "You’re offline. Reconnect to check this post.";
     _teamStreamRender(state);
@@ -450,24 +457,42 @@ async function _teamStreamLoadDetail(state, id) {
   }
   state.detailError = "";
   const controller = new AbortController();
+  const version = state.version;
   state.detailRequest = controller;
+  const current = () => _teamStreamIsCurrent(state) && state.detailRequest === controller && state.detailId === id && isCurrent();
   try {
-    const data = await _teamStreamRead(new URLSearchParams({ post: id }), controller);
-    if (!_teamStreamIsCurrent(state) || state.detailRequest !== controller || state.detailId !== id) return false;
+    const query = new URLSearchParams({ post: id, thread: "1" });
+    if (before) query.set("before", before);
+    if (messageId) query.set("message", messageId);
+    const data = await _teamStreamRead(query, controller);
+    if (!current()) return false;
+    if (messageId && !data.thread?.messages?.some((message) => message.id === messageId)) {
+      throw Object.assign(new Error("Team message unavailable"), { status: 404 });
+    }
     _teamStreamAcceptSeason(state, data.seasonId);
     state.detailId = id;
     if (typeof data.canPublish === "boolean") state.canPublish = data.canPublish;
     if (data.post?.id !== id) throw new Error("Team post unavailable");
-    state.posts.set(id, data.post);
-    state.writes.delete(id);
+    if (state.writes.get(id) > version) {
+      state.posts.set(id, { ...data.post, feedback: state.posts.get(id)?.feedback });
+    } else {
+      state.posts.set(id, data.post);
+      state.writes.delete(id);
+    }
+    if (data.thread) _teamStreamAcceptThread(state, id, data.thread, { before, messageId, version });
     _teamStreamRender(state);
     return true;
   } catch (error) {
-    if (!_teamStreamIsCurrent(state) || state.detailRequest !== controller || state.detailId !== id) return false;
-    if (error.status === 404 || error.status === 403) {
+    if (!current()) return false;
+    if (messageId && (error.status === 404 || error.status === 403)) {
+      state.detailError = "This message is no longer available.";
+    } else if (error.status === 404 || error.status === 403) {
       state.posts.delete(id);
       state.writes.delete(id);
+      state.threads.delete(id);
       state.detailError = "This team post is no longer available.";
+    } else if (before && state.threads.has(id)) {
+      state.threads.get(id).status = "Couldn’t load earlier messages. Try again.";
     } else {
       state.detailError = "Couldn’t load this post. Try again.";
     }

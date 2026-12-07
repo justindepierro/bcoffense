@@ -62,7 +62,7 @@ function _pportOpen(outboxOnly) {
   if (!outboxOnly) _restorePlayerPortalQuestions();
 }
 
-function closePlayerPortal() {
+function closePlayerPortal({ returnFocus = true } = {}) {
   const overlay = document.getElementById("playerPortalOverlay");
   if (!overlay) return;
   _pportRequest?.controller.abort();
@@ -71,10 +71,11 @@ function closePlayerPortal() {
   document.getElementById("playerPortalBody")?.replaceChildren();
   document.getElementById("pportSummary")?.replaceChildren();
   if (typeof closeLayer === "function") {
-    closeLayer(overlay);
+    closeLayer(overlay, { returnFocus });
   }
   overlay.hidden = true;
   overlay.setAttribute("aria-hidden", "true");
+  if (!returnFocus) return;
   requestAnimationFrame(() => {
     const active = document.activeElement;
     if (active && active !== document.body && active !== document.documentElement) return;
@@ -106,6 +107,7 @@ function _pportCacheKey() {
 }
 
 function _pportQuestionId(question) {
+  if (question.source === "bulletin") return `bulletin:${question.postId}`;
   return question.postId || question.id || `${question.playId}:${question.createdAt}:${question.body}`;
 }
 
@@ -269,6 +271,7 @@ function _renderPlayerPortal(summary) {
 }
 
 function _renderQuestion(q) {
+  const bulletin = q.source === "bulletin";
   const moderationStatus = q.moderationStatus || "approved";
   const visible = moderationStatus === "approved";
   const awaitingReview = moderationStatus === "pending_review" || moderationStatus === "pending";
@@ -280,32 +283,33 @@ function _renderQuestion(q) {
     : "";
   const date = new Date(q.createdAt * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-  const playLabel = _resolvePlayLabel(q.playId, q.playLabel);
+  const playLabel = bulletin ? ["Bulletin Board", q.playLabel].filter(Boolean).join(" · ") : _resolvePlayLabel(q.playId, q.playLabel);
 
   const replyHtml = !visible ? "" : q.coachReply
     ? `<div class="pport-reply">
         <span class="pport-reply-label">Coach reply${q.coachName ? ` (${escapeHtml(q.coachName)})` : ""}:</span>
-        <p class="pport-reply-body">${escapeHtml(_discStoredBodyText(q.coachReply))}</p>
+        <p class="pport-reply-body">${escapeHtml(bulletin ? q.coachReply : _discStoredBodyText(q.coachReply))}</p>
        </div>`
     : `<p class="pport-no-reply">No coach reply yet.</p>`;
   const postId = q.postId || q.id || "";
   const playId = encodeURIComponent(q.playId || "");
   const playTarget = `${playId}::${encodeURIComponent(q.coachReplyId || postId)}`;
   const replyTarget = `${playId}::${encodeURIComponent(postId)}::reply`;
+  const threadAction = bulletin
+    ? `<button class="btn btn-xs pport-view-btn" data-action="pportOpenBulletin" data-arg="${escapeHtml(_pportQuestionId(q))}">View thread</button>`
+    : `<button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(playTarget)}">View Discussion</button>
+       ${postId ? `<button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(replyTarget)}">Reply</button>` : ""}`;
 
   return `<li class="pport-item">
     <div class="pport-item-head">
       <span class="pport-play-label">${escapeHtml(playLabel)}</span>
       <span class="pport-state-badge ${stateClass}">${stateLabel}</span>
     </div>
-    <p class="pport-question-body">${escapeHtml(_discStoredBodyText(q.body))}</p>
+    <p class="pport-question-body">${escapeHtml(bulletin ? q.body : _discStoredBodyText(q.body))}</p>
     ${replyHtml}
     <div class="pport-item-foot">
       <span class="pport-date">Asked ${escapeHtml(date)}</span>
-      ${visible ? `<div class="pport-item-actions">
-        <button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(playTarget)}">View Discussion</button>
-        ${postId ? `<button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(replyTarget)}">Reply</button>` : ""}
-      </div>` : ""}
+      ${visible || (bulletin && awaitingReview) ? `<div class="pport-item-actions">${threadAction}</div>` : ""}
     </div>
   </li>`;
 }
@@ -339,6 +343,13 @@ function pportOpenDiscussion(arg) {
     // fallback: open the presentation for the play and show discussion
     openPlayPresentation(playId);
   }
+}
+
+function pportOpenBulletin(id) {
+  const q = _pportQuestions.find((item) => _pportQuestionId(item) === id);
+  if (q?.source !== "bulletin" || typeof openTeamStreamThreadMessage !== "function") return;
+  closePlayerPortal({ returnFocus: false });
+  void openTeamStreamThreadMessage(q.bulletinPostId, q.coachReplyId || q.postId);
 }
 
 const _pportOutboxReads = new WeakMap();

@@ -121,6 +121,7 @@ const _ELEMENT_FNS = new Set([
   "openTeamStream",
   "openTeamStreamComposer",
   "openTeamStreamPost",
+  "openTeamStreamThread",
   "openTeamStreamPresentation",
   "retryTeamStreamPost",
   // Discussion actions (need both arg + element)

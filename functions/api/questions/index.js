@@ -9,6 +9,7 @@ import { getTeamId } from "../../_lib/d1-threads.js";
 import { visibleQuestionStateSql } from "../../_lib/discussion-question-state.js";
 import { RequestBodyError, readBoundedJsonObject } from "../../_lib/request-body.js";
 import { canAccessCoachInbox, canRespondInCoachInbox } from "../../_lib/staff-access.js";
+import { TEAM_STREAM_QUESTION_SOURCE, TEAM_STREAM_QUESTION_STATE } from "../../_lib/team-stream-questions.js";
 
 const QUESTION_STATE_SQL = visibleQuestionStateSql("p");
 const OPEN_QUESTION = `p.post_type = 'question' AND (${QUESTION_STATE_SQL}) IN ('open', 'reopened')`;
@@ -49,7 +50,7 @@ async function getCoachInboxSummary(db, teamId, includeComments) {
   const now = new Date();
   const today = Math.floor(now.setHours(0, 0, 0, 0) / 1000);
   const weekAgo = Math.floor(Date.now() / 1000) - 7 * 86400;
-  const totals = await db.prepare(`
+  const totals = await db.prepare(`WITH discussion AS (
     SELECT COUNT(CASE WHEN ${OPEN_QUESTION} THEN 1 END) AS open_count,
            COUNT(CASE WHEN ${ANSWERED_QUESTION} THEN 1 END) AS answered_count,
            COUNT(CASE WHEN p.post_type = 'question' AND p.question_state = 'resolved' THEN 1 END) AS resolved_count,
@@ -60,7 +61,19 @@ async function getCoachInboxSummary(db, teamId, includeComments) {
            COUNT(CASE WHEN ${UNREVIEWED_COMMENT} THEN 1 END) AS unreviewed_comments
     ${PLAYER_INBOX_SOURCE}
       AND (? = 1 OR p.post_type = 'question')
-  `).bind(today, today, weekAgo, teamId, Number(includeComments)).first();
+  ), bulletin AS (
+    SELECT COUNT(CASE WHEN (${TEAM_STREAM_QUESTION_STATE}) = 'open' THEN 1 END) AS open_count,
+           COUNT(CASE WHEN (${TEAM_STREAM_QUESTION_STATE}) = 'answered' THEN 1 END) AS answered_count,
+           COUNT(CASE WHEN question.created_at >= ? THEN 1 END) AS today_count
+      ${TEAM_STREAM_QUESTION_SOURCE} AND question.moderation_status = 'approved'
+  )
+  SELECT discussion.open_count + bulletin.open_count AS open_count,
+         discussion.answered_count + bulletin.answered_count AS answered_count,
+         discussion.today_count + bulletin.today_count AS today_count,
+         discussion.resolved_count, discussion.comment_count, discussion.comment_today_count,
+         discussion.comment_recent_count, discussion.unreviewed_comments
+    FROM discussion, bulletin
+  `).bind(today, today, weekAgo, teamId, Number(includeComments), today, teamId).first();
   const open = totals?.open_count || 0;
   const answered = totals?.answered_count || 0;
   const unreviewedComments = totals?.unreviewed_comments || 0;
@@ -123,29 +136,42 @@ export async function onRequestGet(context) {
     }
     const offset = cursor ? 0 : Math.max(parseInt(url.searchParams.get("offset"), 10) || 0, 0);
     const mostAsked = sort === "same_question";
+    const includeBulletin = type !== "comments" && state !== "resolved";
+    const bulletinState = state === "answered" ? "answered" : ["open", "needs_response"].includes(state) ? "open" : "";
+    const direction = sort === "oldest" ? "ASC" : "DESC";
     const orderBy = mostAsked
-      ? "same_q_count DESC, p.created_at DESC, p.id DESC"
-      : sort === "oldest" ? "p.created_at ASC, p.id ASC" : "p.created_at DESC, p.id DESC";
-    const cursorFields = mostAsked ? `${SAME_QUESTION_COUNT}, p.created_at, p.id` : "p.created_at, p.id";
+      ? "same_q_count DESC, created_at DESC, id DESC"
+      : `created_at ${direction}, id ${direction}`;
+    const cursorFields = mostAsked ? "same_q_count, created_at, id" : "created_at, id";
     const cursorArgs = !cursor ? [] : mostAsked ? cursor : cursor.slice(1);
-    const cursorFilter = cursor ? `AND (${cursorFields}) ${sort === "oldest" ? ">" : "<"} (${cursorArgs.map(() => "?").join(", ")})` : "";
+    const cursorFilter = cursor ? `WHERE (${cursorFields}) ${sort === "oldest" ? ">" : "<"} (${cursorArgs.map(() => "?").join(", ")})` : "";
+    const bulletinArgs = includeBulletin ? [teamId, ...(bulletinState ? [bulletinState] : [])] : [];
     const [rows, summary] = await Promise.all([
       db.prepare(`
-        WITH inbox AS (
+        WITH candidates AS (
           SELECT p.id, p.body, p.post_type, ${QUESTION_STATE_SQL} AS question_state, p.created_at, p.edited_at,
                  p.parent_post_id, p.root_post_id, p.author_id,
                  review.reviewed_at, u.display_name AS author_name, u.role AS author_role,
                  t.team_id, t.play_id, t.play_signature, t.id AS thread_id,
-                 ${SAME_QUESTION_COUNT} AS same_q_count
+                 ${SAME_QUESTION_COUNT} AS same_q_count, 'play' AS source, NULL AS bulletin_post_id, NULL AS bulletin_message_id
           ${PLAYER_INBOX_SOURCE}
             AND (${coachInboxPostPredicate(type, state)})
-            ${cursorFilter}
+          ${includeBulletin ? `UNION ALL
+          SELECT 'bulletin:' || question.id, question.body, 'question', ${TEAM_STREAM_QUESTION_STATE},
+                 question.created_at, NULL, NULL, NULL, question.author_id, NULL,
+                 question.author_name, question.author_role, question.team_id, question.play_id, question.play_label,
+                 NULL, 0, 'bulletin', question.post_id, question.id
+            ${TEAM_STREAM_QUESTION_SOURCE}
+            AND question.moderation_status = 'approved'
+            ${bulletinState ? `AND (${TEAM_STREAM_QUESTION_STATE}) = ?` : ""}` : ""}
+        ), inbox AS (
+          SELECT * FROM candidates ${cursorFilter}
           ORDER BY ${orderBy}
           LIMIT ? OFFSET ?
         )
         SELECT inbox.*, ${includeComments ? LATEST_STAFF_REPLY : "NULL"} AS latest_reply
-        FROM inbox ORDER BY ${orderBy.replaceAll("p.", "inbox.")}
-      `).bind(teamId, ...cursorArgs, limit + 1, offset).all(),
+        FROM inbox ORDER BY ${orderBy}
+      `).bind(teamId, ...bulletinArgs, ...cursorArgs, limit + 1, offset).all(),
       getCoachInboxSummary(db, teamId, includeComments),
     ]);
     const all = rows.results || [];
@@ -167,6 +193,7 @@ export async function onRequestGet(context) {
       reviewedAt: q.reviewed_at,
       sameQuestionCount: q.same_q_count || 0,
       latestReply: q.latest_reply ? JSON.parse(q.latest_reply) : null,
+      ...(q.source === "bulletin" ? { source: q.source, bulletinPostId: q.bulletin_post_id, bulletinMessageId: q.bulletin_message_id } : {}),
     }));
     const hasMore = all.length > limit;
     const last = questions.at(-1);

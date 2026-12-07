@@ -197,11 +197,121 @@ button.team-stream-play:focus-visible {
 }
 
 .team-stream-card-actions,
-.team-stream-feedback {
+.team-stream-feedback,
+.team-stream-engagement,
+.team-stream-thread-actions,
+.team-stream-thread-mentions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-sm);
+}
+
+.team-stream-engagement {
+  padding-top: var(--space-xs);
+  border-top: 1px solid var(--color-border-light);
+}
+
+.team-stream-engagement button {
+  gap: var(--space-xs);
+  min-width: 70px;
+}
+
+.team-stream-like[aria-pressed="true"] {
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+}
+
+.team-stream-thread {
+  display: grid;
+  gap: var(--space-sm);
+  margin-block: var(--space-lg);
+  min-width: 0;
+}
+
+.team-stream-thread h3,
+.team-stream-thread-replying {
+  margin: 0;
+}
+
+.team-stream-thread h3 {
+  font-size: var(--font-size-md);
+}
+
+.team-stream-thread-messages {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.team-stream-thread-message,
+.team-stream-thread-compose {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+
+.team-stream-thread-message.is-answer {
+  margin-inline-start: var(--space-lg);
+  border-inline-start: 2px solid var(--color-primary);
+  background: var(--color-surface-raised);
+}
+
+.team-stream-thread-message header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-sm);
+  align-items: baseline;
+}
+
+.team-stream-thread-message header span,
+.team-stream-thread-replying {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.team-stream-thread-message p {
+  margin: 0;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.team-stream-thread-compose label {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.team-stream-thread-compose textarea,
+.team-stream-thread-compose select {
+  width: 100%;
+  min-width: 0;
+  font-size: max(16px, var(--font-size-base));
+}
+
+.team-stream-thread-compose textarea {
+  resize: vertical;
+}
+
+.team-stream-thread-compose select {
+  min-height: 44px;
+}
+
+.team-stream-context-play,
+.team-stream-thread-compose > .btn,
+.team-stream-thread > .btn {
+  justify-self: start;
+}
+
+.team-stream-thread-message:focus,
+.team-stream-thread h3:focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .team-stream-load-more,

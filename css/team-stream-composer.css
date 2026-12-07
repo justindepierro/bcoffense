@@ -53,6 +53,22 @@
   list-style: none;
 }
 
+.team-stream-notify-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 44px;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.team-stream-notify-option input {
+  width: 1.15em;
+  height: 1.15em;
+  accent-color: var(--color-primary);
+}
+
 .team-stream-composer-play-options,
 .team-stream-composer-mention-options {
   display: grid;

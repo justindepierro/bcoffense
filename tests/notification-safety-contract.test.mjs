@@ -30,8 +30,8 @@ assert.match(
 );
 assert.match(
   middlewareSource,
-  /\["\/api\/notifications\/broadcast", "\/api\/announcements", "\/api\/team-stream"\]\.includes\(pathname\)\) return hasCoachPermission\(session, "feature:publish_team"\)/,
-  "middleware applies the publishing capability to managed coaches across announcement and stream entry points",
+  /\["\/api\/notifications\/broadcast", "\/api\/announcements"\]\.includes\(pathname\)\) return hasCoachPermission\(session, "feature:publish_team"\)/,
+  "middleware applies the publishing capability to managed coaches across announcement entry points",
 );
 assert.match(
   assignmentRouteSource,
