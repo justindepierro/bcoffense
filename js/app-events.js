@@ -144,6 +144,7 @@ const _ELEMENT_FNS = new Set([
   "deleteDiscPost",
   "loadMoreDiscussion",
   "submitDiscReply",
+  "discInsertComposerLineBreak",
   "loadMoreDiscReplies",
   "setDiscFilter",
   "setDiscQCategory",

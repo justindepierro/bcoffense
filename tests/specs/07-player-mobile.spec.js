@@ -12,6 +12,29 @@ const fs = require("fs");
 
 const SCREENSHOTS_DIR = path.join(__dirname, "..", "screenshots");
 
+async function modelDiscussionKeyboard(page, open) {
+  await page.evaluate((keyboardOpen) => {
+    const viewport = window.visualViewport;
+    if (keyboardOpen) Object.defineProperties(viewport, {
+      height: { configurable: true, value: 320 },
+      offsetTop: { configurable: true, value: 22 },
+      pageTop: { configurable: true, get: () => window.scrollY + 22 },
+    });
+    else for (const property of ["height", "offsetTop", "pageTop"]) Reflect.deleteProperty(viewport, property);
+    viewport.dispatchEvent(new Event("resize"));
+  }, open);
+  await expect(page.locator("body")).toHaveAttribute("data-keyboard-open", String(open));
+}
+
+async function expectDiscussionFieldAboveKeyboard(field) {
+  await expect.poll(() => field.evaluate((textarea) => {
+    const bounds = textarea.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const top = viewport.pageTop - window.scrollY;
+    return Math.min(bounds.top - top, top + viewport.height - bounds.bottom);
+  })).toBeGreaterThanOrEqual(-1);
+}
+
 const PLAYER_PLAYS = [
   {
     type: "Run",
@@ -2073,7 +2096,8 @@ test.describe("Player mobile experience", () => {
     await assertNoHorizontalOverflow(page);
   });
 
-  test("shows a sent question on the tap and merges the receipt and earlier messages in place", async ({ page }) => {
+  test("sends a play question from the phone keyboard and merges its receipt in place", async ({ page }, testInfo) => {
+    if (testInfo.project.name === "phone-narrow") await page.setViewportSize({ width: 320, height: 568 });
     const text = "If Q & H see a safety < 5 steps away, who takes it? The note reads &lt;.";
     const makePost = (id, body, createdAt) => ({
       id, body, createdAt, postType: "comment", moderationStatus: "approved",
@@ -2089,6 +2113,7 @@ test.describe("Player mobile experience", () => {
     const historyGate = new Promise((resolve) => { sendHistory = resolve; });
     let receipt;
     let authorId;
+    const submitted = [];
     const earlierRequests = [];
     await page.route("**/api/posts/latest/react", async (route) => {
       const choice = route.request().postDataJSON();
@@ -2098,6 +2123,7 @@ test.describe("Player mobile experience", () => {
     await page.route("**/api/threads/**", async (route) => {
       if (route.request().method() === "POST") {
         const payload = route.request().postDataJSON();
+        submitted.push(payload);
         await receiptGate;
         const storedBody = payload.body.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
         receipt = { ...makePost(payload.client_post_id, storedBody, 102),
@@ -2134,6 +2160,16 @@ test.describe("Player mobile experience", () => {
       expect((await request).postDataJSON()).toEqual({ reaction_key: "football", selected: true });
       await expect(react).toHaveAttribute("aria-pressed", "true");
       await expect(react).toHaveCount(1);
+      await expect(composer).toHaveAttribute("enterkeyhint", "send");
+      await composer.fill(text);
+      await modelDiscussionKeyboard(page, true);
+      await expectDiscussionFieldAboveKeyboard(composer);
+      await composer.press("Shift+Enter");
+      await expect(composer).toHaveValue(`${text}\n`);
+      await panel.getByRole("button", { name: "New line", exact: true }).click();
+      await expect(composer).toHaveValue(`${text}\n\n`);
+      await composer.dispatchEvent("keydown", { key: "Enter", isComposing: true, cancelable: true, bubbles: true });
+      expect(submitted).toHaveLength(0);
       await composer.fill(text);
       await page.evaluate(() => {
         const panel = document.getElementById("pbWorkflowPanel");
@@ -2143,16 +2179,23 @@ test.describe("Player mobile experience", () => {
           }
         }, { once: true });
       });
-      await panel.getByRole("button", { name: "Post", exact: true }).click();
+      await composer.press("Enter");
       await expect(panel).toHaveAttribute("data-test-sent-within-tap", "true");
       const senderRow = panel.locator("[data-disc-client-post]");
       await expect(senderRow).toContainText(text);
       const clientId = await senderRow.getAttribute("data-disc-client-post");
       await expect(panel.locator(`[data-post-id="${clientId}"]`)).toHaveCount(0);
+      await expect(panel.getByText("Message sent", { exact: true })).toHaveCount(0);
+      const composerReceipt = panel.locator("[data-disc-composer-receipt]");
+      await expect(composerReceipt).toBeEmpty();
       await expect(composer).toHaveValue("");
       confirmPost();
       const sentPost = panel.locator(`[data-post-id="${clientId}"]`);
       await expect(sentPost.locator(".disc-post-body")).toHaveText(text);
+      await expect(sentPost.getByRole("status")).toHaveText("✓Message sent");
+      await expect(composerReceipt).toHaveText("✓ Sent");
+      expect(submitted).toHaveLength(1);
+      await modelDiscussionKeyboard(page, false);
       await expect(sentPost.getByRole("button", { name: "Same question", exact: true })).toBeVisible();
       await sentPost.locator("summary.disc-more-btn").click();
       await sentPost.locator('[data-action="startEditPost"]').click();
@@ -2168,7 +2211,8 @@ test.describe("Player mobile experience", () => {
     }
   });
 
-  test("keeps a focused My Questions reply scoped and saves quick typing through a drawer close", async ({ page }) => {
+  test("keeps a focused My Questions reply scoped and saves quick typing through a drawer close", async ({ page }, testInfo) => {
+    if (testInfo.project.name === "phone-narrow") await page.setViewportSize({ width: 320, height: 568 });
     await login(page, { role: "player", username: "player" });
     await dismissFirstUse(page);
     await seedPlayerPractice(page);
@@ -2176,6 +2220,8 @@ test.describe("Player mobile experience", () => {
     const unrelatedId = "877ba71d-b4d0-4c53-9904-400a0a9d6ab2";
     const unrelatedBody = "My other question is waiting for review.";
     const draftBody = "Does that rule change if they shift late?";
+    const deliveredReplyId = "player-follow-up";
+    let sendCount = 0;
     const playId = await page.evaluate((parentId) => {
       const auth = getCurrentAuthUser();
       storageManager.set(STORAGE_KEYS.PLAYER_RELEASE_STATE, {
@@ -2202,6 +2248,16 @@ test.describe("Player mobile experience", () => {
       questions: [question], hasMore: false, summary: { open: 1, answered: 0, resolved: 0 } } }));
     await page.route(`**/api/threads/${playId}*`, (route) => {
       if (route.request().method() === "POST") {
+        const payload = route.request().postDataJSON();
+        if (payload.parent_post_id === questionId) {
+          sendCount++;
+          expect(payload.body).toBe(draftBody);
+          const followup = { id: deliveredReplyId, parentPostId: questionId, body: draftBody, postType: "comment",
+            moderationStatus: "approved", authorName: "Player", authorRole: "player", createdAt: 101 };
+          question.replies = [followup];
+          question.replyCount = 1;
+          return route.fulfill({ json: { ok: true, post: followup } });
+        }
         return route.fulfill({ json: { ok: true, post: { id: unrelatedId, moderationStatus: "pending_review" } } });
       }
       const params = new URL(route.request().url()).searchParams;
@@ -2222,9 +2278,14 @@ test.describe("Player mobile experience", () => {
     expect(checkedOwnStatus).toBe(true);
     await expect(page.locator("#ppDiscDrawer").getByText(unrelatedBody)).toHaveCount(0);
 
-    await reply.getByRole("textbox").fill(draftBody);
+    const replyText = reply.getByRole("textbox");
+    await replyText.fill(draftBody);
+    await modelDiscussionKeyboard(page, true);
+    await expectDiscussionFieldAboveKeyboard(replyText);
+    await expect(replyText).toBeFocused();
     await page.evaluate(() => closePresentationDiscussion());
     await expect(reply).toBeHidden();
+    await modelDiscussionKeyboard(page, false);
     await expect.poll(() => page.evaluate(async ({ playId, questionId }) =>
       (await window.discussionOutbox.draft(playId, questionId).load())?.body, { playId, questionId })).toBe(draftBody);
 
@@ -2232,6 +2293,14 @@ test.describe("Player mobile experience", () => {
     const discussion = page.locator("#ppDiscDrawer");
     const post = discussion.locator(`[data-post-id="${questionId}"]`);
     await expect(post).toBeFocused();
+    await post.getByRole("button", { name: "Reply", exact: true }).click();
+    await expect(replyText).toHaveValue(draftBody);
+    await replyText.evaluate((textarea) => textarea.dispatchEvent(new InputEvent("beforeinput", {
+      inputType: "insertLineBreak", bubbles: true, cancelable: true,
+    })));
+    await expect(reply).toBeHidden();
+    await expect(discussion.locator(`[data-post-id="${deliveredReplyId}"]`).getByRole("status")).toHaveText("✓Message sent");
+    expect(sendCount).toBe(1);
     published = false;
     await page.evaluate(() => _discRefreshVisibleThreads());
     await expect(post).toHaveCount(0);

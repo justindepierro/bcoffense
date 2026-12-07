@@ -294,10 +294,14 @@ function _teamStreamThreadHtml() {
     <p class="team-stream-status" role="status" data-team-stream-thread-error hidden></p>
     <p class="team-stream-status" role="status" data-team-stream-thread-status hidden></p>
     <div class="team-stream-thread-compose" data-team-stream-compose hidden>
-      <p class="team-stream-thread-replying" id="teamStreamThreadReplying" data-team-stream-replying hidden><span aria-hidden="true">↳</span> <span data-team-stream-reply-label></span></p>
-      <label><span data-team-stream-compose-label>Your message</span>
-        <textarea id="teamStreamThreadText" name="board-message" rows="2" maxlength="${TEAM_STREAM_MESSAGE_LIMIT}" data-team-stream-message-text data-auth-allow-input="true"></textarea>
-      </label>
+      <div class="team-stream-thread-compose-heading">
+        <div>
+          <p class="team-stream-thread-replying" id="teamStreamThreadReplying" data-team-stream-replying hidden><span aria-hidden="true">↳</span> <span data-team-stream-reply-label></span></p>
+          <label for="teamStreamThreadText"><span data-team-stream-compose-label>Your message</span></label>
+        </div>
+        <button type="button" class="btn btn-quiet" data-action="insertTeamStreamThreadNewline" hidden>New line</button>
+      </div>
+      <textarea id="teamStreamThreadText" name="board-message" rows="2" maxlength="${TEAM_STREAM_MESSAGE_LIMIT}" data-team-stream-message-text data-auth-allow-input="true"></textarea>
       <p class="team-stream-status" id="teamStreamThreadTagHelp" hidden>Tag @players or #groups.</p>
       <div class="team-stream-thread-mentions" id="teamStreamThreadMentions" data-team-stream-thread-mentions aria-label="Tag and play suggestions" hidden></div>
       <div data-team-stream-thread-tags hidden></div>
@@ -336,7 +340,7 @@ function _teamStreamThread(state, postId) {
     .map((entry) => [entry.id, { ...entry, delivery: entry.delivery === "sending" ? "retry" : entry.delivery }]));
   const thread = {
     key, postId, pending, drafts, tagDrafts, tutorialDrafts, messages: new Map(), writes: new Map(), review: new Set(), confirm: new Set(),
-    expandedBranches: new Set(),
+    expandedBranches: new Set(), sent: new Set(),
     playId: String(draft.playId || ""), compose: null,
     canComment: false, canAsk: false, canAnswer: false, canReply: false, canModerate: false, ready: false,
     canTag: false, canAttachTutorial: false, mentionToken: null, mentionChoices: [], mentionStatus: "",
@@ -382,6 +386,7 @@ function _teamStreamAcceptThread(state, postId, data, { before, messageId, versi
       if (inPage && !incoming.has(message.id) && !(thread.writes.get(message.id) > version)) {
         thread.messages.delete(message.id);
         thread.writes.delete(message.id);
+        thread.sent.delete(message.id);
       }
     }
   }
@@ -391,7 +396,10 @@ function _teamStreamAcceptThread(state, postId, data, { before, messageId, versi
       thread.messages.set(message.id, message);
       thread.writes.delete(message.id);
     }
-    if (thread.pending.delete(message.id)) confirmed = true;
+    if (thread.pending.delete(message.id)) {
+      if (message.moderationStatus === "approved") thread.sent.add(message.id);
+      confirmed = true;
+    }
   }
   if (messageId) _teamStreamExpandReplyBranch(thread, messageId);
   if (confirmed) _teamStreamSaveThreadDraft(thread);
@@ -432,6 +440,7 @@ function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, paren
     pending_review: "Awaiting staff review", blocked: "Message blocked", rejected: "Removed by staff",
   };
   const status = statuses[delivery || moderationStatus] || "";
+  const sent = !delivery && message.isMine && moderationStatus === "approved" && thread.sent.has(id);
   const playId = message.playId;
   const playLabel = playOptions.get(playId) || message.playLabel;
   const play = playLabel && !delivery && moderationStatus === "approved" && playOptions.has(playId)
@@ -474,6 +483,7 @@ function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, paren
         ${play}
         ${tutorials}
         ${status ? `<p class="team-stream-thread-delivery" role="status">${status}</p>` : ""}
+        ${sent ? '<p class="team-stream-thread-delivery is-sent" role="status"><span aria-hidden="true">✓</span> Sent</p>' : ""}
         ${message.deliveryError || message.displayWarning ? `<p class="team-stream-status">${escapeHtml(message.deliveryError || message.displayWarning)}</p>` : ""}
       </div>
       ${actions.length || fold ? `<div class="team-stream-thread-actions">${actions.join("")}
@@ -576,16 +586,21 @@ function _teamStreamThreadScroll(element) {
 }
 
 function _teamStreamRevealThreadControl(element) {
-  const scroller = _teamStreamScrollOwner(element);
+  const scroller = _teamStreamScrollOwner(element.parentElement);
   if (!scroller) return;
+  const viewport = window.visualViewport;
+  // Safari can pan the document for the keyboard and report that pan in offsetTop.
+  const viewportTop = Number.isFinite(viewport?.pageTop)
+    ? Math.max(0, viewport.pageTop - window.scrollY) : (viewport?.offsetTop || 0);
   const nav = document.getElementById("mobilePrimaryNav");
   const tools = document.getElementById("quickToolsFab")?.getBoundingClientRect();
   const rect = element.getBoundingClientRect();
-  const toolsTop = tools?.height && tools.left < rect.right && tools.right > rect.left ? tools.top : Infinity;
-  const top = _teamStreamThreadViewportTop(scroller) + 8;
-  const bottom = Math.min(window.innerHeight, toolsTop,
+  const top = Math.max(viewportTop, _teamStreamThreadViewportTop(scroller)) + 8;
+  const toolsTop = tools?.height && tools.top > top && tools.left < rect.right && tools.right > rect.left ? tools.top : Infinity;
+  const navTop = nav?.getBoundingClientRect().top;
+  const bottom = Math.min(viewportTop + (viewport?.height || window.innerHeight), toolsTop,
     scroller === document.scrollingElement ? Infinity : scroller.getBoundingClientRect().bottom,
-    nav?.getClientRects().length ? nav.getBoundingClientRect().top : Infinity) - 8;
+    nav?.getClientRects().length && navTop > top ? navTop : Infinity) - 8;
   if (rect.top < top) scroller.scrollTop += rect.top - top;
   else if (rect.bottom > bottom && bottom > top) scroller.scrollTop += Math.min(rect.bottom - bottom, rect.top - top);
 }
@@ -597,6 +612,31 @@ function _teamStreamWireThread(state, region, thread, post) {
   const events = { signal: region._teamStreamThreadListeners.signal };
   const text = region.querySelector("[data-team-stream-message-text]");
   const play = region.querySelector("[data-team-stream-question-play]");
+  const submit = region.querySelector('[data-action="submitTeamStreamMessage"]');
+  const newline = region.querySelector('[data-action="insertTeamStreamThreadNewline"]');
+  const touch = window.matchMedia("(pointer: coarse)");
+  const syncEnter = () => {
+    text.enterKeyHint = touch.matches ? "send" : "enter";
+    newline.hidden = !touch.matches;
+    submit.setAttribute("aria-keyshortcuts", touch.matches ? "Enter" : "Control+Enter Meta+Enter");
+  };
+  syncEnter();
+  touch.addEventListener("change", syncEnter, events);
+  newline.addEventListener("mousedown", (event) => {
+    if (document.activeElement === text) event.preventDefault();
+  }, events);
+  let revealFrame = 0;
+  const revealInput = () => {
+    if (revealFrame || document.activeElement !== text) return;
+    revealFrame = requestAnimationFrame(() => {
+      revealFrame = 0;
+      if (!events.signal.aborted && document.activeElement === text && text.getClientRects().length &&
+          (window.visualViewport?.scale ?? 1) < 1.05) _teamStreamRevealThreadControl(text);
+    });
+  };
+  text.addEventListener("focus", revealInput, events);
+  window.visualViewport?.addEventListener("resize", revealInput, events);
+  window.visualViewport?.addEventListener("scroll", revealInput, events);
   const tutorialContainer = region.querySelector("[data-team-stream-thread-tutorials]");
   const picker = _teamStreamTutorialPicker(tutorialContainer, {
     id: "teamStreamReplyTutorialPicker",
@@ -624,21 +664,47 @@ function _teamStreamWireThread(state, region, thread, post) {
   text.setAttribute("aria-controls", "teamStreamThreadMentions");
   text.setAttribute("aria-autocomplete", "list");
   const refreshMention = () => _teamStreamSearchThreadMentions(state, region, thread, _teamStreamPost(state, post.id) || post);
+  let composing = false;
   text.addEventListener("input", (event) => {
     const key = _teamStreamComposeKey(thread.compose);
     if (!key) return;
     _teamStreamChangeThreadText(thread, key, text.value);
     _teamStreamRenderThreadTags(thread, region, key);
+    if (touch.matches) revealInput();
     if (event.isComposing) _teamStreamCloseThreadMentions(thread, region);
     else refreshMention();
   }, events);
-  text.addEventListener("compositionend", refreshMention, events);
+  text.addEventListener("compositionstart", () => { composing = true; }, events);
+  text.addEventListener("compositionend", () => {
+    composing = false;
+    refreshMention();
+  }, events);
   text.addEventListener("click", refreshMention, events);
   text.addEventListener("keyup", (event) => {
     if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) refreshMention();
   }, events);
   text.addEventListener("keydown", (event) => {
     if (event.key === "Escape") _teamStreamCloseThreadMentions(thread, region);
+    if (event.key !== "Enter" || event.defaultPrevented || composing || event.isComposing ||
+        event.keyCode === 229 || event.repeat) return;
+    if (event.shiftKey || event.altKey) {
+      if (touch.matches) {
+        event.preventDefault();
+        insertTeamStreamThreadNewline();
+      }
+      return;
+    }
+    if (thread.mentionToken || submit.disabled) return;
+    if (!touch.matches && !event.metaKey && !event.ctrlKey) return;
+    event.preventDefault();
+    submit.click();
+  }, events);
+  // Some soft keyboards deliver the editing action without a usable keydown.
+  text.addEventListener("beforeinput", (event) => {
+    if (!touch.matches || !event.cancelable || event.defaultPrevented || composing || event.isComposing ||
+        thread.mentionToken || submit.disabled || !["insertLineBreak", "insertParagraph"].includes(event.inputType)) return;
+    event.preventDefault();
+    submit.click();
   }, events);
   play.addEventListener("change", () => {
     thread.playId = play.value;
@@ -1125,6 +1191,17 @@ function cancelTeamStreamMessage() {
   }
 }
 
+function insertTeamStreamThreadNewline() {
+  const { thread, region } = _teamStreamOpenThread();
+  if (!thread?.compose) return;
+  const text = region.querySelector("[data-team-stream-message-text]");
+  const { selectionStart: start, selectionEnd: end } = text;
+  if (text.value.length - (end - start) >= TEAM_STREAM_MESSAGE_LIMIT) return;
+  text.setRangeText("\n", start, end, "end");
+  text.dispatchEvent(new Event("input", { bubbles: true }));
+  text.focus({ preventScroll: true });
+}
+
 function submitTeamStreamMessage() {
   const { state, thread, region } = _teamStreamOpenThread();
   const target = thread?.compose;
@@ -1227,6 +1304,7 @@ async function _teamStreamSendMessage(state, thread, id) {
       ...(tutorials.length ? { tutorials: _teamStreamTutorialRefs(tutorials), releaseRevision } : {}) });
     if (!current()) return;
     if (result.message?.id !== id) throw new Error("Message confirmation was missing.");
+    if (result.message.moderationStatus === "approved") thread.sent.add(id);
     _teamStreamSetFeedback(state, postId, result.feedback);
     _teamStreamAcceptMessage(thread, { ...result.message, displayWarning: result.moderation?.displayWarning }, ++state.version);
     thread.pending.delete(id);

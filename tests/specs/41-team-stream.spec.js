@@ -118,6 +118,60 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   await board.getByRole("button", { name: "New team post" }).click();
   const composer = page.getByRole("dialog", { name: "New team post" });
   const message = composer.getByRole("textbox", { name: "Message" });
+  const publish = composer.locator("#teamStreamComposerPublish");
+  const confirmation = page.locator(".toast-success").filter({ hasText: "✓ Posted to Bulletin Board" });
+  if (page.viewportSize().width < 600) {
+    await message.fill("First line");
+    await message.evaluate((field) => {
+      field.setSelectionRange(field.value.length, field.value.length);
+      document.getElementById("teamStreamComposerBody").scrollTop = 120;
+      const viewport = window.visualViewport;
+      Object.defineProperties(viewport, {
+        offsetTop: { configurable: true, value: 145 },
+        height: { configurable: true, value: 308 },
+      });
+      viewport.dispatchEvent(new Event("resize"));
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    await expect.poll(() => page.evaluate(() => {
+      const overlay = document.getElementById("teamStreamComposerOverlay").getBoundingClientRect();
+      const body = document.getElementById("teamStreamComposerBody").getBoundingClientRect();
+      const field = document.getElementById("teamStreamComposerText").getBoundingClientRect();
+      const button = document.getElementById("teamStreamComposerPublish").getBoundingClientRect();
+      return Math.abs(overlay.top - 145) <= 1 && Math.abs(overlay.bottom - 453) <= 1 &&
+        field.top >= body.top && field.bottom <= body.bottom && button.bottom <= 453;
+    })).toBe(true);
+    await expect(message).toBeFocused();
+    await message.press("Enter");
+    await expect(message).toHaveValue("First line\n");
+    const search = composer.getByRole("searchbox", { name: "Add plays" });
+    await page.evaluate(() => {
+      const viewport = window.visualViewport;
+      Object.defineProperty(viewport, "offsetTop", { configurable: true, value: 310 });
+      // Safari can already pan the reported element rects with the keyboard.
+      document.getElementById("teamStreamComposerOverlay").style.translate = "0 -310px";
+      viewport.dispatchEvent(new Event("scroll"));
+    });
+    await search.focus();
+    // Model a late scroll adjustment from the keyboard after focus settles.
+    await search.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+      document.getElementById("teamStreamComposerBody").scrollTop = 0;
+      resolve();
+    }))));
+    await expect.poll(() => search.evaluate((field) => {
+      const overlay = document.getElementById("teamStreamComposerOverlay").getBoundingClientRect();
+      const box = field.getBoundingClientRect();
+      const body = document.getElementById("teamStreamComposerBody").getBoundingClientRect();
+      return Math.abs(overlay.top) <= 1 && box.top >= body.top && box.bottom <= body.bottom;
+    })).toBe(true);
+    await page.evaluate(() => {
+      document.getElementById("teamStreamComposerOverlay").style.removeProperty("translate");
+      Reflect.deleteProperty(window.visualViewport, "offsetTop");
+      Reflect.deleteProperty(window.visualViewport, "height");
+      window.visualViewport.dispatchEvent(new Event("resize"));
+    });
+    await expect.poll(() => page.locator("#teamStreamComposerOverlay").evaluate((element) => element.getBoundingClientRect().top)).toBe(0);
+  }
   await message.fill("Review these five before @Friday");
   await composer.locator("#teamStreamComposerMentions").getByRole("button", { name: /Friday Walkthrough/ }).click();
   await expect(message).toHaveValue(/@Friday Walkthrough/);
@@ -126,17 +180,27 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   }
   await expect(composer.locator("#teamStreamComposerSelected li")).toHaveCount(5);
   try {
-    await composer.locator("#teamStreamComposerPublish").click();
+    await expect(publish).toBeEnabled();
+    await message.evaluate((field) => {
+      field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+      field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    });
+    expect(writeBodies).toHaveLength(0);
+    await expect(composer).toBeVisible();
+    await message.press("Control+Enter");
     await expect.poll(() => writeBodies.length).toBe(1);
     await expect(composer).toBeHidden();
     const pending = feed.locator(`[data-team-stream-post="${writeBodies[0].id}"][data-team-stream-pending="true"]`);
     await expect(pending.getByRole("status")).toHaveText("Posting…");
+    await expect(confirmation).toHaveCount(0);
   } finally {
     releasePublish();
   }
   await expect.poll(() => post?.id).toBeTruthy();
   const postSelector = `[data-team-stream-post="${post.id}"]`;
   const streamPost = feed.locator(postSelector);
+  await expect(confirmation).toBeVisible();
   await expect(streamPost).toHaveCount(1);
   await expect(feed.locator(`${postSelector}[data-team-stream-pending]`)).toHaveCount(0);
   await expect(streamPost).toContainText("Review these five before");
@@ -1725,6 +1789,91 @@ test("separates posts, offers emoji reactions, and keeps the conversation in its
   await expect(thread.getByRole("heading", { name: "Thread" })).toBeFocused();
   await expect(saved).toBeVisible();
   await assertNoHorizontalOverflow(page);
+});
+
+test("keeps a Bulletin Board reply above the phone keyboard and checks it only after sending", async ({ page, browserName }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  const parent = { id: "reply-keyboard-parent", body: "Was that the first read?", kind: "comment",
+    authorRole: "coach", authorName: "Fixture coach", createdAt: 1796563201, moderationStatus: "approved", depth: 0 };
+  const fixture = boardFeedbackFixture({ seedPost: true, initialMessages: [parent] });
+  await fixture.install(page, "player");
+  await login(page, { role: "player" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+  const card = page.locator(`#bulletinboard [data-team-stream-post="${fixture.postId()}"]`);
+  await card.getByRole("button", { name: /1 comment/ }).click();
+  const thread = card.locator("[data-team-stream-thread]");
+  await thread.getByRole("button", { name: "Reply", exact: true }).click();
+  const reply = thread.getByRole("textbox", { name: "Your reply" });
+  const touch = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+  await expect(reply).toBeFocused();
+  await expect(reply).toHaveAttribute("enterkeyhint", touch ? "send" : "enter");
+
+  if (touch) {
+    const keyboard = await reply.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const height = Math.max(132, Math.floor(rect.bottom - 54));
+      const viewport = window.visualViewport;
+      Object.defineProperties(viewport, {
+        height: { configurable: true, value: height },
+        offsetTop: { configurable: true, value: 24 },
+        pageTop: { configurable: true, get: () => window.scrollY + viewport.offsetTop },
+      });
+      viewport.dispatchEvent(new Event("resize"));
+      return { inputBottom: rect.bottom, visibleBottom: height + 24 };
+    });
+    expect(keyboard.inputBottom).toBeGreaterThan(keyboard.visibleBottom);
+    await expect.poll(() => reply.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const scroller = _teamStreamScrollOwner(element.parentElement);
+      if (rect.top >= visualViewport.offsetTop && rect.bottom <= visualViewport.offsetTop + visualViewport.height) return "visible";
+      return JSON.stringify({ viewportScale: visualViewport.scale,
+        inputTop: rect.top, inputBottom: rect.bottom, visibleBottom: visualViewport.offsetTop + visualViewport.height,
+        scroller: scroller.id || scroller.tagName, scrollTop: scroller.scrollTop, maxScroll: scroller.scrollHeight - scroller.clientHeight,
+        inset: getComputedStyle(document.documentElement).getPropertyValue("--app-keyboard-inset") });
+    })).toBe("visible");
+    await expect(reply).toBeFocused();
+    await page.evaluate(() => {
+      delete visualViewport.height;
+      delete visualViewport.offsetTop;
+      delete visualViewport.pageTop;
+      visualViewport.dispatchEvent(new Event("resize"));
+    });
+  }
+
+  await reply.fill("First read.Second read.");
+  await reply.evaluate((element) => element.setSelectionRange(11, 11));
+  const newline = thread.getByRole("button", { name: "New line", exact: true });
+  if (touch) await newline.click();
+  else {
+    await expect(newline).toBeHidden();
+    await reply.press("Enter");
+  }
+  await expect(reply).toBeFocused();
+  await expect(reply).toHaveValue("First read.\nSecond read.");
+  await reply.press("Shift+Enter");
+  await expect(reply).toHaveValue("First read.\n\nSecond read.");
+  await reply.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  expect(fixture.writes).toHaveLength(0);
+
+  try {
+    if (touch && browserName === "webkit") {
+      await reply.evaluate((element) => element.dispatchEvent(new InputEvent("beforeinput", {
+        inputType: "insertLineBreak", bubbles: true, cancelable: true,
+      })));
+    } else await reply.press(touch ? "Enter" : "Control+Enter");
+    const message = thread.locator("[data-team-stream-message]").filter({ hasText: "Second read." });
+    await expect(message.getByRole("status")).toHaveText("Sending…");
+    await expect.poll(() => fixture.writes.find((write) => write.action === "reply")).toMatchObject({
+      action: "reply", body: "First read.\n\nSecond read.", parentId: parent.id,
+    });
+    await expect(message.locator(".is-sent")).toHaveCount(0);
+    fixture.released.replyWrite.resolve();
+    await expect(message.getByRole("status")).toHaveText("✓ Sent");
+    expect(fixture.writes.filter((write) => write.action === "reply")).toHaveLength(1);
+  } finally {
+    fixture.released.replyWrite.resolve();
+  }
 });
 
 test("shares Bulletin Board feedback across player and coach accounts and opens the exact answer alert", async ({ page: coach, browser, baseURL }, testInfo) => {

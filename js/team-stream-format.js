@@ -191,7 +191,7 @@ function _teamPostFormatWire(view, options) {
     teamStreamFormatAction(command);
   }, options);
   format.querySelector("input").addEventListener("keydown", (event) => {
-    if (event.key !== "Enter") return;
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.repeat) return;
     event.preventDefault();
     teamStreamFormatAction("save-link");
   }, options);

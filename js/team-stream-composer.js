@@ -268,6 +268,7 @@ function _streamComposerWire(view) {
   text.setAttribute("aria-autocomplete", "list");
   view.listeners = new AbortController();
   const options = { signal: view.listeners.signal };
+  _streamComposerWireViewport(view, options);
   _teamPostFormatWire(view, options);
   if (view.eventForm) _streamComposerWireEvent(view, options);
   if (view.reviewForm) _streamComposerWirePlayReview(view, options);
@@ -305,7 +306,13 @@ function _streamComposerWire(view) {
   text.addEventListener("keyup", (event) => {
     if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) _streamComposerSearchMentions(view);
   }, options);
-  text.addEventListener("keydown", (event) => _streamComposerMentionKey(view, event), options);
+  text.addEventListener("keydown", (event) => {
+    if (view.composing || event.isComposing || event.keyCode === 229) return;
+    _streamComposerMentionKey(view, event);
+    if (event.defaultPrevented || event.key !== "Enter" || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (!event.repeat && !view.els.publish.disabled && !view.els.publish.hidden) void publishTeamStreamPost();
+  }, options);
   search.addEventListener("input", () => {
     clearTimeout(view.timers.catalog);
     view.requests.catalog?.abort();
@@ -313,6 +320,51 @@ function _streamComposerWire(view) {
     _streamComposerRenderCatalog(view);
     view.timers.catalog = setTimeout(() => void _streamComposerLoadCatalog(view), 160);
   }, options);
+}
+
+function _streamComposerWireViewport(view, { signal }) {
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+  const { body, overlay } = view.els;
+  let frame = 0;
+  let settled = 0;
+  const update = () => {
+    frame = 0;
+    if (!_streamComposerIsOpen(view)) return;
+    overlay.style.setProperty("--team-stream-viewport-top", `${viewport.offsetTop}px`);
+    if (viewport.height > 0) overlay.style.setProperty("--team-stream-viewport-height", `${viewport.height}px`);
+    const focused = document.activeElement;
+    if (!body.contains(focused) || !focused.matches("textarea, input, select")) return;
+    const box = focused.getBoundingClientRect();
+    const scrollport = body.getBoundingClientRect();
+    // The layer already follows the viewport. Compare both rects in the same
+    // coordinate space so Safari's viewport pan isn't applied twice.
+    const top = scrollport.top + 6;
+    const bottom = scrollport.bottom - 6;
+    if (bottom <= top) return;
+    if (box.top < top || box.height > bottom - top) body.scrollTop += box.top - top;
+    else if (box.bottom > bottom) body.scrollTop += box.bottom - bottom;
+  };
+  const queue = () => {
+    if (!frame) frame = requestAnimationFrame(update);
+  };
+  const viewportChanged = () => {
+    queue();
+    // Safari can finish scrolling the newly focused control after the first resize.
+    clearTimeout(settled);
+    settled = setTimeout(queue, 180);
+  };
+  viewport.addEventListener("resize", viewportChanged, { signal, passive: true });
+  viewport.addEventListener("scroll", viewportChanged, { signal, passive: true });
+  body.addEventListener("focusin", viewportChanged, { signal });
+  body.addEventListener("input", queue, { signal });
+  signal.addEventListener("abort", () => {
+    cancelAnimationFrame(frame);
+    clearTimeout(settled);
+    overlay.style.removeProperty("--team-stream-viewport-top");
+    overlay.style.removeProperty("--team-stream-viewport-height");
+  }, { once: true });
+  queue();
 }
 
 function _streamComposerCanEdit(view) {
@@ -1461,7 +1513,7 @@ function _streamComposerRenderReceipt(view) {
   const post = view.receipt;
   receipt.hidden = !post;
   receipt.innerHTML = post ? `<article class="team-stream-composer-sent">
-    <strong>Posted to Bulletin Board</strong>
+    <strong><span aria-hidden="true">✓</span> Posted to Bulletin Board</strong>
     ${post.body ? `<p>${escapeHtml(post.body)}</p>` : ""}
     ${post.plays?.length ? `<small>${post.plays.length} ${post.plays.length === 1 ? "play" : "plays"} included</small>` : ""}
     ${post.tutorials?.length ? `<p><small>${post.tutorials.length} tutorial ${post.tutorials.length === 1 ? "video" : "videos"} attached</small></p>` : ""}
@@ -1733,7 +1785,7 @@ async function _streamComposerSendEdit(view, intent) {
     if (teamStreamUpsertPost({ ...post, seasonId })) {
       if (editor) _streamComposerFocusEventCard(editor.launchCard);
       const message = view.edit.eventOnly ? (post.event?.status === "canceled" ? "Event canceled" : "Event updated") : "Post updated";
-      showToast(message, { type: "success" });
+      showToast(`✓ ${message}`, { type: "success" });
     }
     return true;
   }
@@ -1787,7 +1839,7 @@ function _streamComposerSettle(view, intent, { post, error = "", rejected = fals
   }
   if (!_streamComposerSameOwner(view.owner, view.generation)) return;
   if (post) {
-    if (typeof teamStreamUpsertPost === "function") teamStreamUpsertPost({ ...post, seasonId });
+    if (teamStreamUpsertPost({ ...post, seasonId })) showToast("✓ Posted to Bulletin Board", { type: "success" });
   } else if (rejected) {
     if (typeof teamStreamRemovePendingPost === "function") teamStreamRemovePendingPost(intent.id);
   } else {

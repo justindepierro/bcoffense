@@ -59,6 +59,10 @@
   overflow-anchor: none;
 }
 
+.team-stream-board-inner:has([data-team-stream-compose]:not([hidden])) {
+  padding-block-end: max(0px, calc((var(--app-layout-vh, 1vh) - var(--app-vh, 1vh)) * 100));
+}
+
 .team-stream-home button,
 .team-stream-board button {
   min-height: 44px;
@@ -1050,6 +1054,10 @@ button.team-stream-play:focus-visible {
   font-weight: 600;
 }
 
+.team-stream-thread-delivery.is-sent {
+  color: var(--color-status-ok-text);
+}
+
 .team-stream-thread-message .team-stream-question-state {
   padding: 1px 6px;
   border-radius: var(--radius-sm);
@@ -1112,6 +1120,20 @@ button.team-stream-play:focus-visible {
 
 .team-stream-thread-replying {
   color: var(--color-primary);
+}
+
+.team-stream-thread-compose-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--space-xs);
+}
+
+.team-stream-thread-compose-heading .btn {
+  min-height: var(--thread-action-height);
+  padding-inline: var(--space-xs);
+  font-size: var(--font-size-sm);
 }
 
 .team-stream-thread-compose [data-team-stream-thread-tutorials] {

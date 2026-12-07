@@ -1062,7 +1062,7 @@
       return typeof canPublishTeamStream === "function" && canPublishTeamStream();
     }
     if (["toggleTeamStreamReactionPicker", "selectTeamStreamReaction", "toggleTeamStreamEmoji",
-      "insertTeamStreamEmoji", "retryTeamStreamMessage", "editTeamStreamMessage",
+      "insertTeamStreamEmoji", "insertTeamStreamThreadNewline", "retryTeamStreamMessage", "editTeamStreamMessage",
       "submitTeamStreamMessage", "selectTeamStreamQuestionMention", "selectTeamStreamThreadTag", "unlinkTeamStreamThreadTag",
       "reviewTeamStreamThreadTags", "startTeamStreamReply", "closeInlineTeamStreamThread", "retryInlineTeamStreamThread",
       "toggleTeamStreamReplyBranch",

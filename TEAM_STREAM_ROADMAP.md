@@ -112,6 +112,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 - Support bold, italic, text colors, highlights, and links in post drafts and published posts, including on phones.
 - Keep staff controls in each post’s options menu, use a compact study preview for single plays without a released diagram, and place the reply composer beside its parent message.
 - Group formatting and emoji tools, with play and video attachments ahead of audience options in the post composer.
+- Keep the focused field above the mobile keyboard. Let the keyboard Send key submit thread messages, with a New line control for longer replies. Show a green check when the server confirms a post or message.
 
 ## Calendar improvements
 

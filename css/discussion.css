@@ -1151,12 +1151,16 @@
   box-shadow: var(--shadow-lg);
   padding: var(--space-sm) var(--space-md);
   padding-bottom: max(var(--space-md), env(safe-area-inset-bottom));
-  max-height: 82dvh;
+  max-height: min(82dvh, var(--app-layer-usable-height));
   overflow-y: auto;
   transition: bottom 0.2s cubic-bezier(0.34, 1.2, 0.64, 1);
 }
 .disc-reply-sheet.visible {
-  bottom: 0;
+  bottom: var(--app-keyboard-inset, 0px);
+}
+
+body[data-keyboard-open="true"] .disc-reply-sheet.visible {
+  transition: none;
 }
 .disc-reply-sheet[aria-hidden="true"] {
   pointer-events: none;
@@ -2124,6 +2128,26 @@ label.disc-attach-btn {
   font-size: var(--font-size-xs);
 }
 
+.disc-sent-check {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.15em;
+  block-size: 1.15em;
+  border-radius: var(--radius-pill);
+  color: var(--color-status-ok-text);
+  background: var(--color-status-ok-bg);
+  font-weight: 800;
+}
+
+.disc-composer-receipt:not(:empty) {
+  color: var(--color-status-ok-text);
+  font-weight: 800;
+}
+
+.disc-char-count:has(.disc-composer-receipt:not(:empty)) [data-disc-char-count] {
+  display: none;
+}
+
 .disc-post--outgoing[data-delivery-state="failed"] .disc-sender-state {
   color: var(--color-danger);
 }
@@ -2173,6 +2197,14 @@ label.disc-attach-btn {
 }
 
 @media (pointer: coarse) {
+  body[data-keyboard-open="true"] .disc-workflow-conversation .pb-wf-panel-body {
+    overflow-y: auto;
+  }
+
+  body[data-keyboard-open="true"] .disc-workflow-conversation :is(.disc-section, .disc-body) {
+    overflow: visible;
+  }
+
   .disc-outbox-controls .btn,
   .disc-reactions .disc-react-chip,
   .disc-reactions .disc-react-open-btn,

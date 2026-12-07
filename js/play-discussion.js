@@ -915,7 +915,7 @@ function _discAttachmentsHtml(attachments) {
   return `<div class="disc-attachments">${items}</div>`;
 }
 
-function _discPostHtml(p, playId, isReply = false) {
+function _discPostHtml(p, playId, isReply = false, justSent = false) {
   const mine = p.authorId === _discCurrentUserId;
   const isStaff = _discIsStaff();
   const canAct = mine || isStaff;
@@ -1049,6 +1049,7 @@ function _discPostHtml(p, playId, isReply = false) {
     (p.authorPosition ? `<span class="disc-author-pos">${escapeHtml(p.authorPosition)}</span>` : "") +
     typeIcon + qStateBadge + qCatBadge +
     `<span class="disc-time" title="${escapeHtml(_discExactTime(p.createdAt))}">${escapeHtml(_discRelTime(p.createdAt))}</span>` +
+    (justSent ? '<span class="disc-sent-check" role="status"><span aria-hidden="true">✓</span><span class="sr-only">Message sent</span></span>' : "") +
     (p.editedAt ? `<span class="disc-edited">(edited)</span>` : "") +
     (p.sourceContext ? `<span class="disc-post-ctx">${escapeHtml(p.sourceContext)}</span>` : "") +
     `</div>` +
@@ -1171,10 +1172,15 @@ function setDiscQCategory(arg, el) {
   });
 }
 
+function _discPhoneKeyboardSend() {
+  return window.matchMedia("(max-width: 600px) and (pointer: coarse)").matches;
+}
+
 function _discComposerHtml(playId, playSig, parentPostId = null) {
   const isReply = !!parentPostId;
   const placeholder = isReply ? "Write a reply…" : "Write a message…";
   const composerToken = isReply ? `reply-${parentPostId}` : "root";
+  const phoneKeyboard = _discPhoneKeyboardSend();
   const isStaff = _discIsStaff();
   const playerPos = !isReply && !isStaff ? _discGetPlayerPosition() : null;
   const gw = (typeof getGameWeek === "function") ? getGameWeek() : null;
@@ -1252,9 +1258,12 @@ function _discComposerHtml(playId, playSig, parentPostId = null) {
     questionCategory +
     audience +
     `<textarea class="disc-textarea"` +
-    ` placeholder="${escapeHtml(placeholder)}" rows="2" maxlength="2000" aria-label="${escapeHtml(placeholder)}"></textarea>` +
+    ` placeholder="${escapeHtml(placeholder)}" rows="2" maxlength="2000" aria-label="${escapeHtml(placeholder)}"` +
+    (phoneKeyboard ? ` enterkeyhint="send"` : "") + `></textarea>` +
     `<div class="disc-composer-actions">` +
-    `<span class="disc-char-count">0 / 2000</span>` +
+    (phoneKeyboard ? '<button type="button" class="btn btn-xs btn-ghost disc-composer-newline" data-action="discInsertComposerLineBreak">New line</button>' : "") +
+    `<span class="disc-char-count"><span data-disc-char-count>0 / 2000</span>` +
+    `<span class="disc-composer-receipt" data-disc-composer-receipt role="status"></span></span>` +
     (isReply
       ? `<button class="btn btn-xs" data-action="closeDiscReplyComposer" data-arg="${escapeHtml(parentPostId)}">Cancel</button>` +
       `<button class="btn btn-xs btn-primary" data-action="submitDiscReply"` +
@@ -1322,6 +1331,7 @@ async function _discSubmitComposer(btn) {
   const attachment = _discPendingAttachments.get(composerKey) || undefined;
   const user = _discAuthUser();
   const id = crypto.randomUUID();
+  composer._discLastSubmitted = id;
   const parent = _discPostInScope(scope, parentPostId);
   const rootPostId = parent?.closest(".disc-post:not(.disc-post--reply)")?.dataset?.postId || parentPostId;
   const postType = composer.querySelector(".disc-type-select")?.value || "comment";
@@ -1405,9 +1415,7 @@ function _discCloseAllReplyComposers(scopeRoot = null) {
   // Force-close bottom sheet without confirm (used when opening a new one)
   const sheet = document.getElementById("discReplySheet");
   const sameScope = !scopeRoot || sheet?.dataset?.discScope === scopeRoot.dataset.discScope;
-  if (sameScope && (sheet?.classList.contains("visible") || sheet?._discOpenFrame)) {
-    cancelAnimationFrame(sheet._discOpenFrame);
-    delete sheet._discOpenFrame;
+  if (sameScope && sheet?.classList.contains("visible")) {
     if (typeof closeLayer === "function") {
       closeLayer(sheet, { returnFocus: false });
     }
@@ -1416,17 +1424,8 @@ function _discCloseAllReplyComposers(scopeRoot = null) {
     const overlay = document.getElementById("discReplySheetOverlay");
     overlay?.classList.remove("visible");
     overlay?.setAttribute("aria-hidden", "true");
-    _discRemoveVpListeners(sheet);
     _discClearClosedReplySheet(sheet);
     _discReplyTrigger = null;
-  }
-}
-
-function _discRemoveVpListeners(sheet) {
-  if (sheet._vpAdjust && window.visualViewport) {
-    window.visualViewport.removeEventListener("resize", sheet._vpAdjust);
-    window.visualViewport.removeEventListener("scroll", sheet._vpAdjust);
-    delete sheet._vpAdjust;
   }
 }
 
@@ -1487,20 +1486,7 @@ function _discWireReplyComposerDraft(container, playId, parentPostId) {
   const ta = composer?.querySelector("textarea.disc-textarea");
   if (!ta) return;
   _discWireTextDraft(composer, playId, parentPostId);
-  // Adjust sheet position when on-screen keyboard resizes the viewport
-  const sheet = document.getElementById("discReplySheet");
-  if (sheet === container && window.visualViewport) {
-    const adjust = () => {
-      const offset = Math.max(0, window.innerHeight - window.visualViewport.height - window.visualViewport.offsetTop);
-      sheet.style.paddingBottom = offset > 0
-        ? `max(${offset + 12}px, env(safe-area-inset-bottom))`
-        : "";
-    };
-    window.visualViewport.addEventListener("resize", adjust);
-    window.visualViewport.addEventListener("scroll", adjust);
-    sheet._vpAdjust = adjust;
-  }
-  ta.focus();
+  ta.focus({ preventScroll: _discPhoneKeyboardSend() });
 }
 
 function openDiscReplyComposer(arg, el) {
@@ -1531,7 +1517,7 @@ function openDiscReplyComposer(arg, el) {
     const existingSheet = document.getElementById("discReplySheet");
     if (existingSheet?.classList.contains("visible") && existingSheet.dataset.parentPostId === String(parentPostId) &&
         existingSheet.dataset.discScope === scopeRoot?.dataset.discScope) {
-      existingSheet.querySelector("textarea.disc-textarea")?.focus();
+      existingSheet.querySelector("textarea.disc-textarea")?.focus({ preventScroll: true });
       return;
     }
     // Close any other open composers first
@@ -1582,21 +1568,18 @@ function openDiscReplyComposer(arg, el) {
       `</div>` + bannerHtml + _discComposerHtml(playId, playSig, parentPostId);
     overlay.classList.add("visible");
     overlay.setAttribute("aria-hidden", "false");
-    sheet._discOpenFrame = requestAnimationFrame(() => {
-      delete sheet._discOpenFrame;
-      sheet.classList.add("visible");
-      sheet.setAttribute("aria-hidden", "false");
-      if (typeof openLayer === "function") {
-        openLayer(sheet, {
-          id: "discussion-reply-sheet",
-          scrollElement: sheet,
-          blocking: true,
-          exclusive: false,
-          safeArea: false,
-        });
-      }
-      sheet.querySelector("textarea.disc-textarea")?.focus();
-    });
+    sheet.classList.add("visible");
+    sheet.setAttribute("aria-hidden", "false");
+    if (typeof openLayer === "function") {
+      openLayer(sheet, {
+        id: "discussion-reply-sheet",
+        scrollElement: sheet,
+        initialFocus: "textarea.disc-textarea",
+        blocking: true,
+        exclusive: false,
+        safeArea: false,
+      });
+    }
     _discWireReplyComposerDraft(sheet, playId, parentPostId);
     _discWireComposerAttachments(sheet);
     return;
@@ -1626,7 +1609,6 @@ async function closeDiscReplyComposer(parentPostId, el, { accepted = false } = {
       });
       if (!confirmed) return;
     }
-    _discRemoveVpListeners(sheet);
     if (typeof closeLayer === "function") {
       closeLayer(sheet, { returnFocus: false });
     }
@@ -2840,7 +2822,8 @@ function _discRefreshCharCount(ta) {
   const el = ta.closest(".disc-composer")?.querySelector(".disc-char-count") || null;
   if (el) {
     const len = ta.value.length;
-    el.textContent = `${len} / 2000`;
+    el.querySelector("[data-disc-char-count]").textContent = `${len} / 2000`;
+    el.querySelector("[data-disc-composer-receipt]").textContent = "";
     el.classList.toggle("disc-char-warn", len > 1800 && len < 1950);
     el.classList.toggle("disc-char-limit", len >= 1950);
   }
@@ -2848,14 +2831,107 @@ function _discRefreshCharCount(ta) {
 
 document.addEventListener("input", (e) => _discRefreshCharCount(e.target));
 
-document.addEventListener("keydown", (e) => {
-  if (!(e.ctrlKey || e.metaKey) || e.key !== "Enter") return;
-  const ta = e.target;
-  if (!ta.classList.contains("disc-textarea") || ta.classList.contains("disc-edit-textarea")) return;
-  e.preventDefault();
-  const btn = ta.closest(".disc-composer")?.querySelector("[data-action='submitDiscPost']");
-  if (btn) btn.click();
+function _discTypingComposer(textarea) {
+  if (!textarea.matches?.("textarea.disc-textarea:not([readonly]):not(:disabled)")) return null;
+  return textarea.closest(".disc-composer");
+}
+
+function _discInsertLineBreak(textarea) {
+  const { selectionStart, selectionEnd, maxLength, value } = textarea;
+  if (value.length - (selectionEnd - selectionStart) >= maxLength) return;
+  textarea.setRangeText("\n", selectionStart, selectionEnd, "end");
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function discInsertComposerLineBreak(button) {
+  const textarea = button.closest(".disc-composer")?.querySelector("textarea.disc-textarea");
+  if (!textarea || !_discTypingComposer(textarea)) return;
+  textarea.focus({ preventScroll: true });
+  _discInsertLineBreak(textarea);
+}
+
+document.addEventListener("mousedown", (event) => {
+  // Adding a line should keep the phone's keyboard and the selection in the editor.
+  const button = event.target.closest?.("[data-action='discInsertComposerLineBreak']");
+  if (button?.closest(".disc-composer")?.contains(document.activeElement)) event.preventDefault();
 });
+
+function _discSendFromKeyboard(event, composer) {
+  const button = composer?.querySelector("[data-action='submitDiscPost'], [data-action='submitDiscReply']");
+  if (!event.cancelable || !button || button.disabled) return;
+  event.preventDefault();
+  if (event.target.value.trim()) button.click();
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.key !== "Enter" || event.isComposing || event.keyCode === 229 || event.altKey) return;
+  const composer = _discTypingComposer(event.target);
+  if (!composer) return;
+  const phoneSend = event.target.enterKeyHint === "send" && _discPhoneKeyboardSend();
+  if (phoneSend && event.shiftKey) {
+    event.preventDefault();
+    _discInsertLineBreak(event.target);
+    return;
+  }
+  if (event.shiftKey || !(phoneSend || event.ctrlKey || event.metaKey)) return;
+  if (event.repeat) event.preventDefault();
+  else _discSendFromKeyboard(event, composer);
+});
+
+document.addEventListener("beforeinput", (event) => {
+  // Some phone keyboards emit a line break without a corresponding keydown.
+  if (event.defaultPrevented || event.isComposing || event.target.enterKeyHint !== "send" || !_discPhoneKeyboardSend() ||
+      !["insertLineBreak", "insertParagraph"].includes(event.inputType)) return;
+  _discSendFromKeyboard(event, _discTypingComposer(event.target));
+});
+
+let _discFocusFrame = 0;
+
+function _discQueueEditorReveal() {
+  const textarea = document.activeElement;
+  if (_discFocusFrame || !textarea?.matches("textarea.disc-textarea") || !window.matchMedia("(pointer: coarse)").matches) return;
+  // Let the shell apply its measured viewport height before revealing the field.
+  _discFocusFrame = requestAnimationFrame(() => {
+    _discFocusFrame = requestAnimationFrame(() => {
+      _discFocusFrame = 0;
+      if (document.activeElement === textarea) _discRevealEditor(textarea);
+    });
+  });
+}
+
+function _discRevealEditor(textarea) {
+  const viewport = window.visualViewport;
+  if ((viewport?.scale || 1) > 1.05) return;
+  // Safari can already include the pan in the field's client coordinates.
+  const visibleTop = Math.max(0, Number.isFinite(viewport?.pageTop)
+    ? viewport.pageTop - window.scrollY : viewport?.offsetTop || 0);
+  const visibleBottom = visibleTop + (viewport?.height || window.innerHeight);
+  let scroller = textarea.parentElement;
+  while (scroller && scroller !== document.body && scroller.id !== "mainApp") {
+    if (/^(auto|scroll)$/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight) break;
+    scroller = scroller.parentElement;
+  }
+  if (!scroller || scroller === document.body || scroller.id === "mainApp") {
+    if (textarea.closest(".app-layer-active")) return;
+    scroller = document.scrollingElement;
+  }
+  if (!scroller) return;
+  const inner = scroller === document.scrollingElement ? null : scroller.getBoundingClientRect();
+  const top = Math.max(visibleTop, inner?.top ?? visibleTop) + 4;
+  const bottom = Math.min(visibleBottom, inner?.bottom ?? visibleBottom) - 4;
+  const field = textarea.getBoundingClientRect();
+  if (bottom <= top || !field.height) return;
+  const controls = textarea.closest(".disc-composer")?.querySelector(".disc-composer-actions");
+  const controlBottom = controls?.getBoundingClientRect().bottom || field.bottom;
+  const fieldBottom = controlBottom - field.top <= bottom - top ? Math.max(controlBottom, field.bottom) : field.bottom;
+  if (field.top < top) scroller.scrollTop += field.top - top;
+  else if (fieldBottom > bottom) scroller.scrollTop += Math.min(fieldBottom - bottom, field.top - top);
+}
+
+document.addEventListener("focusin", _discQueueEditorReveal);
+window.addEventListener("bc:layoutchange", _discQueueEditorReveal);
+window.visualViewport?.addEventListener("resize", _discQueueEditorReveal, { passive: true });
+window.visualViewport?.addEventListener("scroll", _discQueueEditorReveal, { passive: true });
 
 // ── Game Plan Discussion Counts ───────────────────────────────────────────────
 
@@ -3051,9 +3127,9 @@ function discAskCoachQuestion(playId, el) {
   const textarea = composer?.querySelector("textarea.disc-textarea") || null;
   switchDiscComposerType(`${playId}::question`, el);
   if (textarea) {
-    textarea.placeholder = "What's your question? (Ctrl+Enter to post)";
-    textarea.focus();
-    scrollElementWithinPanel(textarea, { behavior: "smooth", block: "nearest" });
+    const phone = _discPhoneKeyboardSend();
+    textarea.focus({ preventScroll: phone });
+    if (!phone) scrollElementWithinPanel(textarea, { behavior: "smooth", block: "nearest" });
   }
 }
 
@@ -3242,6 +3318,11 @@ function _discAppendDelivered(job, post) {
   _discInvalidateThreadCache(job.playId);
   document.querySelectorAll("[data-disc-scope][data-disc-play-id]").forEach((bodyEl) => {
     if (bodyEl.dataset.discPlayId !== String(job.playId)) return;
+    const composer = _discRootComposer(bodyEl);
+    if (composer?._discLastSubmitted === job.id) {
+      const status = composer.querySelector("[data-disc-composer-receipt]");
+      status.textContent = "✓ Sent";
+    }
     const outgoing = _discSenderRow(bodyEl, job.id);
     if (!_discOutgoingFitsView(bodyEl, job)) { outgoing?.remove(); return; }
     if (_discPostInScope(bodyEl, post.id)) { outgoing?.remove(); return; }
@@ -3250,7 +3331,7 @@ function _discAppendDelivered(job, post) {
     const list = parent ? _discEnsureReplyList(bodyEl, rootId) : _discPostsRoot(bodyEl);
     if (!list) return;
     list.querySelector(".disc-empty")?.remove();
-    const markup = _discPostHtml(post, job.playId, Boolean(parent));
+    const markup = _discPostHtml(post, job.playId, Boolean(parent), true);
     if (outgoing?.parentElement === list) outgoing.outerHTML = markup;
     else {
       outgoing?.remove();
