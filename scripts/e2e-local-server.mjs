@@ -204,6 +204,10 @@ function handleApiStub(req, parsed, res) {
     sendJson(res, { ok: true, notifications: [], hasMore: false, unread: 0 });
     return true;
   }
+  if (parsed.pathname === "/api/team-calendar" && req.method === "GET") {
+    sendJson(res, { ok: true, month: parsed.searchParams.get("month"), seasonId: null, events: [], nextCursor: null });
+    return true;
+  }
   if (parsed.pathname === "/api/team-stream" && req.method === "GET" &&
       !parsed.searchParams.has("catalog") && !parsed.searchParams.has("post")) {
     const user = getLocalSession(req)?.user;

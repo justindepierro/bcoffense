@@ -284,9 +284,10 @@ process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((
     return { out, invocations, flakeLog, all: out.stdout + out.stderr };
   };
 
+  const expectedBatches = 34;
   let launched = launch("pass");
   assert.equal(launched.out.status, 0, launched.all);
-  assert.equal(launched.invocations.length, 33, "a clean run runs every batch exactly once");
+  assert.equal(launched.invocations.length, expectedBatches, "a clean run runs every batch exactly once");
   assert.equal(launched.invocations.filter((call) => call.rerun).length, 0);
   assert.equal(launched.flakeLog.length, 0, "a clean run records no flakes");
   assert(launched.invocations.every((call) => call.args.includes("--retries=0") && call.args.includes("--workers=1")), "batches still run with --retries=0 and one worker");
@@ -323,8 +324,8 @@ process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((
   assert.equal(reruns.length, 1, "exactly one isolated rerun happens");
   assert.deepEqual(reruns[0].args.filter((arg) => arg !== "test"), ["--project=ipad-landscape", "--workers=1", "--retries=0", "specs/19-player-presentation-diagram-cache.spec.js:42"],
     "the rerun is only the failing test, in one project, with one worker and no retries");
-  assert.equal(launched.invocations.length, 34, "every batch still ran once, plus the single rerun");
-  assert.equal(new Set(launched.invocations.map((call) => call.port)).size, 34, "the rerun gets a fresh server port");
+  assert.equal(launched.invocations.length, expectedBatches + 1, "every batch still ran once, plus the single rerun");
+  assert.equal(new Set(launched.invocations.map((call) => call.port)).size, expectedBatches + 1, "the rerun gets a fresh server port");
   assert.match(launched.out.stderr, /FLAKE: 19-player-presentation-diagram-cache\.spec\.js › Group › keeps the thing working 0 \[ipad-landscape\]/, "a loud FLAKE record names spec, test and project");
   assert.match(launched.out.stderr, /first failure: Test timeout of 45000ms exceeded under load/, "the FLAKE record carries the first-failure message");
   assert.match(launched.out.stderr, /FLAKE SUMMARY: 1 test\(s\)/);
@@ -333,7 +334,7 @@ process.exit(tests.some((t) => t.failing) || (mode === "crash" && targets.some((
     [launched.flakeLog[0].spec, launched.flakeLog[0].title, launched.flakeLog[0].project, launched.flakeLog[0].firstFailure],
     ["19-player-presentation-diagram-cache.spec.js", "Group › keeps the thing working 0", "ipad-landscape", "Test timeout of 45000ms exceeded under load"],
   );
-  assert.match(launched.out.stdout, /33\/33 batches completed/);
+  assert(launched.out.stdout.includes(`${expectedBatches}/${expectedBatches} batches completed`));
 
   launched = launch("shard-flake", "--partition=2/6");
   assert.equal(launched.out.status, 0, launched.all);

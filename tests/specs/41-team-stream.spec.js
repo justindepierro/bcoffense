@@ -825,6 +825,113 @@ test("publishes a practice event and opens its calendar and presentation from th
   }
 });
 
+test("attaches a ready tutorial to a post and reply and plays both inline", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(65_000);
+  const releaseRevision = "a".repeat(64);
+  const tutorial = { uid: "df9c7bacbff14c248138a79c5e7c45aa", playId: RELEASED_CARDS[0].id,
+    playLabel: RELEASED_CARDS[0].label, label: "Read the edge", available: true };
+  const ref = { uid: tutorial.uid, playId: tutorial.playId };
+  const writes = [];
+  const playRequests = [];
+  const messages = [];
+  let post;
+
+  // A same-origin media fixture exercises native inline controls without a live Stream account.
+  const wav = Buffer.alloc(44 + 2 * 8000);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(wav.length - 44, 40);
+  await page.addInitScript(() => {
+    const supports = HTMLMediaElement.prototype.canPlayType;
+    HTMLMediaElement.prototype.canPlayType = function (mime) {
+      return mime === "application/vnd.apple.mpegurl" ? "maybe" : supports.call(this, mime);
+    };
+  });
+  await page.route("**/board-tutorial-fixture.wav", (route) => route.fulfill({ contentType: "audio/wav", body: wav }));
+  await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: {
+    username: "coach", role: "coach", label: "Fixture coach", teamId: "team-e2e", d1UserId: SESSION_USER.coach,
+  } } }));
+  await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+    const request = route.request();
+    const query = new URL(request.url()).searchParams;
+    const base = { ok: true, seasonId: SEASON, releaseRevision, canPublish: true };
+    const thread = { messages, canComment: true, canAsk: true, canTag: true, canAttachTutorial: true, nextCursor: null };
+    if (request.method() === "POST") {
+      const write = request.postDataJSON();
+      writes.push(write);
+      const author = { authorName: "Fixture coach", createdAt: 1796563200, body: write.body };
+      if (!write.action) {
+        post = { ...author, id: write.id, plays: [], mentions: [], tutorials: [tutorial], canEdit: true };
+        return route.fulfill({ status: 201, json: { ...base, post } });
+      }
+      const message = { ...author, id: write.id, kind: write.action, isMine: true, moderationStatus: "approved", tutorials: [tutorial] };
+      messages.push(message);
+      return route.fulfill({ status: 201, json: { ...base, message } });
+    }
+    if (query.has("tutorial")) {
+      playRequests.push({ post: query.get("post"), uid: query.get("tutorial"), message: query.get("message") });
+      return route.fulfill({ json: { ok: true, expiresAt: Math.floor(Date.now() / 1000) + 900,
+        playback: { hls: new URL("/board-tutorial-fixture.wav", request.url()).href } } });
+    }
+    if (query.has("tutorials")) return route.fulfill({ json: { ...base, tutorials: [tutorial] } });
+    if (query.has("catalog")) return route.fulfill({ json: { ...base, plays: RELEASED_CARDS, practices: [PRACTICE] } });
+    if (query.has("post")) return route.fulfill({ json: { ...base, post, thread } });
+    return route.fulfill({ json: { ...base, posts: post ? [post] : [], nextCursor: null } });
+  });
+
+  async function attach(root) {
+    await root.getByRole("button", { name: "Attach tutorial video" }).click();
+    await root.getByRole("searchbox", { name: "Search tutorial videos" }).fill("edge");
+    await root.getByRole("button", { name: "Attach Read the edge", exact: true }).click();
+    await expect(root.getByRole("button", { name: "Remove Read the edge", exact: true })).toBeVisible();
+  }
+
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+  const board = page.locator("#bulletinboard");
+  await board.getByRole("button", { name: "New team post", exact: true }).click();
+  const composer = page.getByRole("dialog", { name: "New team post", exact: true });
+  await composer.getByRole("textbox", { name: "Message" }).fill("Watch this before practice.");
+  await attach(composer);
+  await composer.getByRole("button", { name: "Post to Bulletin Board", exact: true }).click();
+  const card = board.getByRole("region", { name: "Team posts", exact: true }).locator("[data-team-stream-post]").first();
+  const topTutorial = card.locator(".team-stream-card-content [data-team-stream-tutorial]");
+  await expect(topTutorial.getByText(tutorial.label, { exact: true })).toBeVisible();
+  expect(writes[0]).toMatchObject({ tutorials: [ref], releaseRevision });
+  expect(playRequests).toHaveLength(0);
+  await topTutorial.getByRole("button", { name: "Play video", exact: true }).click();
+  await expect(topTutorial.locator("video[controls][playsinline]")).toBeVisible();
+  await expect.poll(() => topTutorial.locator("video").evaluate((video) => video.readyState)).toBeGreaterThanOrEqual(1);
+  expect(playRequests[0]).toEqual({ post: post.id, uid: tutorial.uid, message: null });
+  await topTutorial.getByRole("button", { name: "Close video", exact: true }).click();
+  await expect(topTutorial.locator("video")).toHaveCount(0);
+
+  await card.getByRole("button", { name: "Comment", exact: true }).click();
+  const conversation = card.locator("[data-team-stream-thread]");
+  await conversation.getByRole("textbox", { name: "Your comment" }).fill("Look at the timing at the start.");
+  await attach(conversation);
+  await conversation.getByRole("button", { name: "Post comment", exact: true }).click();
+  const clip = conversation.locator("[data-team-stream-tutorial]");
+  await clip.getByRole("button", { name: "Play video", exact: true }).click();
+  await expect(clip.locator("video")).toBeVisible();
+  expect(writes[1]).toMatchObject({ action: "comment", tutorials: [ref], releaseRevision });
+  expect(playRequests[1]).toEqual({ post: post.id, uid: tutorial.uid, message: messages[0].id });
+  await conversation.getByRole("button", { name: "Close thread", exact: true }).click();
+  await expect(card.locator("video")).toHaveCount(0);
+  await assertNoHorizontalOverflow(page);
+});
+
 test("opens a slow thread in place and keeps both feed cards mounted", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   const comment = { id: "1402897d-3299-4579-9481-5d98489cf65a", kind: "comment", body: "Got it. Ready for tomorrow.",

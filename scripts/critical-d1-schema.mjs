@@ -63,6 +63,7 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     team_stream_posts: Object.freeze([
       "team_id", "season_id", "id", "author_key", "author_name", "body", "play_ids_json", "mentions_json", "created_at", "notify_team",
       "tags_json", "tag_recipients_json", "revision", "edited_at", "edit_operation_id", "edit_digest", "edit_notify_team", "publish_digest", "event_json",
+      "tutorials_json", "tutorial_only",
     ]),
     team_stream_post_edit_receipts: Object.freeze(["team_id", "post_id", "operation_id", "input_digest", "revision", "edited_at"]),
     team_stream_pins: Object.freeze(["team_id", "season_id", "post_id", "revision"]),
@@ -70,7 +71,7 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     team_stream_messages: Object.freeze([
       "team_id", "post_id", "id", "parent_id", "kind", "author_id", "author_name", "author_role", "body", "play_id",
       "play_label", "created_at", "updated_at", "moderation_status", "mod_reason", "reviewed_by", "reviewed_at",
-      "understood_at", "understood_reply_id", "tags_json", "tag_recipients_json",
+      "understood_at", "understood_reply_id", "tags_json", "tag_recipients_json", "tutorials_json", "tutorial_only",
     ]),
     team_stream_notification_events: Object.freeze(["event_key", "team_id", "post_id", "message_id", "event_type", "created_at", "processed_at", "retry_at"]),
     quiz_assignments: Object.freeze(["id", "team_id", "verification_mode"]),
@@ -104,6 +105,9 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
   indexes: Object.freeze({
     idx_team_announcements_pending: Object.freeze({ table: "team_announcements", columns: Object.freeze(["retry_at", "created_at"]) }),
     idx_team_stream_posts_recent: Object.freeze({ table: "team_stream_posts", columns: Object.freeze(["team_id", "season_id", "created_at", "id"]) }),
+    idx_team_stream_calendar_events: Object.freeze({
+      table: "team_stream_posts", columns: Object.freeze(["team_id", "season_id"]), where: "where event_json is not null",
+    }),
     idx_team_stream_notification_events_pending: Object.freeze({ table: "team_stream_notification_events", columns: Object.freeze(["retry_at", "created_at", "event_key"]) }),
     idx_login_attempts_ip: Object.freeze({ table: "login_attempts", columns: Object.freeze(["ip_addr", "attempted_at"]) }),
     idx_login_attempts_user: Object.freeze({ table: "login_attempts", columns: Object.freeze(["username", "attempted_at"]) }),

@@ -30,6 +30,7 @@ function _teamStreamState() {
     _teamStream?.detailRequest?.abort();
     _teamStream?.presentation?.abort();
     _teamStream?.tagDirectoryRequest?.controller.abort();
+    _teamStreamStopTutorialPlayback();
     _teamStream = {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
       reactions: new Map(), threads: new Map(),
@@ -605,6 +606,7 @@ function _teamStreamCardHtml(post, view) {
     </header>
     ${_teamStreamEventHtml(post)}
     ${post.body ? `<div class="team-stream-card-copy">${_teamStreamBodyHtml(post, bodyLimit)}</div>` : ""}
+    ${_teamStreamTutorialsHtml(post)}
     ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
     ${plays.length > limit ? `<p class="team-stream-more-plays">+ ${plays.length - limit} ${plays.length - limit === 1 ? "play" : "plays"}</p>` : ""}
     ${group || details || retry || edit || pin ? `<footer class="team-stream-card-actions">${group}${details}${retry}${edit}${pin}</footer>` : ""}
@@ -631,7 +633,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
   for (const post of posts) {
     let card = existing.get(post.id);
     const signature = JSON.stringify([post.authorName, post.createdAt, post.editedAt, post.canEdit,
-      post.body, post.plays, post.mentions, post.tags, post.event, post.pending, post.status]);
+      post.body, post.plays, post.mentions, post.tags, post.event, post.tutorials, post.pending, post.status]);
     if (!card || card._teamStreamSignature !== signature) {
       const active = card?.firstElementChild.contains(document.activeElement) ? document.activeElement : null;
       const template = document.createElement("template");
@@ -731,6 +733,7 @@ function _teamStreamRender(state) {
   const canCompose = typeof canPublishTeamStream === "function" && canPublishTeamStream() && (!state.checked || state.canPublish);
   const home = document.getElementById("teamStreamHome");
   if (home && !home.hidden) {
+    renderTeamCalendar(state, home, canCompose);
     _teamStreamHomeShell(home);
     home.querySelector('[data-action="openTeamStreamComposer"]').hidden = !canCompose;
     const preview = chronological.find((post) => post.pending) || posts[0];
@@ -741,7 +744,10 @@ function _teamStreamRender(state) {
     status.hidden = !message;
   }
   const body = document.getElementById("teamStreamBody");
-  if (!body || !_teamStreamBoardVisible()) return;
+  if (!body || !_teamStreamBoardVisible()) {
+    _teamStreamPruneTutorialPlayback();
+    return;
+  }
   _teamStreamFeedShell(body);
   const compose = document.getElementById("teamStreamComposeBtn");
   if (compose) compose.hidden = !canCompose;
@@ -777,6 +783,7 @@ function _teamStreamRender(state) {
   const { post, inline, moved } = _teamStreamMountSelectedThread(state, threadRegion, list, detail);
   if (anchor?.parentElement === list) scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
   _teamStreamRenderThread(state, threadRegion, post, inline, moved);
+  _teamStreamPruneTutorialPlayback();
 }
 
 function initTeamStreamHome() {
@@ -1038,6 +1045,7 @@ function _teamStreamRestoreAfterPresentation() {
 async function _teamStreamRefreshVisible() {
   const state = _teamStream;
   if (document.hidden || !state || !_teamStreamIsCurrent(state) || state.presentation || _teamStreamReturn) return;
+  if (_teamStreamHomeVisible()) refreshTeamCalendar();
   if (state.detailId && _teamStreamBoardVisible()) void _teamStreamLoadDetail(state, state.detailId);
   else {
     await _teamStreamLoad(state);
@@ -1067,6 +1075,8 @@ document.addEventListener("bc:tabchange", ({ detail }) => {
   const state = _teamStream;
   if (!state) return;
   const tab = detail?.tabName;
+  const videoPanel = _teamStreamTutorialPlayer?.card.closest(".panel");
+  if (videoPanel && videoPanel.id !== tab) _teamStreamStopTutorialPlayback();
   const boardWasVisible = _teamStreamBoardVisible();
   if (tab === "bulletinboard") {
     state.restoreBoardScroll = !boardWasVisible;
@@ -1090,6 +1100,8 @@ window.addEventListener("bc-auth-context-changed", () => {
   _teamStream?.detailRequest?.abort();
   _teamStream?.presentation?.abort();
   if (_teamStream) _teamStreamInvalidateTagDirectory(_teamStream);
+  _teamStreamStopTutorialPlayback();
+  resetTeamCalendar();
   _teamStreamReturn = null;
   _teamStream = null;
   const home = document.getElementById("teamStreamHome");

@@ -277,6 +277,57 @@
   text-decoration: none;
 }
 
+.team-stream-tutorials {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.team-stream-tutorial {
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  min-width: 0;
+}
+
+.team-stream-tutorial-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-sm);
+}
+
+.team-stream-tutorial-title {
+  display: grid;
+  flex: 1 1 8rem;
+  line-height: 1.35;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-stream-tutorial-head small,
+.team-stream-tutorial-status {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.team-stream-tutorial-status {
+  margin: var(--space-xs) 0 0;
+}
+
+.team-stream-tutorial video:not([hidden]) {
+  display: block;
+  inline-size: 100%;
+  max-block-size: min(60vh, 28rem);
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  margin-top: var(--space-sm);
+  background: #111;
+  border-radius: var(--radius-sm);
+}
+
 .team-stream-card-copy {
   margin: 0;
   min-width: 0;

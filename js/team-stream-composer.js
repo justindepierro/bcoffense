@@ -87,6 +87,7 @@ function _streamComposerElements() {
     text: document.getElementById("teamStreamComposerText"),
     emoji: document.getElementById("teamStreamComposerEmoji"),
     mentions: document.getElementById("teamStreamComposerMentions"),
+    tutorials: document.getElementById("teamStreamComposerTutorials"),
     event: document.getElementById("teamStreamComposerEvent"),
     search: document.getElementById("teamStreamComposerPlaySearch"),
     catalog: document.getElementById("teamStreamComposerCatalog"),
@@ -104,7 +105,11 @@ function openTeamStreamPostEditor(id, trigger) {
   return openTeamStreamComposer("edit", trigger, null, id);
 }
 
-function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null, editPostId = null) {
+function openTeamStreamEventComposer(trigger, date = "") {
+  return openTeamStreamComposer("home", trigger, null, "", { eventDate: date });
+}
+
+function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null, editPostId = null, options = {}) {
   const owner = _streamComposerOwner();
   const els = _streamComposerElements();
   if (!owner || Object.values(els).some((element) => !element)) return false;
@@ -119,6 +124,7 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
     catalogError: "", status: "", receipt: null, waiting: false, composing: false,
     share: shareSource ? { source: shareSource, loading: true } : null,
     edit: editPostId ? { postId: editPostId, baseline: null, conflict: false } : null,
+    eventLaunch: options.eventDate,
   };
   if (!view.edit) {
     const fields = els.event.querySelector("fieldset");
@@ -145,6 +151,14 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
   els.text.value = "";
   els.search.value = "";
   els.emoji.innerHTML = _teamStreamEmojiHtml(els.text.id);
+  view.tutorialPicker = _teamStreamTutorialPicker(els.tutorials, {
+    id: "teamStreamPostTutorialPicker",
+    getSeason: () => view.seasonId,
+    isActive: () => _streamComposerCanEdit(view),
+    readVersion: () => ++view.sequence,
+    onCatalog: (data, sequence) => Boolean(_streamComposerAcceptRelease(view, data, sequence)),
+    onChange: (tutorials) => _streamComposerCanEdit(view) && _streamComposerSave(view, { ...view.record.draft, tutorials }),
+  });
   _streamComposerWire(view);
   _streamComposerRender(view);
   openLayer(els.overlay, {
@@ -153,7 +167,7 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
     initialFocus: shareSource ? "#teamStreamComposerShare" : "[data-action=closeTeamStreamComposer]",
     returnFocus: trigger instanceof HTMLElement ? trigger : undefined,
     onEscape: () => {
-      if (_teamStreamCloseEmojiPicker(els.emoji)) return;
+      if (_teamStreamCloseEmojiPicker(els.emoji) || view.tutorialPicker.close(true)) return;
       if (view.mentionToken) {
         _streamComposerClearMentions(view);
         _streamComposerRenderMentions(view);
@@ -173,6 +187,8 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   Object.values(view.requests).forEach((request) => request.abort());
   Object.values(view.timers).forEach(clearTimeout);
   view.listeners?.abort();
+  view.tutorialPicker.dispose();
+  view.els.tutorials.hidden = true;
   const { overlay, text, search, share, mentions, selected, catalog, status, receipt } = view.els;
   closeLayer(overlay.id, { returnFocus });
   overlay.classList.remove("visible");
@@ -301,9 +317,7 @@ function _streamComposerWireEvent(view, options) {
     if (!action || !_streamComposerCanEdit(view)) return;
     const { draft } = view.record;
     if (action === "add" && !draft.event) {
-      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-      const next = { kind: "practice", title: "", date: "", timeZone: zone, dateOnly: false };
-      if (_streamComposerSave(view, { ...draft, event: next })) inputs.title.focus();
+      _streamComposerAddEvent(view);
     } else if (action === "remove" && draft.event) {
       inputs.practiceSearch.value = "";
       inputs.scheduledGame.value = "";
@@ -315,6 +329,17 @@ function _streamComposerWireEvent(view, options) {
       if (_streamComposerSave(view, { ...draft, event: null })) add.focus();
     }
   }, options);
+}
+
+function _streamComposerAddEvent(view, date = "") {
+  if (!view.eventForm || !_streamComposerCanEdit(view)) return;
+  const { draft } = view.record;
+  if (!draft.event) {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    const event = { kind: "practice", title: "", date: _streamComposerEventDate(date) ? date : "", timeZone, dateOnly: false };
+    if (!_streamComposerSave(view, { ...draft, event })) return;
+  }
+  view.eventForm.inputs.title.focus();
 }
 
 function _streamComposerScheduleDate(raw) {
@@ -565,6 +590,7 @@ function _streamComposerAcceptRelease(view, data, sequence) {
   const firstCatalog = view.key !== key;
   const switchedSeason = view.key && firstCatalog;
   if (firstCatalog) {
+    view.tutorialPicker.close();
     view.key = key;
     view.seasonId = data.seasonId;
     view.record = _streamComposerRead(key);
@@ -595,7 +621,8 @@ function _streamComposerResumePending(view) {
 
 function _streamComposerEditContent(draft) {
   const bindings = (items) => items.map(({ kind, id, start, end }) => [kind, id, start, end]);
-  return JSON.stringify([draft.body, draft.plays.map(({ id }) => id), bindings(draft.mentions), bindings(draft.tags || [])]);
+  return JSON.stringify([draft.body, draft.plays.map(({ id }) => id), bindings(draft.mentions), bindings(draft.tags || []),
+    _teamStreamTutorialRefs(draft.tutorials)]);
 }
 
 async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
@@ -621,8 +648,9 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
     const key = _streamComposerKey(view.owner, seasonId, post.id);
     const saved = _streamComposerRead(key);
     edit.hasEvent = Boolean(post.event);
+    edit.hasTutorials = Boolean(post.tutorials?.length);
     const draft = {
-      body: post.body, plays: post.plays || [], notifyTeam: false,
+      body: post.body, plays: post.plays || [], tutorials: post.tutorials || [], notifyTeam: false,
       mentions: (post.mentions || []).map((item) => ({ ...item, label: post.body.slice(item.start + 1, item.end) })),
       tags: data.editTags.map((tag) => ({ ...tag, retained: true })),
     };
@@ -848,6 +876,10 @@ async function _streamComposerLoadCatalog(view, token = null, lane = token ? "me
     } else view.catalog = data;
     if (release.firstCatalog) {
       _streamComposerRender(view);
+      if (view.eventLaunch !== undefined) {
+        _streamComposerAddEvent(view, view.eventLaunch);
+        delete view.eventLaunch;
+      }
       _streamComposerResumePending(view);
     }
     return true;
@@ -904,13 +936,15 @@ function _streamComposerRenderControls(view) {
     : view.waiting ? "Posting…" : pending ? "Retry post" : "Post to Bulletin Board";
   const blockedEdit = edit && (edit.conflict || edit.seasonChanged || editLoading);
   const { payload: validEvent, error: eventError } = _streamComposerReadEvent(draft.event);
-  const hasContent = draft.body.trim() || draft.plays.length || edit?.hasEvent || validEvent;
+  const hasContent = draft.body.trim() || draft.plays.length || draft.tutorials?.length || edit?.hasEvent || validEvent;
   const textLabel = draft.event || edit?.hasEvent ? "Event instructions (optional)" : "Message";
   if (text.labels[0].textContent !== textLabel) text.labels[0].textContent = textLabel;
   text.disabled = !view.key;
   text.readOnly = Boolean(pending || view.waiting || view.share || blockedEdit);
   emoji.hidden = text.disabled || text.readOnly;
   search.disabled = !view.key || text.readOnly;
+  view.els.tutorials.hidden = Boolean(view.share);
+  view.tutorialPicker.update(draft.tutorials, search.disabled);
   notifyTeam.disabled = search.disabled;
   notifyTeam.checked = draft.notifyTeam === true;
   publish.disabled = !view.key || Boolean(view.share) || view.waiting || Boolean(blockedEdit) || (!pending &&
@@ -1158,6 +1192,7 @@ function _streamComposerRenderReceipt(view) {
     <strong>Posted to Bulletin Board</strong>
     ${post.body ? `<p>${escapeHtml(post.body)}</p>` : ""}
     ${post.plays?.length ? `<small>${post.plays.length} ${post.plays.length === 1 ? "play" : "plays"} included</small>` : ""}
+    ${post.tutorials?.length ? `<p><small>${post.tutorials.length} tutorial ${post.tutorials.length === 1 ? "video" : "videos"} attached</small></p>` : ""}
   </article>` : "";
 }
 
@@ -1213,7 +1248,7 @@ function _streamComposerPendingInFeed(owner, intent, status) {
   return teamStreamUpsertPost({
     id: intent.id, seasonId: intent.payload.seasonId, authorName: owner.authorName,
     body: intent.payload.body, plays: intent.plays, mentions: intent.mentions, tags: intent.payload.tags,
-    event: intent.payload.event,
+    event: intent.payload.event, tutorials: intent.tutorials,
     createdAt: intent.createdAt, pending: true, status,
   }) !== false;
 }
@@ -1251,7 +1286,7 @@ function publishTeamStreamPost() {
   }
   const { draft } = view.record;
   const { payload: event } = _streamComposerReadEvent(draft.event);
-  if ((!draft.body.trim() && !draft.plays.length && !event) || (draft.event && !event) ||
+  if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !event) || (draft.event && !event) ||
       draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
       _streamComposerTagsNeedReview(draft)) return false;
   const id = crypto.randomUUID();
@@ -1262,8 +1297,9 @@ function publishTeamStreamPost() {
     mentions: draft.mentions.map(({ kind, id, start, end }) => ({ kind, id, start, end })),
     notifyTeam: draft.notifyTeam === true, ..._teamStreamTagPayload(draft.tags || []),
     ...(event ? { event } : {}),
+    ...(draft.tutorials?.length ? { tutorials: _teamStreamTutorialRefs(draft.tutorials) } : {}),
   };
-  const intent = { id, payload, plays: draft.plays, mentions: draft.mentions, createdAt: Math.floor(Date.now() / 1000) };
+  const intent = { id, payload, plays: draft.plays, mentions: draft.mentions, tutorials: draft.tutorials, createdAt: Math.floor(Date.now() / 1000) };
   const next = { draft, pending: intent };
   if (!_streamComposerWrite(view.key, next)) {
     _streamComposer.memory.set(view.key, view.record);
@@ -1296,7 +1332,8 @@ function _streamComposerSaveEdit(view) {
     return _streamComposerSendEdit(view, stored.pending);
   }
   const { draft, baseRevision } = view.record;
-  if ((!draft.body.trim() && !draft.plays.length && !view.edit.hasEvent) || draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
+  if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !view.edit.hasEvent) ||
+      draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
       view.edit.baseline === _streamComposerEditContent(draft) || _streamComposerTagsNeedReview(draft)) return false;
   const editId = crypto.randomUUID();
   const tags = _teamStreamTagPayload(draft.tags || []);
@@ -1307,6 +1344,7 @@ function _streamComposerSaveEdit(view) {
     releaseRevision: view.revision, body: draft.body, playIds: draft.plays.map((play) => play.id),
     mentions: draft.mentions.map(({ kind, id, start, end }) => ({ kind, id, start, end })),
     notifyTeam: draft.notifyTeam === true, ...tags,
+    ...(draft.tutorials?.length || view.edit.hasTutorials ? { tutorials: _teamStreamTutorialRefs(draft.tutorials) } : {}),
   };
   const intent = { id: editId, payload };
   view.record = { ...view.record, pending: intent };
@@ -1487,14 +1525,15 @@ async function _streamComposerSend(view, intent, { retry = false } = {}) {
     }
     if (!canContinue()) return false;
     const invalidEvent = response.status === 400 && data?.code === "stream_invalid_event";
-    if (response.status === 409 || response.status === 422 || response.status >= 500 || invalidEvent) {
+    const tutorialDenied = response.status === 403 && data?.code === "stream_tutorial_denied";
+    if (response.status === 409 || response.status === 422 || response.status >= 500 || invalidEvent || tutorialDenied) {
       const existing = await _streamComposerLookup(intent);
       if (existing.post) {
         _streamComposerSettle(view, intent, existing);
         return true;
       }
       const reviewTags = ["stream_tags_changed", "stream_invalid_tag"].includes(data?.code);
-      if ((existing.missing && (response.status === 422 || data?.code === "stream_release_changed" || reviewTags || invalidEvent)) ||
+      if ((existing.missing && (response.status === 422 || data?.code === "stream_release_changed" || reviewTags || invalidEvent || tutorialDenied)) ||
           (existing.conflict && data?.code === "stream_id_conflict")) {
         if (reviewTags) _teamStreamInvalidateTagDirectory(_teamStreamState());
         _streamComposerSettle(view, intent, { rejected: true, reviewTags, error: data?.error || "Review your saved draft before trying again." });

@@ -32,6 +32,7 @@ async function fixture(t) {
       ('coach-a-other', 'team-a', '["feature:edit_workspace"]');`);
   const objects = new Map();
   let beforeInsert;
+  let beforeMessage;
   let beforePin;
   let beforeEdit;
   const env = {
@@ -45,6 +46,11 @@ async function fixture(t) {
             if (beforeInsert && sql.startsWith("INSERT INTO team_stream_posts")) {
               const pause = beforeInsert;
               beforeInsert = null;
+              await pause();
+            }
+            if (beforeMessage && sql.startsWith("INSERT INTO team_stream_messages")) {
+              const pause = beforeMessage;
+              beforeMessage = null;
               await pause();
             }
             if (beforePin && sql.startsWith("INSERT INTO team_stream_pins")) {
@@ -120,7 +126,8 @@ async function fixture(t) {
       }),
     });
   }
-  return { sqlite, call, release, beforeInsert(callback) { beforeInsert = callback; }, beforePin(callback) { beforePin = callback; },
+  return { env, sqlite, call, release, beforeInsert(callback) { beforeInsert = callback; }, beforePin(callback) { beforePin = callback; },
+    beforeMessage(callback) { beforeMessage = callback; },
     beforeEdit(callback) { beforeEdit = callback; } };
 }
 
@@ -138,6 +145,133 @@ function message(overrides = {}) {
     body: "A note from coach", playIds: [], mentions: [], ...overrides,
   };
 }
+
+function seedTutorial(sqlite, { uid, playId, label, status = "ready", team = "team-a" }) {
+  sqlite.prepare(`INSERT INTO team_tutorial_videos (team_id, media_id, stream_uid, label, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, '2026-12-07', '2026-12-07')`).run(team, playId, uid, label, status);
+}
+
+async function configureTutorialSigning(env) {
+  const keys = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048,
+    publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+  env.STREAM_SIGNING_KEY_ID = "bulletin-test-key";
+  env.STREAM_SIGNING_KEY_JWK = Buffer.from(JSON.stringify(await crypto.subtle.exportKey("jwk", keys.privateKey))).toString("base64");
+  env.STREAM_CUSTOMER_CODE = "bulletin-example";
+  return keys.publicKey;
+}
+
+test("Bulletin Board post tutorials use exact ready released identities and preserve edit replays", async (t) => {
+  const { env, call, release, sqlite, beforeInsert, beforeEdit } = await fixture(t);
+  const publicKey = await configureTutorialSigning(env);
+  const playerRelease = await release("team-a", "clips", [buck, verts, privatePlay], [walk]);
+  const releaseRevision = playerRelease.playerRelease.revision;
+  const clip = { uid: "buck-ready", playId: buck.mediaId };
+  const other = { uid: "verts-ready", playId: verts.mediaId };
+  seedTutorial(sqlite, { ...clip, label: "Read the Buck Sweep", team: "team-a" });
+  seedTutorial(sqlite, { ...other, label: "Read the safety" });
+  seedTutorial(sqlite, { uid: "awaiting-processing", playId: buck.mediaId, label: "Processing", status: "processing" });
+  seedTutorial(sqlite, { uid: "private-play-tutorial", playId: privatePlay.mediaId, label: "Private play" });
+  seedTutorial(sqlite, { uid: "other-team-tutorial", playId: buck.mediaId, label: "Private team", team: "team-b" });
+  assert.equal((await call("player-a", "?tutorials=1")).status, 403);
+  assert.equal((await call("coach-a-other", "?tutorials=1")).status, 403);
+  const picker = (await call("coach-a-default", "?tutorials=1&q=gun", null,
+    { "X-BC-Expected-Actor": "coach-a-default", "X-BC-Expected-Team": "team-a" })).body;
+  assert.equal(picker.releaseRevision, releaseRevision);
+  const attachment = { ...clip, label: "Read the Buck Sweep", playLabel: "Gun Buck Sweep", available: true };
+  assert.deepEqual(picker.tutorials, [attachment]);
+
+  const form = message({ body: "", releaseRevision, tutorials: [{ ...clip, label: "Forged", url: "https://invalid.test/clip" }] });
+  for (const bad of [{ ...clip, playId: verts.mediaId }, { ...clip, uid: "awaiting-processing" },
+    { uid: "private-play-tutorial", playId: privatePlay.mediaId }, { ...clip, uid: "other-team-tutorial" }]) {
+    assert.equal((await call("coach-a", "", { ...form, tutorials: [bad] })).body.code, "stream_invalid_tutorial");
+  }
+  assert.equal((await call("coach-a", "", { ...form, releaseRevision: "a".repeat(64) })).body.code, "stream_release_changed");
+  beforeInsert(() => sqlite.prepare("UPDATE team_tutorial_videos SET status = 'error' WHERE stream_uid = ?").run(clip.uid));
+  assert.equal((await call("coach-a", "", form)).body.code, "stream_invalid_tutorial", "the insert fences the ready D1 row");
+  sqlite.prepare("UPDATE team_tutorial_videos SET status = 'ready' WHERE stream_uid = ?").run(clip.uid);
+  const posted = await call("coach-a", "", form);
+  assert.equal(posted.status, 201);
+  assert.equal(posted.body.post.body, "");
+  assert.deepEqual(posted.body.post.tutorials, [attachment]);
+  assert.deepEqual((await call("coach-a", "", form)).body.post, posted.body.post);
+  assert.equal((await call("coach-a", "", { ...form, tutorials: [other] })).body.code, "stream_id_conflict");
+
+  const path = `?post=${form.id}&tutorial=${clip.uid}`;
+  const playable = await call("player-a", path);
+  assert.equal(playable.status, 200);
+  assert.match(playable.headers.get("Cache-Control"), /no-store/);
+  const [header, payload, signature] = playable.body.token.split(".");
+  assert.equal(JSON.parse(Buffer.from(payload, "base64url")).sub, clip.uid);
+  assert.ok(await crypto.subtle.verify("RSASSA-PKCS1-v1_5", publicKey, Buffer.from(signature, "base64url"),
+    new TextEncoder().encode(`${header}.${payload}`)));
+  assert.match(playable.body.playback.hls, /^https:\/\/customer-bulletin-example\.cloudflarestream\.com\//);
+  assert.equal((await call("coach-a", `?post=${form.id}&tutorial=${other.uid}`)).status, 404);
+  assert.equal((await call("player-b", path)).status, 404);
+  assert.equal((await call(null, path, null, { Cookie: "" })).status, 401);
+
+  const next = { ...form, action: "edit", editId: crypto.randomUUID(), expectedRevision: 0, body: "Watch the tutorial.", tutorials: [clip, other] };
+  beforeEdit(() => sqlite.prepare("UPDATE team_tutorial_videos SET status = 'error' WHERE stream_uid = ?").run(other.uid));
+  assert.equal((await call("coach-a", "", next)).body.code, "stream_invalid_tutorial", "the edit fences newly added tutorials");
+  await release("team-a", "no Buck", [verts], [], playerRelease);
+  assert.equal((await call("coach-a", path)).status, 404, "staff playback from the Bulletin Board uses player release scope");
+  assert.equal((await call("player-a", path)).status, 404);
+  const { tutorials: ignored, ...preserve } = { ...next, body: "The linked clip may be unavailable." };
+  assert.equal((await call("coach-a", "", preserve)).body.post.tutorials[0].available, false);
+  assert.equal((await call("coach-a", `?post=${form.id}&edit=1`)).body.post.tutorials[0].uid, clip.uid);
+  assert.equal((await call("coach-a", "", form)).body.post.body, preserve.body, "the original publish replay survives edits and withdrawal");
+  const clean = { ...preserve, editId: crypto.randomUUID(), expectedRevision: 1, tutorials: [] };
+  assert.equal((await call("coach-a", "", clean)).body.post.tutorials, undefined);
+  assert.equal((await call("coach-a", "", preserve)).body.appliedRevision, 1, "an omitted array has stable retry identity after a later edit");
+});
+
+test("Bulletin Board thread tutorials stay on approved message paths", async (t) => {
+  const { env, call, release, sqlite, beforeMessage } = await fixture(t);
+  await configureTutorialSigning(env);
+  const { playerRelease } = await release("team-a", "tutorial reply", [buck], []);
+  const clip = { uid: "reply-video", playId: buck.mediaId };
+  seedTutorial(sqlite, { ...clip, label: "First steps" });
+  const post = message();
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  const feedback = (actor, overrides = {}) => ({ expectedActor: actor, expectedTeamId: "team-a", seasonId: null,
+    postId: post.id, id: crypto.randomUUID(), action: "comment", body: "Check the first step.", ...overrides });
+  const send = (actor, form) => call(actor, "", form);
+  const video = { releaseRevision: playerRelease.revision, tutorials: [clip] };
+  assert.equal((await send("player-a", feedback("player-a", video))).body.code, "stream_tutorial_denied");
+  assert.equal((await send("coach-a", feedback("coach-a", { ...video, action: "question" }))).body.code, "stream_tutorial_denied");
+  const parent = feedback("player-a");
+  assert.equal((await send("player-a", parent)).status, 200);
+  const reply = feedback("coach-a-default", { ...video, action: "reply", parentId: parent.id, body: "" });
+  beforeMessage(() => sqlite.prepare("UPDATE team_tutorial_videos SET status = 'error' WHERE stream_uid = ?").run(clip.uid));
+  assert.equal((await send("coach-a-default", reply)).body.code, "stream_invalid_tutorial");
+  sqlite.prepare("UPDATE team_tutorial_videos SET status = 'ready' WHERE stream_uid = ?").run(clip.uid);
+  const answer = await send("coach-a-default", reply);
+  assert.equal(answer.status, 200);
+  assert.equal(answer.body.message.body, "");
+  assert.equal(answer.body.message.tutorials[0].available, true);
+  assert.deepEqual((await send("coach-a-default", reply)).body.message, answer.body.message);
+  assert.equal((await send("coach-a-default", { ...reply, tutorials: [], body: "Different reply" })).body.code, "stream_id_conflict");
+
+  const threadPath = `?post=${post.id}&thread=1`;
+  const thread = (await call("player-a", threadPath)).body.thread;
+  assert.equal(thread.canAttachTutorial, false);
+  assert.equal(thread.messages.find(({ id }) => id === reply.id).tutorials[0].uid, clip.uid);
+  const path = `?post=${post.id}&tutorial=${clip.uid}&message=${reply.id}`;
+  assert.equal((await call("player-a", path)).status, 200);
+  assert.equal((await call("player-a", `?post=${post.id}&tutorial=${clip.uid}`)).status, 404);
+  assert.equal((await call("player-b", path)).status, 404);
+  sqlite.prepare("UPDATE team_stream_messages SET moderation_status = 'pending_review' WHERE id = ?").run(reply.id);
+  const ownThread = (await call("coach-a-default", threadPath)).body.thread;
+  assert.equal(ownThread.canAttachTutorial, true);
+  assert.equal(ownThread.messages.find(({ id }) => id === reply.id).tutorials, undefined);
+  assert.equal((await call("coach-a-default", path)).status, 404);
+  sqlite.prepare("UPDATE team_stream_messages SET moderation_status = 'approved' WHERE id = ?").run(reply.id);
+  sqlite.prepare("UPDATE team_stream_messages SET moderation_status = 'blocked' WHERE id = ?").run(parent.id);
+  assert.equal((await call("coach-a", path)).status, 404, "a hidden parent makes the approved reply unplayable");
+  assert.equal((await call("player-a", threadPath)).body.thread.messages.some(({ id }) => id === reply.id), false);
+  const hiddenReplay = await send("coach-a-default", reply);
+  assert.equal(hiddenReplay.status, 200, "retry still confirms the original message");
+  assert.equal(hiddenReplay.body.message.tutorials, undefined, "retry cannot disclose video on a hidden message path");
+});
 
 const walkthroughEvent = {
   kind: "practice", title: "Friday walkthrough", date: "2026-11-06", startTime: "15:30",

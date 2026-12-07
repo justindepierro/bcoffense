@@ -51,10 +51,10 @@ Bulletin Board is the dedicated tab for the live team feed. Player Home brings p
 
 ## Milestone 6 — Tutorial videos in the thread
 
-- [ ] Add a paperclip to attach a ready tutorial from the play’s video library to a post or reply. Show the video name and related play before sending.
-- [ ] Give the attachment an inline player with tap-to-play controls, reuse signed tutorial playback, and keep the reader’s place in the thread. Load the video after a tap.
-- [ ] Store the tutorial and play references together. Check the current player release before opening playback and show a clear unavailable state if the coach withdraws the play or tutorial.
-- [ ] Verify inline playback and return to the thread on iPhone, iPad, and Chromium, including reconnect and expired playback links.
+- [x] Add a paperclip for staff to attach a ready tutorial from the play’s video library to a post or reply. Show the video name and related play before sending.
+- [x] Play the attachment inline after a tap using signed tutorial playback. Keep the reader’s place in the thread.
+- [x] Store the tutorial and play references together. Check the current player release before opening playback and show an unavailable state if the coach withdraws the play or tutorial.
+- [ ] Verify reconnect and expired playback links with live tutorial media on physical phones.
 
 ## Milestones 7–11 — 20 follow-on features
 
@@ -71,6 +71,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 
 5. [x] **Event cards.** Put practices, games, meetings, and deadlines on the board. Include a time zone, start and end times or a due date, and room for location and instructions. Start from an existing scheduled game or link a published practice so players can open it from the card.
 6. [x] **Add to phone calendar.** Give each event an **Add to calendar** action for a one-time `.ics` import and a **Google Calendar** action that opens a prefilled event. Each includes a link back to the signed-in event card, where players can read the instructions.
+   - **Dashboard Team Calendar.** Browse all published events by month on coach and player Home. Open the original post from any event, or start a new event on a selected day with publishing access.
 7. [ ] **RSVP for events.** Let players choose **Going**, **Can’t make it**, or **Unsure**, then change their answer. Give staff a private roster view of responses and who has yet to respond.
 8. [ ] **Update or cancel an event.** Keep the original card and mark the changed details or cancellation prominently. Notify the event audience and offer an updated calendar entry when the event moves.
 

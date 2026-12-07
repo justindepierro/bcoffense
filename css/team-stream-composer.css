@@ -90,6 +90,83 @@
   resize: vertical;
 }
 
+.team-stream-tutorial-picker {
+  margin-block: var(--space-sm);
+  min-width: 0;
+}
+
+.team-stream-tutorial-picker [hidden] {
+  display: none;
+}
+
+.team-stream-tutorial-picker-panel {
+  margin-block-start: var(--space-sm);
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+}
+
+.team-stream-tutorial-picker-panel label {
+  display: block;
+  margin-block-end: var(--space-xs);
+  font-weight: 650;
+}
+
+.team-stream-tutorial-picker-panel input {
+  min-height: 44px;
+  font-size: max(16px, var(--font-size-base));
+}
+
+.team-stream-tutorial-picker [role="status"]:empty {
+  display: none;
+}
+
+.team-stream-tutorial-picker .btn {
+  min-height: 44px;
+}
+
+.team-stream-tutorial-picks {
+  display: grid;
+  gap: var(--space-xs);
+  list-style: none;
+  padding: 0;
+  margin: var(--space-xs) 0 0;
+}
+
+.team-stream-tutorial-picks:empty {
+  display: none;
+}
+
+.team-stream-tutorial-picks[data-stream-tutorial-results] {
+  max-height: 14rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.team-stream-tutorial-picks > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+}
+
+.team-stream-tutorial-picks > li button {
+  flex: 0 0 auto;
+}
+
+.team-stream-tutorial-pick-copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-stream-tutorial-pick-copy small {
+  display: block;
+  color: var(--color-text-muted);
+}
+
 .team-stream-composer-event {
   margin-block: var(--space-md);
 }

@@ -201,3 +201,8 @@ export function playbackUrls(env, token) {
     thumbnail: `${base}/thumbnails/thumbnail.jpg`,
   };
 }
+
+export async function signedTutorialPlayback(env, uid, options) {
+  const { token, expiresAt } = await createPlaybackToken(env, uid, options);
+  return { ok: true, uid, token, expiresAt, playback: playbackUrls(env, token) };
+}

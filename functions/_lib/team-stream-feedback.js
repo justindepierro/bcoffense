@@ -8,8 +8,13 @@ import {
 import {
   TEAM_STREAM_POST_ID, TEAM_STREAM_TAG_FENCE, TeamStreamError, assertTeamStreamScope, assertTeamStreamTagFence,
   isTeamStreamReference, publicTeamStreamTags, readReleasedTeamStreamCatalog, teamStreamTagFenceBinds, teamStreamTagsMatch,
+  validateTeamStreamReleaseSelection,
 } from "./team-stream.js";
 import { normalizeTeamStreamTags, validateTeamStreamTags } from "./team-stream-tags.js";
+import {
+  TEAM_STREAM_TUTORIAL_FENCE, TUTORIAL_ONLY_BODY, assertTeamStreamTutorialFence, normalizeTeamStreamTutorials,
+  teamStreamTutorialFenceBinds, teamStreamTutorialsMatch, validateTeamStreamTutorials,
+} from "./team-stream-tutorials.js";
 
 const MESSAGE_PAGE_SIZE = 25;
 const MAX_REPLY_DEPTH = 16;
@@ -56,11 +61,16 @@ function threadCapabilities(session) {
     canAnswer: participant || canRespondInCoachInbox(session),
     canModerate: canModerateDiscussions(session),
     canTag: session.role !== "player" && (canComment || canAsk),
+    canAttachTutorial: session.role !== "player" && canComment,
   };
 }
 
 export function canTagTeamStreamThread(session) {
   return threadCapabilities(session).canTag;
+}
+
+export function canAttachTeamStreamThreadTutorial(session) {
+  return threadCapabilities(session).canAttachTutorial;
 }
 
 export function validateTeamStreamFeedbackScope(body, scope) {
@@ -127,11 +137,13 @@ export async function setTeamStreamReaction(db, session, scope, postId, { reacti
 }
 
 function formatMessage(row, authorId) {
+  const tutorials = row.moderation_status === "approved" && row.approved_path !== 0 ? JSON.parse(row.tutorials_json || "[]") : [];
   return {
-    id: row.id, postId: row.post_id, parentId: row.parent_id, kind: row.kind, body: row.body,
+    id: row.id, postId: row.post_id, parentId: row.parent_id, kind: row.kind, body: row.tutorial_only ? "" : row.body,
     authorName: row.author_name, authorRole: row.author_role, createdAt: row.created_at,
     moderationStatus: row.moderation_status, isMine: row.author_id === authorId,
     tags: publicTeamStreamTags(row.tags_json),
+    ...(tutorials.length ? { tutorials } : {}),
     playId: row.play_id, playLabel: row.play_label, hasAnswers: Boolean(row.has_answers),
     depth: row.depth ?? 0, understoodAt: row.effective_understood_at ?? null,
   };
@@ -189,7 +201,9 @@ export async function readTeamStreamThread(db, session, postId, before, exactId)
 }
 
 function normalizeMessage(input) {
-  const { action: kind, body } = input;
+  const { action: kind } = input;
+  const tutorials = normalizeTeamStreamTutorials(input.tutorials, isTeamStreamReference);
+  const body = input.body === undefined && tutorials.length ? "" : input.body;
   const id = typeof input.id === "string" ? input.id.toLowerCase() : "";
   const parentId = typeof input.parentId === "string" ? input.parentId.toLowerCase() : input.parentId ?? null;
   const playId = input.playId ?? null;
@@ -197,14 +211,15 @@ function normalizeMessage(input) {
   if (!TEAM_STREAM_POST_ID.test(id) || (isReply ? typeof parentId !== "string" || !TEAM_STREAM_POST_ID.test(parentId) : parentId !== null)) {
     throw new TeamStreamError("A valid Bulletin Board message and reply target are required.");
   }
-  if (typeof body !== "string" || !body.trim() || body.length > 2000 || /[\u0000\uD800-\uDFFF]/u.test(body)) {
+  if (typeof body !== "string" || (!body.trim() && !tutorials.length) || body.length > 2000 || /[\u0000\uD800-\uDFFF]/u.test(body)) {
     throw new TeamStreamError("Enter a message of up to 2,000 valid characters.");
   }
   if (playId !== null && (kind !== "question" || !isTeamStreamReference(playId))) {
     throw new TeamStreamError("Choose a released play from this post.", 422, "stream_invalid_reference");
   }
   const text = body.trim();
-  return { id, parentId, playId, kind, body: text, ...normalizeTeamStreamTags(input, text) };
+  return { id, parentId, playId, kind, body: text, tutorials, releaseRevision: input.releaseRevision ?? null,
+    ...normalizeTeamStreamTags(input, text) };
 }
 
 function scopedActorSql(keys, rateLimited) {
@@ -247,15 +262,25 @@ function readReplyParent(db, teamId, postId, parentId) {
   return db.prepare(approvedReplyPath("?1", "?2", "?3")).bind(teamId, postId, parentId).first();
 }
 
+export async function readApprovedTeamStreamMessageTutorials(db, teamId, postId, messageId) {
+  const row = await db.prepare(`SELECT m.tutorials_json FROM team_stream_messages m
+    WHERE m.team_id = ? AND m.post_id = ? AND m.id = ? AND m.moderation_status = 'approved'
+      AND (m.parent_id IS NULL OR EXISTS (${approvedReplyPath("m.team_id", "m.post_id", "m.parent_id")}))`)
+    .bind(teamId, postId, messageId).first();
+  return JSON.parse(row?.tutorials_json || "[]");
+}
+
 async function readMessageReceipt(db, teamId, id) {
-  return db.prepare(`WITH RECURSIVE ancestors(post_id, parent_id, level) AS (
-      SELECT post_id, parent_id, 0 FROM team_stream_messages WHERE team_id = ?1 AND id = ?2
+  return db.prepare(`WITH RECURSIVE ancestors(post_id, parent_id, level, moderation_status) AS (
+      SELECT post_id, parent_id, 0, moderation_status FROM team_stream_messages WHERE team_id = ?1 AND id = ?2
       UNION ALL
-      SELECT m.post_id, m.parent_id, ancestors.level + 1 FROM ancestors JOIN team_stream_messages m
+      SELECT m.post_id, m.parent_id, ancestors.level + 1, m.moderation_status FROM ancestors JOIN team_stream_messages m
         ON m.team_id = ?1 AND m.post_id = ancestors.post_id AND m.id = ancestors.parent_id
       WHERE ancestors.level < ${MAX_REPLY_DEPTH}
     )
-    SELECT ${MESSAGE_SELECT}, (SELECT MAX(level) FROM ancestors) AS depth
+    SELECT ${MESSAGE_SELECT}, (SELECT MAX(level) FROM ancestors) AS depth,
+      (EXISTS (SELECT 1 FROM ancestors WHERE parent_id IS NULL) AND
+        NOT EXISTS (SELECT 1 FROM ancestors WHERE moderation_status <> 'approved')) AS approved_path
     FROM team_stream_messages m WHERE m.team_id = ?1 AND m.id = ?2`)
     .bind(teamId, id).first();
 }
@@ -282,17 +307,20 @@ export async function createTeamStreamMessage(env, session, scope, post, input) 
   const { teamId } = session;
   const isQuestion = message.kind === "question";
   const isPlayer = session.role === "player";
-  const { canAsk, canAnswer, canComment, canTag } = threadCapabilities(session);
+  const { canAsk, canAnswer, canComment, canTag, canAttachTutorial } = threadCapabilities(session);
   if (isQuestion ? !canAsk : message.kind === "answer" ? !canAnswer : !canComment) throw feedbackUnavailable();
   if (message.tags.length && !canTag) {
     throw new TeamStreamError("Staff access is required to tag roster members.", 403, "stream_tag_denied");
+  }
+  if (message.tutorials.length && (!canAttachTutorial || isQuestion)) {
+    throw new TeamStreamError("Staff can attach tutorial videos to comments and replies.", 403, "stream_tutorial_denied");
   }
   const authorId = await ensureNotificationUser(env.DB, session);
   if (!authorId) throw feedbackUnavailable();
   const verifyReplay = (row) => {
     if (row.post_id !== post.id || row.author_id !== authorId || row.kind !== message.kind ||
-        row.body !== message.body || row.parent_id !== message.parentId || row.play_id !== message.playId ||
-        !teamStreamTagsMatch(row.tags_json, message.tags)) {
+        (row.tutorial_only ? "" : row.body) !== message.body || row.parent_id !== message.parentId || row.play_id !== message.playId ||
+        !teamStreamTagsMatch(row.tags_json, message.tags) || !teamStreamTutorialsMatch(JSON.parse(row.tutorials_json || "[]"), message.tutorials)) {
       throw new TeamStreamError("This message ID is unavailable. Start a new message to send different text.", 409, "stream_id_conflict");
     }
     return { message: formatMessage(row, authorId), moderation: moderationReceipt(row.moderation_status) };
@@ -306,40 +334,49 @@ export async function createTeamStreamMessage(env, session, scope, post, input) 
     throw feedbackUnavailable();
   }
   const keys = isQuestion ? QUESTION_KEYS : parent?.kind === "question" ? STAFF_RESPONSE_KEYS : COMMENT_KEYS;
-  const [playLabel, moderationOptions, selection] = await Promise.all([
+  if (message.tutorials.length) validateTeamStreamReleaseSelection(scope, message.releaseRevision);
+  const tutorialCatalog = message.tutorials.length ? readReleasedTeamStreamCatalog(env, teamId, scope) : null;
+  const [playLabel, moderationOptions, selection, tutorials] = await Promise.all([
     readPlayContext(env, teamId, scope, post, message.playId), getCustomTermOpts(env.DB, teamId),
     validateTeamStreamTags(env, teamId, scope, message),
+    tutorialCatalog?.then((catalog) => validateTeamStreamTutorials(env.DB, teamId, message.tutorials, catalog)) ?? [],
   ]);
   const moderation = moderateContent(message.body, {}, moderationOptions);
   const status = outcomeToStatus(moderation.outcome);
   const reason = status !== "approved" ? `Auto-${status === "blocked" ? "auto_block" : "auto_review"}: ${moderation.category} (severity ${moderation.severity})` : null;
   const now = Math.floor(Date.now() / 1000);
   const cutoff = now - 3600;
+  const tutorialOnly = !message.body && tutorials.length > 0;
+  const checkRelease = Boolean(message.playId || tutorials.length);
   const row = await env.DB.prepare(`INSERT INTO team_stream_messages
     (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body,
-      play_id, play_label, created_at, updated_at, moderation_status, mod_reason, tags_json, tag_recipients_json)
-    SELECT ps.team_id, ps.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      play_id, play_label, created_at, updated_at, moderation_status, mod_reason, tags_json, tag_recipients_json, tutorials_json, tutorial_only)
+    SELECT ps.team_id, ps.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     FROM team_stream_posts ps WHERE ${POST_SQL}
       AND ${scopedActorSql(keys, isPlayer)}
       ${message.parentId ? `AND EXISTS (${approvedReplyPath("ps.team_id", "ps.id", "?")})` : ""}
-      AND (? IS NULL OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ps.team_id))
+      AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ps.team_id))
       AND ${TEAM_STREAM_TAG_FENCE}
+      AND ${TEAM_STREAM_TUTORIAL_FENCE}
     ON CONFLICT(team_id, id) DO NOTHING RETURNING *`)
     .bind(message.id, message.parentId, message.kind, authorId, String(session.label || session.role).trim().slice(0, 160),
-      session.role, message.body, message.playId, playLabel, now, now, status, reason,
-      JSON.stringify(selection.tags), JSON.stringify(selection.recipients.map(({ id }) => id)), teamId, post.id, scope.seasonId,
+      session.role, tutorialOnly ? TUTORIAL_ONLY_BODY : message.body, message.playId, playLabel, now, now, status, reason,
+      JSON.stringify(selection.tags), JSON.stringify(selection.recipients.map(({ id }) => id)), JSON.stringify(tutorials), Number(tutorialOnly),
+      teamId, post.id, scope.seasonId,
       ...scopedActorBinds(session, authorId, keys), ...(isPlayer ? [now, cutoff, cutoff] : []),
-      ...(message.parentId ? [message.parentId] : []), message.playId, scope.releaseRevision,
-      ...teamStreamTagFenceBinds(teamId, selection)).first();
+      ...(message.parentId ? [message.parentId] : []), Number(checkRelease), scope.releaseRevision,
+      ...teamStreamTagFenceBinds(teamId, selection), ...teamStreamTutorialFenceBinds(teamId, tutorials)).first();
   if (row) return {
     message: formatMessage({ ...row, depth: parent?.reply_depth ?? 0 }, authorId),
     moderation: moderationReceipt(status, moderation.outcome, moderation.displayWarning),
+    tutorialCatalog: await tutorialCatalog,
   };
 
-  await assertTeamStreamScope(env.DB, teamId, scope, Boolean(message.playId));
+  await assertTeamStreamScope(env.DB, teamId, scope, checkRelease);
   const concurrent = await readMessageReceipt(env.DB, teamId, message.id);
   if (concurrent) return verifyReplay(concurrent);
   await assertTeamStreamTagFence(env.DB, teamId, selection);
+  await assertTeamStreamTutorialFence(env.DB, teamId, tutorials);
   if (message.parentId && !await readReplyParent(env.DB, teamId, post.id, message.parentId)) {
     throw unavailableMessage();
   }

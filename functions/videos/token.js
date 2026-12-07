@@ -13,8 +13,7 @@ import { authorizeMediaIdentity, getMediaIdentity, isStaffSession } from "../_li
 import {
   StreamApiError,
   StreamConfigError,
-  createPlaybackToken,
-  playbackUrls,
+  signedTutorialPlayback,
 } from "../_lib/stream.js";
 import { getTutorialVideoRow } from "../_lib/tutorial-videos.js";
 
@@ -39,14 +38,7 @@ export async function onRequestGet(context) {
   }
 
   try {
-    const { token, expiresAt } = await createPlaybackToken(env, uid);
-    return authJson({
-      ok: true,
-      uid,
-      token,
-      expiresAt,
-      playback: playbackUrls(env, token),
-    });
+    return authJson(await signedTutorialPlayback(env, uid));
   } catch (err) {
     if (err instanceof StreamConfigError || err instanceof StreamApiError) {
       console.error("tutorial token failed:", err.message);

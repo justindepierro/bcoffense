@@ -1,5 +1,6 @@
 import { authJson, getSessionFromContext } from "../_lib/auth.js";
 import { RequestBodyError, readBoundedJsonObject } from "../_lib/request-body.js";
+import { StreamApiError, StreamConfigError, signedTutorialPlayback } from "../_lib/stream.js";
 import {
   TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, canEditTeamStreamPost, canPublishTeamStream,
   editTeamStreamPost, formatTeamStreamPost, isTeamStreamReference, listTeamStreamPosts, normalizeTeamStreamPost,
@@ -7,12 +8,15 @@ import {
   resolveTeamStreamShare, searchTeamStreamCatalog, setTeamStreamPin, teamStreamPostHasReferences, teamStreamPresentation,
 } from "../_lib/team-stream.js";
 import {
-  acknowledgeTeamStreamQuestion, canTagTeamStreamThread, createTeamStreamMessage, moderateTeamStreamMessage, readTeamStreamFeedback, readTeamStreamThread,
-  setTeamStreamReaction, validateTeamStreamFeedbackScope,
+  acknowledgeTeamStreamQuestion, canAttachTeamStreamThreadTutorial, canTagTeamStreamThread, createTeamStreamMessage, moderateTeamStreamMessage,
+  readApprovedTeamStreamMessageTutorials, readTeamStreamFeedback, readTeamStreamThread, setTeamStreamReaction, validateTeamStreamFeedbackScope,
 } from "../_lib/team-stream-feedback.js";
 import { teamStreamCalendarResponse } from "../_lib/team-stream-events.js";
 import { publishTeamStreamNotificationEvents } from "../_lib/team-stream-notification-events.js";
 import { readTeamStreamTagDirectory, searchTeamStreamTags } from "../_lib/team-stream-tags.js";
+import {
+  formatTeamStreamTutorials, isTeamStreamTutorialUid, readReadyTeamStreamTutorials, searchTeamStreamTutorials,
+} from "../_lib/team-stream-tutorials.js";
 
 const READ_ROLES = new Set(["player", "admin", "coach", "assistant", "assistant_coach"]);
 const EMPTY_CATALOG = { plays: new Map(), practices: new Map() };
@@ -67,17 +71,56 @@ function parseSelectedTags(value) {
   return tags;
 }
 
-async function loadCards(context, session, scope, posts, knownCatalog = null) {
+function streamCatalogReader(context, teamId, scope, knownCatalog = null) {
+  let catalog = knownCatalog;
+  return () => catalog ??= readReleasedTeamStreamCatalog(context.env, teamId, scope);
+}
+
+async function loadCards(context, session, scope, posts, readCatalog, knownCatalog = null) {
   const { teamId } = session;
+  const { DB: db } = context.env;
   const withReferences = posts.some(teamStreamPostHasReferences);
-  const [catalog, feedback] = await Promise.all([
-    knownCatalog || (withReferences ? readReleasedTeamStreamCatalog(context.env, teamId, scope) : EMPTY_CATALOG),
-    readTeamStreamFeedback(context.env.DB, session, posts.map(({ id }) => id)),
+  const tutorials = posts.flatMap((post) => post.tutorials);
+  const [catalog, feedback, rows] = await Promise.all([
+    withReferences ? readCatalog() : EMPTY_CATALOG,
+    readTeamStreamFeedback(db, session, posts.map(({ id }) => id)),
+    readReadyTeamStreamTutorials(db, teamId, tutorials),
   ]);
   // A text-only page does not need the release bytes or a release-version
   // check, but its posts must still belong to the active season at response.
-  if (!withReferences || knownCatalog) await assertTeamStreamScope(context.env.DB, teamId, scope, withReferences);
-  return posts.map((post) => ({ ...formatTeamStreamPost(post, catalog, session), feedback: feedback.get(post.id) }));
+  if (!withReferences || knownCatalog || tutorials.length) await assertTeamStreamScope(db, teamId, scope, withReferences);
+  return posts.map((post) => ({ ...formatTeamStreamPost(post, catalog, session, rows), feedback: feedback.get(post.id) }));
+}
+
+async function loadMessageTutorials(db, teamId, scope, messages, readCatalog) {
+  const tutorials = messages.flatMap(({ tutorials }) => tutorials || []);
+  if (!tutorials.length) return messages;
+  const [catalog, rows] = await Promise.all([readCatalog(), readReadyTeamStreamTutorials(db, teamId, tutorials)]);
+  await assertTeamStreamScope(db, teamId, scope, true);
+  return messages.map((message) => message.tutorials?.length
+    ? { ...message, tutorials: formatTeamStreamTutorials(message.tutorials, catalog, rows) } : message);
+}
+
+async function streamTutorialPlayback(context, teamId, scope, post, readCatalog, params) {
+  const uid = params.get("tutorial");
+  const messageId = params.get("message");
+  if (!isTeamStreamTutorialUid(uid) || (messageId !== null && !TEAM_STREAM_POST_ID.test(messageId))) return streamPostUnavailable();
+  const { env } = context;
+  const { DB: db } = env;
+  const attachments = messageId ? await readApprovedTeamStreamMessageTutorials(db, teamId, post.id, messageId.toLowerCase()) : post.tutorials;
+  const selected = attachments.find((tutorial) => tutorial.uid === uid);
+  if (!selected) return streamPostUnavailable();
+  const [catalog, rows] = await Promise.all([readCatalog(), readReadyTeamStreamTutorials(db, teamId, [selected])]);
+  if (!catalog.plays.has(selected.playId) || rows.get(uid)?.media_id !== selected.playId) return streamPostUnavailable();
+  try {
+    const payload = await signedTutorialPlayback(env, uid);
+    await assertTeamStreamScope(db, teamId, scope, true);
+    return authJson(payload);
+  } catch (error) {
+    if (!(error instanceof StreamConfigError || error instanceof StreamApiError)) throw error;
+    console.error("Bulletin Board tutorial token failed:", error.message);
+    throw new TeamStreamError("Tutorial playback is temporarily unavailable. Try again.", error.status, "stream_tutorial_unavailable");
+  }
 }
 
 async function scheduleStreamAlerts(context, teamId, postId) {
@@ -93,8 +136,18 @@ export async function onRequestGet(context) {
     const { DB: db } = context.env;
     const canPublish = canPublishTeamStream(session);
     const scope = await readTeamStreamScope(db, teamId);
+    const readCatalog = streamCatalogReader(context, teamId, scope);
     const { seasonId, releaseRevision } = scope;
     const params = new URL(context.request.url).searchParams;
+
+    if (params.get("tutorials") === "1") {
+      if (!canPublish && !canAttachTeamStreamThreadTutorial(session)) {
+        throw new TeamStreamError("Staff access is required to attach tutorial videos.", 403, "stream_tutorial_denied");
+      }
+      const tutorials = await searchTeamStreamTutorials(db, teamId, await readCatalog(), params.get("q"));
+      await assertTeamStreamScope(db, teamId, scope, true);
+      return authJson({ ok: true, seasonId, releaseRevision, tutorials });
+    }
 
     if (params.get("tags") === "1") {
       if (!canPublish && !canTagTeamStreamThread(session)) {
@@ -113,7 +166,7 @@ export async function onRequestGet(context) {
 
     if (params.get("catalog") === "1") {
       if (!canPublish) throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
-      const catalog = await readReleasedTeamStreamCatalog(context.env, teamId, scope);
+      const catalog = await readCatalog();
       return authJson({ ok: true, seasonId, releaseRevision, ...searchTeamStreamCatalog(catalog, params.get("q")) });
     }
 
@@ -123,6 +176,7 @@ export async function onRequestGet(context) {
       const postId = id.toLowerCase();
       const post = await readTeamStreamPost(db, teamId, seasonId, postId);
       if (!post) return streamPostUnavailable();
+      if (params.has("tutorial")) return await streamTutorialPlayback(context, teamId, scope, post, readCatalog, params);
       if (params.get("calendar") === "1") {
         if (!post.event) return streamPostUnavailable();
         const calendar = await teamStreamCalendarResponse(post, context.request, params.get("provider"));
@@ -133,7 +187,7 @@ export async function onRequestGet(context) {
         if (!canEditTeamStreamPost(session, post)) {
           throw new TeamStreamError("Only the author can edit this Bulletin Board post.", 403, "stream_edit_denied");
         }
-        const [card] = await loadCards(context, session, scope, [post]);
+        const [card] = await loadCards(context, session, scope, [post], readCatalog);
         return authJson({ ok: true, seasonId, releaseRevision, post: card, editTags: JSON.parse(post.tags_json || "[]") });
       }
       if (params.get("presentation") !== "1") {
@@ -141,8 +195,9 @@ export async function onRequestGet(context) {
         const includeThread = params.get("thread") === "1";
         if (exactId !== null && (!includeThread || !TEAM_STREAM_POST_ID.test(exactId))) return streamPostUnavailable();
         const [[card], thread, pin] = await Promise.all([
-          loadCards(context, session, scope, [post]),
-          includeThread ? readTeamStreamThread(db, session, postId, parseCursor(params.get("before")), exactId?.toLowerCase()) : null,
+          loadCards(context, session, scope, [post], readCatalog),
+          includeThread ? readTeamStreamThread(db, session, postId, parseCursor(params.get("before")), exactId?.toLowerCase())
+            .then(async (result) => ({ ...result, messages: await loadMessageTutorials(db, teamId, scope, result.messages, readCatalog) })) : null,
           readTeamStreamPin(db, teamId, seasonId),
         ]);
         await assertTeamStreamScope(db, teamId, scope, teamStreamPostHasReferences(post));
@@ -156,12 +211,12 @@ export async function onRequestGet(context) {
           (playId !== null && !isTeamStreamReference(playId)) ||
           (practiceId !== null && !isTeamStreamReference(practiceId))) return streamPostUnavailable();
       if (!teamStreamPostHasReferences(post)) return streamPostUnavailable();
-      const catalog = await readReleasedTeamStreamCatalog(context.env, teamId, scope);
+      const catalog = await readCatalog();
       const presentation = teamStreamPresentation(post, catalog, playId, practiceId);
       return presentation ? authJson({ ok: true, ...presentation }) : streamPostUnavailable();
     }
 
-    if (params.has("presentation") || params.has("thread") || params.has("message") || params.has("edit") || params.has("calendar")) {
+    if (params.has("presentation") || params.has("thread") || params.has("message") || params.has("edit") || params.has("calendar") || params.has("tutorial")) {
       return streamPostUnavailable();
     }
     const [result, pin] = await Promise.all([
@@ -170,7 +225,7 @@ export async function onRequestGet(context) {
     ]);
     const pinnedIndex = pin.pinnedPost ? result.posts.findIndex((post) => post.id === pin.pinnedPost.id) : -1;
     const extraPin = pin.pinnedPost && pinnedIndex === -1;
-    const posts = await loadCards(context, session, scope, extraPin ? [...result.posts, pin.pinnedPost] : result.posts);
+    const posts = await loadCards(context, session, scope, extraPin ? [...result.posts, pin.pinnedPost] : result.posts, readCatalog);
     const pinnedPost = extraPin ? posts.pop() : posts[pinnedIndex] || null;
     return authJson({ ok: true, seasonId, posts, nextCursor: result.nextCursor, canPublish, pinnedPost, pinRevision: pin.pinRevision });
   } catch (error) {
@@ -208,13 +263,18 @@ async function mutateFeedback(context, session, body) {
     default:
       throw new TeamStreamError("Choose a Bulletin Board action.");
   }
-  const message = result.message;
+  const { tutorialCatalog, ...response } = result;
+  const { message } = response;
   if (body.action !== "acknowledge" && message?.moderationStatus === "approved" &&
       (message.tags.length || message.kind === "answer" || message.kind === "reply" || (message.kind === "question" && message.authorRole === "player"))) {
     await scheduleStreamAlerts(context, teamId, id);
   }
   const feedback = (await readTeamStreamFeedback(db, session, [id])).get(id);
-  return authJson({ ok: true, ...result, feedback });
+  if (message?.tutorials?.length) {
+    const readCatalog = streamCatalogReader(context, teamId, scope, tutorialCatalog);
+    [response.message] = await loadMessageTutorials(db, teamId, scope, [message], readCatalog);
+  }
+  return authJson({ ok: true, ...response, feedback });
 }
 
 export async function onRequestPost(context) {
@@ -240,7 +300,7 @@ export async function onRequestPost(context) {
     const { post, catalog, appliedRevision } = edit ? await editTeamStreamPost(context.env, session, scope, input)
       : await publishTeamStreamPost(context.env, session, teamId, scope, input);
     if (input.notifyTeam || (!edit && input.tags.length)) await scheduleStreamAlerts(context, teamId, post.id);
-    const [card] = await loadCards(context, session, scope, [post], catalog);
+    const [card] = await loadCards(context, session, scope, [post], streamCatalogReader(context, teamId, scope, catalog), catalog);
     return edit ? authJson({ ok: true, post: card, appliedRevision }) : authJson({ ok: true, post: card }, { status: 201 });
   } catch (error) {
     return streamError(error);
