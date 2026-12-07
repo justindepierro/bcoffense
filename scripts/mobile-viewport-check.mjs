@@ -231,6 +231,11 @@ function serveStatic(port) {
       }));
       return;
     }
+    if (req.method === "GET" && parsed.pathname === "/api/team-calendar") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ ok: true, month: parsed.searchParams.get("month"), seasonId: null, events: [], nextCursor: null }));
+      return;
+    }
     if (req.method === "GET" && parsed.pathname === "/api/team-stream" &&
         !parsed.searchParams.has("catalog") && !parsed.searchParams.has("post")) {
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });

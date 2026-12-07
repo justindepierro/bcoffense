@@ -41,7 +41,7 @@
 
 .team-calendar-month-nav {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
   align-items: center;
   text-align: center;
 }
@@ -51,7 +51,6 @@
 }
 
 .team-calendar-month-nav .btn {
-  min-width: 44px;
   padding-inline: 0;
   color: var(--color-primary);
   font-size: var(--font-size-xl);
