@@ -56,6 +56,50 @@ Bulletin Board is the dedicated tab for the live team feed. Player Home brings p
 - [ ] Store the tutorial and play references together. Check the current player release before opening playback and show a clear unavailable state if the coach withdraws the play or tutorial.
 - [ ] Verify inline playback and return to the thread on iPhone, iPad, and Chromium, including reconnect and expired playback links.
 
+## Milestones 7–11 — 20 follow-on features
+
+Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar**, and event changes and cancellations. A coach should be able to correct Friday walkthrough’s start time, and a player should be able to save the updated event from the same card on a phone.
+
+### Milestone 7 — Post controls
+
+1. [ ] **Edit published posts.** Let the author update text, links, and play attachments. Keep the post link and conversation together, show an **Edited** label, and warn if someone saved a newer revision while the edit was open. Make sending an alert for a correction an explicit choice.
+2. [ ] **Withdraw and restore posts.** Let authorized staff remove a mistaken post from the feed and restore it from a private list. Give old links a clear unavailable state while the post is withdrawn.
+3. [ ] **Schedule posts.** Let a coach set the publish date and time, see the team time zone, and manage upcoming posts from a private queue. Give the coach a preview of the audience and alert settings before scheduling.
+4. [ ] **Post to a specific audience.** Let staff choose the whole team, staff only, or selected roster groups. Apply the audience to the post, its conversation, attachments, and alerts, including when someone opens a shared link.
+
+### Milestone 8 — Team dates and attendance
+
+5. [ ] **Event cards.** Put practices, games, meetings, and deadlines on the board. Include a time zone, start and end times or a due date, and room for location and instructions. Let a coach link an existing scheduled game or published practice.
+6. [ ] **Add to phone calendar.** Give each event an **Add to calendar** action that starts the save flow using a downloadable `.ics` file. Include a link back to the signed-in event card.
+7. [ ] **RSVP for events.** Let players choose **Going**, **Can’t make it**, or **Unsure**, then change their answer. Give staff a private roster view of responses and who has yet to respond.
+8. [ ] **Update or cancel an event.** Keep the original card and mark the changed details or cancellation prominently. Notify the event audience and offer an updated calendar entry when the event moves.
+
+### Milestone 9 — Player follow-through
+
+9. [ ] **Required acknowledgments.** Let staff ask players to tap **I’ve read this** for a key announcement. Give staff a private list of who confirmed and who still needs a follow-up.
+10. [ ] **Assign a play review.** Turn shared plays or a practice into a review checklist with a due date. Let players mark their review complete and give the coach a private completion summary.
+11. [ ] **Run a team poll.** Add a short multiple-choice poll to a post with a close time. Let the author choose when to show results and let a player update their vote before it closes.
+12. [ ] **Send scheduled reminders.** Let staff set reminders for upcoming events, responses, or review deadlines. Stop reminders when an event is canceled or when the player completes the requested action.
+
+### Milestone 10 — Find and revisit posts
+
+13. [ ] **Search Bulletin Board.** Find authorized posts and replies by text, author, play name, or event title. Open the matching post or reply directly from the results.
+14. [ ] **Filter the feed.** Offer quick views for **Announcements**, **Events**, **Play review**, and **Questions**. Add an **Upcoming** view for future team dates.
+15. [ ] **Save posts privately.** Let players and staff bookmark posts and reopen them from **Saved**. Keep the saved list personal and take unavailable posts out of the results.
+16. [ ] **Copy a post or reply link.** Give each post and reply a shareable link that opens the exact item after sign-in. Apply the existing team, season, and audience permissions each time someone opens it.
+
+### Milestone 11 — Faster posting and fewer unnecessary alerts
+
+17. [ ] **Reusable post templates.** Give coaches starting points for game-day details, film review, and practice reminders. Let them duplicate a past post into a fresh draft with date, audience, and alert controls ready for review.
+18. [ ] **Attach photos and PDFs.** Let staff share items such as a field map or printable schedule. Show an inline preview where practical, with a clearly named download and access limited to the post’s audience.
+19. [ ] **Follow or mute a conversation.** Let people choose which posts send them new reply updates. Give them control from the post and from Updates, and keep direct team notices easy to find.
+20. [ ] **Subscribe to a team calendar.** Offer an opt-in calendar feed for team-wide events. Carry reschedules and cancellations into the feed and let staff revoke the subscription link.
+
+### Calendar behavior to verify
+
+- Treat the Bulletin Board event as the source of truth. Export the current details for a one-time import. For subscriptions, verify how and when each calendar app picks up changes or cancellations.
+- Verify the event flow on real iPhone and Android devices from the browser and the installed app. Check duplicate imports, reschedules, cancellations, and schedule changes around daylight saving time.
+
 ## Feed presentation
 
 - Give each post its own card with an author, time, reactions, and a conversation count. Expand the thread beneath the post’s actions while keeping the feed in place. Show conversation loading and retry inside the card.
