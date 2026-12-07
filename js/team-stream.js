@@ -31,6 +31,7 @@ function _teamStreamState() {
     _teamStream?.presentation?.abort();
     _teamStream?.tagDirectoryRequest?.controller.abort();
     _teamStreamStopTutorialPlayback();
+    _teamEventRsvpReset();
     _teamStream = {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
       reactions: new Map(), threads: new Map(),
@@ -279,6 +280,7 @@ function _teamStreamAcceptSeason(state, seasonId) {
   if (state.seasonVerified && seasonId === state.seasonId) return;
   if (state.seasonId !== undefined && state.seasonId !== seasonId) {
     _teamStreamInvalidateTagDirectory(state);
+    _teamEventRsvpReset();
     state.posts.clear();
     state.writes.clear();
     state.reactions.clear();
@@ -551,7 +553,7 @@ function _teamStreamEventWhen(event) {
   return `${day} · ${start}${end ? ` – ${endDay ? `${endDay} · ` : ""}${end}` : ""} <span>${escapeHtml(_teamStreamEventZone(event))}</span>`;
 }
 
-function _teamStreamEventHtml(post) {
+function _teamStreamEventHtml(post, view) {
   const event = post.event;
   if (!event || !Object.hasOwn(TEAM_STREAM_EVENT_LABELS, event.kind) || !event.title || !event.date) return "";
   const canceled = event.status === "canceled";
@@ -579,6 +581,7 @@ function _teamStreamEventHtml(post) {
       ${canceled ? '<p class="team-stream-event-copy">Remove any copy you saved to your personal calendar.</p>' :
         updated ? '<p class="team-stream-event-copy">If you saved the original date, check your calendar after adding the updated date.</p>' : ""}
     </div>
+    ${_teamEventRsvpHtml(post, view)}
     ${calendarLinks || practice || edit ? `<div class="team-stream-event-actions">${calendarLinks}${practice}${edit}</div>` : ""}
   </section>`;
 }
@@ -611,7 +614,7 @@ function _teamStreamCardHtml(post, view) {
       </div>
       <div class="team-stream-post-labels">${pending}<span class="team-stream-pin-label" data-team-stream-pin-label hidden><span aria-hidden="true">📌</span> Pinned</span></div>
     </header>
-    ${_teamStreamEventHtml(post)}
+    ${_teamStreamEventHtml(post, view)}
     ${post.body ? `<div class="team-stream-card-copy">${_teamStreamBodyHtml(post, bodyLimit)}</div>` : ""}
     ${_teamStreamTutorialsHtml(post)}
     ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
@@ -640,7 +643,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
   for (const post of posts) {
     let card = existing.get(post.id);
     const signature = JSON.stringify([post.authorName, post.createdAt, post.editedAt, post.canEdit,
-      post.body, post.plays, post.mentions, post.tags, post.event, post.tutorials, post.pending, post.status]);
+      post.body, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.pending, post.status]);
     if (!card || card._teamStreamSignature !== signature) {
       const active = card?.firstElementChild.contains(document.activeElement) ? document.activeElement : null;
       const template = document.createElement("template");
@@ -653,11 +656,24 @@ function _teamStreamRenderCards(state, region, posts, view) {
       } else card = update;
       card._teamStreamSignature = signature;
       if (active) {
-        const replacement = active.dataset.teamStreamCalendar
-          ? card.firstElementChild.querySelector(`[data-team-stream-calendar="${active.dataset.teamStreamCalendar}"]`)
-          : Array.from(card.firstElementChild.querySelectorAll("button")).find((button) =>
+        const content = card.firstElementChild;
+        const rsvpControl = ["data-event-rsvp-choice", "data-event-rsvp-retry", "data-event-rsvp-roster"]
+          .find((name) => active.hasAttribute(name));
+        let replacement;
+        if (rsvpControl) {
+          replacement = Array.from(content.querySelectorAll(`[${rsvpControl}]`))
+            .find((button) => !button.hidden && button.getAttribute(rsvpControl) === active.getAttribute(rsvpControl));
+          if (!replacement) {
+            replacement = content.querySelector(".team-stream-event h3");
+            if (replacement) replacement.tabIndex = -1;
+          }
+        } else if (active.dataset.teamStreamCalendar) {
+          replacement = content.querySelector(`[data-team-stream-calendar="${active.dataset.teamStreamCalendar}"]`);
+        } else {
+          replacement = Array.from(content.querySelectorAll("button")).find((button) =>
             button.dataset.action === active.dataset.action && button.dataset.arg === active.dataset.arg &&
             button.dataset.compose === active.dataset.compose);
+        }
         replacement?.focus({ preventScroll: true });
       }
     }
@@ -752,6 +768,7 @@ function _teamStreamRender(state) {
   }
   const body = document.getElementById("teamStreamBody");
   if (!body || !_teamStreamBoardVisible()) {
+    _teamEventRsvpRender(state);
     _teamStreamPruneTutorialPlayback();
     return;
   }
@@ -790,6 +807,7 @@ function _teamStreamRender(state) {
   const { post, inline, moved } = _teamStreamMountSelectedThread(state, threadRegion, list, detail);
   if (anchor?.parentElement === list) scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
   _teamStreamRenderThread(state, threadRegion, post, inline, moved);
+  _teamEventRsvpRender(state);
   _teamStreamPruneTutorialPlayback();
 }
 
@@ -1108,6 +1126,7 @@ window.addEventListener("bc-auth-context-changed", () => {
   _teamStream?.presentation?.abort();
   if (_teamStream) _teamStreamInvalidateTagDirectory(_teamStream);
   _teamStreamStopTutorialPlayback();
+  _teamEventRsvpReset();
   resetTeamCalendar();
   _teamStreamReturn = null;
   _teamStream = null;

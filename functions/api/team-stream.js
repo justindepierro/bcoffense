@@ -1,6 +1,7 @@
 import { authJson, getSessionFromContext } from "../_lib/auth.js";
 import { RequestBodyError, readBoundedJsonObject } from "../_lib/request-body.js";
 import { StreamApiError, StreamConfigError, signedTutorialPlayback } from "../_lib/stream.js";
+import { readPlayerEventRsvpCards } from "../_lib/team-event-rsvp.js";
 import {
   TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, canEditTeamStreamPost, canPublishTeamStream,
   editTeamStreamEvent, editTeamStreamPost, formatTeamStreamPost, isTeamStreamReference, listTeamStreamPosts,
@@ -82,15 +83,17 @@ async function loadCards(context, session, scope, posts, readCatalog, knownCatal
   const { DB: db } = context.env;
   const withReferences = posts.some(teamStreamPostHasReferences);
   const tutorials = posts.flatMap((post) => post.tutorials);
-  const [catalog, feedback, rows] = await Promise.all([
+  const [catalog, feedback, rows, responses] = await Promise.all([
     withReferences ? readCatalog() : EMPTY_CATALOG,
     readTeamStreamFeedback(db, session, posts.map(({ id }) => id)),
     readReadyTeamStreamTutorials(db, teamId, tutorials),
+    readPlayerEventRsvpCards(db, session, posts),
   ]);
   // A text-only page does not need the release bytes or a release-version
   // check, but its posts must still belong to the active season at response.
   if (!withReferences || knownCatalog || tutorials.length) await assertTeamStreamScope(db, teamId, scope, withReferences);
-  return posts.map((post) => ({ ...formatTeamStreamPost(post, catalog, session, rows), feedback: feedback.get(post.id) }));
+  return posts.map((post) => ({ ...formatTeamStreamPost(post, catalog, session, rows), feedback: feedback.get(post.id),
+    ...(responses.has(post.id) ? { rsvp: responses.get(post.id) } : {}) }));
 }
 
 async function loadMessageTutorials(db, teamId, scope, messages, readCatalog) {

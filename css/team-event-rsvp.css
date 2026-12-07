@@ -1,0 +1,118 @@
+.team-event-rsvp {
+  margin-block-start: var(--space-sm);
+  padding-block-start: var(--space-sm);
+  border-block-start: 1px solid var(--color-border-light);
+}
+
+.team-event-rsvp-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.team-event-rsvp .btn,
+.team-event-rsvp-dialog .btn {
+  min-height: 44px;
+}
+
+.team-event-rsvp-choices [aria-pressed="true"] {
+  color: var(--color-white);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.team-event-rsvp-choices [aria-disabled="true"] {
+  cursor: default;
+}
+
+.team-event-rsvp-status {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.team-event-rsvp-overlay.app-layer-active {
+  height: var(--app-visual-viewport-height, 100dvh);
+  overflow: hidden;
+}
+
+.team-event-rsvp-dialog.custom-modal {
+  width: min(100%, 32rem);
+  max-height: var(--app-layer-usable-height, calc(100dvh - 56px));
+}
+
+.team-event-rsvp-dialog-header {
+  justify-content: space-between;
+  gap: var(--space-sm);
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.team-event-rsvp-dialog-header p {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.team-event-rsvp-dialog :is(.custom-modal-body, .team-event-rsvp-dialog-header > div) {
+  min-width: 0;
+}
+
+.team-event-rsvp-dialog .custom-modal-body {
+  padding-block: var(--space-sm);
+  overscroll-behavior: contain;
+}
+
+.team-event-rsvp-roster-list {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.team-event-rsvp-roster-group {
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+}
+
+.team-event-rsvp-roster-group header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-sm);
+}
+
+.team-event-rsvp-roster-group h3 {
+  margin: 0;
+  font-size: var(--font-size-base);
+  color: var(--color-text);
+}
+
+.team-event-rsvp-roster-group ul {
+  margin: var(--space-xs) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-event-rsvp-roster-group li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding-block: var(--space-xs);
+  overflow-wrap: anywhere;
+}
+
+.team-event-rsvp-roster-group li + li {
+  border-block-start: 1px solid var(--color-border-light);
+}
+
+.team-event-rsvp-roster-group li small {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 600px) {
+  .team-event-rsvp-overlay.app-layer-safe-area {
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+}

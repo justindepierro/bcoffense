@@ -66,6 +66,8 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
       "tutorials_json", "tutorial_only",
     ]),
     team_stream_post_edit_receipts: Object.freeze(["team_id", "post_id", "operation_id", "input_digest", "revision", "edited_at"]),
+    team_event_rsvps: Object.freeze(["team_id", "post_id", "player_id", "status", "event_sequence", "revision", "operation_id", "updated_at"]),
+    team_event_rsvp_receipts: Object.freeze(["team_id", "post_id", "player_id", "operation_id", "status", "event_sequence", "revision"]),
     team_stream_pins: Object.freeze(["team_id", "season_id", "post_id", "revision"]),
     team_stream_reactions: Object.freeze(["team_id", "post_id", "actor_key", "reaction"]),
     team_stream_messages: Object.freeze([
@@ -99,6 +101,8 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     trg_notification_outbox_reminder_receipt: "quiz_assignment_delivery_events",
     team_stream_notify_post: "team_stream_posts",
     team_stream_record_post_edit: "team_stream_posts",
+    team_event_rsvp_record_insert: "team_event_rsvps",
+    team_event_rsvp_record_update: "team_event_rsvps",
     team_stream_notify_message: "team_stream_messages",
     team_stream_notify_approved_message: "team_stream_messages",
   }),

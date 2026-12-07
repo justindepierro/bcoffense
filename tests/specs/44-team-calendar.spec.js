@@ -117,6 +117,163 @@ test("Team calendar shows published dates on Home and lets staff add an event on
   }
 });
 
+test("lets players RSVP instantly and gives staff a private roster for the current event date", async ({ page: staff, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
+  test.setTimeout(85_000);
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const playerContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
+    viewport: staff.viewportSize(), serviceWorkers: "block" });
+  const player = await playerContext.newPage();
+  let event = { ...PUBLISHED.event, sequence: 0, status: "scheduled" };
+  let reply = { status: null, revision: 0, eventSequence: 0 };
+  const firstSave = Promise.withResolvers();
+  const saves = [];
+  const rosterReads = [];
+  const receipts = new Map();
+  let loseChangedRsvp = true;
+  const personal = () => ({ status: reply.status, revision: reply.revision,
+    needsConfirmation: Boolean(reply.status && reply.eventSequence !== event.sequence && event.status === "scheduled") });
+
+  async function runAs(page, role) {
+    const isPlayer = role === "player";
+    const identity = { username: role, role, label: `Fixture ${role}`, teamId: "calendar-team", d1UserId: `calendar-${role}` };
+    const card = () => ({ ...PUBLISHED, event, revision: event.sequence, canEdit: !isPlayer, ...(isPlayer ? { rsvp: personal() } : {}) });
+    await page.clock.setFixedTime(new Date("2026-12-08T15:00:00Z"));
+    await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
+    await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => {
+      const month = new URL(route.request().url()).searchParams.get("month");
+      return route.fulfill({ json: { ok: true, month, seasonId: SEASON, events: [{ id: PUBLISHED.id, event }], nextCursor: null } });
+    });
+    await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      const active = { ok: true, seasonId: SEASON, canPublish: !isPlayer, nextCursor: null };
+      return route.fulfill({ json: { ...active, ...(query.has("post") ? { post: card() } : { posts: [card()] }) } });
+    });
+    await page.route(/\/api\/team-event-rsvp(?:\?|$)/, async (route) => {
+      const request = route.request();
+      expect(request.headers()["x-bc-expected-actor"]).toBe(identity.d1UserId);
+      expect(request.headers()["x-bc-expected-team"]).toBe(identity.teamId);
+      const metadata = { ok: true, postId: PUBLISHED.id, seasonId: SEASON, eventSequence: event.sequence, eventStatus: event.status };
+      if (request.method() === "POST") {
+        expect(isPlayer).toBe(true);
+        const update = request.postDataJSON();
+        saves.push(update);
+        await firstSave.promise;
+        const receipt = receipts.get(update.operationId);
+        if (receipt) {
+          expect(update).toEqual(receipt.update);
+          return route.fulfill({ json: { ...metadata, rsvp: personal(), appliedRevision: receipt.revision } });
+        }
+        expect(update).toMatchObject({ postId: PUBLISHED.id, eventSequence: event.sequence, expectedRevision: reply.revision,
+          expectedActor: identity.d1UserId, expectedTeamId: identity.teamId, seasonId: SEASON });
+        expect(update.operationId).toMatch(/^[a-f0-9-]{36}$/);
+        reply = { status: update.status, revision: reply.revision + 1, eventSequence: event.sequence };
+        receipts.set(update.operationId, { update, revision: reply.revision });
+        if (update.status === "unsure" && loseChangedRsvp) {
+          loseChangedRsvp = false;
+          return route.fulfill({ status: 503, json: { ok: false, error: "Fixture lost the reply after saving." } });
+        }
+        return route.fulfill({ json: { ...metadata, rsvp: personal(), appliedRevision: reply.revision } });
+      }
+      expect(new URL(request.url()).searchParams.get("post")).toBe(PUBLISHED.id);
+      if (isPlayer) return route.fulfill({ json: { ...metadata, rsvp: personal() } });
+      rosterReads.push(event.sequence);
+      return route.fulfill({ json: { ...metadata, players: [
+        { id: "calendar-player", label: "Riley Smith", status: reply.status, needsConfirmation: personal().needsConfirmation },
+        { id: "new-player", label: "Jordan Lane", status: null, needsConfirmation: false },
+      ] } });
+    });
+    await login(page, { role });
+    await dismissFirstUse(page);
+    await goToTab(page, "dashboard");
+  }
+
+  const calendar = (page) => page.getByRole("region", { name: "Team calendar", exact: true });
+  const card = (page) => page.locator("#bulletinboard").getByRole("region", { name: "Team post", exact: true })
+    .locator(`[data-team-stream-post="${PUBLISHED.id}"]`);
+  const rsvp = () => card(player).getByRole("group", { name: "RSVP", exact: true });
+  const choice = (name) => rsvp().getByRole("button", { name, exact: true });
+  const viewRoster = (page) => card(page).getByRole("button", { name: "View RSVPs", exact: true });
+  const roster = staff.getByRole("dialog", { name: "Event RSVPs", exact: true });
+  const rosterGroup = (name) => roster.locator(".team-event-rsvp-roster-group")
+    .filter({ has: staff.getByRole("heading", { name, exact: true }) });
+  async function openEvent(page) {
+    await calendar(page).getByRole("button", { name: `Open ${PUBLISHED.event.title} on Bulletin Board`, exact: true }).click();
+    await expect(card(page).getByRole("heading", { name: PUBLISHED.event.title, exact: true })).toBeVisible();
+  }
+  async function refreshEvent(page) {
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await goToTab(page, "dashboard");
+    await openEvent(page);
+  }
+
+  try {
+    await runAs(player, "player");
+    await openEvent(player);
+    await expect(viewRoster(player)).toHaveCount(0);
+    await expect(choice("Going")).toHaveAttribute("aria-pressed", "false");
+    await expect(choice("Can’t make it")).toBeVisible();
+    try {
+      await choice("Going").click();
+      await expect.poll(() => saves.length).toBe(1);
+      await expect(choice("Going")).toHaveAttribute("aria-pressed", "true");
+      expect(reply.status).toBeNull();
+    } finally {
+      firstSave.resolve();
+    }
+    await choice("Unsure").click();
+    const retry = card(player).getByRole("button", { name: "Retry RSVP", exact: true });
+    await expect(retry).toBeVisible();
+    await expect(choice("Unsure")).toHaveAttribute("aria-pressed", "true");
+    await retry.click();
+    await expect(retry).toBeHidden();
+    await expect(choice("Unsure")).toHaveAttribute("aria-disabled", "false");
+    expect(saves[2]).toEqual(saves[1]);
+    await expect(choice("Going")).toHaveAttribute("aria-pressed", "false");
+    await expect(card(player).getByRole("link", { name: "Add to calendar", exact: true })).toBeVisible();
+
+    await runAs(staff, "coach");
+    await openEvent(staff);
+    await viewRoster(staff).click();
+    await expect(rosterGroup("Unsure").getByText("Riley Smith", { exact: true })).toBeVisible();
+    await expect(rosterGroup("No response").getByText("Jordan Lane", { exact: true })).toBeVisible();
+    expect(rosterReads).toEqual([0]);
+    await roster.getByRole("button", { name: /Close/ }).click();
+
+    event = { ...event, date: "2026-12-15", sequence: 1, changedAt: PUBLISHED.createdAt + 60 };
+    await refreshEvent(player);
+    await expect(card(player).getByText("Event updated", { exact: true })).toBeVisible();
+    await expect(card(player).getByText("The event changed. Confirm your RSVP again.", { exact: true })).toBeVisible();
+    await refreshEvent(staff);
+    await viewRoster(staff).click();
+    await expect(rosterGroup("Confirm again").getByText("Riley Smith", { exact: true })).toBeVisible();
+    await roster.getByRole("button", { name: /Close/ }).click();
+    await choice("Unsure").click();
+    await expect.poll(() => reply.revision).toBe(3);
+    expect(saves.map(({ status, eventSequence, expectedRevision }) => [status, eventSequence, expectedRevision]))
+      .toEqual([["going", 0, 0], ["unsure", 0, 1], ["unsure", 0, 1], ["unsure", 1, 2]]);
+    await expect(choice("Unsure")).toHaveAttribute("aria-pressed", "true");
+    await expect(choice("Unsure")).toHaveAttribute("aria-disabled", "false");
+    await expect(card(player).getByText("The event changed. Confirm your RSVP again.", { exact: true })).toHaveCount(0);
+
+    event = { ...event, status: "canceled", sequence: 2, changedAt: PUBLISHED.createdAt + 120 };
+    await refreshEvent(player);
+    await expect(card(player).getByText("Event canceled", { exact: true })).toBeVisible();
+    await expect(card(player).getByText(PUBLISHED.body, { exact: true })).toBeVisible();
+    await expect(choice("Going")).toHaveCount(0);
+    await expect(viewRoster(player)).toHaveCount(0);
+    await refreshEvent(staff);
+    await viewRoster(staff).click();
+    await expect(roster.getByText("Event canceled. RSVPs are closed.", { exact: true })).toBeVisible();
+    await expect(rosterGroup("Unsure").getByText("Riley Smith", { exact: true })).toBeVisible();
+    expect(saves).toHaveLength(4);
+    await assertNoHorizontalOverflow(player);
+  } finally {
+    firstSave.resolve();
+    await playerContext.close();
+  }
+});
+
 test("moves a published event between months and cancels it on the original Bulletin Board post", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
   test.setTimeout(90_000);
