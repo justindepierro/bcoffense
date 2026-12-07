@@ -518,6 +518,63 @@ function _teamStreamPlayTile(post, play) {
     : `<div ${attrs}>${contents}</div>`;
 }
 
+const TEAM_STREAM_EVENT_LABELS = { practice: "Practice", game: "Game", meeting: "Meeting", deadline: "Deadline" };
+
+function _teamStreamEventTime(date, time) {
+  const value = time ? `${date}T${time}` : date;
+  const wallTime = new Date(`${date}T${time || "00:00"}:00Z`);
+  if (!Number.isFinite(wallTime.getTime())) return "";
+  const format = time ? { hour: "numeric", minute: "2-digit" }
+    : { weekday: "short", month: "short", day: "numeric", year: "numeric" };
+  return `<time datetime="${escapeAttr(value)}">${escapeHtml(wallTime.toLocaleString(undefined, {
+    ...format, timeZone: "UTC",
+  }))}</time>`;
+}
+
+function _teamStreamEventZone(event) {
+  if (!event.timeZone) return "";
+  try {
+    const formatter = new Intl.DateTimeFormat(undefined, { timeZone: event.timeZone, timeZoneName: "longGeneric" });
+    const name = formatter.formatToParts(new Date(`${event.date}T12:00:00Z`)).find((part) => part.type === "timeZoneName");
+    if (name) return name.value;
+  } catch (_) { /* Older browsers can show the saved time-zone identifier. */ }
+  return event.timeZone.replaceAll("_", " ");
+}
+
+function _teamStreamEventWhen(event) {
+  const day = _teamStreamEventTime(event.date);
+  const endDay = event.endDate && event.endDate !== event.date ? _teamStreamEventTime(event.endDate) : "";
+  if (!event.startTime) return `${day}${endDay ? ` – ${endDay}` : ""}${event.kind === "deadline" ? "" : " · All day"}`;
+  const start = _teamStreamEventTime(event.date, event.startTime);
+  const end = event.endTime ? _teamStreamEventTime(event.endDate || event.date, event.endTime) : "";
+  return `${day} · ${start}${end ? ` – ${endDay ? `${endDay} · ` : ""}${end}` : ""} <span>${escapeHtml(_teamStreamEventZone(event))}</span>`;
+}
+
+function _teamStreamEventHtml(post) {
+  const event = post.event;
+  if (!event || !Object.hasOwn(TEAM_STREAM_EVENT_LABELS, event.kind) || !event.title || !event.date) return "";
+  const calendar = `/api/team-stream?${new URLSearchParams({ post: post.id, calendar: "1" })}`;
+  const practice = event.practiceId && !post.pending
+    ? event.practiceAvailable === false
+      ? '<span class="team-stream-event-unavailable">Published practice unavailable</span>'
+      : `<button type="button" class="btn btn-ghost" ${_teamStreamStudyAttrs(post.id, { practice: event.practiceId })}>Open published practice</button>`
+    : "";
+  return `<section class="team-stream-event" data-team-stream-event="${event.kind}">
+    <div class="team-stream-event-details">
+      <p class="team-stream-event-type">${TEAM_STREAM_EVENT_LABELS[event.kind]}</p>
+      <h3>${escapeHtml(event.title)}</h3>
+      <p class="team-stream-event-when">${_teamStreamEventWhen(event)}</p>
+      ${event.location ? `<p>${escapeHtml(event.location)}</p>` : ""}
+    </div>
+    ${post.pending ? "" : `<div class="team-stream-event-actions">
+      <a class="btn btn-primary" data-team-stream-calendar="ical" href="${escapeAttr(calendar)}" target="_blank" rel="noopener noreferrer">Add to calendar</a>
+      <a class="btn btn-ghost" data-team-stream-calendar="google" href="${escapeAttr(`${calendar}&provider=google`)}"
+        target="_blank" rel="noopener noreferrer" aria-label="Add to Google Calendar">Google Calendar</a>
+      ${practice}
+    </div>`}
+  </section>`;
+}
+
 function _teamStreamCardHtml(post, view) {
   const plays = Array.isArray(post.plays) ? post.plays : [];
   const available = plays.filter((play) => play.available !== false).length;
@@ -546,6 +603,7 @@ function _teamStreamCardHtml(post, view) {
       </div>
       <div class="team-stream-post-labels">${pending}<span class="team-stream-pin-label" data-team-stream-pin-label hidden><span aria-hidden="true">📌</span> Pinned</span></div>
     </header>
+    ${_teamStreamEventHtml(post)}
     ${post.body ? `<div class="team-stream-card-copy">${_teamStreamBodyHtml(post, bodyLimit)}</div>` : ""}
     ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
     ${plays.length > limit ? `<p class="team-stream-more-plays">+ ${plays.length - limit} ${plays.length - limit === 1 ? "play" : "plays"}</p>` : ""}
@@ -573,7 +631,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
   for (const post of posts) {
     let card = existing.get(post.id);
     const signature = JSON.stringify([post.authorName, post.createdAt, post.editedAt, post.canEdit,
-      post.body, post.plays, post.mentions, post.tags, post.pending, post.status]);
+      post.body, post.plays, post.mentions, post.tags, post.event, post.pending, post.status]);
     if (!card || card._teamStreamSignature !== signature) {
       const active = card?.firstElementChild.contains(document.activeElement) ? document.activeElement : null;
       const template = document.createElement("template");
@@ -586,9 +644,11 @@ function _teamStreamRenderCards(state, region, posts, view) {
       } else card = update;
       card._teamStreamSignature = signature;
       if (active) {
-        const replacement = Array.from(card.firstElementChild.querySelectorAll("button")).find((button) =>
-          button.dataset.action === active.dataset.action && button.dataset.arg === active.dataset.arg &&
-          button.dataset.compose === active.dataset.compose);
+        const replacement = active.dataset.teamStreamCalendar
+          ? card.firstElementChild.querySelector(`[data-team-stream-calendar="${active.dataset.teamStreamCalendar}"]`)
+          : Array.from(card.firstElementChild.querySelectorAll("button")).find((button) =>
+            button.dataset.action === active.dataset.action && button.dataset.arg === active.dataset.arg &&
+            button.dataset.compose === active.dataset.compose);
         replacement?.focus({ preventScroll: true });
       }
     }

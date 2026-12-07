@@ -10,6 +10,7 @@ import {
   acknowledgeTeamStreamQuestion, canTagTeamStreamThread, createTeamStreamMessage, moderateTeamStreamMessage, readTeamStreamFeedback, readTeamStreamThread,
   setTeamStreamReaction, validateTeamStreamFeedbackScope,
 } from "../_lib/team-stream-feedback.js";
+import { teamStreamCalendarResponse } from "../_lib/team-stream-events.js";
 import { publishTeamStreamNotificationEvents } from "../_lib/team-stream-notification-events.js";
 import { readTeamStreamTagDirectory, searchTeamStreamTags } from "../_lib/team-stream-tags.js";
 
@@ -122,6 +123,12 @@ export async function onRequestGet(context) {
       const postId = id.toLowerCase();
       const post = await readTeamStreamPost(db, teamId, seasonId, postId);
       if (!post) return streamPostUnavailable();
+      if (params.get("calendar") === "1") {
+        if (!post.event) return streamPostUnavailable();
+        const calendar = await teamStreamCalendarResponse(post, context.request, params.get("provider"));
+        await assertTeamStreamScope(db, teamId, scope, false);
+        return calendar;
+      }
       if (params.get("edit") === "1") {
         if (!canEditTeamStreamPost(session, post)) {
           throw new TeamStreamError("Only the author can edit this Bulletin Board post.", 403, "stream_edit_denied");
@@ -154,7 +161,9 @@ export async function onRequestGet(context) {
       return presentation ? authJson({ ok: true, ...presentation }) : streamPostUnavailable();
     }
 
-    if (params.has("presentation") || params.has("thread") || params.has("message") || params.has("edit")) return streamPostUnavailable();
+    if (params.has("presentation") || params.has("thread") || params.has("message") || params.has("edit") || params.has("calendar")) {
+      return streamPostUnavailable();
+    }
     const [result, pin] = await Promise.all([
       listTeamStreamPosts(db, teamId, seasonId, parseCursor(params.get("before"))),
       readTeamStreamPin(db, teamId, seasonId),

@@ -684,6 +684,147 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
   }
 });
 
+test("publishes a practice event and opens its calendar and presentation from the player feed", async ({ page: coach, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(75_000);
+  const ordinary = { id: "18067d12-bad4-4af1-9eaa-c4d19d1f0f26", authorName: "Fixture coach", createdAt: 1796563180,
+    body: "This is a regular team post.", plays: [], mentions: [] };
+  const event = { kind: "practice", title: "Friday film and walkthrough", date: PRACTICE.date, startTime: "15:30",
+    endDate: PRACTICE.date, endTime: "17:00", timeZone: "America/New_York", location: "Field 2, north gate", practiceId: PRACTICE.id };
+  const note = "Bring your playbook and wristband.";
+  const published = Promise.withResolvers();
+  const writes = [];
+  const calendarRequests = [];
+  const presentationRequests = [];
+  let post;
+
+  async function install(page, role) {
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true, user: { username: role, role, label: `Fixture ${role}`, teamId: "team-e2e", d1UserId: SESSION_USER[role] },
+    } }));
+    await page.context().route(/\/api\/team-stream(?:\?|$)/, async (route) => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      if (request.method() === "POST") {
+        const body = request.postDataJSON();
+        writes.push({ role, body });
+        await published.promise;
+        post = { id: body.id, authorName: "Fixture coach", createdAt: 1796563200, body: body.body, plays: [], mentions: [],
+          event: { ...body.event, practiceAvailable: true } };
+        return route.fulfill({ status: 201, json: { ok: true, post } });
+      }
+      if (params.get("calendar") === "1") {
+        calendarRequests.push({ role, post: params.get("post") });
+        return route.fulfill({ contentType: "text/calendar; charset=utf-8", headers: {
+          "Content-Disposition": 'attachment; filename="friday-walkthrough.ics"',
+        }, body: "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n" });
+      }
+      if (params.get("catalog") === "1") {
+        return route.fulfill({ json: { ok: true, seasonId: SEASON, releaseRevision: "a".repeat(64), plays: [], practices: [PRACTICE] } });
+      }
+      if (params.get("presentation") === "1") {
+        presentationRequests.push({ role, post: params.get("post"), practice: params.get("practice") });
+        return route.fulfill({ json: { ok: true, title: PRACTICE.label, plays: RELEASED_PLAYS.slice(0, 2), startIndex: 0 } });
+      }
+      const canPublish = role === "coach";
+      if (params.get("post")) {
+        const selected = [post, ordinary].find((item) => item?.id === params.get("post"));
+        const thread = params.get("thread") ? { messages: [], nextCursor: null, canAsk: true, canComment: true } : undefined;
+        return route.fulfill({ json: { ok: true, seasonId: SEASON, canPublish, post: selected, thread } });
+      }
+      return route.fulfill({ json: { ok: true, seasonId: SEASON, canPublish, posts: [post, ordinary].filter(Boolean), nextCursor: null } });
+    });
+  }
+
+  const board = (page) => page.locator("#bulletinboard");
+  const feed = (page) => board(page).getByRole("region", { name: "Team posts", exact: true });
+  const button = (root, name) => root.getByRole("button", { name, exact: typeof name === "string" });
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const playerContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
+    viewport: coach.viewportSize(), serviceWorkers: "block", acceptDownloads: true });
+  const player = await playerContext.newPage();
+  coach.setDefaultTimeout(10_000);
+  player.setDefaultTimeout(10_000);
+
+  try {
+    await install(coach, "coach");
+    await install(player, "player");
+    await login(coach, { role: "coach" });
+    await dismissFirstUse(coach);
+    await goToTab(coach, "bulletinboard");
+    await button(board(coach), "New team post").click();
+    const composer = coach.getByRole("dialog", { name: "New team post", exact: true });
+    await composer.getByRole("textbox", { name: "Message" }).fill(note);
+    await button(composer, "Add event").click();
+    const publish = composer.locator("#teamStreamComposerPublish");
+    await expect(publish).toBeDisabled();
+    await composer.getByRole("combobox", { name: "Event type", exact: true }).selectOption(event.kind);
+    await composer.getByRole("combobox", { name: "Published practice", exact: true }).selectOption(PRACTICE.id);
+    await composer.getByLabel("Event title", { exact: true }).fill(event.title);
+    await composer.getByLabel("Event date", { exact: true }).fill(event.date);
+    await composer.getByLabel("Start time", { exact: true }).fill(event.startTime);
+    await composer.getByLabel(/^End date/).fill(event.endDate);
+    await composer.getByLabel("End time", { exact: true }).fill(event.endTime);
+    await composer.getByLabel(/^Time zone\b/).fill(event.timeZone);
+    await composer.getByLabel(/^Location/).fill(event.location);
+    try {
+      await publish.click();
+      await expect.poll(() => writes.length).toBe(1);
+      expect(writes[0]).toMatchObject({ role: "coach", body: { body: note,
+        event: { ...event, endDate: "" }, releaseRevision: "a".repeat(64), notifyTeam: false } });
+      const pending = feed(coach).locator(`[data-team-stream-post="${writes[0].body.id}"][data-team-stream-pending="true"]`);
+      await expect(pending.getByRole("heading", { name: event.title, exact: true })).toBeVisible();
+      await expect(pending.getByRole("link", { name: "Add to calendar", exact: true })).toHaveCount(0);
+    } finally {
+      published.resolve();
+    }
+    await expect(composer).toBeHidden();
+    await expect(feed(coach).locator(`[data-team-stream-post="${writes[0].body.id}"]`)).not.toHaveAttribute("data-team-stream-pending", "true");
+
+    await login(player, { role: "player" });
+    await dismissFirstUse(player);
+    await goToTab(player, "bulletinboard");
+    await expect(button(board(player), "New team post")).toHaveCount(0);
+    const card = feed(player).locator(`[data-team-stream-post="${post.id}"]`);
+    const eventCard = card.locator("[data-team-stream-event]");
+    await expect(eventCard.getByRole("heading", { name: event.title, exact: true })).toBeVisible();
+    await expect(eventCard.locator("time").first()).toHaveAttribute("datetime", event.date);
+    await expect(eventCard.getByText(event.location, { exact: true })).toBeVisible();
+    await expect(card.getByText(note, { exact: true })).toBeVisible();
+    const ordinaryCard = feed(player).locator(`[data-team-stream-post="${ordinary.id}"]`);
+    await expect(ordinaryCard).toContainText(ordinary.body);
+    await expect(ordinaryCard.getByRole("link", { name: /calendar/i })).toHaveCount(0);
+
+    const add = eventCard.getByRole("link", { name: "Add to calendar", exact: true });
+    await expect(eventCard.getByRole("link", { name: "Add to Google Calendar", exact: true }))
+      .toHaveAttribute("href", `/api/team-stream?post=${post.id}&calendar=1&provider=google`);
+    // Playwright's WebKit does not surface this cross-tab handoff as a download on the opener.
+    const savedFile = testInfo.project.use.browserName === "webkit" ? null : player.waitForEvent("download");
+    const [download] = await Promise.all([savedFile, add.click()]);
+    if (download) expect(download.suggestedFilename()).toBe("friday-walkthrough.ics");
+    await expect.poll(() => calendarRequests).toEqual([{ role: "player", post: post.id }]);
+    await expect(eventCard).toBeVisible();
+
+    await button(eventCard, "Open published practice").click();
+    const presenter = player.locator("#playPresentationOverlay");
+    await expect(presenter.locator("#playPresentationTitle")).toContainText("Buck Sweep");
+    await presenter.locator("#playPresentationClose").click();
+    expect(presentationRequests).toEqual([{ role: "player", post: post.id, practice: PRACTICE.id }]);
+    await expect(eventCard).toBeVisible();
+    await expect(ordinaryCard).toBeVisible();
+    await assertNoHorizontalOverflow(player);
+
+    await player.goto(`/?${new URLSearchParams({ push: `bulletin:${post.id}` })}`, { waitUntil: "domcontentloaded" });
+    const linked = board(player).getByRole("region", { name: "Team post", exact: true });
+    await expect(linked.getByRole("heading", { name: event.title, exact: true })).toBeVisible();
+    await expect(linked.getByRole("link", { name: "Add to calendar", exact: true })).toBeVisible();
+    await expect(linked.getByText(note, { exact: true })).toBeVisible();
+  } finally {
+    published.resolve();
+    await playerContext.close();
+  }
+});
+
 test("opens a slow thread in place and keeps both feed cards mounted", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   const comment = { id: "1402897d-3299-4579-9481-5d98489cf65a", kind: "comment", body: "Got it. Ready for tomorrow.",

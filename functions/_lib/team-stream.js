@@ -1,6 +1,7 @@
 import { readCanonicalPlayerReleaseWithPointer } from "./player-release.js";
 import { hasCoachPermission, isManagedCoachSession } from "./staff-access.js";
 import { TeamStreamError } from "./team-stream-errors.js";
+import { normalizeTeamStreamEvent } from "./team-stream-events.js";
 import { normalizeTeamStreamTags, teamStreamTagsChanged, validateTeamStreamTags } from "./team-stream-tags.js";
 import { sha256Hex } from "./workspace-revisions.js";
 
@@ -108,16 +109,24 @@ export function normalizeTeamStreamPost(input, { edit = false } = {}) {
     throw new TeamStreamError("Choose whether to notify the team.");
   }
 
-  const body = input.body;
+  const event = edit && input.event === undefined ? undefined : normalizeTeamStreamEvent(input.event);
+  const practiceId = event?.details.practiceId;
+  if (practiceId !== undefined && !isTeamStreamReference(practiceId)) {
+    throw new TeamStreamError("Choose a valid published practice.", 422, "stream_invalid_reference");
+  }
+  let body = input.body === undefined && (event || edit) ? "" : input.body;
   if (typeof body !== "string" || body.length > 2000 || /[\u0000\uD800-\uDFFF]/u.test(body)) {
     throw new TeamStreamError("Enter up to 2,000 valid characters.");
   }
+  if (event && !body.trim()) body = "";
   const requestedPlays = input.playIds ?? [];
   if (!Array.isArray(requestedPlays) || requestedPlays.length > MAX_ATTACHMENTS || !requestedPlays.every(isTeamStreamReference)) {
     throw new TeamStreamError("Attach up to eight released plays.");
   }
   const playIds = [...new Set(requestedPlays)];
-  if (!body.trim() && !playIds.length) throw new TeamStreamError("Enter a post or attach a released play.");
+  if (!edit && !body.trim() && !playIds.length && !event) {
+    throw new TeamStreamError("Enter a post, attach a released play, or add an event.");
+  }
 
   const requestedMentions = input.mentions ?? [];
   if (!Array.isArray(requestedMentions) || requestedMentions.length > MAX_MENTIONS) {
@@ -134,12 +143,12 @@ export function normalizeTeamStreamPost(input, { edit = false } = {}) {
     return { kind: mention.kind, id: mention.id, start: mention.start, end: mention.end };
   });
 
-  const hasReferences = playIds.length > 0 || mentions.length > 0;
+  const hasReferences = Boolean(playIds.length || mentions.length || practiceId);
   const releaseRevision = input.releaseRevision ?? null;
   if (releaseRevision !== null && (typeof releaseRevision !== "string" || !RELEASE_REVISION.test(releaseRevision))) {
     throw new TeamStreamError("A valid player release is required.");
   }
-  const post = { id: input.id.toLowerCase(), seasonId: input.seasonId, releaseRevision, body, playIds, mentions, hasReferences,
+  const post = { id: input.id.toLowerCase(), seasonId: input.seasonId, releaseRevision, body, playIds, mentions, event, hasReferences,
     notifyTeam: Boolean(input.notifyTeam), ...normalizeTeamStreamTags(input, body, mentions, { allowMissingRevision: edit }) };
   if (!edit) return post;
   if (typeof input.editId !== "string" || !TEAM_STREAM_POST_ID.test(input.editId) ||
@@ -239,22 +248,37 @@ function mentionTarget(catalog, mention) {
 
 function validateReferences(input, catalog) {
   const unknownPlay = input.playIds.some((id) => !catalog.plays.has(id));
+  const practiceId = input.event?.details.practiceId;
+  const unknownPractice = practiceId && !catalog.practices.has(practiceId);
   const unknownMention = input.mentions.some((mention) => {
     const target = mentionTarget(catalog, mention);
     return !target || input.body.slice(mention.start, mention.end) !== `@${target.label}`;
   });
-  if (unknownPlay || unknownMention) {
+  if (unknownPlay || unknownMention || unknownPractice) {
     throw new TeamStreamError("A play or practice has changed. Select it from the current player release.", 422, "stream_invalid_reference");
   }
 }
 
 function decodePost(row) {
-  return { ...row, playIds: JSON.parse(row.play_ids_json), mentions: JSON.parse(row.mentions_json) };
+  const event = row.event_json ? JSON.parse(row.event_json) : null;
+  return { ...row, body: event?.headlineOnly ? "" : row.body, event,
+    playIds: JSON.parse(row.play_ids_json), mentions: JSON.parse(row.mentions_json) };
 }
 
-function canonicalPostContent({ body, playIds, mentions, tags }) {
+function sameEvent(first, second) {
+  return JSON.stringify(first?.details ?? null) === JSON.stringify(second?.details ?? null);
+}
+
+function eventPostStorage({ body, event }) {
+  // Preserve the original table constraint that every post has a headline or play.
+  // Event-only posts use their title in storage and expose an empty body to readers.
+  const headlineOnly = Boolean(event && !body.trim());
+  return { storedBody: headlineOnly ? event.details.title : body, eventJson: event ? JSON.stringify({ ...event, headlineOnly }) : null };
+}
+
+function canonicalPostContent({ body, playIds, mentions, tags, event }) {
   const bind = ({ kind, id, start, end }) => [kind, id, start, end];
-  return [body, playIds, mentions.map(bind), tags.map(bind)];
+  return [body, playIds, mentions.map(bind), tags.map(bind), ...(event ? [event.details] : [])];
 }
 
 export async function readTeamStreamPost(db, teamId, seasonId, id) {
@@ -316,12 +340,14 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
   const authorKey = teamStreamAuthorKey(session);
   const plays = JSON.stringify(input.playIds);
   const mentions = JSON.stringify(input.mentions);
+  const { storedBody, eventJson } = eventPostStorage(input);
   const verifyReplay = async (post) => {
     if (post?.author_key === authorKey && post.publish_digest) {
       const digest = await sha256Hex(JSON.stringify([canonicalPostContent(input), input.notifyTeam]));
       if (post.publish_digest === digest) return { post, catalog: null };
     } else if (post?.author_key === authorKey && post.body === input.body && post.play_ids_json === plays &&
-        post.mentions_json === mentions && Boolean(post.notify_team) === input.notifyTeam && teamStreamTagsMatch(post.tags_json, input.tags)) {
+        post.mentions_json === mentions && sameEvent(post.event, input.event) &&
+        Boolean(post.notify_team) === input.notifyTeam && teamStreamTagsMatch(post.tags_json, input.tags)) {
       return { post, catalog: null };
     }
     throw new TeamStreamError("This post ID is unavailable. Start a new post to send different content.", 409, "stream_id_conflict");
@@ -346,16 +372,16 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
   const seasonId = scope.seasonId;
   const result = await env.DB.prepare(`INSERT INTO team_stream_posts
     (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, notify_team,
-      tags_json, tag_recipients_json)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      tags_json, tag_recipients_json, event_json)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE ? IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
       AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
       AND ${CURRENT_PUBLISHER_SQL}
       AND ${TEAM_STREAM_TAG_FENCE}
     ON CONFLICT(team_id, id) DO NOTHING
     RETURNING *`)
-    .bind(teamId, seasonId, input.id, authorKey, authorName, input.body, plays, mentions, now, Number(input.notifyTeam),
-      JSON.stringify(selection.tags), JSON.stringify(selection.recipients.map(({ id }) => id)), seasonId, teamId,
+    .bind(teamId, seasonId, input.id, authorKey, authorName, storedBody, plays, mentions, now, Number(input.notifyTeam),
+      JSON.stringify(selection.tags), JSON.stringify(selection.recipients.map(({ id }) => id)), eventJson, seasonId, teamId,
       Number(input.hasReferences), scope.releaseRevision, teamId, staffUserId, staffUserId, teamId, session.role,
       ...teamStreamTagFenceBinds(teamId, selection)).first();
   if (result) return { post: decodePost(result), catalog };
@@ -400,6 +426,13 @@ export async function editTeamStreamPost(env, session, scope, input) {
   if (!canEditTeamStreamPost(session, original)) {
     throw new TeamStreamError("Only the author can edit this Bulletin Board post.", 403, "stream_edit_denied");
   }
+  if (input.event !== undefined && !sameEvent(original.event, input.event)) {
+    throw new TeamStreamError("Event details cannot be changed in a post edit.", 422, "stream_event_locked");
+  }
+  input = { ...input, event: original.event, body: original.event && !input.body.trim() ? "" : input.body };
+  if (!input.body.trim() && !input.playIds.length && !input.event) {
+    throw new TeamStreamError("Enter a post or attach a released play.");
+  }
 
   const inputContent = canonicalPostContent(input);
   const inputDigest = await sha256Hex(JSON.stringify([input.expectedRevision, inputContent, input.notifyTeam]));
@@ -429,7 +462,7 @@ export async function editTeamStreamPost(env, session, scope, input) {
   if (validateRelease) {
     if (!scope.releaseRevision || scope.releaseRevision !== input.releaseRevision) throw releaseAdvanced();
     catalog = await readReleasedTeamStreamCatalog(env, teamId, scope);
-    validateReferences({ ...input, playIds: newPlays, mentions: newMentions }, catalog);
+    validateReferences({ ...input, playIds: newPlays, mentions: newMentions, event: null }, catalog);
   }
   if (newTags.length && !input.tagsRevision) throw teamStreamTagsChanged();
   const selection = await validateTeamStreamTags(env, teamId, scope, { ...input, tags: newTags });
@@ -441,8 +474,9 @@ export async function editTeamStreamPost(env, session, scope, input) {
   // The post, retry receipt and optional correction marker change together.
   // Keep the publish-time audience snapshot on previously queued alerts.
   const staffUserId = session.d1UserId || null;
+  const { storedBody, eventJson } = eventPostStorage(input);
   const changed = await db.prepare(`UPDATE team_stream_posts
-    SET body = ?, play_ids_json = ?, mentions_json = ?, tags_json = ?, edited_at = ?,
+    SET body = ?, play_ids_json = ?, mentions_json = ?, tags_json = ?, event_json = ?, edited_at = ?,
         revision = revision + 1, edit_operation_id = ?, edit_digest = ?, edit_notify_team = ?, publish_digest = ?
     WHERE team_id = ? AND season_id IS ? AND id = ? AND author_key = ? AND revision = ?
       AND season_id IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
@@ -450,7 +484,7 @@ export async function editTeamStreamPost(env, session, scope, input) {
       AND ${CURRENT_PUBLISHER_SQL}
       AND ${TEAM_STREAM_TAG_FENCE}
     RETURNING *`)
-    .bind(input.body, JSON.stringify(input.playIds), JSON.stringify(input.mentions), JSON.stringify(tags), Math.floor(Date.now() / 1000),
+    .bind(storedBody, JSON.stringify(input.playIds), JSON.stringify(input.mentions), JSON.stringify(tags), eventJson, Math.floor(Date.now() / 1000),
       input.editId, inputDigest, Number(notifyTeam), publishDigest, teamId, scope.seasonId, input.id, original.author_key,
       input.expectedRevision, teamId, Number(validateRelease), scope.releaseRevision, teamId, staffUserId, staffUserId, teamId, session.role,
       ...teamStreamTagFenceBinds(teamId, selection)).first();
@@ -468,10 +502,11 @@ export async function editTeamStreamPost(env, session, scope, input) {
 }
 
 export function teamStreamPostHasReferences(post) {
-  return Boolean(post.playIds.length || post.mentions.length);
+  return Boolean(post.playIds.length || post.mentions.length || post.event?.details.practiceId);
 }
 
 export function formatTeamStreamPost(post, catalog, session) {
+  const event = post.event?.details;
   return {
     id: post.id,
     authorName: post.author_name,
@@ -480,6 +515,7 @@ export function formatTeamStreamPost(post, catalog, session) {
     revision: post.revision ?? 0,
     editedAt: post.edited_at ?? null,
     canEdit: canEditTeamStreamPost(session, post),
+    ...(event ? { event: { ...event, ...(event.practiceId ? { practiceAvailable: catalog.practices.has(event.practiceId) } : {}) } } : {}),
     tags: publicTeamStreamTags(post.tags_json),
     plays: post.playIds.map((id) => {
       const play = catalog.plays.get(id);
@@ -494,7 +530,8 @@ export function formatTeamStreamPost(post, catalog, session) {
 
 export function teamStreamPresentation(post, catalog, playId, practiceId) {
   if (practiceId) {
-    if (!post.mentions.some((mention) => mention.kind === "practice" && mention.id === practiceId)) return null;
+    const attached = post.event?.details.practiceId === practiceId || post.mentions.some((mention) => mention.kind === "practice" && mention.id === practiceId);
+    if (!attached) return null;
     const practice = catalog.practices.get(practiceId);
     return practice ? { title: practice.label, plays: practice.plays, startIndex: 0 } : null;
   }

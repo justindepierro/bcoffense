@@ -219,6 +219,64 @@
   cursor: default;
 }
 
+.team-stream-event {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-md);
+  border: 1px solid var(--color-border-light);
+  border-inline-start: 3px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  overflow-wrap: anywhere;
+}
+
+.team-stream-event-details {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.team-stream-event-details :is(h3, p) {
+  margin: 0;
+}
+
+.team-stream-event-details h3 {
+  font-size: var(--font-size-lg);
+  line-height: 1.24;
+}
+
+.team-stream-event-type {
+  color: var(--color-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+}
+
+.team-stream-event-when {
+  font-weight: 650;
+}
+
+.team-stream-event-when span,
+.team-stream-event-unavailable {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+}
+
+.team-stream-event-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.team-stream-event-actions a.btn {
+  min-height: 44px;
+  text-decoration: none;
+}
+
 .team-stream-card-copy {
   margin: 0;
   min-width: 0;

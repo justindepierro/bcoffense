@@ -101,7 +101,9 @@ async function fixture(t) {
     const context = { request, env, data: {} };
     context.next = () => endpoint === "moderation/queue" ? getModerationQueue(context) : form ? onRequestPost(context) : onRequestGet(context);
     const response = await middleware(context);
-    return { status: response.status, headers: response.headers, body: await response.json() };
+    const contentType = response.headers.get("Content-Type") || "";
+    const body = contentType.includes("application/json") ? await response.json() : await response.text();
+    return { status: response.status, headers: response.headers, body };
   }
 
   async function release(team, revisionLabel, basePlays, scripts, previous = null, teamRoster = undefined) {
@@ -136,6 +138,136 @@ function message(overrides = {}) {
     body: "A note from coach", playIds: [], mentions: [], ...overrides,
   };
 }
+
+const walkthroughEvent = {
+  kind: "practice", title: "Friday walkthrough", date: "2026-11-06", startTime: "15:30",
+  endDate: "2026-11-06", endTime: "17:00", timeZone: "America/New_York", location: "Field 2, east gate",
+};
+
+test("Bulletin Board event calendars are private and keep the latest event attached to its post", async (t) => {
+  const { call, sqlite, release } = await fixture(t);
+  const released = await release("team-a", "practice event", [buck, verts], [walk]);
+  const event = { ...walkthroughEvent, title: "Friday, offense; walkthrough", location: "Field 2, east gate\\North\nBuses at Gate 3", practiceId: walk.id };
+  const post = message({ event, body: "Private team instructions stay inside the Bulletin Board.", releaseRevision: released.playerRelease.revision });
+  const detail = `?post=${post.id}`;
+  const calendar = `${detail}&calendar=1`;
+  const legacy = message({ body: "An ordinary announcement" });
+
+  assert.equal((await call("player-a", "", { ...post, expectedActor: "player-a" })).status, 403);
+  assert.equal((await call("coach-a", "", legacy)).status, 201);
+  assert.equal((await call("player-a", `?post=${legacy.id}&calendar=1`)).status, 404);
+  assert.equal((await call("coach-a", "", { ...post, releaseRevision: "f".repeat(64) })).body.code, "stream_release_changed");
+  const published = await call("coach-a", "", post);
+  assert.equal(published.status, 201);
+  assert.deepEqual((await call("coach-a", "", post)).body.post, published.body.post);
+  assert.equal((await call("coach-a", "", { ...post, event: { ...event, title: "Changed retry" } })).body.code, "stream_id_conflict");
+  const card = (await call("player-a", detail)).body.post;
+  for (const [key, value] of Object.entries({ ...event, endDate: "" })) assert.equal(card.event[key], value, key);
+  assert.equal(card.event.practiceAvailable, true);
+  const presentation = `${detail}&presentation=1&practice=${walk.id}`;
+  assert.equal((await call("player-a", presentation)).body.title, walk.name);
+  assert.equal((await call("player-b", presentation)).status, 404);
+  assert.equal((await call("player-b", calendar)).status, 404);
+  assert.equal((await call(undefined, calendar, null, { Cookie: "" })).status, 401);
+
+  const file = await call("player-a", calendar);
+  assert.equal(file.status, 200);
+  assert.match(file.headers.get("Content-Type"), /^text\/calendar\b/i);
+  assert.match(file.headers.get("Content-Disposition"), /^inline;.*\.ics\b/i);
+  assert.match(file.headers.get("Cache-Control"), /\bprivate\b/);
+  assert.match(file.headers.get("Cache-Control"), /\bno-store\b/);
+  assert.match(file.body, /^BEGIN:VCALENDAR\r\n/);
+  assert.ok(file.body.split("\r\n").every((line) => Buffer.byteLength(line) <= 75));
+  assert.match(file.body, /\r\nDTSTART:20261106T203000Z\r\nDTEND:20261106T220000Z\r\n/);
+  assert.ok(file.body.includes("SUMMARY:Friday\\, offense\\; walkthrough\r\n"));
+  assert.ok(file.body.includes("LOCATION:Field 2\\, east gate\\\\North\\nBuses at Gate 3\r\n"));
+  const calendarField = (body, key) => body.replace(/\r\n[ \t]/g, "").match(new RegExp(`(?:^|\\r\\n)${key}:([^\\r\\n]+)`))?.[1];
+  assert.ok(!file.body.replace(/\r\n[ \t]/g, "").includes(post.body));
+  const uid = calendarField(file.body, "UID");
+  assert.ok(uid, "calendar entries have a stable UID");
+  const link = new URL(calendarField(file.body, "URL"));
+  assert.equal(link.origin, "https://bcoffense.test");
+  assert.equal(link.pathname, "/");
+  assert.equal(link.searchParams.get("push"), `bulletin:${post.id}`);
+
+  const google = await call("player-a", `${calendar}&provider=google`);
+  assert.equal(google.status, 302);
+  const googleTarget = new URL(google.headers.get("Location"));
+  assert.equal(googleTarget.origin, "https://calendar.google.com");
+  assert.equal(googleTarget.searchParams.get("dates"), "20261106T203000Z/20261106T220000Z");
+  assert.equal(googleTarget.searchParams.get("text"), event.title);
+  assert.equal(googleTarget.searchParams.get("stz"), event.timeZone);
+  assert.equal(googleTarget.searchParams.get("etz"), event.timeZone);
+  assert.ok(googleTarget.searchParams.get("details").includes(link.href));
+  assert.ok(!googleTarget.searchParams.get("details").includes(post.body));
+  assert.equal((await call("player-b", `${calendar}&provider=google`)).status, 404);
+
+  const edit = { ...post, action: "edit", editId: crypto.randomUUID(), expectedRevision: 0, body: "Bring your board." };
+  const reschedule = await call("coach-a", "", { ...edit, event: { ...event, startTime: "16:00" } });
+  assert.equal(reschedule.status, 422);
+  assert.equal(reschedule.body.code, "stream_event_locked");
+  delete edit.event;
+  const edited = await call("coach-a", "", edit);
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.post.id, post.id);
+  assert.equal(edited.body.post.event.title, event.title);
+  const afterEdit = await call("player-a", calendar);
+  assert.equal(calendarField(afterEdit.body, "UID"), uid);
+  assert.ok(!afterEdit.body.includes(edit.body));
+  assert.equal(calendarField(afterEdit.body, "URL"), link.href);
+
+  await release("team-a", "withdraw practice", [buck, verts], [], released);
+  assert.equal((await call("player-a", detail)).body.post.event.practiceAvailable, false);
+  assert.equal((await call("player-a", presentation)).status, 404);
+  assert.equal((await call("player-a", calendar)).status, 200, "withdrawing a practice only removes its presentation link");
+  sqlite.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('team-a', 'new-season', 'New season')");
+  assert.equal((await call("player-a", calendar)).status, 404);
+  assert.equal((await call("coach-a", calendar)).status, 404);
+});
+
+test("Bulletin Board supports date-only events and rejects invalid wall times and unpublished practices", async (t) => {
+  const { call, release } = await fixture(t);
+  const published = await release("team-a", "published events", [buck, verts], [walk, { ...walk, id: "hidden-script", playerVisible: false }]);
+  const deadline = { ...walkthroughEvent, kind: "deadline", title: "Playbook due 🏈", date: "2026-11-07", startTime: "", endDate: "", endTime: "" };
+  const post = message({ body: "", event: deadline });
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  const file = await call("player-a", `?post=${post.id}&calendar=1`);
+  assert.match(file.body, /\r\nDTSTART;VALUE=DATE:20261107\r\n/);
+  assert.ok(!file.body.includes("20261107T000000Z"));
+  const google = await call("player-a", `?post=${post.id}&calendar=1&provider=google`);
+  assert.equal(new URL(google.headers.get("Location")).searchParams.get("dates"), "20261107/20261108");
+
+  const dueTime = message({ body: "", event: { ...deadline, date: "2026-11-01", startTime: "01:30" } });
+  assert.equal((await call("coach-a", "", dueTime)).status, 201);
+  const dueTimeFile = await call("player-a", `?post=${dueTime.id}&calendar=1`);
+  assert.match(dueTimeFile.body, /\r\nDTSTART:20261101T053000Z\r\n/, "a repeated wall time uses its first occurrence");
+  assert.doesNotMatch(dueTimeFile.body, /\r\nDTEND/);
+  const dueTimeGoogle = await call("player-a", `?post=${dueTime.id}&calendar=1&provider=google`);
+  assert.equal(new URL(dueTimeGoogle.headers.get("Location")).searchParams.get("dates"), "20261101T053000Z/20261101T054500Z");
+
+  const overnight = { ...walkthroughEvent, kind: "meeting", title: "Overnight dates", date: "2026-11-07", startTime: "", endDate: "2026-11-08", endTime: "" };
+  const multi = message({ body: "", event: overnight });
+  assert.equal((await call("coach-a", "", multi)).status, 201);
+  const multiFile = await call("player-a", `?post=${multi.id}&calendar=1`);
+  assert.match(multiFile.body, /\r\nDTSTART;VALUE=DATE:20261107\r\nDTEND;VALUE=DATE:20261109\r\n/);
+
+  for (const event of [
+    { ...walkthroughEvent, date: "2026-02-30" },
+    { ...walkthroughEvent, timeZone: "Mars/Olympus" },
+    { ...walkthroughEvent, kind: "scrimmage" },
+    { ...deadline, endDate: "2026-11-08" },
+    { ...walkthroughEvent, kind: "game", practiceId: walk.id },
+    { ...walkthroughEvent, startTime: "17:30" },
+    { ...walkthroughEvent, date: "2026-03-08", startTime: "02:30", endDate: "2026-03-08", endTime: "04:00" },
+  ]) {
+    const rejected = await call("coach-a", "", message({ event }));
+    assert.equal(rejected.status, 400, JSON.stringify(event));
+  }
+  const hiddenPractice = message({ event: { ...walkthroughEvent, practiceId: "hidden-script" }, releaseRevision: published.playerRelease.revision });
+  const rejected = await call("coach-a", "", hiddenPractice);
+  assert.equal(rejected.status, 422);
+  assert.equal(rejected.body.code, "stream_invalid_reference");
+});
 
 test("Bulletin Board edits keep the original post, enforce author revisions and send only explicit corrections", async (t) => {
   const { call, sqlite, beforeEdit } = await fixture(t);

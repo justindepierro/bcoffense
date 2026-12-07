@@ -69,8 +69,8 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 
 ### Milestone 8 — Team dates and attendance
 
-5. [ ] **Event cards.** Put practices, games, meetings, and deadlines on the board. Include a time zone, start and end times or a due date, and room for location and instructions. Let a coach link an existing scheduled game or published practice.
-6. [ ] **Add to phone calendar.** Give each event an **Add to calendar** action that starts the save flow using a downloadable `.ics` file. Include a link back to the signed-in event card.
+5. [x] **Event cards.** Put practices, games, meetings, and deadlines on the board. Include a time zone, start and end times or a due date, and room for location and instructions. Start from an existing scheduled game or link a published practice so players can open it from the card.
+6. [x] **Add to phone calendar.** Give each event an **Add to calendar** action for a one-time `.ics` import and a **Google Calendar** action that opens a prefilled event. Each includes a link back to the signed-in event card, where players can read the instructions.
 7. [ ] **RSVP for events.** Let players choose **Going**, **Can’t make it**, or **Unsure**, then change their answer. Give staff a private roster view of responses and who has yet to respond.
 8. [ ] **Update or cancel an event.** Keep the original card and mark the changed details or cancellation prominently. Notify the event audience and offer an updated calendar entry when the event moves.
 

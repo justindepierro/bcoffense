@@ -11,6 +11,10 @@ const TEAM_STREAM_BODY_LIMIT = 2000;
 const TEAM_STREAM_PLAY_LIMIT = 8;
 const TEAM_STREAM_MENTION_LIMIT = 12;
 const TEAM_STREAM_SHARE_SOURCE_LIMIT = 256;
+const TEAM_STREAM_EVENT_KINDS = new Set(["practice", "game", "meeting", "deadline"]);
+const TEAM_STREAM_EVENT_FIELDS = ["kind", "title", "date", "startTime", "endDate", "endTime", "timeZone", "location", "practiceId"];
+const TEAM_STREAM_EVENT_ZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix",
+  "America/Los_Angeles", "America/Anchorage", "Pacific/Honolulu", "UTC"];
 
 function _streamComposerOwner() {
   if (typeof canPublishTeamStream !== "function" || !canPublishTeamStream()) return null;
@@ -83,6 +87,7 @@ function _streamComposerElements() {
     text: document.getElementById("teamStreamComposerText"),
     emoji: document.getElementById("teamStreamComposerEmoji"),
     mentions: document.getElementById("teamStreamComposerMentions"),
+    event: document.getElementById("teamStreamComposerEvent"),
     search: document.getElementById("teamStreamComposerPlaySearch"),
     catalog: document.getElementById("teamStreamComposerCatalog"),
     selected: document.getElementById("teamStreamComposerSelected"),
@@ -115,6 +120,21 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
     share: shareSource ? { source: shareSource, loading: true } : null,
     edit: editPostId ? { postId: editPostId, baseline: null, conflict: false } : null,
   };
+  if (!view.edit) {
+    const fields = els.event.querySelector("fieldset");
+    view.eventForm = {
+      fields, inputs: fields.elements, games: [],
+      add: els.event.querySelector("[data-stream-event-action=add]"),
+      range: fields.querySelectorAll("[data-stream-event-range]"),
+      times: fields.querySelectorAll("[data-stream-event-time]"),
+      practice: fields.querySelector("[data-stream-event-source=practice]"),
+      game: fields.querySelector("[data-stream-event-source=game]"),
+      status: fields.querySelector("[role=status]"),
+      startLabel: document.getElementById("teamStreamComposerEventStartLabel"),
+    };
+    fields.elements.practiceSearch.value = "";
+    fields.elements.scheduledGame.value = "";
+  }
   _streamComposer.view = view;
   els.overlay.hidden = false;
   els.overlay.removeAttribute("inert");
@@ -162,6 +182,20 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   overlay.removeAttribute("aria-busy");
   text.value = "";
   search.value = "";
+  view.els.event.hidden = true;
+  if (view.eventForm) {
+    const { fields, inputs, status: eventStatus } = view.eventForm;
+    fields.hidden = true;
+    for (const name of TEAM_STREAM_EVENT_FIELDS) if (name !== "kind") inputs[name].value = "";
+    inputs.dateOnly.checked = false;
+    inputs.practiceSearch.value = "";
+    for (const select of [inputs.scheduledGame, inputs.practiceId]) {
+      select.replaceChildren();
+      delete select._teamStreamOptions;
+    }
+    inputs.timeZone.list?.replaceChildren();
+    eventStatus.textContent = "";
+  }
   share.hidden = true;
   [share, mentions, selected, catalog, status, receipt].forEach((element) => element.replaceChildren());
   mentions._teamStreamHtml = null;
@@ -173,6 +207,7 @@ function _streamComposerWire(view) {
   text.setAttribute("aria-autocomplete", "list");
   view.listeners = new AbortController();
   const options = { signal: view.listeners.signal };
+  if (view.eventForm) _streamComposerWireEvent(view, options);
   notifyTeam.addEventListener("change", () => {
     if (_streamComposerCanEdit(view)) _streamComposerSave(view, { ...view.record.draft, notifyTeam: notifyTeam.checked });
   }, options);
@@ -211,6 +246,132 @@ function _streamComposerWire(view) {
 function _streamComposerCanEdit(view) {
   return view && _streamComposerIsOpen(view) && view.key && !view.share && !view.record.pending && !view.waiting &&
     !view.requests.edit && !view.edit?.conflict && !view.edit?.seasonChanged;
+}
+
+function _streamComposerWireEvent(view, options) {
+  const { fields, inputs, add } = view.eventForm;
+  const update = (event) => {
+    const input = event.target;
+    const draft = view.record.draft;
+    if (!_streamComposerCanEdit(view) || !draft.event) return;
+    const next = { ...draft.event };
+    if (input.name === "practiceSearch") {
+      clearTimeout(view.timers.eventPractice);
+      view.requests.eventPractice?.abort();
+      view.eventPracticeError = "";
+      view.timers.eventPractice = setTimeout(() => {
+        delete view.timers.eventPractice;
+        void _streamComposerLoadCatalog(view, null, "eventPractice");
+      }, 160);
+      return;
+    }
+    if (input.name === "dateOnly") {
+      next.dateOnly = input.checked;
+    } else if (input.name === "practiceId") {
+      const practice = _streamComposerEventPractices(view).find(({ id }) => id === input.value);
+      next.practiceId = practice?.id || "";
+      next.practiceLabel = practice?.label || "";
+      if (practice && !next.title.trim()) next.title = practice.label.slice(0, 120);
+      if (practice && !next.date) next.date = _streamComposerScheduleDate(practice.date);
+    } else if (input.name === "scheduledGame") {
+      const game = view.eventForm.games[Number(input.value) - 1];
+      if (!game) return;
+      Object.assign(next, {
+        title: `vs. ${game.opponent}`.slice(0, 120),
+        date: _streamComposerScheduleDate(game.date),
+        dateOnly: true, startTime: "", endDate: "", endTime: "", location: String(game.location || "").slice(0, 240),
+      });
+    } else if (TEAM_STREAM_EVENT_FIELDS.includes(input.name)) {
+      next[input.name] = input.value;
+      if (input.name === "kind" && next.kind !== "practice") {
+        next.practiceId = "";
+        next.practiceLabel = "";
+      }
+    } else return;
+    _streamComposerSave(view, { ...draft, event: next });
+  };
+  fields.addEventListener("input", (event) => {
+    if (event.target.tagName !== "SELECT" && event.target.type !== "checkbox") update(event);
+  }, options);
+  fields.addEventListener("change", (event) => {
+    if (event.target.tagName === "SELECT" || event.target.type === "checkbox") update(event);
+  }, options);
+  view.els.event.addEventListener("click", (event) => {
+    const action = event.target.closest("[data-stream-event-action]")?.dataset.streamEventAction;
+    if (!action || !_streamComposerCanEdit(view)) return;
+    const { draft } = view.record;
+    if (action === "add" && !draft.event) {
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      const next = { kind: "practice", title: "", date: "", timeZone: zone, dateOnly: false };
+      if (_streamComposerSave(view, { ...draft, event: next })) inputs.title.focus();
+    } else if (action === "remove" && draft.event) {
+      inputs.practiceSearch.value = "";
+      inputs.scheduledGame.value = "";
+      view.eventPracticeCatalog = null;
+      view.eventPracticeError = "";
+      clearTimeout(view.timers.eventPractice);
+      delete view.timers.eventPractice;
+      view.requests.eventPractice?.abort();
+      if (_streamComposerSave(view, { ...draft, event: null })) add.focus();
+    }
+  }, options);
+}
+
+function _streamComposerScheduleDate(raw) {
+  const value = String(raw || "").trim();
+  if (_streamComposerEventDate(value)) return value;
+  const season = document.getElementById("teamSeasonSubtitle");
+  const years = season && !season.hidden ? season.textContent.match(/\b(?:19|20)\d{2}\b/g) : null;
+  const seasonYear = years?.length === 1 ? years[0] : "";
+  const numeric = value.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/);
+  const named = value.match(/^([a-z]+)\.?\s+(\d{1,2})(?:,?\s+(\d{4}))?$/i);
+  const months = ["january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december"];
+  const monthName = named?.[1].toLowerCase();
+  const month = numeric ? Number(numeric[1]) : months.findIndex((name) =>
+    monthName === name || monthName === name.slice(0, 3) || (name === "september" && monthName === "sept")) + 1;
+  const year = numeric?.[3] || named?.[3] || seasonYear;
+  const day = numeric?.[2] || named?.[2];
+  if (!year || !month || !day) return "";
+  const date = `${year}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`;
+  return _streamComposerEventDate(date) ? date : "";
+}
+
+function _streamComposerEventDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith("0000")) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(value);
+}
+
+function _streamComposerReadEvent(event) {
+  if (!event || !TEAM_STREAM_EVENT_KINDS.has(event.kind)) return {};
+  const { kind, date, dateOnly } = event;
+  const title = String(event.title || "").trim();
+  const location = (event.location || "").trim();
+  const timeZone = String(event.timeZone || "").trim();
+  const range = kind !== "deadline";
+  const endDate = range && event.endDate !== date ? (event.endDate || "") : "";
+  const startTime = dateOnly ? "" : (event.startTime || "");
+  const endTime = dateOnly || !range ? "" : (event.endTime || "");
+  if (timeZone && (timeZone.length > 64 || !/^[A-Za-z][A-Za-z0-9_.+-]*(?:\/[A-Za-z0-9_.+-]+)*$/.test(timeZone))) {
+    return { error: "Enter a time zone such as America/New_York." };
+  }
+  if (date && !_streamComposerEventDate(date)) return { error: "Choose a valid event date." };
+  if (endDate && (!_streamComposerEventDate(endDate) || (date && endDate < date))) {
+    return { error: "Choose an end date on or after the event date." };
+  }
+  if (startTime && endTime && !endDate && endTime <= startTime) {
+    return { error: "Choose an end time after the start time." };
+  }
+  if (timeZone) {
+    try { new Intl.DateTimeFormat("en", { timeZone }); }
+    catch (_) { return { error: "Enter a time zone such as America/New_York." }; }
+  }
+  if (!title || title.length > 120 || location.length > 240 || !timeZone || !date) return {};
+  const time = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  if (!dateOnly && (!time.test(startTime) || (range && !time.test(endTime)))) return {};
+  return { payload: { kind, title, date, startTime, endDate, endTime, timeZone, location,
+    ...(kind === "practice" && event.practiceId ? { practiceId: event.practiceId } : {}) } };
 }
 
 function _streamComposerSave(view, draft) {
@@ -417,7 +578,10 @@ function _streamComposerAcceptRelease(view, data, sequence) {
   } else if (view.revision !== revision && !view.record.pending && view.record.draft.plays.length) {
     view.status = "The published playbook changed. Review your selected plays before posting.";
   }
-  if (firstCatalog || view.revision !== revision) view.emptyCatalog = null;
+  if (firstCatalog || view.revision !== revision) {
+    view.emptyCatalog = null;
+    view.eventPracticeCatalog = null;
+  }
   view.revision = revision;
   return { firstCatalog };
 }
@@ -456,6 +620,7 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
     if (originSeason && originSeason !== seasonId) throw new Error("Open the current team season to edit this post.");
     const key = _streamComposerKey(view.owner, seasonId, post.id);
     const saved = _streamComposerRead(key);
+    edit.hasEvent = Boolean(post.event);
     const draft = {
       body: post.body, plays: post.plays || [], notifyTeam: false,
       mentions: (post.mentions || []).map((item) => ({ ...item, label: post.body.slice(item.start + 1, item.end) })),
@@ -638,19 +803,21 @@ function addTeamStreamShareToDraft() {
   return true;
 }
 
-async function _streamComposerLoadCatalog(view, token = null) {
+async function _streamComposerLoadCatalog(view, token = null, lane = token ? "mention" : "catalog") {
   if (!_streamComposerIsOpen(view)) return false;
-  const lane = token ? "mention" : "catalog";
-  const query = (token?.query ?? view.els.search.value).trim().slice(0, 120);
+  const eventPractice = lane === "eventPractice";
+  const search = eventPractice ? view.eventForm.inputs.practiceSearch : view.els.search;
+  const query = (token?.query ?? search.value).trim().slice(0, 120);
   const controller = new AbortController();
   const sequence = ++view.sequence;
   view.requests[lane]?.abort();
   view.requests[lane] = controller;
-  if (!token) {
+  if (lane === "catalog") {
     view.catalogError = "";
     view.catalogLoading = true;
     _streamComposerRenderCatalog(view);
   }
+  if (eventPractice) _streamComposerRenderEvent(view);
   let timedOut = false;
   const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 9000);
   const active = () => _streamComposerIsOpen(view) && view.requests[lane] === controller &&
@@ -675,6 +842,9 @@ async function _streamComposerLoadCatalog(view, token = null) {
     if (token) {
       view.mentionCatalog = data;
       _streamComposerUpdateMentionChoices(view, token);
+    } else if (eventPractice) {
+      view.eventPracticeCatalog = data;
+      view.eventPracticeError = "";
     } else view.catalog = data;
     if (release.firstCatalog) {
       _streamComposerRender(view);
@@ -687,6 +857,9 @@ async function _streamComposerLoadCatalog(view, token = null) {
     if (token) {
       view.mentionCatalog = null;
       _streamComposerUpdateMentionChoices(view, token);
+    } else if (eventPractice) {
+      view.eventPracticeCatalog = null;
+      view.eventPracticeError = message;
     } else {
       view.catalogError = message;
       if (!view.key) view.status = "Reconnect to reopen your season’s draft.";
@@ -697,11 +870,12 @@ async function _streamComposerLoadCatalog(view, token = null) {
     clearTimeout(timeout);
     if (view.requests[lane] === controller) {
       delete view.requests[lane];
-      if (_streamComposerIsOpen(view) && !token) {
+      if (_streamComposerIsOpen(view) && lane === "catalog") {
         view.catalogLoading = false;
         _streamComposerRenderCatalog(view);
         _streamComposerRenderControls(view);
       }
+      if (_streamComposerIsOpen(view) && eventPractice) _streamComposerRenderEvent(view);
     }
   }
 }
@@ -729,6 +903,10 @@ function _streamComposerRenderControls(view) {
   const title = edit ? view.waiting ? "Saving…" : pending ? "Retry save" : "Save changes"
     : view.waiting ? "Posting…" : pending ? "Retry post" : "Post to Bulletin Board";
   const blockedEdit = edit && (edit.conflict || edit.seasonChanged || editLoading);
+  const { payload: validEvent, error: eventError } = _streamComposerReadEvent(draft.event);
+  const hasContent = draft.body.trim() || draft.plays.length || edit?.hasEvent || validEvent;
+  const textLabel = draft.event || edit?.hasEvent ? "Event instructions (optional)" : "Message";
+  if (text.labels[0].textContent !== textLabel) text.labels[0].textContent = textLabel;
   text.disabled = !view.key;
   text.readOnly = Boolean(pending || view.waiting || view.share || blockedEdit);
   emoji.hidden = text.disabled || text.readOnly;
@@ -736,16 +914,88 @@ function _streamComposerRenderControls(view) {
   notifyTeam.disabled = search.disabled;
   notifyTeam.checked = draft.notifyTeam === true;
   publish.disabled = !view.key || Boolean(view.share) || view.waiting || Boolean(blockedEdit) || (!pending &&
-    ((!draft.body.trim() && !draft.plays.length) || _streamComposerTagsNeedReview(draft) ||
+    (!hasContent || Boolean(draft.event && !validEvent) || _streamComposerTagsNeedReview(draft) ||
       Boolean(edit && edit.baseline === _streamComposerEditContent(draft))));
   editRecovery.hidden = !edit || edit.seasonChanged || Boolean(pending) || !(edit.conflict || edit.loadFailed);
   editRecovery.disabled = editLoading;
   if (!editRecovery.hidden) editRecovery.textContent = edit.conflict ? "Load latest version" : "Retry loading post";
   if (publish.textContent !== title) publish.textContent = title;
-  const message = view.status || (!view.key && !view.share ? edit ? "Loading post…" : "Checking the current season…" : "");
+  const message = view.status || eventError || (!view.key && !view.share ? edit ? "Loading post…" : "Checking the current season…" : "");
   if (status.textContent !== message) status.textContent = message;
   if (editLoading || (!view.key && (view.catalogLoading || view.share?.loading))) overlay.setAttribute("aria-busy", "true");
   else overlay.removeAttribute("aria-busy");
+  _streamComposerRenderEvent(view);
+}
+
+function _streamComposerEventPractices(view) {
+  return (view.eventPracticeCatalog || view.emptyCatalog)?.practices || [];
+}
+
+function _streamComposerEventOptions(select, options, placeholder) {
+  const next = JSON.stringify([placeholder, options]);
+  if (select._teamStreamOptions === next) return;
+  select._teamStreamOptions = next;
+  const selected = select.value;
+  select.replaceChildren(new Option(placeholder, ""), ...options.map(([value, label]) => new Option(label, value)));
+  if (options.some(([value]) => selected === value)) select.value = selected;
+}
+
+function _streamComposerRenderEvent(view) {
+  const { event: section } = view.els;
+  const form = view.eventForm;
+  section.hidden = !form || !!view.share;
+  if (section.hidden) return;
+  const { fields, inputs, add, startLabel } = form;
+  const event = view.record.draft.event;
+  add.hidden = Boolean(event);
+  add.disabled = !_streamComposerCanEdit(view);
+  add.setAttribute("aria-expanded", String(Boolean(event)));
+  fields.hidden = !event;
+  fields.disabled = add.disabled;
+  if (!event) return;
+
+  for (const name of TEAM_STREAM_EVENT_FIELDS) {
+    const value = event[name] || "";
+    if (name !== "practiceId" && inputs[name].value !== value) inputs[name].value = value;
+  }
+  inputs.dateOnly.checked = Boolean(event.dateOnly);
+  const deadline = event.kind === "deadline";
+  for (const element of form.range) element.hidden = deadline;
+  for (const element of form.times) element.hidden = Boolean(event.dateOnly || (deadline && element.hasAttribute("data-stream-event-range")));
+  startLabel.textContent = deadline ? "Deadline time" : "Start time";
+  inputs.startTime.required = !event.dateOnly;
+  inputs.endTime.required = !event.dateOnly && !deadline;
+  inputs.endDate.min = event.date || "";
+  const zones = inputs.timeZone.list;
+  if (zones && !zones.children.length) {
+    zones.replaceChildren(...[...new Set([event.timeZone, ...TEAM_STREAM_EVENT_ZONES])].filter(Boolean)
+      .map((zone) => new Option(zone, zone)));
+  }
+
+  form.game.hidden = event.kind !== "game";
+  if (!form.game.hidden) {
+    if (!form.gamesLoaded) {
+      const schedule = typeof getSchedule === "function" ? getSchedule() : [];
+      form.games = Array.isArray(schedule) ? schedule.filter((game) => game?.opponent) : [];
+      form.gamesLoaded = true;
+    }
+    const games = form.games.map((game, index) =>
+      [String(index + 1), [game.opponent, game.week, game.date].filter(Boolean).join(" · ")]);
+    _streamComposerEventOptions(inputs.scheduledGame, games, games.length ? "Select a game or enter details below" : "No games on the team schedule");
+    inputs.scheduledGame.disabled = !games.length;
+  } else inputs.scheduledGame.value = "";
+  form.practice.hidden = event.kind !== "practice";
+  if (form.practice.hidden) return;
+  const practices = _streamComposerEventPractices(view).map(({ id, label, date }) => [id, [label, date].filter(Boolean).join(" · ")]);
+  if (event.practiceId && !practices.some(([id]) => id === event.practiceId)) {
+    practices.unshift([event.practiceId, event.practiceLabel || "Linked practice"]);
+  }
+  _streamComposerEventOptions(inputs.practiceId, practices, "Select a practice (optional)");
+  inputs.practiceId.value = event.practiceId || "";
+  const searching = view.requests.eventPractice && !view.requests.eventPractice.signal.aborted;
+  const status = searching ? "Looking for published practices…" : view.eventPracticeError ||
+    (!practices.length ? "No published practices found." : "");
+  if (form.status.textContent !== status) form.status.textContent = status;
 }
 
 function _streamComposerSyncSharePicks(view) {
@@ -963,6 +1213,7 @@ function _streamComposerPendingInFeed(owner, intent, status) {
   return teamStreamUpsertPost({
     id: intent.id, seasonId: intent.payload.seasonId, authorName: owner.authorName,
     body: intent.payload.body, plays: intent.plays, mentions: intent.mentions, tags: intent.payload.tags,
+    event: intent.payload.event,
     createdAt: intent.createdAt, pending: true, status,
   }) !== false;
 }
@@ -999,7 +1250,9 @@ function publishTeamStreamPost() {
     return false;
   }
   const { draft } = view.record;
-  if ((!draft.body.trim() && !draft.plays.length) || draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
+  const { payload: event } = _streamComposerReadEvent(draft.event);
+  if ((!draft.body.trim() && !draft.plays.length && !event) || (draft.event && !event) ||
+      draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
       _streamComposerTagsNeedReview(draft)) return false;
   const id = crypto.randomUUID();
   const payload = {
@@ -1008,6 +1261,7 @@ function publishTeamStreamPost() {
     playIds: draft.plays.map((play) => play.id),
     mentions: draft.mentions.map(({ kind, id, start, end }) => ({ kind, id, start, end })),
     notifyTeam: draft.notifyTeam === true, ..._teamStreamTagPayload(draft.tags || []),
+    ...(event ? { event } : {}),
   };
   const intent = { id, payload, plays: draft.plays, mentions: draft.mentions, createdAt: Math.floor(Date.now() / 1000) };
   const next = { draft, pending: intent };
@@ -1042,7 +1296,7 @@ function _streamComposerSaveEdit(view) {
     return _streamComposerSendEdit(view, stored.pending);
   }
   const { draft, baseRevision } = view.record;
-  if ((!draft.body.trim() && !draft.plays.length) || draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
+  if ((!draft.body.trim() && !draft.plays.length && !view.edit.hasEvent) || draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
       view.edit.baseline === _streamComposerEditContent(draft) || _streamComposerTagsNeedReview(draft)) return false;
   const editId = crypto.randomUUID();
   const tags = _teamStreamTagPayload(draft.tags || []);
@@ -1232,14 +1486,15 @@ async function _streamComposerSend(view, intent, { retry = false } = {}) {
       return true;
     }
     if (!canContinue()) return false;
-    if (response.status === 409 || response.status === 422 || response.status >= 500) {
+    const invalidEvent = response.status === 400 && data?.code === "stream_invalid_event";
+    if (response.status === 409 || response.status === 422 || response.status >= 500 || invalidEvent) {
       const existing = await _streamComposerLookup(intent);
       if (existing.post) {
         _streamComposerSettle(view, intent, existing);
         return true;
       }
       const reviewTags = ["stream_tags_changed", "stream_invalid_tag"].includes(data?.code);
-      if ((existing.missing && (response.status === 422 || data?.code === "stream_release_changed" || reviewTags)) ||
+      if ((existing.missing && (response.status === 422 || data?.code === "stream_release_changed" || reviewTags || invalidEvent)) ||
           (existing.conflict && data?.code === "stream_id_conflict")) {
         if (reviewTags) _teamStreamInvalidateTagDirectory(_teamStreamState());
         _streamComposerSettle(view, intent, { rejected: true, reviewTags, error: data?.error || "Review your saved draft before trying again." });
