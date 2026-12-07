@@ -384,7 +384,8 @@ Perform the first production rollout in this exact order:
    `CLOUDFLARE_NOTIFICATION_WORKER_API_TOKEN` in addition to the existing
    account ID. Scope this token to the one Cloudflare account with only the
    permissions the Worker path needs: **Workers Scripts: Edit**, **Queues:
-   Edit**, and **D1: Read**. It must not replace or broaden the Pages
+   Edit**, **D1: Read**, and **Workers R2 Storage: Read** for the attachment
+   bucket metadata check during deployment. It must not replace or broaden the Pages
    `CLOUDFLARE_API_TOKEN`, which remains scoped to Pages deployment and D1
    preflight only. Keep VAPID values as Cloudflare Worker secrets, never as
    GitHub secrets.
@@ -408,6 +409,16 @@ Apply the scheduled-posts D1 migration first. Deploy the notification Worker
 with `./scripts/deploy-notification-worker.sh` before deploying Pages. The
 Worker uses `CLIPS` to recheck released attachments and roster tags before
 publication. It uses the existing bucket binding and VAPID secrets.
+
+For a local OAuth deployment, authorize the dedicated Wrangler profile
+with `workers:write` so Wrangler can also check the R2 binding. Keep using
+the default profile for the Pages release.
+
+~~~bash
+env -u CLOUDFLARE_API_TOKEN -u CF_API_TOKEN \
+  wrangler auth create bcoffense-notification-delivery \
+  --scopes account:read user:read workers:write queues:write d1:write
+~~~
 
 The Worker checks for due posts every minute and keeps its five-minute
 notification repair on a separate trigger. Check both schedules in the
