@@ -20,6 +20,9 @@ import { teamStreamReviewPresentation } from "../_lib/team-stream-play-review.js
 import { readPlayerPlayReviewCards } from "../_lib/team-stream-play-review-progress.js";
 import { readTeamStreamPollCards } from "../_lib/team-stream-poll-votes.js";
 import { readPlayerPostAcknowledgments } from "../_lib/team-stream-post-acknowledgments.js";
+import {
+  canScheduleTeamStreamPosts, changeScheduledTeamStreamPost, listScheduledTeamStreamPosts, scheduleTeamStreamPost,
+} from "../_lib/team-stream-schedule.js";
 import { readTeamStreamTagDirectory, searchTeamStreamTags } from "../_lib/team-stream-tags.js";
 import {
   formatTeamStreamTutorials, isTeamStreamTutorialUid, readReadyTeamStreamTutorials, searchTeamStreamTutorials,
@@ -162,6 +165,11 @@ export async function onRequestGet(context) {
     const { seasonId, releaseRevision } = scope;
     const params = new URL(context.request.url).searchParams;
 
+    if (params.get("scheduled") === "1") {
+      const result = await listScheduledTeamStreamPosts(db, session, scope, parseCursor(params.get("after")));
+      return authJson({ ok: true, seasonId, timeZone: scope.timeZone, ...result });
+    }
+
     if (params.get("withdrawn") === "1") {
       const result = await listWithdrawnTeamStreamPosts(db, session, scope, parseCursor(params.get("before")));
       return authJson({ ok: true, seasonId, ...result });
@@ -194,7 +202,8 @@ export async function onRequestGet(context) {
     if (params.get("catalog") === "1") {
       if (!canPublish) throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
       const catalog = await readCatalog();
-      return authJson({ ok: true, seasonId, releaseRevision, ...searchTeamStreamCatalog(catalog, params.get("q")) });
+      return authJson({ ok: true, seasonId, releaseRevision, timeZone: scope.timeZone, canSchedule: canScheduleTeamStreamPosts(session),
+        ...searchTeamStreamCatalog(catalog, params.get("q")) });
     }
 
     const id = params.get("post");
@@ -263,7 +272,7 @@ export async function onRequestGet(context) {
     const extraPin = pin.pinnedPost && pinnedIndex === -1;
     const posts = await loadCards(context, session, scope, extraPin ? [...result.posts, pin.pinnedPost] : result.posts, readCatalog);
     const pinnedPost = extraPin ? posts.pop() : posts[pinnedIndex] || null;
-    return authJson({ ok: true, seasonId, posts, nextCursor: result.nextCursor, canPublish, pinnedPost,
+    return authJson({ ok: true, seasonId, posts, nextCursor: result.nextCursor, canPublish, canSchedule: canScheduleTeamStreamPosts(session), pinnedPost,
       pinRevision: pin.pinRevision, feedVisibilityRevision: result.feedVisibilityRevision });
   } catch (error) {
     return streamError(error);
@@ -325,14 +334,26 @@ export async function onRequestPost(context) {
     const { teamId } = session;
     const body = await readBoundedJsonObject(context.request, { maxBytes: 24 * 1024 });
     const publish = body.action === undefined || body.action === "publish";
+    const schedule = body.action === "schedule";
+    const changeSchedule = body.action === "reschedule" || body.action === "cancel-scheduled";
     const previewShare = body.action === "preview-share";
     const edit = body.action === "edit";
     const eventEdit = body.action === "event-update" || body.action === "event-cancel";
-    if ((publish || previewShare || edit || eventEdit) && !canPublishTeamStream(session)) {
+    if ((publish || schedule || changeSchedule || previewShare || edit || eventEdit) && !canPublishTeamStream(session)) {
       throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
     }
     if (body.expectedActor !== (session.d1UserId || session.username) || body.expectedTeamId !== teamId) {
       throw new TeamStreamError("Your team or account changed. Reopen Bulletin Board and try again.", 409, "stream_account_changed");
+    }
+    if (schedule || changeSchedule) {
+      const scope = await readTeamStreamScope(context.env.DB, teamId);
+      if (schedule) {
+        const item = await scheduleTeamStreamPost(context.env, session, scope, normalizeTeamStreamPost(body), body);
+        return authJson({ ok: true, seasonId: scope.seasonId, item }, { status: 201 });
+      }
+      validateTeamStreamFeedbackScope(body, scope);
+      const result = await changeScheduledTeamStreamPost(context.env.DB, session, scope, body);
+      return authJson({ ok: true, seasonId: scope.seasonId, ...result });
     }
     if (previewShare) {
       const scope = await readTeamStreamScope(context.env.DB, teamId);

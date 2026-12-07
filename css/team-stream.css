@@ -83,26 +83,28 @@
 .team-stream-management {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0 var(--space-xs);
   margin-block: calc(-1 * var(--space-xs)) var(--space-xs);
 }
 
-.team-stream-withdrawn {
+.team-stream-private {
   display: grid;
   justify-items: start;
   gap: var(--space-sm);
 }
 
-.team-stream-withdrawn h3 {
+.team-stream-private h3 {
   margin: 0;
   font-size: var(--font-size-lg);
 }
 
-.team-stream-withdrawn .team-stream-posts {
+.team-stream-private .team-stream-posts {
   align-self: start;
   inline-size: 100%;
 }
 
-.team-stream-withdrawn-post {
+.team-stream-private-post {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -115,14 +117,73 @@
   color: var(--color-text);
 }
 
-.team-stream-withdrawn-post > div {
+.team-stream-private-post > div:first-child {
   flex: 1 1 10rem;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.team-stream-withdrawn-post > .btn {
+.team-stream-private-post > .btn {
   flex: 0 0 auto;
+}
+
+.team-stream-private-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-inline-start: auto;
+}
+
+.team-stream-scheduled-info > strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+
+.team-stream-scheduled-warning {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-status-warn-text);
+  font-size: var(--font-size-sm);
+}
+
+.team-stream-schedule-editor {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm);
+  flex: 1 0 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+}
+
+.team-stream-schedule-editor legend {
+  padding-inline: var(--space-xs);
+  font-weight: 700;
+}
+
+.team-stream-schedule-editor label {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-xs);
+  font-size: var(--font-size-sm);
+}
+
+.team-stream-schedule-editor :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  font-size: max(16px, var(--font-size-sm));
+}
+
+.team-stream-schedule-editor-zone,
+.team-stream-schedule-editor .team-stream-private-actions {
+  grid-column: 1 / -1;
 }
 
 .team-stream-card,

@@ -39,9 +39,9 @@ function _teamStreamState() {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
       reactions: new Map(), threads: new Map(),
       pinnedPostId: null, pinPost: null, pinRevision: undefined, pinRequest: null,
-      nextCursor: null, canPublish: false, checkedAt: 0, checked: false, paged: false, feedVisibilityRevision: null,
+      nextCursor: null, canPublish: false, canSchedule: false, checkedAt: 0, checked: false, paged: false, feedVisibilityRevision: null,
       load: null, detailId: "", inlineThread: null, detailRequest: null, detailTrigger: null, detailError: "",
-      withdrawnView: null, visibilityWrite: null,
+      managementView: null, visibilityWrite: null,
       feedScroll: 0, boardScroll: 0, restoreBoardScroll: false, presentation: null, error: "",
     };
   }
@@ -301,7 +301,7 @@ function _teamStreamAcceptSeason(state, seasonId) {
     state.pinRequest = null;
     state.detailId = "";
     state.inlineThread = null;
-    _teamStreamDismissWithdrawn(state);
+    _teamStreamDismissManagement(state);
     state.visibilityWrite = null;
     state.feedScroll = 0;
     state.boardScroll = 0;
@@ -344,6 +344,7 @@ async function _teamStreamLoad(state, { append = false } = {}) {
       return _teamStreamLoad(state);
     }
     state.canPublish = data.canPublish === true;
+    state.canSchedule = data.canSchedule === true;
     const visibilityRevision = data.feedVisibilityRevision;
     const visibilityChanged = Number.isSafeInteger(visibilityRevision) && state.feedVisibilityRevision !== null &&
       visibilityRevision > state.feedVisibilityRevision;
@@ -403,49 +404,71 @@ function teamStreamUpsertPost(post) {
   return true;
 }
 
-function _teamStreamDismissWithdrawn(state) {
-  state.withdrawnView?.load?.abort();
-  state.withdrawnView = null;
+function _teamStreamDismissManagement(state) {
+  state.managementView?.load?.abort();
+  state.managementView = null;
 }
 
 function openWithdrawnTeamStreamPosts() {
-  const state = _teamStreamState();
-  const body = document.getElementById("teamStreamBody");
-  if (!state || !body || !state.canPublish || !_teamStreamBoardVisible() || state.detailId || state.withdrawnView) return;
-  const scroller = _teamStreamScrollOwner(body);
-  state.withdrawnView = { scroll: scroller?.scrollTop || 0, posts: [], nextCursor: null, checked: false, error: "", load: null };
-  _teamStreamRender(state);
-  if (scroller) scroller.scrollTop = 0;
-  body.querySelector('[data-action="closeWithdrawnTeamStreamPosts"]')?.focus({ preventScroll: true });
-  return _teamStreamLoadWithdrawn(state);
+  return _teamStreamOpenManagement("withdrawn");
 }
 
-function closeWithdrawnTeamStreamPosts() {
-  const state = _teamStream;
-  if (!state?.withdrawnView) return;
-  const scroll = state.withdrawnView.scroll;
-  _teamStreamDismissWithdrawn(state);
+function openScheduledTeamStreamPosts() {
+  return _teamStreamOpenManagement("scheduled");
+}
+
+function _teamStreamOpenManagement(kind) {
+  const state = _teamStreamState();
+  const body = document.getElementById("teamStreamBody");
+  if (!state?.canPublish || !body || !_teamStreamBoardVisible() || state.detailId || state.managementView) return;
+  if (kind === "scheduled" && !state.canSchedule && getCurrentAuthUser()?.role !== "admin") return;
+  const scroller = _teamStreamScrollOwner(body);
+  state.managementView = {
+    kind, scroll: scroller?.scrollTop || 0, items: [], nextCursor: null, checked: false, error: "", load: null,
+    edit: null, write: null, paged: false,
+  };
   _teamStreamRender(state);
-  const trigger = document.getElementById("teamStreamWithdrawnBtn");
+  if (scroller) scroller.scrollTop = 0;
+  body.querySelector('[data-action="closeTeamStreamManagement"]')?.focus({ preventScroll: true });
+  return _teamStreamLoadManagement(state);
+}
+
+function closeTeamStreamManagement() {
+  const state = _teamStream;
+  const view = state?.managementView;
+  if (!view) return;
+  _teamStreamDismissManagement(state);
+  _teamStreamRender(state);
+  const trigger = document.getElementById(view.kind === "withdrawn" ? "teamStreamWithdrawnBtn" : "teamStreamScheduledBtn");
   const scroller = _teamStreamScrollOwner(trigger);
-  if (scroller) scroller.scrollTop = scroll;
+  if (scroller) scroller.scrollTop = view.scroll;
   trigger?.focus({ preventScroll: true });
 }
 
-function loadWithdrawnTeamStreamPosts(more) {
-  return _teamStreamLoadWithdrawn(_teamStream, more === "more");
+function loadTeamStreamManagement(more) {
+  return _teamStreamLoadManagement(_teamStream, more === "more");
 }
 
-async function _teamStreamLoadWithdrawn(state, more = false) {
-  const view = state?.withdrawnView;
-  if (!view || view.load || (more && !view.nextCursor) || !_teamStreamBoardVisible()) return;
+function refreshScheduledTeamStreamPosts() {
+  const state = _teamStream;
+  const view = state?.managementView;
+  if (view?.kind !== "scheduled" || view.edit || view.write || view.confirming) return;
+  view.load?.abort();
+  view.load = null;
+  return _teamStreamLoadManagement(state);
+}
+
+async function _teamStreamLoadManagement(state, more = false) {
+  const view = state?.managementView;
+  if (!view || view.load || view.write || (more && !view.nextCursor) || !_teamStreamBoardVisible()) return;
   const controller = new AbortController();
   view.load = controller;
   view.error = "";
   _teamStreamRender(state);
-  const query = new URLSearchParams({ withdrawn: "1" });
-  if (more) query.set("before", view.nextCursor);
-  const current = () => _teamStreamIsCurrent(state) && state.withdrawnView === view && view.load === controller;
+  const scheduled = view.kind === "scheduled";
+  const query = new URLSearchParams({ [view.kind]: "1" });
+  if (more) query.set(scheduled ? "after" : "before", view.nextCursor);
+  const current = () => _teamStreamIsCurrent(state) && state.managementView === view && view.load === controller;
   try {
     const data = await _teamStreamRead(query, controller);
     if (!current()) return;
@@ -454,9 +477,12 @@ async function _teamStreamLoadWithdrawn(state, more = false) {
       void _teamStreamLoad(state);
       return;
     }
-    view.posts = more ? [...view.posts, ...data.posts] : data.posts;
+    const items = scheduled ? data.items : data.posts;
+    view.items = more ? [...new Map([...view.items, ...items].map((post) => [post.id, post])).values()] : items;
     view.nextCursor = data.nextCursor || null;
     view.checked = true;
+    view.paged = more;
+    view.timeZone = data.timeZone;
   } catch (error) {
     if (current()) view.error = error.message;
   } finally {
@@ -475,8 +501,115 @@ function withdrawTeamStreamPost(id) {
 
 function restoreTeamStreamPost(id) {
   const state = _teamStreamState();
-  const post = state?.withdrawnView?.posts.find((item) => item.id === id);
+  const view = state?.managementView;
+  const post = view?.kind === "withdrawn" && view.items.find((item) => item.id === id);
   return _teamStreamChangeVisibility(state, post, "restore");
+}
+
+function _teamStreamScheduledView() {
+  const view = _teamStream?.managementView;
+  return view?.kind === "scheduled" && _teamStreamBoardVisible() ? view : null;
+}
+
+function openTeamStreamScheduleEditor(id) {
+  const view = _teamStreamScheduledView();
+  const item = view?.items.find((post) => post.id === id);
+  if (!item || view.write || view.confirming) return;
+  const wallTime = teamStreamScheduleWallTime(item.publishAt, item.timeZone);
+  if (!wallTime) return;
+  view.load?.abort();
+  view.load = null;
+  view.edit = { ...wallTime, id, timeZone: item.timeZone, revision: item.revision };
+  _teamStreamRender(_teamStream);
+  document.getElementById("teamStreamRescheduleDate")?.focus({ preventScroll: true });
+}
+
+function closeTeamStreamScheduleEditor() {
+  const view = _teamStreamScheduledView();
+  if (!view?.edit || view.write) return;
+  const { id } = view.edit;
+  view.edit = null;
+  _teamStreamRender(_teamStream);
+  _teamStreamScheduleFocus(id);
+}
+
+function _teamStreamScheduleFocus(id) {
+  const section = document.querySelector("[data-team-stream-private]");
+  const editButton = id && section?.querySelector(`[data-action="openTeamStreamScheduleEditor"][data-arg="${CSS.escape(id)}"]`);
+  (editButton || section?.querySelector('[data-action="closeTeamStreamManagement"]'))?.focus({ preventScroll: true });
+}
+
+function saveTeamStreamScheduledTime() {
+  const view = _teamStreamScheduledView();
+  if (!view?.edit || view.write || view.confirming) return;
+  const { edit } = view;
+  const date = document.getElementById("teamStreamRescheduleDate");
+  const time = document.getElementById("teamStreamRescheduleTime");
+  const timeZone = document.getElementById("teamStreamRescheduleZone");
+  const publishAt = teamStreamScheduleTimestamp(date.value, time.value, timeZone.value);
+  if (!publishAt || publishAt * 1000 <= Date.now()) {
+    showToast("Choose a future date and time that exists in the selected time zone.", { type: "warning" });
+    (date.value ? time : date).focus({ preventScroll: true });
+    return;
+  }
+  return _teamStreamChangeScheduled(view, { action: "reschedule", postId: edit.id,
+    scheduleRevision: edit.revision, publishAt, timeZone: timeZone.value });
+}
+
+async function cancelScheduledTeamStreamPost(id) {
+  const state = _teamStream;
+  const view = _teamStreamScheduledView();
+  const item = view?.items.find((post) => post.id === id);
+  if (!item || view.write || view.confirming) return;
+  view.confirming = true;
+  const confirmed = await showConfirm("This post will be removed from the schedule.", {
+    title: "Cancel scheduled post?", confirmText: "Cancel scheduled post", cancelText: "Keep post", danger: true,
+  });
+  view.confirming = false;
+  if (!confirmed || !_teamStreamIsCurrent(state) || _teamStreamScheduledView() !== view) return;
+  return _teamStreamChangeScheduled(view, { action: "cancel-scheduled", postId: id, scheduleRevision: item.revision });
+}
+
+async function _teamStreamChangeScheduled(view, input) {
+  const state = _teamStream;
+  const season = state.seasonId;
+  const { postId, action } = input;
+  const canceled = action === "cancel-scheduled";
+  const current = () => _teamStreamIsCurrent(state) && state.seasonId === season && state.managementView === view;
+  view.load?.abort();
+  view.load = null;
+  view.write = postId;
+  _teamStreamRender(state);
+  let reload = false;
+  let removed = canceled;
+  try {
+    const data = await _teamStreamFeedbackWrite(state, season, input);
+    if (!current()) return;
+    if (data.seasonId !== season || (canceled ? data.postId : data.item?.id) !== postId) {
+      throw new Error("Couldn’t confirm the change. Check the schedule and try again.");
+    }
+    removed ||= data.item?.status === "published";
+    if (removed) view.items = view.items.filter((item) => item.id !== postId);
+    else view.items = view.items.map((item) => item.id === postId ? data.item : item)
+      .sort((a, b) => a.publishAt - b.publishAt || a.id.localeCompare(b.id));
+    view.edit = null;
+    reload = true;
+    showToast(canceled ? "Scheduled post canceled" : removed ? "Post already published" : "Post rescheduled", { type: "success" });
+  } catch (error) {
+    if (!current()) return;
+    if (error.status === 404 || error.status === 409) {
+      view.edit = null;
+      reload = true;
+    }
+    showToast(error.message, { type: "warning" });
+  } finally {
+    if (current()) {
+      view.write = null;
+      _teamStreamRender(state);
+      if (!view.edit) _teamStreamScheduleFocus(removed ? null : postId);
+      if (reload) void _teamStreamLoadManagement(state);
+    }
+  }
 }
 
 async function _teamStreamChangeVisibility(state, post, action) {
@@ -497,10 +630,10 @@ async function _teamStreamChangeVisibility(state, post, action) {
     }
     state.load?.controller.abort();
     state.load = null;
-    if (restore && state.withdrawnView) {
-      state.withdrawnView.load?.abort();
-      state.withdrawnView.load = null;
-      state.withdrawnView.posts = state.withdrawnView.posts.filter((item) => item.id !== id);
+    if (restore && state.managementView?.kind === "withdrawn") {
+      state.managementView.load?.abort();
+      state.managementView.load = null;
+      state.managementView.items = state.managementView.items.filter((item) => item.id !== id);
     }
     if (restore && post.hasEvent) invalidateTeamCalendarVisibility(state.owner, id);
     if (!restore) {
@@ -522,8 +655,8 @@ async function _teamStreamChangeVisibility(state, post, action) {
       _teamStreamRender(state);
       void _teamStreamLoad(state);
       if (_teamStreamBoardVisible() && !document.activeElement?.closest("#bulletinboard")) {
-        const target = restore && state.withdrawnView
-          ? document.querySelector('[data-action="closeWithdrawnTeamStreamPosts"]') : document.getElementById("teamStreamWithdrawnBtn");
+        const target = restore && state.managementView?.kind === "withdrawn"
+          ? document.querySelector('[data-action="closeTeamStreamManagement"]') : document.getElementById("teamStreamWithdrawnBtn");
         target?.focus({ preventScroll: true });
       }
     }
@@ -938,6 +1071,7 @@ function _teamStreamFeedShell(body) {
   if (body.querySelector("[data-team-stream-feed]")) return;
   body.innerHTML = `<section data-team-stream-feed aria-label="Team posts">
     <div class="team-stream-management" data-team-stream-management hidden>
+      <button type="button" id="teamStreamScheduledBtn" class="btn btn-quiet" data-action="openScheduledTeamStreamPosts" hidden>Scheduled posts</button>
       <button type="button" id="teamStreamWithdrawnBtn" class="btn btn-quiet" data-action="openWithdrawnTeamStreamPosts">Withdrawn posts</button>
     </div>
     <div class="team-stream-feedback"><p class="team-stream-status" data-team-stream-status role="status"></p>
@@ -949,13 +1083,13 @@ function _teamStreamFeedShell(body) {
     <p class="team-stream-status" data-team-stream-detail-status role="status"></p>
     <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button>
     <div class="team-stream-detail-card"><div data-team-stream-detail-post></div>${_teamStreamThreadHtml()}</div>
-  </section><section class="team-stream-withdrawn" data-team-stream-withdrawn aria-labelledby="teamStreamWithdrawnTitle" hidden>
-    <button type="button" class="btn btn-ghost team-stream-back" data-action="closeWithdrawnTeamStreamPosts"><span aria-hidden="true">←</span> Back to Bulletin Board</button>
-    <h3 id="teamStreamWithdrawnTitle">Withdrawn posts</h3>
-    <p class="team-stream-status" data-team-stream-withdrawn-status role="status"></p>
-    <div class="team-stream-posts" data-team-stream-withdrawn-posts></div>
-    <button type="button" class="btn btn-secondary" data-action="loadWithdrawnTeamStreamPosts" hidden>Retry</button>
-    <button type="button" class="btn btn-secondary" data-action="loadWithdrawnTeamStreamPosts" data-arg="more" hidden>Load more posts</button>
+  </section><section class="team-stream-private" data-team-stream-private aria-labelledby="teamStreamManagementTitle" hidden>
+    <button type="button" class="btn btn-ghost team-stream-back" data-action="closeTeamStreamManagement"><span aria-hidden="true">←</span> Back to Bulletin Board</button>
+    <h3 id="teamStreamManagementTitle"></h3>
+    <p class="team-stream-status" data-team-stream-private-status role="status"></p>
+    <div class="team-stream-posts" data-team-stream-private-posts></div>
+    <button type="button" class="btn btn-secondary" data-action="loadTeamStreamManagement" hidden>Retry</button>
+    <button type="button" class="btn btn-secondary" data-action="loadTeamStreamManagement" data-arg="more" hidden>Load more posts</button>
   </section>`;
   _teamStreamImageFallback(body);
 }
@@ -972,17 +1106,58 @@ function _teamStreamMountSelectedThread(state, region, list, detail) {
   return { post, inline: card ? inline : null, moved };
 }
 
-function _teamStreamRenderWithdrawn(state, body) {
-  const section = body.querySelector("[data-team-stream-withdrawn]");
-  const view = state.withdrawnView;
+function _teamStreamScheduledCard(view, item) {
+  const id = escapeAttr(item.id);
+  const displayTime = teamStreamScheduleDateLabel(item.publishAt, item.timeZone);
+  const edit = view.edit?.id === item.id ? view.edit : null;
+  const warning = item.status === "blocked" ? item.error || "This post could not publish." : "";
+  const zoneOptions = edit && teamStreamScheduleTimeZones(edit.timeZone, view.timeZone).map((zone) =>
+    `<option value="${escapeAttr(zone)}"${zone === edit.timeZone ? " selected" : ""}>${escapeHtml(zone.replaceAll("_", " "))}</option>`).join("");
+  return `<article class="team-stream-private-post" data-scheduled-post="${id}">
+    <div class="team-stream-scheduled-info">
+      <strong>${escapeHtml(item.text || "Post with attachments")}</strong>
+      <p class="team-stream-status">${escapeHtml(displayTime)} · ${escapeHtml(item.authorName || "Coach")}</p>
+      <p class="team-stream-status">${item.notifyTeam ? "Team notification on" : "Team notification off"}${item.hasTags ? " · Tagged players notified" : ""}</p>
+      ${warning ? `<p class="team-stream-scheduled-warning"><strong>Couldn’t publish.</strong> ${escapeHtml(warning)}</p>` : ""}
+    </div>
+    ${edit ? `<fieldset class="team-stream-schedule-editor">
+      <legend>Change publish time</legend>
+      <label>Date<input id="teamStreamRescheduleDate" type="date" value="${escapeAttr(edit.date)}" data-auth-allow-input="true"></label>
+      <label>Time<input id="teamStreamRescheduleTime" type="time" value="${escapeAttr(edit.time)}" data-auth-allow-input="true"></label>
+      <label class="team-stream-schedule-editor-zone">Time zone<select id="teamStreamRescheduleZone" data-auth-allow-input="true">${zoneOptions}</select></label>
+      <div class="team-stream-private-actions">
+        <button type="button" class="btn btn-quiet" data-action="closeTeamStreamScheduleEditor">Back</button>
+        <button type="button" class="btn btn-primary" data-action="saveTeamStreamScheduledTime">Save new time</button>
+      </div>
+    </fieldset>` : `<div class="team-stream-private-actions">
+      <button type="button" class="btn btn-secondary" data-action="openTeamStreamScheduleEditor" data-arg="${id}">Reschedule</button>
+      <button type="button" class="btn btn-quiet" data-action="cancelScheduledTeamStreamPost" data-arg="${id}">Cancel post</button>
+    </div>`}
+  </article>`;
+}
+
+function _teamStreamRenderManagement(state, body) {
+  const section = body.querySelector("[data-team-stream-private]");
+  const view = state.managementView;
   section.hidden = !view;
-  if (!view) return;
-  const status = section.querySelector("[data-team-stream-withdrawn-status]");
-  const message = view.error || (view.load ? "Loading withdrawn posts…" : !view.posts.length && view.checked ? "No withdrawn posts." : "");
+  const list = section.querySelector("[data-team-stream-private-posts]");
+  if (!view) {
+    if (list._teamStreamHtml) {
+      list.replaceChildren();
+      list._teamStreamHtml = "";
+    }
+    return;
+  }
+  const scheduled = view.kind === "scheduled";
+  const title = section.querySelector("h3");
+  const label = scheduled ? "Scheduled posts" : "Withdrawn posts";
+  if (title.textContent !== label) title.textContent = label;
+  const status = section.querySelector("[data-team-stream-private-status]");
+  const message = view.error || (!view.items.length && (view.load || view.checked)
+    ? `${view.load ? "Loading" : "No"} ${view.kind} posts${view.load ? "…" : "."}` : "");
   if (status.textContent !== message) status.textContent = message;
   status.hidden = !message;
-  const list = section.querySelector("[data-team-stream-withdrawn-posts]");
-  const html = view.posts.map((post) => `<article class="team-stream-withdrawn-post">
+  const html = view.items.map((post) => scheduled ? _teamStreamScheduledCard(view, post) : `<article class="team-stream-private-post">
       <div><strong>${escapeHtml(post.authorName || "Coach")}</strong>
         <p class="team-stream-status">Withdrawn ${_teamStreamDateHtml(post.withdrawnAt)}</p>
         <p class="team-stream-card-copy">${escapeHtml(String(post.text || "Post with attachments").slice(0, 340))}</p>
@@ -990,16 +1165,20 @@ function _teamStreamRenderWithdrawn(state, body) {
       <button type="button" class="btn btn-secondary" data-action="restoreTeamStreamPost" data-arg="${escapeAttr(post.id)}">Restore post</button>
     </article>`).join("");
   if (list._teamStreamHtml !== html) {
+    const focused = document.activeElement;
+    const refocus = list.contains(focused) && scheduled && !view.edit && focused.closest("[data-scheduled-post]")?.dataset.scheduledPost;
     list.innerHTML = html;
     list._teamStreamHtml = html;
+    if (refocus) _teamStreamScheduleFocus(refocus);
   }
-  for (const button of list.querySelectorAll('[data-action="restoreTeamStreamPost"]')) {
-    button.setAttribute("aria-disabled", String(Boolean(state.visibilityWrite)));
+  for (const button of list.querySelectorAll("button")) {
+    const disabled = String(Boolean(scheduled ? view.write : state.visibilityWrite));
+    if (button.getAttribute("aria-disabled") !== disabled) button.setAttribute("aria-disabled", disabled);
   }
-  section.querySelector('[data-action="loadWithdrawnTeamStreamPosts"]:not([data-arg])').hidden = !view.error;
-  const more = section.querySelector('[data-action="loadWithdrawnTeamStreamPosts"][data-arg="more"]');
+  section.querySelector('[data-action="loadTeamStreamManagement"]:not([data-arg])').hidden = !view.error;
+  const more = section.querySelector('[data-action="loadTeamStreamManagement"][data-arg="more"]');
   more.hidden = !view.nextCursor || Boolean(view.error);
-  more.disabled = Boolean(view.load);
+  more.disabled = Boolean(view.load || view.write || view.edit);
 }
 
 function _teamStreamRender(state) {
@@ -1031,14 +1210,16 @@ function _teamStreamRender(state) {
   }
   _teamStreamFeedShell(body);
   const compose = document.getElementById("teamStreamComposeBtn");
-  if (compose) compose.hidden = !canCompose || Boolean(state.withdrawnView);
+  if ((!canCompose || !state.canPublish) && state.managementView) _teamStreamDismissManagement(state);
+  if (compose) compose.hidden = !canCompose || Boolean(state.managementView);
   const feed = body.querySelector("[data-team-stream-feed]");
   const detail = body.querySelector("[data-team-stream-detail]");
   feed.querySelector("[data-team-stream-management]").hidden = !canCompose || !state.canPublish;
+  document.getElementById("teamStreamScheduledBtn").hidden = !state.canSchedule && getCurrentAuthUser()?.role !== "admin";
   _teamStreamClosePostMenu(state.detailId ? feed : detail);
-  feed.hidden = Boolean(state.detailId || state.withdrawnView);
+  feed.hidden = Boolean(state.detailId || state.managementView);
   detail.hidden = !state.detailId;
-  _teamStreamRenderWithdrawn(state, body);
+  _teamStreamRenderManagement(state, body);
   const status = body.querySelector("[data-team-stream-status]");
   const message = state.error || (!posts.length ? (state.checked ? "No team posts yet." : "Loading team posts…") : "");
   if (status.textContent !== message) status.textContent = message;
@@ -1114,7 +1295,7 @@ function openTeamStream() {
   const state = _teamStreamState();
   if (!state) return false;
   const alreadyActive = _teamStreamBoardVisible();
-  _teamStreamDismissWithdrawn(state);
+  _teamStreamDismissManagement(state);
   state.detailRequest?.abort();
   state.detailRequest = null;
   state.detailId = "";
@@ -1136,7 +1317,7 @@ function openTeamStream() {
 function refreshTeamStream() {
   const state = _teamStreamState();
   if (!state) return;
-  if (state.withdrawnView && _teamStreamBoardVisible()) return _teamStreamLoadWithdrawn(state);
+  if (state.managementView && _teamStreamBoardVisible()) return _teamStreamLoadManagement(state);
   return state.detailId && _teamStreamBoardVisible() ? _teamStreamLoadDetail(state, state.detailId) : _teamStreamLoad(state);
 }
 
@@ -1149,7 +1330,7 @@ async function openTeamStreamPost(id, trigger, { messageId = "", isCurrent = () 
   const state = _teamStreamState();
   const body = document.getElementById("teamStreamBody");
   if (!id || !state || !body || !isCurrent()) return false;
-  _teamStreamDismissWithdrawn(state);
+  _teamStreamDismissManagement(state);
   // The detail read now owns the season. A delayed feed response can belong
   // to the previous season and must not replace it.
   state.load?.controller.abort();
@@ -1342,6 +1523,10 @@ async function _teamStreamRefreshVisible() {
   if (state.detailId && _teamStreamBoardVisible()) void _teamStreamLoadDetail(state, state.detailId);
   else {
     await _teamStreamLoad(state);
+    const management = state.managementView;
+    if (management?.kind === "scheduled" && !management.paged && !management.edit && !management.confirming && !management.error) {
+      void _teamStreamLoadManagement(state);
+    }
     if (!state.detailId && state.inlineThread && !state.inlineThread.error) {
       void _teamStreamLoadDetail(state, state.inlineThread.postId);
     }
@@ -1375,8 +1560,8 @@ document.addEventListener("bc:tabchange", ({ detail }) => {
   if (tab === "bulletinboard") {
     state.restoreBoardScroll = !boardWasVisible;
   } else if (boardWasVisible) {
-    state.boardScroll = state.withdrawnView?.scroll ?? _teamStreamScrollOwner(document.getElementById("teamStreamBody"))?.scrollTop ?? 0;
-    _teamStreamDismissWithdrawn(state);
+    state.boardScroll = state.managementView?.scroll ?? _teamStreamScrollOwner(document.getElementById("teamStreamBody"))?.scrollTop ?? 0;
+    _teamStreamDismissManagement(state);
     state.detailRequest?.abort();
     state.detailRequest = null;
   }
@@ -1392,7 +1577,7 @@ document.addEventListener("bc:tabchange", ({ detail }) => {
 });
 window.addEventListener("bc-auth-context-changed", () => {
   _teamStreamClosePostMenu();
-  if (_teamStream) _teamStreamDismissWithdrawn(_teamStream);
+  if (_teamStream) _teamStreamDismissManagement(_teamStream);
   _teamStream?.load?.controller.abort();
   _teamStream?.detailRequest?.abort();
   _teamStream?.presentation?.abort();

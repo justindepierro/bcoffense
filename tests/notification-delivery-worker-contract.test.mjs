@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -35,16 +35,19 @@ assert.doesNotMatch(workerSource, /VAPID_(?:PRIVATE|PUBLIC)_KEY\s*[:=]\s*["'`]/,
 
 assert.match(config, /^name = "bcoffense-notification-delivery"$/m, "the consumer has a dedicated Worker name");
 assert.match(config, /^workers_dev = false$/m, "the queue consumer does not create a public workers.dev endpoint");
-assert.match(config, /^crons = \[ "\*\/5 \* \* \* \*" \]$/m, "the durable repair sweep runs on a bounded schedule");
+assert.match(config, /^crons = \[ "\* \* \* \* \*", "\*\/5 \* \* \* \*" \]$/m, "publishing and notification repair get separate cron invocations");
 assert.match(config, /binding = "NOTIFICATION_QUEUE"[\s\S]*?queue = "bcoffense-notifications"/, "the consumer can re-enqueue to the canonical notification queue");
 assert.match(config, /\[\[queues\.consumers\]\][\s\S]*?queue = "bcoffense-notifications"[\s\S]*?max_batch_size = 6[\s\S]*?max_retries = 8[\s\S]*?dead_letter_queue = "bcoffense-notifications-dlq"/, "the queue consumer has bounded batches, retries, and a DLQ");
 assert.match(config, /\[observability\][\s\S]*?enabled = true/, "production observability is enabled for delivery failures");
 assert.match(config, /\[\[d1_databases\]\][\s\S]*?binding = "DB"/, "the worker uses the authoritative D1 binding");
+assert.match(config, /\[\[r2_buckets\]\]\s*binding = "CLIPS"\s*bucket_name = "bcoffense-clips"/, "scheduled posts recheck the canonical released assets");
 
 const {
   createNotificationOutboxDeliveries,
   getNotificationOutboxDeliveryState,
 } = await import("../functions/_lib/notification-outbox.js");
+const { normalizeTeamStreamPost, readTeamStreamScope } = await import("../functions/_lib/team-stream.js");
+const { scheduleTeamStreamPost } = await import("../functions/_lib/team-stream-schedule.js");
 const {
   default: worker,
   parseNotificationOutboxMessage,
@@ -135,6 +138,10 @@ function makeD1() {
       created_at INTEGER NOT NULL
     );
   `);
+  return wrapD1(raw);
+}
+
+function wrapD1(raw) {
   const run = (statement, values) => {
     const result = statement.run(...values);
     return { success: true, meta: { changes: Number(result.changes || 0) } };
@@ -505,5 +512,49 @@ assert.deepEqual(staleBoardActions.sort(), ["ack", "correction-ack"]);
 assert.equal((await getNotificationOutboxDeliveryState(db, boardAnswerId)).state, "cancelled", "rollover cancels delivery of a stale Bulletin Board alert");
 assert.equal((await getNotificationOutboxDeliveryState(db, correctionAlerts[0].id)).state, "cancelled", "rollover cancels a queued correction");
 db.raw.close();
+
+const scheduleDatabase = new DatabaseSync(":memory:");
+try {
+  const migrationPath = new URL("../migrations/", import.meta.url);
+  for (const migration of (await readdir(migrationPath)).filter((name) => name.endsWith(".sql")).sort()) {
+    scheduleDatabase.exec(await readFile(new URL(migration, migrationPath), "utf8"));
+  }
+  scheduleDatabase.exec(`
+    INSERT INTO teams (id, name) VALUES ('scheduled-team', 'Schedule test');
+    INSERT INTO users (id, email, display_name, role, team_id) VALUES
+      ('schedule-coach', 'coach@example.test', 'Coach', 'coach', 'scheduled-team'),
+      ('schedule-player', 'player@example.test', 'Player', 'player', 'scheduled-team');
+    INSERT INTO staff_access (user_id, team_id, permissions_json)
+      VALUES ('schedule-coach', 'scheduled-team', '["feature:publish_team"]');
+  `);
+  const teamId = "scheduled-team";
+  const postId = "903e7ceb-982e-4b4c-98d5-65c6982f0bf2";
+  const sent = [];
+  const env = { DB: wrapD1(scheduleDatabase), NOTIFICATION_QUEUE: { async send(message) { sent.push(message); } } };
+  const session = { teamId, d1UserId: "schedule-coach", role: "coach", label: "Coach",
+    managedCoach: true, permissions: ["feature:publish_team"] };
+  const scope = await readTeamStreamScope(env.DB, teamId);
+  const post = normalizeTeamStreamPost({ id: postId, seasonId: scope.seasonId, body: "Friday practice update", notifyTeam: true });
+  const minuteTick = () => worker.scheduled({ cron: "* * * * *" }, env);
+  await scheduleTeamStreamPost(env, session, scope, post, { publishAt: now + 3600, timeZone: scope.timeZone });
+  await minuteTick();
+  assert.equal(scheduleDatabase.prepare("SELECT COUNT(*) AS total FROM team_stream_posts").get().total, 0, "the timer cannot publish early");
+  assert.deepEqual(sent, [], "future posts send nothing");
+
+  scheduleDatabase.prepare("UPDATE team_stream_scheduled_posts SET publish_at = unixepoch() - 1 WHERE id = ?").run(postId);
+  await worker.scheduled({ cron: "*/5 * * * *" }, env);
+  assert.equal(scheduleDatabase.prepare("SELECT COUNT(*) AS total FROM team_stream_posts").get().total, 0, "the repair trigger leaves due posts to the minute trigger");
+  await minuteTick();
+  assert.equal(scheduleDatabase.prepare("SELECT status FROM team_stream_scheduled_posts WHERE id = ?").get(postId).status, "published");
+  assert.equal(scheduleDatabase.prepare("SELECT body FROM team_stream_posts WHERE id = ?").get(postId).body, post.body);
+  const alert = scheduleDatabase.prepare("SELECT id, state FROM notification_outbox WHERE deep_link = ? AND recipient_user_id = ?")
+    .get(`bulletin:${postId}`, "schedule-player");
+  assert.equal(alert?.state, "queued");
+  assert.deepEqual(sent, [{ v: 1, id: alert.id }], "publishing a scheduled post queues its alert using only the durable ID");
+  await minuteTick();
+  assert.equal(sent.length, 1, "another minute tick cannot republish or notify twice");
+} finally {
+  scheduleDatabase.close();
+}
 
 console.log("notification delivery worker contract: opaque queue delivery, retry, sweep, and Worker config verified");

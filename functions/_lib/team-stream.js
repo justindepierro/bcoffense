@@ -101,6 +101,7 @@ function canManageTeamStreamVisibility(session, post) {
 
 export async function readTeamStreamScope(db, teamId) {
   const scope = await db.prepare(`SELECT
+    time_zone AS timeZone,
     (SELECT season_id FROM team_seasons WHERE team_id = teams.id AND archived_at IS NULL) AS seasonId,
     (SELECT player_release_revision FROM team_player_release_current WHERE team_id = teams.id) AS releaseRevision
     FROM teams WHERE id = ?`).bind(teamId).first();
@@ -488,7 +489,22 @@ export async function setTeamStreamPin(db, session, scope, postId, { pinned, pin
   throw new TeamStreamError("This pin changed. Check the current post and try again.", 409, "stream_pin_changed");
 }
 
-export async function publishTeamStreamPost(env, session, teamId, scope, input) {
+export async function validateTeamStreamPostForPublication(env, teamId, scope, input) {
+  if (scope.seasonId !== input.seasonId) throw seasonAdvanced();
+  let catalog = null;
+  if (input.hasReferences) {
+    validateTeamStreamReleaseSelection(scope, input.releaseRevision);
+    catalog = await readReleasedTeamStreamCatalog(env, teamId, scope);
+    validateReferences(input, catalog);
+  }
+  const playReview = resolveTeamStreamPlayReview(input.playReview, input.playIds, null, catalog, 0);
+  const [selection, tutorials] = await Promise.all([
+    validateTeamStreamTags(env, teamId, scope, input), validateTeamStreamTutorials(env.DB, teamId, input.tutorials, catalog),
+  ]);
+  return { catalog, playReview, selection, tutorials };
+}
+
+export async function publishTeamStreamPost(env, session, teamId, scope, input, { scheduleRevision = null } = {}) {
   const authorKey = teamStreamAuthorKey(session);
   const plays = JSON.stringify(input.playIds);
   const mentions = JSON.stringify(input.mentions);
@@ -512,23 +528,20 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
   if (scope.seasonId !== input.seasonId) throw seasonAdvanced();
   const original = await readTeamStreamPost(env.DB, teamId, scope.seasonId, input.id);
   if (original) return verifyReplay(original);
-  let catalog = null;
-  if (input.hasReferences) {
-    validateTeamStreamReleaseSelection(scope, input.releaseRevision);
-    catalog = await readReleasedTeamStreamCatalog(env, teamId, scope);
-    validateReferences(input, catalog);
-  }
-  const playReview = resolveTeamStreamPlayReview(input.playReview, input.playIds, null, catalog, 0);
+  const { catalog, playReview, selection, tutorials } = await validateTeamStreamPostForPublication(env, teamId, scope, input);
   const { storedBody, eventJson, tutorialOnly, reviewJson, pollJson } = postBodyStorage({ ...input, playReview });
-  const [selection, tutorials] = await Promise.all([
-    validateTeamStreamTags(env, teamId, scope, input), validateTeamStreamTutorials(env.DB, teamId, input.tutorials, catalog),
-  ]);
 
   // Fence the committed season and the exact release used to authorize links.
   // A managed coach's grant can also change while R2 is reading the release.
   const authorName = String(session.label || "Coach").trim().slice(0, 160) || "Coach";
   const now = Math.floor(Date.now() / 1000);
   const seasonId = scope.seasonId;
+  const scheduleFence = scheduleRevision === null
+    ? "NOT EXISTS (SELECT 1 FROM team_stream_scheduled_posts WHERE team_id = ? AND id = ?)"
+    : `EXISTS (SELECT 1 FROM team_stream_scheduled_posts
+        WHERE team_id = ? AND id = ? AND author_user_id = ? AND revision = ?
+          AND status = 'scheduled' AND publish_at <= unixepoch())`;
+  const scheduleBinds = scheduleRevision === null ? [teamId, input.id] : [teamId, input.id, session.d1UserId, scheduleRevision];
   const result = await env.DB.prepare(`INSERT INTO team_stream_posts
     (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, notify_team,
       tags_json, tag_recipients_json, event_json, tutorials_json, tutorial_only, requires_acknowledgment, play_review_json, poll_json, body_format_json)
@@ -539,6 +552,7 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
       AND ${TEAM_STREAM_TAG_FENCE}
       AND ${TEAM_STREAM_TUTORIAL_FENCE}
       AND COALESCE(? > unixepoch(), 1)
+      AND ${scheduleFence}
     ON CONFLICT(team_id, id) DO NOTHING
     RETURNING *`)
     .bind(teamId, seasonId, input.id, authorKey, authorName, storedBody, plays, mentions, now, Number(input.notifyTeam),
@@ -546,8 +560,9 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
       JSON.stringify(tutorials), Number(tutorialOnly), Number(requiresAcknowledgment), reviewJson, pollJson,
       input.bodyFormat?.length ? JSON.stringify(input.bodyFormat) : null, seasonId, teamId,
       Number(input.hasReferences), scope.releaseRevision, teamId, ...teamStreamPublisherFenceBinds(session),
-      ...teamStreamTagFenceBinds(teamId, selection), ...teamStreamTutorialFenceBinds(teamId, tutorials), input.poll?.closesAt ?? null).first();
-  if (result) return { post: decodePost(result), catalog };
+      ...teamStreamTagFenceBinds(teamId, selection), ...teamStreamTutorialFenceBinds(teamId, tutorials), input.poll?.closesAt ?? null,
+      ...scheduleBinds).first();
+  if (result) return { post: decodePost(result), catalog, inserted: true };
 
   await assertTeamStreamScope(env.DB, teamId, scope, input.hasReferences);
   const concurrent = await readTeamStreamPost(env.DB, teamId, seasonId, input.id);
@@ -555,6 +570,12 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
   const reserved = await env.DB.prepare("SELECT 1 FROM team_stream_posts WHERE team_id = ? AND id = ?")
     .bind(teamId, input.id).first();
   if (reserved) return verifyReplay(null);
+  const scheduled = await env.DB.prepare(`SELECT status, revision, publish_at > unixepoch() AS in_future
+    FROM team_stream_scheduled_posts WHERE team_id = ? AND id = ?`).bind(teamId, input.id).first();
+  if (scheduleRevision !== null && (!scheduled || scheduled.status !== "scheduled" || scheduled.revision !== scheduleRevision || scheduled.in_future)) {
+    throw new TeamStreamError("This scheduled post has changed. Reopen the schedule and try again.", 409, "stream_schedule_changed");
+  }
+  if (scheduleRevision === null && scheduled) return verifyReplay(null);
   if (input.poll) {
     const { now } = await env.DB.prepare("SELECT unixepoch() AS now").bind().first();
     if (input.poll.closesAt <= now) throw pollClosesInPast();

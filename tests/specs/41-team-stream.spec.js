@@ -753,6 +753,139 @@ test("withdraws a Bulletin Board post and restores its conversation and exact li
   }
 });
 
+test("schedules posts privately, updates the time, and cancels without publishing", async ({ page: coach, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(70_000);
+  const timeZone = "America/Los_Angeles";
+  const dateAhead = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  const scheduled = new Map();
+  const live = [];
+  const writes = [];
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const playerContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
+    viewport: coach.viewportSize(), serviceWorkers: "block" });
+  const player = await playerContext.newPage();
+  const board = (page) => page.locator("#bulletinboard");
+  const feed = (page) => board(page).getByRole("region", { name: "Team posts" });
+  const queue = board(coach).getByRole("region", { name: "Scheduled posts", exact: true });
+  const openQueue = () => board(coach).getByRole("button", { name: "Scheduled posts", exact: true }).click();
+  const closeQueue = () => queue.getByRole("button", { name: "Back to Bulletin Board", exact: true }).click();
+
+  async function install(page, role) {
+    const canPublish = role === "coach";
+    const scope = { ok: true, seasonId: SEASON, canPublish, canSchedule: canPublish, timeZone };
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true, user: { username: role, role, label: `Fixture ${role}`, teamId: "team-e2e", d1UserId: SESSION_USER[role] },
+    } }));
+    await page.route(/\/api\/team-stream(?:\?|$)/, async (route) => {
+      const req = route.request();
+      const params = new URL(req.url()).searchParams;
+      if (req.method() === "POST") {
+        expect(canPublish).toBe(true);
+        const body = req.postDataJSON();
+        expect(body).toMatchObject({ seasonId: SEASON, expectedActor: SESSION_USER.coach, expectedTeamId: "team-e2e" });
+        writes.push(body);
+        if (body.action === "schedule") {
+          const item = { id: body.id, text: body.body, authorName: "Fixture coach", timeZone: body.timeZone,
+            publishAt: body.publishAt, notifyTeam: body.notifyTeam, revision: 0, status: "scheduled" };
+          scheduled.set(item.id, item);
+          return route.fulfill({ status: 201, json: { ...scope, item } });
+        }
+        const item = scheduled.get(body.postId);
+        expect(body.scheduleRevision).toBe(item.revision);
+        if (body.action === "reschedule") {
+          Object.assign(item, { publishAt: body.publishAt, timeZone: body.timeZone, revision: item.revision + 1 });
+          return route.fulfill({ json: { ...scope, item } });
+        }
+        expect(body.action).toBe("cancel-scheduled");
+        scheduled.delete(body.postId);
+        return route.fulfill({ json: { ...scope, postId: body.postId } });
+      }
+      if (params.has("catalog")) return route.fulfill({ json: { ...scope, releaseRevision: "a".repeat(64), plays: [], practices: [] } });
+      if (params.has("scheduled")) {
+        expect(canPublish).toBe(true);
+        return route.fulfill({ json: { ...scope, items: Array.from(scheduled.values()), nextCursor: null } });
+      }
+      expect(params.has("post")).toBe(false);
+      return route.fulfill({ json: { ...scope, posts: live, nextCursor: null } });
+    });
+  }
+
+  const composer = coach.getByRole("dialog", { name: "New team post" });
+  const scheduleFields = composer.locator("#teamStreamComposerScheduleFields");
+  async function schedule(copy, notify) {
+    await board(coach).getByRole("button", { name: "New team post" }).click();
+    await composer.getByRole("textbox", { name: "Message" }).fill(copy);
+    await composer.locator("#teamStreamComposerNotifyTeam").setChecked(notify);
+    await composer.getByRole("button", { name: "Schedule", exact: true }).click();
+    await expect(scheduleFields.getByRole("combobox", { name: "Publish time zone", exact: true })).toHaveValue(timeZone);
+    await scheduleFields.getByLabel("Publish date", { exact: true }).fill(dateAhead(14));
+    await scheduleFields.getByLabel("Publish time", { exact: true }).fill("18:00");
+    await expect(composer.getByText("Entire team", { exact: true })).toBeVisible();
+    await expect(composer.locator("[data-stream-schedule-alerts]")).toContainText(notify ? "All active players" : "No");
+    await composer.getByRole("button", { name: "Schedule post", exact: true }).click();
+    await expect(composer).toBeHidden();
+    await expect(feed(coach).getByText(copy)).toHaveCount(0);
+  }
+
+  try {
+    await install(coach, "coach");
+    await install(player, "player");
+    await login(coach, { role: "coach" });
+    await dismissFirstUse(coach);
+    await goToTab(coach, "bulletinboard");
+    await login(player, { role: "player" });
+    await dismissFirstUse(player);
+    await goToTab(player, "bulletinboard");
+
+    await coach.bringToFront();
+    const practiceNotice = "Practice starts at the north field.";
+    const canceledNotice = "This post was scheduled by mistake.";
+    await schedule(practiceNotice, true);
+    await schedule(canceledNotice, false);
+    await player.evaluate(() => refreshTeamStream());
+    await expect(feed(player).getByText("No team posts yet.")).toBeVisible();
+    await expect(board(player).getByRole("button", { name: "Scheduled posts", exact: true })).toHaveCount(0);
+    expect(writes.map(({ action, notifyTeam }) => [action, notifyTeam])).toEqual([["schedule", true], ["schedule", false]]);
+
+    await openQueue();
+    const practice = queue.getByRole("article").filter({ hasText: practiceNotice });
+    await expect(practice.getByText("Team notification on")).toBeVisible();
+    await practice.getByRole("button", { name: "Reschedule" }).click();
+    await expect(practice.getByLabel("Time", { exact: true })).toHaveValue("18:00");
+    await practice.getByLabel("Date", { exact: true }).fill(dateAhead(16));
+    await practice.getByLabel("Time", { exact: true }).fill("17:30");
+    await practice.getByRole("combobox", { name: "Time zone", exact: true }).selectOption("America/Chicago");
+    await practice.getByRole("button", { name: "Save new time" }).click();
+    await expect(practice.getByRole("button", { name: "Reschedule" })).toBeVisible();
+    expect(writes[2]).toMatchObject({ action: "reschedule", postId: writes[0].id, scheduleRevision: 0, timeZone: "America/Chicago" });
+    expect(writes[2].publishAt).toBeGreaterThan(writes[0].publishAt);
+
+    const canceled = queue.getByRole("article").filter({ hasText: canceledNotice });
+    await canceled.getByRole("button", { name: "Cancel post" }).click();
+    const confirm = coach.getByRole("dialog", { name: "Cancel scheduled post?" });
+    await confirm.getByRole("button", { name: "Keep post" }).click();
+    await expect(canceled).toBeVisible();
+    await canceled.getByRole("button", { name: "Cancel post" }).click();
+    await confirm.getByRole("button", { name: "Cancel scheduled post" }).click();
+    await expect(canceled).toHaveCount(0);
+    expect(writes[3]).toMatchObject({ action: "cancel-scheduled", postId: writes[1].id, scheduleRevision: 0 });
+
+    const due = scheduled.get(writes[0].id);
+    live.push({ id: due.id, body: due.text, authorName: due.authorName, createdAt: due.publishAt, plays: [], mentions: [] });
+    scheduled.delete(due.id);
+    await coach.evaluate(() => refreshScheduledTeamStreamPosts());
+    await expect(queue.getByText("No scheduled posts.")).toBeVisible();
+    await closeQueue();
+    await player.evaluate(() => refreshTeamStream());
+    await expect(feed(player).getByText(practiceNotice)).toBeVisible();
+    await expect(feed(player).getByText(canceledNotice)).toHaveCount(0);
+    await assertNoHorizontalOverflow(coach);
+  } finally {
+    await playerContext.close();
+  }
+});
+
 test("edits a Bulletin Board post in place with conflict recovery and one correction alert", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   test.setTimeout(85_000);

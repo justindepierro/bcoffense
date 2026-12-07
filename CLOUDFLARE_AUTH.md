@@ -402,6 +402,18 @@ Perform the first production rollout in this exact order:
    Worker and queue already exist, coaches never need to wait for push fanout
    in their publish request.
 
+### Scheduled Bulletin Board posts
+
+Apply the scheduled-posts D1 migration first. Deploy the notification Worker
+with `./scripts/deploy-notification-worker.sh` before deploying Pages. The
+Worker uses `CLIPS` to recheck released attachments and roster tags before
+publication. It uses the existing bucket binding and VAPID secrets.
+
+The Worker checks for due posts every minute and keeps its five-minute
+notification repair on a separate trigger. Check both schedules in the
+Worker's Triggers tab and confirm successful minute invocations. New triggers
+can take up to 15 minutes to start running.
+
 ## Daily media workflow after the containment release
 
 ### Diagrams

@@ -94,6 +94,7 @@ function _streamComposerElements() {
     mentions: document.getElementById("teamStreamComposerMentions"),
     tutorials: document.getElementById("teamStreamComposerTutorials"),
     event: document.getElementById("teamStreamComposerEvent"),
+    schedule: document.getElementById("teamStreamComposerSchedule"),
     playReview: document.getElementById("teamStreamComposerPlayReview"),
     poll: document.getElementById("teamStreamComposerPoll"),
     eventAlert: document.getElementById("teamStreamEventAlert"),
@@ -177,6 +178,16 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
     view.pollForm = { fields, inputs: fields.elements, choices: Array.from(fields.querySelectorAll("[data-stream-poll-choice]")),
       toggle: els.poll.querySelector("[data-team-stream-add-poll]"), status: fields.querySelector("[data-stream-poll-status]"),
     };
+    if (getCurrentAuthUser()?.d1UserId) {
+      const scheduleFields = els.schedule.querySelector("fieldset");
+      view.scheduleForm = {
+        fields: scheduleFields, inputs: scheduleFields.elements,
+        toggle: els.schedule.querySelector("[data-stream-schedule-toggle]"),
+        alerts: scheduleFields.querySelector("[data-stream-schedule-alerts]"),
+        when: scheduleFields.querySelector("[data-stream-schedule-when]"),
+        status: scheduleFields.querySelector("[data-stream-schedule-status]"),
+      };
+    }
   }
   _streamComposer.view = view;
   els.overlay.hidden = false;
@@ -244,6 +255,7 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   search.value = "";
   view.els.event.hidden = true;
   view.els.poll.hidden = true;
+  view.els.schedule.hidden = true;
   if (view.eventForm) {
     const { fields, inputs, status: eventStatus } = view.eventForm;
     fields.hidden = true;
@@ -273,6 +285,7 @@ function _streamComposerWire(view) {
   if (view.eventForm) _streamComposerWireEvent(view, options);
   if (view.reviewForm) _streamComposerWirePlayReview(view, options);
   if (view.pollForm) _streamComposerWirePoll(view, options);
+  if (view.scheduleForm) _streamComposerWireSchedule(view, options);
   if (view.edit?.eventOnly) {
     view.els.eventCancel.addEventListener("click", () => void _streamComposerConfirmEventCancel(view), options);
   }
@@ -325,6 +338,92 @@ function _streamComposerWire(view) {
 function _streamComposerCanEdit(view) {
   return view && _streamComposerIsOpen(view) && view.key && !view.share && !view.record.pending && !view.waiting &&
     !view.requests.edit && !view.edit?.conflict && !view.edit?.seasonChanged && !view.edit?.canceled && !view.confirmingCancel && !view.copySeasonChanged;
+}
+
+function _streamComposerWireSchedule(view, options) {
+  const { toggle, fields, inputs } = view.scheduleForm;
+  toggle.addEventListener("click", () => {
+    if (!_streamComposerCanEdit(view)) return;
+    const { draft } = view.record;
+    const schedule = draft.schedule ? null : { date: "", time: "",
+      timeZone: view.teamTimeZone || draft.event?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" };
+    if (_streamComposerSave(view, { ...draft, schedule }) && schedule) inputs.date.focus();
+  }, options);
+  fields.addEventListener("change", () => {
+    if (!_streamComposerCanEdit(view) || !view.record.draft.schedule) return;
+    const schedule = { date: inputs.date.value, time: inputs.time.value, timeZone: inputs.timeZone.value };
+    _streamComposerSave(view, { ...view.record.draft, schedule });
+  }, options);
+}
+
+function _streamComposerScheduleFormatter(timeZone) {
+  if (typeof timeZone !== "string" || timeZone.length > 64 ||
+      !/^[A-Za-z][A-Za-z0-9_.+-]*(?:\/[A-Za-z0-9_.+-]+)*$/.test(timeZone)) return null;
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone, calendar: "iso8601", numberingSystem: "latn", hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+  } catch (_) { return null; }
+}
+
+function _streamComposerScheduleParts(formatter, milliseconds) {
+  const { year, month, day, hour, minute, second } = Object.fromEntries(
+    formatter.formatToParts(milliseconds).map(({ type, value }) => [type, value]),
+  );
+  return { date: `${year.padStart(4, "0")}-${month}-${day}`, time: `${hour}:${minute}`, second };
+}
+
+function teamStreamScheduleWallTime(timestamp, timeZone) {
+  const formatter = _streamComposerScheduleFormatter(timeZone);
+  if (!formatter || !Number.isSafeInteger(timestamp) || timestamp < 0 || timestamp > 8_640_000_000_000) return null;
+  const { date, time } = _streamComposerScheduleParts(formatter, timestamp * 1000);
+  return { date, time };
+}
+
+function teamStreamScheduleTimestamp(date, time, timeZone) {
+  const formatter = _streamComposerScheduleFormatter(timeZone);
+  if (!formatter || !_streamComposerEventDate(date) || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(time)) return null;
+  const localAsUtc = (milliseconds) => {
+    const { date: day, time: clock, second } = _streamComposerScheduleParts(formatter, milliseconds);
+    return Date.parse(`${day}T${clock}:${second}Z`);
+  };
+  const wallTime = Date.parse(`${date}T${time}:00Z`);
+  const candidates = [];
+  // Match event scheduling: round-trip both sides of an offset change and use
+  // the first occurrence when clocks repeat a wall time.
+  for (const hours of [-36, 0, 36]) {
+    const sample = wallTime + hours * 3_600_000;
+    const candidate = wallTime - (localAsUtc(sample) - sample);
+    if (Number.isFinite(candidate) && localAsUtc(candidate) === wallTime) candidates.push(candidate);
+  }
+  return candidates.length ? Math.min(...candidates) / 1000 : null;
+}
+
+function teamStreamScheduleTimeZones(...preferred) {
+  const typical = [Intl.DateTimeFormat().resolvedOptions().timeZone, ...TEAM_STREAM_EVENT_ZONES];
+  const leading = [...preferred, ...typical].filter((zone) => _streamComposerScheduleFormatter(zone));
+  return [...new Set([...leading, ...(Intl.supportedValuesOf?.("timeZone") || [])])];
+}
+
+function teamStreamScheduleDateLabel(timestamp, timeZone) {
+  if (!Number.isSafeInteger(timestamp)) return "";
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone, weekday: "short", month: "short", day: "numeric", year: "numeric",
+      hour: "numeric", minute: "2-digit", timeZoneName: "short",
+    }).format(timestamp * 1000);
+  } catch (_) { return ""; }
+}
+
+function _streamComposerReadSchedule(schedule, poll) {
+  if (!schedule || !schedule.date || !schedule.time || !schedule.timeZone) return {};
+  const { date, time, timeZone } = schedule;
+  const publishAt = teamStreamScheduleTimestamp(date, time, timeZone);
+  if (publishAt === null) return { error: "Choose a time that exists on that date in this time zone." };
+  if (publishAt * 1000 <= Date.now()) return { error: "Choose a future publish time." };
+  if (poll?.closesAt <= publishAt) return { error: "The poll must close after the post publishes." };
+  return { payload: { publishAt, timeZone } };
 }
 
 function _streamComposerWirePoll(view, options) {
@@ -743,6 +842,8 @@ function _streamComposerAcceptRelease(view, data, sequence) {
   if (originSeason && originSeason !== data.seasonId) throw new Error("Open the current team season to write a Bulletin Board post.");
 
   view.catalogVersion = Math.max(sequence, view.catalogVersion);
+  if (_streamComposerScheduleFormatter(data.timeZone)) view.teamTimeZone = data.timeZone;
+  if (typeof data.canSchedule === "boolean") view.canSchedule = data.canSchedule;
   const key = view.eventCopy ? _streamComposerCopyKey(view.owner, data.seasonId)
     : _streamComposerKey(view.owner, data.seasonId, view.edit?.postId, view.edit?.eventOnly);
   const firstCatalog = view.key !== key;
@@ -1138,13 +1239,16 @@ function _streamComposerRenderControls(view) {
   const edit = view.edit;
   const editLoading = Boolean(view.requests.edit);
   const cancelPending = pending?.payload.action === "event-cancel";
+  const scheduling = pending ? pending.payload.action === "schedule" : Boolean(view.scheduleForm && draft.schedule);
   const title = edit ? view.waiting ? cancelPending ? "Canceling…" : "Saving…"
     : pending ? cancelPending ? "Retry cancellation" : "Retry save" : edit.eventOnly ? "Save event" : "Save changes"
-    : view.waiting ? "Posting…" : pending ? "Retry post" : "Post to Bulletin Board";
+    : scheduling ? view.waiting ? "Scheduling…" : pending ? "Retry schedule" : "Schedule post"
+      : view.waiting ? "Posting…" : pending ? "Retry post" : "Post to Bulletin Board";
   const blockedEdit = edit && (edit.conflict || edit.seasonChanged || editLoading || (edit.canceled && !pending) || view.confirmingCancel);
   const { payload: validEvent, error: eventError } = _streamComposerReadEvent(draft.event);
   const review = _streamComposerReadPlayReview(draft);
   const poll = _streamComposerReadPoll(draft.poll);
+  const schedule = _streamComposerReadSchedule(draft.schedule, poll.payload);
   const hasContent = draft.body.trim() || draft.plays.length || draft.tutorials?.length || edit?.hasEvent || edit?.hasPoll ||
     validEvent || review.payload || poll.payload;
   const editedContent = edit?.eventOnly ? JSON.stringify(validEvent) : edit ? _streamComposerEditContent(draft) : "";
@@ -1163,7 +1267,8 @@ function _streamComposerRenderControls(view) {
   publish.hidden = Boolean(edit?.eventOnly && edit.canceled && !pending);
   publish.disabled = !view.key || Boolean(view.share) || view.waiting || Boolean(blockedEdit) || view.copySeasonChanged || (!pending &&
     (!hasContent || Boolean(draft.event && !validEvent) || _streamComposerTagsNeedReview(draft) ||
-      Boolean(review.error) || Boolean(poll.error) || Boolean(edit && edit.baseline === editedContent)));
+      Boolean(review.error) || Boolean(poll.error) || Boolean(scheduling && (!schedule.payload || view.canSchedule === false)) ||
+      Boolean(edit && edit.baseline === editedContent)));
   eventCancel.hidden = !edit?.eventOnly || !edit.hasEvent || edit.canceled;
   eventCancel.disabled = !eventCancel.hidden && !_streamComposerCanEdit(view);
   eventAlert.hidden = eventCancel.hidden;
@@ -1178,7 +1283,43 @@ function _streamComposerRenderControls(view) {
   _streamComposerRenderEvent(view);
   _streamComposerRenderPlayReview(view);
   _streamComposerRenderPoll(view, poll);
+  _streamComposerRenderSchedule(view, schedule);
   _teamPostFormatRender(view);
+}
+
+function _streamComposerRenderSchedule(view, validation) {
+  const section = view.els.schedule;
+  const form = view.scheduleForm;
+  const { schedule, notifyTeam, tags } = view.record.draft;
+  section.hidden = !form || Boolean(view.share) || (!schedule && view.canSchedule === false);
+  if (section.hidden) return;
+  const { fields, inputs, toggle, alerts, when, status } = form;
+  toggle.disabled = !_streamComposerCanEdit(view);
+  toggle.textContent = schedule ? "Post now instead" : "Schedule";
+  toggle.setAttribute("aria-expanded", String(Boolean(schedule)));
+  fields.disabled = toggle.disabled;
+  fields.hidden = !schedule;
+  if (!schedule) return;
+  const zoneKey = JSON.stringify([view.teamTimeZone, schedule.timeZone]);
+  if (form.zoneKey !== zoneKey) {
+    form.zoneKey = zoneKey;
+    inputs.timeZone.replaceChildren(...teamStreamScheduleTimeZones(view.teamTimeZone, schedule.timeZone)
+      .map((zone) => new Option(zone.replaceAll("_", " "), zone)));
+  }
+  for (const name of ["date", "time", "timeZone"]) {
+    if (inputs[name].value !== schedule[name]) inputs[name].value = schedule[name];
+  }
+  const today = teamStreamScheduleWallTime(Math.floor(Date.now() / 1000), schedule.timeZone)?.date;
+  inputs.date.min = today || "";
+  const alertPreview = notifyTeam ? "All active players" : tags?.length ? "Tagged players" : "No alert";
+  if (alerts.textContent !== alertPreview) alerts.textContent = alertPreview;
+  const dateLabel = validation.payload && teamStreamScheduleDateLabel(validation.payload.publishAt, schedule.timeZone);
+  when.hidden = !dateLabel;
+  const summary = when.querySelector("dd");
+  if (summary.textContent !== (dateLabel || "")) summary.textContent = dateLabel || "";
+  const message = view.record.pending ? "" : view.canSchedule === false
+    ? "Scheduling is unavailable for this account." : (validation.error || "");
+  if (status.textContent !== message) status.textContent = message;
 }
 
 function _streamComposerRenderPoll(view, validation) {
@@ -1523,7 +1664,7 @@ function moveTeamStreamComposerPlay(value) {
 }
 
 function _streamComposerPendingInFeed(owner, intent, status) {
-  if (typeof teamStreamUpsertPost !== "function") return false;
+  if (intent.payload.action === "schedule" || typeof teamStreamUpsertPost !== "function") return false;
   return teamStreamUpsertPost({
     id: intent.id, seasonId: intent.payload.seasonId, authorName: owner.authorName,
     body: intent.payload.body, bodyFormat: intent.payload.bodyFormat, plays: intent.plays, mentions: intent.mentions, tags: intent.payload.tags,
@@ -1538,7 +1679,7 @@ function restoreTeamStreamPendingPost(seasonId) {
   let restored = false;
   for (const key of [_streamComposerKey(owner, seasonId), _streamComposerCopyKey(owner, seasonId)]) {
     const intent = _streamComposerRead(key).pending;
-    if (!intent?.id || intent.payload?.seasonId !== seasonId) continue;
+    if (!intent?.id || intent.payload?.seasonId !== seasonId || intent.payload.action === "schedule") continue;
     const status = _streamComposer.sends.has(key) ? "sending" : navigator.onLine === false ? "queued" : "retry";
     restored = _streamComposerPendingInFeed(owner, intent, status) || restored;
   }
@@ -1574,10 +1715,12 @@ function publishTeamStreamPost() {
   const { payload: event } = _streamComposerReadEvent(draft.event);
   const { payload: playReview, error: reviewError } = _streamComposerReadPlayReview(draft);
   const { payload: poll, error: pollError } = _streamComposerReadPoll(draft.poll);
+  const scheduling = Boolean(view.scheduleForm && draft.schedule);
+  const { payload: schedule } = _streamComposerReadSchedule(draft.schedule, poll);
   if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !event && !playReview && !poll) || (draft.event && !event) ||
       draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
-      reviewError || pollError || _streamComposerTagsNeedReview(draft)) {
-    if (pollError) _streamComposerRenderControls(view);
+      reviewError || pollError || (scheduling && (!schedule || view.canSchedule === false)) || _streamComposerTagsNeedReview(draft)) {
+    if (pollError || scheduling) _streamComposerRenderControls(view);
     return false;
   }
   const id = crypto.randomUUID();
@@ -1593,6 +1736,7 @@ function publishTeamStreamPost() {
     ...(playReview ? { playReview } : {}),
     ...(poll ? { poll } : {}),
     ...(draft.tutorials?.length ? { tutorials: _teamStreamTutorialRefs(draft.tutorials) } : {}),
+    ...(scheduling ? { action: "schedule", ...schedule } : {}),
   };
   const intent = { id, payload, plays: draft.plays, mentions: draft.mentions, tutorials: draft.tutorials, createdAt: Math.floor(Date.now() / 1000) };
   const next = { ...view.record, draft, pending: intent };
@@ -1773,15 +1917,15 @@ async function _streamComposerLookup(intent) {
   return {};
 }
 
-function _streamComposerSettle(view, intent, { post, error = "", rejected = false, queued = false, reviewTags = false } = {}) {
+function _streamComposerSettle(view, intent, { post, scheduled, error = "", rejected = false, queued = false, reviewTags = false } = {}) {
   const seasonId = intent.payload.seasonId;
   const scope = view.eventCopy ? _streamComposerCopyKey(view.owner, seasonId) : _streamComposerKey(view.owner, seasonId);
   const active = _streamComposer.view;
   const editor = active?.key === scope && _streamComposerIsOpen(active) ? active : null;
   const saved = _streamComposerRead(scope);
   if (saved.pending?.id !== intent.id) return;
-  if (post || rejected) {
-    const record = post ? _streamComposerBlank() : {
+  if (post || scheduled || rejected) {
+    const record = post || scheduled ? _streamComposerBlank() : {
       ...saved,
       draft: { ...saved.draft, reviewTags: saved.draft.reviewTags || reviewTags }, pending: null,
     };
@@ -1793,11 +1937,20 @@ function _streamComposerSettle(view, intent, { post, error = "", rejected = fals
     }
   }
   if (!_streamComposerSameOwner(view.owner, view.generation)) return;
+  if (scheduled) {
+    if (editor) closeTeamStreamComposer();
+    if (scheduled.status === "published") void refreshTeamStream();
+    else if (typeof refreshScheduledTeamStreamPosts === "function") void refreshScheduledTeamStreamPosts();
+    const message = scheduled.status === "published" ? "✓ Post published"
+      : scheduled.status === "blocked" ? "Check this post in Scheduled posts." : "✓ Post scheduled";
+    showToast(message, { type: scheduled.status === "blocked" ? "warning" : "success" });
+    return;
+  }
   if (post) {
     if (teamStreamUpsertPost({ ...post, seasonId })) showToast("✓ Posted to Bulletin Board", { type: "success" });
   } else if (rejected) {
     if (typeof teamStreamRemovePendingPost === "function") teamStreamRemovePendingPost(intent.id);
-  } else {
+  } else if (intent.payload.action !== "schedule") {
     _streamComposerPendingInFeed(view.owner, intent, queued ? "queued" : "retry");
   }
   if (editor) {
@@ -1805,18 +1958,24 @@ function _streamComposerSettle(view, intent, { post, error = "", rejected = fals
     editor.status = error;
     _streamComposerRender(editor);
   } else if (rejected && typeof showToast === "function") {
-    showToast("This post needs changes. Reopen the composer to review the saved draft.", { type: "warning" });
+    showToast(error || "This post needs changes. Reopen the composer to review the saved draft.", { type: "warning" });
   }
 }
 
 async function _streamComposerResume(view, intent) {
+  const scheduling = intent.payload.action === "schedule";
   if (_streamComposer.sends.has(view.key)) {
     view.waiting = true;
-    view.status = "Waiting for the team to confirm this post…";
+    view.status = scheduling ? "Waiting for the team to confirm this schedule…" : "Waiting for the team to confirm this post…";
     _streamComposerRender(view);
     return;
   }
   const online = navigator.onLine !== false;
+  if (scheduling) {
+    view.status = online ? "Schedule unconfirmed. Retry to check the result." : "Schedule saved on this device. Reconnect to retry.";
+    _streamComposerRender(view);
+    return;
+  }
   view.status = online ? "Checking for a saved post…" : "Post saved on this device. Reconnect to retry.";
   _streamComposerRender(view);
   if (!online) return;
@@ -1832,23 +1991,29 @@ async function _streamComposerResume(view, intent) {
 async function _streamComposerSend(view, intent, { retry = false } = {}) {
   const key = view.key;
   if (!_streamComposerIsOpen(view) || _streamComposer.sends.has(key) || view.record.pending?.id !== intent.id) return false;
+  const scheduling = intent.payload.action === "schedule";
   if (navigator.onLine === false) {
-    _streamComposerSettle(view, intent, { queued: true, error: "Post saved on this device. Reconnect to retry." });
+    const message = scheduling ? "Schedule saved on this device. Reconnect to retry." : "Post saved on this device. Reconnect to retry.";
+    _streamComposerSettle(view, intent, { queued: true, error: message });
     return false;
   }
 
   _streamComposer.sends.set(key, intent.id);
   view.waiting = true;
-  view.status = "Posting to Bulletin Board…";
+  view.status = scheduling ? "Scheduling post…" : "Posting to Bulletin Board…";
   view.receipt = null;
   _streamComposerClearMentions(view);
   _streamComposerRender(view);
-  const visible = _streamComposerPendingInFeed(view.owner, intent, "sending");
-  if (view.origin === "feed" && visible) closeTeamStreamComposer();
+  if (!scheduling) {
+    const visible = _streamComposerPendingInFeed(view.owner, intent, "sending");
+    if (view.origin === "feed" && visible) closeTeamStreamComposer();
+  }
 
   const canContinue = () => _streamComposerSameOwner(view.owner, view.generation) && view.seasonId === intent.payload.seasonId;
+  const unconfirmed = scheduling ? "Couldn’t confirm the schedule. Retry to use the same saved post."
+    : "Couldn’t confirm the post. Retry to use the same saved post.";
   try {
-    if (retry) {
+    if (retry && !scheduling) {
       const existing = await _streamComposerLookup(intent);
       if (!canContinue()) return false;
       if (existing.post) {
@@ -1859,6 +2024,18 @@ async function _streamComposerSend(view, intent, { retry = false } = {}) {
     const { response, data } = await _streamComposerRequest("/api/team-stream", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(intent.payload),
     });
+    if (scheduling) {
+      if (response.ok && data?.ok && data.seasonId === intent.payload.seasonId && data.item?.id === intent.id) {
+        _streamComposerSettle(view, intent, { scheduled: data.item });
+        return true;
+      }
+      const rejected = data?.ok === false && response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status);
+      const reviewTags = rejected && ["stream_tags_changed", "stream_invalid_tag"].includes(data?.code);
+      if (reviewTags && canContinue()) _teamStreamInvalidateTagDirectory(_teamStreamState());
+      _streamComposerSettle(view, intent, { rejected, reviewTags, error: data?.error || unconfirmed });
+      if (data?.code === "stream_release_changed" && _streamComposerIsOpen(view)) void _streamComposerLoadCatalog(view);
+      return false;
+    }
     if (response.ok && data?.ok && data.post?.id === intent.id) {
       _streamComposerSettle(view, intent, { post: data.post });
       return true;
@@ -1881,16 +2058,18 @@ async function _streamComposerSend(view, intent, { retry = false } = {}) {
         return false;
       }
     }
-    _streamComposerSettle(view, intent, { error: data?.error || "Couldn’t confirm the post. Retry to use the same saved post." });
+    _streamComposerSettle(view, intent, { error: data?.error || unconfirmed });
     return false;
   } catch (_) {
     if (!canContinue()) return false;
-    const existing = await _streamComposerLookup(intent);
-    if (existing.post) {
-      _streamComposerSettle(view, intent, existing);
-      return true;
+    if (!scheduling) {
+      const existing = await _streamComposerLookup(intent);
+      if (existing.post) {
+        _streamComposerSettle(view, intent, existing);
+        return true;
+      }
     }
-    _streamComposerSettle(view, intent, { error: "Couldn’t confirm the post. Retry to use the same saved post." });
+    _streamComposerSettle(view, intent, { error: unconfirmed });
     return false;
   } finally {
     if (_streamComposer.sends.get(key) === intent.id) _streamComposer.sends.delete(key);

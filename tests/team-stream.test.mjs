@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { onRequest as middleware } from "../functions/_middleware.js";
 import { createSessionCookie } from "../functions/_lib/auth.js";
 import { PLAYER_RELEASE_SCHEMA } from "../functions/_lib/player-release.js";
+import { publishDueTeamStreamPosts } from "../functions/_lib/team-stream-schedule.js";
 import { commitWorkspaceAndPlayerRelease } from "../functions/_lib/workspace-revisions.js";
 import { onRequestGet, onRequestPost } from "../functions/api/team-stream.js";
 import { onRequestGet as getTeamCalendar } from "../functions/api/team-calendar.js";
@@ -787,7 +788,8 @@ test("Bulletin Board preserves scoped coach posts, exact released links, and saf
   const { call, sqlite, release, beforeInsert } = await fixture(t);
   const emptyCatalog = await call("coach-a", "?catalog=1");
   assert.equal(emptyCatalog.status, 200);
-  assert.deepEqual(emptyCatalog.body, { ok: true, seasonId: null, releaseRevision: null, plays: [], practices: [] });
+  assert.deepEqual(emptyCatalog.body, { ok: true, seasonId: null, releaseRevision: null, timeZone: "America/New_York",
+    canSchedule: true, plays: [], practices: [] });
   const legacy = message();
   assert.equal((await call("coach-a", "", legacy)).status, 201, "text posts work without a release");
   assert.equal((await call("coach-a-other", "", { ...message(), expectedActor: "coach-a-other" })).status, 403, "managed workspace edit alone cannot publish");
@@ -947,6 +949,105 @@ test("withdrawing hides a post and its links while restoring keeps its conversat
   assert.deepEqual(visible.thread.messages.map(({ id, body }) => [id, body]), [[comment.id, comment.body]]);
   assert.equal((await calendar()).body.events[0].id, post.id);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM team_stream_notification_events").get().count, alerts);
+});
+
+test("scheduled Board posts stay private until due and publish the normal event and alert once", async (t) => {
+  const { env, call, sqlite, release } = await fixture(t);
+  const firstRelease = await release("team-a", "first", [buck], []);
+  const publishAt = Math.floor(Date.now() / 1000) + 3600;
+  const draft = message({ action: "schedule", publishAt, timeZone: "America/New_York", notifyTeam: true,
+    body: "Meet at the north field.", playIds: [buck.mediaId], releaseRevision: firstRelease.playerRelease.revision,
+    event: { kind: "practice", title: "Friday walkthrough", date: "2026-12-11", startTime: "15:00", endTime: "16:00",
+      timeZone: "America/New_York", location: "North field" } });
+  const lookup = `?post=${draft.id}`;
+  const calendar = () => call("player-a", "?month=2026-12", null, {
+    "X-BC-Expected-Actor": "player-a", "X-BC-Expected-Team": "team-a",
+  }, "team-calendar");
+  const eventCount = () => sqlite.prepare("SELECT COUNT(*) AS count FROM team_stream_notification_events").get().count;
+  const pending = await call("coach-a", "", draft);
+  assert.equal(pending.status, 201, JSON.stringify(pending.body));
+  assert.deepEqual(pending.body.item, { id: draft.id, text: "Friday walkthrough", publishAt, timeZone: "America/New_York",
+    notifyTeam: true, hasTags: false, revision: 0, authorName: "Coach A", status: "scheduled" });
+  assert.deepEqual((await call("coach-a", "", draft)).body, pending.body);
+  assert.equal((await call("coach-a", "", { ...draft, action: "publish" })).status, 409);
+  assert.equal((await call("player-a", "", { ...draft, expectedActor: "player-a" })).status, 403);
+  assert.equal((await call("player-a", "?scheduled=1")).status, 403);
+  assert.equal((await call("coach-a-default", "?scheduled=1")).status, 403);
+  assert.deepEqual((await call("admin-b", "?scheduled=1")).body.items, []);
+  sqlite.exec(`UPDATE staff_access SET permissions_json = '["feature:publish_team"]' WHERE user_id = 'coach-a-other'`);
+  assert.deepEqual((await call("coach-a-other", "?scheduled=1")).body.items, []);
+  assert.deepEqual((await call("admin-a", "?scheduled=1")).body.items, [pending.body.item]);
+  assert.deepEqual((await call("player-a")).body.posts, []);
+  assert.equal((await call("player-a", lookup)).status, 404);
+  assert.deepEqual((await calendar()).body.events, []);
+  assert.equal(eventCount(), 0);
+  assert.equal((await publishDueTeamStreamPosts(env)).due, 0);
+
+  const change = { action: "reschedule", postId: draft.id, seasonId: null, scheduleRevision: 0, expectedActor: "admin-a",
+    expectedTeamId: "team-a", publishAt: publishAt + 3600, timeZone: "America/Chicago" };
+  const changed = await call("admin-a", "", change);
+  assert.equal(changed.status, 200, JSON.stringify(changed.body));
+  assert.equal(changed.body.item.publishAt, change.publishAt);
+  assert.equal(changed.body.item.revision, 1);
+  assert.deepEqual((await call("admin-a", "", change)).body, changed.body);
+  assert.equal((await call("coach-a-other", "", { ...change, expectedActor: "coach-a-other", scheduleRevision: 1 })).status, 404);
+  assert.equal((await call("admin-a", "", { ...change, action: "cancel-scheduled" })).status, 409);
+  sqlite.exec("UPDATE teams SET time_zone = 'America/Chicago' WHERE id = 'team-a'");
+  assert.equal((await call("coach-a", "?catalog=1")).body.timeZone, "America/Chicago");
+  assert.equal((await call("coach-a", "?scheduled=1")).body.timeZone, "America/Chicago");
+
+  await release("team-a", "changed but still released", [buck, verts], [], firstRelease);
+  sqlite.prepare("UPDATE team_stream_scheduled_posts SET publish_at = unixepoch() - 1 WHERE id = ?").run(draft.id);
+  const results = await Promise.all([publishDueTeamStreamPosts(env), publishDueTeamStreamPosts(env)]);
+  assert.deepEqual(results.flatMap(({ published }) => published), [{ teamId: "team-a", postId: draft.id }]);
+  const published = await call("player-a", lookup);
+  assert.equal(published.body.post.body, draft.body);
+  assert.equal(published.body.post.plays[0].id, buck.mediaId);
+  assert.equal((await calendar()).body.events[0].id, draft.id);
+  assert.deepEqual((await call("coach-a", "?scheduled=1")).body.items, []);
+  assert.equal((await call("coach-a", "", draft)).body.item.status, "published");
+  assert.equal(eventCount(), 1);
+});
+
+test("a scheduled post cannot publish after cancellation or an audience authorization change", async (t) => {
+  const { env, call, sqlite, release, beforeInsert } = await fixture(t);
+  const firstRelease = await release("team-a", "first", [buck], []);
+  const publishAt = Math.floor(Date.now() / 1000) + 3600;
+  const draft = (fields) => message({ action: "schedule", publishAt, timeZone: "UTC", notifyTeam: true, ...fields });
+  const canceled = draft();
+  const revoked = draft();
+  const missingAttachment = draft({ expectedActor: "admin-a", playIds: [buck.mediaId], releaseRevision: firstRelease.playerRelease.revision });
+  assert.equal((await call("coach-a", "", canceled)).status, 201);
+  assert.equal((await call("coach-a", "", revoked)).status, 201);
+  assert.equal((await call("admin-a", "", missingAttachment)).status, 201);
+  assert.equal((await call("coach-a", "", draft({ timeZone: "Mars/City" }))).body.code, "stream_invalid_schedule");
+  assert.equal((await call("coach-a", "", draft({ publishAt: 1 }))).body.code, "stream_invalid_schedule");
+  assert.equal((await call("coach-a", "", draft({ poll: { question: "Friday?", options: ["Yes", "No"],
+    closesAt: publishAt, resultsVisibility: "live" } }))).body.code, "stream_invalid_schedule");
+
+  const cancellation = { action: "cancel-scheduled", postId: canceled.id, seasonId: null, scheduleRevision: 0,
+    expectedActor: "coach-a", expectedTeamId: "team-a" };
+  const due = sqlite.prepare("UPDATE team_stream_scheduled_posts SET publish_at = unixepoch() - 1 WHERE id = ?");
+  due.run(canceled.id);
+  beforeInsert(async () => {
+    assert.deepEqual((await call("coach-a", "", cancellation)).body, { ok: true, seasonId: null, postId: canceled.id });
+  });
+  assert.deepEqual(await publishDueTeamStreamPosts(env), { due: 1, published: [], blocked: 0, deferred: 0 });
+  assert.equal((await call("coach-a", "", cancellation)).status, 200);
+  assert.equal((await call("coach-a", "", canceled)).body.code, "stream_schedule_changed");
+  assert.equal(sqlite.prepare("SELECT payload_json FROM team_stream_scheduled_posts WHERE id = ?").get(canceled.id).payload_json, null);
+
+  sqlite.exec("DELETE FROM staff_access WHERE user_id = 'coach-a'");
+  await release("team-a", "now unavailable", [verts], [], firstRelease);
+  due.run(revoked.id);
+  due.run(missingAttachment.id);
+  assert.deepEqual(await publishDueTeamStreamPosts(env), { due: 2, published: [], blocked: 2, deferred: 0 });
+  const oldRows = (await call("admin-a", "?scheduled=1")).body.items;
+  assert.equal(oldRows.find(({ id }) => id === revoked.id).status, "blocked");
+  assert.match(oldRows.find(({ id }) => id === revoked.id).error, /publishing access changed/);
+  assert.match(oldRows.find(({ id }) => id === missingAttachment.id).error, /attached play or practice changed/);
+  assert.deepEqual((await call("player-a")).body.posts, []);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM team_stream_notification_events").get().count, 0);
 });
 
 test("Bulletin Board pagination keeps its order on tied timestamps", async (t) => {

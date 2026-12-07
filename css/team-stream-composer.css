@@ -249,6 +249,31 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
   font-weight: 650;
 }
 
+.team-stream-schedule-preview {
+  display: grid;
+  gap: var(--space-xs);
+  margin: var(--space-sm) 0 0;
+  padding: var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
+  font-size: var(--font-size-sm);
+}
+
+.team-stream-schedule-preview > div {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.team-stream-schedule-preview dt {
+  font-weight: 650;
+}
+
+.team-stream-schedule-preview dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .team-stream-composer-event [hidden] {
   display: none;
 }
