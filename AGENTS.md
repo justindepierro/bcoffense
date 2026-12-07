@@ -570,6 +570,10 @@ const _ELEMENT_FNS = new Set([
   "openTeamStreamThread",
   "openTeamStreamPresentation",
   "retryTeamStreamPost",
+  "toggleTeamStreamReactionPicker",
+  "selectTeamStreamReaction",
+  "toggleTeamStreamEmoji",
+  "insertTeamStreamEmoji",
   // Discussion actions (need both arg + element)
   "submitDiscPost",
   "deleteDiscPost",

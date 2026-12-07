@@ -1,6 +1,18 @@
 /* Bulletin Board keeps authenticated team posts in memory for the active account. */
 const TEAM_STREAM_REFRESH_MS = 20_000;
 const TEAM_STREAM_TAG_LIMIT = 12;
+const TEAM_STREAM_EMOJI = {
+  football: ["🏈", "Football"],
+  celebrate: ["🙌", "Celebrate"],
+  clap: ["👏", "Applause"],
+  check: ["✅", "Got it"],
+  strong: ["💪", "Strong"],
+  fire: ["🔥", "Fire"],
+  heart: ["❤️", "Heart"],
+  thinking: ["🤔", "Thinking"],
+  question: ["❓", "Question mark"],
+  eyes: ["👀", "Eyes"],
+};
 let _teamStream = null;
 let _teamStreamReturn = null;
 
@@ -369,6 +381,70 @@ function _teamStreamStudyAttrs(postId, selector = {}) {
   return `data-action="openTeamStreamPresentation" data-arg="${escapeAttr(JSON.stringify({ postId, ...selector }))}"`;
 }
 
+function _teamStreamAvatarHtml(name) {
+  const words = String(name || "Team member").trim().split(/\s+/u).filter(Boolean);
+  const initials = [words[0], words.length > 1 ? words.at(-1) : ""]
+    .map((word) => Array.from(word || "")[0] || "").join("").toLocaleUpperCase() || "BC";
+  const tone = Array.from(initials).reduce((total, letter) => total + letter.codePointAt(0), 0) % 4;
+  return `<span class="team-stream-avatar" data-team-stream-avatar-tone="${tone}" aria-hidden="true">${escapeHtml(initials)}</span>`;
+}
+
+function _teamStreamDateHtml(createdAt) {
+  const date = new Date(Number(createdAt) * 1000);
+  return Number.isFinite(date.getTime()) ? `<time datetime="${date.toISOString()}">${escapeHtml(
+    date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
+  )}</time>` : "";
+}
+
+function _teamStreamEmojiHtml(fieldId) {
+  return `<div class="team-stream-emoji" data-team-stream-emoji="${fieldId}">
+    <button type="button" class="btn btn-ghost team-stream-emoji-toggle" data-action="toggleTeamStreamEmoji"
+      aria-label="Add emoji" aria-expanded="false" aria-controls="${fieldId}EmojiChoices"><span aria-hidden="true">😊</span> Emoji</button>
+    <div class="team-stream-emoji-choices" id="${fieldId}EmojiChoices" role="group" aria-label="Choose an emoji" hidden>
+      ${Object.entries(TEAM_STREAM_EMOJI).map(([id, [emoji, label]]) => `<button type="button" class="btn btn-ghost"
+        data-action="insertTeamStreamEmoji" data-arg="${id}" aria-label="${label}">${emoji}</button>`).join("")}
+    </div>
+  </div>`;
+}
+
+function _teamStreamCloseEmojiPicker(container) {
+  const picker = container.querySelector("[data-team-stream-emoji]");
+  if (!picker) return false;
+  const choices = picker.querySelector(".team-stream-emoji-choices");
+  if (choices.hidden) return false;
+  choices.hidden = true;
+  const toggle = picker.querySelector(".team-stream-emoji-toggle");
+  toggle.setAttribute("aria-expanded", "false");
+  if (choices.contains(document.activeElement)) toggle.focus({ preventScroll: true });
+  return true;
+}
+
+function toggleTeamStreamEmoji(button) {
+  const picker = button?.closest("[data-team-stream-emoji]");
+  const text = document.getElementById(picker?.dataset.teamStreamEmoji || "");
+  if (!text || text.disabled || text.readOnly || !text.getClientRects().length) return;
+  const choices = picker.querySelector(".team-stream-emoji-choices");
+  choices.hidden = !choices.hidden;
+  button.setAttribute("aria-expanded", String(!choices.hidden));
+}
+
+function insertTeamStreamEmoji(id, button) {
+  if (!Object.hasOwn(TEAM_STREAM_EMOJI, id)) return;
+  const picker = button?.closest("[data-team-stream-emoji]");
+  const text = document.getElementById(picker?.dataset.teamStreamEmoji || "");
+  if (!text || text.disabled || text.readOnly || !text.getClientRects().length) return;
+  const [emoji] = TEAM_STREAM_EMOJI[id];
+  const { selectionStart: start, selectionEnd: end } = text;
+  if (text.value.length - end + start + emoji.length > text.maxLength) {
+    showToast("Shorten your message to add another emoji.", { type: "info" });
+    return;
+  }
+  text.setRangeText(emoji, start, end, "end");
+  text.dispatchEvent(new Event("input", { bubbles: true }));
+  text.focus({ preventScroll: true });
+  _teamStreamCloseEmojiPicker(picker.parentElement);
+}
+
 function _teamStreamBodyHtml(post, limit) {
   const original = String(post.body || "");
   const body = original.slice(0, limit);
@@ -391,19 +467,46 @@ function _teamStreamBodyHtml(post, limit) {
   return markup + escapeHtml(body.slice(position)) + (original.length > body.length ? "…" : "");
 }
 
+// These are play-family pictograms. The actual diagram, when released, sits above them.
+const _TEAM_STREAM_PLAY_ROUTES = new Map([
+  ["run", '<path d="M64 70V52L49 37V17m-7 7 7-7 7 7M68 43h16m-8-8v16"/>'],
+  ["pass", '<path d="M41 70V53Q41 39 58 37h9m-7-6 7 6-7 6M81 70V18m-7 7 7-7 7 7"/>'],
+  ["rpo", '<path d="M61 70V53L42 37V23m-7 7 7-7 7 7"/><path d="M61 53q13-15 28-17m-8-5 8 5-5 8" stroke-dasharray="5 5"/>'],
+  ["screen", '<path d="M54 68H32q-9 0-9-9V42m-7 7 7-7 7 7M49 36l8 8m0-8-8 8M68 36l8 8m0-8-8 8M87 36l8 8m0-8-8 8"/>'],
+  ["quick", '<path d="M41 69V51l19-19m-10 0h10v10M73 69V51l19-19m-10 0h10v10"/>'],
+  ["play-action", '<path d="M58 69h15" stroke-dasharray="4 4"/><path d="M58 69v-9q0-10 8-16l25-23m-10 0h10v10"/><circle cx="81" cy="69" r="4"/>'],
+  ["run-option", '<path d="M64 70V57L40 33V20m-7 7 7-7 7 7M64 57l23-24V20m-7 7 7-7 7 7"/>'],
+  ["movement", '<path d="M29 59q19 14 52 5l19-9m-10-4 10 4-4 10"/><circle cx="28" cy="47" r="5"/><circle cx="100" cy="42" r="5" stroke-dasharray="3 4"/>'],
+  ["drop", '<path d="M48 49v25m-7-7 7 7 7-7" stroke-dasharray="4 4"/><path d="M64 69q0-25 25-46m-10 0h10v10"/>'],
+  ["tricks", '<path d="M41 67h40a10 10 0 0 0 0-20H51a10 10 0 0 1 0-20h19m-7-7 7 7-7 7"/><circle cx="30" cy="67" r="4"/>'],
+  ["default", '<path d="M43 66q-4-19 9-31t34-17q5 20-9 33T43 66Z"/><path d="m55 55 19-22m-16 10 8 7m-3-13 8 7"/>'],
+]);
+
+function _teamStreamPlayKind(type) {
+  const compact = type.toLowerCase().replace(/[^a-z]/g, "");
+  const aliases = { playaction: "play-action", playpass: "play-action", runoption: "run-option", option: "run-option", trick: "tricks" };
+  const kind = Object.hasOwn(aliases, compact) ? aliases[compact] : compact;
+  return _TEAM_STREAM_PLAY_ROUTES.has(kind) ? kind : "default";
+}
+
 function _teamStreamPlayTile(post, play) {
   const available = play.available !== false;
   const playType = String(play.type || "").trim();
-  const kind = playType.toLowerCase().replace(/[^a-z]/g, "");
-  const icon = { run: "🏃", pass: "🏈", rpo: "🔀", playaction: "🎭", screen: "🛡️" }[kind] || "🏈";
-  const image = available && !post.pending && play.diagramVersion
+  const kind = _teamStreamPlayKind(playType);
+  const hasDiagram = available && !post.pending && play.diagramVersion;
+  const image = hasDiagram
     ? `<img src="/images/file?${escapeAttr(new URLSearchParams({ sig: play.id, expectedVersion: play.diagramVersion, preview: "1" }).toString())}" alt="" loading="lazy" decoding="async">` : "";
   const label = escapeHtml(play.label || "Play");
-  const contents = `<span class="team-stream-thumbnail" aria-hidden="true"><span>${icon}</span>${image}</span>
-    <span class="team-stream-play-name">${label}${playType ? `<small>${escapeHtml(playType)}</small>` : ""}${available ? "" : "<small>Unavailable</small>"}</span>`;
+  const contents = `<span class="team-stream-thumbnail" data-team-stream-diagram="${hasDiagram ? "loading" : "fallback"}" aria-hidden="true">
+    <svg class="team-stream-play-sketch" viewBox="0 0 128 88" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+      <path class="team-stream-play-field" d="M0 18h128M0 42h128M0 66h128M39 28v3m0 22v3m50-28v3m0 22v3" stroke-width="1.5"/>
+      <g stroke-width="3.5">${_TEAM_STREAM_PLAY_ROUTES.get(kind)}</g>
+    </svg>${image}</span>
+    <span class="team-stream-play-name">${label}${playType ? `<small class="team-stream-play-type">${escapeHtml(playType)}</small>` : ""}${available ? "" : "<small>Unavailable</small>"}</span>`;
+  const attrs = `class="team-stream-play" data-team-stream-play-type="${kind}"`;
   return available && !post.pending
-    ? `<button type="button" class="team-stream-play" aria-label="Study ${label}" ${_teamStreamStudyAttrs(post.id, { play: play.id })}>${contents}</button>`
-    : `<div class="team-stream-play">${contents}</div>`;
+    ? `<button type="button" ${attrs} aria-label="Study ${escapeAttr(play.label || "Play")}"${playType ? ` aria-description="${escapeAttr(playType)}"` : ""} ${_teamStreamStudyAttrs(post.id, { play: play.id })}>${contents}</button>`
+    : `<div ${attrs}>${contents}</div>`;
 }
 
 function _teamStreamCardHtml(post, view) {
@@ -411,10 +514,7 @@ function _teamStreamCardHtml(post, view) {
   const available = plays.filter((play) => play.available !== false).length;
   const limit = view === "home" ? 1 : plays.length;
   const bodyLimit = view === "home" ? 160 : view === "feed" ? 340 : Infinity;
-  const date = new Date(Number(post.createdAt) * 1000);
-  const dateMarkup = Number.isFinite(date.getTime()) ? `<time datetime="${date.toISOString()}">${escapeHtml(
-    date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }),
-  )}</time>` : "";
+  const author = post.authorName || "Coach";
   const pendingCopy = { retry: "Send unconfirmed", queued: "Waiting to send", sending: "Posting…" }[post.status] || "Posting…";
   const pending = post.pending
     ? `<span class="team-stream-post-status" role="status">${pendingCopy}</span>` : "";
@@ -427,7 +527,11 @@ function _teamStreamCardHtml(post, view) {
   const pin = view !== "home" && !post.pending
     ? `<button type="button" class="btn btn-ghost team-stream-pin" data-action="toggleTeamStreamPin" data-arg="${escapeAttr(post.id)}" hidden>Pin post</button>` : "";
   return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"${post.pending ? ' data-team-stream-pending="true"' : ""}>
-    <header class="team-stream-card-head"><strong>${escapeHtml(post.authorName || "Coach")}</strong>${dateMarkup}${pending}<span class="team-stream-pin-label" data-team-stream-pin-label hidden>Pinned</span></header>
+    <header class="team-stream-card-head">
+      ${_teamStreamAvatarHtml(author)}
+      <div class="team-stream-byline"><strong>${escapeHtml(author)}</strong>${_teamStreamDateHtml(post.createdAt)}</div>
+      <div class="team-stream-post-labels">${pending}<span class="team-stream-pin-label" data-team-stream-pin-label hidden><span aria-hidden="true">📌</span> Pinned</span></div>
+    </header>
     ${post.body ? `<div class="team-stream-card-copy">${_teamStreamBodyHtml(post, bodyLimit)}</div>` : ""}
     ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
     ${plays.length > limit ? `<p class="team-stream-more-plays">+ ${plays.length - limit} ${plays.length - limit === 1 ? "play" : "plays"}</p>` : ""}
@@ -437,9 +541,15 @@ function _teamStreamCardHtml(post, view) {
 }
 
 function _teamStreamImageFallback(container) {
-  container.addEventListener("error", (event) => {
-    if (event.target.matches?.(".team-stream-thumbnail img")) event.target.hidden = true;
-  }, true);
+  const showPreview = (event) => {
+    const image = event.target;
+    if (!image.matches?.(".team-stream-thumbnail img")) return;
+    const ready = event.type === "load" && image.naturalWidth > 0;
+    image.parentElement.dataset.teamStreamDiagram = ready ? "ready" : "fallback";
+    image.hidden = !ready;
+  };
+  container.addEventListener("load", showPreview, true);
+  container.addEventListener("error", showPreview, true);
 }
 
 function _teamStreamRenderCards(state, region, posts, view) {
@@ -508,7 +618,7 @@ function _teamStreamFeedShell(body) {
     <button type="button" class="btn btn-ghost team-stream-back" data-action="showTeamStreamFeed"><span aria-hidden="true">←</span> Back to Bulletin Board</button>
     <p class="team-stream-status" data-team-stream-detail-status role="status"></p>
     <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button>
-    <div data-team-stream-detail-post></div>${_teamStreamThreadHtml()}
+    <div class="team-stream-detail-card"><div data-team-stream-detail-post></div>${_teamStreamThreadHtml()}</div>
   </section>`;
   _teamStreamImageFallback(body);
 }

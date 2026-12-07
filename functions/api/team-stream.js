@@ -175,7 +175,7 @@ async function mutateFeedback(context, session, body) {
   let result = {};
   switch (body.action) {
     case "react":
-      await setTeamStreamReaction(db, session, scope, id, body.liked);
+      await setTeamStreamReaction(db, session, scope, id, body);
       break;
     case "comment":
     case "question":

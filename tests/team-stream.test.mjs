@@ -384,19 +384,21 @@ test("Bulletin Board feedback is scoped, replay safe, and only publishes team-ap
   }
 
   const like = { action: "react", liked: true };
+  const emptyFeedback = { liked: false, likeCount: 0, reaction: null, reactionCounts: {}, questionCount: 0, commentCount: 0, replyCount: 0 };
+  const thumbUp = { ...emptyFeedback, liked: true, likeCount: 1, reaction: "like", reactionCounts: { like: 1 } };
   assert.equal((await feedback("player-b", like)).status, 404);
   assert.equal((await feedback("player-a", like, { expectedActor: "player-a-other" })).body.code, "stream_account_changed");
-  assert.deepEqual((await feedback("player-a", like)).body.feedback, { liked: true, likeCount: 1, questionCount: 0, commentCount: 0 });
-  assert.deepEqual((await feedback("player-a", like)).body.feedback, { liked: true, likeCount: 1, questionCount: 0, commentCount: 0 });
-  assert.deepEqual((await call("player-a-other", base)).body.post.feedback, { liked: false, likeCount: 1, questionCount: 0, commentCount: 0 });
-  assert.deepEqual((await feedback("player-a", { ...like, liked: false })).body.feedback, { liked: false, likeCount: 0, questionCount: 0, commentCount: 0 });
+  assert.deepEqual((await feedback("player-a", like)).body.feedback, thumbUp);
+  assert.deepEqual((await feedback("player-a", like)).body.feedback, thumbUp);
+  assert.deepEqual((await call("player-a-other", base)).body.post.feedback, { ...thumbUp, liked: false, reaction: null });
+  assert.deepEqual((await feedback("player-a", { ...like, liked: false })).body.feedback, emptyFeedback);
 
   const question = { action: "question", id: crypto.randomUUID(), body: "Who blocks the linebacker? 🏈", playId: buck.mediaId };
   assert.equal((await feedback("coach-a-other", question)).status, 403);
   assert.equal((await feedback("player-a", { ...question, playId: verts.mediaId })).body.code, "stream_invalid_reference");
   const ask = await feedback("player-a", question);
   assert.equal(ask.status, 200);
-  assert.deepEqual(ask.body.feedback, { liked: false, likeCount: 0, questionCount: 1, commentCount: 0 });
+  assert.deepEqual(ask.body.feedback, { ...emptyFeedback, questionCount: 1 });
   assert.deepEqual(ask.body.message, {
     id: question.id, postId: post.id, parentId: null, kind: "question", body: question.body,
     authorName: "Player A", authorRole: "player", createdAt: ask.body.message.createdAt,
@@ -460,6 +462,35 @@ test("Bulletin Board feedback is scoped, replay safe, and only publishes team-ap
   sqlite.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('team-a', 'new-season', 'New season')");
   assert.equal((await call("player-a", thread)).status, 404);
   assert.equal((await feedback("player-a", like)).body.code, "stream_season_changed");
+});
+
+test("Bulletin Board keeps one reaction per member without sending alerts", async (t) => {
+  const { call, sqlite } = await fixture(t);
+  const post = message();
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  const react = (actor, selection) => call(actor, "", {
+    expectedActor: actor, expectedTeamId: "team-a", seasonId: null, postId: post.id, action: "react", ...selection,
+  });
+  // An existing thumbs-up row still counts as Like when it has no explicit choice.
+  sqlite.prepare("INSERT INTO team_stream_reactions (team_id, post_id, actor_key) VALUES ('team-a', ?, 'account:player-a')").run(post.id);
+  const saved = (await call("player-a", `?post=${post.id}`)).body.post.feedback;
+  assert.equal(saved.reaction, "like");
+  assert.deepEqual(saved.reactionCounts, { like: 1 });
+
+  const oneFire = await react("player-a", { reaction: "fire" });
+  assert.equal(oneFire.body.feedback.reaction, "fire");
+  assert.deepEqual(oneFire.body.feedback.reactionCounts, { fire: 1 });
+  assert.deepEqual((await react("player-a", { reaction: "fire" })).body.feedback, oneFire.body.feedback, "safe replay keeps one reaction");
+  const otherPlayer = await react("player-a-other", { reaction: "ready" });
+  assert.equal(otherPlayer.body.feedback.reaction, "ready");
+  assert.deepEqual(otherPlayer.body.feedback.reactionCounts, { fire: 1, ready: 1 });
+  assert.equal((await react("player-a", { reaction: "unknown" })).body.code, "stream_invalid_reaction");
+  assert.equal((await react("player-a", { liked: false })).body.feedback.reaction, "fire", "an old Like client cannot clear a different choice");
+  assert.deepEqual((await react("player-a", { reaction: null })).body.feedback.reactionCounts, { ready: 1 });
+  const none = await react("player-a-other", { reaction: null });
+  assert.equal(none.body.feedback.reaction, null);
+  assert.deepEqual(none.body.feedback.reactionCounts, {});
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM notifications").get().count, 0);
 });
 
 test("Bulletin Board exact feedback keeps the parent on bounded thread pages", async (t) => {
@@ -542,6 +573,7 @@ test("Bulletin Board participants can comment, reply in branches, and acknowledg
   assert.equal((await mutate("coach-a", { ...acknowledge, replyId: nestedComment.id })).body.code, "stream_answer_required");
   const confirmation = await mutate("coach-a", { ...acknowledge, replyId: firstAnswer.id });
   assert.equal(confirmation.status, 200);
+  assert.equal(confirmation.body.feedback.replyCount, 5);
   assert.equal(typeof confirmation.body.message.understoodAt, "number");
   const recognizedAnswer = sqlite.prepare("SELECT understood_reply_id FROM team_stream_messages WHERE id = ?");
   assert.equal(recognizedAnswer.get(question.id).understood_reply_id, firstAnswer.id);
@@ -561,6 +593,7 @@ test("Bulletin Board participants can comment, reply in branches, and acknowledg
     ["answer", firstAnswer.id], ["reply", secondAnswer.id],
   ]);
   sqlite.prepare("UPDATE team_stream_messages SET moderation_status = 'blocked' WHERE id = ?").run(comment.id);
+  assert.equal((await call("player-a", thread)).body.post.feedback.replyCount, 2, "the count omits nested replies under a blocked parent");
   assert.equal((await call("admin-a", `${thread}&message=${nestedComment.id}`)).status, 404);
   assert.equal((await call("player-a", `${thread}&message=${directComment.id}`)).status, 404);
   assert.equal((await mutate("admin-a", make("reply", "Can't reach hidden comment", nestedComment.id))).status, 404);

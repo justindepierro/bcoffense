@@ -56,6 +56,12 @@ Bulletin Board is the dedicated tab for the live team feed. Player Home brings p
 - [ ] Store the tutorial and play references together. Check the current player release before opening playback and show a clear unavailable state if the coach withdraws the play or tutorial.
 - [ ] Verify inline playback and return to the thread on iPhone, iPad, and Chromium, including reconnect and expired playback links.
 
+## Feed presentation
+
+- Give each post its own card with an author, time, reactions, and a link to read its conversation. Keep the conversation and its reply branches inside that post’s detail card.
+- Show released diagrams as play thumbnails. Use a football diagram icon and the play type’s color when an image is missing or fails to load.
+- Offer quick emoji reactions and an emoji picker for posts and replies.
+
 ## Data and delivery rules
 
 - Store each post and its ordered references under the current team and season. The player release is the authority for play and practice availability when a coach selects an attachment, when the server accepts the post, and when a player opens it. A withdrawn item shows an unavailable state.

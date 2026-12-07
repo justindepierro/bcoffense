@@ -1,45 +1,107 @@
 /* Scoped feedback state, optimistic reactions, and the inline Bulletin Board thread. */
 const TEAM_STREAM_MESSAGE_LIMIT = 2000;
+const TEAM_STREAM_REACTION_CHOICES = {
+  like: { emoji: "👍", label: "Like" },
+  love: { emoji: "❤️", label: "Love" },
+  nice: { emoji: "🙌", label: "Nice" },
+  fire: { emoji: "🔥", label: "Fire" },
+  ready: { emoji: "🏈", label: "Ready" },
+};
+let _teamStreamReactionPicker = null;
+window.addEventListener("bc-auth-context-changed", () => _teamStreamCloseReactionPicker());
 
 function _teamStreamReactionsHtml(id) {
   const postId = escapeAttr(id);
   return `<div class="team-stream-engagement">
-    <button type="button" class="btn btn-ghost team-stream-like" data-action="toggleTeamStreamLike" data-arg="${postId}" aria-label="Like" aria-pressed="false">
-      <span aria-hidden="true">👍</span> <span>Like</span><span data-team-stream-likes></span>
-    </button>
-    <button type="button" class="btn btn-ghost" data-action="openTeamStreamThread" data-arg="${postId}" data-compose="comment" aria-label="Comment">
-      <span aria-hidden="true">💬</span> <span>Comment</span><span data-team-stream-comments></span>
-    </button>
-    <button type="button" class="btn btn-ghost" data-action="openTeamStreamThread" data-arg="${postId}" data-compose="question" aria-label="Ask a question">
-      <span aria-hidden="true">❔</span> <span>Ask</span><span data-team-stream-questions></span>
-    </button>
+    <div class="team-stream-engagement-summary" data-team-stream-engagement-summary hidden>
+      <span class="team-stream-reaction-summary" data-team-stream-reaction-summary hidden>
+        <span aria-hidden="true" data-team-stream-reaction-icons></span>
+        <span data-team-stream-likes></span>
+      </span>
+      <button type="button" class="btn btn-ghost team-stream-conversation-count" data-action="openTeamStreamThread"
+        data-arg="${postId}" data-team-stream-conversation-count aria-label="Open thread" hidden></button>
+    </div>
+    <div class="team-stream-engagement-actions">
+      <div class="team-stream-reaction-control">
+        <button type="button" class="btn btn-ghost team-stream-like" data-action="toggleTeamStreamLike" data-arg="${postId}" aria-label="Like" aria-pressed="false">
+          <span aria-hidden="true" data-team-stream-reaction-emoji>👍</span> <span data-team-stream-reaction-label>Like</span>
+        </button>
+        <button type="button" class="btn btn-ghost team-stream-reaction-toggle" data-action="toggleTeamStreamReactionPicker"
+          data-arg="${postId}" aria-label="Choose a reaction" aria-expanded="false"><span aria-hidden="true">⌄</span></button>
+      </div>
+      <div class="team-stream-reaction-picker" data-team-stream-reaction-picker role="group" aria-label="Post reactions" hidden>
+        ${Object.entries(TEAM_STREAM_REACTION_CHOICES).map(([key, { emoji, label }]) => `
+          <button type="button" class="btn btn-ghost" data-action="selectTeamStreamReaction" data-arg="${key}"
+            data-post-id="${postId}" aria-pressed="false"><span aria-hidden="true">${emoji}</span>${label}</button>`).join("")}
+      </div>
+      <button type="button" class="btn btn-ghost" data-action="openTeamStreamThread" data-arg="${postId}" data-compose="comment" aria-label="Comment">
+        <span aria-hidden="true">💬</span> <span>Comment</span>
+      </button>
+      <button type="button" class="btn btn-ghost" data-action="openTeamStreamThread" data-arg="${postId}" data-compose="question" aria-label="Ask a question">
+        <span aria-hidden="true">❔</span> <span>Ask</span>
+      </button>
+    </div>
   </div>`;
+}
+
+function _teamStreamConfirmedReaction(feedback) {
+  if (Object.hasOwn(TEAM_STREAM_REACTION_CHOICES, feedback?.reaction)) return feedback.reaction;
+  return feedback?.liked === true ? "like" : null;
+}
+
+function _teamStreamConversationCounts(feedback) {
+  return [["comment", feedback.commentCount], ["question", feedback.questionCount], ["reply", feedback.replyCount]]
+    .map(([kind, total]) => {
+      const count = Number(total) || 0;
+      const plural = kind === "reply" ? "replies" : `${kind}s`;
+      return count ? `${count} ${count === 1 ? kind : plural}` : "";
+    });
 }
 
 function _teamStreamRenderReactions(state, card, post) {
   const button = card.querySelector('[data-action="toggleTeamStreamLike"]');
   if (!button) return;
   const feedback = post.feedback || {};
-  const confirmed = feedback.liked === true;
-  const liked = state.reactions.get(post.id)?.desired ?? confirmed;
-  const count = Math.max(0, (Number(feedback.likeCount) || 0) + Number(liked) - Number(confirmed));
-  const pressed = String(liked);
+  const pending = state.reactions.get(post.id);
+  const confirmed = _teamStreamConfirmedReaction(feedback);
+  const selected = pending ? pending.desired : confirmed;
+  const { emoji, label } = TEAM_STREAM_REACTION_CHOICES[selected || "like"];
+  const pressed = String(Boolean(selected));
   if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
-  const likes = button.querySelector("[data-team-stream-likes]");
-  const countText = count ? ` · ${count}` : "";
-  if (likes.textContent !== countText) likes.textContent = countText;
-  const likeDescription = `${count} ${count === 1 ? "like" : "likes"}`;
-  if (button.getAttribute("aria-description") !== likeDescription) button.setAttribute("aria-description", likeDescription);
-  for (const [kind, total] of [["questions", feedback.questionCount], ["comments", feedback.commentCount]]) {
-    const count = Number(total) || 0;
-    const label = card.querySelector(`[data-team-stream-${kind}]`);
-    const text = count ? ` · ${count}` : "";
-    if (label && label.textContent !== text) label.textContent = text;
-    const description = `${count} ${count === 1 ? kind.slice(0, -1) : kind}`;
-    if (label && label.parentElement.getAttribute("aria-description") !== description) {
-      label.parentElement.setAttribute("aria-description", description);
-    }
+  if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
+  if (button.firstElementChild.textContent !== emoji) button.firstElementChild.textContent = emoji;
+  if (button.lastElementChild.textContent !== label) button.lastElementChild.textContent = label;
+  for (const option of card.querySelectorAll('[data-action="selectTeamStreamReaction"]')) {
+    const checked = String(option.dataset.arg === selected);
+    if (option.getAttribute("aria-pressed") !== checked) option.setAttribute("aria-pressed", checked);
   }
+
+  const counts = feedback.reactionCounts || { like: feedback.likeCount };
+  const activeReactions = Object.entries(TEAM_STREAM_REACTION_CHOICES).flatMap(([key, choice]) => {
+    const count = (Number(counts[key]) || 0) + Number(selected === key) - Number(confirmed === key);
+    return count > 0 ? [{ ...choice, count }] : [];
+  });
+  const total = activeReactions.reduce((sum, choice) => sum + choice.count, 0);
+  const summary = card.querySelector("[data-team-stream-reaction-summary]");
+  summary.hidden = total === 0;
+  const icons = summary.querySelector("[data-team-stream-reaction-icons]");
+  const iconText = activeReactions.map((choice) => choice.emoji).join(" ");
+  if (icons.textContent !== iconText) icons.textContent = iconText;
+  const tally = summary.querySelector("[data-team-stream-likes]");
+  const tallyText = total ? String(total) : "";
+  if (tally.textContent !== tallyText) tally.textContent = tallyText;
+  if (total) {
+    const description = activeReactions.map((choice) => `${choice.label}: ${choice.count}`).join(", ");
+    if (summary.getAttribute("aria-description") !== description) summary.setAttribute("aria-description", description);
+  }
+
+  const conversation = card.querySelector("[data-team-stream-conversation-count]");
+  const conversationText = _teamStreamConversationCounts(feedback).filter(Boolean).join(" · ");
+  if (conversation.textContent !== conversationText) conversation.textContent = conversationText;
+  const conversationLabel = conversationText ? `${conversationText}, open thread` : "Open thread";
+  if (conversation.getAttribute("aria-label") !== conversationLabel) conversation.setAttribute("aria-label", conversationLabel);
+  conversation.hidden = !conversationText;
+  card.querySelector("[data-team-stream-engagement-summary]").hidden = !(total || conversationText);
 }
 
 async function _teamStreamFeedbackWrite(state, seasonId, input) {
@@ -105,39 +167,95 @@ async function toggleTeamStreamPin(postId) {
   }
 }
 
+function _teamStreamCloseReactionPicker(returnFocus = false) {
+  if (!_teamStreamReactionPicker) return;
+  const { button, picker, events } = _teamStreamReactionPicker;
+  _teamStreamReactionPicker = null;
+  events.abort();
+  picker.hidden = true;
+  button.setAttribute("aria-expanded", "false");
+  if (returnFocus) button.focus({ preventScroll: true });
+}
+
+function toggleTeamStreamReactionPicker(postId, button) {
+  const card = button.closest("[data-team-stream-post]");
+  const picker = card?.querySelector("[data-team-stream-reaction-picker]");
+  if (!picker || card.dataset.teamStreamPost !== postId) return;
+  if (_teamStreamReactionPicker?.button === button) {
+    _teamStreamCloseReactionPicker(true);
+    return;
+  }
+  _teamStreamCloseReactionPicker();
+  const events = new AbortController();
+  const options = { signal: events.signal };
+  _teamStreamReactionPicker = { button, picker, events };
+  picker.hidden = false;
+  button.setAttribute("aria-expanded", "true");
+  const closeWhenOutside = (event) => {
+    if (!picker.contains(event.target) && !button.contains(event.target)) _teamStreamCloseReactionPicker();
+  };
+  document.addEventListener("pointerdown", closeWhenOutside, options);
+  document.addEventListener("focusin", closeWhenOutside, options);
+  picker.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    _teamStreamCloseReactionPicker(true);
+  }, options);
+  (picker.querySelector('[aria-pressed="true"]') || picker.firstElementChild)?.focus({ preventScroll: true });
+}
+
+function selectTeamStreamReaction(choice, button) {
+  if (!Object.hasOwn(TEAM_STREAM_REACTION_CHOICES, choice)) return;
+  const { postId } = button.dataset;
+  _teamStreamCloseReactionPicker(true);
+  _teamStreamChooseReaction(postId, choice);
+}
+
 function toggleTeamStreamLike(postId) {
+  _teamStreamChooseReaction(postId);
+}
+
+function _teamStreamChooseReaction(postId, choice = null) {
   const state = _teamStreamState();
   const post = state && _teamStreamPost(state, postId);
   if (!post || post.pending || !state.seasonVerified) return;
   if (navigator.onLine === false) {
-    showToast("Reconnect to like this post.", { type: "info" });
+    showToast("Reconnect to react to this post.", { type: "info" });
     return;
   }
   const existing = state.reactions.get(postId);
-  const reaction = existing || { desired: post.feedback?.liked === true };
-  reaction.desired = !reaction.desired;
+  const reaction = existing || { desired: _teamStreamConfirmedReaction(post.feedback) };
+  const next = choice || reaction.desired || "like";
+  // Tap the selected reaction again to remove it, including from the picker.
+  reaction.desired = reaction.desired === next ? null : next;
   state.reactions.set(postId, reaction);
   _teamStreamRender(state);
-  if (!existing) void _teamStreamSendLikes(state, postId, reaction);
+  if (!existing) void _teamStreamSendReactions(state, postId, reaction);
 }
 
-async function _teamStreamSendLikes(state, postId, reaction) {
+async function _teamStreamSendReactions(state, postId, reaction) {
   const seasonId = state.seasonId;
   const active = () => _teamStreamIsCurrent(state) && state.seasonId === seasonId && state.reactions.get(postId) === reaction;
   try {
-    let liked;
+    let desired;
     do {
-      liked = reaction.desired;
+      desired = reaction.desired;
+      const confirmed = _teamStreamConfirmedReaction(_teamStreamPost(state, postId)?.feedback);
+      const selection = desired === "like" || (!desired && confirmed === "like")
+        ? { liked: Boolean(desired) } : { reaction: desired };
       try {
-        const result = await _teamStreamFeedbackWrite(state, seasonId, { action: "react", postId, liked });
+        const result = await _teamStreamFeedbackWrite(state, seasonId, { action: "react", postId, ...selection });
         if (!active()) return;
         _teamStreamSetFeedback(state, postId, result.feedback);
       } catch (error) {
-        if (!active() || liked === reaction.desired) throw error;
+        if (!active() || desired === reaction.desired) throw error;
       }
-    } while (liked !== reaction.desired);
+    } while (desired !== reaction.desired);
   } catch (error) {
-    if (active()) showToast(error.status ? error.message : "Couldn’t update your like. Try again.", { type: "warning" });
+    if (active()) {
+      showToast(error.status ? error.message : "Couldn’t confirm your reaction. Try again.", { type: "warning" });
+      if (!error.status || error.status >= 500) refreshTeamStream();
+    }
   } finally {
     if (active()) {
       state.reactions.delete(postId);
@@ -148,15 +266,18 @@ async function _teamStreamSendLikes(state, postId, reaction) {
 
 function _teamStreamThreadHtml() {
   return `<section class="team-stream-thread" data-team-stream-thread aria-labelledby="teamStreamThreadTitle" hidden>
-    <h3 id="teamStreamThreadTitle" tabindex="-1">Thread</h3>
-    <button type="button" class="btn btn-secondary" data-action="loadMoreTeamStreamThread" hidden>Earlier messages</button>
+    <div class="team-stream-thread-heading">
+      <h3 id="teamStreamThreadTitle" tabindex="-1"><span aria-hidden="true">💬</span> Thread</h3>
+      <button type="button" class="btn btn-ghost" data-action="loadMoreTeamStreamThread" hidden>Earlier messages</button>
+    </div>
     <div class="team-stream-thread-messages" data-team-stream-thread-messages></div>
     <p class="team-stream-status" data-team-stream-thread-empty>No comments or questions yet.</p>
     <div class="team-stream-thread-compose" data-team-stream-compose hidden>
-      <p class="team-stream-thread-replying" data-team-stream-replying hidden></p>
+      <p class="team-stream-thread-replying" data-team-stream-replying hidden><span aria-hidden="true">↳</span> <span data-team-stream-reply-label></span></p>
       <label><span data-team-stream-compose-label>Your message</span>
-        <textarea name="board-message" rows="3" maxlength="${TEAM_STREAM_MESSAGE_LIMIT}" data-team-stream-message-text data-auth-allow-input="true"></textarea>
+        <textarea id="teamStreamThreadText" name="board-message" rows="3" maxlength="${TEAM_STREAM_MESSAGE_LIMIT}" data-team-stream-message-text data-auth-allow-input="true"></textarea>
       </label>
+      ${_teamStreamEmojiHtml("teamStreamThreadText")}
       <p class="team-stream-status" id="teamStreamThreadTagHelp" hidden>Type @ to tag a player or # to tag a roster group.</p>
       <div class="team-stream-thread-mentions" id="teamStreamThreadMentions" data-team-stream-thread-mentions aria-label="Tag and play suggestions" hidden></div>
       <div data-team-stream-thread-tags hidden></div>
@@ -271,6 +392,7 @@ function _teamStreamIsAnswerTo(reply, id) {
 
 function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, parent, replies) {
   const { id, delivery, moderationStatus } = message;
+  const author = message.authorName || "Team member";
   const question = message.kind === "question";
   const questionState = question ? message.understoodAt ? "understood" : message.hasAnswers ? "answered" : "open" : "";
   const questionLabel = { understood: "Understood", answered: "Answered", open: "Awaiting answer" }[questionState];
@@ -292,7 +414,7 @@ function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, paren
   }
   if (_teamStreamCanReplyTo(thread, message, depth)) {
     const label = _teamStreamReplyKind(message) === "answer" ? "Answer" : "Reply";
-    actions.push(`<button type="button" class="btn btn-ghost" data-action="startTeamStreamReply" data-arg="${escapeAttr(id)}">${label}</button>`);
+    actions.push(`<button type="button" class="btn btn-ghost" data-action="startTeamStreamReply" data-arg="${escapeAttr(id)}"><span aria-hidden="true">↪</span> ${label}</button>`);
   }
   if (questionState === "answered" && moderationStatus === "approved" && message.isMine) {
     const answer = replies.find((reply) => _teamStreamIsAnswerTo(reply, id));
@@ -308,13 +430,17 @@ function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, paren
   }
   const branchClass = depth ? depth === 1 ? " is-reply" : " is-reply is-nested" : "";
   return `<article tabindex="-1" class="team-stream-thread-message${branchClass}" data-team-stream-message="${escapeAttr(id)}"${question ? ` data-team-stream-question-state="${questionState}"` : ""}>
-    <header><strong>${escapeHtml(message.authorName || "Team member")}</strong>
-      ${question ? `<span class="team-stream-question-state">Question · ${questionLabel}</span>` : ""}
-      ${parent ? `<span>Reply to ${escapeHtml(parent.authorName || "team member")}</span>` : ""}
-      ${status ? `<span role="status">${status}</span>` : ""}</header>
-    <p>${_teamStreamBodyHtml(message, Infinity)}</p>${play}
-    ${message.deliveryError || message.displayWarning ? `<p class="team-stream-status">${escapeHtml(message.deliveryError || message.displayWarning)}</p>` : ""}
-    ${actions.length ? `<div class="team-stream-thread-actions">${actions.join("")}</div>` : ""}
+    ${_teamStreamAvatarHtml(author)}
+    <div class="team-stream-thread-entry">
+      <header class="team-stream-thread-meta"><strong>${escapeHtml(author)}</strong>${_teamStreamDateHtml(message.createdAt)}</header>
+      ${parent ? `<p class="team-stream-thread-parent"><span aria-hidden="true">↳</span> Reply to ${escapeHtml(parent.authorName || "team member")}</p>` : ""}
+      ${question ? `<p class="team-stream-question-state"><span aria-hidden="true">${questionState === "understood" ? "✅" : "❔"}</span> Question · ${questionLabel}</p>` : ""}
+      <p class="team-stream-thread-copy">${_teamStreamBodyHtml(message, Infinity)}</p>
+      ${play}
+      ${status ? `<p class="team-stream-thread-delivery" role="status">${status}</p>` : ""}
+      ${message.deliveryError || message.displayWarning ? `<p class="team-stream-status">${escapeHtml(message.deliveryError || message.displayWarning)}</p>` : ""}
+      ${actions.length ? `<div class="team-stream-thread-actions">${actions.join("")}</div>` : ""}
+    </div>
   </article>`;
 }
 
@@ -520,6 +646,7 @@ function _teamStreamRenderCompose(thread, panel, options, fresh) {
     (!target.parentId || _teamStreamCanReplyTo(thread, parent, Number(parent?.depth || 0)));
   panel.hidden = !enabled;
   if (!enabled) {
+    _teamStreamCloseEmojiPicker(panel);
     panel._teamStreamComposeKey = "";
     return;
   }
@@ -533,6 +660,7 @@ function _teamStreamRenderCompose(thread, panel, options, fresh) {
   if (fresh || panel._teamStreamComposeKey !== key) {
     text.value = thread.drafts.get(key) || "";
     _teamStreamCloseThreadMentions(thread, panel);
+    _teamStreamCloseEmojiPicker(panel);
     panel._teamStreamComposeKey = key;
   }
   panel.querySelector("#teamStreamThreadTagHelp").hidden = !thread.canTag;
@@ -542,7 +670,7 @@ function _teamStreamRenderCompose(thread, panel, options, fresh) {
   if (label.textContent !== copy.label) label.textContent = copy.label;
   if (submit.textContent !== copy.submit) submit.textContent = copy.submit;
   replying.hidden = !parent;
-  if (parent) replying.textContent = `Replying to ${parent.authorName || "team member"}`;
+  if (parent) replying.querySelector("[data-team-stream-reply-label]").textContent = `Replying to ${parent.authorName || "team member"}`;
   panel.querySelector("[data-team-stream-play-control]").hidden = target.kind !== "question" || options.size === 0;
   if (target.kind !== "question") return;
   const optionsHtml = '<option value="">No related play</option>' + Array.from(options, ([id, label]) =>
@@ -785,6 +913,7 @@ function submitTeamStreamMessage() {
   if (kind === "question") thread.playId = "";
   text.value = "";
   _teamStreamCloseThreadMentions(thread, region);
+  _teamStreamCloseEmojiPicker(region);
   const id = _teamStreamQueueMessage(state, thread, { kind, body, playId, parentId, tags: adjusted });
   const row = region.querySelector(`[data-team-stream-message="${CSS.escape(id)}"]`);
   if (row) {

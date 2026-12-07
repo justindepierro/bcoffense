@@ -13,6 +13,7 @@ import { normalizeTeamStreamTags, validateTeamStreamTags } from "./team-stream-t
 
 const MESSAGE_PAGE_SIZE = 25;
 const MAX_REPLY_DEPTH = 16;
+const TEAM_STREAM_REACTIONS = new Set(["like", "love", "nice", "fire", "ready"]);
 const ACTIVE_SEASON_SQL = "ps.season_id IS (SELECT season_id FROM team_seasons WHERE team_id = ps.team_id AND archived_at IS NULL)";
 const ACTIVE_USER_SQL = "u.id = ? AND u.team_id = ps.team_id AND u.role = ? AND u.status = 'active'";
 const POST_SQL = `ps.team_id = ? AND ps.id = ? AND ps.season_id IS ? AND ${ACTIVE_SEASON_SQL}`;
@@ -70,32 +71,58 @@ export function validateTeamStreamFeedbackScope(body, scope) {
 
 export async function readTeamStreamFeedback(db, session, postIds) {
   if (!postIds.length) return new Map();
-  const { results = [] } = await db.prepare(`SELECT value AS id,
-    (SELECT COUNT(*) FROM team_stream_reactions r WHERE r.team_id = ? AND r.post_id = value) AS likes,
-    EXISTS (SELECT 1 FROM team_stream_reactions r WHERE r.team_id = ? AND r.post_id = value AND r.actor_key = ?) AS liked,
-    (SELECT COUNT(*) FROM team_stream_messages m WHERE m.team_id = ? AND m.post_id = value
-      AND m.parent_id IS NULL AND m.kind = 'question' AND m.moderation_status = 'approved') AS questions,
-    (SELECT COUNT(*) FROM team_stream_messages m WHERE m.team_id = ? AND m.post_id = value
-      AND m.parent_id IS NULL AND m.kind = 'comment' AND m.moderation_status = 'approved') AS comments
-    FROM json_each(?)`)
-    .bind(session.teamId, session.teamId, actorKey(session), session.teamId, session.teamId, JSON.stringify(postIds)).all();
-  return new Map(results.map((row) => [row.id, {
-    liked: Boolean(row.liked), likeCount: Number(row.likes), questionCount: Number(row.questions), commentCount: Number(row.comments),
-  }]));
+  // The thread only exposes approved messages whose full path is approved.
+  // Traverse those branches once for the cards in this page.
+  const { results = [] } = await db.prepare(`WITH RECURSIVE
+    posts(id) AS (SELECT value FROM json_each(?1)),
+    visible(post_id, id, kind, depth) AS (
+      SELECT m.post_id, m.id, m.kind, 0 FROM posts JOIN team_stream_messages m
+        ON m.team_id = ?2 AND m.post_id = posts.id AND m.parent_id IS NULL
+      WHERE m.moderation_status = 'approved'
+      UNION ALL
+      SELECT m.post_id, m.id, m.kind, visible.depth + 1 FROM visible JOIN team_stream_messages m
+        ON m.team_id = ?2 AND m.post_id = visible.post_id AND m.parent_id = visible.id
+      WHERE m.moderation_status = 'approved' AND visible.depth < ${MAX_REPLY_DEPTH}
+    ),
+    message_counts AS (
+      SELECT post_id, SUM(kind = 'question') AS questions, SUM(kind = 'comment') AS comments,
+        SUM(depth > 0) AS replies FROM visible GROUP BY post_id
+    )
+    SELECT posts.id, message_counts.questions, message_counts.comments, message_counts.replies,
+      (SELECT reaction FROM team_stream_reactions r
+       WHERE r.team_id = ?2 AND r.post_id = posts.id AND r.actor_key = ?3) AS reaction,
+      (SELECT json_group_object(reaction, total) FROM (
+        SELECT r.reaction, COUNT(*) AS total FROM team_stream_reactions r
+        WHERE r.team_id = ?2 AND r.post_id = posts.id GROUP BY r.reaction
+      )) AS reaction_counts
+    FROM posts LEFT JOIN message_counts ON message_counts.post_id = posts.id`)
+    .bind(JSON.stringify(postIds), session.teamId, actorKey(session)).all();
+  return new Map(results.map((row) => {
+    const reactionCounts = JSON.parse(row.reaction_counts || "{}");
+    return [row.id, {
+      liked: row.reaction === "like", likeCount: reactionCounts.like || 0, reaction: row.reaction, reactionCounts,
+      questionCount: Number(row.questions) || 0, commentCount: Number(row.comments) || 0, replyCount: Number(row.replies) || 0,
+    }];
+  }));
 }
 
-export async function setTeamStreamReaction(db, session, scope, postId, liked) {
-  if (typeof liked !== "boolean") throw new TeamStreamError("A thumbs-up choice is required.");
+export async function setTeamStreamReaction(db, session, scope, postId, { reaction, liked }) {
+  const legacy = reaction === undefined;
+  if (legacy ? typeof liked !== "boolean" : reaction !== null && !TEAM_STREAM_REACTIONS.has(reaction)) {
+    throw new TeamStreamError("Choose a Bulletin Board reaction.", 422, "stream_invalid_reaction");
+  }
+  const choice = legacy ? (liked ? "like" : null) : reaction;
   const memberSql = `(? IS NULL OR EXISTS (SELECT 1 FROM users u WHERE ${ACTIVE_USER_SQL}))`;
   const params = [actorKey(session), session.teamId, postId, scope.seasonId, session.d1UserId, session.d1UserId, session.role];
-  const sql = liked
-    ? `INSERT INTO team_stream_reactions (team_id, post_id, actor_key)
-       SELECT ps.team_id, ps.id, ? FROM team_stream_posts ps WHERE ${POST_SQL} AND ${memberSql}
-       ON CONFLICT(team_id, post_id, actor_key) DO NOTHING`
-    : `DELETE FROM team_stream_reactions AS r WHERE r.actor_key = ? AND EXISTS (
+  const sql = choice
+    ? `INSERT INTO team_stream_reactions (team_id, post_id, reaction, actor_key)
+       SELECT ps.team_id, ps.id, ?, ? FROM team_stream_posts ps WHERE ${POST_SQL} AND ${memberSql}
+       ON CONFLICT(team_id, post_id, actor_key) DO UPDATE SET reaction = excluded.reaction
+       WHERE team_stream_reactions.reaction <> excluded.reaction`
+    : `DELETE FROM team_stream_reactions AS r WHERE r.actor_key = ?${legacy ? " AND r.reaction = 'like'" : ""} AND EXISTS (
        SELECT 1 FROM team_stream_posts ps WHERE ${POST_SQL} AND ${memberSql} AND ps.team_id = r.team_id AND ps.id = r.post_id
        )`;
-  await db.prepare(sql).bind(...params).run();
+  await db.prepare(sql).bind(...(choice ? [choice, ...params] : params)).run();
   await assertTeamStreamScope(db, session.teamId, scope, false);
 }
 

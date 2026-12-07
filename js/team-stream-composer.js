@@ -68,6 +68,7 @@ function _streamComposerElements() {
     body: document.getElementById("teamStreamComposerBody"),
     share: document.getElementById("teamStreamComposerShare"),
     text: document.getElementById("teamStreamComposerText"),
+    emoji: document.getElementById("teamStreamComposerEmoji"),
     mentions: document.getElementById("teamStreamComposerMentions"),
     search: document.getElementById("teamStreamComposerPlaySearch"),
     catalog: document.getElementById("teamStreamComposerCatalog"),
@@ -101,6 +102,7 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
   els.overlay.classList.add("visible");
   els.text.value = "";
   els.search.value = "";
+  els.emoji.innerHTML = _teamStreamEmojiHtml(els.text.id);
   _streamComposerWire(view);
   _streamComposerRender(view);
   openLayer(els.overlay, {
@@ -109,6 +111,7 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
     initialFocus: shareSource ? "#teamStreamComposerShare" : "[data-action=closeTeamStreamComposer]",
     returnFocus: trigger instanceof HTMLElement ? trigger : undefined,
     onEscape: () => {
+      if (_teamStreamCloseEmojiPicker(els.emoji)) return;
       if (view.mentionToken) {
         _streamComposerClearMentions(view);
         _streamComposerRenderMentions(view);
@@ -608,12 +611,13 @@ function _streamComposerRender(view) {
 }
 
 function _streamComposerRenderControls(view) {
-  const { overlay, text, search, notifyTeam, publish, status } = view.els;
+  const { overlay, text, emoji, search, notifyTeam, publish, status } = view.els;
   const pending = view.record.pending;
   const draft = view.record.draft;
   const title = view.waiting ? "Posting…" : pending ? "Retry post" : "Post to Bulletin Board";
   text.disabled = !view.key;
   text.readOnly = Boolean(pending || view.waiting || view.share);
+  emoji.hidden = text.disabled || text.readOnly;
   search.disabled = !view.key || text.readOnly;
   notifyTeam.disabled = search.disabled;
   notifyTeam.checked = draft.notifyTeam === true;

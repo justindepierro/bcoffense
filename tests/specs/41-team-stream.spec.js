@@ -33,15 +33,19 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   const receiptRequests = [];
   const detailRequests = [];
   const presentationRequests = [];
-  const cards = RELEASED_CARDS;
+  const cards = RELEASED_CARDS.map((card, index) => index === 1 ? { ...card, diagramVersion: "broken-diagram-v1" } : card);
 
   await page.route("**/auth/me", (route) => route.fulfill({ json: {
     authenticated: true, user: { username: role, role, label: `Fixture ${role}`, teamId: "team-e2e", d1UserId: SESSION_USER[role] },
   } }));
-  await page.route(/\/images\/file(?:\?|$)/, (route) => route.fulfill({
-    contentType: "image/png",
-    body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO/aEqsAAAAASUVORK5CYII=", "base64"),
-  }));
+  await page.route(/\/images\/file(?:\?|$)/, (route) => {
+    const { searchParams } = new URL(route.request().url());
+    if (searchParams.get("sig") === cards[1].id) return route.fulfill({ status: 404 });
+    return route.fulfill({
+      contentType: "image/png",
+      body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO/aEqsAAAAASUVORK5CYII=", "base64"),
+    });
+  });
   await page.route(/\/api\/team-stream(?:\?|$)/, async (route) => {
     const request = route.request();
     const params = new URL(request.url()).searchParams;
@@ -155,9 +159,19 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   const diagramUrl = new URL(await releasedDiagram.getAttribute("src"), page.url());
   expect(diagramUrl.searchParams.get("preview")).toBe("1");
   expect(diagramUrl.searchParams.get("expectedVersion")).toBe(cards[0].diagramVersion);
+  await expect(streamPost.locator('[data-team-stream-play-type="run"]').first().locator("[data-team-stream-diagram]"))
+    .toHaveAttribute("data-team-stream-diagram", "ready");
+  const failedThumbnail = streamPost.locator('[data-team-stream-play-type="pass"] [data-team-stream-diagram]');
+  await expect(failedThumbnail).toHaveAttribute("data-team-stream-diagram", "fallback");
+  await expect(failedThumbnail.locator("img")).toBeHidden();
+  await expect(failedThumbnail.locator("svg")).toBeVisible();
   const counter = streamPost.getByRole("button", { name: /Trips Counter/ });
   await expect(counter.getByText("Run", { exact: true })).toBeVisible();
   await expect(counter.locator("img")).toHaveCount(0);
+  await expect(counter.locator('[data-team-stream-diagram="fallback"] svg')).toBeVisible();
+  for (const kind of ["screen", "rpo"]) {
+    await expect(streamPost.locator(`[data-team-stream-play-type="${kind}"] [data-team-stream-diagram="fallback"] svg`)).toBeVisible();
+  }
   await counter.click();
   const presenter = page.locator("#playPresentationOverlay");
   await expect(presenter.locator("#playPresentationTitle")).toContainText("Counter");
@@ -195,11 +209,20 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   await expect(streamPost).toBeVisible();
   newerPost = {
     id: "d3708f8a-1ece-438e-af3e-7d010e9f0cb8", body: "Bring your playbooks to walkthrough.",
-    authorName: "Fixture coach", createdAt: post.createdAt + 60, plays: [], mentions: [],
+    authorName: "Fixture coach", createdAt: post.createdAt + 60, mentions: [],
+    plays: ["Quick", "Play Action", "Run Option", "Movement", "Drop", "Tricks", "Custom"].map((type, index) => ({
+      id: `other-play-${index}`, label: `Walkthrough play ${index + 1}`, type, available: true,
+    })),
   };
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   const newest = board.locator(`[data-team-stream-post="${newerPost.id}"]`);
   await expect(newest).toBeVisible();
+  const placeholders = newest.locator("[data-team-stream-play-type]");
+  expect(await placeholders.evaluateAll((tiles) => tiles.map((tile) => tile.dataset.teamStreamPlayType)))
+    .toEqual(["quick", "play-action", "run-option", "movement", "drop", "tricks", "default"]);
+  const sketches = await placeholders.locator("[data-team-stream-diagram='fallback'] svg g").evaluateAll((icons) =>
+    icons.map((icon) => icon.innerHTML));
+  expect(new Set(sketches).size).toBe(7);
   await expect(streamPost).toBeVisible();
   await expect(activeTab).toHaveAttribute("data-active-tab", "bulletinboard");
 
@@ -220,9 +243,9 @@ const LEGACY_QUESTION = { id: "older-play-question", postId: "older-play-questio
   playId: "11::Trips::Buck Sweep", playLabel: "Trips Buck Sweep", playSignature: "Trips Buck Sweep", state: "open",
   body: "Where should I line up on Buck Sweep?", authorName: "Fixture player", createdAt: 1796563100 };
 
-function boardFeedbackFixture({ seedPost = false, allowTags = false } = {}) {
+function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost = null } = {}) {
   const messages = [];
-  const likes = new Set();
+  const reactions = new Map();
   const writes = [];
   const notifications = { coach: [], player: [] };
   const released = { react: Promise.withResolvers(), question: Promise.withResolvers(), replyWrite: Promise.withResolvers(),
@@ -255,9 +278,13 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false } = {}) {
   }
 
   function feedback(role) {
-    return { liked: likes.has(role), likeCount: likes.size,
+    const reaction = reactions.get(role) || null;
+    const reactionCounts = {};
+    for (const value of reactions.values()) reactionCounts[value] = (reactionCounts[value] || 0) + 1;
+    return { liked: reaction === "like", likeCount: reactionCounts.like || 0, reaction, reactionCounts,
       questionCount: messages.filter((item) => item.kind === "question" && item.moderationStatus === "approved").length,
-      commentCount: messages.filter((item) => item.kind === "comment" && item.moderationStatus === "approved").length };
+      commentCount: messages.filter((item) => item.kind === "comment" && item.moderationStatus === "approved").length,
+      replyCount: messages.filter((item) => item.parentId && item.moderationStatus === "approved").length };
   }
 
   function approvedAnswer(item) {
@@ -311,8 +338,9 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false } = {}) {
     expect(body.postId).toBe(post.id);
     if (action === "react") {
       await released.react.promise;
-      if (body.liked) likes.add(role);
-      else likes.delete(role);
+      const reaction = Object.hasOwn(body, "reaction") ? body.reaction : body.liked ? "like" : null;
+      if (reaction) reactions.set(role, reaction);
+      else reactions.delete(role);
       return route.fulfill({ json: { ok: true, feedback: feedback(role) } });
     }
 
@@ -391,7 +419,7 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false } = {}) {
       }
       const card = post ? { ...post, feedback: feedback(role) } : null;
       if (!params.has("post")) return route.fulfill({ json: { ok: true, seasonId: SEASON, canPublish,
-        posts: card ? [card] : [], nextCursor: null } });
+        posts: [card, secondPost].filter(Boolean), nextCursor: null } });
 
       const targetMessage = params.get("message");
       detailRequests.push({ role, post: params.get("post"), targetMessage });
@@ -454,6 +482,71 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false } = {}) {
   return { install, writes, detailRequests, released, notifications, tagRequests, updateTagGroup,
     tagRevision: () => tagRevision, postId: () => post?.id };
 }
+
+test("separates posts, offers emoji reactions, and keeps the conversation in its post card", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  const secondPost = { id: "f6b22ccd-9d04-4d1d-9aee-d199206216ca", body: "Bring your wristbands tomorrow.",
+    authorName: "Coach Riley", createdAt: 1796563190, plays: [], mentions: [] };
+  const fixture = boardFeedbackFixture({ seedPost: true, secondPost });
+  const board = page.locator("#bulletinboard");
+  const feed = board.getByRole("region", { name: "Team posts", exact: true });
+  const card = (region, postId) => region.locator(`[data-team-stream-post="${postId}"]`);
+  await fixture.install(page, "coach");
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+  await expect(feed.locator(".team-stream-posts > article")).toHaveCount(2);
+  await expect(card(feed, secondPost.id)).toContainText(secondPost.body);
+  await expect(card(feed, fixture.postId()).locator(".team-stream-avatar")).toHaveText("FC");
+
+  await board.getByRole("button", { name: "New team post", exact: true }).click();
+  const composer = page.getByRole("dialog", { name: "New team post" });
+  const draft = composer.getByRole("textbox", { name: "Message" });
+  await draft.fill("Review the edge before practice.");
+  await draft.evaluate((field) => field.setSelectionRange(0, 6));
+  await composer.getByRole("button", { name: "Add emoji" }).click();
+  await composer.getByRole("button", { name: "Football", exact: true }).click();
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue("🏈 the edge before practice.");
+  await composer.getByRole("button", { name: "Close team post composer" }).click();
+  await board.getByRole("button", { name: "New team post", exact: true }).click();
+  await expect(draft).toHaveValue("🏈 the edge before practice.");
+  await composer.getByRole("button", { name: "Close team post composer" }).click();
+
+  const featured = card(feed, fixture.postId());
+  const quickReaction = featured.locator('[data-action="toggleTeamStreamLike"]');
+  await featured.getByRole("button", { name: "Choose a reaction" }).click();
+  const picker = featured.getByRole("group", { name: "Post reactions" });
+  await picker.getByRole("button", { name: "Ready", exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(quickReaction).toHaveAttribute("aria-pressed", "true");
+  await expect(quickReaction).toContainText("Ready");
+  await expect.poll(() => fixture.writes.find((write) => write.action === "react")).toMatchObject({ reaction: "ready" });
+  fixture.released.react.resolve();
+  await expect(card(feed, secondPost.id).locator('[data-action="toggleTeamStreamLike"]')).toHaveAttribute("aria-pressed", "false");
+
+  await featured.getByRole("button", { name: "Comment", exact: true }).click();
+  const detail = board.getByRole("region", { name: "Team post", exact: true });
+  const contained = detail.locator(".team-stream-detail-card");
+  const thread = contained.locator("[data-team-stream-thread]");
+  await expect(card(contained, fixture.postId())).toBeVisible();
+  await expect(card(detail, secondPost.id)).toHaveCount(0);
+  const comment = thread.getByRole("textbox", { name: "Your comment" });
+  await comment.fill("Good work ");
+  await thread.getByRole("button", { name: "Add emoji" }).click();
+  await thread.getByRole("button", { name: "Applause", exact: true }).click();
+  await expect(comment).toHaveValue("Good work 👏");
+  await thread.getByRole("button", { name: "Post comment", exact: true }).click();
+  const saved = thread.locator("[data-team-stream-message]");
+  await expect(saved).toContainText("Good work 👏");
+  await expect(saved).not.toContainText("Sending…");
+  await detail.getByRole("button", { name: "Back to Bulletin Board" }).click();
+  await expect(feed.locator(".team-stream-posts > article")).toHaveCount(2);
+  await featured.getByRole("button", { name: /1 comment/ }).click();
+  await expect(thread.getByRole("heading", { name: "Thread" })).toBeFocused();
+  await expect(saved).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+});
 
 test("shares Bulletin Board feedback across player and coach accounts and opens the exact answer alert", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
@@ -542,7 +635,7 @@ test("shares Bulletin Board feedback across player and coach accounts and opens 
     const coachQuestion = message(coachBoard, askedQuestion.id);
     await expect(coachQuestion).toBeFocused();
     await expect(coachQuestion).toContainText(RELEASED_CARDS[2].label);
-    await expect(detail(coachBoard).locator("[data-team-stream-likes]")).toHaveText("· 1");
+    await expect(detail(coachBoard).locator("[data-team-stream-likes]")).toHaveText("1");
     await coachQuestion.getByRole("button", { name: "Answer", exact: true }).click();
     const coachThread = coachBoard.locator("[data-team-stream-thread]");
     await coachThread.getByRole("textbox", { name: "Your answer" }).fill(ANSWER_COPY);
