@@ -203,6 +203,7 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
   openLayer(els.overlay, {
     id: els.overlay.id, exclusive: false, safeArea: true,
     scrollElement: els.body,
+    fitVisualViewport: true,
     initialFocus: shareSource ? "#teamStreamComposerShare" : "[data-action=closeTeamStreamComposer]",
     returnFocus: trigger instanceof HTMLElement ? trigger : undefined,
     onEscape: () => {
@@ -268,7 +269,6 @@ function _streamComposerWire(view) {
   text.setAttribute("aria-autocomplete", "list");
   view.listeners = new AbortController();
   const options = { signal: view.listeners.signal };
-  _streamComposerWireViewport(view, options);
   _teamPostFormatWire(view, options);
   if (view.eventForm) _streamComposerWireEvent(view, options);
   if (view.reviewForm) _streamComposerWirePlayReview(view, options);
@@ -320,51 +320,6 @@ function _streamComposerWire(view) {
     _streamComposerRenderCatalog(view);
     view.timers.catalog = setTimeout(() => void _streamComposerLoadCatalog(view), 160);
   }, options);
-}
-
-function _streamComposerWireViewport(view, { signal }) {
-  const viewport = window.visualViewport;
-  if (!viewport) return;
-  const { body, overlay } = view.els;
-  let frame = 0;
-  let settled = 0;
-  const update = () => {
-    frame = 0;
-    if (!_streamComposerIsOpen(view)) return;
-    overlay.style.setProperty("--team-stream-viewport-top", `${viewport.offsetTop}px`);
-    if (viewport.height > 0) overlay.style.setProperty("--team-stream-viewport-height", `${viewport.height}px`);
-    const focused = document.activeElement;
-    if (!body.contains(focused) || !focused.matches("textarea, input, select")) return;
-    const box = focused.getBoundingClientRect();
-    const scrollport = body.getBoundingClientRect();
-    // The layer already follows the viewport. Compare both rects in the same
-    // coordinate space so Safari's viewport pan isn't applied twice.
-    const top = scrollport.top + 6;
-    const bottom = scrollport.bottom - 6;
-    if (bottom <= top) return;
-    if (box.top < top || box.height > bottom - top) body.scrollTop += box.top - top;
-    else if (box.bottom > bottom) body.scrollTop += box.bottom - bottom;
-  };
-  const queue = () => {
-    if (!frame) frame = requestAnimationFrame(update);
-  };
-  const viewportChanged = () => {
-    queue();
-    // Safari can finish scrolling the newly focused control after the first resize.
-    clearTimeout(settled);
-    settled = setTimeout(queue, 180);
-  };
-  viewport.addEventListener("resize", viewportChanged, { signal, passive: true });
-  viewport.addEventListener("scroll", viewportChanged, { signal, passive: true });
-  body.addEventListener("focusin", viewportChanged, { signal });
-  body.addEventListener("input", queue, { signal });
-  signal.addEventListener("abort", () => {
-    cancelAnimationFrame(frame);
-    clearTimeout(settled);
-    overlay.style.removeProperty("--team-stream-viewport-top");
-    overlay.style.removeProperty("--team-stream-viewport-height");
-  }, { once: true });
-  queue();
 }
 
 function _streamComposerCanEdit(view) {

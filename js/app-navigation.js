@@ -45,6 +45,30 @@ function scrollTabStripToTab(tab) {
   });
 }
 
+function dismissTabControlSurfaces(previousTab) {
+  const options = { returnFocus: false, immediate: true };
+  if (typeof _closeAllOpenMenus === "function") _closeAllOpenMenus(null, options);
+  if (typeof closeQuickToolsMenu === "function") closeQuickToolsMenu();
+  const pageActions = document.getElementById("pageActionsSheet");
+  if (pageActions && !pageActions.hidden) closePageActions(options);
+
+  // A sheet can be visually hidden by the next panel and still own the body
+  // lock. Close through the feature so its trigger and other state reset too.
+  if (previousTab === "playbook") {
+    if (document.getElementById("pbActionSheet")?.classList.contains("open")) closePbActionSheet(options);
+    if (document.getElementById("pbPrintPanel")?.classList.contains("open")) closePrintOptionsPanel(options);
+    if (document.getElementById("pbCollectionsPanel")?.classList.contains("open")) toggleCollectionsPanel(options);
+    if (document.getElementById("playbook")?.classList.contains("pb-filter-open")) closePbFilterDrawer(options);
+    if (typeof closePlayerPlaybookFilters === "function") closePlayerPlaybookFilters(options);
+  } else if (previousTab === "script") {
+    if (document.getElementById("scriptToolsDrawer")?.classList.contains("open")) closeScriptToolsDrawer(options);
+  } else if (previousTab === "callsheet") {
+    if (document.getElementById("gpDrawer")?.classList.contains("gp-drawer-open")) closeGameplanDrawer(options);
+  } else if (previousTab === "gameplan" && typeof closeGamePlanBulkSheet === "function") {
+    closeGamePlanBulkSheet(options);
+  }
+}
+
 function showTab(tabName) {
   if (typeof canAccessTab === "function" && !canAccessTab(tabName)) {
     tabName = typeof getDefaultAuthTab === "function" ? getDefaultAuthTab() : "playbook";
@@ -54,17 +78,7 @@ function showTab(tabName) {
     setWorkspaceSurface("app");
   }
 
-  // Phone Bulk Actions is a body-level blocking layer so Game Plan can keep
-  // re-rendering its board safely. A deliberate tab change must release it
-  // without restoring focus into the tab the coach just left.
-  if (
-    typeof currentActiveTab !== "undefined" &&
-    currentActiveTab === "gameplan" &&
-    tabName !== "gameplan" &&
-    typeof closeGamePlanBulkSheet === "function"
-  ) {
-    closeGamePlanBulkSheet({ returnFocus: false, immediate: true });
-  }
+  if (currentActiveTab !== tabName) dismissTabControlSurfaces(currentActiveTab);
   document.querySelector("#mainApp > .tabs")?.classList.remove("mobile-more-open");
   if (typeof closeMobilePrimaryMore === "function") closeMobilePrimaryMore();
   closeIpadRailMore();

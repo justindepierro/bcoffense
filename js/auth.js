@@ -1053,7 +1053,10 @@
 
   function isActionAllowedForRole(action) {
     if (!currentAuthUser) return false;
-    if (action === "toggleTeamStreamPin") return typeof canPublishTeamStream === "function" && canPublishTeamStream();
+    if (["toggleTeamStreamPin", "openWithdrawnTeamStreamPosts", "closeWithdrawnTeamStreamPosts", "loadWithdrawnTeamStreamPosts",
+      "withdrawTeamStreamPost", "restoreTeamStreamPost"].includes(action)) {
+      return typeof canPublishTeamStream === "function" && canPublishTeamStream();
+    }
     if (["openTeamStreamComposer", "openTeamStreamPostEditor", "openTeamStreamEventEditor", "loadLatestTeamStreamPostEdit",
       "publishTeamStreamPost", "retryTeamStreamPost", "retryTeamStreamComposerCatalog",
       "selectTeamStreamComposerMention", "addTeamStreamComposerPlay", "removeTeamStreamComposerPlay",

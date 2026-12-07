@@ -486,7 +486,7 @@ function _pbCollectionsFocusClose(panel) {
   if (close) focusLayerElement(close);
 }
 
-function _syncPbCollectionsLayer(panel, isOpen) {
+function _syncPbCollectionsLayer(panel, isOpen, options = {}) {
   const isPhone = document.body.classList.contains("is-phone-screen");
   if (isOpen && isPhone && panel.dataset.layerOpen !== "true") {
     openLayer(panel, {
@@ -502,11 +502,11 @@ function _syncPbCollectionsLayer(panel, isOpen) {
     // A just-closed shared prompt restores its old focus after 200ms.
     setTimeout(() => _pbCollectionsFocusClose(panel), 240);
   } else if ((!isOpen || !isPhone) && panel.dataset.layerOpen === "true") {
-    closeLayer("pb-collections-panel", { returnFocus: !isOpen });
+    closeLayer("pb-collections-panel", { returnFocus: !isOpen && options.returnFocus !== false });
   }
 }
 
-function toggleCollectionsPanel() {
+function toggleCollectionsPanel(options) {
   const panel = document.getElementById("pbCollectionsPanel");
   if (!panel) return;
   const isOpen = panel.classList.toggle("open");
@@ -514,7 +514,7 @@ function toggleCollectionsPanel() {
   panel.toggleAttribute("inert", !isOpen);
   document.getElementById("pbCollectionsTrigger")?.setAttribute("aria-expanded", String(isOpen));
   if (isOpen) renderCollectionsPanel();
-  _syncPbCollectionsLayer(panel, isOpen);
+  _syncPbCollectionsLayer(panel, isOpen, options);
 }
 
 window.addEventListener("bc:layoutchange", () => {

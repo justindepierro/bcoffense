@@ -18,7 +18,7 @@ assert.match(
 assert.match(index, /<aside class="script-tools-drawer"[\s\S]*?role="dialog"[\s\S]*?aria-modal="true"[\s\S]*?<h3 id="scriptToolsDrawerTitle">Workspace tools<\/h3>[\s\S]*?Save, organize, share, and print this script\./, "workspace tools is an accessible dialog with an explicit purpose");
 assert.match(index, /data-script-tools-section="manage" open/, "only the primary Manage section opens by default");
 assert.match(shared, /function initScriptToolsDrawerSections\(\)[\s\S]*?\.script-drawer-section\[open\]/, "opening a workspace section closes its peers for a scannable command drawer");
-assert.match(shared, /function setScriptToolsDrawerOpen\(isOpen\)[\s\S]*?const closeButton = drawer\.querySelector\("\.script-tools-drawer-close"\)[\s\S]*?openLayer\(drawer, \{[\s\S]*?id: "scriptToolsWorkspaceModal"[\s\S]*?blocking: true,[\s\S]*?scrollElement: drawer\.querySelector\("\.script-tools-drawer-body"\)[\s\S]*?initialFocus: closeButton[\s\S]*?onEscape: closeScriptToolsDrawer/, "Script Tools uses LayerManager with owned scrolling, focus, and Escape");
+assert.match(shared, /function setScriptToolsDrawerOpen\(isOpen,[^\n]*\)[\s\S]*?const closeButton = drawer\.querySelector\("\.script-tools-drawer-close"\)[\s\S]*?openLayer\(drawer, \{[\s\S]*?id: "scriptToolsWorkspaceModal"[\s\S]*?blocking: true,[\s\S]*?scrollElement: drawer\.querySelector\("\.script-tools-drawer-body"\)[\s\S]*?initialFocus: closeButton[\s\S]*?onEscape: closeScriptToolsDrawer/, "Script Tools uses LayerManager with owned scrolling, focus, and Escape");
 assert.match(css, /script-tools-drawer \.script-action-cluster\[data-cluster="output"\] \.btn:first-child[\s\S]*?grid-column: 1 \/ -1/, "print remains the primary full-width action while secondary output actions fit a compact grid");
 assert.match(
   actions,
@@ -27,8 +27,8 @@ assert.match(
 );
 assert.match(
   actions,
-  /setTimeout\(execute, Math\.max\(0, Number\(postCloseDelayMs\) \|\| 0\)\);/,
-  "the shared Actions executor waits for the sheet transition before opening a layered Script drawer",
+  /setTimeout\(\(\) => \{\s*if \(getActivePageActionsKey\(\) === sourceTab\) execute\(\);\s*\}, Math\.max\(0, Number\(postCloseDelayMs\) \|\| 0\)\);/,
+  "the shared Actions executor waits for the sheet transition and opens the drawer only on its originating tab",
 );
 
 console.log("script workspace tools contract: 2 assertions passed");

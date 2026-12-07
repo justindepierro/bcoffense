@@ -188,14 +188,14 @@
   }
 
   // ── #191 — Close + reset + restore focus ─────────────────────────
-  function closeAnchoredMenu(wrap) {
+  function closeAnchoredMenu(wrap, { returnFocus = true } = {}) {
     if (!wrap) return;
     const trigger = wrap.querySelector("[data-action='toggleParentOpen']");
     wrap.classList.remove("open");
     if (trigger) trigger.setAttribute("aria-expanded", "false");
     resetAnchoredMenu(wrap);
     // Restore focus to the trigger that opened the menu
-    if (trigger && document.body.contains(trigger)) {
+    if (returnFocus && trigger && document.body.contains(trigger)) {
       trigger.focus({ preventScroll: true });
     }
   }

@@ -1,10 +1,10 @@
 // ── Close all open dropdown menus ───────────────────────────────────
-function _closeAllOpenMenus(exceptWrap) {
+function _closeAllOpenMenus(exceptWrap, options) {
   // Close tool-menu-wraps
   document.querySelectorAll(".tool-menu-wrap.open").forEach((el) => {
     if (el === exceptWrap) return;
     if (el.hasAttribute("data-anchored") && typeof closeAnchoredMenu === "function") {
-      closeAnchoredMenu(el);
+      closeAnchoredMenu(el, options);
     } else {
       el.classList.remove("open");
       const t = el.querySelector("[data-action='toggleParentOpen']");
@@ -15,7 +15,7 @@ function _closeAllOpenMenus(exceptWrap) {
   document.querySelectorAll(".more-tools-wrap.open").forEach((el) => {
     if (el === exceptWrap) return;
     if (el.hasAttribute("data-anchored") && typeof closeAnchoredMenu === "function") {
-      closeAnchoredMenu(el);
+      closeAnchoredMenu(el, options);
     } else {
       el.classList.remove("open");
     }

@@ -240,9 +240,12 @@ function _paRunVerb(verb, options = {}) {
   }
 
   if (closeBeforeRun) {
+    const sourceTab = getActivePageActionsKey();
     closePageActions();
     // Let the sheet close before opening a second overlay or panel.
-    setTimeout(execute, Math.max(0, Number(postCloseDelayMs) || 0));
+    setTimeout(() => {
+      if (getActivePageActionsKey() === sourceTab) execute();
+    }, Math.max(0, Number(postCloseDelayMs) || 0));
   } else {
     execute();
   }
@@ -346,12 +349,13 @@ function openPageActions() {
     overlay.dataset.focusTrapReady = "true";
   }
   requestAnimationFrame(() => {
+    if (overlay.inert) return;
     overlay.classList.add("visible");
     overlay.querySelector(".page-actions-close")?.focus();
   });
 }
 
-function closePageActions() {
+function closePageActions({ returnFocus = true, immediate = false } = {}) {
   const overlay = document.getElementById("pageActionsSheet");
   if (!overlay) return;
   if (pageActionsCloseTimer) {
@@ -361,7 +365,11 @@ function closePageActions() {
   overlay.classList.remove("visible");
   overlay.setAttribute("aria-hidden", "true");
   overlay.setAttribute("inert", "");
-  if (typeof closeLayer === "function") closeLayer(overlay);
+  if (typeof closeLayer === "function") closeLayer(overlay, { returnFocus });
+  if (immediate) {
+    overlay.hidden = true;
+    return;
+  }
   pageActionsCloseTimer = setTimeout(() => {
     overlay.hidden = true;
     pageActionsCloseTimer = null;

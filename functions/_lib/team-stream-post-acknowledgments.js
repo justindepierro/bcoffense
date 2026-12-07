@@ -47,7 +47,7 @@ export async function readStaffPostAcknowledgments(db, session, postId) {
     FROM team_stream_posts p LEFT JOIN users u ON u.team_id = p.team_id AND ${ACTIVE_PLAYER}
     LEFT JOIN team_stream_post_acknowledgments a
       ON a.team_id = p.team_id AND a.post_id = p.id AND a.player_id = u.id
-    WHERE p.team_id = ? AND p.id = ? AND p.requires_acknowledgment = 1 AND ${ACTIVE_SEASON}
+    WHERE p.team_id = ? AND p.id = ? AND p.requires_acknowledgment = 1 AND p.withdrawn_at IS NULL AND ${ACTIVE_SEASON}
       AND ${TEAM_STREAM_PUBLISHER_FENCE}
     ORDER BY u.display_name COLLATE NOCASE, u.id`)
     .bind(session.teamId, postId, ...teamStreamPublisherFenceBinds(session)).all();
@@ -67,7 +67,7 @@ export async function savePlayerPostAcknowledgment(db, session, input) {
       team_id, post_id, player_id, post_revision, acknowledged_at)
     SELECT p.team_id, p.id, u.id, p.revision, ?1
     FROM team_stream_posts p JOIN users u ON u.id = ?2 AND u.team_id = p.team_id AND ${ACTIVE_PLAYER}
-    WHERE p.team_id = ?3 AND p.id = ?4 AND p.season_id IS ?5 AND ${ACTIVE_SEASON}
+    WHERE p.team_id = ?3 AND p.id = ?4 AND p.season_id IS ?5 AND p.withdrawn_at IS NULL AND ${ACTIVE_SEASON}
       AND p.requires_acknowledgment = 1 AND p.revision = ?6
     ON CONFLICT (team_id, post_id, player_id) DO UPDATE SET
       acknowledged_at = CASE WHEN team_stream_post_acknowledgments.post_revision < excluded.post_revision

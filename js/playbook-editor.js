@@ -606,7 +606,7 @@ function _buildPlayEditorResponsibilitiesSection(play) {
   const posHtml = positions.map((pos) => `
     <div class="pb-resp-cell">
       <label for="pe-${pos.key}">${escapeHtml(pos.label)}${legacyPositions.includes(pos) ? " (legacy)" : ""}</label>
-      <textarea id="pe-${pos.key}" data-field="${pos.key}" rows="2">${escapeHtml(play?.[pos.key] || "")}</textarea>
+      <textarea id="pe-${pos.key}" data-field="${pos.key}" rows="2" autocomplete="off">${escapeHtml(play?.[pos.key] || "")}</textarea>
     </div>`).join("");
 
   return `
@@ -628,11 +628,11 @@ function _buildPlayEditorResponsibilitiesSection(play) {
         <div class="pb-resp-grid">${posHtml}</div>
         <div class="pb-editor-field pb-editor-field-wide pb-resp-notes">
           <label for="pe-respNotes">Resp. Notes</label>
-          <textarea id="pe-respNotes" data-field="respNotes" rows="2">${escapeHtml(play?.respNotes || "")}</textarea>
+          <textarea id="pe-respNotes" data-field="respNotes" rows="2" autocomplete="off">${escapeHtml(play?.respNotes || "")}</textarea>
         </div>
         <div class="pb-editor-field pb-editor-field-wide pb-resp-notes">
           <label for="pe-playerNotes">Player Notes</label>
-          <textarea id="pe-playerNotes" data-field="playerNotes" rows="2"
+          <textarea id="pe-playerNotes" data-field="playerNotes" rows="2" autocomplete="off"
             placeholder="Coach note players see in Swipe View">${escapeHtml(play?.playerNotes || "")}</textarea>
         </div>
       </div>
@@ -919,6 +919,7 @@ function _populateEditorForm(play, isNew, options = {}) {
   const icon = document.getElementById("playEditorIcon");
   const deleteBtn = document.getElementById("playEditorDeleteBtn");
   const saveAddAnotherBtn = document.getElementById("playEditorSaveAddAnotherBtn");
+  const touchEditor = document.body.classList.contains("is-mobile-screen");
 
   title.textContent = isNew ? "New Play" : "Edit Play";
   icon.textContent = isNew ? "➕" : "✏️";
@@ -1101,9 +1102,9 @@ function _populateEditorForm(play, isNew, options = {}) {
         }
         html += `</select>`;
       } else if (field.type === "textarea") {
-        html += `<textarea id="pe-${field.key}" data-field="${field.key}" rows="3"${readOnly ? " disabled" : ""}>${escapeHtml(val)}</textarea>`;
+        html += `<textarea id="pe-${field.key}" data-field="${field.key}" rows="3" autocomplete="off"${readOnly ? " disabled" : ""}>${escapeHtml(val)}</textarea>`;
       } else {
-        html += `<input type="text" id="pe-${field.key}" data-field="${field.key}" value="${escapeHtml(val)}"${readOnly ? " disabled" : ""}>`;
+        html += `<input type="text" id="pe-${field.key}" data-field="${field.key}" value="${escapeHtml(val)}" autocomplete="off"${readOnly ? " disabled" : ""}>`;
       }
       html += `</div>`;
     });
@@ -1154,6 +1155,9 @@ function _populateEditorForm(play, isNew, options = {}) {
       scrollElement: body || overlay,
       blocking: true,
       exclusive: options.nestedLayer !== true,
+      fitVisualViewport: true,
+      compactForKeyboard: touchEditor,
+      initialFocus: touchEditor ? title : undefined,
       onEscape: () => requestClosePlayEditor(),
     });
   }
@@ -1188,7 +1192,9 @@ function _populateEditorForm(play, isNew, options = {}) {
 
   const first = body.querySelector("input, select, textarea");
   const initialFocus = document.activeElement;
-  if (first) setTimeout(() => {
+  if (touchEditor && getActiveLayerState()?.element === overlay && !overlay.contains(initialFocus)) {
+    focusLayerElement(title);
+  } else if (!touchEditor && first) setTimeout(() => {
     if (!overlay.classList.contains("visible") || !body.contains(first) ||
         document.activeElement !== initialFocus) return;
     if (typeof getActiveLayerState === "function" && getActiveLayerState()?.element !== overlay) return;

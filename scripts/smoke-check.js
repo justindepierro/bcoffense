@@ -1083,7 +1083,7 @@ function checkScriptWorkspaceCommandSurface() {
     !/label: "Load", keepOpen: true, run: openScriptLoadView/.test(
       pageActions,
     ) ||
-    !/function setScriptToolsDrawerOpen\(isOpen\)/.test(shared) ||
+    !/function setScriptToolsDrawerOpen\(isOpen, \{ returnFocus = true \} = \{\}\)/.test(shared) ||
     !/Library-only sidebar/.test(css) ||
     !/option value="run">Run View<\/option>/.test(html) ||
     !/scriptLibraryPinToggle/.test(html) ||
@@ -1153,7 +1153,7 @@ function checkCoachControlDismissalContract() {
     !/\.script-display-overlay\.visible \{[\s\S]*pointer-events:\s*auto/.test(scriptCss) ||
     !/function openSavedScriptsWorkspace\(opts = \{\}\)/.test(scriptPlayer) ||
     !/openLayer\(overlay, \{[\s\S]*id: "page-actions"[\s\S]*scrollElement: "pageActionsBody"/.test(pageActions) ||
-    !/closeLayer\(overlay\)/.test(pageActions) ||
+    !/closeLayer\(overlay, \{ returnFocus \}\)/.test(pageActions) ||
     !/\.page-actions-overlay \{[\s\S]*overflow:\s*hidden/.test(components) ||
     !/\.page-actions-body \{[\s\S]*overflow-y:\s*auto[\s\S]*scrollbar-gutter:\s*stable/.test(components) ||
     !/openLayer\(overlay, \{[\s\S]*id: "player-playbook-filters"[\s\S]*scrollElement: overlay\.querySelector\("\.pb-player-filter-body"\)/.test(playbookFilters) ||

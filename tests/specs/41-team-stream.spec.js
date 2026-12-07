@@ -341,7 +341,8 @@ const LEGACY_QUESTION = { id: "older-play-question", postId: "older-play-questio
   playId: "11::Trips::Buck Sweep", playLabel: "Trips Buck Sweep", playSignature: "Trips Buck Sweep", state: "open",
   body: "Where should I line up on Buck Sweep?", authorName: "Fixture player", createdAt: 1796563100 };
 
-function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost = null, initialMessages = [], authorEdits = false } = {}) {
+function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost = null, initialMessages = [],
+  authorEdits = false, postVisibility = false } = {}) {
   const messages = [...initialMessages];
   const reactions = new Map(authorEdits ? [["player", "like"]] : []);
   const writes = [];
@@ -351,6 +352,8 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
   const detailRequests = [];
   let post = seedPost ? { id: "8f637e10-2f70-4f24-a3db-f29d1cc9d1ca", body: POST_COPY, authorName: "Fixture coach",
     createdAt: 1796563200, plays: RELEASED_CARDS, mentions: [] } : null;
+  let visibilityRevision = 0;
+  let withdrawnAt = null;
   let editTags = [];
   const editReceipts = new Map();
   let loseEditResponse = false;
@@ -401,8 +404,9 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
   }
 
   function postFor(role) {
-    if (!post) return null;
-    return { ...post, feedback: feedback(role), ...(authorEdits ? { canEdit: role === "coach" } : {}) };
+    if (!post || withdrawnAt !== null) return null;
+    return { ...post, feedback: feedback(role), ...(authorEdits ? { canEdit: role === "coach" } : {}),
+      ...(postVisibility && role === "coach" ? { visibilityRevision } : {}) };
   }
 
   function approvedAnswer(item) {
@@ -437,6 +441,15 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
     const body = route.request().postDataJSON();
     expect(body).toMatchObject({ expectedActor: SESSION_USER[role], expectedTeamId: "team-e2e", seasonId: SEASON });
     writes.push(body);
+    if (postVisibility && ["withdraw", "restore"].includes(body.action)) {
+      const restoring = body.action === "restore";
+      expect(role).toBe("coach");
+      expect(body).toMatchObject({ postId: post.id, visibilityRevision });
+      expect(withdrawnAt !== null).toBe(restoring);
+      withdrawnAt = restoring ? null : post.createdAt + 60;
+      visibilityRevision++;
+      return route.fulfill({ json: { ok: true, seasonId: SEASON, postId: post.id, withdrawnAt, visibilityRevision } });
+    }
     if (authorEdits && body.action === "edit") {
       if (role !== "coach" || body.id !== post.id) {
         return route.fulfill({ status: 403, json: { ok: false, code: "stream_edit_forbidden" } });
@@ -554,6 +567,12 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
       const canPublish = role === "coach";
       expect(request.headers()["x-bc-expected-actor"]).toBe(SESSION_USER[role]);
       expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
+      if (postVisibility && params.get("withdrawn") === "1") {
+        expect(canPublish).toBe(true);
+        const posts = withdrawnAt === null ? [] : [{ id: post.id, authorName: post.authorName, text: post.body,
+          withdrawnAt, visibilityRevision, hasEvent: false }];
+        return route.fulfill({ json: { ok: true, seasonId: SEASON, posts, nextCursor: null } });
+      }
       if (params.get("tags") === "1") {
         const kind = params.get("kind");
         const query = (params.get("q") || "").toLowerCase();
@@ -580,6 +599,10 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
 
       const targetMessage = params.get("message");
       detailRequests.push({ role, post: params.get("post"), targetMessage });
+      if (postVisibility && !card) {
+        return route.fulfill({ status: 404, json: { ok: false, code: "stream_post_unavailable",
+          error: "This Bulletin Board post or its link is unavailable." } });
+      }
       const available = messages.filter((item) => canPublish || item.authorRole === role || item.moderationStatus === "approved");
       const exact = available.find((item) => item.id === targetMessage);
       if (card?.id !== params.get("post") || (targetMessage && !exact)) {
@@ -645,6 +668,90 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
     },
     tagRevision: () => tagRevision, postId: () => post?.id };
 }
+
+test("withdraws a Bulletin Board post and restores its conversation and exact link", async ({ page: coach, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(70_000);
+  const comment = { id: "796a38a0-405f-40cc-9bc2-25097d926914", kind: "comment", body: "I have the calls ready.",
+    authorName: "Fixture coach", authorRole: "coach", createdAt: 1796563201, moderationStatus: "approved", depth: 0 };
+  const fixture = boardFeedbackFixture({ seedPost: true, postVisibility: true, initialMessages: [comment] });
+  const alert = { id: "withdrawn-post-comment", type: "reply", title: "New reply on Bulletin Board",
+    deepLink: `bulletin:${fixture.postId()}?message=${comment.id}`, createdAt: comment.createdAt, read: false };
+  fixture.notifications.player.push(alert);
+
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const playerContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
+    viewport: coach.viewportSize(), serviceWorkers: "block" });
+  const player = await playerContext.newPage();
+  const board = (page) => page.locator("#bulletinboard");
+  const feed = (page) => board(page).getByRole("region", { name: "Team posts", exact: true });
+  const post = (region) => region.locator(`[data-team-stream-post="${fixture.postId()}"]`);
+  const row = (region) => region.locator(`[data-team-stream-message="${comment.id}"]`);
+  const staffArchive = (page) => board(page).getByRole("button", { name: "Withdrawn posts", exact: true });
+  const archive = board(coach).getByRole("region", { name: "Withdrawn posts", exact: true });
+  const playerDetail = board(player).getByRole("region", { name: "Team post", exact: true });
+  const openPlayerLink = async () => {
+    await player.locator("#notifBellBtn").click();
+    await player.locator(`#notif-${alert.id}`).click();
+  };
+
+  try {
+    await fixture.install(coach, "coach");
+    await fixture.install(player, "player");
+    await login(coach, { role: "coach" });
+    await dismissFirstUse(coach);
+    await goToTab(coach, "bulletinboard");
+    await expect(post(feed(coach))).toContainText(POST_COPY);
+
+    await login(player, { role: "player" });
+    await dismissFirstUse(player);
+    await goToTab(player, "bulletinboard");
+    const playerPost = post(feed(player));
+    await expect(playerPost).toContainText(POST_COPY);
+    await expect(staffArchive(player)).toHaveCount(0);
+    await expect(postOptions(playerPost)).toHaveCount(0);
+    await playerPost.getByRole("button", { name: /1 comment/ }).click();
+    await expect(row(playerPost)).toContainText(comment.body);
+
+    await coach.bringToFront();
+    await choosePostOption(coach, post(feed(coach)), "Withdraw post");
+    await expect(post(feed(coach))).toHaveCount(0);
+    await expect(feed(coach).getByText("No team posts yet.")).toBeVisible();
+    expect(fixture.writes).toMatchObject([{ action: "withdraw", postId: fixture.postId(), visibilityRevision: 0 }]);
+
+    await player.bringToFront();
+    await openPlayerLink();
+    await expect(playerDetail.getByText("This team post is no longer available.")).toBeVisible();
+    await expect(post(playerDetail)).toHaveCount(0);
+    await expect(row(playerDetail)).toBeHidden();
+    expect(alert.read).toBe(false);
+    expect(fixture.detailRequests).toContainEqual({ role: "player", post: fixture.postId(), targetMessage: comment.id });
+
+    await coach.bringToFront();
+    await staffArchive(coach).click();
+    await expect(archive.getByText(POST_COPY)).toBeVisible();
+    await archive.getByRole("button", { name: "Restore post", exact: true }).click();
+    await expect(archive.getByText("No withdrawn posts.")).toBeVisible();
+    await archive.getByRole("button", { name: "Back to Bulletin Board", exact: true }).click();
+    const restored = post(feed(coach));
+    await expect(restored).toContainText(POST_COPY);
+    await restored.getByRole("button", { name: /1 comment/ }).click();
+    await expect(row(restored)).toContainText(comment.body);
+    expect(fixture.writes).toMatchObject([
+      { action: "withdraw", postId: fixture.postId(), visibilityRevision: 0 },
+      { action: "restore", postId: fixture.postId(), visibilityRevision: 1 },
+    ]);
+
+    await player.bringToFront();
+    await openPlayerLink();
+    await expect(post(playerDetail)).toContainText(POST_COPY);
+    await expect(row(playerDetail)).toContainText(comment.body);
+    await expect(row(playerDetail)).toBeFocused();
+    await expect.poll(() => alert.read).toBe(true);
+  } finally {
+    await playerContext.close();
+  }
+});
 
 test("edits a Bulletin Board post in place with conflict recovery and one correction alert", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");

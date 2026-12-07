@@ -39,8 +39,9 @@ function _teamStreamState() {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
       reactions: new Map(), threads: new Map(),
       pinnedPostId: null, pinPost: null, pinRevision: undefined, pinRequest: null,
-      nextCursor: null, canPublish: false, checkedAt: 0, checked: false, paged: false,
+      nextCursor: null, canPublish: false, checkedAt: 0, checked: false, paged: false, feedVisibilityRevision: null,
       load: null, detailId: "", inlineThread: null, detailRequest: null, detailTrigger: null, detailError: "",
+      withdrawnView: null, visibilityWrite: null,
       feedScroll: 0, boardScroll: 0, restoreBoardScroll: false, presentation: null, error: "",
     };
   }
@@ -78,7 +79,9 @@ async function _teamStreamRead(query, controller) {
     });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data?.ok) {
-      throw Object.assign(new Error(data?.error || "The Bulletin Board is temporarily unavailable."), { status: response.status });
+      throw Object.assign(new Error(data?.error || "The Bulletin Board is temporarily unavailable."), {
+        status: response.status, code: data?.code,
+      });
     }
     return data;
   } finally {
@@ -251,7 +254,8 @@ function _teamStreamPost(state, id) {
 }
 
 function _teamStreamHasNewerRevision(previous, incoming) {
-  return (previous?.revision || 0) > (incoming.revision || 0);
+  return (previous?.revision || 0) > (incoming.revision || 0) ||
+    (Number.isSafeInteger(incoming.visibilityRevision) && previous?.visibilityRevision > incoming.visibilityRevision);
 }
 
 function _teamStreamAcceptPin(state, data, version = state.version) {
@@ -297,11 +301,14 @@ function _teamStreamAcceptSeason(state, seasonId) {
     state.pinRequest = null;
     state.detailId = "";
     state.inlineThread = null;
+    _teamStreamDismissWithdrawn(state);
+    state.visibilityWrite = null;
     state.feedScroll = 0;
     state.boardScroll = 0;
   }
   state.nextCursor = null;
   state.paged = false;
+  state.feedVisibilityRevision = null;
   state.seasonId = seasonId;
   state.seasonVerified = true;
   if (typeof restoreTeamStreamPendingPost === "function") {
@@ -337,17 +344,27 @@ async function _teamStreamLoad(state, { append = false } = {}) {
       return _teamStreamLoad(state);
     }
     state.canPublish = data.canPublish === true;
+    const visibilityRevision = data.feedVisibilityRevision;
+    const visibilityChanged = Number.isSafeInteger(visibilityRevision) && state.feedVisibilityRevision !== null &&
+      visibilityRevision > state.feedVisibilityRevision;
+    if (append && visibilityChanged) {
+      state.load = null;
+      return _teamStreamLoad(state);
+    }
+    if (Number.isSafeInteger(visibilityRevision)) state.feedVisibilityRevision = visibilityRevision;
     const posts = Array.isArray(data.posts) ? data.posts : [];
     const incomingIds = new Set(posts.map((post) => post.id));
     if (!append) {
       const oldest = posts.at(-1);
       for (const post of state.posts.values()) {
         if (!incomingIds.has(post.id) && !post.pending && !(state.writes.get(post.id) > request.version) &&
-            (!data.nextCursor || (oldest && _teamStreamNewestFirst(post, oldest) <= 0))) {
+            (visibilityChanged || !data.nextCursor || (oldest && _teamStreamNewestFirst(post, oldest) <= 0))) {
           state.posts.delete(post.id);
           state.writes.delete(post.id);
+          state.threads.delete(post.id);
         }
       }
+      if (visibilityChanged) state.paged = false;
     }
     for (const post of posts) {
       const previous = _teamStreamPost(state, post.id);
@@ -384,6 +401,145 @@ function teamStreamUpsertPost(post) {
   if (state.pinPost?.id === post.id) state.pinPost = state.posts.get(post.id);
   _teamStreamRender(state);
   return true;
+}
+
+function _teamStreamDismissWithdrawn(state) {
+  state.withdrawnView?.load?.abort();
+  state.withdrawnView = null;
+}
+
+function openWithdrawnTeamStreamPosts() {
+  const state = _teamStreamState();
+  const body = document.getElementById("teamStreamBody");
+  if (!state || !body || !state.canPublish || !_teamStreamBoardVisible() || state.detailId || state.withdrawnView) return;
+  const scroller = _teamStreamScrollOwner(body);
+  state.withdrawnView = { scroll: scroller?.scrollTop || 0, posts: [], nextCursor: null, checked: false, error: "", load: null };
+  _teamStreamRender(state);
+  if (scroller) scroller.scrollTop = 0;
+  body.querySelector('[data-action="closeWithdrawnTeamStreamPosts"]')?.focus({ preventScroll: true });
+  return _teamStreamLoadWithdrawn(state);
+}
+
+function closeWithdrawnTeamStreamPosts() {
+  const state = _teamStream;
+  if (!state?.withdrawnView) return;
+  const scroll = state.withdrawnView.scroll;
+  _teamStreamDismissWithdrawn(state);
+  _teamStreamRender(state);
+  const trigger = document.getElementById("teamStreamWithdrawnBtn");
+  const scroller = _teamStreamScrollOwner(trigger);
+  if (scroller) scroller.scrollTop = scroll;
+  trigger?.focus({ preventScroll: true });
+}
+
+function loadWithdrawnTeamStreamPosts(more) {
+  return _teamStreamLoadWithdrawn(_teamStream, more === "more");
+}
+
+async function _teamStreamLoadWithdrawn(state, more = false) {
+  const view = state?.withdrawnView;
+  if (!view || view.load || (more && !view.nextCursor) || !_teamStreamBoardVisible()) return;
+  const controller = new AbortController();
+  view.load = controller;
+  view.error = "";
+  _teamStreamRender(state);
+  const query = new URLSearchParams({ withdrawn: "1" });
+  if (more) query.set("before", view.nextCursor);
+  const current = () => _teamStreamIsCurrent(state) && state.withdrawnView === view && view.load === controller;
+  try {
+    const data = await _teamStreamRead(query, controller);
+    if (!current()) return;
+    if (data.seasonId !== state.seasonId) {
+      _teamStreamAcceptSeason(state, data.seasonId);
+      void _teamStreamLoad(state);
+      return;
+    }
+    view.posts = more ? [...view.posts, ...data.posts] : data.posts;
+    view.nextCursor = data.nextCursor || null;
+    view.checked = true;
+  } catch (error) {
+    if (current()) view.error = error.message;
+  } finally {
+    if (current()) {
+      view.load = null;
+      _teamStreamRender(state);
+    }
+  }
+}
+
+function withdrawTeamStreamPost(id) {
+  const state = _teamStreamState();
+  const post = state && _teamStreamPost(state, id);
+  return _teamStreamChangeVisibility(state, post, "withdraw");
+}
+
+function restoreTeamStreamPost(id) {
+  const state = _teamStreamState();
+  const post = state?.withdrawnView?.posts.find((item) => item.id === id);
+  return _teamStreamChangeVisibility(state, post, "restore");
+}
+
+async function _teamStreamChangeVisibility(state, post, action) {
+  if (!state?.canPublish || state.visibilityWrite || !Number.isSafeInteger(post?.visibilityRevision) ||
+      post.pending || !_teamStreamBoardVisible()) return;
+  const { id, visibilityRevision } = post;
+  const seasonId = state.seasonId;
+  const request = { id };
+  const current = () => _teamStreamIsCurrent(state) && state.seasonId === seasonId && state.visibilityWrite === request;
+  state.visibilityWrite = request;
+  _teamStreamRender(state);
+  const restore = action === "restore";
+  try {
+    const data = await _teamStreamFeedbackWrite(state, seasonId, { action, postId: id, visibilityRevision });
+    if (!current()) return;
+    if (data.postId !== id || data.seasonId !== seasonId || (data.withdrawnAt === null) !== restore) {
+      throw new Error("Couldn’t confirm the change. Refresh the Bulletin Board and try again.");
+    }
+    state.load?.controller.abort();
+    state.load = null;
+    if (restore && state.withdrawnView) {
+      state.withdrawnView.load?.abort();
+      state.withdrawnView.load = null;
+      state.withdrawnView.posts = state.withdrawnView.posts.filter((item) => item.id !== id);
+    }
+    if (restore && post.hasEvent) invalidateTeamCalendarVisibility(state.owner, id);
+    if (!restore) {
+      _teamStreamForgetPost(state, id);
+      if (Number.isSafeInteger(data.pinRevision) && data.pinRevision >= (state.pinRevision || 0)) state.pinRevision = data.pinRevision;
+      if (state.detailId === id || state.inlineThread?.postId === id) {
+        state.detailRequest?.abort();
+        state.detailRequest = null;
+        state.inlineThread = null;
+        if (state.detailId === id) showTeamStreamFeed();
+      }
+    }
+    showToast(restore ? "Post restored" : "Post withdrawn", { type: "success" });
+  } catch (error) {
+    if (current()) showToast(error.message, { type: "warning" });
+  } finally {
+    if (current()) {
+      state.visibilityWrite = null;
+      _teamStreamRender(state);
+      void _teamStreamLoad(state);
+      if (_teamStreamBoardVisible() && !document.activeElement?.closest("#bulletinboard")) {
+        const target = restore && state.withdrawnView
+          ? document.querySelector('[data-action="closeWithdrawnTeamStreamPosts"]') : document.getElementById("teamStreamWithdrawnBtn");
+        target?.focus({ preventScroll: true });
+      }
+    }
+  }
+}
+
+function _teamStreamForgetPost(state, id) {
+  const event = _teamStreamPost(state, id)?.event;
+  state.posts.delete(id);
+  state.writes.set(id, ++state.version);
+  state.threads.delete(id);
+  if (state.pinnedPostId === id) {
+    state.pinnedPostId = null;
+    state.pinPost = null;
+  }
+  if (event) invalidateTeamCalendarVisibility(state.owner, id);
 }
 
 function teamStreamRemovePendingPost(id) {
@@ -624,10 +780,12 @@ function _teamStreamCardHtml(post, view) {
     ? `<button type="button" data-action="openTeamStreamPostEditor" data-arg="${escapeAttr(post.id)}">Edit post</button>` : "";
   const pin = view !== "home" && !post.pending
     ? `<button type="button" class="team-stream-pin" data-action="toggleTeamStreamPin" data-arg="${escapeAttr(post.id)}" hidden>Pin post</button>` : "";
-  const options = edit || pin ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${edit ? "" : " hidden"}>
+  const withdraw = view !== "home" && !post.pending && Number.isSafeInteger(post.visibilityRevision)
+    ? `<button type="button" data-action="withdrawTeamStreamPost" data-arg="${escapeAttr(post.id)}">Withdraw post</button>` : "";
+  const options = edit || pin || withdraw ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${edit || withdraw ? "" : " hidden"}>
     <button type="button" class="btn btn-ghost team-stream-post-menu-trigger" data-action="toggleParentOpen"
       data-arg="${escapeAttr(post.id)}" aria-label="Post options" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">⋯</span></button>
-    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${pin}</div>
+    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${pin}${withdraw}</div>
   </div>` : "";
   return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"
     data-team-stream-card-kind="${kind}"${post.pending ? ' data-team-stream-pending="true"' : ""}>
@@ -675,7 +833,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
     let card = existing.get(post.id);
     const review = post.playReview;
     const poll = post.poll;
-    const signature = JSON.stringify([post.authorName, post.createdAt, post.editedAt, post.canEdit,
+    const signature = JSON.stringify([post.authorName, post.createdAt, post.editedAt, post.canEdit, post.visibilityRevision,
       post.body, post.bodyFormat, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.pending, post.status,
       post.requiresAcknowledgment === true, post.requiresAcknowledgment ? post.revision : null, typeof post.acknowledged === "boolean",
       review && [review.version, review.dueDate, review.practiceId, review.practiceLabel, review.items, Array.isArray(review.completedPlayIds)],
@@ -751,12 +909,13 @@ function _teamStreamRenderPin(state, card, id) {
   card.querySelector("[data-team-stream-pin-label]").hidden = !pinned;
   const wrap = card.querySelector(".team-stream-post-menu");
   const menu = wrap?._anchoredMenu || wrap?.querySelector(".team-stream-post-options");
+  menu?.querySelector('[data-action="withdrawTeamStreamPost"]')?.setAttribute("aria-disabled", String(Boolean(state.visibilityWrite)));
   const button = menu?.querySelector('[data-action="toggleTeamStreamPin"]');
   if (!button) return;
   const hidden = !_teamStreamCanPin(state);
   const text = state.pinRequest?.postId === id ? "Saving…" : pinned ? "Unpin post" : "Pin post";
   const busy = String(Boolean(state.pinRequest));
-  const hideOptions = hidden && !menu.querySelector('[data-action="openTeamStreamPostEditor"]');
+  const hideOptions = hidden && !menu.querySelector('[data-action="openTeamStreamPostEditor"], [data-action="withdrawTeamStreamPost"]');
   if (hideOptions) _teamStreamClosePostMenu(card);
   if (wrap.hidden !== hideOptions) wrap.hidden = hideOptions;
   if (button.hidden !== hidden) button.hidden = hidden;
@@ -778,6 +937,9 @@ function _teamStreamHomeShell(home) {
 function _teamStreamFeedShell(body) {
   if (body.querySelector("[data-team-stream-feed]")) return;
   body.innerHTML = `<section data-team-stream-feed aria-label="Team posts">
+    <div class="team-stream-management" data-team-stream-management hidden>
+      <button type="button" id="teamStreamWithdrawnBtn" class="btn btn-quiet" data-action="openWithdrawnTeamStreamPosts">Withdrawn posts</button>
+    </div>
     <div class="team-stream-feedback"><p class="team-stream-status" data-team-stream-status role="status"></p>
       <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button></div>
     <div class="team-stream-posts" data-team-stream-posts></div>
@@ -787,6 +949,13 @@ function _teamStreamFeedShell(body) {
     <p class="team-stream-status" data-team-stream-detail-status role="status"></p>
     <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button>
     <div class="team-stream-detail-card"><div data-team-stream-detail-post></div>${_teamStreamThreadHtml()}</div>
+  </section><section class="team-stream-withdrawn" data-team-stream-withdrawn aria-labelledby="teamStreamWithdrawnTitle" hidden>
+    <button type="button" class="btn btn-ghost team-stream-back" data-action="closeWithdrawnTeamStreamPosts"><span aria-hidden="true">←</span> Back to Bulletin Board</button>
+    <h3 id="teamStreamWithdrawnTitle">Withdrawn posts</h3>
+    <p class="team-stream-status" data-team-stream-withdrawn-status role="status"></p>
+    <div class="team-stream-posts" data-team-stream-withdrawn-posts></div>
+    <button type="button" class="btn btn-secondary" data-action="loadWithdrawnTeamStreamPosts" hidden>Retry</button>
+    <button type="button" class="btn btn-secondary" data-action="loadWithdrawnTeamStreamPosts" data-arg="more" hidden>Load more posts</button>
   </section>`;
   _teamStreamImageFallback(body);
 }
@@ -801,6 +970,36 @@ function _teamStreamMountSelectedThread(state, region, list, detail) {
   if (moved) parent.append(region);
   const post = state.detailId ? state.posts.get(state.detailId) : card && _teamStreamPost(state, inline.postId);
   return { post, inline: card ? inline : null, moved };
+}
+
+function _teamStreamRenderWithdrawn(state, body) {
+  const section = body.querySelector("[data-team-stream-withdrawn]");
+  const view = state.withdrawnView;
+  section.hidden = !view;
+  if (!view) return;
+  const status = section.querySelector("[data-team-stream-withdrawn-status]");
+  const message = view.error || (view.load ? "Loading withdrawn posts…" : !view.posts.length && view.checked ? "No withdrawn posts." : "");
+  if (status.textContent !== message) status.textContent = message;
+  status.hidden = !message;
+  const list = section.querySelector("[data-team-stream-withdrawn-posts]");
+  const html = view.posts.map((post) => `<article class="team-stream-withdrawn-post">
+      <div><strong>${escapeHtml(post.authorName || "Coach")}</strong>
+        <p class="team-stream-status">Withdrawn ${_teamStreamDateHtml(post.withdrawnAt)}</p>
+        <p class="team-stream-card-copy">${escapeHtml(String(post.text || "Post with attachments").slice(0, 340))}</p>
+      </div>
+      <button type="button" class="btn btn-secondary" data-action="restoreTeamStreamPost" data-arg="${escapeAttr(post.id)}">Restore post</button>
+    </article>`).join("");
+  if (list._teamStreamHtml !== html) {
+    list.innerHTML = html;
+    list._teamStreamHtml = html;
+  }
+  for (const button of list.querySelectorAll('[data-action="restoreTeamStreamPost"]')) {
+    button.setAttribute("aria-disabled", String(Boolean(state.visibilityWrite)));
+  }
+  section.querySelector('[data-action="loadWithdrawnTeamStreamPosts"]:not([data-arg])').hidden = !view.error;
+  const more = section.querySelector('[data-action="loadWithdrawnTeamStreamPosts"][data-arg="more"]');
+  more.hidden = !view.nextCursor || Boolean(view.error);
+  more.disabled = Boolean(view.load);
 }
 
 function _teamStreamRender(state) {
@@ -832,12 +1031,14 @@ function _teamStreamRender(state) {
   }
   _teamStreamFeedShell(body);
   const compose = document.getElementById("teamStreamComposeBtn");
-  if (compose) compose.hidden = !canCompose;
+  if (compose) compose.hidden = !canCompose || Boolean(state.withdrawnView);
   const feed = body.querySelector("[data-team-stream-feed]");
   const detail = body.querySelector("[data-team-stream-detail]");
+  feed.querySelector("[data-team-stream-management]").hidden = !canCompose || !state.canPublish;
   _teamStreamClosePostMenu(state.detailId ? feed : detail);
-  feed.hidden = Boolean(state.detailId);
+  feed.hidden = Boolean(state.detailId || state.withdrawnView);
   detail.hidden = !state.detailId;
+  _teamStreamRenderWithdrawn(state, body);
   const status = body.querySelector("[data-team-stream-status]");
   const message = state.error || (!posts.length ? (state.checked ? "No team posts yet." : "Loading team posts…") : "");
   if (status.textContent !== message) status.textContent = message;
@@ -913,6 +1114,7 @@ function openTeamStream() {
   const state = _teamStreamState();
   if (!state) return false;
   const alreadyActive = _teamStreamBoardVisible();
+  _teamStreamDismissWithdrawn(state);
   state.detailRequest?.abort();
   state.detailRequest = null;
   state.detailId = "";
@@ -934,6 +1136,7 @@ function openTeamStream() {
 function refreshTeamStream() {
   const state = _teamStreamState();
   if (!state) return;
+  if (state.withdrawnView && _teamStreamBoardVisible()) return _teamStreamLoadWithdrawn(state);
   return state.detailId && _teamStreamBoardVisible() ? _teamStreamLoadDetail(state, state.detailId) : _teamStreamLoad(state);
 }
 
@@ -946,6 +1149,7 @@ async function openTeamStreamPost(id, trigger, { messageId = "", isCurrent = () 
   const state = _teamStreamState();
   const body = document.getElementById("teamStreamBody");
   if (!id || !state || !body || !isCurrent()) return false;
+  _teamStreamDismissWithdrawn(state);
   // The detail read now owns the season. A delayed feed response can belong
   // to the previous season and must not replace it.
   state.load?.controller.abort();
@@ -1018,14 +1222,13 @@ async function _teamStreamLoadDetail(state, id, { before = "", messageId = "", i
     if (!current()) return false;
     if (inline && !before) {
       const unavailable = error.status === 404 || error.status === 403;
-      if (unavailable) state.threads.delete(id);
+      if (error.code === "stream_post_unavailable") _teamStreamForgetPost(state, id);
+      else if (unavailable) state.threads.delete(id);
       inline.error = unavailable ? "This conversation is no longer available." : "Couldn’t load the conversation.";
-    } else if (messageId && (error.status === 404 || error.status === 403)) {
+    } else if (messageId && error.code !== "stream_post_unavailable" && (error.status === 404 || error.status === 403)) {
       state.detailError = "This message is no longer available.";
     } else if (error.status === 404 || error.status === 403) {
-      state.posts.delete(id);
-      state.writes.delete(id);
-      state.threads.delete(id);
+      _teamStreamForgetPost(state, id);
       state.detailError = "This team post is no longer available.";
     } else if (before && state.threads.has(id)) {
       state.threads.get(id).status = "Couldn’t load earlier messages. Try again.";
@@ -1172,7 +1375,8 @@ document.addEventListener("bc:tabchange", ({ detail }) => {
   if (tab === "bulletinboard") {
     state.restoreBoardScroll = !boardWasVisible;
   } else if (boardWasVisible) {
-    state.boardScroll = _teamStreamScrollOwner(document.getElementById("teamStreamBody"))?.scrollTop || 0;
+    state.boardScroll = state.withdrawnView?.scroll ?? _teamStreamScrollOwner(document.getElementById("teamStreamBody"))?.scrollTop ?? 0;
+    _teamStreamDismissWithdrawn(state);
     state.detailRequest?.abort();
     state.detailRequest = null;
   }
@@ -1188,6 +1392,7 @@ document.addEventListener("bc:tabchange", ({ detail }) => {
 });
 window.addEventListener("bc-auth-context-changed", () => {
   _teamStreamClosePostMenu();
+  if (_teamStream) _teamStreamDismissWithdrawn(_teamStream);
   _teamStream?.load?.controller.abort();
   _teamStream?.detailRequest?.abort();
   _teamStream?.presentation?.abort();

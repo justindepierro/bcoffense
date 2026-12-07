@@ -63,7 +63,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 ### Milestone 7 — Post controls
 
 1. [x] **Edit published posts.** Let the author update text, links, and play attachments. Keep the post link and conversation together, show an **Edited** label, and warn if someone saved a newer revision while the edit was open. Make sending an alert for a correction an explicit choice.
-2. [ ] **Withdraw and restore posts.** Let authorized staff remove a mistaken post from the feed and restore it from a private list. Give old links a clear unavailable state while the post is withdrawn.
+2. [x] **Withdraw and restore posts.** Let publishing staff withdraw their own posts and team admins withdraw any team post. Restore posts and their original discussions from a private list. Show an unavailable state for old links while the post is withdrawn.
 3. [ ] **Schedule posts.** Let a coach set the publish date and time, see the team time zone, and manage upcoming posts from a private queue. Give the coach a preview of the audience and alert settings before scheduling.
 4. [ ] **Post to a specific audience.** Let staff choose the whole team, staff only, or selected roster groups. Apply the audience to the post, its conversation, attachments, and alerts, including when someone opens a shared link.
 

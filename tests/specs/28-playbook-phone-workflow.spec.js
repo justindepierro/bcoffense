@@ -151,6 +151,63 @@ test("phone staff can search, filter, and edit without obscured controls", async
   await assertNoHorizontalOverflow(page);
 });
 
+test("Edit Play keeps the active field and save controls above a panned keyboard", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
+  test.skip(!["webkit-iphone", "phone-narrow", "ipad-portrait", "ipad-landscape"].includes(testInfo.project.name), "Requires a touch project.");
+
+  await login(page, { role: "admin", username: "admin" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+  await page.locator('#playbook [data-action="openPlayEditor"]').filter({ visible: true }).first().click();
+
+  const editor = page.locator("#playEditorOverlay");
+  const playName = editor.locator("#pe-play");
+  const cancel = editor.getByRole("button", { name: "Cancel", exact: true });
+  const save = editor.locator('[data-action="savePlayEditor"]');
+  const secondary = editor.locator("#playEditorSaveAddOppositeBtn");
+  await expect(editor).toBeVisible();
+  await expect(editor.locator("#playEditorTitle")).toBeFocused();
+  await expect(secondary).toBeVisible();
+  await playName.focus();
+  await page.evaluate(() => {
+    Object.defineProperties(window.visualViewport, {
+      height: { configurable: true, value: 280 },
+      offsetTop: { configurable: true, value: 104 },
+    });
+    window.visualViewport.dispatchEvent(new Event("resize"));
+  });
+  await expect.poll(() => playName.evaluate((element) => {
+    const layer = element.closest("#playEditorOverlay");
+    const { top, bottom } = layer.getBoundingClientRect();
+    const scrollport = layer.querySelector("#playEditorBody").getBoundingClientRect();
+    const activeField = element.getBoundingClientRect();
+    const actions = layer.querySelector(".pb-editor-actions").getBoundingClientRect();
+    return {
+      top, bottom,
+      fieldFits: activeField.top >= scrollport.top && activeField.bottom <= scrollport.bottom,
+      actionsFit: actions.top >= scrollport.bottom - 1 && actions.bottom <= bottom + 1,
+    };
+  })).toEqual({ top: 104, bottom: 384, fieldFits: true, actionsFit: true });
+  expect((await editor.locator("#playEditorBody").boundingBox()).height).toBeGreaterThanOrEqual(128);
+  await expect(playName).toBeFocused();
+  await expect(playName).toHaveAttribute("autocomplete", "off");
+  await expect(secondary).toBeHidden();
+  await expect.poll(async () => Math.min((await save.boundingBox())?.height || 0, (await cancel.boundingBox())?.height || 0))
+    .toBeGreaterThanOrEqual(TAP_MIN);
+  await expectTouchSize(save);
+  await expectTouchSize(cancel);
+
+  await page.evaluate(() => {
+    Reflect.deleteProperty(window.visualViewport, "height");
+    Reflect.deleteProperty(window.visualViewport, "offsetTop");
+    window.visualViewport.dispatchEvent(new Event("resize"));
+  });
+  await expect(secondary).toBeVisible();
+  await cancel.click();
+  await expect(editor).toBeHidden();
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+});
+
 test("phone cleanup and report dialogs keep controls readable and reachable", async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires isolated local storage.");
   test.skip(!["webkit-iphone", "phone-narrow"].includes(testInfo.project.name), "Requires a phone project.");

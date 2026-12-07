@@ -884,6 +884,71 @@ test("Bulletin Board preserves scoped coach posts, exact released links, and saf
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM notifications").get().count, 0, "first slice has no alert fan-out");
 });
 
+test("withdrawing hides a post and its links while restoring keeps its conversation", async (t) => {
+  const { call, release, sqlite } = await fixture(t);
+  const published = await release("team-a", "visibility", [buck], []);
+  const post = message({ body: "Meet at the north field.", playIds: [buck.mediaId], releaseRevision: published.playerRelease.revision,
+    event: { kind: "practice", title: "Friday walkthrough", date: "2026-12-11", startTime: "15:00", endTime: "16:00",
+      timeZone: "America/New_York", location: "North field" } });
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  const change = (user, action, visibilityRevision, seasonId = null) => call(user, "", {
+    action, postId: post.id, visibilityRevision, seasonId, expectedActor: user, expectedTeamId: user === "admin-b" ? "team-b" : "team-a",
+  });
+  const link = `?post=${post.id}`;
+  const thread = `${link}&thread=1`;
+  const calendar = () => call("player-a", "?month=2026-12", null, {
+    "X-BC-Expected-Actor": "player-a", "X-BC-Expected-Team": "team-a",
+  }, "team-calendar");
+  const comment = message({ id: crypto.randomUUID(), action: "comment", postId: post.id, body: "Got it, coach.", expectedActor: "player-a" });
+  assert.equal((await call("player-a", "", comment)).status, 200);
+  const pin = { action: "pin", postId: post.id, pinned: true, pinRevision: 0,
+    seasonId: null, expectedActor: "coach-a", expectedTeamId: "team-a" };
+  assert.equal((await call("coach-a", "", pin)).status, 200);
+
+  assert.equal((await call("player-a", "?withdrawn=1")).status, 403);
+  assert.equal((await change("player-a", "withdraw", 0)).status, 403);
+  assert.equal((await change("coach-a-default", "withdraw", 0)).status, 403);
+  sqlite.exec(`UPDATE staff_access SET permissions_json = '["feature:publish_team"]' WHERE user_id = 'coach-a-other'`);
+  assert.equal((await change("coach-a-other", "withdraw", 0)).status, 403);
+  assert.equal((await change("admin-b", "withdraw", 0)).status, 404);
+  assert.equal((await change("coach-a", "withdraw", "0")).status, 422);
+  const hide = await change("coach-a", "withdraw", 0);
+  assert.equal(hide.status, 200);
+  assert.ok(hide.body.withdrawnAt > 0);
+  assert.equal(hide.body.visibilityRevision, 1);
+  assert.equal(hide.body.pinRevision, 2);
+  assert.deepEqual((await change("coach-a", "withdraw", 0)).body, hide.body);
+
+  const feed = (await call("player-a")).body;
+  assert.deepEqual(feed.posts, []);
+  assert.equal(feed.pinnedPost, null);
+  assert.deepEqual((await calendar()).body.events, []);
+  for (const query of [link, `${thread}&message=${comment.id}`, `${link}&calendar=1`, `${link}&presentation=1`, `${link}&tutorial=buck-ready`]) {
+    assert.equal((await call("player-a", query)).body.code, "stream_post_unavailable");
+  }
+  assert.equal((await call("coach-a", `${link}&edit=1`)).status, 404);
+  assert.equal((await call("player-a", "", { ...comment, id: crypto.randomUUID() })).status, 404);
+  assert.equal((await call("coach-a-default", "?withdrawn=1")).status, 403);
+  assert.deepEqual((await call("coach-a-other", "?withdrawn=1")).body.posts, []);
+  assert.deepEqual((await call("admin-a", "?withdrawn=1")).body.posts.map(({ id, text }) => [id, text]), [[post.id, "Friday walkthrough"]]);
+
+  const alerts = sqlite.prepare("SELECT COUNT(*) AS count FROM team_stream_notification_events").get().count;
+  const restored = await change("admin-a", "restore", 1);
+  assert.equal(restored.status, 200);
+  assert.equal(restored.body.withdrawnAt, null);
+  assert.equal(restored.body.visibilityRevision, 2);
+  assert.equal((await change("coach-a", "withdraw", 0)).status, 409, "a stale retry cannot withdraw a restored post");
+  assert.equal((await call("coach-a", "?withdrawn=1")).body.posts.length, 0);
+  const visible = (await call("player-a", thread)).body;
+  assert.equal(visible.post.id, post.id);
+  assert.equal(visible.post.body, post.body);
+  assert.equal(visible.post.revision, 0);
+  assert.equal(visible.pinnedPostId, null);
+  assert.deepEqual(visible.thread.messages.map(({ id, body }) => [id, body]), [[comment.id, comment.body]]);
+  assert.equal((await calendar()).body.events[0].id, post.id);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM team_stream_notification_events").get().count, alerts);
+});
+
 test("Bulletin Board pagination keeps its order on tied timestamps", async (t) => {
   const { call, sqlite } = await fixture(t);
   const add = sqlite.prepare(`INSERT INTO team_stream_posts
@@ -897,6 +962,16 @@ test("Bulletin Board pagination keeps its order on tied timestamps", async (t) =
   assert.equal(second.body.nextCursor, null);
   assert.deepEqual([...first.body.posts, ...second.body.posts].map(({ id }) => id), ids.reverse());
   assert.equal((await call("player-a", "?before=bad")).status, 400);
+
+  const olderId = second.body.posts.at(-1).id;
+  const setVisibility = (action, visibilityRevision) => call("coach-a", "", {
+    action, visibilityRevision, postId: olderId, seasonId: null, expectedActor: "coach-a", expectedTeamId: "team-a",
+  });
+  assert.equal(first.body.feedVisibilityRevision, 0);
+  assert.equal((await setVisibility("withdraw", 0)).status, 200);
+  assert.equal((await call("player-a")).body.feedVisibilityRevision, 1, "a withdrawal on an older page invalidates cached pages");
+  assert.equal((await setVisibility("restore", 1)).status, 200);
+  assert.equal((await call("player-a")).body.feedVisibilityRevision, 2);
 });
 
 test("Bulletin Board pins stay separate from paging and stale choices cannot replace a newer pin", async (t) => {

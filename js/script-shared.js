@@ -221,7 +221,7 @@ function _syncScriptSidebarTabUi() {
   libPill?.setAttribute("aria-pressed", open ? "true" : "false");
 }
 
-function setScriptToolsDrawerOpen(isOpen) {
+function setScriptToolsDrawerOpen(isOpen, { returnFocus = true } = {}) {
   const drawer = document.getElementById("scriptToolsDrawer");
   const backdrop = document.getElementById("scriptToolsBackdrop");
   if (!drawer) return;
@@ -251,7 +251,7 @@ function setScriptToolsDrawerOpen(isOpen) {
       }
     });
   } else {
-    closeLayer("scriptToolsWorkspaceModal");
+    closeLayer("scriptToolsWorkspaceModal", { returnFocus });
   }
 }
 
@@ -259,8 +259,8 @@ function openScriptToolsDrawer() {
   setScriptToolsDrawerOpen(true);
 }
 
-function closeScriptToolsDrawer() {
-  setScriptToolsDrawerOpen(false);
+function closeScriptToolsDrawer(options) {
+  setScriptToolsDrawerOpen(false, options);
 }
 
 function initScriptToolsDrawerSections() {

@@ -7,8 +7,8 @@
 }
 
 .team-stream-composer-overlay.app-layer-active {
-  top: var(--team-stream-viewport-top, 0px);
-  height: var(--team-stream-viewport-height, var(--app-visual-viewport-height));
+  top: var(--app-layer-viewport-top, 0px);
+  height: var(--app-layer-viewport-height, var(--app-visual-viewport-height));
   overflow: hidden;
 }
 
@@ -18,7 +18,7 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
 
 .team-stream-composer-overlay .team-stream-composer-panel {
   max-width: 620px;
-  max-height: calc(var(--team-stream-viewport-height, var(--app-visual-viewport-height))
+  max-height: calc(var(--app-layer-viewport-height, var(--app-visual-viewport-height))
       - var(--app-layer-safe-top) - var(--app-layer-safe-bottom));
 }
 

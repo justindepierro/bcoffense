@@ -38,9 +38,9 @@ const OUTBOX_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 const DELIVERY_KINDS = new Set(["team_broadcast", "quiz_homework", "discussion"]);
 const TERMINAL_STATES = new Set(["delivered", "dead"]);
 
-function conversationRecipientsSql(eventKey, recipientFilter) {
+function conversationRecipientsSql(eventKey, recipientFilter, eventKeyExpression = "?") {
   const selectRecipients = eventKey.startsWith("bulletin:") ? teamStreamDeliveryRecipientsSql : discussionDeliveryRecipientsSql;
-  return selectRecipients("?", recipientFilter);
+  return selectRecipients(eventKeyExpression, recipientFilter);
 }
 
 const OUTBOX_COLUMNS = `
@@ -616,9 +616,10 @@ export async function claimNotificationOutboxDelivery(db, outboxId, now = Date.n
   // player is disabled or a homework assignment is archived between read and
   // claim.
   const recipientStillEligible = current.delivery_kind === "discussion"
-    ? `AND delivery_kind = 'discussion' AND EXISTS (${discussionDeliveryRecipientsSql(
-      "notification_outbox.event_key",
+    ? `AND delivery_kind = 'discussion' AND EXISTS (${conversationRecipientsSql(
+      current.event_key,
       "recipient.id = notification_outbox.recipient_user_id AND source.team_id = notification_outbox.team_id",
+      "notification_outbox.event_key",
     )})`
     : `AND EXISTS (
           SELECT 1 FROM users u

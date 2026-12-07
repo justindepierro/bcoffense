@@ -156,6 +156,17 @@ function _teamCalendarInvalidate(state) {
   state.request = null;
 }
 
+function invalidateTeamCalendarVisibility(owner, id) {
+  const state = _teamCalendar;
+  if (!state || state.owner !== owner) return;
+  state.pending.delete(id);
+  state.accepted.delete(id);
+  state.sequences.delete(id);
+  _teamCalendarClearMonth(state);
+  _teamCalendarRender(state);
+  refreshTeamCalendar();
+}
+
 function refreshTeamCalendar() {
   const state = _teamCalendar;
   if (!state || state.owner !== _teamStreamOwner() || !_teamStreamHomeVisible() || state.request || state.expanded ||

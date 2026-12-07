@@ -68,7 +68,7 @@ assert.match(phoneCss, /\.gp-bulk-close \{[\s\S]*?width: 44px;[\s\S]*?min-height
 
 assert.match(
   navigation,
-  /currentActiveTab === "gameplan"[\s\S]*?tabName !== "gameplan"[\s\S]*?closeGamePlanBulkSheet\(\{ returnFocus: false, immediate: true \}\)/,
+  /function dismissTabControlSurfaces\(previousTab\)[\s\S]*?const options = \{ returnFocus: false, immediate: true \}[\s\S]*?previousTab === "gameplan"[\s\S]*?closeGamePlanBulkSheet\(options\)[\s\S]*?currentActiveTab !== tabName\) dismissTabControlSurfaces\(currentActiveTab\)/,
   "leaving Game Plan releases the portaled layer without stealing focus back into the old tab",
 );
 assert.match(

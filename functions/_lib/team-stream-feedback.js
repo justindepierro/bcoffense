@@ -21,7 +21,7 @@ const MAX_REPLY_DEPTH = 16;
 const TEAM_STREAM_REACTIONS = new Set(["like", "love", "nice", "fire", "ready"]);
 const ACTIVE_SEASON_SQL = "ps.season_id IS (SELECT season_id FROM team_seasons WHERE team_id = ps.team_id AND archived_at IS NULL)";
 const ACTIVE_USER_SQL = "u.id = ? AND u.team_id = ps.team_id AND u.role = ? AND u.status = 'active'";
-const POST_SQL = `ps.team_id = ? AND ps.id = ? AND ps.season_id IS ? AND ${ACTIVE_SEASON_SQL}`;
+const POST_SQL = `ps.team_id = ? AND ps.id = ? AND ps.season_id IS ? AND ps.withdrawn_at IS NULL AND ${ACTIVE_SEASON_SQL}`;
 const DIRECT_ANSWER_SQL = `FROM team_stream_messages answer
   WHERE answer.team_id = m.team_id AND answer.post_id = m.post_id AND answer.parent_id = m.id
     AND answer.kind IN ('answer', 'reply') AND answer.author_id <> m.author_id AND answer.moderation_status = 'approved'`;
@@ -36,7 +36,7 @@ const STAFF_RESPONSE_KEYS = ["feature:comments", "feature:questions"];
 const STAFF_MODERATION_KEYS = ["feature:comments", "feature:edit_workspace"];
 const DEFAULT_PERMISSION_JSON = JSON.stringify(DEFAULT_MANAGED_COACH_PERMISSIONS);
 const MODERATION_QUEUE_SQL = `FROM team_stream_messages m JOIN team_stream_posts ps ON ps.team_id = m.team_id AND ps.id = m.post_id
-  WHERE m.team_id = ? AND ${ACTIVE_SEASON_SQL} AND m.moderation_status IN ('pending_review', 'blocked')`;
+  WHERE m.team_id = ? AND ps.withdrawn_at IS NULL AND ${ACTIVE_SEASON_SQL} AND m.moderation_status IN ('pending_review', 'blocked')`;
 
 function actorKey(session) {
   return session.d1UserId ? `account:${session.d1UserId}` : `staff:${session.username}`;

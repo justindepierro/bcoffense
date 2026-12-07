@@ -32,7 +32,7 @@ export const TEAM_STREAM_PUBLISHER_FENCE = `(? IS NULL OR EXISTS (
       WHERE value = 'feature:publish_team'
     ))
 ))`;
-const POST_EDIT_FENCE = `team_id = ? AND season_id IS ? AND id = ? AND author_key = ? AND revision = ?
+const POST_EDIT_FENCE = `team_id = ? AND season_id IS ? AND id = ? AND author_key = ? AND revision = ? AND withdrawn_at IS NULL
   AND season_id IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
   AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
   AND ${TEAM_STREAM_PUBLISHER_FENCE}`;
@@ -93,6 +93,10 @@ function teamStreamAuthorKey(session) {
 
 export function canEditTeamStreamPost(session, post) {
   return canPublishTeamStream(session) && teamStreamAuthorKey(session) === post.author_key;
+}
+
+function canManageTeamStreamVisibility(session, post) {
+  return canPublishTeamStream(session) && (session.role === "admin" || teamStreamAuthorKey(session) === post.author_key);
 }
 
 export async function readTeamStreamScope(db, teamId) {
@@ -372,24 +376,83 @@ function publishPostDigest(post, notifyTeam) {
 }
 
 export async function readTeamStreamPost(db, teamId, seasonId, id) {
-  const row = await db.prepare(`SELECT * FROM team_stream_posts WHERE team_id = ? AND season_id IS ? AND id = ?`)
+  const row = await db.prepare(`SELECT * FROM team_stream_posts
+    WHERE team_id = ? AND season_id IS ? AND id = ? AND withdrawn_at IS NULL`)
     .bind(teamId, seasonId, id).first();
   return row ? decodePost(row) : null;
 }
 
 export async function listTeamStreamPosts(db, teamId, seasonId, before) {
   const bounds = before ? [before.createdAt, before.id] : [];
-  const { results = [] } = await db.prepare(`SELECT * FROM team_stream_posts WHERE team_id = ? AND season_id IS ?
+  const { results = [] } = await db.prepare(`SELECT *,
+    (SELECT COALESCE(SUM(visibility_revision), 0) FROM team_stream_posts WHERE team_id = ? AND season_id IS ?) AS feed_visibility_revision
+    FROM team_stream_posts WHERE team_id = ? AND season_id IS ? AND withdrawn_at IS NULL
     ${before ? "AND (created_at, id) < (?, ?)" : ""} ORDER BY created_at DESC, id DESC LIMIT ?`)
-    .bind(teamId, seasonId, ...bounds, PAGE_SIZE + 1).all();
+    .bind(teamId, seasonId, teamId, seasonId, ...bounds, PAGE_SIZE + 1).all();
   const posts = results.slice(0, PAGE_SIZE).map(decodePost);
   const last = posts.at(-1);
-  return { posts, nextCursor: last && results.length > PAGE_SIZE ? `${last.created_at}:${last.id}` : null };
+  return { posts, nextCursor: last && results.length > PAGE_SIZE ? `${last.created_at}:${last.id}` : null,
+    feedVisibilityRevision: results[0]?.feed_visibility_revision ?? null };
+}
+
+export async function listWithdrawnTeamStreamPosts(db, session, scope, before) {
+  if (!canPublishTeamStream(session)) throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
+  const { teamId } = session;
+  const bounds = before ? [before.createdAt, before.id] : [];
+  const { results = [] } = await db.prepare(`SELECT id, author_name, body, event_json, withdrawn_at, visibility_revision
+    FROM team_stream_posts WHERE team_id = ? AND season_id IS ? AND withdrawn_at IS NOT NULL
+      AND (? = 1 OR author_key = ?) ${before ? "AND (withdrawn_at, id) < (?, ?)" : ""}
+    ORDER BY withdrawn_at DESC, id DESC LIMIT ?`)
+    .bind(teamId, scope.seasonId, Number(session.role === "admin"), teamStreamAuthorKey(session), ...bounds, PAGE_SIZE + 1).all();
+  await assertTeamStreamScope(db, teamId, scope, false);
+  const rows = results.slice(0, PAGE_SIZE);
+  const posts = rows.map(({ id, author_name, body, event_json, withdrawn_at, visibility_revision }) => ({
+    id, authorName: author_name, text: (event_json ? JSON.parse(event_json)?.details?.title : null) || body,
+    withdrawnAt: withdrawn_at, visibilityRevision: visibility_revision, hasEvent: Boolean(event_json),
+  }));
+  const last = rows.at(-1);
+  return { posts, nextCursor: last && results.length > PAGE_SIZE ? `${last.withdrawn_at}:${last.id}` : null };
+}
+
+export async function setTeamStreamVisibility(db, session, scope, id, { action, visibilityRevision }) {
+  if (!canPublishTeamStream(session)) throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
+  if (!["withdraw", "restore"].includes(action) || !Number.isSafeInteger(visibilityRevision) ||
+      visibilityRevision < 0 || visibilityRevision >= Number.MAX_SAFE_INTEGER) {
+    throw new TeamStreamError("Choose a current Bulletin Board post and try again.", 422, "stream_invalid_visibility");
+  }
+  const { teamId } = session;
+  const { seasonId } = scope;
+  const withdraw = action === "withdraw";
+  const changed = await db.prepare(`UPDATE team_stream_posts
+    SET withdrawn_at = ${withdraw ? "unixepoch()" : "NULL"}, visibility_revision = visibility_revision + 1
+    WHERE team_id = ? AND season_id IS ? AND id = ? AND visibility_revision = ?
+      AND withdrawn_at IS ${withdraw ? "" : "NOT "}NULL
+      AND (? = 1 OR author_key = ?)
+      AND season_id IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
+      AND ${TEAM_STREAM_PUBLISHER_FENCE}
+    RETURNING withdrawn_at, visibility_revision`)
+    .bind(teamId, seasonId, id, visibilityRevision, Number(session.role === "admin"), teamStreamAuthorKey(session), teamId,
+      ...teamStreamPublisherFenceBinds(session)).first();
+  await assertTeamStreamScope(db, teamId, scope, false);
+  let row = changed;
+  if (!row) {
+    row = await db.prepare(`SELECT author_key, withdrawn_at, visibility_revision FROM team_stream_posts
+      WHERE team_id = ? AND season_id IS ? AND id = ?`).bind(teamId, seasonId, id).first();
+    if (!row) throw postEditUnavailable();
+    if (!canManageTeamStreamVisibility(session, row)) {
+      throw new TeamStreamError("Only the author or a team administrator can change this post’s visibility.", 403, "stream_visibility_denied");
+    }
+    if (row.visibility_revision !== visibilityRevision + 1 || (row.withdrawn_at !== null) !== withdraw) {
+      throw new TeamStreamError("This post’s visibility changed. Refresh the Bulletin Board and try again.", 409, "stream_visibility_changed");
+    }
+  }
+  return { postId: id, withdrawnAt: row.withdrawn_at, visibilityRevision: row.visibility_revision };
 }
 
 export async function readTeamStreamPin(db, teamId, seasonId) {
   const row = await db.prepare(`SELECT pin.revision AS pin_revision, post.* FROM team_stream_pins pin
     LEFT JOIN team_stream_posts post ON post.team_id = pin.team_id AND post.id = pin.post_id AND post.season_id IS pin.season_id
+      AND post.withdrawn_at IS NULL
     WHERE pin.team_id = ? AND pin.season_id IS ?`).bind(teamId, seasonId).first();
   return { pinnedPost: row?.id ? decodePost(row) : null, pinRevision: row?.pin_revision || 0 };
 }
@@ -408,7 +471,7 @@ export async function setTeamStreamPin(db, session, scope, postId, { pinned, pin
     SELECT post.team_id, post.season_id, ?, ?
     FROM team_stream_posts post LEFT JOIN team_stream_pins current_pin
       ON current_pin.team_id = post.team_id AND current_pin.season_id IS post.season_id
-    WHERE post.team_id = ? AND post.season_id IS ? AND post.id = ?
+    WHERE post.team_id = ? AND post.season_id IS ? AND post.id = ? AND post.withdrawn_at IS NULL
       AND post.season_id IS (SELECT season_id FROM team_seasons WHERE team_id = post.team_id AND archived_at IS NULL)
       AND COALESCE(current_pin.revision, 0) = ?
       AND current_pin.post_id IS NOT ? AND (? = 1 OR current_pin.post_id = post.id)
@@ -728,6 +791,7 @@ export function formatTeamStreamPost(post, catalog, session, tutorialRows) {
     revision: post.revision ?? 0,
     editedAt: post.edited_at ?? null,
     canEdit: canEditTeamStreamPost(session, post),
+    ...(canManageTeamStreamVisibility(session, post) ? { visibilityRevision: post.visibility_revision } : {}),
     ...(post.requiresAcknowledgment ? { requiresAcknowledgment: true } : {}),
     ...(post.playReview ? { playReview: formatTeamStreamPlayReview(post.playReview, catalog, playLabel) } : {}),
     ...(event ? { event: { ...event, ...teamStreamEventLifecycle(post.event),

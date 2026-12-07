@@ -474,19 +474,20 @@ function openGameplanDrawer() {
   _gpDrawerRender();
   // Focus search for fast typing
   setTimeout(() => {
+    if (!_gpDrawerState.open) return;
     const s = document.getElementById("gpDrawerSearch");
     if (s) s.focus();
   }, 50);
 }
 
-function closeGameplanDrawer() {
+function closeGameplanDrawer({ returnFocus = true } = {}) {
   _gpDrawerState.open = false;
   const drawer = document.getElementById("gpDrawer");
   if (drawer) {
     drawer.classList.remove("gp-drawer-open");
     drawer.setAttribute("inert", "");
     drawer.setAttribute("aria-hidden", "true");
-    if (typeof closeLayer === "function") closeLayer("gp-drawer");
+    if (typeof closeLayer === "function") closeLayer("gp-drawer", { returnFocus });
   }
   document.body.classList.remove("gp-drawer-body-open");
   const btn = document.getElementById("gpDrawerToggleBtn");

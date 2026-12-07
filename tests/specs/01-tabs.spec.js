@@ -103,6 +103,63 @@ test.describe("Tab navigation (#10)", () => {
 test.describe("Bulletin Board navigation", () => {
   test.use({ serviceWorkers: "block" });
 
+  test("leaves phone action sheets behind when another tab takes over scrolling", async ({ page }, testInfo) => {
+    test.skip(!process.env.BCOFFENSE_E2E_LOCAL || !["phone-narrow", "webkit-iphone"].includes(testInfo.project.name));
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true,
+      user: { username: "coach", role: "coach", label: "Coach", teamId: "team-e2e", d1UserId: "coach-e2e" },
+    } }));
+    await page.route(/\/api\/team-stream(?:\?|$)/, (route) => route.fulfill({ json: {
+      ok: true,
+      seasonId: "test-season",
+      posts: Array.from({ length: 10 }, (_, index) => ({
+        id: `scroll-post-${index}`,
+        body: `Team update ${index + 1}`,
+        authorName: "Coach",
+        createdAt: 1760000000 - index,
+      })),
+    } }));
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    const nav = page.locator("#mobilePrimaryNav");
+    const bulletinButton = nav.getByRole("button", { name: "Bulletin Board", exact: true });
+    const board = page.getByRole("tabpanel", { name: "Bulletin Board" });
+
+    for (const [source, trigger, layer] of [
+      ["playbook", "#pbActionSheetToggle", "#pbActionSheet"],
+      ["script", "#pageActionsFab", "#pageActionsSheet"],
+      ["script", "#pageActionsFab", "#scriptToolsDrawer"],
+      ["callsheet", "#gpDrawerToggleBtn", "#gpDrawer"],
+    ]) {
+      await nav.locator(`[data-mobile-tab="${source}"]`).click();
+      await page.locator(trigger).click();
+      if (layer === "#scriptToolsDrawer") {
+        await page.locator("#pageActionsSheet").getByRole("button", { name: /Workspace Tools/i }).click();
+      }
+      await expect(page.locator(layer)).toHaveAttribute("data-layer-open", "true");
+      await expect(page.locator("body")).toHaveAttribute("data-scroll-owner", "layer");
+
+      // Dispatch through the navigation control while the modal scrim covers
+      // it, as a route change can arrive before the sheet has closed.
+      await bulletinButton.evaluate((button) => button.click());
+      await expect(board).toBeVisible();
+      await expect(page.locator(layer)).toHaveAttribute("data-layer-open", "false");
+      await expect(page.locator("body")).toHaveAttribute("data-scroll-owner", "document");
+      await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+      expect(await board.evaluate((panel) => panel.dispatchEvent(new Event("touchmove", {
+        bubbles: true, cancelable: true,
+      })))).toBe(true);
+    }
+
+    await expect(board.getByText("Team update 10", { exact: true })).toBeVisible();
+    const originalScroll = await page.evaluate(() => {
+      const previous = window.scrollY;
+      window.scrollBy({ top: 400, behavior: "instant" });
+      return previous;
+    });
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(originalScroll);
+  });
+
   for (const role of ["player", "coach"]) {
     test(`${role} keeps direct, touch-sized phone routes with Bulletin Board`, async ({ page }, testInfo) => {
       test.skip(!process.env.BCOFFENSE_E2E_LOCAL || !["phone-narrow", "webkit-iphone"].includes(testInfo.project.name));

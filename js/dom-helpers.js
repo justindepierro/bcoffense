@@ -455,6 +455,73 @@ function getLayerScrollElement(options, fallback = null) {
   return getLayerElement(options.scrollElement) || null;
 }
 
+function syncLayerViewportFit(state, options) {
+  if (!hasLayerOption(options, "fitVisualViewport")) return;
+  state.viewportController?.abort();
+  const viewport = window.visualViewport;
+  if (!options.fitVisualViewport || !viewport) return;
+
+  const { element } = state;
+  const controller = new AbortController();
+  state.viewportController = controller;
+  const { signal } = controller;
+  let frame = 0;
+  let settled = 0;
+  let layoutWidth = window.innerWidth;
+  let viewportBaseline = window.innerHeight;
+  const update = () => {
+    frame = 0;
+    const { height, offsetTop } = viewport;
+    element.style.setProperty("--app-layer-viewport-top", `${offsetTop}px`);
+    if (height > 0) element.style.setProperty("--app-layer-viewport-height", `${height}px`);
+
+    const body = state.scrollElement || element;
+    const focused = document.activeElement;
+    const editing = body.contains(focused) && focused.matches("textarea, input, select");
+    if (options.compactForKeyboard) {
+      // A content-resizing keyboard may shrink the layout and visual viewports together.
+      if (layoutWidth !== window.innerWidth) viewportBaseline = 0;
+      layoutWidth = window.innerWidth;
+      viewportBaseline = Math.max(viewportBaseline, window.innerHeight);
+      element.toggleAttribute("data-layer-keyboard", height > 0 && viewportBaseline - height > 80 &&
+        (editing || element.hasAttribute("data-layer-keyboard")));
+    }
+    if (!editing) return;
+
+    // The layer already follows the viewport. Compare the field and scrollport
+    // in the same coordinate space so Safari's pan is not applied twice.
+    const box = focused.getBoundingClientRect();
+    const scrollport = body.getBoundingClientRect();
+    const top = scrollport.top + 6;
+    const bottom = scrollport.bottom - 6;
+    if (bottom <= top) return;
+    if (box.top < top || box.height > bottom - top) body.scrollTop += box.top - top;
+    else if (box.bottom > bottom) body.scrollTop += box.bottom - bottom;
+  };
+  const queue = () => {
+    if (!frame) frame = requestAnimationFrame(update);
+  };
+  const viewportChanged = () => {
+    queue();
+    // Safari can finish scrolling the newly focused control after the first resize.
+    clearTimeout(settled);
+    settled = setTimeout(queue, 180);
+  };
+  window.addEventListener("resize", viewportChanged, { signal, passive: true });
+  viewport.addEventListener("resize", viewportChanged, { signal, passive: true });
+  viewport.addEventListener("scroll", viewportChanged, { signal, passive: true });
+  element.addEventListener("focusin", viewportChanged, { signal });
+  element.addEventListener("input", queue, { signal });
+  signal.addEventListener("abort", () => {
+    cancelAnimationFrame(frame);
+    clearTimeout(settled);
+    element.style.removeProperty("--app-layer-viewport-top");
+    element.style.removeProperty("--app-layer-viewport-height");
+    element.removeAttribute("data-layer-keyboard");
+  }, { once: true });
+  queue();
+}
+
 function updateLayerEscapeHandler(state, onEscape, options = {}) {
   const hasEscapeOption = hasLayerOption(options, "onEscape");
   if (!hasEscapeOption && state.escapeHandler) return;
@@ -534,6 +601,7 @@ function reopenLayer(state, options) {
   syncLayerBlockingState(state, nextBlocking);
   syncLayerPresentation(state, options);
   updateLayerEscapeHandler(state, options.onEscape, options);
+  syncLayerViewportFit(state, options);
 
   // Map insertion order defines the active top layer. Promote an already-open
   // layer without replacing state.returnFocus or registering another listener.
@@ -585,6 +653,7 @@ function openLayer(layer, options = {}) {
   if (blocking) lockBodyForLayer();
   syncLayerPresentation(state, options, true);
   updateLayerEscapeHandler(state, options.onEscape, options);
+  syncLayerViewportFit(state, options);
   // A blocking dialog must never leave keyboard focus in the locked document.
   // Nonblocking drawers remain opt-in so established contextual workbenches do
   // not unexpectedly steal focus while they are refreshed.
@@ -609,6 +678,7 @@ function closeLayer(layer, options = {}) {
   if (state.escapeHandler) {
     document.removeEventListener("keydown", state.escapeHandler, true);
   }
+  state.viewportController?.abort();
   state.element.dataset.layerOpen = "false";
   state.element.classList.remove("app-layer-active", "app-layer-safe-area");
   if (options.returnFocus !== false && state.returnFocus?.isConnected) {

@@ -194,9 +194,9 @@ function togglePbFilterDrawer() {
   _applyPbFilterDrawerState();
 }
 
-function closePbFilterDrawer() {
+function closePbFilterDrawer(options) {
   _pbFilterDrawerOpen = false;
-  _applyPbFilterDrawerState();
+  _applyPbFilterDrawerState(options);
 }
 
 function filterByTypeStat(type) {
@@ -214,7 +214,7 @@ function filterByTypeStat(type) {
   if (typeof filterPlays === "function") filterPlays();
 }
 
-function _applyPbFilterDrawerState() {
+function _applyPbFilterDrawerState({ returnFocus = true } = {}) {
   const panel = document.getElementById("playbook");
   const drawer = document.getElementById("pbFilterDrawer");
   const btn = document.getElementById("pbFilterToggleBtn");
@@ -222,7 +222,7 @@ function _applyPbFilterDrawerState() {
   if (!panel || !drawer) return;
   // Move focus before hiding/deactivating either surface. This is important
   // for keyboard and screen-reader users who close filters through the scrim.
-  if (!_pbFilterDrawerOpen && document.activeElement &&
+  if (returnFocus && !_pbFilterDrawerOpen && document.activeElement &&
     (drawer.contains(document.activeElement) || backdrop === document.activeElement)) {
     btn?.focus({ preventScroll: true });
   }
@@ -234,10 +234,12 @@ function _applyPbFilterDrawerState() {
     backdrop.tabIndex = _pbFilterDrawerOpen ? 0 : -1;
   }
   syncPlaybookFilterTrigger(btn);
-  _syncPbFilterDrawerLayer(drawer, _pbFilterDrawerOpen);
+  _syncPbFilterDrawerLayer(drawer, _pbFilterDrawerOpen, { returnFocus });
   if (_pbFilterDrawerOpen) {
-    requestAnimationFrame(() => drawer.querySelector(".pb-filter-drawer-close")?.focus());
-  } else if (document.activeElement && drawer.contains(document.activeElement)) {
+    requestAnimationFrame(() => {
+      if (_pbFilterDrawerOpen) drawer.querySelector(".pb-filter-drawer-close")?.focus();
+    });
+  } else if (returnFocus && document.activeElement && drawer.contains(document.activeElement)) {
     btn?.focus();
   }
 }
@@ -282,7 +284,7 @@ function openPbActionSheet() {
   }
 }
 
-function closePbActionSheet() {
+function closePbActionSheet({ returnFocus = true } = {}) {
   const sheet = document.getElementById("pbActionSheet");
   const backdrop = document.getElementById("pbActionSheetBackdrop");
   const toggle = document.getElementById("pbActionSheetToggle");
@@ -293,7 +295,7 @@ function closePbActionSheet() {
   }
   backdrop?.classList.remove("visible");
   toggle?.setAttribute("aria-expanded", "false");
-  if (typeof closeLayer === "function") closeLayer("pb-action-sheet");
+  if (typeof closeLayer === "function") closeLayer("pb-action-sheet", { returnFocus });
 }
 
 // A rotation or Split View resize can move an open filter surface between the

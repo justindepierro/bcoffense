@@ -5,9 +5,10 @@ import { readPlayerEventRsvpCards } from "../_lib/team-event-rsvp.js";
 import {
   TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, canEditTeamStreamPost, canPublishTeamStream,
   editTeamStreamEvent, editTeamStreamPost, formatTeamStreamPost, isTeamStreamReadRole, isTeamStreamReference, listTeamStreamPosts,
+  listWithdrawnTeamStreamPosts,
   normalizeTeamStreamEventEdit, normalizeTeamStreamPost,
   publishTeamStreamPost, readReleasedTeamStreamCatalog, readTeamStreamPin, readTeamStreamPost, readTeamStreamScope,
-  resolveTeamStreamShare, searchTeamStreamCatalog, setTeamStreamPin, teamStreamPostHasReferences, teamStreamPresentation,
+  resolveTeamStreamShare, searchTeamStreamCatalog, setTeamStreamPin, setTeamStreamVisibility, teamStreamPostHasReferences, teamStreamPresentation,
 } from "../_lib/team-stream.js";
 import {
   acknowledgeTeamStreamQuestion, canAttachTeamStreamThreadTutorial, canTagTeamStreamThread, createTeamStreamMessage, moderateTeamStreamMessage,
@@ -161,6 +162,11 @@ export async function onRequestGet(context) {
     const { seasonId, releaseRevision } = scope;
     const params = new URL(context.request.url).searchParams;
 
+    if (params.get("withdrawn") === "1") {
+      const result = await listWithdrawnTeamStreamPosts(db, session, scope, parseCursor(params.get("before")));
+      return authJson({ ok: true, seasonId, ...result });
+    }
+
     if (params.get("tutorials") === "1") {
       if (!canPublish && !canAttachTeamStreamThreadTutorial(session)) {
         throw new TeamStreamError("Staff access is required to attach tutorial videos.", 403, "stream_tutorial_denied");
@@ -257,7 +263,8 @@ export async function onRequestGet(context) {
     const extraPin = pin.pinnedPost && pinnedIndex === -1;
     const posts = await loadCards(context, session, scope, extraPin ? [...result.posts, pin.pinnedPost] : result.posts, readCatalog);
     const pinnedPost = extraPin ? posts.pop() : posts[pinnedIndex] || null;
-    return authJson({ ok: true, seasonId, posts, nextCursor: result.nextCursor, canPublish, pinnedPost, pinRevision: pin.pinRevision });
+    return authJson({ ok: true, seasonId, posts, nextCursor: result.nextCursor, canPublish, pinnedPost,
+      pinRevision: pin.pinRevision, feedVisibilityRevision: result.feedVisibilityRevision });
   } catch (error) {
     return streamError(error);
   }
@@ -270,6 +277,11 @@ async function mutateFeedback(context, session, body) {
   if (!TEAM_STREAM_POST_ID.test(id)) return streamPostUnavailable();
   const scope = await readTeamStreamScope(db, teamId);
   validateTeamStreamFeedbackScope(body, scope);
+  if (body.action === "withdraw" || body.action === "restore") {
+    const visibility = await setTeamStreamVisibility(db, session, scope, id, body);
+    const { pinRevision } = await readTeamStreamPin(db, teamId, scope.seasonId);
+    return authJson({ ok: true, seasonId: scope.seasonId, pinRevision, ...visibility });
+  }
   const post = await readTeamStreamPost(db, teamId, scope.seasonId, id);
   if (!post) return streamPostUnavailable();
   if (body.action === "pin") return authJson({ ok: true, ...await setTeamStreamPin(db, session, scope, id, body) });

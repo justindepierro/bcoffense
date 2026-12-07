@@ -46,7 +46,7 @@ function pollRows(db, session, postIds, operationId = null) {
     LEFT JOIN team_stream_poll_votes vote ON vote.team_id = p.team_id AND vote.post_id = p.id AND vote.player_id = u.id
     LEFT JOIN team_stream_poll_vote_receipts receipt ON receipt.team_id = p.team_id AND receipt.post_id = p.id
       AND receipt.player_id = u.id AND receipt.operation_id = ?3
-    WHERE p.team_id = ?1 AND ${ACTIVE_SEASON} AND p.poll_json IS NOT NULL
+    WHERE p.team_id = ?1 AND ${ACTIVE_SEASON} AND p.poll_json IS NOT NULL AND p.withdrawn_at IS NULL
       AND p.id IN (SELECT value FROM json_each(?4))`)
     .bind(session.teamId, voter, operationId, JSON.stringify(postIds));
 }
@@ -85,7 +85,7 @@ export async function saveTeamStreamPollVote(db, session, input) {
       (team_id, post_id, player_id, option_index, revision, operation_id, updated_at)
     SELECT p.team_id, p.id, u.id, ?4, 1, ?5, unixepoch()
     FROM team_stream_posts p JOIN users u ON u.id = ?3 AND ${ACTIVE_PLAYER}
-    WHERE p.team_id = ?1 AND p.id = ?2 AND ${ACTIVE_SEASON} AND p.season_id IS ?6
+    WHERE p.team_id = ?1 AND p.id = ?2 AND ${ACTIVE_SEASON} AND p.season_id IS ?6 AND p.withdrawn_at IS NULL
       AND p.poll_json IS NOT NULL AND NOT (${POLL_CLOSED}) AND ?4 < json_array_length(p.poll_json, '$.options')
       AND COALESCE((SELECT revision FROM team_stream_poll_votes WHERE team_id = ?1 AND post_id = ?2 AND player_id = ?3), 0) = ?7
       AND NOT EXISTS (SELECT 1 FROM team_stream_poll_vote_receipts

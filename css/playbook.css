@@ -4138,11 +4138,23 @@ body.shell-tablet #playbook .pb-card-actions {
 }
 
 /* ============ Play Editor Modal ============ */
+#playEditorOverlay.app-layer-active {
+  top: var(--app-layer-viewport-top, 0px);
+  height: var(--app-layer-viewport-height, var(--app-visual-viewport-height));
+  overflow: hidden;
+}
+
 .pb-editor-modal {
   /* The editor is a working surface, not a narrow confirmation dialog. */
   max-width: 960px;
   max-height: calc((var(--app-vh, 1vh) * 100) - 24px);
 }
+
+#playEditorOverlay.app-layer-active .pb-editor-modal {
+  max-height: 100%;
+  margin: 0;
+}
+
 .pb-editor-header {
   flex-direction: row;
   align-items: stretch;
@@ -4343,6 +4355,40 @@ body.shell-tablet #playbook .pb-card-actions {
 }
 .pb-editor-actions .btn-danger {
   margin-left: auto;
+}
+
+#playEditorOverlay[data-layer-keyboard] {
+  padding-block: max(var(--space-xs), env(safe-area-inset-top)) var(--space-xs);
+}
+
+#playEditorOverlay[data-layer-keyboard] .pb-editor-header {
+  padding-block: var(--space-xs);
+}
+
+#playEditorOverlay[data-layer-keyboard] .pb-editor-body {
+  max-height: none;
+}
+
+#playEditorOverlay[data-layer-keyboard] .pb-editor-actions {
+  position: static;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: var(--space-xs) var(--space-md);
+}
+
+#playEditorOverlay[data-layer-keyboard] .pb-editor-actions > .btn {
+  grid-column: auto;
+  min-height: var(--tap-min);
+}
+
+#playEditorOverlay[data-layer-keyboard] .pb-editor-actions > :not([data-action="savePlayEditor"], [data-action="requestClosePlayEditor"]) {
+  display: none;
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  #playEditorBody :is(input[type="text"], textarea, select) {
+    font-size: max(16px, var(--font-size-sm));
+  }
 }
 
 @media (min-width: 821px) {

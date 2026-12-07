@@ -80,6 +80,51 @@
   min-width: 0;
 }
 
+.team-stream-management {
+  display: flex;
+  justify-content: flex-end;
+  margin-block: calc(-1 * var(--space-xs)) var(--space-xs);
+}
+
+.team-stream-withdrawn {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-sm);
+}
+
+.team-stream-withdrawn h3 {
+  margin: 0;
+  font-size: var(--font-size-lg);
+}
+
+.team-stream-withdrawn .team-stream-posts {
+  align-self: start;
+  inline-size: 100%;
+}
+
+.team-stream-withdrawn-post {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-md);
+  padding: var(--space-md);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.team-stream-withdrawn-post > div {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-stream-withdrawn-post > .btn {
+  flex: 0 0 auto;
+}
+
 .team-stream-card,
 .team-stream-detail-card {
   --team-stream-kind-accent: var(--color-border-med);

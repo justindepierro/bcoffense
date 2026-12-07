@@ -63,7 +63,7 @@ export async function onRequestGet(context) {
         COALESCE(json_extract(event_json, '$.details.startTime'), '') AS start_time,
         COALESCE(NULLIF(json_extract(event_json, '$.details.endDate'), ''), json_extract(event_json, '$.details.date')) AS end_date
       FROM team_stream_posts
-      WHERE team_id = ? AND season_id IS ? AND event_json IS NOT NULL
+      WHERE team_id = ? AND season_id IS ? AND event_json IS NOT NULL AND withdrawn_at IS NULL
     )
     SELECT id, details, sequence, status, changed_at FROM events
     WHERE start_date <= ? AND end_date >= ? AND (start_date, start_time, id) > (?, ?, ?)

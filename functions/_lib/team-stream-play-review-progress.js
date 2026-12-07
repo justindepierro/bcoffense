@@ -69,7 +69,7 @@ export async function readStaffPlayReviewProgress(env, session, postId) {
     LEFT JOIN team_stream_play_review_completions c
       ON c.team_id = p.team_id AND c.post_id = p.id AND c.review_version = ${REVIEW_VERSION} AND c.player_id = player.id
       AND c.play_id IN (SELECT value FROM json_each(?))
-    WHERE p.team_id = ? AND p.id = ? AND ${ACTIVE_SEASON} AND ${REVIEW_VERSION} = ? AND ${CURRENT_RELEASE}
+    WHERE p.team_id = ? AND p.id = ? AND p.withdrawn_at IS NULL AND ${ACTIVE_SEASON} AND ${REVIEW_VERSION} = ? AND ${CURRENT_RELEASE}
       AND ${TEAM_STREAM_PUBLISHER_FENCE}
     GROUP BY player.id, player.display_name
     ORDER BY player.display_name COLLATE NOCASE, player.id`)
@@ -107,7 +107,8 @@ export async function savePlayerPlayReviewCompletion(env, session, input) {
       (team_id, post_id, review_version, player_id, play_id, completed_at)
     SELECT p.team_id, p.id, ${REVIEW_VERSION}, u.id, ?, ?
     FROM team_stream_posts p JOIN users u ON u.id = ? AND u.team_id = p.team_id AND u.role = 'player' AND u.status = 'active'
-    WHERE p.team_id = ? AND p.id = ? AND p.season_id IS ? AND ${ACTIVE_SEASON} AND ${REVIEW_VERSION} = ? AND ${CURRENT_RELEASE}
+    WHERE p.team_id = ? AND p.id = ? AND p.season_id IS ? AND p.withdrawn_at IS NULL
+      AND ${ACTIVE_SEASON} AND ${REVIEW_VERSION} = ? AND ${CURRENT_RELEASE}
       AND EXISTS (SELECT 1 FROM json_each(p.play_review_json, '$.playIds') WHERE value = ?)
     ON CONFLICT (team_id, post_id, review_version, player_id, play_id) DO UPDATE
       SET completed_at = team_stream_play_review_completions.completed_at

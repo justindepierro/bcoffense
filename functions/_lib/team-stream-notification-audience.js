@@ -14,6 +14,7 @@ export function teamStreamDeliveryRecipientsSql(eventKey, recipientFilter = "1")
       LEFT JOIN team_stream_messages parent ON parent.team_id = e.team_id AND parent.id = message.parent_id
         AND parent.post_id = post.id
      WHERE e.event_key = ${eventKey}
+       AND post.withdrawn_at IS NULL
        AND post.season_id IS (SELECT season_id FROM team_seasons WHERE team_id = e.team_id AND archived_at IS NULL)
        AND (e.event_type = 'post' OR (message.kind = e.event_type AND message.moderation_status = 'approved'
             AND author.status = 'active'))

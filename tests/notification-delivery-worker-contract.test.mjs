@@ -172,7 +172,8 @@ const db = makeD1();
 const outboxMigration = await source("migrations/0030_notification_outbox.sql");
 db.raw.exec(outboxMigration);
 db.raw.exec(await source("migrations/0048_discussion_notification_events.sql"));
-for (const migration of ["0049_team_announcements", "0051_team_stream", "0052_team_stream_feedback", "0053_team_stream_notification_events"]) {
+for (const migration of ["0049_team_announcements", "0051_team_stream", "0052_team_stream_feedback", "0053_team_stream_notification_events",
+  "0054_team_stream_pins", "0067_team_stream_withdrawals"]) {
   db.raw.exec(await source(`migrations/${migration}.sql`));
 }
 db.raw.prepare("INSERT INTO teams (id, name) VALUES (?, ?)").run("team-a", "Burke Catholic");
@@ -341,6 +342,17 @@ assert.deepEqual(db.raw.prepare(`SELECT user_id, deep_link FROM notifications WH
   ["board-player", "bulletin:alert-post?message=answer"], ["board-coach", "bulletin:alert-post?message=question"],
 ]);
 assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "repair never creates a duplicate alert");
+const activeBoardId = db.raw.prepare("SELECT id FROM notifications WHERE deep_link = 'bulletin:alert-post' AND user_id = 'board-player'").get().id;
+const activeBoardActions = [];
+await worker.queue({ messages: [{
+  id: "active-board-queue-message",
+  body: { v: 1, id: activeBoardId },
+  ack() { activeBoardActions.push("ack"); },
+  retry() { activeBoardActions.push("retry"); },
+}] }, boardSweepEnv);
+assert.deepEqual(activeBoardActions, ["ack"]);
+assert.equal((await getNotificationOutboxDeliveryState(db, activeBoardId)).state, "delivered",
+  "the claim and delivery both accept an active Bulletin Board recipient");
 const boardAnswerId = db.raw.prepare("SELECT id FROM notifications WHERE deep_link = 'bulletin:alert-post?message=answer'").get().id;
 const seedThreadMessage = db.raw.prepare(`INSERT INTO team_stream_messages
   (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
@@ -447,6 +459,23 @@ assert.deepEqual(lifecycleAlerts.map(({ event_key, recipient_user_id, deep_link,
   [`bulletin:correction:event-updated:board-team:event-post:${movedId}`, "other-player", "bulletin:event-post", "Team event updated"],
 ]);
 assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "recovery does not duplicate lifecycle alerts");
+
+db.raw.exec(`INSERT INTO team_stream_posts
+  (team_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, notify_team)
+  VALUES ('board-team', 'withdrawn-post', 'staff:coach', 'Coach', 'Withdrawn', '[]', '[]', ${now}, 1);
+  UPDATE team_stream_posts SET withdrawn_at = ${now}, visibility_revision = 1 WHERE id = 'withdrawn-post';`);
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "withdrawn posts skip queued notification fan-out");
+db.raw.exec(`UPDATE team_stream_posts SET withdrawn_at = ${now}, visibility_revision = 1 WHERE id = 'event-post'`);
+const withdrawnDelivery = db.raw.prepare("SELECT id FROM notification_outbox WHERE deep_link = 'bulletin:event-post' LIMIT 1").get().id;
+const withdrawnActions = [];
+await worker.queue({ messages: [{
+  id: "withdrawn-post-queue-message",
+  body: { v: 1, id: withdrawnDelivery },
+  ack() { withdrawnActions.push("ack"); },
+  retry() { withdrawnActions.push("retry"); },
+}] }, boardSweepEnv);
+assert.deepEqual(withdrawnActions, ["ack"]);
+assert.equal((await getNotificationOutboxDeliveryState(db, withdrawnDelivery)).state, "cancelled", "withdrawal cancels a queued alert");
 
 db.raw.exec("UPDATE users SET status = 'inactive' WHERE id = 'other-player'");
 const tagActions = [];
