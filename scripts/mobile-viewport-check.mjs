@@ -231,6 +231,12 @@ function serveStatic(port) {
       }));
       return;
     }
+    if (req.method === "GET" && parsed.pathname === "/api/team-stream" &&
+        !parsed.searchParams.has("catalog") && !parsed.searchParams.has("post")) {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: true, seasonId: null, posts: [], nextCursor: null, canPublish: false }));
+      return;
+    }
     if (parsed.pathname.startsWith("/api/plays/") && parsed.pathname.endsWith("/like")) {
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({ ok: true, liked: false, count: 0 }));
