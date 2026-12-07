@@ -276,7 +276,7 @@ function _renderQuestion(q) {
   const visible = moderationStatus === "approved";
   const awaitingReview = moderationStatus === "pending_review" || moderationStatus === "pending";
   const stateLabel = visible
-    ? ({ open: "Open", reopened: "Reopened", answered: "Answered", resolved: "Resolved" }[q.state] || "Open")
+    ? ({ open: "Open", reopened: "Reopened", answered: "Answered", resolved: bulletin ? "Understood" : "Resolved" }[q.state] || "Open")
     : (awaitingReview ? "Awaiting review" : "Hidden");
   const stateClass = visible
     ? ({ open: "pport-state-open", reopened: "pport-state-open", answered: "pport-state-answered", resolved: "pport-state-resolved" }[q.state] || "")
@@ -287,10 +287,10 @@ function _renderQuestion(q) {
 
   const replyHtml = !visible ? "" : q.coachReply
     ? `<div class="pport-reply">
-        <span class="pport-reply-label">Coach reply${q.coachName ? ` (${escapeHtml(q.coachName)})` : ""}:</span>
+        <span class="pport-reply-label">${bulletin ? "Reply" : "Coach reply"}${q.coachName ? ` (${escapeHtml(q.coachName)})` : ""}:</span>
         <p class="pport-reply-body">${escapeHtml(bulletin ? q.coachReply : _discStoredBodyText(q.coachReply))}</p>
        </div>`
-    : `<p class="pport-no-reply">No coach reply yet.</p>`;
+    : `<p class="pport-no-reply">${bulletin ? "No reply yet." : "No coach reply yet."}</p>`;
   const postId = q.postId || q.id || "";
   const playId = encodeURIComponent(q.playId || "");
   const playTarget = `${playId}::${encodeURIComponent(q.coachReplyId || postId)}`;

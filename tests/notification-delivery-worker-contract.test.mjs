@@ -335,6 +335,48 @@ assert.deepEqual(db.raw.prepare(`SELECT user_id, deep_link FROM notifications WH
 ]);
 assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "repair never creates a duplicate alert");
 const boardAnswerId = db.raw.prepare("SELECT id FROM notifications WHERE deep_link = 'bulletin:alert-post?message=answer'").get().id;
+const legacyBoardEvents = db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all();
+db.raw.exec(await source("migrations/0055_team_stream_thread_replies.sql"));
+assert.deepEqual(db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all(), legacyBoardEvents,
+  "the migration preserves the durable legacy events, including dispatch receipts");
+assert.equal(db.raw.prepare("SELECT id FROM notifications WHERE deep_link = 'bulletin:alert-post?message=answer'").get().id, boardAnswerId);
+const seedThreadMessage = db.raw.prepare(`INSERT INTO team_stream_messages
+  (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+  VALUES ('board-team', 'alert-post', ?, ?, ?, ?, ?, ?, 'Board conversation', ?, ?, 'approved')`);
+const seedBoardMessage = (id, parentId, kind, actor, role) => seedThreadMessage.run(id, parentId, kind, actor, actor, role, now, now);
+
+seedBoardMessage("coach-comment", null, "comment", "board-coach", "coach");
+seedBoardMessage("coach-ask", null, "question", "board-coach", "coach");
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "staff starts a conversation without a team-wide alert");
+
+seedBoardMessage("follow-up", "answer", "reply", "board-player", "player");
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 1, "player follow-up alerts the coach whose reply it addresses");
+seedBoardMessage("follow-up-answer", "follow-up", "reply", "other-player", "player");
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 1, "nested reply alerts the immediate author");
+seedBoardMessage("self-reply", "follow-up-answer", "reply", "other-player", "player");
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "replying to your own message stays quiet");
+seedBoardMessage("follow-up-coach", "question", "reply", "board-coach", "coach");
+assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 1, "a coach's follow-up uses a regular reply alert");
+assert.deepEqual(db.raw.prepare(`SELECT user_id, deep_link, type FROM notifications
+  WHERE deep_link LIKE 'bulletin:alert-post?message=follow-up%' ORDER BY deep_link`).all()
+  .map(({ user_id, deep_link, type }) => [user_id, deep_link, type]), [
+  ["board-coach", "bulletin:alert-post?message=follow-up", "reply"],
+  ["board-player", "bulletin:alert-post?message=follow-up-answer", "reply"],
+  ["board-player", "bulletin:alert-post?message=follow-up-coach", "reply"],
+]);
+const nestedId = db.raw.prepare("SELECT id FROM notifications WHERE deep_link = 'bulletin:alert-post?message=follow-up-answer'").get().id;
+db.raw.exec("UPDATE team_stream_messages SET moderation_status = 'rejected' WHERE id = 'answer'");
+const hiddenBoardActions = [];
+await worker.queue({ messages: [{
+  id: "nested-answer-queue-message",
+  body: { v: 1, id: nestedId },
+  ack() { hiddenBoardActions.push("ack"); },
+  retry() { hiddenBoardActions.push("retry"); },
+}] }, boardSweepEnv);
+assert.deepEqual(hiddenBoardActions, ["ack"]);
+assert.equal((await getNotificationOutboxDeliveryState(db, nestedId)).state, "cancelled", "a hidden ancestor cancels an already queued reply alert");
+db.raw.exec("UPDATE team_stream_messages SET moderation_status = 'approved' WHERE id = 'answer'");
+
 db.raw.exec("INSERT INTO team_seasons (team_id, season_id) VALUES ('board-team', 'new-season')");
 const staleBoardActions = [];
 await worker.queue({ messages: [{

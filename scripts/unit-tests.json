@@ -51,6 +51,7 @@
   "tests/notification-safety-contract.test.mjs",
   "tests/notification-outbox-contract.test.mjs",
   "tests/notification-outbox-queue-contract.test.mjs",
+  "tests/notification-delivery-worker-contract.test.mjs",
   "tests/push-delivery-outcome-contract.test.mjs",
   "tests/security-headers-contract.test.mjs",
   "tests/staged-restore-contract.test.mjs",

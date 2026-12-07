@@ -68,7 +68,8 @@ export async function onRequest(context) {
       SELECT question.id, NULL, question.body, ${TEAM_STREAM_QUESTION_STATE},
              question.created_at, MAX(question.updated_at, COALESCE((SELECT MAX(answer.created_at) ${TEAM_STREAM_ANSWER_SOURCE}), 0)),
              question.moderation_status, question.play_id, question.play_label, NULL, 'bulletin', question.post_id,
-             (SELECT answer.id ${TEAM_STREAM_ANSWER_SOURCE} ORDER BY answer.created_at DESC, answer.id DESC LIMIT 1)
+             (SELECT answer.id ${TEAM_STREAM_ANSWER_SOURCE}
+               ORDER BY (answer.id IS question.understood_reply_id) DESC, answer.created_at DESC, answer.id DESC LIMIT 1)
         ${TEAM_STREAM_QUESTION_SOURCE} AND question.author_id = ?
     ), question_page AS (
       SELECT * FROM candidates ${stateWhere}
@@ -133,11 +134,12 @@ export async function onRequest(context) {
      WHERE dp.author_id = ? AND dp.post_type = 'question' AND dp.deleted_at IS NULL AND pt.team_id = ?
   ), bulletin AS (
     SELECT COUNT(CASE WHEN (${TEAM_STREAM_QUESTION_STATE}) = 'open' THEN 1 END) AS open_count,
-           COUNT(CASE WHEN (${TEAM_STREAM_QUESTION_STATE}) = 'answered' THEN 1 END) AS answered_count
+           COUNT(CASE WHEN (${TEAM_STREAM_QUESTION_STATE}) = 'answered' THEN 1 END) AS answered_count,
+           COUNT(CASE WHEN (${TEAM_STREAM_QUESTION_STATE}) = 'resolved' THEN 1 END) AS resolved_count
     ${TEAM_STREAM_QUESTION_SOURCE} AND question.author_id = ?
   ) SELECT discussion.open_count + bulletin.open_count AS open_count,
            discussion.answered_count + bulletin.answered_count AS answered_count,
-           discussion.resolved_count FROM discussion, bulletin`;
+           discussion.resolved_count + bulletin.resolved_count AS resolved_count FROM discussion, bulletin`;
 
   const summary = await env.DB.prepare(summaryQuery).bind(userId, teamId, teamId, userId).first();
 

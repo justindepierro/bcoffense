@@ -1,24 +1,29 @@
 import { getCustomTermOpts, getPlayerMuteUntil, getRecentFlaggedCount } from "./d1-threads.js";
 import { ensureNotificationUser } from "./d1-notifications.js";
 import { moderateContent, outcomeToStatus } from "./moderation.js";
-import { DEFAULT_MANAGED_COACH_PERMISSIONS, canModerateDiscussions, canRespondInCoachInbox, isManagedCoachSession } from "./staff-access.js";
+import {
+  DEFAULT_MANAGED_COACH_PERMISSIONS, canAccessCoachInbox, canModerateDiscussions, canRespondInCoachInbox,
+  hasCoachPermission, isManagedCoachSession,
+} from "./staff-access.js";
 import {
   TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, isTeamStreamReference, readReleasedTeamStreamCatalog,
 } from "./team-stream.js";
 
 const MESSAGE_PAGE_SIZE = 25;
+const MAX_REPLY_DEPTH = 16;
 const ACTIVE_SEASON_SQL = "ps.season_id IS (SELECT season_id FROM team_seasons WHERE team_id = ps.team_id AND archived_at IS NULL)";
 const ACTIVE_USER_SQL = "u.id = ? AND u.team_id = ps.team_id AND u.role = ? AND u.status = 'active'";
 const POST_SQL = `ps.team_id = ? AND ps.id = ? AND ps.season_id IS ? AND ${ACTIVE_SEASON_SQL}`;
-const MESSAGE_SELECT = `m.*, EXISTS (SELECT 1 FROM team_stream_messages answer
+const DIRECT_ANSWER_SQL = `FROM team_stream_messages answer
   WHERE answer.team_id = m.team_id AND answer.post_id = m.post_id AND answer.parent_id = m.id
-    AND answer.moderation_status = 'approved') AS has_answers`;
-const VISIBLE_MESSAGE_SQL = `(m.moderation_status = 'approved' OR m.author_id = ? OR ? = 1)
-  AND (m.parent_id IS NULL OR EXISTS (
-    SELECT 1 FROM team_stream_messages parent
-    WHERE parent.team_id = m.team_id AND parent.post_id = m.post_id AND parent.id = m.parent_id
-      AND parent.kind = 'question' AND parent.moderation_status = 'approved'
-  ))`;
+    AND answer.kind IN ('answer', 'reply') AND answer.author_id <> m.author_id AND answer.moderation_status = 'approved'`;
+const MESSAGE_SELECT = `m.*,
+  (m.kind = 'question' AND m.moderation_status = 'approved' AND EXISTS (SELECT 1 ${DIRECT_ANSWER_SQL})) AS has_answers,
+  CASE WHEN m.moderation_status = 'approved' AND EXISTS (
+    SELECT 1 ${DIRECT_ANSWER_SQL} AND answer.id = m.understood_reply_id
+  ) THEN m.understood_at END AS effective_understood_at`;
+const COMMENT_KEYS = ["feature:comments"];
+const QUESTION_KEYS = ["feature:questions"];
 const STAFF_RESPONSE_KEYS = ["feature:comments", "feature:questions"];
 const STAFF_MODERATION_KEYS = ["feature:comments", "feature:edit_workspace"];
 const DEFAULT_PERMISSION_JSON = JSON.stringify(DEFAULT_MANAGED_COACH_PERMISSIONS);
@@ -37,6 +42,18 @@ function feedbackUnavailable() {
   return new TeamStreamError("Your Bulletin Board discussion access changed.", 403, "stream_feedback_denied");
 }
 
+function threadCapabilities(session) {
+  const participant = session.role === "player" ? Boolean(session.d1UserId) : session.role === "assistant";
+  const canComment = participant || session.role === "assistant_coach" || hasCoachPermission(session, "feature:comments");
+  return {
+    canComment,
+    canAsk: participant || canAccessCoachInbox(session),
+    canReply: canComment,
+    canAnswer: participant || canRespondInCoachInbox(session),
+    canModerate: canModerateDiscussions(session),
+  };
+}
+
 export function validateTeamStreamFeedbackScope(body, scope) {
   if (body.seasonId !== scope.seasonId) {
     throw new TeamStreamError("The active season changed. Reopen Bulletin Board and try again.", 409, "stream_season_changed");
@@ -49,11 +66,13 @@ export async function readTeamStreamFeedback(db, session, postIds) {
     (SELECT COUNT(*) FROM team_stream_reactions r WHERE r.team_id = ? AND r.post_id = value) AS likes,
     EXISTS (SELECT 1 FROM team_stream_reactions r WHERE r.team_id = ? AND r.post_id = value AND r.actor_key = ?) AS liked,
     (SELECT COUNT(*) FROM team_stream_messages m WHERE m.team_id = ? AND m.post_id = value
-      AND m.parent_id IS NULL AND m.moderation_status = 'approved') AS questions
+      AND m.parent_id IS NULL AND m.kind = 'question' AND m.moderation_status = 'approved') AS questions,
+    (SELECT COUNT(*) FROM team_stream_messages m WHERE m.team_id = ? AND m.post_id = value
+      AND m.parent_id IS NULL AND m.kind = 'comment' AND m.moderation_status = 'approved') AS comments
     FROM json_each(?)`)
-    .bind(session.teamId, session.teamId, actorKey(session), session.teamId, JSON.stringify(postIds)).all();
+    .bind(session.teamId, session.teamId, actorKey(session), session.teamId, session.teamId, JSON.stringify(postIds)).all();
   return new Map(results.map((row) => [row.id, {
-    liked: Boolean(row.liked), likeCount: Number(row.likes), questionCount: Number(row.questions),
+    liked: Boolean(row.liked), likeCount: Number(row.likes), questionCount: Number(row.questions), commentCount: Number(row.comments),
   }]));
 }
 
@@ -78,56 +97,58 @@ function formatMessage(row, authorId) {
     authorName: row.author_name, authorRole: row.author_role, createdAt: row.created_at,
     moderationStatus: row.moderation_status, isMine: row.author_id === authorId,
     playId: row.play_id, playLabel: row.play_label, hasAnswers: Boolean(row.has_answers),
+    depth: row.depth ?? 0, understoodAt: row.effective_understood_at ?? null,
   };
-}
-
-function compareMessages(a, b) {
-  return a.created_at - b.created_at || (a.id < b.id ? -1 : Number(a.id !== b.id));
-}
-
-async function readThreadRows(db, teamId, postId, authorId, canModerate, condition, binds, limit) {
-  const { results = [] } = await db.prepare(`SELECT ${MESSAGE_SELECT} FROM team_stream_messages m
-    WHERE m.team_id = ? AND m.post_id = ? AND ${VISIBLE_MESSAGE_SQL} ${condition}
-    ORDER BY m.created_at DESC, m.id DESC LIMIT ?`)
-    .bind(teamId, postId, authorId, Number(canModerate), ...binds, limit).all();
-  return results;
 }
 
 export async function readTeamStreamThread(db, session, postId, before, exactId) {
   const { teamId } = session;
-  const canAsk = session.role === "player" && Boolean(session.d1UserId);
-  const canReply = canRespondInCoachInbox(session);
-  const canModerate = canModerateDiscussions(session);
-  const staticViewer = !session.d1UserId && (canReply || canModerate)
+  const capabilities = threadCapabilities(session);
+  const staticViewer = !session.d1UserId && session.role !== "player"
     ? await db.prepare("SELECT id FROM users WHERE email = ? AND team_id = ? AND status = 'active'")
       .bind(`${session.username}@bcoffense.internal`, teamId).first()
     : null;
   const viewerId = session.d1UserId || staticViewer?.id || null;
-  const [rows, exact] = await Promise.all([
-    readThreadRows(db, teamId, postId, viewerId, canModerate, before ? "AND (m.created_at, m.id) < (?, ?)" : "",
-      before ? [before.createdAt, before.id] : [], MESSAGE_PAGE_SIZE + 1),
-    exactId ? readThreadRows(db, teamId, postId, viewerId, canModerate, "AND m.id = ?", [exactId], 1) : [],
-  ]);
-  if (exactId && !exact.length) throw unavailableMessage();
-  const page = rows.slice(0, MESSAGE_PAGE_SIZE);
-  const last = page.at(-1);
-  const messages = new Map([...page, ...exact].map((row) => [row.id, row]));
-  const parentIds = [...new Set([...messages.values()].map(({ parent_id }) => parent_id).filter((id) => id && !messages.has(id)))];
-  if (parentIds.length) {
-    const parents = await readThreadRows(db, teamId, postId, viewerId, canModerate,
-      "AND m.id IN (SELECT value FROM json_each(?))", [JSON.stringify(parentIds)], parentIds.length);
-    parents.forEach((row) => messages.set(row.id, row));
-    // A question's visibility may change between the two reads; keep its
-    // branch private if its previously visible parent cannot be loaded.
-    for (const row of messages.values()) {
-      if (row.parent_id && !messages.has(row.parent_id)) messages.delete(row.id);
-    }
-  }
-  if (exactId && !messages.has(exactId)) throw unavailableMessage();
+  // Start from the paginated candidates so D1 can use the post's time index.
+  // Test each candidate's ancestry before applying the page's limit.
+  const { results = [] } = await db.prepare(`WITH RECURSIVE
+    recent AS (
+      SELECT m.id, m.created_at FROM team_stream_messages m
+      WHERE m.team_id = ?1 AND m.post_id = ?2
+        AND (m.moderation_status = 'approved' OR m.author_id = ?3 OR ?4 = 1)
+        ${before ? "AND (m.created_at, m.id) < (?, ?)" : ""}
+        AND (m.parent_id IS NULL OR EXISTS (${approvedReplyPath("m.team_id", "m.post_id", "m.parent_id")}))
+      ORDER BY m.created_at DESC, m.id DESC LIMIT ${MESSAGE_PAGE_SIZE + 1}
+    ),
+    page AS (SELECT id, created_at FROM recent ORDER BY created_at DESC, id DESC LIMIT ${MESSAGE_PAGE_SIZE}),
+    selected AS (
+      SELECT id FROM page
+      UNION SELECT m.id FROM team_stream_messages m WHERE m.team_id = ?1 AND m.post_id = ?2 AND m.id = ?
+        AND (m.moderation_status = 'approved' OR m.author_id = ?3 OR ?4 = 1)
+        AND (m.parent_id IS NULL OR EXISTS (${approvedReplyPath("m.team_id", "m.post_id", "m.parent_id")}))
+    ),
+    path(message_id, id, parent_id, level) AS (
+      SELECT m.id, m.id, m.parent_id, 0 FROM selected JOIN team_stream_messages m ON m.team_id = ?1 AND m.id = selected.id
+      UNION ALL
+      SELECT path.message_id, m.id, m.parent_id, path.level + 1 FROM path
+      JOIN team_stream_messages m ON m.team_id = ?1 AND m.post_id = ?2 AND m.id = path.parent_id
+      WHERE path.level < ${MAX_REPLY_DEPTH}
+    ),
+    depths AS (
+      SELECT path.id, MAX(root.level - path.level) AS depth FROM path JOIN path root
+        ON root.message_id = path.message_id AND root.parent_id IS NULL GROUP BY path.id
+    )
+    SELECT ${MESSAGE_SELECT}, depths.depth,
+      (SELECT created_at || ':' || id FROM page ORDER BY created_at, id LIMIT 1) AS cursor,
+      (SELECT COUNT(*) FROM recent) > ${MESSAGE_PAGE_SIZE} AS has_more
+    FROM depths JOIN team_stream_messages m ON m.team_id = ?1 AND m.id = depths.id
+    ORDER BY m.created_at, m.id`)
+    .bind(teamId, postId, viewerId, Number(capabilities.canModerate), ...(before ? [before.createdAt, before.id] : []), exactId ?? null).all();
+  if (exactId && !results.some((row) => row.id === exactId)) throw unavailableMessage();
   return {
-    messages: [...messages.values()].sort(compareMessages).map((row) => formatMessage(row, viewerId)),
-    nextCursor: rows.length > MESSAGE_PAGE_SIZE ? `${last.created_at}:${last.id}` : null,
-    canAsk, canReply, canModerate,
+    messages: results.map((row) => formatMessage(row, viewerId)),
+    nextCursor: results[0]?.has_more ? results[0].cursor : null,
+    ...capabilities, maxReplyDepth: MAX_REPLY_DEPTH,
   };
 }
 
@@ -136,8 +157,9 @@ function normalizeMessage(input) {
   const id = typeof input.id === "string" ? input.id.toLowerCase() : "";
   const parentId = typeof input.parentId === "string" ? input.parentId.toLowerCase() : input.parentId ?? null;
   const playId = input.playId ?? null;
-  if (!TEAM_STREAM_POST_ID.test(id) || (kind === "question" ? parentId !== null : typeof parentId !== "string" || !TEAM_STREAM_POST_ID.test(parentId))) {
-    throw new TeamStreamError("A valid Bulletin Board message and question are required.");
+  const isReply = kind === "answer" || kind === "reply";
+  if (!TEAM_STREAM_POST_ID.test(id) || (isReply ? typeof parentId !== "string" || !TEAM_STREAM_POST_ID.test(parentId) : parentId !== null)) {
+    throw new TeamStreamError("A valid Bulletin Board message and reply target are required.");
   }
   if (typeof body !== "string" || !body.trim() || body.length > 2000 || /[\u0000\uD800-\uDFFF]/u.test(body)) {
     throw new TeamStreamError("Enter a message of up to 2,000 valid characters.");
@@ -169,8 +191,35 @@ function scopedActorBinds(session, authorId, keys) {
   return keys.length ? [authorId, session.role, Number(isManagedCoachSession(session)), DEFAULT_PERMISSION_JSON, ...keys] : [authorId, session.role];
 }
 
+function approvedReplyPath(teamId, postId, parentId) {
+  return `WITH RECURSIVE ancestors AS (
+    SELECT id, parent_id, kind, author_id, moderation_status, 1 AS level
+    FROM team_stream_messages WHERE team_id = ${teamId} AND post_id = ${postId} AND id = ${parentId}
+    UNION ALL
+    SELECT ancestor.id, ancestor.parent_id, ancestor.kind, ancestor.author_id, ancestor.moderation_status, ancestors.level + 1
+    FROM ancestors JOIN team_stream_messages ancestor
+      ON ancestor.team_id = ${teamId} AND ancestor.post_id = ${postId} AND ancestor.id = ancestors.parent_id
+    WHERE ancestors.level < ${MAX_REPLY_DEPTH}
+  )
+  SELECT id, kind, author_id, (SELECT MAX(level) FROM ancestors) AS reply_depth FROM ancestors
+  WHERE level = 1 AND EXISTS (SELECT 1 FROM ancestors WHERE parent_id IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM ancestors WHERE moderation_status <> 'approved')`;
+}
+
+function readReplyParent(db, teamId, postId, parentId) {
+  return db.prepare(approvedReplyPath("?1", "?2", "?3")).bind(teamId, postId, parentId).first();
+}
+
 async function readMessageReceipt(db, teamId, id) {
-  return db.prepare(`SELECT ${MESSAGE_SELECT} FROM team_stream_messages m WHERE m.team_id = ? AND m.id = ?`)
+  return db.prepare(`WITH RECURSIVE ancestors(post_id, parent_id, level) AS (
+      SELECT post_id, parent_id, 0 FROM team_stream_messages WHERE team_id = ?1 AND id = ?2
+      UNION ALL
+      SELECT m.post_id, m.parent_id, ancestors.level + 1 FROM ancestors JOIN team_stream_messages m
+        ON m.team_id = ?1 AND m.post_id = ancestors.post_id AND m.id = ancestors.parent_id
+      WHERE ancestors.level < ${MAX_REPLY_DEPTH}
+    )
+    SELECT ${MESSAGE_SELECT}, (SELECT MAX(level) FROM ancestors) AS depth
+    FROM team_stream_messages m WHERE m.team_id = ?1 AND m.id = ?2`)
     .bind(teamId, id).first();
 }
 
@@ -195,7 +244,9 @@ export async function createTeamStreamMessage(env, session, scope, post, input) 
   const message = normalizeMessage(input);
   const { teamId } = session;
   const isQuestion = message.kind === "question";
-  if (isQuestion ? session.role !== "player" || !session.d1UserId : !canRespondInCoachInbox(session)) throw feedbackUnavailable();
+  const isPlayer = session.role === "player";
+  const { canAsk, canAnswer, canComment } = threadCapabilities(session);
+  if (isQuestion ? !canAsk : message.kind === "answer" ? !canAnswer : !canComment) throw feedbackUnavailable();
   const authorId = await ensureNotificationUser(env.DB, session);
   if (!authorId) throw feedbackUnavailable();
   const verifyReplay = (row) => {
@@ -207,6 +258,13 @@ export async function createTeamStreamMessage(env, session, scope, post, input) 
   };
   const original = await readMessageReceipt(env.DB, teamId, message.id);
   if (original) return verifyReplay(original);
+
+  const parent = message.parentId ? await readReplyParent(env.DB, teamId, post.id, message.parentId) : null;
+  if (message.parentId && (!parent || (message.kind === "answer" && parent.kind !== "question"))) throw unavailableMessage();
+  if (parent?.kind === "question" && (!canAnswer || (message.kind === "answer" && parent.author_id === authorId))) {
+    throw feedbackUnavailable();
+  }
+  const keys = isQuestion ? QUESTION_KEYS : parent?.kind === "question" ? STAFF_RESPONSE_KEYS : COMMENT_KEYS;
   const [playLabel, moderationOptions] = await Promise.all([
     readPlayContext(env, teamId, scope, post, message.playId), getCustomTermOpts(env.DB, teamId),
   ]);
@@ -215,32 +273,31 @@ export async function createTeamStreamMessage(env, session, scope, post, input) 
   const reason = status !== "approved" ? `Auto-${status === "blocked" ? "auto_block" : "auto_review"}: ${moderation.category} (severity ${moderation.severity})` : null;
   const now = Math.floor(Date.now() / 1000);
   const cutoff = now - 3600;
-  const keys = isQuestion ? [] : STAFF_RESPONSE_KEYS;
   const row = await env.DB.prepare(`INSERT INTO team_stream_messages
     (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body,
       play_id, play_label, created_at, updated_at, moderation_status, mod_reason)
     SELECT ps.team_id, ps.id, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     FROM team_stream_posts ps WHERE ${POST_SQL}
-      AND ${scopedActorSql(keys, isQuestion)}
-      AND (? IS NULL OR EXISTS (SELECT 1 FROM team_stream_messages parent
-        WHERE parent.team_id = ps.team_id AND parent.post_id = ps.id AND parent.id = ?
-          AND parent.kind = 'question' AND parent.moderation_status = 'approved'))
+      AND ${scopedActorSql(keys, isPlayer)}
+      ${message.parentId ? `AND EXISTS (${approvedReplyPath("ps.team_id", "ps.id", "?")})` : ""}
       AND (? IS NULL OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ps.team_id))
     ON CONFLICT(team_id, id) DO NOTHING RETURNING *`)
     .bind(message.id, message.parentId, message.kind, authorId, String(session.label || session.role).trim().slice(0, 160),
       session.role, message.body, message.playId, playLabel, now, now, status, reason, teamId, post.id, scope.seasonId,
-      ...scopedActorBinds(session, authorId, keys), ...(isQuestion ? [now, cutoff, cutoff] : []),
-      message.parentId, message.parentId, message.playId, scope.releaseRevision).first();
-  if (row) return { message: formatMessage(row, authorId), moderation: moderationReceipt(status, moderation.outcome, moderation.displayWarning) };
+      ...scopedActorBinds(session, authorId, keys), ...(isPlayer ? [now, cutoff, cutoff] : []),
+      ...(message.parentId ? [message.parentId] : []), message.playId, scope.releaseRevision).first();
+  if (row) return {
+    message: formatMessage({ ...row, depth: parent?.reply_depth ?? 0 }, authorId),
+    moderation: moderationReceipt(status, moderation.outcome, moderation.displayWarning),
+  };
 
   await assertTeamStreamScope(env.DB, teamId, scope, Boolean(message.playId));
   const concurrent = await readMessageReceipt(env.DB, teamId, message.id);
   if (concurrent) return verifyReplay(concurrent);
-  if (message.parentId) {
-    const parent = await readMessageReceipt(env.DB, teamId, message.parentId);
-    if (!parent || parent.post_id !== post.id || parent.kind !== "question" || parent.moderation_status !== "approved") throw unavailableMessage();
+  if (message.parentId && !await readReplyParent(env.DB, teamId, post.id, message.parentId)) {
+    throw unavailableMessage();
   }
-  if (isQuestion) {
+  if (isPlayer) {
     const [muted, discussionFlags, boardFlags] = await Promise.all([
       getPlayerMuteUntil(env.DB, authorId), getRecentFlaggedCount(env.DB, authorId, 3600),
       env.DB.prepare(`SELECT COUNT(*) AS total FROM team_stream_messages WHERE team_id = ? AND author_id = ?
@@ -252,6 +309,37 @@ export async function createTeamStreamMessage(env, session, scope, post, input) 
     }
   }
   throw feedbackUnavailable();
+}
+
+export async function acknowledgeTeamStreamQuestion(db, session, scope, postId, input) {
+  const id = typeof input.id === "string" ? input.id.toLowerCase() : "";
+  const replyId = typeof input.replyId === "string" ? input.replyId.toLowerCase() : null;
+  if (!TEAM_STREAM_POST_ID.test(id) || (input.replyId != null && (!replyId || !TEAM_STREAM_POST_ID.test(replyId)))) {
+    throw new TeamStreamError("Choose a valid Bulletin Board question and reply.");
+  }
+  const authorId = await ensureNotificationUser(db, session);
+  if (!authorId) throw feedbackUnavailable();
+  const now = Math.floor(Date.now() / 1000);
+  const row = await db.prepare(`UPDATE team_stream_messages AS m SET
+    understood_at = CASE WHEN EXISTS (SELECT 1 ${DIRECT_ANSWER_SQL} AND answer.id = m.understood_reply_id)
+      THEN understood_at ELSE ?1 END,
+    understood_reply_id = COALESCE(
+      (SELECT answer.id ${DIRECT_ANSWER_SQL} AND answer.id = m.understood_reply_id),
+      (SELECT answer.id ${DIRECT_ANSWER_SQL} AND (?2 IS NULL OR answer.id = ?2)
+        ORDER BY answer.created_at DESC, answer.id DESC LIMIT 1)
+    )
+    WHERE m.team_id = ?3 AND m.post_id = ?4 AND m.id = ?5 AND m.kind = 'question'
+      AND m.moderation_status = 'approved' AND m.author_id = ?6
+      AND EXISTS (SELECT 1 ${DIRECT_ANSWER_SQL} AND (?2 IS NULL OR answer.id = ?2 OR answer.id = m.understood_reply_id))
+      AND EXISTS (SELECT 1 FROM team_stream_posts ps WHERE ${POST_SQL} AND ${scopedActorSql([], false)})
+    RETURNING *`)
+    .bind(now, replyId, session.teamId, postId, id, authorId, session.teamId, postId, scope.seasonId, authorId, session.role).first();
+  await assertTeamStreamScope(db, session.teamId, scope, false);
+  if (row) return { message: formatMessage({ ...row, has_answers: true, effective_understood_at: row.understood_at }, authorId) };
+  const question = await readMessageReceipt(db, session.teamId, id);
+  if (question?.post_id !== postId || question.kind !== "question" || question.moderation_status !== "approved") throw unavailableMessage();
+  if (question.author_id !== authorId) throw feedbackUnavailable();
+  throw new TeamStreamError("A visible answer is required before you can mark it understood.", 409, "stream_answer_required");
 }
 
 export async function moderateTeamStreamMessage(db, session, scope, postId, input) {
@@ -266,6 +354,7 @@ export async function moderateTeamStreamMessage(db, session, scope, postId, inpu
   const now = Math.floor(Date.now() / 1000);
   await db.prepare(`UPDATE team_stream_messages AS m SET moderation_status = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ?
     WHERE m.team_id = ? AND m.post_id = ? AND m.id = ? AND m.moderation_status IN ('pending_review', 'blocked')
+      AND (m.parent_id IS NULL OR EXISTS (${approvedReplyPath("m.team_id", "m.post_id", "m.parent_id")}))
       AND EXISTS (SELECT 1 FROM team_stream_posts ps WHERE ${POST_SQL} AND ${scopedActorSql(STAFF_MODERATION_KEYS, false)})`)
     .bind(status, reviewerId, now, now, session.teamId, postId, id, session.teamId, postId, scope.seasonId,
       ...scopedActorBinds(session, reviewerId, STAFF_MODERATION_KEYS)).run();

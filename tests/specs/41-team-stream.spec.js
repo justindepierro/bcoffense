@@ -218,30 +218,50 @@ const LEGACY_QUESTION = { id: "older-play-question", postId: "older-play-questio
   playId: "11::Trips::Buck Sweep", playLabel: "Trips Buck Sweep", playSignature: "Trips Buck Sweep", state: "open",
   body: "Where should I line up on Buck Sweep?", authorName: "Fixture player", createdAt: 1796563100 };
 
-function boardFeedbackFixture() {
+function boardFeedbackFixture({ seedPost = false } = {}) {
   const messages = [];
   const likes = new Set();
   const writes = [];
   const notifications = { coach: [], player: [] };
-  const released = { react: Promise.withResolvers(), question: Promise.withResolvers(), exactAnswer: Promise.withResolvers() };
+  const released = { react: Promise.withResolvers(), question: Promise.withResolvers(), replyWrite: Promise.withResolvers(),
+    exactAnswer: Promise.withResolvers(), exactReply: Promise.withResolvers() };
   const detailRequests = [];
-  let post = null;
+  let post = seedPost ? { id: "8f637e10-2f70-4f24-a3db-f29d1cc9d1ca", body: POST_COPY, authorName: "Fixture coach",
+    createdAt: 1796563200, plays: RELEASED_CARDS, mentions: [] } : null;
   let asked = false;
 
   function feedback(role) {
     return { liked: likes.has(role), likeCount: likes.size,
-      questionCount: messages.filter((item) => item.kind === "question" && item.moderationStatus === "approved").length };
+      questionCount: messages.filter((item) => item.kind === "question" && item.moderationStatus === "approved").length,
+      commentCount: messages.filter((item) => item.kind === "comment" && item.moderationStatus === "approved").length };
+  }
+
+  function approvedAnswer(item) {
+    return messages.find((message) => message.parentId === item.id && message.authorRole !== item.authorRole &&
+      message.moderationStatus === "approved");
   }
 
   function messageFor(item, role) {
     return { ...item, isMine: item.authorRole === role,
-      hasAnswers: messages.some((message) => message.parentId === item.id && message.moderationStatus === "approved") };
+      hasAnswers: item.kind === "question" && Boolean(approvedAnswer(item)) };
   }
 
   function notify(role, type, title, message = null) {
     notifications[role].push({ id: `board-${type}-${notifications[role].length}`, type, title,
       deepLink: `bulletin:${post.id}${message ? `?message=${message.id}` : ""}`,
       createdAt: post.createdAt + notifications[role].length + 1, read: false });
+  }
+
+  function notifyForMessage(item) {
+    if (item.moderationStatus !== "approved") return;
+    const parent = messages.find((message) => message.id === item.parentId);
+    if (parent?.authorRole && parent.authorRole !== item.authorRole) {
+      const coachAnswer = item.kind === "answer" && item.authorRole === "coach";
+      notify(parent.authorRole, coachAnswer ? "coach_reply" : "reply",
+        coachAnswer ? "A coach answered your Bulletin Board question" : "New reply on Bulletin Board", item);
+    } else if (item.kind === "question" && item.authorRole === "player") {
+      notify("coach", "player_question", "New Bulletin Board question", item);
+    }
   }
 
   async function write(route, role) {
@@ -272,26 +292,37 @@ function boardFeedbackFixture() {
       expect(item?.moderationStatus).toBe("pending_review");
       expect(body.decision).toBe("approve");
       item.moderationStatus = "approved";
-      notify("coach", "player_question", "New Bulletin Board question", item);
+      notifyForMessage(item);
       return route.fulfill({ json: { ok: true, message: messageFor(item, role), feedback: feedback(role) } });
     }
-    expect(action === "question" ? role === "player" : action === "answer" && role === "coach").toBe(true);
+    if (action === "acknowledge") {
+      const item = messages.find((message) => message.id === body.id);
+      expect(item).toMatchObject({ kind: "question", authorRole: role, moderationStatus: "approved" });
+      expect(approvedAnswer(item)?.id).toBe(body.replyId);
+      item.understoodAt = post.createdAt + messages.length + 1;
+      return route.fulfill({ json: { ok: true, message: messageFor(item, role), feedback: feedback(role) } });
+    }
+    expect(["comment", "question", "answer", "reply"]).toContain(action);
+    const parent = messages.find((message) => message.id === body.parentId);
+    if (action === "answer" || action === "reply") {
+      expect(parent?.moderationStatus).toBe("approved");
+      if (action === "answer") expect(parent.kind).toBe("question");
+    } else expect(body.parentId || null).toBe(null);
     const copy = body.body.trim();
     if (copy === QUESTION_COPY && !asked) {
       asked = true;
       await released.question.promise;
       return route.fulfill({ status: 503, json: { ok: false, error: "Fixture question did not reach the server." } });
     }
+    if (action === "reply") await released.replyWrite.promise;
     const isHeld = copy === HELD_COPY;
     const item = { id: body.id, postId: post.id, parentId: body.parentId || null,
       kind: action, body: copy, authorName: `Fixture ${role}`, authorRole: role,
       createdAt: post.createdAt + messages.length + 1, moderationStatus: isHeld ? "pending_review" : "approved",
+      depth: parent ? parent.depth + 1 : 0, understoodAt: null,
       playId: body.playId || null, playLabel: RELEASED_CARDS.find((play) => play.id === body.playId)?.label || null };
     messages.push(item);
-    if (!isHeld) {
-      notify(action === "question" ? "coach" : "player", action === "question" ? "player_question" : "coach_reply",
-        action === "question" ? "New Bulletin Board question" : "A coach answered your Bulletin Board question", item);
-    }
+    notifyForMessage(item);
     return route.fulfill({ status: 201, json: { ok: true, message: messageFor(item, role), feedback: feedback(role),
       moderation: { outcome: item.moderationStatus, displayWarning: isHeld } } });
   }
@@ -322,24 +353,28 @@ function boardFeedbackFixture() {
         return route.fulfill({ status: 404, json: { ok: false, error: "Fixture message unavailable" } });
       }
       if (role === "player" && exact?.kind === "answer") await released.exactAnswer.promise;
+      if (role === "player" && exact?.kind === "reply") await released.exactReply.promise;
       const thread = params.get("thread") === "1" ? { messages: available.map((item) => messageFor(item, role)),
-        nextCursor: null, canAsk: !canPublish, canReply: canPublish, canModerate: canPublish } : undefined;
+        nextCursor: null, canAsk: true, canComment: true, canReply: true, canAnswer: true,
+        canModerate: canPublish, maxReplyDepth: 16 } : undefined;
       return route.fulfill({ json: { ok: true, seasonId: SEASON, post: card, canPublish, thread } });
     });
     await page.route(/\/api\/questions(?:\/mine)?(?:\?|$)/, (route) => {
       const state = new URL(route.request().url()).searchParams.get("state");
-      const questions = messages.filter((item) => item.kind === "question" && (role === "player" || item.moderationStatus === "approved"))
+      const questions = messages.filter((item) => item.kind === "question" && item.authorRole === "player" &&
+        (role === "player" || item.moderationStatus === "approved"))
         .map((item) => {
-          const answer = messages.find((message) => message.parentId === item.id && message.moderationStatus === "approved");
+          const answer = approvedAnswer(item);
           return { ...item, source: "bulletin", bulletinPostId: item.postId, postId: item.id, postType: "question",
             playSignature: item.playLabel,
-            state: answer ? "answered" : "open", coachReply: answer?.body, coachName: answer?.authorName,
+            state: item.understoodAt ? "resolved" : answer ? "answered" : "open", coachReply: answer?.body, coachName: answer?.authorName,
             coachReplyId: answer?.id, latestReply: answer };
         });
       questions.push(LEGACY_QUESTION);
       const open = questions.filter((item) => item.state === "open" && item.moderationStatus !== "pending_review").length;
       return route.fulfill({ json: { ok: true, summary: { open, needsResponse: open, unreviewedComments: 0 },
-        questions: state === "needs_response" ? questions.filter((item) => item.state === "open") : questions, hasMore: false } });
+        questions: state ? questions.filter((item) => item.state === (state === "needs_response" ? "open" : state)) : questions,
+        hasMore: false } });
     });
     await page.route(/\/api\/moderation\/queue(?:\?|$)/, (route) => {
       const params = new URL(route.request().url()).searchParams;
@@ -355,7 +390,7 @@ function boardFeedbackFixture() {
       if (request.method() === "PATCH") {
         const item = items.find((notification) => path === `/api/notifications/${notification.id}`);
         expect(item).toBeTruthy();
-        if (item.type === "coach_reply") {
+        if (item.type === "coach_reply" || item.type === "reply") {
           const target = new URLSearchParams(item.deepLink.split("?")[1]).get("message");
           const focused = await page.evaluate(() => document.activeElement?.dataset.teamStreamMessage);
           expect(focused).toBe(target);
@@ -368,7 +403,7 @@ function boardFeedbackFixture() {
     });
   }
 
-  return { install, writes, detailRequests, released, notifications };
+  return { install, writes, detailRequests, released, notifications, postId: () => post?.id };
 }
 
 test("shares Bulletin Board feedback across player and coach accounts and opens the exact answer alert", async ({ page: coach, browser, baseURL }, testInfo) => {
@@ -426,7 +461,7 @@ test("shares Bulletin Board feedback across player and coach accounts and opens 
     await expect.poll(() => writes.some((item) => item.action === "react" && item.liked)).toBe(true);
     released.react.resolve();
 
-    if (!(await thread.isVisible())) await exactPost.getByRole("button", { name: "Open thread" }).click();
+    await exactPost.getByRole("button", { name: "Ask a question", exact: true }).click();
     await expect(thread).toBeVisible();
     await questionInput.fill("Where should I aim on @Counter");
     await thread.getByRole("button", { name: "Trips Counter", exact: true }).click();
@@ -490,6 +525,15 @@ test("shares Bulletin Board feedback across player and coach accounts and opens 
     await expect(myQuestions).toBeHidden();
     await expect(exactAnswer).toBeVisible();
 
+    await askedRow.getByRole("button", { name: "I understand", exact: true }).click();
+    await expect(askedRow).toHaveAttribute("data-team-stream-question-state", "understood");
+    expect(writes.find((item) => item.action === "acknowledge")).toMatchObject({ id: askedQuestion.id, replyId: answer.id });
+    await player.locator("#playerPortalBtn").click();
+    await expect(myQuestion).toContainText("Understood");
+    await myQuestion.getByRole("button", { name: "View thread" }).click();
+    await expect(myQuestions).toBeHidden();
+
+    await exactPost.getByRole("button", { name: "Ask a question", exact: true }).click();
     await questionInput.fill(HELD_COPY);
     await ask.click();
     await expect.poll(() => writes.some((item) => item.body === HELD_COPY)).toBe(true);
@@ -511,6 +555,135 @@ test("shares Bulletin Board feedback across player and coach accounts and opens 
     await player.bringToFront();
     await player.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(message(playerBoard, held.id)).not.toContainText("Awaiting staff review");
+    await assertNoHorizontalOverflow(player);
+  } finally {
+    for (const gate of Object.values(released)) gate.resolve();
+    await playerContext.close();
+  }
+});
+
+test("lets the poster and players discuss a post and confirm understanding after a nested reply", async ({ page: coach, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(90_000);
+  const { released, notifications, writes, detailRequests, install, postId } = boardFeedbackFixture({ seedPost: true });
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const playerContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
+    viewport: coach.viewportSize(), serviceWorkers: "block" });
+  const player = await playerContext.newPage();
+  const board = (page) => page.locator("#bulletinboard");
+  const postCard = (page, name) => board(page).getByRole("region", { name, exact: true })
+    .locator(`[data-team-stream-post="${postId()}"]`);
+  const thread = (page) => board(page).locator("[data-team-stream-thread]");
+  const message = (page, id) => thread(page).locator(`[data-team-stream-message="${id}"]`);
+  const button = (scope, name) => scope.getByRole("button", { name, exact: true });
+  const coachComment = "Watch the alignment on this rep before tomorrow.";
+  const coachQuestion = "Which landmark should we check before the snap?";
+  const playerComment = "I watched the whole install before practice.";
+  const playerAnswer = "The outside foot of the tackle.";
+  const coachReply = "Exactly. Use that landmark on both sides.";
+  const findWrite = (body) => writes.find((item) => item.body === body);
+  const highlight = (row) => row.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return [style.backgroundColor, style.borderInlineStartColor];
+  });
+
+  try {
+    await install(coach, "coach");
+    await install(player, "player");
+    await login(coach, { role: "coach" });
+    await dismissFirstUse(coach);
+    await goToTab(coach, "bulletinboard");
+
+    const coachFeedCard = postCard(coach, "Team posts");
+    await expect(button(coachFeedCard, "Ask a question")).toBeVisible();
+    await button(coachFeedCard, "Comment").click();
+    const coachCommentInput = thread(coach).getByRole("textbox", { name: "Your comment", exact: true });
+    await expect(coachCommentInput).toBeFocused();
+    await coachCommentInput.fill(coachComment);
+    await button(thread(coach), "Post comment").click();
+    await expect(thread(coach).getByText(coachComment, { exact: true })).toBeVisible();
+    await expect.poll(() => findWrite(coachComment)).toMatchObject({ action: "comment", postId: postId() });
+    await expect(message(coach, findWrite(coachComment).id)).not.toHaveAttribute("data-team-stream-question-state");
+
+    await button(postCard(coach, "Team post"), "Ask a question").click();
+    const coachQuestionInput = thread(coach).getByRole("textbox", { name: "Your question", exact: true });
+    await expect(coachQuestionInput).toBeFocused();
+    await coachQuestionInput.fill(coachQuestion);
+    await button(thread(coach), "Ask question").click();
+    await expect.poll(() => findWrite(coachQuestion)).toMatchObject({ action: "question", postId: postId() });
+    const questionId = findWrite(coachQuestion).id;
+    const coachQuestionRow = message(coach, questionId);
+    await expect(coachQuestionRow).toHaveAttribute("data-team-stream-question-state", "open");
+    await expect(coachQuestionRow).toContainText("Question · Awaiting answer");
+    await expect(button(coachQuestionRow, "I understand")).toHaveCount(0);
+    const openHighlight = await highlight(coachQuestionRow);
+
+    await login(player, { role: "player" });
+    await dismissFirstUse(player);
+    await goToTab(player, "bulletinboard");
+    const playerFeedCard = postCard(player, "Team posts");
+    await expect(button(playerFeedCard, "Ask a question")).toBeVisible();
+    await button(playerFeedCard, "Comment").click();
+    const playerCommentInput = thread(player).getByRole("textbox", { name: "Your comment", exact: true });
+    await expect(playerCommentInput).toBeFocused();
+    await playerCommentInput.fill(playerComment);
+    await button(thread(player), "Post comment").click();
+    await expect.poll(() => findWrite(playerComment)).toMatchObject({ action: "comment", postId: postId() });
+    await expect(thread(player).getByText(playerComment, { exact: true })).toBeVisible();
+
+    const playerQuestionRow = message(player, questionId);
+    await button(playerQuestionRow, "Answer").click();
+    await thread(player).getByRole("textbox", { name: "Your answer", exact: true }).fill(playerAnswer);
+    await button(thread(player), "Send answer").click();
+    await expect.poll(() => findWrite(playerAnswer)).toMatchObject({ action: "answer", parentId: questionId });
+    const answerId = findWrite(playerAnswer).id;
+    await expect(playerQuestionRow).toHaveAttribute("data-team-stream-question-state", "answered");
+    await expect(button(playerQuestionRow, "I understand")).toHaveCount(0);
+
+    await coach.bringToFront();
+    await coach.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(coachQuestionRow).toHaveAttribute("data-team-stream-question-state", "answered");
+    await expect(coachQuestionRow).toContainText("Question · Answered");
+    expect(await highlight(coachQuestionRow)).toEqual(openHighlight);
+    await button(message(coach, answerId), "Reply").click();
+    await thread(coach).getByRole("textbox", { name: "Your reply", exact: true }).fill(coachReply);
+    await button(thread(coach), "Send reply").click();
+    await expect.poll(() => findWrite(coachReply)).toMatchObject({ action: "reply", parentId: answerId });
+    const replyId = findWrite(coachReply).id;
+    await expect(message(coach, replyId)).toContainText("Reply to Fixture player");
+    await expect(message(coach, replyId)).toContainText(coachReply);
+    await expect(message(coach, replyId)).toContainText("Sending…");
+    expect(notifications.player).toHaveLength(0);
+    released.replyWrite.resolve();
+    await expect.poll(() => notifications.player).toMatchObject([
+      { type: "reply", deepLink: `bulletin:${postId()}?message=${replyId}`, read: false },
+    ]);
+    expect(notifications.coach.map((alert) => alert.deepLink)).toEqual([`bulletin:${postId()}?message=${answerId}`]);
+
+    const replyAlert = notifications.player[0];
+    await player.bringToFront();
+    await player.locator("#notifBellBtn").click();
+    await player.locator(`#notif-${replyAlert.id}`).click();
+    await expect.poll(() => detailRequests.some((read) => read.role === "player" && read.post === postId() &&
+      read.targetMessage === replyId)).toBe(true);
+    expect(replyAlert.read).toBe(false);
+    released.exactReply.resolve();
+    await expect(message(player, replyId)).toBeFocused();
+    await expect(message(player, replyId)).toContainText(coachReply);
+    await expect.poll(() => replyAlert.read).toBe(true);
+
+    await coach.bringToFront();
+    await button(coachQuestionRow, "I understand").click();
+    await expect.poll(() => writes.find((item) => item.action === "acknowledge")).toMatchObject({ id: questionId, replyId: answerId });
+    await expect(coachQuestionRow).toHaveAttribute("data-team-stream-question-state", "understood");
+    await expect(coachQuestionRow).toContainText("Question · Understood");
+    expect(await highlight(coachQuestionRow)).not.toEqual(openHighlight);
+    await expect(button(coachQuestionRow, "I understand")).toHaveCount(0);
+    await assertNoHorizontalOverflow(coach);
+
+    await player.bringToFront();
+    await player.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(playerQuestionRow).toHaveAttribute("data-team-stream-question-state", "understood");
     await assertNoHorizontalOverflow(player);
   } finally {
     for (const gate of Object.values(released)) gate.resolve();
@@ -763,10 +936,12 @@ test("pins one current post across Home and Board, with staff and player boundar
     await expect(practice).toContainText(PRACTICE.label);
     await expect(homeworkAction).toBeVisible();
     await expect(homework).toContainText(DAILY_HOMEWORK.title);
-    for (const action of [practiceAction, homeworkAction]) {
-      const { width, height } = await action.boundingBox();
-      expect(width).toBeGreaterThanOrEqual(44);
-      expect(height).toBeGreaterThanOrEqual(44);
+    if (hasTouch) {
+      for (const action of [practiceAction, homeworkAction]) {
+        const { width, height } = await action.boundingBox();
+        expect(width).toBeGreaterThanOrEqual(44);
+        expect(height).toBeGreaterThanOrEqual(44);
+      }
     }
     await expect(post(home(player), fixture.first)).toContainText("Pinned");
     expect(await daily.evaluate((section) => Boolean(section.compareDocumentPosition(

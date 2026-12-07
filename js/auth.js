@@ -1060,14 +1060,10 @@
       "shareSavedPracticeToBulletin", "addTeamStreamShareToDraft", "retryTeamStreamShare", "cancelTeamStreamShare"].includes(action)) {
       return typeof canPublishTeamStream === "function" && canPublishTeamStream();
     }
-    if (["toggleTeamStreamLike", "retryTeamStreamMessage", "editTeamStreamMessage"].includes(action)) {
+    if (["toggleTeamStreamLike", "retryTeamStreamMessage", "editTeamStreamMessage",
+      "submitTeamStreamMessage", "selectTeamStreamQuestionMention", "startTeamStreamReply",
+      "cancelTeamStreamMessage", "acknowledgeTeamStreamQuestion"].includes(action)) {
       return canAccessTab("bulletinboard");
-    }
-    if (["submitTeamStreamQuestion", "selectTeamStreamQuestionMention"].includes(action)) {
-      return currentAuthUser.role === "player";
-    }
-    if (["startTeamStreamAnswer", "submitTeamStreamAnswer", "cancelTeamStreamAnswer"].includes(action)) {
-      return canRespondInCoachInbox(currentAuthUser);
     }
     if (action === "reviewTeamStreamMessage") return canModerateDiscussions();
     if (["openTeamAnnouncementComposer", "sendTeamAnnouncement", "loadMoreTeamAnnouncements", "retryTeamAnnouncementHistory"].includes(action)) {

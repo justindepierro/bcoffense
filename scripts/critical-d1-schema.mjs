@@ -66,6 +66,7 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     team_stream_messages: Object.freeze([
       "team_id", "post_id", "id", "parent_id", "kind", "author_id", "author_name", "author_role", "body", "play_id",
       "play_label", "created_at", "updated_at", "moderation_status", "mod_reason", "reviewed_by", "reviewed_at",
+      "understood_at", "understood_reply_id",
     ]),
     team_stream_notification_events: Object.freeze(["event_key", "team_id", "post_id", "message_id", "event_type", "created_at", "processed_at", "retry_at"]),
     quiz_assignments: Object.freeze(["id", "team_id", "verification_mode"]),

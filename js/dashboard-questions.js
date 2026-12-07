@@ -48,11 +48,11 @@ function canRespondInCoachInbox(user = typeof getCurrentAuthUser === "function" 
 }
 
 // ── State badge helper ─────────────────────────────────────────────────────────
-function _qStateBadge(state) {
+function _qStateBadge(state, bulletin = false) {
   const map = {
     open: { label: "Needs response", cls: "q-state-open" },
     answered: { label: "Answered", cls: "q-state-answered" },
-    resolved: { label: "Resolved", cls: "q-state-resolved" },
+    resolved: { label: bulletin ? "Understood" : "Resolved", cls: "q-state-resolved" },
     reopened: { label: "Reopened", cls: "q-state-reopened" },
     review: { label: "Needs review", cls: "q-state-open" },
     reviewed: { label: "Reviewed", cls: "q-state-resolved" },
@@ -100,7 +100,7 @@ function _qItemHtml(q) {
     ? `<span class="q-same-q-badge" title="Others also asked this">❓×${q.sameQuestionCount}</span>`
     : "";
   const typeB = _qTypeBadge(q.postType || "question");
-  const stateB = _qStateBadge(isQuestion ? q.state : q.reviewedAt ? "reviewed" : "review");
+  const stateB = _qStateBadge(isQuestion ? q.state : q.reviewedAt ? "reviewed" : "review", bulletin);
   const canRespond = !bulletin && canRespondInCoachInbox();
   const postId = escapeHtml(q.id);
   const draft = _qReplyDrafts.get(q.id);
@@ -143,7 +143,7 @@ function _qRenderItemState(item) {
   const row = _qInboxRow(item.id);
   if (!row) return;
   const state = row.querySelector(".q-inbox-state");
-  const html = _qStateBadge(item.postType === "question" ? item.state : item.reviewedAt ? "reviewed" : "review");
+  const html = _qStateBadge(item.postType === "question" ? item.state : item.reviewedAt ? "reviewed" : "review", item.source === "bulletin");
   if (state && state.innerHTML !== html) state.innerHTML = html;
   if (item.state === "resolved") row.querySelector("[data-action=qInboxResolve]")?.remove();
   if (item.reviewedAt) row.querySelector("[data-action=qInboxReview]")?.remove();

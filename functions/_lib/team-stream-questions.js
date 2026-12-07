@@ -13,8 +13,14 @@ export const TEAM_STREAM_QUESTION_SOURCE = `
 export const TEAM_STREAM_ANSWER_SOURCE = `
   FROM team_stream_messages answer
   WHERE answer.team_id = question.team_id AND answer.post_id = question.post_id
-    AND answer.parent_id = question.id AND answer.kind = 'answer' AND answer.moderation_status = 'approved'
+    AND answer.parent_id = question.id AND answer.kind IN ('answer', 'reply')
+    AND answer.author_id != question.author_id AND answer.moderation_status = 'approved'
     AND question.moderation_status = 'approved'
 `;
 
-export const TEAM_STREAM_QUESTION_STATE = `CASE WHEN EXISTS (SELECT 1 ${TEAM_STREAM_ANSWER_SOURCE}) THEN 'answered' ELSE 'open' END`;
+export const TEAM_STREAM_QUESTION_STATE = `CASE
+  WHEN question.understood_at IS NOT NULL AND EXISTS (
+    SELECT 1 ${TEAM_STREAM_ANSWER_SOURCE} AND answer.id = question.understood_reply_id
+  ) THEN 'resolved'
+  WHEN EXISTS (SELECT 1 ${TEAM_STREAM_ANSWER_SOURCE}) THEN 'answered'
+  ELSE 'open' END`;

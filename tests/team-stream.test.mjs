@@ -329,21 +329,22 @@ test("Bulletin Board feedback is scoped, replay safe, and only publishes team-ap
   const like = { action: "react", liked: true };
   assert.equal((await feedback("player-b", like)).status, 404);
   assert.equal((await feedback("player-a", like, { expectedActor: "player-a-other" })).body.code, "stream_account_changed");
-  assert.deepEqual((await feedback("player-a", like)).body.feedback, { liked: true, likeCount: 1, questionCount: 0 });
-  assert.deepEqual((await feedback("player-a", like)).body.feedback, { liked: true, likeCount: 1, questionCount: 0 });
-  assert.deepEqual((await call("player-a-other", base)).body.post.feedback, { liked: false, likeCount: 1, questionCount: 0 });
-  assert.deepEqual((await feedback("player-a", { ...like, liked: false })).body.feedback, { liked: false, likeCount: 0, questionCount: 0 });
+  assert.deepEqual((await feedback("player-a", like)).body.feedback, { liked: true, likeCount: 1, questionCount: 0, commentCount: 0 });
+  assert.deepEqual((await feedback("player-a", like)).body.feedback, { liked: true, likeCount: 1, questionCount: 0, commentCount: 0 });
+  assert.deepEqual((await call("player-a-other", base)).body.post.feedback, { liked: false, likeCount: 1, questionCount: 0, commentCount: 0 });
+  assert.deepEqual((await feedback("player-a", { ...like, liked: false })).body.feedback, { liked: false, likeCount: 0, questionCount: 0, commentCount: 0 });
 
   const question = { action: "question", id: crypto.randomUUID(), body: "Who blocks the linebacker? 🏈", playId: buck.mediaId };
-  assert.equal((await feedback("coach-a", question)).status, 403);
+  assert.equal((await feedback("coach-a-other", question)).status, 403);
   assert.equal((await feedback("player-a", { ...question, playId: verts.mediaId })).body.code, "stream_invalid_reference");
   const ask = await feedback("player-a", question);
   assert.equal(ask.status, 200);
-  assert.deepEqual(ask.body.feedback, { liked: false, likeCount: 0, questionCount: 1 });
+  assert.deepEqual(ask.body.feedback, { liked: false, likeCount: 0, questionCount: 1, commentCount: 0 });
   assert.deepEqual(ask.body.message, {
     id: question.id, postId: post.id, parentId: null, kind: "question", body: question.body,
     authorName: "Player A", authorRole: "player", createdAt: ask.body.message.createdAt,
     moderationStatus: "approved", isMine: true, playId: buck.mediaId, playLabel: "Gun Buck Sweep", hasAnswers: false,
+    depth: 0, understoodAt: null,
   });
   assert.deepEqual((await feedback("player-a", question)).body.message, ask.body.message);
   assert.equal((await feedback("player-a", { ...question, body: "A changed question" })).body.code, "stream_id_conflict");
@@ -358,9 +359,9 @@ test("Bulletin Board feedback is scoped, replay safe, and only publishes team-ap
   assert.equal(exact.status, 200);
   assert.equal(exact.body.thread.messages.find(({ id }) => id === answer.id).parentId, question.id);
   assert.equal(exact.body.thread.messages.find(({ id }) => id === question.id).hasAnswers, true);
-  assert.deepEqual([exact.body.thread.canAsk, exact.body.thread.canReply, exact.body.thread.canModerate], [true, false, false]);
+  assert.deepEqual([exact.body.thread.canComment, exact.body.thread.canAsk, exact.body.thread.canReply, exact.body.thread.canModerate], [true, true, true, false]);
   const coach = (await call("coach-a", thread)).body.thread;
-  assert.deepEqual([coach.canAsk, coach.canReply, coach.canModerate], [false, true, true]);
+  assert.deepEqual([coach.canComment, coach.canAsk, coach.canReply, coach.canModerate], [true, true, true, true]);
 
   sqlite.exec(`INSERT INTO moderation_custom_terms (id, team_id, term_normalized, term_display, type, category, severity)
     VALUES ('blocked-fixture', 'team-a', 'benchsignal', 'benchsignal', 'blocked', 'profanity', 3)`);
@@ -434,6 +435,105 @@ test("Bulletin Board exact feedback keeps the parent on bounded thread pages", a
   assert.equal(second.nextCursor, null);
   assert.ok(second.messages.some(({ id }) => id === olderReply));
   assert.equal(new Set([...second.messages, ...first.messages].map(({ id }) => id)).size, 30);
+});
+
+test("Bulletin Board participants can comment, reply in branches, and acknowledge the answer they saw", async (t) => {
+  const { call, sqlite } = await fixture(t);
+  const post = message();
+  const otherPost = message();
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  assert.equal((await call("coach-a", "", otherPost)).status, 201);
+  const thread = `?post=${post.id}&thread=1`;
+  const mutate = (actor, payload, postId = post.id) => call(actor, "", {
+    expectedActor: actor, expectedTeamId: actor === "player-b" ? "team-b" : "team-a", seasonId: null, postId, ...payload,
+  });
+  const make = (action, body, parentId = null) => ({ action, id: crypto.randomUUID(), body, parentId });
+  const byId = async (actor, id) => (await call(actor, thread)).body.thread.messages.find((entry) => entry.id === id);
+
+  const comment = make("comment", "Ready for the walkthrough. 👍");
+  const playerComment = make("comment", "See you at practice");
+  const question = make("question", "Which group should go first?");
+  const adminQuestion = make("question", "Anyone need a ride?");
+  assert.equal((await mutate("coach-a", comment)).body.feedback.commentCount, 1, "the post author can comment");
+  assert.equal((await mutate("player-a", playerComment)).body.feedback.commentCount, 2);
+  assert.equal((await mutate("coach-a", question)).body.feedback.questionCount, 1, "the post author can ask");
+  assert.equal((await mutate("admin-a", adminQuestion)).status, 200);
+  assert.equal((await mutate("coach-a-other", comment)).status, 403);
+
+  const directComment = make("reply", "Which walkthrough?", comment.id);
+  const nestedComment = make("reply", "The one after warmups", directComment.id);
+  assert.equal((await mutate("player-a", directComment)).body.message.depth, 1);
+  assert.equal((await mutate("admin-a", nestedComment)).body.message.depth, 2);
+  assert.equal((await mutate("admin-a", nestedComment)).body.message.depth, 2, "a replay keeps its original depth");
+  assert.equal((await mutate("admin-a", { ...nestedComment, parentId: comment.id })).body.code, "stream_id_conflict");
+  assert.equal((await mutate("player-a", make("reply", "Wrong post", directComment.id), otherPost.id)).status, 404);
+  assert.equal((await mutate("player-b", make("reply", "Wrong team", directComment.id))).status, 404);
+  assert.equal((await mutate("admin-a", make("answer", "Wrong kind", comment.id))).status, 404);
+  assert.equal((await byId("player-a", comment.id)).hasAnswers, false);
+
+  const acknowledge = { action: "acknowledge", id: question.id };
+  const ownReply = make("reply", "Adding a detail to my question", question.id);
+  assert.equal((await mutate("coach-a", ownReply)).status, 200);
+  assert.equal((await byId("coach-a", question.id)).hasAnswers, false);
+  assert.equal((await mutate("coach-a", { ...acknowledge, replyId: ownReply.id })).body.code, "stream_answer_required");
+  const firstAnswer = make("answer", "The receivers go first", question.id);
+  const secondAnswer = make("reply", "We can also send the backs first", question.id);
+  assert.equal((await mutate("player-a", firstAnswer)).status, 200, "a player can answer their coach");
+  assert.equal((await mutate("admin-a", secondAnswer)).status, 200);
+  assert.equal((await byId("coach-a", question.id)).hasAnswers, true);
+  assert.equal((await mutate("admin-a", { ...acknowledge, replyId: firstAnswer.id })).status, 403);
+  assert.equal((await mutate("coach-a", { ...acknowledge, replyId: nestedComment.id })).body.code, "stream_answer_required");
+  const confirmation = await mutate("coach-a", { ...acknowledge, replyId: firstAnswer.id });
+  assert.equal(confirmation.status, 200);
+  assert.equal(typeof confirmation.body.message.understoodAt, "number");
+  const recognizedAnswer = sqlite.prepare("SELECT understood_reply_id FROM team_stream_messages WHERE id = ?");
+  assert.equal(recognizedAnswer.get(question.id).understood_reply_id, firstAnswer.id);
+  assert.equal((await mutate("coach-a", { ...acknowledge, replyId: firstAnswer.id })).body.message.understoodAt,
+    confirmation.body.message.understoodAt, "an acknowledgment can be safely retried");
+  assert.equal((await byId("player-a", question.id)).understoodAt, confirmation.body.message.understoodAt);
+  sqlite.prepare("UPDATE team_stream_messages SET moderation_status = 'rejected' WHERE id = ?").run(firstAnswer.id);
+  assert.equal((await byId("player-a", question.id)).hasAnswers, true);
+  assert.equal((await byId("player-a", question.id)).understoodAt, null, "withdrawn answers no longer turn a question green");
+  assert.equal((await mutate("coach-a", { ...acknowledge, replyId: firstAnswer.id })).body.code, "stream_answer_required");
+  assert.equal((await mutate("coach-a", { ...acknowledge, replyId: secondAnswer.id })).status, 200);
+  assert.equal(recognizedAnswer.get(question.id).understood_reply_id, secondAnswer.id);
+
+  const dispatch = sqlite.prepare("SELECT event_type, message_id FROM team_stream_notification_events ORDER BY rowid").all();
+  assert.deepEqual(dispatch.map(({ event_type, message_id }) => [event_type, message_id]), [
+    ["reply", directComment.id], ["reply", nestedComment.id], ["reply", ownReply.id],
+    ["answer", firstAnswer.id], ["reply", secondAnswer.id],
+  ]);
+  sqlite.prepare("UPDATE team_stream_messages SET moderation_status = 'blocked' WHERE id = ?").run(comment.id);
+  assert.equal((await call("admin-a", `${thread}&message=${nestedComment.id}`)).status, 404);
+  assert.equal((await call("player-a", `${thread}&message=${directComment.id}`)).status, 404);
+  assert.equal((await mutate("admin-a", make("reply", "Can't reach hidden comment", nestedComment.id))).status, 404);
+  assert.equal(await byId("admin-a", nestedComment.id), undefined);
+});
+
+test("Bulletin Board nested exact links find all ancestors without changing the page cursor", async (t) => {
+  const { call, sqlite } = await fixture(t);
+  const post = message();
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  const thread = `?post=${post.id}&thread=1`;
+  const initial = (await call("player-a", thread)).body.thread;
+  const maxDepth = initial.maxReplyDepth;
+  const insert = sqlite.prepare(`INSERT INTO team_stream_messages
+    (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+    VALUES ('team-a', ?, ?, ?, ?, 'player-a', 'Player A', 'player', 'Message', ?, ?, 'approved')`);
+  const branch = Array.from({ length: maxDepth + 1 }, () => crypto.randomUUID());
+  branch.forEach((id, depth) => insert.run(post.id, id, branch[depth - 1] ?? null, depth ? "reply" : "comment", depth, depth));
+  for (let timestamp = 30; timestamp < 58; timestamp += 1) {
+    insert.run(post.id, crypto.randomUUID(), null, "comment", timestamp, timestamp);
+  }
+  const page = (await call("player-a", thread)).body.thread;
+  const exact = (await call("player-a", `${thread}&message=${branch.at(-1)}`)).body.thread;
+  assert.ok(page.nextCursor);
+  assert.equal(exact.nextCursor, page.nextCursor);
+  assert.deepEqual(exact.messages.slice(0, branch.length).map(({ id, depth }) => [id, depth]), branch.map((id, depth) => [id, depth]));
+  assert.equal((await call("player-a", "", {
+    action: "reply", id: crypto.randomUUID(), body: "Over the depth limit", parentId: branch.at(-1),
+    expectedActor: "player-a", expectedTeamId: "team-a", seasonId: null, postId: post.id,
+  })).status, 404);
 });
 
 test("the moderation queue pages across held play and Bulletin Board messages", async (t) => {

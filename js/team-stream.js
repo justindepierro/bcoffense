@@ -271,7 +271,7 @@ function _teamStreamCardHtml(post, view) {
     ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
     ${plays.length > limit ? `<p class="team-stream-more-plays">+ ${plays.length - limit} ${plays.length - limit === 1 ? "play" : "plays"}</p>` : ""}
     ${group || details || retry || pin ? `<footer class="team-stream-card-actions">${group}${details}${retry}${pin}</footer>` : ""}
-    ${post.pending ? "" : _teamStreamReactionsHtml(post.id, view)}
+    ${post.pending ? "" : _teamStreamReactionsHtml(post.id)}
   </article>`;
 }
 

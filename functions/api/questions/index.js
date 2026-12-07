@@ -64,13 +64,15 @@ async function getCoachInboxSummary(db, teamId, includeComments) {
   ), bulletin AS (
     SELECT COUNT(CASE WHEN (${TEAM_STREAM_QUESTION_STATE}) = 'open' THEN 1 END) AS open_count,
            COUNT(CASE WHEN (${TEAM_STREAM_QUESTION_STATE}) = 'answered' THEN 1 END) AS answered_count,
+           COUNT(CASE WHEN (${TEAM_STREAM_QUESTION_STATE}) = 'resolved' THEN 1 END) AS resolved_count,
            COUNT(CASE WHEN question.created_at >= ? THEN 1 END) AS today_count
       ${TEAM_STREAM_QUESTION_SOURCE} AND question.moderation_status = 'approved'
   )
   SELECT discussion.open_count + bulletin.open_count AS open_count,
          discussion.answered_count + bulletin.answered_count AS answered_count,
          discussion.today_count + bulletin.today_count AS today_count,
-         discussion.resolved_count, discussion.comment_count, discussion.comment_today_count,
+         discussion.resolved_count + bulletin.resolved_count AS resolved_count,
+         discussion.comment_count, discussion.comment_today_count,
          discussion.comment_recent_count, discussion.unreviewed_comments
     FROM discussion, bulletin
   `).bind(today, today, weekAgo, teamId, Number(includeComments), today, teamId).first();
@@ -136,8 +138,9 @@ export async function onRequestGet(context) {
     }
     const offset = cursor ? 0 : Math.max(parseInt(url.searchParams.get("offset"), 10) || 0, 0);
     const mostAsked = sort === "same_question";
-    const includeBulletin = type !== "comments" && state !== "resolved";
-    const bulletinState = state === "answered" ? "answered" : ["open", "needs_response"].includes(state) ? "open" : "";
+    const includeBulletin = type !== "comments";
+    const bulletinState = ["answered", "resolved"].includes(state) ? state
+      : ["open", "needs_response"].includes(state) ? "open" : "";
     const direction = sort === "oldest" ? "ASC" : "DESC";
     const orderBy = mostAsked
       ? "same_q_count DESC, created_at DESC, id DESC"

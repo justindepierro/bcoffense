@@ -7,7 +7,7 @@ import {
   resolveTeamStreamShare, searchTeamStreamCatalog, setTeamStreamPin, teamStreamPostHasReferences, teamStreamPresentation,
 } from "../_lib/team-stream.js";
 import {
-  createTeamStreamMessage, moderateTeamStreamMessage, readTeamStreamFeedback, readTeamStreamThread,
+  acknowledgeTeamStreamQuestion, createTeamStreamMessage, moderateTeamStreamMessage, readTeamStreamFeedback, readTeamStreamThread,
   setTeamStreamReaction, validateTeamStreamFeedbackScope,
 } from "../_lib/team-stream-feedback.js";
 import { publishTeamStreamNotificationEvents } from "../_lib/team-stream-notification-events.js";
@@ -148,9 +148,14 @@ async function mutateFeedback(context, session, body) {
     case "react":
       await setTeamStreamReaction(db, session, scope, id, body.liked);
       break;
+    case "comment":
     case "question":
     case "answer":
+    case "reply":
       result = await createTeamStreamMessage(context.env, session, scope, post, body);
+      break;
+    case "acknowledge":
+      result = await acknowledgeTeamStreamQuestion(db, session, scope, id, body);
       break;
     case "moderate":
       result = await moderateTeamStreamMessage(db, session, scope, id, body);
@@ -158,7 +163,11 @@ async function mutateFeedback(context, session, body) {
     default:
       throw new TeamStreamError("Choose a Bulletin Board action.");
   }
-  if (result.message?.moderationStatus === "approved") await scheduleStreamAlerts(context, teamId, id);
+  const message = result.message;
+  if (body.action !== "acknowledge" && message?.moderationStatus === "approved" &&
+      (message.kind === "answer" || message.kind === "reply" || (message.kind === "question" && message.authorRole === "player"))) {
+    await scheduleStreamAlerts(context, teamId, id);
+  }
   const feedback = (await readTeamStreamFeedback(db, session, [id])).get(id);
   return authJson({ ok: true, ...result, feedback });
 }

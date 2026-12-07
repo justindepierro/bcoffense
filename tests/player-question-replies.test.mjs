@@ -132,6 +132,25 @@ test("My Questions shows only the player's questions and approved replies in eac
     const coachAnswered = await getQuestions("coach", "?state=answered", { staff: true });
     assert.deepEqual(coachAnswered.questions.filter((q) => q.source === "bulletin").map((q) => q.bulletinMessageId), ["bulletin-answered"]);
     assert.equal(coachAnswered.summary.answered, 2);
+
+    sqlite.exec(`
+      INSERT INTO team_stream_messages
+        (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+      VALUES ('team-a', 'board', 'player-self-reply', 'bulletin-open', 'reply', 'player', 'Player', 'player', 'More context', 117, 117, 'approved'),
+             ('team-a', 'board', 'teammate-reply', 'bulletin-answered', 'reply', 'teammate', 'Teammate', 'player', 'Coach showed the second step', 118, 118, 'approved');
+      UPDATE team_stream_messages SET understood_at = 119, understood_reply_id = 'bulletin-reply' WHERE id = 'bulletin-answered';
+    `);
+    const resolved = await getQuestions("player", "?state=resolved");
+    assert.equal(resolved.questions.find((q) => q.source === "bulletin").coachReplyId, "bulletin-reply");
+    assert.equal(resolved.summary.resolved, 1);
+    const coachResolved = await getQuestions("coach", "?state=resolved", { staff: true });
+    assert.deepEqual(coachResolved.questions.map((q) => q.bulletinMessageId), ["bulletin-answered"]);
+    assert.equal((await getQuestions("player", "?state=open")).questions.find((q) => q.postId === "bulletin-open").coachReplyId, null);
+
+    sqlite.exec("UPDATE team_stream_messages SET moderation_status = 'rejected' WHERE id = 'bulletin-reply'");
+    const fallback = await getQuestions("player", "?state=answered");
+    assert.equal(fallback.questions.find((q) => q.source === "bulletin").coachReplyId, "teammate-reply");
+    assert.equal(fallback.summary.resolved, 0);
   } finally {
     sqlite.close();
   }

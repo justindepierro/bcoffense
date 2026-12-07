@@ -271,10 +271,24 @@ button.team-stream-play:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.team-stream-thread-message.is-answer {
-  margin-inline-start: var(--space-lg);
+.team-stream-thread-message.is-reply {
+  margin-inline-start: var(--space-md);
   border-inline-start: 2px solid var(--color-primary);
   background: var(--color-surface-raised);
+}
+
+.team-stream-thread-message.is-nested {
+  margin-inline-start: calc(2 * var(--space-md));
+}
+
+.team-stream-thread-message[data-team-stream-question-state] {
+  border-inline-start: 3px solid var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning-light) 72%, var(--color-surface));
+}
+
+.team-stream-thread-message[data-team-stream-question-state="understood"] {
+  border-inline-start-color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success-light) 72%, var(--color-surface));
 }
 
 .team-stream-thread-message header {
@@ -288,6 +302,11 @@ button.team-stream-play:focus-visible {
 .team-stream-thread-replying {
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
+}
+
+.team-stream-thread-message header .team-stream-question-state {
+  color: var(--color-text);
+  font-weight: 700;
 }
 
 .team-stream-thread-message p {
@@ -337,5 +356,13 @@ button.team-stream-play:focus-visible {
 @media (max-width: 600px) {
   .team-stream-card {
     padding: 12px;
+  }
+
+  .team-stream-thread-message.is-reply {
+    margin-inline-start: 10px;
+  }
+
+  .team-stream-thread-message.is-nested {
+    margin-inline-start: 20px;
   }
 }

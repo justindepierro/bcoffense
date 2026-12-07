@@ -6,6 +6,7 @@ const NOTIFICATIONS = {
   post: { type: "team_announcement", title: "New Bulletin Board post" },
   question: { type: "player_question", title: "New Bulletin Board question" },
   answer: { type: "coach_reply", title: "A coach answered your Bulletin Board question" },
+  reply: { type: "reply", title: "New reply on Bulletin Board" },
 };
 
 export async function getPendingTeamStreamNotificationEvents(db, { teamId, postId, limit = 3, now = Math.floor(Date.now() / 1000) } = {}) {
@@ -24,13 +25,16 @@ export async function reconcileTeamStreamNotificationEvent(db, eventKey, now = M
   let pendingIds = [];
   if (first) {
     const message = first.message_id ? `?message=${encodeURIComponent(first.message_id)}` : "";
+    const isCoachAnswer = first.event_type === "answer" && first.author_role !== "player";
+    const copy = first.event_type === "answer" || first.event_type === "reply"
+      ? NOTIFICATIONS[isCoachAnswer ? "answer" : "reply"] : NOTIFICATIONS[first.event_type];
     const outbox = await createNotificationOutboxDeliveries(db, {
       eventKey,
       teamId: first.team_id,
       deliveryKind: "discussion",
       recipientUserIds: results.map((row) => row.recipient_user_id),
       notification: {
-        ...NOTIFICATIONS[first.event_type],
+        ...copy,
         body: "Open Bulletin Board to see the update.",
         deepLink: `bulletin:${encodeURIComponent(first.post_id)}${message}`,
       },

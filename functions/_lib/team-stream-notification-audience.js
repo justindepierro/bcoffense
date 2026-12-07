@@ -1,8 +1,9 @@
 // Used when materializing inbox entries and again before each push delivery.
 export function teamStreamDeliveryRecipientsSql(eventKey, recipientFilter = "1") {
-  return `WITH source AS (
+  return `WITH RECURSIVE source AS (
     SELECT e.team_id, e.post_id, e.message_id, e.event_type, post.author_key,
-           parent.author_id AS question_author_id
+           message.author_id, author.role AS author_role, parent.id AS parent_id,
+           parent.author_id AS parent_author_id
       FROM team_stream_notification_events e
       JOIN team_stream_posts post ON post.team_id = e.team_id AND post.id = e.post_id
       LEFT JOIN team_stream_messages message ON message.team_id = e.team_id AND message.id = e.message_id
@@ -14,7 +15,20 @@ export function teamStreamDeliveryRecipientsSql(eventKey, recipientFilter = "1")
        AND post.season_id IS (SELECT season_id FROM team_seasons WHERE team_id = e.team_id AND archived_at IS NULL)
        AND (e.event_type = 'post' OR (message.kind = e.event_type AND message.moderation_status = 'approved'
             AND author.status = 'active'))
-       AND (e.event_type != 'answer' OR (parent.kind = 'question' AND parent.moderation_status = 'approved'))
+       AND (e.event_type != 'question' OR author.role = 'player')
+       AND (e.event_type NOT IN ('answer', 'reply') OR parent.moderation_status = 'approved')
+       AND (e.event_type != 'answer' OR parent.kind = 'question')
+  ), ancestors(id, parent_id, team_id, post_id, moderation_status, depth) AS (
+    SELECT parent.id, parent.parent_id, parent.team_id, parent.post_id, parent.moderation_status, 1
+      FROM source
+      JOIN team_stream_messages parent ON parent.team_id = source.team_id AND parent.post_id = source.post_id
+        AND parent.id = source.parent_id
+    UNION ALL
+    SELECT parent.id, parent.parent_id, parent.team_id, parent.post_id, parent.moderation_status, child.depth + 1
+      FROM ancestors child
+      JOIN team_stream_messages parent ON parent.team_id = child.team_id AND parent.post_id = child.post_id
+        AND parent.id = child.parent_id
+     WHERE child.depth < 16
   ), coach_candidates AS (
     SELECT recipient.id AS user_id, (
       'account:' || recipient.id = source.author_key OR
@@ -33,9 +47,12 @@ export function teamStreamDeliveryRecipientsSql(eventKey, recipientFilter = "1")
   )
   SELECT source.*, recipient.id AS recipient_user_id
     FROM source JOIN users recipient ON recipient.team_id = source.team_id AND recipient.status = 'active'
-   WHERE (${recipientFilter}) AND (
+   WHERE (${recipientFilter}) AND NOT EXISTS (
+     SELECT 1 FROM ancestors WHERE moderation_status != 'approved' OR (depth = 16 AND parent_id IS NOT NULL)
+   ) AND (
      (source.event_type = 'post' AND recipient.role = 'player') OR
-     (source.event_type = 'answer' AND recipient.role = 'player' AND recipient.id = source.question_author_id) OR
+     (source.event_type IN ('answer', 'reply') AND recipient.id = source.parent_author_id
+       AND recipient.id != source.author_id AND recipient.role IN ('player', 'admin', 'coach', 'assistant', 'assistant_coach')) OR
      (source.event_type = 'question' AND EXISTS (SELECT 1 FROM coach_candidates coach
        WHERE coach.user_id = recipient.id AND (coach.post_author OR NOT EXISTS (
          SELECT 1 FROM coach_candidates publisher WHERE publisher.post_author

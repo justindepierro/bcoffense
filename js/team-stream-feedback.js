@@ -1,13 +1,18 @@
 /* Scoped feedback state, optimistic reactions, and the inline Bulletin Board thread. */
 const TEAM_STREAM_MESSAGE_LIMIT = 2000;
 
-function _teamStreamReactionsHtml(id, view) {
+function _teamStreamReactionsHtml(id) {
   const postId = escapeAttr(id);
   return `<div class="team-stream-engagement">
     <button type="button" class="btn btn-ghost team-stream-like" data-action="toggleTeamStreamLike" data-arg="${postId}" aria-label="Like" aria-pressed="false">
       <span aria-hidden="true">👍</span> <span>Like</span><span data-team-stream-likes></span>
     </button>
-    ${view === "detail" ? "" : `<button type="button" class="btn btn-ghost" data-action="openTeamStreamThread" data-arg="${postId}" aria-label="Open thread">Thread<span data-team-stream-questions></span></button>`}
+    <button type="button" class="btn btn-ghost" data-action="openTeamStreamThread" data-arg="${postId}" data-compose="comment" aria-label="Comment">
+      <span aria-hidden="true">💬</span> <span>Comment</span><span data-team-stream-comments></span>
+    </button>
+    <button type="button" class="btn btn-ghost" data-action="openTeamStreamThread" data-arg="${postId}" data-compose="question" aria-label="Ask a question">
+      <span aria-hidden="true">❔</span> <span>Ask</span><span data-team-stream-questions></span>
+    </button>
   </div>`;
 }
 
@@ -25,11 +30,15 @@ function _teamStreamRenderReactions(state, card, post) {
   if (likes.textContent !== countText) likes.textContent = countText;
   const likeDescription = `${count} ${count === 1 ? "like" : "likes"}`;
   if (button.getAttribute("aria-description") !== likeDescription) button.setAttribute("aria-description", likeDescription);
-  const questions = card.querySelector("[data-team-stream-questions]");
-  const questionText = feedback.questionCount ? ` · ${feedback.questionCount}` : "";
-  if (questions && questions.textContent !== questionText) {
-    questions.textContent = questionText;
-    questions.parentElement.setAttribute("aria-description", `${feedback.questionCount || 0} ${feedback.questionCount === 1 ? "question" : "questions"}`);
+  for (const [kind, total] of [["questions", feedback.questionCount], ["comments", feedback.commentCount]]) {
+    const count = Number(total) || 0;
+    const label = card.querySelector(`[data-team-stream-${kind}]`);
+    const text = count ? ` · ${count}` : "";
+    if (label && label.textContent !== text) label.textContent = text;
+    const description = `${count} ${count === 1 ? kind.slice(0, -1) : kind}`;
+    if (label && label.parentElement.getAttribute("aria-description") !== description) {
+      label.parentElement.setAttribute("aria-description", description);
+    }
   }
 }
 
@@ -142,25 +151,19 @@ function _teamStreamThreadHtml() {
     <h3 id="teamStreamThreadTitle" tabindex="-1">Thread</h3>
     <button type="button" class="btn btn-secondary" data-action="loadMoreTeamStreamThread" hidden>Earlier messages</button>
     <div class="team-stream-thread-messages" data-team-stream-thread-messages></div>
-    <p class="team-stream-status" data-team-stream-thread-empty>No questions yet.</p>
-    <div class="team-stream-thread-compose" data-team-stream-question-compose hidden>
-      <label>Your question
-        <textarea name="board-question" rows="3" maxlength="${TEAM_STREAM_MESSAGE_LIMIT}" data-team-stream-question-text data-auth-allow-input="true"></textarea>
+    <p class="team-stream-status" data-team-stream-thread-empty>No comments or questions yet.</p>
+    <div class="team-stream-thread-compose" data-team-stream-compose hidden>
+      <p class="team-stream-thread-replying" data-team-stream-replying hidden></p>
+      <label><span data-team-stream-compose-label>Your message</span>
+        <textarea name="board-message" rows="3" maxlength="${TEAM_STREAM_MESSAGE_LIMIT}" data-team-stream-message-text data-auth-allow-input="true"></textarea>
       </label>
       <div class="team-stream-thread-mentions" data-team-stream-thread-mentions aria-label="Related play suggestions" hidden></div>
       <label data-team-stream-play-control hidden>Related play
         <select name="board-question-play" data-team-stream-question-play data-auth-allow-input="true"><option value="">No related play</option></select>
       </label>
-      <button type="button" class="btn btn-primary" data-action="submitTeamStreamQuestion">Ask question</button>
-    </div>
-    <div class="team-stream-thread-compose" data-team-stream-answer-compose hidden>
-      <p class="team-stream-thread-replying" data-team-stream-replying></p>
-      <label>Your answer
-        <textarea name="board-answer" rows="3" maxlength="${TEAM_STREAM_MESSAGE_LIMIT}" data-team-stream-answer-text data-auth-allow-input="true"></textarea>
-      </label>
       <div class="team-stream-thread-actions">
-        <button type="button" class="btn btn-primary" data-action="submitTeamStreamAnswer">Send answer</button>
-        <button type="button" class="btn btn-ghost" data-action="cancelTeamStreamAnswer">Cancel</button>
+        <button type="button" class="btn btn-primary" data-action="submitTeamStreamMessage">Send</button>
+        <button type="button" class="btn btn-ghost" data-action="cancelTeamStreamMessage">Cancel</button>
       </div>
     </div>
     <p class="team-stream-status" role="status" data-team-stream-thread-status></p>
@@ -174,14 +177,16 @@ function _teamStreamThread(state, postId) {
   try { saved = JSON.parse(localStorage.getItem(key) || "null"); }
   catch (_) { /* Device storage is optional for in-tab drafts. */ }
   const draft = saved?.draft || {};
+  const drafts = new Map(Object.entries(draft.messages || {}).filter(([, body]) => typeof body === "string"));
+  if (draft.body && !drafts.has("question")) drafts.set("question", String(draft.body));
+  if (draft.answer && draft.parentId && !drafts.has(draft.parentId)) drafts.set(draft.parentId, String(draft.answer));
   const pending = new Map((Array.isArray(saved?.pending) ? saved.pending : [])
     .filter((entry) => entry?.id && entry.postId === postId && typeof entry.body === "string")
     .map((entry) => [entry.id, { ...entry, delivery: entry.delivery === "sending" ? "retry" : entry.delivery }]));
   const thread = {
-    key, postId, pending, messages: new Map(), writes: new Map(), review: new Set(),
-    draft: { body: String(draft.body || ""), playId: String(draft.playId || ""),
-      answer: String(draft.answer || ""), parentId: String(draft.parentId || "") },
-    canAsk: false, canReply: false, canModerate: false, ready: false,
+    key, postId, pending, drafts, messages: new Map(), writes: new Map(), review: new Set(), confirm: new Set(),
+    playId: String(draft.playId || ""), compose: null,
+    canComment: false, canAsk: false, canAnswer: false, canReply: false, canModerate: false, ready: false,
     nextCursor: null, paged: false, loadingOlder: false, status: "",
   };
   state.threads.set(postId, thread);
@@ -189,9 +194,10 @@ function _teamStreamThread(state, postId) {
 }
 
 function _teamStreamSaveThreadDraft(thread) {
-  const { draft, pending, key } = thread;
+  const { drafts, playId, pending, key } = thread;
   try {
-    if (draft.body || draft.answer || pending.size) {
+    if (drafts.size || pending.size) {
+      const draft = { messages: Object.fromEntries(drafts), playId };
       localStorage.setItem(key, JSON.stringify({ draft, pending: Array.from(pending.values()) }));
     } else localStorage.removeItem(key);
   } catch (_) {
@@ -201,8 +207,11 @@ function _teamStreamSaveThreadDraft(thread) {
 
 function _teamStreamAcceptThread(state, postId, data, { before, messageId, version }) {
   const thread = _teamStreamThread(state, postId);
+  thread.canComment = data.canComment === true;
   thread.canAsk = data.canAsk === true;
   thread.canReply = data.canReply === true;
+  thread.canAnswer = typeof data.canAnswer === "boolean" ? data.canAnswer : thread.canReply;
+  thread.maxReplyDepth = Number.isInteger(data.maxReplyDepth) ? data.maxReplyDepth : 16;
   thread.canModerate = data.canModerate === true;
   thread.ready = true;
   if (before) thread.paged = true;
@@ -234,15 +243,32 @@ function _teamStreamAcceptThread(state, postId, data, { before, messageId, versi
 
 function _teamStreamThreadPlays(post) {
   const options = new Map();
-  for (const play of [...(post.plays || []), ...(post.mentions || []).filter((item) => item.kind === "play")]) {
+  for (const play of [...(post?.plays || []), ...(post?.mentions || []).filter((item) => item.kind === "play")]) {
     if (play.id && play.available !== false && !options.has(play.id)) options.set(play.id, play.label || "Play");
   }
   return options;
 }
 
-function _teamStreamThreadMessageHtml(thread, postId, message, playOptions) {
+function _teamStreamReplyKind(parent) {
+  return parent.kind === "question" && !parent.understoodAt && !parent.isMine ? "answer" : "reply";
+}
+
+function _teamStreamCanReplyTo(thread, parent, depth) {
+  return parent?.moderationStatus === "approved" && depth < thread.maxReplyDepth &&
+    _teamStreamCanCompose(thread, _teamStreamReplyKind(parent)) &&
+    (parent.kind !== "question" || thread.canAnswer);
+}
+
+function _teamStreamIsAnswerTo(reply, id) {
+  return reply && reply.parentId === id && !reply.isMine && reply.moderationStatus === "approved" &&
+    (reply.kind === "answer" || reply.kind === "reply");
+}
+
+function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, parent, replies) {
   const { id, body, delivery, moderationStatus } = message;
-  const answer = message.kind === "answer";
+  const question = message.kind === "question";
+  const questionState = question ? message.understoodAt ? "understood" : message.hasAnswers ? "answered" : "open" : "";
+  const questionLabel = { understood: "Understood", answered: "Answered", open: "Awaiting answer" }[questionState];
   const statuses = {
     sending: "Sending…", queued: "Waiting to send", retry: "Send unconfirmed", failed: "Couldn’t send",
     pending_review: "Awaiting staff review", blocked: "Message blocked", rejected: "Removed by staff",
@@ -251,7 +277,7 @@ function _teamStreamThreadMessageHtml(thread, postId, message, playOptions) {
   const playId = message.playId;
   const playLabel = playOptions.get(playId) || message.playLabel;
   const play = playLabel && !delivery && moderationStatus === "approved" && playOptions.has(playId)
-    ? `<button type="button" class="btn btn-ghost team-stream-context-play" ${_teamStreamStudyAttrs(postId, { play: playId })}>🏈 ${escapeHtml(playLabel)}</button>`
+    ? `<button type="button" class="btn btn-ghost team-stream-context-play" ${_teamStreamStudyAttrs(thread.postId, { play: playId })}>🏈 ${escapeHtml(playLabel)}</button>`
     : playLabel ? `<span class="team-stream-context-play">${escapeHtml(playLabel)}</span>` : "";
   const actions = [];
   if (delivery === "retry" || delivery === "queued") {
@@ -259,8 +285,15 @@ function _teamStreamThreadMessageHtml(thread, postId, message, playOptions) {
   } else if (delivery === "failed") {
     actions.push(`<button type="button" class="btn btn-secondary" data-action="editTeamStreamMessage" data-arg="${escapeAttr(id)}">Edit message</button>`);
   }
-  if (!answer && moderationStatus === "approved" && thread.canReply) {
-    actions.push(`<button type="button" class="btn btn-ghost" data-action="startTeamStreamAnswer" data-arg="${escapeAttr(id)}">Answer</button>`);
+  if (_teamStreamCanReplyTo(thread, message, depth)) {
+    const label = _teamStreamReplyKind(message) === "answer" ? "Answer" : "Reply";
+    actions.push(`<button type="button" class="btn btn-ghost" data-action="startTeamStreamReply" data-arg="${escapeAttr(id)}">${label}</button>`);
+  }
+  if (questionState === "answered" && moderationStatus === "approved" && message.isMine) {
+    const answer = replies.find((reply) => _teamStreamIsAnswerTo(reply, id));
+    if (answer) {
+      actions.push(`<button type="button" class="btn btn-secondary" data-action="acknowledgeTeamStreamQuestion" data-arg="${escapeAttr(`${id}:${answer.id}`)}"${thread.confirm.has(id) ? ' aria-disabled="true"' : ""}>I understand</button>`);
+    }
   }
   if (thread.canModerate && ["pending_review", "blocked"].includes(moderationStatus)) {
     for (const [decision, label] of [["approve", "Approve"], ["reject", "Remove"]]) {
@@ -268,8 +301,11 @@ function _teamStreamThreadMessageHtml(thread, postId, message, playOptions) {
         data-arg="${escapeAttr(`${decision}:${id}`)}"${thread.review.has(id) ? " disabled" : ""}>${label}</button>`);
     }
   }
-  return `<article tabindex="-1" class="team-stream-thread-message${answer ? " is-answer" : ""}" data-team-stream-message="${escapeAttr(id)}">
-    <header><strong>${escapeHtml(message.authorName || (answer ? "Coach" : "Player"))}</strong>${answer ? '<span>Coach reply</span>' : ""}
+  const branchClass = depth ? depth === 1 ? " is-reply" : " is-reply is-nested" : "";
+  return `<article tabindex="-1" class="team-stream-thread-message${branchClass}" data-team-stream-message="${escapeAttr(id)}"${question ? ` data-team-stream-question-state="${questionState}"` : ""}>
+    <header><strong>${escapeHtml(message.authorName || "Team member")}</strong>
+      ${question ? `<span class="team-stream-question-state">Question · ${questionLabel}</span>` : ""}
+      ${parent ? `<span>Reply to ${escapeHtml(parent.authorName || "team member")}</span>` : ""}
       ${status ? `<span role="status">${status}</span>` : ""}</header>
     <p>${escapeHtml(body || "")}</p>${play}
     ${message.deliveryError || message.displayWarning ? `<p class="team-stream-status">${escapeHtml(message.deliveryError || message.displayWarning)}</p>` : ""}
@@ -280,19 +316,23 @@ function _teamStreamThreadMessageHtml(thread, postId, message, playOptions) {
 function _teamStreamThreadRows(thread, list, playOptions) {
   const toRead = new Map([...thread.messages, ...thread.pending]);
   const ordered = Array.from(toRead.values()).sort((a, b) => _teamStreamNewestFirst(b, a));
-  const answers = new Map();
+  const branches = new Map();
   for (const message of ordered) {
-    if (message.kind !== "answer") continue;
-    if (!answers.has(message.parentId)) answers.set(message.parentId, []);
-    answers.get(message.parentId).push(message);
+    if (!message.parentId) continue;
+    if (!branches.has(message.parentId)) branches.set(message.parentId, []);
+    branches.get(message.parentId).push(message);
   }
-  const visible = ordered.filter((message) => message.kind === "question")
-    .flatMap((message) => [message, ...(answers.get(message.id) || [])]);
+  const visible = [];
+  function visit(message, depth, parent) {
+    visible.push({ message, depth, parent });
+    for (const reply of branches.get(message.id) || []) visit(reply, depth + 1, message);
+  }
+  for (const root of ordered) if (!root.parentId) visit(root, 0, null);
   const old = new Map(Array.from(list.children).map((element) => [element.dataset.teamStreamMessage, element]));
   let cursor = list.firstElementChild;
-  for (const message of visible) {
+  for (const { message, depth, parent } of visible) {
     let row = old.get(message.id);
-    const html = _teamStreamThreadMessageHtml(thread, thread.postId, message, playOptions);
+    const html = _teamStreamThreadMessageHtml(thread, message, playOptions, depth, parent, branches.get(message.id) || []);
     if (!row || row._teamStreamMessageHtml !== html) {
       const active = row?.contains(document.activeElement) ? document.activeElement : null;
       const template = document.createElement("template");
@@ -305,7 +345,8 @@ function _teamStreamThreadRows(thread, list, playOptions) {
       if (active) {
         const replacement = Array.from(row.querySelectorAll("button")).find((button) =>
           button.dataset.action === active.dataset.action && button.dataset.arg === active.dataset.arg);
-        (replacement?.disabled ? row : replacement || row).focus({ preventScroll: true });
+        const target = replacement?.disabled ? row : replacement || row;
+        target.focus({ preventScroll: true });
       }
     }
     if (row !== cursor) list.insertBefore(row, cursor);
@@ -334,15 +375,19 @@ function _teamStreamWireThread(state, region, thread, post) {
   region._teamStreamThreadListeners?.abort();
   region._teamStreamThreadListeners = new AbortController();
   const events = { signal: region._teamStreamThreadListeners.signal };
-  const text = region.querySelector("[data-team-stream-question-text]");
+  const text = region.querySelector("[data-team-stream-message-text]");
   const play = region.querySelector("[data-team-stream-question-play]");
-  const answer = region.querySelector("[data-team-stream-answer-text]");
   const suggestions = region.querySelector("[data-team-stream-thread-mentions]");
   suggestions.hidden = true;
   suggestions.replaceChildren();
-  const refreshMention = () => _teamStreamRenderQuestionMentions(region, text, state.posts.get(post.id) || post);
+  const refreshMention = () => {
+    if (thread.compose?.kind === "question") _teamStreamRenderQuestionMentions(region, text, _teamStreamPost(state, post.id) || post);
+  };
   text.addEventListener("input", (event) => {
-    thread.draft.body = text.value;
+    const key = _teamStreamComposeKey(thread.compose);
+    if (!key) return;
+    if (text.value) thread.drafts.set(key, text.value);
+    else thread.drafts.delete(key);
     _teamStreamSaveThreadDraft(thread);
     if (!event.isComposing) refreshMention();
   }, events);
@@ -352,11 +397,7 @@ function _teamStreamWireThread(state, region, thread, post) {
     if (event.key === "Escape") suggestions.hidden = true;
   }, events);
   play.addEventListener("change", () => {
-    thread.draft.playId = play.value;
-    _teamStreamSaveThreadDraft(thread);
-  }, events);
-  answer.addEventListener("input", () => {
-    thread.draft.answer = answer.value;
+    thread.playId = play.value;
     _teamStreamSaveThreadDraft(thread);
   }, events);
 }
@@ -381,45 +422,86 @@ function _teamStreamRenderQuestionMentions(region, text, post) {
     `<button type="button" class="btn btn-secondary" data-action="selectTeamStreamQuestionMention" data-arg="${escapeAttr(id)}">${escapeHtml(label)}</button>`).join("");
 }
 
-function _teamStreamRenderThread(state, region, post) {
-  const thread = post && state.threads.get(post.id);
-  region.hidden = !thread?.ready;
-  if (region.hidden) return;
-  const list = region.querySelector("[data-team-stream-thread-messages]");
-  const compose = region.querySelector("[data-team-stream-question-compose]");
-  const answer = region.querySelector("[data-team-stream-answer-compose]");
-  const text = compose.querySelector("[data-team-stream-question-text]");
-  const play = compose.querySelector("[data-team-stream-question-play]");
-  const answerText = answer.querySelector("[data-team-stream-answer-text]");
-  const status = region.querySelector("[data-team-stream-thread-status]");
-  const more = region.querySelector('[data-action="loadMoreTeamStreamThread"]');
-  const scroller = _teamStreamScrollOwner(region);
-  const fresh = region.dataset.postId !== post.id;
-  const top = _teamStreamThreadViewportTop(scroller);
-  const active = document.activeElement;
-  const activeCompose = (compose.contains(active) || answer.contains(active)) && active.getBoundingClientRect().bottom > top;
-  const anchor = !fresh && scroller?.scrollTop > 0 && (activeCompose ? active :
-    Array.from(list.children).find((row) => row.getBoundingClientRect().bottom > top));
-  const anchorTop = anchor && anchor.getBoundingClientRect().top;
-  if (fresh) {
-    region.dataset.postId = post.id;
-    text.value = thread.draft.body;
-    answerText.value = thread.draft.answer;
-    _teamStreamWireThread(state, region, thread, post);
+function _teamStreamComposeKey(compose) {
+  return compose?.parentId || compose?.kind || "";
+}
+
+const _TEAM_STREAM_COMPOSER_COPY = {
+  comment: { label: "Your comment", submit: "Post comment" },
+  question: { label: "Your question", submit: "Ask question" },
+  answer: { label: "Your answer", submit: "Send answer" },
+  reply: { label: "Your reply", submit: "Send reply" },
+};
+
+function _teamStreamCanCompose(thread, kind) {
+  if (kind === "comment") return thread.canComment;
+  if (kind === "question") return thread.canAsk;
+  if (kind === "answer") return thread.canAnswer;
+  return kind === "reply" && thread.canReply;
+}
+
+function _teamStreamRenderCompose(thread, panel, options, fresh) {
+  const target = thread.compose;
+  const parent = target?.parentId ? thread.messages.get(target.parentId) : null;
+  const enabled = target && _teamStreamCanCompose(thread, target.kind) &&
+    (!target.parentId || _teamStreamCanReplyTo(thread, parent, Number(parent?.depth || 0)));
+  panel.hidden = !enabled;
+  if (!enabled) {
+    panel._teamStreamComposeKey = "";
+    return;
   }
-  const options = _teamStreamThreadPlays(post);
+  const key = _teamStreamComposeKey(target);
+  const text = panel.querySelector("[data-team-stream-message-text]");
+  const play = panel.querySelector("[data-team-stream-question-play]");
+  const copy = _TEAM_STREAM_COMPOSER_COPY[target.kind];
+  const label = panel.querySelector("[data-team-stream-compose-label]");
+  const submit = panel.querySelector('[data-action="submitTeamStreamMessage"]');
+  const replying = panel.querySelector("[data-team-stream-replying]");
+  if (fresh || panel._teamStreamComposeKey !== key) {
+    text.value = thread.drafts.get(key) || "";
+    const suggestions = panel.querySelector("[data-team-stream-thread-mentions]");
+    suggestions.hidden = true;
+    suggestions.replaceChildren();
+    panel._teamStreamComposeKey = key;
+  }
+  if (label.textContent !== copy.label) label.textContent = copy.label;
+  if (submit.textContent !== copy.submit) submit.textContent = copy.submit;
+  replying.hidden = !parent;
+  if (parent) replying.textContent = `Replying to ${parent.authorName || "team member"}`;
+  panel.querySelector("[data-team-stream-play-control]").hidden = target.kind !== "question" || options.size === 0;
+  if (target.kind !== "question") return;
   const optionsHtml = '<option value="">No related play</option>' + Array.from(options, ([id, label]) =>
     `<option value="${escapeAttr(id)}">${escapeHtml(label)}</option>`).join("");
   if (play._teamStreamOptionsHtml !== optionsHtml) {
     play.innerHTML = optionsHtml;
     play._teamStreamOptionsHtml = optionsHtml;
   }
-  if (play.value !== thread.draft.playId) play.value = options.has(thread.draft.playId) ? thread.draft.playId : "";
-  compose.querySelector("[data-team-stream-play-control]").hidden = options.size === 0;
-  compose.hidden = !thread.canAsk;
-  const parent = thread.messages.get(thread.draft.parentId);
-  answer.hidden = !thread.canReply || parent?.moderationStatus !== "approved";
-  if (!answer.hidden) answer.querySelector("[data-team-stream-replying]").textContent = `Replying to ${parent.authorName || "player"}`;
+  const playId = options.has(thread.playId) ? thread.playId : "";
+  if (play.value !== playId) play.value = playId;
+}
+
+function _teamStreamRenderThread(state, region, post) {
+  const thread = post && state.threads.get(post.id);
+  region.hidden = !thread?.ready;
+  if (region.hidden) return;
+  const list = region.querySelector("[data-team-stream-thread-messages]");
+  const compose = region.querySelector("[data-team-stream-compose]");
+  const status = region.querySelector("[data-team-stream-thread-status]");
+  const more = region.querySelector('[data-action="loadMoreTeamStreamThread"]');
+  const scroller = _teamStreamScrollOwner(region);
+  const fresh = region.dataset.postId !== post.id;
+  const top = _teamStreamThreadViewportTop(scroller);
+  const active = document.activeElement;
+  const activeCompose = compose.contains(active) && active.getBoundingClientRect().bottom > top;
+  const anchor = !fresh && scroller?.scrollTop > 0 && (activeCompose ? active :
+    Array.from(list.children).find((row) => row.getBoundingClientRect().bottom > top));
+  const anchorTop = anchor && anchor.getBoundingClientRect().top;
+  if (fresh) {
+    region.dataset.postId = post.id;
+    _teamStreamWireThread(state, region, thread, post);
+  }
+  const options = _teamStreamThreadPlays(post);
+  _teamStreamRenderCompose(thread, compose, options, fresh);
   more.hidden = !thread.nextCursor;
   more.disabled = thread.loadingOlder;
   const count = _teamStreamThreadRows(thread, list, options);
@@ -434,10 +516,18 @@ function _teamStreamRenderThread(state, region, post) {
 }
 
 async function openTeamStreamThread(postId, trigger) {
-  const opened = await openTeamStreamPost(postId, trigger);
-  const current = _teamStream?.detailId === postId && _teamStreamBoardVisible() && _teamStreamIsCurrent(_teamStream);
+  const alreadyOpen = _teamStream?.detailId === postId && _teamStream.threads.get(postId)?.ready &&
+    _teamStreamBoardVisible() && _teamStreamIsCurrent(_teamStream);
+  if (!alreadyOpen && !(await openTeamStreamPost(postId, trigger))) return false;
+  const { state, thread, region } = _teamStreamOpenThread();
+  if (thread?.postId !== postId) return false;
+  const kind = trigger?.dataset.compose;
+  if (kind && _teamStreamCanCompose(thread, kind)) {
+    _teamStreamStartCompose(state, thread, region, { kind });
+    return true;
+  }
   const title = document.getElementById("teamStreamThreadTitle");
-  if (!opened || !current || !title?.getClientRects().length) return false;
+  if (!title?.getClientRects().length) return false;
   _teamStreamThreadScroll(title);
   title.focus({ preventScroll: true });
   return true;
@@ -480,9 +570,9 @@ async function loadMoreTeamStreamThread() {
 
 function selectTeamStreamQuestionMention(playId) {
   const { state, thread, region } = _teamStreamOpenThread();
-  if (!thread?.canAsk) return;
-  const text = region.querySelector("[data-team-stream-question-text]");
-  const play = _teamStreamThreadPlays(state.posts.get(thread.postId)).get(playId);
+  if (!thread?.canAsk || thread.compose?.kind !== "question") return;
+  const text = region.querySelector("[data-team-stream-message-text]");
+  const play = _teamStreamThreadPlays(_teamStreamPost(state, thread.postId)).get(playId);
   const token = _teamStreamQuestionMention(text);
   if (!token || !play) return;
   const mention = `@${play} `;
@@ -491,8 +581,8 @@ function selectTeamStreamQuestionMention(playId) {
     return;
   }
   text.setRangeText(mention, token.start, token.end, "end");
-  thread.draft.body = text.value;
-  thread.draft.playId = playId;
+  thread.drafts.set("question", text.value);
+  thread.playId = playId;
   _teamStreamSaveThreadDraft(thread);
   const mentions = region.querySelector("[data-team-stream-thread-mentions]");
   mentions.hidden = true;
@@ -501,67 +591,60 @@ function selectTeamStreamQuestionMention(playId) {
   text.focus({ preventScroll: true });
 }
 
-function startTeamStreamAnswer(parentId) {
-  const { state, thread, region } = _teamStreamOpenThread();
-  const parent = thread?.messages.get(parentId);
-  if (!thread?.canReply || parent?.kind !== "question" || parent.moderationStatus !== "approved") return;
-  const input = region.querySelector("[data-team-stream-answer-text]");
-  if (thread.draft.parentId !== parentId) {
-    thread.draft.parentId = parentId;
-    thread.draft.answer = "";
-    input.value = "";
-    _teamStreamSaveThreadDraft(thread);
-  }
+function _teamStreamStartCompose(state, thread, region, target) {
+  thread.compose = target;
   _teamStreamRender(state);
+  const input = region.querySelector("[data-team-stream-message-text]");
   _teamStreamThreadScroll(input);
   input.focus({ preventScroll: true });
 }
 
-function cancelTeamStreamAnswer() {
+function startTeamStreamReply(parentId) {
   const { state, thread, region } = _teamStreamOpenThread();
-  if (!thread) return;
-  const target = region.querySelector(`[data-action="startTeamStreamAnswer"][data-arg="${CSS.escape(thread.draft.parentId)}"]`);
-  thread.draft.parentId = "";
-  thread.draft.answer = "";
-  region.querySelector("[data-team-stream-answer-text]").value = "";
-  _teamStreamSaveThreadDraft(thread);
+  const parent = thread?.messages.get(parentId);
+  if (!thread || !_teamStreamCanReplyTo(thread, parent, Number(parent?.depth || 0))) return;
+  _teamStreamStartCompose(state, thread, region, { kind: _teamStreamReplyKind(parent), parentId });
+}
+
+function cancelTeamStreamMessage() {
+  const { state, thread, region } = _teamStreamOpenThread();
+  if (!thread?.compose) return;
+  const { kind, parentId } = thread.compose;
+  const target = parentId
+    ? region.querySelector(`[data-action="startTeamStreamReply"][data-arg="${CSS.escape(parentId)}"]`)
+    : region.parentElement.querySelector(`[data-action="openTeamStreamThread"][data-compose="${CSS.escape(kind)}"]`);
+  thread.compose = null;
   _teamStreamRender(state);
   if (target) {
     _teamStreamThreadScroll(target);
     target.focus({ preventScroll: true });
+  } else {
+    region.querySelector("h3")?.focus({ preventScroll: true });
   }
 }
 
-function submitTeamStreamQuestion() {
+function submitTeamStreamMessage() {
   const { state, thread, region } = _teamStreamOpenThread();
-  if (!thread?.canAsk) return;
-  const text = region.querySelector("[data-team-stream-question-text]");
-  const play = region.querySelector("[data-team-stream-question-play]");
+  const target = thread?.compose;
+  if (!target || !_teamStreamCanCompose(thread, target.kind)) return;
+  const { kind, parentId } = target;
+  const text = region.querySelector("[data-team-stream-message-text]");
   const body = text.value.trim();
   if (!body) {
     text.focus({ preventScroll: true });
     return;
   }
-  const playId = play.value;
-  thread.draft.body = "";
-  thread.draft.playId = "";
+  const playId = kind === "question" ? region.querySelector("[data-team-stream-question-play]").value : "";
+  thread.drafts.delete(_teamStreamComposeKey(target));
+  if (kind === "question") thread.playId = "";
   text.value = "";
   region.querySelector("[data-team-stream-thread-mentions]").hidden = true;
-  _teamStreamQueueMessage(state, thread, { kind: "question", body, playId });
-}
-
-function submitTeamStreamAnswer() {
-  const { state, thread, region } = _teamStreamOpenThread();
-  if (!thread?.canReply || !thread.draft.parentId) return;
-  const text = region.querySelector("[data-team-stream-answer-text]");
-  const body = text.value.trim();
-  if (!body) {
-    text.focus({ preventScroll: true });
-    return;
+  const id = _teamStreamQueueMessage(state, thread, { kind, body, playId, parentId });
+  const row = region.querySelector(`[data-team-stream-message="${CSS.escape(id)}"]`);
+  if (row) {
+    _teamStreamThreadScroll(row);
+    row.focus({ preventScroll: true });
   }
-  thread.draft.answer = "";
-  text.value = "";
-  _teamStreamQueueMessage(state, thread, { kind: "answer", body, parentId: thread.draft.parentId });
 }
 
 function _teamStreamQueueMessage(state, thread, fields) {
@@ -569,10 +652,11 @@ function _teamStreamQueueMessage(state, thread, fields) {
   const id = crypto.randomUUID();
   thread.pending.set(id, {
     ...fields, id, postId: thread.postId, createdAt: Math.floor(Date.now() / 1000),
-    authorName: user.label || user.displayName || user.username, delivery: "queued",
+    authorName: user.label || user.displayName || user.username, isMine: true, delivery: "queued",
   });
   thread.status = "";
   void _teamStreamSendMessage(state, thread, id);
+  return id;
 }
 
 function retryTeamStreamMessage(id) {
@@ -585,25 +669,20 @@ function editTeamStreamMessage(id) {
   const { state, thread, region } = _teamStreamOpenThread();
   const entry = thread?.pending.get(id);
   if (entry?.delivery !== "failed") return;
-  const isQuestion = entry.kind === "question";
-  if (isQuestion ? thread.draft.body.trim() : thread.draft.answer.trim()) {
+  const target = { kind: entry.kind, parentId: entry.parentId };
+  if (!_teamStreamCanCompose(thread, target.kind) ||
+      (target.parentId && thread.messages.get(target.parentId)?.moderationStatus !== "approved")) return;
+  const key = _teamStreamComposeKey(target);
+  if (thread.drafts.get(key)?.trim()) {
     showToast("Finish your current draft before editing this message.", { type: "info" });
     return;
   }
-  const field = region.querySelector(isQuestion ? "[data-team-stream-question-text]" : "[data-team-stream-answer-text]");
-  field.value = entry.body;
-  if (isQuestion) {
-    thread.draft.body = entry.body;
-    thread.draft.playId = entry.playId || "";
-  } else {
-    thread.draft.answer = entry.body;
-    thread.draft.parentId = entry.parentId;
-  }
+  thread.drafts.set(key, entry.body);
+  if (entry.kind === "question") thread.playId = entry.playId || "";
   thread.pending.delete(id);
   _teamStreamSaveThreadDraft(thread);
-  _teamStreamRender(state);
-  _teamStreamThreadScroll(field);
-  field.focus({ preventScroll: true });
+  region.querySelector("[data-team-stream-compose]")._teamStreamComposeKey = "";
+  _teamStreamStartCompose(state, thread, region, target);
 }
 
 async function _teamStreamSendMessage(state, thread, id) {
@@ -617,7 +696,7 @@ async function _teamStreamSendMessage(state, thread, id) {
     return;
   }
   const { kind, postId, body, playId, parentId } = entry;
-  if (kind === "question" ? !thread.canAsk : !thread.canReply) return;
+  if (!_teamStreamCanCompose(thread, kind)) return;
   entry.delivery = "sending";
   entry.deliveryError = "";
   _teamStreamSaveThreadDraft(thread);
@@ -648,11 +727,50 @@ async function _teamStreamSendMessage(state, thread, id) {
 function _teamStreamAcceptMessage(thread, message, version) {
   thread.messages.set(message.id, message);
   thread.writes.set(message.id, version);
+  const parent = thread.messages.get(message.parentId);
+  // If exactly one message is ours, the approved direct reply is from a
+  // different author and the question can show Answered immediately.
+  if (message.moderationStatus === "approved" && parent?.kind === "question" &&
+      Boolean(message.isMine) !== Boolean(parent.isMine) && !parent.hasAnswers) {
+    thread.messages.set(parent.id, { ...parent, hasAnswers: true });
+    thread.writes.set(parent.id, version);
+  }
 }
 
 function _teamStreamSendQueued(state, thread) {
   for (const entry of thread.pending.values()) {
     if (entry.delivery === "queued") void _teamStreamSendMessage(state, thread, entry.id);
+  }
+}
+
+async function acknowledgeTeamStreamQuestion(arg) {
+  const { state, thread } = _teamStreamOpenThread();
+  const [id, replyId] = String(arg || "").split(":");
+  const question = thread?.messages.get(id);
+  if (question?.kind !== "question" || question.moderationStatus !== "approved" || !question.isMine ||
+      !question.hasAnswers || question.understoodAt || thread.confirm.has(id) ||
+      !_teamStreamIsAnswerTo(thread.messages.get(replyId), id)) return;
+  if (navigator.onLine === false) {
+    showToast("Reconnect to confirm you understand.", { type: "info" });
+    return;
+  }
+  const { seasonId } = state;
+  const { postId } = thread;
+  const current = () => _teamStreamIsCurrent(state) && state.seasonId === seasonId && state.threads.get(postId) === thread;
+  thread.confirm.add(id);
+  _teamStreamRender(state);
+  try {
+    const result = await _teamStreamFeedbackWrite(state, seasonId, { action: "acknowledge", postId, id, replyId });
+    if (!current()) return;
+    if (result.message?.id !== id || !result.message.understoodAt) throw new Error("Question acknowledgment was missing.");
+    _teamStreamAcceptMessage(thread, result.message, ++state.version);
+  } catch (error) {
+    if (current()) showToast(error.status ? error.message : "Couldn’t confirm you understand. Try again.", { type: "warning" });
+  } finally {
+    if (current()) {
+      thread.confirm.delete(id);
+      _teamStreamRender(state);
+    }
   }
 }
 
