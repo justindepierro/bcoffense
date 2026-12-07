@@ -1023,6 +1023,152 @@ test("assigns a practice play review from Bulletin Board and shows private check
   }
 });
 
+test("publishes team polls, changes a vote, and reveals aggregate results after close", async ({ page: coach, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(80_000);
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const playerContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
+    viewport: coach.viewportSize(), serviceWorkers: "block" });
+  const player = await playerContext.newPage();
+  const saveVote = Promise.withResolvers();
+  const question = "What should we review first?";
+  const options = ["Red-zone passing", "Goal-line runs", "Third downs"];
+  const closeInput = "2026-12-11T18:30";
+  const closesAt = await coach.evaluate((value) => Date.parse(value) / 1000, closeInput);
+  const voteAttempts = [];
+  const receipts = new Map();
+  let post = null;
+  let closed = false;
+  let ballot = { optionIndex: null, revision: 0 };
+  let loseReply = true;
+
+  async function install(page, role) {
+    const member = SESSION_USER[role];
+    const canPublish = role === "coach";
+    const poll = () => ({ ...post.poll, closed, canVote: !canPublish && !closed,
+      ...(!canPublish ? { myVote: ballot } : {}),
+      ...(closed ? { results: { total: Number(ballot.optionIndex !== null), counts: options.map((_, i) => Number(ballot.optionIndex === i)) } } : {}) });
+    const card = () => post && { ...post, canEdit: canPublish, poll: poll() };
+    await page.clock.setFixedTime(new Date("2026-12-07T22:05:00Z"));
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true, user: { username: role, role, label: `Fixture ${role}`, teamId: "team-e2e", d1UserId: member },
+    } }));
+    await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+      const request = route.request();
+      const params = new URL(request.url()).searchParams;
+      const scope = { ok: true, seasonId: SEASON, canPublish, releaseRevision: "a".repeat(64) };
+      if (request.method() === "POST") {
+        expect(canPublish).toBe(true);
+        const body = request.postDataJSON();
+        expect(body).toMatchObject({ body: "", expectedActor: member, expectedTeamId: "team-e2e", seasonId: SEASON,
+          poll: { question, options, closesAt, resultsVisibility: "after_close" } });
+        post = { id: body.id, body: "", authorName: "Fixture coach", createdAt: 1796681100, revision: 0, plays: [], mentions: [], poll: body.poll };
+        return route.fulfill({ status: 201, json: { ...scope, post: card() } });
+      }
+      if (params.has("catalog")) return route.fulfill({ json: { ...scope, plays: [], practices: [] } });
+      if (params.has("tags")) return route.fulfill({ json: { ...scope, revision: "b".repeat(64), tags: [] } });
+      if (params.has("post")) {
+        expect(params.get("post")).toBe(post.id);
+        return route.fulfill({ json: { ...scope, post: card(), editTags: [] } });
+      }
+      return route.fulfill({ json: { ...scope, posts: [card()].filter(Boolean), nextCursor: null } });
+    });
+    await page.route(/\/api\/team-poll(?:\?|$)/, async (route) => {
+      const request = route.request();
+      expect(request.headers()["x-bc-expected-actor"]).toBe(member);
+      expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
+      const scope = { ok: true, postId: post.id, seasonId: SEASON };
+      if (request.method() === "GET") {
+        expect(new URL(request.url()).searchParams.get("post")).toBe(post.id);
+        return route.fulfill({ json: { ...scope, poll: poll() } });
+      }
+      expect(canPublish).toBe(false);
+      const body = request.postDataJSON();
+      expect(body).toMatchObject({ postId: post.id, seasonId: SEASON, expectedActor: member, expectedTeamId: "team-e2e" });
+      expect(body.operationId).toMatch(/^[\da-f]{8}-[\da-f-]{27}$/i);
+      voteAttempts.push(body);
+      await saveVote.promise;
+      const receipt = receipts.get(body.operationId);
+      if (receipt) return route.fulfill({ json: { ...scope, appliedRevision: receipt, poll: poll() } });
+      expect(closed).toBe(false);
+      expect(body.expectedRevision).toBe(ballot.revision);
+      ballot = { optionIndex: body.optionIndex, revision: ballot.revision + 1 };
+      receipts.set(body.operationId, ballot.revision);
+      if (loseReply) {
+        loseReply = false;
+        return route.fulfill({ status: 503, json: { ok: false, error: "Fixture response lost after saving vote." } });
+      }
+      return route.fulfill({ json: { ...scope, appliedRevision: ballot.revision, poll: poll() } });
+    });
+  }
+
+  const board = (page) => page.locator("#bulletinboard");
+  const postedPoll = (region) => region.locator(`[data-team-stream-post="${post.id}"] [data-team-poll]`);
+  const option = (poll, index) => poll.locator(`[data-team-poll-option="${index}"]`);
+  const totals = (poll) => poll.locator("[data-team-poll-results]");
+  const button = (region, name) => region.getByRole("button", { name, exact: true });
+
+  try {
+    await install(coach, "coach");
+    await install(player, "player");
+    await login(coach, { role: "coach" });
+    await dismissFirstUse(coach);
+    await goToTab(coach, "bulletinboard");
+    await button(board(coach), "New team post").click();
+    const composer = coach.getByRole("dialog", { name: "New team post", exact: true });
+    await composer.getByRole("checkbox", { name: "Add a poll", exact: true }).check();
+    await composer.getByRole("textbox", { name: "Poll question", exact: true }).fill(question);
+    for (const [index, label] of options.entries()) {
+      await composer.getByRole("textbox", { name: new RegExp(`^Option ${index + 1}(?: \\(optional\\))?$`) }).fill(label);
+    }
+    await composer.getByLabel("Poll closes", { exact: true }).fill(closeInput);
+    await composer.getByRole("combobox", { name: "Show results", exact: true }).selectOption("after_close");
+    await button(composer, "Post to Bulletin Board").click();
+    await expect.poll(() => post?.id).toBeTruthy();
+    const staffPoll = postedPoll(board(coach).getByRole("region", { name: "Team posts", exact: true }));
+    await expect(staffPoll).toContainText(question);
+    await expect(totals(staffPoll)).toHaveText("Results appear when voting closes.");
+    await expect(staffPoll.locator("button[data-team-poll-option]")).toHaveCount(0);
+
+    await login(player, { role: "player" });
+    await dismissFirstUse(player);
+    await goToTab(player, "dashboard");
+    const homePoll = postedPoll(player.locator("#teamStreamHome"));
+    await expect(homePoll).toContainText(question);
+    await goToTab(player, "bulletinboard");
+    const playerPoll = postedPoll(board(player).getByRole("region", { name: "Team posts", exact: true }));
+    await option(playerPoll, 0).click();
+    await expect(option(playerPoll, 0)).toHaveAttribute("aria-pressed", "true");
+    expect(ballot.optionIndex).toBeNull();
+    saveVote.resolve();
+    await button(playerPoll, "Retry vote").click();
+    await expect(button(playerPoll, "Retry vote")).toBeHidden();
+    await expect(option(playerPoll, 0)).toHaveAttribute("aria-pressed", "true");
+    expect(voteAttempts[1]).toEqual(voteAttempts[0]);
+    await option(playerPoll, 1).click();
+    await expect.poll(() => ballot).toEqual({ optionIndex: 1, revision: 2 });
+    await expect(option(playerPoll, 0)).toHaveAttribute("aria-pressed", "false");
+    await expect(option(playerPoll, 1)).toHaveAttribute("aria-pressed", "true");
+    await expect(totals(playerPoll)).toHaveText("Results appear when voting closes.");
+
+    closed = true;
+    await player.reload({ waitUntil: "domcontentloaded" });
+    await goToTab(player, "bulletinboard");
+    await expect(playerPoll).toContainText("Poll closed");
+    await expect(totals(playerPoll)).toHaveText("1 vote");
+    await expect(option(playerPoll, 1)).toBeDisabled();
+    await expect(option(playerPoll, 1)).toContainText("100%");
+    await coach.reload({ waitUntil: "domcontentloaded" });
+    await goToTab(coach, "bulletinboard");
+    await expect(totals(staffPoll)).toHaveText("1 vote");
+    expect(voteAttempts).toHaveLength(3);
+    await assertNoHorizontalOverflow(player);
+  } finally {
+    saveVote.resolve();
+    await playerContext.close();
+  }
+});
+
 test("publishes a practice event and opens its calendar and presentation from the player feed", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   test.setTimeout(75_000);

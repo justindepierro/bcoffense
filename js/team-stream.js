@@ -34,6 +34,7 @@ function _teamStreamState() {
     _teamEventRsvpReset();
     _teamPostAcknowledgmentReset();
     _teamPlayReviewReset();
+    _teamPollReset();
     _teamStream = {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
       reactions: new Map(), threads: new Map(),
@@ -285,6 +286,7 @@ function _teamStreamAcceptSeason(state, seasonId) {
     _teamEventRsvpReset();
     _teamPostAcknowledgmentReset();
     _teamPlayReviewReset();
+    _teamPollReset();
     state.posts.clear();
     state.writes.clear();
     state.reactions.clear();
@@ -621,6 +623,7 @@ function _teamStreamCardHtml(post, view) {
     </header>
     ${_teamStreamEventHtml(post, view)}
     ${post.body ? `<div class="team-stream-card-copy">${_teamStreamBodyHtml(post, bodyLimit)}</div>` : ""}
+    ${_teamPollHtml(post, view)}
     ${_teamStreamTutorialsHtml(post)}
     ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
     ${plays.length > limit ? `<p class="team-stream-more-plays">+ ${plays.length - limit} ${plays.length - limit === 1 ? "play" : "plays"}</p>` : ""}
@@ -650,10 +653,12 @@ function _teamStreamRenderCards(state, region, posts, view) {
   for (const post of posts) {
     let card = existing.get(post.id);
     const review = post.playReview;
+    const poll = post.poll;
     const signature = JSON.stringify([post.authorName, post.createdAt, post.editedAt, post.canEdit,
       post.body, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.pending, post.status,
       post.requiresAcknowledgment === true, post.requiresAcknowledgment ? post.revision : null, typeof post.acknowledged === "boolean",
-      review && [review.version, review.dueDate, review.practiceId, review.practiceLabel, review.items, Array.isArray(review.completedPlayIds)]]);
+      review && [review.version, review.dueDate, review.practiceId, review.practiceLabel, review.items, Array.isArray(review.completedPlayIds)],
+      poll && [poll.question, poll.options, poll.closesAt, poll.resultsVisibility]]);
     if (!card || card._teamStreamSignature !== signature) {
       const active = card?.firstElementChild.contains(document.activeElement) ? document.activeElement : null;
       const template = document.createElement("template");
@@ -668,7 +673,8 @@ function _teamStreamRenderCards(state, region, posts, view) {
       if (active) {
         const content = card.firstElementChild;
         const trackedControl = ["data-event-rsvp-choice", "data-event-rsvp-retry", "data-event-rsvp-roster",
-          "data-post-acknowledgment-read", "data-post-acknowledgment-roster", "data-play-review-item", "data-play-review-roster"]
+          "data-post-acknowledgment-read", "data-post-acknowledgment-roster", "data-play-review-item", "data-play-review-roster",
+          "data-team-poll-option", "data-team-poll-retry"]
           .find((name) => active.hasAttribute(name));
         let replacement;
         if (trackedControl) {
@@ -782,6 +788,7 @@ function _teamStreamRender(state) {
     _teamEventRsvpRender(state);
     _teamPostAcknowledgmentRender(state);
     _teamPlayReviewRender(state);
+    _teamPollRender(state);
     _teamStreamPruneTutorialPlayback();
     return;
   }
@@ -823,6 +830,7 @@ function _teamStreamRender(state) {
   _teamEventRsvpRender(state);
   _teamPostAcknowledgmentRender(state);
   _teamPlayReviewRender(state);
+  _teamPollRender(state);
   _teamStreamPruneTutorialPlayback();
 }
 
@@ -1145,6 +1153,7 @@ window.addEventListener("bc-auth-context-changed", () => {
   _teamEventRsvpReset();
   _teamPostAcknowledgmentReset();
   _teamPlayReviewReset();
+  _teamPollReset();
   resetTeamCalendar();
   _teamStreamReturn = null;
   _teamStream = null;

@@ -436,6 +436,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .team-stream-poll-setting {
+    grid-column: 1 / -1;
+  }
+
   .team-stream-composer-footer {
     flex-wrap: wrap;
   }

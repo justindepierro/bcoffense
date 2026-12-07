@@ -125,6 +125,7 @@ const _ELEMENT_FNS = new Set([
   "handleTeamEventRsvp",
   "handleTeamPostAcknowledgment",
   "handleTeamPlayReview",
+  "handleTeamPoll",
   "sharePlayToBulletin",
   "shareCollectionToBulletin",
   "shareSavedPracticeToBulletin",

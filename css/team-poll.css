@@ -1,0 +1,94 @@
+.team-poll {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-xs);
+  padding: var(--space-md);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  overflow-wrap: anywhere;
+}
+
+.team-poll .team-poll-question {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--font-size-base);
+}
+
+.team-poll p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.team-poll-deadline span {
+  margin-inline-end: 0.15em;
+}
+
+.team-poll-results,
+.team-poll-notice {
+  min-width: 0;
+}
+
+.team-poll-choices {
+  display: grid;
+  gap: var(--space-xs);
+  margin: var(--space-xs) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-poll-option,
+.team-poll .team-poll-option.btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  background: linear-gradient(to right, var(--color-primary-light) var(--team-poll-share, 0%), transparent 0), var(--color-surface);
+  color: var(--color-text);
+  text-align: start;
+  white-space: normal;
+}
+
+.team-poll .team-poll-option[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+  font-weight: 700;
+}
+
+.team-poll .team-poll-option[aria-disabled="true"] {
+  cursor: default;
+}
+
+.team-poll-choice-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-poll-choice-result {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.team-poll-notice:empty {
+  position: absolute;
+}
+
+.team-poll-retry.btn {
+  justify-self: start;
+  min-height: 44px;
+}
+
+:dir(rtl) .team-poll-option,
+:dir(rtl) .team-poll .team-poll-option.btn {
+  background: linear-gradient(to left, var(--color-primary-light) var(--team-poll-share, 0%), transparent 0), var(--color-surface);
+}

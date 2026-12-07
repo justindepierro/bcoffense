@@ -4,7 +4,7 @@ import { StreamApiError, StreamConfigError, signedTutorialPlayback } from "../_l
 import { readPlayerEventRsvpCards } from "../_lib/team-event-rsvp.js";
 import {
   TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, canEditTeamStreamPost, canPublishTeamStream,
-  editTeamStreamEvent, editTeamStreamPost, formatTeamStreamPost, isTeamStreamReference, listTeamStreamPosts,
+  editTeamStreamEvent, editTeamStreamPost, formatTeamStreamPost, isTeamStreamReadRole, isTeamStreamReference, listTeamStreamPosts,
   normalizeTeamStreamEventEdit, normalizeTeamStreamPost,
   publishTeamStreamPost, readReleasedTeamStreamCatalog, readTeamStreamPin, readTeamStreamPost, readTeamStreamScope,
   resolveTeamStreamShare, searchTeamStreamCatalog, setTeamStreamPin, teamStreamPostHasReferences, teamStreamPresentation,
@@ -17,19 +17,19 @@ import { teamStreamCalendarResponse } from "../_lib/team-stream-events.js";
 import { publishTeamStreamNotificationEvents } from "../_lib/team-stream-notification-events.js";
 import { teamStreamReviewPresentation } from "../_lib/team-stream-play-review.js";
 import { readPlayerPlayReviewCards } from "../_lib/team-stream-play-review-progress.js";
+import { readTeamStreamPollCards } from "../_lib/team-stream-poll-votes.js";
 import { readPlayerPostAcknowledgments } from "../_lib/team-stream-post-acknowledgments.js";
 import { readTeamStreamTagDirectory, searchTeamStreamTags } from "../_lib/team-stream-tags.js";
 import {
   formatTeamStreamTutorials, isTeamStreamTutorialUid, readReadyTeamStreamTutorials, searchTeamStreamTutorials,
 } from "../_lib/team-stream-tutorials.js";
 
-const READ_ROLES = new Set(["player", "admin", "coach", "assistant", "assistant_coach"]);
 const EMPTY_CATALOG = { plays: new Map(), practices: new Map() };
 
 async function streamSession(context, { checkExpected = false } = {}) {
   const session = await getSessionFromContext(context);
   if (!session) throw new TeamStreamError("Sign in to open Bulletin Board.", 401, "stream_sign_in_required");
-  if (!READ_ROLES.has(session.role)) throw new TeamStreamError("Bulletin Board access is required.", 403, "stream_access_denied");
+  if (!isTeamStreamReadRole(session.role)) throw new TeamStreamError("Bulletin Board access is required.", 403, "stream_access_denied");
   if (!context.env.DB || !session.teamId) throw new TeamStreamError("Team access is unavailable.", 503, "stream_unavailable");
   if (checkExpected) {
     const expectedActor = context.request.headers.get("X-BC-Expected-Actor");
@@ -86,17 +86,18 @@ async function loadCards(context, session, scope, posts, readCatalog, knownCatal
   const { DB: db } = context.env;
   const withReferences = posts.some(teamStreamPostHasReferences);
   const tutorials = posts.flatMap((post) => post.tutorials);
-  const [catalog, feedback, rows, responses, acknowledgments, reviews] = await Promise.all([
+  const [catalog, feedback, rows, responses, acknowledgments, reviews, polls] = await Promise.all([
     withReferences ? readCatalog() : EMPTY_CATALOG,
     readTeamStreamFeedback(db, session, posts.map(({ id }) => id)),
     readReadyTeamStreamTutorials(db, teamId, tutorials),
     readPlayerEventRsvpCards(db, session, posts),
     readPlayerPostAcknowledgments(db, session, posts),
     readPlayerPlayReviewCards(db, session, posts),
+    readTeamStreamPollCards(db, session, posts),
   ]);
   // A text-only page does not need the release bytes or a release-version
   // check, but its posts must still belong to the active season at response.
-  if (!withReferences || knownCatalog || tutorials.length || posts.some(({ playReview }) => playReview)) {
+  if (!withReferences || knownCatalog || tutorials.length || posts.some(({ playReview, poll }) => playReview || poll)) {
     await assertTeamStreamScope(db, teamId, scope, withReferences);
   }
   return posts.map((post) => {
@@ -107,7 +108,8 @@ async function loadCards(context, session, scope, posts, readCatalog, knownCatal
     }
     return { ...card, feedback: feedback.get(post.id),
       ...(responses.has(post.id) ? { rsvp: responses.get(post.id) } : {}),
-      ...(acknowledgments.has(post.id) ? { acknowledged: acknowledgments.get(post.id) } : {}) };
+      ...(acknowledgments.has(post.id) ? { acknowledged: acknowledgments.get(post.id) } : {}),
+      ...(polls.has(post.id) ? { poll: polls.get(post.id) } : {}) };
   });
 }
 

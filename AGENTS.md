@@ -287,17 +287,18 @@ The startup shell uses `defer` and loads in this exact order from index.html. Ex
 115. js/team-event-rsvp.js
 116. js/team-post-acknowledgment.js
 117. js/team-play-review.js
-118. js/team-stream.js
-119. js/team-stream-tutorial-picker.js
-120. js/team-stream-feedback.js
-121. js/team-stream-composer.js
-122. js/app-shell.js
-123. js/app-session.js
-124. js/app-navigation.js
-125. js/app-module-init.js
-126. js/app-bootstrap.js
-127. js/app-init.js
-128. js/app.js
+118. js/team-poll.js
+119. js/team-stream.js
+120. js/team-stream-tutorial-picker.js
+121. js/team-stream-feedback.js
+122. js/team-stream-composer.js
+123. js/app-shell.js
+124. js/app-session.js
+125. js/app-navigation.js
+126. js/app-module-init.js
+127. js/app-bootstrap.js
+128. js/app-init.js
+129. js/app.js
 ```
 
 All files share the **global scope** — there are no modules, imports, or bundling. Any function or variable declared at the top level of any file is accessible from any other file, but only after that file's script has executed. If you create a new JS file, you must add it to both `index.html` (in the correct position) and the `LOCAL_ASSETS` array in `sw.js`.
@@ -574,6 +575,7 @@ const _ELEMENT_FNS = new Set([
   "handleTeamEventRsvp",
   "handleTeamPostAcknowledgment",
   "handleTeamPlayReview",
+  "handleTeamPoll",
   "sharePlayToBulletin",
   "shareCollectionToBulletin",
   "shareSavedPracticeToBulletin",

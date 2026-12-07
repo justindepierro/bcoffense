@@ -5,6 +5,7 @@ import { normalizeTeamStreamEvent, teamStreamEventLifecycle } from "./team-strea
 import {
   PLAY_REVIEW_ONLY_BODY, formatTeamStreamPlayReview, normalizeTeamStreamPlayReview, playReviewRequest, resolveTeamStreamPlayReview,
 } from "./team-stream-play-review.js";
+import { normalizeTeamStreamPoll, pollClosesInPast, pollIsLocked, pollRequest } from "./team-stream-poll.js";
 import { normalizeTeamStreamTags, teamStreamTagsChanged, validateTeamStreamTags } from "./team-stream-tags.js";
 import {
   TEAM_STREAM_TUTORIAL_FENCE, TUTORIAL_ONLY_BODY, assertTeamStreamTutorialFence, formatTeamStreamTutorials,
@@ -21,6 +22,7 @@ const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/u;
 const PAGE_SIZE = 20;
 const MAX_ATTACHMENTS = 8;
 const MAX_MENTIONS = 12;
+const READ_ROLES = new Set(["player", "admin", "coach", "assistant", "assistant_coach"]);
 export const TEAM_STREAM_PUBLISHER_FENCE = `(? IS NULL OR EXISTS (
   SELECT 1 FROM users u LEFT JOIN staff_access staff ON staff.user_id = u.id AND staff.team_id = u.team_id
   WHERE u.id = ? AND u.team_id = ? AND u.role = ? AND u.status = 'active'
@@ -73,6 +75,10 @@ export function teamStreamTagsMatch(storedTags, requested) {
 export function canPublishTeamStream(session) {
   return ["admin", "coach", "assistant", "assistant_coach"].includes(session?.role) &&
     (!isManagedCoachSession(session) || hasCoachPermission(session, "feature:publish_team"));
+}
+
+export function isTeamStreamReadRole(role) {
+  return READ_ROLES.has(role);
 }
 
 export function teamStreamPublisherFenceBinds(session) {
@@ -155,6 +161,7 @@ function normalizePostEvent(input) {
 }
 
 export function normalizeTeamStreamEventEdit(input) {
+  if (input.poll !== undefined) throw pollIsLocked();
   const identity = { ...normalizePostIdentity(input), ...normalizePostEditIdentity(input) };
   const releaseRevision = normalizePostReleaseRevision(input.releaseRevision);
   if (input.action === "event-cancel") {
@@ -167,6 +174,7 @@ export function normalizeTeamStreamEventEdit(input) {
 }
 
 export function normalizeTeamStreamPost(input, { edit = false } = {}) {
+  if (edit && input.poll !== undefined) throw pollIsLocked();
   const identity = normalizePostIdentity(input);
   if (input.notifyTeam !== undefined && typeof input.notifyTeam !== "boolean") {
     throw new TeamStreamError("Choose whether to notify the team.");
@@ -179,19 +187,20 @@ export function normalizeTeamStreamPost(input, { edit = false } = {}) {
   const event = edit && input.event === undefined ? undefined : normalizePostEvent(input.event);
   const tutorials = edit && input.tutorials === undefined ? undefined : normalizeTeamStreamTutorials(input.tutorials, isTeamStreamReference);
   const playReview = normalizeTeamStreamPlayReview(input.playReview, isTeamStreamReference);
+  const poll = normalizeTeamStreamPoll(input.poll);
   const practiceId = event?.details.practiceId;
-  let body = input.body === undefined && (event || edit || tutorials?.length || playReview) ? "" : input.body;
+  let body = input.body === undefined && (event || edit || tutorials?.length || playReview || poll) ? "" : input.body;
   if (typeof body !== "string" || body.length > 2000 || /[\u0000\uD800-\uDFFF]/u.test(body)) {
     throw new TeamStreamError("Enter up to 2,000 valid characters.");
   }
-  if ((event || tutorials?.length || playReview) && !body.trim()) body = "";
+  if ((event || tutorials?.length || playReview || poll) && !body.trim()) body = "";
   const requestedPlays = input.playIds ?? [];
   if (!Array.isArray(requestedPlays) || requestedPlays.length > MAX_ATTACHMENTS || !requestedPlays.every(isTeamStreamReference)) {
     throw new TeamStreamError("Attach up to eight released plays.");
   }
   const playIds = [...new Set(requestedPlays)];
-  if (!edit && !body.trim() && !playIds.length && !event && !tutorials.length && !playReview) {
-    throw new TeamStreamError("Enter a post, attach a released play or tutorial, or add an event or play review.");
+  if (!edit && !body.trim() && !playIds.length && !event && !tutorials.length && !playReview && !poll) {
+    throw new TeamStreamError("Enter a post, attach a released play or tutorial, or add an event, play review, or poll.");
   }
 
   const requestedMentions = input.mentions ?? [];
@@ -211,7 +220,7 @@ export function normalizeTeamStreamPost(input, { edit = false } = {}) {
 
   const hasReferences = Boolean(playIds.length || mentions.length || practiceId || tutorials?.length || playReview?.practiceId);
   const releaseRevision = normalizePostReleaseRevision(input.releaseRevision);
-  const post = { ...identity, releaseRevision, body, playIds, mentions, event, tutorials, playReview, hasReferences, requiresAcknowledgment,
+  const post = { ...identity, releaseRevision, body, playIds, mentions, event, tutorials, playReview, poll, hasReferences, requiresAcknowledgment,
     notifyTeam: Boolean(input.notifyTeam), ...normalizeTeamStreamTags(input, body, mentions, { allowMissingRevision: edit }) };
   if (!edit) return post;
   return { ...post, ...normalizePostEditIdentity(input) };
@@ -321,7 +330,9 @@ function validateReferences(input, catalog) {
 function decodePost(row) {
   const event = row.event_json ? JSON.parse(row.event_json) : null;
   const playReview = row.play_review_json ? JSON.parse(row.play_review_json) : null;
-  return { ...row, body: event?.headlineOnly || row.tutorial_only || playReview?.reviewOnly ? "" : row.body, event, playReview,
+  const poll = row.poll_json ? JSON.parse(row.poll_json) : null;
+  return { ...row, body: event?.headlineOnly || row.tutorial_only || playReview?.reviewOnly || poll?.pollOnly ? "" : row.body,
+    event, playReview, poll,
     requiresAcknowledgment: Boolean(row.requires_acknowledgment),
     playIds: JSON.parse(row.play_ids_json), mentions: JSON.parse(row.mentions_json), tutorials: JSON.parse(row.tutorials_json || "[]") };
 }
@@ -330,15 +341,18 @@ function sameEvent(first, second) {
   return JSON.stringify(first?.details ?? null) === JSON.stringify(second?.details ?? null);
 }
 
-function postBodyStorage({ body, event, tutorials, playIds, playReview }) {
+function postBodyStorage({ body, event, tutorials, playIds, playReview, poll }) {
   // The original table requires a body when a post has no attached plays.
   // The API keeps that storage placeholder separate from the author's text.
   const headlineOnly = Boolean(event && !body.trim());
   const tutorialOnly = Boolean(!event && tutorials.length && !body.trim());
   const reviewOnly = Boolean(playReview?.practiceId && !event && !tutorials.length && !playIds.length && !body.trim());
+  const pollOnly = Boolean(poll && !headlineOnly && !tutorialOnly && !reviewOnly && !playIds.length && !body.trim());
   const reviewJson = playReview ? JSON.stringify({ ...playReview, ...(reviewOnly ? { reviewOnly: true } : {}) }) : null;
-  return { storedBody: headlineOnly ? event.details.title : tutorialOnly ? TUTORIAL_ONLY_BODY : reviewOnly ? PLAY_REVIEW_ONLY_BODY : body, reviewJson,
-    eventJson: event ? JSON.stringify({ ...event, headlineOnly }) : null, tutorialOnly };
+  const pollJson = poll ? JSON.stringify({ ...pollRequest(poll), ...(pollOnly ? { pollOnly: true } : {}) }) : null;
+  const storedBody = headlineOnly ? event.details.title : tutorialOnly ? TUTORIAL_ONLY_BODY
+    : reviewOnly ? PLAY_REVIEW_ONLY_BODY : pollOnly ? poll.question : body;
+  return { storedBody, reviewJson, pollJson, eventJson: event ? JSON.stringify({ ...event, headlineOnly }) : null, tutorialOnly };
 }
 
 function canonicalPostContent({ body, playIds, mentions, tags, event, tutorials }) {
@@ -350,7 +364,8 @@ function canonicalPostContent({ body, playIds, mentions, tags, event, tutorials 
 function publishPostDigest(post, notifyTeam) {
   return sha256Hex(JSON.stringify([canonicalPostContent(post), notifyTeam,
     ...(post.requiresAcknowledgment ? ["require-acknowledgment"] : []),
-    ...(post.playReview ? [["play-review", playReviewRequest(post.playReview)]] : [])]));
+    ...(post.playReview ? [["play-review", playReviewRequest(post.playReview)]] : []),
+    ...(post.poll ? [["poll", pollRequest(post.poll)]] : [])]));
 }
 
 export async function readTeamStreamPost(db, teamId, seasonId, id) {
@@ -420,6 +435,7 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
         post.mentions_json === mentions && sameEvent(post.event, input.event) && teamStreamTutorialsMatch(post.tutorials, input.tutorials) &&
         Boolean(post.notify_team) === input.notifyTeam && post.requiresAcknowledgment === requiresAcknowledgment &&
         JSON.stringify(playReviewRequest(post.playReview)) === JSON.stringify(playReviewRequest(input.playReview)) &&
+        JSON.stringify(pollRequest(post.poll)) === JSON.stringify(pollRequest(input.poll)) &&
         teamStreamTagsMatch(post.tags_json, input.tags)) {
       return { post, catalog: null };
     }
@@ -436,7 +452,7 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
     validateReferences(input, catalog);
   }
   const playReview = resolveTeamStreamPlayReview(input.playReview, input.playIds, null, catalog, 0);
-  const { storedBody, eventJson, tutorialOnly, reviewJson } = postBodyStorage({ ...input, playReview });
+  const { storedBody, eventJson, tutorialOnly, reviewJson, pollJson } = postBodyStorage({ ...input, playReview });
   const [selection, tutorials] = await Promise.all([
     validateTeamStreamTags(env, teamId, scope, input), validateTeamStreamTutorials(env.DB, teamId, input.tutorials, catalog),
   ]);
@@ -448,20 +464,21 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
   const seasonId = scope.seasonId;
   const result = await env.DB.prepare(`INSERT INTO team_stream_posts
     (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, notify_team,
-      tags_json, tag_recipients_json, event_json, tutorials_json, tutorial_only, requires_acknowledgment, play_review_json)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      tags_json, tag_recipients_json, event_json, tutorials_json, tutorial_only, requires_acknowledgment, play_review_json, poll_json)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE ? IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
       AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
       AND ${TEAM_STREAM_PUBLISHER_FENCE}
       AND ${TEAM_STREAM_TAG_FENCE}
       AND ${TEAM_STREAM_TUTORIAL_FENCE}
+      AND COALESCE(? > unixepoch(), 1)
     ON CONFLICT(team_id, id) DO NOTHING
     RETURNING *`)
     .bind(teamId, seasonId, input.id, authorKey, authorName, storedBody, plays, mentions, now, Number(input.notifyTeam),
       JSON.stringify(selection.tags), JSON.stringify(selection.recipients.map(({ id }) => id)), eventJson,
-      JSON.stringify(tutorials), Number(tutorialOnly), Number(requiresAcknowledgment), reviewJson, seasonId, teamId,
+      JSON.stringify(tutorials), Number(tutorialOnly), Number(requiresAcknowledgment), reviewJson, pollJson, seasonId, teamId,
       Number(input.hasReferences), scope.releaseRevision, teamId, ...teamStreamPublisherFenceBinds(session),
-      ...teamStreamTagFenceBinds(teamId, selection), ...teamStreamTutorialFenceBinds(teamId, tutorials)).first();
+      ...teamStreamTagFenceBinds(teamId, selection), ...teamStreamTutorialFenceBinds(teamId, tutorials), input.poll?.closesAt ?? null).first();
   if (result) return { post: decodePost(result), catalog };
 
   await assertTeamStreamScope(env.DB, teamId, scope, input.hasReferences);
@@ -470,6 +487,10 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input) 
   const reserved = await env.DB.prepare("SELECT 1 FROM team_stream_posts WHERE team_id = ? AND id = ?")
     .bind(teamId, input.id).first();
   if (reserved) return verifyReplay(null);
+  if (input.poll) {
+    const { now } = await env.DB.prepare("SELECT unixepoch() AS now").bind().first();
+    if (input.poll.closesAt <= now) throw pollClosesInPast();
+  }
   await assertTeamStreamTagFence(env.DB, teamId, selection);
   await assertTeamStreamTutorialFence(env.DB, teamId, tutorials);
   throw new TeamStreamError("Your team publishing access changed.", 403, "stream_publish_denied");
@@ -571,8 +592,8 @@ export async function editTeamStreamPost(env, session, scope, input) {
   }
   input.tutorials = requestedTutorials ?? original.tutorials;
   const reviewRequest = requestedReview === undefined ? original.playReview : requestedReview;
-  if (!input.body.trim() && (input.tutorials.length || reviewRequest)) input.body = "";
-  if (!input.body.trim() && !input.playIds.length && !input.event && !input.tutorials.length && !reviewRequest) {
+  if (!input.body.trim() && (input.tutorials.length || reviewRequest || original.poll)) input.body = "";
+  if (!input.body.trim() && !input.playIds.length && !input.event && !input.tutorials.length && !reviewRequest && !original.poll) {
     throw new TeamStreamError("Enter a post or attach a released play or tutorial.");
   }
   const inputContent = canonicalPostContent(input);
@@ -612,18 +633,18 @@ export async function editTeamStreamPost(env, session, scope, input) {
 
   // The post, retry receipt and optional correction marker change together.
   // Keep the publish-time audience snapshot on previously queued alerts.
-  const { storedBody, eventJson, tutorialOnly, reviewJson } = postBodyStorage({ ...input, playReview });
+  const { storedBody, eventJson, tutorialOnly, reviewJson, pollJson } = postBodyStorage({ ...input, playReview, poll: original.poll });
   const changed = await db.prepare(`UPDATE team_stream_posts
     SET body = ?, play_ids_json = ?, mentions_json = ?, tags_json = ?, event_json = ?, tutorials_json = ?, tutorial_only = ?, edited_at = ?,
         revision = revision + 1, edit_operation_id = ?, edit_digest = ?, edit_notify_team = ?, publish_digest = ?, requires_acknowledgment = ?,
-        play_review_json = ?
+        play_review_json = ?, poll_json = ?
     WHERE ${POST_EDIT_FENCE}
       AND ${TEAM_STREAM_TAG_FENCE}
       AND ${TEAM_STREAM_TUTORIAL_FENCE}
     RETURNING *`)
     .bind(storedBody, JSON.stringify(input.playIds), JSON.stringify(input.mentions), JSON.stringify(tags), eventJson,
       JSON.stringify(tutorials), Number(tutorialOnly), Math.floor(Date.now() / 1000),
-      input.editId, inputDigest, Number(notifyTeam), publishDigest, Number(requiresAcknowledgment), reviewJson,
+      input.editId, inputDigest, Number(notifyTeam), publishDigest, Number(requiresAcknowledgment), reviewJson, pollJson,
       ...postEditFenceBinds(session, scope, input, original, validateRelease),
       ...teamStreamTagFenceBinds(teamId, selection), ...teamStreamTutorialFenceBinds(teamId, newTutorials)).first();
   if (changed) return { post: decodePost(changed), catalog, appliedRevision: changed.revision };

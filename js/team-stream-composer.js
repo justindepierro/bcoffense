@@ -91,6 +91,7 @@ function _streamComposerElements() {
     tutorials: document.getElementById("teamStreamComposerTutorials"),
     event: document.getElementById("teamStreamComposerEvent"),
     playReview: document.getElementById("teamStreamComposerPlayReview"),
+    poll: document.getElementById("teamStreamComposerPoll"),
     eventAlert: document.getElementById("teamStreamEventAlert"),
     eventCancel: document.getElementById("teamStreamComposerCancelEvent"),
     search: document.getElementById("teamStreamComposerPlaySearch"),
@@ -160,6 +161,12 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
     };
     fields.elements.practiceSearch.value = "";
   }
+  if (!view.edit) {
+    const fields = els.poll.querySelector("fieldset");
+    view.pollForm = { fields, inputs: fields.elements, choices: Array.from(fields.querySelectorAll("[data-stream-poll-choice]")),
+      toggle: els.poll.querySelector("[data-team-stream-add-poll]"), status: fields.querySelector("[data-stream-poll-status]"),
+    };
+  }
   _streamComposer.view = view;
   els.overlay.hidden = false;
   els.overlay.removeAttribute("inert");
@@ -224,6 +231,7 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   text.value = "";
   search.value = "";
   view.els.event.hidden = true;
+  view.els.poll.hidden = true;
   if (view.eventForm) {
     const { fields, inputs, status: eventStatus } = view.eventForm;
     fields.hidden = true;
@@ -250,6 +258,7 @@ function _streamComposerWire(view) {
   const options = { signal: view.listeners.signal };
   if (view.eventForm) _streamComposerWireEvent(view, options);
   if (view.reviewForm) _streamComposerWirePlayReview(view, options);
+  if (view.pollForm) _streamComposerWirePoll(view, options);
   if (view.edit?.eventOnly) {
     view.els.eventCancel.addEventListener("click", () => void _streamComposerConfirmEventCancel(view), options);
   }
@@ -296,6 +305,45 @@ function _streamComposerWire(view) {
 function _streamComposerCanEdit(view) {
   return view && _streamComposerIsOpen(view) && view.key && !view.share && !view.record.pending && !view.waiting &&
     !view.requests.edit && !view.edit?.conflict && !view.edit?.seasonChanged && !view.edit?.canceled && !view.confirmingCancel;
+}
+
+function _streamComposerWirePoll(view, options) {
+  const { fields, inputs, choices, toggle } = view.pollForm;
+  toggle.addEventListener("change", () => {
+    if (!_streamComposerCanEdit(view)) return;
+    const poll = toggle.checked ? { question: "", options: ["", "", "", ""], closes: "", resultsVisibility: "after_close" } : null;
+    if (_streamComposerSave(view, { ...view.record.draft, poll }) && poll) inputs.question.focus({ preventScroll: true });
+  }, options);
+  const update = () => {
+    if (!_streamComposerCanEdit(view) || !view.record.draft.poll) return;
+    _streamComposerSave(view, { ...view.record.draft, poll: { question: inputs.question.value,
+      options: choices.map((choice) => choice.value), closes: inputs.closes.value, resultsVisibility: inputs.resultsVisibility.value,
+    } });
+  };
+  fields.addEventListener("input", (event) => {
+    if (event.target === inputs.question || choices.includes(event.target)) update();
+  }, options);
+  fields.addEventListener("change", (event) => {
+    if (event.target === inputs.closes || event.target === inputs.resultsVisibility) update();
+  }, options);
+}
+
+function _streamComposerReadPoll(poll) {
+  if (!poll) return {};
+  const question = poll.question.trim();
+  if (!question) return { error: "Enter a poll question." };
+  if (!poll.options[0]?.trim() || !poll.options[1]?.trim()) return { error: "Enter at least two poll options." };
+  const options = poll.options.map((option) => option.trim()).filter(Boolean);
+  const keys = options.map((option) => option.normalize("NFKC").toLowerCase().replace(/\s+/gu, " "));
+  if (new Set(keys).size !== options.length) {
+    return { error: "Enter a different answer for each option." };
+  }
+  const local = new Date(poll.closes);
+  const time = local.getTime();
+  if (!Number.isFinite(time) || time <= Date.now()) return { error: "Choose a future closing time for the poll." };
+  const localValue = new Date(time - local.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  if (localValue !== poll.closes) return { error: "Choose a valid local closing time for the poll." };
+  return { payload: { question, options, closesAt: Math.floor(time / 1000), resultsVisibility: poll.resultsVisibility } };
 }
 
 function _streamComposerWirePlayReview(view, options) {
@@ -738,6 +786,7 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
     edit.hasEvent = Boolean(post.event);
     edit.hasTutorials = Boolean(post.tutorials?.length);
     edit.hasPlayReview = Boolean(post.playReview);
+    edit.hasPoll = Boolean(post.poll);
     edit.canceled = edit.eventOnly && post.event.status === "canceled";
     const draft = edit.eventOnly ? { ..._streamComposerBlank().draft, event: {
       ...post.event, dateOnly: !post.event.startTime,
@@ -1054,7 +1103,9 @@ function _streamComposerRenderControls(view) {
   const blockedEdit = edit && (edit.conflict || edit.seasonChanged || editLoading || (edit.canceled && !pending) || view.confirmingCancel);
   const { payload: validEvent, error: eventError } = _streamComposerReadEvent(draft.event);
   const review = _streamComposerReadPlayReview(draft);
-  const hasContent = draft.body.trim() || draft.plays.length || draft.tutorials?.length || edit?.hasEvent || validEvent || review.payload;
+  const poll = _streamComposerReadPoll(draft.poll);
+  const hasContent = draft.body.trim() || draft.plays.length || draft.tutorials?.length || edit?.hasEvent || edit?.hasPoll ||
+    validEvent || review.payload || poll.payload;
   const editedContent = edit?.eventOnly ? JSON.stringify(validEvent) : edit ? _streamComposerEditContent(draft) : "";
   const textLabel = draft.event || edit?.hasEvent ? "Event instructions (optional)" : "Message";
   if (text.labels[0].textContent !== textLabel) text.labels[0].textContent = textLabel;
@@ -1071,7 +1122,7 @@ function _streamComposerRenderControls(view) {
   publish.hidden = Boolean(edit?.eventOnly && edit.canceled && !pending);
   publish.disabled = !view.key || Boolean(view.share) || view.waiting || Boolean(blockedEdit) || (!pending &&
     (!hasContent || Boolean(draft.event && !validEvent) || _streamComposerTagsNeedReview(draft) ||
-      Boolean(review.error) || Boolean(edit && edit.baseline === editedContent)));
+      Boolean(review.error) || Boolean(poll.error) || Boolean(edit && edit.baseline === editedContent)));
   eventCancel.hidden = !edit?.eventOnly || !edit.hasEvent || edit.canceled;
   eventCancel.disabled = !eventCancel.hidden && !_streamComposerCanEdit(view);
   eventAlert.hidden = eventCancel.hidden;
@@ -1085,6 +1136,29 @@ function _streamComposerRenderControls(view) {
   else overlay.removeAttribute("aria-busy");
   _streamComposerRenderEvent(view);
   _streamComposerRenderPlayReview(view);
+  _streamComposerRenderPoll(view, poll);
+}
+
+function _streamComposerRenderPoll(view, validation) {
+  const section = view.els.poll;
+  const form = view.pollForm;
+  section.hidden = !form || Boolean(view.share);
+  if (section.hidden) return;
+  const { fields, inputs, choices, toggle, status } = form;
+  const { poll } = view.record.draft;
+  toggle.disabled = !_streamComposerCanEdit(view);
+  toggle.checked = Boolean(poll);
+  fields.disabled = toggle.disabled;
+  fields.hidden = !poll;
+  if (!poll) return;
+  for (const name of ["question", "closes", "resultsVisibility"]) {
+    if (inputs[name].value !== poll[name]) inputs[name].value = poll[name];
+  }
+  choices.forEach((input, index) => {
+    if (input.value !== poll.options[index]) input.value = poll.options[index];
+  });
+  const message = validation.error || "";
+  if (status.textContent !== message) status.textContent = message;
 }
 
 function _streamComposerReviewPractices(view) {
@@ -1450,19 +1524,24 @@ function publishTeamStreamPost() {
   const { draft } = view.record;
   const { payload: event } = _streamComposerReadEvent(draft.event);
   const { payload: playReview, error: reviewError } = _streamComposerReadPlayReview(draft);
-  if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !event && !playReview) || (draft.event && !event) ||
+  const { payload: poll, error: pollError } = _streamComposerReadPoll(draft.poll);
+  if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !event && !playReview && !poll) || (draft.event && !event) ||
       draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
-      reviewError || _streamComposerTagsNeedReview(draft)) return false;
+      reviewError || pollError || _streamComposerTagsNeedReview(draft)) {
+    if (pollError) _streamComposerRenderControls(view);
+    return false;
+  }
   const id = crypto.randomUUID();
   const payload = {
     id, expectedActor: view.owner.actor, expectedTeamId: view.owner.teamId,
-    seasonId: view.seasonId, releaseRevision: view.revision, body: draft.body,
+    seasonId: view.seasonId, releaseRevision: view.revision, body: poll && !draft.body.trim() ? "" : draft.body,
     playIds: draft.plays.map((play) => play.id),
     mentions: draft.mentions.map(({ kind, id, start, end }) => ({ kind, id, start, end })),
     notifyTeam: draft.notifyTeam === true, ..._teamStreamTagPayload(draft.tags || []),
     ...(draft.requiresAcknowledgment === true ? { requiresAcknowledgment: true } : {}),
     ...(event ? { event } : {}),
     ...(playReview ? { playReview } : {}),
+    ...(poll ? { poll } : {}),
     ...(draft.tutorials?.length ? { tutorials: _teamStreamTutorialRefs(draft.tutorials) } : {}),
   };
   const intent = { id, payload, plays: draft.plays, mentions: draft.mentions, tutorials: draft.tutorials, createdAt: Math.floor(Date.now() / 1000) };
@@ -1533,7 +1612,7 @@ function _streamComposerSaveEdit(view, requestedAction = "") {
     }
   } else {
     const { payload: playReview, error: reviewError } = _streamComposerReadPlayReview(draft);
-    if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !view.edit.hasEvent && !playReview) ||
+    if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !view.edit.hasEvent && !view.edit.hasPoll && !playReview) ||
         draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
         reviewError || view.edit.baseline === _streamComposerEditContent(draft) || _streamComposerTagsNeedReview(draft)) return false;
     const tags = _teamStreamTagPayload(draft.tags || []);
