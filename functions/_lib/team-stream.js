@@ -26,12 +26,12 @@ export async function readTeamStreamScope(db, teamId) {
     (SELECT season_id FROM team_seasons WHERE team_id = teams.id AND archived_at IS NULL) AS seasonId,
     (SELECT player_release_revision FROM team_player_release_current WHERE team_id = teams.id) AS releaseRevision
     FROM teams WHERE id = ?`).bind(teamId).first();
-  if (!scope) throw new TeamStreamError("Team Stream is unavailable for this account.", 503, "stream_unavailable");
+  if (!scope) throw new TeamStreamError("Bulletin Board is unavailable for this account.", 503, "stream_unavailable");
   return scope;
 }
 
 function seasonAdvanced() {
-  return new TeamStreamError("The active season changed. Reopen Team Stream and try again.", 409, "stream_season_changed");
+  return new TeamStreamError("The active season changed. Reopen Bulletin Board and try again.", 409, "stream_season_changed");
 }
 
 function releaseAdvanced() {
@@ -53,7 +53,7 @@ export function normalizeTeamStreamPost(input) {
     throw new TeamStreamError("A valid post ID is required.");
   }
   if (input.seasonId !== null && !isTeamStreamReference(input.seasonId)) {
-    throw new TeamStreamError("A valid Team Stream season is required.");
+    throw new TeamStreamError("A valid Bulletin Board season is required.");
   }
 
   const body = input.body;
@@ -274,5 +274,5 @@ export function teamStreamPresentation(post, catalog, playId, practiceId) {
   const playable = references.map((id) => catalog.plays.get(id)).filter(Boolean);
   const startIndex = playId ? playable.findIndex(({ id }) => id === playId) : 0;
   if (!playable.length || startIndex < 0) return null;
-  return { title: playId ? playable[startIndex].label : "Team Stream plays", plays: playable.map(({ play }) => play), startIndex };
+  return { title: playId ? playable[startIndex].label : "Bulletin Board plays", plays: playable.map(({ play }) => play), startIndex };
 }

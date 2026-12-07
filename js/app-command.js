@@ -62,6 +62,7 @@ function _buildCommandBaseItems() {
     ["gameplan", "Game Plan", "Plan openers, must-haves, answers, and weekly calls"],
     ["callsheet", "Call Sheet", "Organize calls by situation and game-day category"],
     ["dashboard", "Dashboard", "Review game week status, notes, and scouting links"],
+    ["bulletinboard", "Bulletin Board", "Read team posts and review shared plays"],
     ["tendencies", "Opponent Scout", "Chart opponents and review defensive tendencies"],
     ["identity", "Identity", "Review offensive identity and team direction"],
     ["offensebuilder", "Offense Builder", "Rate concepts and build offensive packages"],

@@ -338,6 +338,9 @@ body[data-auth-role="player"] .player-study-state strong {
     letter-spacing: .01em;
     transition: color var(--transition-fast), background var(--transition-fast);
   }
+  .mobile-primary-nav [data-mobile-tab="bulletinboard"] > span:last-child {
+    line-height: 1;
+  }
   .mobile-primary-nav button[hidden] { display: none; }
   .mobile-primary-nav button > span:first-child { display: grid; place-items: center; width: 28px; height: 25px; font-size: 18px; line-height: 1; }
   .mobile-primary-nav button::before { content: ""; position: absolute; top: 1px; width: 22px; height: 3px; border-radius: 999px; background: var(--color-primary); opacity: 0; transform: scaleX(.35); transition: opacity var(--transition-fast), transform var(--transition-fast); }

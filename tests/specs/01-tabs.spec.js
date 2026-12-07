@@ -15,6 +15,7 @@ const TABS = [
   { arg: "installation", label: "Installation" },
   { arg: "offensebuilder", label: "Offense Builder" },
   { arg: "dashboard", label: "Dashboard" },
+  { arg: "bulletinboard", label: "Bulletin Board" },
 ];
 
 test.describe("Tab navigation (#10)", () => {
@@ -53,7 +54,7 @@ test.describe("Tab navigation (#10)", () => {
     const menu = page.locator(usePhone ? "#mobilePrimaryMoreOverlay" : useRail
       ? "#ipadRailMore" : ".tabs-utilities-menu");
     const tabs = [
-      "dashboard", "playbook", "script", "callsheet", "tendencies", "signals",
+      "dashboard", "bulletinboard", "playbook", "script", "callsheet", "tendencies", "signals",
       "gameplan", "wristband", "installation", "identity", "offensebuilder", "quiz",
     ];
 
@@ -86,6 +87,7 @@ test.describe("Tab navigation (#10)", () => {
       await more.click();
       await expect(menu.locator('[data-arg="quiz"]')).toHaveAttribute("aria-current", "page");
       await expect(menu.locator('[data-arg="dashboard"]')).toHaveCount(0);
+      await expect(menu.locator('[data-arg="bulletinboard"]')).toHaveCount(0);
       await expect(menu.getByRole("button", { name: "Close more tools" })).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(menu).toBeHidden();
@@ -95,5 +97,54 @@ test.describe("Tab navigation (#10)", () => {
       await expect(menu.locator("button.active")).toHaveCount(1);
       await expect(menu.locator('[data-arg="quiz"]')).toHaveAttribute("aria-current", "page");
     }
+  });
+});
+
+test.describe("Bulletin Board navigation", () => {
+  test.use({ serviceWorkers: "block" });
+
+  for (const role of ["player", "coach"]) {
+    test(`${role} keeps direct, touch-sized phone routes with Bulletin Board`, async ({ page }, testInfo) => {
+      test.skip(!process.env.BCOFFENSE_E2E_LOCAL || !["phone-narrow", "webkit-iphone"].includes(testInfo.project.name));
+      await login(page, { role });
+      await dismissFirstUse(page);
+      const nav = page.locator("#mobilePrimaryNav");
+      const visibleActions = await nav.locator("button:visible").evaluateAll((buttons) => buttons.map((button) => ({
+        route: button.dataset.arg || "more",
+        width: button.getBoundingClientRect().width,
+        height: button.getBoundingClientRect().height,
+        scrollWidth: button.scrollWidth,
+        clientWidth: button.clientWidth,
+      })));
+      expect(visibleActions.map((item) => item.route)).toEqual(role === "player"
+        ? ["dashboard", "bulletinboard", "playbook", "signals", "script", "quiz"]
+        : ["dashboard", "bulletinboard", "playbook", "script", "callsheet", "more"]);
+      for (const { width, height, scrollWidth, clientWidth } of visibleActions) {
+        expect(width).toBeGreaterThanOrEqual(44);
+        expect(height).toBeGreaterThanOrEqual(44);
+        expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1);
+      }
+      const board = nav.getByRole("button", { name: "Bulletin Board", exact: true });
+      await board.click();
+      await expect(board).toHaveAttribute("aria-current", "page");
+      await expect(page.getByRole("tabpanel", { name: "Bulletin Board" })).toBeVisible();
+      await expect(page.locator("body")).toHaveAttribute("data-scroll-owner", "document");
+    });
+  }
+
+  test("restores Bulletin Board after reload for a study-first coach", async ({ page }, testInfo) => {
+    test.skip(!process.env.BCOFFENSE_E2E_LOCAL || testInfo.project.name !== "chromium-desktop");
+    await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: {
+      username: "coach", role: "coach", label: "Managed coach", d1UserId: "managed-coach",
+      teamId: "team-e2e", managedCoach: true, permissions: ["tab:dashboard", "tab:playbook", "feature:questions"],
+    } } }));
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    await page.goto("/?tab=bulletinboard");
+    await expect(page.getByRole("tabpanel", { name: "Bulletin Board" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Bulletin Board" })).toHaveAttribute("aria-selected", "true");
+    await page.goto("/");
+    await expect(page.getByRole("tabpanel", { name: "Bulletin Board" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Bulletin Board" })).toHaveAttribute("aria-selected", "true");
   });
 });

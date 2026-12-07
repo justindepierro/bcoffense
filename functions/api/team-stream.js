@@ -12,15 +12,15 @@ const EMPTY_CATALOG = { plays: new Map(), practices: new Map() };
 
 async function streamSession(context, { checkExpected = false } = {}) {
   const session = await getSessionFromContext(context);
-  if (!session) throw new TeamStreamError("Sign in to open Team Stream.", 401, "stream_sign_in_required");
-  if (!READ_ROLES.has(session.role)) throw new TeamStreamError("Team Stream access is required.", 403, "stream_access_denied");
+  if (!session) throw new TeamStreamError("Sign in to open Bulletin Board.", 401, "stream_sign_in_required");
+  if (!READ_ROLES.has(session.role)) throw new TeamStreamError("Bulletin Board access is required.", 403, "stream_access_denied");
   if (!context.env.DB || !session.teamId) throw new TeamStreamError("Team access is unavailable.", 503, "stream_unavailable");
   if (checkExpected) {
     const expectedActor = context.request.headers.get("X-BC-Expected-Actor");
     const expectedTeam = context.request.headers.get("X-BC-Expected-Team");
     if ((expectedActor !== null || expectedTeam !== null) &&
         (expectedActor !== (session.d1UserId || session.username) || expectedTeam !== session.teamId)) {
-      throw new TeamStreamError("Your team or account changed. Reopen Team Stream and try again.", 409, "stream_account_changed");
+      throw new TeamStreamError("Your team or account changed. Reopen Bulletin Board and try again.", 409, "stream_account_changed");
     }
   }
   return session;
@@ -31,18 +31,18 @@ function streamError(error) {
     return authJson({ ok: false, code: error.code, error: error.message }, { status: error.status });
   }
   console.error("[team stream] request failed", error);
-  return authJson({ ok: false, code: "stream_unavailable", error: "Team Stream is temporarily unavailable. Try again." }, { status: 503 });
+  return authJson({ ok: false, code: "stream_unavailable", error: "Bulletin Board is temporarily unavailable. Try again." }, { status: 503 });
 }
 
 function streamPostUnavailable() {
-  return authJson({ ok: false, code: "stream_post_unavailable", error: "This Team Stream post or its link is unavailable." }, { status: 404 });
+  return authJson({ ok: false, code: "stream_post_unavailable", error: "This Bulletin Board post or its link is unavailable." }, { status: 404 });
 }
 
 function parseCursor(value) {
   if (value === null) return null;
   const parts = value.split(":");
   if (parts.length !== 2 || !/^\d{1,12}$/.test(parts[0]) || !TEAM_STREAM_POST_ID.test(parts[1])) {
-    throw new TeamStreamError("Invalid Team Stream page.", 400);
+    throw new TeamStreamError("Invalid Bulletin Board page.", 400);
   }
   return { createdAt: Number(parts[0]), id: parts[1].toLowerCase() };
 }
@@ -111,7 +111,7 @@ export async function onRequestPost(context) {
     const { teamId } = session;
     const body = await readBoundedJsonObject(context.request, { maxBytes: 24 * 1024 });
     if (body.expectedActor !== (session.d1UserId || session.username) || body.expectedTeamId !== teamId) {
-      throw new TeamStreamError("Your team or account changed. Reopen Team Stream and try again.", 409, "stream_account_changed");
+      throw new TeamStreamError("Your team or account changed. Reopen Bulletin Board and try again.", 409, "stream_account_changed");
     }
     const input = normalizeTeamStreamPost(body);
     const scope = await readTeamStreamScope(context.env.DB, teamId);

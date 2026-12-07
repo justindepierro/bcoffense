@@ -152,6 +152,7 @@ function getWorkspaceSurfaceTabLabel(tabName = "") {
     identity: "Offensive Identity",
     offensebuilder: "Offense Builder",
     dashboard: "Dashboard",
+    bulletinboard: "Bulletin Board",
     quiz: "Quiz",
   };
   return labels[tabName] || "workspace";
@@ -242,7 +243,9 @@ function ensureMobileStartupSurface() {
   const isLocalStaffPreview = Boolean(
     currentUser && !isPlayer && isLocalWorkspacePreviewHost(),
   );
-  const shouldShowEmptyApp = isPlayer || isMobileStartupShell() || isLocalStaffPreview;
+  const storedTab = getRestorableStoredTab();
+  const boardStartup = Boolean(currentUser && (getRequestedBulletinBoardTab() || storedTab === "bulletinboard"));
+  const shouldShowEmptyApp = isPlayer || isMobileStartupShell() || isLocalStaffPreview || boardStartup;
   if (!shouldShowEmptyApp || (!isPlayer && plays.length > 0)) return;
 
   const mainApp = document.getElementById("mainApp");
@@ -258,9 +261,9 @@ function ensureMobileStartupSurface() {
   // that tab now so the preview shell cannot overwrite it with Dashboard
   // before restoreStoredPlaybookSession gets a chance to apply it.
   const localPreviewTab = isLocalStaffPreview
-    ? getRestorableStoredTab() || "dashboard"
+    ? storedTab || "dashboard"
     : "";
-  const targetTab = currentUser.role === "player"
+  const targetTab = boardStartup ? "bulletinboard" : currentUser.role === "player"
     ? defaultTab
     : localPreviewTab || "playbook";
   const canUseTarget =
@@ -274,6 +277,11 @@ function ensureMobileStartupSurface() {
   ) {
     showTab(targetTab);
   }
+}
+
+function getRequestedBulletinBoardTab() {
+  const search = window.location?.search;
+  return search && new URLSearchParams(search).get("tab") === "bulletinboard" ? "bulletinboard" : "";
 }
 
 function getRestorableStoredTab() {
@@ -299,12 +307,15 @@ function refreshHydratedStartupSurfaces(tabName = "") {
   if (activeTab === "dashboard" && typeof requestRenderDashboard === "function") {
     requestRenderDashboard();
   }
+  if (activeTab === "bulletinboard" && typeof initBulletinBoard === "function") {
+    initBulletinBoard();
+  }
   if (activeTab === "gameplan" && typeof requestRenderGamePlan === "function") {
     requestRenderGamePlan();
   }
 }
 
-function applyPendingRestoredStartupTab(tabName = pendingRestoredStartupTab) {
+function applyPendingRestoredStartupTab(tabName = pendingRestoredStartupTab || getRequestedBulletinBoardTab()) {
   if (!tabName) return false;
   if (
     tabName === "installation" ||
@@ -369,7 +380,7 @@ async function restoreStoredPlaybookSession(storedPlaybook, hydrationContext) {
   initAllModules();
   _syncSortUI();
 
-  const lastTab = getRestorableStoredTab();
+  const lastTab = getRequestedBulletinBoardTab() || getRestorableStoredTab();
   if (lastTab) {
     if (!applyPendingRestoredStartupTab(lastTab)) {
       queueRestoredStartupTab(lastTab);
@@ -444,6 +455,7 @@ function initTeamIdentityUi(runOptionalInit) {
  * (#298)
  */
 async function maybeShowFirstUseWalkthrough() {
+  if (currentActiveTab === "bulletinboard") return;
   if (storageManager.get(STORAGE_KEYS.FIRST_USE_DISMISSED, false)) return;
   if (Array.isArray(plays) && plays.length > 0) return;
   if (_bootstrapIsConfirmedEmptySeason()) return;

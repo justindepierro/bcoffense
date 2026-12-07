@@ -119,7 +119,7 @@ function message(overrides = {}) {
   };
 }
 
-test("Team Stream preserves scoped coach posts, exact released links, and safe retries", async (t) => {
+test("Bulletin Board preserves scoped coach posts, exact released links, and safe retries", async (t) => {
   const { call, sqlite, release, beforeInsert } = await fixture(t);
   const emptyCatalog = await call("coach-a", "?catalog=1");
   assert.equal(emptyCatalog.status, 200);
@@ -179,7 +179,7 @@ test("Team Stream preserves scoped coach posts, exact released links, and safe r
   }
   const playLink = (id) => `${detail}&presentation=1&play=${encodeURIComponent(id)}`;
   const groupLink = `${detail}&presentation=1`;
-  assert.deepEqual((await call("player-a", groupLink)).body, { ok: true, title: "Team Stream plays", plays: [verts, buck], startIndex: 0 });
+  assert.deepEqual((await call("player-a", groupLink)).body, { ok: true, title: "Bulletin Board plays", plays: [verts, buck], startIndex: 0 });
   const playView = await call("player-a", playLink(buck.mediaId));
   assert.deepEqual(playView.body, { ok: true, title: "Gun Buck Sweep", plays: [verts, buck], startIndex: 1 });
   assert.equal((await call("player-a", playLink(screen.mediaId))).status, 404, "released but unlinked plays cannot be opened through another post");
@@ -193,7 +193,7 @@ test("Team Stream preserves scoped coach posts, exact released links, and safe r
   assert.equal(replay.body.post.id, post.id, "same post replay survives a later release change");
   assert.deepEqual(replay.body.post.plays.map(({ available }) => available), [false, true]);
   assert.equal(replay.body.post.mentions[1].available, false);
-  assert.deepEqual((await call("player-a", groupLink)).body, { ok: true, title: "Team Stream plays", plays: [buck], startIndex: 0 });
+  assert.deepEqual((await call("player-a", groupLink)).body, { ok: true, title: "Bulletin Board plays", plays: [buck], startIndex: 0 });
   assert.equal((await call("player-a", playLink(verts.mediaId))).status, 404);
   assert.equal((await call("coach-a", "", { ...post, id: crypto.randomUUID() })).body.code, "stream_release_changed");
 
@@ -220,7 +220,7 @@ test("Team Stream preserves scoped coach posts, exact released links, and safe r
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM notifications").get().count, 0, "first slice has no alert fan-out");
 });
 
-test("Team Stream pagination keeps its order on tied timestamps", async (t) => {
+test("Bulletin Board pagination keeps its order on tied timestamps", async (t) => {
   const { call, sqlite } = await fixture(t);
   const add = sqlite.prepare(`INSERT INTO team_stream_posts
     (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at)

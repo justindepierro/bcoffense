@@ -1,5 +1,5 @@
 (function () {
-  const AUTH_CORE_PLAYER_TABS = { player: ["dashboard", "playbook", "signals", "script"] };
+  const AUTH_CORE_PLAYER_TABS = { player: ["dashboard", "bulletinboard", "playbook", "signals", "script"] };
   const AUTH_ROLE_TABS = {
     admin: [
       "playbook",
@@ -14,6 +14,7 @@
       "offensebuilder",
       "quiz",
       "dashboard",
+      "bulletinboard",
     ],
     coach: [
       "playbook",
@@ -28,6 +29,7 @@
       "offensebuilder",
       "quiz",
       "dashboard",
+      "bulletinboard",
     ],
     player: [...AUTH_CORE_PLAYER_TABS.player, "quiz"],
   };
@@ -47,6 +49,7 @@
   // are projected out by role gating.
   const PLAYER_STUDY_TAB_IDS = [
     "tab-dashboard",
+    "tab-bulletinboard",
     "tab-playbook",
     "tab-signals",
     "tab-script",
@@ -635,6 +638,8 @@
   function canAccessTab(tabName) {
     if (!currentAuthUser) return false;
     if (isManagedCoachUser()) {
+      // All signed-in team members can read the Board. Publishing has its own grant.
+      if (tabName === "bulletinboard") return true;
       return STUDY_PORTAL_TABS.includes(tabName) &&
         hasManagedCoachPermission(`tab:${tabName}`);
     }
@@ -663,6 +668,7 @@
     document.body?.classList.toggle("coach-study-portal", isManagedCoachUser());
     const dashboardTab = document.getElementById("tab-dashboard");
     const playbookTab = document.getElementById("tab-playbook");
+    const bulletinTab = document.getElementById("tab-bulletinboard");
     const tabStrip = playbookTab?.parentElement;
     const utilitiesWrap = document.querySelector(".tabs-utilities");
     const utilitiesMenu = utilitiesWrap?.querySelector(".tabs-utilities-menu");
@@ -672,7 +678,8 @@
         dashboardTab.setAttribute("role", "tab");
         dashboardTab.setAttribute("aria-controls", "dashboard");
         dashboardTab.dataset.shortLabel = "Home";
-        tabStrip.insertBefore(dashboardTab, playbookTab);
+        const firstStudyTab = bulletinTab || playbookTab;
+        if (dashboardTab.nextElementSibling !== firstStudyTab) tabStrip.insertBefore(dashboardTab, firstStudyTab);
       } else {
         dashboardTab.classList.remove("tab");
         dashboardTab.setAttribute("role", "menuitem");
@@ -684,7 +691,7 @@
     if (utilitiesWrap) utilitiesWrap.hidden = isStudyPortal;
 
     // Auth projection runs asynchronously as player surfaces render. Keep the
-    // five study destinations together at the front of the real tab list so a
+    // study destinations together at the front of the real tab list so a
     // Home/dashboard render can never leave the player with a partial or
     // detached navigation strip. This deliberately applies only to players:
     // managed coaches retain their permission-scoped study tabs.
@@ -736,7 +743,7 @@
 
   // `showTab()` owns panel activation while this module owns role-projected
   // navigation. Keeping that boundary explicit makes the player shelf stable
-  // through Home, Playbook, Signals, Practice, and Quiz transitions.
+  // through the study destinations.
   document.addEventListener("bc:tabchange", () => {
     if (currentAuthUser?.role === "player" || isManagedCoachUser()) {
       syncPlayerPortalChrome();
@@ -1512,11 +1519,13 @@
       // A mobile browser may have suspended Swipe View and lost its secure
       // cookie. Reopen the same authorized packet only after the fresh
       // workspace check and successful sign-in have completed.
-      if (typeof restorePlayPresentationResume === "function") {
+      const opensRequestedBoard = typeof getRequestedBulletinBoardTab === "function" && getRequestedBulletinBoardTab();
+      if (!opensRequestedBoard && typeof restorePlayPresentationResume === "function") {
         restorePlayPresentationResume();
       }
       requestAnimationFrame(() => {
-        document.querySelector(".tab[aria-selected='true'], .tab.active, .tabs .tab")?.focus({ preventScroll: true });
+        if (typeof focusActiveAppNavigation === "function") focusActiveAppNavigation();
+        else document.querySelector(".tab[aria-selected='true'], .tab.active, .tabs .tab")?.focus({ preventScroll: true });
       });
       if (currentAuthUser.role !== "player") {
         showToast(`Logged in as ${currentAuthUser.label}`, { type: "success" });

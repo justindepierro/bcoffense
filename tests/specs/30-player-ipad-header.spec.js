@@ -329,7 +329,7 @@ test.describe("Player iPad Safari header hierarchy", () => {
     }
   });
 
-  test("keeps one usable study shelf through Home, Playbook, Signals, Practice, and Quiz", async ({ page }, testInfo) => {
+  test("keeps one usable study shelf through Home, Bulletin Board, Playbook, Signals, Practice, and Quiz", async ({ page }, testInfo) => {
     test.skip(
       !["ipad-portrait", "ipad-landscape"].includes(testInfo.project.name),
       "This regression requires the touch-enabled WebKit iPad projects.",
@@ -344,6 +344,7 @@ test.describe("Player iPad Safari header hierarchy", () => {
 
     const destinations = [
       { tab: "dashboard", id: "tab-dashboard" },
+      { tab: "bulletinboard", id: "tab-bulletinboard" },
       { tab: "playbook", id: "tab-playbook" },
       { tab: "signals", id: "tab-signals" },
       { tab: "script", id: "tab-script" },
@@ -422,7 +423,7 @@ test.describe("Player iPad Safari header hierarchy", () => {
       expect((shelf.strip?.top || 0) - (shelf.header?.bottom || 0), "the shelf stays attached below the header").toBeLessThanOrEqual(1);
       expect(shelf.strip?.borderTopWidth).toBe("1px");
       expect(shelf.strip?.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-      expect(shelf.scrollWidth, "all five destinations fit without a hidden horizontal route").toBeLessThanOrEqual(
+      expect(shelf.scrollWidth, "all six destinations fit without a hidden horizontal route").toBeLessThanOrEqual(
         shelf.clientWidth + 1,
       );
       expect(shelf.visibleTabs.map((tab) => tab.id)).toEqual(destinations.map((item) => item.id));

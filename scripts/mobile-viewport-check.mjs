@@ -739,12 +739,12 @@ async function probeScrollOwners(page) {
 
 // Walk the major tabs available to the role and probe scroll ownership on each.
 async function probeTabsScrollOwnership(page) {
-  const TABS = ["playbook", "signals", "script", "wristband", "callsheet", "tendencies", "gameplan", "dashboard"];
+  const TABS = ["playbook", "signals", "script", "wristband", "callsheet", "tendencies", "gameplan", "dashboard", "bulletinboard"];
   const out = [];
   for (const tab of TABS) {
     const switched = await page.evaluate((t) => {
-      const btn = document.querySelector(`[data-action="showTab"][data-arg="${t}"]`);
-      if (!btn || btn.hidden || btn.offsetParent === null) return false;
+      const buttons = document.querySelectorAll(`[data-action="showTab"][data-arg="${t}"]`);
+      if (![...buttons].some((button) => !button.hidden && button.getClientRects().length > 0)) return false;
       if (typeof window.showTab !== "function") return false;
       try {
         window.showTab(t);
@@ -915,9 +915,9 @@ async function probeRoleRestrictions(page) {
   return page.evaluate(() => {
     const role = document.body && document.body.dataset.authRole ? document.body.dataset.authRole : "";
     const ROLE_TABS = {
-      admin: ["playbook", "signals", "script", "wristband", "tendencies", "gameplan", "callsheet", "installation", "identity", "offensebuilder", "dashboard"],
-      coach: ["playbook", "signals", "script", "wristband", "tendencies", "gameplan", "callsheet", "installation", "identity", "offensebuilder", "dashboard"],
-      player: ["dashboard", "playbook", "signals", "script"],
+      admin: ["playbook", "signals", "script", "wristband", "tendencies", "gameplan", "callsheet", "installation", "identity", "offensebuilder", "dashboard", "bulletinboard"],
+      coach: ["playbook", "signals", "script", "wristband", "tendencies", "gameplan", "callsheet", "installation", "identity", "offensebuilder", "dashboard", "bulletinboard"],
+      player: ["dashboard", "bulletinboard", "playbook", "signals", "script"],
     };
     // Controls each role must never see.
     const FORBIDDEN = {
@@ -944,8 +944,8 @@ async function probeRoleRestrictions(page) {
       : [];
 
     const missingTabs = (ROLE_TABS[role] || []).filter((t) => {
-      const btn = document.querySelector(`[data-action="showTab"][data-arg="${t}"]`);
-      return !btn || !notRoleHidden(btn);
+      const buttons = document.querySelectorAll(`[data-action="showTab"][data-arg="${t}"]`);
+      return ![...buttons].some(notRoleHidden);
     });
 
     return { supported: true, role, leaked, missingTabs, ok: leaked.length === 0 && missingTabs.length === 0 };
@@ -955,9 +955,9 @@ async function probeRoleRestrictions(page) {
 async function probeTapDispatch(page) {
   const role = await page.evaluate(() => document.body?.dataset.authRole || "");
   const tabsByRole = {
-    admin: ["playbook", "signals", "script", "wristband", "callsheet"],
-    coach: ["playbook", "signals", "script", "wristband", "callsheet"],
-    player: ["dashboard", "playbook", "signals", "script"],
+    admin: ["playbook", "signals", "script", "wristband", "callsheet", "bulletinboard"],
+    coach: ["playbook", "signals", "script", "wristband", "callsheet", "bulletinboard"],
+    player: ["dashboard", "bulletinboard", "playbook", "signals", "script"],
   };
   const taps = [];
 
@@ -970,26 +970,17 @@ async function probeTapDispatch(page) {
     if (visible) {
       await locator.click({ timeout: 4000 });
     } else {
-      // Staff tablet landscape replaces the regular tab bar with the iPad
-      // rail. Destinations such as Signals live behind the rail's More menu,
-      // so exercise that user-visible route instead of treating the hidden
-      // desktop tab as a navigation failure.
-      const rail = page.locator("#ipadRail").filter({ visible: true }).first();
-      const railVisible = await rail.isVisible().catch(() => false);
-      const moreDestination = page
-        .locator(`#ipadRailMore [data-action="ipadRailGo"][data-arg="${tab}"]`)
-        .first();
-      const hasMoreDestination = (await moreDestination.count()) > 0;
-
-      if (!railVisible || !hasMoreDestination) {
-        taps.push({ target: `tab:${tab}`, ok: false, reason: "not visible" });
-        continue;
-      }
-
-      const moreButton = rail.locator('[data-action="toggleIpadRailMore"]').first();
+      // The phone dock and landscape iPad rail each move secondary coach
+      // destinations into their own More menu.
+      const phoneMore = page.locator("#mobilePrimaryNav [data-mobile-more]");
+      const usesPhoneMore = await phoneMore.isVisible().catch(() => false);
+      const moreButton = usesPhoneMore ? phoneMore : page.locator('#ipadRail [data-action="toggleIpadRailMore"]');
+      const moreDestination = page.locator(usesPhoneMore
+        ? `#mobilePrimaryMoreOverlay ${selector}`
+        : `#ipadRailMore [data-action="ipadRailGo"][data-arg="${tab}"]`).first();
       const moreVisible = await moreButton.isVisible().catch(() => false);
       if (!moreVisible) {
-        taps.push({ target: `tab:${tab}`, ok: false, reason: "rail more unavailable" });
+        taps.push({ target: `tab:${tab}`, ok: false, reason: "not visible" });
         continue;
       }
 
@@ -999,13 +990,13 @@ async function probeTapDispatch(page) {
         .then(() => true)
         .catch(() => false);
       if (!destinationVisible) {
-        taps.push({ target: `tab:${tab}`, ok: false, reason: "rail more destination hidden" });
+        taps.push({ target: `tab:${tab}`, ok: false, reason: "More destination hidden" });
         await page.keyboard.press("Escape").catch(() => { });
         continue;
       }
 
       await moreDestination.click({ timeout: 4000 });
-      route = "ipad-rail-more";
+      route = usesPhoneMore ? "phone-more" : "ipad-rail-more";
     }
 
     const switched = await page.waitForFunction(

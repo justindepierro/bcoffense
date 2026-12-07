@@ -163,8 +163,13 @@ assert.match(
 );
 assert.match(
   indexHtml,
-  /data-mobile-tab="dashboard"[\s\S]*?data-mobile-tab="playbook"[\s\S]*?data-mobile-player-signals="true"[\s\S]*?data-mobile-tab="script"[\s\S]*?data-mobile-player-quiz="true"/,
-  "the phone player nav matches the portal study order: Home, Plays, Signals, Practice, Quiz",
+  /data-mobile-tab="dashboard"[\s\S]*?data-mobile-tab="bulletinboard"[\s\S]*?data-mobile-tab="playbook"[\s\S]*?data-mobile-player-signals="true"[\s\S]*?data-mobile-tab="script"[\s\S]*?data-mobile-player-quiz="true"/,
+  "the phone player nav matches the study shelf order including direct Bulletin Board access",
+);
+assert.match(
+  indexHtml,
+  /data-rail-tab="bulletinboard" aria-label="Bulletin Board"/,
+  "staff can open Bulletin Board directly from the landscape iPad rail",
 );
 assert.match(
   appShell,

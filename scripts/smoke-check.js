@@ -2370,7 +2370,7 @@ function checkPlayerPortalContracts() {
   const presentationCss = read("css/play-presentation.css");
 
   if (
-    !/player:\s*\["dashboard",\s*"playbook",\s*"signals",\s*"script"\]/.test(auth) ||
+    !/player:\s*\["dashboard",\s*"bulletinboard",\s*"playbook",\s*"signals",\s*"script"\]/.test(auth) ||
     !/player:\s*"dashboard"/.test(auth) ||
     !/function syncPlayerPortalChrome\(\)/.test(auth) ||
     !/function canEditUser\(\)/.test(auth) ||
@@ -3118,6 +3118,7 @@ function checkPrimaryNavContract() {
 
   // The core tools must remain primary role="tab" buttons.
   for (const id of [
+    "tab-bulletinboard",
     "tab-playbook",
     "tab-tendencies",
     "tab-signals",
@@ -4172,7 +4173,7 @@ function checkStartupTabRestoreContracts() {
   });
 
   if (
-    !/restoreStoredPlaybookSession[\s\S]*?const lastTab = getRestorableStoredTab\(\)/.test(
+    !/restoreStoredPlaybookSession[\s\S]*?const lastTab = getRequestedBulletinBoardTab\(\) \|\| getRestorableStoredTab\(\)/.test(
       bootstrap,
     ) ||
     !/restoreStoredPlaybookSession[\s\S]*?queueRestoredStartupTab\(lastTab\)/.test(

@@ -10,6 +10,7 @@ const TAB_INDEX_MAP = {
   identity: 8,
   offensebuilder: 9,
   dashboard: 10,
+  bulletinboard: 11,
 };
 
 // Timer for debounced last-tab persistence per opponent (#28)
@@ -48,6 +49,9 @@ function showTab(tabName) {
   if (typeof canAccessTab === "function" && !canAccessTab(tabName)) {
     tabName = typeof getDefaultAuthTab === "function" ? getDefaultAuthTab() : "playbook";
     if (typeof canAccessTab === "function" && !canAccessTab(tabName)) return;
+  }
+  if (tabName === "bulletinboard" && document.getElementById("mainApp")?.classList.contains("hidden") && typeof setWorkspaceSurface === "function") {
+    setWorkspaceSurface("app");
   }
 
   // Phone Bulk Actions is a body-level blocking layer so Game Plan can keep
@@ -211,6 +215,8 @@ function showTab(tabName) {
     } else {
       setTimeout(requestRenderDashboard, 0);
     }
+  } else if (tabName === "bulletinboard") {
+    if (typeof initBulletinBoard === "function") initBulletinBoard();
   } else if (tabName === "quiz") {
     if (typeof renderQuizPage === "function") renderQuizPage();
   }
@@ -229,6 +235,7 @@ function showTab(tabName) {
     identity: "Identity",
     offensebuilder: "Offense Builder",
     dashboard: "Dashboard",
+    bulletinboard: "Bulletin Board",
     quiz: "Quiz",
   };
   document.title = `${TAB_TITLES[tabName] || tabName} — Practice Script & Playbook`;

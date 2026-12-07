@@ -111,7 +111,7 @@ assert.match(
 );
 assert.match(
   appBootstrapSource,
-  /const isLocalStaffPreview = Boolean\([\s\S]*?currentUser && !isPlayer && isLocalWorkspacePreviewHost\(\)[\s\S]*?const shouldShowEmptyApp = isPlayer \|\| isMobileStartupShell\(\) \|\| isLocalStaffPreview[\s\S]*?const localPreviewTab = isLocalStaffPreview[\s\S]*?getRestorableStoredTab\(\) \|\| "dashboard"/,
+  /const isLocalStaffPreview = Boolean\([\s\S]*?currentUser && !isPlayer && isLocalWorkspacePreviewHost\(\)[\s\S]*?const storedTab = getRestorableStoredTab\(\)[\s\S]*?const shouldShowEmptyApp = isPlayer \|\| isMobileStartupShell\(\) \|\| isLocalStaffPreview \|\| boardStartup[\s\S]*?const localPreviewTab = isLocalStaffPreview[\s\S]*?storedTab \|\| "dashboard"/,
   "an authenticated localhost staff preview opens an empty workspace on Dashboard while preserving a saved tab during local reload hydration",
 );
 assert.match(

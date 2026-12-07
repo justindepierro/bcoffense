@@ -1492,7 +1492,7 @@ function getPlayPresentationHeaderTitle(item) {
 // is this?"  The period remains useful context, but it is never a substitute
 // for the actual published script name.
 function getPlayPresentationSourceLabel(item) {
-  if (playPresentationState.source === "team-stream") return playPresentationState.sourceLabel || "Team Stream";
+  if (playPresentationState.source === "team-stream") return playPresentationState.sourceLabel || "Bulletin Board";
   if (playPresentationState.source !== "script") return "Playbook";
   const scriptName = String(document.getElementById("scriptName")?.value || "").trim();
   const period = String(item?.context || "").trim();
@@ -1820,7 +1820,7 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
   playPresentationState.items = ordered.items;
   playPresentationState.index = ordered.startIndex;
   playPresentationState.source = isTeamStream ? "team-stream" : source === "script" ? "script" : "playbook";
-  playPresentationState.sourceLabel = isTeamStream ? String(options.sourceLabel || "Team Stream") : "";
+  playPresentationState.sourceLabel = isTeamStream ? String(options.sourceLabel || "Bulletin Board") : "";
   playPresentationState.mode = ensurePlayPresentationModeAllowed(
     playPresentationState.mode,
   );
@@ -1942,15 +1942,14 @@ function closePlayPresentation(opts = {}) {
   if (typeof closeLayer === "function") {
     closeLayer("play-presentation", { returnFocus: false });
   }
+  const fullscreenExit = document.fullscreenElement === overlay && document.exitFullscreen
+    ? document.exitFullscreen().catch(() => {}) : null;
   setPlayPresentationOverlayOpen(overlay, false);
   document.body.classList.remove("play-presentation-open");
   if (typeof queueMobileShellMeasuredSync === "function") {
     queueMobileShellMeasuredSync();
   }
 
-  if (document.fullscreenElement === overlay && document.exitFullscreen) {
-    document.exitFullscreen().catch(() => { });
-  }
   const returnContext = playPresentationState.returnContext;
   playPresentationState.returnContext = null;
   const shouldReturnPlayerToPractice = !opts.preserveDestination &&
@@ -1968,7 +1967,7 @@ function closePlayPresentation(opts = {}) {
   }
   playPresentationState.returnFocus = null;
   document.dispatchEvent(new CustomEvent("play-presentation-closed", {
-    detail: { source: playPresentationState.source },
+    detail: { source: playPresentationState.source, preserveDestination: opts.preserveDestination === true, fullscreenExit },
   }));
 }
 
@@ -3513,7 +3512,7 @@ function renderPlayPresentationSetup() {
   if (!body) return;
   const opts = playPresentationOptions;
   const isTeamStream = playPresentationState.source === "team-stream";
-  const sourceLabel = isTeamStream ? "Team Stream" : playPresentationState.source === "script" ? "Practice Script" : "Playbook";
+  const sourceLabel = isTeamStream ? "Bulletin Board" : playPresentationState.source === "script" ? "Practice Script" : "Playbook";
 
   const startOptions = playPresentationState.items
     .map(

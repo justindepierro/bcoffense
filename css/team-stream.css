@@ -1,7 +1,6 @@
-/* Team Stream previews on Player Home and the full scrollable feed. */
+/* Bulletin Board posts and the compact Player Home preview. */
 .team-stream-home[hidden],
-.team-stream-overlay[hidden],
-.team-stream-overlay [hidden],
+.team-stream-board [hidden],
 .team-stream-home [hidden] {
   display: none;
 }
@@ -30,41 +29,33 @@
   margin: 0;
 }
 
-.custom-modal-overlay.team-stream-overlay {
-  align-items: center;
-  overflow: hidden;
+.team-stream-board-inner {
+  display: grid;
+  gap: var(--space-md);
+  width: min(100%, 760px);
+  min-width: 0;
+  margin-inline: auto;
 }
 
-.team-stream-overlay .team-stream-panel {
-  width: min(100%, 680px);
-  max-width: 680px;
-  height: min(820px, calc(var(--app-vh, 1vh) * 100 - 64px));
-}
-
-.team-stream-overlay .team-stream-header {
-  padding: 12px 18px;
+.team-stream-board .team-stream-header {
+  padding-block: var(--space-xs) var(--space-sm);
   border-bottom: 1px solid var(--color-border-light);
 }
 
-.team-stream-header .custom-modal-title {
-  flex: 1 1 8rem;
+#bulletinBoardTitle {
+  color: var(--color-text);
+  font-size: var(--font-size-xl);
+  margin: 0;
 }
 
-.team-stream-overlay .team-stream-body {
-  overflow-y: auto;
+.team-stream-board .team-stream-body {
+  min-width: 0;
   overflow-anchor: none;
-  overscroll-behavior: contain;
-  background: var(--color-surface-muted);
-  padding: var(--space-md);
 }
 
 .team-stream-home button,
-.team-stream-overlay button {
+.team-stream-board button {
   min-height: 44px;
-}
-
-#teamStreamCloseBtn {
-  min-width: 44px;
 }
 
 .team-stream-posts {
@@ -219,22 +210,6 @@ button.team-stream-play:focus-visible {
 }
 
 @media (max-width: 600px) {
-  .custom-modal-overlay.team-stream-overlay.app-layer-active {
-    align-items: stretch;
-    padding: max(8px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
-      max(8px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
-  }
-
-  .team-stream-overlay .team-stream-panel {
-    height: auto;
-    max-height: none;
-  }
-
-  .team-stream-overlay .team-stream-header {
-    padding: 8px 12px;
-  }
-
-  .team-stream-overlay .team-stream-body,
   .team-stream-card {
     padding: 12px;
   }

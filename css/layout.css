@@ -854,6 +854,15 @@ body[data-auth-role="player"]:not(.is-mobile-screen) #mainApp .tab {
   will-change: opacity;
 }
 
+body[data-scroll-owner="document"] #bulletinboard.panel {
+  overflow: visible;
+}
+
+body[data-scroll-owner="panel"] #bulletinboard.panel {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
 [data-theme="dark"] .tabs {
   background: var(--color-surface-muted);
   border-bottom-color: var(--color-border-light);
@@ -1067,6 +1076,7 @@ body[data-auth-role="player"]:not(.is-mobile-screen) #mainApp .tab {
 
   /* Active destination (driven by body[data-active-tab]). */
   body[data-active-tab="dashboard"] .ipad-rail [data-rail-tab="dashboard"],
+  body[data-active-tab="bulletinboard"] .ipad-rail [data-rail-tab="bulletinboard"],
   body[data-active-tab="script"] .ipad-rail [data-rail-tab="script"],
   body[data-active-tab="gameplan"] .ipad-rail [data-rail-tab="gameplan"],
   body[data-active-tab="callsheet"] .ipad-rail [data-rail-tab="callsheet"],

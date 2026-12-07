@@ -927,6 +927,14 @@ function syncMobilePrimaryNav() {
   }
 }
 
+function focusActiveAppNavigation() {
+  const destinations = document.querySelectorAll(
+    '#mobilePrimaryNav [aria-current="page"], #ipadRail [aria-current="page"], .tab[aria-selected="true"], .tabs-utilities-menu [aria-current="page"]',
+  );
+  const visible = [...destinations].find((element) => !element.hidden && element.getClientRects().length > 0);
+  visible?.focus({ preventScroll: true });
+}
+
 function openMobilePrimaryMore() {
   closeMobilePrimaryMore();
   const tabBar = document.querySelector("#mainApp > .tabs");

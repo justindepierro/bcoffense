@@ -1,4 +1,4 @@
-/* The Team Stream keeps authenticated posts in memory for the active account. */
+/* Bulletin Board keeps authenticated team posts in memory for the active account. */
 const TEAM_STREAM_REFRESH_MS = 20_000;
 let _teamStream = null;
 let _teamStreamReturn = null;
@@ -20,7 +20,7 @@ function _teamStreamState() {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
       nextCursor: null, canPublish: false, checkedAt: 0, checked: false, paged: false,
       load: null, detailId: "", detailRequest: null, detailTrigger: null, detailError: "",
-      feedScroll: 0, layerTrigger: null, presentation: null, error: "",
+      feedScroll: 0, boardScroll: 0, restoreBoardScroll: false, presentation: null, error: "",
     };
   }
   return _teamStream;
@@ -28,6 +28,23 @@ function _teamStreamState() {
 
 function _teamStreamIsCurrent(state) {
   return _teamStream === state && state.owner === _teamStreamOwner();
+}
+
+function _teamStreamBoardVisible() {
+  const panel = document.getElementById("bulletinboard");
+  return Boolean(panel?.classList.contains("active") && panel.getClientRects().length);
+}
+
+function _teamStreamHomeVisible() {
+  const dashboard = document.getElementById("dashboard");
+  return Boolean(dashboard?.classList.contains("active") && dashboard.getClientRects().length);
+}
+
+function _teamStreamScrollOwner(element) {
+  for (let parent = element; parent && parent !== document.body && parent.id !== "mainApp"; parent = parent.parentElement) {
+    if (/^(auto|scroll)$/.test(getComputedStyle(parent).overflowY)) return parent;
+  }
+  return document.scrollingElement;
 }
 
 async function _teamStreamRead(query, controller) {
@@ -40,7 +57,7 @@ async function _teamStreamRead(query, controller) {
     });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data?.ok) {
-      throw Object.assign(new Error(data?.error || "Team Stream is temporarily unavailable."), { status: response.status });
+      throw Object.assign(new Error(data?.error || "The Bulletin Board is temporarily unavailable."), { status: response.status });
     }
     return data;
   } finally {
@@ -53,13 +70,14 @@ function _teamStreamNewestFirst(a, b) {
 }
 
 function _teamStreamAcceptSeason(state, seasonId) {
-  if (seasonId !== null && typeof seasonId !== "string") throw new Error("Team Stream season unavailable");
+  if (seasonId !== null && typeof seasonId !== "string") throw new Error("Bulletin Board season unavailable");
   if (state.seasonVerified && seasonId === state.seasonId) return;
   if (state.seasonId !== undefined && state.seasonId !== seasonId) {
     state.posts.clear();
     state.writes.clear();
     state.detailId = "";
     state.feedScroll = 0;
+    state.boardScroll = 0;
   }
   state.nextCursor = null;
   state.paged = false;
@@ -71,7 +89,8 @@ function _teamStreamAcceptSeason(state, seasonId) {
 }
 
 async function _teamStreamLoad(state, { append = false } = {}) {
-  if (!state || (append && !state.nextCursor) || state.detailRequest) return;
+  if (!state || (append && !state.nextCursor) || state.detailRequest ||
+      (!_teamStreamBoardVisible() && !_teamStreamHomeVisible())) return;
   if (state.load) {
     if (!append || state.load.append) return;
     state.load.controller.abort();
@@ -256,7 +275,7 @@ function _teamStreamHomeShell(home) {
   home.innerHTML = `<div class="team-stream-home-head">
     <h3>Team posts</h3><div class="team-stream-home-actions">
       <button type="button" class="btn btn-primary" data-action="openTeamStreamComposer" data-arg="home" hidden>New team post</button>
-      <button type="button" class="btn btn-secondary" data-action="openTeamStream">Team Stream</button>
+      <button type="button" class="btn btn-secondary" data-action="openTeamStream">Open Bulletin Board</button>
     </div>
   </div><div data-team-stream-home-posts></div><p class="team-stream-status" data-team-stream-home-status role="status"></p>`;
   _teamStreamImageFallback(home);
@@ -270,7 +289,7 @@ function _teamStreamFeedShell(body) {
     <div class="team-stream-posts" data-team-stream-posts></div>
     <button type="button" class="btn btn-secondary team-stream-load-more" data-action="loadMoreTeamStream" hidden>Load more posts</button>
   </section><section data-team-stream-detail aria-label="Team post" hidden>
-    <button type="button" class="btn btn-ghost team-stream-back" data-action="showTeamStreamFeed">← Back to Team Stream</button>
+    <button type="button" class="btn btn-ghost team-stream-back" data-action="showTeamStreamFeed"><span aria-hidden="true">←</span> Back to Bulletin Board</button>
     <p class="team-stream-status" data-team-stream-detail-status role="status"></p>
     <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button><div data-team-stream-detail-post></div>
   </section>`;
@@ -291,11 +310,9 @@ function _teamStreamRender(state) {
     if (status.textContent !== message) status.textContent = message;
     status.hidden = !message;
   }
-  const overlay = document.getElementById("teamStreamOverlay");
   const body = document.getElementById("teamStreamBody");
-  if (!overlay || !body) return;
+  if (!body || !_teamStreamBoardVisible()) return;
   _teamStreamFeedShell(body);
-  if (overlay.hidden) return;
   const compose = document.getElementById("teamStreamComposeBtn");
   if (compose) compose.hidden = !canCompose;
   const feed = body.querySelector("[data-team-stream-feed]");
@@ -312,12 +329,14 @@ function _teamStreamRender(state) {
   more.disabled = state.load?.append === true;
   more.textContent = state.load?.append ? "Loading posts…" : "Load more posts";
   const list = body.querySelector("[data-team-stream-posts]");
-  const anchor = !state.detailId && body.scrollTop > 0 && Array.from(list.children).find((card) =>
-    card.getBoundingClientRect().bottom > body.getBoundingClientRect().top);
+  const scroller = _teamStreamScrollOwner(list);
+  const viewportTop = Math.max(0, scroller?.getBoundingClientRect().top || 0);
+  const anchor = !state.detailId && scroller?.scrollTop > 0 && Array.from(list.children).find((card) =>
+    card.getBoundingClientRect().bottom > viewportTop);
   const anchorTop = anchor && anchor.getBoundingClientRect().top;
   _teamStreamRenderCards(list, posts, "feed");
   const nextAnchor = anchor && Array.from(list.children).find((card) => card.dataset.teamStreamPost === anchor.dataset.teamStreamPost);
-  if (nextAnchor) body.scrollTop += nextAnchor.getBoundingClientRect().top - anchorTop;
+  if (nextAnchor) scroller.scrollTop += nextAnchor.getBoundingClientRect().top - anchorTop;
   if (state.detailId) {
     const selected = state.posts.get(state.detailId);
     const detailStatus = body.querySelector("[data-team-stream-detail-status]");
@@ -335,7 +354,7 @@ function initTeamStreamHome() {
   home.hidden = !state;
   if (!state) return;
   _teamStreamRender(state);
-  if (Date.now() - state.checkedAt >= TEAM_STREAM_REFRESH_MS && !state.load && navigator.onLine !== false) {
+  if (_teamStreamHomeVisible() && Date.now() - state.checkedAt >= TEAM_STREAM_REFRESH_MS && !state.load && navigator.onLine !== false) {
     void _teamStreamLoad(state);
   } else if (navigator.onLine === false && !state.checked) {
     state.error = "You’re offline. Reconnect to check team posts.";
@@ -343,61 +362,52 @@ function initTeamStreamHome() {
   }
 }
 
-function _teamStreamShowLayer(overlay, trigger) {
-  overlay.hidden = false;
-  overlay.classList.add("visible");
-  overlay.removeAttribute("inert");
-  overlay.setAttribute("aria-hidden", "false");
-  openLayer(overlay, {
-    id: "teamStreamOverlay", scrollElement: "teamStreamBody", blocking: true,
-    exclusive: false, initialFocus: "#teamStreamCloseBtn", onEscape: closeTeamStream,
-    ...(trigger instanceof Element ? { returnFocus: trigger } : {}),
-  });
-}
-
-function _teamStreamHideLayer(overlay, returnFocus) {
-  closeLayer(overlay, { returnFocus });
-  overlay.classList.remove("visible");
-  overlay.hidden = true;
-  overlay.setAttribute("inert", "");
-  overlay.setAttribute("aria-hidden", "true");
-}
-
-function openTeamStream(arg, el) {
+function initBulletinBoard() {
   const state = _teamStreamState();
-  const overlay = document.getElementById("teamStreamOverlay");
-  if (!state || !overlay) return false;
-  const trigger = el || (arg instanceof Element ? arg : null);
-  if (overlay.hidden) {
-    state.layerTrigger = trigger;
-    _teamStreamShowLayer(overlay, trigger);
+  if (!state || !_teamStreamBoardVisible()) return;
+  _teamStreamRender(state);
+  if (state.restoreBoardScroll) {
+    state.restoreBoardScroll = false;
+    const scroller = _teamStreamScrollOwner(document.getElementById("teamStreamBody"));
+    if (scroller) scroller.scrollTop = state.boardScroll;
   }
+  // A direct post link sets its detail before activating the tab. Give it
+  // the first chance to start the request for that exact post.
+  queueMicrotask(_teamStreamRefreshVisible);
+}
+
+function _teamStreamActivateBoard() {
+  if (!_teamStreamBoardVisible() && document.getElementById("bulletinboard") && typeof showTab === "function") {
+    showTab("bulletinboard");
+  }
+  return _teamStreamBoardVisible();
+}
+
+function openTeamStream() {
+  const state = _teamStreamState();
+  if (!state) return false;
+  const alreadyActive = _teamStreamBoardVisible();
+  state.detailRequest?.abort();
+  state.detailRequest = null;
   state.detailId = "";
   state.detailError = "";
+  state.detailTrigger = null;
+  if (!_teamStreamActivateBoard()) return false;
   _teamStreamRender(state);
+  if (!alreadyActive) {
+    const title = document.getElementById("bulletinBoardTitle");
+    const scroller = _teamStreamScrollOwner(title);
+    if (scroller) scroller.scrollTop = 0;
+    title?.focus({ preventScroll: true });
+  }
   void _teamStreamLoad(state);
   return true;
-}
-
-function closeTeamStream() {
-  const overlay = document.getElementById("teamStreamOverlay");
-  if (!overlay) return;
-  if (_teamStream) {
-    const state = _teamStream;
-    state.detailRequest?.abort();
-    state.detailRequest = null;
-    state.presentation?.abort();
-    state.presentation = null;
-    state.detailId = "";
-  }
-  _teamStreamReturn = null;
-  _teamStreamHideLayer(overlay, true);
 }
 
 function refreshTeamStream() {
   const state = _teamStreamState();
   if (!state) return;
-  return state.detailId ? openTeamStreamPost(state.detailId) : _teamStreamLoad(state);
+  return state.detailId && _teamStreamBoardVisible() ? _teamStreamLoadDetail(state, state.detailId) : _teamStreamLoad(state);
 }
 
 function loadMoreTeamStream() {
@@ -407,31 +417,38 @@ function loadMoreTeamStream() {
 
 async function openTeamStreamPost(id, trigger) {
   const state = _teamStreamState();
-  const overlay = document.getElementById("teamStreamOverlay");
   const body = document.getElementById("teamStreamBody");
-  if (!id || !state || !overlay || !body) return false;
+  if (!id || !state || !body) return false;
+  const alreadyActive = _teamStreamBoardVisible();
   if (!state.detailId) {
-    state.feedScroll = overlay.hidden ? 0 : body.scrollTop;
-    state.detailTrigger = overlay.hidden ? null : trigger;
-  }
-  if (overlay.hidden) {
-    state.layerTrigger = trigger;
-    _teamStreamShowLayer(overlay, trigger);
+    state.feedScroll = alreadyActive ? _teamStreamScrollOwner(body)?.scrollTop || 0 : 0;
+    state.detailTrigger = alreadyActive ? trigger : null;
   }
   const changedDetail = state.detailId !== id;
+  if (changedDetail) {
+    state.detailRequest?.abort();
+    state.detailRequest = null;
+  }
   state.detailId = id;
   state.detailError = "";
+  if (!_teamStreamActivateBoard()) return false;
   _teamStreamRender(state);
-  if (changedDetail) {
-    body.scrollTop = 0;
+  if (changedDetail || !alreadyActive) {
+    const scroller = _teamStreamScrollOwner(body);
+    if (scroller) scroller.scrollTop = 0;
     body.querySelector(".team-stream-back")?.focus({ preventScroll: true });
   }
+  return _teamStreamLoadDetail(state, id);
+}
+
+async function _teamStreamLoadDetail(state, id) {
+  if (state.detailRequest || !_teamStreamBoardVisible()) return false;
   if (navigator.onLine === false) {
     state.detailError = "You’re offline. Reconnect to check this post.";
     _teamStreamRender(state);
     return false;
   }
-  state.detailRequest?.abort();
+  state.detailError = "";
   const controller = new AbortController();
   state.detailRequest = controller;
   try {
@@ -470,8 +487,9 @@ function showTeamStreamFeed() {
   state.detailId = "";
   state.detailError = "";
   _teamStreamRender(state);
-  body.scrollTop = state.feedScroll;
-  const target = state.detailTrigger?.isConnected ? state.detailTrigger : document.getElementById("teamStreamCloseBtn");
+  const scroller = _teamStreamScrollOwner(body);
+  if (scroller) scroller.scrollTop = state.feedScroll;
+  const target = state.detailTrigger?.isConnected ? state.detailTrigger : document.getElementById("bulletinBoardTitle");
   target?.focus({ preventScroll: true });
   state.detailTrigger = null;
   if (!state.checked) void _teamStreamLoad(state);
@@ -506,12 +524,12 @@ async function openTeamStreamPresentation(arg, trigger) {
     const items = (Array.isArray(data.plays) ? data.plays : []).filter((entry) => entry && !entry.isSeparator)
       .map((entry, index) => ({ play: entry, number: index + 1 }));
     if (!items.length) throw new Error("Shared plays unavailable");
-    const overlay = document.getElementById("teamStreamOverlay");
-    const body = document.getElementById("teamStreamBody");
-    const fromFeed = Boolean(overlay && !overlay.hidden);
-    _teamStreamReturn = { state, seasonId, fromFeed, postId, button, arg, scroll: body?.scrollTop || 0 };
-    if (fromFeed) _teamStreamHideLayer(overlay, false);
-    const opened = openPlayPresentation(items, data.startIndex, "team-stream", { sourceLabel: data.title });
+    const fromBoard = _teamStreamBoardVisible();
+    const surface = document.getElementById(fromBoard ? "teamStreamBody" : "teamStreamHome");
+    const scroller = _teamStreamScrollOwner(surface);
+    _teamStreamReturn = { state, seasonId, fromBoard, button, arg, scroll: scroller?.scrollTop || 0 };
+    const sourceLabel = practice && data.title ? data.title : "Bulletin Board";
+    const opened = openPlayPresentation(items, data.startIndex, "team-stream", { sourceLabel });
     if (!opened) _teamStreamRestoreAfterPresentation();
     return opened;
   } catch (error) {
@@ -519,7 +537,7 @@ async function openTeamStreamPresentation(arg, trigger) {
     showToast(error.status === 404 || error.status === 403
       ? "These shared plays are no longer available." : "Couldn’t open the shared plays. Try again.", { type: "warning" });
     if (error.status === 404 || error.status === 403) {
-      if (state.detailId) void openTeamStreamPost(state.detailId);
+      if (state.detailId && _teamStreamBoardVisible()) void _teamStreamLoadDetail(state, state.detailId);
       else void _teamStreamLoad(state);
     }
     return false;
@@ -536,34 +554,23 @@ function _teamStreamRestoreAfterPresentation() {
   const previous = _teamStreamReturn;
   _teamStreamReturn = null;
   if (!previous || !_teamStreamIsCurrent(previous.state) || previous.seasonId !== previous.state.seasonId) return;
-  let focus = previous.button;
-  if (previous.fromFeed) {
-    const overlay = document.getElementById("teamStreamOverlay");
-    const body = document.getElementById("teamStreamBody");
-    if (!overlay || !body) return;
-    const trigger = previous.state.layerTrigger?.isConnected ? previous.state.layerTrigger
-      : document.querySelector('#teamStreamHome [data-action="openTeamStream"]');
-    _teamStreamShowLayer(overlay, trigger);
-    _teamStreamRender(previous.state);
-    body.scrollTop = previous.scroll;
-    if (!focus?.isConnected) {
-      focus = Array.from(body.querySelectorAll('[data-action="openTeamStreamPresentation"]')).find((button) =>
-        button.getClientRects().length && button.dataset.arg === previous.arg);
-    }
-  } else if (!focus?.isConnected) {
-    focus = document.querySelector('#teamStreamHome [data-action="openTeamStream"]');
-  }
+  if (previous.fromBoard ? !_teamStreamBoardVisible() : !_teamStreamHomeVisible()) return;
+  const surface = document.getElementById(previous.fromBoard ? "teamStreamBody" : "teamStreamHome");
+  if (!surface) return;
+  const scroller = _teamStreamScrollOwner(surface);
+  if (scroller) scroller.scrollTop = previous.scroll;
+  const focus = previous.button?.getClientRects().length ? previous.button
+    : Array.from(surface.querySelectorAll('[data-action="openTeamStreamPresentation"]')).find((button) =>
+      button.getClientRects().length && button.dataset.arg === previous.arg) ||
+      (previous.fromBoard ? document.getElementById("bulletinBoardTitle") : surface.querySelector('[data-action="openTeamStream"]'));
   focus?.focus({ preventScroll: true });
 }
 
 function _teamStreamRefreshVisible() {
   const state = _teamStream;
-  const overlay = document.getElementById("teamStreamOverlay");
-  const home = document.getElementById("teamStreamHome");
-  if (document.hidden || !state || !_teamStreamIsCurrent(state) || state.presentation || _teamStreamReturn ||
-      (overlay?.hidden && !home?.getClientRects().length)) return;
-  if (state.detailId && !overlay?.hidden) return;
-  void _teamStreamLoad(state);
+  if (document.hidden || !state || !_teamStreamIsCurrent(state) || state.presentation || _teamStreamReturn) return;
+  if (state.detailId && _teamStreamBoardVisible()) void _teamStreamLoadDetail(state, state.detailId);
+  else void _teamStreamLoad(state);
 }
 
 setInterval(_teamStreamRefreshVisible, TEAM_STREAM_REFRESH_MS);
@@ -571,16 +578,59 @@ document.addEventListener("visibilitychange", _teamStreamRefreshVisible);
 window.addEventListener("online", _teamStreamRefreshVisible);
 window.addEventListener("offline", _teamStreamRefreshVisible);
 document.addEventListener("play-presentation-closed", ({ detail }) => {
-  if (detail?.source === "team-stream") _teamStreamRestoreAfterPresentation();
+  if (detail?.source !== "team-stream") return;
+  if (detail.preserveDestination) _teamStreamReturn = null;
+  else if (detail.fullscreenExit) {
+    // Desktop Chromium can move focus as fullscreen ends. Restore the card
+    // after that transition, provided the user has stayed on this destination.
+    const previous = _teamStreamReturn;
+    detail.fullscreenExit.then(() => requestAnimationFrame(() => {
+      if (_teamStreamReturn === previous) _teamStreamRestoreAfterPresentation();
+    }));
+  } else _teamStreamRestoreAfterPresentation();
+});
+document.addEventListener("bc:tabchange", ({ detail }) => {
+  const state = _teamStream;
+  if (!state) return;
+  const tab = detail?.tabName;
+  const boardWasVisible = _teamStreamBoardVisible();
+  if (tab === "bulletinboard") {
+    state.restoreBoardScroll = !boardWasVisible;
+  } else if (boardWasVisible) {
+    state.boardScroll = _teamStreamScrollOwner(document.getElementById("teamStreamBody"))?.scrollTop || 0;
+    state.detailRequest?.abort();
+    state.detailRequest = null;
+  }
+  if (tab !== "bulletinboard" && tab !== "dashboard") {
+    state.load?.controller.abort();
+    state.load = null;
+    state.checkedAt = 0;
+  }
+  if (tab !== "bulletinboard" || !boardWasVisible) {
+    state.presentation?.abort();
+    state.presentation = null;
+  }
 });
 window.addEventListener("bc-auth-context-changed", () => {
   _teamStream?.load?.controller.abort();
-  closeTeamStream();
+  _teamStream?.detailRequest?.abort();
+  _teamStream?.presentation?.abort();
+  _teamStreamReturn = null;
   _teamStream = null;
-  document.getElementById("teamStreamHome")?.replaceChildren();
+  const home = document.getElementById("teamStreamHome");
+  if (home) {
+    home.replaceChildren();
+    home.hidden = true;
+  }
   document.getElementById("teamStreamBody")?.replaceChildren();
+  const compose = document.getElementById("teamStreamComposeBtn");
+  if (compose) compose.hidden = true;
   if (typeof playPresentationState !== "undefined" && playPresentationState.source === "team-stream" &&
       document.getElementById("playPresentationOverlay")?.classList.contains("is-open")) {
     closePlayPresentation({ preserveDestination: true });
   }
+  queueMicrotask(() => {
+    if (_teamStreamBoardVisible()) initBulletinBoard();
+    else if (_teamStreamHomeVisible()) initTeamStreamHome();
+  });
 });

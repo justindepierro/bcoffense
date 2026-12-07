@@ -1,4 +1,4 @@
-/* Team Stream authoring. Drafts and unresolved sends belong to one account and season. */
+/* Bulletin Board authoring. Drafts and unresolved sends belong to one account and season. */
 "use strict";
 
 const _streamComposer = {
@@ -348,7 +348,7 @@ async function _streamComposerLoadCatalog(view, token = null) {
     if (sequence < view.catalogVersion && (view.seasonId !== data.seasonId || view.revision !== revision)) return false;
     view.catalogVersion = Math.max(sequence, view.catalogVersion);
     const originSeason = window.workspaceScope?.origin?.seasonId;
-    if (originSeason && originSeason !== data.seasonId) throw new Error("Open the current team season to write a Team Stream post.");
+    if (originSeason && originSeason !== data.seasonId) throw new Error("Open the current team season to write a Bulletin Board post.");
 
     const key = _streamComposerKey(view.owner, data.seasonId);
     const switchedSeason = view.key && view.key !== key;
@@ -423,7 +423,7 @@ function _streamComposerRenderControls(view) {
   const { overlay, text, search, publish, status } = view.els;
   const pending = view.record.pending;
   const draft = view.record.draft;
-  const title = view.waiting ? "Posting…" : pending ? "Retry post" : "Post to Team Stream";
+  const title = view.waiting ? "Posting…" : pending ? "Retry post" : "Post to Bulletin Board";
   text.disabled = !view.key;
   text.readOnly = Boolean(pending || view.waiting);
   search.disabled = !view.key || text.readOnly;
@@ -509,7 +509,7 @@ function _streamComposerRenderReceipt(view) {
   const post = view.receipt;
   receipt.hidden = !post;
   receipt.innerHTML = post ? `<article class="team-stream-composer-sent">
-    <strong>Posted to Team Stream</strong>
+    <strong>Posted to Bulletin Board</strong>
     ${post.body ? `<p>${escapeHtml(post.body)}</p>` : ""}
     ${post.plays?.length ? `<small>${post.plays.length} ${post.plays.length === 1 ? "play" : "plays"} included</small>` : ""}
   </article>` : "";
@@ -712,7 +712,7 @@ async function _streamComposerSend(view, intent, { retry = false } = {}) {
 
   _streamComposer.sends.set(key, intent.id);
   view.waiting = true;
-  view.status = "Posting to Team Stream…";
+  view.status = "Posting to Bulletin Board…";
   view.receipt = null;
   _streamComposerClearMentions(view);
   _streamComposerRender(view);

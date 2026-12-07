@@ -54,6 +54,7 @@ function buildScenarioSource(body) {
       identity: 7,
       offensebuilder: 8,
       dashboard: 9,
+      bulletinboard: 10,
     };
 
     let plays = [];
@@ -84,6 +85,7 @@ function buildScenarioSource(body) {
     const window = {
       innerWidth: 1200,
       visualViewport: { width: 1200 },
+      location: { search: __search },
     };
 
     const storageManager = {
@@ -117,6 +119,7 @@ function buildScenarioSource(body) {
     function requestRenderPlaybook() { calls.push(["requestRenderPlaybook"]); }
     function requestRenderDashboard() { calls.push(["requestRenderDashboard"]); }
     function requestRenderGamePlan() { calls.push(["requestRenderGamePlan"]); }
+    function initBulletinBoard() { calls.push(["initBulletinBoard"]); }
     function queueMobileShellMeasuredSync() { calls.push(["queueMobileShellMeasuredSync"]); }
     function showTab(tab) {
       calls.push(["showTab", tab]);
@@ -173,10 +176,12 @@ async function runScenario(name, options, body) {
     setTimeout,
     clearTimeout,
     Promise,
+    URLSearchParams,
     assert,
     __makeElement: makeElement,
     __allowedTabs: new Set(options.allowedTabs || ["playbook", "dashboard", "script", "gameplan"]),
     __defaultTab: options.defaultTab || "playbook",
+    __search: options.search || "",
   };
   context.globalThis = context;
   vm.createContext(context);
@@ -226,6 +231,20 @@ await runScenario(
     assert(api.currentActiveTab === "gameplan", "game plan tab was not restored after auth");
     assert(api.calls.some((call) => call[0] === "requestRenderPlaybook"), "playbook render was not queued");
     assert(api.calls.some((call) => call[0] === "requestRenderGamePlan"), "game plan render was not queued");
+  `,
+);
+
+await runScenario(
+  "direct Bulletin Board route takes precedence over the saved tab and waits for auth",
+  { allowedTabs: ["playbook", "dashboard", "bulletinboard"], search: "?tab=bulletinboard" },
+  `
+    const api = globalThis.__startupHarnessApi;
+    api.storage[STORAGE_KEYS.LAST_ACTIVE_TAB] = "dashboard";
+    await api.restoreStoredPlaybookSession([{ play: "Power" }]);
+    assert(api.currentActiveTab === "playbook", "the Board activated before authentication");
+    await api.markAuthReady();
+    assert(api.currentActiveTab === "bulletinboard", "the saved Dashboard displaced the direct Board route");
+    assert(api.calls.some((call) => call[0] === "initBulletinBoard"), "the Board's hydration hook did not run");
   `,
 );
 
