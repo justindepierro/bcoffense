@@ -112,7 +112,9 @@ function _streamComposerElements() {
 
 function openTeamStreamPostEditor(id, trigger) {
   if (!id) return false;
-  return openTeamStreamComposer("edit", trigger, null, id);
+  const options = trigger?.closest(".team-stream-post-menu");
+  const returnTo = options?.querySelector(".team-stream-post-menu-trigger");
+  return openTeamStreamComposer("edit", returnTo || trigger, null, id);
 }
 
 function openTeamStreamEventEditor(id, trigger) {
@@ -1408,7 +1410,7 @@ function _streamComposerRenderSelected(view) {
   const { plays } = view.record.draft;
   const region = view.els.selected;
   if (!plays.length) {
-    region.innerHTML = "<p>Selected plays appear here in study order.</p>";
+    region.replaceChildren();
     return;
   }
   const locked = !_streamComposerCanEdit(view);

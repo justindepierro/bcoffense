@@ -3,6 +3,7 @@ const TEAM_CALENDAR_REFRESH_MS = 20_000;
 const TEAM_CALENDAR_DATE_TOOLS = {
   month: new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" }),
   day: new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }),
+  agendaDay: new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }),
   weekday: new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" }),
 };
 let _teamCalendar = null;
@@ -30,31 +31,34 @@ function _teamCalendarSection(home) {
     section.setAttribute("aria-labelledby", "teamCalendarTitle");
     section.innerHTML = `<header class="team-calendar-head">
       <h3 id="teamCalendarTitle">Team calendar</h3>
-      <button type="button" class="btn btn-primary" data-team-calendar-action="add" hidden>Add event</button>
+      <div class="team-calendar-head-actions">
+        <button type="button" class="btn btn-ghost" data-team-calendar-action="today">Today</button>
+        <button type="button" class="btn btn-primary" data-team-calendar-action="add" hidden>Add event</button>
+      </div>
     </header>
+    <div class="team-calendar-copy" data-team-calendar-clipboard hidden>
+      <p class="team-calendar-status" data-team-calendar-copy-status role="status" tabindex="-1"></p>
+      <div class="team-calendar-copy-actions">
+        <button type="button" class="btn btn-secondary" data-team-calendar-action="paste" hidden>Paste event here</button>
+        <button type="button" class="btn btn-ghost" data-team-calendar-action="clear-copy" hidden>Clear copy</button>
+        <button type="button" class="btn btn-ghost" data-team-calendar-action="discard-copy" hidden>Discard copied draft</button>
+      </div>
+    </div>
     <div class="team-calendar-layout">
       <div>
         <div class="team-calendar-month-nav">
           <button type="button" class="btn btn-ghost" data-team-calendar-action="previous" aria-label="Previous month">‹</button>
-          <h4 data-team-calendar-month aria-live="polite"></h4>
+          <h4 id="teamCalendarMonth" data-team-calendar-month aria-live="polite"></h4>
           <button type="button" class="btn btn-ghost" data-team-calendar-action="next" aria-label="Next month">›</button>
         </div>
-        <div class="team-calendar-month" data-team-calendar-grid></div>
+        <div class="team-calendar-month" data-team-calendar-grid role="group" aria-labelledby="teamCalendarMonth"></div>
       </div>
       <div class="team-calendar-agenda">
         <div class="team-calendar-agenda-head">
-          <h4 data-team-calendar-agenda-title>Events this month</h4>
+          <h4 id="teamCalendarAgendaTitle" data-team-calendar-agenda-title aria-live="polite">Events this month</h4>
           <button type="button" class="btn btn-ghost" data-team-calendar-action="all" hidden>Show all dates</button>
         </div>
-        <div class="team-calendar-copy" data-team-calendar-clipboard hidden>
-          <p class="team-calendar-status" data-team-calendar-copy-status role="status"></p>
-          <div class="team-calendar-copy-actions">
-            <button type="button" class="btn btn-secondary" data-team-calendar-action="paste" hidden>Paste event here</button>
-            <button type="button" class="btn btn-ghost" data-team-calendar-action="clear-copy" hidden>Clear copy</button>
-            <button type="button" class="btn btn-ghost" data-team-calendar-action="discard-copy" hidden>Discard copied draft</button>
-          </div>
-        </div>
-        <ul class="team-calendar-events" data-team-calendar-events></ul>
+        <div class="team-calendar-events" data-team-calendar-events></div>
         <p class="team-calendar-status" data-team-calendar-status role="status"></p>
         <button type="button" class="btn btn-secondary" data-team-calendar-action="retry" hidden>Retry</button>
         <button type="button" class="btn btn-secondary" data-team-calendar-action="more" hidden>Load more events</button>
@@ -253,27 +257,57 @@ function _teamCalendarGrid(state, events) {
       canceled ? `${canceled} canceled ${canceled === 1 ? "event" : "events"}` : ""].filter(Boolean).join(", ");
     return `<button type="button" class="team-calendar-day" data-team-calendar-day="${date}" tabindex="${date === focusDay ? 0 : -1}"
       aria-label="${escapeAttr(label)}" aria-pressed="${date === state.selectedDay}"${date === today ? ' aria-current="date"' : ""}>
-      <span>${number}</span>${onDay.length ? `<span class="team-calendar-dot${!count ? " is-canceled" : ""}" aria-hidden="true"></span>` : ""}</button>`;
+      <span>${number}</span>${onDay.length ? `<span class="team-calendar-dot${!count ? " is-canceled" : count > 1 ? " has-multiple" : ""}" aria-hidden="true"></span>` : ""}</button>`;
   });
   return [...headings, ...leading, ...days].join("");
 }
 
-function _teamCalendarEventHtml({ id, event, pending }, canCopy, copying) {
-  const label = TEAM_STREAM_EVENT_LABELS[event.kind] || "Event";
+function _teamCalendarEventTime(event) {
+  if (event.endDate && event.endDate !== event.date) return _teamStreamEventWhen(event);
+  if (!event.startTime) return event.kind === "deadline" ? "" : "All day";
+  const start = _teamStreamEventTime(event.date, event.startTime);
+  const end = event.endTime ? ` – ${_teamStreamEventTime(event.date, event.endTime)}` : "";
+  const zone = _teamStreamEventZone(event);
+  return `${start}${end}${zone ? ` <span>${escapeHtml(zone)}</span>` : ""}`;
+}
+
+function _teamCalendarEventHtml({ id, event, pending }, dayId, canCopy, copying) {
+  const kind = Object.hasOwn(TEAM_STREAM_EVENT_LABELS, event.kind) ? event.kind : "";
+  const label = TEAM_STREAM_EVENT_LABELS[kind] || "Event";
   const canceled = event.status === "canceled";
   const status = canceled ? "Canceled" : event.sequence > 0 ? "Updated" : "";
+  const when = _teamCalendarEventTime(event);
   const kindId = `teamCalendarKind-${escapeAttr(id)}`;
   const whenId = `teamCalendarWhen-${escapeAttr(id)}`;
   const placeId = `teamCalendarPlace-${escapeAttr(id)}`;
-  const summary = `<span class="team-calendar-kind" id="${kindId}">${label}${status ? ` · ${status}` : ""}</span>
-    <strong>${escapeHtml(event.title)}</strong><span class="team-calendar-event-when" id="${whenId}">${_teamStreamEventWhen(event)}</span>
-    ${event.location ? `<span class="team-calendar-location" id="${placeId}">${escapeHtml(event.location)}</span>` : ""}`;
+  const description = [dayId, kindId, when && whenId, event.location && placeId].filter(Boolean).join(" ");
+  const summary = `<strong class="team-calendar-event-title">${escapeHtml(event.title)}</strong>
+    ${when ? `<span class="team-calendar-event-when" id="${whenId}">${when}</span>` : ""}
+    <span class="team-calendar-event-meta"><span class="team-calendar-kind" id="${kindId}">${label}${status ? ` · ${status}` : ""}</span>
+    ${event.location ? `<span aria-hidden="true"> · </span><span id="${placeId}">${escapeHtml(event.location)}</span>` : ""}</span>`;
   const pendingText = { retry: "Send unconfirmed", queued: "Waiting to send", sending: "Posting…" }[pending] || "Posting…";
-  return `<li${canCopy && !pending ? ' class="team-calendar-copy-row"' : ""}>${pending ? `<div class="team-calendar-event">${summary}<span class="team-calendar-pending" role="status">${pendingText}</span></div>` :
-    `<button type="button" class="team-calendar-event${canceled ? " is-canceled" : ""}" data-team-calendar-post="${escapeAttr(id)}"
-      aria-label="Open ${escapeAttr(event.title)} on Bulletin Board" aria-describedby="${kindId} ${whenId}${event.location ? ` ${placeId}` : ""}">${summary}</button>
+  return `<li class="team-calendar-event-row${canceled ? " is-canceled" : ""}" data-team-calendar-kind="${kind}">${pending ? `<div class="team-calendar-event">${summary}<span class="team-calendar-pending" role="status">${pendingText}</span></div>` :
+    `<button type="button" class="team-calendar-event" data-team-calendar-post="${escapeAttr(id)}"
+      aria-label="Open ${escapeAttr(event.title)} on Bulletin Board" aria-describedby="${description}">${summary}<span class="team-calendar-event-arrow" aria-hidden="true">›</span></button>
       ${canCopy ? `<button type="button" class="btn btn-ghost team-calendar-copy-event" data-team-calendar-copy-event="${escapeAttr(id)}"
         aria-label="Copy ${escapeAttr(event.title)}" aria-disabled="${copying}">Copy</button>` : ""}`}</li>`;
+}
+
+function _teamCalendarAgendaHtml(items, month, selectedDay, canCopy, copying) {
+  const groups = new Map();
+  const first = `${month}-01`;
+  for (const item of items) {
+    const date = selectedDay || (item.event.date < first ? first : item.event.date);
+    if (!groups.has(date)) groups.set(date, []);
+    groups.get(date).push(item);
+  }
+  return Array.from(groups, ([date, events]) => {
+    const dateAttr = escapeAttr(date);
+    const dayId = selectedDay ? "teamCalendarAgendaTitle" : `teamCalendarAgendaDate-${dateAttr}`;
+    const heading = selectedDay ? "" : `<h5 class="team-calendar-agenda-date" id="${dayId}"><time datetime="${dateAttr}">${escapeHtml(TEAM_CALENDAR_DATE_TOOLS.agendaDay.format(_teamCalendarDate(date)))}</time></h5>`;
+    const rows = events.map((event) => _teamCalendarEventHtml(event, dayId, canCopy, copying));
+    return `${heading}<ul class="team-calendar-event-list" role="list">${rows.join("")}</ul>`;
+  }).join("");
 }
 
 function _teamCalendarCanCopy(state) {
@@ -321,7 +355,9 @@ function _teamCalendarFocusAfterCopy(state, sourceId) {
   const day = state.selectedDay || state.focusDay;
   const source = sourceId && state.section.querySelector(`[data-team-calendar-copy-event="${CSS.escape(sourceId)}"]`);
   const destination = day && state.section.querySelector(`[data-team-calendar-day="${day}"]`);
-  (source || destination || state.section.querySelector('[data-team-calendar-action="add"]'))?.focus({ preventScroll: true });
+  const target = source || destination || state.section.querySelector('[data-team-calendar-action="add"]');
+  scrollElementWithinPanel(target, { behavior: "auto" });
+  target?.focus({ preventScroll: true });
 }
 
 async function _teamCalendarCopyEvent(state, id) {
@@ -331,6 +367,9 @@ async function _teamCalendarCopyEvent(state, id) {
   state.copyRequest = controller;
   state.copyError = "";
   _teamCalendarRender(state);
+  const clipboard = state.section.querySelector("[data-team-calendar-clipboard]");
+  scrollElementWithinPanel(clipboard, { behavior: "auto" });
+  clipboard.querySelector("[data-team-calendar-copy-status]").focus({ preventScroll: true });
   const current = () => _teamCalendar === state && state.copyRequest === controller && state.season === season && _teamCalendarCanCopy(state);
   try {
     const { post, seasonId, canPublish } = await _teamStreamRead(new URLSearchParams({ post: id }), controller);
@@ -422,7 +461,7 @@ function _teamCalendarRender(state) {
   const activeAttr = active?.hasAttribute("data-team-calendar-copy-event") ? "data-team-calendar-copy-event" : "data-team-calendar-post";
   const activeId = active?.getAttribute(activeAttr);
   const canCopy = _teamCalendarCanCopy(state);
-  if (setHtml(agenda, "agendaHtml", showing.map((item) => _teamCalendarEventHtml(item, canCopy, Boolean(state.copyRequest))).join("")) && activeId) {
+  if (setHtml(agenda, "agendaHtml", _teamCalendarAgendaHtml(showing, month, selectedDay, canCopy, Boolean(state.copyRequest))) && activeId) {
     agenda.querySelector(`[${activeAttr}="${CSS.escape(activeId)}"]`)?.focus({ preventScroll: true });
   }
   setText("[data-team-calendar-status]", state.error || (!showing.length ? (!state.checked ? "Loading team events…"
@@ -434,6 +473,19 @@ function _teamCalendarRender(state) {
   const more = section.querySelector('[data-team-calendar-action="more"]');
   more.hidden = !state.nextCursor || Boolean(state.error);
   more.disabled = Boolean(state.request);
+}
+
+function _teamCalendarShowMonth(state, month, selectedDay = "") {
+  const changed = state.month !== month;
+  state.month = month;
+  state.selectedDay = selectedDay;
+  state.focusDay = selectedDay;
+  if (changed) {
+    _teamCalendarClearMonth(state);
+    void _teamCalendarLoad(state);
+  } else {
+    _teamCalendarRender(state);
+  }
 }
 
 function _teamCalendarClick(event) {
@@ -467,14 +519,13 @@ function _teamCalendarClick(event) {
     state.section.querySelector(`[data-team-calendar-day="${state.focusDay}"]`)?.focus();
   } else if (teamCalendarAction === "retry" || teamCalendarAction === "more") {
     void _teamCalendarLoad(state, teamCalendarAction === "more" ? state.nextCursor : state.failedCursor);
+  } else if (teamCalendarAction === "today") {
+    const today = _teamCalendarToday();
+    _teamCalendarShowMonth(state, today.slice(0, 7), today);
   } else if (teamCalendarAction === "previous" || teamCalendarAction === "next") {
     const month = _teamCalendarDate(`${state.month}-01`);
     month.setUTCMonth(month.getUTCMonth() + (teamCalendarAction === "previous" ? -1 : 1));
-    state.month = month.toISOString().slice(0, 7);
-    state.selectedDay = "";
-    state.focusDay = "";
-    _teamCalendarClearMonth(state);
-    void _teamCalendarLoad(state);
+    _teamCalendarShowMonth(state, month.toISOString().slice(0, 7));
   }
 }
 

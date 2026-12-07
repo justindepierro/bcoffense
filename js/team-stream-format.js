@@ -133,7 +133,7 @@ function _teamPostFormatCovers(ranges, start, end, property) {
 function _teamPostFormatMenus(view, panel = "") {
   const root = view.els.format;
   for (const menu of root.querySelectorAll("[data-team-format-panel]")) menu.hidden = menu.dataset.teamFormatPanel !== panel;
-  for (const button of root.querySelectorAll("[aria-expanded]")) {
+  for (const button of root.querySelectorAll('[data-action="teamStreamFormatAction"][aria-expanded]')) {
     button.setAttribute("aria-expanded", String(button.dataset.arg === panel));
   }
   view.formatPanel = panel;

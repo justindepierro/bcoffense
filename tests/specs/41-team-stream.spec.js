@@ -21,6 +21,16 @@ const RELEASED_CARDS = RELEASED_PLAYS.map((play, index) => ({
 
 test.use({ serviceWorkers: "block" });
 
+function postOptions(post) {
+  return post.getByRole("button", { name: "Post options", exact: true });
+}
+
+async function choosePostOption(page, post, name) {
+  await postOptions(post).click();
+  await page.getByRole("menu", { name: "Post options", exact: true })
+    .getByRole("menuitem", { name, exact: true }).click();
+}
+
 test("publishes on Bulletin Board and returns from study to the active post", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   test.setTimeout(70_000);
@@ -601,9 +611,18 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
     await goToTab(coach, "bulletinboard");
 
     const post = card(feed(coach));
-    const openEditor = button(post, "Edit post");
-    await expect(openEditor).toBeVisible();
-    await expect(button(feed(coach).locator(`[data-team-stream-post="${secondPost.id}"]`), "Edit post")).toHaveCount(0);
+    const options = postOptions(post);
+    const openEditor = () => choosePostOption(coach, post, "Edit post");
+    await expect(options).toBeVisible();
+    await expect(feed(coach).locator(`[data-team-stream-post="${secondPost.id}"] [data-action="openTeamStreamPostEditor"]`)).toHaveCount(0);
+    await options.press("Enter");
+    const editOption = coach.getByRole("menuitem", { name: "Edit post", exact: true });
+    await expect(editOption).toBeVisible();
+    await options.press("ArrowDown");
+    await expect(editOption).toBeFocused();
+    await editOption.press("Escape");
+    await expect(options).toBeFocused();
+    await expect(editOption).toBeHidden();
     await expect(post).toHaveAttribute("data-team-stream-pinned", "");
     await expect(post.locator("[data-team-stream-likes]")).toHaveText("1");
 
@@ -621,7 +640,7 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
     const originalThread = await thread.evaluateHandle((element) => element);
 
     try {
-      await openEditor.click();
+      await openEditor();
       await expect(text).toHaveValue("Check the calls before @Friday Walkthrough with #receivers.");
       await expect(alertToggle).not.toBeChecked();
       await expect(edit.locator("#teamStreamComposerSelected li")).toHaveCount(2);
@@ -648,7 +667,7 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
       expect(await post.evaluate((element, original) => element === original, originalCard)).toBe(true);
       expect(await thread.evaluate((element, original) => element === original, originalThread)).toBe(true);
 
-      await openEditor.click();
+      await openEditor();
       const staleDraft = `${first.body} Start with the inside step.`;
       await text.fill(staleDraft);
       const newerBody = fixture.editElsewhere(" Meet at 3:15.");
@@ -667,7 +686,8 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
       await button(edit, "Save changes").click();
       await expect(button(edit, "Retry save")).toBeVisible();
       await button(edit, /Close.*post/).click();
-      await openEditor.click();
+      await expect(options).toBeFocused();
+      await openEditor();
       await expect(text).toHaveValue(correction);
       await button(edit, "Retry save").click();
       await expect(edit).toBeHidden();
@@ -690,7 +710,7 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
     await login(player, { role: "player" });
     await dismissFirstUse(player);
     await goToTab(player, "bulletinboard");
-    await expect(button(card(feed(player)), "Edit post")).toHaveCount(0);
+    await expect(postOptions(card(feed(player)))).toHaveCount(0);
     const alert = fixture.notifications.player[0];
     expect(alert).toMatchObject({ type: "team_announcement", deepLink: `bulletin:${fixture.postId()}`, read: false });
     await player.locator("#notifBellBtn").click();
@@ -698,7 +718,7 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
     const linkedPost = card(board(player).getByRole("region", { name: "Team post", exact: true }));
     await expect(linkedPost).toContainText("Bring your wristbands.");
     await expect(linkedPost.getByText("Edited", { exact: true })).toBeVisible();
-    await expect(button(linkedPost, "Edit post")).toHaveCount(0);
+    await expect(postOptions(linkedPost)).toHaveCount(0);
     await expect.poll(() => alert.read).toBe(true);
     await assertNoHorizontalOverflow(player);
     await coach.bringToFront();
@@ -716,7 +736,7 @@ test("formats Bulletin Board text and links without changing play and group ment
   await dismissFirstUse(page);
   await goToTab(page, "bulletinboard");
   const post = page.locator(`#bulletinboard [data-team-stream-post="${fixture.postId()}"]`).first();
-  await post.getByRole("button", { name: "Edit post", exact: true }).click();
+  await choosePostOption(page, post, "Edit post");
   const dialog = page.getByRole("dialog", { name: "Edit post", exact: true });
   const message = dialog.getByRole("textbox", { name: "Message" });
   const select = async (literal) => {
@@ -907,7 +927,7 @@ test("confirms important posts and gives staff a private mobile follow-up list",
     await expect(group("confirmed").getByText("Riley Smith", { exact: true })).toBeVisible();
     await expect(group("pending").getByText("Jordan Lane", { exact: true })).toBeVisible();
     await roster.getByRole("button", { name: /Close/ }).click();
-    await button(staffPost, "Edit post").click();
+    await choosePostOption(coach, staffPost, "Edit post");
     await expect(toggle(edit)).toBeChecked();
     await edit.getByRole("textbox", { name: "Message" }).fill(revisedCopy);
     await button(edit, "Save changes").click();
@@ -924,7 +944,7 @@ test("confirms important posts and gives staff a private mobile follow-up list",
     await expect(button(homeCard, "Read confirmed")).toBeVisible();
     expect(confirms.map(({ revision }) => revision)).toEqual([0, 0, 1]);
 
-    await button(staffPost, "Edit post").click();
+    await choosePostOption(coach, staffPost, "Edit post");
     await toggle(edit).uncheck();
     await button(edit, "Save changes").click();
     await expect(viewConfirmations).toHaveCount(0);
@@ -1946,9 +1966,28 @@ test("lets the poster and players discuss a post and confirm understanding after
     await expect(coachQuestionRow).toHaveAttribute("data-team-stream-question-state", "answered");
     await expect(coachQuestionRow).toContainText("Question · Answered");
     expect(await highlight(coachQuestionRow)).toEqual(openHighlight);
-    await button(message(coach, answerId), "Reply").click();
-    await thread(coach).getByRole("textbox", { name: "Your reply", exact: true }).fill(coachReply);
+    const reply = button(message(coach, answerId), "Reply");
+    const replyComposer = thread(coach).locator(`[data-team-stream-message="${answerId}"] + [data-team-stream-compose]`);
+    const replyInput = replyComposer.getByRole("textbox", { name: "Your reply", exact: true });
+    await reply.click();
+    await expect(replyInput).toBeFocused();
+    await expect(replyInput).toHaveAccessibleDescription("Replying to Fixture player");
+    if (coach.viewportSize().width <= 393) {
+      const tools = await coach.locator("#quickToolsFab").boundingBox();
+      const send = await button(replyComposer, "Send reply").boundingBox();
+      if (tools && send.x + send.width > tools.x) expect(send.y + send.height).toBeLessThanOrEqual(tools.y);
+    }
+    await replyInput.fill(coachReply);
+    await coach.evaluate(() => refreshTeamStream());
+    await expect(replyInput).toBeFocused();
+    await expect(replyInput).toHaveValue(coachReply);
+    await button(replyComposer, "Cancel").click();
+    await expect(replyComposer).toHaveCount(0);
+    await expect(reply).toBeFocused();
+    await reply.click();
+    await expect(replyInput).toHaveValue(coachReply);
     await button(thread(coach), "Send reply").click();
+    await expect(replyComposer).toHaveCount(0);
     await expect.poll(() => findWrite(coachReply)).toMatchObject({ action: "reply", parentId: answerId });
     const replyId = findWrite(coachReply).id;
     await expect(message(coach, replyId)).toContainText("Reply to Fixture player");
@@ -2370,7 +2409,7 @@ test("pins one current post across Home and Board, with staff and player boundar
     await expect(post(home(coach), fixture.second)).toBeVisible();
 
     await goToTab(coach, "bulletinboard");
-    await post(board(coach), fixture.first).getByRole("button", { name: "Pin post", exact: true }).click();
+    await choosePostOption(coach, post(board(coach), fixture.first), "Pin post");
     await expect(post(board(coach), fixture.first)).toHaveAttribute("data-team-stream-pinned", "");
     await expect(board(coach).locator("[data-team-stream-pinned]")).toHaveCount(1);
     await expect(post(board(coach), fixture.first)).toHaveCount(1);
@@ -2411,7 +2450,7 @@ test("pins one current post across Home and Board, with staff and player boundar
     await dismissFirstUse(admin);
     await goToTab(admin, "bulletinboard");
     await expect(post(board(admin), fixture.first)).toContainText("Pinned");
-    await post(board(admin), fixture.second).getByRole("button", { name: "Pin post", exact: true }).click();
+    await choosePostOption(admin, post(board(admin), fixture.second), "Pin post");
     await expect(board(admin).locator("[data-team-stream-pinned]")).toHaveCount(1);
     await expect(post(board(admin), fixture.second)).toContainText("Pinned");
     expect(fixture.writes[1]).toMatchObject({ role: "admin", body: { action: "pin", pinned: true,
@@ -2428,11 +2467,11 @@ test("pins one current post across Home and Board, with staff and player boundar
     await expect(retired).toHaveJSProperty("tagName", "DIV");
 
     await admin.bringToFront();
-    await post(board(admin), fixture.second).getByRole("button", { name: "Unpin post", exact: true }).click();
+    await choosePostOption(admin, post(board(admin), fixture.second), "Unpin post");
     await expect(board(admin).locator("[data-team-stream-pinned]")).toHaveCount(0);
     expect(fixture.writes[2]).toMatchObject({ role: "admin", body: { action: "pin", pinned: false,
       seasonId: SEASON, pinRevision: 2, postId: fixture.second.id } });
-    await post(board(admin), fixture.first).getByRole("button", { name: "Pin post", exact: true }).click();
+    await choosePostOption(admin, post(board(admin), fixture.first), "Pin post");
     await expect(post(board(admin), fixture.first)).toContainText("Pinned");
 
     fixture.rollSeason();

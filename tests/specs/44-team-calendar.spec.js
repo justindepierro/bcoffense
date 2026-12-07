@@ -70,7 +70,10 @@ test("Team calendar shows published dates on Home and lets staff add an event on
     await runAs(coach, "coach");
     const staff = calendar(coach);
     await expect(staff.getByRole("heading", { name: "December 2026" })).toBeVisible();
-    await expect(staff.getByRole("button", { name: "Open Saturday walkthrough on Bulletin Board" })).toBeVisible();
+    await expect(staff.getByRole("heading", { name: "Sat, Dec 12" })).toBeVisible();
+    const walkthrough = staff.getByRole("button", { name: "Open Saturday walkthrough on Bulletin Board" });
+    await expect(walkthrough).toBeVisible();
+    await expect(walkthrough).toHaveAccessibleDescription(/Sat, Dec 12 Practice.*10:00 AM.*North field/);
     const selectedDay = staff.locator('[data-team-calendar-day="2026-12-14"]');
     await selectedDay.click();
     await expect(selectedDay).toHaveAttribute("aria-pressed", "true");
@@ -102,8 +105,11 @@ test("Team calendar shows published dates on Home and lets staff add an event on
     await home.getByRole("button", { name: "Next month" }).click();
     await expect(home.getByRole("heading", { name: "January 2027" })).toBeVisible();
     await expect(home.getByText("No events this month.")).toBeVisible();
-    await home.getByRole("button", { name: "Previous month" }).click();
+    await home.getByRole("button", { name: "Today", exact: true }).click();
     await expect(home.getByRole("heading", { name: "December 2026" })).toBeVisible();
+    await expect(home.locator('[aria-current="date"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(home.getByText("No events on this day.")).toBeVisible();
+    await home.getByRole("button", { name: "Show all dates" }).click();
     const source = home.getByRole("button", { name: "Open Saturday walkthrough on Bulletin Board" });
     await expect(source).toBeVisible();
     await assertNoHorizontalOverflow(player);
@@ -164,7 +170,9 @@ test("staff can copy an overnight event to another month without replacing a Bul
   await goToTab(page, "dashboard");
   const calendar = page.getByRole("region", { name: "Team calendar", exact: true });
   await calendar.getByRole("button", { name: "Copy Saturday walkthrough", exact: true }).click();
-  await expect(calendar.getByText("Saturday walkthrough copied. Select another date to paste.")).toBeVisible();
+  const copyStatus = calendar.getByText("Saturday walkthrough copied. Select another date to paste.");
+  await expect(copyStatus).toBeInViewport();
+  await expect(copyStatus).toBeFocused();
   await calendar.getByRole("button", { name: "Next month" }).click();
   await calendar.locator('[data-team-calendar-day="2027-01-16"]').click();
   await calendar.getByRole("button", { name: "Paste event here" }).click();

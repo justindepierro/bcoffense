@@ -614,16 +614,21 @@ function _teamStreamCardHtml(post, view) {
   const pendingCopy = { retry: "Send unconfirmed", queued: "Waiting to send", sending: "Posting…" }[post.status] || "Posting…";
   const pending = post.pending
     ? `<span class="team-stream-post-status" role="status">${pendingCopy}</span>` : "";
-  const group = available && !post.pending
+  const group = available && plays.length > 1 && !post.pending
     ? `<button type="button" class="btn btn-primary team-stream-study" ${_teamStreamStudyAttrs(post.id)}>Study ${available} ${available === 1 ? "play" : "plays"}</button>` : "";
   const details = view !== "detail" && !post.pending && !post.playReview && (view === "home" || truncated)
     ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamPost" data-arg="${escapeAttr(post.id)}">Read post</button>` : "";
   const retry = post.pending && post.status === "retry"
     ? `<button type="button" class="btn btn-secondary" data-action="retryTeamStreamPost" data-arg="${escapeAttr(post.id)}">Retry post</button>` : "";
   const edit = !post.pending && post.canEdit === true
-    ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamPostEditor" data-arg="${escapeAttr(post.id)}">Edit post</button>` : "";
+    ? `<button type="button" data-action="openTeamStreamPostEditor" data-arg="${escapeAttr(post.id)}">Edit post</button>` : "";
   const pin = view !== "home" && !post.pending
-    ? `<button type="button" class="btn btn-ghost team-stream-pin" data-action="toggleTeamStreamPin" data-arg="${escapeAttr(post.id)}" hidden>Pin post</button>` : "";
+    ? `<button type="button" class="team-stream-pin" data-action="toggleTeamStreamPin" data-arg="${escapeAttr(post.id)}" hidden>Pin post</button>` : "";
+  const options = edit || pin ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${edit ? "" : " hidden"}>
+    <button type="button" class="btn btn-ghost team-stream-post-menu-trigger" data-action="toggleParentOpen"
+      data-arg="${escapeAttr(post.id)}" aria-label="Post options" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">⋯</span></button>
+    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${pin}</div>
+  </div>` : "";
   return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"
     data-team-stream-card-kind="${kind}"${post.pending ? ' data-team-stream-pending="true"' : ""}>
     <div class="team-stream-card-content">
@@ -632,8 +637,10 @@ function _teamStreamCardHtml(post, view) {
       <div class="team-stream-byline"><strong>${escapeHtml(author)}</strong>
         <div class="team-stream-post-date">${_teamStreamDateHtml(post.createdAt)}${post.editedAt ? '<span class="team-stream-edited-label">Edited</span>' : ""}</div>
       </div>
-      <div class="team-stream-post-labels"><span class="team-stream-post-type">${kindLabel}</span>${pending}<span class="team-stream-pin-label"
-        data-team-stream-pin-label hidden><span aria-hidden="true">📌</span> Pinned</span></div>
+      <div class="team-stream-card-meta">
+        <div class="team-stream-post-labels"><span class="team-stream-post-type">${kindLabel}</span>${pending}<span class="team-stream-pin-label"
+          data-team-stream-pin-label hidden><span aria-hidden="true">📌</span> Pinned</span></div>${options}
+      </div>
     </header>
     ${_teamStreamEventHtml(post, view)}
     ${post.body ? `<div class="team-stream-card-copy">${_teamStreamBodyHtml(post, bodyLimit)}</div>` : ""}
@@ -641,7 +648,7 @@ function _teamStreamCardHtml(post, view) {
     ${_teamStreamTutorialsHtml(post)}
     ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
     ${plays.length > limit ? `<p class="team-stream-more-plays">+ ${plays.length - limit} ${plays.length - limit === 1 ? "play" : "plays"}</p>` : ""}
-    ${group || details || retry || edit || pin ? `<footer class="team-stream-card-actions">${group}${details}${retry}${edit}${pin}</footer>` : ""}
+    ${group || details || retry ? `<footer class="team-stream-card-actions">${group}${details}${retry}</footer>` : ""}
     ${_teamPlayReviewHtml(post, view)}
     ${_teamPostAcknowledgmentHtml(post, view, truncated)}
     ${post.pending ? "" : _teamStreamReactionsHtml(post.id, view)}
@@ -674,6 +681,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
       review && [review.version, review.dueDate, review.practiceId, review.practiceLabel, review.items, Array.isArray(review.completedPlayIds)],
       poll && [poll.question, poll.options, poll.closesAt, poll.resultsVisibility]]);
     if (!card || card._teamStreamSignature !== signature) {
+      if (card) _teamStreamClosePostMenu(card);
       const active = card?.firstElementChild.contains(document.activeElement) ? document.activeElement : null;
       const template = document.createElement("template");
       template.innerHTML = _teamStreamCardHtml(post, view);
@@ -726,18 +734,31 @@ function _teamStreamRenderCards(state, region, posts, view) {
     existing.delete(post.id);
     cursor = card.nextElementSibling;
   }
-  for (const card of existing.values()) card.remove();
+  for (const card of existing.values()) {
+    _teamStreamClosePostMenu(card);
+    card.remove();
+  }
+}
+
+function _teamStreamClosePostMenu(root = document) {
+  const wrap = root.querySelector(".team-stream-post-menu.open");
+  if (wrap) closeAnchoredMenu(wrap);
 }
 
 function _teamStreamRenderPin(state, card, id) {
   const pinned = state.pinnedPostId === id;
   card.toggleAttribute("data-team-stream-pinned", pinned);
   card.querySelector("[data-team-stream-pin-label]").hidden = !pinned;
-  const button = card.querySelector('[data-action="toggleTeamStreamPin"]');
+  const wrap = card.querySelector(".team-stream-post-menu");
+  const menu = wrap?._anchoredMenu || wrap?.querySelector(".team-stream-post-options");
+  const button = menu?.querySelector('[data-action="toggleTeamStreamPin"]');
   if (!button) return;
   const hidden = !_teamStreamCanPin(state);
   const text = state.pinRequest?.postId === id ? "Saving…" : pinned ? "Unpin post" : "Pin post";
   const busy = String(Boolean(state.pinRequest));
+  const hideOptions = hidden && !menu.querySelector('[data-action="openTeamStreamPostEditor"]');
+  if (hideOptions) _teamStreamClosePostMenu(card);
+  if (wrap.hidden !== hideOptions) wrap.hidden = hideOptions;
   if (button.hidden !== hidden) button.hidden = hidden;
   if (button.textContent !== text) button.textContent = text;
   if (button.getAttribute("aria-disabled") !== busy) button.setAttribute("aria-disabled", busy);
@@ -814,6 +835,7 @@ function _teamStreamRender(state) {
   if (compose) compose.hidden = !canCompose;
   const feed = body.querySelector("[data-team-stream-feed]");
   const detail = body.querySelector("[data-team-stream-detail]");
+  _teamStreamClosePostMenu(state.detailId ? feed : detail);
   feed.hidden = Boolean(state.detailId);
   detail.hidden = !state.detailId;
   const status = body.querySelector("[data-team-stream-status]");
@@ -1143,6 +1165,7 @@ document.addEventListener("bc:tabchange", ({ detail }) => {
   const state = _teamStream;
   if (!state) return;
   const tab = detail?.tabName;
+  _teamStreamClosePostMenu();
   const videoPanel = _teamStreamTutorialPlayer?.card.closest(".panel");
   if (videoPanel && videoPanel.id !== tab) _teamStreamStopTutorialPlayback();
   const boardWasVisible = _teamStreamBoardVisible();
@@ -1164,6 +1187,7 @@ document.addEventListener("bc:tabchange", ({ detail }) => {
   }
 });
 window.addEventListener("bc-auth-context-changed", () => {
+  _teamStreamClosePostMenu();
   _teamStream?.load?.controller.abort();
   _teamStream?.detailRequest?.abort();
   _teamStream?.presentation?.abort();

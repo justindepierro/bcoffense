@@ -110,11 +110,14 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 - Open the post reaction picker from the reaction button. Label and outline posts, play shares, calendar events, polls, and reviews by type.
 - Keep the desktop tab strip above long feeds. Return from Board study in one step and restore the original post and scroll position.
 - Support bold, italic, text colors, highlights, and links in post drafts and published posts, including on phones.
+- Keep staff controls in each post’s options menu, use a compact study preview for single plays without a released diagram, and place the reply composer beside its parent message.
+- Group formatting and emoji tools, with play and video attachments ahead of audience options in the post composer.
 
 ## Calendar improvements
 
 - Include Weight room and Team event as calendar types.
 - Let staff copy an event and paste a new draft on a selected day. Preserve the event details and duration and give the copy its own conversation and attendance.
+- Group the agenda by date and include a Today shortcut in the calendar header.
 
 ## Data and delivery rules
 

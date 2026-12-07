@@ -11,6 +11,10 @@
   overflow: hidden;
 }
 
+body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
+  z-index: calc(var(--z-modal-top) - 1);
+}
+
 .team-stream-composer-overlay .team-stream-composer-panel {
   max-width: 620px;
   max-height: var(--app-layer-usable-height, calc(100dvh - 56px));
@@ -18,12 +22,17 @@
 
 .team-stream-composer-header {
   justify-content: space-between;
-  padding-bottom: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
   border-bottom: 1px solid var(--color-border-light);
 }
 
+.team-stream-composer-header .btn {
+  flex: 0 0 44px;
+  padding: 0;
+}
+
 .team-stream-composer-body {
-  padding-block: var(--space-md);
+  padding: var(--space-md);
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
@@ -171,8 +180,37 @@
   color: var(--color-text-muted);
 }
 
-.team-stream-composer-event {
-  margin-block: var(--space-md);
+.team-stream-composer-additions:has(> :not([hidden])) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  margin-block: var(--space-sm);
+}
+
+.team-stream-composer-additions > * {
+  min-width: 0;
+  margin: 0;
+}
+
+.team-stream-composer-additions > :has(.team-stream-composer-event-fields:not([hidden]),
+    .team-stream-tutorial-picker-panel:not([hidden]), [data-stream-tutorial-selected]:not([hidden])) {
+  flex-basis: 100%;
+}
+
+.team-stream-composer-post-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: var(--space-md);
+  padding-block: var(--space-xs);
+  margin-block-end: var(--space-sm);
+  border-block: 1px solid var(--color-border-light);
+}
+
+.team-stream-composer-post-options > :has(fieldset:not([hidden])) {
+  flex-basis: 100%;
+  min-width: 0;
 }
 
 .team-stream-composer-event [hidden] {
@@ -375,6 +413,10 @@
   padding: 0;
 }
 
+#teamStreamComposerSelected:empty {
+  display: none;
+}
+
 .team-stream-composer-sent {
   margin-top: var(--space-md);
   padding: var(--space-sm) var(--space-md);
@@ -389,11 +431,13 @@
 
 .team-stream-composer-footer {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-sm);
   padding: var(--space-sm) var(--space-md);
   border-top: 1px solid var(--color-border-light);
+  background: var(--color-surface);
 }
 
 .team-stream-composer-footer p {
@@ -446,6 +490,16 @@
 
   .team-stream-composer-footer p {
     flex-basis: 100%;
+  }
+
+  .team-stream-composer-footer .team-stream-notify-option {
+    flex: 1 1 7rem;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  #teamStreamComposerPublish {
+    margin-inline-start: auto;
   }
 }
 

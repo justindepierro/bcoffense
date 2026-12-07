@@ -294,11 +294,11 @@ function _teamStreamThreadHtml() {
     <p class="team-stream-status" role="status" data-team-stream-thread-error hidden></p>
     <p class="team-stream-status" role="status" data-team-stream-thread-status hidden></p>
     <div class="team-stream-thread-compose" data-team-stream-compose hidden>
-      <p class="team-stream-thread-replying" data-team-stream-replying hidden><span aria-hidden="true">↳</span> <span data-team-stream-reply-label></span></p>
+      <p class="team-stream-thread-replying" id="teamStreamThreadReplying" data-team-stream-replying hidden><span aria-hidden="true">↳</span> <span data-team-stream-reply-label></span></p>
       <label><span data-team-stream-compose-label>Your message</span>
         <textarea id="teamStreamThreadText" name="board-message" rows="2" maxlength="${TEAM_STREAM_MESSAGE_LIMIT}" data-team-stream-message-text data-auth-allow-input="true"></textarea>
       </label>
-      <p class="team-stream-status" id="teamStreamThreadTagHelp" hidden>Type @ to tag a player or # to tag a roster group.</p>
+      <p class="team-stream-status" id="teamStreamThreadTagHelp" hidden>Tag @players or #groups.</p>
       <div class="team-stream-thread-mentions" id="teamStreamThreadMentions" data-team-stream-thread-mentions aria-label="Tag and play suggestions" hidden></div>
       <div data-team-stream-thread-tags hidden></div>
       <label data-team-stream-play-control hidden>Related play
@@ -468,7 +468,7 @@ function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, paren
     <div class="team-stream-thread-entry">
       <div class="team-stream-thread-bubble">
         <header class="team-stream-thread-meta"><strong>${escapeHtml(author)}</strong>${_teamStreamDateHtml(message.createdAt)}</header>
-        ${parent ? `<p class="team-stream-thread-parent"><span aria-hidden="true">↳</span> Reply to ${escapeHtml(parent.authorName || "team member")}</p>` : ""}
+        ${parent ? `<p class="team-stream-thread-parent"><span aria-hidden="true">↳</span> ${message.kind === "answer" ? "Answer" : "Reply"} to ${escapeHtml(parent.authorName || "team member")}</p>` : ""}
         ${question ? `<p class="team-stream-question-state"><span aria-hidden="true">${questionState === "understood" ? "✅" : "❔"}</span> Question · ${questionLabel}</p>` : ""}
         ${message.body ? `<p class="team-stream-thread-copy">${_teamStreamBodyHtml(message, Infinity)}</p>` : ""}
         ${play}
@@ -476,9 +476,10 @@ function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, paren
         ${status ? `<p class="team-stream-thread-delivery" role="status">${status}</p>` : ""}
         ${message.deliveryError || message.displayWarning ? `<p class="team-stream-status">${escapeHtml(message.deliveryError || message.displayWarning)}</p>` : ""}
       </div>
-      ${actions.length ? `<div class="team-stream-thread-actions">${actions.join("")}</div>` : ""}
-      ${fold ? `<button type="button" class="btn btn-quiet team-stream-thread-branch-toggle" data-action="toggleTeamStreamReplyBranch"
-        data-arg="${escapeAttr(id)}" aria-expanded="${fold.expanded}">${fold.expanded ? "Hide" : "View"} ${fold.count} replies</button>` : ""}
+      ${actions.length || fold ? `<div class="team-stream-thread-actions">${actions.join("")}
+        ${fold ? `<button type="button" class="btn btn-quiet team-stream-thread-branch-toggle" data-action="toggleTeamStreamReplyBranch"
+          data-arg="${escapeAttr(id)}" aria-expanded="${fold.expanded}">${fold.expanded ? "Hide" : "View"} ${fold.count} replies</button>` : ""}
+      </div>` : ""}
     </div>
   </article>`;
 }
@@ -498,7 +499,7 @@ function toggleTeamStreamReplyBranch(id) {
   _teamStreamRender(state);
 }
 
-function _teamStreamThreadRows(thread, list, playOptions) {
+function _teamStreamThreadRows(thread, list, playOptions, compose) {
   const toRead = new Map([...thread.messages, ...thread.pending]);
   const ordered = Array.from(toRead.values()).sort((a, b) => _teamStreamNewestFirst(b, a));
   const branches = new Map();
@@ -528,9 +529,12 @@ function _teamStreamThreadRows(thread, list, playOptions) {
     branch[0].fold = { count: branch.length - 1, expanded };
     visible.push(...(expanded ? branch : branch.slice(0, 1)));
   }
-  const old = new Map(Array.from(list.children).map((element) => [element.dataset.teamStreamMessage, element]));
+  // Leave the live composer mounted while reconciling its neighboring messages.
+  const old = new Map(Array.from(list.children).filter((element) => element !== compose)
+    .map((element) => [element.dataset.teamStreamMessage, element]));
   let cursor = list.firstElementChild;
   for (const { message, depth, parent, fold } of visible) {
+    if (cursor === compose) cursor = compose.nextElementSibling;
     let row = old.get(message.id);
     const html = _teamStreamThreadMessageHtml(thread, message, playOptions, depth, parent, branches.get(message.id) || [], fold);
     if (!row || row._teamStreamMessageHtml !== html) {
@@ -575,11 +579,13 @@ function _teamStreamRevealThreadControl(element) {
   const scroller = _teamStreamScrollOwner(element);
   if (!scroller) return;
   const nav = document.getElementById("mobilePrimaryNav");
+  const tools = document.getElementById("quickToolsFab")?.getBoundingClientRect();
+  const rect = element.getBoundingClientRect();
+  const toolsTop = tools?.height && tools.left < rect.right && tools.right > rect.left ? tools.top : Infinity;
   const top = _teamStreamThreadViewportTop(scroller) + 8;
-  const bottom = Math.min(window.innerHeight,
+  const bottom = Math.min(window.innerHeight, toolsTop,
     scroller === document.scrollingElement ? Infinity : scroller.getBoundingClientRect().bottom,
     nav?.getClientRects().length ? nav.getBoundingClientRect().top : Infinity) - 8;
-  const rect = element.getBoundingClientRect();
   if (rect.top < top) scroller.scrollTop += rect.top - top;
   else if (rect.bottom > bottom && bottom > top) scroller.scrollTop += Math.min(rect.bottom - bottom, rect.top - top);
 }
@@ -784,13 +790,15 @@ function _teamStreamRenderCompose(thread, panel, options, fresh, tutorialPicker)
     panel._teamStreamComposeKey = key;
   }
   panel.querySelector("#teamStreamThreadTagHelp").hidden = !thread.canTag;
-  if (thread.canTag) text.setAttribute("aria-describedby", "teamStreamThreadTagHelp");
+  const descriptions = [parent && replying.id, thread.canTag && "teamStreamThreadTagHelp"].filter(Boolean);
+  if (descriptions.length) text.setAttribute("aria-describedby", descriptions.join(" "));
   else text.removeAttribute("aria-describedby");
   _teamStreamRenderThreadTags(thread, panel, key);
   const canAttach = _teamStreamCanAttachThreadTutorials(thread);
   panel.querySelector("[data-team-stream-thread-tutorials]").hidden = !canAttach;
   tutorialPicker?.update(canAttach ? thread.tutorialDrafts.get(key)?.items : [], !canAttach);
   if (label.textContent !== copy.label) label.textContent = copy.label;
+  label.classList.toggle("sr-only", Boolean(parent));
   if (submit.textContent !== copy.submit) submit.textContent = copy.submit;
   replying.hidden = !parent;
   if (parent) replying.querySelector("[data-team-stream-reply-label]").textContent = `Replying to ${parent.authorName || "team member"}`;
@@ -835,9 +843,10 @@ function _teamStreamRenderThread(state, region, post, inline, moved) {
   const fresh = region._teamStreamThread !== thread;
   const top = _teamStreamThreadViewportTop(scroller);
   const active = document.activeElement;
-  const activeCompose = compose.contains(active) && active.getBoundingClientRect().bottom > top;
+  const activeCompose = compose.contains(active) && compose._teamStreamComposeKey === _teamStreamComposeKey(thread.compose) &&
+    active.getBoundingClientRect().bottom > top;
   const anchor = !fresh && !moved && scroller?.scrollTop > 0 && (activeCompose ? active :
-    Array.from(list.children).find((row) => row.getBoundingClientRect().bottom > top));
+    Array.from(list.children).find((row) => row !== compose && row.getBoundingClientRect().bottom > top));
   const anchorTop = anchor && anchor.getBoundingClientRect().top;
   if (fresh) {
     region._teamStreamThread = thread;
@@ -848,7 +857,15 @@ function _teamStreamRenderThread(state, region, post, inline, moved) {
   _teamStreamRenderCompose(thread, compose, options, fresh, region._teamStreamTutorialPicker);
   more.hidden = !thread.nextCursor;
   more.disabled = thread.loadingOlder;
-  const count = _teamStreamThreadRows(thread, list, options);
+  const count = _teamStreamThreadRows(thread, list, options, compose);
+  const parentId = thread.compose?.parentId;
+  const parent = parentId && !compose.hidden && list.querySelector(`[data-team-stream-message="${CSS.escape(parentId)}"]`);
+  if (parent) {
+    if (parent.nextElementSibling !== compose) parent.after(compose);
+  } else {
+    if (parentId) compose.hidden = true;
+    if (compose.parentElement !== region) region.insertBefore(compose, list);
+  }
   empty.hidden = count > 0;
   if (status.textContent !== thread.status) status.textContent = thread.status;
   status.hidden = !thread.status;
@@ -1078,8 +1095,9 @@ async function reviewTeamStreamThreadTags() {
 function _teamStreamStartCompose(state, thread, region, target) {
   thread.compose = target;
   _teamStreamRender(state);
-  const input = region.querySelector("[data-team-stream-message-text]");
-  _teamStreamRevealThreadControl(input);
+  const compose = region.querySelector("[data-team-stream-compose]");
+  const input = compose.querySelector("[data-team-stream-message-text]");
+  _teamStreamRevealThreadControl(target.parentId ? compose : input);
   input.focus({ preventScroll: true });
 }
 
@@ -1100,7 +1118,7 @@ function cancelTeamStreamMessage() {
   thread.compose = null;
   _teamStreamRender(state);
   if (target) {
-    _teamStreamThreadScroll(target);
+    _teamStreamRevealThreadControl(target);
     target.focus({ preventScroll: true });
   } else {
     region.querySelector("h3")?.focus({ preventScroll: true });
@@ -1134,11 +1152,12 @@ function submitTeamStreamMessage() {
   _teamStreamCloseThreadMentions(thread, region);
   _teamStreamCloseEmojiPicker(region);
   region._teamStreamTutorialPicker?.close();
+  if (parentId) thread.compose = null;
   const id = _teamStreamQueueMessage(state, thread, { kind, body, playId, parentId, tags: adjusted,
     ...(tutorials.length ? { tutorials, releaseRevision: attachmentDraft.releaseRevision } : {}) });
   const row = region.querySelector(`[data-team-stream-message="${CSS.escape(id)}"]`);
   if (row) {
-    _teamStreamThreadScroll(row);
+    _teamStreamRevealThreadControl(row);
     row.focus({ preventScroll: true });
   }
 }
