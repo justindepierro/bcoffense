@@ -56,7 +56,7 @@ assert(preflightIndex < secretsListIndex && secretsListIndex < workerDeployIndex
 assert.match(deployScript, /WRANGLER=\(npx --yes wrangler@4\.112\.0\)/, "Worker secret verification and deployment use a pinned Wrangler release");
 assert.match(deployScript, /required_worker_secrets=\(VAPID_PRIVATE_KEY VAPID_PUBLIC_KEY VAPID_SUBJECT\)/, "the exact Worker VAPID secret names are verified");
 assert.match(deployScript, /secret list --config "\$WORKER_CONFIG" --format json/, "the script reads metadata-only Worker secret names from its dedicated config");
-assert.match(deployScript, /"\$\{WRANGLER\[@\]\}" deploy --config "\$WORKER_CONFIG"/, "the script deploys only through the dedicated Worker configuration");
+assert.match(deployScript, /"\$\{WRANGLER\[@\]\}" deploy --config "\$WORKER_CONFIG" --no-experimental-provision/, "the script deploys using only the dedicated configuration and existing resources");
 assert.doesNotMatch(deployScript, /d1 migrations apply|queues create|wrangler secret put/, "the guarded Worker deployment cannot mutate migrations, queues, or secret values");
 
 assert(testUnit.includes("tests/notification-worker-deploy-contract.test.mjs"), "the guarded Worker deployment contract is part of test:unit");

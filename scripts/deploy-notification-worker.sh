@@ -90,4 +90,6 @@ if [[ -n "$missing_worker_secrets" ]]; then
   exit 1
 fi
 
-"${WRANGLER[@]}" deploy --config "$WORKER_CONFIG"
+# All resources already exist. Use their explicit bindings and leave resource
+# provisioning outside the release, as with the D1 migration and queue setup.
+"${WRANGLER[@]}" deploy --config "$WORKER_CONFIG" --no-experimental-provision
