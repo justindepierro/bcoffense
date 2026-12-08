@@ -5555,7 +5555,8 @@ body.shell-tablet.is-mobile-screen.is-staff-mobile-shell.is-landscape-screen
   gap: var(--space-xs);
 }
 
-.quick-tools-add {
+.quick-tools-add,
+.team-stream-create-trigger {
   display: none;
   align-items: center;
   justify-content: center;
@@ -5572,7 +5573,7 @@ body.shell-tablet.is-mobile-screen.is-staff-mobile-shell.is-landscape-screen
 }
 
 body[data-active-tab="playbook"][data-auth-can-edit="true"] .quick-tools-add:not([hidden]),
-.team-stream-create .quick-tools-add {
+.team-stream-create .team-stream-create-trigger {
   display: inline-flex;
 }
 
