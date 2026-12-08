@@ -1,9 +1,10 @@
 import { teamStreamPlayerAudienceSql } from "./team-stream-audience.js";
 
 // Used when materializing inbox entries and again before each push delivery.
-export function teamStreamDeliveryRecipientsSql(eventKey, recipientFilter = "1") {
+export function teamStreamDeliveryRecipientsSql(eventKey, recipientFilter = "1", { visibleMessageOnly = false } = {}) {
   return `WITH RECURSIVE source AS (
     SELECT e.team_id, e.post_id, e.message_id, e.event_type, post.author_key, post.notify_team, post.audience_json,
+           e.conversation_at_ms, e.conversation_same_tick_tokens_json, post.post_to_bulletin,
            (e.event_type = 'post' AND e.event_key GLOB 'bulletin:correction:*') AS is_correction,
            message.author_id, author.role AS author_role, parent.id AS parent_id,
            parent.author_id AS parent_author_id,
@@ -42,32 +43,48 @@ export function teamStreamDeliveryRecipientsSql(eventKey, recipientFilter = "1")
       FROM source
       JOIN users recipient ON recipient.team_id = source.team_id AND recipient.status = 'active'
       LEFT JOIN staff_access access ON access.user_id = recipient.id AND access.team_id = recipient.team_id
-     WHERE source.event_type = 'question' AND source.author_role = 'player'
+     WHERE NOT EXISTS (
+       SELECT 1 FROM team_stream_conversation_preferences muted
+       WHERE muted.team_id = source.team_id AND muted.post_id = source.post_id
+         AND muted.user_id = recipient.id AND muted.preference = 'mute'
+     ) AND source.event_type = 'question' AND source.author_role = 'player'
        AND (recipient.role IN ('admin', 'assistant_coach') OR (recipient.role = 'coach' AND (
           access.user_id IS NULL OR EXISTS (SELECT 1 FROM json_each(
             CASE WHEN json_valid(access.permissions_json) THEN access.permissions_json ELSE '[]' END
           ) WHERE value = 'feature:questions')
        )))
+  ), routed_questions AS (
+    SELECT user_id FROM coach_candidates
+    WHERE post_author OR NOT EXISTS (SELECT 1 FROM coach_candidates WHERE post_author)
   ), tagged AS (
     SELECT DISTINCT value AS user_id FROM source, json_each(source.tag_recipients)
     WHERE NOT source.is_correction
   )
   SELECT source.team_id, source.post_id, source.message_id, source.event_type, source.author_role, source.is_correction,
     recipient.id AS recipient_user_id,
+    (source.event_type = 'post' OR recipient.id IS source.parent_author_id OR routed_questions.user_id IS NOT NULL) AS direct_alert,
     (tagged.user_id IS NOT NULL AND recipient.role = 'player' AND
       (source.parent_author_id IS NULL OR source.parent_author_id != recipient.id)) AS tag_alert
     FROM source JOIN users recipient ON recipient.team_id = source.team_id AND recipient.status = 'active'
     LEFT JOIN tagged ON tagged.user_id = recipient.id
-   WHERE (${recipientFilter}) AND NOT EXISTS (
+    LEFT JOIN routed_questions ON routed_questions.user_id = recipient.id
+    LEFT JOIN team_stream_conversation_preferences follower ON follower.team_id = source.team_id
+      AND follower.post_id = source.post_id AND follower.user_id = recipient.id AND follower.preference = 'follow'
+   WHERE (${recipientFilter}) AND recipient.id IS NOT source.author_id
+   AND recipient.role IN ('player', 'admin', 'coach', 'assistant', 'assistant_coach') AND NOT EXISTS (
      SELECT 1 FROM ancestors WHERE moderation_status != 'approved' OR (depth = 16 AND parent_id IS NOT NULL)
    ) AND (recipient.role != 'player' OR ${teamStreamPlayerAudienceSql("source.audience_json", "recipient.id")}) AND (
+     ${visibleMessageOnly ? "source.event_type <> 'post' AND source.post_to_bulletin = 1" : `
      (recipient.role = 'player' AND (tagged.user_id IS NOT NULL OR
        (source.event_type = 'post' AND (source.notify_team = 1 OR source.is_correction)))) OR
-     (source.event_type IN ('answer', 'reply') AND recipient.id = source.parent_author_id
-       AND recipient.id != source.author_id AND recipient.role IN ('player', 'admin', 'coach', 'assistant', 'assistant_coach')) OR
-     (source.event_type = 'question' AND EXISTS (SELECT 1 FROM coach_candidates coach
-       WHERE coach.user_id = recipient.id AND (coach.post_author OR NOT EXISTS (
-         SELECT 1 FROM coach_candidates publisher WHERE publisher.post_author
-       ))))
+     (source.event_type IN ('answer', 'reply') AND recipient.id = source.parent_author_id) OR
+     routed_questions.user_id IS NOT NULL OR
+     (source.event_type <> 'post' AND source.post_to_bulletin = 1 AND (
+       follower.changed_at_ms < source.conversation_at_ms OR (
+         follower.changed_at_ms = source.conversation_at_ms AND EXISTS (
+           SELECT 1 FROM json_each(source.conversation_same_tick_tokens_json) token WHERE token.value = follower.change_token
+         )
+       )
+     ))`}
    )`;
 }

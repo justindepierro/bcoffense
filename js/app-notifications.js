@@ -566,6 +566,7 @@ const _NOTIF_ICONS = {
   question_reopened: "refresh",
   official_answer: "circle-check",
   reply: "arrow-back-up",
+  bulletin_activity: "bell-ringing",
   mention: "at",
   visual_reply: "photo",
   script_published: "clipboard-list",
@@ -587,6 +588,7 @@ const _NOTIF_LABELS = {
   question_reopened: "Question reopened",
   official_answer: "Official answer",
   reply: "New reply",
+  bulletin_activity: "Followed conversation",
   mention: "Tagged you",
   visual_reply: "Coach markup",
   script_published: "Practice ready",
@@ -615,6 +617,8 @@ const _NOTIF_CONVERSATION_TYPES = new Set([
   "player_comment", "player_question", "player_reply", "coach_reply",
   "question_resolved", "question_reopened", "official_answer", "reply", "mention", "visual_reply",
 ]);
+const _NOTIF_BOARD_CONVERSATION_TYPES = new Set(["player_question", "player_reply", "coach_reply", "reply", "mention", "bulletin_activity"]);
+const _NOTIF_BOARD_CONVERSATION_LINK = /^bulletin:([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\?message=[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 function _syncNotifFilterButtons() {
   document.querySelectorAll(".notif-filter-btn").forEach((btn) => {
@@ -738,22 +742,33 @@ function _notifItemHtml(n) {
   const label = _NOTIF_LABELS[n.type] || "Team update";
   const unreadCls = n.read ? "" : " notif-item--unread";
   const typeCls = n.type ? ` notif-item--${escapeHtml(String(n.type).replace(/[^a-z0-9_-]/gi, "-"))}` : "";
+  const id = `notif-${escapeHtml(n.id)}`;
+  const user = getCurrentAuthUser();
+  const canManageConversation = user?.teamId && (user.role !== "player" || user.d1UserId);
+  const postId = canManageConversation && _NOTIF_BOARD_CONVERSATION_TYPES.has(n.type)
+    ? _NOTIF_BOARD_CONVERSATION_LINK.exec(n.deepLink)?.[1] : "";
   const link = n.deepLink
-    ? ` data-action="openNotifDeepLink" data-arg="${escapeHtml(n.id)}::${escapeHtml(n.deepLink)}" role="button" tabindex="0"`
+    ? ` data-action="openNotifDeepLink" data-arg="${escapeHtml(n.id)}::${escapeHtml(n.deepLink)}"`
     : "";
-  return (
-    `<li class="notif-item${unreadCls}${typeCls}" id="notif-${escapeHtml(n.id)}"${link}>` +
-    `<div class="notif-item-icon" aria-hidden="true">${communicationIcon(icon)}</div>` +
-    `<div class="notif-item-content">` +
-    `<div class="notif-item-kicker">${escapeHtml(label)}${n.read ? "" : `<span>New</span>`}</div>` +
-    `<div class="notif-item-title">${escapeHtml(n.title)}</div>` +
-    (n.body ? `<div class="notif-item-body">${escapeHtml(n.body)}</div>` : "") +
-    (n.deepLink ? `<div class="notif-item-destination">${escapeHtml(_notifDestination(n))}${communicationIcon("arrow-right")}</div>` : "") +
-    `<div class="notif-item-time">${escapeHtml(_notifRelTime(n.createdAt))}</div>` +
-    `</div>` +
-    (n.read ? "" : `<span class="notif-unread-dot" aria-hidden="true"></span>`) +
-    `</li>`
-  );
+  const content = `<span class="notif-item-icon" aria-hidden="true">${communicationIcon(icon)}</span>
+    <span class="notif-item-content">
+      <span class="notif-item-kicker">${escapeHtml(label)}${n.read ? "" : `<span>New</span>`}</span>
+      <span class="notif-item-title">${escapeHtml(n.title)}</span>
+      ${n.body ? `<span class="notif-item-body">${escapeHtml(n.body)}</span>` : ""}
+      ${link ? `<span class="notif-item-destination">${escapeHtml(_notifDestination(n))}${communicationIcon("arrow-right")}</span>` : ""}
+      <span class="notif-item-time">${escapeHtml(_notifRelTime(n.createdAt))}</span>
+    </span>`;
+  const unreadDot = n.read ? "" : `<span class="notif-unread-dot" aria-hidden="true"></span>`;
+  if (!postId) {
+    return `<li class="notif-item${unreadCls}${typeCls}" id="${id}"${link ? `${link} role="button" tabindex="0"` : ""}>${content}${unreadDot}</li>`;
+  }
+  return `<li class="notif-item notif-item--with-conversation${unreadCls}${typeCls}" id="${id}">
+    <button type="button" class="notif-item-open" id="${id}-open"${link}>${content}</button>
+    <button type="button" class="btn btn-secondary notif-item-conversation" id="${id}-conversation"
+      data-action="openTeamStreamConversationPreference" data-arg="${postId}" aria-label="Conversation alerts"
+      title="Conversation alerts" aria-haspopup="dialog">${communicationIcon("bell")}</button>
+    ${unreadDot}
+  </li>`;
 }
 
 // ── Actions ───────────────────────────────────────────────────────────────────

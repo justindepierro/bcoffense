@@ -7234,6 +7234,46 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
 .notif-item--unread:hover {
   background: color-mix(in srgb, var(--color-primary) 10%, transparent);
 }
+.notif-item--with-conversation {
+  grid-template-columns: minmax(0, 1fr) 44px;
+  gap: 0;
+  padding: 0 var(--space-md) 0 0;
+  position: relative;
+  cursor: default;
+}
+.notif-item-open {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: var(--space-sm);
+  align-items: start;
+  align-self: stretch;
+  min-width: 0;
+  padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-md);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.notif-item-open:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+.notif-item-conversation {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  margin-block: var(--space-sm);
+  padding: 0;
+}
+.notif-item--with-conversation .notif-unread-dot {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 5px;
+  pointer-events: none;
+}
 
 .notif-item-icon {
   display: grid;
@@ -7279,6 +7319,7 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   letter-spacing: 0.04em;
 }
 .notif-item-title {
+  display: block;
   font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--color-text);
@@ -7295,6 +7336,7 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   -webkit-box-orient: vertical;
 }
 .notif-item-time {
+  display: block;
   font-size: 11px;
   color: var(--color-text-light);
   margin-top: 4px;
@@ -7405,12 +7447,16 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
     flex: 0 0 auto;
     min-height: 44px;
   }
-  .notif-item {
+  .notif-item:not(.notif-item--with-conversation),
+  .notif-item-open {
     grid-template-columns: 34px minmax(0, 1fr);
     gap: 10px;
+  }
+  .notif-item:not(.notif-item--with-conversation) {
     padding: 12px var(--space-md);
     position: relative;
   }
+  .notif-item-open { padding-block: 12px; }
   .notif-item-title {
     font-size: 14px;
     line-height: 1.3;
@@ -7420,6 +7466,7 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
     -webkit-box-orient: vertical;
     padding-right: 12px;
   }
+  .notif-item--with-conversation .notif-item-title { padding-right: 0; }
   .notif-item-body { font-size: 12px; line-height: 1.4; -webkit-line-clamp: 3; }
   .notif-item-time { margin-top: 6px; font-weight: 650; }
   .notif-unread-dot { position: absolute; right: 14px; top: 14px; }

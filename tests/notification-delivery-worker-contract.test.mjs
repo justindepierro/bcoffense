@@ -341,6 +341,20 @@ assert.deepEqual(db.raw.prepare("SELECT * FROM team_stream_notification_events O
 db.raw.exec(await source("migrations/0056_team_stream_roster_tags.sql"));
 assert.deepEqual(db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all(), legacyBoardEvents,
   "roster tags migration preserves legacy events");
+db.raw.exec(await source("migrations/0058_team_stream_post_edits.sql"));
+assert.deepEqual(db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all(), legacyBoardEvents,
+  "post edits migration preserves legacy events");
+db.raw.exec(await source("migrations/0059_team_stream_post_events.sql"));
+db.raw.exec(await source("migrations/0061_team_stream_event_notifications.sql"));
+assert.deepEqual(db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all(), legacyBoardEvents,
+  "event lifecycle migration preserves legacy events");
+db.raw.exec(await source("migrations/0071_team_calendar_only_events.sql"));
+db.raw.exec(await source("migrations/0074_team_stream_conversation_preferences.sql"));
+const updatedBoardEvents = db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all();
+assert.deepEqual(updatedBoardEvents.map(({ conversation_at_ms, conversation_same_tick_tokens_json, ...event }) => event),
+  legacyBoardEvents.map((event) => ({ ...event })), "conversation alerts migration preserves legacy events and their pending delivery");
+assert.ok(updatedBoardEvents.every(({ conversation_at_ms, conversation_same_tick_tokens_json }) =>
+  conversation_at_ms === null && conversation_same_tick_tokens_json === "[]"));
 let repairedLegacy = 0;
 for (let pass = 0; pass < 3; pass++) repairedLegacy += (await sweepNotificationOutbox(boardSweepEnv)).enqueued;
 assert.equal(repairedLegacy, 4, "the sweep repairs all three legacy events after migration");
@@ -421,9 +435,6 @@ assert.deepEqual(tagAlerts.map(({ user_id, deep_link, type }) => [user_id, deep_
   ["other-player", "bulletin:tagged-post", "mention"],
 ]);
 
-const beforeEditEvents = db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all();
-db.raw.exec(await source("migrations/0058_team_stream_post_edits.sql"));
-assert.deepEqual(db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all(), beforeEditEvents);
 const editPost = db.raw.prepare(`UPDATE team_stream_posts
   SET body = ?, revision = ?, edited_at = ?, edit_operation_id = ?, edit_digest = ?, edit_notify_team = ?
   WHERE team_id = 'board-team' AND id = 'tagged-post'`);
@@ -442,10 +453,6 @@ assert.deepEqual(correctionAlerts.map(({ recipient_user_id, deep_link, notificat
 ]);
 assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "recovery does not duplicate a correction alert");
 
-db.raw.exec(await source("migrations/0059_team_stream_post_events.sql"));
-const beforeEventMigration = db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all();
-db.raw.exec(await source("migrations/0061_team_stream_event_notifications.sql"));
-assert.deepEqual(db.raw.prepare("SELECT * FROM team_stream_notification_events ORDER BY event_key").all(), beforeEventMigration);
 db.raw.prepare(`INSERT INTO team_stream_posts
   (team_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, event_json)
   VALUES ('board-team', 'event-post', 'account:board-coach', 'Coach', 'Practice', '[]', '[]', ?, ?)`).run(now,

@@ -3,6 +3,10 @@ import { RequestBodyError, readBoundedJsonObject } from "../_lib/request-body.js
 import { StreamApiError, StreamConfigError, signedTutorialPlayback } from "../_lib/stream.js";
 import { readPlayerEventRsvpCards } from "../_lib/team-event-rsvp.js";
 import {
+  hasPersonalTeamStreamConversations, readTeamStreamConversationPreference, readTeamStreamConversationPreferences,
+  setTeamStreamConversationPreference,
+} from "../_lib/team-stream-conversation-preferences.js";
+import {
   TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, canEditTeamStreamPost, canPublishTeamStream,
   editTeamStreamEvent, editTeamStreamPost, formatTeamStreamPost, isTeamStreamReadRole, isTeamStreamReference, listTeamStreamPosts,
   listWithdrawnTeamStreamPosts,
@@ -105,7 +109,8 @@ async function loadCards(context, session, scope, posts, readCatalog, knownCatal
   const { DB: db } = context.env;
   const withReferences = posts.some(teamStreamPostHasReferences);
   const tutorials = posts.flatMap((post) => post.tutorials);
-  const [catalog, feedback, rows, responses, acknowledgments, reviews, polls, savedPosts] = await Promise.all([
+  const conversationsAvailable = hasPersonalTeamStreamConversations(session);
+  const [catalog, feedback, rows, responses, acknowledgments, reviews, polls, savedPosts, conversations] = await Promise.all([
     withReferences ? readCatalog() : EMPTY_CATALOG,
     readTeamStreamFeedback(db, session, posts.map(({ id }) => id)),
     readReadyTeamStreamTutorials(db, teamId, tutorials),
@@ -114,6 +119,7 @@ async function loadCards(context, session, scope, posts, readCatalog, knownCatal
     readPlayerPlayReviewCards(db, session, posts),
     readTeamStreamPollCards(db, session, posts),
     readTeamStreamSavedPostIds(db, session, posts),
+    readTeamStreamConversationPreferences(db, session, posts),
   ]);
   // A text-only page does not need the release bytes or a release-version
   // check, but its posts must still belong to the active season at response.
@@ -127,6 +133,8 @@ async function loadCards(context, session, scope, posts, readCatalog, knownCatal
       card.playReview.completedPlayIds = card.playReview.items.filter(({ id, available }) => available && completed.has(id)).map(({ id }) => id);
     }
     return { ...card, feedback: feedback.get(post.id),
+      ...(conversationsAvailable && post.post_to_bulletin !== 0 && post.withdrawn_at === null
+        ? { conversationPreference: conversations.get(post.id) ?? "default" } : {}),
       ...(post.saved_at !== undefined || savedPosts.has(post.id) ? { saved: true } : {}),
       ...(responses.has(post.id) ? { rsvp: responses.get(post.id) } : {}),
       ...(acknowledgments.has(post.id) ? { acknowledged: acknowledgments.get(post.id) } : {}),
@@ -181,6 +189,13 @@ export async function onRequestGet(context) {
     const readCatalog = streamCatalogReader(context, teamId, scope);
     const { seasonId, releaseRevision } = scope;
     const params = new URL(context.request.url).searchParams;
+
+    if (params.has("conversation")) {
+      const id = params.get("post");
+      if (params.get("conversation") !== "1" || !TEAM_STREAM_POST_ID.test(id)) return streamPostUnavailable();
+      const preference = await readTeamStreamConversationPreference(db, session, scope, id.toLowerCase());
+      return authJson({ ok: true, ...preference });
+    }
 
     if (params.has("duplicate")) {
       const id = params.get("post");
@@ -335,6 +350,10 @@ async function mutateFeedback(context, session, body) {
   if (!TEAM_STREAM_POST_ID.test(id)) return streamPostUnavailable();
   const scope = await readTeamStreamScope(db, teamId);
   validateTeamStreamFeedbackScope(body, scope);
+  if (body.action === "conversation-preference") {
+    const preference = await setTeamStreamConversationPreference(db, session, scope, id, body.preference);
+    return authJson({ ok: true, ...preference });
+  }
   if (body.action === "save-post") {
     const saved = await setTeamStreamSavedPost(db, session, scope, id, body.saved);
     return authJson({ ok: true, seasonId: scope.seasonId, ...saved });
@@ -374,8 +393,7 @@ async function mutateFeedback(context, session, body) {
   }
   const { tutorialCatalog, ...response } = result;
   const { message } = response;
-  if (body.action !== "acknowledge" && message?.moderationStatus === "approved" &&
-      (message.tags.length || message.kind === "answer" || message.kind === "reply" || (message.kind === "question" && message.authorRole === "player"))) {
+  if (body.action !== "acknowledge" && message?.moderationStatus === "approved") {
     await scheduleStreamAlerts(context, teamId, id);
   }
   const feedback = (await readTeamStreamFeedback(db, session, [id])).get(id);

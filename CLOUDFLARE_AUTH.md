@@ -435,6 +435,12 @@ before deploying Pages. The Worker and Pages both verify files on scheduled
 posts. The existing private `CLIPS` bucket stores the bytes. The Pages file
 route checks the current post audience before each photo or PDF read.
 
+### Bulletin Board conversation alerts
+
+Apply `0074_team_stream_conversation_preferences.sql`, then deploy the
+notification Worker before deploying Pages. Both use the same current
+preference and post audience when deciding whether to deliver an alert.
+
 ## Daily media workflow after the containment release
 
 ### Diagrams

@@ -86,6 +86,7 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     team_stream_pins: Object.freeze(["team_id", "season_id", "post_id", "revision"]),
     team_stream_reactions: Object.freeze(["team_id", "post_id", "actor_key", "reaction"]),
     team_stream_saved_posts: Object.freeze(["team_id", "post_id", "actor_key", "saved_at"]),
+    team_stream_conversation_preferences: Object.freeze(["team_id", "post_id", "user_id", "preference", "changed_at_ms", "change_token"]),
     team_stream_attachments: Object.freeze([
       "team_id", "id", "season_id", "author_key", "name", "content_type", "byte_size", "checksum", "created_at", "ready_at",
     ]),
@@ -94,7 +95,10 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
       "play_label", "created_at", "updated_at", "moderation_status", "mod_reason", "reviewed_by", "reviewed_at",
       "understood_at", "understood_reply_id", "tags_json", "tag_recipients_json", "tutorials_json", "tutorial_only",
     ]),
-    team_stream_notification_events: Object.freeze(["event_key", "team_id", "post_id", "message_id", "event_type", "created_at", "processed_at", "retry_at"]),
+    team_stream_notification_events: Object.freeze([
+      "event_key", "team_id", "post_id", "message_id", "event_type", "created_at", "processed_at", "retry_at",
+      "conversation_at_ms", "conversation_same_tick_tokens_json",
+    ]),
     quiz_assignments: Object.freeze(["id", "team_id", "verification_mode"]),
     quiz_assignment_recipients: Object.freeze([
       "assignment_id", "user_id", "verified_completed_at", "verified_best_percent", "verified_attempts_count",
@@ -156,6 +160,10 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     }),
     idx_team_stream_attachments_author_created: Object.freeze({
       table: "team_stream_attachments", columns: Object.freeze(["team_id", "author_key", "created_at"]),
+    }),
+    idx_team_stream_conversation_preferences_followers: Object.freeze({
+      table: "team_stream_conversation_preferences", columns: Object.freeze(["team_id", "post_id", "changed_at_ms"]),
+      where: "where preference = 'follow'",
     }),
     idx_team_stream_saved_posts_recent: Object.freeze({
       table: "team_stream_saved_posts", columns: Object.freeze(["team_id", "actor_key", "saved_at", "post_id"]),

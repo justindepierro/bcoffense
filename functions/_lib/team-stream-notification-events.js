@@ -10,6 +10,7 @@ const NOTIFICATIONS = {
   question: { type: "player_question", title: "New Bulletin Board question" },
   answer: { type: "coach_reply", title: "A coach answered your Bulletin Board question" },
   reply: { type: "reply", title: "New reply on Bulletin Board" },
+  following: { type: "bulletin_activity", title: "New activity in a conversation you follow" },
   mention: { type: "mention", title: "You were tagged on Bulletin Board" },
 };
 
@@ -35,17 +36,22 @@ export async function getPendingTeamStreamNotificationEvents(db, { teamId, postI
 
 export async function reconcileTeamStreamNotificationEvent(db, eventKey, now = Math.floor(Date.now() / 1000)) {
   const { results = [] } = await db.prepare(`${teamStreamDeliveryRecipientsSql("?")}
-    ORDER BY tag_alert DESC, recipient_user_id LIMIT 501`).bind(eventKey).all();
+    ORDER BY tag_alert DESC, direct_alert DESC, recipient_user_id LIMIT 501`).bind(eventKey).all();
   const first = results[0];
   const pendingIds = [];
   if (first) {
     const message = first.message_id ? `?message=${encodeURIComponent(first.message_id)}` : "";
     const copy = streamNotificationCopy(eventKey, first);
-    // Preserve the team broadcast ceiling. A threaded alert can also have
-    // one immediate parent recipient outside the 500 roster tags.
+    // Keep explicit recipients ahead of followers within the fan-out ceiling.
+    // A threaded alert can include a direct parent outside the roster tags.
     const recipients = first.event_type === "post" ? results.slice(0, 500) : results;
-    for (const [isTagged, notification] of [[false, copy], [true, NOTIFICATIONS.mention]]) {
-      const recipientUserIds = recipients.filter((row) => Boolean(row.tag_alert) === isTagged).map((row) => row.recipient_user_id);
+    const batches = [
+      { notification: NOTIFICATIONS.mention, matches: (row) => row.tag_alert },
+      { notification: copy, matches: (row) => !row.tag_alert && row.direct_alert },
+      { notification: NOTIFICATIONS.following, matches: (row) => !row.tag_alert && !row.direct_alert },
+    ];
+    for (const { notification, matches } of batches) {
+      const recipientUserIds = recipients.filter(matches).slice(0, 500).map((row) => row.recipient_user_id);
       if (!recipientUserIds.length) continue;
       const outbox = await createNotificationOutboxDeliveries(db, {
         eventKey,

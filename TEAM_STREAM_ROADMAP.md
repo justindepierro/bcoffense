@@ -93,7 +93,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 
 17. [x] **Reusable post templates.** Coaches can start a draft for game-day details, film review, or a practice reminder from **Create**. **Duplicate post** copies a past post into a fresh draft for reviewing dates, audience, and alerts before publishing.
 18. [x] **Attach photos and PDFs.** Staff can attach up to four files to a Bulletin Board post. Photos preview on the post and PDFs have named downloads. Each file read checks access to the post for the current team, season, and audience.
-19. [ ] **Follow or mute a conversation.** Let people choose which posts send them new reply updates. Give them control from the post and from Updates, and keep direct team notices easy to find.
+19. [x] **Follow or mute a conversation.** Members can follow, mute, or return to default alerts from the post or a thread alert in Updates. Muting quiets general thread activity while direct replies, mentions, and team notices remain available.
 20. [ ] **Subscribe to a team calendar.** Offer an opt-in calendar feed for team-wide events. Carry reschedules and cancellations into the feed and let staff revoke the subscription link.
 
 ### Calendar behavior to verify

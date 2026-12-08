@@ -4,9 +4,11 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { onRequest as middleware } from "../functions/_middleware.js";
 import { createSessionCookie } from "../functions/_lib/auth.js";
+import { getNotifications } from "../functions/_lib/d1-notifications.js";
 import { PLAYER_RELEASE_SCHEMA } from "../functions/_lib/player-release.js";
 import { claimNotificationOutboxDelivery, getNotificationOutboxDeliveryState, recheckTeamStreamReminderDelivery } from "../functions/_lib/notification-outbox.js";
 import { dispatchDueTeamStreamReminders } from "../functions/_lib/team-stream-reminder-delivery.js";
+import { reconcileTeamStreamNotificationEvent } from "../functions/_lib/team-stream-notification-events.js";
 import { publishDueTeamStreamPosts } from "../functions/_lib/team-stream-schedule.js";
 import { commitWorkspaceAndPlayerRelease } from "../functions/_lib/workspace-revisions.js";
 import { onRequestGet, onRequestPost } from "../functions/api/team-stream.js";
@@ -96,7 +98,11 @@ async function fixture(t) {
       async batch(statements) {
         sqlite.exec("BEGIN");
         try {
-          const results = statements.map(({ sql, args }) => ({ success: true, meta: { changes: Number(sqlite.prepare(sql).run(...args).changes) } }));
+          const results = statements.map(({ sql, args }) => {
+            const statement = sqlite.prepare(sql);
+            if (statement.columns().length) return { success: true, results: statement.all(...args) };
+            return { success: true, meta: { changes: Number(statement.run(...args).changes) } };
+          });
           sqlite.exec("COMMIT");
           return results;
         } catch (error) {
@@ -1636,6 +1642,126 @@ test("Saved Bulletin Board posts page in bookmark order and fence a competing wi
   beforeSave(() => sqlite.prepare("UPDATE team_stream_posts SET withdrawn_at = unixepoch() WHERE id = ?").run(ids.at(-1)));
   assert.equal((await save(ids.at(-1))).status, 404);
   assert.equal(sqlite.prepare("SELECT 1 FROM team_stream_saved_posts WHERE post_id = ?").get(ids.at(-1)), undefined);
+});
+
+test("conversation alerts are personal and available only on visible Bulletin Board posts", async (t) => {
+  const { call, sqlite, groups } = await audienceFixture(t);
+  const post = message({ audience: groups("receivers") });
+  const calendar = message({ event: futurePractice(), postToBulletin: false });
+  for (const draft of [post, calendar]) assert.equal((await call("coach-a", "", draft)).status, 201);
+
+  const preference = (user, value, overrides = {}) => call(user, "", {
+    action: "conversation-preference", postId: post.id, preference: value, seasonId: null, expectedActor: user,
+    expectedTeamId: user === "player-b" ? "team-b" : "team-a", ...overrides,
+  });
+  const state = (user, id = post.id) => call(user, `?post=${id}&conversation=1`);
+
+  assert.equal((await state("player-a")).body.conversationPreference, "default");
+  assert.equal((await preference("player-a", "follow")).body.conversationPreference, "follow");
+  assert.equal((await preference("player-a", "follow")).status, 200);
+  assert.equal((await state("player-a")).body.conversationPreference, "follow");
+  assert.equal((await call("player-a")).body.posts[0].conversationPreference, "follow");
+  assert.equal((await call("player-a", `?post=${post.id}&thread=1`)).body.post.conversationPreference, "follow");
+  assert.equal((await state("coach-a-other")).body.conversationPreference, "default", "another account sees its own setting");
+  assert.equal((await preference("coach-a-other", "mute")).body.conversationPreference, "mute", "team publishing permission is unnecessary");
+  assert.equal((await preference("player-a", "default")).body.conversationPreference, "default");
+  assert.equal((await state("coach-a-other")).body.conversationPreference, "mute");
+  assert.match((await state("player-a")).headers.get("Cache-Control"), /no-store/i);
+
+  for (const user of ["player-a-other", "player-b"]) {
+    assert.equal((await state(user)).status, 404);
+    assert.equal((await preference(user, "follow")).status, 404);
+  }
+  assert.equal((await state("player-a", calendar.id)).status, 404);
+  assert.equal((await preference("player-a", "follow", { postId: calendar.id })).status, 404);
+  assert.equal((await preference("player-a", "follow", { expectedActor: "player-a-other" })).body.code, "stream_account_changed");
+  assert.ok((await preference("player-a", "invalid")).status >= 400);
+  assert.equal((await preference("player-a", "mute")).body.conversationPreference, "mute");
+  const visibility = { postId: post.id, seasonId: null, expectedActor: "coach-a", expectedTeamId: "team-a" };
+  assert.equal((await call("coach-a", "", { ...visibility, action: "withdraw", visibilityRevision: 0 })).status, 200);
+  assert.equal((await state("player-a")).status, 404);
+  assert.equal((await preference("player-a", "follow")).status, 404);
+  assert.equal((await call("coach-a", "", { ...visibility, action: "restore", visibilityRevision: 1 })).status, 200);
+  assert.equal((await state("player-a")).body.conversationPreference, "mute");
+
+  sqlite.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('team-a', 'next', 'Next season')");
+  assert.equal((await preference("player-a", "follow")).body.code, "stream_season_changed");
+  assert.equal((await state("player-a")).status, 404);
+  assert.equal(sqlite.prepare("SELECT count(*) AS count FROM notifications").get().count, 0);
+});
+
+test("following adds only new conversation alerts and muting keeps direct messages and team notices", async (t) => {
+  const { env, call, sqlite } = await audienceFixture(t);
+  const tick = Date.now();
+  sqlite.function("unixepoch", { varargs: true }, (precision) => precision === "subsec" ? tick / 1000 : Math.floor(tick / 1000));
+  const post = message({ body: "Review before practice." });
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  const write = (user, action, fields) => call(user, "", {
+    action, postId: post.id, seasonId: null, expectedActor: user, expectedTeamId: "team-a", ...fields,
+  });
+  const send = async (user, action, body, fields = {}) => {
+    const result = await write(user, action, { id: crypto.randomUUID(), body, ...fields });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    return result.body.message.id;
+  };
+  const alertRows = (id) => sqlite.prepare("SELECT user_id, type FROM notifications WHERE deep_link = ? ORDER BY user_id")
+    .all(`bulletin:${post.id}${id ? `?message=${id}` : ""}`);
+  const recipients = (id) => alertRows(id).map(({ user_id }) => user_id);
+  const setPreference = (user, preference) => write(user, "conversation-preference", { preference });
+  const comment = await send("player-a-other", "comment", "I have a note about the next practice.");
+  const oldReply = await send("coach-a", "reply", "Bring it to practice.", { parentId: comment });
+  assert.deepEqual(recipients(oldReply), ["player-a-other"]);
+
+  assert.equal((await setPreference("player-a", "follow")).body.conversationPreference, "follow");
+  const oldEvent = `bulletin:reply:team-a:${oldReply}`;
+  sqlite.prepare("UPDATE team_stream_notification_events SET processed_at = NULL WHERE event_key = ?").run(oldEvent);
+  await reconcileTeamStreamNotificationEvent(env.DB, oldEvent);
+  assert.deepEqual(recipients(oldReply), ["player-a-other"], "an earlier same-tick event does not alert the new follower");
+
+  const own = await send("player-a", "comment", "I will bring the scout cards.");
+  assert.deepEqual(recipients(own), [], "a follower does not get alerts for their own comments");
+  const update = await send("coach-a", "comment", "Bring your wristbands too.");
+  assert.deepEqual(alertRows(update).map(({ user_id, type }) => [user_id, type]), [["player-a", "bulletin_activity"]]);
+  const newReply = await send("coach-a", "reply", "Good. Thank you.", { parentId: own });
+  assert.deepEqual(recipients(newReply), ["player-a"], "a direct reply and a follow do not send two alerts");
+  const pending = sqlite.prepare("SELECT id FROM notification_outbox WHERE deep_link = ? AND recipient_user_id = 'player-a'")
+    .get(`bulletin:${post.id}?message=${update}`);
+  assert.ok(pending);
+
+  assert.equal((await setPreference("player-a", "mute")).body.conversationPreference, "mute");
+  assert.deepEqual(recipients(update), ["player-a"], "existing Updates history stays visible");
+  assert.equal((await claimNotificationOutboxDelivery(env.DB, pending.id)).state, "cancelled");
+  assert.deepEqual(recipients(update), ["player-a"], "canceling the pending push preserves the Updates item");
+  const general = await send("coach-a", "comment", "Start at the south end of the field.");
+  assert.deepEqual(recipients(general), []);
+  const direct = await send("player-a-other", "reply", "I can bring extras.", { parentId: own });
+  assert.deepEqual(recipients(direct), ["player-a"]);
+  const tagDirectory = (await call("coach-a", "?tags=1")).body;
+  const tagged = await send("coach-a", "comment", "Thanks @Player A", {
+    tagsRevision: tagDirectory.revision, tags: [{ kind: "player", id: "player-a", start: 7, end: 16 }],
+  });
+  assert.deepEqual(alertRows(tagged).map(({ user_id, type }) => [user_id, type]), [["player-a", "mention"]]);
+
+  assert.equal((await setPreference("coach-a", "mute")).body.conversationPreference, "mute");
+  const question = await send("player-a", "question", "Which sideline are we using?");
+  assert.deepEqual(recipients(question), ["admin-a", "coach-a-default"], "an unassigned question can still reach eligible unmuted coaches");
+  const answer = await send("coach-a", "answer", "The home sideline.", { parentId: question });
+  assert.deepEqual(alertRows(answer).map(({ user_id, type }) => [user_id, type]), [["player-a", "coach_reply"]]);
+  const corrected = { ...post, action: "edit", editId: crypto.randomUUID(), expectedRevision: 0, body: "Review at four.", notifyTeam: true };
+  assert.equal((await call("coach-a", "", corrected)).status, 200);
+  assert.deepEqual(alertRows().map(({ user_id, type }) => [user_id, type]), [
+    ["player-a", "team_announcement"], ["player-a-other", "team_announcement"],
+  ]);
+  const { notifications: inbox } = await getNotifications(env.DB, "player-a");
+  const noticeIndex = inbox.findIndex(({ type }) => type === "team_announcement");
+  const activityIndex = inbox.findIndex(({ type }) => type === "bulletin_activity");
+  assert.ok(noticeIndex >= 0 && activityIndex > noticeIndex, "a direct team notice ranks above followed activity");
+  const whileMuted = await send("coach-a", "reply", "Bring the second copy.", { parentId: comment });
+  assert.equal((await setPreference("player-a", "follow")).body.conversationPreference, "follow");
+  const missedEvent = `bulletin:reply:team-a:${whileMuted}`;
+  sqlite.prepare("UPDATE team_stream_notification_events SET processed_at = NULL WHERE event_key = ?").run(missedEvent);
+  await reconcileTeamStreamNotificationEvent(env.DB, missedEvent);
+  assert.deepEqual(recipients(whileMuted), ["player-a-other"], "following again does not replay activity received while muted");
 });
 
 test("Bulletin Board feed filters apply to the full authorized conversation", async (t) => {

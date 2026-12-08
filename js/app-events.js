@@ -137,6 +137,7 @@ const _ELEMENT_FNS = new Set([
   "openTeamStreamSearchResult",
   "copyTeamStreamLink",
   "toggleTeamStreamSaved",
+  "openTeamStreamConversationPreference",
   "openTeamStreamThread",
   "openTeamStreamPresentation",
   "playTeamStreamTutorial",

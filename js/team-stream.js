@@ -24,6 +24,12 @@ const TEAM_STREAM_EMOJI = {
 };
 let _teamStream = null;
 let _teamStreamReturn = null;
+let _teamStreamConversationView = null;
+const TEAM_STREAM_CONVERSATION_OPTIONS = {
+  follow: { label: "Follow conversation", icon: "bell-ringing", description: "Get updates for new comments, questions, and replies.", state: "Following", receipt: "Following this conversation" },
+  mute: { label: "Mute conversation", icon: "bell-off", description: "Pause general conversation alerts. Direct replies, tags, and team notices still come through.", state: "Muted", receipt: "Conversation muted" },
+  default: { label: "Default alerts", icon: "bell", description: "Keep the usual alerts, including direct replies and tags.", state: "", receipt: "Default conversation alerts restored" },
+};
 
 function _teamStreamOwner() {
   const user = getCurrentAuthUser();
@@ -35,6 +41,7 @@ function _teamStreamState() {
   const owner = _teamStreamOwner();
   if (!owner) return null;
   if (_teamStream?.owner !== owner) {
+    closeTeamStreamConversationPreference({ returnFocus: false });
     _teamStream?.load?.controller.abort();
     _teamStream?.detailRequest?.abort();
     _teamStream?.presentation?.abort();
@@ -48,6 +55,7 @@ function _teamStreamState() {
     _teamStream = {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
       reactions: new Map(), threads: new Map(), saveRequests: new Map(), savedVersions: new Map(),
+      conversationRequests: new Map(), conversationWrites: new Map(),
       feedFilter: "all", filterPages: new Map(), filterOnlyPosts: new Set(),
       pinnedPostId: null, pinPost: null, pinRevision: undefined, pinRequest: null,
       nextCursor: null, canPublish: false, canSchedule: false, checkedAt: 0, checked: false, paged: false, feedVisibilityRevision: null,
@@ -275,9 +283,13 @@ function _teamStreamPostSaved(state, post) {
   return state.saveRequests.get(post.id)?.saved ?? (post.saved === true);
 }
 
-function _teamStreamRetainSavedWrite(state, post, version) {
-  if (!(state.savedVersions.get(post.id) > version)) return post;
-  return { ...post, saved: _teamStreamPost(state, post.id)?.saved === true };
+function _teamStreamRetainPersonalWrites(state, post, version) {
+  if (state.savedVersions.get(post.id) > version) post = { ...post, saved: _teamStreamPost(state, post.id)?.saved === true };
+  const conversation = state.conversationWrites.get(post.id);
+  if (conversation?.seasonId === state.seasonId && conversation?.version > version) {
+    post = { ...post, conversationPreference: conversation.preference };
+  }
+  return post;
 }
 
 function _teamStreamHasNewerRevision(previous, incoming) {
@@ -295,7 +307,7 @@ function _teamStreamAcceptPin(state, data, version = state.version) {
   state.pinRevision = revision;
   if (data.pinnedPost) {
     const previous = _teamStreamPost(state, id);
-    let post = _teamStreamRetainSavedWrite(state, data.pinnedPost, version);
+    let post = _teamStreamRetainPersonalWrites(state, data.pinnedPost, version);
     if (_teamStreamHasNewerRevision(previous, post)) post = previous;
     else if (previous && state.writes.get(id) > version) post = { ...post, feedback: previous.feedback };
     state.pinPost = post;
@@ -331,6 +343,8 @@ function _teamStreamAcceptSeason(state, seasonId) {
     state.threads.clear();
     state.saveRequests.clear();
     state.savedVersions.clear();
+    state.conversationWrites.clear();
+    if (_teamStreamConversationView?.seasonId === state.seasonId) closeTeamStreamConversationPreference({ returnFocus: false });
     state.pinnedPostId = null;
     state.pinPost = null;
     state.pinRevision = undefined;
@@ -453,7 +467,7 @@ async function _teamStreamLoad(state, { append = false, filter = "all" } = {}) {
       }
     }
     for (const incoming of posts) {
-      const post = _teamStreamRetainSavedWrite(state, incoming, request.version);
+      const post = _teamStreamRetainPersonalWrites(state, incoming, request.version);
       const previous = _teamStreamPost(state, post.id);
       if (!_teamStreamHasNewerRevision(previous, post) && (!(state.writes.get(post.id) > request.version) || previous?.pending)) {
         if (filter !== "all" && !state.posts.has(post.id)) state.filterOnlyPosts.add(post.id);
@@ -498,7 +512,10 @@ function teamStreamUpsertPost(post) {
   const previous = _teamStreamPost(state, post.id);
   if ((post.pending && previous && !previous.pending) || _teamStreamHasNewerRevision(previous, post)) return true;
   state.writes.set(post.id, ++state.version);
-  state.posts.set(post.id, { ...post, saved: (previous ?? post).saved === true });
+  state.posts.set(post.id, { ...post, saved: (previous ?? post).saved === true,
+    ...(previous && Object.hasOwn(TEAM_STREAM_CONVERSATION_OPTIONS, previous.conversationPreference)
+      ? { conversationPreference: previous.conversationPreference } : {}),
+  });
   if (state.pinPost?.id === post.id) state.pinPost = state.posts.get(post.id);
   _teamStreamRender(state);
   if (!post.pending) _teamStreamInvalidateFeedFilters(state);
@@ -860,6 +877,180 @@ async function copyTeamStreamLink(target, trigger) {
   }
 }
 
+function openTeamStreamConversationPreference(postId, trigger) {
+  if (_teamStreamConversationView || !canAccessTab("bulletinboard") || typeof postId !== "string" || !postId) return false;
+  const state = _teamStreamState();
+  if (!state) return false;
+  const wrap = trigger instanceof Element ? _getMenuWrapFromEventTarget(trigger) : null;
+  const returnFocus = wrap?.querySelector(".team-stream-post-menu-trigger") || trigger;
+  if (wrap) closeAnchoredMenu(wrap, { returnFocus: false });
+
+  const overlay = document.createElement("div");
+  overlay.id = "teamStreamConversationPreferenceOverlay";
+  overlay.className = "custom-modal-overlay team-stream-conversation-overlay visible";
+  overlay.dataset.action = "closeTeamStreamConversationPreferenceOverlay";
+  const choices = Object.entries(TEAM_STREAM_CONVERSATION_OPTIONS).map(([key, { label, icon, description }]) =>
+    `<button type="button" class="btn btn-secondary" data-action="saveTeamStreamConversationPreference" data-arg="${key}"
+      aria-label="${label}" aria-describedby="teamStreamConversation-${key}" aria-pressed="false">
+      ${communicationIcon(icon)}<span><strong>${label}</strong>
+        <small id="teamStreamConversation-${key}">${description}</small></span>
+      <span class="team-stream-conversation-selected">${communicationIcon("check")}</span>
+    </button>`).join("");
+  overlay.innerHTML = `<section class="custom-modal team-stream-conversation-dialog" role="dialog" aria-modal="true"
+      aria-labelledby="teamStreamConversationTitle">
+    <header class="custom-modal-header team-stream-conversation-head">
+      <h2 id="teamStreamConversationTitle" class="custom-modal-title">${communicationIcon("bell")} Conversation alerts</h2>
+      <button type="button" class="btn btn-ghost" data-action="closeTeamStreamConversationPreference"
+        aria-label="Close conversation alerts">${communicationIcon("x")}</button>
+    </header>
+    <div class="custom-modal-body team-stream-conversation-body">
+      <p class="team-stream-status" data-team-stream-conversation-status role="status"></p>
+      <div class="team-stream-conversation-choices" data-team-stream-conversation-choices hidden>${choices}</div>
+      <button type="button" class="btn btn-secondary" data-action="retryTeamStreamConversationPreference" hidden>
+        Retry loading conversation alerts
+      </button>
+    </div>
+  </section>`;
+  const view = {
+    state, postId, overlay, trigger: returnFocus,
+    source: wrap?.closest("#teamStreamHome, #teamStreamBody"),
+    options: overlay.querySelector("[data-team-stream-conversation-choices]"),
+    status: overlay.querySelector("[data-team-stream-conversation-status]"),
+    retry: overlay.querySelector('[data-action="retryTeamStreamConversationPreference"]'),
+    preference: null, seasonId: undefined, load: null,
+  };
+  _teamStreamConversationView = view;
+  document.body.append(overlay);
+  openLayer(overlay, {
+    id: overlay.id, exclusive: false, safeArea: true, scrollElement: overlay.querySelector(".custom-modal-body"),
+    initialFocus: '[data-action="closeTeamStreamConversationPreference"]', returnFocus,
+    onEscape: () => closeTeamStreamConversationPreference(),
+  });
+  void retryTeamStreamConversationPreference();
+  return true;
+}
+
+function closeTeamStreamConversationPreference({ returnFocus = true } = {}) {
+  const view = _teamStreamConversationView;
+  if (!view) return;
+  _teamStreamConversationView = null;
+  view.load?.abort();
+  closeLayer(view.overlay.id, { returnFocus });
+  view.overlay.remove();
+  if (returnFocus && !view.trigger?.getClientRects().length) {
+    const replacement = view.trigger?.id ? document.getElementById(view.trigger.id) :
+      Array.from(view.source?.querySelectorAll(".team-stream-post-menu-trigger") || [])
+        .find((button) => button.dataset.arg === view.postId && button.getClientRects().length);
+    replacement?.focus({ preventScroll: true });
+  }
+}
+
+function _teamStreamConversationIsCurrent(view) {
+  return view === _teamStreamConversationView && _teamStreamIsCurrent(view.state);
+}
+
+function _teamStreamRememberConversationPreference(state, postId, seasonId, preference) {
+  state.conversationWrites.set(postId, { preference, seasonId, version: ++state.version });
+  const post = state.seasonId === seasonId ? _teamStreamPost(state, postId) : null;
+  if (!post || post.pending || post.conversationPreference === preference) return;
+  const updated = { ...post, conversationPreference: preference };
+  if (state.posts.has(postId)) state.posts.set(postId, updated);
+  if (state.pinPost?.id === postId) state.pinPost = updated;
+  _teamStreamRender(state);
+}
+
+async function retryTeamStreamConversationPreference() {
+  const view = _teamStreamConversationView;
+  if (!view || view.load || !_teamStreamConversationIsCurrent(view)) return false;
+  const { state, postId } = view;
+  const controller = new AbortController();
+  view.load = controller;
+  view.retry.hidden = view.options.hidden = true;
+  view.status.textContent = "Checking conversation alerts…";
+  try {
+    // A previous dialog can close while its idempotent write is still in flight.
+    await state.conversationRequests.get(postId)?.catch(() => {});
+    if (!_teamStreamConversationIsCurrent(view)) return false;
+    const data = await _teamStreamRead(new URLSearchParams({ post: postId, conversation: "1" }), controller);
+    if (!_teamStreamConversationIsCurrent(view)) return false;
+    if (data.postId !== postId || (data.seasonId !== null && typeof data.seasonId !== "string") ||
+        !Object.hasOwn(TEAM_STREAM_CONVERSATION_OPTIONS, data.conversationPreference)) {
+      throw new Error("This conversation’s alerts are unavailable.");
+    }
+    view.seasonId = data.seasonId;
+    view.preference = data.conversationPreference;
+    view.unconfirmed = false;
+    const card = _teamStreamPost(state, postId);
+    if (card && state.seasonId === view.seasonId && card.conversationPreference !== view.preference) {
+      _teamStreamRememberConversationPreference(state, postId, view.seasonId, view.preference);
+    }
+    for (const button of view.options.querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(button.dataset.arg === view.preference));
+    }
+    view.status.textContent = "";
+    view.options.hidden = false;
+    return true;
+  } catch (error) {
+    if (!_teamStreamConversationIsCurrent(view)) return false;
+    const unavailable = error.status === 403 || error.status === 404;
+    view.status.textContent = unavailable ? "This conversation is no longer available." : navigator.onLine === false
+      ? "Reconnect to check conversation alerts." : "Couldn’t load conversation alerts.";
+    view.retry.hidden = unavailable;
+    return false;
+  } finally {
+    if (view.load === controller) view.load = null;
+  }
+}
+
+async function saveTeamStreamConversationPreference(preference) {
+  const view = _teamStreamConversationView;
+  if (!view || !view.preference || view.load || !_teamStreamConversationIsCurrent(view) ||
+      !Object.hasOwn(TEAM_STREAM_CONVERSATION_OPTIONS, preference)) return false;
+  const { state, postId, seasonId } = view;
+  if (state.conversationRequests.has(postId)) return false;
+  if (navigator.onLine === false) {
+    view.status.textContent = "Reconnect to change conversation alerts.";
+    return false;
+  }
+  if (preference === view.preference && !view.unconfirmed) {
+    closeTeamStreamConversationPreference();
+    return true;
+  }
+  const buttons = view.options.querySelectorAll("button");
+  view.options.setAttribute("aria-busy", "true");
+  for (const button of buttons) button.setAttribute("aria-disabled", "true");
+  view.status.textContent = "Saving conversation alerts…";
+  const request = _teamStreamFeedbackWrite(state, seasonId, { action: "conversation-preference", postId, preference });
+  state.conversationRequests.set(postId, request);
+  try {
+    const data = await request;
+    if (!_teamStreamIsCurrent(state)) return false;
+    if (data.postId !== postId || data.seasonId !== seasonId || data.conversationPreference !== preference) {
+      throw new Error("Couldn’t confirm the change.");
+    }
+    _teamStreamRememberConversationPreference(state, postId, seasonId, preference);
+    if (_teamStreamConversationIsCurrent(view)) {
+      closeTeamStreamConversationPreference();
+      showToast(TEAM_STREAM_CONVERSATION_OPTIONS[preference].receipt, { type: "success" });
+    }
+    return true;
+  } catch (error) {
+    if (!_teamStreamConversationIsCurrent(view)) return false;
+    const unavailable = error.status === 403 || error.status === 404;
+    view.unconfirmed = !error.status || error.status >= 500;
+    view.status.textContent = unavailable ? "This conversation is no longer available." : navigator.onLine === false
+      ? "Reconnect to change conversation alerts." : error.status === 409
+        ? "The conversation changed. Check its current alerts before trying again." : "Couldn’t confirm the change. Choose an option to retry.";
+    view.options.hidden = unavailable || error.status === 409;
+    view.retry.hidden = error.status !== 409;
+    return false;
+  } finally {
+    if (state.conversationRequests.get(postId) === request) state.conversationRequests.delete(postId);
+    view.options.removeAttribute("aria-busy");
+    for (const button of buttons) button.removeAttribute("aria-disabled");
+  }
+}
+
 async function toggleTeamStreamSaved(id, trigger) {
   const state = _teamStream;
   const post = state && _teamStreamPost(state, id);
@@ -927,6 +1118,7 @@ function _teamStreamForgetPost(state, id) {
   const event = _teamStreamPost(state, id)?.event;
   state.saveRequests.delete(id);
   state.savedVersions.delete(id);
+  state.conversationWrites.delete(id);
   state.posts.delete(id);
   state.filterOnlyPosts.delete(id);
   for (const page of state.filterPages.values()) page.postIds = page.postIds.filter((postId) => postId !== id);
@@ -1195,6 +1387,10 @@ function _teamStreamCardHtml(post, view, savedView) {
   const save = !post.pending && _teamStreamCanSave()
     ? `<button type="button" data-action="toggleTeamStreamSaved" data-arg="${escapeAttr(post.id)}">
       ${communicationIcon("bookmark")} <span data-team-stream-save-action-label>Save post</span></button>` : "";
+  const conversation = !post.pending && Object.hasOwn(TEAM_STREAM_CONVERSATION_OPTIONS, post.conversationPreference)
+    ? `<button type="button" data-action="openTeamStreamConversationPreference" data-arg="${escapeAttr(post.id)}"
+      aria-label="Conversation alerts" aria-haspopup="dialog">${communicationIcon("bell")} <span>Conversation alerts
+      <small class="team-stream-conversation-menu-state" data-team-stream-conversation-menu-state hidden></small></span></button>` : "";
   const copy = !post.pending
     ? `<button type="button" data-action="copyTeamStreamLink" data-arg="${escapeAttr(post.id)}">${communicationIcon("link")} Copy link</button>` : "";
   const duplicate = !post.pending && canPublishTeamStream()
@@ -1202,7 +1398,7 @@ function _teamStreamCardHtml(post, view, savedView) {
   const options = copy || edit || pin || withdraw || reminders ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${copy || edit || withdraw || reminders ? "" : " hidden"}>
     <button type="button" class="btn btn-ghost team-stream-post-menu-trigger" data-action="toggleParentOpen"
       data-arg="${escapeAttr(post.id)}" aria-label="Post options" aria-haspopup="menu" aria-expanded="false">${communicationIcon("dots")}</button>
-    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${reminders}${pin}${save}${copy}${duplicate}${withdraw}</div>
+    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${reminders}${pin}${save}${conversation}${copy}${duplicate}${withdraw}</div>
   </div>` : "";
   return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"
     data-team-stream-card-kind="${kind}"${post.pending ? ' data-team-stream-pending="true"' : ""}>
@@ -1256,6 +1452,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
     const poll = post.poll;
     const signature = JSON.stringify([savedView, post.authorName, post.createdAt, post.editedAt, post.canEdit, post.visibilityRevision, post.audience,
       post.body, post.bodyFormat, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.attachments, post.pending, post.status,
+      Object.hasOwn(TEAM_STREAM_CONVERSATION_OPTIONS, post.conversationPreference),
       post.requiresAcknowledgment === true, post.requiresAcknowledgment ? post.revision : null, typeof post.acknowledged === "boolean",
       review && [review.version, review.dueDate, review.practiceId, review.practiceLabel, review.items, Array.isArray(review.completedPlayIds)],
       poll && [poll.question, poll.options, poll.closesAt, poll.resultsVisibility]]);
@@ -1300,6 +1497,13 @@ function _teamStreamRenderCards(state, region, posts, view) {
     }
     _teamStreamRenderPin(state, card, post.id);
     _teamStreamRenderSaved(state, card, post);
+    const menu = card.querySelector(".team-stream-post-menu");
+    const preferenceState = (menu?._anchoredMenu || menu)?.querySelector("[data-team-stream-conversation-menu-state]");
+    if (preferenceState) {
+      const label = TEAM_STREAM_CONVERSATION_OPTIONS[post.conversationPreference]?.state || "";
+      if (preferenceState.textContent !== label) preferenceState.textContent = label;
+      preferenceState.hidden = !label;
+    }
     _teamStreamRenderReactions(state, card, post);
     if (view === "feed") {
       const expanded = !state.detailId && state.inlineThread?.postId === post.id;
@@ -1787,7 +1991,7 @@ async function _teamStreamLoadDetail(state, id, { before = "", messageId = "", i
     if (typeof data.canPublish === "boolean") state.canPublish = data.canPublish;
     if (data.post?.id !== id) throw new Error("Team post unavailable");
     const previous = _teamStreamPost(state, id);
-    const post = _teamStreamRetainSavedWrite(state, data.post, version);
+    const post = _teamStreamRetainPersonalWrites(state, data.post, version);
     if (!_teamStreamHasNewerRevision(previous, post)) {
       if (previous && state.writes.get(id) > version) state.posts.set(id, { ...post, feedback: previous.feedback });
       else {
@@ -1962,6 +2166,7 @@ document.addEventListener("play-presentation-closed", ({ detail }) => {
   } else _teamStreamRestoreAfterPresentation();
 });
 document.addEventListener("bc:tabchange", ({ detail }) => {
+  closeTeamStreamConversationPreference({ returnFocus: false });
   _teamStreamRenderCreate();
   const state = _teamStream;
   if (!state) return;
@@ -1992,6 +2197,7 @@ document.addEventListener("bc:tabchange", ({ detail }) => {
   }
 });
 window.addEventListener("bc-auth-context-changed", () => {
+  closeTeamStreamConversationPreference({ returnFocus: false });
   _teamStreamClosePostMenu();
   if (_teamStream) {
     _teamStreamDismissManagement(_teamStream);

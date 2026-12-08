@@ -38,6 +38,7 @@ const MAX_QUEUE_PAYLOAD_BYTES = 256;
 const OUTBOX_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DELIVERY_KINDS = new Set(["team_broadcast", "quiz_homework", "discussion"]);
 const TERMINAL_STATES = new Set(["delivered", "dead"]);
+const BULLETIN_CONVERSATION_ALERT_SUPPRESSED = "bulletin_conversation_alert_suppressed";
 
 function conversationRecipientsSql(eventKey, recipientFilter, eventKeyExpression = "?") {
   if (eventKey.startsWith(TEAM_STREAM_REMINDER_EVENT_PREFIX)) {
@@ -324,10 +325,17 @@ async function currentDeliveryEligibility(db, row) {
   }
 
   if (row.delivery_kind === "discussion") {
-    const recipient = await db.prepare(conversationRecipientsSql(
-      row.event_key, "recipient.id = ? AND source.team_id = ?",
-    )).bind(row.event_key, row.recipient_user_id, row.team_id).first();
-    return recipient ? { ok: true } : { ok: false, reason: "discussion_recipient_ineligible" };
+    const filter = "recipient.id = ? AND source.team_id = ?";
+    const binds = [row.event_key, row.recipient_user_id, row.team_id];
+    const recipient = await db.prepare(conversationRecipientsSql(row.event_key, filter)).bind(...binds).first();
+    if (recipient) return { ok: true };
+    // A changed preference can stop a queued push while the recipient still
+    // has access to the conversation and the existing Updates entry.
+    if (row.event_key.startsWith("bulletin:") && !row.event_key.startsWith(TEAM_STREAM_REMINDER_EVENT_PREFIX)) {
+      const visible = await db.prepare(teamStreamDeliveryRecipientsSql("?", filter, { visibleMessageOnly: true })).bind(...binds).first();
+      if (visible) return { ok: false, reason: BULLETIN_CONVERSATION_ALERT_SUPPRESSED };
+    }
+    return { ok: false, reason: "discussion_recipient_ineligible" };
   }
 
   const recipient = await db.prepare(
@@ -808,7 +816,8 @@ export async function retryNotificationOutboxDelivery(db, outboxId, now = Date.n
 }
 
 /**
- * Stop a stale/malformed delivery and remove its corresponding bell record.
+ * Stop a stale or malformed delivery. Preserve the bell record if only its
+ * conversation push is suppressed and the recipient can still view the message.
  * A token is mandatory for an active claim; non-claimed pending/queued rows
  * may be cancelled by a producer or revalidation path without one.
  */
@@ -836,8 +845,9 @@ export async function cancelNotificationOutboxDelivery(db, outboxId, now = Date.
            WHERE id = ? AND state = 'cancelled'
         )`,
   ).bind(id, id);
-  const results = await runAtomicBatch(db, [statement, deleteNotification]);
-  if (dbChanges(results[0]) === 1) return { state: "cancelled", id };
+  const [result] = await runAtomicBatch(db, error === BULLETIN_CONVERSATION_ALERT_SUPPRESSED
+    ? [statement] : [statement, deleteNotification]);
+  if (dbChanges(result) === 1) return { state: "cancelled", id };
   return transitionResult(await getOutboxRow(db, id));
 }
 

@@ -663,6 +663,83 @@ body:has(#teamStreamCreate:not([hidden])) .workspace-sync-dock {
   background: var(--color-surface-muted);
 }
 
+.team-stream-conversation-menu-state {
+  display: block;
+  color: var(--color-text-secondary);
+}
+
+.team-stream-conversation-overlay.app-layer-active {
+  align-items: center;
+  padding-inline: max(var(--space-sm), env(safe-area-inset-left)) max(var(--space-sm), env(safe-area-inset-right));
+  height: var(--app-visual-viewport-height, 100dvh);
+  overflow: hidden;
+}
+
+.team-stream-conversation-dialog.custom-modal {
+  width: min(100%, 26rem);
+  max-height: var(--app-layer-usable-height, calc(100dvh - 56px));
+}
+
+.team-stream-conversation-head {
+  justify-content: space-between;
+  gap: var(--space-sm);
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.team-stream-conversation-head button {
+  flex: 0 0 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.team-stream-conversation-body.custom-modal-body {
+  padding-block: var(--space-md);
+}
+
+.team-stream-conversation-body [data-team-stream-conversation-status]:empty {
+  position: absolute;
+}
+
+.team-stream-conversation-choices {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.team-stream-conversation-choices .btn {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-sm);
+  min-height: 44px;
+  padding: var(--space-sm);
+  text-align: start;
+  white-space: normal;
+}
+
+.team-stream-conversation-choices small {
+  display: block;
+  color: var(--color-text-secondary);
+  font-weight: 400;
+}
+
+.team-stream-conversation-choices [aria-pressed="true"] {
+  border-color: var(--color-primary);
+  background: var(--color-primary-light);
+}
+
+.team-stream-conversation-selected {
+  color: var(--color-primary);
+  visibility: hidden;
+}
+
+.team-stream-conversation-choices [aria-pressed="true"] .team-stream-conversation-selected {
+  visibility: visible;
+}
+
+.team-stream-conversation-choices[aria-busy="true"] .btn {
+  cursor: wait;
+}
+
 .team-stream-avatar {
   --board-avatar-size: 2.625rem;
   --board-avatar-fill: var(--color-primary-light);

@@ -1059,7 +1059,8 @@
       "copyTeamStreamLink"].includes(action)) {
       return canAccessTab("bulletinboard");
     }
-    if (action === "toggleTeamStreamSaved") {
+    if (["toggleTeamStreamSaved", "openTeamStreamConversationPreference", "saveTeamStreamConversationPreference",
+      "retryTeamStreamConversationPreference", "closeTeamStreamConversationPreference"].includes(action)) {
       return canAccessTab("bulletinboard") && (currentAuthUser.role !== "player" || Boolean(currentAuthUser.d1UserId));
     }
     if (["toggleTeamStreamPin", "openWithdrawnTeamStreamPosts", "openScheduledTeamStreamPosts", "closeTeamStreamManagement",

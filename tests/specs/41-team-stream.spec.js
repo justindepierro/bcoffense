@@ -355,7 +355,7 @@ const LEGACY_QUESTION = { id: "older-play-question", postId: "older-play-questio
   body: "Where should I line up on Buck Sweep?", authorName: "Fixture player", createdAt: 1796563100 };
 
 function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost = null, initialMessages = [],
-  authorEdits = false, postVisibility = false } = {}) {
+  authorEdits = false, postVisibility = false, conversationPreferences = null } = {}) {
   const messages = [...initialMessages];
   const reactions = new Map(authorEdits ? [["player", "like"]] : []);
   const writes = [];
@@ -419,7 +419,8 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
   function postFor(role) {
     if (!post || withdrawnAt !== null) return null;
     return { ...post, feedback: feedback(role), ...(authorEdits ? { canEdit: role === "coach" } : {}),
-      ...(postVisibility && role === "coach" ? { visibilityRevision } : {}) };
+      ...(postVisibility && role === "coach" ? { visibilityRevision } : {}),
+      ...(conversationPreferences ? { conversationPreference: conversationPreferences.get(role) ?? "default" } : {}) };
   }
 
   function approvedAnswer(item) {
@@ -1129,6 +1130,85 @@ test("saves Bulletin Board posts, reopens them from Saved, and removes them", as
   } finally {
     confirmBookmark.resolve();
   }
+});
+
+test("changes conversation alerts from Updates and the post without marking replies read", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  const conversationPreferences = new Map();
+  const fixture = boardFeedbackFixture({ seedPost: true, conversationPreferences });
+  const postId = fixture.postId();
+  const reply = { id: "reply-preference-test", type: "bulletin_activity", title: "New activity in a conversation you follow",
+    createdAt: 1796563203, read: false, deepLink: `bulletin:${postId}?message=b0c14a3a-28fb-4c67-9540-0ed95478aa26` };
+  const notice = { id: "team-notice-preference-test", type: "team_announcement", title: "Practice moved to four",
+    createdAt: 1796563202, read: false, deepLink: `bulletin:${postId}` };
+  fixture.notifications.player.push(notice, reply);
+  await fixture.install(page, "player");
+  const writes = [];
+  await page.route(/\/api\/team-stream(?:\?|$)/, async (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    if (request.method() === "GET" && params.get("conversation") === "1") {
+      expect(params.get("post")).toBe(postId);
+      return route.fulfill({ json: { ok: true, postId, seasonId: SEASON,
+        conversationPreference: conversationPreferences.get("player") ?? "default" } });
+    }
+    if (request.method() !== "POST") return route.fallback();
+    const body = request.postDataJSON();
+    if (body.action !== "conversation-preference") return route.fallback();
+    expect(body).toMatchObject({ expectedActor: SESSION_USER.player, expectedTeamId: "team-e2e", postId, seasonId: SEASON });
+    writes.push(body.preference);
+    if (body.preference === "mute" && writes.filter((preference) => preference === "mute").length === 1) {
+      return route.fulfill({ status: 503, json: { ok: false, error: "Couldn’t save the setting. Try again." } });
+    }
+    conversationPreferences.set("player", body.preference);
+    return route.fulfill({ json: { ok: true, postId, seasonId: SEASON, conversationPreference: body.preference } });
+  });
+
+  await login(page, { role: "player" });
+  await dismissFirstUse(page);
+  const updates = page.locator("#notifDrawer");
+  const dialog = page.getByRole("dialog", { name: "Conversation alerts", exact: true });
+  const choice = (name) => dialog.getByRole("button", { name, exact: true });
+
+  await page.locator("#notifBellBtn").click();
+  const alerts = updates.locator(`#notif-${reply.id}`).getByRole("button", { name: "Conversation alerts", exact: true });
+  await expect(updates.locator(`#notif-${notice.id}`)).toContainText(notice.title);
+  await expect(updates.locator(`#notif-${notice.id}`).getByRole("button", { name: "Conversation alerts", exact: true })).toHaveCount(0);
+  await alerts.press("Enter");
+  await expect(choice("Default alerts")).toHaveAttribute("aria-pressed", "true");
+  const modalHeight = (await dialog.boundingBox()).height;
+  expect(modalHeight).toBeLessThan(await page.evaluate(() => window.innerHeight) - 70);
+  await choice("Follow conversation").click();
+  await expect(dialog).toBeHidden();
+  await expect(alerts).toBeFocused();
+  expect(reply.read).toBe(false);
+  expect(notice.read).toBe(false);
+  await updates.getByRole("button", { name: /close updates|close notifications/i }).click();
+
+  await goToTab(page, "bulletinboard");
+  const post = page.locator(`#bulletinboard [data-team-stream-post="${postId}"]`).first();
+  const openPreference = async () => {
+    await postOptions(post).click();
+    await page.getByRole("menu", { name: "Post options", exact: true })
+      .getByRole("menuitem", { name: /Conversation alerts/i }).click();
+  };
+  await openPreference();
+  await expect(choice("Follow conversation")).toHaveAttribute("aria-pressed", "true");
+  await choice("Mute conversation").click();
+  await expect(dialog.getByRole("status")).toContainText(/retry|try again/i);
+  await expect(choice("Follow conversation")).toHaveAttribute("aria-pressed", "true");
+  await choice("Mute conversation").click();
+  await expect(dialog).toBeHidden();
+  await expect(post).toBeVisible();
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await goToTab(page, "bulletinboard");
+  await openPreference();
+  await expect(choice("Mute conversation")).toHaveAttribute("aria-pressed", "true");
+  await choice("Default alerts").click();
+  await expect(dialog).toBeHidden();
+  expect(writes).toEqual(["follow", "mute", "mute", "default"]);
+  await assertNoHorizontalOverflow(page);
 });
 
 test("copies exact Bulletin Board post and reply links and opens them after sign-in", async ({ page, browser, baseURL }, testInfo) => {

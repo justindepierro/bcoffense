@@ -136,6 +136,7 @@ const UI_SURFACES = Object.freeze({
   tdColumnPanel: { owner: "js/tendencies-render.js", pattern: "nonblocking-drawer", scrollOwner: "panel" },
   teamAnnouncementOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
   teamStreamComposerOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
+  teamStreamConversationPreferenceOverlay: { owner: "js/team-stream.js", pattern: "blocking-layer", scrollOwner: "layer" },
   teamStreamReminderOverlay: { owner: "js/team-stream-reminders.js", pattern: "blocking-layer", scrollOwner: "layer" },
   teamPortalSettingsPanel: { owner: "index.html", pattern: "workspace-panel", scrollOwner: "workspace" },
   visionRepPanel: { owner: "js/script-vision.js", pattern: "workspace-panel", scrollOwner: "workspace" },
