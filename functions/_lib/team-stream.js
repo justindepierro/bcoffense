@@ -91,7 +91,7 @@ export function teamStreamPublisherFenceBinds(session) {
   return [staffUserId, staffUserId, session.teamId, session.role];
 }
 
-function teamStreamAuthorKey(session) {
+export function teamStreamAuthorKey(session) {
   return session.d1UserId ? `account:${session.d1UserId}` : `staff:${session.username}`;
 }
 
@@ -425,6 +425,7 @@ const EVENT_DATE_SQL = "json_extract(post.event_json, '$.details.date')";
 const EVENT_TIME_SQL = "COALESCE(json_extract(post.event_json, '$.details.startTime'), '')";
 const FEED_FILTER_SQL = {
   all: "",
+  saved: "",
   announcements: "AND post.event_json IS NULL AND post.play_review_json IS NULL",
   events: "AND post.event_json IS NOT NULL",
   reviews: "AND post.play_review_json IS NOT NULL",
@@ -449,16 +450,22 @@ export async function listTeamStreamPosts(db, session, scope, before, filter = "
   const { teamId } = session;
   const { seasonId } = scope;
   const upcoming = filter === "upcoming";
+  const saved = filter === "saved";
   const now = upcoming ? Date.now() : 0;
   // All-day events are calendar dates, so keep them through the team's local
   // day. Timed events and deadlines use their recorded absolute end instant.
   const filterValues = upcoming ? [teamStreamLocalDate(now, scope.timeZone), now] : [];
-  const cursorSql = upcoming ? `(${EVENT_DATE_SQL}, ${EVENT_TIME_SQL}, post.id) > (?, ?, ?)` : "(post.created_at, post.id) < (?, ?)";
-  const bounds = !before ? [] : upcoming ? [before.date, before.time, before.id] : [before.createdAt, before.id];
-  const orderSql = upcoming ? `${EVENT_DATE_SQL}, ${EVENT_TIME_SQL}, post.id` : "post.created_at DESC, post.id DESC";
+  const cursorSql = upcoming ? `(${EVENT_DATE_SQL}, ${EVENT_TIME_SQL}, post.id) > (?, ?, ?)`
+    : saved ? "(bookmark.saved_at, post.id) < (?, ?)" : "(post.created_at, post.id) < (?, ?)";
+  const bounds = !before ? [] : upcoming ? [before.date, before.time, before.id] : [saved ? before.savedAt : before.createdAt, before.id];
+  const orderSql = upcoming ? `${EVENT_DATE_SQL}, ${EVENT_TIME_SQL}, post.id`
+    : saved ? "saved_at DESC, post.id DESC" : "post.created_at DESC, post.id DESC";
   const audience = postAudienceBinds(session);
+  const bookmarkJoin = saved ? `JOIN team_stream_saved_posts bookmark
+    ON bookmark.team_id = post.team_id AND bookmark.post_id = post.id AND bookmark.actor_key = ?` : "";
   const { results = [] } = await db.prepare(`WITH page AS (
-    SELECT post.* FROM team_stream_posts post WHERE post.team_id = ? AND post.season_id IS ? AND post.withdrawn_at IS NULL
+    SELECT post.*${saved ? ", bookmark.saved_at" : ""} FROM team_stream_posts post ${bookmarkJoin}
+    WHERE post.team_id = ? AND post.season_id IS ? AND post.withdrawn_at IS NULL
       AND post.post_to_bulletin = 1 AND ${POST_AUDIENCE_FILTER} ${FEED_FILTER_SQL[filter]}
     ${before ? `AND ${cursorSql}` : ""} ORDER BY ${orderSql} LIMIT ?
   )
@@ -466,13 +473,14 @@ export async function listTeamStreamPosts(db, session, scope, before, filter = "
     FROM (SELECT COALESCE(SUM(visibility_revision), 0) AS feed_visibility_revision FROM team_stream_posts
       WHERE team_id = ? AND season_id IS ? AND post_to_bulletin = 1 AND ${POST_AUDIENCE_FILTER}) visibility
     LEFT JOIN page post ON 1 ORDER BY ${orderSql}`)
-    .bind(teamId, seasonId, ...audience, ...filterValues, ...bounds, PAGE_SIZE + 1, teamId, seasonId, ...audience).all();
+    .bind(...(saved ? [teamStreamAuthorKey(session)] : []), teamId, seasonId, ...audience,
+      ...filterValues, ...bounds, PAGE_SIZE + 1, teamId, seasonId, ...audience).all();
   // Keep the visibility revision even after the final matching post leaves a view.
   const posts = results.slice(0, PAGE_SIZE).filter(({ id }) => id !== null).map(decodePost);
   const last = posts.at(-1);
   const nextCursor = results.length <= PAGE_SIZE ? null : upcoming
     ? `${last.event.details.date}|${last.event.details.startTime}|${last.id}`
-    : `${last.created_at}:${last.id}`;
+    : saved ? `saved:${last.saved_at}:${last.id}` : `${last.created_at}:${last.id}`;
   return { posts, nextCursor,
     feedVisibilityRevision: posts.length || filter !== "all" ? results[0]?.feed_visibility_revision ?? null : null };
 }

@@ -85,6 +85,7 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     team_event_rsvp_receipts: Object.freeze(["team_id", "post_id", "player_id", "operation_id", "status", "event_sequence", "revision"]),
     team_stream_pins: Object.freeze(["team_id", "season_id", "post_id", "revision"]),
     team_stream_reactions: Object.freeze(["team_id", "post_id", "actor_key", "reaction"]),
+    team_stream_saved_posts: Object.freeze(["team_id", "post_id", "actor_key", "saved_at"]),
     team_stream_messages: Object.freeze([
       "team_id", "post_id", "id", "parent_id", "kind", "author_id", "author_name", "author_role", "body", "play_id",
       "play_label", "created_at", "updated_at", "moderation_status", "mod_reason", "reviewed_by", "reviewed_at",
@@ -149,6 +150,9 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     }),
     idx_team_stream_calendar_events: Object.freeze({
       table: "team_stream_posts", columns: Object.freeze(["team_id", "season_id"]), where: "where event_json is not null",
+    }),
+    idx_team_stream_saved_posts_recent: Object.freeze({
+      table: "team_stream_saved_posts", columns: Object.freeze(["team_id", "actor_key", "saved_at", "post_id"]),
     }),
     idx_team_stream_notification_events_pending: Object.freeze({ table: "team_stream_notification_events", columns: Object.freeze(["retry_at", "created_at", "event_key"]) }),
     idx_login_attempts_ip: Object.freeze({ table: "login_attempts", columns: Object.freeze(["ip_addr", "attempted_at"]) }),

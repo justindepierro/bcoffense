@@ -1057,6 +1057,9 @@
       "openTeamStreamSearchResult", "setTeamStreamFeedFilter", "loadMoreTeamStream", "refreshTeamStream"].includes(action)) {
       return canAccessTab("bulletinboard");
     }
+    if (action === "toggleTeamStreamSaved") {
+      return canAccessTab("bulletinboard") && (currentAuthUser.role !== "player" || Boolean(currentAuthUser.d1UserId));
+    }
     if (["toggleTeamStreamPin", "openWithdrawnTeamStreamPosts", "openScheduledTeamStreamPosts", "closeTeamStreamManagement",
       "loadTeamStreamManagement", "withdrawTeamStreamPost", "restoreTeamStreamPost", "openTeamStreamScheduleEditor",
       "closeTeamStreamScheduleEditor", "updateTeamStreamScheduledTime", "saveTeamStreamScheduledTime",

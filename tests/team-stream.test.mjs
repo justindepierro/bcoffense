@@ -51,6 +51,7 @@ async function fixture(t) {
   let beforeMessage;
   let beforePin;
   let beforeEdit;
+  let beforeSave;
   const env = {
     AUTH_SESSION_SECRET: "team-stream-route-contract-test-only",
     DB: {
@@ -82,7 +83,14 @@ async function fixture(t) {
             return sqlite.prepare(sql).get(...args) ?? null;
           },
           all: async () => ({ success: true, results: sqlite.prepare(sql).all(...args) }),
-          run: async () => ({ success: true, meta: { changes: Number(sqlite.prepare(sql).run(...args).changes) } }),
+          async run() {
+            if (beforeSave && sql.startsWith("INSERT INTO team_stream_saved_posts")) {
+              const pause = beforeSave;
+              beforeSave = null;
+              await pause();
+            }
+            return { success: true, meta: { changes: Number(sqlite.prepare(sql).run(...args).changes) } };
+          },
         }) };
       },
       async batch(statements) {
@@ -150,7 +158,7 @@ async function fixture(t) {
   }
   return { env, sqlite, call, release, beforeInsert(callback) { beforeInsert = callback; }, beforePin(callback) { beforePin = callback; },
     beforeMessage(callback) { beforeMessage = callback; },
-    beforeEdit(callback) { beforeEdit = callback; } };
+    beforeEdit(callback) { beforeEdit = callback; }, beforeSave(callback) { beforeSave = callback; } };
 }
 
 const buck = { mediaId: "play:a", play: "Buck Sweep", formation: "Gun", type: "Run" };
@@ -1339,6 +1347,128 @@ async function audienceFixture(t, practices = []) {
   assert.equal(directory.status, 200);
   return { ...f, first, groups: (...groupIds) => ({ kind: "groups", groupIds, revision: directory.body.revision }) };
 }
+
+test("Saved Bulletin Board posts are personal, scoped to visible posts, and silent", async (t) => {
+  const { env, call, sqlite, groups } = await audienceFixture(t);
+  const open = message({ body: "Team schedule" });
+  const group = message({ body: "Receiver notes", audience: groups("receivers") });
+  const staff = message({ body: "Staff notes", audience: { kind: "staff" } });
+  const calendarOnly = message({ event: futurePractice(), postToBulletin: false });
+  const otherTeam = message({ expectedActor: "admin-b", expectedTeamId: "team-b" });
+  for (const post of [open, group, staff, calendarOnly]) assert.equal((await call("coach-a", "", post)).status, 201);
+  assert.equal((await call("admin-b", "", otherTeam)).status, 201);
+  const pin = { action: "pin", postId: open.id, pinned: true, pinRevision: 0,
+    seasonId: null, expectedActor: "coach-a", expectedTeamId: "team-a" };
+  assert.equal((await call("coach-a", "", pin)).status, 200);
+
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const changeSaved = (user, postId, saved, overrides = {}, headers = {}) => call(user, "", {
+    action: "save-post", postId, saved, seasonId: null, expectedActor: user, expectedTeamId: "team-a", ...overrides,
+  }, headers);
+  const savedPosts = async (user) => {
+    const response = await call(user, "?filter=saved");
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.match(response.headers.get("Cache-Control"), /no-store/);
+    assert.equal(response.body.pinnedPost, null);
+    assert.ok(response.body.posts.every(({ saved }) => saved === true));
+    return response.body.posts.map(({ id }) => id);
+  };
+
+  const first = await changeSaved("player-a", group.id, true);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.deepEqual(first.body, { ok: true, seasonId: null, postId: group.id, saved: true, savedAt: now });
+  now += 1;
+  assert.deepEqual((await changeSaved("player-a", group.id, true)).body, first.body, "a retry preserves save order");
+  assert.equal((await changeSaved("player-a", open.id, true)).status, 200);
+  assert.deepEqual(await savedPosts("player-a"), [open.id, group.id]);
+  assert.deepEqual(await savedPosts("player-a-other"), []);
+  assert.deepEqual(await savedPosts("admin-a"), []);
+
+  const playerFeed = (await call("player-a")).body;
+  assert.equal(playerFeed.pinnedPost.saved, true);
+  assert.ok(playerFeed.posts.every(({ saved }) => saved === true));
+  assert.equal((await call("player-a", `?post=${open.id}&thread=1`)).body.post.saved, true);
+  assert.equal((await call("player-a-other", `?post=${open.id}`)).body.post.saved, undefined);
+  assert.equal((await call("player-a-other")).body.pinnedPost.saved, undefined);
+  assert.equal((await call("admin-a", `?post=${open.id}`)).body.post.saved, undefined);
+  assert.equal((await changeSaved("player-a", staff.id, true)).status, 404);
+  assert.equal((await changeSaved("player-a-other", group.id, true)).status, 404);
+  assert.equal((await changeSaved("player-a", calendarOnly.id, true)).status, 404);
+  assert.equal((await changeSaved("player-a", otherTeam.id, true)).status, 404);
+  assert.equal((await changeSaved("player-b", open.id, true, { expectedTeamId: "team-b" })).status, 404);
+  assert.equal((await changeSaved("player-a", open.id, true, { expectedActor: "player-a-other" })).body.code, "stream_account_changed");
+  assert.equal((await changeSaved("player-a", open.id, "true")).status, 422);
+  assert.equal((await call("player-a", "?filter=saved", null, {
+    "X-BC-Expected-Actor": "player-a-other", "X-BC-Expected-Team": "team-a",
+  })).body.code, "stream_account_changed");
+
+  assert.equal((await changeSaved("coach-a-default", staff.id, true)).status, 200, "publishing permission is not needed");
+  assert.deepEqual(await savedPosts("coach-a-default"), [staff.id]);
+  env.AUTH_PRIMARY_TEAM_ID = "team-a";
+  const legacyHeaders = async (role) => ({
+    Cookie: (await createSessionCookie({ username: role, role }, env)).split(";")[0],
+  });
+  const legacyPlayer = await legacyHeaders("player");
+  const legacyCoach = await legacyHeaders("coach");
+  assert.equal((await call("player", "?filter=saved", null, legacyPlayer)).body.code, "stream_saved_account_required");
+  assert.equal((await changeSaved("player", open.id, true, {}, legacyPlayer)).status, 403);
+  assert.equal((await changeSaved("coach", group.id, true, {}, legacyCoach)).status, 200);
+  assert.deepEqual((await call("coach", "?filter=saved", null, legacyCoach)).body.posts.map(({ id }) => id), [group.id]);
+
+  const visibility = (action, visibilityRevision) => call("coach-a", "", {
+    ...pin, action, postId: group.id, visibilityRevision,
+  });
+  assert.equal((await visibility("withdraw", 0)).status, 200);
+  assert.deepEqual(await savedPosts("player-a"), [open.id]);
+  assert.equal((await changeSaved("player-a", group.id, false)).status, 404);
+  assert.equal((await visibility("restore", 1)).status, 200);
+  assert.deepEqual(await savedPosts("player-a"), [open.id, group.id]);
+
+  const removed = await changeSaved("player-a", open.id, false);
+  assert.deepEqual(removed.body, { ok: true, seasonId: null, postId: open.id, saved: false });
+  assert.deepEqual((await changeSaved("player-a", open.id, false)).body, removed.body);
+  assert.deepEqual(await savedPosts("player-a"), [group.id]);
+  assert.equal((await call("player-a", `?post=${open.id}`)).body.post.saved, undefined);
+
+  sqlite.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('team-a', 'new-season', 'New season')");
+  assert.deepEqual(await savedPosts("player-a"), []);
+  assert.equal((await changeSaved("player-a", group.id, true)).body.code, "stream_season_changed");
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM team_stream_notification_events").get().count, 0);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM notifications").get().count, 0);
+});
+
+test("Saved Bulletin Board posts page in bookmark order and fence a competing withdrawal", async (t) => {
+  const { call, sqlite, beforeSave } = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const insert = sqlite.prepare(`INSERT INTO team_stream_posts
+    (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at)
+    VALUES ('team-a', NULL, ?, 'account:coach-a', 'Coach A', 'Team post', '[]', '[]', ?)`);
+  const ids = Array.from({ length: 26 }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`);
+  ids.forEach((id, index) => insert.run(id, index));
+  const save = (postId) => call("player-a", "", {
+    action: "save-post", postId, saved: true, seasonId: null, expectedActor: "player-a", expectedTeamId: "team-a",
+  });
+  const next = (before = "") => call("player-a", `?filter=saved${before ? `&before=${encodeURIComponent(before)}` : ""}`);
+  for (const id of ids.slice(1, -1)) assert.equal((await save(id)).status, 200);
+  now += 1;
+  assert.equal((await save(ids[0])).status, 200, "a recently saved old post comes first");
+  const first = await next();
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.posts.length, 20);
+  assert.ok(first.body.nextCursor);
+  const second = await next(first.body.nextCursor);
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  assert.equal(second.body.nextCursor, null);
+  assert.deepEqual([...first.body.posts, ...second.body.posts].map(({ id }) => id),
+    [ids[0], ...ids.slice(1, -1).reverse()]);
+  assert.equal((await next("bad")).status, 400);
+
+  beforeSave(() => sqlite.prepare("UPDATE team_stream_posts SET withdrawn_at = unixepoch() WHERE id = ?").run(ids.at(-1)));
+  assert.equal((await save(ids.at(-1))).status, 404);
+  assert.equal(sqlite.prepare("SELECT 1 FROM team_stream_saved_posts WHERE post_id = ?").get(ids.at(-1)), undefined);
+});
 
 test("Bulletin Board feed filters apply to the full authorized conversation", async (t) => {
   const { call, sqlite, first, groups } = await audienceFixture(t);

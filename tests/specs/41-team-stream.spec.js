@@ -722,7 +722,10 @@ test("withdraws a Bulletin Board post and restores its conversation and exact li
     const playerPost = post(feed(player));
     await expect(playerPost).toContainText(POST_COPY);
     await expect(staffArchive(player)).toHaveCount(0);
-    await expect(postOptions(playerPost)).toHaveCount(0);
+    await postOptions(playerPost).click();
+    const playerMenu = player.getByRole("menu", { name: "Post options", exact: true });
+    await expect(playerMenu.getByRole("menuitem")).toHaveText(["Save post"]);
+    await player.keyboard.press("Escape");
     await playerPost.getByRole("button", { name: /1 comment/ }).click();
     await expect(row(playerPost)).toContainText(comment.body);
 
@@ -970,7 +973,7 @@ test("filters the Bulletin Board feed and keeps searches and Home separate", asy
     await assertNoHorizontalOverflow(page);
     if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) {
       const heights = await controls.getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height));
-      expect(heights).toHaveLength(6);
+      expect(heights).toHaveLength(7);
       expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
     }
 
@@ -1028,6 +1031,103 @@ test("filters the Bulletin Board feed and keeps searches and Home separate", asy
     await expect(filter("All posts")).toHaveAttribute("aria-pressed", "true");
   } finally {
     pendingAnnouncement.resolve();
+  }
+});
+
+test("saves Bulletin Board posts, reopens them from Saved, and removes them", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  const fixture = boardFeedbackFixture({ seedPost: true });
+  const post = { id: fixture.postId(), body: POST_COPY, authorName: "Fixture coach",
+    createdAt: 1796563200, plays: [], mentions: [] };
+  const secondPost = { ...post, id: "4971ed3e-21da-4e9b-9f00-b78e90bce100", createdAt: post.createdAt + 1, body: "Meet in the locker room." };
+  const expectedWrite = { action: "save-post", postId: post.id, seasonId: SEASON,
+    expectedActor: SESSION_USER.player, expectedTeamId: "team-e2e" };
+  const writes = [];
+  const reads = [];
+  const confirmBookmark = Promise.withResolvers();
+  let saved = false;
+  await fixture.install(page, "player");
+  await page.route(/\/api\/team-stream(?:\?|$)/, async (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    if (request.method() === "POST") {
+      const body = request.postDataJSON();
+      expect(body).toMatchObject(expectedWrite);
+      writes.push(body.saved);
+      if (writes.length === 1) {
+        return route.fulfill({ status: 503, json: { ok: false, error: "Couldn’t confirm the change. Try again." } });
+      }
+      if (writes.length === 2) await confirmBookmark.promise;
+      saved = body.saved;
+      return route.fulfill({ json: { ok: true, seasonId: SEASON, postId: post.id, saved,
+        ...(saved ? { savedAt: post.createdAt * 1000 + 5000 } : {}) } });
+    }
+    if (params.has("tags") || params.has("catalog")) return route.fallback();
+    expect(request.headers()["x-bc-expected-actor"]).toBe(SESSION_USER.player);
+    expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
+    const current = { ...post, ...(saved ? { saved: true } : {}) };
+    const filter = params.get("filter");
+    const postId = params.get("post");
+    reads.push({ filter, postId });
+    if (postId) {
+      expect(postId).toBe(post.id);
+      return route.fulfill({ json: { ok: true, seasonId: SEASON, post: current, canPublish: false } });
+    }
+    const posts = filter === "saved" ? (saved ? [current] : []) : [secondPost, current];
+    return route.fulfill({ json: { ok: true, seasonId: SEASON, canPublish: false, posts, nextCursor: null, feedVisibilityRevision: 0 } });
+  });
+
+  try {
+    await login(page, { role: "player" });
+    await dismissFirstUse(page);
+    await goToTab(page, "bulletinboard");
+    const board = page.locator("#bulletinboard");
+    const controls = board.getByRole("group", { name: "Board feed filters", exact: true });
+    const savedFilter = controls.getByRole("button", { name: "Saved", exact: true });
+    const allPosts = controls.getByRole("button", { name: "All posts", exact: true });
+    const feed = board.getByRole("region", { name: "Team posts", exact: true });
+    const detail = board.getByRole("region", { name: "Team post", exact: true });
+    const card = feed.locator(`[data-team-stream-post="${post.id}"]`);
+    const marker = card.locator("[data-team-stream-saved-label]");
+    const toast = page.locator(".toast");
+    await expect(card).toContainText(POST_COPY);
+    await expect(marker).toBeHidden();
+
+    await choosePostOption(page, card, "Save post");
+    await expect(toast).toContainText("Try again.");
+    await expect(marker).toBeHidden();
+    await choosePostOption(page, card, "Save post");
+    await expect(marker).toBeVisible();
+    confirmBookmark.resolve();
+    await expect(toast).toContainText("Post saved");
+    expect(writes).toEqual([true, true]);
+
+    await savedFilter.click();
+    await expect(savedFilter).toHaveAttribute("aria-pressed", "true");
+    await expect(card).toContainText(POST_COPY);
+    await expect(feed.getByText(secondPost.body, { exact: true })).toHaveCount(0);
+    await expect.poll(() => reads).toContainEqual({ filter: "saved", postId: null });
+    await assertNoHorizontalOverflow(page);
+    await card.getByRole("button", { name: "Read post", exact: true }).click();
+    await expect(detail.locator(`[data-team-stream-post="${post.id}"]`)).toContainText(POST_COPY);
+    await expect.poll(() => reads).toContainEqual({ filter: null, postId: post.id });
+    await detail.getByRole("button", { name: "Back to Saved", exact: true }).click();
+    await expect(savedFilter).toHaveAttribute("aria-pressed", "true");
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await goToTab(page, "bulletinboard");
+    if (await savedFilter.getAttribute("aria-pressed") !== "true") await savedFilter.click();
+    await expect(marker).toBeVisible();
+    await choosePostOption(page, card, "Remove from Saved");
+    await expect(feed.getByText("No saved posts yet.", { exact: true })).toBeVisible();
+    await expect(toast).toContainText("Removed from Saved");
+    expect(writes).toEqual([true, true, false]);
+    await allPosts.click();
+    await expect(card).toContainText(POST_COPY);
+    await expect(marker).toBeHidden();
+    await assertNoHorizontalOverflow(page);
+  } finally {
+    confirmBookmark.resolve();
   }
 });
 
@@ -1556,7 +1656,8 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
     await login(player, { role: "player" });
     await dismissFirstUse(player);
     await goToTab(player, "bulletinboard");
-    await expect(postOptions(card(feed(player)))).toHaveCount(0);
+    await expect(postOptions(card(feed(player)))).toBeVisible();
+    await expect(card(feed(player)).locator('[data-action="openTeamStreamPostEditor"]')).toHaveCount(0);
     const alert = fixture.notifications.player[0];
     expect(alert).toMatchObject({ type: "team_announcement", deepLink: `bulletin:${fixture.postId()}`, read: false });
     await player.locator("#notifBellBtn").click();
@@ -1564,7 +1665,8 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
     const linkedPost = card(board(player).getByRole("region", { name: "Team post", exact: true }));
     await expect(linkedPost).toContainText("Bring your wristbands.");
     await expect(linkedPost.getByText("Edited", { exact: true })).toBeVisible();
-    await expect(postOptions(linkedPost)).toHaveCount(0);
+    await expect(postOptions(linkedPost)).toBeVisible();
+    await expect(linkedPost.locator('[data-action="openTeamStreamPostEditor"]')).toHaveCount(0);
     await expect.poll(() => alert.read).toBe(true);
     await assertNoHorizontalOverflow(player);
     await coach.bringToFront();

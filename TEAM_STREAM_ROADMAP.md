@@ -86,7 +86,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 
 13. [x] **Search Bulletin Board.** Find posts and replies you can open by text, author, play name, or event title. Jump to the matching post or reply and return to the search results.
 14. [x] **Filter the feed.** Switch between **All posts**, **Announcements**, **Events**, **Play review**, **Questions**, and **Upcoming**. Upcoming shows active dates shared to the Board in calendar order. Search still covers the whole Board.
-15. [ ] **Save posts privately.** Let players and staff bookmark posts and reopen them from **Saved**. Keep the saved list personal and take unavailable posts out of the results.
+15. [x] **Save posts privately.** Players and staff can bookmark posts from **Post options**, reopen them from **Saved** on any signed-in device, and remove them from their own list. Saved only shows posts they can still open.
 16. [ ] **Copy a post or reply link.** Give each post and reply a shareable link that opens the exact item after sign-in. Apply the existing team, season, and audience permissions each time someone opens it.
 
 ### Milestone 11 — Faster posting and fewer unnecessary alerts

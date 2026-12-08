@@ -7,6 +7,7 @@ const TEAM_STREAM_FEED_FILTERS = {
   reviews: ["Play review", "No play reviews yet."],
   questions: ["Questions", "No posts with questions yet."],
   upcoming: ["Upcoming", "No upcoming dates."],
+  saved: ["Saved", "No saved posts yet."],
 };
 const TEAM_STREAM_TAG_LIMIT = 12;
 const TEAM_STREAM_EMOJI = {
@@ -46,7 +47,7 @@ function _teamStreamState() {
     _teamPollReset();
     _teamStream = {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
-      reactions: new Map(), threads: new Map(),
+      reactions: new Map(), threads: new Map(), saveRequests: new Map(), savedVersions: new Map(),
       feedFilter: "all", filterPages: new Map(), filterOnlyPosts: new Set(),
       pinnedPostId: null, pinPost: null, pinRevision: undefined, pinRequest: null,
       nextCursor: null, canPublish: false, canSchedule: false, checkedAt: 0, checked: false, paged: false, feedVisibilityRevision: null,
@@ -265,6 +266,20 @@ function _teamStreamPost(state, id) {
   return state.posts.get(id) || (state.pinPost?.id === id ? state.pinPost : null);
 }
 
+function _teamStreamCanSave() {
+  const user = getCurrentAuthUser();
+  return Boolean(user && (user.role !== "player" || user.d1UserId));
+}
+
+function _teamStreamPostSaved(state, post) {
+  return state.saveRequests.get(post.id)?.saved ?? (post.saved === true);
+}
+
+function _teamStreamRetainSavedWrite(state, post, version) {
+  if (!(state.savedVersions.get(post.id) > version)) return post;
+  return { ...post, saved: _teamStreamPost(state, post.id)?.saved === true };
+}
+
 function _teamStreamHasNewerRevision(previous, incoming) {
   return (previous?.revision || 0) > (incoming.revision || 0) ||
     (Number.isSafeInteger(incoming.visibilityRevision) && previous?.visibilityRevision > incoming.visibilityRevision);
@@ -280,7 +295,7 @@ function _teamStreamAcceptPin(state, data, version = state.version) {
   state.pinRevision = revision;
   if (data.pinnedPost) {
     const previous = _teamStreamPost(state, id);
-    let post = data.pinnedPost;
+    let post = _teamStreamRetainSavedWrite(state, data.pinnedPost, version);
     if (_teamStreamHasNewerRevision(previous, post)) post = previous;
     else if (previous && state.writes.get(id) > version) post = { ...post, feedback: previous.feedback };
     state.pinPost = post;
@@ -314,6 +329,8 @@ function _teamStreamAcceptSeason(state, seasonId) {
     state.writes.clear();
     state.reactions.clear();
     state.threads.clear();
+    state.saveRequests.clear();
+    state.savedVersions.clear();
     state.pinnedPostId = null;
     state.pinPost = null;
     state.pinRevision = undefined;
@@ -435,7 +452,8 @@ async function _teamStreamLoad(state, { append = false, filter = "all" } = {}) {
         }
       }
     }
-    for (const post of posts) {
+    for (const incoming of posts) {
+      const post = _teamStreamRetainSavedWrite(state, incoming, request.version);
       const previous = _teamStreamPost(state, post.id);
       if (!_teamStreamHasNewerRevision(previous, post) && (!(state.writes.get(post.id) > request.version) || previous?.pending)) {
         if (filter !== "all" && !state.posts.has(post.id)) state.filterOnlyPosts.add(post.id);
@@ -480,7 +498,7 @@ function teamStreamUpsertPost(post) {
   const previous = _teamStreamPost(state, post.id);
   if ((post.pending && previous && !previous.pending) || _teamStreamHasNewerRevision(previous, post)) return true;
   state.writes.set(post.id, ++state.version);
-  state.posts.set(post.id, { ...post });
+  state.posts.set(post.id, { ...post, saved: (previous ?? post).saved === true });
   if (state.pinPost?.id === post.id) state.pinPost = state.posts.get(post.id);
   _teamStreamRender(state);
   if (!post.pending) _teamStreamInvalidateFeedFilters(state);
@@ -798,8 +816,73 @@ async function _teamStreamChangeVisibility(state, post, action) {
   }
 }
 
+async function toggleTeamStreamSaved(id, trigger) {
+  const state = _teamStream;
+  const post = state && _teamStreamPost(state, id);
+  if (!state?.seasonVerified || !_teamStreamIsCurrent(state) || !_teamStreamCanSave() || !post || post.pending ||
+      state.saveRequests.has(id) || (!_teamStreamBoardVisible() && !_teamStreamHomeVisible())) return false;
+  const wrap = trigger instanceof Element ? _getMenuWrapFromEventTarget(trigger) : null;
+  if (wrap) closeAnchoredMenu(wrap);
+  if (navigator.onLine === false) {
+    showToast("You’re offline. Reconnect to update Saved.", { type: "warning" });
+    return false;
+  }
+
+  const seasonId = state.seasonId;
+  const request = { saved: post.saved !== true };
+  const current = () => _teamStreamIsCurrent(state) && state.seasonId === seasonId && state.saveRequests.get(id) === request;
+  state.saveRequests.set(id, request);
+  _teamStreamRender(state);
+  if (wrap && !wrap.isConnected && state.feedFilter === "saved") {
+    document.querySelector('#teamStreamBody [data-action="setTeamStreamFeedFilter"][data-arg="saved"]')?.focus({ preventScroll: true });
+  }
+
+  let reload = false;
+  try {
+    const data = await _teamStreamFeedbackWrite(state, seasonId, { action: "save-post", postId: id, saved: request.saved });
+    if (!current()) return false;
+    if (data.postId !== id || data.seasonId !== seasonId || data.saved !== request.saved) {
+      throw new Error("Couldn’t confirm the change. Try again.");
+    }
+
+    const card = _teamStreamPost(state, id);
+    if (card) {
+      const updated = { ...card, saved: data.saved };
+      if (state.posts.has(id)) state.posts.set(id, updated);
+      if (state.pinPost?.id === id) state.pinPost = updated;
+    }
+    state.savedVersions.set(id, ++state.version);
+    const page = _teamStreamFeedPage(state, "saved");
+    page.postIds = page.postIds.filter((postId) => postId !== id);
+    if (data.saved && card) page.postIds.unshift(id);
+    reload = true;
+    showToast(data.saved ? "Post saved" : "Removed from Saved", { type: "success" });
+    return true;
+  } catch (error) {
+    if (!current()) return false;
+    if (error.code === "stream_post_unavailable") {
+      _teamStreamForgetPost(state, id);
+      if (state.detailId === id) state.detailError = "This team post is no longer available.";
+      _teamStreamRender(state);
+      _teamStreamInvalidateFeedFilters(state, "saved");
+    }
+    const message = navigator.onLine === false ? "You’re offline. Reconnect to update Saved." :
+      error.status ? error.message : "Couldn’t confirm the change. Try again.";
+    showToast(message, { type: "warning" });
+    return false;
+  } finally {
+    if (current()) {
+      state.saveRequests.delete(id);
+      _teamStreamRender(state);
+      if (reload) _teamStreamInvalidateFeedFilters(state, "saved");
+    }
+  }
+}
+
 function _teamStreamForgetPost(state, id) {
   const event = _teamStreamPost(state, id)?.event;
+  state.saveRequests.delete(id);
+  state.savedVersions.delete(id);
   state.posts.delete(id);
   state.filterOnlyPosts.delete(id);
   for (const page of state.filterPages.values()) page.postIds = page.postIds.filter((postId) => postId !== id);
@@ -1037,7 +1120,7 @@ function teamStreamAudienceLabel(audience) {
   return "Whole team";
 }
 
-function _teamStreamCardHtml(post, view) {
+function _teamStreamCardHtml(post, view, savedView) {
   const plays = Array.isArray(post.plays) ? post.plays : [];
   const [kind, kindLabel] = _teamStreamCardType(post, plays);
   const available = plays.filter((play) => play.available !== false).length;
@@ -1050,7 +1133,7 @@ function _teamStreamCardHtml(post, view) {
     ? `<span class="team-stream-post-status" role="status">${pendingCopy}</span>` : "";
   const group = available && plays.length > 1 && !post.pending
     ? `<button type="button" class="btn btn-primary team-stream-study" ${_teamStreamStudyAttrs(post.id)}>Study ${available} ${available === 1 ? "play" : "plays"}</button>` : "";
-  const details = view !== "detail" && !post.pending && !post.playReview && (view === "home" || truncated)
+  const details = view !== "detail" && !post.pending && (savedView || (!post.playReview && (view === "home" || truncated)))
     ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamPost" data-arg="${escapeAttr(post.id)}">Read post</button>` : "";
   const retry = post.pending && post.status === "retry"
     ? `<button type="button" class="btn btn-secondary" data-action="retryTeamStreamPost" data-arg="${escapeAttr(post.id)}">Retry post</button>` : "";
@@ -1063,10 +1146,13 @@ function _teamStreamCardHtml(post, view) {
   const reminders = view !== "home" && typeof canManageTeamStreamReminders === "function" && canManageTeamStreamReminders(post)
     ? `<button type="button" data-action="openTeamStreamReminders" data-arg="${escapeAttr(post.id)}"
       aria-haspopup="dialog">${communicationIcon("bell")} Reminders</button>` : "";
-  const options = edit || pin || withdraw || reminders ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${edit || withdraw || reminders ? "" : " hidden"}>
+  const save = !post.pending && _teamStreamCanSave()
+    ? `<button type="button" data-action="toggleTeamStreamSaved" data-arg="${escapeAttr(post.id)}">
+      ${communicationIcon("bookmark")} <span data-team-stream-save-action-label>Save post</span></button>` : "";
+  const options = save || edit || pin || withdraw || reminders ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${save || edit || withdraw || reminders ? "" : " hidden"}>
     <button type="button" class="btn btn-ghost team-stream-post-menu-trigger" data-action="toggleParentOpen"
       data-arg="${escapeAttr(post.id)}" aria-label="Post options" aria-haspopup="menu" aria-expanded="false">${communicationIcon("dots")}</button>
-    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${reminders}${pin}${withdraw}</div>
+    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${reminders}${pin}${save}${withdraw}</div>
   </div>` : "";
   return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"
     data-team-stream-card-kind="${kind}"${post.pending ? ' data-team-stream-pending="true"' : ""}>
@@ -1079,7 +1165,8 @@ function _teamStreamCardHtml(post, view) {
       </div>
       <div class="team-stream-card-meta">
         <div class="team-stream-post-labels"><span class="team-stream-post-type">${kindLabel}</span>${pending}<span class="team-stream-pin-label"
-          data-team-stream-pin-label hidden>${communicationIcon("pin")} Pinned</span></div>${options}
+          data-team-stream-pin-label hidden>${communicationIcon("pin")} Pinned</span>
+          <span class="team-stream-saved-label" data-team-stream-saved-label hidden>${communicationIcon("bookmark")} Saved</span></div>${options}
       </div>
     </header>
     ${_teamStreamEventHtml(post, view)}
@@ -1111,11 +1198,12 @@ function _teamStreamImageFallback(container) {
 function _teamStreamRenderCards(state, region, posts, view) {
   const existing = new Map(Array.from(region.children).map((card) => [card.dataset.teamStreamPost, card]));
   let cursor = region.firstElementChild;
+  const savedView = view === "feed" && state.feedFilter === "saved";
   for (const post of posts) {
     let card = existing.get(post.id);
     const review = post.playReview;
     const poll = post.poll;
-    const signature = JSON.stringify([post.authorName, post.createdAt, post.editedAt, post.canEdit, post.visibilityRevision, post.audience,
+    const signature = JSON.stringify([savedView, post.authorName, post.createdAt, post.editedAt, post.canEdit, post.visibilityRevision, post.audience,
       post.body, post.bodyFormat, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.pending, post.status,
       post.requiresAcknowledgment === true, post.requiresAcknowledgment ? post.revision : null, typeof post.acknowledged === "boolean",
       review && [review.version, review.dueDate, review.practiceId, review.practiceLabel, review.items, Array.isArray(review.completedPlayIds)],
@@ -1124,7 +1212,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
       if (card) _teamStreamClosePostMenu(card);
       const active = card?.firstElementChild.contains(document.activeElement) ? document.activeElement : null;
       const template = document.createElement("template");
-      template.innerHTML = _teamStreamCardHtml(post, view);
+      template.innerHTML = _teamStreamCardHtml(post, view, savedView);
       const update = template.content.firstElementChild;
       if (card) {
         card.firstElementChild.replaceWith(update.firstElementChild);
@@ -1160,6 +1248,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
       }
     }
     _teamStreamRenderPin(state, card, post.id);
+    _teamStreamRenderSaved(state, card, post);
     _teamStreamRenderReactions(state, card, post);
     if (view === "feed") {
       const expanded = !state.detailId && state.inlineThread?.postId === post.id;
@@ -1197,7 +1286,8 @@ function _teamStreamRenderPin(state, card, id) {
   const hidden = !_teamStreamCanPin(state);
   const text = state.pinRequest?.postId === id ? "Saving…" : pinned ? "Unpin post" : "Pin post";
   const busy = String(Boolean(state.pinRequest));
-  const hideOptions = hidden && !menu.querySelector('[data-action="openTeamStreamPostEditor"], [data-action="withdrawTeamStreamPost"], [data-action="openTeamStreamReminders"]');
+  const hideOptions = hidden && !menu.querySelector(
+    '[data-action="openTeamStreamPostEditor"], [data-action="withdrawTeamStreamPost"], [data-action="openTeamStreamReminders"], [data-action="toggleTeamStreamSaved"]');
   if (hideOptions) _teamStreamClosePostMenu(card);
   if (wrap.hidden !== hideOptions) wrap.hidden = hideOptions;
   if (button.hidden !== hidden) button.hidden = hidden;
@@ -1232,11 +1322,25 @@ function openTeamStreamCreateItem(item, button) {
   return false;
 }
 
+function _teamStreamRenderSaved(state, card, post) {
+  const wrap = card.querySelector(".team-stream-post-menu");
+  const menu = wrap?._anchoredMenu || wrap?.querySelector(".team-stream-post-options");
+  const button = menu?.querySelector('[data-action="toggleTeamStreamSaved"]');
+  const saved = Boolean(button && _teamStreamPostSaved(state, post));
+  card.querySelector("[data-team-stream-saved-label]").hidden = !saved;
+  if (!button) return;
+  const busy = String(state.saveRequests.has(post.id));
+  const label = button.querySelector("[data-team-stream-save-action-label]");
+  const text = saved ? "Remove from Saved" : "Save post";
+  if (label.textContent !== text) label.textContent = text;
+  if (button.getAttribute("aria-disabled") !== busy) button.setAttribute("aria-disabled", busy);
+}
+
 function setTeamStreamFeedFilter(filter) {
   const state = _teamStream;
   if (!state || !_teamStreamIsCurrent(state) || !_teamStreamBoardVisible() ||
       state.detailId || state.managementView || state.search?.query || !Object.hasOwn(TEAM_STREAM_FEED_FILTERS, filter) ||
-      state.feedFilter === filter) return false;
+      (filter === "saved" && !_teamStreamCanSave()) || state.feedFilter === filter) return false;
   if (state.load && state.load.filter !== filter) {
     state.load.controller.abort();
     state.load = null;
@@ -1250,15 +1354,16 @@ function setTeamStreamFeedFilter(filter) {
   state.feedFilter = filter;
   const page = _teamStreamFeedPage(state, filter);
   const stale = Date.now() - page.checkedAt >= TEAM_STREAM_REFRESH_MS;
-  if (filter === "upcoming" && stale) page.paged = false;
-  if (!page.checked || page.error || filter === "upcoming" || stale) {
+  if ((filter === "upcoming" && stale) || filter === "saved") page.paged = false;
+  if (!page.checked || page.error || filter === "upcoming" || filter === "saved" || stale) {
     void _teamStreamLoad(state, { filter });
   } else _teamStreamRender(state);
   return true;
 }
 
 function _teamStreamFeedFiltersHtml() {
-  const buttons = Object.entries(TEAM_STREAM_FEED_FILTERS).map(([key, [label]]) =>
+  const canSave = _teamStreamCanSave();
+  const buttons = Object.entries(TEAM_STREAM_FEED_FILTERS).filter(([key]) => key !== "saved" || canSave).map(([key, [label]]) =>
     `<button type="button" class="btn btn-quiet" data-action="setTeamStreamFeedFilter"
       data-arg="${key}" aria-pressed="${key === "all"}">${label}</button>`).join("");
   return `<div class="team-stream-feed-filters" role="group" aria-label="Board feed filters">${buttons}</div>`;
@@ -1437,7 +1542,12 @@ function _teamStreamRender(state) {
   _teamStreamRenderManagement(state, body);
   const filter = state.feedFilter;
   const page = _teamStreamFeedPage(state, filter);
-  const boardPosts = page === state ? posts : page.postIds.map((id) => _teamStreamPost(state, id)).filter(Boolean);
+  let boardPosts = page === state ? posts : page.postIds.map((id) => _teamStreamPost(state, id)).filter(Boolean);
+  if (filter === "saved") {
+    const pending = Array.from(state.saveRequests).filter(([id, request]) => request.saved && !page.postIds.includes(id))
+      .map(([id]) => _teamStreamPost(state, id)).filter(Boolean);
+    boardPosts = [...pending, ...boardPosts].filter((post) => _teamStreamPostSaved(state, post));
+  }
   for (const button of feed.querySelectorAll('[data-action="setTeamStreamFeedFilter"]')) {
     const pressed = String(button.dataset.arg === filter);
     if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
@@ -1462,7 +1572,8 @@ function _teamStreamRender(state) {
   const anchorTop = anchor && anchor.getBoundingClientRect().top;
   _teamStreamRenderCards(state, list, boardPosts, "feed");
   if (state.detailId) {
-    detail.querySelector(".team-stream-back span").textContent = state.search?.query ? "Back to search results" : "Back to Bulletin Board";
+    detail.querySelector(".team-stream-back span").textContent = state.search?.query ? "Back to search results" :
+      filter === "saved" ? "Back to Saved" : "Back to Bulletin Board";
     const selected = state.posts.get(state.detailId);
     const detailStatus = body.querySelector("[data-team-stream-detail-status]");
     detailStatus.textContent = state.detailError || (selected ? "" : "Loading post…");
@@ -1624,10 +1735,11 @@ async function _teamStreamLoadDetail(state, id, { before = "", messageId = "", i
     if (typeof data.canPublish === "boolean") state.canPublish = data.canPublish;
     if (data.post?.id !== id) throw new Error("Team post unavailable");
     const previous = _teamStreamPost(state, id);
-    if (!_teamStreamHasNewerRevision(previous, data.post)) {
-      if (previous && state.writes.get(id) > version) state.posts.set(id, { ...data.post, feedback: previous.feedback });
+    const post = _teamStreamRetainSavedWrite(state, data.post, version);
+    if (!_teamStreamHasNewerRevision(previous, post)) {
+      if (previous && state.writes.get(id) > version) state.posts.set(id, { ...post, feedback: previous.feedback });
       else {
-        state.posts.set(id, data.post);
+        state.posts.set(id, post);
         state.writes.delete(id);
       }
     }
@@ -1675,7 +1787,9 @@ function showTeamStreamFeed() {
   const scroller = _teamStreamScrollOwner(body);
   if (scroller) scroller.scrollTop = state.feedScroll;
   const target = state.detailTrigger?.isConnected ? state.detailTrigger
-    : state.search?.query ? body.querySelector("#teamStreamSearchInput") : document.getElementById("bulletinBoardTitle");
+    : state.search?.query ? body.querySelector("#teamStreamSearchInput")
+      : state.feedFilter === "saved" ? body.querySelector('[data-action="setTeamStreamFeedFilter"][data-arg="saved"]')
+        : document.getElementById("bulletinBoardTitle");
   target?.focus({ preventScroll: true });
   state.detailTrigger = null;
   if (!_teamStreamFeedPage(state, state.feedFilter).checkedAt) void _teamStreamLoadVisibleFeed(state);

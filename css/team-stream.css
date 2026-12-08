@@ -776,14 +776,27 @@ body:has(#teamStreamCreate:not([hidden])) .workspace-sync-dock {
   border-inline-start: 3px solid var(--color-accent);
 }
 
-.team-stream-pin-label {
+.team-stream-pin-label,
+.team-stream-saved-label {
   color: var(--color-text);
-  background: var(--color-accent-light);
   border-radius: var(--radius-pill);
   padding: 3px 8px;
   font-size: .75rem;
   font-weight: 700;
   line-height: 1.25;
+}
+
+.team-stream-pin-label {
+  background: var(--color-accent-light);
+}
+
+.team-stream-saved-label {
+  background: var(--color-primary-light);
+  white-space: nowrap;
+}
+
+.team-stream-post-options [data-action="toggleTeamStreamSaved"] {
+  white-space: nowrap;
 }
 
 .team-stream-pin[aria-disabled="true"] {

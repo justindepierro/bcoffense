@@ -23,6 +23,9 @@ import { readPlayerPostAcknowledgments } from "../_lib/team-stream-post-acknowle
 import {
   canScheduleTeamStreamPosts, changeScheduledTeamStreamPost, listScheduledTeamStreamPosts, scheduleTeamStreamPost,
 } from "../_lib/team-stream-schedule.js";
+import {
+  parseTeamStreamSavedCursor, readTeamStreamSavedPostIds, requireTeamStreamSavedPosts, setTeamStreamSavedPost,
+} from "../_lib/team-stream-saved-posts.js";
 import { searchTeamStream } from "../_lib/team-stream-search.js";
 import { readTeamStreamTagDirectory, searchTeamStreamTags } from "../_lib/team-stream-tags.js";
 import {
@@ -101,7 +104,7 @@ async function loadCards(context, session, scope, posts, readCatalog, knownCatal
   const { DB: db } = context.env;
   const withReferences = posts.some(teamStreamPostHasReferences);
   const tutorials = posts.flatMap((post) => post.tutorials);
-  const [catalog, feedback, rows, responses, acknowledgments, reviews, polls] = await Promise.all([
+  const [catalog, feedback, rows, responses, acknowledgments, reviews, polls, savedPosts] = await Promise.all([
     withReferences ? readCatalog() : EMPTY_CATALOG,
     readTeamStreamFeedback(db, session, posts.map(({ id }) => id)),
     readReadyTeamStreamTutorials(db, teamId, tutorials),
@@ -109,6 +112,7 @@ async function loadCards(context, session, scope, posts, readCatalog, knownCatal
     readPlayerPostAcknowledgments(db, session, posts),
     readPlayerPlayReviewCards(db, session, posts),
     readTeamStreamPollCards(db, session, posts),
+    readTeamStreamSavedPostIds(db, session, posts),
   ]);
   // A text-only page does not need the release bytes or a release-version
   // check, but its posts must still belong to the active season at response.
@@ -122,6 +126,7 @@ async function loadCards(context, session, scope, posts, readCatalog, knownCatal
       card.playReview.completedPlayIds = card.playReview.items.filter(({ id, available }) => available && completed.has(id)).map(({ id }) => id);
     }
     return { ...card, feedback: feedback.get(post.id),
+      ...(post.saved_at !== undefined || savedPosts.has(post.id) ? { saved: true } : {}),
       ...(responses.has(post.id) ? { rsvp: responses.get(post.id) } : {}),
       ...(acknowledgments.has(post.id) ? { acknowledged: acknowledgments.get(post.id) } : {}),
       ...(polls.has(post.id) ? { poll: polls.get(post.id) } : {}) };
@@ -293,7 +298,10 @@ export async function onRequestGet(context) {
       return streamPostUnavailable();
     }
     const filter = parseTeamStreamFeedFilter(params.get("filter"));
-    const cursor = filter === "upcoming" ? parseUpcomingCursor(params.get("before")) : parseCursor(params.get("before"));
+    if (filter === "saved") requireTeamStreamSavedPosts(session);
+    const before = params.get("before");
+    const cursor = filter === "upcoming" ? parseUpcomingCursor(before)
+      : filter === "saved" ? parseTeamStreamSavedCursor(before) : parseCursor(before);
     const [result, pin] = await Promise.all([
       listTeamStreamPosts(db, session, scope, cursor, filter),
       filter === "all" ? readTeamStreamPin(db, teamId, seasonId) : { pinnedPost: null, pinRevision: null },
@@ -316,6 +324,10 @@ async function mutateFeedback(context, session, body) {
   if (!TEAM_STREAM_POST_ID.test(id)) return streamPostUnavailable();
   const scope = await readTeamStreamScope(db, teamId);
   validateTeamStreamFeedbackScope(body, scope);
+  if (body.action === "save-post") {
+    const saved = await setTeamStreamSavedPost(db, session, scope, id, body.saved);
+    return authJson({ ok: true, seasonId: scope.seasonId, ...saved });
+  }
   if (body.action === "withdraw" || body.action === "restore") {
     const visibility = await setTeamStreamVisibility(db, session, scope, id, body);
     const { pinRevision } = await readTeamStreamPin(db, teamId, scope.seasonId);
