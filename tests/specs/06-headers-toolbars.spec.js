@@ -213,6 +213,63 @@ test.describe("Header and toolbar contract", () => {
     });
   }
 
+  test("phone sync status stays readable beside the Bulletin Board Create button", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["phone-narrow", "webkit-iphone"].includes(testInfo.project.name),
+      "Requires a local phone layout.");
+    await page.setViewportSize({ width: 320, height: 568 });
+    const user = { username: "coach", role: "coach", label: "Fixture coach", teamId: "team-e2e", d1UserId: "qa-sync-coach" };
+    await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user } }));
+    await page.route(/\/api\/team-stream(?:\?|$)/, (route) => route.fulfill({
+      json: { ok: true, seasonId: null, canPublish: true, posts: [], nextCursor: null },
+    }));
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    await goToTab(page, "bulletinboard");
+    const create = page.getByRole("button", { name: "Create", exact: true });
+    const dock = page.locator("#workspaceSyncDock");
+    const label = dock.locator(".workspace-sync-dock__text");
+    const message = "Team update queued — saved here, publishing shortly";
+    await expect(create).toBeVisible();
+    await page.evaluate((text) => window.setWorkspaceSyncStatus("cloud", "queued", { label: text }), message);
+    await expect(label).toHaveText(message);
+    await expect(dock).toHaveCSS("opacity", "1");
+    await expect.poll(() => label.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+    await expect(dock).toBeInViewport({ ratio: 1 });
+    const [dockBox, createBox] = await Promise.all([dock.boundingBox(), create.boundingBox()]);
+    expect(dockBox && createBox && dockBox.x + dockBox.width < createBox.x).toBe(true);
+  });
+
+  test("landscape phone Post options receive taps above floating controls", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "webkit-iphone",
+      "Requires the local iPhone WebKit project.");
+    await page.setViewportSize({ width: 727, height: 343 });
+    const user = { username: "coach", role: "coach", label: "Fixture coach", teamId: "team-e2e", d1UserId: "qa-menu-coach" };
+    const eventPost = {
+      id: "ad3194f2-3347-4245-8baf-867f16edc0ab", authorName: user.label,
+      body: "Meet at the fieldhouse after school.", createdAt: 1796563200, canEdit: true,
+      audience: { kind: "groups", groups: [{ id: "receivers", label: "Receivers" }] }, conversationPreference: "follow",
+      event: { kind: "team-event", title: "Team meeting", date: "2035-01-12", startTime: "15:00", endTime: "16:00",
+        timeZone: "America/New_York", status: "scheduled" },
+    };
+    await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user } }));
+    await page.route(/\/api\/team-stream(?:\?|$)/, (route) => route.fulfill({
+      json: { ok: true, seasonId: null, canPublish: true, posts: [eventPost], nextCursor: null },
+    }));
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    await goToTab(page, "bulletinboard");
+    const card = page.locator(`#bulletinboard [data-team-stream-post="${eventPost.id}"]`);
+    await card.scrollIntoViewIfNeeded();
+    const options = card.getByRole("button", { name: "Post options" });
+    await options.click();
+    const menu = page.getByRole("menu", { name: "Post options" });
+    await expect(menu.getByRole("menuitem", { name: "Save post" })).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Save post" }).click({ trial: true, timeout: 2500 });
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(options).toBeFocused();
+  });
+
   test("closed notifications stay out of the keyboard sequence", async ({ page }, testInfo) => {
     test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires local desktop chrome.");
     await login(page, { role: "coach" });

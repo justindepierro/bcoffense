@@ -2361,7 +2361,7 @@ test.describe("Player mobile experience", () => {
       inputType: "insertLineBreak", bubbles: true, cancelable: true,
     })));
     await expect(reply).toBeHidden();
-    await expect(discussion.locator(`[data-post-id="${deliveredReplyId}"]`).getByRole("status")).toHaveText("✓Message sent");
+    await expect(discussion.locator(`[data-post-id="${deliveredReplyId}"]`).getByRole("status")).toHaveText("Message sent");
     expect(sendCount).toBe(1);
     published = false;
     await page.evaluate(() => _discRefreshVisibleThreads());

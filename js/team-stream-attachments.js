@@ -98,7 +98,10 @@ function _streamComposerRenderAttachments(view) {
   const files = view.record.draft.attachments || [];
   const disabled = !_streamComposerCanEdit(view);
   const atLimit = files.length + uploads.size >= TEAM_STREAM_POST_ATTACHMENT_LIMIT;
-  button.disabled = input.disabled = disabled || atLimit;
+  // Keep the attach control focused when the last upload slot is filled.
+  button.disabled = disabled;
+  button.setAttribute("aria-disabled", String(atLimit));
+  input.disabled = disabled || atLimit;
   const rows = [...files, ...uploads.values()].map((item) => {
     const { id, name, type, state, error } = item;
     const working = TEAM_STREAM_HEIC_TYPES.has(type) ? "Preparing photo…" : "Uploading…";

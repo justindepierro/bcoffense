@@ -32,7 +32,7 @@ assert.match(
 );
 assert.match(
   inbox,
-  /function openQuestionInbox\(state, trigger\) \{[\s\S]*?overlay\.removeAttribute\("inert"\);[\s\S]*?openLayer\(overlay, \{[\s\S]*?id: "qInboxOverlay",[\s\S]*?blocking: true,[\s\S]*?safeArea: true,[\s\S]*?scrollElement: bodyEl \|\| overlay,[\s\S]*?initialFocus: closeButton \|\| overlay,[\s\S]*?onEscape: \(\) => closeQuestionInbox\(\),[\s\S]*?returnFocus: trigger instanceof HTMLElement \? trigger : undefined,/,
+  /function openQuestionInbox\(state, trigger\) \{[\s\S]*?overlay\.removeAttribute\("inert"\);[\s\S]*?openLayer\(overlay, \{[\s\S]*?id: "qInboxOverlay",[\s\S]*?blocking: true,[\s\S]*?safeArea: true,[\s\S]*?scrollElement: bodyEl \|\| overlay,[\s\S]*?fitVisualViewport: true,[\s\S]*?initialFocus: closeButton \|\| overlay,[\s\S]*?onEscape: \(\) => closeQuestionInbox\(\),[\s\S]*?returnFocus: trigger instanceof HTMLElement \? trigger : undefined,/,
   "opening Inbox declares its exact blocking, focus, Escape, and scroll lifecycle",
 );
 assert.match(
@@ -47,7 +47,7 @@ assert.match(
 );
 assert.match(
   css,
-  /\.q-inbox-overlay\.app-layer-active \{[\s\S]*?height: var\(--app-visual-viewport-height\);[\s\S]*?overflow: hidden;/,
+  /\.q-inbox-overlay\.app-layer-active \{[^}]*height: var\(--app-layer-viewport-height, var\(--app-visual-viewport-height\)\);[^}]*overflow: hidden;/,
   "the active Inbox follows the visual viewport without becoming a second scroller",
 );
 assert.match(

@@ -172,6 +172,11 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
   min-block-size: 44px;
 }
 
+.team-stream-post-attachment-picker-bar .btn[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .team-stream-post-attachment-upload-list {
   display: grid;
   gap: var(--space-xs);
@@ -195,7 +200,7 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
   flex: 0 0 auto;
 }
 
-.team-stream-post-attachment-upload .btn {
+.team-stream-post-attachments-picker .team-stream-post-attachment-upload .btn {
   min-inline-size: 44px;
   padding-inline: var(--space-xs);
 }

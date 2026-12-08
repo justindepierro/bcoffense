@@ -254,6 +254,8 @@ function openQuestionInbox(state, trigger) {
       blocking: true,
       safeArea: true,
       scrollElement: bodyEl || overlay,
+      fitVisualViewport: true,
+      compactForKeyboard: true,
       initialFocus: closeButton || overlay,
       onEscape: () => closeQuestionInbox(),
       returnFocus: trigger instanceof HTMLElement ? trigger : undefined,

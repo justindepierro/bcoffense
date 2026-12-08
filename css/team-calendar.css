@@ -5,6 +5,7 @@
 
 .team-calendar {
   --team-calendar-inset: var(--space-sm);
+  --team-calendar-week-min: 308px; /* Seven date buttons at 44px. */
   --team-calendar-event-accent: var(--color-primary);
   display: grid;
   min-width: 0;
@@ -15,6 +16,11 @@
   color: var(--color-text);
   box-shadow: var(--shadow-xs);
   container-type: inline-size;
+}
+
+body.is-phone-screen .team-calendar {
+  /* Borrow up to 8px from the Home gutters when the seven dates need it. */
+  margin-inline: clamp(-8px, calc((100% - var(--team-calendar-week-min) - 2px) / 2), 0px);
 }
 
 .team-calendar-head,
@@ -142,7 +148,9 @@ section.team-calendar .btn,
 .team-calendar-month {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 2px;
+  gap: 2px clamp(0px, calc((100% - var(--team-calendar-week-min)) / 6), 2px);
+  /* Reduce gaps and use the inner gutters before shrinking date buttons. */
+  margin-inline: clamp(calc(-1 * var(--team-calendar-inset)), calc((100% - var(--team-calendar-week-min)) / 2), 0px);
   margin-block-start: var(--space-sm);
   text-align: center;
 }

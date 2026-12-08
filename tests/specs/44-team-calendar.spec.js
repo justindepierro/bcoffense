@@ -1229,6 +1229,15 @@ test("players can jump months and navigate dates with the keyboard", async ({ pa
   const monthTrigger = calendar.getByRole("button", { name: "December 2026", exact: true });
   const month = calendar.getByRole("combobox", { name: "Month", exact: true });
   const year = calendar.getByRole("spinbutton", { name: "Year", exact: true });
+  const dates = calendar.locator("[data-team-calendar-day]");
+  await expect(dates).toHaveCount(31);
+  const dateSizes = await dates.evaluateAll((days) =>
+    days.map((day) => {
+      const { width, height } = day.getBoundingClientRect();
+      return Math.min(width, height);
+    }),
+  );
+  expect(Math.min(...dateSizes)).toBeGreaterThanOrEqual(44);
   await monthTrigger.click();
   await expect(monthTrigger).toHaveAttribute("aria-expanded", "true");
   await expect(month).toBeFocused();

@@ -6540,6 +6540,11 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
 .tool-menu-wrap.open .tool-menu {
   display: block;
 }
+/* Open anchored menus move to the body. Keep their actions above the
+   floating tools when the phone's available height is short. */
+body.is-phone-screen > :is(.tool-menu, .more-tools-menu) {
+  z-index: var(--z-anchored-menu);
+}
 /* Open upward for toolbars near the bottom of the viewport */
 .tool-menu-wrap.tool-menu-up .tool-menu {
   top: auto;

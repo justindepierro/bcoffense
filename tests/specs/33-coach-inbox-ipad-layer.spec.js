@@ -28,7 +28,7 @@ async function inboxState(page) {
     const panel = overlay?.querySelector(".q-inbox-panel");
     const body = document.getElementById("qInboxBody");
     const close = overlay?.querySelector(".q-inbox-close");
-    const controls = Array.from(overlay?.querySelectorAll("#qInboxStateFilter, #qInboxTypeFilter, .q-inbox-sort summary") || []);
+    const controls = Array.from(overlay?.querySelectorAll("#qInboxStateFilter, #qInboxTypeFilter, #qInboxSort") || []);
     const panelRect = panel?.getBoundingClientRect();
     const closeRect = close?.getBoundingClientRect();
     return {
@@ -210,6 +210,57 @@ test.describe("Coach Inbox iPad layer", () => {
     await commentRow.getByRole("button", { name: "Open discussion" }).click();
     await expect.poll(() => page.evaluate(() => window.__coachInboxTarget)).toEqual([playId, comment.id]);
     await expect(inbox).toBeHidden();
+  });
+
+  test("keeps Inbox filters readable and reveals the reply controls on a short phone", async ({ page }, testInfo) => {
+    test.skip(!process.env.BCOFFENSE_E2E_LOCAL || testInfo.project.name !== "webkit-iphone",
+      "Use the local iPhone WebKit project for the short-screen Inbox.");
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true,
+      user: { username: "coach", role: "coach", label: "Coach", teamId: "team-e2e" },
+    } }));
+    await page.route("**/api/questions?**", (route) => route.fulfill({ json: {
+      ok: true,
+      questions: [{ id: "short-inbox", playId: "11::Trips::Power", postType: "question", state: "open",
+        authorName: "Player One", body: "Where should I aim if the edge widens?", createdAt: 1700000000 }],
+      summary: { open: 1, needsResponse: 1 },
+    } }));
+    await login(page, { role: "coach", username: "coach", password: "password" });
+    await dismissFirstUse(page);
+    await openInboxFromFocusedTrigger(page);
+
+    const inbox = page.getByRole("dialog", { name: "Player Inbox" });
+    const sort = inbox.getByRole("combobox", { name: "Sort by" });
+    await expect(sort).toBeVisible();
+    const filtersFit = await inbox.locator("select").evaluateAll((filters) => {
+      const text = document.createElement("canvas").getContext("2d");
+      return filters.every((filter) => {
+        const style = getComputedStyle(filter);
+        text.font = style.fontSize + " " + style.fontFamily;
+        // Reserve space inside the native select for padding and its indicator.
+        return filter.getBoundingClientRect().height >= 44 &&
+          text.measureText(filter.selectedOptions[0].textContent).width + 28 <= filter.clientWidth;
+      });
+    });
+    expect(filtersFit).toBe(true);
+    const sorted = page.waitForRequest((request) => new URL(request.url()).searchParams.get("sort") === "oldest");
+    await sort.selectOption("oldest");
+    await sorted;
+
+    await page.setViewportSize({ width: 568, height: 320 });
+    const row = inbox.locator('[data-q-id="short-inbox"]');
+    const reply = row.getByRole("button", { name: "Reply", exact: true });
+    await reply.scrollIntoViewIfNeeded();
+    await expect(reply).toBeInViewport({ ratio: 1 });
+    await expect(sort).not.toBeInViewport({ ratio: 0.5 });
+    await expect(inbox.getByRole("button", { name: "Close player inbox" })).toBeInViewport({ ratio: 1 });
+
+    await reply.tap();
+    const editor = row.getByRole("textbox", { name: "Reply in the team discussion" });
+    await page.setViewportSize({ width: 568, height: 250 });
+    await expect(editor).toBeFocused();
+    await expect(editor).toBeInViewport({ ratio: 1 });
   });
 
   for (const role of ["coach", "admin"]) {

@@ -906,7 +906,11 @@ test("filters the Bulletin Board feed and keeps searches and Home separate", asy
   const questionPost = { ...announcement, id: fixture.postId(), body: POST_COPY, createdAt: 1796563200, feedback: { questionCount: 1 } };
   const eventPost = (id, title, date, createdAt) => ({ ...announcement, id, createdAt, body: "",
     event: { kind: "practice", title, date, startTime: "15:00", endTime: "16:00", timeZone: "America/New_York", status: "scheduled" } });
-  const firstDate = eventPost("ad3194f2-3347-4245-8baf-867f16edc0ab", "Early walkthrough", "2035-01-08", 1796563200);
+  const firstDate = {
+    ...eventPost("ad3194f2-3347-4245-8baf-867f16edc0ab", "Early walkthrough", "2035-01-08", 1796563200),
+    authorName: "Assistant Coach Christopher Davis", editedAt: 1796563360,
+    audience: { kind: "groups", groups: [{ id: "receivers", label: "Wide Receivers" }] },
+  };
   const secondDate = eventPost("ca1d7221-427d-4137-94fe-9c4d827fd344", "Midweek practice", "2035-01-10", 1796563202);
   const thirdDate = eventPost("6d5660c4-acc5-4b44-a9a7-5fd1670553cb", "Weekend practice", "2035-01-13", 1796563201);
   const upcomingCursor = "fixture-upcoming-page";
@@ -1012,6 +1016,18 @@ test("filters the Bulletin Board feed and keeps searches and Home separate", asy
 
     await filter("Upcoming").click();
     await expect(events).toHaveText([firstDate.event.title, secondDate.event.title]);
+    if (page.viewportSize().width <= 430) {
+      const eventCard = feed.locator(`[data-team-stream-post="${firstDate.id}"]`);
+      await expect(eventCard.getByText("Calendar event", { exact: true })).toBeVisible();
+      await expect(eventCard.getByText("Audience · Wide Receivers", { exact: true })).toBeVisible();
+      const author = eventCard.getByText(firstDate.authorName, { exact: true });
+      const authorLines = await author.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getClientRects().length;
+      });
+      expect(authorLines).toBeLessThanOrEqual(2);
+    }
     await feed.getByRole("button", { name: "Load more posts", exact: true }).click();
     await expect(events).toHaveText([firstDate.event.title, secondDate.event.title, thirdDate.event.title]);
     expect(requests).toContainEqual({ filter: "upcoming", before: upcomingCursor });
@@ -1646,6 +1662,7 @@ test("uploads photos and PDFs to a Bulletin Board post and keeps the files after
     buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE9cAAAAASUVORK5CYII=", "base64") };
   const pdf = { name: "Practice schedule.pdf", mimeType: "application/pdf",
     buffer: Buffer.from("%PDF-1.7\n%%EOF\n") };
+  const extraFiles = ["Roster.pdf", "Weights plan.pdf"].map((name) => ({ ...pdf, name }));
   const uploaded = new Map();
   const attempts = [];
   const publishedWrites = [];
@@ -1659,7 +1676,7 @@ test("uploads photos and PDFs to a Bulletin Board post and keeps the files after
     const id = params.get("file");
     if (request.method() === "PUT") {
       const name = params.get("name");
-      const file = [photo, pdf].find((candidate) => candidate.name === name);
+      const file = [photo, pdf, ...extraFiles].find((candidate) => candidate.name === name);
       expect(id).toMatch(/^[a-f0-9-]{36}$/);
       expect(params.get("season")).toBe(SEASON);
       expect(request.headers()["x-bc-expected-actor"]).toBe(SESSION_USER.coach);
@@ -1705,14 +1722,16 @@ test("uploads photos and PDFs to a Bulletin Board post and keeps the files after
     const board = page.locator("#bulletinboard");
     const composer = page.locator("#teamStreamComposerOverlay").getByRole("dialog");
     const picker = composer.locator("#teamStreamComposerAttachments");
+    const attach = picker.getByRole("button", { name: "Attach photo or PDF", exact: true });
+    const input = picker.locator('input[type="file"]');
     const publish = composer.getByRole("button", { name: "Post to Bulletin Board", exact: true });
     const message = composer.locator("#teamStreamComposerText");
 
     await openBoardComposer(board);
-    await expect(picker.getByRole("button", { name: "Attach photo or PDF", exact: true })).toBeVisible();
+    await expect(attach).toBeVisible();
     await message.fill("Bring these to practice.");
     await expect(publish).toBeEnabled();
-    await picker.locator('input[type="file"]').setInputFiles([photo, pdf]);
+    await input.setInputFiles([photo, pdf]);
     await expect.poll(() => attempts.some(({ name }) => name === pdf.name)).toBe(true);
     await expect(publish).toBeDisabled();
     firstPdf.resolve();
@@ -1723,13 +1742,27 @@ test("uploads photos and PDFs to a Bulletin Board post and keeps the files after
     await expect(publish).toBeEnabled();
     expect(new Set(attempts.filter(({ name }) => name === pdf.name).map(({ id }) => id)).size).toBe(1);
 
+    await attach.focus();
+    await input.setInputFiles(extraFiles);
+    await expect(attach).toBeDisabled();
+    await expect(attach).toBeFocused();
+    await expect(input).toBeDisabled();
+    await expect(picker.getByRole("status")).toContainText("4 of 4 files ready");
+    for (const { name } of extraFiles) {
+      const remove = picker.getByRole("button", { name: `Remove ${name}`, exact: true });
+      const { width, height } = await remove.boundingBox();
+      expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+      await remove.click();
+    }
+    await expect(attach).toBeEnabled();
+
     await composer.getByRole("button", { name: "Close team post composer", exact: true }).click();
     await page.reload({ waitUntil: "domcontentloaded" });
     await goToTab(page, "bulletinboard");
     await openBoardComposer(board);
     await expect(picker.getByText(photo.name, { exact: true })).toBeVisible();
     await expect(picker.getByText(pdf.name, { exact: true })).toBeVisible();
-    expect(attempts).toHaveLength(3);
+    expect(attempts).toHaveLength(5);
     await message.fill("");
     await expect(publish).toBeEnabled();
     await publish.click();
@@ -1737,7 +1770,9 @@ test("uploads photos and PDFs to a Bulletin Board post and keeps the files after
 
     expect(publishedWrites).toHaveLength(1);
     expect(publishedWrites[0].body).toBe("");
-    expect(publishedWrites[0].attachments).toEqual([...uploaded.keys()].map((id) => ({ id })));
+    expect(publishedWrites[0].attachments).toEqual([photo, pdf].map((file) => ({
+      id: attempts.find(({ name }) => name === file.name).id,
+    })));
     const card = board.locator(`[data-team-stream-post="${published.id}"]`);
     const files = card.locator("[data-team-stream-post-attachments]");
     const preview = files.locator("img");

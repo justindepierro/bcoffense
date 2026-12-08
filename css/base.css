@@ -306,6 +306,7 @@
   --z-fab: 9100;
   --z-tab-bar: 9200;
   --z-header: 9210;
+  --z-anchored-menu: 9220;
   --z-overlay: 9500;
   --z-modal: 9999;
   --z-toast: 100010;

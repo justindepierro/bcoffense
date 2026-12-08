@@ -480,6 +480,15 @@ body[data-auth-role="player"] .workspace-sync-dock {
   (pointer: coarse) and (max-height: 640px) {
   body.is-mobile-screen .workspace-sync-dock {
     bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+    border-radius: var(--radius-md);
+  }
+
+  body.is-mobile-screen .workspace-sync-dock__text {
+    /* The phone header has no save readout. Keep the full status readable
+       when the dock shares a row with the Create and Tools buttons. */
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
   }
 }
 
