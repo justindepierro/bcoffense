@@ -440,6 +440,10 @@ function _teamStreamIsAnswerTo(reply, id) {
     (reply.kind === "answer" || reply.kind === "reply");
 }
 
+function _teamStreamCanCopyMessageLink(message) {
+  return message?.moderationStatus === "approved" && !message.delivery;
+}
+
 function _teamStreamThreadMessageHtml(thread, entry, playOptions, replies) {
   const { message, depth, parent, fold, railDepths } = entry;
   const { id, delivery, moderationStatus } = message;
@@ -469,6 +473,11 @@ function _teamStreamThreadMessageHtml(thread, entry, playOptions, replies) {
   if (_teamStreamCanReplyTo(thread, message, depth)) {
     const label = _teamStreamReplyKind(message) === "answer" ? "Answer" : "Reply";
     actions.push(`<button type="button" class="btn btn-quiet" data-action="startTeamStreamReply" data-arg="${escapeAttr(id)}">${communicationIcon("arrow-back-up")} ${label}</button>`);
+  }
+  if (_teamStreamCanCopyMessageLink(message)) {
+    actions.push(`<button type="button" class="btn btn-quiet team-stream-copy-link"
+      data-action="copyTeamStreamLink" data-arg="${escapeAttr(`${thread.postId}:${id}`)}"
+      aria-label="Copy link" title="Copy link">${communicationIcon("link")}</button>`);
   }
   if (questionState === "answered" && moderationStatus === "approved" && message.isMine) {
     const answer = replies.find((reply) => _teamStreamIsAnswerTo(reply, id));

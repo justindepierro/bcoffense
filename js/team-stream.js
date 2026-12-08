@@ -816,6 +816,50 @@ async function _teamStreamChangeVisibility(state, post, action) {
   }
 }
 
+async function copyTeamStreamLink(target, trigger) {
+  const [postId, messageId, extra] = String(target || "").split(":");
+  const state = _teamStream;
+  const post = state && _teamStreamPost(state, postId);
+  if (extra !== undefined || !state?.seasonVerified || !_teamStreamIsCurrent(state) || !post || post.pending ||
+      (!_teamStreamBoardVisible() && !_teamStreamHomeVisible())) return false;
+  if (messageId !== undefined) {
+    const { thread } = _teamStreamOpenThread();
+    if (thread?.postId !== postId || !_teamStreamCanCopyMessageLink(thread.messages.get(messageId))) return false;
+  }
+
+  const seasonId = state.seasonId;
+  const current = () => _teamStreamIsCurrent(state) && state.seasonId === seasonId &&
+    (_teamStreamBoardVisible() || _teamStreamHomeVisible());
+  const url = new URL("/", window.location.origin);
+  url.searchParams.set("tab", "bulletinboard");
+  url.searchParams.set("post", postId);
+  if (messageId) url.searchParams.set("message", messageId);
+  const label = messageId ? "Reply link" : "Post link";
+
+  const wrap = trigger instanceof Element ? _getMenuWrapFromEventTarget(trigger) : null;
+  if (wrap) closeAnchoredMenu(wrap);
+  try {
+    await navigator.clipboard.writeText(url.href);
+    if (current()) showToast(`${label} copied`, { type: "success" });
+    return true;
+  } catch {
+    if (!current()) return false;
+    const dialog = showModal(
+      `Select and copy the link below.
+<input class="custom-modal-input" type="text" name="team-stream-link" aria-label="${label}" value="${escapeAttr(url.href)}" data-team-stream-copy-url data-auth-allow-input="true" readonly>`,
+      { title: `Copy ${label.toLowerCase()}`, iconName: "link" },
+    );
+    const field = Array.from(document.querySelectorAll("[data-team-stream-copy-url]")).at(-1);
+    requestAnimationFrame(() => {
+      if (!field?.isConnected || !current()) return;
+      field.focus({ preventScroll: true });
+      field.select();
+    });
+    await dialog;
+    return false;
+  }
+}
+
 async function toggleTeamStreamSaved(id, trigger) {
   const state = _teamStream;
   const post = state && _teamStreamPost(state, id);
@@ -1149,10 +1193,12 @@ function _teamStreamCardHtml(post, view, savedView) {
   const save = !post.pending && _teamStreamCanSave()
     ? `<button type="button" data-action="toggleTeamStreamSaved" data-arg="${escapeAttr(post.id)}">
       ${communicationIcon("bookmark")} <span data-team-stream-save-action-label>Save post</span></button>` : "";
-  const options = save || edit || pin || withdraw || reminders ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${save || edit || withdraw || reminders ? "" : " hidden"}>
+  const copy = !post.pending
+    ? `<button type="button" data-action="copyTeamStreamLink" data-arg="${escapeAttr(post.id)}">${communicationIcon("link")} Copy link</button>` : "";
+  const options = copy || edit || pin || withdraw || reminders ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${copy || edit || withdraw || reminders ? "" : " hidden"}>
     <button type="button" class="btn btn-ghost team-stream-post-menu-trigger" data-action="toggleParentOpen"
       data-arg="${escapeAttr(post.id)}" aria-label="Post options" aria-haspopup="menu" aria-expanded="false">${communicationIcon("dots")}</button>
-    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${reminders}${pin}${save}${withdraw}</div>
+    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${reminders}${pin}${save}${copy}${withdraw}</div>
   </div>` : "";
   return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"
     data-team-stream-card-kind="${kind}"${post.pending ? ' data-team-stream-pending="true"' : ""}>
@@ -1287,7 +1333,7 @@ function _teamStreamRenderPin(state, card, id) {
   const text = state.pinRequest?.postId === id ? "Saving…" : pinned ? "Unpin post" : "Pin post";
   const busy = String(Boolean(state.pinRequest));
   const hideOptions = hidden && !menu.querySelector(
-    '[data-action="openTeamStreamPostEditor"], [data-action="withdrawTeamStreamPost"], [data-action="openTeamStreamReminders"], [data-action="toggleTeamStreamSaved"]');
+    '[data-action="openTeamStreamPostEditor"], [data-action="withdrawTeamStreamPost"], [data-action="openTeamStreamReminders"], [data-action="toggleTeamStreamSaved"], [data-action="copyTeamStreamLink"]');
   if (hideOptions) _teamStreamClosePostMenu(card);
   if (wrap.hidden !== hideOptions) wrap.hidden = hideOptions;
   if (button.hidden !== hidden) button.hidden = hidden;

@@ -569,8 +569,8 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
       moderation: { outcome: item.moderationStatus, displayWarning: isHeld } } });
   }
 
-  async function install(page, role) {
-    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+  async function install(page, role, { useLoopbackAuth = false } = {}) {
+    if (!useLoopbackAuth) await page.route("**/auth/me", (route) => route.fulfill({ json: {
       authenticated: true, user: { username: role, role, label: `Fixture ${role}`, teamId: "team-e2e", d1UserId: SESSION_USER[role] },
     } }));
     await page.route(/\/api\/team-stream(?:\?|$)/, async (route) => {
@@ -578,7 +578,7 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
       if (request.method() === "POST") return write(route, role);
       const params = new URL(request.url()).searchParams;
       const canPublish = role === "coach";
-      expect(request.headers()["x-bc-expected-actor"]).toBe(SESSION_USER[role]);
+      expect(request.headers()["x-bc-expected-actor"]).toBe(useLoopbackAuth ? role : SESSION_USER[role]);
       expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
       if (postVisibility && params.get("withdrawn") === "1") {
         expect(canPublish).toBe(true);
@@ -724,7 +724,7 @@ test("withdraws a Bulletin Board post and restores its conversation and exact li
     await expect(staffArchive(player)).toHaveCount(0);
     await postOptions(playerPost).click();
     const playerMenu = player.getByRole("menu", { name: "Post options", exact: true });
-    await expect(playerMenu.getByRole("menuitem")).toHaveText(["Save post"]);
+    await expect(playerMenu.getByRole("menuitem")).toHaveText(["Save post", "Copy link"]);
     await player.keyboard.press("Escape");
     await playerPost.getByRole("button", { name: /1 comment/ }).click();
     await expect(row(playerPost)).toContainText(comment.body);
@@ -1128,6 +1128,120 @@ test("saves Bulletin Board posts, reopens them from Saved, and removes them", as
     await assertNoHorizontalOverflow(page);
   } finally {
     confirmBookmark.resolve();
+  }
+});
+
+test("copies exact Bulletin Board post and reply links and opens them after sign-in", async ({ page, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(70_000);
+  const comment = { id: "54ca3cb6-db6a-4d76-9422-2d0227cbc884", kind: "comment", body: "I have the playbook ready.",
+    authorName: "Fixture player", authorRole: "player", createdAt: 1796563201, moderationStatus: "approved", depth: 0 };
+  const reply = { ...comment, id: "b0c14a3a-28fb-4c67-9540-0ed95478aa26", parentId: comment.id,
+    kind: "reply", body: "Bring it to practice.", authorName: "Fixture coach", authorRole: "coach", createdAt: 1796563202, depth: 1 };
+  const nested = { ...comment, id: "b23cef01-cdf5-44ba-b9c2-13fabcf5ef1e", parentId: reply.id,
+    kind: "reply", body: "It's already in my bag.", createdAt: 1796563203, depth: 2 };
+  const otherReply = { ...reply, id: "9dd18b7f-4644-4835-8777-023eb8312a9f",
+    body: "We’ll review it before practice.", createdAt: 1796563204 };
+  const held = { ...comment, id: "4119952c-aa4d-445e-abd4-a0a09b8f683d", body: HELD_COPY,
+    moderationStatus: "pending_review", createdAt: 1796563204 };
+  const fixture = boardFeedbackFixture({ seedPost: true, initialMessages: [comment, reply, nested, otherReply, held] });
+  const postId = fixture.postId();
+  fixture.released.exactReply.resolve();
+  await fixture.install(page, "player");
+  await page.addInitScript(() => {
+    const clipboard = { copies: [], blocked: false };
+    Object.defineProperty(window, "boardTestClipboard", { value: clipboard });
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      async writeText(value) {
+        if (clipboard.blocked) throw new DOMException("Clipboard access denied", "NotAllowedError");
+        clipboard.copies.push(value);
+      },
+    } });
+  });
+
+  await login(page, { role: "player" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+  const board = page.locator("#bulletinboard");
+  const card = board.getByRole("region", { name: "Team posts", exact: true }).locator(`[data-team-stream-post="${postId}"]`);
+  const thread = card.locator(":scope > [data-team-stream-thread]");
+  const copied = () => page.evaluate(() => window.boardTestClipboard.copies);
+  const expectedPost = new URL(`/?tab=bulletinboard&post=${postId}`, baseURL);
+  const expectedReply = new URL(expectedPost);
+  expectedReply.searchParams.set("message", nested.id);
+
+  await choosePostOption(page, card, "Copy link");
+  await expect.poll(copied).toEqual([expectedPost.href]);
+  await expect(page.locator(".toast-success").filter({ hasText: "Post link copied" })).toBeVisible();
+
+  await card.getByRole("button", { name: /1 comment/ }).click();
+  await expect(thread.getByText(held.body, { exact: true })).toBeVisible();
+  await expect(thread.locator(`[data-team-stream-message="${held.id}"]`).getByRole("button", { name: "Copy link", exact: true })).toHaveCount(0);
+  const branch = thread.getByRole("button", { name: "View 3 replies", exact: true });
+  await expect(branch).toBeVisible();
+  await branch.click();
+  const nestedArticle = thread.locator(`[data-team-stream-message="${nested.id}"]`);
+  await expect(nestedArticle).toContainText(nested.body);
+  const copyReply = nestedArticle.getByRole("button", { name: "Copy link", exact: true });
+  await copyReply.click();
+  await expect.poll(copied).toEqual([expectedPost.href, expectedReply.href]);
+  await expect(page.locator(".toast-success").filter({ hasText: "Reply link copied" })).toBeVisible();
+
+  await page.evaluate(() => { window.boardTestClipboard.blocked = true; });
+  await copyReply.click();
+  const manualCopy = page.getByRole("dialog", { name: "Copy reply link", exact: true });
+  const manualLink = manualCopy.getByRole("textbox", { name: "Reply link", exact: true });
+  await expect(manualLink).toHaveValue(expectedReply.href);
+  await expect(manualLink).toHaveAttribute("readonly", "");
+  await manualCopy.getByRole("button", { name: /^ok$/i }).click();
+  await expect(manualCopy).toBeHidden();
+  await assertNoHorizontalOverflow(page);
+
+  const [postUrl, replyUrl] = await copied();
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const recipientContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
+    viewport: page.viewportSize(), serviceWorkers: "block", reducedMotion: "reduce" });
+  try {
+    const recipient = await recipientContext.newPage();
+    await fixture.install(recipient, "player", { useLoopbackAuth: true });
+    let unavailable = false;
+    const reads = [];
+    await recipient.route((url) => url.pathname === "/api/team-stream", (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      if (query.has("post")) reads.push({ post: query.get("post"), message: query.get("message") });
+      if (!unavailable) return route.fallback();
+      return query.has("post")
+        ? route.fulfill({ status: 404, json: { ok: false, code: "stream_post_unavailable",
+          error: "This Bulletin Board post or its link is unavailable." } })
+        : route.fulfill({ json: { ok: true, seasonId: SEASON, posts: [], nextCursor: null, canPublish: false } });
+    });
+
+    await recipient.goto(replyUrl);
+    const overlay = recipient.locator("#authLoginOverlay");
+    await expect(overlay).toBeVisible();
+    expect(reads).toEqual([]);
+    await overlay.locator("#authUsername").fill("player");
+    await overlay.locator("#authPassword").fill("password");
+    await overlay.locator("#authLoginForm").evaluate((form) => form.requestSubmit());
+
+    const detail = recipient.locator("#bulletinboard").getByRole("region", { name: "Team post", exact: true });
+    const exactReply = detail.locator(`[data-team-stream-message="${nested.id}"]`);
+    await expect(overlay).toHaveCount(0);
+    await expect(exactReply).toContainText(nested.body);
+    await expect(exactReply).toBeFocused();
+    expect(reads[0]).toEqual({ post: postId, message: nested.id });
+
+    await recipient.goto(postUrl);
+    await expect(detail.locator(`[data-team-stream-post="${postId}"]`)).toContainText(POST_COPY);
+    expect(reads).toContainEqual({ post: postId, message: null });
+
+    unavailable = true;
+    await recipient.goto(replyUrl);
+    await expect(detail.getByText("This team post is no longer available.", { exact: true })).toBeVisible();
+    await expect(exactReply).toHaveCount(0);
+    await expect(detail.getByText(POST_COPY, { exact: true })).toHaveCount(0);
+  } finally {
+    await recipientContext.close();
   }
 });
 

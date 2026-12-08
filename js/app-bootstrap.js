@@ -284,6 +284,64 @@ function getRequestedBulletinBoardTab() {
   return search && new URLSearchParams(search).get("tab") === "bulletinboard" ? "bulletinboard" : "";
 }
 
+function initRequestedBulletinBoardItem() {
+  const url = new URL(window.location.href);
+  const params = url.searchParams;
+  if (params.get("tab") !== "bulletinboard" || (!params.has("post") && !params.has("message"))) return;
+
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  const posts = params.getAll("post");
+  const messages = params.getAll("message");
+  const postId = posts.length === 1 && uuid.test(posts[0]) ? posts[0].toLowerCase() : "";
+  const messageId = messages.length === 1 && uuid.test(messages[0]) ? messages[0].toLowerCase() : "";
+  const validTarget = postId && (!messages.length || messageId);
+  let opening = false;
+
+  const open = async () => {
+    const user = getCurrentAuthUser();
+    if (opening || !user || window.workspaceScope?.navigating || !document.body.classList.contains("app-ready") ||
+        document.body.classList.contains("auth-locked") || document.getElementById("authLoginOverlay")) return;
+
+    opening = true;
+    const isCurrent = () => getCurrentAuthUser() === user && !window.workspaceScope?.navigating;
+    try {
+      // Sign-in restores focus to the tab rail on the next frame. Let that
+      // finish before moving focus to the exact destination.
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      if (!isCurrent()) return;
+      if (!validTarget || !canAccessTab("bulletinboard")) {
+        showToast("This Bulletin Board link is unavailable.", { type: "info" });
+      } else if (messageId) {
+        await openTeamStreamThreadMessage(postId, messageId, { isCurrent });
+      } else {
+        await openTeamStreamPost(postId, null, { isCurrent });
+      }
+    } catch (error) {
+      if (isCurrent()) {
+        console.warn("Could not open Bulletin Board link", error);
+        showToast("Couldn’t open this Bulletin Board link. Try again.", { type: "warning" });
+      }
+    } finally {
+      opening = false;
+      // Keep the target through a season reload or reauthentication. After
+      // opening it, leave the address at the Bulletin Board as users navigate.
+      if (isCurrent()) {
+        startup.disconnect();
+        const current = new URL(window.location.href);
+        current.searchParams.delete("post");
+        current.searchParams.delete("message");
+        window.history.replaceState(window.history.state, "", `${current.pathname}${current.search}${current.hash}`);
+      } else {
+        void open();
+      }
+    }
+  };
+
+  const startup = new MutationObserver(open);
+  startup.observe(document.body, { attributes: true, attributeFilter: ["class"], childList: true });
+  void open();
+}
+
 function getRestorableStoredTab() {
   const lastTab = storageManager.get(STORAGE_KEYS.LAST_ACTIVE_TAB);
   if (

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { onRequestPost as postLogin } from "../functions/auth/login.js";
+import { onRequest as protectPage } from "../functions/_middleware.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const authSource = await readFile(new URL("js/auth.js", `file://${root}/`), "utf8");
@@ -237,5 +238,24 @@ workspaceUnavailable = true;
 const fallbackLogin = await signInRedirect("coach", "/");
 assert.equal(fallbackLogin.headers.get("Location"), "/");
 assert.match(fallbackLogin.headers.get("Set-Cookie"), /^__Host-bc_auth=/, "a failed workspace lookup still completes sign-in");
+
+const replyPostId = "1263e515-4ed0-4065-a847-581ddbdecf3e";
+const replyId = "f879d0be-3c8a-4402-b48f-89be318c78b9";
+const replyLink = `/?tab=bulletinboard&post=${replyPostId}&message=${replyId}`;
+const lockedReply = await protectPage({
+  request: new Request(new URL(replyLink, "https://bcoffense.example"), { headers: { Accept: "text/html" } }),
+  env,
+  next: () => assert.fail("A copied link cannot open the application before sign-in."),
+});
+assert.ok((await lockedReply.text()).includes(`/auth/login?next=${encodeURIComponent(replyLink)}`));
+assert.equal((await signInRedirect("player", replyLink)).headers.get("Location"), replyLink);
+
+workspaceUnavailable = false;
+seasonScope = 1;
+const scopedReply = new URL((await signInRedirect("coach", replyLink)).headers.get("Location"), "https://bcoffense.example");
+assert.equal(scopedReply.searchParams.get("seasonId"), seasonId);
+assert.equal(scopedReply.searchParams.get("tab"), "bulletinboard");
+assert.equal(scopedReply.searchParams.get("post"), replyPostId);
+assert.equal(scopedReply.searchParams.get("message"), replyId);
 
 console.log("auth login workspace contract passed");

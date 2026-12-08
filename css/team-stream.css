@@ -1490,7 +1490,8 @@ button.team-stream-play:focus-visible {
   max-inline-size: 64ch;
 }
 
-.team-stream-thread-entry:has(> .team-stream-thread-actions > [data-action="startTeamStreamReply"]:only-child) {
+.team-stream-thread-entry:has(> .team-stream-thread-actions > [data-action="startTeamStreamReply"]:only-child),
+.team-stream-thread-entry:has(> .team-stream-thread-actions > [data-action="startTeamStreamReply"]:first-child + .team-stream-copy-link:last-child) {
   grid-template-columns: minmax(0, max-content) auto;
   justify-content: start;
   column-gap: var(--space-xs);
@@ -1631,6 +1632,11 @@ button.team-stream-play:focus-visible {
 .team-stream-thread-message [data-action="startTeamStreamReply"] {
   min-inline-size: 44px;
   color: var(--color-primary);
+}
+
+.team-stream-thread-message .team-stream-copy-link {
+  min-inline-size: 44px;
+  padding: 0;
 }
 
 .team-stream-thread-compose {

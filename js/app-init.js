@@ -67,6 +67,7 @@ async function initApp() {
 
   try {
     if (typeof appDiagnostics !== "undefined") appDiagnostics.mark("startup:init");
+    runOptionalInit("Bulletin Board link", initRequestedBulletinBoardItem);
     if (typeof setStartupLoadingMessage === "function") {
       setStartupLoadingMessage("Checking secure session...");
     }

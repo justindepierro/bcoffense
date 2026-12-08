@@ -1054,7 +1054,8 @@
   function isActionAllowedForRole(action) {
     if (!currentAuthUser) return false;
     if (["updateTeamStreamSearch", "clearTeamStreamSearch", "loadTeamStreamSearch",
-      "openTeamStreamSearchResult", "setTeamStreamFeedFilter", "loadMoreTeamStream", "refreshTeamStream"].includes(action)) {
+      "openTeamStreamSearchResult", "setTeamStreamFeedFilter", "loadMoreTeamStream", "refreshTeamStream",
+      "copyTeamStreamLink"].includes(action)) {
       return canAccessTab("bulletinboard");
     }
     if (action === "toggleTeamStreamSaved") {
