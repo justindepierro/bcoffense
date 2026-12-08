@@ -956,6 +956,11 @@ body[data-scroll-owner="panel"] #bulletinboard.panel {
   body.app-ready.shell-tablet.is-landscape-screen.is-staff-mobile-shell #mainApp {
     overflow: hidden;
   }
+  /* The Board sits beside #mainApp. The rail replaces the tabs, so the
+     empty main area must not compete with the Board for vertical space. */
+  body.app-ready.shell-tablet.is-landscape-screen.is-staff-mobile-shell[data-active-tab="bulletinboard"] #mainApp {
+    flex: 0 0 auto;
+  }
   body.app-ready.shell-tablet.is-landscape-screen.is-staff-mobile-shell
     #mainApp
     .tabs {
