@@ -44,7 +44,7 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
   gap: var(--space-xs);
 }
 
-.team-stream-composer-header [data-action="closeTeamStreamComposer"] {
+.team-stream-composer-header :is([data-action="closeTeamStreamComposer"], #teamStreamComposerDiscardDraft) {
   flex: 0 0 44px;
   inline-size: 44px;
   min-inline-size: 44px;

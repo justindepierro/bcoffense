@@ -2,6 +2,7 @@
 const TEAM_CALENDAR_REFRESH_MS = 20_000;
 const TEAM_CALENDAR_DATE_TOOLS = {
   month: new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" }),
+  monthName: new Intl.DateTimeFormat(undefined, { month: "long", timeZone: "UTC" }),
   day: new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }),
   agendaDay: new Intl.DateTimeFormat(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }),
   weekday: new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" }),
@@ -36,7 +37,7 @@ function _teamCalendarSection(home) {
     section.setAttribute("aria-labelledby", "teamCalendarTitle");
     section.innerHTML = `<header class="team-calendar-head">
       <h3 id="teamCalendarTitle">Team calendar</h3>
-      <div class="team-calendar-head-actions">
+      <div class="team-calendar-head-actions" data-team-calendar-head-actions>
         <button type="button" class="btn btn-ghost" data-team-calendar-action="today">Today</button>
         <button type="button" class="btn btn-primary" data-team-calendar-action="add" hidden>Add event</button>
       </div>
@@ -53,15 +54,33 @@ function _teamCalendarSection(home) {
       <div>
         <div class="team-calendar-month-nav">
           <button type="button" class="btn btn-ghost" data-team-calendar-action="previous" aria-label="Previous month">‹</button>
-          <h4 id="teamCalendarMonth" data-team-calendar-month aria-live="polite"></h4>
+          <h4 id="teamCalendarMonth" aria-live="polite">
+            <button type="button" class="btn btn-ghost team-calendar-month-trigger" data-team-calendar-action="choose-month"
+              aria-expanded="false" aria-controls="teamCalendarMonthPicker" aria-describedby="teamCalendarMonthHint">
+              <span data-team-calendar-month></span>
+            </button>
+          </h4>
           <button type="button" class="btn btn-ghost" data-team-calendar-action="next" aria-label="Next month">›</button>
         </div>
-        <div class="team-calendar-month" data-team-calendar-grid role="group" aria-labelledby="teamCalendarMonth"></div>
+        <span class="sr-only" id="teamCalendarMonthHint">Choose a month and year</span>
+        <form class="team-calendar-month-picker" id="teamCalendarMonthPicker" data-team-calendar-month-picker hidden>
+          <label>Month <select name="month" data-auth-allow-input="true" required>${Array.from({ length: 12 }, (_, index) =>
+            `<option value="${String(index + 1).padStart(2, "0")}">${escapeHtml(TEAM_CALENDAR_DATE_TOOLS.monthName.format(Date.UTC(2026, index, 1, 12)))}</option>`).join("")}</select></label>
+          <label>Year <input name="year" type="number" inputmode="numeric" min="1" max="9999" data-auth-allow-input="true" required /></label>
+          <div class="team-calendar-month-picker-actions">
+            <button type="button" class="btn btn-ghost" data-team-calendar-action="cancel-month">Cancel</button>
+            <button type="submit" class="btn btn-primary">Go to month</button>
+          </div>
+        </form>
+        <span class="sr-only" id="teamCalendarKeyboardHint">Use arrow keys to move through dates, Home and End to move within a week, and Page Up and Page Down to change months. Hold Shift with Page Up or Page Down to change years.</span>
+        <div class="team-calendar-month" data-team-calendar-grid role="group" aria-labelledby="teamCalendarMonth" aria-describedby="teamCalendarKeyboardHint"></div>
       </div>
       <div class="team-calendar-agenda">
         <div class="team-calendar-agenda-head">
           <h4 id="teamCalendarAgendaTitle" data-team-calendar-agenda-title aria-live="polite">Events this month</h4>
-          <button type="button" class="btn btn-ghost" data-team-calendar-action="all" hidden>Show all dates</button>
+          <div class="team-calendar-agenda-actions" data-team-calendar-agenda-actions>
+            <button type="button" class="btn btn-ghost" data-team-calendar-action="all" hidden>Show all dates</button>
+          </div>
         </div>
         <div class="team-calendar-events" data-team-calendar-events></div>
         <p class="team-calendar-status" data-team-calendar-status role="status"></p>
@@ -71,6 +90,7 @@ function _teamCalendarSection(home) {
     </div>`;
     section.addEventListener("click", _teamCalendarClick);
     section.addEventListener("keydown", _teamCalendarDayKey);
+    section.addEventListener("submit", _teamCalendarJumpMonth);
   }
   if (section.nextElementSibling !== home) home.before(section);
   return section;
@@ -79,6 +99,7 @@ function _teamCalendarSection(home) {
 function resetTeamCalendar() {
   _teamCalendar?.request?.controller.abort();
   _teamCalendar?.copyRequest?.abort();
+  if (_teamCalendar) _teamCalendarSetMonthPicker(_teamCalendar, false);
   closeTeamCalendarEvent({ returnFocus: false });
   _teamCalendar = null;
   const section = document.getElementById("teamCalendarHome");
@@ -316,18 +337,25 @@ function _teamCalendarOpenDetail(state, id, trigger) {
       <p data-team-calendar-detail-status role="status">Loading event…</p>
       <button type="button" class="btn btn-secondary" data-team-calendar-detail-retry hidden>Retry</button>
       <div data-team-calendar-detail-content></div>
+      <button type="button" class="btn btn-secondary" data-team-calendar-detail-bulletin hidden>Open Bulletin Board post</button>
     </div>
   </section>`;
   const view = {
     state, id, trigger, overlay, post: null, controller: null,
     status: overlay.querySelector("[data-team-calendar-detail-status]"),
     retry: overlay.querySelector("[data-team-calendar-detail-retry]"),
+    bulletin: overlay.querySelector("[data-team-calendar-detail-bulletin]"),
     content: overlay.querySelector("[data-team-calendar-detail-content]"),
   };
   _teamCalendarDetail = view;
   overlay.addEventListener("click", (event) => {
     if (event.target === overlay || event.target.closest("[data-team-calendar-dismiss]")) closeTeamCalendarEvent();
-    else if (event.target.closest("[data-team-calendar-detail-retry]")) void _teamCalendarLoadDetail(view);
+    else if (!view.controller && event.target.closest("[data-team-calendar-detail-retry]")) void _teamCalendarLoadDetail(view);
+    else if (event.target.closest("[data-team-calendar-detail-bulletin]") &&
+        view.post && view.post.postToBulletin !== false && state.owner === _teamStreamOwner()) {
+      closeTeamCalendarEvent({ returnFocus: false });
+      void openTeamStreamPost(id, trigger);
+    }
   });
   // The event editor stacks above this dialog and returns focus here on close.
   document.getElementById("teamStreamComposerOverlay").before(overlay);
@@ -345,10 +373,12 @@ function closeTeamCalendarEvent({ returnFocus = true } = {}) {
   view.controller?.abort();
   closeLayer(view.overlay, { returnFocus });
   view.overlay.remove();
-  if (returnFocus && !view.trigger.isConnected) {
-    const replacement = view.state.section.querySelector(`[data-team-calendar-post="${CSS.escape(view.id)}"]`);
-    (replacement || view.state.section.querySelector('[data-team-calendar-action="add"]'))?.focus({ preventScroll: true });
-  }
+  if (!returnFocus || view.trigger.getClientRects().length) return;
+  const { section } = view.state;
+  const replacement = section.querySelector(`[data-team-calendar-post="${CSS.escape(view.id)}"]`);
+  const target = replacement || section.querySelector('[data-team-calendar-day][tabindex="0"]');
+  scrollElementWithinPanel(target, { behavior: "auto" });
+  target?.focus({ preventScroll: true });
 }
 
 function refreshTeamCalendarEventDetail(id) {
@@ -358,13 +388,13 @@ function refreshTeamCalendarEventDetail(id) {
 }
 
 async function _teamCalendarLoadDetail(view) {
-  const { state, id, status, retry, content } = view;
+  const { state, id, status, retry, bulletin, content } = view;
   if (_teamCalendarDetail !== view || state.owner !== _teamStreamOwner()) return;
   view.controller?.abort();
   const controller = new AbortController();
   view.controller = controller;
   if (!view.post) status.textContent = "Loading event…";
-  retry.hidden = true;
+  retry.setAttribute("aria-disabled", "true");
   const current = () => _teamCalendarDetail === view && view.controller === controller && state.owner === _teamStreamOwner();
   try {
     if (navigator.onLine === false) throw new Error("Reconnect to load this event.");
@@ -389,6 +419,9 @@ async function _teamCalendarLoadDetail(view) {
       if (action) (content.querySelector(`[data-action="${CSS.escape(action)}"]`) || view.overlay.querySelector("[data-team-calendar-dismiss]"))?.focus({ preventScroll: true });
     }
     status.textContent = "";
+    if (document.activeElement === retry) view.overlay.querySelector("[data-team-calendar-dismiss]").focus({ preventScroll: true });
+    retry.hidden = true;
+    bulletin.hidden = post.postToBulletin === false;
     _teamEventRsvpRender(stream);
   } catch (error) {
     if (!current()) return;
@@ -398,10 +431,15 @@ async function _teamCalendarLoadDetail(view) {
     const unavailable = [401, 403, 404, 409].includes(error.status);
     const message = navigator.onLine === false ? "Reconnect to load this event." : "Couldn’t load this event. Try again.";
     status.textContent = unavailable ? "This event is no longer available." : message;
+    if (unavailable && document.activeElement === retry) view.overlay.querySelector("[data-team-calendar-dismiss]").focus({ preventScroll: true });
     retry.hidden = unavailable;
+    bulletin.hidden = true;
     _teamEventRsvpRender();
   } finally {
-    if (current()) view.controller = null;
+    if (current()) {
+      view.controller = null;
+      retry.removeAttribute("aria-disabled");
+    }
   }
 }
 
@@ -424,8 +462,8 @@ function _teamCalendarGrid(state, events) {
     const label = [TEAM_CALENDAR_DATE_TOOLS.day.format(_teamCalendarDate(date)),
       count ? `${count} ${count === 1 ? "event" : "events"}` : "",
       canceled ? `${canceled} canceled ${canceled === 1 ? "event" : "events"}` : ""].filter(Boolean).join(", ");
-    const markers = count ? scheduled.slice(0, 2).map(({ event }) =>
-      `<span class="team-calendar-dot" data-team-calendar-kind="${_teamCalendarEventKind(event)}"></span>`).join("") :
+    const markers = count > 1 ? `<span class="team-calendar-day-count">${count > 9 ? "9+" : count}</span>` :
+      count === 1 ? `<span class="team-calendar-dot" data-team-calendar-kind="${_teamCalendarEventKind(scheduled[0].event)}"></span>` :
       canceled ? '<span class="team-calendar-dot is-canceled"></span>' : "";
     return `<button type="button" class="team-calendar-day" data-team-calendar-day="${date}" tabindex="${date === focusDay ? 0 : -1}"
       aria-label="${escapeAttr(label)}" aria-pressed="${date === state.selectedDay}"${date === today ? ' aria-current="date"' : ""}>
@@ -464,8 +502,8 @@ function _teamCalendarEventHtml({ id, event, pending, postToBulletin }, dayId, c
     ? ({ retry: "Save unconfirmed", queued: "Waiting to save" }[pending] || "Saving…")
     : ({ retry: "Send unconfirmed", queued: "Waiting to send" }[pending] || "Posting…");
   return `<li class="team-calendar-event-row${canceled ? " is-canceled" : ""}" data-team-calendar-kind="${kind}">${pending ? `<div class="team-calendar-event">${summary}<span class="team-calendar-pending" role="status">${pendingText}</span></div>` :
-    `<button type="button" class="team-calendar-event" data-team-calendar-post="${escapeAttr(id)}"
-      ${calendarOnly ? 'data-team-calendar-only aria-haspopup="dialog"' : ""} aria-label="Open ${escapeAttr(event.title)}${calendarOnly ? " event details" : " on Bulletin Board"}" aria-describedby="${description}">${summary}<span class="team-calendar-event-arrow" aria-hidden="true">›</span></button>
+    `<button type="button" class="team-calendar-event" data-team-calendar-post="${escapeAttr(id)}" aria-haspopup="dialog"
+      aria-label="Open ${escapeAttr(event.title)} event details" aria-describedby="${description}">${summary}<span class="team-calendar-event-arrow" aria-hidden="true">›</span></button>
       ${canCopy ? `<button type="button" class="btn btn-ghost team-calendar-copy-event" data-team-calendar-copy-event="${escapeAttr(id)}"
         aria-label="Copy ${escapeAttr(event.title)}" aria-disabled="${copying}">Copy</button>` : ""}`}</li>`;
 }
@@ -635,6 +673,15 @@ function _teamCalendarRender(state) {
     grid.querySelector(`[data-team-calendar-day="${focused}"]`)?.focus({ preventScroll: true });
   }
   setText("[data-team-calendar-agenda-title]", title);
+  const add = section.querySelector('[data-team-calendar-action="add"]');
+  const addActions = section.querySelector(selectedDay ? "[data-team-calendar-agenda-actions]" : "[data-team-calendar-head-actions]");
+  const draftState = state.canCompose && state.season !== undefined && state.season === state.responseSeason
+    ? getTeamCalendarComposerDraftState(state.season) : "";
+  const addLabel = draftState === "draft" ? "Resume event draft" : draftState === "pending" ? "Review event save" : "Add event";
+  if (add.parentElement !== addActions) addActions.append(add);
+  if (add.textContent !== addLabel) add.textContent = addLabel;
+  if (selectedDay && !draftState) add.setAttribute("aria-label", `Add event on ${title}`);
+  else add.removeAttribute("aria-label");
   _teamCalendarRenderCopy(state);
   const agenda = section.querySelector("[data-team-calendar-events]");
   const active = agenda.contains(document.activeElement) ? document.activeElement : null;
@@ -657,6 +704,7 @@ function _teamCalendarRender(state) {
 
 function _teamCalendarShowMonth(state, month, selectedDay = "", focusDay = selectedDay) {
   const changed = state.month !== month;
+  _teamCalendarSetMonthPicker(state, false);
   state.month = month;
   state.selectedDay = selectedDay;
   state.focusDay = focusDay;
@@ -666,6 +714,35 @@ function _teamCalendarShowMonth(state, month, selectedDay = "", focusDay = selec
   } else {
     _teamCalendarRender(state);
   }
+}
+
+function _teamCalendarSetMonthPicker(state, open, returnFocus = false) {
+  const picker = state.section.querySelector("[data-team-calendar-month-picker]");
+  const isOpen = !picker.hidden;
+  if (isOpen === open) return;
+  const trigger = state.section.querySelector('[data-team-calendar-action="choose-month"]');
+  picker.hidden = !open;
+  trigger.setAttribute("aria-expanded", String(open));
+  if (open) {
+    const [year, month] = state.month.split("-");
+    picker.elements.month.value = month;
+    picker.elements.year.value = Number(year);
+    picker.elements.month.focus({ preventScroll: true });
+    scrollElementWithinPanel(picker, { behavior: "auto", block: "center" });
+  } else if (returnFocus) {
+    trigger.focus({ preventScroll: true });
+  }
+}
+
+function _teamCalendarJumpMonth(event) {
+  const state = _teamCalendar;
+  const picker = event.target;
+  if (!picker.matches("[data-team-calendar-month-picker]")) return;
+  event.preventDefault();
+  if (!state || state.owner !== _teamStreamOwner()) return;
+  const month = `${String(picker.elements.year.valueAsNumber).padStart(4, "0")}-${picker.elements.month.value}`;
+  _teamCalendarSetMonthPicker(state, false, true);
+  _teamCalendarShowMonth(state, month);
 }
 
 function _teamCalendarClick(event) {
@@ -679,8 +756,7 @@ function _teamCalendarClick(event) {
     state.copyError = "";
     _teamCalendarRender(state);
   } else if (teamCalendarPost) {
-    if (button.hasAttribute("data-team-calendar-only")) _teamCalendarOpenDetail(state, teamCalendarPost, button);
-    else void openTeamStreamPost(teamCalendarPost, button);
+    _teamCalendarOpenDetail(state, teamCalendarPost, button);
   } else if (teamCalendarCopyEvent) {
     void _teamCalendarCopyEvent(state, teamCalendarCopyEvent);
   } else if (teamCalendarAction === "add") {
@@ -703,6 +779,11 @@ function _teamCalendarClick(event) {
   } else if (teamCalendarAction === "today") {
     const today = _teamCalendarToday();
     _teamCalendarShowMonth(state, today.slice(0, 7), today);
+  } else if (teamCalendarAction === "choose-month") {
+    const open = button.getAttribute("aria-expanded") === "false";
+    _teamCalendarSetMonthPicker(state, open, !open);
+  } else if (teamCalendarAction === "cancel-month") {
+    _teamCalendarSetMonthPicker(state, false, true);
   } else if (teamCalendarAction === "previous" || teamCalendarAction === "next") {
     const month = _teamCalendarDate(`${state.month}-01`);
     month.setUTCMonth(month.getUTCMonth() + (teamCalendarAction === "previous" ? -1 : 1));
@@ -712,12 +793,30 @@ function _teamCalendarClick(event) {
 
 function _teamCalendarDayKey(event) {
   const state = _teamCalendar;
+  if (!state || state.owner !== _teamStreamOwner()) return;
+  if (event.key === "Escape" && event.target.closest('[data-team-calendar-month-picker], [data-team-calendar-action="choose-month"][aria-expanded="true"]')) {
+    event.preventDefault();
+    event.stopPropagation();
+    _teamCalendarSetMonthPicker(state, false, true);
+    return;
+  }
   const date = event.target.dataset.teamCalendarDay;
-  const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
-  if (!state || !date || !offset) return;
-  event.preventDefault();
+  if (!date || event.altKey || event.ctrlKey || event.metaKey) return;
   const shifted = _teamCalendarDate(date);
-  shifted.setUTCDate(shifted.getUTCDate() + offset);
+  const weekday = shifted.getUTCDay();
+  const dayOffset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7, Home: -weekday, End: 6 - weekday }[event.key];
+  const monthOffset = { PageUp: -1, PageDown: 1 }[event.key];
+  if (dayOffset === undefined && monthOffset === undefined) return;
+  event.preventDefault();
+  if (monthOffset) {
+    const dayOfMonth = shifted.getUTCDate();
+    shifted.setUTCMonth(shifted.getUTCMonth() + monthOffset * (event.shiftKey ? 12 : 1), 1);
+    const last = new Date(shifted);
+    last.setUTCMonth(last.getUTCMonth() + 1, 0);
+    shifted.setUTCDate(Math.min(dayOfMonth, last.getUTCDate()));
+  } else {
+    shifted.setUTCDate(shifted.getUTCDate() + dayOffset);
+  }
   if (shifted.getUTCFullYear() < 1 || shifted.getUTCFullYear() > 9999) return;
   const target = shifted.toISOString().slice(0, 10);
   const month = target.slice(0, 7);

@@ -916,8 +916,9 @@ function _teamStreamEventHtml(post, view) {
   const canceled = event.status === "canceled";
   const updated = !canceled && event.sequence > 0;
   const calendar = `/api/team-stream?${new URLSearchParams({ post: post.id, calendar: "1" })}`;
+  const calendarLabel = updated ? "Add updated date" : view === "calendar" ? "Add to personal calendar" : "Add to calendar";
   const calendarLinks = post.pending || canceled ? "" : `<a class="btn btn-primary" data-team-stream-calendar="ical"
-    href="${escapeAttr(calendar)}" target="_blank" rel="noopener noreferrer">${updated ? "Add updated date" : "Add to calendar"}</a>
+    href="${escapeAttr(calendar)}" target="_blank" rel="noopener noreferrer">${calendarLabel}</a>
     <a class="btn btn-ghost" data-team-stream-calendar="google" href="${escapeAttr(`${calendar}&provider=google`)}"
       target="_blank" rel="noopener noreferrer" aria-label="Add to Google Calendar">Google Calendar</a>`;
   const practice = event.practiceId && !post.pending
