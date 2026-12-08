@@ -2828,7 +2828,7 @@ test("publishes a practice event and opens its calendar and presentation from th
   }
 });
 
-test("attaches a ready tutorial to a post and reply and plays both inline", async ({ page }) => {
+test("attaches inline tutorials to a post and reply and recovers from expiry and reconnect", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   test.setTimeout(65_000);
   const releaseRevision = "a".repeat(64);
@@ -2838,6 +2838,7 @@ test("attaches a ready tutorial to a post and reply and plays both inline", asyn
   const writes = [];
   const playRequests = [];
   const messages = [];
+  let expiredMediaRequests = 0;
   let post;
 
   // A same-origin media fixture exercises native inline controls without a live Stream account.
@@ -2859,6 +2860,10 @@ test("attaches a ready tutorial to a post and reply and plays both inline", asyn
     HTMLMediaElement.prototype.canPlayType = function (mime) {
       return mime === "application/vnd.apple.mpegurl" ? "maybe" : supports.call(this, mime);
     };
+  });
+  await page.route("**/board-tutorial-expired.wav", (route) => {
+    expiredMediaRequests += 1;
+    return route.fulfill({ status: 403, body: "Playback token expired" });
   });
   await page.route("**/board-tutorial-fixture.wav", (route) => route.fulfill({ contentType: "audio/wav", body: wav }));
   await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: {
@@ -2883,8 +2888,10 @@ test("attaches a ready tutorial to a post and reply and plays both inline", asyn
     }
     if (query.has("tutorial")) {
       playRequests.push({ post: query.get("post"), uid: query.get("tutorial"), message: query.get("message") });
-      return route.fulfill({ json: { ok: true, expiresAt: Math.floor(Date.now() / 1000) + 900,
-        playback: { hls: new URL("/board-tutorial-fixture.wav", request.url()).href } } });
+      const expired = playRequests.length === 1;
+      const asset = expired ? "/board-tutorial-expired.wav" : "/board-tutorial-fixture.wav";
+      return route.fulfill({ json: { ok: true, expiresAt: Math.floor(Date.now() / 1000) + (expired ? -1 : 900),
+        playback: { hls: new URL(asset, request.url()).href } } });
     }
     if (query.has("tutorials")) return route.fulfill({ json: { ...base, tutorials: [tutorial] } });
     if (query.has("catalog")) return route.fulfill({ json: { ...base, plays: RELEASED_CARDS, practices: [PRACTICE] } });
@@ -2916,7 +2923,9 @@ test("attaches a ready tutorial to a post and reply and plays both inline", asyn
   await topTutorial.getByRole("button", { name: "Play video", exact: true }).click();
   await expect(topTutorial.locator("video[controls][playsinline]")).toBeVisible();
   await expect.poll(() => topTutorial.locator("video").evaluate((video) => video.readyState)).toBeGreaterThanOrEqual(1);
-  expect(playRequests[0]).toEqual({ post: post.id, uid: tutorial.uid, message: null });
+  expect(expiredMediaRequests).toBeGreaterThan(0);
+  const postPlayback = { post: post.id, uid: tutorial.uid, message: null };
+  expect(playRequests).toEqual([postPlayback, postPlayback]);
   await topTutorial.getByRole("button", { name: "Close video", exact: true }).click();
   await expect(topTutorial.locator("video")).toHaveCount(0);
 
@@ -2926,10 +2935,25 @@ test("attaches a ready tutorial to a post and reply and plays both inline", asyn
   await attach(conversation);
   await conversation.getByRole("button", { name: "Post comment", exact: true }).click();
   const clip = conversation.locator("[data-team-stream-tutorial]");
-  await clip.getByRole("button", { name: "Play video", exact: true }).click();
+  const playVideo = clip.getByRole("button", { name: "Play video", exact: true });
+  await expect(playVideo).toBeVisible();
+  const context = page.context();
+  await context.setOffline(true);
+  try {
+    await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+    await playVideo.click();
+    await expect(clip.getByRole("status")).toHaveText("Reconnect to play this video.");
+    await expect(clip.locator("video")).toHaveCount(0);
+    expect(playRequests).toHaveLength(2);
+  } finally {
+    await context.setOffline(false);
+  }
+  await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(true);
+  await playVideo.click();
   await expect(clip.locator("video")).toBeVisible();
+  await expect.poll(() => clip.locator("video").evaluate((video) => video.readyState)).toBeGreaterThanOrEqual(1);
   expect(writes[1]).toMatchObject({ action: "comment", tutorials: [ref], releaseRevision });
-  expect(playRequests[1]).toEqual({ post: post.id, uid: tutorial.uid, message: messages[0].id });
+  expect(playRequests.slice(2)).toEqual([{ post: post.id, uid: tutorial.uid, message: messages[0].id }]);
   await conversation.getByRole("button", { name: "Close thread", exact: true }).click();
   await expect(card.locator("video")).toHaveCount(0);
   await assertNoHorizontalOverflow(page);

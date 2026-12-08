@@ -83,6 +83,7 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     team_stream_poll_vote_receipts: Object.freeze(["team_id", "post_id", "player_id", "operation_id", "option_index", "revision"]),
     team_event_rsvps: Object.freeze(["team_id", "post_id", "player_id", "status", "event_sequence", "revision", "operation_id", "updated_at"]),
     team_event_rsvp_receipts: Object.freeze(["team_id", "post_id", "player_id", "operation_id", "status", "event_sequence", "revision"]),
+    team_calendar_subscriptions: Object.freeze(["team_id", "version"]),
     team_stream_pins: Object.freeze(["team_id", "season_id", "post_id", "revision"]),
     team_stream_reactions: Object.freeze(["team_id", "post_id", "actor_key", "reaction"]),
     team_stream_saved_posts: Object.freeze(["team_id", "post_id", "actor_key", "saved_at"]),
@@ -157,6 +158,9 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     }),
     idx_team_stream_calendar_events: Object.freeze({
       table: "team_stream_posts", columns: Object.freeze(["team_id", "season_id"]), where: "where event_json is not null",
+    }),
+    idx_team_calendar_subscription_version: Object.freeze({
+      table: "team_calendar_subscriptions", columns: Object.freeze(["version"]), unique: true,
     }),
     idx_team_stream_attachments_author_created: Object.freeze({
       table: "team_stream_attachments", columns: Object.freeze(["team_id", "author_key", "created_at"]),

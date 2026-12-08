@@ -23,6 +23,90 @@ async function chooseCreate(page, item) {
   await page.getByRole("menu", { name: "Create", exact: true }).getByRole("menuitem", { name: item, exact: true }).click();
 }
 
+test("staff can enable and revoke the calendar link and players can copy it", async ({ page: coach, browser, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
+  const playerContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
+    viewport: coach.viewportSize(), serviceWorkers: "block" });
+  const player = await playerContext.newPage();
+  const version = "528b0549-28f2-4ccc-99e9-99513257d80e";
+  const url = new URL(`/api/team-calendar-feed.ics?key=${version}.${"e".repeat(64)}`, baseURL).href;
+  const requests = [];
+  let active = false;
+
+  async function install(page, role) {
+    const identity = { username: role, role, label: `Fixture ${role}`, teamId: "calendar-team", d1UserId: `calendar-${role}` };
+    const canManage = role === "coach";
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+        async writeText(value) { window.copiedCalendarLink = value; },
+      } });
+    });
+    await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
+    await page.route(/\/api\/team-stream(?:\?|$)/, (route) => route.fulfill({
+      json: { ok: true, seasonId: SEASON, posts: [], nextCursor: null, canPublish: canManage },
+    }));
+    await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => route.fulfill({
+      json: { ok: true, month: new URL(route.request().url()).searchParams.get("month"), seasonId: SEASON, events: [], nextCursor: null },
+    }));
+    await page.route("**/api/team-calendar-subscription", async (route) => {
+      const request = route.request();
+      const method = request.method();
+      const headers = request.headers();
+      expect(headers["x-bc-expected-team"]).toBe(identity.teamId);
+      expect(headers["x-bc-expected-actor"]).toBe(identity.d1UserId);
+      if (method === "POST") {
+        expect(canManage).toBe(true);
+        active = true;
+      } else if (method === "DELETE") {
+        expect(canManage).toBe(true);
+        expect(headers["if-match"]).toBe(`"${version}"`);
+        active = false;
+      }
+      requests.push([role, method]);
+      return route.fulfill({ json: { ok: true, url: active ? url : null, version: active ? version : null, canManage } });
+    });
+    await login(page, { role });
+    await dismissFirstUse(page);
+    await goToTab(page, "dashboard");
+  }
+
+  const open = (page) => page.getByRole("region", { name: "Team calendar", exact: true })
+    .getByRole("button", { name: "Subscribe", exact: true }).click();
+  const dialog = (page) => page.getByRole("dialog", { name: "Subscribe to team calendar", exact: true });
+  const link = (page) => dialog(page).getByRole("textbox", { name: "Subscription link" });
+  const close = (page) => dialog(page).getByRole("button", { name: "Close calendar subscription", exact: true }).click();
+  try {
+    await Promise.all([install(coach, "coach"), install(player, "player")]);
+    expect(requests).toEqual([]);
+
+    await open(player);
+    await expect(dialog(player).getByText("A coach can enable the team calendar subscription.")).toBeVisible();
+    await expect(dialog(player).getByRole("button", { name: "Enable subscription" })).toHaveCount(0);
+    await close(player);
+
+    await open(coach);
+    await dialog(coach).getByRole("button", { name: "Enable subscription" }).click();
+    await expect(link(coach)).toHaveValue(url);
+    await open(player);
+    await expect(link(player)).toHaveValue(url);
+    await expect(dialog(player).getByRole("button", { name: "Revoke link" })).toHaveCount(0);
+    await dialog(player).getByRole("button", { name: "Copy subscription link" }).click();
+    await expect.poll(() => player.evaluate(() => window.copiedCalendarLink)).toBe(url);
+    await close(player);
+
+    await dialog(coach).getByRole("button", { name: "Revoke link" }).click();
+    await coach.getByRole("dialog", { name: "Revoke calendar link?" }).getByRole("button", { name: "Revoke link" }).click();
+    await expect(dialog(coach).getByRole("button", { name: "Enable subscription" })).toBeVisible();
+    await open(player);
+    await expect(link(player)).toHaveCount(0);
+    await expect(dialog(player).getByText("A coach can enable the team calendar subscription.")).toBeVisible();
+    expect(requests.filter(([, method]) => method !== "GET")).toEqual([["coach", "POST"], ["coach", "DELETE"]]);
+  } finally {
+    await playerContext.close();
+  }
+});
+
 test("keeps the staff Create menu in the floating Playbook slot while both surfaces scroll", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
   const identity = { username: "coach", role: "coach", label: "Fixture coach", teamId: "calendar-team", d1UserId: "calendar-coach" };

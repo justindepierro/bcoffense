@@ -55,6 +55,7 @@ Bulletin Board is the dedicated tab for the live team feed. Player Home brings p
 - [x] Play the attachment inline after a tap using signed tutorial playback. Keep the reader’s place in the thread.
 - [x] Store the tutorial and play references together. Check the current player release before opening playback and show an unavailable state if the coach withdraws the play or tutorial.
 - [ ] Verify reconnect and expired playback links with live tutorial media on physical phones.
+  The browser regression verifies both paths with fixture media on Chromium and WebKit.
 
 ## Milestones 7–11 — 20 follow-on features
 
@@ -94,7 +95,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 17. [x] **Reusable post templates.** Coaches can start a draft for game-day details, film review, or a practice reminder from **Create**. **Duplicate post** copies a past post into a fresh draft for reviewing dates, audience, and alerts before publishing.
 18. [x] **Attach photos and PDFs.** Staff can attach up to four files to a Bulletin Board post. Photos preview on the post and PDFs have named downloads. Each file read checks access to the post for the current team, season, and audience.
 19. [x] **Follow or mute a conversation.** Members can follow, mute, or return to default alerts from the post or a thread alert in Updates. Muting quiets general thread activity while direct replies, mentions, and team notices remain available.
-20. [ ] **Subscribe to a team calendar.** Offer an opt-in calendar feed for team-wide events. Carry reschedules and cancellations into the feed and let staff revoke the subscription link.
+20. [x] **Subscribe to a team calendar.** From **Home → Team calendar → Subscribe**, staff can enable and revoke a private link. Team members can add it to their calendar for published team-wide dates, reschedules, and cancellations.
 
 ### Calendar behavior to verify
 

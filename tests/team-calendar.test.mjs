@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { onRequest as middleware } from "../functions/_middleware.js";
 import { createSessionCookie } from "../functions/_lib/auth.js";
-import { normalizeTeamStreamEvent } from "../functions/_lib/team-stream-events.js";
+import { normalizeTeamStreamEvent, teamStreamCalendarFeedResponse, teamStreamCalendarResponse } from "../functions/_lib/team-stream-events.js";
 import { onRequestGet } from "../functions/api/team-calendar.js";
 
 const migrationDir = new URL("../migrations/", import.meta.url);
@@ -145,4 +145,91 @@ test("Team Calendar shows the revised date and keeps the canceled event under th
   assert.deepEqual((await get("player-a", "2027-01")).data.events, [
     { id, event: { ...details, sequence: 2, status: "canceled", changedAt: 20 } },
   ]);
+});
+
+test("calendar subscriptions return an empty feed and support a bodyless HEAD request", async () => {
+  const url = "https://bcoffense.test/api/team-calendar-feed.ics?key=private-feed-key";
+  const response = await teamStreamCalendarFeedResponse([], new Request(url));
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("Content-Type"), /^text\/calendar\b/);
+  assert.match(response.headers.get("Cache-Control"), /\bno-store\b/);
+  assert.equal(response.headers.get("Referrer-Policy"), "no-referrer");
+  assert.match(response.headers.get("X-Robots-Tag"), /\bnoindex\b/);
+  const empty = await response.text();
+  assert.match(empty, /^BEGIN:VCALENDAR\r\nVERSION:2\.0\r\n.*\r\nEND:VCALENDAR\r\n$/s);
+  assert.match(empty, /BEGIN:VTIMEZONE\r\nTZID:Etc\/UTC\r\n[\s\S]*?END:VTIMEZONE\r\n/);
+  assert.doesNotMatch(empty, /BEGIN:VEVENT/);
+
+  const head = await teamStreamCalendarFeedResponse([], new Request(url, { method: "HEAD" }));
+  assert.equal(head.status, 200);
+  assert.deepEqual([...head.headers], [...response.headers]);
+  assert.equal(head.body, null);
+});
+
+test("calendar subscriptions share stable event IDs, carry revisions and cancellations, and keep the feed key out of event links", async () => {
+  const request = new Request("https://bcoffense.test/api/team-calendar-feed.ics?key=private-feed-key");
+  const post = {
+    team_id: "team-a",
+    id: "walkthrough",
+    created_at: Date.parse("2026-03-01T12:00:00Z") / 1000,
+    post_to_bulletin: 1,
+    body: "Private notes",
+    event: normalizeTeamStreamEvent(event("2026-03-07", { startTime: "17:00", endTime: "18:00" })),
+  };
+  const longLocation = `North field ${"🏈é".repeat(25)}; east, gate\\B\r\nBring water`;
+  const allDay = {
+    ...post,
+    id: "retreat",
+    post_to_bulletin: 0,
+    event: normalizeTeamStreamEvent(event("2026-03-08", { endDate: "2026-03-09", location: longLocation })),
+  };
+  const readEvents = (text) => text.replace(/\r\n[ \t]/g, "").match(/BEGIN:VEVENT\r\n[\s\S]*?END:VEVENT\r\n/g) || [];
+  const field = (body, name) => body.split("\r\n").find((line) => line.startsWith(`${name}:`))?.slice(name.length + 1);
+  const first = await (await teamStreamCalendarFeedResponse([post, allDay], request)).text();
+  assert.ok(first.split("\r\n").every((line) => Buffer.byteLength(line) <= 75));
+  assert.match(first, /\r\n /, "long UTF-8 properties are folded");
+  assert.doesNotMatch(first.replace(/\r\n[ \t]/g, ""), /private-feed-key|Private notes|\uFFFD/);
+  const initialEvents = readEvents(first);
+  assert.equal(initialEvents.length, 2);
+  const [firstTimed, firstDay] = initialEvents;
+  assert.equal(field(firstTimed, "DTSTART"), "20260307T220000Z");
+  assert.equal(field(firstTimed, "SEQUENCE"), "0");
+  assert.equal(field(firstTimed, "STATUS"), "CONFIRMED");
+  assert.equal(field(firstTimed, "URL"), "https://bcoffense.test/?push=bulletin%3Awalkthrough");
+  assert.equal(field(firstDay, "DTSTART;VALUE=DATE"), "20260308");
+  assert.equal(field(firstDay, "DTEND;VALUE=DATE"), "20260310");
+  assert.equal(field(firstDay, "LOCATION"), `North field ${"🏈é".repeat(25)}\\; east\\, gate\\\\B\\nBring water`);
+  assert.equal(field(firstDay, "URL"), "https://bcoffense.test/?push=dashboard");
+  const uid = field(firstTimed, "UID");
+  assert.match(uid, /^[a-f0-9]{64}@bcoffense\.com$/);
+  assert.notEqual(uid, field(firstDay, "UID"));
+  const [singleEvent] = readEvents(await (await teamStreamCalendarResponse(post, request, null)).text());
+  assert.equal(field(singleEvent, "UID"), uid);
+
+  const rescheduled = {
+    ...post,
+    event: {
+      ...normalizeTeamStreamEvent(event("2026-03-08", { startTime: "17:00", endTime: "18:00" })),
+      sequence: 1,
+      status: "scheduled",
+      changedAt: Date.parse("2026-03-02T12:00:00Z") / 1000,
+    },
+  };
+  const [moved] = readEvents(await (await teamStreamCalendarFeedResponse([rescheduled, allDay], request)).text());
+  assert.equal(field(moved, "UID"), uid);
+  assert.equal(field(moved, "DTSTART"), "20260308T210000Z", "updated time uses the new daylight-saving offset");
+  assert.equal(field(moved, "SEQUENCE"), "1");
+  assert.equal(field(moved, "DTSTAMP"), "20260302T120000Z");
+  assert.equal(field(moved, "LAST-MODIFIED"), "20260302T120000Z");
+
+  const canceled = {
+    ...rescheduled,
+    event: { ...rescheduled.event, status: "canceled", sequence: 2, changedAt: Date.parse("2026-03-03T12:00:00Z") / 1000 },
+  };
+  const [removed, unchanged] = readEvents(await (await teamStreamCalendarFeedResponse([canceled, allDay], request)).text());
+  assert.equal(field(removed, "UID"), uid);
+  assert.equal(field(removed, "STATUS"), "CANCELLED");
+  assert.equal(field(removed, "SEQUENCE"), "2");
+  assert.equal(field(removed, "DTSTART"), field(moved, "DTSTART"));
+  assert.equal(unchanged, firstDay);
 });

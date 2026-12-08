@@ -8,6 +8,8 @@ const ZONE_NAME = /^[A-Za-z][A-Za-z0-9_.+-]*(?:\/[A-Za-z0-9_.+-]+)*$/;
 const HOUR = 60 * 60 * 1000;
 const GOOGLE_DEADLINE_DURATION = 15 * 60 * 1000;
 const UTF8 = new TextEncoder();
+const CALENDAR_PRIVACY_HEADERS = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
+const TEAM_CALENDAR_PRODUCT_ID = "PRODID:-//BCOffense//Team Calendar//EN";
 
 function invalidEvent(message) {
   return new TeamStreamError(message, 400, "stream_invalid_event");
@@ -154,8 +156,13 @@ function calendarTimestamp(time) {
   return new Date(time).toISOString().replace(/[-:]|\.\d{3}/g, "");
 }
 
+function calendarDate(time, allDay) {
+  const timestamp = calendarTimestamp(time);
+  return allDay ? timestamp.slice(0, 8) : timestamp;
+}
+
 function calendarText(value) {
-  return value.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/[;,]/g, "\\$&");
+  return value.replace(/\\/g, "\\\\").replace(/\r\n?|\n/g, "\\n").replace(/[;,]/g, "\\$&");
 }
 
 function foldCalendarLine(line) {
@@ -173,55 +180,102 @@ function foldCalendarLine(line) {
   return folded;
 }
 
-export async function teamStreamCalendarResponse(post, request, provider) {
-  const { details, startsAt, endsAt } = post.event;
-  const { sequence, status, changedAt } = teamStreamEventLifecycle(post.event);
-  const canceled = status === "canceled";
+function calendarEventLink(post, request) {
   const link = new URL("/", request.url);
   link.searchParams.set("push", post.post_to_bulletin === 0 ? "dashboard" : `bulletin:${post.id}`);
+  return link.href;
+}
+
+async function calendarEventLines(post, link) {
+  const { details, startsAt, endsAt } = post.event;
+  const { sequence, status, changedAt } = teamStreamEventLifecycle(post.event);
   const allDay = !details.startTime;
-  const calendarDate = (time) => allDay ? calendarTimestamp(time).slice(0, 8) : calendarTimestamp(time);
-  const headers = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
-
-  if (provider === "google") {
-    if (canceled) throw new TeamStreamError("This event has been canceled.", 410, "stream_event_canceled");
-    const url = new URL("https://calendar.google.com/calendar/render");
-    url.searchParams.set("action", "TEMPLATE");
-    url.searchParams.set("text", details.title);
-    // Google Calendar requires a start and end even for a deadline with no duration.
-    url.searchParams.set("dates", `${calendarDate(startsAt)}/${calendarDate(endsAt ?? startsAt + GOOGLE_DEADLINE_DURATION)}`);
-    if (!allDay) {
-      url.searchParams.set("stz", details.timeZone);
-      url.searchParams.set("etz", details.timeZone);
-    }
-    url.searchParams.set("details", link.href);
-    if (details.location) url.searchParams.set("location", details.location);
-    return new Response(null, { status: 302, headers: { ...headers, Location: url.href } });
-  }
-  if (provider !== null) throw invalidEvent("Choose a supported calendar provider.");
-
-  const uid = await sha256Hex(JSON.stringify([post.team_id, post.id]));
   const dateType = allDay ? ";VALUE=DATE" : "";
-  const lines = [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    post.post_to_bulletin === 0 ? "PRODID:-//BCOffense//Team Calendar//EN" : "PRODID:-//BCOffense//Bulletin Board//EN",
+  const uid = await sha256Hex(JSON.stringify([post.team_id, post.id]));
+  return [
     "BEGIN:VEVENT",
     `UID:${uid}@bcoffense.com`,
     `DTSTAMP:${calendarTimestamp((changedAt ?? post.created_at) * 1000)}`,
     `SEQUENCE:${sequence}`,
-    `STATUS:${canceled ? "CANCELLED" : "CONFIRMED"}`,
+    `STATUS:${status === "canceled" ? "CANCELLED" : "CONFIRMED"}`,
     ...(changedAt === null ? [] : [`LAST-MODIFIED:${calendarTimestamp(changedAt * 1000)}`]),
-    `DTSTART${dateType}:${calendarDate(startsAt)}`,
-    ...(endsAt === null ? [] : [`DTEND${dateType}:${calendarDate(endsAt)}`]),
+    `DTSTART${dateType}:${calendarDate(startsAt, allDay)}`,
+    ...(endsAt === null ? [] : [`DTEND${dateType}:${calendarDate(endsAt, allDay)}`]),
     `SUMMARY:${calendarText(details.title)}`,
     ...(details.location ? [`LOCATION:${calendarText(details.location)}`] : []),
-    `DESCRIPTION:${calendarText(link.href)}`,
-    `URL:${link.href}`,
+    `DESCRIPTION:${calendarText(link)}`,
+    `URL:${link}`,
     "END:VEVENT",
-    "END:VCALENDAR",
   ];
-  return new Response(`${lines.map(foldCalendarLine).join("\r\n")}\r\n`, {
-    headers: { ...headers, "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": 'inline; filename="bcoffense-event.ics"' },
+}
+
+function calendarFileResponse(lines, filename, extraHeaders = {}) {
+  const body = lines === null ? null : `${lines.map(foldCalendarLine).join("\r\n")}\r\n`;
+  return new Response(body, {
+    headers: {
+      ...CALENDAR_PRIVACY_HEADERS,
+      "Content-Type": "text/calendar; charset=utf-8",
+      "Content-Disposition": `inline; filename="${filename}"`,
+      ...extraHeaders,
+    },
   });
+}
+
+export async function teamStreamCalendarResponse(post, request, provider) {
+  const link = calendarEventLink(post, request);
+  if (provider === "google") {
+    const { details, startsAt, endsAt } = post.event;
+    if (post.event.status === "canceled") throw new TeamStreamError("This event has been canceled.", 410, "stream_event_canceled");
+    const allDay = !details.startTime;
+    const url = new URL("https://calendar.google.com/calendar/render");
+    url.searchParams.set("action", "TEMPLATE");
+    url.searchParams.set("text", details.title);
+    // Google Calendar requires a start and end even for a deadline with no duration.
+    const end = endsAt ?? startsAt + GOOGLE_DEADLINE_DURATION;
+    url.searchParams.set("dates", `${calendarDate(startsAt, allDay)}/${calendarDate(end, allDay)}`);
+    if (!allDay) {
+      url.searchParams.set("stz", details.timeZone);
+      url.searchParams.set("etz", details.timeZone);
+    }
+    url.searchParams.set("details", link);
+    if (details.location) url.searchParams.set("location", details.location);
+    return new Response(null, { status: 302, headers: { ...CALENDAR_PRIVACY_HEADERS, Location: url.href } });
+  }
+  if (provider !== null) throw invalidEvent("Choose a supported calendar provider.");
+
+  return calendarFileResponse([
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    post.post_to_bulletin === 0 ? TEAM_CALENDAR_PRODUCT_ID : "PRODID:-//BCOffense//Bulletin Board//EN",
+    ...await calendarEventLines(post, link),
+    "END:VCALENDAR",
+  ], "bcoffense-event.ics");
+}
+
+export async function teamStreamCalendarFeedResponse(posts, request) {
+  const headers = { "X-Robots-Tag": "noindex, nofollow" };
+  const filename = "bcoffense-team-calendar.ics";
+  if (request.method === "HEAD") return calendarFileResponse(null, filename, headers);
+
+  const events = await Promise.all(posts.map((post) => calendarEventLines(post, calendarEventLink(post, request))));
+  // A calendar needs at least one component even when there are no events yet.
+  const components = events.length ? events.flat() : [
+    "BEGIN:VTIMEZONE",
+    "TZID:Etc/UTC",
+    "BEGIN:STANDARD",
+    "DTSTART:19700101T000000",
+    "TZOFFSETFROM:+0000",
+    "TZOFFSETTO:+0000",
+    "TZNAME:UTC",
+    "END:STANDARD",
+    "END:VTIMEZONE",
+  ];
+  return calendarFileResponse([
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    TEAM_CALENDAR_PRODUCT_ID,
+    "X-WR-CALNAME:BCOffense Team Calendar",
+    ...components,
+    "END:VCALENDAR",
+  ], filename, headers);
 }

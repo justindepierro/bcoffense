@@ -441,6 +441,18 @@ Apply `0074_team_stream_conversation_preferences.sql`, then deploy the
 notification Worker before deploying Pages. Both use the same current
 preference and post audience when deciding whether to deliver an alert.
 
+### Team calendar subscriptions
+
+Apply `0075_team_calendar_subscriptions.sql` before deploying Pages. Team
+publishers can enable or revoke the feed from **Home → Team calendar →
+Subscribe**. Signed-in team members can copy the link for their calendar app.
+
+The link grants read access to the current season's published team-wide event
+times, titles, and locations. Calendar apps fetch it without a BCOffense
+session. Keep the link private and revoke it if it reaches the wrong audience.
+Revoking stops future fetches. A calendar app can still display its last synced
+copy until it refreshes or the subscriber removes the calendar.
+
 ## Daily media workflow after the containment release
 
 ### Diagrams

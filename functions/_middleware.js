@@ -6,6 +6,7 @@ import {
   withSecurityHeaders,
 } from "./_lib/auth.js";
 import { canManagedCoachWrite, hasCoachPermission, isManagedCoachSession } from "./_lib/staff-access.js";
+import { TEAM_CALENDAR_FEED_PATH, TEAM_CALENDAR_SUBSCRIPTION_PATH } from "./_lib/team-calendar-subscription.js";
 
 function isUnsafeMethod(method) {
   return !["GET", "HEAD", "OPTIONS"].includes(method);
@@ -30,7 +31,7 @@ function canManagedCoachUseWriteRoute(session, pathname) {
   // Bulletin Board combines publishing and feedback. Its handler enforces
   // the grant for the requested action after parsing the bounded body.
   if (pathname === "/api/team-stream") return true;
-  if (pathname === "/api/team-stream-reminders" || pathname === "/api/team-stream-attachment") {
+  if (["/api/team-stream-reminders", "/api/team-stream-attachment", TEAM_CALENDAR_SUBSCRIPTION_PATH].includes(pathname)) {
     return hasCoachPermission(session, "feature:publish_team");
   }
   if (["/api/notifications/broadcast", "/api/announcements"].includes(pathname)) return hasCoachPermission(session, "feature:publish_team");
@@ -65,6 +66,12 @@ export async function onRequest(context) {
   // Cloudflare Stream calls this webhook server-to-server with no session.
   // The handler rejects anything without a valid Webhook-Signature HMAC.
   if (url.pathname === "/videos/webhook" && method === "POST") {
+    return withSecurityHeaders(await context.next());
+  }
+
+  // Calendar clients use a revocable URL capability instead of an app session.
+  // The exact feed handler validates the key before reading any calendar data.
+  if (url.pathname === TEAM_CALENDAR_FEED_PATH && (method === "GET" || method === "HEAD")) {
     return withSecurityHeaders(await context.next());
   }
 
