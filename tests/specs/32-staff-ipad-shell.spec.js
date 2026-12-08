@@ -122,7 +122,7 @@ test.describe("staff iPad shell", () => {
       const moreTrigger = page.locator("#ipadRail .ipad-rail-more-btn");
       await expect(moreTrigger).toHaveClass(/is-active/);
       await expect(moreTrigger).toHaveAttribute("data-active-destination", "signals");
-      await expect(moreTrigger).toHaveAttribute("aria-label", /current: 📡 Signals/);
+      await expect(moreTrigger).toHaveAccessibleName("More destinations, current: Signals");
 
       await moreTrigger.click();
       const railMore = page.locator("#ipadRailMore");
@@ -130,6 +130,7 @@ test.describe("staff iPad shell", () => {
       const activeMoreRoute = railMore.locator('[data-rail-more-tab="signals"]');
       await expect(activeMoreRoute).toHaveClass(/is-active/);
       await expect(activeMoreRoute).toHaveAttribute("aria-current", "page");
+      await expect(activeMoreRoute.locator("use")).toHaveAttribute("href", /#radio$/);
 
       await page.locator('[data-rail-more-tab="wristband"]').click();
       await expect(moreTrigger).toHaveClass(/is-active/);
