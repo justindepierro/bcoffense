@@ -181,6 +181,44 @@ async function assertAppChromeTopLayer(page) {
 }
 
 test.describe("Header and toolbar contract", () => {
+  test("Playbook row actions are visible and keyboard-operable before hover", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires a local desktop table.");
+    await login(page, { role: "admin", username: "admin" });
+    await dismissFirstUse(page);
+    await goToTab(page, "playbook");
+
+    const row = page.locator("#playbookTable tbody tr").filter({ hasText: "Buck Sweep" }).first();
+    const present = row.getByRole("button", { name: /^Present .*Buck Sweep/ });
+    const edit = row.getByRole("button", { name: "Edit Buck Sweep" });
+    const add = row.getByRole("button", { name: /^Add .*Buck Sweep to week/ });
+    for (const button of [present, edit, add]) {
+      await expect(button).toBeVisible();
+      await expect(button).toHaveCSS("opacity", "1");
+      await expect(button).toBeEnabled();
+    }
+
+    await present.press("Enter");
+    await expect(page.locator("#playPresentationOverlay")).toBeVisible();
+    await page.locator("#playPresentationClose").click();
+    await edit.press("Enter");
+    await expect(page.locator("#playEditorOverlay")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await add.press("Enter");
+    const addDialog = page.getByRole("dialog", { name: "Add to Week" });
+    await expect(addDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(addDialog).toBeHidden();
+    await expect(add).toBeFocused();
+
+    await row.locator(".play-cell strong").dblclick();
+    await expect(page.locator("#playEditorOverlay")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await row.locator(".col-formation").hover();
+    // The former metadata overlay waited 200 ms before covering the rows.
+    await page.waitForTimeout(250);
+    await expect(page.locator("#playPreviewTooltip")).toHaveCount(0);
+  });
+
   test("app chrome remains above panel drawers", async ({ page }) => {
     await login(page, { role: "coach", username: "coach" });
     await dismissFirstUse(page);
@@ -446,12 +484,14 @@ test.describe("Player mobile playbook command surface", () => {
     await expect(summary).toBeVisible();
     // Authoring controls stay hidden; only the compact search/filter top row remains.
     await expect(page.locator("#playbook .pb-controls > :not(.pb-top-row):visible")).toHaveCount(0);
-    await expect(summary.getByRole("button", { name: /^Filters$/i })).toBeVisible();
+    await expect(page.locator("#pbFilterToggleBtn")).toBeVisible();
+    await expect(summary.getByRole("button", { name: /^Filters$/i })).toHaveCount(0);
     await expect(summary.getByRole("button", { name: /Present Showing/i })).toBeVisible();
 
     const layout = await page.evaluate(() => {
       const summaryEl = document.getElementById("playerPlaybookSummary");
-      const actions = Array.from(document.querySelectorAll(".pb-player-summary__actions .btn"));
+      const actions = [...document.querySelectorAll(".pb-player-summary__actions .btn")]
+        .filter((button) => button.getClientRects().length);
       const filters = document.querySelector(".pb-player-summary__filters");
       const stats = document.querySelector(".pb-player-summary__stats");
       return {

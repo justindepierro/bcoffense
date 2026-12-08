@@ -5533,7 +5533,6 @@ body[data-auth-role="player"] #script .script-tools-drawer {
 }
 
 body[data-auth-role="player"] #script.script-player-practice-landing .player-script-card {
-  border-radius: 14px;
   box-shadow: none;
 }
 

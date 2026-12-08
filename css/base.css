@@ -183,17 +183,15 @@
   --space-lg: 24px;
   --space-xl: 32px;
 
-  /* Border Radius */
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --radius-xl: 12px;
+  /* Shared corners for controls, cards, panels, and dialogs. */
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
   --radius-pill: 999px;
   --radius-round: 50%;
 
-  /* Coach Grid — opt-in desktop workbench tokens. These do not replace the
-     app's legacy radii globally; migrated coach surfaces reference them so the
-     system can be tuned from one place. */
+  /* Coach Grid — compact workbench geometry. */
   --coach-grid-radius: 1px;
   --coach-grid-toolbar-radius: 0;
   --coach-grid-control-height: 30px;

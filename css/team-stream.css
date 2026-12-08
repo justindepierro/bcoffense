@@ -95,7 +95,7 @@ body:has(#teamStreamCreate:not([hidden])) .workspace-sync-dock {
   min-height: 44px;
   padding-inline: 10px;
   border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: var(--color-surface);
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
@@ -638,7 +638,7 @@ body:has(#teamStreamCreate:not([hidden])) .workspace-sync-dock {
   inline-size: 44px;
   padding: 0;
   border-color: transparent;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-secondary);
   font-size: 1.35rem;

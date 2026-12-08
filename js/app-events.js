@@ -430,6 +430,7 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
   if (!el) return;
   const action = el.dataset.action;
+  if (action === "selectPlaybookRow" && e.target.closest("[data-img-sig]")) return;
   traceAppAction("click received", el, {
     nativeEvent: e.type,
     isTrusted: e.isTrusted,
@@ -461,8 +462,11 @@ document.addEventListener("click", (e) => {
     if (wrap.hasAttribute("data-anchored")) {
       if (willOpen && typeof positionAnchoredMenu === "function") {
         positionAnchoredMenu(wrap);
-        if (wrap.hasAttribute("data-menu-initial-focus")) {
-          wrap._anchoredMenu?.querySelector('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true });
+        const menu = wrap._anchoredMenu;
+        if (menu?.hasAttribute("data-keep-open")) {
+          menu.querySelector('input[type="checkbox"]:not([disabled])')?.focus({ preventScroll: true });
+        } else if (wrap.hasAttribute("data-menu-initial-focus")) {
+          menu?.querySelector('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true });
         }
       } else if (!willOpen && typeof closeAnchoredMenu === "function") closeAnchoredMenu(wrap);
     }
@@ -834,7 +838,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const pbBody = document.querySelector("#playbookTable tbody");
   if (pbBody) {
+    const isPlaybookRowBody = (target) => {
+      const action = target.closest("[data-action], [data-img-sig]")?.dataset.action;
+      return action === "selectPlaybookRow" || action === "copyPlayName";
+    };
     pbBody.addEventListener("click", (e) => {
+      if (e.target.closest("[data-img-sig]")) return;
       const presentBtn = e.target.closest(
         "[data-action='openPlaybookPresentation']",
       );
@@ -882,6 +891,7 @@ document.addEventListener("DOMContentLoaded", () => {
       e.stopPropagation();
     });
     pbBody.addEventListener("dblclick", (e) => {
+      if (!isPlaybookRowBody(e.target)) return;
       const row = e.target.closest("tr[data-idx]");
       if (!row) return;
       const rowIdx = parseInt(row.dataset.idx, 10);
@@ -897,13 +907,20 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     // Mobile: touchend double-tap detection (dblclick rarely fires on touch)
     let _pbLastTap = 0;
+    let _pbLastTapRow = null;
     pbBody.addEventListener("touchend", (e) => {
+      const row = e.target.closest("tr[data-idx]");
+      if (!row || !isPlaybookRowBody(e.target)) {
+        _pbLastTapRow = null;
+        return;
+      }
       const now = Date.now();
       const gap = now - _pbLastTap;
+      const sameRow = row === _pbLastTapRow;
       _pbLastTap = now;
-      if (gap > 50 && gap < 350) {
-        const row = e.target.closest("tr[data-idx]");
-        if (!row) return;
+      _pbLastTapRow = row;
+      if (sameRow && gap > 50 && gap < 350) {
+        _pbLastTapRow = null;
         const rowIdx = parseInt(row.dataset.idx, 10);
         if (typeof isAdminUser === "function" && !isAdminUser()) {
           openPlaybookPresentation(rowIdx);
@@ -923,48 +940,23 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!document.body?.classList.contains("is-mobile-screen")) return;
         const card = e.target.closest?.("#pbCards .pb-card[data-idx]");
         if (!card) return;
+        const nested = e.target.closest("[data-action], [data-img-sig]");
+        if (nested && nested !== card) {
+          _pbCardLastEl = null;
+          return;
+        }
         const now = Date.now();
         const gap = now - _pbCardLastTap;
         const sameCard = card === _pbCardLastEl;
         _pbCardLastTap = now;
         _pbCardLastEl = card;
         if (!sameCard || gap <= 50 || gap >= 350) return;
-        const nested = e.target.closest("[data-action]");
-        if (nested && nested !== card) return;
         _pbCardLastTap = 0;
         _pbCardLastEl = null;
         openPlaybookPresentation(parseInt(card.dataset.idx, 10));
         e.preventDefault();
       },
       { passive: false },
-    );
-    const isPlaybookHoverPreviewAllowed = () =>
-      !document.body?.classList.contains("shell-tablet") &&
-      !document.body?.classList.contains("is-mobile-screen") &&
-      (!window.matchMedia || window.matchMedia("(hover: hover) and (pointer: fine)").matches);
-    pbBody.addEventListener(
-      "mouseenter",
-      (e) => {
-        if (!isPlaybookHoverPreviewAllowed()) return;
-        const row = e.target.closest("tr[data-preview]");
-        if (row) showPlayPreview(e, parseInt(row.dataset.preview, 10));
-      },
-      true,
-    );
-    pbBody.addEventListener(
-      "mouseleave",
-      (e) => {
-        const row = e.target.closest("tr[data-preview]");
-        if (row) hidePlayPreview();
-      },
-      true,
-    );
-    pbBody.addEventListener(
-      "touchstart",
-      () => {
-        if (typeof hidePlayPreview === "function") hidePlayPreview();
-      },
-      { passive: true },
     );
     pbBody.addEventListener("contextmenu", (e) => {
       const row = e.target.closest("tr[data-idx]");

@@ -82,6 +82,13 @@ table.sortable th {
   padding: 5px 10px;
 }
 
+#playbookTable td.col-notes {
+  min-width: 12rem;
+  max-width: 22rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 #playbookTable .pb-loading-row td {
   padding: var(--space-sm);
 }
@@ -205,43 +212,47 @@ table.sortable th {
   display: none;
 }
 
-/* ── Row action buttons: invisible until row hover on desktop ── */
-#playbookTable .pb-present-btn,
-#playbookTable .pb-edit-btn,
-#playbookTable .pb-player-visibility-btn,
-#playbookTable .pb-readiness-btn {
-  opacity: 0;
-  visibility: hidden;
-  min-width: 24px;
-  min-height: 22px;
-  padding: 0;
-  font-size: var(--font-size-xs);
-  transition: opacity var(--transition-fast);
+/* Keep row actions available for pointer, touch, and keyboard users. */
+.pb-row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-inline-start: var(--space-xs);
+  vertical-align: middle;
 }
+
+#playbookTable .pb-row-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-border-med);
+  border-radius: var(--coach-grid-radius);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+#playbookTable .pb-row-actions > button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
 @media (hover: hover) {
-  #playbookTable tbody tr:hover .pb-present-btn,
-  #playbookTable tbody tr:hover .pb-edit-btn,
-  #playbookTable tbody tr:hover .pb-player-visibility-btn,
-  #playbookTable tbody tr:hover .pb-readiness-btn {
-    opacity: 1;
-    visibility: visible;
+  #playbookTable .pb-row-actions > button:hover {
+    border-color: var(--color-primary);
+    background: var(--color-primary-light);
   }
 }
 
-#playbookTable .pb-edit-btn,
-#playbookTable .pb-player-visibility-btn,
-#playbookTable .pb-readiness-btn {
-  margin-left: 4px;
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-light);
-  color: var(--color-text-muted);
-  cursor: pointer;
-}
-
-#playbookTable .pb-player-visibility-btn.is-hidden {
-  opacity: 1;
-  visibility: visible;
+#playbookTable .pb-row-actions > .pb-player-visibility-btn.is-hidden {
   border-color: color-mix(
     in srgb,
     var(--color-warning) 42%,
@@ -251,65 +262,10 @@ table.sortable th {
   color: color-mix(in srgb, var(--color-warning-hover) 68%, var(--color-dark));
 }
 
-#playbookTable .pb-share-btn {
-  margin-inline-start: var(--space-xs);
-  vertical-align: middle;
-}
-
-/* Add-to-week button (#109) */
-#playbookTable .pb-add-week-btn {
-  opacity: 0;
-  visibility: hidden;
-  min-width: 22px;
-  min-height: 22px;
-  padding: 0;
-  font-size: var(--font-size-xs);
-  font-weight: 700;
-  background: none;
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  color: var(--color-text-muted);
-  transition:
-    opacity var(--transition-fast),
-    color var(--transition-fast);
-}
-
-@media (hover: hover) {
-  #playbookTable tbody tr:hover .pb-add-week-btn {
-    opacity: 1;
-    visibility: visible;
-  }
-  #playbookTable .pb-add-week-btn:hover {
-    color: var(--color-primary);
-    border-color: var(--color-primary);
-  }
-}
-
-/* Ask Coach button on playbook rows */
-#playbookTable .pb-ask-coach-btn {
-  opacity: 0;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0;
-  font-size: var(--font-size-xs);
-  background: none;
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  color: var(--color-text-muted);
-  transition:
-    opacity var(--transition-fast),
-    color var(--transition-fast);
-}
-@media (hover: hover) {
-  #playbookTable tbody tr:hover .pb-ask-coach-btn {
-    opacity: 1;
-  }
-  #playbookTable .pb-ask-coach-btn:hover {
-    color: var(--color-warning);
-    border-color: var(--color-warning);
-  }
+#playbookTable .pb-row-actions > .pb-readiness-btn {
+  padding-inline: 6px;
+  color: var(--color-primary);
+  font-weight: 800;
 }
 
 /* Script Ask Coach button */
@@ -342,6 +298,7 @@ table.sortable th {
 .pb-wf-chip {
   display: inline-flex;
   align-items: center;
+  gap: 3px;
   padding: 1px 5px;
   border-radius: var(--radius-pill);
   font-size: 9px;
@@ -396,6 +353,14 @@ table.sortable th {
   vertical-align: baseline;
 }
 
+.pb-jv-badge {
+  padding: 2px 4px;
+  border-radius: var(--coach-grid-radius);
+  background: var(--color-warning-light);
+  color: var(--color-text);
+  font-weight: 800;
+}
+
 .pb-player-hidden-badge {
   display: inline-flex;
   align-items: center;
@@ -431,7 +396,7 @@ table.sortable th {
   margin-right: 4px;
   border: 1px solid
     color-mix(in srgb, var(--color-info) 34%, var(--color-border-light));
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: var(--color-info-light);
   color: var(--color-info);
   font-size: var(--font-size-xs);
@@ -451,9 +416,10 @@ table.sortable th {
   min-width: 22px;
   min-height: 22px;
   margin-right: 4px;
+  padding: 0;
   border: 1px solid
     color-mix(in srgb, var(--color-warning) 34%, var(--color-border-light));
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: var(--color-warning-light);
   color: color-mix(in srgb, var(--color-warning-hover) 68%, var(--color-dark));
   font-size: var(--font-size-xs);
@@ -474,9 +440,10 @@ table.sortable th {
   min-width: 22px;
   min-height: 22px;
   margin-right: 4px;
+  padding: 0;
   border: 1px solid
     color-mix(in srgb, var(--color-info) 34%, var(--color-border-light));
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: var(--color-info-light);
   color: color-mix(in srgb, var(--color-info-hover) 68%, var(--color-dark));
   font-size: var(--font-size-xs);
@@ -515,22 +482,10 @@ table.sortable th {
   color: var(--color-danger-hover);
 }
 
-body.shell-tablet #playbookTable .pb-present-btn,
-body.shell-tablet #playbookTable .pb-edit-btn,
-body.shell-tablet #playbookTable .pb-add-week-btn,
-body.shell-tablet #playbookTable .pb-player-visibility-btn,
-body.shell-tablet #playbookTable .pb-ask-coach-btn,
-body.is-mobile-screen #playbookTable .pb-present-btn,
-body.is-mobile-screen #playbookTable .pb-edit-btn,
-body.is-mobile-screen #playbookTable .pb-add-week-btn,
-body.is-mobile-screen #playbookTable .pb-player-visibility-btn,
-body.is-mobile-screen #playbookTable .pb-ask-coach-btn {
-  opacity: 1;
-  visibility: visible;
+body.shell-tablet #playbookTable .pb-row-actions > button,
+body.is-mobile-screen #playbookTable .pb-row-actions > button {
   min-width: 44px;
   min-height: 44px;
-  margin-left: 4px;
-  touch-action: manipulation;
 }
 
 body.shell-tablet .pb-img-badge,
@@ -584,13 +539,6 @@ body.is-mobile-screen .pb-signal-badge {
   cursor: pointer;
 }
 
-#playbookTable .pb-readiness-btn {
-  margin-left: 4px;
-  padding-inline: 6px;
-  border-color: color-mix(in srgb, var(--color-primary) 34%, var(--color-border-light));
-  color: var(--color-primary);
-  font-weight: 800;
-}
 @media (hover: hover) {
   .play-cell .play-readiness-badge--playbook-table[data-action]:hover {
     filter: brightness(1.08);
@@ -808,9 +756,9 @@ body.is-mobile-screen .pb-signal-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  opacity: 0.35;
+  color: var(--color-text-muted);
   transition:
-    opacity var(--transition-fast),
+    color var(--transition-fast),
     border-color var(--transition-fast),
     background var(--transition-fast),
     box-shadow var(--transition-fast);
@@ -822,15 +770,15 @@ body.is-mobile-screen .pb-signal-badge {
   outline-offset: 1px;
 }
 .gp-toggle-btn:hover {
-  opacity: 0.7;
   border-color: var(--color-accent);
   background: var(--color-warning-alpha-06);
+  color: var(--color-text);
 }
 .gp-toggle-btn.gp-active {
-  opacity: 1;
   border-color: var(--color-accent);
   background: var(--color-warning-alpha-12);
   box-shadow: 0 0 0 1px var(--color-warning-alpha-20);
+  color: var(--color-text);
 }
 .gp-card-btn {
   float: right;
@@ -2409,7 +2357,7 @@ body.shell-phone .pb-utility-group {
   display: none;
 }
 
-/* Phone: compact top row — Filters + Actions pills on one line, search below.
+/* Phone: compact top row with Filters, Actions, and search.
    Present / Add Play / Help live in the #pbActionSheet, so hide the duplicated
    top-row copies (they otherwise stack full-width and balloon the container). */
 body.shell-phone .pb-top-row {
@@ -2430,7 +2378,6 @@ body.shell-phone .pb-action-sheet-toggle {
   flex: 0 0 auto;
   min-height: 44px;
   padding-block: 10px;
-  border-radius: var(--radius-pill);
 }
 body.shell-phone .pb-search-wrap {
   flex: 1 1 100%;
@@ -2467,7 +2414,6 @@ body.shell-phone .pb-search-wrap {
     flex: 0 0 auto;
     min-height: 44px;
     padding: 6px 10px;
-    border-radius: var(--radius-pill);
     white-space: nowrap;
   }
 
@@ -2706,7 +2652,7 @@ body.shell-phone .pb-action-sheet {
   width: 100%;
   padding: 7px 12px 7px 32px;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   font-size: var(--font-size-sm);
   font-family: inherit;
   transition:
@@ -3403,8 +3349,32 @@ body.shell-tablet .pb-drawer-close {
 .column-menu {
   /* anchored-menu.js handles position: fixed + top/left;
      base .tool-menu styles provide display:none, background, border, shadow */
-  padding: 10px;
-  min-width: 150px;
+  width: 300px;
+  min-width: 0;
+  padding: var(--space-sm);
+  border-radius: var(--coach-grid-toolbar-radius);
+}
+
+.column-menu fieldset {
+  min-width: 0;
+  margin: 0 0 var(--space-xs);
+  padding: 0 0 var(--space-xs);
+  border: 0;
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.column-menu legend {
+  margin-bottom: var(--space-xs);
+  padding: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+}
+
+.pb-column-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-sm);
 }
 
 /* .column-menu.show kept for backward compat with any legacy callers */
@@ -3415,14 +3385,23 @@ body.shell-tablet .pb-drawer-close {
 .column-menu label {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 0;
+  gap: var(--space-xs);
+  min-height: 26px;
   cursor: pointer;
   font-size: var(--font-size-sm);
+  white-space: normal;
+}
+.column-menu input[type="checkbox"] {
+  flex-shrink: 0;
 }
 .pb-col-reset-btn {
   margin-top: var(--space-xs);
   width: 100%;
+}
+@media (pointer: coarse) {
+  .column-menu label {
+    min-height: 44px;
+  }
 }
 @media (hover: hover) {
   .column-menu label:hover {
@@ -4103,7 +4082,8 @@ body.shell-tablet #playbook #playbookContainer {
   overflow-x: visible;
 }
 
-body.shell-tablet #playbook #playbookContainer table {
+body.shell-tablet #playbook #playbookContainer table,
+body.shell-tablet #playbook .column-toggle {
   display: none;
 }
 
@@ -8333,10 +8313,7 @@ body.shell-tablet #playbook .pb-card-actions {
   }
 
   body:not(.is-mobile-screen):not([data-auth-role="player"]) #playbookTable .play-type-chip,
-  body:not(.is-mobile-screen):not([data-auth-role="player"]) #playbookTable .pb-edit-btn,
-  body:not(.is-mobile-screen):not([data-auth-role="player"]) #playbookTable .pb-player-visibility-btn,
-  body:not(.is-mobile-screen):not([data-auth-role="player"]) #playbookTable .pb-add-week-btn,
-  body:not(.is-mobile-screen):not([data-auth-role="player"]) #playbookTable .pb-present-btn {
+  body:not(.is-mobile-screen):not([data-auth-role="player"]) #playbookTable .pb-row-actions > button {
     border-radius: var(--coach-grid-radius);
     box-shadow: var(--coach-grid-shadow);
   }
@@ -8391,7 +8368,6 @@ body.shell-tablet #playbook .pb-card-actions {
     flex: 0 0 auto;
     min-height: 44px;
     padding: 6px 10px;
-    border-radius: var(--radius-pill);
     white-space: nowrap;
   }
 

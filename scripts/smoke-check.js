@@ -2540,15 +2540,13 @@ function checkPlayerPortalContracts() {
     fail("mobile screen recognition does not account for touch viewports");
   }
   if (
-    !/const isPlaybookHoverPreviewAllowed = \(\) =>[\s\S]*shell-tablet[\s\S]*is-mobile-screen[\s\S]*\(hover: hover\) and \(pointer: fine\)/.test(appEvents) ||
-    !/pbBody\.addEventListener\([\s\S]*"touchstart"[\s\S]*hidePlayPreview/.test(appEvents) ||
     !/function _isTouchPreviewDevice\(\)/.test(playImages) ||
     !/\(hover: none\), \(pointer: coarse\)/.test(playImages) ||
     !/function _openDiagramForTouch\(el\)/.test(playImages) ||
     !/window\.openPlaybookPresentation\(idx\)/.test(playImages) ||
     !/class="pb-edit-btn" data-action="openPlayEditor"/.test(playbookRender) ||
     !/pb-card-actions--staff/.test(playbookRender) ||
-    !/body\.shell-tablet #playbookTable \.pb-present-btn,[\s\S]*body\.shell-tablet #playbookTable \.pb-edit-btn,[\s\S]*min-width:\s*44px/.test(playbookCss) ||
+    !/body\.shell-tablet #playbookTable \.pb-row-actions > button,[\s\S]*min-width:\s*44px/.test(playbookCss) ||
     !/body\.shell-tablet \.pb-img-badge,[\s\S]*body\.shell-tablet \.pb-clip-badge,[\s\S]*body\.shell-tablet \.pb-signal-badge[\s\S]*min-width:\s*44px/.test(playbookCss) ||
     !/body\.shell-tablet #playbook #playbookContainer table[\s\S]*display:\s*none/.test(playbookCss) ||
     !/body\.shell-tablet #playbook \.pb-cards[\s\S]*display:\s*grid/.test(playbookCss) ||
@@ -4239,7 +4237,7 @@ function checkGracefulLoadingStates() {
     !/function renderPlaybookLoadingState\(/.test(playbookRender) ||
     !/pb-loading-row/.test(playbookRender) ||
     !/pb-card--loading/.test(playbookRender) ||
-    !/colspan="11"/.test(playbookRender)
+    !/colspan="\$\{getPlaybookVisibleColumnCount\(\)\}"/.test(playbookRender)
   ) {
     fail("playbook loading state renderer is missing or does not span all columns");
   }
@@ -4954,7 +4952,7 @@ function checkPlayerDiagramReadinessContracts() {
     !/ensureDisplayReadinessForPlay\(play\)/.test(playbookRender) ||
     !/function _playerPlaybookDiagramStatusCopy\(status\)[\s\S]*?status === "unavailable"[\s\S]*?Diagram unavailable/.test(playbookRender) ||
     !/`unpublished` is the authoritative no-player-diagram result[\s\S]*?No diagram yet[\s\S]*?stateClass: "empty"/.test(playbookRender) ||
-    !/pb-card-media__empty-icon">🏈/.test(playbookRender) ||
+    !/pb-card-media__empty-icon">\$\{communicationIcon\("ball-american-football"\)\}/.test(playbookRender) ||
     !/data-pb-diagram-type="\$\{escapeAttr\(typeMeta\.key\)\}"/.test(playbookRender) ||
     !/if \(copy\.stateClass === "empty"\) media\.classList\.add\("pb-card-media--empty"\)/.test(playbookRender) ||
     !/else if \(copy\.stateClass === "unavailable"\) media\.classList\.add\("pb-card-media--unavailable"\)/.test(playbookRender) ||

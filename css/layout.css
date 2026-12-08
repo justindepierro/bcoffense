@@ -497,7 +497,7 @@ body[data-auth-role="player"] .workspace-sync-dock {
   min-height: 44px;
   padding: 7px 14px;
   border: 1px solid var(--color-white-alpha-20);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: var(--color-white-alpha-10);
   color: var(--color-white-alpha-85);
   font-size: var(--font-size-sm);
@@ -620,6 +620,9 @@ body[data-auth-role="player"] .workspace-sync-dock {
     background var(--transition-fast);
   white-space: nowrap;
   position: relative;
+}
+.tab > .communication-icon {
+  margin-inline-end: var(--space-xs);
 }
 .tab::after {
   content: "";
@@ -756,7 +759,7 @@ body[data-auth-role="player"] .tab::after {
 body[data-auth-role="player"] .tab {
   padding: 10px 18px;
   border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
   background: var(--color-surface);
   font-weight: 800;

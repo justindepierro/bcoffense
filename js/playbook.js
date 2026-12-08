@@ -21,6 +21,14 @@ let currentPage = 0;
 
 // Storage key for persisting filter/sort state is STORAGE_KEYS.PLAYBOOK_STATE
 
+function getPlaybookKeyPlayerSummary(play) {
+  return [1, 2, 3].map((slot) => {
+    const position = play[`keyPlayer${slot}`];
+    const name = play[`keyPlayerName${slot}`];
+    return [position, name].filter(Boolean).join(" · ");
+  }).filter(Boolean).join(", ");
+}
+
 /**
  * Get sort value for a play by column key
  */
@@ -35,6 +43,7 @@ function _sortVal(play, col) {
   if (col === "tags") {
     return [play.formTag1, play.formTag2].filter(Boolean).join(", ") || "";
   }
+  if (col === "keyPlayers") return getPlaybookKeyPlayerSummary(play);
   return play[col] || "";
 }
 

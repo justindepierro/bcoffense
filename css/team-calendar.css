@@ -84,7 +84,7 @@ section.team-calendar .btn,
 .team-calendar-month-nav > .btn {
   padding-inline: 0;
   border-color: transparent;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: var(--color-surface-muted);
   color: var(--color-text);
   font-size: var(--font-size-xl);

@@ -573,49 +573,6 @@ body.shell-phone #installCategoryTitle {
   color: var(--color-border-input);
 }
 
-/* Installation tooltip in playbook hover preview */
-.install-tooltip-section {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--color-border-light);
-}
-.install-tooltip-title {
-  font-weight: 700;
-  font-size: var(--font-size-sm);
-  margin-bottom: 6px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.install-tooltip-details {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.install-tooltip-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--font-size-xs);
-}
-.install-tooltip-done {
-  color: var(--color-success);
-}
-.install-tooltip-missing {
-  color: var(--color-danger);
-}
-.install-tooltip-cat {
-  font-weight: 600;
-  min-width: 90px;
-}
-.install-tooltip-val {
-  color: var(--color-text);
-}
-.install-tooltip-missing .install-tooltip-val {
-  color: var(--color-danger);
-  font-style: italic;
-}
-
 /* Responsive */
 @media (max-width: 768px) {
   .install-readiness {

@@ -21,10 +21,10 @@ const PAGE_ACTIONS_CONFIG = {
   playbook: {
     title: "Playbook",
     verbs: [
-      { icon: "🔎", label: "Filter", run: () => _paCall("openPlayerPlaybookFilters") },
-      { icon: "▶", label: "Present", run: () => _paCall("openSelectedPlaybookPresentation") },
-      { icon: "✕", label: "Clear", run: () => _paCall("clearAllFilters") },
-      { icon: "↑", label: "Top", run: () => _paCall("scrollToTop") },
+      { icon: "filter", label: "Filter", run: () => _paCall("openPlayerPlaybookFilters") },
+      { icon: "player-play", label: "Present", run: () => _paCall("openSelectedPlaybookPresentation") },
+      { icon: "x", label: "Clear", run: () => _paCall("clearAllFilters") },
+      { icon: "arrow-up", label: "Top", run: () => _paCall("scrollToTop") },
     ],
     extras: [],
   },
@@ -32,28 +32,28 @@ const PAGE_ACTIONS_CONFIG = {
   script: {
     title: "Practice Script",
     verbs: [
-      { icon: "📂", label: "Load", keepOpen: true, run: openScriptLoadView },
-      { icon: "#️⃣", label: "Wristband Numbers", sublabel: "Show numbers on this script", run: () => _paCall("openScriptWristbandNumbersModal") },
-      { icon: "🖨️", label: "Print", run: () => _paCall("generatePDF") },
-      { icon: "⚙️", label: "Display", sublabel: _paScriptDisplayStatus, run: () => _paCall("toggleScriptDisplayPanel") },
+      { icon: "folder-open", label: "Load", keepOpen: true, run: openScriptLoadView },
+      { icon: "hash", label: "Wristband Numbers", sublabel: "Show numbers on this script", run: () => _paCall("openScriptWristbandNumbersModal") },
+      { icon: "printer", label: "Print", run: () => _paCall("generatePDF") },
+      { icon: "settings", label: "Display", sublabel: _paScriptDisplayStatus, run: () => _paCall("toggleScriptDisplayPanel") },
     ],
     extras: [
       // Advanced Script actions have one owner: the Script Tools drawer.
       // Keeping duplicate tiles here made the Actions sheet visually noisy
       // and left two different routes to the same management controls.
-      { icon: "🛠️", label: "Workspace Tools", sublabel: "Organize, packet, send & more", postCloseDelayMs: 200, run: () => _paCall("openScriptToolsDrawer") },
+      { icon: "tools", label: "Workspace Tools", sublabel: "Organize, packet, send & more", postCloseDelayMs: 200, run: () => _paCall("openScriptToolsDrawer") },
     ],
   },
 
   callsheet: {
     title: "Call Sheet",
     verbs: [
-      { icon: "📂", label: "Templates & saves", run: () => _paCall("openLoadCallSheetModal") },
-      { icon: "💾", label: "Save", sublabel: "Updates current sheet", run: () => _paCall("saveCurrentCallSheet") },
-      { icon: "🖨️", label: "Print", run: () => _paCall("printCallSheet") },
-      { icon: "🗂️", label: "Index Cards", sublabel: "4×6 front / back", run: () => _paCall("switchCallSheetPage", "index") },
-      { icon: "🗃️", label: "Index Card Library", sublabel: "Save or load card copies", run: () => _paCall("openCallSheetIndexCardLibrary") },
-      { icon: "⚙️", label: "Display", sublabel: _paCallsheetDisplayStatus, run: () => _paCall("openDisplayPanel") },
+      { icon: "folder-open", label: "Templates & saves", run: () => _paCall("openLoadCallSheetModal") },
+      { icon: "device-floppy", label: "Save", sublabel: "Updates current sheet", run: () => _paCall("saveCurrentCallSheet") },
+      { icon: "printer", label: "Print", run: () => _paCall("printCallSheet") },
+      { icon: "cards", label: "Index Cards", sublabel: "4×6 front / back", run: () => _paCall("switchCallSheetPage", "index") },
+      { icon: "archive", label: "Index Card Library", sublabel: "Save or load card copies", run: () => _paCall("openCallSheetIndexCardLibrary") },
+      { icon: "settings", label: "Display", sublabel: _paCallsheetDisplayStatus, run: () => _paCall("openDisplayPanel") },
     ],
     // The primary Templates & saves action owns browsing existing sheets. A
     // copy remains deliberately separate so a coach can preserve the current
@@ -62,20 +62,20 @@ const PAGE_ACTIONS_CONFIG = {
       {
         label: "Save safely",
         items: [
-          { icon: "＋", label: "Save As Copy", run: () => _paCall("openTemplatesModal", "save") },
-          { icon: "🛟", label: "Review recovery copies", sublabel: "Download unsaved work for review", run: () => _paCall("reviewBlockedEditorEvidence") },
+          { icon: "plus", label: "Save As Copy", run: () => _paCall("openTemplatesModal", "save") },
+          { icon: "archive", label: "Review recovery copies", sublabel: "Download unsaved work for review", run: () => _paCall("reviewBlockedEditorEvidence") },
         ],
       },
       {
         label: "Review & sideline",
         items: [
-          { icon: "📋", label: "Load Wristband", sublabel: "Link numbers or add plays", run: () => _paCall("openLoadWristbandModal") },
-          { icon: "🎯", label: "Scouting Intel", run: () => _paCall("toggleScoutingOverlay") },
-          { icon: "📋", label: "Sideline View", run: () => _paCall("toggleCsSidelineMode") },
-          { icon: "📊", label: "Stats", run: () => _paCall("toggleStatsPanel") },
-          { icon: "🔍", label: "Not On Sheet", run: () => _paCall("toggleNotOnSheet") },
+          { icon: "clipboard-list", label: "Load Wristband", sublabel: "Link numbers or add plays", run: () => _paCall("openLoadWristbandModal") },
+          { icon: "target", label: "Scouting Intel", run: () => _paCall("toggleScoutingOverlay") },
+          { icon: "clipboard-list", label: "Sideline View", run: () => _paCall("toggleCsSidelineMode") },
+          { icon: "chart-bar", label: "Stats", run: () => _paCall("toggleStatsPanel") },
+          { icon: "search", label: "Not On Sheet", run: () => _paCall("toggleNotOnSheet") },
           {
-            icon: "🛡️",
+            icon: "shield",
             label: "Check Constraints",
             handoffFocus: true,
             run: (options) => _paCall("runConstraintCheck", options),
@@ -85,19 +85,19 @@ const PAGE_ACTIONS_CONFIG = {
       {
         label: "Layout",
         items: [
-          { icon: "➕", label: "Add Category", run: () => _paCall("openAddCallSheetCategoryModal") },
-          { icon: "🧩", label: "Smart Layout", sublabel: "Balance Front or Back in three columns", run: () => _paCall("smartReorderCategories") },
-          { icon: "🗂️", label: "Reorder Categories", run: () => _paCall("openCallSheetLayoutModal") },
-          { icon: "↩️", label: "Reset Layout", run: () => _paCall("resetCategoryOrder") },
-          { icon: "▼", label: "Expand All", run: () => _paCall("expandAllCategories") },
-          { icon: "▶", label: "Collapse All", run: () => _paCall("collapseAllCategories") },
+          { icon: "plus", label: "Add Category", run: () => _paCall("openAddCallSheetCategoryModal") },
+          { icon: "puzzle", label: "Smart Layout", sublabel: "Balance Front or Back in three columns", run: () => _paCall("smartReorderCategories") },
+          { icon: "cards", label: "Reorder Categories", run: () => _paCall("openCallSheetLayoutModal") },
+          { icon: "arrow-back-up", label: "Reset Layout", run: () => _paCall("resetCategoryOrder") },
+          { icon: "chevron-down", label: "Expand All", run: () => _paCall("expandAllCategories") },
+          { icon: "chevron-right", label: "Collapse All", run: () => _paCall("collapseAllCategories") },
         ],
       },
       {
         label: "Export & reset",
         items: [
-          { icon: "📄", label: "Export CSV", run: () => _paCall("exportCallSheetCSV") },
-          { icon: "🗑️", label: "Clear Sheet", run: () => _paCall("clearCallSheet") },
+          { icon: "file", label: "Export CSV", run: () => _paCall("exportCallSheetCSV") },
+          { icon: "trash", label: "Clear Sheet", run: () => _paCall("clearCallSheet") },
         ],
       },
     ],
@@ -106,85 +106,85 @@ const PAGE_ACTIONS_CONFIG = {
   wristband: {
     title: "Wristband",
     verbs: [
-      { icon: "📂", label: "Load", run: () => _paCall("openSavedWristbandManager") },
-      { icon: "💾", label: "Save", run: () => _paCall("saveWristband") },
-      { icon: "🖨️", label: "Print", run: () => _paCall("printWristband") },
-      { icon: "🎨", label: "Appearance", sublabel: _paWristbandDisplayStatus, run: () => openWristbandAppearance() },
-      { icon: "⚙️", label: "Display Options", run: () => openWbDisplayPanel() },
-      { icon: "🔀", label: "Sort & Organize", run: () => openWbSortPanel() },
+      { icon: "folder-open", label: "Load", run: () => _paCall("openSavedWristbandManager") },
+      { icon: "device-floppy", label: "Save", run: () => _paCall("saveWristband") },
+      { icon: "printer", label: "Print", run: () => _paCall("printWristband") },
+      { icon: "palette", label: "Appearance", sublabel: _paWristbandDisplayStatus, run: () => openWristbandAppearance() },
+      { icon: "settings", label: "Display Options", run: () => openWbDisplayPanel() },
+      { icon: "arrows-sort", label: "Sort & Organize", run: () => openWbSortPanel() },
     ],
     extras: [
-      { icon: "⚡", label: "Auto-Fill", run: () => _paCall("autoFillWristband") },
-      { icon: "🧠", label: "Smart Fill", run: () => _paCall("smartFillBySituation") },
-      { icon: "☑️", label: "Select Cells", run: () => _paCall("toggleWbSelectionMode") },
-      { icon: "🔍", label: "Find/Replace", run: () => _paCall("openWbFindReplaceModal") },
-      { icon: "🔄", label: "Switch Format", sublabel: "Classic ↔ Player", run: () => _paCall("switchWristbandFormat") },
-      { icon: "🎯", label: "Create from Game Plan", run: () => _paCall("createWristbandCardFromGamePlan") },
-      { icon: "📋", label: "Create from Script", run: () => _paCall("createWristbandCardFromScript") },
-      { icon: "🔄", label: "Reconcile with Source", run: () => _paCall("reconcileWristbandWithSource") },
-      { icon: "📥", label: "Not Yet on Wristband", run: () => _paCall("showWristbandNotYetList") },
-      { icon: "📂", label: "Load Templates", run: () => _paCall("openWristbandTemplatesMenu") },
-      { icon: "💾", label: "Save Template", run: () => _paCall("saveWristbandTemplate") },
-      { icon: "💾", label: "Save As", run: () => _paCall("saveWristbandAs") },
-      { icon: "📄", label: "Send to Call Sheet", sublabel: "All cards or one card", run: () => _paCall("sendWristbandToCallSheet") },
-      { icon: "🎯", label: "Send to Game Plan", run: () => _paCall("sendWristbandToGamePlan") },
-      { icon: "🖼️", label: "Logo Card", run: () => _paCall("openWbLogoCardModal") },
-      { icon: "📊", label: "Export CSV", run: () => _paCall("exportWristbandCSV") },
-      { icon: "🗑️", label: "Clear", run: () => _paCall("clearWristband") },
-      { icon: "❓", label: "Help", run: () => _paCall("showWbShortcutHelp") },
+      { icon: "bolt", label: "Auto-Fill", run: () => _paCall("autoFillWristband") },
+      { icon: "brain", label: "Smart Fill", run: () => _paCall("smartFillBySituation") },
+      { icon: "checks", label: "Select Cells", run: () => _paCall("toggleWbSelectionMode") },
+      { icon: "search", label: "Find/Replace", run: () => _paCall("openWbFindReplaceModal") },
+      { icon: "refresh", label: "Switch Format", sublabel: "Classic ↔ Player", run: () => _paCall("switchWristbandFormat") },
+      { icon: "target", label: "Create from Game Plan", run: () => _paCall("createWristbandCardFromGamePlan") },
+      { icon: "clipboard-list", label: "Create from Script", run: () => _paCall("createWristbandCardFromScript") },
+      { icon: "refresh", label: "Reconcile with Source", run: () => _paCall("reconcileWristbandWithSource") },
+      { icon: "inbox", label: "Not Yet on Wristband", run: () => _paCall("showWristbandNotYetList") },
+      { icon: "folder-open", label: "Load Templates", run: () => _paCall("openWristbandTemplatesMenu") },
+      { icon: "device-floppy", label: "Save Template", run: () => _paCall("saveWristbandTemplate") },
+      { icon: "device-floppy", label: "Save As", run: () => _paCall("saveWristbandAs") },
+      { icon: "file", label: "Send to Call Sheet", sublabel: "All cards or one card", run: () => _paCall("sendWristbandToCallSheet") },
+      { icon: "target", label: "Send to Game Plan", run: () => _paCall("sendWristbandToGamePlan") },
+      { icon: "photo", label: "Logo Card", run: () => _paCall("openWbLogoCardModal") },
+      { icon: "chart-bar", label: "Export CSV", run: () => _paCall("exportWristbandCSV") },
+      { icon: "trash", label: "Clear", run: () => _paCall("clearWristband") },
+      { icon: "help-circle", label: "Help", run: () => _paCall("showWbShortcutHelp") },
     ],
   },
 
   gameplan: {
     title: "Game Plan",
     verbs: [
-      { icon: "📂", label: "Plans", sublabel: _paGamePlanPlansStatus, keepOpen: true, run: openGamePlanPlanCenter },
-      { icon: "💾", label: "Save", sublabel: _paGamePlanSaveStatus, run: () => _paCall("saveGamePlanSnapshot") },
-      { icon: "＋", label: "Save As", sublabel: "Copy current sheet", run: () => _paCall("saveGamePlanSnapshotAsNew") },
-      { icon: "🖨️", label: "Print", sublabel: "Board only", run: () => _paCall("openGamePlanPrintModal") },
-      { icon: "🗂️", label: "Index Cards", sublabel: "4×6 front / back", run: () => _paCall("openGamePlanIndexCards") },
+      { icon: "folder-open", label: "Plans", sublabel: _paGamePlanPlansStatus, keepOpen: true, run: openGamePlanPlanCenter },
+      { icon: "device-floppy", label: "Save", sublabel: _paGamePlanSaveStatus, run: () => _paCall("saveGamePlanSnapshot") },
+      { icon: "plus", label: "Save As", sublabel: "Copy current sheet", run: () => _paCall("saveGamePlanSnapshotAsNew") },
+      { icon: "printer", label: "Print", sublabel: "Board only", run: () => _paCall("openGamePlanPrintModal") },
+      { icon: "cards", label: "Index Cards", sublabel: "4×6 front / back", run: () => _paCall("openGamePlanIndexCards") },
     ],
     sections: [
       {
         label: "Build & organize",
         items: [
-          { icon: "📚", label: "Library", run: () => _paCall("openPlayLibrary") },
-          { icon: "📋", label: "Load Wristband", run: () => _paCall("loadGamePlanWristband") },
-          { icon: "➕", label: "Add Bucket", run: () => _paCall("openGamePlanAddBucket") },
-          { icon: "👁️", label: "Manage Buckets", run: () => _paCall("openGamePlanManageBoxes") },
-          { icon: "🔀", label: "Reorder Buckets", run: () => _paCall("openGamePlanReorderBoxes") },
-          { icon: "⚙️", label: "Density", run: () => _paCall("cycleGamePlanDensity") },
-          { icon: "▼", label: "Expand All", run: () => _paCall("expandAllGamePlanBoxes") },
-          { icon: "▶", label: "Collapse All", run: () => _paCall("collapseAllGamePlanBoxes") },
-          { icon: "🚫", label: "Unload Wristband", run: () => _paCall("clearGamePlanWristband") },
+          { icon: "books", label: "Library", run: () => _paCall("openPlayLibrary") },
+          { icon: "clipboard-list", label: "Load Wristband", run: () => _paCall("loadGamePlanWristband") },
+          { icon: "plus", label: "Add Bucket", run: () => _paCall("openGamePlanAddBucket") },
+          { icon: "eye", label: "Manage Buckets", run: () => _paCall("openGamePlanManageBoxes") },
+          { icon: "arrows-sort", label: "Reorder Buckets", run: () => _paCall("openGamePlanReorderBoxes") },
+          { icon: "settings", label: "Density", run: () => _paCall("cycleGamePlanDensity") },
+          { icon: "chevron-down", label: "Expand All", run: () => _paCall("expandAllGamePlanBoxes") },
+          { icon: "chevron-right", label: "Collapse All", run: () => _paCall("collapseAllGamePlanBoxes") },
+          { icon: "x", label: "Unload Wristband", run: () => _paCall("clearGamePlanWristband") },
         ],
       },
       {
         label: "Send & review",
         items: [
-          { icon: "📋", label: "Create Script", run: () => _paCall("createScriptFromGamePlan") },
-          { icon: "➡️", label: "Send to Call Sheet", run: () => _paCall("pushGamePlanToCallSheet") },
-          { icon: "🗂️", label: "Build Index Card", sublabel: "Smart 4×6 front / back", run: () => _paCall("sendGamePlanToIndexCallSheet") },
-          { icon: "🃏", label: "Send to Wristband", sublabel: "All drafted, marked, or one bucket", run: () => _paCall("pushGamePlanToWristband") },
+          { icon: "clipboard-list", label: "Create Script", run: () => _paCall("createScriptFromGamePlan") },
+          { icon: "arrow-right", label: "Send to Call Sheet", run: () => _paCall("pushGamePlanToCallSheet") },
+          { icon: "cards", label: "Build Index Card", sublabel: "Smart 4×6 front / back", run: () => _paCall("sendGamePlanToIndexCallSheet") },
+          { icon: "cards", label: "Send to Wristband", sublabel: "All drafted, marked, or one bucket", run: () => _paCall("pushGamePlanToWristband") },
           {
-            icon: "🛡️",
+            icon: "shield",
             label: "Constraints",
             handoffFocus: true,
             run: (options) => _paCall("runConstraintCheck", options),
           },
-          { icon: "📊", label: "Variety", run: () => _paCall("openGamePlanStats") },
-          { icon: "🗺️", label: "Coverage", run: () => _paCall("openGamePlanCoverageMatrix") },
-          { icon: "🎯", label: "vs Defense", run: () => _paCall("openGamePlanTendencyMirror") },
+          { icon: "chart-bar", label: "Variety", run: () => _paCall("openGamePlanStats") },
+          { icon: "layout-grid", label: "Coverage", run: () => _paCall("openGamePlanCoverageMatrix") },
+          { icon: "target", label: "vs Defense", run: () => _paCall("openGamePlanTendencyMirror") },
         ],
       },
       {
         label: "Templates & advanced",
         items: [
-          { icon: "📂", label: "Templates", run: () => _paCall("openGamePlanTemplatesMenu") },
-          { icon: "💾", label: "Save Template", run: () => _paCall("saveGamePlanTemplate") },
-          { icon: "🔁", label: "Compare Plans", run: () => _paCall("openGamePlanCompare") },
-          { icon: "⌨️", label: "Shortcuts", run: () => _paCall("openGamePlanShortcutsHelp") },
-          { icon: "🗑️", label: "Clear Board", run: () => _paCall("clearGamePlanBoard") },
+          { icon: "folder-open", label: "Templates", run: () => _paCall("openGamePlanTemplatesMenu") },
+          { icon: "device-floppy", label: "Save Template", run: () => _paCall("saveGamePlanTemplate") },
+          { icon: "arrows-exchange", label: "Compare Plans", run: () => _paCall("openGamePlanCompare") },
+          { icon: "keyboard", label: "Shortcuts", run: () => _paCall("openGamePlanShortcutsHelp") },
+          { icon: "trash", label: "Clear Board", run: () => _paCall("clearGamePlanBoard") },
         ],
       },
     ],
@@ -396,7 +396,7 @@ function renderPageActionsRoot(config) {
       sub = verb.sublabel;
     }
     html += `<button type="button" class="page-actions-tile" data-action="runPageAction" data-arg="verb:${index}">
-      <span class="page-actions-tile__icon" aria-hidden="true">${verb.icon || ""}</span>
+      <span class="page-actions-tile__icon" aria-hidden="true">${communicationIcon(verb.icon)}</span>
       <span class="page-actions-tile__label">${escapeHtml(verb.label)}</span>
       ${sub ? `<span class="page-actions-tile__sub">${escapeHtml(sub)}</span>` : ""}
     </button>`;
@@ -417,7 +417,7 @@ function renderPageActionsRoot(config) {
       items.forEach((verb, itemIndex) => {
         const index = config.sections ? `${sectionIndex}.${itemIndex}` : itemIndex;
         html += `<button type="button" class="page-actions-extra__item" data-action="runPageAction" data-arg="extra:${index}">
-          <span aria-hidden="true">${verb.icon || ""}</span> ${escapeHtml(verb.label)}
+          <span aria-hidden="true">${communicationIcon(verb.icon)}</span> ${escapeHtml(verb.label)}
         </button>`;
       });
       html += "</div>";
@@ -514,8 +514,8 @@ function _paRenderGamePlanPlanCenter() {
       <div class="gp-plan-center-meta">${workingCount} plays · ${snapshots.length} saved plan${snapshots.length === 1 ? "" : "s"}</div>
       <p>Your board saves locally as you build. <strong>Save</strong> updates this current sheet in your Game Plan Library. <strong>Save As</strong> is the only action that makes a copy; loading one replaces this working board only after you confirm.</p>
       <div class="gp-plan-center-primary">
-        <button type="button" class="btn btn-primary" data-action="saveGamePlanFromActions">💾 ${activeName ? "Update current plan" : recoverableName ? `Restore & update ${escapeHtml(recoverableName)}` : "Save current sheet"}</button>
-        <button type="button" class="btn btn-secondary" data-action="saveGamePlanAsNewFromActions">＋ Save As</button>
+        <button type="button" class="btn btn-primary" data-action="saveGamePlanFromActions">${communicationIcon("device-floppy")} ${activeName ? "Update current plan" : recoverableName ? `Restore & update ${escapeHtml(recoverableName)}` : "Save current sheet"}</button>
+        <button type="button" class="btn btn-secondary" data-action="saveGamePlanAsNewFromActions">${communicationIcon("plus")} Save As</button>
       </div>
     </section>`;
 
@@ -539,8 +539,8 @@ function _paRenderGamePlanPlanCenter() {
           </div>
           <div class="gp-plan-center-item-actions">
             <button type="button" class="btn btn-sm btn-primary" data-action="loadGamePlanSnapshotFromActions" data-arg="${escapeHtml(id)}">${isActive ? "Reload" : "Load"}</button>
-            <button type="button" class="btn btn-sm" data-action="renameGamePlanSnapshotFromActions" data-arg="${escapeHtml(id)}" aria-label="Rename ${escapeHtml(snapshot.name || "plan")}" title="Rename">✎</button>
-            <button type="button" class="btn btn-sm btn-danger" data-action="deleteGamePlanSnapshotFromActions" data-arg="${escapeHtml(id)}" aria-label="Delete ${escapeHtml(snapshot.name || "plan")}" title="Delete">×</button>
+            <button type="button" class="btn btn-sm" data-action="renameGamePlanSnapshotFromActions" data-arg="${escapeHtml(id)}" aria-label="Rename ${escapeHtml(snapshot.name || "plan")}" title="Rename">${communicationIcon("pencil")}</button>
+            <button type="button" class="btn btn-sm btn-danger" data-action="deleteGamePlanSnapshotFromActions" data-arg="${escapeHtml(id)}" aria-label="Delete ${escapeHtml(snapshot.name || "plan")}" title="Delete">${communicationIcon("trash")}</button>
           </div>
         </article>`;
     });
@@ -574,7 +574,7 @@ async function renameGamePlanSnapshotFromActions(snapshotId) {
   if (!original) return;
   const nextName = await showPrompt("Name this plan:", original.name || "", {
     title: "Rename Game Plan",
-    icon: "✎",
+    iconName: "pencil",
     placeholder: "e.g. Base plan, blitz answers",
   });
   if (!nextName || !nextName.trim()) return;
@@ -629,13 +629,13 @@ function openScriptLoadView() {
     <section class="page-actions-load-tools" aria-labelledby="scriptLoadToolsHeading">
       <div id="scriptLoadToolsHeading" class="page-actions-list-label">Start from a template</div>
       <button type="button" class="page-actions-extra__item page-actions-load-template" data-action="openScriptDayTemplatesFromActions">
-        <span aria-hidden="true">📁</span><span><strong>Day Templates</strong><small>Start a practice from a reusable plan</small></span>
+        <span aria-hidden="true">${communicationIcon("folder")}</span><span><strong>Day Templates</strong><small>Start a practice from a reusable plan</small></span>
       </button>
     </section>`;
 
   if (!scripts.length) {
     html +=
-      '<div class="page-actions-empty">No saved scripts yet. Save one first with 💾 Save.</div>';
+      '<div class="page-actions-empty">No saved scripts yet. Use Save to add a script.</div>';
   } else {
     html += '<div class="page-actions-list">';
     scripts.forEach((savedScript) => {
@@ -855,7 +855,7 @@ function _runPageActionsCommand(key, verb) {
   });
 }
 
-// ── Play library (📚 Library button) ────────────────────────────────────────
+// ── Play library (Library button) ────────────────────────────────────────
 // Toggles the active page's play library pane so it can be closed for more room
 // and reopened to add plays. Script / Wristband / Game Plan each have a pane.
 function openPlayLibrary() {

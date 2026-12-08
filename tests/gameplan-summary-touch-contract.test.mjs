@@ -22,7 +22,7 @@ const [render, health, css] = await Promise.all([
 
 assert.match(
   render,
-  /function _gpRenderScoreboard\(board, draftedPlays\) \{[\s\S]*?<details class="gp-scoreboard"[\s\S]*?<summary>📋 Coverage<\/summary>[\s\S]*?<\/details>/,
+  /function _gpRenderScoreboard\(board, draftedPlays\) \{[\s\S]*?<details class="gp-scoreboard"[\s\S]*?<summary>\$\{communicationIcon\("clipboard-list"\)\} Coverage<\/summary>[\s\S]*?<\/details>/,
   "Coverage remains a native Game Plan details/summary disclosure",
 );
 assert.match(

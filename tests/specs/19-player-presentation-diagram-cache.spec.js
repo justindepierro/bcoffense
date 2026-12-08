@@ -405,7 +405,7 @@ test.describe("Player Presentation diagram cache", () => {
     const noDiagramMedia = noDiagramCard.locator(".pb-card-media");
     await expect(noDiagramMedia).toHaveAttribute("data-pb-diagram-state", "unpublished");
     await expect(noDiagramMedia).toHaveClass(/pb-card-media--empty/);
-    await expect(noDiagramMedia.locator(".pb-card-media__empty")).toContainText("🏈");
+    await expect(noDiagramMedia.locator(".pb-card-media__empty-icon use")).toHaveAttribute("href", /#ball-american-football$/);
     await expect(noDiagramMedia).toContainText("Run · Black");
     await expect(noDiagramMedia).toContainText("No diagram yet");
     await expect(noDiagramCard.locator("[data-pb-diagram-badge]")).toHaveText("No diagram");

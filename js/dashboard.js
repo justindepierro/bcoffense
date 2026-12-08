@@ -131,24 +131,24 @@ function subscribeToPlayerNotifications() {
 async function addScheduleGame() {
   const week = await showPrompt("Week label:", "", {
     title: "Add Game",
-    icon: "📅",
+    iconName: "calendar",
     placeholder: "e.g., Week 1",
   });
   if (!week) return;
   const opponent = await showPrompt("Opponent name:", "", {
     title: "Add Game",
-    icon: "🏈",
+    iconName: "ball-american-football",
     placeholder: "e.g., Alabama",
   });
   if (!opponent) return;
   const date = await showPrompt("Game date (optional):", "", {
     title: "Add Game",
-    icon: "📆",
+    iconName: "calendar",
     placeholder: "e.g., Sep 6",
   });
   const location = await showPrompt("Location (optional):", "", {
     title: "Add Game",
-    icon: "📍",
+    iconName: "pin",
     placeholder: "e.g., Home / @ Away",
   });
 
@@ -161,7 +161,7 @@ async function addScheduleGame() {
   });
   saveSchedule(schedule);
   renderSchedule();
-  showToast("📅 Game added to schedule", { duration: 2000, type: "success" });
+  showToast("Game added to schedule", { duration: 2000, type: "success" });
 }
 
 /**
@@ -174,7 +174,7 @@ async function removeScheduleGame(element) {
   const game = schedule[idx];
   const ok = await showConfirm(
     `Remove <strong>${escapeHtml(game.week)} vs ${escapeHtml(game.opponent)}</strong> from the schedule?`,
-    { title: "Remove Game", icon: "🗑️", confirmText: "Remove", danger: true },
+    { title: "Remove Game", iconName: "trash", confirmText: "Remove", danger: true },
   );
   if (!ok) return;
   schedule.splice(idx, 1);
@@ -201,7 +201,7 @@ function setScheduleActive(element) {
   setGameWeek(oppIdx, game.week);
   requestRenderDashboard();
   showToast(
-    `🏈 Active: ${escapeHtml(game.week)} vs ${escapeHtml(game.opponent)}`,
+    `Active: ${escapeHtml(game.week)} vs ${escapeHtml(game.opponent)}`,
     { duration: 2500, type: "success" },
   );
 }
@@ -282,7 +282,7 @@ async function dashFillCategoryFromGamePlan(categoryId) {
   overlay.innerHTML = `
     <div class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="dashFillTitle" style="max-width:720px;">
       <div class="custom-modal-header">
-        <span class="custom-modal-icon">📥</span>
+        <span class="custom-modal-icon">${communicationIcon("inbox")}</span>
         <h3 class="custom-modal-title" id="dashFillTitle">Fill "${escapeHtml(dn)}" from Game Plan</h3>
       </div>
       <div class="custom-modal-body" style="max-height:60vh;overflow:auto;">
@@ -390,7 +390,7 @@ async function onDashOpponentChange(value) {
   requestRenderDashboard();
   const gw = getGameWeek();
   if (gw.opponentName) {
-    showToast(`🏈 Active opponent: ${gw.opponentName}`);
+    showToast(`Active opponent: ${gw.opponentName}`);
     // #28: Restore last active tab for this opponent if recorded
     const savedTab = gw.lastTabs?.[String(idx)];
     if (savedTab && typeof showTab === "function" && savedTab !== "dashboard") {
@@ -432,7 +432,7 @@ async function startNewGameWeek() {
     const ok = await showConfirm(
       `<p>Start a new game week? The current assignment (<strong>${escapeHtml(gw.opponentName)}${gw.weekLabel ? " — " + escapeHtml(gw.weekLabel) : ""}</strong>) will be replaced.</p>
        <p>Your scouting reports, game plan, script, and other saved data are not deleted.</p>`,
-      { title: "🏈 Start New Game Week", confirmText: "Start New Week", cancelText: "Keep Current" },
+      { title: "Start New Game Week", iconName: "calendar", confirmText: "Start New Week", cancelText: "Keep Current" },
     );
     if (!ok) return;
   }
@@ -440,7 +440,7 @@ async function startNewGameWeek() {
   const weekLabel = await showPrompt(
     "Enter a label for this game week:",
     gw.weekLabel || "",
-    { title: "🏈 New Game Week", placeholder: "Week 8" },
+    { title: "New Game Week", iconName: "calendar", placeholder: "Week 8" },
   );
   if (weekLabel === null) return;
 
@@ -455,7 +455,7 @@ async function startNewGameWeek() {
     const picked = await showListPicker(
       "Select the opponent for this week:",
       items,
-      { title: "🏈 New Game Week — Opponent", icon: "🏈" },
+      { title: "New Game Week — Opponent", iconName: "ball-american-football" },
     );
     if (picked === null) return;
     if (picked !== "__none__") opponentIndex = parseInt(picked, 10);
@@ -495,7 +495,7 @@ async function duplicateGameWeek() {
 function archiveGameWeek() {
   const gw = getGameWeek();
   if (!gw.opponentName && !gw.weekLabel) {
-    showModal("No active game week to archive.", { title: "Archive", icon: "📦" });
+    showModal("No active game week to archive.", { title: "Archive", iconName: "archive" });
     return;
   }
   const archive = storageManager.get(STORAGE_KEYS.GAME_WEEK_ARCHIVE, []);
@@ -511,7 +511,7 @@ function archiveGameWeek() {
 async function showGameWeekArchive() {
   const archive = storageManager.get(STORAGE_KEYS.GAME_WEEK_ARCHIVE, []);
   if (archive.length === 0) {
-    await showModal("No archived game weeks.", { title: "Game Week Archive", icon: "📦" });
+    await showModal("No archived game weeks.", { title: "Game Week Archive", iconName: "archive" });
     return;
   }
   const items = archive.map((entry, i) => {
@@ -525,7 +525,7 @@ async function showGameWeekArchive() {
   });
   const picked = await showListPicker("Restore a game week:", items, {
     title: "Game Week Archive",
-    icon: "📦",
+    iconName: "archive",
   });
   if (picked === null) return;
   const entry = archive[parseInt(picked, 10)];

@@ -32,33 +32,33 @@
     href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Oswald:wght@500;600;700&display=swap"
     rel="stylesheet" />
   <!-- Modular CSS: base → layout → components → features → print → responsive -->
-  <link rel="stylesheet" href="css/base.css?v=2109" />
-  <link rel="stylesheet" href="css/layout.css?v=2109" />
-  <link rel="stylesheet" href="css/components.css?v=2109" />
-  <link rel="stylesheet" href="css/playbook.css?v=2109" />
-  <link rel="stylesheet" href="css/discussion.css?v=2109" />
-  <link rel="stylesheet" href="css/signals.css?v=2109" />
-  <link rel="stylesheet" href="css/script.css?v=2109" />
-  <link rel="stylesheet" href="css/script-quiz.css?v=2109" />
-  <link rel="stylesheet" href="css/play-presentation.css?v=2109" />
+  <link rel="stylesheet" href="css/base.css?v=2110" />
+  <link rel="stylesheet" href="css/layout.css?v=2110" />
+  <link rel="stylesheet" href="css/components.css?v=2110" />
+  <link rel="stylesheet" href="css/playbook.css?v=2110" />
+  <link rel="stylesheet" href="css/discussion.css?v=2110" />
+  <link rel="stylesheet" href="css/signals.css?v=2110" />
+  <link rel="stylesheet" href="css/script.css?v=2110" />
+  <link rel="stylesheet" href="css/script-quiz.css?v=2110" />
+  <link rel="stylesheet" href="css/play-presentation.css?v=2110" />
   <link rel="stylesheet" data-staff-stylesheet="css/wristband.css" />
   <link rel="stylesheet" data-staff-stylesheet="css/callsheet.css" />
   <link rel="stylesheet" data-staff-stylesheet="css/tendencies.css" />
   <link rel="stylesheet" data-staff-stylesheet="css/offense-builder.css" />
-  <link rel="stylesheet" href="css/dashboard.css?v=2109" />
-  <link rel="stylesheet" href="css/team-stream.css?v=2109" />
-  <link rel="stylesheet" href="css/team-stream-composer.css?v=2109" />
-  <link rel="stylesheet" href="css/team-calendar.css?v=2109" />
-  <link rel="stylesheet" href="css/team-event-rsvp.css?v=2109" />
-  <link rel="stylesheet" href="css/team-post-acknowledgment.css?v=2109" />
-  <link rel="stylesheet" href="css/team-play-review.css?v=2109" />
-  <link rel="stylesheet" href="css/team-poll.css?v=2109" />
-  <link rel="stylesheet" href="css/team-stream-format.css?v=2109" />
-  <link rel="stylesheet" href="css/gameplan.css?v=2109" />
+  <link rel="stylesheet" href="css/dashboard.css?v=2110" />
+  <link rel="stylesheet" href="css/team-stream.css?v=2110" />
+  <link rel="stylesheet" href="css/team-stream-composer.css?v=2110" />
+  <link rel="stylesheet" href="css/team-calendar.css?v=2110" />
+  <link rel="stylesheet" href="css/team-event-rsvp.css?v=2110" />
+  <link rel="stylesheet" href="css/team-post-acknowledgment.css?v=2110" />
+  <link rel="stylesheet" href="css/team-play-review.css?v=2110" />
+  <link rel="stylesheet" href="css/team-poll.css?v=2110" />
+  <link rel="stylesheet" href="css/team-stream-format.css?v=2110" />
+  <link rel="stylesheet" href="css/gameplan.css?v=2110" />
   <link rel="stylesheet" data-staff-stylesheet="css/installation.css" />
   <link rel="stylesheet" data-staff-stylesheet="css/identity.css" />
-  <link rel="stylesheet" href="css/print.css?v=2109" />
-  <link rel="stylesheet" href="css/responsive.css?v=2109" />
+  <link rel="stylesheet" href="css/print.css?v=2110" />
+  <link rel="stylesheet" href="css/responsive.css?v=2110" />
 </head>
 
 <body class="app-booting">
@@ -125,23 +125,23 @@
       <button id="commandPaletteBtn" class="header-action-secondary header-action-btn" data-action="openCommandPalette"
         data-auth-player-hide="true" title="Search app and commands" aria-haspopup="dialog"
         aria-controls="commandPaletteOverlay">
-        <span aria-hidden="true">🔎</span>
+        <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#search"></use></svg>
         <span class="header-action-label">Search</span>
       </button>
       <button class="header-action-btn header-action-secondary" data-action="openPrintStudio"
         data-auth-player-hide="true" title="Print and Export Studio">
-        <span aria-hidden="true">🖨️</span>
+        <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#printer"></use></svg>
         <span class="header-action-label">Print</span>
       </button>
       <button class="header-action-btn header-action-secondary" data-action="openPlayersAdmin"
         data-auth-player-hide="true" title="Player Accounts">
-        <span aria-hidden="true">👥</span>
+        <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#users"></use></svg>
         <span class="header-action-label">Players</span>
       </button>
       <button id="visionModeBtn" class="header-action-btn header-action-secondary vision-toggle"
         data-action="toggleVisionMode" data-auth-player-hide="true" title="Vision Mode: OFF — current iteration"
         aria-pressed="false">
-        <span id="visionModeIcon">🧭</span>
+        <span id="visionModeIcon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#compass"></use></svg></span>
         <span class="header-action-label">Vision</span>
       </button>
       <button id="playerPortalBtn" class="header-action-btn pport-header-btn" data-action="openPlayerPortal"
@@ -152,7 +152,7 @@
       <button class="header-action-btn header-action-secondary header-refresh-btn"
         data-action="refreshAppData" data-auth-player-hide="true"
         title="Refresh — pull the latest playbook, scripts, and media" aria-label="Refresh data">
-        <span aria-hidden="true">↻</span>
+        <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#refresh"></use></svg>
       </button>
       <button id="notifBellBtn" class="header-action-btn header-notif-btn" data-action="toggleNotifDrawer"
         aria-label="Notifications" aria-expanded="false" aria-haspopup="dialog" aria-controls="notifDrawer"
@@ -160,17 +160,17 @@
         <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#bell"></use></svg>
       </button>
       <button type="button" id="headerThemeToggleBtn" class="header-action-btn header-action-secondary"
-        data-action="toggleDarkMode" data-auth-player-hide="true" title="Toggle dark mode" hidden>
-        <span id="darkModeIcon">🌙</span>
+        data-action="toggleDarkMode" data-auth-player-hide="true" title="Toggle dark mode" aria-label="Toggle dark mode" hidden>
+        <span id="darkModeIcon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#moon"></use></svg></span>
       </button>
       <button class="header-action-btn header-action-secondary" data-action="showUpload" title="Import / Export"
         data-auth-admin-only="true">
-        <span>⚙️</span>
+        <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#settings"></use></svg>
         <span class="header-action-label">Settings</span>
       </button>
       <button id="accountSecurityHeaderTrigger" class="header-action-btn header-action-secondary"
         data-action="openAccountSecurity" title="Account security" aria-label="Account security" hidden>
-        <span aria-hidden="true">🔐</span>
+        <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#shield-check"></use></svg>
       </button>
       <span id="authUserBadge" class="auth-user-badge" hidden></span>
       <button id="authLogoutBtn" class="header-action-btn header-action-secondary" data-action="logoutAuth"
@@ -181,23 +181,23 @@
         <button type="button" id="headerOverflowToggle" class="header-action-btn header-overflow-btn"
           data-action="toggleParentOpen" title="More actions"
           aria-label="More actions" aria-haspopup="true" aria-expanded="false">
-          <span aria-hidden="true">⋯</span>
+          <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#dots"></use></svg>
         </button>
         <div class="tool-menu header-overflow-menu" data-action="removeParentOpen">
           <div class="header-overflow-account" id="headerOverflowAccount" hidden></div>
-          <button id="accountSecurityMenuItem" data-action="openAccountSecurity" hidden>🔐 Account security</button>
-          <button type="button" class="header-overflow-help-item" data-action="toggleHelpPanel">❓ Help</button>
-          <button type="button" id="headerOverflowRefresh" data-action="refreshAppData">↻ Refresh data</button>
-          <button type="button" id="headerOverflowTheme" data-action="toggleDarkMode" hidden>🌙 Theme</button>
-          <button data-action="openCommandPalette" data-auth-player-hide="true">🔎 Search</button>
-          <button data-action="openPrintStudio" data-auth-player-hide="true">🖨️ Print &amp; Export</button>
-          <button data-action="openPlayersAdmin" data-auth-player-hide="true">👥 Player Accounts</button>
-          <button data-action="toggleVisionMode" data-auth-player-hide="true">🧭 Vision Mode</button>
-          <button data-action="showUpload" data-auth-admin-only="true">⚙️ Import / Export</button>
+          <button id="accountSecurityMenuItem" data-action="openAccountSecurity" hidden><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#shield-check"></use></svg> Account security</button>
+          <button type="button" class="header-overflow-help-item" data-action="toggleHelpPanel"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#help-circle"></use></svg> Help</button>
+          <button type="button" id="headerOverflowRefresh" data-action="refreshAppData"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#refresh"></use></svg> Refresh data</button>
+          <button type="button" id="headerOverflowTheme" data-action="toggleDarkMode" hidden><span id="headerOverflowThemeIcon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#moon"></use></svg></span> Theme</button>
+          <button data-action="openCommandPalette" data-auth-player-hide="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#search"></use></svg> Search</button>
+          <button data-action="openPrintStudio" data-auth-player-hide="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#printer"></use></svg> Print &amp; Export</button>
+          <button data-action="openPlayersAdmin" data-auth-player-hide="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#users"></use></svg> Player Accounts</button>
+          <button data-action="toggleVisionMode" data-auth-player-hide="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#compass"></use></svg> Vision Mode</button>
+          <button data-action="showUpload" data-auth-admin-only="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#settings"></use></svg> Import / Export</button>
           <div class="tool-divider"></div>
           <button data-action="openAboutBCOffense">About BCOffense</button>
           <button data-action="openBCOffenseTerms">Terms of Use</button>
-          <button class="tool-menu-danger" id="headerOverflowLogout" data-action="logoutAuth" hidden>↩︎ Log Out</button>
+          <button class="tool-menu-danger" id="headerOverflowLogout" data-action="logoutAuth" hidden><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrow-back-up"></use></svg> Log Out</button>
         </div>
       </div>
     </div>
@@ -206,7 +206,7 @@
   <div id="commandPaletteOverlay" class="command-palette-overlay" data-action="closeCommandPaletteOverlay" hidden>
     <section class="command-palette" role="dialog" aria-modal="true" aria-labelledby="commandPaletteTitle">
       <div class="command-palette-search-row">
-        <span class="command-palette-icon" aria-hidden="true">🔎</span>
+        <span class="command-palette-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#search"></use></svg></span>
         <div class="command-palette-input-wrap">
           <h2 id="commandPaletteTitle" class="sr-only">Search app and commands</h2>
           <input id="commandPaletteInput" class="command-palette-input" type="search"
@@ -635,7 +635,7 @@
   <nav id="ipadRail" class="ipad-rail" aria-label="Primary navigation" data-auth-player-hide="true">
     <button type="button" class="ipad-rail-btn" data-action="showTab" data-arg="dashboard"
       data-rail-tab="dashboard" title="Dashboard">
-      <span class="ipad-rail-icon" aria-hidden="true">📊</span>
+      <span class="ipad-rail-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#chart-bar"></use></svg></span>
       <span class="ipad-rail-label">Dashboard</span>
     </button>
     <button type="button" class="ipad-rail-btn" data-action="showTab" data-arg="bulletinboard"
@@ -645,48 +645,48 @@
     </button>
     <button type="button" class="ipad-rail-btn" data-action="showTab" data-arg="script" data-rail-tab="script"
       title="Practice Script">
-      <span class="ipad-rail-icon" aria-hidden="true">📋</span>
+      <span class="ipad-rail-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#clipboard-list"></use></svg></span>
       <span class="ipad-rail-label">Script</span>
     </button>
     <button type="button" class="ipad-rail-btn" data-action="showTab" data-arg="gameplan" data-rail-tab="gameplan"
       title="Game Plan">
-      <span class="ipad-rail-icon" aria-hidden="true">🎯</span>
+      <span class="ipad-rail-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg></span>
       <span class="ipad-rail-label">Game Plan</span>
     </button>
     <button type="button" class="ipad-rail-btn" data-action="showTab" data-arg="callsheet" data-rail-tab="callsheet"
       title="Call Sheet">
-      <span class="ipad-rail-icon" aria-hidden="true">🗒️</span>
+      <span class="ipad-rail-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#file-pencil"></use></svg></span>
       <span class="ipad-rail-label">Call Sheet</span>
     </button>
     <button type="button" class="ipad-rail-btn" data-action="showTab" data-arg="playbook" data-rail-tab="playbook"
       title="Playbook">
-      <span class="ipad-rail-icon" aria-hidden="true">📖</span>
+      <span class="ipad-rail-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#books"></use></svg></span>
       <span class="ipad-rail-label">Playbook</span>
     </button>
     <span class="ipad-rail-spacer" aria-hidden="true"></span>
     <button type="button" class="ipad-rail-btn ipad-rail-more-btn" data-action="toggleIpadRailMore"
       aria-haspopup="menu" aria-expanded="false" title="More">
-      <span class="ipad-rail-icon" aria-hidden="true">⋯</span>
+      <span class="ipad-rail-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#dots"></use></svg></span>
       <span class="ipad-rail-label">More</span>
     </button>
   </nav>
   <div class="ipad-rail-more-overlay" id="ipadRailMore" data-action="closeIpadRailMoreOverlay">
     <div class="ipad-rail-more-sheet" role="menu" aria-label="More destinations">
       <button type="button" role="menuitem" data-action="ipadRailGo" data-arg="tendencies"
-        data-rail-more-tab="tendencies">🔎 Opponent Scout</button>
+        data-rail-more-tab="tendencies"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#search"></use></svg> Opponent Scout</button>
       <button type="button" role="menuitem" data-action="ipadRailGo" data-arg="signals"
-        data-rail-more-tab="signals">📡 Signals</button>
+        data-rail-more-tab="signals"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#radio"></use></svg> Signals</button>
       <button type="button" role="menuitem" data-action="ipadRailGo" data-arg="wristband"
-        data-rail-more-tab="wristband">⌚ Wristband</button>
+        data-rail-more-tab="wristband"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#device-watch"></use></svg> Wristband</button>
       <button type="button" role="menuitem" data-action="ipadRailGo" data-arg="quiz"
-        data-rail-more-tab="quiz">🧩 Quiz</button>
+        data-rail-more-tab="quiz"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#puzzle"></use></svg> Quiz</button>
       <div class="ipad-rail-more-divider"></div>
       <button type="button" role="menuitem" data-action="ipadRailGo" data-arg="installation"
-        data-rail-more-tab="installation">📦 Installation</button>
+        data-rail-more-tab="installation"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#archive"></use></svg> Installation</button>
       <button type="button" role="menuitem" data-action="ipadRailGo" data-arg="identity"
-        data-rail-more-tab="identity">🧭 Identity</button>
+        data-rail-more-tab="identity"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#compass"></use></svg> Identity</button>
       <button type="button" role="menuitem" data-action="ipadRailGo" data-arg="offensebuilder"
-        data-rail-more-tab="offensebuilder">🧠 Offense Builder</button>
+        data-rail-more-tab="offensebuilder"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#brain"></use></svg> Offense Builder</button>
     </div>
   </div>
   <div id="mainApp" class="hidden" role="main">
@@ -716,7 +716,7 @@
       </button>
       <button id="tab-gameplan" class="tab" role="tab" aria-selected="false" aria-controls="gameplan"
         data-action="showTab" data-arg="gameplan" data-testid="tab-gameplan" data-short-label="Game Plan">
-        🎯 Game Plan
+        <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg> Game Plan
       </button>
       <button id="tab-script" class="tab" role="tab" aria-selected="false" aria-controls="script" data-action="showTab"
         data-arg="script" data-testid="tab-script" data-default-label="Practice Script Builder"
@@ -753,43 +753,43 @@
         <button id="utilitiesMenuBtn" class="tab tab-utilities" type="button" data-action="toggleParentOpen"
           data-testid="tab-utilities" aria-haspopup="true" aria-expanded="false" title="More tools"
           aria-label="More tools">
-          <span aria-hidden="true">⋯</span> More
+          <span aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#dots"></use></svg></span> More
         </button>
         <div class="tool-menu tabs-utilities-menu" data-action="removeParentOpen" role="menu" aria-label="More tools">
           <button id="tab-dashboard" type="button" role="menuitem" data-action="showTab" data-arg="dashboard"
-            data-testid="tab-dashboard" data-default-label="📊 Dashboard" data-player-label="Home">
-            📊 Dashboard
+            data-testid="tab-dashboard" data-default-label="Dashboard" data-player-label="Home">
+            <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#chart-bar"></use></svg> <span data-tab-label>Dashboard</span>
           </button>
           <div class="tool-divider"></div>
           <span class="tool-menu-section-label">Offense Setup</span>
           <button id="tab-installation" type="button" role="menuitem" data-action="showTab" data-arg="installation"
             data-testid="tab-installation">
-            📦 Installation
+            <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#archive"></use></svg> Installation
           </button>
           <button id="tab-identity" type="button" role="menuitem" data-action="showTab" data-arg="identity"
             data-testid="tab-identity">
-            🧭 Identity
+            <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#compass"></use></svg> Identity
           </button>
           <button id="tab-offensebuilder" type="button" role="menuitem" data-action="showTab" data-arg="offensebuilder"
             data-testid="tab-offensebuilder">
-            🧠 Offense Builder
+            <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#brain"></use></svg> Offense Builder
           </button>
           <button id="tab-quiz-coach" type="button" role="menuitem" data-action="showTab" data-arg="quiz"
             data-testid="tab-quiz-coach">
-            🏆 Quiz
+            <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#puzzle"></use></svg> Quiz
           </button>
           <div class="tool-divider"></div>
           <span class="tool-menu-section-label">Print &amp; Export</span>
           <button type="button" role="menuitem" data-action="openPrintStudio" data-auth-player-hide="true">
-            🖨️ Print Studio
+            <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#printer"></use></svg> Print Studio
           </button>
           <div class="tool-divider"></div>
           <span class="tool-menu-section-label">Data Tools</span>
           <button type="button" role="menuitem" data-action="showUpload" data-auth-admin-only="true">
-            📁 Load New CSV
+            <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#folder-open"></use></svg> Load New CSV
           </button>
           <button type="button" role="menuitem" data-action="showStorageInfo" data-auth-player-hide="true">
-            💾 Storage &amp; Sync
+            <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#database"></use></svg> Storage &amp; Sync
           </button>
         </div>
       </div>
@@ -799,40 +799,40 @@
          one tap away. Staff reach additional tools through More. -->
     <nav id="mobilePrimaryNav" class="mobile-primary-nav" aria-label="Mobile primary navigation">
       <button type="button" data-mobile-tab="dashboard" data-action="showTab" data-arg="dashboard">
-        <span aria-hidden="true">⌂</span><span>Home</span>
+        <span aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#home"></use></svg></span><span>Home</span>
       </button>
       <button type="button" data-mobile-tab="bulletinboard" data-action="showTab" data-arg="bulletinboard" aria-label="Bulletin Board">
         <span aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#clipboard-list"></use></svg></span><span>Bulletin<br>Board</span>
       </button>
       <button type="button" data-mobile-tab="playbook" data-action="showTab" data-arg="playbook">
-        <span aria-hidden="true">▤</span><span>Plays</span>
+        <span aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#books"></use></svg></span><span>Plays</span>
       </button>
       <button type="button" data-mobile-player-signals="true" data-action="showTab" data-arg="signals" hidden>
-        <span aria-hidden="true">⌁</span><span>Signals</span>
+        <span aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#radio"></use></svg></span><span>Signals</span>
       </button>
       <button type="button" data-mobile-tab="script" data-action="showTab" data-arg="script">
-        <span aria-hidden="true">▶</span><span>Practice</span>
+        <span aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#player-play"></use></svg></span><span>Practice</span>
       </button>
       <button type="button" data-mobile-tab="callsheet" data-action="showTab" data-arg="callsheet">
-        <span aria-hidden="true">▦</span><span>Sheet</span>
+        <span aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#layout-grid"></use></svg></span><span>Sheet</span>
       </button>
       <button type="button" data-mobile-player-quiz="true" data-action="showTab" data-arg="quiz" hidden>
-        <span aria-hidden="true">✦</span><span>Quiz</span>
+        <span aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#puzzle"></use></svg></span><span>Quiz</span>
       </button>
       <button type="button" data-mobile-more="true" data-action="openMobilePrimaryMore" aria-haspopup="dialog"
         aria-expanded="false">
-        <span aria-hidden="true">•••</span><span>More</span>
+        <span aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#dots"></use></svg></span><span>More</span>
       </button>
     </nav>
 
     <!-- Game Week bar — shows active opponent + week label across all core pages -->
     <div id="gameWeekBar" class="gw-bar" hidden data-auth-player-hide="true" aria-label="Active game week" role="status"
       aria-live="polite">
-      <span class="gw-bar__label" id="gwBarLabel">🏈</span>
+      <span class="gw-bar__label" id="gwBarLabel"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#ball-american-football"></use></svg></span>
       <span class="gw-bar__opponent" id="gwBarOpponent"></span>
       <span class="gw-bar__week" id="gwBarWeek"></span>
       <button class="gw-bar__edit btn btn-xs" data-action="focusDashOpponentSelect"
-        title="Change active opponent">✏️</button>
+        title="Change active opponent" aria-label="Change active opponent"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#pencil"></use></svg></button>
     </div>
 
     <!-- Playbook Panel -->
@@ -846,12 +846,12 @@
         <!-- Row 1: Search + Utilities -->
         <div class="pb-controls-row pb-top-row toolbar-surface toolbar-surface--compact app-command-toolbar coach-grid-command-strip">
           <button class="btn btn-sm pb-filter-toggle-btn" id="pbFilterToggleBtn" data-action="openPlaybookFilters"
-            title="Filter the playbook" aria-label="Filter the playbook" aria-controls="pbFilterDrawer" aria-expanded="false">&#9776; <span class="pb-filter-toggle-label">Filters</span><span id="pbFilterCount" class="pb-filter-count-badge"
+            title="Filter the playbook" aria-label="Filter the playbook" aria-controls="pbFilterDrawer" aria-expanded="false"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#filter"></use></svg> <span class="pb-filter-toggle-label">Filters</span><span id="pbFilterCount" class="pb-filter-count-badge"
               hidden></span></button>
           <button class="btn btn-sm pb-action-sheet-toggle" id="pbActionSheetToggle" data-action="togglePbActionSheet"
-            title="Playbook actions" aria-haspopup="dialog" aria-expanded="false">&#8943; Actions</button>
+            title="Playbook actions" aria-haspopup="dialog" aria-expanded="false"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#dots"></use></svg> Actions</button>
           <div class="pb-search-wrap search-input-wrap">
-            <span class="pb-search-icon">&#128269;</span>
+            <span class="pb-search-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#search"></use></svg></span>
             <input type="text" id="searchPlay" placeholder="Search plays…" aria-label="Search plays (press / to focus)"
               data-oninput="debouncedFilterPlays" data-testid="search-input" />
             <button id="clearPbSearch" class="search-clear-btn hidden" data-action="clearPbSearch" title="Clear search"
@@ -863,33 +863,49 @@
           <div class="pb-utility-group">
             <!-- Columns visibility toggle -->
             <div class="tool-menu-wrap column-toggle" data-anchored data-auth-player-hide="true">
-              <button class="btn btn-sm" data-action="toggleParentOpen" title="Show/hide table columns"
-                aria-label="Show/hide table columns" aria-haspopup="true" aria-expanded="false">
-                &#9881; Columns
+              <button class="btn btn-sm" data-action="toggleParentOpen" title="Show or hide Playbook columns"
+                aria-controls="columnMenu" aria-expanded="false">
+                <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#columns-2"></use></svg> Columns
               </button>
-              <div class="tool-menu column-menu" id="columnMenu" data-keep-open>
-                <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="install" />
-                  &#9733; Install</label>
-                <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="type" />
-                  Type</label>
-                <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="formation" />
-                  Formation</label>
-                <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="tags" />
-                  Tags</label>
-                <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="back" />
-                  Back</label>
-                <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="motion" />
-                  Motion</label>
-                <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="protection" />
-                  Protection</label>
-                <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="play" />
-                  Play</label>
-                <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="basePlay" />
-                  Base Play</label>
-                <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="tempo" />
-                  Tempo</label>
-                <button type="button" class="btn btn-xs pb-col-reset-btn" data-action="resetColumnVisibility">Reset
-                  Columns</button>
+              <div class="tool-menu column-menu" id="columnMenu" role="group" aria-label="Visible Playbook columns" data-keep-open>
+                <fieldset>
+                  <legend>Play details</legend>
+                  <div class="pb-column-options">
+                    <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="play" />Play</label>
+                    <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="type" />Type</label>
+                    <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="install" />Install</label>
+                    <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="basePlay" />Base Play</label>
+                    <label><input type="checkbox" data-onchange="toggleColumn" data-arg="oneWord" />One-Word Call</label>
+                    <label><input type="checkbox" data-onchange="toggleColumn" data-arg="keyPlayers" />Key Players</label>
+                    <label><input type="checkbox" data-onchange="toggleColumn" data-arg="notes" />Notes</label>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>Formation and assignments</legend>
+                  <div class="pb-column-options">
+                    <label><input type="checkbox" data-onchange="toggleColumn" data-arg="personnel" />Personnel</label>
+                    <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="formation" />Formation</label>
+                    <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="tags" />Formation Tags</label>
+                    <label><input type="checkbox" data-onchange="toggleColumn" data-arg="under" />Under Center</label>
+                    <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="back" />Back</label>
+                    <label><input type="checkbox" data-onchange="toggleColumn" data-arg="shift" />Shift</label>
+                    <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="motion" />Motion</label>
+                    <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="protection" />Protection</label>
+                    <label><input type="checkbox" data-onchange="toggleColumn" data-arg="lineCall" />Line Call</label>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>Situations and tempo</legend>
+                  <div class="pb-column-options">
+                    <label><input type="checkbox" data-onchange="toggleColumn" data-arg="preferredSituation" />Situation</label>
+                    <label><input type="checkbox" data-onchange="toggleColumn" data-arg="preferredDown" />Down</label>
+                    <label><input type="checkbox" data-onchange="toggleColumn" data-arg="preferredDistance" />Distance</label>
+                    <label><input type="checkbox" data-onchange="toggleColumn" data-arg="preferredHash" />Hash</label>
+                    <label><input type="checkbox" data-onchange="toggleColumn" data-arg="preferredFieldPosition" />Field Position</label>
+                    <label><input type="checkbox" checked data-onchange="toggleColumn" data-arg="tempo" />Tempo</label>
+                  </div>
+                </fieldset>
+                <button type="button" class="btn btn-xs pb-col-reset-btn" data-action="resetColumnVisibility">Reset Columns</button>
               </div>
             </div>
             <!-- Analytics reports dropdown -->
@@ -897,36 +913,36 @@
               <button class="btn btn-sm" data-action="toggleParentOpen"
                 title="Playbook analytics — data health, balance, coverage, touches, identity"
                 aria-label="Open analytics reports menu" aria-haspopup="true" aria-expanded="false">
-                📊 Analytics ▾
+                <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#chart-bar"></use></svg> Analytics <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#chevron-down"></use></svg>
               </button>
               <div class="tool-menu" data-action="removeParentOpen">
                 <button data-action="openPlaybookDataHealth" data-auth-player-hide="true"
                   title="Review duplicate plays, missing fields, vocabulary, category coverage, and CSV cleanup recommendations">
-                  🩺 Data Health
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#activity"></use></svg> Data Health
                 </button>
                 <button data-action="openMediaInventoryReport" data-auth-player-hide="true"
                   title="Inventory diagram storage, clip manifests, signal gaps, and player quiz media readiness">
-                  Media Inventory
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#photo"></use></svg> Media Inventory
                 </button>
                 <button data-action="openPlaybookBalanceReport" data-auth-player-hide="true"
                   title="Review personnel, formation, and concept balance for the current playbook view">
-                  📊 Balance
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#chart-bar"></use></svg> Balance
                 </button>
                 <button data-action="openPlaybookSituationCoverage"
                   title="Review down, distance, field zone, and tempo coverage for the current playbook view">
-                  🧭 Situations
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#compass"></use></svg> Situations
                 </button>
                 <button data-action="openPlaybookTouchReport"
                   title="Review player touch and opportunity distribution for the current playbook view">
-                  👥 Touches
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#users"></use></svg> Touches
                 </button>
                 <button data-action="openPlaybookConstraintMap" data-auth-player-hide="true"
                   title="Review concept constraints and complement coverage for the current playbook view">
-                  🧩 Complements
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#puzzle"></use></svg> Complements
                 </button>
                 <button data-action="openPlaybookIdentityAlignment" data-auth-player-hide="true"
                   title="Score the current playbook view against the offensive identity">
-                  🎯 Identity
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg> Identity
                 </button>
               </div>
             </div>
@@ -935,55 +951,55 @@
               <button class="btn btn-sm" data-action="toggleParentOpen"
                 title="Data tools — export, import, cleanup, sync, storage" aria-label="Open data management menu"
                 aria-haspopup="true" aria-expanded="false">
-                📁 Data ▾
+                <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#folder"></use></svg> Data <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#chevron-down"></use></svg>
               </button>
               <div class="tool-menu" data-action="removeParentOpen">
                 <button data-action="exportPlaybookCSV" title="Export playbook as CSV for Excel / Sheets">
-                  &#128229; Export CSV
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#download"></use></svg> Export CSV
                 </button>
                 <button data-action="exportBackup" title="Export a portable backup of this device’s workspace">
-                  &#128229; Export Backup
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#download"></use></svg> Export Backup
                 </button>
                 <button data-action="triggerClick" data-target="importBackupFile" title="Import a backup file">
-                  &#128228; Import Backup
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#upload"></use></svg> Import Backup
                 </button>
                 <input type="file" id="importBackupFile" accept=".json" aria-label="Import backup file"
                   data-onchange="importBackup" data-pass="event" class="hidden" />
                 <div class="tool-divider"></div>
                 <button data-action="openPlaybookSanitize"
                   title="Find plays missing data for a field and fill them in fast">
-                  🧹 Cleanup Data
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#eraser"></use></svg> Cleanup Data
                 </button>
                 <button data-action="openPlaybookSanitizeFiltered"
                   title="Cleanup Data — only the plays currently shown by your filters">
-                  🧹 Cleanup Filtered
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#eraser"></use></svg> Cleanup Filtered
                 </button>
                 <button data-action="openPlaybookRelatedPlaysCleanup"
                   title="Find, create, and manage opposite and same-as play links">
-                  🔗 Cleanup Opposite &amp; Same As
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#link"></use></svg> Cleanup Opposite &amp; Same As
                 </button>
                 <button data-action="openPlaybookMediaCleanup"
                   title="Check image/video coverage and batch-match diagram files to plays">
-                  🖼️ Media Cleanup
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#photo"></use></svg> Media Cleanup
                 </button>
                 <button data-action="openPlaybookCategoryCleanup"
                   title="Pick a Call Sheet category and check off plays that belong — writes the right preferred fields automatically">
-                  🗂️ Cleanup by Category
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#layout-grid"></use></svg> Cleanup by Category
                 </button>
                 <button data-action="openPlaybookResponsibilitiesCleanup"
                   title="Cycle plays with the full call and diagram, then write responsibilities for every roster position. Can inherit rules from opposite, same-as, or same-name plays.">
-                  🧭 Clean up Responsibilities
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#users"></use></svg> Clean up Responsibilities
                 </button>
                 <div class="tool-divider"></div>
                 <button data-action="showStorageInfo" title="View storage usage and item sizes">
-                  &#128190; Storage Info
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#database"></use></svg> Storage Info
                 </button>
                 <button data-action="openCloudSyncModal" data-auth-admin-only="true"
                   title="Open admin-only recovery tools">
-                  🛟 Recovery Tools
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#archive"></use></svg> Recovery Tools
                 </button>
                 <button data-action="showKeyboardShortcuts" title="Keyboard shortcuts reference">
-                  &#9000; Shortcuts
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#keyboard"></use></svg> Shortcuts
                 </button>
               </div>
             </div>
@@ -994,7 +1010,7 @@
             <!-- Primary action — always visible -->
             <button class="btn btn-sm btn-success" data-action="addNewPlay" data-auth-player-hide="true"
               title="Add a new play to the playbook" aria-label="Add a new play to the playbook">
-              &#10010; Add Play
+              <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#plus"></use></svg> Add Play
             </button>
             <button class="btn btn-xs pb-shortcuts-hint" data-action="toggleHelpPanel" title="Playbook help"
               aria-label="Open playbook help">?</button>
@@ -1023,13 +1039,25 @@
                 <option value="type">Type</option>
                 <option value="personnel">Personnel</option>
                 <option value="formation">Formation</option>
+                <option value="tags">Formation Tags</option>
                 <option value="basePlay">Base Play</option>
+                <option value="under">Under Center</option>
                 <option value="back">Back</option>
+                <option value="shift">Shift</option>
                 <option value="motion">Motion</option>
                 <option value="protection">Protection</option>
+                <option value="lineCall">Line Call</option>
                 <option value="play">Play Name</option>
+                <option value="oneWord">One-Word Call</option>
+                <option value="keyPlayers">Key Players</option>
+                <option value="preferredSituation">Situation</option>
+                <option value="preferredDown">Down</option>
+                <option value="preferredDistance">Distance</option>
+                <option value="preferredHash">Hash</option>
+                <option value="preferredFieldPosition">Field Position</option>
                 <option value="tempo">Tempo</option>
-                <option value="install">&#9733; Install</option>
+                <option value="notes">Notes</option>
+                <option value="install">Install</option>
               </select>
               <button class="pb-sort-dir" id="pbSortPrimaryDir" data-action="toggleSortDir" data-arg="primary"
                 title="Toggle sort direction" aria-label="Sort primary field: ascending">
@@ -1041,13 +1069,25 @@
                 <option value="type">Type</option>
                 <option value="personnel">Personnel</option>
                 <option value="formation">Formation</option>
+                <option value="tags">Formation Tags</option>
                 <option value="basePlay">Base Play</option>
+                <option value="under">Under Center</option>
                 <option value="back">Back</option>
+                <option value="shift">Shift</option>
                 <option value="motion">Motion</option>
                 <option value="protection">Protection</option>
+                <option value="lineCall">Line Call</option>
                 <option value="play">Play Name</option>
+                <option value="oneWord">One-Word Call</option>
+                <option value="keyPlayers">Key Players</option>
+                <option value="preferredSituation">Situation</option>
+                <option value="preferredDown">Down</option>
+                <option value="preferredDistance">Distance</option>
+                <option value="preferredHash">Hash</option>
+                <option value="preferredFieldPosition">Field Position</option>
                 <option value="tempo">Tempo</option>
-                <option value="install">&#9733; Install</option>
+                <option value="notes">Notes</option>
+                <option value="install">Install</option>
               </select>
               <button class="pb-sort-dir" id="pbSortSecondaryDir" data-action="toggleSortDir" data-arg="secondary"
                 title="Toggle sort direction" aria-label="Sort secondary field: ascending">
@@ -1062,7 +1102,7 @@
               <button class="btn btn-xs" data-action="pbLoadSortPreset" title="Load selected sort preset"
                 aria-label="Load selected sort preset">Load</button>
               <button class="btn btn-xs" data-action="pbSaveSortPreset" title="Save current sort as a named preset"
-                aria-label="Save current sort as a preset">💾 Save</button>
+                aria-label="Save current sort as a preset"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#device-floppy"></use></svg> Save</button>
               <button class="btn btn-xs btn-danger" data-action="pbDeleteSortPreset" title="Delete selected sort preset"
                 aria-label="Delete selected sort preset">✕</button>
             </div>
@@ -1081,16 +1121,16 @@
 
           <!-- Picture chips (Vision Mode only) -->
           <div class="pb-controls-row pb-chip-row pb-vision-only" id="pbChipsPictureRow" hidden>
-            <span class="pb-chip-label">🎯 Picture</span>
+            <span class="pb-chip-label"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg> Picture</span>
             <div class="pb-chip-group" id="pbChipsPicture"></div>
           </div>
 
           <div class="pb-controls-row pb-chip-row" id="pbMediaFilterRow">
             <span class="pb-chip-label">Media</span>
             <div class="pb-chip-group" aria-label="Filter plays by media">
-              <button type="button" class="pb-chip" data-action="togglePlaybookMediaFilter" data-arg="hasDiagram" data-pb-media-filter="hasDiagram">🖼️ Has Diagram</button>
-              <button type="button" class="pb-chip" data-action="togglePlaybookMediaFilter" data-arg="noDiagram" data-pb-media-filter="noDiagram">◻️ No Diagram</button>
-              <button type="button" class="pb-chip" data-action="togglePlaybookMediaFilter" data-arg="hasClips" data-pb-media-filter="hasClips">🎬 Has Clips</button>
+              <button type="button" class="pb-chip" data-action="togglePlaybookMediaFilter" data-arg="hasDiagram" data-pb-media-filter="hasDiagram"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#photo"></use></svg> Has Diagram</button>
+              <button type="button" class="pb-chip" data-action="togglePlaybookMediaFilter" data-arg="noDiagram" data-pb-media-filter="noDiagram">No Diagram</button>
+              <button type="button" class="pb-chip" data-action="togglePlaybookMediaFilter" data-arg="hasClips" data-pb-media-filter="hasClips"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#video"></use></svg> Has Clips</button>
             </div>
           </div>
 
@@ -1246,15 +1286,15 @@
           </div>
           <div class="pb-action-sheet-section">
             <span class="pb-action-sheet-label">&#128202; Analytics</span>
-            <button class="pb-sheet-btn" data-action="openPlaybookDataHealth" data-auth-player-hide="true">🩺 Data
+            <button class="pb-sheet-btn" data-action="openPlaybookDataHealth" data-auth-player-hide="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#activity"></use></svg> Data
               Health</button>
-            <button class="pb-sheet-btn" data-action="openPlaybookBalanceReport" data-auth-player-hide="true">📊
+            <button class="pb-sheet-btn" data-action="openPlaybookBalanceReport" data-auth-player-hide="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#chart-bar"></use></svg>
               Balance</button>
-            <button class="pb-sheet-btn" data-action="openPlaybookSituationCoverage">🧭 Situations</button>
-            <button class="pb-sheet-btn" data-action="openPlaybookTouchReport">👥 Touches</button>
-            <button class="pb-sheet-btn" data-action="openPlaybookConstraintMap" data-auth-player-hide="true">🧩
+            <button class="pb-sheet-btn" data-action="openPlaybookSituationCoverage"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#compass"></use></svg> Situations</button>
+            <button class="pb-sheet-btn" data-action="openPlaybookTouchReport"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#users"></use></svg> Touches</button>
+            <button class="pb-sheet-btn" data-action="openPlaybookConstraintMap" data-auth-player-hide="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#puzzle"></use></svg>
               Complements</button>
-            <button class="pb-sheet-btn" data-action="openPlaybookIdentityAlignment" data-auth-player-hide="true">🎯
+            <button class="pb-sheet-btn" data-action="openPlaybookIdentityAlignment" data-auth-player-hide="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg>
               Identity</button>
           </div>
           <div class="pb-action-sheet-section" data-auth-player-hide="true">
@@ -1263,25 +1303,25 @@
             <button class="pb-sheet-btn" data-action="exportBackup">&#128229; Export Backup</button>
             <button class="pb-sheet-btn" data-action="triggerClick" data-target="importBackupFile">&#128228; Import
               Backup</button>
-            <button class="pb-sheet-btn" data-action="openPlaybookSanitize">🧹 Cleanup Data</button>
-            <button class="pb-sheet-btn" data-action="openPlaybookSanitizeFiltered">🧹 Cleanup Filtered</button>
-            <button class="pb-sheet-btn" data-action="openPlaybookRelatedPlaysCleanup">🔗 Cleanup Opposite &amp; Same As</button>
-            <button class="pb-sheet-btn" data-action="openPlaybookMediaCleanup">🖼️ Media Cleanup</button>
-            <button class="pb-sheet-btn" data-action="openPlaybookCategoryCleanup">🗂️ Cleanup by Category</button>
-            <button class="pb-sheet-btn" data-action="openPlaybookResponsibilitiesCleanup">🧭 Clean up Responsibilities</button>
+            <button class="pb-sheet-btn" data-action="openPlaybookSanitize"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#eraser"></use></svg> Cleanup Data</button>
+            <button class="pb-sheet-btn" data-action="openPlaybookSanitizeFiltered"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#eraser"></use></svg> Cleanup Filtered</button>
+            <button class="pb-sheet-btn" data-action="openPlaybookRelatedPlaysCleanup"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#link"></use></svg> Cleanup Opposite &amp; Same As</button>
+            <button class="pb-sheet-btn" data-action="openPlaybookMediaCleanup"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#photo"></use></svg> Media Cleanup</button>
+            <button class="pb-sheet-btn" data-action="openPlaybookCategoryCleanup"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#layout-grid"></use></svg> Cleanup by Category</button>
+            <button class="pb-sheet-btn" data-action="openPlaybookResponsibilitiesCleanup"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#users"></use></svg> Clean up Responsibilities</button>
             <button class="pb-sheet-btn" data-action="showStorageInfo">&#128190; Storage Info</button>
-            <button class="pb-sheet-btn" data-action="openCloudSyncModal" data-auth-admin-only="true">🛟 Recovery
+            <button class="pb-sheet-btn" data-action="openCloudSyncModal" data-auth-admin-only="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#archive"></use></svg> Recovery
               Tools</button>
-            <button class="pb-sheet-btn" data-action="openPlayDiagramHealth">🩺 Diagram Health</button>
+            <button class="pb-sheet-btn" data-action="openPlayDiagramHealth"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#activity"></use></svg> Diagram Health</button>
             <button class="pb-sheet-btn" data-action="openMediaInventoryReport" data-auth-player-hide="true">Media
               Inventory</button>
             <button class="pb-sheet-btn" data-action="openMediaInventoryReport"
-              title="Review automatic diagram and clip saving health">🟢 Media Status</button>
+              title="Review automatic diagram and clip saving health"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#circle-check"></use></svg> Media Status</button>
             <button class="pb-sheet-btn" data-action="showKeyboardShortcuts">&#9000; Shortcuts</button>
           </div>
           <div class="pb-action-sheet-section" data-auth-player-hide="true">
             <span class="pb-action-sheet-label">&#128279; Resources</span>
-            <button class="pb-sheet-btn" data-action="showTab" data-arg="installation">📦 Installation Guide</button>
+            <button class="pb-sheet-btn" data-action="showTab" data-arg="installation"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#archive"></use></svg> Installation Guide</button>
           </div>
         </div>
       </div><!-- /pb-action-sheet -->
@@ -1296,13 +1336,16 @@
           <caption class="sr-only">Playbook</caption>
           <thead>
             <tr>
-              <th scope="col" class="col-gameplan" title="Game Plan" aria-label="Game Plan">🎯</th>
-              <th scope="col" class="col-install" data-action="sortPlaybook" data-arg="install" aria-sort="none">
-                ★ <span class="sort-icon" data-col="install"></span>
+              <th scope="col" class="col-gameplan" title="Game Plan" aria-label="Game Plan"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg></th>
+              <th scope="col" class="col-install" data-action="sortPlaybook" data-arg="install" aria-sort="none" title="Install" aria-label="Install">
+                <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#star"></use></svg> <span class="sort-icon" data-col="install"></span>
               </th>
               <th scope="col" data-action="sortPlaybook" data-arg="type" aria-sort="none"
                 title="Run = green · Pass = blue · RPO = purple · Screen = teal · Quick = amber · Play Action = red · Movement = orange">
                 Type <span class="sort-icon" data-col="type"></span>
+              </th>
+              <th scope="col" class="hidden" data-action="sortPlaybook" data-arg="personnel" aria-sort="none">
+                Personnel <span class="sort-icon" data-col="personnel"></span>
               </th>
               <th scope="col" data-action="sortPlaybook" data-arg="formation" aria-sort="none">
                 Formation <span class="sort-icon" data-col="formation"></span>
@@ -1310,8 +1353,14 @@
               <th scope="col" data-action="sortPlaybook" data-arg="tags" aria-sort="none">
                 Tags <span class="sort-icon" data-col="tags"></span>
               </th>
+              <th scope="col" class="hidden" data-action="sortPlaybook" data-arg="under" aria-sort="none">
+                Under Center <span class="sort-icon" data-col="under"></span>
+              </th>
               <th scope="col" data-action="sortPlaybook" data-arg="back" aria-sort="none">
                 Back <span class="sort-icon" data-col="back"></span>
+              </th>
+              <th scope="col" class="hidden" data-action="sortPlaybook" data-arg="shift" aria-sort="none">
+                Shift <span class="sort-icon" data-col="shift"></span>
               </th>
               <th scope="col" data-action="sortPlaybook" data-arg="motion" aria-sort="none">
                 Motion <span class="sort-icon" data-col="motion"></span>
@@ -1320,14 +1369,41 @@
                 Protection
                 <span class="sort-icon" data-col="protection"></span>
               </th>
+              <th scope="col" class="hidden" data-action="sortPlaybook" data-arg="lineCall" aria-sort="none">
+                Line Call <span class="sort-icon" data-col="lineCall"></span>
+              </th>
               <th scope="col" data-action="sortPlaybook" data-arg="play" aria-sort="none">
                 Play <span class="sort-icon" data-col="play"></span>
               </th>
               <th scope="col" data-action="sortPlaybook" data-arg="basePlay" aria-sort="none">
                 Base Play <span class="sort-icon" data-col="basePlay"></span>
               </th>
+              <th scope="col" class="hidden" data-action="sortPlaybook" data-arg="oneWord" aria-sort="none">
+                One-Word Call <span class="sort-icon" data-col="oneWord"></span>
+              </th>
+              <th scope="col" class="hidden" data-action="sortPlaybook" data-arg="keyPlayers" aria-sort="none">
+                Key Players <span class="sort-icon" data-col="keyPlayers"></span>
+              </th>
+              <th scope="col" class="hidden" data-action="sortPlaybook" data-arg="preferredSituation" aria-sort="none">
+                Situation <span class="sort-icon" data-col="preferredSituation"></span>
+              </th>
+              <th scope="col" class="hidden" data-action="sortPlaybook" data-arg="preferredDown" aria-sort="none">
+                Down <span class="sort-icon" data-col="preferredDown"></span>
+              </th>
+              <th scope="col" class="hidden" data-action="sortPlaybook" data-arg="preferredDistance" aria-sort="none">
+                Distance <span class="sort-icon" data-col="preferredDistance"></span>
+              </th>
+              <th scope="col" class="hidden" data-action="sortPlaybook" data-arg="preferredHash" aria-sort="none">
+                Hash <span class="sort-icon" data-col="preferredHash"></span>
+              </th>
+              <th scope="col" class="hidden" data-action="sortPlaybook" data-arg="preferredFieldPosition" aria-sort="none">
+                Field Position <span class="sort-icon" data-col="preferredFieldPosition"></span>
+              </th>
               <th scope="col" data-action="sortPlaybook" data-arg="tempo" aria-sort="none">
                 Tempo <span class="sort-icon" data-col="tempo"></span>
+              </th>
+              <th scope="col" class="hidden" data-action="sortPlaybook" data-arg="notes" aria-sort="none">
+                Notes <span class="sort-icon" data-col="notes"></span>
               </th>
             </tr>
           </thead>
@@ -1584,7 +1660,7 @@
               <!-- #142: Quiz entry point -->
               <button type="button" class="btn btn-sm" data-action="startScriptQuiz"
                 title="Launch a play-call quiz from the current script — great for team study">
-                🧩 Quiz
+                <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#puzzle"></use></svg> Quiz
               </button>
               <button type="button" class="btn btn-sm btn-outline" data-action="openScriptWristbandNumbersModal"
                 title="Show saved wristband numbers on this practice script without adding plays">
@@ -1592,7 +1668,7 @@
               </button>
               <button type="button" class="btn btn-sm btn-outline page-actions-open-btn" data-action="openPageActions"
                 title="Load, print, display, wristband, send, and advanced script tools" aria-haspopup="dialog">
-                ⚡ Actions
+                <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#bolt"></use></svg> Actions
               </button>
             </div>
           </div>
@@ -1616,12 +1692,12 @@
         <div class="play-list script-play-rail app-workspace-pane app-library-pane" id="scriptPlayRail" data-auth-player-hide="true"
           data-sidebar-tab="library">
           <div class="script-sidebar-tabs coach-grid-command-strip">
-            <span class="script-sidebar-title">📚 Play Library</span>
+            <span class="script-sidebar-title"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#books"></use></svg> Play Library</span>
             <button type="button" class="script-sidebar-collapse" data-action="toggleScriptPlayRail"
               title="Collapse sidebar" aria-label="Collapse sidebar">«</button>
             <button type="button" id="scriptLibraryPinToggle" class="script-library-pin-toggle"
               data-action="toggleScriptLibraryPin" aria-pressed="false"
-              title="Keep the library open while you add plays">📌 Pin</button>
+              title="Keep the library open while you add plays"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#pin"></use></svg> Pin</button>
           </div>
           <div class="script-sidebar-panel coach-grid-library-controls" data-panel="library">
             <h3>
@@ -1636,7 +1712,7 @@
 
             <div class="filters filters-compact coach-grid-library-find">
               <div class="search-input-wrap">
-                <input type="text" id="scriptSearchPlay" placeholder="🔍 Smart search: call, tag, personnel..."
+                <input type="text" id="scriptSearchPlay" placeholder="Smart search: call, tag, personnel..."
                   data-oninput="handleScriptSearchInput" class="w-full" />
                 <button id="clearSearchPlay" class="search-clear-btn hidden" data-action="clearSearchPlay"
                   title="Clear search" aria-label="Clear search">
@@ -1648,7 +1724,7 @@
                 <label class="pb-gp-filter-toggle" for="scriptGamePlanFilter"
                   title="Show only plays in the current Game Plan board">
                   <input type="checkbox" id="scriptGamePlanFilter" data-onchange="filterScriptPlays" />
-                  <span class="pb-gp-filter-label">🎯 Game Plan</span>
+                  <span class="pb-gp-filter-label"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg> Game Plan</span>
                 </label>
                 <label class="pb-gp-filter-toggle" for="scriptJvFilter"
                   title="Show only plays marked JV in the Game Plan">
@@ -1706,7 +1782,7 @@
             <div class="available-plays-actions">
               <button id="addAllFilteredBtn" class="btn btn-sm btn-primary" data-action="addAllFilteredToScript"
                 title="Add all filtered plays to script">
-                ➕ Add Filtered
+                <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#plus"></use></svg> Add Filtered
               </button>
               <button id="addSelectedBtn" class="btn btn-sm btn-secondary" data-action="addSelectedToScript"
                 title="Add selected plays to script">
@@ -1715,12 +1791,12 @@
               <div class="more-tools-wrap available-load-menu" data-anchored>
                 <button class="btn btn-sm btn-success available-load-btn" data-action="toggleParentOpen"
                   title="Load plays from the Game Plan">
-                  🎯 Load ▾
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg> Load ▾
                 </button>
                 <div class="more-tools-menu" data-action="removeParentOpen">
                   <button data-action="loadGamePlanIntoScript"
                     title="Add every play from the current Game Plan board to the script">
-                    🎯 Load Game Plan
+                    <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg> Load Game Plan
                   </button>
                   <button data-action="loadGamePlanJvIntoScript"
                     title="Add only plays marked JV in the Game Plan to the script">
@@ -1746,14 +1822,14 @@
 
             <div class="script-surface-toggle" role="group" aria-label="Script view mode" data-auth-player-hide="true">
               <button type="button" class="script-surface-btn" data-action="setScriptControlsMode" data-arg="basic"
-                data-surface="build" title="Build mode — full editor grid">🛠 Build</button>
+                data-surface="build" title="Build mode — full editor grid"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#tools"></use></svg> Build</button>
               <button type="button" class="script-surface-btn" data-action="setScriptControlsMode" data-arg="field"
-                data-surface="field" title="Field View — big glanceable calls for the sideline">📋 Field</button>
+                data-surface="field" title="Field View — big glanceable calls for the sideline"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#clipboard-list"></use></svg> Field</button>
             </div>
             <button type="button" class="btn btn-sm script-field-load-btn" data-action="openMobileScriptLoader"
-              data-auth-player-hide="true" title="Load a saved practice script">📂 Load</button>
+              data-auth-player-hide="true" title="Load a saved practice script"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#folder-open"></use></svg> Load</button>
             <button type="button" class="btn btn-sm btn-primary script-present-all-btn" data-action="openScriptPresentation"
-              title="Present the whole script — swipe through every play">▶ Present All</button>
+              title="Present the whole script — swipe through every play"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#player-play"></use></svg> Present All</button>
 
             <div class="script-stats-bar">
               <div class="stat-item">
@@ -1799,7 +1875,7 @@
               <select id="periodTemplateQuickPick" class="period-template-quickpick"
                 data-onchange="quickInsertPeriodTemplate" data-pass="value" title="Insert a saved template"
                 aria-label="Quick insert period template" hidden>
-                <option value="">📋 Quick Insert…</option>
+                <option value="">Quick Insert…</option>
               </select>
               <button class="btn btn-secondary btn-sm" data-action="insertPeriodFromTemplate"
                 title="Browse and insert a saved period template">
@@ -1841,7 +1917,7 @@
               <div class="script-toolbar-right toolbar-overflow">
                 <select id="jumpToPeriod" class="toolbar-sort-select app-control-trigger hidden" data-onchange="jumpToPeriod"
                   data-pass="value" title="Jump to period"></select>
-                <input type="text" id="scriptSearchBox" placeholder="🔍 Search script..."
+                <input type="text" id="scriptSearchBox" placeholder="Search script..."
                   data-oninput="debouncedFilterScriptItems" class="script-search-input" />
                 <span id="scriptSearchCount" class="script-search-count hidden" role="status" aria-live="polite"></span>
               </div>
@@ -1974,11 +2050,11 @@
                   <div class="script-action-cluster" data-cluster="history">
                     <button id="scriptUndoBtn" class="btn btn-sm btn-undo" data-action="undoScript" disabled
                       title="Nothing to undo">
-                      ↩️ Undo
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrow-back-up"></use></svg> Undo
                     </button>
                     <button id="scriptRedoBtn" class="btn btn-sm btn-redo" data-action="redoScript" disabled
                       title="Nothing to redo">
-                      ↪️ Redo
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrow-forward-up"></use></svg> Redo
                     </button>
                   </div>
                 </details>
@@ -1987,7 +2063,7 @@
                   <summary><span>Manage</span><small>Save, copy, or start fresh</small></summary>
                   <div class="script-action-cluster" data-cluster="manage">
                     <button class="btn btn-sm btn-primary" data-action="saveScript" data-testid="save-script">
-                      💾 Save Script
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#device-floppy"></use></svg> Save Script
                     </button>
                     <button class="btn btn-sm" data-action="duplicateCurrentScript"
                       title="Create a separate draft copy. Normal Save always updates this script.">
@@ -1995,7 +2071,7 @@
                     </button>
                     <button class="btn btn-sm btn-danger" data-action="clearScript" data-testid="clear-script"
                       title="Start a new script">
-                      ✨ New Script
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#plus"></use></svg> New Script
                     </button>
                   </div>
                 </details>
@@ -2005,15 +2081,15 @@
                   <div class="script-action-cluster" data-cluster="arrange">
                     <button class="btn btn-sm btn-primary" data-action="openScriptPeriodManager"
                       title="Quickly organize, duplicate, reorder, or delete practice periods">
-                      🗂️ Organize Periods
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#layout-grid"></use></svg> Organize Periods
                     </button>
                     <button class="btn btn-sm" data-action="openScriptReorderModal"
                       title="Reorder plays in a chosen period">
-                      🗂️ Reorder
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrows-sort"></use></svg> Reorder
                     </button>
                     <button class="btn btn-sm" data-action="openScriptCustomOrderModal"
                       title="Customize sort order for the selected field">
-                      ⚙️ Custom Order
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#settings"></use></svg> Custom Order
                     </button>
                     <button class="btn btn-sm" data-action="collapseAllPeriods" title="Collapse all periods">
                       ⊟ Collapse All
@@ -2028,11 +2104,11 @@
                   <summary><span>Print &amp; Present</span><small>Field-ready views</small></summary>
                   <div class="script-action-cluster" data-cluster="output">
                     <button class="btn btn-sm btn-success" data-action="generatePDF" data-testid="generate-pdf">
-                      📄 Print Script
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#printer"></use></svg> Print Script
                     </button>
                     <button class="btn btn-sm btn-primary" data-action="openScriptPacketBuilder"
                       title="Print detailed scripts with attached play diagrams in an 8-up packet">
-                      🗂️ Print Packet
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#printer"></use></svg> Print Packet
                     </button>
                     <button class="btn btn-sm btn-primary" data-action="openScriptPresentation"
                       title="Present this script in landscape mode with play diagrams and player rules">
@@ -2046,23 +2122,23 @@
                   <div class="script-action-cluster" data-cluster="integrations">
                     <button class="btn btn-sm btn-success" data-action="sendScriptToGamePlan"
                       title="Send selected Script plays, or the full Script, to the Game Plan">
-                      🎯 Game Plan
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg> Game Plan
                     </button>
                     <button class="btn btn-sm btn-success" data-action="sendScriptToWristband"
                       title="Send selected Script plays, or the full Script, to Wristband cards">
-                      🃏 Wristband
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#device-watch"></use></svg> Wristband
                     </button>
                     <button class="btn btn-sm btn-success" data-action="sendScriptToCallSheet"
                       title="Send selected Script plays, or the full Script, to matching Call Sheet categories">
-                      📄 Call Sheet
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#file-pencil"></use></svg> Call Sheet
                     </button>
                     <button class="btn btn-sm btn-primary" data-action="sendScriptToIndexCallSheet"
                       title="Build a compact, smartly grouped front-and-back 4×6 Index Card from this Script">
-                      🗂️ Index Card
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#cards"></use></svg> Index Card
                     </button>
                     <button class="btn btn-sm btn-primary" data-action="openPrintStudio"
                       title="Open unified print and export controls">
-                      🖨️ Print Studio
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#printer"></use></svg> Print Studio
                     </button>
                   </div>
                 </details>
@@ -2074,11 +2150,11 @@
                   <div class="more-tools-menu" data-action="removeParentOpen">
                     <button data-action="showScoutPeriodSuggestions"
                       title="Get period suggestions based on scout data for the active opponent">
-                      🔍 Scout Period Suggestions
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#search"></use></svg> Scout Period Suggestions
                     </button>
                     <button data-action="reconcileScriptWithGamePlan"
                       title="Sync script with Game Plan — add new GP plays, remove stale source plays">
-                      🔄 Reconcile with Game Plan
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#refresh"></use></svg> Reconcile with Game Plan
                     </button>
                     <div class="tool-divider"></div>
                     <button data-action="applyPreferredFields"
@@ -2086,52 +2162,52 @@
                       ★ Apply Preferred Fields
                     </button>
                     <button data-action="shuffleScript" title="Randomly shuffle play order within periods">
-                      🔀 Shuffle
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrows-sort"></use></svg> Shuffle
                     </button>
                     <div class="tool-divider"></div>
                     <button data-action="openSmartScript"
                       title="Intelligently reorder all periods for realistic game flow">
-                      🧠 Smart Script All
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#brain"></use></svg> Smart Script All
                     </button>
                     <button data-action="autoFillDefenseFromTendencies"
                       title="Auto-fill defensive fronts, coverages, blitz, stunts from scouting data">
-                      🎯 Auto-Fill Defense
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg> Auto-Fill Defense
                     </button>
                     <div class="tool-divider"></div>
                     <button data-action="compareScripts" title="Compare two saved scripts">
-                      📊 Compare Scripts
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#chart-bar"></use></svg> Compare Scripts
                     </button>
                     <button data-action="mergeFromScript" title="Merge plays from another script">
-                      ➕ Merge From Script
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#plus"></use></svg> Merge From Script
                     </button>
                     <button data-action="copyPeriodToClipboard" title="Copy a period to clipboard">
-                      📋 Copy Period
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#copy"></use></svg> Copy Period
                     </button>
                     <div class="tool-divider"></div>
                     <button data-action="saveScriptTemplate"
                       title="Save this script as a reusable week or day template">
-                      💾 Save Day Template
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#device-floppy"></use></svg> Save Day Template
                     </button>
                     <button data-action="openScriptTemplatesMenu" title="Load or delete script templates">
-                      📁 Day Templates
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#folder"></use></svg> Day Templates
                     </button>
                     <div class="tool-divider"></div>
                     <button data-action="exportScriptAsText" title="Download script as plain-text file">
-                      📄 Export Text
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#download"></use></svg> Export Text
                     </button>
                     <button data-action="exportScriptCSV" title="Export current script to CSV">
-                      📥 Export CSV
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#download"></use></svg> Export CSV
                     </button>
                     <button data-action="showScriptShortcutsModal" title="Show keyboard shortcuts (?)">
-                      ⌨️ Keyboard Shortcuts
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#keyboard"></use></svg> Keyboard Shortcuts
                     </button>
                     <div class="tool-divider"></div>
                     <button data-action="showTab" data-arg="installation" title="View play installation guide">
-                      📦 Installation Guide
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#archive"></use></svg> Installation Guide
                     </button>
                     <button data-action="openPlaybookIdentityAlignment"
                       title="Check identity alignment across call sheet categories">
-                      🧭 Identity Alignment
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#compass"></use></svg> Identity Alignment
                     </button>
                   </div>
                 </div>
@@ -2150,11 +2226,11 @@
                   <div class="wristband-actions-row">
                     <button class="btn btn-sm" data-action="openLoadWristbandToScriptModal"
                       title="Add plays from a wristband to this script">
-                      ➕ Add Plays
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#plus"></use></svg> Add Plays
                     </button>
                     <button class="btn btn-sm" data-action="highlightPlaysNotOnWristband"
                       title="Highlight plays not on selected wristband">
-                      🔍 Find Missing
+                      <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#search"></use></svg> Find Missing
                     </button>
                   </div>
                   <div id="scriptWristbandInfo" class="wristband-info"></div>
@@ -2163,13 +2239,13 @@
 
               <div class="saved-scripts hidden" id="savedScriptsSection" data-auth-player-hide="true">
                 <div class="saved-scripts-header">
-                  <h4>📁 Saved Scripts</h4>
+                  <h4><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#folder"></use></svg> Saved Scripts</h4>
                   <button class="btn btn-sm text-xs" id="savedScriptsArchiveBtn" data-action="openSavedScriptsArchive" hidden
                     title="Restore a deleted script, an earlier version, or an immutable cloud copy">
-                    🛟 Recovery
+                    <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#archive"></use></svg> Recovery
                   </button>
                   <button class="btn btn-sm text-xs" data-action="manageTemplates" title="Manage period templates">
-                    🗑 Templates
+                    <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#trash"></use></svg> Templates
                   </button>
                 </div>
                 <div id="coachPublishStatusPanel" class="coach-publish-status-panel"></div>
@@ -2178,7 +2254,7 @@
 
               <div class="full-day-section hidden" id="fullDaySection" data-auth-player-hide="true">
                 <div class="full-day-header">
-                  <h4>🗂️ Practice Script Packet</h4>
+                  <h4><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#cards"></use></svg> Practice Script Packet</h4>
                   <p class="full-day-desc">
                     Advanced multi-script selection. For the current script, Print Packet opens the 2-up, 4-up, or 8-up diagram setup directly.
                   </p>
@@ -2193,13 +2269,13 @@
                 <div id="fullDayScriptList" class="full-day-list"></div>
                 <div class="full-day-actions">
                   <button class="btn btn-secondary btn-sm" data-action="selectAllDayScripts">
-                    ✅ Select All
+                    <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#checks"></use></svg> Select All
                   </button>
                   <button class="btn btn-secondary btn-sm" data-action="clearDayScripts">
                     Clear
                   </button>
                   <button id="printScriptPacketBtn" class="btn btn-success btn-sm" data-action="printScriptPacket">
-                    🖨️ Preview Packet
+                    <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#printer"></use></svg> Preview Packet
                   </button>
                 </div>
               </div>
@@ -2312,7 +2388,7 @@
 
           <div class="wb-library-bulk-bar" id="wbLibraryBulkBar">
             <button type="button" id="wbLibrarySelectToggle" class="btn btn-xs wb-library-select-toggle"
-              data-action="toggleWbLibrarySelectMode" aria-pressed="false">☑ Select</button>
+              data-action="toggleWbLibrarySelectMode" aria-pressed="false"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#checks"></use></svg> Select</button>
             <span id="wbLibraryBulkControls" class="wb-library-bulk-controls hidden">
               <button type="button" id="wbSelectAllBtn" class="btn btn-xs" data-action="selectAllWbLibraryPlays">Select all</button>
               <button type="button" id="wbClearSelectionBtn" class="btn btn-xs" data-action="clearWbLibrarySelection" disabled>Clear</button>
@@ -2323,7 +2399,7 @@
           <div id="wbFiltersContainer" class="filters-collapsible collapsed coach-grid-library-advanced">
             <div class="filter-actions-row">
               <button class="btn btn-sm" data-action="clearAllWbFilters" title="Clear all filters">
-                ✖ Clear Filters
+                <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#x"></use></svg> Clear Filters
               </button>
             </div>
 
@@ -2376,9 +2452,9 @@
                   <span class="wb-command-group-label">History</span>
                   <div class="wb-toolbar-group">
                     <button id="wristbandUndoBtn" class="btn btn-undo btn-sm" data-action="undoWristband" disabled
-                      title="Nothing to undo">↩️</button>
+                      title="Nothing to undo"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrow-back-up"></use></svg></button>
                     <button id="wristbandRedoBtn" class="btn btn-redo btn-sm" data-action="redoWristband" disabled
-                      title="Nothing to redo">↪️</button>
+                      title="Nothing to redo"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrow-forward-up"></use></svg></button>
                   </div>
                 </div>
                 <div class="wb-command-group">
@@ -2386,7 +2462,7 @@
                   <!-- Colors menu — opened in the reliable Wristband settings modal -->
                   <div class="tool-menu-wrap wb-appearance-panel" id="wbColorsMenuWrap">
                     <button class="btn btn-sm" data-action="openWbColorsModal"
-                      title="Header color · Card color · Team color scheme">🎨 Colors</button>
+                      title="Header color · Card color · Team color scheme"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#palette"></use></svg> Colors</button>
                     <div class="tool-menu wb-appearance-popover">
                     <div class="color-picker">
                       <span>Header</span>
@@ -2478,12 +2554,12 @@
                   <div class="wb-command-group-actions">
                     <button type="button" id="wbLibraryRailToggle" class="btn btn-sm page-library-btn"
                       data-action="toggleWristbandLibraryRail" data-wb-library-rail-toggle="true"
-                      aria-controls="wbLibraryPane" aria-expanded="true" title="Collapse play library">📚
+                      aria-controls="wbLibraryPane" aria-expanded="true" title="Collapse play library"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#books"></use></svg>
                       Library</button>
                     <button type="button" class="btn btn-sm btn-primary page-actions-open-btn" data-action="openPageActions"
                       title="Load, print, appearance, sorting, templates, transfers, and more"
-                      aria-haspopup="dialog">⚡ Actions</button>
-                    <button class="btn btn-primary btn-sm" data-action="saveWristband" data-testid="save-wristband">💾 Save</button>
+                      aria-haspopup="dialog"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#bolt"></use></svg> Actions</button>
+                    <button class="btn btn-primary btn-sm" data-action="saveWristband" data-testid="save-wristband"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#device-floppy"></use></svg> Save</button>
                   </div>
                 </div>
               </div>
@@ -2528,10 +2604,10 @@
               </div>
               <div class="wb-landing-actions" role="group" aria-label="Wristband actions">
                 <button class="btn btn-sm btn-primary" data-action="openSavedWristbandManager">
-                  📂 Open Saved
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#folder-open"></use></svg> Open Saved
                 </button>
                 <button class="btn btn-sm" data-action="openWristbandTemplatesMenu">
-                  📐 Templates
+                  <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#cards"></use></svg> Templates
                 </button>
                 <button class="btn btn-sm wb-landing-more-btn" data-action="openPageActions" title="More wristband actions"
                   aria-label="More wristband actions">
@@ -2540,17 +2616,17 @@
               </div>
               <div class="wb-type-choice-options">
                 <button class="wb-type-card" data-action="startClassicWristband" data-arg="2">
-                  <div class="wb-type-card-icon">📋</div>
+                  <div class="wb-type-card-icon"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#clipboard-list"></use></svg></div>
                   <div class="wb-type-card-title">Classic Wristband</div>
                   <div class="wb-type-card-desc">40-play card with two-column paired layout</div>
                 </button>
                 <button class="wb-type-card" data-action="startClassicWristband" data-arg="3">
-                  <div class="wb-type-card-icon">🗂️</div>
+                  <div class="wb-type-card-icon"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#cards"></use></svg></div>
                   <div class="wb-type-card-title">3-Column Wristband</div>
                   <div class="wb-type-card-desc">60-play card with three paired columns on a wider card</div>
                 </button>
                 <button class="wb-type-card" data-action="startPlayerWristband">
-                  <div class="wb-type-card-icon">🃏</div>
+                  <div class="wb-type-card-icon"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#device-watch"></use></svg></div>
                   <div class="wb-type-card-title">Player Wristband</div>
                   <div class="wb-type-card-desc">One play per row with player assignment column</div>
                 </button>
@@ -2560,7 +2636,7 @@
 
           <!-- Player Wristband Toolbar (shown when Player Wristband type is active) -->
           <div id="pcModeBar" class="pc-mode-bar" aria-label="Player Wristband controls" aria-hidden="true">
-            <span class="pc-mode-label">🃏 Player Wristband</span>
+            <span class="pc-mode-label"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#device-watch"></use></svg> Player Wristband</span>
             <label class="pc-mode-control-label" for="pcPosSelect">Position</label>
             <select id="pcPosSelect" class="wb-preset-select" data-onchange="updatePlayerCardPreview">
             </select>
@@ -2573,18 +2649,18 @@
               Blank Rules
             </label>
             <button class="btn btn-success btn-sm" data-action="printAllPlayerCards"
-              title="Print all positions as exact-size cards with standard or flag sizing">🖨️ Print All</button>
+              title="Print all positions as exact-size cards with standard or flag sizing"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#printer"></use></svg> Print All</button>
             <button class="btn btn-sm btn-secondary" data-action="printOnePlayerCard"
-              title="Print one exact-size wristband per letter page">📄 1 / Page</button>
+              title="Print one exact-size wristband per letter page"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#file"></use></svg> 1 / Page</button>
             <button class="btn btn-sm btn-secondary" data-action="printThreePlayerCardCopies"
-              title="Print multiple exact-size copies of this position on each sheet">📋 Copies</button>
+              title="Print multiple exact-size copies of this position on each sheet"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#copy"></use></svg> Copies</button>
             <button class="btn btn-sm" data-action="openWbLogoCardModal"
-              title="Upload and print a school logo card at wristband size">🖼️ Logo Card</button>
+              title="Upload and print a school logo card at wristband size"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#photo"></use></svg> Logo Card</button>
             <button class="btn btn-sm" data-action="sendWristbandToGamePlan"
-              title="Send plays from this card to the game plan">📋 Game Plan</button>
+              title="Send plays from this card to the game plan"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg> Game Plan</button>
             <button class="btn btn-sm" data-action="toggleWbSelectionMode" aria-pressed="false"
               title="Select cells for batch actions">Select Cells</button>
-            <button class="btn btn-danger btn-sm" data-action="clearWristband">🗑 Clear</button>
+            <button class="btn btn-danger btn-sm" data-action="clearWristband"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#trash"></use></svg> Clear</button>
             <button class="btn btn-sm" data-action="startNewWristband" title="Start a new wristband">⟵
               New</button>
           </div>
@@ -2670,7 +2746,7 @@
             <div class="display-options-panel wb-display-panel">
               <button type="button" class="display-options-header" data-action="toggleCollapsiblePanel"
                 aria-expanded="false">
-                <strong>🖨️ Display Options</strong>
+                <strong><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#settings"></use></svg> Display Options</strong>
                 <span class="toggle-icon">▶</span>
               </button>
               <div class="display-options-content collapsed">
@@ -2774,20 +2850,20 @@
             <!-- Sort Panel (modal content) -->
             <div class="wb-sort-panel">
               <button type="button" class="wb-sort-header" data-action="toggleCollapsiblePanel" aria-expanded="false">
-                <strong>🔄 Sort & Organize</strong>
+                <strong><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrows-sort"></use></svg> Sort & Organize</strong>
                 <span class="toggle-icon">▶</span>
               </button>
               <div class="wb-sort-content collapsed">
                 <div class="wb-sort-toolbar">
                   <button class="btn btn-sm btn-primary" data-action="applyWristbandSort">
-                    🔄 Apply Sort
+                    <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrows-sort"></use></svg> Apply Sort
                   </button>
                   <span class="wb-sort-divider">|</span>
                   <select id="sortPresetDropdown" data-onchange="loadSortPreset" class="wb-sort-select">
                     <option value="">-- Select Preset --</option>
                   </select>
                   <button class="btn btn-sm" data-action="saveSortPreset" title="Save current sort as preset">
-                    💾 Save
+                    <svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#device-floppy"></use></svg> Save
                   </button>
                   <button class="btn btn-sm btn-danger" data-action="deleteSortPreset" title="Delete selected preset">
                     🗑️
@@ -2862,7 +2938,7 @@
       <!-- Opponent Selector Bar -->
       <div class="dash-opponent-bar page-header-surface app-command-toolbar coach-grid-command-strip" data-auth-player-hide="true">
         <div class="dash-opponent-left">
-          <h2 class="dash-title">📊 Game Week Dashboard</h2>
+          <h2 class="dash-title"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#chart-bar"></use></svg> Game Week Dashboard</h2>
           <div class="dash-opponent-select-group">
             <input type="text" id="dashSearchInput" class="dash-search-input"
               placeholder="Search opponents or schedule..." data-oninput="debouncedOnDashSearchInput" data-pass="value"
@@ -2878,10 +2954,10 @@
         <div class="dash-opponent-right">
           <span id="dashActiveOpponentBadge" class="dash-opp-badge"></span>
           <button class="btn btn-sm" data-action="duplicateGameWeek"
-            title="Duplicate this game week for a rematch or repeat matchup">🔁 Duplicate Week</button>
-          <button class="btn btn-sm" data-action="archiveGameWeek" title="Archive the current game week snapshot">📦
+            title="Duplicate this game week for a rematch or repeat matchup"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#copy"></use></svg> Duplicate Week</button>
+          <button class="btn btn-sm" data-action="archiveGameWeek" title="Archive the current game week snapshot"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#archive"></use></svg>
             Archive Week</button>
-          <button class="btn btn-sm" data-action="showGameWeekArchive" title="View and restore archived game weeks">📂
+          <button class="btn btn-sm" data-action="showGameWeekArchive" title="View and restore archived game weeks"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#folder-open"></use></svg>
             Archives</button>
         </div>
       </div>
@@ -2910,7 +2986,7 @@
 
       <!-- Game Week Notes -->
       <div class="dash-notes-section" id="dashNotesSection" data-auth-player-hide="true">
-        <h3 class="dash-section-title">📝 Game Week Notes</h3>
+        <h3 class="dash-section-title"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#file-pencil"></use></svg> Game Week Notes</h3>
         <textarea id="dashNotesArea" class="dash-notes-textarea" placeholder="e.g., Key matchups, adjustments…"
           data-oninput="onDashNotesChange" data-pass="value"></textarea>
       </div>
@@ -2918,7 +2994,7 @@
       <!-- Season Schedule -->
       <div class="dash-schedule-section" id="dashScheduleSection" data-auth-player-hide="true">
         <div class="dash-schedule-header">
-          <h3 class="dash-section-title">📅 Season Schedule</h3>
+          <h3 class="dash-section-title"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#calendar"></use></svg> Season Schedule</h3>
           <button class="btn btn-sm btn-primary" data-action="addScheduleGame">
             + Add Game
           </button>
@@ -3025,7 +3101,7 @@
   <div id="tendencies" class="panel" role="tabpanel" aria-label="Opponent Scout">
     <details class="page-help" data-help-key="scout">
       <summary class="page-help__summary">
-        <span aria-hidden="true">💡</span>
+        <span aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#bulb"></use></svg></span>
         <span class="page-help__label">Scout tips</span>
         <span class="page-help__chevron" aria-hidden="true">▾</span>
       </summary>
@@ -3046,7 +3122,7 @@
     <!-- Toolbar -->
     <div class="cs-toolbar app-command-toolbar coach-grid-command-strip">
       <div class="cs-toolbar-left toolbar-primary">
-        <h2 class="cs-title">📋 Call Sheet</h2>
+        <h2 class="cs-title"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#clipboard-list"></use></svg> Call Sheet</h2>
         <div class="cs-toggle-group page-toggle cs-view-toggle" role="group" aria-label="Call Sheet view">
           <button id="callsheetFullSheetBtn" class="cs-toggle active" data-action="switchToCallSheetView"
             aria-pressed="true">Full Sheet</button>
@@ -3071,21 +3147,21 @@
       </div>
       <div class="cs-toolbar-right toolbar-overflow">
         <button id="callsheetUndoBtn" class="btn btn-sm cs-undo-redo-btn" data-action="undoCallSheet" disabled
-          title="Undo">↩</button>
+          title="Undo"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrow-back-up"></use></svg></button>
         <button id="callsheetRedoBtn" class="btn btn-sm cs-undo-redo-btn" data-action="redoCallSheet" disabled
-          title="Redo">↪</button>
+          title="Redo"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrow-forward-up"></use></svg></button>
         <button class="btn btn-sm cs-load-wristband-btn" data-action="openLoadWristbandModal"
-          title="Link or add plays from a saved wristband">📟 Wristband</button>
+          title="Link or add plays from a saved wristband"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#device-watch"></use></svg> Wristband</button>
         <button class="btn btn-sm cs-template-open-btn" data-action="openLoadCallSheetModal"
           title="Browse saved full sheets and structure templates">Templates &amp; Saves</button>
-        <button class="btn btn-primary btn-sm" data-action="autoPopulateCallSheet">⚡ Auto-Populate</button>
+        <button class="btn btn-primary btn-sm" data-action="autoPopulateCallSheet"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#bolt"></use></svg> Auto-Populate</button>
         <button type="button" class="btn btn-sm btn-outline cs-index-toolbar-only cs-index-close-editor"
-          data-action="returnToCallSheetFromIndex" title="Return to the previous Call Sheet page">↩ Call Sheet</button>
+          data-action="returnToCallSheetFromIndex" title="Return to the previous Call Sheet page"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrow-back-up"></use></svg> Call Sheet</button>
         <button class="btn btn-sm btn-outline cs-index-toolbar-only" data-action="newCallSheetIndexCard" hidden>＋ New card</button>
-        <button class="btn btn-sm btn-outline cs-index-toolbar-only" data-action="previewCurrentCallSheetIndexCard" hidden>👁 Preview</button>
-        <button class="btn btn-sm btn-primary cs-index-toolbar-only" data-action="openCallSheetIndexCardPrintModal" hidden>🖨 Print</button>
+        <button class="btn btn-sm btn-outline cs-index-toolbar-only" data-action="previewCurrentCallSheetIndexCard" hidden><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#eye"></use></svg> Preview</button>
+        <button class="btn btn-sm btn-primary cs-index-toolbar-only" data-action="openCallSheetIndexCardPrintModal" hidden><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#printer"></use></svg> Print</button>
         <button type="button" class="btn btn-sm btn-outline page-actions-open-btn" data-action="openPageActions"
-          title="Templates, save, print, display, sideline view, and more Call Sheet tools" aria-haspopup="dialog">⚡ Actions</button>
+          title="Templates, save, print, display, sideline view, and more Call Sheet tools" aria-haspopup="dialog"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#bolt"></use></svg> Actions</button>
       </div>
     </div>
 
@@ -3094,7 +3170,7 @@
 
     <details class="page-help">
       <summary class="page-help__summary">
-        <span aria-hidden="true">💡</span>
+        <span aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#bulb"></use></svg></span>
         <span class="page-help__label">Call sheet tips</span>
         <span class="page-help__chevron" aria-hidden="true">▾</span>
       </summary>
@@ -3121,7 +3197,7 @@
   <div id="csDisplayPanel" class="cs-display-panel-overlay" data-action="closeDisplayPanelOverlay">
     <div class="cs-display-panel">
       <div class="cs-display-panel-header">
-        <span class="cs-display-panel-title">⚙️ Display &amp; Format</span>
+        <span class="cs-display-panel-title"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#settings"></use></svg> Display &amp; Format</span>
         <button class="cs-display-panel-close" data-action="closeDisplayPanel" aria-label="Close">✕</button>
       </div>
       <div class="cs-display-panel-body">
@@ -3129,13 +3205,13 @@
           <span class="cs-preset-label">Preset</span>
           <select id="csDisplayPreset" class="cs-preset-select" data-onchange="loadDisplayPreset" data-pass="value">
             <option value="">Presets...</option>
-            <option value="__all">✅ Show All Fields</option>
-            <option value="__minimal">📄 Minimal</option>
-            <option value="__gameday">🏈 Game Day</option>
-            <option value="__print_friendly">🖨️ Print Friendly</option>
-            <option value="__print_large_3col">📰 Large Print 3-Column</option>
+            <option value="__all">Show All Fields</option>
+            <option value="__minimal">Minimal</option>
+            <option value="__gameday">Game Day</option>
+            <option value="__print_friendly">Print Friendly</option>
+            <option value="__print_large_3col">Large Print 3-Column</option>
           </select>
-          <button class="cs-preset-save-btn" data-action="saveDisplayPreset" title="Save current as preset">💾 Save
+          <button class="cs-preset-save-btn" data-action="saveDisplayPreset" title="Save current as preset"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#device-floppy"></use></svg> Save
             Preset</button>
         </div>
         <section class="cs-dp-section" aria-labelledby="csDisplayHeading">
@@ -3334,36 +3410,36 @@
   <nav id="mobileCoachDock" class="mobile-coach-dock" aria-label="Mobile coach mode" data-auth-admin-only="true">
     <button class="mobile-coach-dock__item" type="button" data-action="showTab" data-arg="script"
       data-coach-tab="script">
-      <span class="mobile-coach-dock__icon" aria-hidden="true">📋</span>
+      <span class="mobile-coach-dock__icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#clipboard-list"></use></svg></span>
       <span class="mobile-coach-dock__label">Script</span>
       <span id="coachDockScriptCount" class="mobile-coach-dock__count" aria-hidden="true"></span>
     </button>
     <button class="mobile-coach-dock__item" type="button" data-action="showTab" data-arg="callsheet"
       data-coach-tab="callsheet">
-      <span class="mobile-coach-dock__icon" aria-hidden="true">📊</span>
+      <span class="mobile-coach-dock__icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#chart-bar"></use></svg></span>
       <span class="mobile-coach-dock__label">Sheet</span>
       <span id="coachDockSheetCount" class="mobile-coach-dock__count" aria-hidden="true"></span>
     </button>
     <button class="mobile-coach-dock__item" type="button" data-action="showTab" data-arg="wristband"
       data-coach-tab="wristband">
-      <span class="mobile-coach-dock__icon" aria-hidden="true">⌚</span>
+      <span class="mobile-coach-dock__icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#device-watch"></use></svg></span>
       <span class="mobile-coach-dock__label">Wrist</span>
       <span id="coachDockWristCount" class="mobile-coach-dock__count" aria-hidden="true"></span>
     </button>
     <button class="mobile-coach-dock__item" type="button" data-action="showTab" data-arg="gameplan"
       data-coach-tab="gameplan">
-      <span class="mobile-coach-dock__icon" aria-hidden="true">🎯</span>
+      <span class="mobile-coach-dock__icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg></span>
       <span class="mobile-coach-dock__label">Plan</span>
       <span id="coachDockPlanCount" class="mobile-coach-dock__count" aria-hidden="true"></span>
     </button>
     <button class="mobile-coach-dock__item" type="button" data-action="showTab" data-arg="dashboard"
       data-coach-tab="dashboard">
-      <span class="mobile-coach-dock__icon" aria-hidden="true">📝</span>
+      <span class="mobile-coach-dock__icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#file-pencil"></use></svg></span>
       <span class="mobile-coach-dock__label">Notes</span>
     </button>
     <button id="mobileCoachLockToggle" class="mobile-coach-dock__item mobile-coach-dock__lock" type="button"
       data-action="toggleMobileCoachLock" data-mobile-lock-toggle="true" aria-pressed="false">
-      <span id="coachDockLockIcon" class="mobile-coach-dock__icon" aria-hidden="true">🔓</span>
+      <span id="coachDockLockIcon" class="mobile-coach-dock__icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#lock-open"></use></svg></span>
       <span id="coachDockLockLabel" class="mobile-coach-dock__label">Lock</span>
     </button>
   </nav>
@@ -3377,7 +3453,7 @@
   <button id="gpDrawerToggleBtn" class="gp-drawer-tab" type="button" data-action="toggleGameplanDrawer"
     aria-controls="gpDrawer" aria-expanded="false"
     title="Open the Game Plan plays drawer (drag plays into call sheet categories)">
-    <span class="gp-drawer-tab-icon" aria-hidden="true">🎯</span>
+    <span class="gp-drawer-tab-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg></span>
     <span class="gp-drawer-tab-label">Game&nbsp;Plan&nbsp;Plays</span>
   </button>
   <aside id="gpDrawer" class="gp-drawer" aria-label="Game Plan Plays" aria-hidden="true">
@@ -3385,7 +3461,7 @@
       <div class="gp-drawer-title-row">
         <div>
           <span class="gp-drawer-kicker">Call Sheet source</span>
-          <h3 class="gp-drawer-title">🎯 Game Plan Plays</h3>
+          <h3 class="gp-drawer-title"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#target"></use></svg> Game Plan Plays</h3>
         </div>
         <button class="gp-drawer-close" data-action="closeGameplanDrawer" title="Close drawer (Esc)"
           aria-label="Close drawer">×</button>
@@ -3409,7 +3485,7 @@
         <span id="gpDrawerNotOnSheetCount" class="gp-drawer-filter-count"></span>
       </label>
       <div class="gp-drawer-search-wrap">
-        <span class="gp-drawer-search-icon" aria-hidden="true">🔎</span>
+        <span class="gp-drawer-search-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#search"></use></svg></span>
         <input id="gpDrawerSearch" type="text" inputmode="search" class="gp-drawer-search" placeholder="Search game plan plays…"
           data-oninput="setGameplanDrawerSearch" data-pass="value" autocomplete="off" />
         <button id="gpDrawerSearchClear" class="gp-drawer-search-clear hidden" data-action="clearGameplanDrawerSearch" title="Clear search"
@@ -4313,30 +4389,27 @@
     </div>
   </div>
 
-  <!-- Play Preview Tooltip -->
-  <div class="play-preview-tooltip" id="playPreviewTooltip"></div>
-
   <!-- Floating Quick Tools -->
   <div class="quick-tools" id="quickTools" data-auth-player-hide="true">
     <div class="quick-tools-menu" id="quickToolsMenu" aria-hidden="true" inert>
       <button class="quick-tool-btn quick-tool-print" id="quickPrintFab" data-action="quickToolPrint"
         title="Print and Export Studio" aria-label="Open Print and Export Studio">
-        <span class="quick-tool-icon" aria-hidden="true">🖨️</span>
+        <span class="quick-tool-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#printer"></use></svg></span>
         <span class="quick-tool-label">Print Studio</span>
       </button>
       <button class="quick-tool-btn help-fab" id="helpFab" data-action="quickToolHelp" title="Shortcuts & Features"
         aria-label="Open help and tips">
-        <span class="quick-tool-icon" aria-hidden="true">?</span>
+        <span class="quick-tool-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#help-circle"></use></svg></span>
         <span class="quick-tool-label">Help & Tips</span>
       </button>
       <button class="quick-tool-btn script-display-fab" id="scriptDisplayFab" data-action="quickToolScriptDisplay"
         title="Script Display options" aria-label="Open Script Display options">
-        <span class="quick-tool-icon" aria-hidden="true">📄</span>
+        <span class="quick-tool-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#settings"></use></svg></span>
         <span class="quick-tool-label">Script Display</span>
       </button>
       <button class="quick-tool-btn scroll-top-fab" id="scrollTopFab" data-action="quickToolScrollTop"
         aria-label="Scroll to top">
-        <span class="quick-tool-icon" aria-hidden="true">&uarr;</span>
+        <span class="quick-tool-icon" aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#arrow-up"></use></svg></span>
         <span class="quick-tool-label">Back to Top</span>
       </button>
     </div>
@@ -4368,7 +4441,7 @@
       </div>
       <button class="quick-tools-fab" id="quickToolsFab" data-action="toggleQuickToolsMenu" aria-expanded="false"
         aria-controls="quickToolsMenu" title="Quick tools" aria-label="Open quick tools">
-        <span aria-hidden="true">⚡</span>
+        <span aria-hidden="true"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#bolt"></use></svg></span>
         <span class="quick-tools-fab-label">Tools</span>
       </button>
     </div>
@@ -4393,7 +4466,7 @@
     aria-hidden="true" inert>
     <div class="script-display-panel">
       <div class="script-display-panel-header">
-        <h3 id="scriptDisplayPanelTitle">🖨️ Script Display</h3>
+        <h3 id="scriptDisplayPanelTitle"><svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#settings"></use></svg> Script Display</h3>
         <button class="help-close-btn" data-action="closeScriptDisplayPanel"
           aria-label="Close script display panel">&times;</button>
       </div>
@@ -4775,138 +4848,138 @@
   </div>
 
   <!-- JavaScript Files -->
-  <script defer src="js/utils.js?v=2109"></script>
-  <script defer src="js/app-diagnostics.js?v=2109"></script>
-  <script defer src="js/perf-monitor.js?v=2109"></script>
-  <script defer src="js/feature-loader.js?v=2109"></script>
-  <script defer src="js/startup-orchestrator.js?v=2109"></script>
-  <script defer src="js/history.js?v=2109"></script>
-  <script defer src="js/dom-helpers.js?v=2109"></script>
-  <script defer src="js/lz-string.min.js?v=2109"></script>
-  <script defer src="js/workspace-scope.js?v=2109"></script>
-  <script defer src="js/workspace-tab-coordinator.js?v=2109"></script>
-  <script defer src="js/workspace-recovery-ledger.js?v=2109"></script>
-  <script defer src="js/storage.js?v=2109"></script>
-  <script defer src="js/storage-ui.js?v=2109"></script>
-  <script defer src="js/workspace-sync.js?v=2109"></script>
-  <script defer src="js/media-upload-outbox.js?v=2109"></script>
-  <script defer src="js/play-images.js?v=2109"></script>
-  <script defer src="js/cloud-sync.js?v=2109"></script>
-  <script defer src="js/staged-restore.js?v=2109"></script>
-  <script defer src="js/auth.js?v=2109"></script>
-  <script defer src="js/play-clips.js?v=2109"></script>
-  <script defer src="js/play-videos.js?v=2109"></script>
-  <script defer src="js/signals.js?v=2109"></script>
-  <script defer src="js/vision.js?v=2109"></script>
-  <script defer src="js/team-settings.js?v=2109"></script>
-  <script defer src="js/discussion-outbox.js?v=2109"></script>
-  <script defer src="js/play-discussion.js?v=2109"></script>
-  <script defer src="js/discussion-media.js?v=2109"></script>
-  <script defer src="js/playbook.js?v=2109"></script>
-  <script defer src="js/playbook-collections.js?v=2109"></script>
-  <script defer src="js/playbook-editor.js?v=2109"></script>
-  <script defer src="js/playbook-import.js?v=2109"></script>
-  <script defer src="js/playbook-export.js?v=2109"></script>
-  <script defer src="js/playbook-chrome.js?v=2109"></script>
-  <script defer src="js/playbook-state.js?v=2109"></script>
-  <script defer src="js/playbook-filters.js?v=2109"></script>
-  <script defer src="js/playbook-navigation.js?v=2109"></script>
-  <script defer src="js/playbook-actions.js?v=2109"></script>
-  <script defer src="js/playbook-render.js?v=2109"></script>
-  <script defer src="js/play-relations.js?v=2109"></script>
-  <script defer src="js/script-state.js?v=2109"></script>
-  <script defer src="js/script-shared.js?v=2109"></script>
-  <script defer src="js/script-players.js?v=2109"></script>
-  <script defer src="js/script-display-options.js?v=2109"></script>
-  <script defer src="js/play-readiness.js?v=2109"></script>
-  <script defer src="js/script-add.js?v=2109"></script>
-  <script defer src="js/script-sort.js?v=2109"></script>
-  <script defer src="js/script-export.js?v=2109"></script>
-  <script defer src="js/script-available.js?v=2109"></script>
-  <script defer src="js/script-selection.js?v=2109"></script>
-  <script defer src="js/script-timeline.js?v=2109"></script>
-  <script defer src="js/script-render.js?v=2109"></script>
-  <script defer src="js/script-health.js?v=2109"></script>
-  <script defer src="js/script-periods.js?v=2109"></script>
-  <script defer src="js/script-period-sync.js?v=2109"></script>
-  <script defer src="js/script-smart.js?v=2109"></script>
-  <script defer src="js/script-storage.js?v=2109"></script>
-  <script defer src="js/script-player.js?v=2109"></script>
-  <script defer src="js/script-integrations.js?v=2109"></script>
-  <script defer src="js/play-presentation.js?v=2109"></script>
-  <script defer src="js/wristband.js?v=2109"></script>
-  <script defer src="js/wristband-library.js?v=2109"></script>
-  <script defer src="js/wristband-render.js?v=2109"></script>
-  <script defer src="js/wristband-cards.js?v=2109"></script>
-  <script defer src="js/wristband-chrome.js?v=2109"></script>
-  <script defer src="js/wristband-logo.js?v=2109"></script>
-  <script defer src="js/wristband-search.js?v=2109"></script>
-  <script defer src="js/wristband-modals.js?v=2109"></script>
-  <script defer src="js/wristband-cell-popup.js?v=2109"></script>
-  <script defer src="js/wristband-cell-actions.js?v=2109"></script>
-  <script defer src="js/wristband-sort.js?v=2109"></script>
-  <script defer src="js/wristband-storage.js?v=2109"></script>
-  <script defer src="js/wristband-runtime.js?v=2109"></script>
-  <script defer src="js/callsheet-render.js?v=2109"></script>
-  <script defer src="js/callsheet.js?v=2109"></script>
-  <script defer src="js/callsheet-sort.js?v=2109"></script>
-  <script defer src="js/callsheet-filters.js?v=2109"></script>
-  <script defer src="js/callsheet-smart.js?v=2109"></script>
-  <script defer src="js/callsheet-export.js?v=2109"></script>
-  <script defer src="js/callsheet-display.js?v=2109"></script>
-  <script defer src="js/callsheet-categories.js?v=2109"></script>
-  <script defer src="js/callsheet-metadata.js?v=2109"></script>
-  <script defer src="js/callsheet-layout.js?v=2109"></script>
-  <script defer src="js/callsheet-picker-runtime.js?v=2109"></script>
-  <script defer src="js/callsheet-index-cards.js?v=2109"></script>
-  <script defer src="js/callsheet-gameplan-drawer.js?v=2109"></script>
-  <script defer src="js/constraints.js?v=2109"></script>
-  <script defer src="js/constraints-ui.js?v=2109"></script>
-  <script defer src="js/script-vision.js?v=2109"></script>
-  <script defer src="js/tendencies-render.js?v=2109"></script>
-  <script defer src="js/tendencies.js?v=2109"></script>
-  <script defer src="js/installation-render.js?v=2109"></script>
-  <script defer src="js/installation.js?v=2109"></script>
-  <script defer src="js/help.js?v=2109"></script>
-  <script defer src="js/dashboard-render.js?v=2109"></script>
-  <script defer src="js/dashboard.js?v=2109"></script>
-  <script defer src="js/gameplan.js?v=2109"></script>
-  <script defer src="js/gameplan-render.js?v=2109"></script>
-  <script defer src="js/gameplan-dnd.js?v=2109"></script>
-  <script defer src="js/gameplan-actions.js?v=2109"></script>
-  <script defer src="js/gameplan-smart.js?v=2109"></script>
-  <script defer src="js/gameplan-health.js?v=2109"></script>
-  <script defer src="js/gameplan-integrations.js?v=2109"></script>
-  <script defer src="js/gameplan-snapshots.js?v=2109"></script>
-  <script defer src="js/script-events.js?v=2109"></script>
-  <script defer src="js/anchored-menu.js?v=2109"></script>
-  <script defer src="js/app-events.js?v=2109"></script>
-  <script defer src="js/app-command.js?v=2109"></script>
-  <script defer src="js/page-actions.js?v=2109"></script>
-  <script defer src="js/app-notifications.js?v=2109"></script>
-  <script defer src="js/push-notifications.js?v=2109"></script>
-  <script defer src="js/player-portal.js?v=2109"></script>
-  <script defer src="js/dashboard-questions.js?v=2109"></script>
-  <script defer src="js/team-calendar.js?v=2109"></script>
-  <script defer src="js/team-stream-tutorial-player.js?v=2109"></script>
-  <script defer src="js/team-event-rsvp.js?v=2109"></script>
-  <script defer src="js/team-post-acknowledgment.js?v=2109"></script>
-  <script defer src="js/team-play-review.js?v=2109"></script>
-  <script defer src="js/team-poll.js?v=2109"></script>
-  <script defer src="js/team-stream-format.js?v=2109"></script>
-  <script defer src="js/team-stream.js?v=2109"></script>
-  <script defer src="js/team-stream-tutorial-picker.js?v=2109"></script>
-  <script defer src="js/team-stream-feedback.js?v=2109"></script>
-  <script defer src="js/team-stream-composer.js?v=2109"></script>
-  <script defer src="js/team-stream-reminders.js?v=2109"></script>
-  <script defer src="js/team-stream-search.js?v=2109"></script>
-  <script defer src="js/app-shell.js?v=2109"></script>
-  <script defer src="js/app-session.js?v=2109"></script>
-  <script defer src="js/app-navigation.js?v=2109"></script>
-  <script defer src="js/app-module-init.js?v=2109"></script>
-  <script defer src="js/app-bootstrap.js?v=2109"></script>
-  <script defer src="js/app-init.js?v=2109"></script>
-  <script defer src="js/app.js?v=2109"></script>
+  <script defer src="js/utils.js?v=2110"></script>
+  <script defer src="js/app-diagnostics.js?v=2110"></script>
+  <script defer src="js/perf-monitor.js?v=2110"></script>
+  <script defer src="js/feature-loader.js?v=2110"></script>
+  <script defer src="js/startup-orchestrator.js?v=2110"></script>
+  <script defer src="js/history.js?v=2110"></script>
+  <script defer src="js/dom-helpers.js?v=2110"></script>
+  <script defer src="js/lz-string.min.js?v=2110"></script>
+  <script defer src="js/workspace-scope.js?v=2110"></script>
+  <script defer src="js/workspace-tab-coordinator.js?v=2110"></script>
+  <script defer src="js/workspace-recovery-ledger.js?v=2110"></script>
+  <script defer src="js/storage.js?v=2110"></script>
+  <script defer src="js/storage-ui.js?v=2110"></script>
+  <script defer src="js/workspace-sync.js?v=2110"></script>
+  <script defer src="js/media-upload-outbox.js?v=2110"></script>
+  <script defer src="js/play-images.js?v=2110"></script>
+  <script defer src="js/cloud-sync.js?v=2110"></script>
+  <script defer src="js/staged-restore.js?v=2110"></script>
+  <script defer src="js/auth.js?v=2110"></script>
+  <script defer src="js/play-clips.js?v=2110"></script>
+  <script defer src="js/play-videos.js?v=2110"></script>
+  <script defer src="js/signals.js?v=2110"></script>
+  <script defer src="js/vision.js?v=2110"></script>
+  <script defer src="js/team-settings.js?v=2110"></script>
+  <script defer src="js/discussion-outbox.js?v=2110"></script>
+  <script defer src="js/play-discussion.js?v=2110"></script>
+  <script defer src="js/discussion-media.js?v=2110"></script>
+  <script defer src="js/playbook.js?v=2110"></script>
+  <script defer src="js/playbook-collections.js?v=2110"></script>
+  <script defer src="js/playbook-editor.js?v=2110"></script>
+  <script defer src="js/playbook-import.js?v=2110"></script>
+  <script defer src="js/playbook-export.js?v=2110"></script>
+  <script defer src="js/playbook-chrome.js?v=2110"></script>
+  <script defer src="js/playbook-state.js?v=2110"></script>
+  <script defer src="js/playbook-filters.js?v=2110"></script>
+  <script defer src="js/playbook-navigation.js?v=2110"></script>
+  <script defer src="js/playbook-actions.js?v=2110"></script>
+  <script defer src="js/playbook-render.js?v=2110"></script>
+  <script defer src="js/play-relations.js?v=2110"></script>
+  <script defer src="js/script-state.js?v=2110"></script>
+  <script defer src="js/script-shared.js?v=2110"></script>
+  <script defer src="js/script-players.js?v=2110"></script>
+  <script defer src="js/script-display-options.js?v=2110"></script>
+  <script defer src="js/play-readiness.js?v=2110"></script>
+  <script defer src="js/script-add.js?v=2110"></script>
+  <script defer src="js/script-sort.js?v=2110"></script>
+  <script defer src="js/script-export.js?v=2110"></script>
+  <script defer src="js/script-available.js?v=2110"></script>
+  <script defer src="js/script-selection.js?v=2110"></script>
+  <script defer src="js/script-timeline.js?v=2110"></script>
+  <script defer src="js/script-render.js?v=2110"></script>
+  <script defer src="js/script-health.js?v=2110"></script>
+  <script defer src="js/script-periods.js?v=2110"></script>
+  <script defer src="js/script-period-sync.js?v=2110"></script>
+  <script defer src="js/script-smart.js?v=2110"></script>
+  <script defer src="js/script-storage.js?v=2110"></script>
+  <script defer src="js/script-player.js?v=2110"></script>
+  <script defer src="js/script-integrations.js?v=2110"></script>
+  <script defer src="js/play-presentation.js?v=2110"></script>
+  <script defer src="js/wristband.js?v=2110"></script>
+  <script defer src="js/wristband-library.js?v=2110"></script>
+  <script defer src="js/wristband-render.js?v=2110"></script>
+  <script defer src="js/wristband-cards.js?v=2110"></script>
+  <script defer src="js/wristband-chrome.js?v=2110"></script>
+  <script defer src="js/wristband-logo.js?v=2110"></script>
+  <script defer src="js/wristband-search.js?v=2110"></script>
+  <script defer src="js/wristband-modals.js?v=2110"></script>
+  <script defer src="js/wristband-cell-popup.js?v=2110"></script>
+  <script defer src="js/wristband-cell-actions.js?v=2110"></script>
+  <script defer src="js/wristband-sort.js?v=2110"></script>
+  <script defer src="js/wristband-storage.js?v=2110"></script>
+  <script defer src="js/wristband-runtime.js?v=2110"></script>
+  <script defer src="js/callsheet-render.js?v=2110"></script>
+  <script defer src="js/callsheet.js?v=2110"></script>
+  <script defer src="js/callsheet-sort.js?v=2110"></script>
+  <script defer src="js/callsheet-filters.js?v=2110"></script>
+  <script defer src="js/callsheet-smart.js?v=2110"></script>
+  <script defer src="js/callsheet-export.js?v=2110"></script>
+  <script defer src="js/callsheet-display.js?v=2110"></script>
+  <script defer src="js/callsheet-categories.js?v=2110"></script>
+  <script defer src="js/callsheet-metadata.js?v=2110"></script>
+  <script defer src="js/callsheet-layout.js?v=2110"></script>
+  <script defer src="js/callsheet-picker-runtime.js?v=2110"></script>
+  <script defer src="js/callsheet-index-cards.js?v=2110"></script>
+  <script defer src="js/callsheet-gameplan-drawer.js?v=2110"></script>
+  <script defer src="js/constraints.js?v=2110"></script>
+  <script defer src="js/constraints-ui.js?v=2110"></script>
+  <script defer src="js/script-vision.js?v=2110"></script>
+  <script defer src="js/tendencies-render.js?v=2110"></script>
+  <script defer src="js/tendencies.js?v=2110"></script>
+  <script defer src="js/installation-render.js?v=2110"></script>
+  <script defer src="js/installation.js?v=2110"></script>
+  <script defer src="js/help.js?v=2110"></script>
+  <script defer src="js/dashboard-render.js?v=2110"></script>
+  <script defer src="js/dashboard.js?v=2110"></script>
+  <script defer src="js/gameplan.js?v=2110"></script>
+  <script defer src="js/gameplan-render.js?v=2110"></script>
+  <script defer src="js/gameplan-dnd.js?v=2110"></script>
+  <script defer src="js/gameplan-actions.js?v=2110"></script>
+  <script defer src="js/gameplan-smart.js?v=2110"></script>
+  <script defer src="js/gameplan-health.js?v=2110"></script>
+  <script defer src="js/gameplan-integrations.js?v=2110"></script>
+  <script defer src="js/gameplan-snapshots.js?v=2110"></script>
+  <script defer src="js/script-events.js?v=2110"></script>
+  <script defer src="js/anchored-menu.js?v=2110"></script>
+  <script defer src="js/app-events.js?v=2110"></script>
+  <script defer src="js/app-command.js?v=2110"></script>
+  <script defer src="js/page-actions.js?v=2110"></script>
+  <script defer src="js/app-notifications.js?v=2110"></script>
+  <script defer src="js/push-notifications.js?v=2110"></script>
+  <script defer src="js/player-portal.js?v=2110"></script>
+  <script defer src="js/dashboard-questions.js?v=2110"></script>
+  <script defer src="js/team-calendar.js?v=2110"></script>
+  <script defer src="js/team-stream-tutorial-player.js?v=2110"></script>
+  <script defer src="js/team-event-rsvp.js?v=2110"></script>
+  <script defer src="js/team-post-acknowledgment.js?v=2110"></script>
+  <script defer src="js/team-play-review.js?v=2110"></script>
+  <script defer src="js/team-poll.js?v=2110"></script>
+  <script defer src="js/team-stream-format.js?v=2110"></script>
+  <script defer src="js/team-stream.js?v=2110"></script>
+  <script defer src="js/team-stream-tutorial-picker.js?v=2110"></script>
+  <script defer src="js/team-stream-feedback.js?v=2110"></script>
+  <script defer src="js/team-stream-composer.js?v=2110"></script>
+  <script defer src="js/team-stream-reminders.js?v=2110"></script>
+  <script defer src="js/team-stream-search.js?v=2110"></script>
+  <script defer src="js/app-shell.js?v=2110"></script>
+  <script defer src="js/app-session.js?v=2110"></script>
+  <script defer src="js/app-navigation.js?v=2110"></script>
+  <script defer src="js/app-module-init.js?v=2110"></script>
+  <script defer src="js/app-bootstrap.js?v=2110"></script>
+  <script defer src="js/app-init.js?v=2110"></script>
+  <script defer src="js/app.js?v=2110"></script>
 
   <!-- Screen reader live region for toast announcements -->
   <div id="liveAnnouncer" class="sr-only" aria-live="polite" aria-atomic="true"></div>

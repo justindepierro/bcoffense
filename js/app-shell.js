@@ -1194,6 +1194,13 @@ function isDarkModeTestEnabled() {
   return storageManager.get(STORAGE_KEYS.DARK_MODE_TEST, false) === true;
 }
 
+function updateDarkModeIcons(isDark) {
+  const markup = communicationIcon(isDark ? "sun" : "moon");
+  document.querySelectorAll("#darkModeIcon, #headerOverflowThemeIcon").forEach((icon) => {
+    icon.innerHTML = markup;
+  });
+}
+
 function _applyDarkModeGate() {
   const enabled = isDarkModeTestEnabled();
   const btn = document.getElementById("headerThemeToggleBtn");
@@ -1212,8 +1219,7 @@ function _applyDarkModeGate() {
     ? "light"
     : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   document.documentElement.setAttribute("data-theme", saved === "dark" ? "dark" : "");
-  const icon = document.getElementById("darkModeIcon");
-  if (icon) icon.textContent = saved === "dark" ? "☀️" : "🌙";
+  updateDarkModeIcons(saved === "dark");
 }
 
 function toggleDarkMode() {
@@ -1221,8 +1227,7 @@ function toggleDarkMode() {
   const isDark = document.documentElement.getAttribute("data-theme") === "dark";
   document.documentElement.setAttribute("data-theme", isDark ? "" : "dark");
   storageManager.set(STORAGE_KEYS.THEME, isDark ? "light" : "dark");
-  const icon = document.getElementById("darkModeIcon");
-  if (icon) icon.textContent = isDark ? "🌙" : "☀️";
+  updateDarkModeIcons(!isDark);
 }
 
 function toggleDarkModeTest() {
@@ -1264,8 +1269,7 @@ window
         "data-theme",
         e.matches ? "dark" : "",
       );
-      const icon = document.getElementById("darkModeIcon");
-      if (icon) icon.textContent = e.matches ? "☀️" : "🌙";
+      updateDarkModeIcons(e.matches);
     }
   });
 
@@ -1726,7 +1730,9 @@ function applyMobileCoachLockUi() {
       activeOnMobile ? "Unlock mobile coach mode" : "Lock mobile coach mode",
     );
   }
-  if (icon) icon.textContent = activeOnMobile ? "🔒" : "🔓";
+  if (icon) {
+    icon.innerHTML = communicationIcon(activeOnMobile ? "lock" : "lock-open");
+  }
   if (label) label.textContent = activeOnMobile ? "Locked" : "Lock";
 
   const lockPill = document.getElementById("mobileScriptCoachLock");

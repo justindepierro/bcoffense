@@ -321,7 +321,7 @@ function printIsolatedArtifact(contentEl, options = {}) {
 /**
  * Show a styled alert modal (replaces alert())
  * @param {string} message - The message to display
- * @param {object} opts - Options: { title, icon }
+ * @param {object} opts - Options: { title, icon, iconName }
  * @returns {Promise<void>}
  */
 let _modalIdCounter = 0;
@@ -354,7 +354,8 @@ function showModal(message, opts = {}) {
   return new Promise((resolve) => {
     const previouslyFocused = document.activeElement;
     const title = opts.title || "Notice";
-    const icon = communicationIcon(opts.iconName) || escapeHtml(opts.icon || "ℹ️");
+    const icon = communicationIcon(opts.iconName) ||
+      (opts.icon ? escapeHtml(opts.icon) : communicationIcon("message-circle"));
     const mid = ++_modalIdCounter;
     const overlay = document.createElement("div");
     overlay.className = "custom-modal-overlay";
@@ -537,7 +538,8 @@ function showConfirm(message, opts = {}) {
   return new Promise((resolve) => {
     const previouslyFocused = document.activeElement;
     const title = opts.title || "Confirm";
-    const icon = communicationIcon(opts.iconName) || escapeHtml(opts.icon || "❓");
+    const icon = communicationIcon(opts.iconName) ||
+      (opts.icon ? escapeHtml(opts.icon) : communicationIcon("help-circle"));
     const confirmText = opts.confirmText || "OK";
     const cancelText = opts.cancelText || "Cancel";
     const danger = opts.danger || false;
@@ -604,7 +606,8 @@ function showPrompt(message, defaultValue = "", opts = {}) {
   return new Promise((resolve) => {
     const previouslyFocused = document.activeElement;
     const title = opts.title || "Input";
-    const icon = communicationIcon(opts.iconName) || escapeHtml(opts.icon || "✏️");
+    const icon = communicationIcon(opts.iconName) ||
+      (opts.icon ? escapeHtml(opts.icon) : communicationIcon("pencil"));
     const placeholder = opts.placeholder || "";
     const confirmText = opts.confirmText || "OK";
     const mid = ++_modalIdCounter;
@@ -687,7 +690,7 @@ function showChoice(message, opts = {}) {
     if (opts.signal?.aborted) return resolve(null);
     const previouslyFocused = document.activeElement;
     const title = opts.title || "Choose";
-    const icon = opts.icon || "🔀";
+    const icon = opts.icon ? escapeHtml(opts.icon) : communicationIcon("arrows-exchange");
 
     // Support two APIs:
     // 1. Legacy: { option1: "Label", option2: "Label" } → returns "option1" / "option2"
@@ -723,7 +726,7 @@ function showChoice(message, opts = {}) {
     overlay.innerHTML = `
       <div class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle${mid}" aria-describedby="modalBody${mid}">
         <div class="custom-modal-header">
-          <span class="custom-modal-icon">${escapeHtml(icon)}</span>
+          <span class="custom-modal-icon">${icon}</span>
           <h3 class="custom-modal-title" id="modalTitle${mid}">${escapeHtml(title)}</h3>
         </div>
         <div class="custom-modal-body" id="modalBody${mid}">${formatModalMessage(message)}</div>
@@ -789,14 +792,15 @@ function showChoice(message, opts = {}) {
  * Show a list-picker modal (replaces prompt-based selection lists)
  * @param {string} message - Description text
  * @param {Array<{label: string, sublabel?: string, value: any}>} items
- * @param {object} opts - { title, icon }
+ * @param {object} opts - { title, icon, iconName }
  * @returns {Promise<any|null>} The selected item's value or null
  */
 function showListPicker(message, items, opts = {}) {
   return new Promise((resolve) => {
     const previouslyFocused = document.activeElement;
     const title = opts.title || "Select";
-    const icon = opts.icon || "📋";
+    const icon = communicationIcon(opts.iconName) ||
+      (opts.icon ? escapeHtml(opts.icon) : communicationIcon("clipboard-list"));
     const modalClass = opts.modalClass ? ` ${escapeAttr(opts.modalClass)}` : "";
 
     const itemsHtml = items
@@ -832,7 +836,7 @@ function showListPicker(message, items, opts = {}) {
     overlay.innerHTML = `
       <div class="custom-modal custom-modal-wide${modalClass}" role="dialog" aria-modal="true" aria-labelledby="modalTitle${mid}">
         <div class="custom-modal-header">
-          <span class="custom-modal-icon">${escapeHtml(icon)}</span>
+          <span class="custom-modal-icon">${icon}</span>
           <h3 class="custom-modal-title" id="modalTitle${mid}">${escapeHtml(title)}</h3>
         </div>
         ${message ? `<div class="custom-modal-body">${formatModalMessage(message)}</div>` : ""}
@@ -844,7 +848,11 @@ function showListPicker(message, items, opts = {}) {
     `;
     document.body.appendChild(overlay);
     _openCustomModalLayer(overlay, `custom-modal-${mid}`);
-    requestAnimationFrame(() => overlay.classList.add("visible"));
+    const cancelButton = overlay.querySelector("#modalCancelBtn");
+    requestAnimationFrame(() => {
+      overlay.classList.add("visible");
+      (overlay.querySelector(".custom-modal-list-item") || cancelButton).focus({ preventScroll: true });
+    });
 
     function close(val) {
       _closeCustomModalLayer(overlay);
@@ -871,9 +879,7 @@ function showListPicker(message, items, opts = {}) {
       });
     });
 
-    overlay
-      .querySelector("#modalCancelBtn")
-      .addEventListener("click", () => close(null));
+    cancelButton.addEventListener("click", () => close(null));
     overlay.addEventListener("click", (e) => {
       if (e.target === overlay) close(null);
     });
@@ -944,7 +950,7 @@ function showCustomTagEditorModal(opts = {}) {
   return new Promise((resolve) => {
     const previouslyFocused = document.activeElement;
     const title = opts.title || "Edit Tags";
-    const icon = opts.icon || "🏷️";
+    const icon = opts.icon ? escapeHtml(opts.icon) : communicationIcon("hash");
     const message = opts.message || "";
     const placeholder = opts.placeholder || "Add a tag";
     let entries = getSharedCustomTagEntries(opts.initialEntries);
@@ -954,7 +960,7 @@ function showCustomTagEditorModal(opts = {}) {
     overlay.innerHTML = `
       <div class="custom-modal custom-modal-wide custom-tag-editor-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle${mid}">
         <div class="custom-modal-header">
-          <span class="custom-modal-icon">${escapeHtml(icon)}</span>
+          <span class="custom-modal-icon">${icon}</span>
           <h3 class="custom-modal-title" id="modalTitle${mid}">${escapeHtml(title)}</h3>
         </div>
         ${message ? `<div class="custom-modal-body">${formatModalMessage(message)}</div>` : ""}

@@ -634,7 +634,7 @@ function _dashBuildActivityFeed(gw) {
     if (ts && !(typeof isDraftExpired === "function" && isDraftExpired(scriptDraft))) {
       const count = Array.isArray(scriptDraft.plays)
         ? scriptDraft.plays.filter((p) => !p?.isSeparator).length : 0;
-      events.push({ icon: "📋", label: "Script updated", detail: count ? `${count} plays` : "", ts, tab: "script" });
+      events.push({ icon: "clipboard-list", label: "Script updated", detail: count ? `${count} plays` : "", ts, tab: "script" });
     }
   }
 
@@ -644,7 +644,7 @@ function _dashBuildActivityFeed(gw) {
     const ts = typeof getDraftTimestamp === "function" ? getDraftTimestamp(wbDraft) : 0;
     if (ts && !(typeof isDraftExpired === "function" && isDraftExpired(wbDraft))) {
       const count = _dashCountDraftWristbandPlays(wbDraft);
-      events.push({ icon: "📎", label: "Wristband updated", detail: count ? `${count} calls` : "", ts, tab: "wristband" });
+      events.push({ icon: "paperclip", label: "Wristband updated", detail: count ? `${count} calls` : "", ts, tab: "wristband" });
     }
   }
 
@@ -654,7 +654,7 @@ function _dashBuildActivityFeed(gw) {
     const ts = typeof getDraftTimestamp === "function" ? getDraftTimestamp(csDraft) : 0;
     if (ts && !(typeof isDraftExpired === "function" && isDraftExpired(csDraft))) {
       const count = _dashCountDraftCallSheetPlays(csDraft);
-      events.push({ icon: "📄", label: "Call Sheet updated", detail: count ? `${count} plays` : "", ts, tab: "callsheet" });
+      events.push({ icon: "file", label: "Call Sheet updated", detail: count ? `${count} plays` : "", ts, tab: "callsheet" });
     }
   }
 
@@ -663,7 +663,7 @@ function _dashBuildActivityFeed(gw) {
   if (tdDraft) {
     const ts = typeof getDraftTimestamp === "function" ? getDraftTimestamp(tdDraft) : 0;
     if (ts && !(typeof isDraftExpired === "function" && isDraftExpired(tdDraft))) {
-      events.push({ icon: "🔍", label: "Scouting draft started", detail: "", ts, tab: "tendencies" });
+      events.push({ icon: "search", label: "Scouting draft started", detail: "", ts, tab: "tendencies" });
     }
   }
 
@@ -674,7 +674,7 @@ function _dashBuildActivityFeed(gw) {
   const latestScript = _dashGetLatestSaved(savedScripts);
   if (latestScript) {
     const ts = _dashGetTimestamp(latestScript.savedAt);
-    if (ts) events.push({ icon: "💾", label: "Script saved", detail: latestScript.name || "Untitled", ts, tab: "script" });
+    if (ts) events.push({ icon: "device-floppy", label: "Script saved", detail: latestScript.name || "Untitled", ts, tab: "script" });
   }
 
   // Latest saved wristband
@@ -682,7 +682,7 @@ function _dashBuildActivityFeed(gw) {
   const latestWB = _dashGetLatestSaved(savedWB);
   if (latestWB) {
     const ts = _dashGetTimestamp(latestWB.savedAt);
-    if (ts) events.push({ icon: "💾", label: "Wristband saved", detail: latestWB.title || "Untitled", ts, tab: "wristband" });
+    if (ts) events.push({ icon: "device-floppy", label: "Wristband saved", detail: latestWB.title || "Untitled", ts, tab: "wristband" });
   }
 
   // Latest game plan snapshot for this week
@@ -690,7 +690,7 @@ function _dashBuildActivityFeed(gw) {
   const latestSnap = _dashGetLatestSaved(snapshots);
   if (latestSnap) {
     const ts = _dashGetTimestamp(latestSnap.savedAt);
-    if (ts) events.push({ icon: "🎯", label: "Game Plan saved", detail: latestSnap.name || "Untitled", ts, tab: "gameplan" });
+    if (ts) events.push({ icon: "target", label: "Game Plan saved", detail: latestSnap.name || "Untitled", ts, tab: "gameplan" });
   }
 
   events.sort((a, b) => b.ts - a.ts);
@@ -707,7 +707,7 @@ function _dashBuildActivityItem(event) {
   return `
     <li class="dash-activity-item">
       <${tag} class="dash-activity-row${event.tab ? " dash-activity-link" : ""}" ${actionAttr} ${typeAttr}>
-        <span class="dash-activity-icon" aria-hidden="true">${event.icon}</span>
+        <span class="dash-activity-icon" aria-hidden="true">${communicationIcon(event.icon)}</span>
         <span class="dash-activity-label">${escapeHtml(event.label)}</span>
         ${event.detail ? `<span class="dash-activity-detail">${escapeHtml(event.detail)}</span>` : ""}
         <span class="dash-activity-time">${escapeHtml(timeLabel)}</span>
@@ -2051,8 +2051,8 @@ function renderGameWeekCommandCenter(gw, opponents) {
       <button class="btn btn-sm" data-action="printFullGamePlan">Print Packet</button>
     </div>
     <div class="dash-week-actions">
-      <button class="btn btn-sm btn-secondary" data-action="startNewGameWeek">🏈 Start New Week</button>
-      ${gw.opponentName ? `<button class="btn btn-sm" data-action="resumeCurrentWeek">↩ Resume Week</button>` : ""}
+      <button class="btn btn-sm btn-secondary" data-action="startNewGameWeek">${communicationIcon("calendar")} Start New Week</button>
+      ${gw.opponentName ? `<button class="btn btn-sm" data-action="resumeCurrentWeek">${communicationIcon("arrow-back-up")} Resume Week</button>` : ""}
     </div>
     <details class="dash-prep-checklist dash-command-disclosure" aria-label="Game week prep checklist"${openItems ? " open" : ""}>
       <summary class="dash-prep-header">
@@ -2263,7 +2263,7 @@ function renderDashboard() {
 
     if (badge) {
       badge.innerHTML = gw.opponentName
-        ? `<span class="dash-opp-active">🏈 ${escapeHtml(gw.opponentName)}${gw.weekLabel ? " — " + escapeHtml(gw.weekLabel) : ""}</span>`
+        ? `<span class="dash-opp-active">${communicationIcon("ball-american-football")} ${escapeHtml(gw.opponentName)}${gw.weekLabel ? " — " + escapeHtml(gw.weekLabel) : ""}</span>`
         : '<span class="dash-opp-none">No opponent selected</span>';
     }
 
@@ -2308,7 +2308,7 @@ function renderDashboard() {
 
       cardsEl.innerHTML = `
       <div class="dash-card dash-card-playbook">
-        <div class="dash-card-icon">📖</div>
+        <div class="dash-card-icon">${communicationIcon("books")}</div>
         <div class="dash-card-info">
           <div class="dash-card-value">${playCount}</div>
           <div class="dash-card-label">Plays Loaded</div>
@@ -2316,16 +2316,16 @@ function renderDashboard() {
         </div>
       </div>
       <div class="dash-card dash-card-script">
-        <div class="dash-card-icon">📋</div>
+        <div class="dash-card-icon">${communicationIcon("clipboard-list")}</div>
         <div class="dash-card-info">
           <div class="dash-card-value">${scriptCount}</div>
           <div class="dash-card-label">On Script</div>
-          <div class="dash-card-sub">📄 ${escapeHtml(activeScriptName)} • ${savedScriptCount} saved</div>
+          <div class="dash-card-sub">${escapeHtml(activeScriptName)} • ${savedScriptCount} saved</div>
           <button class="dash-card-link" data-action="showTab" data-arg="script">Open →</button>
         </div>
       </div>
       <div class="dash-card dash-card-wristband">
-        <div class="dash-card-icon">⌚</div>
+        <div class="dash-card-icon">${communicationIcon("device-watch")}</div>
         <div class="dash-card-info">
           <div class="dash-card-value">${wristbandCount}</div>
           <div class="dash-card-label">Wristband Cards</div>
@@ -2334,7 +2334,7 @@ function renderDashboard() {
         </div>
       </div>
       <div class="dash-card dash-card-tendencies">
-        <div class="dash-card-icon">🎯</div>
+        <div class="dash-card-icon">${communicationIcon("target")}</div>
         <div class="dash-card-info">
           <div class="dash-card-value">${oppPlays}</div>
           <div class="dash-card-label">Scouting Plays</div>
@@ -2343,7 +2343,7 @@ function renderDashboard() {
         </div>
       </div>
       <div class="dash-card dash-card-callsheet">
-        <div class="dash-card-icon">🗂️</div>
+        <div class="dash-card-icon">${communicationIcon("folder")}</div>
         <div class="dash-card-info">
           <div class="dash-card-value">${csPlayCount}</div>
           <div class="dash-card-label">On Call Sheet</div>
@@ -2376,7 +2376,7 @@ function renderDashboard() {
         const thirdDown = queryTendencies(opp, { down: ["3"] });
         const rz = queryTendencies(opp, { situation: ["Red Zone"] });
         scoutEl.innerHTML = `
-        <h3 class="dash-section-title">🎯 Scouting Summary — ${escapeHtml(opp.name)}</h3>
+        <h3 class="dash-section-title">${communicationIcon("target")} Scouting Summary — ${escapeHtml(opp.name)}</h3>
         <div class="dash-scout-grid">
           ${_dashBuildScoutCard("Overall", overall, { limitFront: 3, limitCov: 3 })}
           ${_dashBuildScoutCard("3rd Down", thirdDown, { limitFront: 2, limitCov: 2 })}
@@ -2385,7 +2385,7 @@ function renderDashboard() {
       } else {
         scoutEl.innerHTML = `
         <div class="dash-no-scouting">
-          <p>📊 Select an opponent above to see scouting intel here</p>
+          <p>Select an opponent above to see scouting intel here</p>
           <p class="dash-hint">Go to the <strong>Opponent Scout</strong> tab to add opponents and chart plays</p>
         </div>
       `;
@@ -2395,15 +2395,15 @@ function renderDashboard() {
     const linksEl = document.getElementById("dashQuickLinks");
     if (linksEl) {
       linksEl.innerHTML = `
-      <h3 class="dash-section-title">⚡ Quick Actions</h3>
+      <h3 class="dash-section-title">${communicationIcon("bolt")} Quick Actions</h3>
       <div class="dash-links-grid">
-        <button class="dash-link-btn" data-action="dashGoToTab" data-arg="script">📋 Build Script</button>
-        <button class="dash-link-btn" data-action="dashGoToTab" data-arg="callsheet">🗂️ Edit Call Sheet</button>
-        <button class="dash-link-btn" data-action="dashGoToTab" data-arg="installation">📦 Installation</button>
-        <button class="dash-link-btn" data-action="dashGoToTab" data-arg="tendencies">🎯 Chart Tendencies</button>
-        <button class="dash-link-btn" data-action="dashGoToTab" data-arg="wristband">⌚ Wristband Maker</button>
-        <button class="dash-link-btn dash-link-print" data-action="printFullGamePlan">🖨️ Print Game Plan Packet</button>
-        <button class="dash-link-btn" data-action="showStorageInfo">💾 Storage Info</button>
+        <button class="dash-link-btn" data-action="dashGoToTab" data-arg="script">${communicationIcon("clipboard-list")} Build Script</button>
+        <button class="dash-link-btn" data-action="dashGoToTab" data-arg="callsheet">${communicationIcon("file")} Edit Call Sheet</button>
+        <button class="dash-link-btn" data-action="dashGoToTab" data-arg="installation">${communicationIcon("archive")} Installation</button>
+        <button class="dash-link-btn" data-action="dashGoToTab" data-arg="tendencies">${communicationIcon("chart-bar")} Chart Tendencies</button>
+        <button class="dash-link-btn" data-action="dashGoToTab" data-arg="wristband">${communicationIcon("device-watch")} Wristband Maker</button>
+        <button class="dash-link-btn dash-link-print" data-action="printFullGamePlan">${communicationIcon("printer")} Print Game Plan Packet</button>
+        <button class="dash-link-btn" data-action="showStorageInfo">${communicationIcon("database")} Storage Info</button>
       </div>
     `;
     }
@@ -2414,7 +2414,7 @@ function renderDashboard() {
     if (typeof refreshQuestionsCard === "function") refreshQuestionsCard();
   } catch (err) {
     console.error("renderDashboard error:", err);
-    showToast("❌ Error loading dashboard.", { duration: 3000, type: "error" });
+    showToast("Error loading dashboard.", { duration: 3000, type: "error" });
   }
 }
 
@@ -2471,8 +2471,8 @@ function renderSchedule() {
       <td><strong>${escapeHtml(game.opponent)}</strong></td>
       <td>${escapeHtml(game.location)}</td>
       <td class="dash-schedule-actions">
-        <button class="btn btn-sm btn-primary" data-action="setScheduleActive" data-idx="${idx}" title="Set as active game week">🏈</button>
-        <button class="btn btn-sm btn-danger" data-action="removeScheduleGame" data-idx="${idx}" title="Remove">✕</button>
+        <button class="btn btn-sm btn-primary" data-action="setScheduleActive" data-idx="${idx}" title="Set as active game week" aria-label="Set as active game week">${communicationIcon("ball-american-football")}</button>
+        <button class="btn btn-sm btn-danger" data-action="removeScheduleGame" data-idx="${idx}" title="Remove" aria-label="Remove">${communicationIcon("trash")}</button>
       </td>
     </tr>`;
   });
@@ -2496,10 +2496,10 @@ function renderGamePlanSummary() {
 
   if (taggedCount === 0) {
     section.innerHTML = `<div class="dash-gameplan-card">
-      <h3 class="dash-section-title">🎯 Game Plan — ${escapeHtml(gw.opponentName)}</h3>
+      <h3 class="dash-section-title">${communicationIcon("target")} Game Plan — ${escapeHtml(gw.opponentName)}</h3>
       <p class="dash-gameplan-empty">No plays tagged for this opponent yet. Open the <strong>Playbook</strong>, double-click a play, and check <strong>In Game Plan</strong> to start building your game plan.</p>
       <div class="dash-gameplan-actions">
-        <button class="btn btn-sm btn-success" data-action="sendDashboardGamePlanToBoxes" title="Auto-place tagged plays into the Game Plan boxes">🎯 Send to Game Plan</button>
+        <button class="btn btn-sm btn-success" data-action="sendDashboardGamePlanToBoxes" title="Auto-place tagged plays into the Game Plan boxes">${communicationIcon("target")} Send to Game Plan</button>
       </div>
     </div>`;
     return;
@@ -2523,7 +2523,7 @@ function renderGamePlanSummary() {
     )
     .join("");
 
-  // Game Plan board flag counts (📋 WB / 🟡 JV) — count from current board
+  // Game Plan flag counts from the current board.
   const wbCount = (typeof getGamePlanFlaggedCount === "function")
     ? getGamePlanFlaggedCount("wb") : 0;
   const jvCount = (typeof getGamePlanFlaggedCount === "function")
@@ -2533,24 +2533,24 @@ function renderGamePlanSummary() {
   const flagsHtml = `
     <div class="dash-gp-flags">
       <div class="dash-gp-flag dash-gp-flag-board" title="Plays drafted on the Game Plan board">
-        <span class="dash-gp-flag-icon">🎯</span>
+        <span class="dash-gp-flag-icon">${communicationIcon("target")}</span>
         <span class="dash-gp-flag-num">${boardSize}</span>
         <span class="dash-gp-flag-label">On Board</span>
       </div>
-      <div class="dash-gp-flag dash-gp-flag-wb" title="Plays marked 📋 to send to a wristband">
-        <span class="dash-gp-flag-icon">📋</span>
+      <div class="dash-gp-flag dash-gp-flag-wb" title="Plays marked for a wristband">
+        <span class="dash-gp-flag-icon">${communicationIcon("device-watch")}</span>
         <span class="dash-gp-flag-num">${wbCount}</span>
         <span class="dash-gp-flag-label">Wristband</span>
       </div>
-      <div class="dash-gp-flag dash-gp-flag-jv" title="Plays marked 🟡 JV / freshmen">
-        <span class="dash-gp-flag-icon">🟡</span>
+      <div class="dash-gp-flag dash-gp-flag-jv" title="Plays marked for JV or freshmen">
+        <span class="dash-gp-flag-icon">${communicationIcon("users")}</span>
         <span class="dash-gp-flag-num">${jvCount}</span>
         <span class="dash-gp-flag-label">JV</span>
       </div>
     </div>`;
 
   section.innerHTML = `<div class="dash-gameplan-card">
-    <h3 class="dash-section-title">🎯 Game Plan — ${escapeHtml(gw.opponentName)}</h3>
+    <h3 class="dash-section-title">${communicationIcon("target")} Game Plan — ${escapeHtml(gw.opponentName)}</h3>
     <div class="dash-gp-summary">
       <div class="dash-gp-total">
         <div class="dash-gp-total-num">${taggedCount}</div>
@@ -2563,8 +2563,8 @@ function renderGamePlanSummary() {
     </div>
     ${flagsHtml}
     <div class="dash-gameplan-actions">
-      <button class="btn btn-sm btn-primary" data-action="filterPlaybookToGamePlan">📖 View in Playbook</button>
-      <button class="btn btn-sm btn-success" data-action="sendDashboardGamePlanToBoxes" title="Auto-place tagged plays into the Game Plan boxes">🎯 Send to Game Plan</button>
+      <button class="btn btn-sm btn-primary" data-action="filterPlaybookToGamePlan">${communicationIcon("books")} View in Playbook</button>
+      <button class="btn btn-sm btn-success" data-action="sendDashboardGamePlanToBoxes" title="Auto-place tagged plays into the Game Plan boxes">${communicationIcon("target")} Send to Game Plan</button>
     </div>
   </div>`;
 }
@@ -2599,8 +2599,8 @@ function renderDashCallSheetCleanup() {
 
   if (toFix.length === 0) {
     section.innerHTML = `<div class="dash-cleanup-card">
-      <h3 class="dash-section-title">🧹 Call Sheet Cleanup</h3>
-      <div class="dash-cleanup-empty-state">✅ Every Call Sheet category has plays. No cleanup needed.</div>
+      <h3 class="dash-section-title">Call Sheet Cleanup</h3>
+      <div class="dash-cleanup-empty-state">${communicationIcon("circle-check")} Every Call Sheet category has plays.</div>
     </div>`;
     return;
   }
@@ -2621,8 +2621,8 @@ function renderDashCallSheetCleanup() {
           ? `<span class="pill-empty">empty</span>`
           : `<span class="pill-under">${filled} / ${target}</span>`;
       const fillBtn = gw.opponentName
-        ? `<button class="btn btn-sm btn-primary" data-action="dashFillCategoryFromGamePlan" data-arg="${escapeHtml(cat.id)}" title="${matchCount} matching Game Plan play${matchCount === 1 ? "" : "s"}">📥 Fill (${matchCount})</button>`
-        : `<button class="btn btn-sm" disabled title="Select an opponent above">📥 Fill</button>`;
+        ? `<button class="btn btn-sm btn-primary" data-action="dashFillCategoryFromGamePlan" data-arg="${escapeHtml(cat.id)}" title="${matchCount} matching Game Plan play${matchCount === 1 ? "" : "s"}">${communicationIcon("inbox")} Fill (${matchCount})</button>`
+        : `<button class="btn btn-sm" disabled title="Select an opponent above">${communicationIcon("inbox")} Fill</button>`;
       return `<div class="dash-cleanup-item ${cls}">
         <div class="dash-cleanup-item-title">
           <span class="dash-cleanup-swatch" style="background:${escapeHtml(cat.color || "#999")};"></span>
@@ -2631,14 +2631,14 @@ function renderDashCallSheetCleanup() {
         <div class="dash-cleanup-item-stats">${statPill} • ${filled} play${filled === 1 ? "" : "s"}${target > 0 ? ` (target ${target})` : ""}</div>
         <div class="dash-cleanup-item-actions">
           ${fillBtn}
-          <button class="btn btn-sm btn-secondary" data-action="dashOpenCallSheetCategory" data-arg="${escapeHtml(cat.id)}" title="Jump to this category in the Call Sheet">↗</button>
+          <button class="btn btn-sm btn-secondary" data-action="dashOpenCallSheetCategory" data-arg="${escapeHtml(cat.id)}" title="Jump to this category in the Call Sheet" aria-label="Jump to this category in the Call Sheet">${communicationIcon("external-link")}</button>
         </div>
       </div>`;
     })
     .join("");
 
   section.innerHTML = `<div class="dash-cleanup-card">
-    <h3 class="dash-section-title">🧹 Call Sheet Cleanup</h3>
+    <h3 class="dash-section-title">Call Sheet Cleanup</h3>
     <div class="dash-cleanup-summary">
       <div><strong>${empties}</strong> empt${empties === 1 ? "y" : "ies"} • <strong>${unders}</strong> under target</div>
       <div>${gpLabel}</div>
@@ -2654,13 +2654,13 @@ function printFullGamePlan() {
     let html = '<div class="gp-print-wrap">';
 
     html += `<div class="gp-print-header">
-    <h1>🏈 Game Plan${gw.opponentName ? " — vs. " + escapeHtml(gw.opponentName) : ""}${gw.weekLabel ? " (" + escapeHtml(gw.weekLabel) + ")" : ""}</h1>
+    <h1>Game Plan${gw.opponentName ? " — vs. " + escapeHtml(gw.opponentName) : ""}${gw.weekLabel ? " (" + escapeHtml(gw.weekLabel) + ")" : ""}</h1>
     <p class="gp-print-date">${new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</p>
   </div>`;
 
     if (gw.notes && gw.notes.trim()) {
       html += `<div class="gp-print-section">
-      <h2 class="gp-print-section-title">📝 Game Week Notes</h2>
+      <h2 class="gp-print-section-title">Game Week Notes</h2>
       <div class="gp-print-notes">${escapeHtml(gw.notes).replace(/\n/g, "<br>")}</div>
     </div>`;
     }
@@ -2671,7 +2671,7 @@ function printFullGamePlan() {
       const rz = queryTendencies(opp, { situation: ["Red Zone"] });
 
       html += `<div class="gp-print-section">
-      <h2 class="gp-print-section-title">🎯 Scouting Report — ${escapeHtml(opp.name)} (${overall.total} charted plays)</h2>
+      <h2 class="gp-print-section-title">Scouting Report — ${escapeHtml(opp.name)} (${overall.total} charted plays)</h2>
       <div class="gp-scout-grid">`;
 
       const sections = [
@@ -2721,7 +2721,7 @@ function printFullGamePlan() {
         if (filledCats.length === 0) return;
 
         html += `<div class="gp-print-section gp-cs-section">
-        <h2 class="gp-print-section-title">🗂️ Call Sheet — ${pageName} Page</h2>
+        <h2 class="gp-print-section-title">Call Sheet — ${pageName} Page</h2>
         <div class="gp-cs-grid">`;
 
         filledCats.forEach((cat) => {
@@ -2791,7 +2791,7 @@ function printFullGamePlan() {
     console.error("printFullGamePlan error:", err);
     document.getElementById("callSheetPrint")?.classList?.add("hidden");
     delete document.body.dataset.printMode;
-    showToast("❌ Error generating game plan print.", {
+    showToast("Error generating game plan print.", {
       duration: 4000,
       type: "error",
     });

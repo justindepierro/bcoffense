@@ -63,6 +63,7 @@
     if (wrap._ariaApplied) return;
     wrap._ariaApplied = true;
     const menu = _getMenu(wrap);
+    if (menu?.hasAttribute("data-keep-open")) return;
     if (menu) menu.setAttribute("role", "menu");
     if (menu) {
       menu.querySelectorAll(":scope > button, :scope > a").forEach((item) => {
@@ -212,7 +213,7 @@
     const openWrap = document.querySelector(".tool-menu-wrap[data-anchored].open, .more-tools-wrap[data-anchored].open");
     if (!openWrap) return;
     const menu = _getMenu(openWrap);
-    if (!menu) return;
+    if (!menu || menu.hasAttribute("data-keep-open")) return;
 
     // Don't intercept if typing in a field inside the menu
     if (e.target.matches("input, textarea, select")) return;

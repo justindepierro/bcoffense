@@ -1,52 +1,42 @@
-const columnVisibility = {
+const PLAYBOOK_COLUMN_DEFAULTS = Object.freeze({
   install: true,
   type: true,
+  personnel: false,
   formation: true,
   tags: true,
+  under: false,
   back: true,
+  shift: false,
   motion: true,
   protection: true,
+  lineCall: false,
   play: true,
   basePlay: true,
+  oneWord: false,
+  keyPlayers: false,
+  preferredSituation: false,
+  preferredDown: false,
+  preferredDistance: false,
+  preferredHash: false,
+  preferredFieldPosition: false,
   tempo: true,
-};
+  notes: false,
+});
 
-const PLAYBOOK_COLUMNS = [
-  "install",
-  "type",
-  "formation",
-  "tags",
-  "back",
-  "motion",
-  "protection",
-  "play",
-  "basePlay",
-  "tempo",
-];
+const columnVisibility = { ...PLAYBOOK_COLUMN_DEFAULTS };
 
-const PLAYBOOK_HEADER_SELECTORS = {
-  install: '#playbookTable thead th[data-arg="install"]',
-  type: '#playbookTable thead th[data-arg="type"]',
-  formation: '#playbookTable thead th[data-arg="formation"]',
-  tags: '#playbookTable thead th[data-arg="tags"]',
-  back: '#playbookTable thead th[data-arg="back"]',
-  motion: '#playbookTable thead th[data-arg="motion"]',
-  protection: '#playbookTable thead th[data-arg="protection"]',
-  play: '#playbookTable thead th[data-arg="play"]',
-  basePlay: '#playbookTable thead th[data-arg="basePlay"]',
-  tempo: '#playbookTable thead th[data-arg="tempo"]',
-};
+function getPlaybookVisibleColumnCount() {
+  return document.querySelectorAll("#playbookTable thead th:not(.hidden)").length;
+}
 
-function _toggleColumnCells(column, hidden) {
-  const header = document.querySelector(PLAYBOOK_HEADER_SELECTORS[column]);
-  if (header) header.classList.toggle("hidden", hidden);
-  document.querySelectorAll(`#playbookTable .col-${column}`).forEach((cell) => {
-    cell.classList.toggle("hidden", hidden);
+function _syncPlaybookColumnCheckboxes() {
+  document.querySelectorAll('#columnMenu input[type="checkbox"]').forEach((checkbox) => {
+    checkbox.checked = columnVisibility[checkbox.dataset.arg];
   });
 }
 
 function toggleColumn(column) {
-  if (!PLAYBOOK_COLUMNS.includes(column)) return;
+  if (!Object.hasOwn(PLAYBOOK_COLUMN_DEFAULTS, column)) return;
   const next = { ...columnVisibility, [column]: !columnVisibility[column] };
   try {
     if (!storageManager.set(STORAGE_KEYS.COLUMN_VISIBILITY, next)) {
@@ -54,34 +44,42 @@ function toggleColumn(column) {
     }
   } catch (error) {
     console.error("Could not save playbook column preferences:", error);
-    const checkbox = document.querySelector(`#columnMenu input[data-arg="${column}"]`);
-    if (checkbox) checkbox.checked = columnVisibility[column];
+    _syncPlaybookColumnCheckboxes();
     showToast("Could not confirm the column preference was saved. Review your columns and try again.", { type: "error", duration: 7000 });
     return;
   }
   Object.assign(columnVisibility, next);
+  _syncPlaybookColumnCheckboxes();
   applyColumnVisibility();
 }
 
 function applyColumnVisibility() {
-  PLAYBOOK_COLUMNS.forEach((column) => {
-    _toggleColumnCells(column, !columnVisibility[column]);
+  const table = document.getElementById("playbookTable");
+  if (!table) return;
+  Object.entries(columnVisibility).forEach(([column, visible]) => {
+    table.querySelectorAll(`thead th[data-arg="${column}"], tbody td.col-${column}`).forEach((cell) => {
+      cell.classList.toggle("hidden", !visible);
+    });
   });
+  const loadingCells = table.querySelectorAll(".pb-loading-row td");
+  if (loadingCells.length) {
+    const span = getPlaybookVisibleColumnCount();
+    loadingCells.forEach((cell) => { cell.colSpan = span; });
+  }
+  const wrapper = table.closest(".table-container");
+  if (wrapper) {
+    wrapper.classList.toggle("is-scrollable", wrapper.scrollWidth > wrapper.clientWidth);
+  }
 }
 
 function restoreColumnVisibility() {
   try {
     const savedVis = storageManager.get(STORAGE_KEYS.COLUMN_VISIBILITY, null);
-    if (savedVis) {
-      Object.assign(columnVisibility, savedVis);
-      const menu = document.getElementById("columnMenu");
-      if (menu) {
-        const checkboxes = menu.querySelectorAll('input[type="checkbox"]');
-        checkboxes.forEach((cb, idx) => {
-          cb.checked = columnVisibility[PLAYBOOK_COLUMNS[idx]];
-        });
-      }
+    for (const [column, defaultVisible] of Object.entries(PLAYBOOK_COLUMN_DEFAULTS)) {
+      const saved = savedVis?.[column];
+      columnVisibility[column] = typeof saved === "boolean" ? saved : defaultVisible;
     }
+    _syncPlaybookColumnCheckboxes();
     applyColumnVisibility();
   } catch (err) {
     console.error("restoreColumnVisibility error:", err);
@@ -96,16 +94,9 @@ function resetColumnVisibility() {
     showToast("Could not confirm the columns were reset. Review your columns before trying again.", { type: "error", duration: 7000 });
     return;
   }
-  PLAYBOOK_COLUMNS.forEach((col) => {
-    columnVisibility[col] = true;
-  });
+  Object.assign(columnVisibility, PLAYBOOK_COLUMN_DEFAULTS);
+  _syncPlaybookColumnCheckboxes();
   applyColumnVisibility();
-  const menu = document.getElementById("columnMenu");
-  if (menu) {
-    menu.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
-      cb.checked = true;
-    });
-  }
   showToast("Columns reset to default");
 }
 
@@ -347,64 +338,6 @@ function hideKeyboardShortcuts() {
   modal.setAttribute("inert", "");
 }
 
-let previewTimeout = null;
-
-function showPlayPreview(event, index) {
-  if (previewTimeout) {
-    clearTimeout(previewTimeout);
-  }
-
-  previewTimeout = setTimeout(() => {
-    const play = filteredPlays[index];
-    if (!play) return;
-
-    const tooltip = document.getElementById("playPreviewTooltip");
-    if (!tooltip) return;
-
-    tooltip.innerHTML = `
-      <div class="preview-title">${escapeHtml(play.play)}</div>
-      <div class="preview-row"><span class="preview-label">Formation:</span> ${escapeHtml(play.formation || "-")}</div>
-      <div class="preview-row"><span class="preview-label">Type:</span> ${escapeHtml(play.type || "-")}</div>
-      <div class="preview-row"><span class="preview-label">Protection:</span> ${escapeHtml(play.protection || "-")}</div>
-      <div class="preview-row"><span class="preview-label">Motion:</span> ${escapeHtml(play.motion || "-")}</div>
-      <div class="preview-row"><span class="preview-label">Shift:</span> ${escapeHtml(play.shift || "-")}</div>
-      <div class="preview-row"><span class="preview-label">Back:</span> ${escapeHtml(play.back || "-")}</div>
-      <div class="preview-row"><span class="preview-label">Base Play:</span> ${escapeHtml(play.basePlay || "-")}</div>
-      <div class="preview-row"><span class="preview-label">Tempo:</span> ${escapeHtml(play.tempo || "-")}</div>
-      ${play.formTag1 || play.formTag2 ? `<div class="preview-row"><span class="preview-label">Form Tags:</span> ${escapeHtml([play.formTag1, play.formTag2].filter(Boolean).join(", "))}</div>` : ""}
-      ${play.playTag1 || play.playTag2 ? `<div class="preview-row"><span class="preview-label">Play Tags:</span> ${escapeHtml([play.playTag1, play.playTag2].filter(Boolean).join(", "))}</div>` : ""}
-      ${typeof getPlayInstallTooltip === "function" ? getPlayInstallTooltip(play) : ""}
-    `;
-
-    let left = event.clientX + 15;
-    let top = event.clientY + 10;
-
-    tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${top}px`;
-    tooltip.classList.add("show");
-
-    const tooltipRect = tooltip.getBoundingClientRect();
-    if (tooltipRect.right > window.innerWidth - 10) {
-      left = event.clientX - tooltipRect.width - 15;
-      tooltip.style.left = `${left}px`;
-    }
-    if (tooltipRect.bottom > window.innerHeight - 10) {
-      top = window.innerHeight - tooltipRect.height - 10;
-      tooltip.style.top = `${top}px`;
-    }
-  }, 200);
-}
-
-function hidePlayPreview() {
-  if (previewTimeout) {
-    clearTimeout(previewTimeout);
-    previewTimeout = null;
-  }
-  const tooltip = document.getElementById("playPreviewTooltip");
-  if (tooltip) tooltip.classList.remove("show");
-}
-
-
 // ── #110: Bulk Add Filtered Plays to Week Destination ────────────────────
 async function bulkAddFilteredToWeek() {
   const count = Array.isArray(filteredPlays) ? filteredPlays.length : 0;
@@ -419,14 +352,14 @@ async function bulkAddFilteredToWeek() {
     filteredPlays.length === selected.length &&
     filteredPlays.every((play, index) => play === selected[index]);
   const destinations = [
-    { label: `📋 Practice Script (${count} plays)`, value: "script" },
-    { label: `🎯 Game Plan (${count} plays)`, value: "gameplan" },
-    { label: `📄 Call Sheet (${count} plays)`, value: "callsheet" },
-    { label: `🏈 Wristband (${count} plays)`, value: "wristband" },
+    { label: `Practice Script (${count} plays)`, value: "script" },
+    { label: `Game Plan (${count} plays)`, value: "gameplan" },
+    { label: `Call Sheet (${count} plays)`, value: "callsheet" },
+    { label: `Wristband (${count} plays)`, value: "wristband" },
   ];
   const dest = await showListPicker(`Send ${count} filtered plays to:`, destinations, {
     title: "Add All Filtered to Week",
-    icon: "⊕",
+    iconName: "plus",
   });
   if (!dest) return;
   if (!selectionIsCurrent()) {

@@ -135,7 +135,7 @@ function renderGamePlan() {
     root.innerHTML = `
       <div class="gp-header">
         <div class="gp-header-meta">
-          <div class="gp-header-title">🎯 Game Plan</div>
+          <div class="gp-header-title">${communicationIcon("target")} Game Plan</div>
           <div class="gp-header-empty">Import a playbook CSV to start drafting your game plan.</div>
         </div>
       </div>`;
@@ -171,17 +171,17 @@ function renderGamePlan() {
             <span class="gp-command-group-label">Build</span>
             <div class="gp-command-group-actions">
               <button class="btn btn-sm btn-primary" data-action="openSmartGamePlanBuilder" title="Recommend a first-draft plan from the playbook">
-                🧠 Build Plan
+                ${communicationIcon("brain")} Build Plan
               </button>
               <button class="btn btn-sm" data-action="openGamePlanSortAllBuckets" title="Choose one sort order for every Game Plan bucket">
-                ↕️ Sort All
+                ${communicationIcon("arrows-sort")} Sort All
               </button>
             </div>
           </div>
           <div class="gp-command-group gp-command-group-primary">
             <span class="gp-command-group-label">Workspace</span>
             <button class="btn btn-sm btn-outline page-actions-open-btn" data-action="openPageActions" title="Save, print, load plans, send, and open advanced Game Plan tools" aria-haspopup="dialog">
-              ⚡ Actions
+              ${communicationIcon("bolt")} Actions
             </button>
           </div>
         </div>
@@ -267,7 +267,7 @@ function renderGamePlan() {
       ${_gpRenderMultiFilterDropdown("personnel", "Personnel Groups", personnel)}
       <button class="btn btn-sm btn-secondary" data-action="toggleGamePlanAdvancedFilters"
         title="Toggle advanced filters">
-        ⚙️ Advanced${advBadge > 0 ? ` <span class="gp-adv-badge">${advBadge}</span>` : ""}
+        ${communicationIcon("settings")} Advanced${advBadge > 0 ? ` <span class="gp-adv-badge">${advBadge}</span>` : ""}
       </button>
       <label class="gp-toolbar-toggle">
         <input type="checkbox" ${_gpFilters.hideAssigned ? "checked" : ""}
@@ -278,17 +278,17 @@ function renderGamePlan() {
       <span class="gp-matchup-chip-row">
         <button class="gp-matchup-chip ${_gpFilters.goodVsMan ? "is-on" : ""}"
           data-action="toggleGamePlanMatchupFilter" data-arg="goodVsMan"
-          title="Show only plays marked Good vs. Man">✅ Man</button>
+          title="Show only plays marked Good vs. Man">Man</button>
         <button class="gp-matchup-chip ${_gpFilters.goodVsBear ? "is-on" : ""}"
           data-action="toggleGamePlanMatchupFilter" data-arg="goodVsBear"
-          title="Show only plays marked Good vs. Bear">🐻 Bear</button>
+          title="Show only plays marked Good vs. Bear">Bear</button>
         <button class="gp-matchup-chip ${_gpFilters.goodVsOkie ? "is-on" : ""}"
           data-action="toggleGamePlanMatchupFilter" data-arg="goodVsOkie"
-          title="Show only plays marked Good vs. Okie">🤠 Okie</button>
+          title="Show only plays marked Good vs. Okie">Okie</button>
       </span>
       <button class="btn btn-sm btn-secondary" data-action="clearGamePlanFilters" title="Reset all filters">Reset</button>
       <button class="btn btn-sm gp-filter-add-selection" data-action="assignSelectedToGamePlanBox" title="Add selected plays to a box you choose">
-        ➕ Add Selected to…
+        ${communicationIcon("plus")} Add Selected to…
       </button>
     </div>
     ${advancedHtml}
@@ -313,14 +313,14 @@ function renderGamePlan() {
         <input type="search" id="gpLibrarySearch" class="gp-library-search" placeholder="Search library…"
           value="${escapeHtml(_gpFilters.search || "")}" data-oninput="updateGamePlanFilter" data-arg="search" data-pass="value" />
         <button type="button" class="btn btn-sm gp-library-filters${_gpFilters.showFilters ? " is-active" : ""}" data-action="toggleGamePlanFilters"
-          title="Filter this library by type, formation, personnel, and more" aria-controls="gpLibraryFilters" aria-expanded="${_gpFilters.showFilters ? "true" : "false"}">⚙ Filter${_gpActiveFilterCount() > 0 ? ` (${_gpActiveFilterCount()})` : ""}</button>
+          title="Filter this library by type, formation, personnel, and more" aria-controls="gpLibraryFilters" aria-expanded="${_gpFilters.showFilters ? "true" : "false"}">${communicationIcon("filter")} Filter${_gpActiveFilterCount() > 0 ? ` (${_gpActiveFilterCount()})` : ""}</button>
       </div>
       ${toolbarHtml}
       <div class="gp-library-bulk">
-        <button class="btn btn-sm btn-secondary" data-action="gpSelectAllVisible" title="Check every play matching current filters">☑ All visible</button>
+        <button class="btn btn-sm btn-secondary" data-action="gpSelectAllVisible" title="Check every play matching current filters">${communicationIcon("checks")} All visible</button>
         <button class="btn btn-sm btn-secondary" data-action="gpClearLibrarySelection" title="Uncheck all">▢ None</button>
         <button class="btn btn-sm btn-secondary" data-action="gpInvertVisibleSelection" title="Invert selection within visible">⇄ Invert</button>
-        <button class="btn btn-sm" data-action="gpAddAllVisibleToBox" title="Add every visible play to a box you pick">➕ Add all visible to…</button>
+        <button class="btn btn-sm" data-action="gpAddAllVisibleToBox" title="Add every visible play to a box you pick">${communicationIcon("plus")} Add all visible to…</button>
       </div>
       <div class="gp-library-list app-library-list" id="gpLibraryList"
         data-approved-scroller="gameplan-library-results">
@@ -352,10 +352,10 @@ function renderGamePlan() {
     <button type="button" class="btn gp-library-rail-toggle" id="gpLibraryRailToggle"
       data-action="toggleGamePlanLibraryRail" aria-controls="gpLibraryPane"
       aria-expanded="${libraryCollapsed ? "false" : "true"}" title="${libraryCollapsed ? "Show" : "Hide"} play library">
-      <span aria-hidden="true">📚</span>
+      ${communicationIcon("books")}
       <span class="gp-library-rail-toggle-label">${libraryCollapsed ? "Show Library" : "Hide Library"}</span>
     </button>`;
-  const trashZoneHtml = `<div class="gp-trash-zone" id="gpTrashZone" data-trash="1">📥 Drag here to send to Holding · 🗑️ Drag to remove</div>`;
+  const trashZoneHtml = `<div class="gp-trash-zone" id="gpTrashZone" data-trash="1">Drag here to send to Holding · Drag to remove</div>`;
   // Sticky spotlight banner — appears when a coverage tile or touch tile is active.
   let spotlightBannerHtml = "";
   if (_gpFilters.spotlight) {
@@ -370,7 +370,7 @@ function renderGamePlan() {
     const matchCount = allBoxes.reduce((n, b) => n + ((board.assignments[b.id] || []).filter(_gpPlayMatchesSpotlight).length), 0);
     spotlightBannerHtml = `
       <div class="gp-spotlight-banner" role="status">
-        <span class="gp-spotlight-icon">🔦</span>
+        <span class="gp-spotlight-icon">${communicationIcon("target")}</span>
         <span class="gp-spotlight-text">Spotlighting <strong>${escapeHtml(label)}</strong> — ${matchCount} matching play${matchCount === 1 ? "" : "s"} highlighted</span>
         <button class="gp-spotlight-clear" data-action="clearGamePlanSpotlight" title="Clear spotlight (Esc)">✕ Clear</button>
       </div>`;
@@ -596,7 +596,7 @@ function showGamePlanBoxInfo(boxId) {
       <div class="gp-info-desc-row"><strong>Looks like:</strong> ${escapeHtml(desc.looks)}</div>
     </div>` : isHolding ? `
     <div class="gp-info-desc">
-      <div class="gp-info-desc-row">Untyped tagged plays land here. Drag them out to any box, or use 🚀 Auto-route to send each play to its matching default box by type.</div>
+      <div class="gp-info-desc-row">Untyped tagged plays land here. Drag them out to any box, or use Auto-route to send each play to its matching default box by type.</div>
     </div>` : isCustom ? `
     <div class="gp-info-desc">
       <div class="gp-info-desc-row">Custom box. Use it for situational packages, opponent-specific menus, or anything outside your default play types.</div>
@@ -604,7 +604,7 @@ function showGamePlanBoxInfo(boxId) {
 
   const noteHtml = note ? `
     <div class="gp-info-note">
-      <strong>📝 Your note:</strong> ${escapeHtml(note)}
+      <strong>Your note:</strong> ${escapeHtml(note)}
     </div>` : "";
 
   const countHtml = `
@@ -614,7 +614,7 @@ function showGamePlanBoxInfo(boxId) {
     </div>`;
 
   const statsHtml = list.length === 0
-    ? `<div class="gp-info-empty">No plays drafted yet — drag from the library or click ➕ Add Play.</div>`
+    ? `<div class="gp-info-empty">No plays drafted yet — drag from the library or choose Add Play.</div>`
     : [
       _gpStatRowHtml("Touches (key player)", stats.touches, { limit: 8 }),
       _gpStatRowHtml("Type", stats.type, { limit: 6 }),
@@ -634,7 +634,7 @@ function showGamePlanBoxInfo(boxId) {
   overlay.innerHTML = `
     <div class="custom-modal gp-legacy-modal gp-info-modal" role="dialog" aria-modal="true" aria-labelledby="gpBoxInfoTitle" style="--gp-info-accent:${accent}">
       <div class="custom-modal-header">
-        <span class="custom-modal-icon">ℹ️</span>
+        <span class="custom-modal-icon">${communicationIcon("help-circle")}</span>
         <h3 class="custom-modal-title" id="gpBoxInfoTitle">${escapeHtml(box.label)}</h3>
         <button type="button" class="btn gp-legacy-modal-close" data-gp-info-close aria-label="Close box info">×</button>
       </div>
@@ -757,7 +757,7 @@ function _gpRenderBox(box, board, renderCtx) {
   const accentStyle = accent ? `style="--gp-box-accent:${accent}"` : "";
   const holdingAutoBtn = isHolding && list.length > 0
     ? `<button class="btn btn-sm" title="Send each play to its matching default box (by type)"
-        data-action="autoRouteHoldingBox">🚀 Auto-route</button>`
+        data-action="autoRouteHoldingBox">${communicationIcon("arrow-forward-up")} Auto-route</button>`
     : "";
 
   const sortDropdown = `
@@ -776,16 +776,16 @@ function _gpRenderBox(box, board, renderCtx) {
       <option value="play" ${sortMode === "play" ? "selected" : ""}>Play Name</option>
     </select>`;
   const addPlayAction = `<button class="btn btn-sm" title="Add a play from the playbook to this box"
-          data-action="addPlayToGamePlanBox" data-arg="${escapeHtml(box.id)}">➕ Add Play</button>`;
+          data-action="addPlayToGamePlanBox" data-arg="${escapeHtml(box.id)}">${communicationIcon("plus")} Add Play</button>`;
   const suggestAction = `<button class="btn btn-sm" title="Smart fill — pick from plays that match this box's intent"
-          data-action="gpSuggestFillBox" data-arg="${escapeHtml(box.id)}">💡 Suggest</button>`;
+          data-action="gpSuggestFillBox" data-arg="${escapeHtml(box.id)}">${communicationIcon("bulb")} Suggest</button>`;
   const callSheetAction = !isHolding && list.length > 0
     ? `<button class="btn btn-sm btn-secondary" title="Push only this box's plays — fans out to all matching call sheet categories"
-          data-action="pushGamePlanBoxToCallSheet" data-arg="${escapeHtml(box.id)}">➡️ To Call Sheet</button>`
+          data-action="pushGamePlanBoxToCallSheet" data-arg="${escapeHtml(box.id)}">${communicationIcon("arrow-right")} To Call Sheet</button>`
     : "";
   const periodAction = !isHolding && list.length > 0
     ? `<button class="btn btn-sm btn-secondary" title="Add only this box's plays to a script period"
-          data-action="loadGamePlanBoxIntoScript" data-arg="${escapeHtml(box.id)}">📋 To Period</button>`
+          data-action="loadGamePlanBoxIntoScript" data-arg="${escapeHtml(box.id)}">${communicationIcon("clipboard-list")} To Period</button>`
     : "";
   const matchingAction = !isHolding ? (() => {
     const meta = _gpGetBoxMeta(board, box.id);
@@ -893,8 +893,8 @@ function _gpRenderBox(box, board, renderCtx) {
       ? `<div class="gp-box-empty">${boxFilterActive && list.length > 0
         ? "No plays in this bucket match the current filters."
         : isHolding
-          ? "Untyped tagged plays land here. Drag them out to any box, or click 🚀 Auto-route."
-          : "Drop plays here, or click ➕ Add Play."}</div>`
+          ? "Untyped tagged plays land here. Drag them out to any box, or choose Auto-route."
+          : "Drop plays here, or choose Add Play."}</div>`
       : displayList.map((p, idx) => _gpRenderBoxPlay(
         box.id,
         p,
@@ -968,11 +968,11 @@ function _gpRenderBoxPlay(boxId, play, idx, allowReorder, rawIdx, renderCtx) {
     <button class="gp-box-play-flag gp-box-play-flag-wb${wbOn ? " is-on" : ""}"
       role="checkbox" aria-checked="${wbOn ? "true" : "false"}" aria-label="Send to wristband"
       data-action="toggleGamePlanPlayFlag" data-arg="${escapeHtml(_gpBuildBoxPlayArg(boxId, sig, stableRawIdx, { flag: "wb" }))}"
-      title="Mark for wristband">📋</button>
+      title="Mark for wristband">${communicationIcon("device-watch")}</button>
     <button class="gp-box-play-flag gp-box-play-flag-jv${jvOn ? " is-on" : ""}"
       role="checkbox" aria-checked="${jvOn ? "true" : "false"}" aria-label="JV / freshmen play"
       data-action="toggleGamePlanPlayFlag" data-arg="${escapeHtml(_gpBuildBoxPlayArg(boxId, sig, stableRawIdx, { flag: "jv" }))}"
-      title="Mark as JV / freshmen play">🟡</button>`;
+      title="Mark as JV / freshmen play">${communicationIcon("users")}</button>`;
   return `
     <div class="gp-box-play${isSpotlit ? " is-spotlit" : ""}${flagClasses}" draggable="true"
          data-box-id="${escapeHtml(boxId)}"
@@ -1130,11 +1130,11 @@ function _gpBulkSheetMarkup() {
           data-layer-close aria-label="Close bulk actions" title="Close bulk actions">✕</button>
       </div>
       <div class="gp-bulk-sheet-body">
-        <button class="btn btn-secondary" data-action="gpSelectAllVisible" title="Check every play matching current filters">☑ All visible</button>
+        <button class="btn btn-secondary" data-action="gpSelectAllVisible" title="Check every play matching current filters">${communicationIcon("checks")} All visible</button>
         <button class="btn btn-secondary" data-action="gpClearLibrarySelection" title="Uncheck all">▢ None</button>
         <button class="btn btn-secondary" data-action="gpInvertVisibleSelection" title="Invert selection within visible">⇄ Invert</button>
-        <button class="btn" data-action="assignSelectedToGamePlanBox" ${_gpSelected.size ? "" : "disabled"}>➕ Add selected to…</button>
-        <button class="btn" data-action="gpAddAllVisibleToBox" title="Add every visible play to a box you pick">➕ Add all visible to…</button>
+        <button class="btn" data-action="assignSelectedToGamePlanBox" ${_gpSelected.size ? "" : "disabled"}>${communicationIcon("plus")} Add selected to…</button>
+        <button class="btn" data-action="gpAddAllVisibleToBox" title="Add every visible play to a box you pick">${communicationIcon("plus")} Add all visible to…</button>
       </div>
     </section>`;
 }
@@ -1417,13 +1417,13 @@ function _gpRenderScoreboard(board, draftedPlays) {
   if (drafted.length === 0) {
     return `
       <details class="gp-scoreboard"${scoreboardOpen}>
-        <summary>📋 Coverage</summary>
+        <summary>${communicationIcon("clipboard-list")} Coverage</summary>
         <div class="gp-score-grid">${tiles}</div>
       </details>`;
   }
   return `
     <details class="gp-scoreboard"${scoreboardOpen}>
-      <summary>📋 Coverage</summary>
+      <summary>${communicationIcon("clipboard-list")} Coverage</summary>
       <div class="gp-score-grid">${tiles}</div>
     </details>`;
 }
@@ -1545,12 +1545,12 @@ function _gpRenderMediaCompletionScore(board, draftedPlays) {
     ? ""
     : " open";
   const summaryText = total
-    ? `🖼️ Diagrams ${score}`
-    : "🖼️ Diagrams";
+    ? `Diagrams ${score}`
+    : "Diagrams";
   return `
     <details class="gp-scoreboard gp-media-scoreboard"${scoreboardOpen}
       title="Completion uses unique drafted plays and verified Cloudflare-published diagrams; videos add bonus credit.">
-      <summary>${summaryText}</summary>
+      <summary>${communicationIcon("photo")} ${summaryText}</summary>
       <div class="gp-score-grid gp-media-score-grid">
         <div class="gp-score-tile gp-score-${status} gp-score-media-total"
           title="Completion score: diagrams are 85% of the score, videos add a 15% bonus.">

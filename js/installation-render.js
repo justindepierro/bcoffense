@@ -2,7 +2,7 @@
 // Owns: `extractComponentsFromPlaybook`, `getSmartBasePlayName`,
 // `getRawPlayNamesForBase`, `getPlayInstallRating`, `renderStarRating`,
 // `getInstallRatingClass`, `renderInstallation`, `renderInstallCategoryDetail`,
-// `showReadinessModal`, `getPlayStarBadge`, `getPlayInstallTooltip`.
+// `showReadinessModal`, `getPlayStarBadge`.
 
 function extractComponentsFromPlaybook() {
   try {
@@ -654,27 +654,4 @@ function getPlayStarBadge(play) {
 
   const level = getInstallRatingClass(rating.stars, rating.maxStars);
   return `<span class="install-badge ${level}" title="${rating.stars}/${rating.maxStars} installed">${renderStarRating(rating.stars, rating.maxStars, "sm")}</span>`;
-}
-
-/**
- * Get detailed install tooltip HTML for a play (used in playbook hover preview)
- */
-function getPlayInstallTooltip(play) {
-  const rating = getPlayInstallRating(play);
-  if (rating.maxStars === 0) return "";
-
-  let html = `<div class="install-tooltip-section">
-    <div class="install-tooltip-title">📦 Installation ${renderStarRating(rating.stars, rating.maxStars, "md")}</div>
-    <div class="install-tooltip-details">`;
-
-  rating.details.forEach((d) => {
-    html += `<div class="install-tooltip-row ${d.installed ? "install-tooltip-done" : "install-tooltip-missing"}">
-      <span>${d.installed ? "✅" : "❌"}</span>
-      <span class="install-tooltip-cat">${d.icon} ${d.category}:</span>
-      <span class="install-tooltip-val">${d.value}</span>
-    </div>`;
-  });
-
-  html += `</div></div>`;
-  return html;
 }

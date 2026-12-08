@@ -782,7 +782,7 @@
   --player-action-accent: var(--color-primary);
   --player-action-bg: var(--color-surface);
   border: 1px solid color-mix(in srgb, var(--player-action-accent) 28%, var(--color-border-light));
-  border-radius: 20px;
+  border-radius: var(--radius-lg);
   background:
     linear-gradient(180deg, rgb(255 255 255 / 0.92), rgb(255 255 255 / 0.78)),
     var(--player-action-bg);
@@ -856,7 +856,7 @@
   place-items: center;
   width: 42px;
   height: 42px;
-  border-radius: 16px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--player-action-accent) 14%, transparent);
   color: var(--player-action-accent);
   font-size: var(--font-size-lg);
@@ -917,7 +917,7 @@
   max-width: 100%;
   padding: 20px;
   border: 1px solid var(--color-border-light);
-  border-radius: 22px;
+  border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-xs);
   box-sizing: border-box;
@@ -980,14 +980,12 @@ body.is-phone-screen[data-auth-role="player"] .player-home-eyebrow {
 
 body.is-phone-screen[data-auth-role="player"] .player-home-state {
   padding: 11px 12px;
-  border-radius: 12px;
   border-left-width: 4px;
   box-shadow: none;
 }
 
 body.is-phone-screen[data-auth-role="player"] .player-home-quick-action {
   min-height: 58px;
-  border-radius: 14px;
   background: var(--color-surface-raised);
   box-shadow: none;
 }
@@ -999,7 +997,6 @@ body.is-phone-screen[data-auth-role="player"] .player-home-grid {
 
 body.is-phone-screen[data-auth-role="player"] .player-home-card {
   padding: 14px;
-  border-radius: 16px;
   background: var(--color-surface);
   box-shadow: none;
 }

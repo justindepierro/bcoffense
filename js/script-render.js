@@ -344,7 +344,7 @@ function renderPeriodActionButton(action, index, label, icon, title, extraClass 
   const titleText = shortcut ? `${title} (${shortcut.hint})` : title;
   const shortcutAttr = shortcut ? ` aria-keyshortcuts="${shortcut.aria}"` : "";
 
-  return `<button class="pat-btn ${extraClass}" data-action="${action}" data-idx="${index}" title="${escapeHtml(titleText)}" aria-label="${escapeHtml(title)}"${shortcutAttr}><span class="pat-btn-icon" aria-hidden="true">${icon}</span><span class="pat-btn-label">${escapeHtml(label)}</span></button>`;
+  return `<button class="pat-btn ${extraClass}" data-action="${action}" data-idx="${index}" title="${escapeHtml(titleText)}" aria-label="${escapeHtml(title)}"${shortcutAttr}><span class="pat-btn-icon" aria-hidden="true">${communicationIcon(icon)}</span><span class="pat-btn-label">${escapeHtml(label)}</span></button>`;
 }
 
 function renderPeriodHeaderMoreMenu(index, periodLabel, hideProtection) {
@@ -359,10 +359,10 @@ function renderPeriodHeaderMoreMenu(index, periodLabel, hideProtection) {
         <button type="button" class="ph-btn" data-action="movePeriod" data-idx="${index}" data-dir="-1" title="Move period up" aria-label="Move ${escapeHtml(periodLabel)} up">▲</button>
         <button type="button" class="ph-btn" data-action="movePeriod" data-idx="${index}" data-dir="1" title="Move period down" aria-label="Move ${escapeHtml(periodLabel)} down">▼</button>
         <button type="button" class="ph-btn" data-action="duplicatePeriod" data-idx="${index}" title="Duplicate period" aria-label="Duplicate ${escapeHtml(periodLabel)}">⧉</button>
-        <button type="button" class="ph-btn" data-action="savePeriodAsTemplate" data-idx="${index}" title="Save as template" aria-label="Save ${escapeHtml(periodLabel)} as a template">💾</button>
+        <button type="button" class="ph-btn" data-action="savePeriodAsTemplate" data-idx="${index}" title="Save as template" aria-label="Save ${escapeHtml(periodLabel)} as a template">${communicationIcon("device-floppy")}</button>
         <button type="button" class="ph-btn ph-period-setting${hideProtection ? " ph-btn-active" : ""}" data-action="togglePeriodProtection" data-idx="${index}" title="${escapeHtml(protectionTitle)}" aria-label="${escapeHtml(protectionTitle)}">${escapeHtml(protectionLabel)}</button>
         <button type="button" class="remove btn-inline-offset" data-action="removeFromScript" data-idx="${index}" aria-label="Delete ${escapeHtml(periodLabel)}">✕ Delete</button>
-        <button type="button" class="ph-btn" data-action="printPeriod" data-arg="${index}" title="Print ${escapeHtml(periodLabel)}" aria-label="Print ${escapeHtml(periodLabel)}">🖨</button>
+        <button type="button" class="ph-btn" data-action="printPeriod" data-arg="${index}" title="Print ${escapeHtml(periodLabel)}" aria-label="Print ${escapeHtml(periodLabel)}">${communicationIcon("printer")}</button>
       </div>
     </details>`;
 }
@@ -382,26 +382,26 @@ function renderPeriodActionsToolbar(index, periodLabel) {
     ? `Lineup visibility for ${periodLabel}: ${personnelCopy}. This controls sub packages and player assignments, not the play's personnel color marker.`
     : `Lineup visibility for ${periodLabel}. Add a play to enable it.`;
   const actions = [
-    ["selectPeriodPlays", "Select", "☑", `Select or deselect plays in ${periodLabel}`],
-    ["openPeriodReorderModal", "Reorder", "🗂️", `Reorder plays in ${periodLabel}`],
-    ["sortPeriod", "Sort", "⬍", `Sort plays in ${periodLabel}`],
-    ["reversePeriod", "Reverse", "↕", `Reverse play order in ${periodLabel}`],
-    ["openSmartScriptForPeriod", "Smart", "🧠", `Run Smart Script on ${periodLabel}`, "pat-btn-smart"],
-    ["applyPreferredForPeriod", "Preferred", "★", `Apply preferred metadata to ${periodLabel}`],
-    ["pushPeriodToCallSheet", "To Call Sheet", "📋", `Push ${periodLabel} to call sheet`, "pat-btn-callsheet"],
-    ["importFromCallSheet", "From Call Sheet", "📥", `Import call sheet plays into ${periodLabel}`, "pat-btn-import-cs"],
-    ["copyPeriodAsText", "Copy", "📄", `Copy ${periodLabel} as text`],
+    ["selectPeriodPlays", "Select", "checks", `Select or deselect plays in ${periodLabel}`],
+    ["openPeriodReorderModal", "Reorder", "arrows-sort", `Reorder plays in ${periodLabel}`],
+    ["sortPeriod", "Sort", "arrows-sort", `Sort plays in ${periodLabel}`],
+    ["reversePeriod", "Reverse", "arrows-exchange", `Reverse play order in ${periodLabel}`],
+    ["openSmartScriptForPeriod", "Smart", "brain", `Run Smart Script on ${periodLabel}`, "pat-btn-smart"],
+    ["applyPreferredForPeriod", "Preferred", "star", `Apply preferred metadata to ${periodLabel}`],
+    ["pushPeriodToCallSheet", "To Call Sheet", "clipboard-list", `Push ${periodLabel} to call sheet`, "pat-btn-callsheet"],
+    ["importFromCallSheet", "From Call Sheet", "inbox", `Import call sheet plays into ${periodLabel}`, "pat-btn-import-cs"],
+    ["copyPeriodAsText", "Copy", "copy", `Copy ${periodLabel} as text`],
   ];
 
   return `
         <div class="period-actions-toolbar">
           <details class="period-actions-menu period-personnel-menu is-${personnelState.mode}">
             <summary title="${escapeHtml(personnelTitle)}" aria-label="${escapeHtml(personnelTitle)}">
-              <span aria-hidden="true">👥</span> Lineup <span class="period-personnel-summary">${escapeHtml(personnelCopy)}</span>
+              ${communicationIcon("users")} Lineup <span class="period-personnel-summary">${escapeHtml(personnelCopy)}</span>
             </summary>
             <div class="period-actions-menu-panel" role="group" aria-label="Lineup visibility for ${escapeHtml(periodLabel)}">
-              <button class="pat-btn" data-action="showPeriodPersonnel" data-idx="${index}"${personnelState.total ? "" : " disabled"} title="Show sub packages and player assignments for every play in ${escapeHtml(periodLabel)}"><span class="pat-btn-icon" aria-hidden="true">👁</span><span class="pat-btn-label">Show all lineups</span></button>
-              <button class="pat-btn" data-action="hidePeriodPersonnel" data-idx="${index}"${personnelState.total ? "" : " disabled"} title="Hide sub packages and player assignments for every play in ${escapeHtml(periodLabel)}"><span class="pat-btn-icon" aria-hidden="true">⊘</span><span class="pat-btn-label">Hide all lineups</span></button>
+              <button class="pat-btn" data-action="showPeriodPersonnel" data-idx="${index}"${personnelState.total ? "" : " disabled"} title="Show sub packages and player assignments for every play in ${escapeHtml(periodLabel)}"><span class="pat-btn-icon" aria-hidden="true">${communicationIcon("eye")}</span><span class="pat-btn-label">Show all lineups</span></button>
+              <button class="pat-btn" data-action="hidePeriodPersonnel" data-idx="${index}"${personnelState.total ? "" : " disabled"} title="Hide sub packages and player assignments for every play in ${escapeHtml(periodLabel)}"><span class="pat-btn-icon" aria-hidden="true">${communicationIcon("eye-off")}</span><span class="pat-btn-label">Hide all lineups</span></button>
             </div>
           </details>
           <details class="period-actions-menu period-tools-menu">
@@ -541,14 +541,14 @@ function renderScriptPlayControls(play, index, playLabel, reps, signalCount = 0)
     typeof window.playClips.hasForPlay === "function" &&
     window.playClips.hasForPlay(play);
   const clipBtn = hasClip
-    ? `<button class="script-clip-btn" data-action="openScriptClipViewer" data-arg="${index}" title="Watch video clips" aria-label="Watch video clips for ${escapeHtml(playLabel)}">🎬</button>`
+    ? `<button class="script-clip-btn" data-action="openScriptClipViewer" data-arg="${index}" title="Watch video clips" aria-label="Watch video clips for ${escapeHtml(playLabel)}">${communicationIcon("video")}</button>`
     : "";
   const hasTutorial =
     typeof window.playVideos !== "undefined" &&
     typeof window.playVideos.hasForPlay === "function" &&
     window.playVideos.hasForPlay(play);
   const tutorialBtn = hasTutorial
-    ? `<button class="script-clip-btn script-tutorial-btn" data-action="openScriptTutorialViewer" data-arg="${index}" title="Watch tutorial video" aria-label="Watch tutorial video for ${escapeHtml(playLabel)}">🎥</button>`
+    ? `<button class="script-clip-btn script-tutorial-btn" data-action="openScriptTutorialViewer" data-arg="${index}" title="Watch tutorial video" aria-label="Watch tutorial video for ${escapeHtml(playLabel)}">${communicationIcon("video")}</button>`
     : "";
   const signalBtn = signalCount
     ? `<button class="script-signal-btn" data-action="openScriptSignalSelector" data-arg="${index}" title="Watch signals" aria-label="Watch ${signalCount} signal clips for ${escapeHtml(playLabel)}">Signals</button>`
@@ -579,7 +579,7 @@ function renderScriptPlayControls(play, index, playLabel, reps, signalCount = 0)
               ${discussionBtn || askCoachBtn ? `<div class="script-play-action-group script-play-action-group--discussion" aria-label="Discussion">${discussionBtn}${askCoachBtn}</div>` : ""}
               ${personnelBtn ? `<div class="script-play-action-group script-play-action-group--personnel" aria-label="Script personnel">${personnelBtn}</div>` : ""}
               <div class="script-play-action-group script-play-action-group--call" aria-label="Script call wording">${typeof renderScriptCallOverrideButton === "function" ? renderScriptCallOverrideButton(play, index, playLabel) : ""}</div>
-              <div class="script-play-action-group script-play-action-group--edit" aria-label="Playbook and script actions"><button class="script-edit-play-btn" data-action="openPlayEditorFromScript" data-arg="${index}" title="Edit this play in the playbook" aria-label="Edit play ${escapeHtml(playLabel)}">✏️</button><button class="dup-btn" data-action="duplicatePlay" data-idx="${index}" title="Duplicate this script play" aria-label="Duplicate ${escapeHtml(playLabel)}">⧉</button></div>
+              <div class="script-play-action-group script-play-action-group--edit" aria-label="Playbook and script actions"><button class="script-edit-play-btn" data-action="openPlayEditorFromScript" data-arg="${index}" title="Edit this play in the playbook" aria-label="Edit play ${escapeHtml(playLabel)}">${communicationIcon("pencil")}</button><button class="dup-btn" data-action="duplicatePlay" data-idx="${index}" title="Duplicate this script play" aria-label="Duplicate ${escapeHtml(playLabel)}">⧉</button></div>
               <div class="script-play-action-group script-play-action-group--remove" aria-label="Remove from script"><button class="remove" data-action="removeFromScript" data-idx="${index}" title="Remove from this script" aria-label="Remove ${escapeHtml(playLabel)}">✕ Remove</button></div>
             </div>
           </details>
@@ -733,14 +733,14 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
         typeof window.playClips.hasForPlay === "function" &&
         window.playClips.hasForPlay(play)
         ? `<button class="script-player-clip-btn" data-action="openScriptClipViewer"
-            data-arg="${index}" title="Watch video clips" aria-label="Watch video clips for ${escapeHtml(playLabel)}">🎬 Watch</button>`
+            data-arg="${index}" title="Watch video clips" aria-label="Watch video clips for ${escapeHtml(playLabel)}">${communicationIcon("video")} Watch</button>`
         : ""
       }
             ${typeof window.playVideos !== "undefined" &&
         typeof window.playVideos.hasForPlay === "function" &&
         window.playVideos.hasForPlay(play)
         ? `<button class="script-player-clip-btn script-player-tutorial-btn" data-action="openScriptTutorialViewer"
-            data-arg="${index}" title="Watch tutorial video" aria-label="Watch tutorial video for ${escapeHtml(playLabel)}">🎥 Tutorial</button>`
+            data-arg="${index}" title="Watch tutorial video" aria-label="Watch tutorial video for ${escapeHtml(playLabel)}">${communicationIcon("books")} Tutorial</button>`
         : ""
       }
             ${(() => {
@@ -795,7 +795,7 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
       // and makes the scope of the override unambiguous.
       return `${typeChip}${tempo}`;
     })()}</span>
-          ${playbookSigSet && playbookSigSet.has(playSignature(play)) ? `<button type="button" class="script-pb-chip" data-action="jumpToPlayInPlaybook" data-arg="${index}" title="View this play in the Playbook" aria-label="View ${escapeHtml(playLabel)} in Playbook">📖</button>` : ""}
+          ${playbookSigSet && playbookSigSet.has(playSignature(play)) ? `<button type="button" class="script-pb-chip" data-action="jumpToPlayInPlaybook" data-arg="${index}" title="View this play in the Playbook" aria-label="View ${escapeHtml(playLabel)} in Playbook">${communicationIcon("books")}</button>` : ""}
           ${(() => {
       const gpSource = typeof getScriptGamePlanSourceDisplay === "function"
         ? getScriptGamePlanSourceDisplay(play)
@@ -877,7 +877,7 @@ function renderScriptGuidedEmptyState() {
   if (isPlayerScriptRole()) {
     return `
       <div class="empty-state">
-        <span class="empty-state__icon">📲</span>
+        <span class="empty-state__icon">${communicationIcon("device-mobile")}</span>
         <p class="empty-state__text">Choose a published practice script above to start your day.</p>
         <p class="empty-state__hint">Once it loads, use <strong>Swipe View</strong> to move play-to-play and see your rule.</p>
       </div>
@@ -885,7 +885,7 @@ function renderScriptGuidedEmptyState() {
   }
   return `
       <div class="empty-state">
-        <span class="empty-state__icon">📋</span>
+        <span class="empty-state__icon">${communicationIcon("clipboard-list")}</span>
         <p class="empty-state__text">Add plays from the left panel to start building this period</p>
         <p class="empty-state__hint">Click <strong>+ Add</strong> on any play, or check multiple and use <strong>Add Selected</strong></p>
       </div>
@@ -1023,7 +1023,7 @@ function updateJumpToPeriodOptions(renderSummary) {
   const periods = renderSummary?.periods || script.filter((play) => play.isSeparator);
   if (periods.length > 1) {
     jumpSel.innerHTML =
-      `<option value="">⬇ Jump</option>` +
+      `<option value="">Jump to period</option>` +
       periods
         .map(
           (period) =>

@@ -104,11 +104,12 @@ test("ready tutorial badges open the viewer from playbook cards", async ({ page 
     renderPlaybook();
   });
   const cards = page.locator(".pb-card");
-  await expect(cards.first().getByRole("button", { name: "Watch tutorial video" })).toBeVisible();
-  await expect(cards.first().getByRole("button", { name: "Watch tutorial video" })).toHaveText("📘");
-  await expect(page.locator("#playbookTable .pb-tutorial-badge").first()).toHaveText("📘");
+  const tutorial = cards.first().getByRole("button", { name: "Watch tutorial video" });
+  await expect(tutorial).toBeVisible();
+  await expect(tutorial.locator("use")).toHaveAttribute("href", /#books$/);
+  await expect(page.locator("#playbookTable .pb-tutorial-badge use").first()).toHaveAttribute("href", /#books$/);
   await expect(cards.nth(1).getByRole("button", { name: "Watch tutorial video" })).toHaveCount(0);
-  await cards.first().getByRole("button", { name: "Watch tutorial video" }).click();
+  await tutorial.click();
   await expect.poll(() => page.evaluate(() => window.tutorialIndex)).toBe("0");
 });
 
@@ -387,6 +388,56 @@ test("column changes survive restoration and reset removes the preference", asyn
     stored: storageManager.get(STORAGE_KEYS.COLUMN_VISIBILITY, null),
     visible: columnVisibility.formation,
   }))).toEqual({ stored: null, visible: true });
+});
+
+test("optional playbook columns support keyboard entry, sorting, and legacy preferences", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Requires the desktop Playbook table.");
+  await page.evaluate(() => {
+    plays = [
+      { id: "a", play: "Alpha", personnel: "21", keyPlayer1: "X", keyPlayerName1: "Kai", notes: "Read <Mike>" },
+      { id: "b", play: "Bravo", personnel: "11" },
+    ];
+    filteredPlays = plays.slice();
+    storageManager.set(STORAGE_KEYS.COLUMN_VISIBILITY, { formation: false });
+    restoreColumnVisibility();
+    renderPlaybook();
+  });
+
+  const trigger = page.getByRole("button", { name: "Columns", exact: true });
+  const menu = page.getByRole("group", { name: "Visible Playbook columns" });
+  const heading = (column) => page.locator(`#playbookTable thead th[data-arg="${column}"]`);
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(menu.getByRole("checkbox", { name: "Play", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(menu.getByRole("checkbox", { name: "Type", exact: true })).toBeFocused();
+  await expect(menu.getByRole("checkbox", { name: "Formation", exact: true })).not.toBeChecked();
+  for (const name of ["Personnel", "Key Players", "Notes"]) {
+    const checkbox = menu.getByRole("checkbox", { name, exact: true });
+    await expect(checkbox).not.toBeChecked();
+    await checkbox.check();
+  }
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+  await expect(menu).toBeHidden();
+
+  const rows = page.locator("#playbookTable tbody tr");
+  await expect(rows.first().locator(".col-keyPlayers")).toHaveText("X · Kai");
+  await expect(rows.first().locator(".col-notes")).toHaveText("Read <Mike>");
+  await expect(rows.last().locator(".col-keyPlayers")).toHaveText("-");
+  await heading("personnel").click();
+  await expect(heading("personnel")).toHaveAttribute("aria-sort", "ascending");
+  await expect(rows.first().locator(".col-personnel")).toHaveText("11");
+  await expect(page.locator("#pbSortPrimary")).toHaveValue("personnel");
+
+  await page.evaluate(() => restoreColumnVisibility());
+  await expect(heading("personnel")).toBeVisible();
+  await trigger.click();
+  await menu.getByRole("button", { name: "Reset Columns" }).click();
+  await expect(menu.getByRole("checkbox", { name: "Personnel", exact: true })).not.toBeChecked();
+  await expect(menu.getByRole("checkbox", { name: "Formation", exact: true })).toBeChecked();
+  await expect(heading("personnel")).toBeHidden();
+  await expect(heading("formation")).toBeVisible();
 });
 
 test("late like responses cannot overwrite a different play's workflow state", async ({ page }) => {

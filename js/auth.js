@@ -729,7 +729,7 @@
     [
       ["tab-playbook", "Playbook", "Playbook"],
       ["tab-signals", "Signals", "Signals"],
-      ["tab-dashboard", "📊 Dashboard", "Home"],
+      ["tab-dashboard", "Dashboard", "Home"],
       ["tab-script", "Practice Script Builder", "Practice"],
       ["tab-quiz", "Quiz", "Quiz"],
     ].forEach(([id, defaultLabel, playerLabel]) => {
@@ -738,7 +738,8 @@
       tab.dataset.defaultLabel = tab.dataset.defaultLabel || defaultLabel;
       tab.dataset.playerLabel = tab.dataset.playerLabel || playerLabel;
       const nextLabel = isStudyPortal ? tab.dataset.playerLabel : tab.dataset.defaultLabel;
-      if (tab.textContent.trim() !== nextLabel) tab.textContent = nextLabel;
+      const label = tab.querySelector("[data-tab-label]") || tab;
+      if (label.textContent.trim() !== nextLabel) label.textContent = nextLabel;
     });
   }
 

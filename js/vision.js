@@ -26,7 +26,7 @@ function setVisionMode(on) {
   document.documentElement.setAttribute("data-vision", next ? "on" : "");
   storageManager.set(STORAGE_KEYS.VISION_MODE, next ? "on" : "off");
   const icon = document.getElementById("visionModeIcon");
-  if (icon) icon.textContent = next ? "🎯" : "🧭";
+  if (icon) icon.innerHTML = communicationIcon(next ? "target" : "compass");
   const btn = document.getElementById("visionModeBtn");
   if (btn) {
     btn.classList.toggle("vision-active", next);
@@ -136,7 +136,7 @@ function getPlayPicture(play) {
     // Defer DOM updates until header exists
     document.addEventListener("DOMContentLoaded", () => {
       const icon = document.getElementById("visionModeIcon");
-      if (icon) icon.textContent = "🎯";
+      if (icon) icon.innerHTML = communicationIcon("target");
       const btn = document.getElementById("visionModeBtn");
       if (btn) {
         btn.classList.add("vision-active");
