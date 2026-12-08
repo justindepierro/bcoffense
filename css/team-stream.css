@@ -32,32 +32,37 @@
 
 .team-stream-board-inner {
   display: grid;
-  gap: var(--space-md);
-  width: min(100%, 728px);
+  gap: var(--space-sm);
+  width: min(100%, 856px);
   min-width: 0;
   margin-inline: auto;
 }
 
-.team-stream-board {
+#bulletinboard.team-stream-board {
   background: var(--color-surface-muted);
+  padding-block-start: var(--space-sm);
 }
 
 .team-stream-board .team-stream-header {
-  min-height: 60px;
-  padding: var(--space-sm) var(--space-md);
+  gap: 0 var(--space-sm);
+  padding: var(--space-xs) var(--space-sm);
   border: 1px solid var(--color-border-light);
-  border-block-start: 2px solid var(--color-accent);
-  border-radius: var(--radius-xl);
-  background: linear-gradient(100deg, var(--color-accent-light), var(--color-surface) 55%);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
 }
 
 #bulletinBoardTitle {
   color: var(--color-text);
-  font-size: max(1.25rem, var(--font-size-2xl));
+  font-size: max(1.25rem, var(--font-size-lg));
   font-weight: 750;
   letter-spacing: -.02em;
   line-height: 1.18;
-  margin: 0;
+  margin: 0 auto 0 0;
+  padding-block: var(--space-xs);
+}
+
+#teamStreamComposeBtn {
+  padding-inline: var(--space-sm);
 }
 
 .team-stream-board .team-stream-body {
@@ -76,16 +81,19 @@
 
 .team-stream-posts {
   display: grid;
-  gap: var(--space-lg);
+  gap: 10px;
   min-width: 0;
 }
 
 .team-stream-management {
   display: flex;
-  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 0 var(--space-xs);
-  margin-block: calc(-1 * var(--space-xs)) var(--space-xs);
+}
+
+.team-stream-management .btn {
+  padding-inline: var(--space-sm);
+  font-size: var(--font-size-sm);
 }
 
 .team-stream-private {
@@ -272,6 +280,16 @@
   padding: var(--team-stream-card-padding);
 }
 
+.team-stream-board .team-stream-card {
+  --team-stream-card-padding: 12px;
+  gap: var(--space-sm);
+  box-shadow: none;
+}
+
+.team-stream-board :is(.team-stream-card--feed, .team-stream-detail-card) {
+  border-inline-start: 3px solid color-mix(in srgb, var(--team-stream-kind-accent) 65%, var(--color-border-light));
+}
+
 .team-stream-card-content {
   display: grid;
   gap: inherit;
@@ -305,6 +323,10 @@
   gap: var(--space-sm);
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.team-stream-board .team-stream-card-head {
+  gap: 6px;
 }
 
 .team-stream-card-meta {
@@ -382,8 +404,19 @@
   line-height: 1.26;
 }
 
+.team-stream-board .team-stream-byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-sm);
+}
+
 .team-stream-card-head > .team-stream-avatar {
   color: color-mix(in srgb, var(--board-avatar-ink) 54%, var(--color-text));
+}
+
+.team-stream-board .team-stream-card-head > .team-stream-avatar {
+  --board-avatar-size: 2rem;
 }
 
 .team-stream-byline strong {
@@ -411,7 +444,7 @@
 }
 
 .team-stream-post-type {
-  padding: 3px 8px;
+  padding: 2px 6px;
   border: 1px solid color-mix(in srgb, var(--team-stream-kind-accent) 24%, transparent);
   border-radius: var(--radius-pill);
   background: var(--team-stream-kind-bg);
@@ -459,9 +492,9 @@
 
 .team-stream-event {
   display: grid;
-  gap: var(--space-sm);
+  gap: 6px;
   min-width: 0;
-  padding: var(--space-md);
+  padding: var(--space-sm);
   border: 1px solid var(--color-border-light);
   border-inline-start: 3px solid var(--team-stream-kind-accent);
   border-radius: var(--radius-md);
@@ -605,6 +638,10 @@
   overflow-wrap: anywhere;
 }
 
+.team-stream-board .team-stream-card-copy {
+  line-height: 1.45;
+}
+
 .team-stream-emoji {
   display: grid;
   justify-items: start;
@@ -708,30 +745,43 @@ button.team-stream-mention {
 
 .team-stream-plays {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-sm);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(10rem, calc((100% - 2 * var(--space-xs)) / 3))), 1fr));
+  gap: var(--space-xs);
   min-width: 0;
-}
-
-.team-stream-plays > :only-child {
-  grid-column: 1 / -1;
-  width: min(100%, 440px);
 }
 
 .team-stream-play {
   --board-play-bg: var(--color-surface-muted);
   --board-play-ink: var(--color-text-secondary);
+  --board-play-preview-width: 3rem;
+  --board-play-preview-height: 44px;
   display: grid;
-  align-content: start;
-  gap: 0;
-  min-width: 0;
+  grid-template-columns: var(--board-play-preview-width) minmax(0, 1fr) auto;
+  align-items: center;
+  min-inline-size: 0;
+  min-block-size: 44px;
   padding: 0;
-  overflow: hidden;
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-md);
   background: var(--color-surface-raised);
   text-align: start;
   color: var(--color-text);
+}
+
+.team-stream-board .team-stream-play:only-child {
+  --board-play-preview-width: 4.75rem;
+  --board-play-preview-height: 54px;
+  max-inline-size: 28rem;
+}
+
+button.team-stream-play::after {
+  inline-size: 6px;
+  block-size: 6px;
+  margin-inline-end: var(--space-sm);
+  border: solid var(--color-text-secondary);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  content: "";
 }
 
 button.team-stream-play:hover,
@@ -793,11 +843,12 @@ button.team-stream-play:focus-visible {
   position: relative;
   display: grid;
   place-items: center;
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  max-block-size: 132px;
+  align-self: stretch;
+  min-block-size: var(--board-play-preview-height);
   overflow: hidden;
-  border-bottom: 1px solid var(--color-border-light);
+  border-inline-end: 1px solid var(--color-border-light);
+  border-start-start-radius: calc(var(--radius-md) - 1px);
+  border-end-start-radius: calc(var(--radius-md) - 1px);
   background:
     radial-gradient(ellipse at center, color-mix(in srgb, var(--board-play-ink) 12%, transparent), transparent 78%),
     var(--board-play-bg);
@@ -806,8 +857,7 @@ button.team-stream-play:focus-visible {
 
 .team-stream-play-sketch {
   width: 100%;
-  height: 100%;
-  max-inline-size: 160px;
+  height: var(--board-play-preview-height);
 }
 
 .team-stream-play-field {
@@ -835,12 +885,12 @@ button.team-stream-play:focus-visible {
 .team-stream-play-name {
   display: grid;
   justify-items: start;
-  align-content: start;
-  gap: var(--space-xs);
+  gap: 2px;
   min-width: 0;
-  padding: var(--space-sm);
+  padding: var(--space-xs) 6px;
+  font-size: .875rem;
   font-weight: 650;
-  line-height: 1.35;
+  line-height: 1.25;
   overflow-wrap: anywhere;
 }
 
@@ -850,52 +900,11 @@ button.team-stream-play:focus-visible {
 }
 
 .team-stream-play-name .team-stream-play-type {
-  padding: 2px 6px;
+  padding: 1px 5px;
   border-radius: var(--radius-sm);
   background: var(--board-play-bg);
   color: var(--color-text);
   font-weight: 650;
-}
-
-.team-stream-board .team-stream-play:only-child:not(:has(img)) {
-  display: grid;
-  grid-template-columns: minmax(72px, 25%) minmax(0, 1fr);
-  align-items: center;
-  width: 100%;
-  background: var(--color-surface-raised);
-}
-
-.team-stream-board .team-stream-play:only-child:not(:has(img)) .team-stream-thumbnail {
-  height: 100%;
-  min-height: 64px;
-  max-height: none;
-  aspect-ratio: auto;
-  border: 0;
-  border-inline-end: 1px solid var(--color-border-light);
-}
-
-.team-stream-board button.team-stream-play:only-child {
-  position: relative;
-}
-
-.team-stream-board button.team-stream-play:only-child .team-stream-play-name {
-  padding-inline-end: 30px;
-}
-
-.team-stream-board button.team-stream-play:only-child::after {
-  position: absolute;
-  inset-inline-end: var(--space-md);
-  inset-block-end: 30px;
-  inline-size: 7px;
-  block-size: 7px;
-  border: solid var(--color-text-muted);
-  border-width: 1.5px 1.5px 0 0;
-  transform: rotate(45deg);
-  content: "";
-}
-
-.team-stream-board button.team-stream-play:only-child:not(:has(img))::after {
-  inset-block-end: calc(50% - 4px);
 }
 
 .team-stream-card--home .team-stream-plays {
@@ -903,23 +912,8 @@ button.team-stream-play:focus-visible {
 }
 
 .team-stream-card--home .team-stream-play {
-  display: flex;
-  align-items: center;
-  grid-column: auto;
-  width: 100%;
-}
-
-.team-stream-card--home .team-stream-thumbnail {
-  flex: 0 0 72px;
-  height: 54px;
-  border: 0;
-  border-inline-end: 1px solid var(--color-border-light);
-}
-
-@media (min-width: 700px) {
-  .team-stream-board .team-stream-plays {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+  --board-play-preview-width: 4.5rem;
+  --board-play-preview-height: 54px;
 }
 
 .team-stream-card-actions,
@@ -935,6 +929,10 @@ button.team-stream-play:focus-visible {
 .team-stream-engagement {
   display: grid;
   min-width: 0;
+}
+
+.team-stream-board .team-stream-engagement {
+  border-block-start: 1px solid var(--color-border-light);
 }
 
 .team-stream-engagement-summary,
@@ -989,6 +987,31 @@ button.team-stream-play:focus-visible {
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-md);
   background: var(--color-surface-muted);
+}
+
+.team-stream-board .team-stream-engagement-summary {
+  padding: 0;
+}
+
+.team-stream-board .team-stream-engagement-actions {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+@media (min-width: 680px) {
+  .team-stream-board .team-stream-engagement {
+    grid-template-columns: minmax(16rem, 40%) minmax(0, 1fr);
+    gap: var(--space-sm);
+  }
+
+  .team-stream-board .team-stream-engagement-summary {
+    justify-content: flex-end;
+  }
+
+  .team-stream-board .team-stream-conversation-count.btn {
+    margin-inline-start: 0;
+  }
 }
 
 .team-stream-engagement-actions .btn {
@@ -1073,15 +1096,17 @@ button.team-stream-play:focus-visible {
 }
 
 .team-stream-thread {
-  --thread-indent: 24px;
-  --thread-avatar: 28px;
+  --thread-indent: 20px;
+  --thread-avatar: 24px;
   --thread-action-height: 44px;
-  --thread-padding-inline: var(--space-lg);
-  --thread-rail: color-mix(in srgb, var(--color-primary) 30%, var(--color-border));
+  --thread-padding-inline: var(--space-md);
+  --thread-message-gap: var(--space-xs);
+  --thread-avatar-gap: 6px;
+  --thread-rail: color-mix(in srgb, var(--color-primary) 32%, var(--color-border));
   display: grid;
-  gap: var(--space-sm);
+  gap: var(--space-xs);
   min-width: 0;
-  padding: var(--space-sm) var(--thread-padding-inline) var(--space-md);
+  padding: var(--space-xs) var(--thread-padding-inline) var(--space-sm);
   border-block-start: 1px solid var(--color-border-light);
   border-end-start-radius: inherit;
   border-end-end-radius: inherit;
@@ -1111,7 +1136,8 @@ button.team-stream-play:focus-visible {
 .team-stream-thread-message .btn,
 .team-stream-thread .team-stream-thread-branch-toggle {
   min-height: var(--thread-action-height);
-  padding: var(--space-xs) var(--space-sm);
+  padding: 2px 6px;
+  gap: var(--space-xs);
   white-space: normal;
   text-align: start;
 }
@@ -1129,11 +1155,12 @@ button.team-stream-play:focus-visible {
 
 .team-stream-thread h3 {
   font-size: var(--font-size-md);
+  line-height: 1.25;
 }
 
 .team-stream-thread-messages {
   display: grid;
-  gap: var(--space-xs);
+  gap: var(--thread-message-gap);
   min-width: 0;
 }
 
@@ -1141,7 +1168,7 @@ button.team-stream-play:focus-visible {
   position: relative;
   display: grid;
   grid-template-columns: var(--thread-avatar) minmax(0, 1fr);
-  gap: var(--space-sm);
+  gap: var(--thread-avatar-gap);
   align-items: start;
   min-inline-size: 0;
   overflow-wrap: anywhere;
@@ -1155,37 +1182,44 @@ button.team-stream-play:focus-visible {
 
 .team-stream-thread-entry {
   display: grid;
+  align-items: start;
   justify-items: start;
   min-inline-size: 0;
   max-inline-size: 64ch;
 }
 
+.team-stream-thread-entry:has(> .team-stream-thread-actions > [data-action="startTeamStreamReply"]:only-child) {
+  grid-template-columns: minmax(0, max-content) auto;
+  justify-content: start;
+  column-gap: var(--space-xs);
+}
+
 .team-stream-thread-bubble {
   display: grid;
   justify-items: start;
-  gap: 2px;
+  gap: 1px;
   min-inline-size: 0;
   max-inline-size: 100%;
-  padding: 6px 10px;
-  border-radius: var(--radius-xl);
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
   border-start-start-radius: var(--radius-sm);
   background: var(--color-surface-muted);
 }
 
 .team-stream-thread-message + .team-stream-thread-message:not(.is-reply) {
-  margin-block-start: var(--space-xs);
+  margin-block-start: 2px;
 }
 
 .team-stream-thread-message.is-reply {
   margin-inline-start: var(--thread-indent);
 }
 
-.team-stream-thread-message.is-reply::before {
+.team-stream-thread-message.is-reply:not([data-team-stream-deep-reply])::before {
   position: absolute;
-  inset-block-start: calc(-1 * var(--space-xs));
+  inset-block-start: calc(-1 * var(--thread-message-gap));
   inset-inline-start: calc(var(--thread-avatar) / 2 - var(--thread-indent));
   inline-size: calc(var(--thread-indent) - var(--thread-avatar) / 2 - 2px);
-  block-size: calc(var(--thread-avatar) / 2 + var(--space-xs));
+  block-size: calc(var(--thread-avatar) / 2 + 2px + var(--thread-message-gap));
   border-inline-start: 1px solid var(--thread-rail);
   border-block-end: 1px solid var(--thread-rail);
   border-end-start-radius: var(--radius-sm);
@@ -1195,7 +1229,7 @@ button.team-stream-play:focus-visible {
 
 .team-stream-thread-message[data-team-stream-has-replies]:not(.is-nested)::after {
   position: absolute;
-  inset-block: calc(var(--thread-avatar) + var(--space-xs)) 0;
+  inset-block: calc(var(--thread-avatar) + 3px) 0;
   inset-inline-start: calc(var(--thread-avatar) / 2);
   border-inline-start: 1px solid var(--thread-rail);
   pointer-events: none;
@@ -1204,6 +1238,20 @@ button.team-stream-play:focus-visible {
 
 .team-stream-thread-message.is-nested {
   margin-inline-start: calc(2 * var(--thread-indent));
+}
+
+.team-stream-thread-message[data-team-stream-rails~="parent"] .team-stream-thread-entry::before,
+.team-stream-thread-message[data-team-stream-rails~="ancestor"] .team-stream-thread-entry::after {
+  position: absolute;
+  inset-block: calc(-1 * var(--thread-message-gap)) 0;
+  inset-inline-start: calc(var(--thread-avatar) / 2 - var(--thread-indent));
+  border-inline-start: 1px solid var(--thread-rail);
+  pointer-events: none;
+  content: "";
+}
+
+.team-stream-thread-message[data-team-stream-rails~="ancestor"] .team-stream-thread-entry::after {
+  inset-inline-start: calc(var(--thread-avatar) / 2 - 2 * var(--thread-indent));
 }
 
 .team-stream-thread-message[data-team-stream-question-state] .team-stream-thread-bubble {
@@ -1219,9 +1267,9 @@ button.team-stream-play:focus-visible {
 .team-stream-thread-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 var(--space-sm);
+  gap: 1px var(--thread-avatar-gap);
   align-items: baseline;
-  line-height: 1.35;
+  line-height: 1.25;
 }
 
 .team-stream-thread-meta time,
@@ -1266,7 +1314,7 @@ button.team-stream-play:focus-visible {
 }
 
 .team-stream-thread-copy {
-  line-height: 1.4;
+  line-height: 1.35;
   white-space: pre-wrap;
 }
 
@@ -1287,7 +1335,7 @@ button.team-stream-play:focus-visible {
   display: grid;
   gap: var(--space-xs);
   min-width: 0;
-  padding: var(--space-sm);
+  padding: 6px;
   border: 1px solid var(--color-border-light);
   border-inline-start-width: 2px;
   border-radius: var(--radius-lg);
@@ -1300,7 +1348,7 @@ button.team-stream-play:focus-visible {
 }
 
 .team-stream-thread-messages > .team-stream-thread-compose {
-  --thread-compose-indent: calc(var(--thread-avatar) + var(--space-sm));
+  --thread-compose-indent: calc(var(--thread-avatar) + var(--thread-avatar-gap));
   max-inline-size: 64ch;
   margin-block-end: var(--space-xs);
   margin-inline-start: var(--thread-compose-indent);
@@ -1368,6 +1416,9 @@ button.team-stream-play:focus-visible {
 }
 
 .team-stream-thread-compose textarea {
+  min-height: 44px;
+  padding: var(--space-xs) var(--space-sm);
+  line-height: 1.35;
   resize: vertical;
 }
 
@@ -1399,46 +1450,31 @@ button.team-stream-play:focus-visible {
 
 @media (min-width: 769px) and (pointer: fine) {
   .team-stream-thread {
-    --thread-action-height: 30px;
+    --thread-action-height: 28px;
   }
 }
 
 @media (max-width: 600px) {
-  .team-stream-board-inner,
-  .team-stream-posts {
-    gap: 12px;
-  }
-
   .team-stream-board .team-stream-header {
-    gap: var(--space-xs) var(--space-sm);
-    padding-inline: 10px;
+    column-gap: var(--space-xs);
   }
 
   #bulletinBoardTitle {
     font-size: 1.1875rem;
   }
 
-  .team-stream-card {
-    --team-stream-card-padding: 12px;
-    gap: 10px;
+  .team-stream-board .team-stream-management {
+    flex-basis: 100%;
+    border-block-start: 1px solid var(--color-border-light);
   }
 
-  .team-stream-card-head > .team-stream-avatar {
-    --board-avatar-size: 2.25rem;
-  }
-
-  .team-stream-board .team-stream-plays > .team-stream-play:not(:only-child) .team-stream-thumbnail {
-    aspect-ratio: 16 / 10;
-    max-block-size: 104px;
-  }
-
-  .team-stream-board .team-stream-plays:has(> :nth-child(3):last-child):not(:has(img)) {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+  .team-stream-board .team-stream-card {
+    --team-stream-card-padding: 10px;
   }
 
   .team-stream-thread {
     --thread-indent: 17px;
-    --thread-avatar: 24px;
+    --thread-avatar: 22px;
     --thread-padding-inline: 12px;
   }
 

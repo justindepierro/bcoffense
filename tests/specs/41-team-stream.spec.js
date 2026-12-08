@@ -243,7 +243,13 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   const counter = streamPost.getByRole("button", { name: /Trips Counter/ });
   await expect(counter.getByText("Run", { exact: true })).toBeVisible();
   await expect(counter.locator("img")).toHaveCount(0);
-  await expect(counter.locator('[data-team-stream-diagram="fallback"] svg')).toBeVisible();
+  const counterPreview = counter.locator('[data-team-stream-diagram="fallback"]');
+  await expect(counterPreview.locator("svg")).toBeVisible();
+  const tileBox = await counter.boundingBox();
+  const previewBox = await counterPreview.boundingBox();
+  const nameBox = await counter.locator(".team-stream-play-name").boundingBox();
+  expect(tileBox.height).toBeGreaterThanOrEqual(44);
+  expect(previewBox.x + previewBox.width).toBeLessThanOrEqual(nameBox.x);
   for (const kind of ["screen", "rpo"]) {
     await expect(streamPost.locator(`[data-team-stream-play-type="${kind}"] [data-team-stream-diagram="fallback"] svg`)).toBeVisible();
   }

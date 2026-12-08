@@ -15,14 +15,6 @@ function _teamStreamReactionsHtml(id, view) {
   const postId = escapeAttr(id);
   const pickerId = `teamStreamReactions-${escapeAttr(view)}-${postId}`;
   return `<div class="team-stream-engagement">
-    <div class="team-stream-engagement-summary" data-team-stream-engagement-summary hidden>
-      <span class="team-stream-reaction-summary" data-team-stream-reaction-summary role="img" hidden>
-        <span aria-hidden="true" data-team-stream-reaction-icons></span>
-        <span data-team-stream-likes></span>
-      </span>
-      <button type="button" class="btn btn-ghost team-stream-conversation-count" data-action="openTeamStreamThread"
-        data-arg="${postId}" data-team-stream-conversation-count aria-label="Open thread" hidden></button>
-    </div>
     <div class="team-stream-engagement-actions">
       <button type="button" class="btn btn-ghost team-stream-reaction-button" data-action="toggleTeamStreamReactionPicker" data-arg="${postId}"
         aria-label="Like, choose a reaction" aria-expanded="false" aria-controls="${pickerId}">
@@ -39,6 +31,14 @@ function _teamStreamReactionsHtml(id, view) {
       <button type="button" class="btn btn-ghost" data-action="openTeamStreamThread" data-arg="${postId}" data-compose="question" aria-label="Ask a question">
         <span aria-hidden="true">❔</span> <span>Ask</span>
       </button>
+    </div>
+    <div class="team-stream-engagement-summary" data-team-stream-engagement-summary hidden>
+      <span class="team-stream-reaction-summary" data-team-stream-reaction-summary role="img" hidden>
+        <span aria-hidden="true" data-team-stream-reaction-icons></span>
+        <span data-team-stream-likes></span>
+      </span>
+      <button type="button" class="btn btn-ghost team-stream-conversation-count" data-action="openTeamStreamThread"
+        data-arg="${postId}" data-team-stream-conversation-count aria-label="Open thread" hidden></button>
     </div>
   </div>`;
 }
@@ -431,7 +431,8 @@ function _teamStreamIsAnswerTo(reply, id) {
     (reply.kind === "answer" || reply.kind === "reply");
 }
 
-function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, parent, replies, fold) {
+function _teamStreamThreadMessageHtml(thread, entry, playOptions, replies) {
+  const { message, depth, parent, fold, railDepths } = entry;
   const { id, delivery, moderationStatus } = message;
   const author = message.authorName || "Team member";
   const question = message.kind === "question";
@@ -473,14 +474,19 @@ function _teamStreamThreadMessageHtml(thread, message, playOptions, depth, paren
     }
   }
   const branchClass = depth ? depth === 1 ? " is-reply" : " is-reply is-nested" : "";
-  const parentAttr = replies.length ? " data-team-stream-has-replies" : "";
-  return `<article tabindex="-1" class="team-stream-thread-message${branchClass}" data-team-stream-message="${escapeAttr(id)}"${parentAttr}${question ? ` data-team-stream-question-state="${questionState}"` : ""}>
+  const deepReplyAttr = depth > 2 ? " data-team-stream-deep-reply" : "";
+  const parentAttr = replies.length && (!fold || fold.expanded) ? " data-team-stream-has-replies" : "";
+  const rails = railDepths.map((railDepth) => railDepth === Math.min(depth, 2) - 1 ? "parent" : "ancestor");
+  const railAttr = rails.length ? ` data-team-stream-rails="${rails.join(" ")}"` : "";
+  return `<article tabindex="-1" class="team-stream-thread-message${branchClass}" data-team-stream-message="${escapeAttr(id)}"${parentAttr}${railAttr}${deepReplyAttr}${question ? ` data-team-stream-question-state="${questionState}"` : ""}>
     ${_teamStreamAvatarHtml(author)}
     <div class="team-stream-thread-entry">
       <div class="team-stream-thread-bubble">
-        <header class="team-stream-thread-meta"><strong>${escapeHtml(author)}</strong>${_teamStreamDateHtml(message.createdAt)}</header>
-        ${parent ? `<p class="team-stream-thread-parent"><span aria-hidden="true">↳</span> ${message.kind === "answer" ? "Answer" : "Reply"} to ${escapeHtml(parent.authorName || "team member")}</p>` : ""}
-        ${question ? `<p class="team-stream-question-state"><span aria-hidden="true">${questionState === "understood" ? "✅" : "❔"}</span> Question · ${questionLabel}</p>` : ""}
+        <header class="team-stream-thread-meta">
+          <strong>${escapeHtml(author)}</strong>${_teamStreamDateHtml(message.createdAt)}
+          ${parent ? `<span class="team-stream-thread-parent"><span aria-hidden="true">↳</span> ${message.kind === "answer" ? "Answer" : "Reply"} to ${escapeHtml(parent.authorName || "team member")}</span>` : ""}
+          ${question ? `<span class="team-stream-question-state"><span aria-hidden="true">${questionState === "understood" ? "✅" : "❔"}</span> Question · ${questionLabel}</span>` : ""}
+        </header>
         ${message.body ? `<p class="team-stream-thread-copy">${_teamStreamBodyHtml(message, Infinity)}</p>` : ""}
         ${play}
         ${tutorials}
@@ -521,14 +527,19 @@ function _teamStreamThreadRows(thread, list, playOptions, compose) {
     branches.get(message.parentId).push(message);
   }
   const visible = [];
-  function visit(entries, message, depth, parent) {
-    entries.push({ message, depth, parent });
-    for (const reply of branches.get(message.id) || []) visit(entries, reply, depth + 1, message);
+  function visit(entries, message, depth, parent, railDepths) {
+    entries.push({ message, depth, parent, railDepths });
+    const replies = branches.get(message.id) || [];
+    for (const [index, reply] of replies.entries()) {
+      // After two visual levels, the reply label keeps naming the parent.
+      const childRailDepths = depth < 2 && index < replies.length - 1 ? [...railDepths, depth] : railDepths;
+      visit(entries, reply, depth + 1, message, childRailDepths);
+    }
   }
   for (const root of ordered) {
     if (root.parentId) continue;
     const branch = [];
-    visit(branch, root, 0, null);
+    visit(branch, root, 0, null, []);
     // Keep questions and private review or sending receipts visible.
     const foldable = root.kind === "comment" && branch.length >= 4 &&
       branch.every(({ message }) => !message.delivery && message.moderationStatus === "approved");
@@ -545,10 +556,11 @@ function _teamStreamThreadRows(thread, list, playOptions, compose) {
   const old = new Map(Array.from(list.children).filter((element) => element !== compose)
     .map((element) => [element.dataset.teamStreamMessage, element]));
   let cursor = list.firstElementChild;
-  for (const { message, depth, parent, fold } of visible) {
+  for (const entry of visible) {
+    const { message } = entry;
     if (cursor === compose) cursor = compose.nextElementSibling;
     let row = old.get(message.id);
-    const html = _teamStreamThreadMessageHtml(thread, message, playOptions, depth, parent, branches.get(message.id) || [], fold);
+    const html = _teamStreamThreadMessageHtml(thread, entry, playOptions, branches.get(message.id) || []);
     if (!row || row._teamStreamMessageHtml !== html) {
       const active = row?.contains(document.activeElement) ? document.activeElement : null;
       const template = document.createElement("template");

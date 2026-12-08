@@ -1120,10 +1120,6 @@ function _teamStreamHomeShell(home) {
 function _teamStreamFeedShell(body) {
   if (body.querySelector("[data-team-stream-feed]")) return;
   body.innerHTML = `<section data-team-stream-feed aria-label="Team posts">
-    <div class="team-stream-management" data-team-stream-management hidden>
-      <button type="button" id="teamStreamScheduledBtn" class="btn btn-quiet" data-action="openScheduledTeamStreamPosts" hidden>Scheduled posts</button>
-      <button type="button" id="teamStreamWithdrawnBtn" class="btn btn-quiet" data-action="openWithdrawnTeamStreamPosts">Withdrawn posts</button>
-    </div>
     <div class="team-stream-feedback"><p class="team-stream-status" data-team-stream-status role="status"></p>
       <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button></div>
     <div class="team-stream-posts" data-team-stream-posts></div>
@@ -1273,6 +1269,7 @@ function _teamStreamRender(state) {
   }
   _teamStreamFeedShell(body);
   const compose = document.getElementById("teamStreamComposeBtn");
+  const management = document.querySelector("[data-team-stream-management]");
   if ((!canCompose || !state.canPublish) && state.managementView) _teamStreamDismissManagement(state);
   if (compose) {
     compose.closest(".team-stream-header").hidden = Boolean(state.managementView);
@@ -1280,7 +1277,7 @@ function _teamStreamRender(state) {
   }
   const feed = body.querySelector("[data-team-stream-feed]");
   const detail = body.querySelector("[data-team-stream-detail]");
-  feed.querySelector("[data-team-stream-management]").hidden = !canCompose || !state.canPublish;
+  management.hidden = !canCompose || !state.canPublish || Boolean(state.detailId || state.managementView);
   document.getElementById("teamStreamScheduledBtn").hidden = !state.canSchedule && getCurrentAuthUser()?.role !== "admin";
   _teamStreamClosePostMenu(state.detailId ? feed : detail);
   feed.hidden = Boolean(state.detailId || state.managementView);
@@ -1664,6 +1661,8 @@ window.addEventListener("bc-auth-context-changed", () => {
   document.getElementById("teamStreamBody")?.replaceChildren();
   const compose = document.getElementById("teamStreamComposeBtn");
   if (compose) compose.hidden = true;
+  const management = document.querySelector("[data-team-stream-management]");
+  if (management) management.hidden = true;
   if (typeof playPresentationState !== "undefined" && playPresentationState.source === "team-stream" &&
       document.getElementById("playPresentationOverlay")?.classList.contains("is-open")) {
     closePlayPresentation({ preserveDestination: true });
