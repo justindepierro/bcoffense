@@ -5133,6 +5133,26 @@ body.shell-tablet #playbook .pb-card-actions {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.pb-sanitize-key-players {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-xxs) var(--space-xs);
+  margin-top: var(--space-xs);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+.pb-sanitize-key-players:empty {
+  display: none;
+}
+.pb-sanitize-key-player {
+  max-width: 100%;
+  padding: var(--space-xxs) var(--space-xs);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
 .pb-sanitize-row-input {
   display: flex;
   align-items: center;

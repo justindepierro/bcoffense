@@ -180,6 +180,40 @@ test("changing a key player name in cleanup clears its old roster link", async (
   await expect(page.locator("#pe-keyPlayerName1 option:checked")).toHaveText("Taylor (not linked)");
 });
 
+test("key player cleanup shows the existing assignments for each play", async ({ page }) => {
+  await page.evaluate(async () => {
+    await closePlaybookSanitize();
+    saveTeamRoster([{ id: "roster-a", name: "Alex", primaryPosition: "RB" }]);
+    Object.assign(plays[0], { keyPlayer1: "RB", keyPlayerRosterId1: "roster-a", keyPlayer3: "TE" });
+    Object.assign(plays[1], { keyPlayerName3: "Avery <Jr.>" });
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Fixture save failed.");
+    await openPlaybookSanitize();
+  });
+
+  const field = page.locator("#playbookSanitizeField");
+  const firstSummary = page.locator("#pbSanitizeKeyPlayers-0");
+  const secondSummary = page.locator("#pbSanitizeKeyPlayers-1");
+  await field.selectOption("keyPlayer2");
+  await expect(firstSummary).toBeVisible();
+  await expect(firstSummary).toContainText("Already assigned");
+  await expect(firstSummary).toContainText("Player 1 · Alex · RB");
+  await expect(firstSummary).toContainText("Player 3 · TE");
+  await expect(secondSummary).toContainText("Player 3 · Avery <Jr.>");
+  await expect(secondSummary).not.toContainText("Alex");
+
+  await field.selectOption("keyPlayerName2");
+  const input = page.locator("#pbSanitizeInput-0");
+  await expect(input).toHaveAccessibleDescription(/Already assigned.*Alex.*TE/);
+  await page.getByLabel("Hide plays already filled in").uncheck();
+  await input.fill("Avery <Jr.>");
+  await input.press("Tab");
+  await expect(firstSummary).toContainText("Player 2 · Avery <Jr.>");
+  await expect.poll(() => page.evaluate(() => hasUnsavedPlaybookCleanup())).toBe(false);
+
+  await field.selectOption("notes");
+  await expect(firstSummary).toHaveCount(0);
+});
+
 test("bulk name cleanup unlinks changed names but keeps unchanged roster links", async ({ page }) => {
   await page.evaluate(async () => {
     await closePlaybookSanitize();

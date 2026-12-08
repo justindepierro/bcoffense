@@ -561,6 +561,25 @@ function _sanitizePlayContext(play) {
   return bits.join(" \u2022 ");
 }
 
+function _renderSanitizeKeyPlayers(play, roster) {
+  const slots = [1, 2, 3].map((slot) => {
+    const position = _sanitizeDisplayValue(play[`keyPlayer${slot}`]);
+    const rosterId = _sanitizeDisplayValue(play[`keyPlayerRosterId${slot}`]);
+    const rosterName = rosterId && roster.find((player) => player.id === rosterId)?.name;
+    const name = rosterName || _sanitizeDisplayValue(play[`keyPlayerName${slot}`]);
+    const assignment = [name, position].filter(Boolean).join(" · ");
+    return assignment
+      ? `<span class="pb-sanitize-key-player">Player ${slot} · ${escapeHtml(assignment)}</span>`
+      : "";
+  }).join("");
+  return slots ? `<strong>Already assigned</strong>${slots}` : "";
+}
+
+function _updateSanitizeKeyPlayers(play, masterIdx) {
+  const summary = document.getElementById(`pbSanitizeKeyPlayers-${masterIdx}`);
+  if (summary) summary.innerHTML = _renderSanitizeKeyPlayers(play, getTeamRoster());
+}
+
 function _sanitizeShowOverlay() {
   const overlay = document.getElementById("playbookSanitizeOverlay");
   if (!overlay) return;
@@ -800,6 +819,8 @@ function _renderSanitizeList() {
     <datalist id="${sharedDatalistId}">
       ${vocab.map((v) => `<option value="${escapeHtml(v)}"></option>`).join("")}
     </datalist>`;
+  const showKeyPlayers = /^keyPlayer(?:Name)?[1-3]$/.test(def.key);
+  const roster = showKeyPlayers ? getTeamRoster() : [];
 
   const inputHtmlFor = (play, masterIdx) => {
     const value = String(play[def.key] || "");
@@ -834,6 +855,7 @@ function _renderSanitizeList() {
     // All text-y fields (including select+canAddNew) share the same datalist.
     return `
       <input id="${inputId}" type="text" list="${sharedDatalistId}" class="pb-sanitize-input"
+        ${showKeyPlayers ? `aria-describedby="pbSanitizeKeyPlayers-${masterIdx}"` : ""}
         data-master-idx="${masterIdx}" value="${escapeHtml(value)}"
         placeholder="Type or pick — ${vocab.length} known" autocomplete="off" spellcheck="false" />`;
   };
@@ -847,6 +869,7 @@ function _renderSanitizeList() {
         <div class="pb-sanitize-row-info">
           <div class="pb-sanitize-row-name">${fullCallHtml}</div>
           ${context ? `<div class="pb-sanitize-row-summary">${escapeHtml(context)}</div>` : ""}
+          ${showKeyPlayers ? `<div class="pb-sanitize-key-players" id="pbSanitizeKeyPlayers-${idx}">${_renderSanitizeKeyPlayers(play, roster)}</div>` : ""}
         </div>
         <div class="pb-sanitize-row-input">
           ${inputHtmlFor(play, idx)}
@@ -1318,6 +1341,7 @@ function _commitSanitizeInput(el) {
   if (value === previous) return;
   if (!_sanitizeBeginPending()) return;
   setPlayFieldPreservingRosterIdentity(play, def.key, value);
+  _updateSanitizeKeyPlayers(play, masterIdx);
   _sanitizeInvalidateVocab();
 
   // Update row visual state
@@ -1427,6 +1451,7 @@ async function applySanitizeSuggestion(arg) {
   const input = document.getElementById(`pbSanitizeInput-${masterIdx}`);
   if (input) input.value = value;
   setPlayFieldPreservingRosterIdentity(plays[masterIdx], def.key, value);
+  _updateSanitizeKeyPlayers(plays[masterIdx], masterIdx);
   _sanitizeInvalidateVocab();
   const slot = document.getElementById(`pbSanitizeSuggest-${masterIdx}`);
   if (slot) { slot.hidden = true; slot.innerHTML = ""; }
