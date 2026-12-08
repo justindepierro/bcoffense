@@ -29,11 +29,12 @@ function calendarCursor(cursor) {
   return [date, time, id.toLowerCase()];
 }
 
-function compactEvent({ id, details, sequence, status, changed_at, audience_json }) {
+function compactEvent({ id, details, sequence, status, changed_at, audience_json, post_to_bulletin }) {
   const { kind, title, date, startTime, endDate, endTime, timeZone, location } = JSON.parse(details);
   const audience = formatTeamStreamAudience(audience_json);
   return { id, event: { kind, title, date, startTime, endDate, endTime, timeZone, location,
     ...(sequence > 0 ? { sequence, status, changedAt: changed_at } : {}) },
+    ...(post_to_bulletin === 0 ? { postToBulletin: false } : {}),
     ...(audience ? { audience } : {}) };
 }
 
@@ -58,7 +59,7 @@ export async function onRequestGet(context) {
     const db = env.DB;
     const scope = await readTeamStreamScope(db, session.teamId);
     const { results } = await db.prepare(`WITH events AS (
-      SELECT id, audience_json, json_extract(event_json, '$.details') AS details,
+      SELECT id, audience_json, post_to_bulletin, json_extract(event_json, '$.details') AS details,
         json_extract(event_json, '$.sequence') AS sequence,
         json_extract(event_json, '$.status') AS status,
         json_extract(event_json, '$.changedAt') AS changed_at,
@@ -69,7 +70,7 @@ export async function onRequestGet(context) {
       WHERE team_id = ? AND season_id IS ? AND event_json IS NOT NULL AND withdrawn_at IS NULL
         AND (? = 1 OR ${teamStreamPlayerAudienceSql("audience_json", "?")})
     )
-    SELECT id, details, sequence, status, changed_at, audience_json FROM events
+    SELECT id, details, sequence, status, changed_at, audience_json, post_to_bulletin FROM events
     WHERE start_date <= ? AND end_date >= ? AND (start_date, start_time, id) > (?, ?, ?)
     ORDER BY start_date, start_time, id
     LIMIT ?`).bind(session.teamId, scope.seasonId, Number(session.role !== "player"), session.d1UserId || null,

@@ -2,7 +2,10 @@
   display: none;
 }
 
-.team-stream-composer-overlay[data-editing-event] [data-stream-post-content] {
+.team-stream-composer-overlay[data-editing-event]:not([data-editing-event-notes]) [data-stream-post-content],
+.team-stream-composer-overlay[data-editing-event-notes] [data-stream-post-content]:not([data-stream-event-notes]),
+.team-stream-composer-overlay[data-calendar-only] [data-stream-bulletin-content],
+.team-stream-composer-overlay[data-calendar-entry] [data-stream-event-action="remove"] {
   display: none;
 }
 
@@ -316,6 +319,10 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
 .team-stream-composer-event .team-stream-event-alert {
   margin-block-end: var(--space-sm);
   font-size: var(--font-size-sm);
+}
+
+.team-stream-composer-body > .team-stream-composer-event {
+  margin-block-end: var(--space-md);
 }
 
 .team-stream-composer-event-fields {

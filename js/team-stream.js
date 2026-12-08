@@ -1130,12 +1130,32 @@ function _teamStreamRenderPin(state, card, id) {
 function _teamStreamHomeShell(home) {
   if (home.querySelector("[data-team-stream-home-posts]")) return;
   home.innerHTML = `<div class="team-stream-home-head">
-    <h3>Team posts</h3><div class="team-stream-home-actions">
-      <button type="button" class="btn btn-primary" data-action="openTeamStreamComposer" data-arg="home" hidden>New team post</button>
-      <button type="button" class="btn btn-secondary" data-action="openTeamStream">Open Bulletin Board</button>
-    </div>
+    <h3>Team posts</h3>
+    <button type="button" class="btn btn-secondary" data-action="openTeamStream">Open Bulletin Board</button>
   </div><div data-team-stream-home-posts></div><p class="team-stream-status" data-team-stream-home-status role="status"></p>`;
   _teamStreamImageFallback(home);
+}
+
+function _teamStreamRenderCreate(wrap, visible) {
+  if (!wrap) return;
+  if (visible && !wrap.firstElementChild) {
+    const template = document.getElementById("teamStreamCreateTemplate");
+    wrap.append(template.content.cloneNode(true));
+    const menu = wrap.querySelector(".tool-menu");
+    menu.id = `${wrap.id}Menu`;
+    wrap.querySelector(".team-stream-create-trigger").setAttribute("aria-controls", menu.id);
+  }
+  if (!visible && wrap.classList.contains("open")) closeAnchoredMenu(wrap, { returnFocus: false });
+  wrap.hidden = !visible;
+}
+
+function openTeamStreamCreateItem(item, button) {
+  const wrap = _getMenuWrapFromEventTarget(button);
+  const trigger = wrap?.querySelector(".team-stream-create-trigger");
+  if (!trigger || wrap.hidden || !canPublishTeamStream()) return false;
+  if (item === "event") return openTeamCalendarComposer(trigger);
+  if (item === "post") return openTeamStreamComposer(wrap.dataset.teamStreamCreate, trigger);
+  return false;
 }
 
 function _teamStreamFeedShell(body) {
@@ -1272,11 +1292,11 @@ function _teamStreamRender(state) {
   const pin = _teamStreamPost(state, state.pinnedPostId);
   const posts = pin ? [pin, ...chronological.filter((post) => post.id !== pin.id)] : chronological;
   const canCompose = typeof canPublishTeamStream === "function" && canPublishTeamStream() && (!state.checked || state.canPublish);
+  _teamStreamRenderCreate(document.getElementById("teamStreamDashboardCreate"), canCompose);
   const home = document.getElementById("teamStreamHome");
   if (home && !home.hidden) {
     renderTeamCalendar(state, home, canCompose);
     _teamStreamHomeShell(home);
-    home.querySelector('[data-action="openTeamStreamComposer"]').hidden = !canCompose;
     const preview = chronological.find((post) => post.pending) || posts[0];
     _teamStreamRenderCards(state, home.querySelector("[data-team-stream-home-posts]"), preview ? [preview] : [], "home");
     const status = home.querySelector("[data-team-stream-home-status]");
@@ -1294,12 +1314,12 @@ function _teamStreamRender(state) {
     return;
   }
   _teamStreamFeedShell(body);
-  const compose = document.getElementById("teamStreamComposeBtn");
+  const create = document.getElementById("teamStreamBulletinCreate");
   const management = document.querySelector("[data-team-stream-management]");
   if ((!canCompose || !state.canPublish) && state.managementView) _teamStreamDismissManagement(state);
-  if (compose) {
-    compose.closest(".team-stream-header").hidden = Boolean(state.managementView);
-    compose.hidden = !canCompose;
+  if (create) {
+    create.closest(".team-stream-header").hidden = Boolean(state.managementView);
+    _teamStreamRenderCreate(create, canCompose && !state.managementView);
   }
   const feed = body.querySelector("[data-team-stream-feed]");
   const detail = body.querySelector("[data-team-stream-detail]");
@@ -1550,7 +1570,8 @@ async function openTeamStreamPresentation(arg, trigger) {
   let target;
   try { target = JSON.parse(arg); } catch (_) { return false; }
   const { postId, play, practice, review } = target || {};
-  const post = _teamStreamPost(state, postId);
+  const calendarView = trigger instanceof Element && trigger.closest("#teamCalendarEventDetail") ? _teamCalendarDetail : null;
+  const post = calendarView ? _teamCalendarGetDetailPost(postId) : _teamStreamPost(state, postId);
   if (!post || post.pending) return false;
   if (navigator.onLine === false) {
     showToast("Reconnect to study these shared plays.", { type: "info" });
@@ -1570,26 +1591,30 @@ async function openTeamStreamPresentation(arg, trigger) {
   }
   try {
     const data = await _teamStreamRead(query, controller);
-    if (!_teamStreamIsCurrent(state) || state.presentation !== controller || state.seasonId !== seasonId) return false;
+    if (!_teamStreamIsCurrent(state) || state.presentation !== controller || state.seasonId !== seasonId ||
+        (calendarView && _teamCalendarDetail !== calendarView)) return false;
     const items = (Array.isArray(data.plays) ? data.plays : []).filter((entry) => entry && !entry.isSeparator)
       .map((entry, index) => ({ play: entry, number: index + 1 }));
     if (!items.length) throw new Error("Shared plays unavailable");
     const fromBoard = _teamStreamBoardVisible();
     const surface = document.getElementById(fromBoard ? "teamStreamBody" : "teamStreamHome");
     const scroller = _teamStreamScrollOwner(surface);
-    _teamStreamReturn = { state, seasonId, fromBoard, button, arg, scroll: scroller?.scrollTop || 0 };
-    const sourceLabel = (practice || review) && data.title ? data.title : "Bulletin Board";
+    const returnButton = calendarView?.trigger || button;
+    _teamStreamReturn = { state, seasonId, fromBoard, button: returnButton, arg, scroll: scroller?.scrollTop || 0 };
+    if (calendarView) closeTeamCalendarEvent({ returnFocus: false });
+    const sourceLabel = (practice || review) && data.title ? data.title : calendarView ? "Team calendar" : "Bulletin Board";
     const opened = openPlayPresentation(items, data.startIndex, "team-stream", {
-      sourceLabel, backLabel: fromBoard ? "Back to Bulletin Board" : "Back to Home", returnContext: { focus: button },
+      sourceLabel, backLabel: fromBoard ? "Back to Bulletin Board" : "Back to Home", returnContext: { focus: returnButton },
     });
     if (!opened) _teamStreamRestoreAfterPresentation();
     return opened;
   } catch (error) {
-    if (!_teamStreamIsCurrent(state) || state.presentation !== controller) return false;
+    if (!_teamStreamIsCurrent(state) || state.presentation !== controller || (calendarView && _teamCalendarDetail !== calendarView)) return false;
     showToast(error.status === 404 || error.status === 403
       ? "These shared plays are no longer available." : "Couldn’t open the shared plays. Try again.", { type: "warning" });
     if (error.status === 404 || error.status === 403) {
-      if (state.detailId && _teamStreamBoardVisible()) void _teamStreamLoadDetail(state, state.detailId);
+      if (calendarView) refreshTeamCalendarEventDetail(postId);
+      else if (state.detailId && _teamStreamBoardVisible()) void _teamStreamLoadDetail(state, state.detailId);
       else void _teamStreamLoad(state);
     }
     return false;
@@ -1703,8 +1728,9 @@ window.addEventListener("bc-auth-context-changed", () => {
     home.hidden = true;
   }
   document.getElementById("teamStreamBody")?.replaceChildren();
-  const compose = document.getElementById("teamStreamComposeBtn");
-  if (compose) compose.hidden = true;
+  for (const id of ["teamStreamDashboardCreate", "teamStreamBulletinCreate"]) {
+    _teamStreamRenderCreate(document.getElementById(id), false);
+  }
   const management = document.querySelector("[data-team-stream-management]");
   if (management) management.hidden = true;
   if (typeof playPresentationState !== "undefined" && playPresentationState.source === "team-stream" &&

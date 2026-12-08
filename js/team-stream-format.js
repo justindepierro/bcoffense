@@ -200,7 +200,7 @@ function _teamPostFormatWire(view, options) {
 function _teamPostFormatRender(view) {
   const root = view.els.format;
   const { draft } = view.record;
-  root.hidden = Boolean(view.share || view.edit?.eventOnly);
+  root.hidden = Boolean(view.share || (view.edit?.eventOnly && view.edit.postToBulletin !== false));
   if (root.hidden) return;
   const editable = _streamComposerCanEdit(view);
   const { start, end } = view.formatSelection || _teamPostFormatReadSelection(view);
@@ -230,7 +230,7 @@ function _teamPostFormatCloseMenu(view) {
 
 function teamStreamFormatAction(action) {
   const view = _streamComposer.view;
-  if (!_streamComposerCanEdit(view) || view.edit?.eventOnly) return;
+  if (!_streamComposerCanEdit(view) || (view.edit?.eventOnly && view.edit.postToBulletin !== false)) return;
   const { format, text } = view.els;
   let selection = view.formatSelection || _teamPostFormatReadSelection(view);
   let draft = view.record.draft;

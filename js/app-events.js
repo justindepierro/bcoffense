@@ -120,6 +120,7 @@ const _ELEMENT_FNS = new Set([
   "openDiscModerationQueue",
   "openTeamStream",
   "openTeamStreamComposer",
+  "openTeamStreamCreateItem",
   "openTeamStreamPostEditor",
   "openTeamStreamEventEditor",
   "openTeamStreamReminders",
@@ -455,8 +456,12 @@ document.addEventListener("click", (e) => {
     const triggerBtn = wrap.querySelector("[data-action='toggleParentOpen']");
     if (triggerBtn) triggerBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
     if (wrap.hasAttribute("data-anchored")) {
-      if (willOpen && typeof positionAnchoredMenu === "function") positionAnchoredMenu(wrap);
-      else if (!willOpen && typeof closeAnchoredMenu === "function") closeAnchoredMenu(wrap);
+      if (willOpen && typeof positionAnchoredMenu === "function") {
+        positionAnchoredMenu(wrap);
+        if (wrap.hasAttribute("data-menu-initial-focus")) {
+          wrap._anchoredMenu?.querySelector('[role="menuitem"]:not([disabled])')?.focus({ preventScroll: true });
+        }
+      } else if (!willOpen && typeof closeAnchoredMenu === "function") closeAnchoredMenu(wrap);
     }
     return;
   }

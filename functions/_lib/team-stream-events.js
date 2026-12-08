@@ -173,13 +173,13 @@ export async function teamStreamCalendarResponse(post, request, provider) {
   const { sequence, status, changedAt } = teamStreamEventLifecycle(post.event);
   const canceled = status === "canceled";
   const link = new URL("/", request.url);
-  link.searchParams.set("push", `bulletin:${post.id}`);
+  link.searchParams.set("push", post.post_to_bulletin === 0 ? "dashboard" : `bulletin:${post.id}`);
   const allDay = !details.startTime;
   const calendarDate = (time) => allDay ? calendarTimestamp(time).slice(0, 8) : calendarTimestamp(time);
   const headers = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
 
   if (provider === "google") {
-    if (canceled) throw new TeamStreamError("This Bulletin Board event has been canceled.", 410, "stream_event_canceled");
+    if (canceled) throw new TeamStreamError("This event has been canceled.", 410, "stream_event_canceled");
     const url = new URL("https://calendar.google.com/calendar/render");
     url.searchParams.set("action", "TEMPLATE");
     url.searchParams.set("text", details.title);
@@ -200,7 +200,7 @@ export async function teamStreamCalendarResponse(post, request, provider) {
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
-    "PRODID:-//BCOffense//Bulletin Board//EN",
+    post.post_to_bulletin === 0 ? "PRODID:-//BCOffense//Team Calendar//EN" : "PRODID:-//BCOffense//Bulletin Board//EN",
     "BEGIN:VEVENT",
     `UID:${uid}@bcoffense.com`,
     `DTSTAMP:${calendarTimestamp((changedAt ?? post.created_at) * 1000)}`,

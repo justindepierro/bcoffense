@@ -90,7 +90,7 @@ const SEARCH_SQL = `WITH
     SELECT p.team_id, p.id, p.author_name, p.body, p.created_at, p.event_json, p.poll_json, p.play_ids_json,
       p.play_review_json, p.mentions_json, p.tutorial_only, p.tutorials_json
     FROM team_stream_posts p
-    WHERE p.team_id = ?1 AND p.season_id IS ?2 AND p.withdrawn_at IS NULL
+    WHERE p.team_id = ?1 AND p.season_id IS ?2 AND p.withdrawn_at IS NULL AND p.post_to_bulletin = 1
       AND (?3 <> 'player' OR ${teamStreamPlayerAudienceSql("p.audience_json", "?4")})
       AND (?4 IS NULL OR EXISTS (
         SELECT 1 FROM users u WHERE u.id = ?4 AND u.role = ?3 AND u.team_id = ?1 AND u.status = 'active'

@@ -331,6 +331,43 @@ button.team-calendar-event {
   max-inline-size: 100%;
 }
 
+.team-calendar-visibility {
+  display: inline-block;
+  margin-inline-start: .4rem;
+  padding-inline: .4rem;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-xs);
+}
+
+.team-calendar-detail-body {
+  --team-stream-kind-accent: var(--color-primary);
+}
+
+.team-calendar-detail .custom-modal-header {
+  justify-content: space-between;
+}
+
+.team-calendar-detail [data-team-calendar-dismiss] {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.team-calendar-detail [data-team-calendar-detail-status]:empty {
+  display: none;
+}
+
+.team-calendar-detail .team-stream-card-copy {
+  margin-block-start: var(--space-sm);
+}
+
+.team-calendar-detail .team-stream-audience-label {
+  display: block;
+  margin-block-start: var(--space-xs);
+}
+
 .team-calendar-status {
   margin: 0;
 }

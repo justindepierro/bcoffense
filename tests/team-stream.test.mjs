@@ -428,6 +428,70 @@ test("Bulletin Board supports date-only events and rejects invalid wall times an
   assert.equal(rejected.body.code, "stream_invalid_reference");
 });
 
+test("Calendar-only events keep their audience, RSVP, exports and edits without entering Bulletin Board", async (t) => {
+  const { call, sqlite, first, groups } = await audienceFixture(t, [walk]);
+  const event = { ...futurePractice(), title: "Receiver footwork", practiceId: walk.id };
+  const releaseRevision = first.playerRelease.revision;
+  const draft = message({ body: "Bring cleats", postToBulletin: false, notifyTeam: true, event,
+    releaseRevision, audience: groups("receivers") });
+  const operator = { expectedActor: "coach-a", expectedTeamId: "team-a", seasonId: null };
+  const post = `?post=${draft.id}`;
+  const agenda = (actor) => call(actor, `?month=${event.date.slice(0, 7)}`, null,
+    { "X-BC-Expected-Actor": actor, "X-BC-Expected-Team": "team-a" }, "team-calendar");
+
+  const created = await call("coach-a", "", draft);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.post.postToBulletin, false);
+  assert.equal((await call("coach-a", "", draft)).body.post.id, draft.id);
+  assert.equal((await call("coach-a", "", { ...draft, postToBulletin: true })).status, 409);
+  assert.equal((await call("coach-a", "", { ...draft, id: crypto.randomUUID(), playIds: [buck.mediaId] })).status, 400);
+  assert.deepEqual((await agenda("player-a")).body.events.map(({ id, postToBulletin }) => ({ id, postToBulletin })),
+    [{ id: draft.id, postToBulletin: false }]);
+  assert.deepEqual((await agenda("player-a-other")).body.events, []);
+
+  assert.deepEqual((await call("coach-a", "")).body.posts, []);
+  assert.deepEqual((await call("coach-a", "?search=1&q=footwork")).body.results, []);
+  assert.equal((await call("coach-a", post)).status, 404);
+  assert.equal((await call("coach-a", `${post}&calendarDetail=1&thread=1`)).status, 404);
+  assert.equal((await reminderRequests(call, draft.id).read()).status, 404);
+  assert.equal((await call("coach-a", "", { ...operator, action: "withdraw", postId: draft.id, visibilityRevision: 0 })).status, 404);
+
+  assert.equal((await call("player-a", `${post}&calendarDetail=1`)).body.post.body, "Bring cleats");
+  assert.equal((await call("player-a-other", `${post}&calendarDetail=1`)).status, 404);
+  assert.equal((await call("player-b", `${post}&calendarDetail=1`)).status, 404);
+  assert.equal((await call("player-a", `${post}&presentation=1&practice=${walk.id}`)).status, 200);
+  assert.equal((await call("player-a-other", `${post}&presentation=1&practice=${walk.id}`)).status, 404);
+  assert.match((await call("player-a", `${post}&calendar=1`)).body, /\?push=dashboard/);
+  const rsvp = { postId: draft.id, status: "going", eventSequence: 0, expectedRevision: 0, operationId: crypto.randomUUID(),
+    expectedActor: "player-a", expectedTeamId: "team-a", seasonId: null };
+  assert.equal((await call("player-a", "", rsvp, {}, "team-event-rsvp")).status, 200);
+  assert.equal((await call("player-a", `${post}&calendarDetail=1`)).body.post.rsvp.status, "going");
+
+  assert.equal((await call("coach-a", `${post}&calendarDetail=1&edit=1`)).body.post.canEdit, true);
+  const update = { ...operator, action: "event-update", id: draft.id, editId: crypto.randomUUID(), expectedRevision: 0,
+    releaseRevision, event: { ...event, title: "Receiver footwork and release" },
+    eventNotes: { body: "Bring both pairs of cleats", bodyFormat: [{ start: 6, end: 10, bold: true }] } };
+  assert.equal((await call("coach-a", "", update)).body.post.event.sequence, 1);
+  assert.equal((await call("coach-a", "", update)).body.appliedRevision, 1);
+  assert.equal((await call("player-a", `${post}&calendarDetail=1`)).body.post.body, update.eventNotes.body);
+  assert.deepEqual((await call("player-a", `${post}&calendarDetail=1`)).body.post.bodyFormat, update.eventNotes.bodyFormat);
+  const notesOnly = { ...update, editId: crypto.randomUUID(), expectedRevision: 1, eventNotes: { body: "Bring water" } };
+  const savedNotes = await call("coach-a", "", notesOnly);
+  assert.equal(savedNotes.body.appliedRevision, 2);
+  assert.equal(savedNotes.body.post.event.sequence, 1);
+  assert.equal(savedNotes.body.post.body, "Bring water");
+  assert.equal(savedNotes.body.post.bodyFormat, undefined);
+  const cancel = { ...operator, action: "event-cancel", id: draft.id, editId: crypto.randomUUID(), expectedRevision: 2 };
+  assert.equal((await call("coach-a", "", cancel)).body.post.event.status, "canceled");
+  assert.equal((await agenda("player-a")).body.events[0].event.sequence, 2);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM team_stream_notification_events WHERE post_id = ?").get(draft.id).count, 0);
+
+  const announced = message({ postToBulletin: true, notifyTeam: true, event: { ...event, title: "Team warmup", practiceId: null } });
+  assert.equal((await call("coach-a", "", announced)).status, 201);
+  assert.deepEqual((await call("player-a", "")).body.posts.map(({ id }) => id), [announced.id]);
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM team_stream_notification_events WHERE post_id = ?").get(announced.id).count, 1);
+});
+
 test("Bulletin Board rescheduling and cancellation preserve the post and calendar identity across retries", async (t) => {
   const { call, sqlite, release, beforeEdit } = await fixture(t);
   const released = await release("team-a", "lifecycle", [buck, verts], [walk]);
@@ -1268,9 +1332,9 @@ const audienceRoster = [
   { id: "roster-qb", accountUsername: "pao@example.test", name: "Player Other", position: "QB" },
 ];
 
-async function audienceFixture(t) {
+async function audienceFixture(t, practices = []) {
   const f = await fixture(t);
-  const first = await f.release("team-a", "audience roster", [buck, verts], [], null, audienceRoster);
+  const first = await f.release("team-a", "audience roster", [buck, verts], practices, null, audienceRoster);
   const directory = await f.call("coach-a", "?tags=1&kind=group");
   assert.equal(directory.status, 200);
   return { ...f, first, groups: (...groupIds) => ({ kind: "groups", groupIds, revision: directory.body.revision }) };

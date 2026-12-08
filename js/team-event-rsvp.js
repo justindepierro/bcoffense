@@ -60,6 +60,14 @@ function _teamEventRsvpSequence(post) {
   return post?.event?.sequence ?? 0;
 }
 
+function _teamEventRsvpPost(stream, id) {
+  return _teamCalendarGetDetailPost(id) || _teamStreamPost(stream, id);
+}
+
+function _teamEventRsvpRefreshEvent(postId) {
+  if (!refreshTeamCalendarEventDetail(postId)) void refreshTeamStream();
+}
+
 function _teamEventRsvpPending(context, key, postId, sequence) {
   try {
     const saved = JSON.parse(localStorage.getItem(key) || "null");
@@ -109,7 +117,7 @@ function _teamEventRsvpRender(stream = _teamStream) {
   const context = _teamEventRsvpContext(stream);
   if (!context) return;
   if (context.roster) {
-    const post = _teamStreamPost(stream, context.roster.postId);
+    const post = _teamEventRsvpPost(stream, context.roster.postId);
     if (!post?.event || !_teamEventRsvpCanView(stream)) {
       _teamEventRsvpCloseRoster(context);
     } else if (_teamEventRsvpSequence(post) !== context.roster.sequence || post.event.status !== context.roster.eventStatus) {
@@ -122,7 +130,7 @@ function _teamEventRsvpRender(stream = _teamStream) {
   }
   if (context.role !== "player") return;
   for (const [id, response] of context.responses) {
-    const post = _teamStreamPost(stream, id);
+    const post = _teamEventRsvpPost(stream, id);
     if (post?.event?.status !== "canceled") continue;
     response.request?.abort();
     _teamEventRsvpForget(response);
@@ -130,7 +138,7 @@ function _teamEventRsvpRender(stream = _teamStream) {
   }
   for (const block of document.querySelectorAll("[data-team-event-rsvp]")) {
     if (!block.querySelector("[data-event-rsvp-status]")) continue;
-    const post = _teamStreamPost(stream, block.dataset.teamEventRsvp);
+    const post = _teamEventRsvpPost(stream, block.dataset.teamEventRsvp);
     if (!post?.rsvp || post.pending || post.event?.status === "canceled") continue;
     _teamEventRsvpPaint(block, _teamEventRsvpResponse(context, post));
   }
@@ -190,7 +198,7 @@ function _teamEventRsvpChoose(context, response, status) {
     } else {
       response.needsRefresh = true;
       response.message = "Review the updated event before responding.";
-      void refreshTeamStream();
+      _teamEventRsvpRefreshEvent(response.postId);
     }
     _teamEventRsvpRender(context.stream);
     return;
@@ -212,7 +220,7 @@ function _teamEventRsvpAcceptResponse(response, data) {
   if (data.eventSequence !== response.sequence || data.eventStatus === "canceled") {
     response.needsRefresh = true;
     response.message = data.eventStatus === "canceled" ? "This event was canceled." : "Review the updated event before responding.";
-    void refreshTeamStream();
+    _teamEventRsvpRefreshEvent(response.postId);
     return;
   }
   if (data.rsvp.revision >= response.confirmed.revision) response.confirmed = data.rsvp;
@@ -228,7 +236,7 @@ async function _teamEventRsvpSend(context, response) {
     response.needsRefresh = true;
     response.message = "Review the updated event before responding.";
     _teamEventRsvpRender(context.stream);
-    void refreshTeamStream();
+    _teamEventRsvpRefreshEvent(response.postId);
     return;
   }
   if (navigator.onLine === false) {
@@ -260,7 +268,7 @@ async function _teamEventRsvpSend(context, response) {
       response.needsRefresh = ["stream_event_changed", "stream_rsvp_conflict", "stream_event_canceled",
         "stream_season_changed", "stream_account_changed", "stream_post_unavailable"].includes(error.code);
       if (["stream_event_changed", "stream_event_canceled", "stream_season_changed", "stream_post_unavailable"].includes(error.code)) {
-        void refreshTeamStream();
+        _teamEventRsvpRefreshEvent(response.postId);
       }
     } else response.message = "Couldn’t confirm your RSVP. Retry to send the same response.";
   } finally {
@@ -393,7 +401,7 @@ async function _teamEventRsvpLoadRoster(context, roster) {
     const data = await _teamEventRsvpRequest(context, roster.postId, controller);
     if (!current()) return;
     if (data.eventSequence !== roster.sequence || (data.eventStatus === "canceled") !== (roster.eventStatus === "canceled")) {
-      void refreshTeamStream();
+      _teamEventRsvpRefreshEvent(roster.postId);
       throw new Error(data.eventStatus === "canceled" ? "This event was canceled." : "The event changed. Check the updated event before viewing RSVPs.");
     }
     if (!Array.isArray(data.players)) throw new Error("The RSVP roster is unavailable.");
@@ -416,7 +424,7 @@ function handleTeamEventRsvp(button) {
   if (!block?.getClientRects().length) return;
   const context = _teamEventRsvpContext(_teamStream);
   if (!context) return;
-  const post = _teamStreamPost(context.stream, block.dataset.teamEventRsvp);
+  const post = _teamEventRsvpPost(context.stream, block.dataset.teamEventRsvp);
   if (!post?.event || post.pending) return;
   if (button.hasAttribute("data-event-rsvp-roster")) {
     _teamEventRsvpOpenRoster(context, post, button);

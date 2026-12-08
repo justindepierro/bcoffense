@@ -2,6 +2,7 @@
 .team-stream-home[hidden],
 .team-stream-board [hidden],
 .team-stream-home [hidden],
+.team-stream-create[hidden],
 .team-stream-emoji-choices[hidden] {
   display: none;
 }
@@ -14,7 +15,6 @@
 }
 
 .team-stream-home-head,
-.team-stream-home-actions,
 .team-stream-header {
   display: flex;
   align-items: center;
@@ -61,8 +61,20 @@
   padding-block: var(--space-xs);
 }
 
-#teamStreamComposeBtn {
-  padding-inline: var(--space-sm);
+.team-stream-create-trigger.btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: var(--radius-round);
+  box-shadow: var(--shadow-md);
+  font-size: var(--font-size-xl);
+}
+
+.team-stream-create-menu button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 44px;
 }
 
 .team-stream-board .team-stream-body {

@@ -1062,7 +1062,7 @@
       "cancelScheduledTeamStreamPost", "openTeamStreamReminders", "cancelTeamStreamReminder", "retryTeamStreamReminders"].includes(action)) {
       return typeof canPublishTeamStream === "function" && canPublishTeamStream();
     }
-    if (["openTeamStreamComposer", "openTeamStreamPostEditor", "openTeamStreamEventEditor", "loadLatestTeamStreamPostEdit",
+    if (["openTeamStreamComposer", "openTeamStreamCreateItem", "openTeamStreamPostEditor", "openTeamStreamEventEditor", "loadLatestTeamStreamPostEdit",
       "publishTeamStreamPost", "retryTeamStreamPost", "retryTeamStreamComposerCatalog",
       "selectTeamStreamComposerMention", "addTeamStreamComposerPlay", "removeTeamStreamComposerPlay",
       "moveTeamStreamComposerPlay", "unlinkTeamStreamComposerMention", "reviewTeamStreamComposerTags", "sharePlayToBulletin", "shareCollectionToBulletin",

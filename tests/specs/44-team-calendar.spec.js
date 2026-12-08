@@ -13,7 +13,12 @@ const PUBLISHED = {
 
 test.use({ serviceWorkers: "block" });
 
-test("Team calendar shows published dates on Home and lets staff add an event on a selected day", async ({ page: coach, browser, baseURL }, testInfo) => {
+async function chooseCreate(surface, item) {
+  await surface.getByRole("button", { name: "Create", exact: true }).click();
+  await surface.page().getByRole("menu", { name: "Create", exact: true }).getByRole("menuitem", { name: item, exact: true }).click();
+}
+
+test("Team calendar shows published dates on Home and lets staff post an event on a selected day", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
   test.setTimeout(75_000);
   const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
@@ -43,7 +48,8 @@ test("Team calendar shows published dates on Home and lets staff add an event on
         const body = request.postDataJSON();
         writes.push({ role, body });
         await publish.promise;
-        saved = { id: body.id, authorName: identity.label, createdAt: 1796743201, body: body.body, plays: [], mentions: [], event: body.event };
+        saved = { id: body.id, authorName: identity.label, createdAt: 1796743201, body: body.body, plays: [], mentions: [],
+          postToBulletin: body.postToBulletin, event: body.event };
         return route.fulfill({ status: 201, json: { ok: true, post: saved } });
       }
       const query = new URL(request.url()).searchParams;
@@ -56,7 +62,8 @@ test("Team calendar shows published dates on Home and lets staff add an event on
       if (query.has("catalog")) {
         return route.fulfill({ json: { ok: true, seasonId: SEASON, releaseRevision: null, plays: [], practices: [] } });
       }
-      return route.fulfill({ json: { ok: true, seasonId: SEASON, canPublish: role === "coach", posts: [], nextCursor: null } });
+      return route.fulfill({ json: { ok: true, seasonId: SEASON, canPublish: role === "coach",
+        posts: saved?.postToBulletin ? [saved] : [], nextCursor: null } });
     });
     await login(page, { role });
     await dismissFirstUse(page);
@@ -79,25 +86,34 @@ test("Team calendar shows published dates on Home and lets staff add an event on
     await expect(selectedDay).toHaveAttribute("aria-pressed", "true");
     await expect(staff.getByText("No events on this day.")).toBeVisible();
     await staff.getByRole("button", { name: "Add event" }).click();
-    const composer = coach.getByRole("dialog", { name: "New team post" });
+    const composer = coach.getByRole("dialog", { name: "New event", exact: true });
     await expect(composer.getByLabel("Event date", { exact: true })).toHaveValue("2026-12-14");
     await composer.getByRole("combobox", { name: "Event type" }).selectOption("deadline");
     await composer.getByLabel("Date only").check();
     await composer.getByLabel("Event title").fill(title);
     try {
-      await composer.getByRole("button", { name: "Post to Bulletin Board" }).click();
+      const postToBulletin = composer.getByRole("checkbox", { name: "Post to Bulletin Board", exact: true });
+      await expect(postToBulletin).not.toBeChecked();
+      await postToBulletin.check();
+      await composer.getByRole("button", { name: "Save and post", exact: true }).click();
       await expect.poll(() => writes.length).toBe(1);
-      expect(writes[0]).toMatchObject({ role: "coach", body: { event: { title, kind: "deadline", date: "2026-12-14" } } });
+      expect(writes[0]).toMatchObject({ role: "coach", body: {
+        postToBulletin: true, event: { title, kind: "deadline", date: "2026-12-14" },
+      } });
       await expect(staff.getByText(title, { exact: true })).toBeVisible();
       await expect(staff.getByText("Posting…", { exact: true })).toBeVisible();
     } finally {
       publish.resolve();
     }
     await expect(staff.getByRole("button", { name: `Open ${title} on Bulletin Board` })).toBeVisible();
+    await expect(composer).toBeHidden();
+    await goToTab(coach, "bulletinboard");
+    await expect(coach.locator("#bulletinboard").getByRole("heading", { name: title, exact: true })).toBeVisible();
 
     await runAs(player, "player");
     const home = calendar(player);
     await expect(player.locator("#playerDashboardHome #teamCalendarHome")).toBeVisible();
+    await expect(player.locator("#dashboard").getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
     await expect(home.getByRole("button", { name: "Add event" })).toHaveCount(0);
     await expect(home.getByRole("button", { name: "Copy Saturday walkthrough" })).toHaveCount(0);
     await expect(home.getByRole("button", { name: `Open ${title} on Bulletin Board` })).toBeVisible();
@@ -126,6 +142,7 @@ test("Team calendar shows published dates on Home and lets staff add an event on
     await assertNoHorizontalOverflow(player);
     await source.click();
     const detail = player.locator("#bulletinboard").getByRole("region", { name: "Team post", exact: true });
+    await expect(player.locator("#bulletinboard").getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
     await expect(detail.getByRole("heading", { name: PUBLISHED.event.title })).toBeVisible();
     await expect(detail.getByText(PUBLISHED.body, { exact: true })).toBeVisible();
     expect(detailReads).toEqual([{ role: "player", postId: PUBLISHED.id }]);
@@ -133,6 +150,131 @@ test("Team calendar shows published dates on Home and lets staff add an event on
     publish.resolve();
     await playerContext.close();
   }
+});
+
+test("calendar-only events stay on Home and can be edited from their details", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
+  const identity = { username: "coach", role: "coach", label: "Fixture coach", teamId: "calendar-team", d1UserId: "calendar-coach" };
+  const title = "December team meeting";
+  const instructions = "Bring your offseason schedule.";
+  const revisedInstructions = "Bring your offseason schedule and a notebook.";
+  const initialDate = "2026-12-17";
+  const revisedDate = "2026-12-18";
+  const writes = [];
+  const detailReads = [];
+  const pageErrors = [];
+  let saved;
+
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.clock.setFixedTime(new Date("2026-12-08T15:00:00Z"));
+  await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
+  await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => {
+    const month = new URL(route.request().url()).searchParams.get("month");
+    const events = saved?.event.date.startsWith(month)
+      ? [{ id: saved.id, event: saved.event, postToBulletin: saved.postToBulletin }]
+      : [];
+    return route.fulfill({ json: { ok: true, month, seasonId: SEASON, events, nextCursor: null } });
+  });
+  await page.route(/\/api\/team-event-rsvp(?:\?|$)/, (route) => {
+    expect(new URL(route.request().url()).searchParams.get("post")).toBe(saved.id);
+    return route.fulfill({ json: { ok: true, postId: saved.id, seasonId: SEASON, eventSequence: 0, eventStatus: "scheduled",
+      players: [{ id: "calendar-player", label: "Riley Smith", status: null, needsConfirmation: false }] } });
+  });
+  await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+    const request = route.request();
+    const scope = { ok: true, seasonId: SEASON, canPublish: true };
+    if (request.method() === "POST") {
+      const body = request.postDataJSON();
+      writes.push(body);
+      if (body.action === "event-update") {
+        expect(body).toMatchObject({ id: saved.id, expectedRevision: saved.revision });
+        saved = { ...saved, revision: saved.revision + 1,
+          body: body.eventNotes?.body ?? saved.body, event: { ...body.event, status: "scheduled", sequence: 1 } };
+        return route.fulfill({ json: { ...scope, post: saved, appliedRevision: saved.revision } });
+      }
+      saved = { id: body.id, authorName: identity.label, createdAt: 1796743201, revision: 0, canEdit: true,
+        body: body.body, plays: [], mentions: [], postToBulletin: body.postToBulletin, event: body.event };
+      return route.fulfill({ status: 201, json: { ...scope, post: saved } });
+    }
+    const query = new URL(request.url()).searchParams;
+    if (query.has("post")) {
+      const lookup = { id: query.get("post"), calendar: query.get("calendarDetail"), edit: query.get("edit") };
+      detailReads.push(lookup);
+      return route.fulfill(lookup.id === saved?.id && (saved.postToBulletin || lookup.calendar === "1")
+        ? { json: { ...scope, post: saved, editTags: [] } }
+        : { status: 404, json: { ok: false } });
+    }
+    if (query.has("catalog")) return route.fulfill({ json: { ...scope, releaseRevision: null, plays: [], practices: [] } });
+    return route.fulfill({ json: { ...scope, posts: saved?.postToBulletin ? [saved] : [], nextCursor: null } });
+  });
+
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "dashboard");
+
+  const home = page.locator("#dashboard");
+  const calendar = home.getByRole("region", { name: "Team calendar", exact: true });
+  const board = page.locator("#bulletinboard");
+  const composer = page.getByRole("dialog", { name: "New event", exact: true });
+  await calendar.locator(`[data-team-calendar-day="${initialDate}"]`).click();
+  await chooseCreate(home, "Add calendar event");
+  await expect(composer.getByRole("checkbox", { name: "Post to Bulletin Board", exact: true })).not.toBeChecked();
+  await expect(composer.getByLabel("Notify team", { exact: false })).toBeHidden();
+  await composer.getByLabel("Event title").fill(title);
+  await composer.getByLabel("Event type", { exact: true }).selectOption("meeting");
+  await expect(composer.getByLabel("Event date", { exact: true })).toHaveValue(initialDate);
+  await composer.getByLabel("Date only", { exact: true }).check();
+  await composer.getByRole("textbox", { name: "Event instructions (optional)", exact: true }).fill(instructions);
+  await composer.getByRole("button", { name: "Save and add another", exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({ body: instructions, postToBulletin: false, notifyTeam: false, event: { title, date: initialDate } });
+  await expect(composer.getByLabel("Event title")).toHaveValue("");
+  await expect(composer.getByLabel("Event date", { exact: true })).toHaveValue(initialDate);
+  await expect(composer.getByRole("checkbox", { name: "Post to Bulletin Board", exact: true })).not.toBeChecked();
+  await composer.getByRole("button", { name: "Close team post composer", exact: true }).click();
+  await expect(calendar.getByText(title, { exact: true })).toBeVisible();
+
+  await goToTab(page, "bulletinboard");
+  await expect(board.getByText(title, { exact: true })).toHaveCount(0);
+  await chooseCreate(board, "Add calendar event");
+  await expect(composer.getByRole("checkbox", { name: "Post to Bulletin Board", exact: true })).not.toBeChecked();
+  await composer.getByRole("button", { name: "Close team post composer", exact: true }).click();
+  await chooseCreate(board, "New team post");
+  const postComposer = page.getByRole("dialog", { name: "New team post", exact: true });
+  await expect(postComposer.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+  await postComposer.getByRole("button", { name: "Close team post composer", exact: true }).click();
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await goToTab(page, "dashboard");
+  const row = calendar.getByRole("button", { name: `Open ${title} event details`, exact: true });
+  await expect(row).toContainText("Calendar only");
+  await row.click();
+  const details = page.getByRole("dialog", { name: "Event details", exact: true });
+  await expect(details.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await expect(details.getByText(instructions, { exact: true })).toBeVisible();
+  expect(detailReads).toContainEqual({ id: saved.id, calendar: "1", edit: null });
+  await details.getByRole("button", { name: "View RSVPs", exact: true }).click();
+  const roster = page.getByRole("dialog", { name: "Event RSVPs", exact: true });
+  await expect(roster.getByText("Riley Smith", { exact: true })).toBeVisible();
+  await roster.getByRole("button", { name: "Close event RSVPs", exact: true }).click();
+  await details.getByRole("button", { name: "Edit event", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Edit event", exact: true });
+  const date = editor.getByLabel("Event date", { exact: true });
+  const eventNotes = editor.getByRole("textbox", { name: "Event instructions (optional)", exact: true });
+  await expect(date).toHaveValue(initialDate);
+  await expect(eventNotes).toHaveValue(instructions);
+  await date.fill(revisedDate);
+  await eventNotes.fill(revisedInstructions);
+  await editor.getByRole("button", { name: "Save event", exact: true }).click();
+  await expect(editor).toBeHidden();
+  expect(detailReads).toContainEqual({ id: saved.id, calendar: "1", edit: "1" });
+  expect(writes[1]).toMatchObject({ action: "event-update", event: { date: revisedDate }, eventNotes: { body: revisedInstructions, bodyFormat: [] } });
+  await expect(details.getByText("Event updated", { exact: true })).toBeVisible();
+  await expect(details.getByText(revisedInstructions, { exact: true })).toBeVisible();
+  await details.getByRole("button", { name: "Close event details", exact: true }).click();
+  await expect(calendar.locator(`[data-team-calendar-day="${revisedDate}"]`)).toHaveAccessibleName(/1 event/);
+  await assertNoHorizontalOverflow(page);
+  expect(pageErrors).toEqual([]);
 });
 
 test("staff can copy a restricted overnight event to another month without replacing a Bulletin Board draft", async ({ page }) => {
@@ -151,7 +293,8 @@ test("staff can copy a restricted overnight event to another month without repla
   await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => {
     const month = new URL(route.request().url()).searchParams.get("month");
     const events = month === DECEMBER ? [source] : [saved].filter(Boolean);
-    return route.fulfill({ json: { ok: true, month, seasonId: SEASON, events: events.map(({ id, event }) => ({ id, event })), nextCursor: null } });
+    return route.fulfill({ json: { ok: true, month, seasonId: SEASON,
+      events: events.map(({ id, event, postToBulletin }) => ({ id, event, postToBulletin })), nextCursor: null } });
   });
   await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
     const request = route.request();
@@ -160,13 +303,14 @@ test("staff can copy a restricted overnight event to another month without repla
       writes.push(body);
       if (writes.length === 1) return route.fulfill({ status: 503, json: { ok: false } });
       saved = { id: body.id, authorName: source.authorName, createdAt: source.createdAt + 1, body: body.body,
-        plays: [], mentions: [], event: body.event, audience };
+        plays: [], mentions: [], event: body.event, audience, postToBulletin: body.postToBulletin };
       return route.fulfill({ status: 201, json: { ok: true, post: saved } });
     }
     const params = new URL(request.url()).searchParams;
     const scope = { ok: true, seasonId: SEASON, canPublish: true };
     if (params.has("post")) {
-      const post = [source, saved].find((item) => item?.id === params.get("post"));
+      const post = params.get("post") === source.id ? source
+        : params.get("calendarDetail") === "1" && params.get("post") === saved?.id ? saved : null;
       return route.fulfill(post ? { json: { ...scope, post } } : { status: 404, json: { ok: false } });
     }
     if (params.has("catalog")) return route.fulfill({ json: { ...scope, releaseRevision: "a".repeat(64), plays: [], practices: [
@@ -179,10 +323,11 @@ test("staff can copy a restricted overnight event to another month without repla
   await login(page, { role: "coach" });
   await dismissFirstUse(page);
   await goToTab(page, "bulletinboard");
-  await page.getByRole("button", { name: "New team post", exact: true }).click();
-  const composer = page.getByRole("dialog", { name: "New team post" });
-  await composer.getByRole("textbox", { name: "Message", exact: true }).fill("Unrelated saved draft");
-  await composer.getByRole("button", { name: "Close team post composer" }).click();
+  const board = page.locator("#bulletinboard");
+  await chooseCreate(board, "New team post");
+  const postComposer = page.getByRole("dialog", { name: "New team post", exact: true });
+  await postComposer.getByRole("textbox", { name: "Message", exact: true }).fill("Unrelated saved draft");
+  await postComposer.getByRole("button", { name: "Close team post composer" }).click();
   await goToTab(page, "dashboard");
   const calendar = page.getByRole("region", { name: "Team calendar", exact: true });
   await calendar.getByRole("button", { name: "Copy Saturday walkthrough", exact: true }).click();
@@ -192,6 +337,7 @@ test("staff can copy a restricted overnight event to another month without repla
   await calendar.getByRole("button", { name: "Next month" }).click();
   await calendar.locator('[data-team-calendar-day="2027-01-16"]').click();
   await calendar.getByRole("button", { name: "Paste event here" }).click();
+  const composer = page.getByRole("dialog", { name: "New event", exact: true });
   await expect(composer.getByLabel("Event date", { exact: true })).toHaveValue("2027-01-16");
   await expect(composer.getByLabel("End date", { exact: false })).toHaveValue("2027-01-17");
   await expect(composer.getByLabel("Event title")).toHaveValue(event.title);
@@ -199,7 +345,8 @@ test("staff can copy a restricted overnight event to another month without repla
   const type = composer.getByRole("combobox", { name: "Event type" });
   await expect(type.locator('option[value="weight_room"]')).toHaveText("Weight room");
   await expect(type.locator('option[value="team_event"]')).toHaveText("Team event");
-  const publish = composer.getByRole("button", { name: "Post to Bulletin Board" });
+  const publish = composer.getByRole("button", { name: "Save event", exact: true });
+  await expect(composer.getByRole("checkbox", { name: "Post to Bulletin Board", exact: true })).not.toBeChecked();
   await expect(composer.getByRole("combobox", { name: "Audience", exact: true })).toHaveValue("groups");
   await expect(composer.getByRole("checkbox", { name: "Receivers", exact: true })).toBeChecked();
   await expect(composer.getByText("Avery Jones", { exact: true })).toBeVisible();
@@ -212,19 +359,24 @@ test("staff can copy a restricted overnight event to another month without repla
   await expect(composer.getByLabel("Event date", { exact: true })).toHaveValue("2027-01-16");
   await publish.click();
   await expect.poll(() => writes.length).toBe(1);
-  expect(writes[0]).toMatchObject({ body: source.body, notifyTeam: false,
+  expect(writes[0]).toMatchObject({ body: source.body, notifyTeam: false, postToBulletin: false,
     audience: { kind: "groups", groupIds: ["receivers"], revision },
     event: { ...event, date: "2027-01-16", endDate: "2027-01-17" } });
   expect(writes[0].id).not.toBe(source.id);
   for (const key of ["poll", "rsvp", "playReview", "requiresAcknowledgment"]) expect(writes[0]).not.toHaveProperty(key);
-  await expect(composer.getByRole("button", { name: "Retry post" })).toBeEnabled();
+  const retry = composer.getByRole("button", { name: "Retry save", exact: true });
+  await expect(retry).toBeEnabled();
   await page.reload();
-  await goToTab(page, "bulletinboard");
-  await page.getByRole("button", { name: "Retry post", exact: true }).click();
+  await goToTab(page, "dashboard");
+  await calendar.getByRole("button", { name: "Resume copied event" }).click();
+  await retry.click();
   await expect.poll(() => writes.length).toBe(2);
   expect(writes[1]).toEqual(writes[0]);
-  await page.getByRole("button", { name: "New team post", exact: true }).click();
-  await expect(composer.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Unrelated saved draft");
+  await expect(composer).toBeHidden();
+  await goToTab(page, "bulletinboard");
+  await expect(board.getByRole("button", { name: "Retry post", exact: true })).toHaveCount(0);
+  await chooseCreate(board, "New team post");
+  await expect(postComposer.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Unrelated saved draft");
 });
 
 test("lets players RSVP instantly and gives staff a private roster for the current event date", async ({ page: staff, browser, baseURL }, testInfo) => {

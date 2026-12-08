@@ -31,6 +31,12 @@ async function choosePostOption(page, post, name) {
     .getByRole("menuitem", { name, exact: true }).click();
 }
 
+async function openBoardComposer(board) {
+  await board.getByRole("button", { name: "Create", exact: true }).click();
+  await board.page().getByRole("menu", { name: "Create", exact: true })
+    .getByRole("menuitem", { name: "New team post", exact: true }).click();
+}
+
 test("publishes on Bulletin Board and returns from study to the active post", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   test.setTimeout(70_000);
@@ -115,7 +121,7 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   await expect(activeTab).toHaveAttribute("data-active-tab", "bulletinboard");
   await expect(board.getByRole("heading", { name: "Bulletin Board" })).toBeVisible();
   await expect(noBoardDialog).toHaveCount(0);
-  await board.getByRole("button", { name: "New team post" }).click();
+  await openBoardComposer(board);
   const composer = page.getByRole("dialog", { name: "New team post" });
   const message = composer.getByRole("textbox", { name: "Message" });
   const publish = composer.locator("#teamStreamComposerPublish");
@@ -225,7 +231,7 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   await expect(activeTab).toHaveAttribute("data-active-tab", "bulletinboard");
   await expect(board).toBeVisible();
   await expect(tab).toHaveAttribute(isPhone ? "aria-current" : "aria-selected", isPhone ? "page" : "true");
-  await expect(board.getByRole("button", { name: "New team post" })).toHaveCount(0);
+  await expect(board.getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
   await expect(noBoardDialog).toHaveCount(0);
   await expect(streamPost).toContainText("Review these five before");
   const releasedDiagram = streamPost.locator("img").first();
@@ -1046,7 +1052,7 @@ test("schedules posts privately, updates the time, and cancels without publishin
   const composer = coach.getByRole("dialog", { name: "New team post" });
   const scheduleFields = composer.locator("#teamStreamComposerScheduleFields");
   async function schedule(copy, notify) {
-    await board(coach).getByRole("button", { name: "New team post" }).click();
+    await openBoardComposer(board(coach));
     await composer.getByRole("textbox", { name: "Message" }).fill(copy);
     await composer.locator("#teamStreamComposerNotifyTeam").setChecked(notify);
     const scheduleToggle = composer.getByRole("button", { name: "Schedule", exact: true });
@@ -1211,7 +1217,7 @@ test("keeps the selected Bulletin Board audience through draft recovery and edit
   await dismissFirstUse(page);
   await goToTab(page, "bulletinboard");
   const board = page.locator("#bulletinboard");
-  const openComposer = () => board.getByRole("button", { name: "New team post", exact: true }).click();
+  const openComposer = () => openBoardComposer(board);
   const composer = page.getByRole("dialog", { name: "New team post" });
   const audience = composer.getByRole("combobox", { name: "Audience", exact: true });
   const text = composer.getByRole("textbox", { name: "Message", exact: true });
@@ -1325,7 +1331,7 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
     await expect(post.locator("[data-team-stream-likes]")).toHaveText("1");
 
     const regularDraft = "A separate post for next week.";
-    await button(board(coach), "New team post").click();
+    await openBoardComposer(board(coach));
     const composer = coach.getByRole("dialog", { name: "New team post", exact: true });
     await composer.getByRole("textbox", { name: "Message" }).fill(regularDraft);
     await button(composer, "Close team post composer").click();
@@ -1397,7 +1403,7 @@ test("edits a Bulletin Board post in place with conflict recovery and one correc
       await expect(message).toBeVisible();
       await expect(card(feed(coach))).toHaveCount(1);
 
-      await button(board(coach), "New team post").click();
+      await openBoardComposer(board(coach));
       await expect(composer.getByRole("textbox", { name: "Message" })).toHaveValue(regularDraft);
       await button(composer, "Close team post composer").click();
     } finally {
@@ -1580,13 +1586,13 @@ test("confirms important posts and gives staff a private mobile follow-up list",
     await login(coach, { role: "coach" });
     await dismissFirstUse(coach);
     await goToTab(coach, "bulletinboard");
-    await button(board(coach), "New team post").click();
+    await openBoardComposer(board(coach));
     const create = coach.getByRole("dialog", { name: "New team post", exact: true });
     await expect(toggle(create)).not.toBeChecked();
     await create.getByRole("textbox", { name: "Message" }).fill(firstCopy);
     await toggle(create).check();
     await button(create, "Close team post composer").click();
-    await button(board(coach), "New team post").click();
+    await openBoardComposer(board(coach));
     await expect(toggle(create)).toBeChecked();
     await expect(create.getByRole("checkbox", { name: "Notify team", exact: true })).not.toBeChecked();
     await button(create, "Post to Bulletin Board").click();
@@ -1756,7 +1762,7 @@ test("assigns a practice play review from Bulletin Board and shows private check
     await login(coach, { role: "coach" });
     await dismissFirstUse(coach);
     await goToTab(coach, "bulletinboard");
-    await button(board(coach), "New team post").click();
+    await openBoardComposer(board(coach));
     const composer = coach.getByRole("dialog", { name: "New team post", exact: true });
     await composer.getByRole("checkbox", { name: "Assign play review", exact: true }).check();
     await composer.getByLabel("Review due date", { exact: true }).fill("2026-12-19");
@@ -1911,7 +1917,7 @@ test("publishes team polls, changes a vote, and reveals aggregate results after 
     await login(coach, { role: "coach" });
     await dismissFirstUse(coach);
     await goToTab(coach, "bulletinboard");
-    await button(board(coach), "New team post").click();
+    await openBoardComposer(board(coach));
     const composer = coach.getByRole("dialog", { name: "New team post", exact: true });
     await composer.getByRole("checkbox", { name: "Add a poll", exact: true }).check();
     await composer.getByRole("textbox", { name: "Poll question", exact: true }).fill(question);
@@ -2034,7 +2040,7 @@ test("publishes a practice event and opens its calendar and presentation from th
     await login(coach, { role: "coach" });
     await dismissFirstUse(coach);
     await goToTab(coach, "bulletinboard");
-    await button(board(coach), "New team post").click();
+    await openBoardComposer(board(coach));
     const composer = coach.getByRole("dialog", { name: "New team post", exact: true });
     await composer.getByRole("textbox", { name: "Message" }).fill(note);
     await button(composer, "Add event").click();
@@ -2066,7 +2072,7 @@ test("publishes a practice event and opens its calendar and presentation from th
     await login(player, { role: "player" });
     await dismissFirstUse(player);
     await goToTab(player, "bulletinboard");
-    await expect(button(board(player), "New team post")).toHaveCount(0);
+    await expect(button(board(player), "Create")).toHaveCount(0);
     const card = feed(player).locator(`[data-team-stream-post="${post.id}"]`);
     await expect(card).toHaveAttribute("data-team-stream-card-kind", "event");
     await expect(card.locator(".team-stream-post-type")).toHaveText("Calendar event");
@@ -2184,7 +2190,7 @@ test("attaches a ready tutorial to a post and reply and plays both inline", asyn
   await dismissFirstUse(page);
   await goToTab(page, "bulletinboard");
   const board = page.locator("#bulletinboard");
-  await board.getByRole("button", { name: "New team post", exact: true }).click();
+  await openBoardComposer(board);
   const composer = page.getByRole("dialog", { name: "New team post", exact: true });
   await composer.getByRole("textbox", { name: "Message" }).fill("Watch this before practice.");
   await attach(composer);
@@ -2357,7 +2363,7 @@ test("separates posts, offers reactions, and keeps the conversation in its post 
   await expect(plain.locator(".team-stream-post-type")).toHaveText("Post");
   await expect(card(feed, fixture.postId()).locator(".team-stream-avatar")).toHaveText("FC");
 
-  await board.getByRole("button", { name: "New team post", exact: true }).click();
+  await openBoardComposer(board);
   const composer = page.getByRole("dialog", { name: "New team post" });
   const draft = composer.getByRole("textbox", { name: "Message" });
   await draft.fill("Review the edge before practice.");
@@ -2367,7 +2373,7 @@ test("separates posts, offers reactions, and keeps the conversation in its post 
   await expect(draft).toBeFocused();
   await expect(draft).toHaveValue("🏈 the edge before practice.");
   await composer.getByRole("button", { name: "Close team post composer" }).click();
-  await board.getByRole("button", { name: "New team post", exact: true }).click();
+  await openBoardComposer(board);
   await expect(draft).toHaveValue("🏈 the edge before practice.");
   await composer.getByRole("button", { name: "Close team post composer" }).click();
 
@@ -2553,7 +2559,7 @@ test("shares Bulletin Board feedback across player and coach accounts and opens 
     await login(coach, { role: "coach" });
     await dismissFirstUse(coach);
     await goToTab(coach, "bulletinboard");
-    await coachBoard.getByRole("button", { name: "New team post" }).click();
+    await openBoardComposer(coachBoard);
     const composer = coach.getByRole("dialog", { name: "New team post" });
     await composer.getByRole("textbox", { name: "Message" }).fill(POST_COPY);
     for (const play of RELEASED_CARDS) {
@@ -2860,7 +2866,7 @@ test("tags roster players and groups in posts and replies with exact notificatio
     await login(coach, { role: "coach" });
     await dismissFirstUse(coach);
     await goToTab(coach, "bulletinboard");
-    await button(board(coach), "New team post").click();
+    await openBoardComposer(board(coach));
     const composer = coach.getByRole("dialog", { name: "New team post" });
     const body = composer.getByRole("textbox", { name: "Message" });
     const postPicker = composer.locator("#teamStreamComposerMentions");
@@ -2885,7 +2891,7 @@ test("tags roster players and groups in posts and replies with exact notificatio
     await expect(composer).toBeHidden();
     await expect(feed.locator(`[data-team-stream-post="${writes[0].id}"]`)).toHaveCount(0);
 
-    await button(board(coach), "New team post").click();
+    await openBoardComposer(board(coach));
     await expect(body).toHaveValue(initialBody);
     await button(composer, "Review roster tags").click();
     await expect(composer.getByText(/Avery Jones/)).toBeVisible();
@@ -2973,7 +2979,7 @@ test("tags roster players and groups in posts and replies with exact notificatio
     await assertNoHorizontalOverflow(coach);
 
     await button(thread(coach), "Close thread").click();
-    await button(board(coach), "New team post").click();
+    await openBoardComposer(board(coach));
     await body.fill("Coach draft for #rece");
     await button(postPicker, /Receivers/i).click();
     const privateDraft = await body.inputValue();
@@ -2984,7 +2990,7 @@ test("tags roster players and groups in posts and replies with exact notificatio
     await dismissFirstUse(coach);
     await goToTab(coach, "bulletinboard");
     await expect(board(coach).getByText(privateDraft, { exact: false })).toHaveCount(0);
-    await expect(button(board(coach), "New team post")).toHaveCount(0);
+    await expect(button(board(coach), "Create")).toHaveCount(0);
     await expect(feed).not.toContainText("Avery Jones");
     expect(tagRequests.every((request) => request.role === "coach")).toBe(true);
   } finally {
@@ -3107,9 +3113,8 @@ test("reviews released collection and practice shares before adding them to an e
   const preview = composer.locator("#teamStreamComposerShare");
   const selected = composer.locator("#teamStreamComposerSelected li");
   const draftText = "Bring your notes to walkthrough.";
-  const openComposer = page.locator("#bulletinboard").getByRole("button", { name: "New team post" });
   await goToTab(page, "bulletinboard");
-  await openComposer.click();
+  await openBoardComposer(page.locator("#bulletinboard"));
   await message.fill(draftText);
   await composer.getByRole("button", { name: "Close team post composer" }).click();
 

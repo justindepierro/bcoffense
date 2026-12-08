@@ -216,10 +216,18 @@ export async function onRequestGet(context) {
     if (id !== null) {
       if (!TEAM_STREAM_POST_ID.test(id)) return streamPostUnavailable();
       const postId = id.toLowerCase();
-      const post = await readTeamStreamPost(db, teamId, seasonId, postId, session);
+      const calendarDetail = params.get("calendarDetail") === "1";
+      const calendarDownload = params.get("calendar") === "1";
+      const practicePresentation = params.get("presentation") === "1" && params.has("practice");
+      const post = await readTeamStreamPost(db, teamId, seasonId, postId, session,
+        { includeCalendar: calendarDetail || calendarDownload || practicePresentation });
       if (!post) return streamPostUnavailable();
+      if ((calendarDetail && !post.event) ||
+          (post.post_to_bulletin === 0 && (params.has("tutorial") || params.has("thread") || params.has("message")))) {
+        return streamPostUnavailable();
+      }
       if (params.has("tutorial")) return await streamTutorialPlayback(context, teamId, scope, post, readCatalog, params);
-      if (params.get("calendar") === "1") {
+      if (calendarDownload) {
         if (!post.event) return streamPostUnavailable();
         const calendar = await teamStreamCalendarResponse(post, context.request, params.get("provider"));
         await assertTeamStreamScope(db, teamId, scope, false);
@@ -231,6 +239,10 @@ export async function onRequestGet(context) {
         }
         const [card] = await loadCards(context, session, scope, [post], readCatalog);
         return authJson({ ok: true, seasonId, releaseRevision, post: card, editTags: JSON.parse(post.tags_json || "[]") });
+      }
+      if (calendarDetail && !practicePresentation) {
+        const [card] = await loadCards(context, session, scope, [post], readCatalog);
+        return authJson({ ok: true, seasonId, post: card, canPublish });
       }
       if (params.get("presentation") !== "1") {
         const exactId = params.get("message");
@@ -378,7 +390,9 @@ export async function onRequestPost(context) {
     const { post, catalog, appliedRevision } = await (publish
       ? publishTeamStreamPost(context.env, session, teamId, scope, input)
       : revise(context.env, session, scope, input));
-    if (eventEdit || input.notifyTeam || (publish && input.tags.length)) await scheduleStreamAlerts(context, teamId, post.id);
+    if (post.post_to_bulletin !== 0 && (eventEdit || input.notifyTeam || (publish && input.tags.length))) {
+      await scheduleStreamAlerts(context, teamId, post.id);
+    }
     const [card] = await loadCards(context, session, scope, [post], streamCatalogReader(context, teamId, scope, catalog), catalog);
     return publish ? authJson({ ok: true, post: card }, { status: 201 }) : authJson({ ok: true, post: card, appliedRevision });
   } catch (error) {
