@@ -49,9 +49,10 @@ function _gpComputeCallSheetTargets(play, sourceBoxId) {
 /**
  * Push a single play entry into a call sheet category, deduped, and
  * routed to left/right by preferredHash (alternating when unspecified).
+ * An unlinked sheet can keep the number supplied by a wristband handoff.
  * Returns true if pushed, false if it was a duplicate.
  */
-function _gpPushPlayIntoCategory(play, categoryId) {
+function _gpPushPlayIntoCategory(play, categoryId, fallbackWristbandNumber = null) {
   const externalPlay = _gpExternalPlayCopy(play);
   if (!callSheet[categoryId]) callSheet[categoryId] = { left: [], right: [] };
   const bucket = callSheet[categoryId];
@@ -59,10 +60,11 @@ function _gpPushPlayIntoCategory(play, categoryId) {
     (bucket.left || []).some((x) => _gpAssignmentIdentity(x) === _gpAssignmentIdentity(externalPlay)) ||
     (bucket.right || []).some((x) => _gpAssignmentIdentity(x) === _gpAssignmentIdentity(externalPlay));
   if (exists) return false;
-  const wb =
+  const wb = (
     typeof getWristbandNumberForPlay === "function"
       ? getWristbandNumberForPlay(externalPlay)
-      : null;
+      : null
+  ) ?? fallbackWristbandNumber;
   const entry = typeof copyPlayForCallSheet === "function"
     ? copyPlayForCallSheet(externalPlay, { wristbandNumber: wb })
     : {

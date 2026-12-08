@@ -100,6 +100,7 @@ function openCallSheetPlayPicker(categoryId, hash) {
     if (element) element.value = "";
   });
 
+  refreshCallSheetWristbandPlays();
   populateCallSheetPickerFilters();
   updatePickerSourceUI();
   _csPickerRestoreFilters();
@@ -357,6 +358,7 @@ function populateCallSheetPlayList() {
     const searchTerms = search.split(/\s+/).filter(Boolean);
     filtered = filtered.filter((play) => {
       const blob = [
+        play.wristbandNumber == null ? "" : `#${play.wristbandNumber}`,
         play.type,
         play.personnel,
         play.formation,
@@ -451,7 +453,7 @@ function populateCallSheetPlayList() {
         ? `<span class="personnel-code cs-personnel-marker" title="${escapeHtml(play.personnel || "")}">${marker}</span>`
         : `<span class="personnel-code" style="background: ${bgColor}; color: ${textColor};">${escapeHtml(code)}</span>`;
       const wristbandNum = play.wristbandNumber
-        ? `<span class="wristband-badge">#${play.wristbandNumber}</span>`
+        ? `<span class="wristband-badge">#${escapeHtml(play.wristbandNumber)}</span>`
         : "";
       const chips = [];
       if (play.type) {
@@ -507,9 +509,10 @@ function addCallSheetPlayFromPicker(playData) {
   }
   _csPickerSelectionInFlight = true;
 
+  const wristbandNumber = getWristbandNumberForPlay(playData, callSheetSettings.loadedWristbandPlays);
   const play = typeof copyPlayForCallSheet === "function"
-    ? copyPlayForCallSheet(playData)
-    : { ...playData };
+    ? copyPlayForCallSheet(playData, { wristbandNumber })
+    : { ...playData, wristbandNumber };
   delete play._sourceIdx;
 
   // On an Index Card, re-use an existing canonical Call Sheet call when this
@@ -670,24 +673,7 @@ function loadWristbandToCallSheet() {
     return;
   }
 
-  const wristbandPlays = [];
-  const cellsPerCard = getWristbandRecordCellCount(wristbandData);
-  wristbandData.cards.forEach((card, cardIdx) => {
-    const cellData = card.data || card;
-    if (!Array.isArray(cellData)) return;
-    cellData.slice(0, cellsPerCard).forEach((play, cellIdx) => {
-      if (play && (play.formation || play.play)) {
-        const wristbandNum =
-          getWristbandRecordCellNumber(wristbandData, cardIdx, cellIdx, cellsPerCard);
-        wristbandPlays.push(
-          typeof copyPlayWithSourceIdentity === "function"
-            ? copyPlayWithSourceIdentity(play, { wristbandNumber: wristbandNum })
-            : { ...play, wristbandNumber: wristbandNum },
-        );
-      }
-    });
-  });
-
+  const wristbandPlays = buildCallSheetWristbandPlays(wristbandData);
   callSheetSettings.loadedWristbandName = wristbandData.title;
   callSheetSettings.loadedWristbandId = String(wristbandData.id || wristbandIdx);
   callSheetSettings.loadedWristbandPlays = wristbandPlays;
@@ -704,21 +690,28 @@ function loadWristbandToCallSheet() {
   );
 }
 
-function refreshWristbandNumbers() {
+function applyCallSheetWristbandNumbers() {
+  const wristbandPlays = callSheetSettings.loadedWristbandPlays;
+  let changed = false;
   CALLSHEET_CATEGORIES.forEach((cat) => {
-    if (!callSheet[cat.id]) return;
     ["left", "right"].forEach((hash) => {
-      if (!callSheet[cat.id][hash]) return;
-      callSheet[cat.id][hash].forEach((play) => {
+      (callSheet[cat.id]?.[hash] || []).forEach((play) => {
         if (!play || play._blank || play._divider) return;
-        play.wristbandNumber = getWristbandNumberForPlay(play);
+        const number = getWristbandNumberForPlay(play, wristbandPlays);
+        if ((play.wristbandNumber ?? null) === number) return;
+        play.wristbandNumber = number;
+        changed = true;
       });
     });
   });
+  return changed;
+}
+
+function refreshWristbandNumbers() {
+  applyCallSheetWristbandNumbers();
   renderCallSheet();
   _csUndoInProgress = true;
-  saveCallSheet();
-  _csUndoInProgress = false;
+  try { saveCallSheet(); } finally { _csUndoInProgress = false; }
 }
 
 function updateLoadedWristbandDisplay() {
@@ -1118,21 +1111,8 @@ document.addEventListener("DOMContentLoaded", () => {
 // but write nothing when no number actually changed.
 let _csWristbandRefreshTimer = null;
 function refreshLoadedWristbandNumbersIfChanged() {
-  if (!callSheetSettings?.loadedWristbandId || typeof callSheet !== "object" || !callSheet) return false;
-  let changed = false;
-  CALLSHEET_CATEGORIES.forEach((cat) => {
-    ["left", "right"].forEach((hash) => {
-      (callSheet[cat.id]?.[hash] || []).forEach((play) => {
-        if (!play || play._blank || play._divider) return;
-        const next = getWristbandNumberForPlay(play);
-        if ((play.wristbandNumber ?? null) !== (next ?? null)) {
-          play.wristbandNumber = next;
-          changed = true;
-        }
-      });
-    });
-  });
-  if (!changed) return false;
+  if (!refreshCallSheetWristbandPlays()) return false;
+  if (!applyCallSheetWristbandNumbers()) return false;
   renderCallSheet();
   _csUndoInProgress = true;
   try { saveCallSheet(); } finally { _csUndoInProgress = false; }

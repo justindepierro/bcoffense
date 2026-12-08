@@ -1947,7 +1947,7 @@ function checkPlayIdentityHandoffFixtures() {
     !/function renderPlaySourceStatusBadge\(play, options = \{\}\)/.test(utils) ||
     !/function copyPlayForCallSheet\(play, overrides = \{\}\)/.test(callsheet) ||
     !/copyPlayWithSourceIdentity\(play, callSheetFields\)/.test(callsheet) ||
-    !/copyPlayForCallSheet\(playData\)/.test(callsheetPicker) ||
+    !/copyPlayForCallSheet\(playData, \{ wristbandNumber \}\)/.test(callsheetPicker) ||
     !/copyPlayForCallSheet\(play, \{ wristbandNumber/.test(callsheetPicker) ||
     !/copyPlayForCallSheet\(s\.play\)/.test(callsheetSmart) ||
     // Game Plan removes board-only fields before creating a Call Sheet record.

@@ -244,9 +244,14 @@ function clearCallSheetCellDisplayOverrides(play) {
 }
 
 function copyPlayForCallSheet(play, overrides = {}) {
+  const {
+    wristbandNumber = typeof getWristbandNumberForPlay === "function"
+      ? getWristbandNumberForPlay(play, callSheetSettings.loadedWristbandPlays)
+      : null,
+  } = overrides;
   const callSheetFields = {
     playType: play?.type || "",
-    wristbandNumber: null,
+    wristbandNumber,
     highlighted: false,
     highlightColor: null,
     borderColor: null,
@@ -497,6 +502,7 @@ function initCallSheet() {
     // Re-sync any stale `{...play}` snapshots against the master playbook
     // before first render (mirrors the gameplan v358 fix).
     refreshCallSheetFromPlaybook();
+    if (refreshCallSheetWristbandPlays()) applyCallSheetWristbandNumbers();
 
     resetCallSheetHistoryBaseline();
     renderCallSheet();

@@ -137,6 +137,87 @@ test("play picker rows support keyboard selection and persist calls", async ({ p
   expect(await page.evaluate(() => callSheet["2nd-medium"].left.map((play) => play.play))).toEqual(["Power", "Counter"]);
 });
 
+const callSheetNumberedWristband = {
+  id: 4242,
+  title: "Two-card wristband",
+  wristbandType: "classic",
+  wristbandColumns: 2,
+  cards: [
+    { name: "Card A", data: [{ id: "numbered-counter", formation: "Trips", play: "Counter", type: "Run" }] },
+    { name: "Card B", data: [{ id: "numbered-counter", formation: "Trips", play: "Counter", type: "Run" }] },
+  ],
+};
+
+for (const [numberStyle, expectedNumber] of [["letters", "B11"], [undefined, "51"]]) {
+  test(`the Call Sheet picker and print retain saved wristband number #${expectedNumber}`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "chromium-desktop", "Desktop Call Sheet toolbar.");
+    await page.evaluate((wristband) => {
+      storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [wristband]);
+    }, { ...callSheetNumberedWristband, numberStyle });
+
+    await page.locator("#callsheet .cs-load-wristband-btn").click();
+    const loader = page.locator("#loadWristbandModal");
+    await loader.locator("#loadWristbandSelect").selectOption({ label: callSheetNumberedWristband.title });
+    await loader.getByRole("button", { name: "Load Wristband", exact: true }).click();
+    await expect(loader).toBeHidden();
+
+    await page.locator('#callSheetGrid [data-action="openCallSheetPlayPicker"][data-cat="2nd-medium"][data-hash="left"]').click();
+    const picker = page.locator("#callSheetPickerOverlay");
+    await picker.getByRole("radio", { name: /From Loaded Wristband/ }).check();
+    await picker.getByRole("textbox", { name: "Search plays" }).fill(expectedNumber);
+    const result = picker.locator('[data-action="csPickerAddPlay"]');
+    await expect(result).toHaveCount(1);
+    await expect(result).toContainText("Counter");
+    await expect(result.locator(".wristband-badge")).toHaveText(`#${expectedNumber}`);
+    await result.click();
+    await expect(picker).toBeHidden();
+
+    const row = page.locator('#callSheetGrid .callsheet-play[data-category="2nd-medium"]').filter({ hasText: "Counter" });
+    await expect(row.locator(".cs-wristband-number")).toHaveText(`#${expectedNumber}`);
+
+    await page.evaluate(() => {
+      window.print = () => {
+        const printed = document.querySelector("#callSheetPrintContent .print-wristband-number");
+        document.body.dataset.testPrintedWristbandNumber = printed?.textContent || "";
+        window.dispatchEvent(new Event("afterprint"));
+      };
+      openCallSheetPrintPreview({ pages: "front" });
+    });
+    const preview = page.locator(".cs-print-preview-overlay");
+    await expect(preview.locator(".print-wristband-number")).toHaveText(`#${expectedNumber}`);
+    await preview.getByRole("button", { name: "Print this job" }).click();
+    await expect(page.locator("body")).toHaveAttribute("data-test-printed-wristband-number", `#${expectedNumber}`);
+
+    await page.reload();
+    await goToTab(page, "callsheet");
+    await expect(row.locator(".cs-wristband-number")).toHaveText(`#${expectedNumber}`);
+  });
+}
+
+test("a reloaded Call Sheet uses the saved wristband numbering when its cached code is stale", async ({ page }) => {
+  await page.evaluate((wristband) => {
+    wristband.cards[0].data = [];
+    const target = wristband.cards[1].data[0];
+    const stale = { ...target, wristbandNumber: 51 };
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [wristband]);
+    storageManager.set(STORAGE_KEYS.CALL_SHEET_SETTINGS, {
+      ...callSheetSettings,
+      loadedWristbandId: String(wristband.id),
+      loadedWristbandName: wristband.title,
+      loadedWristbandPlays: [stale],
+    });
+    storageManager.set(STORAGE_KEYS.CALL_SHEET, {
+      ...callSheet,
+      "2nd-medium": { left: [stale], right: [] },
+    });
+  }, { ...callSheetNumberedWristband, numberStyle: "letters" });
+
+  await page.reload();
+  await goToTab(page, "callsheet");
+  const row = page.locator('#callSheetGrid .callsheet-play[data-category="2nd-medium"]').filter({ hasText: "Counter" });
+  await expect(row.locator(".cs-wristband-number")).toHaveText("#B11");
+});
+
 for (const route of ["script", "period", "gameplan", "box", "filtered", "collection", "command"]) {
   test(`${route} handoff loads the existing Call Sheet before adding calls`, async ({ page }) => {
     const result = await page.evaluate(async (kind) => {
@@ -493,14 +574,18 @@ test("handoff Undo rejects an account change and reports a failed undo save", as
   }
 });
 
-test("Wristband send loads the saved sheet and preserves it across reload", async ({ page }) => {
+test("Wristband send preserves the saved sheet and lettered wristband number across reload", async ({ page }) => {
   await page.evaluate(async () => {
     callSheet["must-haves"].left = [{ play: "Existing call" }];
     saveCallSheet();
     callSheet = { "must-haves": { left: [{ play: "Stale memory" }], right: [] } };
     callSheetNeedsInit = true;
-    wristbandCards = [{ name: "Card", data: [{ id: "wb-call", formation: "Trips", play: "New call", type: "Run", preferredDown: "1" }] }];
-    currentCardIndex = 0;
+    wristbandCards = [
+      { name: "Card A", data: [] },
+      { name: "Card B", data: [null, { id: "wb-call", formation: "Trips", play: "New call", type: "Run", preferredDown: "1" }] },
+    ];
+    wbNumberStyle = "letters";
+    currentCardIndex = 1;
     const original = window.showChoice;
     window.showChoice = async () => "option1";
     try { await sendWristbandToCallSheet(); } finally { window.showChoice = original; }
@@ -509,21 +594,27 @@ test("Wristband send loads the saved sheet and preserves it across reload", asyn
   await goToTab(page, "callsheet");
   const result = await page.evaluate(() => ({
     existing: callSheet["must-haves"].left.map((row) => row.play),
-    placed: Object.values(callSheet).some((bucket) => [...(bucket.left || []), ...(bucket.right || [])].some((row) => row.play === "New call")),
+    wristbandNumber: Object.values(callSheet).flatMap((bucket) => [...(bucket.left || []), ...(bucket.right || [])])
+      .find((row) => row.play === "New call")?.wristbandNumber,
   }));
-  expect(result).toEqual({ existing: ["Existing call"], placed: true });
+  expect(result).toEqual({ existing: ["Existing call"], wristbandNumber: "B12" });
 });
 
-for (const change of ["sheet", "card", "account"]) {
+for (const change of ["sheet", "card", "account", "numbering"]) {
   test(`Wristband send rejects a changed ${change} during confirmation`, async ({ page }) => {
     const result = await page.evaluate(async (changeType) => {
-      wristbandCards = [{ name: "Card", data: [{ id: "wb-call", play: "Old call", type: "Run", preferredDown: "1" }] }];
-      currentCardIndex = 0;
+      wristbandCards = [
+        { name: "Card A", data: [] },
+        { name: "Card B", data: [{ id: "wb-call", play: "Old call", type: "Run", preferredDown: "1" }] },
+      ];
+      currentCardIndex = 1;
+      wbNumberStyle = "letters";
       const original = window.showChoice;
       window.showChoice = async () => {
         if (changeType === "sheet") { callSheet["1st-down"].left = [{ play: "Newer call" }]; saveCallSheet(); }
-        if (changeType === "card") wristbandCards[0].data[0].play = "Changed call";
+        if (changeType === "card") wristbandCards[1].data[0].play = "Changed call";
         if (changeType === "account") window.dispatchEvent(new Event("bc-auth-context-changed"));
+        if (changeType === "numbering") wbNumberStyle = "continuous";
         return "option2";
       };
       try {

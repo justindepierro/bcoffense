@@ -505,6 +505,7 @@ async function applyCallSheetTemplate(template) {
     template.includePlays === false || template.templateKind === "structure";
   const preservedWristband = template.builtIn
     ? {
+      id: callSheetSettings.loadedWristbandId || "",
       name: callSheetSettings.loadedWristbandName || "",
       plays: safeDeepClone(callSheetSettings.loadedWristbandPlays || []),
     }
@@ -533,7 +534,8 @@ async function applyCallSheetTemplate(template) {
     });
     callSheetSettings.activeSavedCallSheetId = template.builtIn ? "" : String(template.id || "");
     callSheetSettings.activeSavedCallSheetName = template.builtIn ? "" : String(template.name || "").trim();
-    if (preservedWristband?.plays.length) {
+    if (preservedWristband) {
+      callSheetSettings.loadedWristbandId = preservedWristband.id;
       callSheetSettings.loadedWristbandName = preservedWristband.name;
       callSheetSettings.loadedWristbandPlays = preservedWristband.plays;
     }
@@ -563,10 +565,12 @@ async function applyCallSheetTemplate(template) {
       setCallSheetPrintOptions(template.printOptions);
     }
 
+    const wristbandRefreshed = refreshCallSheetWristbandPlays();
     const wristbandSynced =
       typeof syncLoadedWristbandToCallSheetCategory === "function"
         ? syncLoadedWristbandToCallSheetCategory()
         : 0;
+    if (wristbandRefreshed) applyCallSheetWristbandNumbers();
 
     resetCallSheetHistoryBaseline();
     saveCallSheet();

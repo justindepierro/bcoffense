@@ -754,10 +754,21 @@ async function sendWristbandToCallSheet() {
     showToast("Open Call Sheet tab first to initialize it", { type: "warning" });
     return;
   }
-  const card = wristbandCards[currentCardIndex];
+  const cardIndex = currentCardIndex;
+  const card = wristbandCards[cardIndex];
   if (!card) { showToast("No active card", { type: "warning" }); return; }
 
-  const plays = card.data.filter(Boolean);
+  const getCellNumbers = () => {
+    const absorbed = getWristbandCardAbsorbedSet(cardIndex);
+    const cellsPerCard = getActiveWristbandCellCount();
+    return card.data.slice(0, cellsPerCard).map((play, cellIndex) => play && !absorbed.has(cellIndex)
+      ? getWristbandCellNumber(cardIndex, cellIndex, cellsPerCard)
+      : null);
+  };
+  const cellNumbers = getCellNumbers();
+  const plays = card.data.flatMap((play, cellIndex) => cellNumbers[cellIndex] != null
+    ? [{ play, wristbandNumber: cellNumbers[cellIndex] }]
+    : []);
   if (!plays.length) { showToast("Current card is empty", { type: "warning" }); return; }
 
   if (typeof _gpComputeCallSheetTargets !== "function" || typeof _gpPushPlayIntoCategory !== "function") {
@@ -767,10 +778,13 @@ async function sendWristbandToCallSheet() {
 
   const sheetTransfer = _csPrepareTransfer();
   if (!sheetTransfer) return;
-  const cardIndex = currentCardIndex;
   const cardState = JSON.stringify(card);
   const boardState = JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()]);
-  const fanOut = plays.map((play) => ({ play, targets: _gpComputeCallSheetTargets(play, play.type || "") }));
+  const fanOut = plays.map(({ play, wristbandNumber }) => ({
+    play,
+    wristbandNumber,
+    targets: _gpComputeCallSheetTargets(play, play.type || ""),
+  }));
   const byCat = {};
   fanOut.forEach(({ targets }) => targets.forEach((id) => { byCat[id] = (byCat[id] || 0) + 1; }));
   const filledCatIds = Object.keys(byCat);
@@ -798,6 +812,7 @@ async function sendWristbandToCallSheet() {
   if (!choice) return;
   if (!_csTransferIsCurrent(sheetTransfer) || currentCardIndex !== cardIndex ||
       wristbandCards[cardIndex] !== card || JSON.stringify(card) !== cardState ||
+      JSON.stringify(getCellNumbers()) !== JSON.stringify(cellNumbers) ||
       boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
     _csTransferChanged();
     return;
@@ -814,9 +829,11 @@ async function sendWristbandToCallSheet() {
   }
 
   let pushed = 0;
-  fanOut.forEach(({ play, targets }) =>
-    targets.forEach((id) => { if (_gpPushPlayIntoCategory(play, id)) pushed++; })
-  );
+  const linkedWristband = callSheetSettings.loadedWristbandId || callSheetSettings.loadedWristbandName;
+  fanOut.forEach(({ play, wristbandNumber, targets }) => {
+    const fallback = linkedWristband ? null : wristbandNumber;
+    targets.forEach((id) => { if (_gpPushPlayIntoCategory(play, id, fallback)) pushed++; });
+  });
 
   const saved = saveCallSheet();
   if (typeof renderCallSheet === "function") renderCallSheet();
