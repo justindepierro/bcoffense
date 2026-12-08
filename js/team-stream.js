@@ -1,5 +1,13 @@
 /* Bulletin Board keeps authenticated team posts in memory for the active account. */
 const TEAM_STREAM_REFRESH_MS = 20_000;
+const TEAM_STREAM_FEED_FILTERS = {
+  all: ["All posts", "No team posts yet."],
+  announcements: ["Announcements", "No announcements yet."],
+  events: ["Events", "No events yet."],
+  reviews: ["Play review", "No play reviews yet."],
+  questions: ["Questions", "No posts with questions yet."],
+  upcoming: ["Upcoming", "No upcoming dates."],
+};
 const TEAM_STREAM_TAG_LIMIT = 12;
 const TEAM_STREAM_EMOJI = {
   football: ["🏈", "Football"],
@@ -39,6 +47,7 @@ function _teamStreamState() {
     _teamStream = {
       owner, seasonId: undefined, seasonVerified: false, posts: new Map(), writes: new Map(), version: 0,
       reactions: new Map(), threads: new Map(),
+      feedFilter: "all", filterPages: new Map(), filterOnlyPosts: new Set(),
       pinnedPostId: null, pinPost: null, pinRevision: undefined, pinRequest: null,
       nextCursor: null, canPublish: false, canSchedule: false, checkedAt: 0, checked: false, paged: false, feedVisibilityRevision: null,
       load: null, detailId: "", detailMessageId: "", inlineThread: null, detailRequest: null, detailTrigger: null, detailError: "",
@@ -298,6 +307,10 @@ function _teamStreamAcceptSeason(state, seasonId) {
     _teamPollReset();
     if (typeof closeTeamStreamReminders === "function") closeTeamStreamReminders({ returnFocus: false });
     state.posts.clear();
+    state.checked = false;
+    state.checkedAt = 0;
+    state.filterPages.clear();
+    state.filterOnlyPosts.clear();
     state.writes.clear();
     state.reactions.clear();
     state.threads.clear();
@@ -323,74 +336,133 @@ function _teamStreamAcceptSeason(state, seasonId) {
   }
 }
 
-async function _teamStreamLoad(state, { append = false } = {}) {
-  if (!state || (append && !state.nextCursor) || state.detailRequest ||
-      (!_teamStreamBoardVisible() && !_teamStreamHomeVisible())) return;
-  if (state.load) {
-    if (!append || state.load.append) return;
+function _teamStreamFeedPage(state, filter) {
+  if (filter === "all") return state;
+  if (!state.filterPages.has(filter)) {
+    state.filterPages.set(filter, { postIds: [], checked: false, checkedAt: 0, nextCursor: null, paged: false, error: "" });
+  }
+  return state.filterPages.get(filter);
+}
+
+function _teamStreamInvalidateFeedFilters(state, filter = "") {
+  for (const [key, page] of state.filterPages) {
+    if (!filter || filter === key) {
+      page.checkedAt = 0;
+      page.paged = false;
+    }
+  }
+  if (!_teamStreamBoardVisible() || state.detailId || state.managementView || state.feedFilter === "all" ||
+      (filter && filter !== state.feedFilter)) return;
+  if (state.load?.filter === state.feedFilter) {
     state.load.controller.abort();
+    state.load = null;
+  }
+  void _teamStreamLoad(state, { filter: state.feedFilter });
+}
+
+function _teamStreamLoadVisibleFeed(state, options = {}) {
+  const filter = _teamStreamBoardVisible() ? state?.feedFilter : "all";
+  return _teamStreamLoad(state, { ...options, filter });
+}
+
+async function _teamStreamLoad(state, { append = false, filter = "all" } = {}) {
+  if (!state || state.detailRequest || (!_teamStreamBoardVisible() && !_teamStreamHomeVisible())) return;
+  let page = _teamStreamFeedPage(state, filter);
+  if (append && !page.nextCursor) return;
+  if (state.load) {
+    if (state.load.filter === filter && (!append || state.load.append)) return;
+    state.load.controller.abort();
+    state.load = null;
   }
   if (navigator.onLine === false) {
-    state.error = "You’re offline. Reconnect to check team posts.";
+    page.error = "You’re offline. Reconnect to check team posts.";
     _teamStreamRender(state);
     return;
   }
-  const request = { controller: new AbortController(), append, version: state.version };
+  const request = { controller: new AbortController(), append, filter, version: state.version };
   const previousSeason = state.seasonId;
+  const cursor = page.nextCursor;
   state.load = request;
-  state.checkedAt = Date.now();
-  state.error = "";
+  if (filter === "all") page.checkedAt = Date.now();
+  page.error = "";
   _teamStreamRender(state);
   try {
-    const query = append ? new URLSearchParams({ before: state.nextCursor }) : null;
-    const data = await _teamStreamRead(query, request.controller);
+    const query = new URLSearchParams();
+    if (filter !== "all") query.set("filter", filter);
+    if (append) query.set("before", cursor);
+    const data = await _teamStreamRead(query.size ? query : null, request.controller);
     if (!_teamStreamIsCurrent(state) || state.load !== request) return;
     _teamStreamAcceptSeason(state, data.seasonId);
     if (append && data.seasonId !== previousSeason) {
       state.load = null;
-      return _teamStreamLoad(state);
+      return _teamStreamLoad(state, { filter });
     }
     state.canPublish = data.canPublish === true;
     state.canSchedule = data.canSchedule === true;
-    const visibilityRevision = data.feedVisibilityRevision;
-    const visibilityChanged = Number.isSafeInteger(visibilityRevision) && state.feedVisibilityRevision !== null &&
-      visibilityRevision > state.feedVisibilityRevision;
+    const revision = data.feedVisibilityRevision;
+    const visibilityChanged = Number.isSafeInteger(revision) && state.feedVisibilityRevision !== null &&
+      revision > state.feedVisibilityRevision;
     if (append && visibilityChanged) {
       state.load = null;
-      return _teamStreamLoad(state);
+      return _teamStreamLoad(state, { filter });
     }
-    if (Number.isSafeInteger(visibilityRevision)) state.feedVisibilityRevision = visibilityRevision;
+    if (Number.isSafeInteger(revision)) state.feedVisibilityRevision = revision;
+    if (visibilityChanged) {
+      state.filterPages.clear();
+      state.paged = false;
+      _teamStreamRefreshSearch(state);
+      if (filter !== "all") {
+        state.checked = false;
+        state.checkedAt = 0;
+        state.nextCursor = null;
+        state.pinPost = null;
+        state.pinnedPostId = null;
+      }
+    }
+    page = _teamStreamFeedPage(state, filter);
     const posts = Array.isArray(data.posts) ? data.posts : [];
     const incomingIds = new Set(posts.map((post) => post.id));
-    if (!append) {
+    if (!append && (filter === "all" || visibilityChanged)) {
       const oldest = posts.at(-1);
       for (const post of state.posts.values()) {
         if (!incomingIds.has(post.id) && !post.pending && !(state.writes.get(post.id) > request.version) &&
-            (visibilityChanged || !data.nextCursor || (oldest && _teamStreamNewestFirst(post, oldest) <= 0))) {
+            (visibilityChanged || (!state.filterOnlyPosts.has(post.id) &&
+              (!data.nextCursor || (oldest && _teamStreamNewestFirst(post, oldest) <= 0))))) {
           state.posts.delete(post.id);
+          state.filterOnlyPosts.delete(post.id);
           state.writes.delete(post.id);
           state.threads.delete(post.id);
         }
-      }
-      if (visibilityChanged) {
-        state.paged = false;
-        _teamStreamRefreshSearch(state);
       }
     }
     for (const post of posts) {
       const previous = _teamStreamPost(state, post.id);
       if (!_teamStreamHasNewerRevision(previous, post) && (!(state.writes.get(post.id) > request.version) || previous?.pending)) {
+        if (filter !== "all" && !state.posts.has(post.id)) state.filterOnlyPosts.add(post.id);
         state.posts.set(post.id, post);
         state.writes.delete(post.id);
       }
+      if (filter === "all") state.filterOnlyPosts.delete(post.id);
     }
-    _teamStreamAcceptPin(state, data, request.version);
-    if (append) state.paged = true;
-    if (append || !state.paged) state.nextCursor = data.nextCursor || null;
-    state.checked = true;
+    if (filter === "all") {
+      _teamStreamAcceptPin(state, data, request.version);
+      if (append) state.paged = true;
+      if (append || !state.paged) state.nextCursor = data.nextCursor || null;
+    } else {
+      // Keep server order. On a background refresh preserve later pages
+      // only when the first-page boundary is still present.
+      const boundary = !append && page.paged && data.nextCursor ? page.postIds.indexOf(posts.at(-1)?.id) : -1;
+      const laterIds = boundary < 0 ? [] : page.postIds.slice(boundary + 1);
+      const mergedIds = append ? [...page.postIds, ...incomingIds] : [...incomingIds, ...laterIds];
+      page.postIds = [...new Set(mergedIds)];
+      page.paged = append || laterIds.length > 0;
+      if (!laterIds.length) page.nextCursor = data.nextCursor || null;
+    }
+    page.checked = true;
+    page.checkedAt = Date.now();
   } catch (_) {
     if (!_teamStreamIsCurrent(state) || state.load !== request) return;
-    state.error = navigator.onLine === false ? "You’re offline. Reconnect to check team posts."
+    page.error = navigator.onLine === false ? "You’re offline. Reconnect to check team posts."
       : "Couldn’t load team posts. Try again.";
   } finally {
     if (_teamStreamIsCurrent(state) && state.load === request) {
@@ -411,6 +483,7 @@ function teamStreamUpsertPost(post) {
   state.posts.set(post.id, { ...post });
   if (state.pinPost?.id === post.id) state.pinPost = state.posts.get(post.id);
   _teamStreamRender(state);
+  if (!post.pending) _teamStreamInvalidateFeedFilters(state);
   return true;
 }
 
@@ -453,6 +526,7 @@ function closeTeamStreamManagement() {
   const scroller = _teamStreamScrollOwner(trigger);
   if (scroller) scroller.scrollTop = view.scroll;
   trigger?.focus({ preventScroll: true });
+  if (!_teamStreamFeedPage(state, state.feedFilter).checkedAt) void _teamStreamLoadVisibleFeed(state);
 }
 
 function loadTeamStreamManagement(more) {
@@ -713,7 +787,8 @@ async function _teamStreamChangeVisibility(state, post, action) {
     if (current()) {
       state.visibilityWrite = null;
       _teamStreamRender(state);
-      void _teamStreamLoad(state);
+      _teamStreamInvalidateFeedFilters(state);
+      if (state.feedFilter === "all") void _teamStreamLoadVisibleFeed(state);
       if (_teamStreamBoardVisible() && !document.activeElement?.closest("#bulletinboard")) {
         const target = restore && state.managementView?.kind === "withdrawn"
           ? document.querySelector('[data-action="closeTeamStreamManagement"]') : document.getElementById("teamStreamWithdrawnBtn");
@@ -726,6 +801,8 @@ async function _teamStreamChangeVisibility(state, post, action) {
 function _teamStreamForgetPost(state, id) {
   const event = _teamStreamPost(state, id)?.event;
   state.posts.delete(id);
+  state.filterOnlyPosts.delete(id);
+  for (const page of state.filterPages.values()) page.postIds = page.postIds.filter((postId) => postId !== id);
   state.writes.set(id, ++state.version);
   state.threads.delete(id);
   _teamStreamRemoveSearchResults(state, id);
@@ -1155,9 +1232,42 @@ function openTeamStreamCreateItem(item, button) {
   return false;
 }
 
+function setTeamStreamFeedFilter(filter) {
+  const state = _teamStream;
+  if (!state || !_teamStreamIsCurrent(state) || !_teamStreamBoardVisible() ||
+      state.detailId || state.managementView || state.search?.query || !Object.hasOwn(TEAM_STREAM_FEED_FILTERS, filter) ||
+      state.feedFilter === filter) return false;
+  if (state.load && state.load.filter !== filter) {
+    state.load.controller.abort();
+    state.load = null;
+  }
+  if (state.inlineThread) {
+    state.detailRequest?.abort();
+    state.detailRequest = null;
+    state.inlineThread = null;
+  }
+  _teamStreamClosePostMenu();
+  state.feedFilter = filter;
+  const page = _teamStreamFeedPage(state, filter);
+  const stale = Date.now() - page.checkedAt >= TEAM_STREAM_REFRESH_MS;
+  if (filter === "upcoming" && stale) page.paged = false;
+  if (!page.checked || page.error || filter === "upcoming" || stale) {
+    void _teamStreamLoad(state, { filter });
+  } else _teamStreamRender(state);
+  return true;
+}
+
+function _teamStreamFeedFiltersHtml() {
+  const buttons = Object.entries(TEAM_STREAM_FEED_FILTERS).map(([key, [label]]) =>
+    `<button type="button" class="btn btn-quiet" data-action="setTeamStreamFeedFilter"
+      data-arg="${key}" aria-pressed="${key === "all"}">${label}</button>`).join("");
+  return `<div class="team-stream-feed-filters" role="group" aria-label="Board feed filters">${buttons}</div>`;
+}
+
 function _teamStreamFeedShell(body) {
   if (body.querySelector("[data-team-stream-feed]")) return;
   body.innerHTML = `${_teamStreamSearchHtml()}<section data-team-stream-feed aria-label="Team posts">
+    ${_teamStreamFeedFiltersHtml()}
     <div class="team-stream-feedback"><p class="team-stream-status" data-team-stream-status role="status"></p>
       <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button></div>
     <div class="team-stream-posts" data-team-stream-posts></div>
@@ -1285,7 +1395,7 @@ function _teamStreamRenderManagement(state, body) {
 
 function _teamStreamRender(state) {
   if (!state || !_teamStreamIsCurrent(state)) return;
-  const chronological = Array.from(state.posts.values()).sort(_teamStreamNewestFirst);
+  const chronological = Array.from(state.posts.values()).filter((post) => !state.filterOnlyPosts.has(post.id)).sort(_teamStreamNewestFirst);
   const pin = _teamStreamPost(state, state.pinnedPostId);
   const posts = pin ? [pin, ...chronological.filter((post) => post.id !== pin.id)] : chronological;
   const canCompose = typeof canPublishTeamStream === "function" && canPublishTeamStream() && (!state.checked || state.canPublish);
@@ -1325,15 +1435,24 @@ function _teamStreamRender(state) {
   feed.hidden = Boolean(state.detailId || state.managementView || showingSearch);
   detail.hidden = !state.detailId;
   _teamStreamRenderManagement(state, body);
+  const filter = state.feedFilter;
+  const page = _teamStreamFeedPage(state, filter);
+  const boardPosts = page === state ? posts : page.postIds.map((id) => _teamStreamPost(state, id)).filter(Boolean);
+  for (const button of feed.querySelectorAll('[data-action="setTeamStreamFeedFilter"]')) {
+    const pressed = String(button.dataset.arg === filter);
+    if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
+  }
   const status = body.querySelector("[data-team-stream-status]");
-  const message = state.error || (!posts.length ? (state.checked ? "No team posts yet." : "Loading team posts…") : "");
+  const request = state.load?.filter === filter ? state.load : null;
+  const message = page.error || (!boardPosts.length
+    ? (page.checked ? TEAM_STREAM_FEED_FILTERS[filter][1] : "Loading team posts…") : "");
   if (status.textContent !== message) status.textContent = message;
   status.hidden = !message;
-  feed.querySelector('[data-action="refreshTeamStream"]').hidden = !state.error;
+  feed.querySelector('[data-action="refreshTeamStream"]').hidden = !page.error;
   const more = body.querySelector('[data-action="loadMoreTeamStream"]');
-  more.hidden = !state.nextCursor;
-  more.disabled = state.load?.append === true;
-  more.textContent = state.load?.append ? "Loading posts…" : "Load more posts";
+  more.hidden = !page.nextCursor;
+  more.disabled = filter === "all" ? request?.append === true : Boolean(request);
+  more.textContent = request?.append ? "Loading posts…" : "Load more posts";
   const list = body.querySelector("[data-team-stream-posts]");
   const threadRegion = body.querySelector("[data-team-stream-thread]");
   const scroller = _teamStreamScrollOwner(list);
@@ -1341,7 +1460,7 @@ function _teamStreamRender(state) {
   const anchor = !state.detailId && scroller?.scrollTop > 0 && Array.from(list.children).find((card) =>
     card.getBoundingClientRect().bottom > viewportTop);
   const anchorTop = anchor && anchor.getBoundingClientRect().top;
-  _teamStreamRenderCards(state, list, posts, "feed");
+  _teamStreamRenderCards(state, list, boardPosts, "feed");
   if (state.detailId) {
     detail.querySelector(".team-stream-back span").textContent = state.search?.query ? "Back to search results" : "Back to Bulletin Board";
     const selected = state.posts.get(state.detailId);
@@ -1418,7 +1537,7 @@ function openTeamStream() {
     if (scroller) scroller.scrollTop = 0;
     title?.focus({ preventScroll: true });
   }
-  void _teamStreamLoad(state);
+  void _teamStreamLoadVisibleFeed(state);
   return true;
 }
 
@@ -1430,12 +1549,15 @@ function refreshTeamStream() {
     return state.detailMessageId ? openTeamStreamThreadMessage(state.detailId, state.detailMessageId, { trigger: state.detailTrigger })
       : _teamStreamLoadDetail(state, state.detailId);
   }
-  return _teamStreamLoad(state);
+  if (_teamStreamBoardVisible() && state.feedFilter !== "all") {
+    _teamStreamFeedPage(state, state.feedFilter).paged = false;
+  }
+  return _teamStreamLoadVisibleFeed(state);
 }
 
 function loadMoreTeamStream() {
   const state = _teamStreamState();
-  if (state && !state.detailId) return _teamStreamLoad(state, { append: true });
+  if (state && !state.detailId) return _teamStreamLoadVisibleFeed(state, { append: true });
 }
 
 async function openTeamStreamPost(id, trigger, { messageId = "", isCurrent = () => true } = {}) {
@@ -1556,7 +1678,7 @@ function showTeamStreamFeed() {
     : state.search?.query ? body.querySelector("#teamStreamSearchInput") : document.getElementById("bulletinBoardTitle");
   target?.focus({ preventScroll: true });
   state.detailTrigger = null;
-  if (!state.checked) void _teamStreamLoad(state);
+  if (!_teamStreamFeedPage(state, state.feedFilter).checkedAt) void _teamStreamLoadVisibleFeed(state);
 }
 
 async function openTeamStreamPresentation(arg, trigger) {
@@ -1610,7 +1732,7 @@ async function openTeamStreamPresentation(arg, trigger) {
     if (error.status === 404 || error.status === 403) {
       if (calendarView) refreshTeamCalendarEventDetail(postId);
       else if (state.detailId && _teamStreamBoardVisible()) void _teamStreamLoadDetail(state, state.detailId);
-      else void _teamStreamLoad(state);
+      else void _teamStreamLoadVisibleFeed(state);
     }
     return false;
   } finally {
@@ -1646,7 +1768,7 @@ async function _teamStreamRefreshVisible() {
     if (!state.detailMessageId) void _teamStreamLoadDetail(state, state.detailId);
     else if (!state.detailRequest && !state.detailError) void refreshTeamStream();
   } else {
-    await _teamStreamLoad(state);
+    await _teamStreamLoadVisibleFeed(state);
     const management = state.managementView;
     if (management?.kind === "scheduled" && !management.paged && !management.edit && !management.confirming && !management.error) {
       void _teamStreamLoadManagement(state);
@@ -1694,6 +1816,9 @@ document.addEventListener("bc:tabchange", ({ detail }) => {
     state.load?.controller.abort();
     state.load = null;
     state.checkedAt = 0;
+  } else if (tab === "dashboard" && state.load && state.load.filter !== "all") {
+    state.load.controller.abort();
+    state.load = null;
   }
   if (tab !== "bulletinboard" || !boardWasVisible) {
     state.presentation?.abort();

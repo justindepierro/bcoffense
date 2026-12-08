@@ -1340,6 +1340,103 @@ async function audienceFixture(t, practices = []) {
   return { ...f, first, groups: (...groupIds) => ({ kind: "groups", groupIds, revision: directory.body.revision }) };
 }
 
+test("Bulletin Board feed filters apply to the full authorized conversation", async (t) => {
+  const { call, sqlite, first, groups } = await audienceFixture(t);
+  const cards = {
+    announcement: message({ body: "Wear team colors" }),
+    event: message({ event: futurePractice(), audience: groups("receivers") }),
+    review: message({ playIds: [buck.mediaId], releaseRevision: first.playerRelease.revision,
+      playReview: { dueDate: futurePractice().date } }),
+    poll: message({ poll: { question: "Ready?", options: ["Yes", "Need help"],
+      closesAt: Math.floor(Date.now() / 1000) + 3600, resultsVisibility: "live" } }),
+    staff: message({ audience: { kind: "staff" } }),
+    calendarOnly: message({ event: futurePractice(), postToBulletin: false }),
+    withdrawn: message({ event: futurePractice() }),
+  };
+  for (const draft of Object.values(cards)) {
+    const result = await call("coach-a", "", draft);
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+  }
+  const otherTeam = message({ expectedActor: "admin-b", expectedTeamId: "team-b", event: futurePractice() });
+  assert.equal((await call("admin-b", "", otherTeam)).status, 201);
+  const addQuestion = sqlite.prepare(`INSERT INTO team_stream_messages
+    (team_id, post_id, id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+    VALUES ('team-a', ?, ?, 'question', 'player-a', 'Player A', 'player', 'Question?', 100, 100, ?)`);
+  for (const card of [cards.event, cards.staff, cards.withdrawn]) addQuestion.run(card.id, crypto.randomUUID(), "approved");
+  addQuestion.run(cards.announcement.id, crypto.randomUUID(), "pending_review");
+  const operator = { expectedActor: "coach-a", expectedTeamId: "team-a", seasonId: null };
+  const withdraw = (postId) => call("coach-a", "", { ...operator, postId, action: "withdraw", visibilityRevision: 0 });
+  assert.equal((await withdraw(cards.withdrawn.id)).status, 200);
+  assert.equal((await call("coach-a", "", { ...operator, postId: cards.announcement.id, action: "pin", pinned: true, pinRevision: 0 })).status, 200);
+
+  const read = async (filter, user = "player-a") => {
+    const response = await call(user, `?filter=${filter}`);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.match(response.headers.get("Cache-Control"), /no-store/);
+    return response.body;
+  };
+  const ids = ({ posts }) => new Set(posts.map(({ id }) => id));
+  assert.equal((await read("all")).pinnedPost.id, cards.announcement.id);
+  assert.deepEqual(ids(await read("announcements")), new Set([cards.announcement.id, cards.poll.id]));
+  assert.deepEqual(ids(await read("reviews")), new Set([cards.review.id]));
+  const events = await read("events");
+  assert.deepEqual(ids(events), new Set([cards.event.id]));
+  assert.equal(events.pinnedPost, null, "a pin outside the filter is not sent");
+  assert.equal(events.feedVisibilityRevision, 1);
+  assert.deepEqual(ids(await read("events", "player-a-other")), new Set());
+  assert.deepEqual(ids(await read("events", "player-b")), new Set([otherTeam.id]));
+  assert.deepEqual(ids(await read("questions")), new Set([cards.event.id]));
+  assert.deepEqual(ids(await read("questions", "admin-a")), new Set([cards.event.id, cards.staff.id]));
+  assert.deepEqual(ids(await read("upcoming", "player-a-other")), new Set());
+  assert.deepEqual(ids(await read("upcoming")), new Set([cards.event.id]));
+  assert.equal((await call("player-a", "?filter=constructor")).status, 400);
+  assert.equal((await call("player-a", "?filter=upcoming&before=bad")).status, 400);
+
+  assert.equal((await withdraw(cards.event.id)).status, 200);
+  const empty = await read("events");
+  assert.deepEqual(empty.posts, []);
+  assert.equal(empty.feedVisibilityRevision, 2, "the empty filter still invalidates the old event");
+  sqlite.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('team-a', 'new-season', 'New season')");
+  const changedSeason = await read("announcements");
+  assert.equal(changedSeason.seasonId, "new-season");
+  assert.deepEqual(changedSeason.posts, []);
+});
+
+test("Upcoming pages by the visible dates and keeps current timed or all-day events", async (t) => {
+  t.mock.method(Date, "now", () => Date.parse("2026-12-08T02:00:00Z"));
+  const { call, sqlite } = await fixture(t);
+  const event = (title, date, overrides = {}) => message({ event: { title, date, kind: "practice", timeZone: "America/New_York", ...overrides } });
+  const today = event("All day today", "2026-12-07", { startTime: "" });
+  const lastDay = event("Ends today", "2026-12-06", { startTime: "", endDate: "2026-12-07" });
+  const finishedDay = event("Yesterday", "2026-12-06", { startTime: "" });
+  const ongoing = event("Still practicing", "2026-12-07", { startTime: "20:00", endTime: "22:00" });
+  const ended = event("Practice finished", "2026-12-07", { startTime: "18:00", endTime: "20:30" });
+  const deadline = event("Today's deadline", "2026-12-07", { kind: "deadline", startTime: "22:00" });
+  const canceled = event("Canceled future practice", "2026-12-08", { startTime: "16:00", endTime: "17:00" });
+  const future = Array.from({ length: 21 }, () => event("Tomorrow's practice", "2026-12-08", { startTime: "16:00", endTime: "17:00" }));
+  for (const draft of [ongoing, today, lastDay, finishedDay, ended, deadline, canceled, ...future]) {
+    const saved = await call("coach-a", "", draft);
+    assert.equal(saved.status, 201, JSON.stringify(saved.body));
+  }
+  const cancel = await call("coach-a", "", { action: "event-cancel", expectedActor: "coach-a", expectedTeamId: "team-a",
+    seasonId: null, id: canceled.id, editId: crypto.randomUUID(), expectedRevision: 0 });
+  assert.equal(cancel.body.post.event.status, "canceled");
+  sqlite.prepare("UPDATE team_stream_posts SET created_at = 1 WHERE id = ?").run(ongoing.id);
+  sqlite.prepare("UPDATE team_stream_posts SET created_at = 2000000000 WHERE id = ?").run(canceled.id);
+  const first = await call("player-a", "?filter=upcoming");
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.posts.length, 20);
+  const second = await call("player-a", `?filter=upcoming&before=${encodeURIComponent(first.body.nextCursor)}`);
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  assert.equal(second.body.nextCursor, null);
+  const scheduledIds = future.map(({ id }) => id).sort();
+  assert.deepEqual([...first.body.posts, ...second.body.posts].map(({ id }) => id),
+    [lastDay.id, today.id, ongoing.id, deadline.id, ...scheduledIds]);
+  assert.equal((await call("player-a", `?filter=upcoming&before=2026-12-07%7C%7C${today.id}`)).body.posts[0].id, ongoing.id);
+  const eventHistory = await call("player-a", "?filter=events");
+  assert.ok(eventHistory.body.posts.some(({ id }) => id === canceled.id));
+});
+
 test("Bulletin Board search only returns authorized posts and approved conversations", async (t) => {
   const { call, sqlite, first, groups, release } = await audienceFixture(t);
   const alpha = message({ body: `${"Opening notes. ".repeat(20)} Find the sideline markers. Keep them clear.`,

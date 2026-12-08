@@ -6,7 +6,7 @@ import {
   TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, canEditTeamStreamPost, canPublishTeamStream,
   editTeamStreamEvent, editTeamStreamPost, formatTeamStreamPost, isTeamStreamReadRole, isTeamStreamReference, listTeamStreamPosts,
   listWithdrawnTeamStreamPosts,
-  normalizeTeamStreamEventEdit, normalizeTeamStreamPost,
+  normalizeTeamStreamEventEdit, normalizeTeamStreamPost, parseTeamStreamFeedFilter,
   publishTeamStreamPost, readReleasedTeamStreamCatalog, readTeamStreamPin, readTeamStreamPost, readTeamStreamScope,
   resolveTeamStreamShare, searchTeamStreamCatalog, setTeamStreamPin, setTeamStreamVisibility, teamStreamPostHasReferences, teamStreamPresentation,
 } from "../_lib/team-stream.js";
@@ -66,6 +66,16 @@ function parseCursor(value) {
     throw new TeamStreamError("Invalid Bulletin Board page.", 400);
   }
   return { createdAt: Number(parts[0]), id: parts[1].toLowerCase() };
+}
+
+function parseUpcomingCursor(value) {
+  if (value === null) return null;
+  const [date, time, id, extra] = value.split("|");
+  if (value.length > 60 || extra !== undefined || !/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(date) ||
+      (time !== "" && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) || !TEAM_STREAM_POST_ID.test(id)) {
+    throw new TeamStreamError("Invalid Bulletin Board page.", 400);
+  }
+  return { date, time, id: id.toLowerCase() };
 }
 
 function parseSelectedTags(value) {
@@ -282,9 +292,11 @@ export async function onRequestGet(context) {
         params.has("edit") || params.has("calendar") || params.has("tutorial")) {
       return streamPostUnavailable();
     }
+    const filter = parseTeamStreamFeedFilter(params.get("filter"));
+    const cursor = filter === "upcoming" ? parseUpcomingCursor(params.get("before")) : parseCursor(params.get("before"));
     const [result, pin] = await Promise.all([
-      listTeamStreamPosts(db, teamId, seasonId, parseCursor(params.get("before")), session),
-      readTeamStreamPin(db, teamId, seasonId),
+      listTeamStreamPosts(db, session, scope, cursor, filter),
+      filter === "all" ? readTeamStreamPin(db, teamId, seasonId) : { pinnedPost: null, pinRevision: null },
     ]);
     const pinnedIndex = pin.pinnedPost ? result.posts.findIndex((post) => post.id === pin.pinnedPost.id) : -1;
     const extraPin = pin.pinnedPost && pinnedIndex === -1;

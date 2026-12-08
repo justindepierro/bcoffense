@@ -6,7 +6,7 @@ import {
   teamStreamAudienceChanged, teamStreamPlayerAudienceSql, validateTeamStreamAudience,
 } from "./team-stream-audience.js";
 import { normalizeTeamStreamBodyFormat, retainTeamStreamBodyFormat } from "./team-stream-body-format.js";
-import { normalizeTeamStreamEvent, teamStreamEventLifecycle } from "./team-stream-events.js";
+import { normalizeTeamStreamEvent, teamStreamEventLifecycle, teamStreamLocalDate } from "./team-stream-events.js";
 import {
   PLAY_REVIEW_ONLY_BODY, formatTeamStreamPlayReview, normalizeTeamStreamPlayReview, playReviewRequest, resolveTeamStreamPlayReview,
 } from "./team-stream-play-review.js";
@@ -421,19 +421,60 @@ export async function readTeamStreamPost(db, teamId, seasonId, id, session, { in
   return row ? decodePost(row) : null;
 }
 
-export async function listTeamStreamPosts(db, teamId, seasonId, before, session) {
-  const bounds = before ? [before.createdAt, before.id] : [];
+const EVENT_DATE_SQL = "json_extract(post.event_json, '$.details.date')";
+const EVENT_TIME_SQL = "COALESCE(json_extract(post.event_json, '$.details.startTime'), '')";
+const FEED_FILTER_SQL = {
+  all: "",
+  announcements: "AND post.event_json IS NULL AND post.play_review_json IS NULL",
+  events: "AND post.event_json IS NOT NULL",
+  reviews: "AND post.play_review_json IS NOT NULL",
+  questions: `AND EXISTS (SELECT 1 FROM team_stream_messages message
+    WHERE message.team_id = post.team_id AND message.post_id = post.id AND message.parent_id IS NULL
+      AND message.kind = 'question' AND message.moderation_status = 'approved')`,
+  upcoming: `AND post.event_json IS NOT NULL AND json_extract(post.event_json, '$.status') IS NOT 'canceled'
+    AND CASE WHEN ${EVENT_TIME_SQL} = ''
+      THEN COALESCE(NULLIF(json_extract(post.event_json, '$.details.endDate'), ''), ${EVENT_DATE_SQL}) >= ?
+      ELSE COALESCE(json_extract(post.event_json, '$.endsAt'), json_extract(post.event_json, '$.startsAt')) > ? END`,
+};
+
+export function parseTeamStreamFeedFilter(value) {
+  if (value === null) return "all";
+  if (!Object.hasOwn(FEED_FILTER_SQL, value)) {
+    throw new TeamStreamError("Choose a valid Bulletin Board filter.", 400, "stream_invalid_filter");
+  }
+  return value;
+}
+
+export async function listTeamStreamPosts(db, session, scope, before, filter = "all") {
+  const { teamId } = session;
+  const { seasonId } = scope;
+  const upcoming = filter === "upcoming";
+  const now = upcoming ? Date.now() : 0;
+  // All-day events are calendar dates, so keep them through the team's local
+  // day. Timed events and deadlines use their recorded absolute end instant.
+  const filterValues = upcoming ? [teamStreamLocalDate(now, scope.timeZone), now] : [];
+  const cursorSql = upcoming ? `(${EVENT_DATE_SQL}, ${EVENT_TIME_SQL}, post.id) > (?, ?, ?)` : "(post.created_at, post.id) < (?, ?)";
+  const bounds = !before ? [] : upcoming ? [before.date, before.time, before.id] : [before.createdAt, before.id];
+  const orderSql = upcoming ? `${EVENT_DATE_SQL}, ${EVENT_TIME_SQL}, post.id` : "post.created_at DESC, post.id DESC";
   const audience = postAudienceBinds(session);
-  const { results = [] } = await db.prepare(`SELECT *,
-    (SELECT COALESCE(SUM(visibility_revision), 0) FROM team_stream_posts
-      WHERE team_id = ? AND season_id IS ? AND post_to_bulletin = 1 AND ${POST_AUDIENCE_FILTER}) AS feed_visibility_revision
-    FROM team_stream_posts WHERE team_id = ? AND season_id IS ? AND withdrawn_at IS NULL AND post_to_bulletin = 1 AND ${POST_AUDIENCE_FILTER}
-    ${before ? "AND (created_at, id) < (?, ?)" : ""} ORDER BY created_at DESC, id DESC LIMIT ?`)
-    .bind(teamId, seasonId, ...audience, teamId, seasonId, ...audience, ...bounds, PAGE_SIZE + 1).all();
-  const posts = results.slice(0, PAGE_SIZE).map(decodePost);
+  const { results = [] } = await db.prepare(`WITH page AS (
+    SELECT post.* FROM team_stream_posts post WHERE post.team_id = ? AND post.season_id IS ? AND post.withdrawn_at IS NULL
+      AND post.post_to_bulletin = 1 AND ${POST_AUDIENCE_FILTER} ${FEED_FILTER_SQL[filter]}
+    ${before ? `AND ${cursorSql}` : ""} ORDER BY ${orderSql} LIMIT ?
+  )
+    SELECT post.*, visibility.feed_visibility_revision
+    FROM (SELECT COALESCE(SUM(visibility_revision), 0) AS feed_visibility_revision FROM team_stream_posts
+      WHERE team_id = ? AND season_id IS ? AND post_to_bulletin = 1 AND ${POST_AUDIENCE_FILTER}) visibility
+    LEFT JOIN page post ON 1 ORDER BY ${orderSql}`)
+    .bind(teamId, seasonId, ...audience, ...filterValues, ...bounds, PAGE_SIZE + 1, teamId, seasonId, ...audience).all();
+  // Keep the visibility revision even after the final matching post leaves a view.
+  const posts = results.slice(0, PAGE_SIZE).filter(({ id }) => id !== null).map(decodePost);
   const last = posts.at(-1);
-  return { posts, nextCursor: last && results.length > PAGE_SIZE ? `${last.created_at}:${last.id}` : null,
-    feedVisibilityRevision: results[0]?.feed_visibility_revision ?? null };
+  const nextCursor = results.length <= PAGE_SIZE ? null : upcoming
+    ? `${last.event.details.date}|${last.event.details.startTime}|${last.id}`
+    : `${last.created_at}:${last.id}`;
+  return { posts, nextCursor,
+    feedVisibilityRevision: posts.length || filter !== "all" ? results[0]?.feed_visibility_revision ?? null : null };
 }
 
 export async function listWithdrawnTeamStreamPosts(db, session, scope, before) {

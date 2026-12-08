@@ -890,6 +890,145 @@ test("searches Bulletin Board and opens the matching post or exact reply", async
   }
 });
 
+test("filters the Bulletin Board feed and keeps searches and Home separate", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  const question = { id: "b1c802af-3c3d-4cba-804f-14aa10bd8318", kind: "question", body: "Can we run this against an even front?",
+    authorName: "Fixture player", authorRole: "player", createdAt: 1796563201, moderationStatus: "approved", depth: 0 };
+  const announcement = { id: "09959f23-67ab-469a-a397-b777e18e3aca", body: "Leave helmets in the locker room.",
+    authorName: "Fixture coach", createdAt: 1796563300, plays: [], mentions: [] };
+  const fixture = boardFeedbackFixture({ seedPost: true, initialMessages: [question], secondPost: announcement });
+  const questionPost = { ...announcement, id: fixture.postId(), body: POST_COPY, createdAt: 1796563200, feedback: { questionCount: 1 } };
+  const eventPost = (id, title, date, createdAt) => ({ ...announcement, id, createdAt, body: "",
+    event: { kind: "practice", title, date, startTime: "15:00", endTime: "16:00", timeZone: "America/New_York", status: "scheduled" } });
+  const firstDate = eventPost("ad3194f2-3347-4245-8baf-867f16edc0ab", "Early walkthrough", "2035-01-08", 1796563200);
+  const secondDate = eventPost("ca1d7221-427d-4137-94fe-9c4d827fd344", "Midweek practice", "2035-01-10", 1796563202);
+  const thirdDate = eventPost("6d5660c4-acc5-4b44-a9a7-5fd1670553cb", "Weekend practice", "2035-01-13", 1796563201);
+  const upcomingCursor = "fixture-upcoming-page";
+  const pendingAnnouncement = Promise.withResolvers();
+  const announcementComplete = Promise.withResolvers();
+  const requests = [];
+  let failReview = true;
+  await fixture.install(page, "player");
+  await page.route(/\/api\/team-stream(?:\?|$)/, async (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    if (request.method() !== "GET") return route.fallback();
+    const filter = params.get("filter");
+    if (params.get("search") === "1") {
+      expect(filter).toBeNull();
+      expect(params.get("q").toLowerCase()).toBe("helmets");
+      return route.fulfill({ json: { ok: true, seasonId: SEASON, nextCursor: null,
+        results: [{ postId: announcement.id, messageId: null, kind: "post", authorLabel: announcement.authorName,
+          body: announcement.body, createdAt: announcement.createdAt }] } });
+    }
+    if (!filter || filter === "all") return route.fallback();
+    expect(request.headers()["x-bc-expected-actor"]).toBe(SESSION_USER.player);
+    expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
+    const before = params.get("before");
+    requests.push({ filter, before });
+    const respond = (posts, nextCursor = null) => route.fulfill({
+      json: { ok: true, seasonId: SEASON, canPublish: false, posts, nextCursor, feedVisibilityRevision: 0 },
+    });
+    if (filter === "announcements") {
+      if (requests.filter((entry) => entry.filter === filter).length > 1) return respond([announcement]);
+      await pendingAnnouncement.promise;
+      try {
+        if (!request.failure()) await respond([announcement]);
+      } finally {
+        announcementComplete.resolve();
+      }
+      return;
+    }
+    if (filter === "events") return respond([secondDate, thirdDate, firstDate]);
+    if (filter === "upcoming") {
+      if (!before) return respond([firstDate, secondDate], upcomingCursor);
+      expect(before).toBe(upcomingCursor);
+      return respond([thirdDate]);
+    }
+    if (filter === "reviews") {
+      if (!failReview) return respond([]);
+      failReview = false;
+      return route.fulfill({ status: 503, json: { ok: false, error: "Fixture filter request interrupted" } });
+    }
+    expect(filter).toBe("questions");
+    return respond([questionPost]);
+  });
+
+  try {
+    await login(page, { role: "player" });
+    await dismissFirstUse(page);
+    await goToTab(page, "bulletinboard");
+    const board = page.locator("#bulletinboard");
+    const controls = board.getByRole("group", { name: "Board feed filters", exact: true });
+    const filter = (name) => controls.getByRole("button", { name, exact: true });
+    const feed = board.getByRole("region", { name: "Team posts", exact: true });
+    const events = feed.locator("[data-team-stream-event] h3");
+    await expect(filter("All posts")).toHaveAttribute("aria-pressed", "true");
+    await expect(feed.getByText(announcement.body)).toBeVisible();
+    await assertNoHorizontalOverflow(page);
+    if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) {
+      const heights = await controls.getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height));
+      expect(heights).toHaveLength(6);
+      expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
+    }
+
+    await filter("Announcements").click();
+    await expect.poll(() => requests).toContainEqual({ filter: "announcements", before: null });
+    await expect(filter("Announcements")).toHaveAttribute("aria-pressed", "true");
+    await filter("Events").click();
+    await expect(events).toHaveText([secondDate.event.title, thirdDate.event.title, firstDate.event.title]);
+    pendingAnnouncement.resolve();
+    await announcementComplete.promise;
+    await expect(filter("Events")).toHaveAttribute("aria-pressed", "true");
+    await expect(feed.getByText(announcement.body)).toBeHidden();
+    await filter("Announcements").click();
+    await expect(feed.getByText(announcement.body)).toBeVisible();
+    await expect(events).toHaveCount(0);
+
+    await filter("Upcoming").click();
+    await expect(events).toHaveText([firstDate.event.title, secondDate.event.title]);
+    await feed.getByRole("button", { name: "Load more posts", exact: true }).click();
+    await expect(events).toHaveText([firstDate.event.title, secondDate.event.title, thirdDate.event.title]);
+    expect(requests).toContainEqual({ filter: "upcoming", before: upcomingCursor });
+    await expect(feed.getByRole("button", { name: "Load more posts", exact: true })).toBeHidden();
+
+    await filter("Play review").click();
+    const retry = feed.getByRole("button", { name: "Retry", exact: true });
+    await expect(retry).toBeVisible();
+    await retry.click();
+    await expect(feed.getByText("No play reviews yet.", { exact: true })).toBeVisible();
+
+    await filter("Questions").click();
+    const card = feed.locator("[data-team-stream-post]");
+    await expect(card).toHaveCount(1);
+    await expect(card.getByText(POST_COPY)).toBeVisible();
+    await card.getByRole("button", { name: /1 question/ }).click();
+    const thread = card.locator(":scope > [data-team-stream-thread]");
+    await expect(thread.getByText(question.body, { exact: true })).toBeVisible();
+    await thread.getByRole("button", { name: "Close thread", exact: true }).click();
+
+    const search = board.getByRole("searchbox", { name: "Search Bulletin Board" });
+    await search.fill("helmets");
+    await search.press("Enter");
+    await expect(board.getByRole("region", { name: "Bulletin Board search results" }).getByText(announcement.body)).toBeVisible();
+    await board.getByRole("button", { name: "Clear search", exact: true }).click();
+    await expect(filter("Questions")).toHaveAttribute("aria-pressed", "true");
+    await expect(feed.getByText(POST_COPY)).toBeVisible();
+    await expect(feed.getByText(announcement.body)).toBeHidden();
+
+    await goToTab(page, "dashboard");
+    await expect(page.locator("#teamStreamHome [data-team-stream-home-posts]").getByText(announcement.body)).toBeVisible();
+    await goToTab(page, "bulletinboard");
+    await expect(filter("Questions")).toHaveAttribute("aria-pressed", "true");
+    await expect(feed.getByText(POST_COPY)).toBeVisible();
+    await filter("All posts").click();
+    await expect(feed.getByText(announcement.body)).toBeVisible();
+    await expect(filter("All posts")).toHaveAttribute("aria-pressed", "true");
+  } finally {
+    pendingAnnouncement.resolve();
+  }
+});
+
 test("schedules and cancels an RSVP reminder from a published post", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   const deadlineAt = Math.floor(Date.now() / 1000) + 4 * 86_400;

@@ -62,6 +62,11 @@ function localTimeAsUtc(formatter, time) {
   return Date.parse(`${parts.year.padStart(4, "0")}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`);
 }
 
+export function teamStreamLocalDate(time, timeZone) {
+  const parts = Object.fromEntries(zoneFormatter(timeZone).formatToParts(time).map(({ type, value }) => [type, value]));
+  return `${parts.year.padStart(4, "0")}-${parts.month}-${parts.day}`;
+}
+
 function eventUtcTime(date, time, formatter, label) {
   const wallTime = Date.parse(`${date}T${time}:00Z`);
   const candidates = new Set();

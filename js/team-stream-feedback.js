@@ -140,6 +140,7 @@ function _teamStreamSetFeedback(state, postId, feedback) {
   if (state.posts.has(postId)) state.posts.set(postId, updated);
   if (state.pinPost?.id === postId) state.pinPost = updated;
   state.writes.set(postId, ++state.version);
+  if (Boolean(post.feedback?.questionCount) !== Boolean(feedback.questionCount)) _teamStreamInvalidateFeedFilters(state, "questions");
 }
 
 async function toggleTeamStreamPin(postId) {
