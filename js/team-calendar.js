@@ -1,5 +1,6 @@
 /* Dashboard calendar is scoped to the signed-in account and reads published dates independently of the feed. */
 const TEAM_CALENDAR_REFRESH_MS = 20_000;
+const TEAM_CALENDAR_PREVIEW_DATES = 5;
 const TEAM_CALENDAR_DATE_TOOLS = {
   month: new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric", timeZone: "UTC" }),
   monthName: new Intl.DateTimeFormat(undefined, { month: "long", timeZone: "UTC" }),
@@ -24,6 +25,10 @@ function _teamCalendarAt(date, event) {
   return event.date <= date && date <= (event.endDate || event.date);
 }
 
+function _teamCalendarSpansMonth(event, month) {
+  return event.date.slice(0, 7) <= month && (event.endDate || event.date).slice(0, 7) >= month;
+}
+
 function _teamCalendarEventKind(event) {
   return Object.hasOwn(TEAM_STREAM_EVENT_LABELS, event.kind) ? event.kind : "";
 }
@@ -46,6 +51,7 @@ function _teamCalendarSection(home) {
       <p class="team-calendar-status" data-team-calendar-copy-status role="status" tabindex="-1"></p>
       <div class="team-calendar-copy-actions">
         <button type="button" class="btn btn-secondary" data-team-calendar-action="paste" hidden>Paste event here</button>
+        <button type="button" class="btn btn-secondary" data-team-calendar-action="copy-next-week" hidden>Copy to next week</button>
         <button type="button" class="btn btn-ghost" data-team-calendar-action="clear-copy" hidden>Clear copy</button>
         <button type="button" class="btn btn-ghost" data-team-calendar-action="discard-copy" hidden>Discard copied draft</button>
       </div>
@@ -79,10 +85,13 @@ function _teamCalendarSection(home) {
         <div class="team-calendar-agenda-head">
           <h4 id="teamCalendarAgendaTitle" data-team-calendar-agenda-title aria-live="polite">Events this month</h4>
           <div class="team-calendar-agenda-actions" data-team-calendar-agenda-actions>
-            <button type="button" class="btn btn-ghost" data-team-calendar-action="all" hidden>Show all dates</button>
+            <button type="button" class="btn btn-ghost" data-team-calendar-action="all" hidden>Back to month</button>
+            <button type="button" class="btn btn-ghost" data-team-calendar-action="toggle-agenda"
+              aria-controls="teamCalendarAgendaEvents" aria-expanded="false" hidden>Show full month</button>
           </div>
         </div>
-        <div class="team-calendar-events" data-team-calendar-events></div>
+        <p class="team-calendar-agenda-summary" data-team-calendar-agenda-summary aria-live="polite" hidden></p>
+        <div class="team-calendar-events" id="teamCalendarAgendaEvents" data-team-calendar-events></div>
         <p class="team-calendar-status" data-team-calendar-status role="status"></p>
         <button type="button" class="btn btn-secondary" data-team-calendar-action="retry" hidden>Retry</button>
         <button type="button" class="btn btn-secondary" data-team-calendar-action="more" hidden>Load more events</button>
@@ -118,9 +127,17 @@ function _teamCalendarClearMonth(state) {
   state.nextCursor = null;
   state.checkedAt = 0;
   state.checked = false;
-  state.expanded = false;
+  state.loadedPages = 0;
   state.failedCursor = "";
   state.error = "";
+}
+
+function _teamCalendarClearScopedEvents(state) {
+  state.pending.clear();
+  state.accepted.clear();
+  state.sequences.clear();
+  _teamCalendarClearCopy(state);
+  closeTeamCalendarEvent({ returnFocus: false });
 }
 
 function renderTeamCalendar(stream, home, canCompose) {
@@ -129,10 +146,10 @@ function renderTeamCalendar(stream, home, canCompose) {
   if (_teamCalendar?.owner !== stream.owner) {
     resetTeamCalendar();
     _teamCalendar = {
-      owner: stream.owner, section, month: _teamCalendarToday().slice(0, 7), selectedDay: "", focusDay: "",
+      owner: stream.owner, section, month: _teamCalendarToday().slice(0, 7), selectedDay: "", focusDay: "", agendaExpanded: false,
       events: new Map(), pending: new Map(), accepted: new Map(), checkedAt: 0, checked: false, error: "",
       sequences: new Map(),
-      expanded: false, failedCursor: "", nextCursor: null, request: null, season: undefined, responseSeason: undefined,
+      loadedPages: 0, failedCursor: "", nextCursor: null, request: null, season: undefined, responseSeason: undefined, scopeBlocked: false,
       canCompose: false, copied: null, copyRequest: null, copyError: "",
     };
   }
@@ -152,7 +169,7 @@ function renderTeamCalendar(stream, home, canCompose) {
     }
   }
   const pending = new Map();
-  if (state.responseSeason === undefined || state.season === undefined || state.responseSeason === state.season) {
+  if (!state.scopeBlocked && (state.responseSeason === undefined || state.season === undefined || state.responseSeason === state.season)) {
     for (const post of stream.posts.values()) {
       if (!post.event) continue;
       if (post.pending) {
@@ -174,7 +191,7 @@ function renderTeamCalendar(stream, home, canCompose) {
 }
 
 function _teamCalendarInvalidate(state) {
-  if (state.expanded || state.request?.after) return;
+  if (state.request?.after) return;
   state.checkedAt = 0;
   state.request?.controller.abort();
   state.request = null;
@@ -194,9 +211,55 @@ function invalidateTeamCalendarVisibility(owner, id) {
 
 function refreshTeamCalendar() {
   const state = _teamCalendar;
-  if (!state || state.owner !== _teamStreamOwner() || !_teamStreamHomeVisible() || state.request || state.expanded ||
+  if (!state || state.owner !== _teamStreamOwner() || !_teamStreamHomeVisible() || state.request ||
       Date.now() - state.checkedAt < TEAM_CALENDAR_REFRESH_MS) return;
   void _teamCalendarLoad(state);
+}
+
+async function _teamCalendarReadPage(owner, month, after, controller) {
+  const [teamId, actor] = JSON.parse(owner);
+  const query = new URLSearchParams({ month });
+  if (after) query.set("after", after);
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const response = await fetch(`/api/team-calendar?${query}`, {
+      credentials: "same-origin", cache: "no-store", signal: controller.signal,
+      headers: { Accept: "application/json", "X-BC-Expected-Team": teamId, "X-BC-Expected-Actor": actor },
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.ok || data.month !== month || !Array.isArray(data.events)) {
+      throw Object.assign(new Error("Couldn’t load team events. Try again."), { status: response.status });
+    }
+    return data;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function _teamCalendarAfterCursor({ id, event }, [date, time, cursorId]) {
+  if (event.date !== date) return event.date > date;
+  const startTime = event.startTime || "";
+  if (startTime !== time) return startTime > time;
+  return id > cursorId;
+}
+
+function _teamCalendarPruneAccepted(state, acceptedBeforeRead, events, after) {
+  const lower = after ? after.split("|") : null;
+  const upper = state.nextCursor ? state.nextCursor.split("|") : null;
+  for (const [id, item] of acceptedBeforeRead) {
+    // An append might have started before a locally saved event finished.
+    if (state.accepted.get(id) !== item) continue;
+    const listed = events.get(id);
+    if (listed) {
+      if ((listed.event.sequence || 0) >= (item.event.sequence || 0)) state.accepted.delete(id);
+      continue;
+    }
+    const startsBeforeItem = !lower || (lower.length === 3 && _teamCalendarAfterCursor(item, lower));
+    const endsAtOrAfterItem = !upper || (upper.length === 3 && !_teamCalendarAfterCursor(item, upper));
+    if ((startsBeforeItem && endsAtOrAfterItem) || (!after && !_teamCalendarSpansMonth(item.event, state.month))) {
+      state.accepted.delete(id);
+    }
+  }
 }
 
 async function _teamCalendarLoad(state, after = "") {
@@ -208,7 +271,6 @@ async function _teamCalendarLoad(state, after = "") {
     _teamCalendarRender(state);
     return;
   }
-  const [teamId, actor] = JSON.parse(state.owner);
   const month = state.month;
   const controller = new AbortController();
   const request = { controller, after };
@@ -216,56 +278,64 @@ async function _teamCalendarLoad(state, after = "") {
   state.error = "";
   _teamCalendarRender(state);
   const current = () => _teamCalendar === state && state.request === request && state.owner === _teamStreamOwner();
-  const query = new URLSearchParams({ month });
-  if (after) query.set("after", after);
-  const timeout = setTimeout(() => controller.abort(), 10_000);
+  // Fetch the same span on refresh. Committing pages together avoids dropping
+  // dates from later pages or mixing old and refreshed pagination boundaries.
+  const events = new Map();
+  const acceptedBeforeRead = new Map(state.accepted);
+  const previousSeason = state.responseSeason !== undefined ? state.responseSeason : state.season;
+  let pageLimit = after ? 1 : Math.max(1, state.loadedPages);
+  let loadedPages = 0;
+  let seasonId = previousSeason;
+  let cursor = after;
+  let retryCursor = after;
   try {
-    const response = await fetch(`/api/team-calendar?${query}`, {
-      credentials: "same-origin", cache: "no-store", signal: controller.signal,
-      headers: { Accept: "application/json", "X-BC-Expected-Team": teamId, "X-BC-Expected-Actor": actor },
-    });
-    const data = await response.json().catch(() => null);
-    if (!current()) return;
-    if (!response.ok || !data?.ok || data.month !== month || !Array.isArray(data.events)) {
-      if (response.status === 401 || response.status === 403 || response.status === 409) {
-        state.events.clear();
-        state.accepted.clear();
-        state.nextCursor = null;
-        state.responseSeason = undefined;
-        _teamCalendarClearCopy(state);
-        closeTeamCalendarEvent({ returnFocus: false });
+    do {
+      const data = await _teamCalendarReadPage(state.owner, month, cursor, controller);
+      if (!current()) return;
+      if ((after || loadedPages) && seasonId !== data.seasonId) {
+        _teamCalendarClearMonth(state);
+        _teamCalendarClearScopedEvents(state);
+        state.responseSeason = data.seasonId;
+        void _teamCalendarLoad(state);
+        return;
       }
-      state.error = "Couldn’t load team events. Try again.";
-      return;
+      if (seasonId !== data.seasonId) pageLimit = 1;
+      seasonId = data.seasonId;
+      cursor = data.nextCursor || null;
+      loadedPages += 1;
+      for (const item of data.events) events.set(item.id, item);
+    } while (cursor && loadedPages < pageLimit);
+
+    if (previousSeason !== undefined && previousSeason !== seasonId) _teamCalendarClearScopedEvents(state);
+    state.responseSeason = seasonId;
+    state.scopeBlocked = false;
+    state.nextCursor = cursor;
+    if (after) {
+      for (const [id, item] of events) state.events.set(id, item);
+      state.loadedPages += loadedPages;
+    } else {
+      state.events = events;
+      state.loadedPages = loadedPages;
     }
-    if (after && state.responseSeason !== data.seasonId) {
-      _teamCalendarClearMonth(state);
-      state.accepted.clear();
-      state.responseSeason = data.seasonId;
-      _teamCalendarClearCopy(state);
-      closeTeamCalendarEvent({ returnFocus: false });
-      void _teamCalendarLoad(state);
-      return;
-    }
-    if (!after || state.responseSeason !== data.seasonId) state.events.clear();
-    if (state.responseSeason !== undefined && state.responseSeason !== data.seasonId) {
-      state.accepted.clear();
-      _teamCalendarClearCopy(state);
-      closeTeamCalendarEvent({ returnFocus: false });
-    }
-    state.responseSeason = data.seasonId;
-    state.nextCursor = data.nextCursor || null;
-    for (const item of data.events) state.events.set(item.id, item);
-    if (!after) state.accepted.clear();
-    state.expanded ||= Boolean(after);
+    _teamCalendarPruneAccepted(state, acceptedBeforeRead, events, after);
     state.checked = true;
     state.checkedAt = Date.now();
-  } catch (_) {
-    if (current()) state.error = "Couldn’t load team events. Try again.";
+    _teamCalendarReconcileDetail(state);
+  } catch (error) {
+    if (!current()) return;
+    if ([401, 403, 409].includes(error.status)) {
+      retryCursor = "";
+      state.scopeBlocked = true;
+      state.events.clear();
+      _teamCalendarClearScopedEvents(state);
+      state.nextCursor = null;
+      state.loadedPages = 0;
+      state.responseSeason = undefined;
+    }
+    state.error = "Couldn’t load team events. Try again.";
   } finally {
-    clearTimeout(timeout);
     if (current()) {
-      state.failedCursor = state.error ? after : "";
+      state.failedCursor = state.error ? retryCursor : "";
       state.request = null;
       _teamCalendarRender(state);
     }
@@ -277,8 +347,7 @@ function _teamCalendarEvents(state) {
   if (state.season !== undefined && state.season === state.responseSeason) {
     for (const pending of teamCalendarPendingComposerEvents(state.season)) events.set(pending.id, pending);
   }
-  return [...events.values()].filter(({ event }) => event?.date &&
-    event.date.slice(0, 7) <= state.month && (event.endDate || event.date).slice(0, 7) >= state.month)
+  return [...events.values()].filter(({ event }) => event?.date && _teamCalendarSpansMonth(event, state.month))
     .sort((a, b) => a.event.date.localeCompare(b.event.date) || (a.event.startTime || "").localeCompare(b.event.startTime || "") ||
       a.event.title.localeCompare(b.event.title) || a.id.localeCompare(b.id));
 }
@@ -287,12 +356,18 @@ function renderTeamCalendarPending() {
   if (_teamCalendar) _teamCalendarRender(_teamCalendar);
 }
 
-function teamCalendarEventSaved(post, { selectDate = false } = {}) {
+function teamCalendarEventSaved(post, { selectDate = false, copiedFrom } = {}) {
   const state = _teamCalendar;
   if (!post?.event?.date || !state || state.owner !== _teamStreamOwner()) return;
   const expectedSeason = state.season !== undefined ? state.season : state.responseSeason;
   if (expectedSeason !== undefined && post.seasonId !== expectedSeason) return;
+  if (state.scopeBlocked) {
+    _teamCalendarInvalidate(state);
+    refreshTeamCalendar();
+    return;
+  }
   const { id, event, postToBulletin, audience } = post;
+  if (copiedFrom && state.copied?.id === copiedFrom) state.copied.lastSavedDate = event.date;
   state.accepted.set(id, { id, event, postToBulletin, audience });
   state.sequences.set(id, event.sequence || 0);
   refreshTeamCalendarEventDetail(id);
@@ -385,6 +460,16 @@ function refreshTeamCalendarEventDetail(id) {
   if (_teamCalendarDetail?.id !== id) return false;
   void _teamCalendarLoadDetail(_teamCalendarDetail);
   return true;
+}
+
+function _teamCalendarReconcileDetail(state) {
+  const view = _teamCalendarDetail;
+  if (view?.state !== state || view.controller || !view.post) return;
+  const event = view.post.event;
+  const listed = state.events.get(view.id)?.event;
+  const changed = listed && (listed.sequence || 0) > (event.sequence || 0);
+  const missing = !listed && !state.nextCursor && _teamCalendarSpansMonth(event, state.month);
+  if (changed || missing) void _teamCalendarLoadDetail(view);
 }
 
 async function _teamCalendarLoadDetail(view) {
@@ -508,7 +593,8 @@ function _teamCalendarEventHtml({ id, event, pending, postToBulletin }, dayId, c
         aria-label="Copy ${escapeAttr(event.title)}" aria-disabled="${copying}">Copy</button>` : ""}`}</li>`;
 }
 
-function _teamCalendarAgendaHtml(items, month, selectedDay, canCopy, copying, canCompose) {
+function _teamCalendarAgendaHtml(items, state, canCopy) {
+  const { month, selectedDay, agendaExpanded, copyRequest, canCompose } = state;
   const groups = new Map();
   const first = `${month}-01`;
   for (const item of items) {
@@ -516,13 +602,22 @@ function _teamCalendarAgendaHtml(items, month, selectedDay, canCopy, copying, ca
     if (!groups.has(date)) groups.set(date, []);
     groups.get(date).push(item);
   }
-  return Array.from(groups, ([date, events]) => {
+  const dates = Array.from(groups);
+  let agendaDates = dates;
+  if (!selectedDay && !agendaExpanded && dates.length > TEAM_CALENDAR_PREVIEW_DATES) {
+    const today = _teamCalendarToday();
+    const upcoming = today.startsWith(month) ? dates.findIndex(([date]) => date >= today) : 0;
+    const start = Math.min(upcoming < 0 ? dates.length : upcoming, dates.length - TEAM_CALENDAR_PREVIEW_DATES);
+    agendaDates = dates.slice(start, start + TEAM_CALENDAR_PREVIEW_DATES);
+  }
+  const html = agendaDates.map(([date, events]) => {
     const dateAttr = escapeAttr(date);
     const dayId = selectedDay ? "teamCalendarAgendaTitle" : `teamCalendarAgendaDate-${dateAttr}`;
     const heading = selectedDay ? "" : `<h5 class="team-calendar-agenda-date" id="${dayId}"><time datetime="${dateAttr}">${escapeHtml(TEAM_CALENDAR_DATE_TOOLS.agendaDay.format(_teamCalendarDate(date)))}</time></h5>`;
-    const rows = events.map((event) => _teamCalendarEventHtml(event, dayId, canCopy, copying, canCompose));
+    const rows = events.map((event) => _teamCalendarEventHtml(event, dayId, canCopy, Boolean(copyRequest), canCompose));
     return `${heading}<ul class="team-calendar-event-list" role="list">${rows.join("")}</ul>`;
   }).join("");
+  return { html, visibleDates: agendaDates.length, dateCount: dates.length };
 }
 
 function _teamCalendarCanCopy(state) {
@@ -544,6 +639,13 @@ function _teamCalendarCopyDraft(state) {
   return record.copyDraft || record.pending ? { key, record } : null;
 }
 
+function _teamCalendarNextCopyDate(copied) {
+  if (!copied) return "";
+  const date = _teamCalendarDate(copied.lastSavedDate || copied.event.date);
+  date.setUTCDate(date.getUTCDate() + 7);
+  return date.getUTCFullYear() <= 9999 ? date.toISOString().slice(0, 10) : "";
+}
+
 function _teamCalendarRenderCopy(state) {
   const clipboard = state.section.querySelector("[data-team-calendar-clipboard]");
   const draft = _teamCalendarCopyDraft(state);
@@ -553,17 +655,34 @@ function _teamCalendarRenderCopy(state) {
   const status = clipboard.querySelector("[data-team-calendar-copy-status]");
   const message = copyError || (copyRequest ? "Copying event…" : draft?.record.pending ? "A copied event is waiting to save."
     : draft ? "A copied event is saved as a draft."
-    : !selectedDay || selectedDay === copied?.event.date ? `${copied.event.title} copied. Select another date to paste.` : `${copied.event.title} copied.`);
+    : !selectedDay ? `${copied.event.title} copied. Select a date to paste.` : `${copied.event.title} copied.`);
   if (status.textContent !== message) status.textContent = message;
   const paste = clipboard.querySelector('[data-team-calendar-action="paste"]');
   paste.textContent = draft ? "Resume copied event" : "Paste event here";
-  paste.hidden = !draft && (!selectedDay || selectedDay === copied?.event.date || !copied);
+  paste.hidden = Boolean(copyRequest) || (!draft && (!selectedDay || !copied));
+  const nextWeek = clipboard.querySelector('[data-team-calendar-action="copy-next-week"]');
+  const nextDate = _teamCalendarNextCopyDate(copied);
+  nextWeek.hidden = Boolean(draft || copyRequest) || !nextDate;
+  if (nextDate) {
+    const date = TEAM_CALENDAR_DATE_TOOLS.day.format(_teamCalendarDate(nextDate));
+    nextWeek.setAttribute("aria-label", `Copy to next week, ${date}`);
+  }
   clipboard.querySelector('[data-team-calendar-action="clear-copy"]').hidden = !copied || Boolean(draft);
   clipboard.querySelector('[data-team-calendar-action="discard-copy"]').hidden = !draft || Boolean(draft.record.pending);
 }
 
-function refreshTeamCalendarCopy() {
-  if (_teamCalendar) _teamCalendarRenderCopy(_teamCalendar);
+function refreshTeamCalendarCopy(returnFocus = false) {
+  const state = _teamCalendar;
+  if (!state) return;
+  const focused = document.activeElement;
+  _teamCalendarRenderCopy(state);
+  if (!returnFocus || !_teamStreamHomeVisible()) return;
+  const clipboard = state.section.querySelector("[data-team-calendar-clipboard]");
+  if (clipboard.contains(focused) && focused.getClientRects().length) return;
+  const target = clipboard.querySelector(".team-calendar-copy-actions button:not([hidden])");
+  if (!target?.getClientRects().length) return;
+  scrollElementWithinPanel(target, { behavior: "auto" });
+  target.focus({ preventScroll: true });
 }
 
 function _teamCalendarFocusAfterCopy(state, sourceId) {
@@ -583,7 +702,7 @@ async function _teamCalendarCopyEvent(state, id) {
   state.copyError = "";
   _teamCalendarRender(state);
   const clipboard = state.section.querySelector("[data-team-calendar-clipboard]");
-  scrollElementWithinPanel(clipboard, { behavior: "auto" });
+  scrollElementWithinPanel(clipboard, { behavior: "auto", block: "center" });
   clipboard.querySelector("[data-team-calendar-copy-status]").focus({ preventScroll: true });
   const current = () => _teamCalendar === state && state.copyRequest === controller && state.season === season && _teamCalendarCanCopy(state);
   try {
@@ -604,18 +723,18 @@ async function _teamCalendarCopyEvent(state, id) {
   }
 }
 
-function _teamCalendarPasteEvent(state, button) {
-  if (!_teamCalendarCanCopy(state)) return;
-  const { copied, selectedDay, season } = state;
+function _teamCalendarPasteEvent(state, button, destination = state.selectedDay) {
+  if (!_teamCalendarCanCopy(state) || state.copyRequest) return;
+  const { copied, season } = state;
   if (_teamCalendarCopyDraft(state)) {
     openTeamStreamEventCopy(button, season);
     return;
   }
-  if (!selectedDay || !copied || selectedDay === copied.event.date) return;
+  if (!destination || !copied) return;
   const { kind, title, date, startTime, endDate, endTime, timeZone, location, practiceId } = copied.event;
-  const event = { kind, title, date: selectedDay, startTime, endDate: "", endTime, timeZone, location, dateOnly: !startTime };
+  const event = { kind, title, date: destination, startTime, endDate: "", endTime, timeZone, location, dateOnly: !startTime };
   if (endDate) {
-    const offset = _teamCalendarDate(selectedDay).getTime() - _teamCalendarDate(date).getTime();
+    const offset = _teamCalendarDate(destination).getTime() - _teamCalendarDate(date).getTime();
     const end = new Date(_teamCalendarDate(endDate).getTime() + offset);
     if (!Number.isFinite(end.getTime()) || end.getUTCFullYear() > 9999) {
       state.copyError = "Choose a date within the supported calendar range.";
@@ -632,7 +751,7 @@ function _teamCalendarPasteEvent(state, button) {
   const audience = copied.audience?.kind === "groups"
     ? { kind: "groups", groupIds: (copied.audience.groups || []).map(({ id }) => id).sort() }
     : copied.audience?.kind === "staff" ? { kind: "staff" } : undefined;
-  openTeamStreamEventCopy(button, season, { body: copied.body, bodyFormat: copied.bodyFormat, event, audience });
+  openTeamStreamEventCopy(button, season, { body: copied.body, bodyFormat: copied.bodyFormat, event, audience }, copied.id);
 }
 
 async function _teamCalendarDiscardCopy(state) {
@@ -688,9 +807,21 @@ function _teamCalendarRender(state) {
   const activeAttr = active?.hasAttribute("data-team-calendar-copy-event") ? "data-team-calendar-copy-event" : "data-team-calendar-post";
   const activeId = active?.getAttribute(activeAttr);
   const canCopy = _teamCalendarCanCopy(state);
-  if (setHtml(agenda, "agendaHtml", _teamCalendarAgendaHtml(showing, month, selectedDay, canCopy, Boolean(state.copyRequest), state.canCompose)) && activeId) {
+  const { html, visibleDates, dateCount } = _teamCalendarAgendaHtml(showing, state, canCopy);
+  if (setHtml(agenda, "agendaHtml", html) && activeId) {
     agenda.querySelector(`[${activeAttr}="${CSS.escape(activeId)}"]`)?.focus({ preventScroll: true });
   }
+  const toggle = section.querySelector('[data-team-calendar-action="toggle-agenda"]');
+  const showToggle = !selectedDay && dateCount > TEAM_CALENDAR_PREVIEW_DATES;
+  toggle.hidden = !showToggle;
+  toggle.setAttribute("aria-expanded", String(state.agendaExpanded));
+  setText('[data-team-calendar-action="toggle-agenda"]', state.agendaExpanded ? "Show fewer dates"
+    : state.nextCursor ? "Show more dates" : "Show full month");
+  const summary = section.querySelector("[data-team-calendar-agenda-summary]");
+  summary.hidden = !showToggle;
+  const dateUnit = state.nextCursor ? "loaded dates" : "dates";
+  setText("[data-team-calendar-agenda-summary]", state.agendaExpanded ? `${dateCount} ${dateUnit}`
+    : `Showing ${visibleDates} of ${dateCount} ${dateUnit}`);
   setText("[data-team-calendar-status]", state.error || (!showing.length ? (!state.checked ? "Loading team events…"
     : state.nextCursor ? "Load more events to see additional dates." : selectedDay ? "No events on this day." : "No events this month.") : ""));
   section.querySelector('[data-team-calendar-action="all"]').hidden = !selectedDay;
@@ -709,6 +840,7 @@ function _teamCalendarShowMonth(state, month, selectedDay = "", focusDay = selec
   state.selectedDay = selectedDay;
   state.focusDay = focusDay;
   if (changed) {
+    state.agendaExpanded = false;
     _teamCalendarClearMonth(state);
     void _teamCalendarLoad(state);
   } else {
@@ -763,6 +895,8 @@ function _teamCalendarClick(event) {
     void openTeamCalendarComposer(button);
   } else if (teamCalendarAction === "paste") {
     _teamCalendarPasteEvent(state, button);
+  } else if (teamCalendarAction === "copy-next-week") {
+    _teamCalendarPasteEvent(state, button, _teamCalendarNextCopyDate(state.copied));
   } else if (teamCalendarAction === "clear-copy") {
     const sourceId = state.copied?.id;
     _teamCalendarClearCopy(state);
@@ -774,6 +908,9 @@ function _teamCalendarClick(event) {
     state.selectedDay = "";
     _teamCalendarRender(state);
     state.section.querySelector(`[data-team-calendar-day="${state.focusDay}"]`)?.focus();
+  } else if (teamCalendarAction === "toggle-agenda") {
+    state.agendaExpanded = !state.agendaExpanded;
+    _teamCalendarRender(state);
   } else if (teamCalendarAction === "retry" || teamCalendarAction === "more") {
     void _teamCalendarLoad(state, teamCalendarAction === "more" ? state.nextCursor : state.failedCursor);
   } else if (teamCalendarAction === "today") {

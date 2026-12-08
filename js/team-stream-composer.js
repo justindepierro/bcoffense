@@ -158,8 +158,8 @@ function openTeamStreamEventComposer(trigger, date = "", { selectDate = true } =
   return openTeamStreamComposer("home", trigger, null, "", { eventDate: date, selectDate });
 }
 
-function openTeamStreamEventCopy(trigger, seasonId, draft) {
-  return openTeamStreamComposer("home", trigger, null, "", { eventCopy: { seasonId, draft }, selectDate: true });
+function openTeamStreamEventCopy(trigger, seasonId, draft, sourceId) {
+  return openTeamStreamComposer("home", trigger, null, "", { eventCopy: { seasonId, draft, sourceId }, selectDate: true });
 }
 
 function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null, editPostId = null, options = {}) {
@@ -324,7 +324,7 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   share.hidden = true;
   [share, mentions, selected, catalog, status, receipt].forEach((element) => element.replaceChildren());
   mentions._teamStreamHtml = null;
-  if (view.eventCopy) refreshTeamCalendarCopy();
+  if (view.eventCopy) refreshTeamCalendarCopy(returnFocus);
   else if (view.calendarEntry) renderTeamCalendarPending();
 }
 
@@ -1037,7 +1037,7 @@ function _streamComposerAcceptRelease(view, data, sequence) {
       }
     }
     if (view.eventCopy?.draft && !view.record.copyDraft && !view.record.pending) {
-      view.record = { ...view.record, draft: { ...view.record.draft, ...view.eventCopy.draft }, copyDraft: true };
+      view.record = { ...view.record, draft: { ...view.record.draft, ...view.eventCopy.draft }, copyDraft: true, copySourceId: view.eventCopy.sourceId };
       _streamComposerWrite(key, view.record);
     }
     view.els.text.value = view.record.draft.body;
@@ -2324,7 +2324,7 @@ function _streamComposerSettle(view, intent,
     const calendarOnly = post.postToBulletin === false;
     const published = { ...post, seasonId };
     if (post.event && typeof teamCalendarEventSaved === "function") {
-      teamCalendarEventSaved(published, { selectDate: view.selectDate });
+      teamCalendarEventSaved(published, { selectDate: view.selectDate, copiedFrom: saved.copySourceId });
     }
     const visible = !calendarOnly && teamStreamUpsertPost(published);
     if (calendarOnly || visible) showToast(calendarOnly ? "✓ Event saved to calendar" : "✓ Posted to Bulletin Board", { type: "success" });

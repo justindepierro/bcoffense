@@ -23,6 +23,71 @@ async function chooseCreate(surface, item) {
   await surface.page().getByRole("menu", { name: "Create", exact: true }).getByRole("menuitem", { name: item, exact: true }).click();
 }
 
+test("refreshes all loaded calendar pages together and keeps them on a transient failure", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
+  const identity = { username: "player", role: "player", label: "Fixture player", teamId: "calendar-team", d1UserId: "calendar-player" };
+  const updated = { ...PUBLISHED, event: { ...PUBLISHED.event, title: "Walkthrough moved", date: "2026-12-14", sequence: 1 } };
+  const added = { ...SECOND_EVENT, event: { ...SECOND_EVENT.event, title: "Added independent practice", date: "2026-12-19" } };
+  const saved = { id: "ddffb354-0a22-4fcd-845c-f5c80e829c5a", seasonId: SEASON, postToBulletin: false,
+    event: { ...PUBLISHED.event, title: "Locally confirmed practice", date: "2026-12-28" } };
+  const cursorFor = ({ id, event }) => `${event.date}|${event.startTime || ""}|${id}`;
+  const reads = [];
+  let refresh = false;
+  let failNextSecondPage = true;
+
+  await page.clock.setFixedTime(new Date("2026-12-08T15:00:00Z"));
+  await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
+  await page.route(/\/api\/team-stream(?:\?|$)/, (route) =>
+    route.fulfill({ json: { ok: true, seasonId: SEASON, canPublish: false, posts: [], nextCursor: null } }));
+  await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const month = query.get("month");
+    const after = query.get("after");
+    reads.push(after);
+    if (refresh && after && failNextSecondPage) {
+      failNextSecondPage = false;
+      return route.fulfill({ status: 503, json: { ok: false } });
+    }
+    const events = refresh ? (!after ? [updated] : after === cursorFor(updated) ? [added] : [saved])
+      : (after ? [SECOND_EVENT] : [PUBLISHED]);
+    const nextCursor = !after || (refresh && after === cursorFor(updated)) ? cursorFor(events[0]) : null;
+    return route.fulfill({ json: { ok: true, month, seasonId: SEASON, events, nextCursor } });
+  });
+  await login(page, { role: "player" });
+  await dismissFirstUse(page);
+  await goToTab(page, "dashboard");
+
+  const calendar = page.getByRole("region", { name: "Team calendar", exact: true });
+  const item = ({ event }) => calendar.getByRole("button", { name: `Open ${event.title} event details`, exact: true });
+  await expect(item(PUBLISHED)).toBeVisible();
+  await calendar.getByRole("button", { name: "Load more events", exact: true }).click();
+  await expect(item(SECOND_EVENT)).toBeVisible();
+
+  refresh = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(calendar.getByText("Couldn’t load team events. Try again.", { exact: true })).toBeVisible();
+  await expect(item(PUBLISHED)).toBeVisible();
+  await expect(item(SECOND_EVENT)).toBeVisible();
+  await expect(item(updated)).toHaveCount(0);
+
+  await calendar.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(item(updated)).toBeVisible();
+  await expect(item(added)).toBeVisible();
+  await expect(item(PUBLISHED)).toHaveCount(0);
+  await expect(item(SECOND_EVENT)).toHaveCount(0);
+  expect(reads).toEqual([null, cursorFor(PUBLISHED), null, cursorFor(updated), null, cursorFor(updated)]);
+
+  await page.evaluate((post) => teamCalendarEventSaved(post), saved);
+  await expect.poll(() => reads.length).toBe(8);
+  const more = calendar.getByRole("button", { name: "Load more events", exact: true });
+  await expect(more).toBeEnabled();
+  await expect(item(saved)).toBeVisible();
+  await more.click();
+  await expect(more).toBeHidden();
+  await expect(item(saved)).toBeVisible();
+  expect(reads.slice(6)).toEqual([null, cursorFor(updated), cursorFor(added)]);
+});
+
 test("Team calendar shows published dates on Home and lets staff post an event on a selected day", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
   test.setTimeout(75_000);
@@ -143,7 +208,7 @@ test("Team calendar shows published dates on Home and lets staff post an event o
     await expect(home.getByRole("heading", { name: "December 2026" })).toBeVisible();
     await expect(home.locator('[aria-current="date"]')).toHaveAttribute("aria-pressed", "true");
     await expect(home.getByText("No events on this day.")).toBeVisible();
-    await home.getByRole("button", { name: "Show all dates" }).click();
+    await home.getByRole("button", { name: "Back to month" }).click();
     const source = home.getByRole("button", { name: "Open Saturday walkthrough event details" });
     await expect(source).toBeVisible();
     await assertNoHorizontalOverflow(player);
@@ -434,7 +499,7 @@ test("staff can copy a restricted overnight event to another month without repla
   await goToTab(page, "dashboard");
   const calendar = page.getByRole("region", { name: "Team calendar", exact: true });
   await calendar.getByRole("button", { name: "Copy Saturday walkthrough", exact: true }).click();
-  const copyStatus = calendar.getByText("Saturday walkthrough copied. Select another date to paste.");
+  const copyStatus = calendar.getByText("Saturday walkthrough copied. Select a date to paste.");
   await expect(copyStatus).toBeInViewport();
   await expect(copyStatus).toBeFocused();
   await calendar.getByRole("button", { name: "Next month" }).click();
@@ -480,6 +545,82 @@ test("staff can copy a restricted overnight event to another month without repla
   await expect(board.getByRole("button", { name: "Retry post", exact: true })).toHaveCount(0);
   await chooseCreate(board, "New team post");
   await expect(postComposer.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Unrelated saved draft");
+});
+
+test("copies an overnight event on the same date and advances the original template week by week", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
+  const identity = { username: "coach", role: "coach", label: "Fixture coach", teamId: "calendar-team", d1UserId: "calendar-coach" };
+  const event = { ...PUBLISHED.event, title: "Overnight coaches meeting", kind: "meeting", date: "2026-12-26",
+    endDate: "2026-12-27", startTime: "22:00", endTime: "01:00" };
+  const source = { ...PUBLISHED, event, postToBulletin: false, audience: { kind: "staff" } };
+  const saved = [source];
+  const writes = [];
+  const scope = { ok: true, seasonId: SEASON, canPublish: true };
+  await page.clock.setFixedTime(new Date("2026-12-08T15:00:00Z"));
+  await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
+  await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => {
+    const month = new URL(route.request().url()).searchParams.get("month");
+    const events = saved.filter(({ event: details }) => details.date.slice(0, 7) <= month && details.endDate.slice(0, 7) >= month);
+    return route.fulfill({ json: { ...scope, month, events, nextCursor: null } });
+  });
+  await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+    const request = route.request();
+    if (request.method() === "POST") {
+      const draft = request.postDataJSON();
+      writes.push(draft);
+      const post = { ...source, id: draft.id, event: draft.event, body: draft.body, postToBulletin: draft.postToBulletin, audience: draft.audience };
+      saved.push(post);
+      return route.fulfill({ status: 201, json: { ...scope, post } });
+    }
+    const query = new URL(request.url()).searchParams;
+    if (query.has("post")) return route.fulfill({ json: { ...scope, post: saved.find(({ id }) => id === query.get("post")) } });
+    if (query.has("catalog")) return route.fulfill({ json: { ...scope, releaseRevision: null, plays: [], practices: [] } });
+    return route.fulfill({ json: { ...scope, posts: [], nextCursor: null } });
+  });
+
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "dashboard");
+  const calendar = page.getByRole("region", { name: "Team calendar", exact: true });
+  const composer = page.getByRole("dialog", { name: "New event", exact: true });
+  const nextWeek = calendar.getByRole("button", { name: /^Copy to next week/ });
+  const notes = composer.getByRole("textbox", { name: "Event instructions (optional)" });
+  const save = composer.getByRole("button", { name: "Save event", exact: true });
+  const checkDates = async (date, endDate) => {
+    await expect(composer.getByLabel("Event date", { exact: true })).toHaveValue(date);
+    await expect(composer.getByLabel("End date", { exact: false })).toHaveValue(endDate);
+  };
+  await calendar.locator('[data-team-calendar-day="2026-12-26"]').click();
+  await calendar.getByRole("button", { name: "Copy Overnight coaches meeting", exact: true }).click();
+  await calendar.getByRole("button", { name: "Paste event here", exact: true }).click();
+  await checkDates("2026-12-26", "2026-12-27");
+  await notes.fill("Different instructions for the second session.");
+  await save.click();
+  await expect(composer).toBeHidden();
+
+  await nextWeek.click();
+  await checkDates("2027-01-02", "2027-01-03");
+  await expect(notes).toHaveValue(source.body);
+  await expect(composer.getByRole("combobox", { name: "Audience", exact: true })).toHaveValue("staff");
+  await expect(composer.getByRole("checkbox", { name: "Post to Bulletin Board", exact: true })).not.toBeChecked();
+  await composer.getByRole("button", { name: "Close team post composer" }).click();
+  const resume = calendar.getByRole("button", { name: "Resume copied event", exact: true });
+  await expect(resume).toBeFocused();
+  await resume.click();
+  await save.click();
+  await expect(composer).toBeHidden();
+
+  await nextWeek.click();
+  await checkDates("2027-01-09", "2027-01-10");
+  await expect(notes).toHaveValue(source.body);
+  await save.click();
+  await expect(composer).toBeHidden();
+  expect(writes).toHaveLength(3);
+  for (const draft of writes) {
+    expect(draft.id).not.toBe(source.id);
+    expect(draft).toMatchObject({ notifyTeam: false, postToBulletin: false, audience: { kind: "staff" },
+      event: { startTime: "22:00", endTime: "01:00", timeZone: "America/New_York", location: PUBLISHED.event.location } });
+  }
 });
 
 test("lets players RSVP instantly and gives staff a private roster for the current event date", async ({ page: staff, browser, baseURL }, testInfo) => {
@@ -636,6 +777,55 @@ test("lets players RSVP instantly and gives staff a private roster for the curre
     firstSave.resolve();
     await playerContext.close();
   }
+});
+
+test("refreshing the month updates open event details after a remote move or removal", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
+  const identity = { username: "coach", role: "coach", label: "Fixture coach", teamId: "calendar-team", d1UserId: "calendar-coach" };
+  let post = { ...PUBLISHED, postToBulletin: false, revision: 0, canEdit: true };
+  const scope = { ok: true, seasonId: SEASON, canPublish: true };
+  await page.clock.setFixedTime(new Date("2026-12-08T15:00:00Z"));
+  await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
+  await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => {
+    const month = new URL(route.request().url()).searchParams.get("month");
+    const events = post?.event.date.startsWith(month) ? [{ id: post.id, event: post.event, postToBulletin: false }] : [];
+    return route.fulfill({ json: { ...scope, month, events, nextCursor: null } });
+  });
+  await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get("calendarDetail") === "1") {
+      return route.fulfill(post ? { json: { ...scope, post } } : { status: 404, json: { ok: false } });
+    }
+    return route.fulfill({ json: { ...scope, posts: [], nextCursor: null } });
+  });
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "dashboard");
+
+  const calendar = page.getByRole("region", { name: "Team calendar", exact: true });
+  const eventButton = calendar.getByRole("button", { name: `Open ${PUBLISHED.event.title} event details`, exact: true });
+  const details = page.getByRole("dialog", { name: "Event details", exact: true });
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await eventButton.click();
+  await expect(details.locator('time[datetime="2026-12-12"]')).toBeVisible();
+
+  post = { ...post, revision: 1, event: {
+    ...post.event, date: "2027-01-09", sequence: 1, status: "scheduled", location: "South field",
+  } };
+  await refresh();
+  await expect(details.locator('time[datetime="2027-01-09"]')).toBeVisible();
+  await expect(details.getByText("South field", { exact: true })).toBeVisible();
+  await expect(eventButton).toHaveCount(0);
+  await details.getByRole("button", { name: "Close event details", exact: true }).click();
+  await expect(calendar.locator('[data-team-calendar-day="2026-12-08"]')).toBeFocused();
+
+  await calendar.getByRole("button", { name: "Next month", exact: true }).click();
+  await eventButton.click();
+  await expect(details.locator('time[datetime="2027-01-09"]')).toBeVisible();
+  post = null;
+  await refresh();
+  await expect(details.getByText("This event is no longer available.", { exact: true })).toBeVisible();
+  await expect(details.getByRole("button", { name: "Edit event", exact: true })).toHaveCount(0);
 });
 
 test("moves a published event between months and cancels it on the original Bulletin Board post", async ({ page: coach, browser, baseURL }, testInfo) => {
@@ -832,4 +1022,75 @@ test("players can jump months and navigate dates with the keyboard", async ({ pa
   await page.keyboard.press("Enter");
   await expect(date("2029-03-03")).toHaveAttribute("aria-pressed", "true");
   await expect(calendar.getByRole("heading", { name: "Saturday, March 3" })).toBeVisible();
+});
+
+test("busy month agendas preview the next dates and remember expansion within the month", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
+  const identity = { username: "coach", role: "coach", label: "Fixture coach", teamId: "calendar-team", d1UserId: "calendar-coach" };
+  const entry = (date, title, endDate = "") => ({ id: `practice-${date}`, postToBulletin: false,
+    event: { ...PUBLISHED.event, title, date, endDate } });
+  const december = [entry("2026-11-30", "Overnight camp", "2026-12-02"), ...[3, 6, 9, 12, 15, 18, 22, 27, 29].map((day) =>
+    entry(`${DECEMBER}-${String(day).padStart(2, "0")}`, `December practice ${day}`))];
+  const january = [2, 4, 7, 11, 13, 18, 24].map((day) =>
+    entry(`${JANUARY}-${String(day).padStart(2, "0")}`, `January practice ${day}`));
+  const late = entry(`${JANUARY}-28`, "Late January walkthrough");
+  await page.clock.setFixedTime(new Date("2026-12-16T15:00:00Z"));
+  await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
+  await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    const month = query.get("month");
+    const nextCursor = month === JANUARY && !query.has("after") ? "january-next" : null;
+    const events = month === DECEMBER ? december : month === JANUARY ? (nextCursor ? january : [late]) : [];
+    return route.fulfill({ json: { ok: true, month, seasonId: SEASON, events, nextCursor } });
+  });
+  await page.route(/\/api\/team-stream(?:\?|$)/, (route) =>
+    route.fulfill({ json: { ok: true, seasonId: SEASON, canPublish: true, posts: [], nextCursor: null } }));
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "dashboard");
+
+  const calendar = page.getByRole("region", { name: "Team calendar", exact: true });
+  const agenda = calendar.locator("[data-team-calendar-events]");
+  const date = (value) => calendar.locator(`[data-team-calendar-day="${value}"]`);
+  const row = (title) => agenda.getByRole("button", { name: `Open ${title} event details`, exact: true });
+  const expand = calendar.getByRole("button", { name: "Show full month", exact: true });
+  const reduce = calendar.getByRole("button", { name: "Show fewer dates", exact: true });
+  const back = calendar.getByRole("button", { name: "Back to month", exact: true });
+  await expect(calendar.getByText("Showing 5 of 10 dates", { exact: true })).toBeVisible();
+  await expect(row("December practice 15")).toBeVisible();
+  await expect(row("December practice 29")).toBeVisible();
+  await expect(row("December practice 12")).toHaveCount(0);
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
+
+  await expect(date(`${DECEMBER}-02`)).toHaveAccessibleName(/1 event/);
+  await date(`${DECEMBER}-02`).click();
+  await expect(row("Overnight camp")).toBeVisible();
+  await expect(expand).toBeHidden();
+  await back.click();
+  await expand.press("Enter");
+  await expect(reduce).toHaveAttribute("aria-expanded", "true");
+  await expect(reduce).toBeFocused();
+  await expect(row("Overnight camp")).toHaveCount(1);
+  await expect(row("December practice 3")).toBeVisible();
+  await date(`${DECEMBER}-06`).click();
+  await expect(row("December practice 6")).toBeVisible();
+  await expect(reduce).toBeHidden();
+  await back.click();
+  await expect(reduce).toBeVisible();
+  await expect(row("December practice 3")).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+
+  await calendar.getByRole("button", { name: "Next month", exact: true }).click();
+  await expect(calendar.getByText("Showing 5 of 7 loaded dates", { exact: true })).toBeVisible();
+  await expect(row("January practice 18")).toHaveCount(0);
+  await calendar.getByRole("button", { name: "Show more dates", exact: true }).click();
+  await expect(row("January practice 18")).toBeVisible();
+  await expect(row("Late January walkthrough")).toHaveCount(0);
+  await calendar.getByRole("button", { name: "Load more events", exact: true }).click();
+  await expect(row("Late January walkthrough")).toBeVisible();
+  await expect(calendar.getByText("8 dates", { exact: true })).toBeVisible();
+
+  await calendar.getByRole("button", { name: "Previous month", exact: true }).click();
+  await expect(expand).toBeVisible();
+  await expect(row("December practice 3")).toHaveCount(0);
 });

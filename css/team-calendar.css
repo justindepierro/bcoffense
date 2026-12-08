@@ -263,6 +263,12 @@ section.team-calendar .btn,
   color: var(--color-primary);
 }
 
+.team-calendar-agenda-summary {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
 .team-calendar-events,
 .team-calendar-event-list {
   display: grid;
@@ -288,6 +294,10 @@ section.team-calendar .btn,
   border-inline-start: 3px solid var(--color-primary);
   border-radius: var(--radius-md);
   background: var(--color-primary-light);
+}
+
+.team-calendar-copy .team-calendar-status {
+  overflow-wrap: anywhere;
 }
 
 .team-calendar-copy-actions:not(:has(> button:not([hidden]))) {
