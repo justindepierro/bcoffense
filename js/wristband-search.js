@@ -198,9 +198,7 @@ async function smartFillBySituation() {
     return;
   }
 
-  const cardData = getCurrentCardData();
-  const cellsPerCard = getActiveWristbandCellCount();
-  const emptyCount = cardData.slice(0, cellsPerCard).filter((c) => c === null).length;
+  const emptyCount = getWristbandEmptyCellIndexes(currentCardIndex).length;
   const toFill = Math.min(filtered.length, emptyCount);
 
   if (toFill === 0) {
@@ -217,16 +215,10 @@ async function smartFillBySituation() {
 
   saveWristbandState();
   let fillIdx = 0;
-  const absorbedCells = getWristbandCardAbsorbedSet(currentCardIndex);
-  for (
-    let cellIdx = 0;
-    cellIdx < cellsPerCard && fillIdx < filtered.length;
-    cellIdx++
-  ) {
-    if (wristbandCards[currentCardIndex].data[cellIdx] === null && !absorbedCells.has(cellIdx)) {
-      wristbandCards[currentCardIndex].data[cellIdx] = filtered[fillIdx];
-      fillIdx++;
-    }
+  for (const cellIdx of getWristbandEmptyCellIndexes(currentCardIndex)) {
+    if (fillIdx >= filtered.length) break;
+    wristbandCards[currentCardIndex].data[cellIdx] = filtered[fillIdx];
+    fillIdx++;
   }
 
   renderCardTabs();

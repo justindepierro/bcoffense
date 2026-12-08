@@ -594,12 +594,12 @@ async function pushGamePlanToWristband() {
   }
 
   // #120: preview — count empty slots available
-  const totalEmpty = wristbandCards.reduce((n, c) => n + (Array.isArray(c.data) ? c.data.filter((x) => x === null).length : 0), 0);
-  const willAdd = Math.min(toAdd.length, totalEmpty);
+  const openSlots = wristbandCards.map((_, cardIdx) => getWristbandEmptyCellIndexes(cardIdx).length);
+  const totalEmpty = openSlots.reduce((total, open) => total + open, 0);
   const cardOptions = [
     { value: "__auto__", label: `📦 Fill across all cards (${toAdd.length} plays, ${totalEmpty} open slots)` },
     ...wristbandCards.map((card, ci) => {
-      const open = Array.isArray(card.data) ? card.data.filter((x) => x === null).length : 0;
+      const open = openSlots[ci];
       return { value: ci.toString(), label: `${card.name || `Card ${ci + 1}`} — ${open} open slot${open !== 1 ? "s" : ""}` };
     }),
   ];
@@ -614,31 +614,29 @@ async function pushGamePlanToWristband() {
   const preSnapshot = typeof safeDeepClone === "function" ? safeDeepClone(wristbandCards) : JSON.parse(JSON.stringify(wristbandCards));
 
   let added = 0;
-  const fillCard = (card, plays) => {
+  const fillCard = (cardIdx, plays) => {
+    const card = wristbandCards[cardIdx];
     let pi = 0;
-    if (!Array.isArray(card.data)) return plays;
-    for (let ci = 0; ci < card.data.length && pi < plays.length; ci++) {
-      if (card.data[ci] === null) {
-        const play = plays[pi++];
-        const externalPlay = _gpExternalPlayCopy(play);
-        card.data[ci] = typeof copyPlayWithSourceIdentity === "function"
-          ? copyPlayWithSourceIdentity(externalPlay, { _gpSource: true })
-          : { ...externalPlay, _gpSource: true };
-        added++;
-      }
+    for (const ci of getWristbandEmptyCellIndexes(cardIdx)) {
+      if (pi >= plays.length) break;
+      const externalPlay = _gpExternalPlayCopy(plays[pi++]);
+      card.data[ci] = typeof copyPlayWithSourceIdentity === "function"
+        ? copyPlayWithSourceIdentity(externalPlay, { _gpSource: true })
+        : { ...externalPlay, _gpSource: true };
+      added++;
     }
     return plays.slice(pi);
   };
 
   if (targetCard === "__auto__") {
     let remaining = [...toAdd];
-    for (const card of wristbandCards) {
+    for (let cardIdx = 0; cardIdx < wristbandCards.length; cardIdx++) {
       if (!remaining.length) break;
-      remaining = fillCard(card, remaining);
+      remaining = fillCard(cardIdx, remaining);
     }
   } else {
     const cardIdx = parseInt(targetCard, 10);
-    if (wristbandCards[cardIdx]) fillCard(wristbandCards[cardIdx], toAdd);
+    if (wristbandCards[cardIdx]) fillCard(cardIdx, toAdd);
   }
 
   if (typeof markWristbandDirty === "function") markWristbandDirty();

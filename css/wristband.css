@@ -3452,6 +3452,26 @@ body[data-print-mode="playerCards"] > *:not(.player-card-print) {
     transform: scale(0.38);
   }
 
+  .wb-print-preview-canvas .wristband-card.wb-print-preview-classic-card {
+    justify-self: start;
+    overflow: hidden;
+    transform: none;
+  }
+
+  .wb-print-preview-classic-card .wristband-grid {
+    grid-template-columns: repeat(var(--wb-print-preview-columns, 2), var(--wb-num-col) minmax(0, 1fr)) !important;
+    grid-template-rows: repeat(var(--wb-print-preview-rows), minmax(0, 1fr)) !important;
+    height: 100% !important;
+  }
+
+  .wb-print-preview-classic-card .wb-columns-3 {
+    --wb-print-preview-columns: 3;
+  }
+
+  .wb-print-preview-classic-card .wristband-cell {
+    min-height: 0;
+  }
+
   .wb-print-preview-canvas .pc-print-card-wrap {
     transform: scale(0.72);
     transform-origin: center;

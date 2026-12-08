@@ -1358,10 +1358,11 @@ async function pushSmartGamePlanRecommendationsToWristband() {
   const opp = gw?.opponentName || "";
   const cardName = opp ? `Smart Plan vs ${opp}` : "Smart Plan";
   const data = createEmptyWristbandCardData();
+  const cellOrder = getWristbandCellIndexesInNumberOrder(cellsPerCard);
   toAdd.forEach((entry, index) => {
     const copy = { ...entry.play };
     delete copy._gpFlags;
-    data[index] = copy;
+    data[cellOrder[index]] = copy;
   });
   if (typeof mutateWristbandState === "function") {
     mutateWristbandState(() => {

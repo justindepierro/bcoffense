@@ -14,12 +14,14 @@
 function buildCallSheetWristbandPlays(record) {
   const cellsPerCard = getWristbandRecordCellCount(record);
   const columns = getWristbandRecordColumns(record);
+  const indexes = getWristbandCellIndexesInNumberOrder(cellsPerCard, columns);
   const plays = [];
   record.cards.forEach((card, cardIdx) => {
     const cells = card?.data || card;
     if (!Array.isArray(cells)) return;
     const absorbed = record.wristbandType === "player" ? null : getWristbandAbsorbedSet(card?.merges, columns);
-    cells.slice(0, cellsPerCard).forEach((play, cellIdx) => {
+    indexes.forEach((cellIdx) => {
+      const play = cells[cellIdx];
       if (!play || (!play.formation && !play.play) || absorbed?.has(cellIdx)) return;
       const wristbandNumber = getWristbandRecordCellNumber(record, cardIdx, cellIdx, cellsPerCard);
       plays.push(typeof copyPlayWithSourceIdentity === "function"

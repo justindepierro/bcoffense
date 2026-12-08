@@ -499,8 +499,9 @@ async function createWristbandCardFromGamePlan() {
 
   // #148: Preserve source order — GP box order is maintained
   const cardData = createEmptyWristbandCardData();
-  sourcePlays.slice(0, getActiveWristbandCellCount()).forEach((p, i) => {
-    cardData[i] = typeof copyPlayWithSourceIdentity === "function"
+  const cellOrder = getWristbandCellIndexesInNumberOrder();
+  sourcePlays.slice(0, cellOrder.length).forEach((p, i) => {
+    cardData[cellOrder[i]] = typeof copyPlayWithSourceIdentity === "function"
       ? copyPlayWithSourceIdentity(p, { _gpSource: true })
       : { ...p, _gpSource: true };
   });
@@ -549,8 +550,9 @@ async function createWristbandCardFromScript() {
 
   // #148: Preserve script order
   const cardData = createEmptyWristbandCardData();
-  scriptPlays.slice(0, getActiveWristbandCellCount()).forEach((p, i) => {
-    cardData[i] = { ...p, _scriptSource: true };
+  const cellOrder = getWristbandCellIndexesInNumberOrder();
+  scriptPlays.slice(0, cellOrder.length).forEach((p, i) => {
+    cardData[cellOrder[i]] = { ...p, _scriptSource: true };
   });
 
   historyManager.saveState("wristband", getWristbandState());
@@ -657,7 +659,8 @@ async function showWristbandNotYetList() {
 
 // ─── #152/#153/#154: Reconcile wristband card with source ────────────────────
 async function reconcileWristbandWithSource() {
-  const card = wristbandCards[currentCardIndex];
+  const cardIdx = currentCardIndex;
+  const card = wristbandCards[cardIdx];
   if (!card) { showToast("No active card", { type: "warning" }); return; }
 
   const src = card._source;
@@ -707,7 +710,7 @@ async function reconcileWristbandWithSource() {
     `<p>${parts}</p><p style="margin-top:var(--space-sm);font-size:var(--font-size-sm);color:var(--color-text-muted);">Manual cell colors and write-ins are preserved. Only source-tagged cells are removed.</p>`,
     { title: `Reconcile with ${sourceLabel}`, icon: "🔄", confirmText: "Reconcile" }
   );
-  if (!ok) return;
+  if (!ok || wristbandCards[cardIdx] !== card) return;
 
   // #154: snapshot for undo — preserves all customizations
   const preSnapshot = safeDeepClone(card.data);
@@ -717,7 +720,7 @@ async function reconcileWristbandWithSource() {
   removedIndices.forEach((i) => { card.data[i] = null; });
 
   // Fill empty cells with new plays (#152)
-  const emptyIndices = card.data.map((c, i) => (c === null ? i : -1)).filter((i) => i >= 0);
+  const emptyIndices = getWristbandEmptyCellIndexes(cardIdx);
   let added = 0;
   newPlays.forEach((p, pi) => {
     if (pi >= emptyIndices.length) return;
@@ -766,8 +769,8 @@ async function sendWristbandToCallSheet() {
       : null);
   };
   const cellNumbers = getCellNumbers();
-  const plays = card.data.flatMap((play, cellIndex) => cellNumbers[cellIndex] != null
-    ? [{ play, wristbandNumber: cellNumbers[cellIndex] }]
+  const plays = getWristbandCellIndexesInNumberOrder().flatMap((cellIndex) => cellNumbers[cellIndex] != null
+    ? [{ play: card.data[cellIndex], wristbandNumber: cellNumbers[cellIndex] }]
     : []);
   if (!plays.length) { showToast("Current card is empty", { type: "warning" }); return; }
 

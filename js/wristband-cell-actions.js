@@ -290,12 +290,7 @@ function moveSelectedWbCellsToCard() {
     return;
   }
 
-  const emptyTargets = [];
-  targetCard.data
-    .slice(0, getActiveWristbandCellCount())
-    .forEach((play, cellIdx) => {
-      if (play === null) emptyTargets.push(cellIdx);
-    });
+  const emptyTargets = getWristbandEmptyCellIndexes(targetCardIdx);
   if (emptyTargets.length < selected.length) {
     showToast(
       `${targetCard.name} needs ${selected.length - emptyTargets.length} more empty cell${selected.length - emptyTargets.length === 1 ? "" : "s"}`,
@@ -498,21 +493,18 @@ async function wristbandAddRelatedPlay(kind, cardIdx, cellIdx) {
   const cardData = wristbandCards[cardIdx]?.data;
   if (!Array.isArray(cardData)) return null;
   const capacity = getActiveWristbandCellCount();
-  const existingIdx = cardData.slice(0, capacity).findIndex((play) => play && samePlayRef(play, related));
-  if (existingIdx !== -1) {
+  const cellOrder = getWristbandCellIndexesInNumberOrder(capacity);
+  const absorbed = getWristbandCardAbsorbedSet(cardIdx);
+  const existingIdx = cellOrder.find((idx) => !absorbed.has(idx) && cardData[idx] && samePlayRef(cardData[idx], related));
+  if (existingIdx !== undefined) {
     showToast(`Already on this card in cell ${getWristbandCellNumber(cardIdx, existingIdx, capacity)}.`, { type: "info", duration: 4000 });
     return related;
   }
   // Reading order after the source cell, then wrap to the start of the card.
-  let target = -1;
-  for (let step = 1; step < capacity; step += 1) {
-    const candidate = (cellIdx + step) % capacity;
-    if (!cardData[candidate]) {
-      target = candidate;
-      break;
-    }
-  }
-  if (target === -1) {
+  const sourcePosition = cellOrder.indexOf(cellIdx);
+  const target = [...cellOrder.slice(sourcePosition + 1), ...cellOrder.slice(0, sourcePosition)]
+    .find((idx) => !absorbed.has(idx) && !cardData[idx]);
+  if (target === undefined) {
     showToast("No empty cell on this card. Clear a cell or use another card, then add it from the Play Library.", { type: "warning", duration: 6000 });
     return related;
   }

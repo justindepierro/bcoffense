@@ -75,13 +75,14 @@ async function sendGamePlanToWristbandCard() {
   const opp = gw && gw.opponentName ? gw.opponentName : "";
   const cardName = opp ? `vs ${opp} (Game Plan)` : "Game Plan";
   const data = createEmptyWristbandCardData();
+  const cellOrder = getWristbandCellIndexesInNumberOrder(cellsPerCard);
   flagged.slice(0, cellsPerCard).forEach((p, i) => {
     const copy = { ...p };
     delete copy._gpFlags;
     // A custom personnel label is planning context only. A wristband is a
     // separate artifact and must continue to use the approved play record.
     delete copy.gamePlanPersonnelOverride;
-    data[i] = copy;
+    data[cellOrder[i]] = copy;
   });
   if (typeof mutateWristbandState === "function") {
     mutateWristbandState(() => {

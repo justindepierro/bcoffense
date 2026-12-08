@@ -63,6 +63,21 @@ assert.equal(
   39 + OFFSET,
 );
 
+// The same physical indexes now count down each column on a three-column card.
+context.threeColumns = [
+  { data: [], merges: [0] },
+  { data: [] },
+];
+assert.deepEqual(
+  run(`[0, 2, 3, 4, 5].map((index) => getWristbandMergedCellNumber(threeColumns, 0, index, 60, { style: "continuous", columns: 3 }))`),
+  [11, 50, 12, 31, 51],
+);
+assert.equal(
+  run(`getWristbandMergedCellNumber(threeColumns, 1, 0, 60, { style: "continuous", columns: 3 })`),
+  70,
+  "card two starts after card one's 59 visible slots",
+);
+
 // Player cards never merge.
 assert.equal(
   run(`getWristbandMergedCellNumber(merged, 0, 2, 40, { style: "continuous", columns: 2, player: true })`),

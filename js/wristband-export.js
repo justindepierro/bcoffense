@@ -127,6 +127,58 @@ function printWristband() {
   openWristbandPrintPreview(wbPlayerCardMode ? "player-all" : "classic");
 }
 
+function _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache = new Map()) {
+  const { highlightHuddle, highlightCandy } = opts;
+  const columns = getWristbandColumnCount();
+  const cellsPerCard = getActiveWristbandCellCount();
+  const absorbedCells = getWristbandCardAbsorbedSet(cardIdx);
+  const anchorCells = getWristbandCardAnchorSet(cardIdx);
+  const cardColor = card.cardColor || "";
+  const columnColors = normalizeWbColumnColors(card.columnColors);
+  let html = `<div class="wristband-card"><div class="wristband-grid${columns === 3 ? " wb-columns-3" : ""}" style="grid-template-rows: repeat(${WB_ROWS}, 1fr);">`;
+
+  const getPrintDisplay = (play, custom) => {
+    let variants = printDisplayCache.get(play);
+    if (!variants) {
+      variants = new Map();
+      printDisplayCache.set(play, variants);
+    }
+    const variantKey = JSON.stringify(custom || {});
+    if (variants.has(variantKey)) return variants.get(variantKey);
+    const rendered = renderWristbandCellCall(play, custom, opts);
+    variants.set(variantKey, rendered);
+    return rendered;
+  };
+
+  for (let row = 0; row < WB_ROWS; row++) {
+    for (let column = 0; column < columns; column++) {
+      const index = row * columns + column;
+      if (absorbedCells.has(index)) continue;
+      const num = getWristbandCellNumber(cardIdx, index, cellsPerCard);
+      const play = card.data[index];
+      const custom = cellCustomizations[`${cardIdx}-${index}`] || {};
+      const isHuddle = highlightHuddle && play?.tempo?.toLowerCase() === "huddle";
+      const isCandy = highlightCandy && play?.tempo?.toLowerCase() === "candy";
+      const bg = getCellBgColor(custom, isHuddle, isCandy, row, cardColor, columnColors[column]);
+      let style = bg ? `background:${bg};` : "";
+      style += custom.borderColor ? `border:2px solid ${custom.borderColor};` : "";
+      style += custom.textColor ? `color:${custom.textColor};` : "";
+      if (anchorCells.has(index)) style += "grid-column: span 3;";
+      const numBg = bg || wristbandHeaderColor;
+      const numFg = bg
+        ? (isColorDark(bg) ? "white" : UI_COLORS.textDark)
+        : (wristbandHeaderColor === "transparent" ? UI_COLORS.textDark : "white");
+      html += `<div class="wristband-cell num-cell" style="background: ${numBg}; color: ${numFg};">${num}</div>`;
+      const cellInner = play
+        ? `${getPrintDisplay(play, custom)}${renderWristbandCellWriteIn(custom, { displayOptions: opts })}`
+        : renderWristbandCellWriteIn(custom, { forceStandalone: true, displayOptions: opts });
+      html += `<div class="wristband-cell${play ? " filled" : ""}" style="${style}"><span class="cell-play">${cellInner}</span></div>`;
+    }
+  }
+
+  return html + "</div></div>";
+}
+
 function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profileId = null) {
   try {
     const profile = _getWbPrintProfile(profileId);
@@ -145,59 +197,10 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
     });
     const container = document.getElementById("wristbandPrintCards");
     const opts = getWristbandDisplayOptions();
-    const { highlightHuddle, highlightCandy } = opts;
     const printDisplayCache = new Map();
-    const getPrintDisplay = (play, custom) => {
-      if (!play) return "";
-      let variants = printDisplayCache.get(play);
-      if (!variants) {
-        variants = new Map();
-        printDisplayCache.set(play, variants);
-      }
-      const variantKey = JSON.stringify(custom || {});
-      if (variants.has(variantKey)) return variants.get(variantKey);
-      const rendered = renderWristbandCellCall(play, custom, opts);
-      variants.set(variantKey, rendered);
-      return rendered;
-    };
-
-    const cardHtml = [];
-
-    selectedCards.forEach(({ card, cardIdx }) => {
-      const columns = getWristbandColumnCount();
-      let html = `<div class="wristband-card"><div class="wristband-grid${columns === 3 ? " wb-columns-3" : ""}" style="grid-template-rows: repeat(${WB_ROWS}, 1fr);">`;
-
-      const pCardColor = card.cardColor || "";
-      const columnColors = normalizeWbColumnColors(card.columnColors);
-
-      for (let row = 0; row < WB_ROWS; row++) {
-        for (let column = 0; column < columns; column++) {
-          const index = row * columns + column;
-          const num = getWristbandCellNumber(cardIdx, index, cellsPerCard);
-          const play = card.data[index];
-          const custom = cellCustomizations[`${cardIdx}-${index}`] || {};
-          const isHuddle =
-            highlightHuddle && play && play.tempo && play.tempo.toLowerCase() === "huddle";
-          const isCandy =
-            highlightCandy && play && play.tempo && play.tempo.toLowerCase() === "candy";
-          const bg = getCellBgColor(custom, isHuddle, isCandy, row, pCardColor, columnColors[column]);
-          let style = bg ? `background:${bg};` : "";
-          style += custom.borderColor ? `border:2px solid ${custom.borderColor};` : "";
-          style += custom.textColor ? `color:${custom.textColor};` : "";
-          const numBg = bg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);
-          const numFg = bg ? (isColorDark(bg) ? "white" : UI_COLORS.textDark) : (wristbandHeaderColor === "transparent" ? UI_COLORS.textDark : "white");
-          html += `<div class="wristband-cell num-cell" style="background: ${numBg}; color: ${numFg};">${num}</div>`;
-          const display = play ? getPrintDisplay(play, custom) : "";
-          const cellInner = play
-            ? `${display}${renderWristbandCellWriteIn(custom, { displayOptions: opts })}`
-            : renderWristbandCellWriteIn(custom, { forceStandalone: true, displayOptions: opts });
-          html += `<div class="wristband-cell${play ? " filled" : ""}" style="${style}"><span class="cell-play">${cellInner}</span></div>`;
-        }
-      }
-
-      html += "</div></div>";
-      cardHtml.push(html);
-    });
+    const cardHtml = selectedCards.map(({ card, cardIdx }) =>
+      _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache),
+    );
 
     if (layoutMode === "one-per-page") {
       container.innerHTML = cardHtml
@@ -274,27 +277,29 @@ function exportWristbandCSV() {
   ];
 
   const cellsPerCard = getActiveWristbandCellCount();
+  const cellIndexes = getWristbandCellIndexesInNumberOrder(cellsPerCard);
   wristbandCards.forEach((card, cardIdx) => {
-    card.data.slice(0, cellsPerCard).forEach((play, cellIdx) => {
+    const absorbedCells = getWristbandCardAbsorbedSet(cardIdx);
+    cellIndexes.forEach((cellIdx) => {
+      const play = card.data[cellIdx];
+      if (!play || absorbedCells.has(cellIdx)) return;
       const cellNum = getWristbandCellNumber(cardIdx, cellIdx, cellsPerCard);
       const key = `${cardIdx}-${cellIdx}`;
       const custom = cellCustomizations[key] || {};
-      if (play) {
-        rows.push([
-          card.name,
-          cellNum,
-          play.formation || "",
-          play.protection || "",
-          play.play || "",
-          play.type || "",
-          play.personnel || "",
-          custom.bgColor || "",
-          getCellMarkerValues(custom).join(" "),
-          getCellMarkerValues(custom).length > 0
-            ? getCellMarkerPlacement(custom, getWristbandDisplayOptions())
-            : "",
-        ]);
-      }
+      rows.push([
+        card.name,
+        cellNum,
+        play.formation || "",
+        play.protection || "",
+        play.play || "",
+        play.type || "",
+        play.personnel || "",
+        custom.bgColor || "",
+        getCellMarkerValues(custom).join(" "),
+        getCellMarkerValues(custom).length > 0
+          ? getCellMarkerPlacement(custom, getWristbandDisplayOptions())
+          : "",
+      ]);
     });
   });
 
@@ -777,33 +782,18 @@ function renderWristbandPrintPreview() {
     canvas.innerHTML = "";
     canvas.style.setProperty("--wristband-print-width", printProfile.width);
     canvas.style.setProperty("--wristband-print-height", printProfile.height);
+    canvas.style.setProperty("--wb-print-preview-rows", String(WB_ROWS));
     canvas.dataset.wbPrintSize = printProfile.id;
     const previewCardIdx = cardIndexes[0];
+    const previewCard = wristbandCards[previewCardIdx];
     const previewPositionKey = positionKeys[0] || wbPlayerCardPos || "respQ";
-    if (isPlayer && wristbandCards[previewCardIdx]) {
-      canvas.innerHTML = _buildPlayerPrintCard(
-        wristbandCards[previewCardIdx],
-        previewCardIdx,
-        previewPositionKey,
-        getWristbandDisplayOptions(),
-        { blankRules },
-      );
-    } else {
-      const sourceCard = document.getElementById("wristbandCard");
-      if (sourceCard) {
-        const clone = sourceCard.cloneNode(true);
-        clone.removeAttribute("id");
-        clone.classList.add("wb-print-preview-classic-card");
-        clone.style.width = printProfile.width;
-        clone.style.height = printProfile.height;
-        clone.style.removeProperty("transform");
-        clone.style.removeProperty("transform-origin");
-        clone.querySelectorAll("[id]").forEach((element) => element.removeAttribute("id"));
-        clone.querySelectorAll("button, select, textarea, input").forEach((control) => {
-          control.setAttribute("disabled", "");
-          control.setAttribute("tabindex", "-1");
-        });
-        canvas.appendChild(clone);
+    if (previewCard) {
+      const opts = getWristbandDisplayOptions();
+      if (isPlayer) {
+        canvas.innerHTML = _buildPlayerPrintCard(previewCard, previewCardIdx, previewPositionKey, opts, { blankRules });
+      } else {
+        canvas.innerHTML = _buildClassicWristbandPrintCard(previewCard, previewCardIdx, opts);
+        canvas.firstElementChild?.classList.add("wb-print-preview-classic-card");
       }
     }
   }

@@ -196,12 +196,8 @@ function syncWristbandGridEmptyState(cardData, cellsPerCard) {
 }
 
 function openFirstEmptyWristbandCell() {
-  const cardData = getCurrentCardData();
-  const absorbed = getWristbandCardAbsorbedSet(currentCardIndex);
-  const cellIdx = cardData
-    .slice(0, getActiveWristbandCellCount())
-    .findIndex((cell, idx) => cell === null && !absorbed.has(idx));
-  if (cellIdx < 0) {
+  const [cellIdx] = getWristbandEmptyCellIndexes(currentCardIndex);
+  if (cellIdx === undefined) {
     showToast("No empty cells on this card", { type: "warning" });
     return;
   }
@@ -366,6 +362,7 @@ function renderWristbandGrid() {
   const cardColor =
     (wristbandCards[currentCardIndex] && wristbandCards[currentCardIndex].cardColor) || "";
   const columnColors = normalizeWbColumnColors(wristbandCards[currentCardIndex]?.columnColors);
+  const columns = getWristbandColumnCount();
   const cellsPerCard = getActiveWristbandCellCount();
   const absorbedCells = getWristbandCardAbsorbedSet(currentCardIndex);
   const anchorCells = getWristbandCardAnchorSet(currentCardIndex);
@@ -376,13 +373,13 @@ function renderWristbandGrid() {
 
   if (renderPhoneEditor) {
     grid.style.removeProperty("grid-template-rows");
-    for (let index = 0; index < cellsPerCard; index += 1) {
+    for (const index of getWristbandCellIndexesInNumberOrder(cellsPerCard)) {
       if (absorbedCells.has(index)) continue;
       const playNum = getWristbandCellNumber(currentCardIndex, index, cellsPerCard);
       const play = cardData[index];
       const key = `${currentCardIndex}-${index}`;
       const custom = cellCustomizations[key] || {};
-      const rowIndex = Math.floor(index / getWristbandColumnCount());
+      const rowIndex = Math.floor(index / columns);
       const isHuddle =
         highlightHuddle &&
         play &&
@@ -393,7 +390,7 @@ function renderWristbandGrid() {
         play &&
         play.tempo &&
         play.tempo.toLowerCase() === "candy";
-      const bg = getCellBgColor(custom, isHuddle, isCandy, rowIndex, cardColor, columnColors[index % getWristbandColumnCount()]);
+      const bg = getCellBgColor(custom, isHuddle, isCandy, rowIndex, cardColor, columnColors[index % columns]);
       let style = bg ? `background:${bg};` : "";
       style += custom.borderColor ? `border:2px solid ${custom.borderColor};` : "";
       style += custom.textColor ? `color:${custom.textColor};` : "";
@@ -430,7 +427,6 @@ function renderWristbandGrid() {
   }
 
   grid.style.gridTemplateRows = `repeat(${WB_ROWS}, 1fr)`;
-  const columns = getWristbandColumnCount();
   grid.classList.toggle("wb-columns-3", columns === 3);
   cardEl?.classList.toggle("wb-card-columns-3", columns === 3);
 
@@ -569,9 +565,7 @@ async function autoFillWristband() {
   const cellsPerCard = getActiveWristbandCellCount();
   let totalEmpty = 0;
   for (let cardIdx = currentCardIndex; cardIdx < wristbandCards.length; cardIdx += 1) {
-    totalEmpty += wristbandCards[cardIdx].data
-      .slice(0, cellsPerCard)
-      .filter((cell) => cell === null).length;
+    totalEmpty += getWristbandEmptyCellIndexes(cardIdx).length;
   }
 
   let extraCardsNeeded = 0;
@@ -616,17 +610,11 @@ async function autoFillWristband() {
   let playIndex = 0;
   let filledCount = 0;
   for (let cardIdx = currentCardIndex; cardIdx < wristbandCards.length && playIndex < filtered.length; cardIdx += 1) {
-    const absorbedCells = getWristbandCardAbsorbedSet(cardIdx);
-    for (
-      let cellIdx = 0;
-      cellIdx < cellsPerCard && playIndex < filtered.length;
-      cellIdx += 1
-    ) {
-      if (wristbandCards[cardIdx].data[cellIdx] === null && !absorbedCells.has(cellIdx)) {
-        wristbandCards[cardIdx].data[cellIdx] = filtered[playIndex];
-        playIndex += 1;
-        filledCount += 1;
-      }
+    for (const cellIdx of getWristbandEmptyCellIndexes(cardIdx)) {
+      if (playIndex >= filtered.length) break;
+      wristbandCards[cardIdx].data[cellIdx] = filtered[playIndex];
+      playIndex += 1;
+      filledCount += 1;
     }
   }
 

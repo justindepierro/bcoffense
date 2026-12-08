@@ -78,17 +78,44 @@ function getWristbandAbsorbedSet(merges, columns) {
   return new Set(normalizeWristbandMerges(merges, columns).map((idx) => idx + 1));
 }
 
-// Numbers follow visible cells only: an absorbed cell has no number of its
-// own, so later cells shift down by one for each merge before them.
+// Three-column cards read down each column. The physical slot indexes still
+// run across rows so plays, cell formatting, and merges stay on their slots.
+function getWristbandCellNumberRank(index, columns) {
+  return columns === 3 ? (index % columns) * WB_ROWS + Math.floor(index / columns) : index;
+}
+
+function getWristbandCellIndexesInNumberOrder(
+  cellsPerCard = getActiveWristbandCellCount(),
+  columns = getWristbandColumnCount(),
+) {
+  const indexes = Array.from({ length: cellsPerCard }, (_, index) => index);
+  if (columns === 3) {
+    indexes.sort((a, b) => getWristbandCellNumberRank(a, columns) - getWristbandCellNumberRank(b, columns));
+  }
+  return indexes;
+}
+
+function getWristbandEmptyCellIndexes(cardIdx) {
+  const data = wristbandCards[cardIdx]?.data;
+  const absorbed = getWristbandCardAbsorbedSet(cardIdx);
+  return getWristbandCellIndexesInNumberOrder()
+    .filter((index) => data?.[index] === null && !absorbed.has(index));
+}
+
+// Absorbed cells have no number. Count only merges that precede this slot
+// in numbering order, which can differ from its physical position.
 function getWristbandMergedCellNumber(cards, cardIdx, cellIdx, cellsPerCard, opts = {}) {
-  const columns = opts.columns;
+  const columns = opts.player ? 2 : opts.columns;
   const cardList = Array.isArray(cards) ? cards : [];
   const mergesOn = !opts.player;
   const absorbedIn = (k) => (mergesOn ? getWristbandAbsorbedSet(cardList[k]?.merges, columns).size : 0);
   const absorbedSet = mergesOn ? getWristbandAbsorbedSet(cardList[cardIdx]?.merges, columns) : new Set();
+  const rank = getWristbandCellNumberRank(cellIdx, columns);
   let absorbedBefore = 0;
-  absorbedSet.forEach((idx) => { if (idx < cellIdx) absorbedBefore += 1; });
-  const visibleIdx = cellIdx - absorbedBefore;
+  absorbedSet.forEach((idx) => {
+    if (getWristbandCellNumberRank(idx, columns) < rank) absorbedBefore += 1;
+  });
+  const visibleIdx = rank - absorbedBefore;
   if (opts.style === "letters") {
     return formatWristbandCellNumber(cardIdx, visibleIdx, cellsPerCard, {
       style: opts.style,

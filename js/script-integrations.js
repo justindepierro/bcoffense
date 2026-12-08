@@ -309,6 +309,7 @@ async function sendScriptToWristband() {
   if (!mode) return;
 
   const cellsPerCard = getActiveWristbandCellCount();
+  const cellOrder = getWristbandCellIndexesInNumberOrder(cellsPerCard);
   const maxCards = MAX_CARDS;
   const scriptName =
     document.getElementById("scriptName")?.value || "Practice Script";
@@ -318,9 +319,11 @@ async function sendScriptToWristband() {
     const reusableStarter =
       wristbandCards.length === 1 &&
       !(wristbandCards[0]?.data || []).some(Boolean);
-    const availableCards =
-      maxCards - wristbandCards.length + (reusableStarter ? 1 : 0);
-    const capacity = Math.max(0, availableCards * cellsPerCard);
+    const starterAbsorbed = reusableStarter ? getWristbandCardAbsorbedSet(0) : null;
+    const starterSlots = reusableStarter
+      ? cellOrder.filter((idx) => !starterAbsorbed.has(idx))
+      : [];
+    const capacity = Math.max(0, maxCards - wristbandCards.length) * cellsPerCard + starterSlots.length;
     if (capacity === 0) {
       showToast(
         `Maximum ${maxCards} Wristband cards reached. Use Fill Empty Cells or remove a card first.`,
@@ -334,31 +337,34 @@ async function sendScriptToWristband() {
     );
     if (!shouldContinue) return;
     const playsToAdd = uniquePlays.slice(0, capacity);
-    const cardCount = Math.ceil(playsToAdd.length / cellsPerCard);
+    const cardCount = (reusableStarter ? 1 : 0) +
+      Math.ceil(Math.max(0, playsToAdd.length - starterSlots.length) / cellsPerCard);
 
     mutateWristbandState(() => {
       let playOffset = 0;
       let lastCardIndex = currentCardIndex;
       for (let cardNumber = 1; cardNumber <= cardCount; cardNumber += 1) {
         const data = createEmptyWristbandCardData();
+        const reuseStarter = reusableStarter && cardNumber === 1;
+        const slots = reuseStarter ? starterSlots : cellOrder;
         playsToAdd
-          .slice(playOffset, playOffset + cellsPerCard)
+          .slice(playOffset, playOffset + slots.length)
           .forEach((play, index) => {
-            data[index] = safeDeepClone(play);
+            data[slots[index]] = safeDeepClone(play);
             added += 1;
           });
         const card = {
           name: _scriptWristbandCardName(scriptName, cardNumber, cardCount),
           data,
         };
-        if (reusableStarter && cardNumber === 1) {
+        if (reuseStarter) {
           wristbandCards[0] = { ...wristbandCards[0], ...card };
           lastCardIndex = 0;
         } else {
           wristbandCards.push(card);
           lastCardIndex = wristbandCards.length - 1;
         }
-        playOffset += cellsPerCard;
+        playOffset += slots.length;
       }
       currentCardIndex = lastCardIndex;
     }, { updateCardColorPicker: true });
@@ -370,11 +376,7 @@ async function sendScriptToWristband() {
     );
     const emptyCells = wristbandCards.length
       ? cardOrder.reduce(
-        (total, cardIndex) =>
-          total +
-          (wristbandCards[cardIndex]?.data || [])
-            .slice(0, cellsPerCard)
-            .filter((play) => play === null).length,
+        (total, cardIndex) => total + getWristbandEmptyCellIndexes(cardIndex).length,
         0,
       )
       : cellsPerCard;
@@ -406,13 +408,8 @@ async function sendScriptToWristband() {
       let playIndex = 0;
       for (const cardIndex of orderedCardIndices) {
         const cardData = wristbandCards[cardIndex].data;
-        for (
-          let cellIndex = 0;
-          cellIndex < Math.min(cardData.length, cellsPerCard) &&
-          playIndex < playsToAdd.length;
-          cellIndex += 1
-        ) {
-          if (cardData[cellIndex] !== null) continue;
+        for (const cellIndex of getWristbandEmptyCellIndexes(cardIndex)) {
+          if (playIndex >= playsToAdd.length) break;
           cardData[cellIndex] = safeDeepClone(playsToAdd[playIndex]);
           playIndex += 1;
           added += 1;

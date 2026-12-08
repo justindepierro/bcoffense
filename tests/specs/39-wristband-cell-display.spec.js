@@ -35,6 +35,39 @@ async function openCell(page, index) {
 const cellText = (page, index) =>
   page.locator(`#wristbandGrid [data-drag='wbCell'][data-cell-idx='${index}'] .cell-play-text`);
 
+test("the phone editor lists three-column slots in numeric order and previews the selected print card", async ({ page }, testInfo) => {
+  test.skip(!/phone/.test(testInfo.project.name), "The phone editor shows one column of calls.");
+  await login(page, { role: "coach", username: "coach", password: "password" });
+  await dismissFirstUse(page);
+  await goToTab(page, "wristband");
+  await page.evaluate(() => {
+    startClassicWristband(3);
+    wristbandCards = ["A", "B"].map((letter) => {
+      const data = Array.from({ length: 60 }, () => null);
+      data[0] = { id: `phone-${letter}`, type: "Run", play: `Call ${letter}` };
+      return { id: letter, name: `Card ${letter}`, data };
+    });
+    currentCardIndex = 1;
+    wbNumberStyle = "letters";
+    renderWristbandGrid();
+  });
+
+  const phoneNumbers = page.locator("#wristbandGrid .wb-phone-editor-num");
+  await expect(phoneNumbers).toHaveCount(60);
+  const values = await phoneNumbers.allTextContents();
+  expect(values).toEqual(Array.from({ length: 60 }, (_, index) => `B${index + 11}`));
+  await expect(page.locator("#wristbandGrid [data-cell-idx='3'] .wb-phone-editor-num")).toHaveText("B12");
+
+  await page.evaluate(() => openWristbandPrintPreview("classic"));
+  const printGrid = page.locator("#wbPrintPreviewCanvas .wristband-grid");
+  const printNumbers = printGrid.locator(".num-cell");
+  await expect(printNumbers).toHaveCount(60);
+  expect((await printNumbers.allTextContents()).slice(0, 6)).toEqual(["B11", "B31", "B51", "B12", "B32", "B52"]);
+  expect(await printGrid.evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length)).toBe(6);
+  await page.locator(".wb-print-card-choice[value='0']").check();
+  await expect(printNumbers.first()).toHaveText("A11");
+});
+
 test.describe("Wristband cell display", () => {
   test.beforeEach(async ({ page }, testInfo) => {
     test.skip(/phone/.test(testInfo.project.name), "Phones show the wristband phone editor list, not the classic grid these cell tests drive.");
@@ -248,19 +281,40 @@ test.describe("Wristband cell display", () => {
 
     const cells = page.locator("#wristbandGrid [data-drag='wbCell']");
     await expect(cells).toHaveCount(60);
-    await expect(page.locator("#wristbandGrid .num-cell")).toHaveCount(60);
-    await expect(page.locator("#wristbandGrid .num-cell").last()).toHaveText(String(60 + (await page.evaluate(() => WRISTBAND_OFFSET)) - 1));
+    const numbers = page.locator("#wristbandGrid .num-cell");
+    await expect(numbers).toHaveCount(60);
+    const screenNumbers = await numbers.allTextContents();
+    expect(screenNumbers.slice(0, 6)).toEqual(["11", "31", "51", "12", "32", "52"]);
+    expect(screenNumbers.slice(-3)).toEqual(["30", "50", "70"]);
     await expect(page.locator("#wbModeBadge")).toContainText("60 plays/card");
     const gridColumns = await page.evaluate(() => getComputedStyle(document.getElementById("wristbandGrid")).gridTemplateColumns.split(" ").length);
     expect(gridColumns).toBe(6);
 
-    // Row-major order: the 3rd cell of row 1 is index 2, and index 59 is the last slot.
+    await page.evaluate(() => {
+      plays = [
+        { id: "t3-first", type: "Run", play: "First Added" },
+        { id: "t3-second", type: "Pass", play: "Second Added" },
+        { id: "t3-third", type: "Run", play: "Third Added" },
+      ];
+      addPlayToNextEmpty(0);
+      addPlayToNextEmpty(1);
+      addPlayToNextEmpty(2);
+    });
+    await expect(cellText(page, 0)).toContainText("First Added");
+    await expect(cellText(page, 3)).toContainText("Second Added");
+    await expect(cellText(page, 6)).toContainText("Third Added");
+    for (const [index, number] of [[0, 11], [3, 12], [6, 13]]) {
+      await expect(page.locator(`#wristbandGrid [data-cell-idx='${index}']`)).toHaveAttribute("aria-label", new RegExp(`Wristband number ${number},`));
+    }
+
+    // The play editor keeps each slot's physical position.
     await page.evaluate(() => {
       wristbandCards[0].data[2] = { id: "t3-a", type: "Run", personnel: "11", formation: "Trips", play: "Third Column" };
       wristbandCards[0].data[59] = { id: "t3-b", type: "Pass", personnel: "10", formation: "Doubles", play: "Last Slot" };
       renderWristbandGrid();
     });
     await expect(page.locator("#wristbandGrid [data-cell-idx='2'] .cell-play-text")).toContainText("Third Column");
+    await expect(page.locator("#wristbandGrid [data-cell-idx='2']")).toHaveAttribute("aria-label", /Wristband number 51,/);
     await expect(page.locator("#wristbandGrid [data-cell-idx='59'] .cell-play-text")).toContainText("Last Slot");
 
     // Arrow keys move by a full row (3 cells).
@@ -307,11 +361,11 @@ test.describe("Wristband cell display", () => {
     const printed = await page.evaluate(() => {
       const container = document.getElementById("wristbandPrintCards");
       return {
-        cells: container.querySelectorAll(".wristband-cell.num-cell").length,
+        numbers: [...container.querySelectorAll(".wristband-cell.num-cell")].map((cell) => cell.textContent),
         threeColumn: Boolean(container.querySelector(".wristband-grid.wb-columns-3")),
       };
     });
-    expect(printed).toEqual({ cells: 60, threeColumn: true });
+    expect(printed).toEqual({ numbers: screenNumbers, threeColumn: true });
 
     // The 6 x 4 index card prints three columns on letter (two per sheet) or straight on card stock.
     const indexProfiles = await page.evaluate(() => {
@@ -334,6 +388,41 @@ test.describe("Wristband cell display", () => {
     });
     expect(indexProfiles.size).toBe("6inx4in");
     expect(indexProfiles.page).toEqual({ width: "6in", height: "4in" });
+  });
+
+  test("merged cells preserve vertical numbering and their horizontal span in print", async ({ page }) => {
+    await page.evaluate(() => {
+      startClassicWristband(3);
+      const data = Array.from({ length: 60 }, () => null);
+      data[0] = { id: "span-first", type: "Run", play: "Merged Call" };
+      data[2] = { id: "span-third", type: "Pass", play: "Third Column Call" };
+      wristbandCards = [{ id: "span", name: "Merged", data }];
+      currentCardIndex = 0;
+      cellCustomizations = {};
+      renderWristbandGrid();
+      mergeWristbandCell(0, 0);
+    });
+
+    const liveNumbers = page.locator("#wristbandGrid .num-cell");
+    await expect(liveNumbers).toHaveCount(59);
+    const screenNumbers = await liveNumbers.allTextContents();
+    expect(screenNumbers.slice(0, 5)).toEqual(["11", "50", "12", "31", "51"]);
+    await expect(page.locator("#wristbandGrid [data-cell-idx='1']")).toHaveCount(0);
+
+    const printed = await page.evaluate(() => {
+      window.print = () => {};
+      _executeClassicWristbandPrint([0], "one-per-page", "wide");
+      const numbers = [...document.querySelectorAll("#wristbandPrintCards .num-cell")];
+      const merged = numbers[0].nextElementSibling;
+      return {
+        numbers: numbers.map((cell) => cell.textContent),
+        call: merged.textContent,
+        span: merged.style.gridColumn,
+      };
+    });
+    expect(printed.numbers).toEqual(screenNumbers);
+    expect(printed.call).toContain("Merged Call");
+    expect(printed.span).toMatch(/^span 3\b/);
   });
 
   test("each column can have its own color, rows alternate within a column, and it prints and saves", async ({ page }) => {
@@ -391,6 +480,7 @@ test.describe("Wristband cell display", () => {
       return {
         first: cells[0].textContent.trim(),
         last: cells.at(-1).textContent.trim(),
+        firstRows: cells.slice(0, 6).map((cell) => cell.textContent.trim()),
         overflow: Math.max(...cells.map((cell) => cell.scrollWidth - cell.clientWidth)),
       };
     });
@@ -408,7 +498,11 @@ test.describe("Wristband cell display", () => {
     // A new wristband letters its cards and restarts each one at 11.
     expect(await page.evaluate(() => wbNumberStyle)).toBe("letters");
     const lettered = await numbers();
-    expect(lettered).toMatchObject({ first: "B11", last: "B70" });
+    expect(lettered).toMatchObject({
+      first: "B11",
+      last: "B70",
+      firstRows: ["B11", "B31", "B51", "B12", "B32", "B52"],
+    });
     expect(lettered.overflow, "a lettered number fits the narrow column").toBeLessThanOrEqual(0);
 
     await page.evaluate(() => setWristbandNumberStyle("continuous"));
@@ -437,10 +531,10 @@ test.describe("Wristband cell display", () => {
     const result = await page.evaluate(async () => {
       const mk = (i) => ({ id: `rn-${i}`, type: "Pass", personnel: "11", formation: "Trips", play: `Renumber ${i}` });
       const target = mk(1);
-      const filler = Array.from({ length: 40 }, (_, i) => (i === 0 ? mk(0) : null));
-      const second = Array.from({ length: 40 }, (_, i) => (i === 0 ? target : null));
+      const filler = Array.from({ length: 60 }, (_, i) => (i === 0 ? mk(0) : null));
+      const second = Array.from({ length: 60 }, (_, i) => (i === 1 ? target : null));
       const record = {
-        id: 4242, title: "Renumber", wristbandType: "classic", wristbandColumns: 2, numberStyle: "continuous",
+        id: 4242, title: "Renumber", wristbandType: "classic", wristbandColumns: 3, numberStyle: "continuous",
         cards: [{ name: "A", data: filler }, { name: "B", data: second }],
       };
       plays = [mk(0), target];
@@ -448,11 +542,16 @@ test.describe("Wristband cell display", () => {
       storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [record]);
       callSheetSettings.loadedWristbandId = "4242";
       callSheetSettings.loadedWristbandName = "Renumber";
-      callSheet["1st-down"] = { left: [{ ...target, wristbandNumber: 51 }], right: [] };
-      const board = _gpLoadBoards();
-      const boardKey = _gpActiveOpponentKey();
-      _gpUpdateBoard((b) => { b.loadedWristband = { id: 4242, name: "Renumber", plays: _gpBuildWristbandPlays(record) }; });
-      const before = {
+      const cached = { ...target, wristbandNumber: 72 };
+      callSheet["1st-down"] = { left: [cached], right: [] };
+      saveCallSheetSettings();
+      saveCallSheet();
+      _gpUpdateBoard((board) => {
+        board.loadedWristband = { id: 4242, name: "Renumber", plays: [cached] };
+      });
+      initCallSheet();
+      initGamePlan();
+      const reopened = {
         callSheet: callSheet["1st-down"].left[0].wristbandNumber,
         gamePlan: _gpLoadBoards()[_gpActiveOpponentKey()].loadedWristband.plays.find((p) => p.id === "rn-1").wristbandNumber,
       };
@@ -460,15 +559,15 @@ test.describe("Wristband cell display", () => {
       document.dispatchEvent(new CustomEvent("wristband-record-saved", { detail: { id: 4242 } }));
       await new Promise((resolve) => setTimeout(resolve, 900));
       return {
-        before,
+        reopened,
         callSheet: callSheet["1st-down"].left[0].wristbandNumber,
         gamePlan: _gpLoadBoards()[_gpActiveOpponentKey()].loadedWristband.plays.find((p) => p.id === "rn-1").wristbandNumber,
         ignored: (() => { document.dispatchEvent(new CustomEvent("wristband-record-saved", { detail: { id: 1 } })); return true; })(),
       };
     });
-    expect(result.before).toEqual({ callSheet: 51, gamePlan: 51 });
-    expect(result.callSheet).toBe("B11");
-    expect(result.gamePlan).toBe("B11");
+    expect(result.reopened).toEqual({ callSheet: 91, gamePlan: 91 });
+    expect(result.callSheet).toBe("B31");
+    expect(result.gamePlan).toBe("B31");
   });
 
   test("text size can be reduced on the card, in print, and is saved with the wristband", async ({ page }) => {

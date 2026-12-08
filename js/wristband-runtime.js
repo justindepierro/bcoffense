@@ -184,11 +184,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const play = wristbandCards[sourceCardIdx].data[draggedCellIndex];
       if (!play) return;
 
-      const targetAbsorbed = getWristbandCardAbsorbedSet(targetCardIdx);
-      const emptyIdx = wristbandCards[targetCardIdx].data
-        .slice(0, getActiveWristbandCellCount())
-        .findIndex((c, idx) => c === null && !targetAbsorbed.has(idx));
-      if (emptyIdx === -1) {
+      const [emptyIdx] = getWristbandEmptyCellIndexes(targetCardIdx);
+      if (emptyIdx === undefined) {
         showToast("No empty cells on that card");
         return;
       }

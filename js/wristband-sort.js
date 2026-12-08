@@ -339,12 +339,13 @@ function applyWristbandSort() {
 }
 
 function applyWristbandSortPerCard() {
-  const cellsPerCard = getActiveWristbandCellCount();
+  const cellOrder = getWristbandCellIndexesInNumberOrder();
   wristbandCards.forEach((card, cardIdx) => {
-    const playsWithIdx = card.data
-      .slice(0, cellsPerCard)
-      .map((play, idx) => ({ play, idx, cardIdx }))
-      .filter((item) => item.play !== null);
+    const absorbed = getWristbandCardAbsorbedSet(cardIdx);
+    const visibleSlots = cellOrder.filter((idx) => !absorbed.has(idx));
+    const playsWithIdx = visibleSlots
+      .filter((idx) => card.data[idx] != null)
+      .map((idx) => ({ play: card.data[idx], idx }));
 
     playsWithIdx.sort((a, b) => {
       for (const criteria of wbSortCriteria) {
@@ -362,21 +363,26 @@ function applyWristbandSortPerCard() {
       return 0;
     });
 
-    const customizationMappings = [];
+    // Preserve out-of-view entries in legacy merges if the neighbor was occupied.
+    const customizationMappings = [...absorbed]
+      .filter((idx) => card.data[idx] != null)
+      .map((idx) => ({
+        sourceCardIdx: cardIdx,
+        sourceCellIdx: idx,
+        targetCardIdx: cardIdx,
+        targetCellIdx: idx,
+      }));
     const newData = [...card.data];
-    newData.fill(null, 0, cellsPerCard);
-    const absorbed = getWristbandCardAbsorbedSet(cardIdx);
-    let slot = 0;
-    playsWithIdx.forEach((item) => {
-      while (absorbed.has(slot)) slot++;
-      newData[slot] = item.play;
+    visibleSlots.forEach((slot, position) => {
+      const item = playsWithIdx[position];
+      newData[slot] = item?.play ?? null;
+      if (!item) return;
       customizationMappings.push({
         sourceCardIdx: cardIdx,
         sourceCellIdx: item.idx,
         targetCardIdx: cardIdx,
         targetCellIdx: slot,
       });
-      slot++;
     });
 
     card.data = newData;
@@ -387,12 +393,27 @@ function applyWristbandSortPerCard() {
 }
 
 function applyWristbandSortAcrossCards() {
-  const cellsPerCard = getActiveWristbandCellCount();
+  const cellOrder = getWristbandCellIndexesInNumberOrder();
   const allPlays = [];
-  const sourceCustomizations = { ...cellCustomizations };
+  const destinations = [];
+  const customizationMappings = [];
   wristbandCards.forEach((card, cardIdx) => {
-    card.data.slice(0, cellsPerCard).forEach((play, cellIdx) => {
-      if (play !== null) {
+    const absorbed = getWristbandCardAbsorbedSet(cardIdx);
+    cellOrder.forEach((cellIdx) => {
+      const play = card.data[cellIdx];
+      if (absorbed.has(cellIdx)) {
+        if (play != null) {
+          customizationMappings.push({
+            sourceCardIdx: cardIdx,
+            sourceCellIdx: cellIdx,
+            targetCardIdx: cardIdx,
+            targetCellIdx: cellIdx,
+          });
+        }
+        return;
+      }
+      destinations.push({ cardIdx, cellIdx });
+      if (play != null) {
         allPlays.push({
           play,
           origCardIdx: cardIdx,
@@ -418,48 +439,17 @@ function applyWristbandSortAcrossCards() {
     return 0;
   });
 
-  const customizationMappings = [];
-
-  wristbandCards.forEach((card) => {
-    card.data.fill(null, 0, cellsPerCard);
+  destinations.forEach(({ cardIdx, cellIdx }, position) => {
+    const item = allPlays[position];
+    wristbandCards[cardIdx].data[cellIdx] = item?.play ?? null;
+    if (!item) return;
+    customizationMappings.push({
+      sourceCardIdx: item.origCardIdx,
+      sourceCellIdx: item.origCellIdx,
+      targetCardIdx: cardIdx,
+      targetCellIdx: cellIdx,
+    });
   });
 
-  let currentCardIdx = 0;
-  let currentCellIdx = 0;
-
-  allPlays.forEach((item) => {
-    while (getWristbandCardAbsorbedSet(currentCardIdx).has(currentCellIdx)) {
-      currentCellIdx++;
-    }
-    if (currentCellIdx >= cellsPerCard) {
-      currentCardIdx++;
-      currentCellIdx = 0;
-
-      if (
-        currentCardIdx >= wristbandCards.length &&
-        currentCardIdx < MAX_CARDS
-      ) {
-        wristbandCards.push({
-          name: `Card ${currentCardIdx + 1}`,
-          data: createEmptyWristbandCardData(),
-          settings: { ...wristbandCards[0].settings },
-        });
-      }
-    }
-
-    if (currentCardIdx < wristbandCards.length) {
-      wristbandCards[currentCardIdx].data[currentCellIdx] = item.play;
-      customizationMappings.push({
-        sourceCardIdx: item.origCardIdx,
-        sourceCellIdx: item.origCellIdx,
-        targetCardIdx: currentCardIdx,
-        targetCellIdx: currentCellIdx,
-      });
-
-      currentCellIdx++;
-    }
-  });
-
-  cellCustomizations = sourceCustomizations;
   rebuildWristbandCellCustomizations(customizationMappings, { clearAll: true });
 }
