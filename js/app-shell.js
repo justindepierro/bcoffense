@@ -2405,7 +2405,7 @@ function quickToolScrollTop() {
 }
 
 document.addEventListener("click", (e) => {
-  if (e.target.closest?.("#quickTools")) return;
+  if (e.target.closest?.("#quickTools") && !e.target.closest("#teamStreamCreate")) return;
   closeQuickToolsMenu();
 });
 

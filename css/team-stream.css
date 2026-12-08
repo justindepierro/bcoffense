@@ -61,13 +61,10 @@
   padding-block: var(--space-xs);
 }
 
-.team-stream-create-trigger.btn {
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border-radius: var(--radius-round);
-  box-shadow: var(--shadow-md);
-  font-size: var(--font-size-xl);
+body:has(#teamStreamCreate:not([hidden])) .workspace-sync-dock {
+  right: auto;
+  left: max(12px, env(safe-area-inset-left, 0px));
+  max-width: min(220px, calc(100vw - 128px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
 }
 
 .team-stream-create-menu button {

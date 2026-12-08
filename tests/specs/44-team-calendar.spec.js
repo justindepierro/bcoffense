@@ -18,10 +18,129 @@ const SECOND_EVENT = {
 
 test.use({ serviceWorkers: "block" });
 
-async function chooseCreate(surface, item) {
-  await surface.getByRole("button", { name: "Create", exact: true }).click();
-  await surface.page().getByRole("menu", { name: "Create", exact: true }).getByRole("menuitem", { name: item, exact: true }).click();
+async function chooseCreate(page, item) {
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("menu", { name: "Create", exact: true }).getByRole("menuitem", { name: item, exact: true }).click();
 }
+
+test("keeps the staff Create menu in the floating Playbook slot while both surfaces scroll", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
+  const identity = { username: "coach", role: "coach", label: "Fixture coach", teamId: "calendar-team", d1UserId: "calendar-coach" };
+  const scope = { ok: true, seasonId: SEASON, canPublish: true };
+  const items = Array.from({ length: 20 }, (_, index) => ({
+    id: `98000000-0000-4000-8000-${String(index).padStart(12, "0")}`, authorName: identity.label,
+    createdAt: PUBLISHED.createdAt - index, body: `Team note ${index + 1}`, plays: [], mentions: [],
+  }));
+  await page.clock.setFixedTime(new Date("2026-12-08T15:00:00Z"));
+  await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
+  await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => {
+    const month = new URL(route.request().url()).searchParams.get("month");
+    const events = month === DECEMBER ? items.map(({ id, body }, index) => ({ id, postToBulletin: false,
+      event: { ...PUBLISHED.event, title: body, date: `2026-12-${String(index + 9).padStart(2, "0")}` } })) : [];
+    return route.fulfill({ json: { ...scope, month, events, nextCursor: null } });
+  });
+  await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.has("catalog")) return route.fulfill({ json: { ...scope, releaseRevision: null, plays: [], practices: [] } });
+    return route.fulfill({ json: { ...scope, posts: items, nextCursor: null } });
+  });
+
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  const trigger = page.getByRole("button", { name: "Create", exact: true });
+  const menu = page.getByRole("menu", { name: "Create", exact: true });
+  const measure = () => trigger.evaluate((button) => {
+    const visibleBox = (selector, minOpacity = .01) => {
+      const element = document.querySelector(selector);
+      if (!element?.getClientRects().length) return null;
+      const style = getComputedStyle(element);
+      return style.visibility === "hidden" || Number(style.opacity) < minOpacity ? null : element.getBoundingClientRect().toJSON();
+    };
+    const box = button.getBoundingClientRect().toJSON();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return { box, width: document.documentElement.clientWidth, height: window.innerHeight, receivesHit: button.contains(hit),
+      tools: visibleBox("#quickToolsFab"), nav: visibleBox("#mobilePrimaryNav"), sync: visibleBox("#workspaceSyncDock", .9) };
+  });
+  const overlaps = (box, other) => Boolean(other && box.right > other.left && box.left < other.right &&
+    box.bottom > other.top && box.top < other.bottom);
+  const checkPosition = ({ box, width, height, tools, nav, sync, receivesHit }) => {
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.left).toBeGreaterThan(width / 2);
+    expect(box.right).toBeLessThanOrEqual(width);
+    expect(box.bottom).toBeLessThanOrEqual(height);
+    expect(height - box.bottom).toBeLessThanOrEqual(170);
+    expect(receivesHit).toBe(true);
+    expect(overlaps(box, nav)).toBe(false);
+    expect(overlaps(box, sync)).toBe(false);
+    if (tools) {
+      expect(tools.left - box.right).toBeGreaterThanOrEqual(0);
+      expect(tools.left - box.right).toBeLessThanOrEqual(16);
+      expect(Math.abs(box.top + box.height / 2 - tools.top - tools.height / 2)).toBeLessThanOrEqual(2);
+    } else expect(width - box.right).toBeLessThanOrEqual(40);
+  };
+  const insets = ({ box, tools, width, height }) => ({ right: width - (tools || box).right, bottom: height - box.bottom });
+  const checkInsets = (first, second) => {
+    const position = `Viewport insets before/after: ${JSON.stringify([first, second])}`;
+    // WebKit can reserve a few pixels for its scrollbar while the panel scrolls.
+    expect(Math.abs(first.right - second.right), position).toBeLessThanOrEqual(8);
+    expect(Math.abs(first.bottom - second.bottom), position).toBeLessThanOrEqual(1);
+  };
+  const scrollContent = (selector) => page.evaluate(async (contentSelector) => {
+    const anchor = document.querySelector(contentSelector);
+    const candidates = [document.scrollingElement];
+    for (let element = anchor?.parentElement; element && element !== document.body; element = element.parentElement) {
+      if (["auto", "scroll"].includes(getComputedStyle(element).overflowY)) candidates.unshift(element);
+    }
+    const scroller = candidates.find((element) => element && element.scrollHeight - element.clientHeight > 100);
+    if (!scroller || !anchor) return 0;
+    const before = anchor.getBoundingClientRect().top;
+    scroller.scrollTop += scroller.scrollTop > 80 ? -80 : 80;
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    return Math.abs(anchor.getBoundingClientRect().top - before);
+  }, selector);
+
+  let dashboardInsets;
+  for (const { tab, content, action, dialog } of [
+    { tab: "dashboard", content: "#teamCalendarHome .team-calendar-event", action: "Add calendar event", dialog: "New event" },
+    { tab: "bulletinboard", content: "#teamStreamBody [data-team-stream-post]", action: "New team post", dialog: "New team post" },
+  ]) {
+    await goToTab(page, tab);
+    await expect(page.locator(content).first()).toBeVisible();
+    await expect(trigger).toHaveCount(1);
+    await expect(trigger).toBeInViewport({ ratio: 1 });
+    const initial = await measure();
+    checkPosition(initial);
+    expect(await scrollContent(content)).toBeGreaterThan(50);
+    const scrolled = await measure();
+    checkPosition(scrolled);
+    checkInsets(insets(initial), insets(scrolled));
+    if (dashboardInsets) checkInsets(dashboardInsets, insets(initial));
+    else dashboardInsets = insets(initial);
+
+    if (page.viewportSize().width <= 640) {
+      await page.evaluate(() => window.setWorkspaceSyncStatus("cloud", "error", { label: "Calendar fixture sync needs attention" }));
+      await expect(page.locator("#workspaceSyncDock")).toHaveCSS("opacity", "1");
+      checkPosition(await measure());
+      await page.evaluate(() => window.setWorkspaceSyncStatus("cloud", "idle"));
+    }
+
+    await trigger.press("Enter");
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await expect(menu.getByRole("menuitem", { name: "Add calendar event", exact: true })).toBeFocused();
+    await expect(menu.getByRole("menuitem", { name: "New team post", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await chooseCreate(page, action);
+    const composer = page.getByRole("dialog", { name: dialog, exact: true });
+    await expect(composer).toBeVisible();
+    await composer.getByRole("button", { name: "Close team post composer" }).click();
+    await expect(trigger).toBeFocused();
+  }
+  await goToTab(page, "playbook");
+  await expect(trigger).toHaveCount(0);
+});
 
 test("refreshes all loaded calendar pages together and keeps them on a transient failure", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
@@ -185,7 +304,7 @@ test("Team calendar shows published dates on Home and lets staff post an event o
     await runAs(player, "player");
     const home = calendar(player);
     await expect(player.locator("#playerDashboardHome #teamCalendarHome")).toBeVisible();
-    await expect(player.locator("#dashboard").getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
+    await expect(player.getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
     await expect(home.getByRole("button", { name: "Add event" })).toHaveCount(0);
     await expect(home.getByRole("button", { name: "Copy Saturday walkthrough" })).toHaveCount(0);
     await expect(home.getByRole("button", { name: `Open ${title} event details` })).toBeVisible();
@@ -219,7 +338,7 @@ test("Team calendar shows published dates on Home and lets staff post an event o
     await eventDetails.getByRole("button", { name: "Open Bulletin Board post", exact: true }).click();
     await expect(eventDetails).toBeHidden();
     const detail = player.locator("#bulletinboard").getByRole("region", { name: "Team post", exact: true });
-    await expect(player.locator("#bulletinboard").getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
+    await expect(player.getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
     await expect(detail.getByRole("heading", { name: PUBLISHED.event.title })).toBeVisible();
     await expect(detail.getByText(PUBLISHED.body, { exact: true })).toBeVisible();
     expect(detailReads).toEqual([
@@ -383,7 +502,7 @@ test("calendar-only events stay on Home and can be edited from their details", a
   const board = page.locator("#bulletinboard");
   const composer = page.getByRole("dialog", { name: "New event", exact: true });
   await calendar.locator(`[data-team-calendar-day="${initialDate}"]`).click();
-  await chooseCreate(home, "Add calendar event");
+  await chooseCreate(page, "Add calendar event");
   await expect(composer.getByRole("checkbox", { name: "Post to Bulletin Board", exact: true })).not.toBeChecked();
   await expect(composer.getByLabel("Notify team", { exact: false })).toBeHidden();
   await composer.getByLabel("Event title").fill(title);
@@ -402,10 +521,10 @@ test("calendar-only events stay on Home and can be edited from their details", a
 
   await goToTab(page, "bulletinboard");
   await expect(board.getByText(title, { exact: true })).toHaveCount(0);
-  await chooseCreate(board, "Add calendar event");
+  await chooseCreate(page, "Add calendar event");
   await expect(composer.getByRole("checkbox", { name: "Post to Bulletin Board", exact: true })).not.toBeChecked();
   await composer.getByRole("button", { name: "Close team post composer", exact: true }).click();
-  await chooseCreate(board, "New team post");
+  await chooseCreate(page, "New team post");
   const postComposer = page.getByRole("dialog", { name: "New team post", exact: true });
   await expect(postComposer.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
   await postComposer.getByRole("button", { name: "Close team post composer", exact: true }).click();
@@ -492,7 +611,7 @@ test("staff can copy a restricted overnight event to another month without repla
   await dismissFirstUse(page);
   await goToTab(page, "bulletinboard");
   const board = page.locator("#bulletinboard");
-  await chooseCreate(board, "New team post");
+  await chooseCreate(page, "New team post");
   const postComposer = page.getByRole("dialog", { name: "New team post", exact: true });
   await postComposer.getByRole("textbox", { name: "Message", exact: true }).fill("Unrelated saved draft");
   await postComposer.getByRole("button", { name: "Close team post composer" }).click();
@@ -543,7 +662,7 @@ test("staff can copy a restricted overnight event to another month without repla
   await expect(composer).toBeHidden();
   await goToTab(page, "bulletinboard");
   await expect(board.getByRole("button", { name: "Retry post", exact: true })).toHaveCount(0);
-  await chooseCreate(board, "New team post");
+  await chooseCreate(page, "New team post");
   await expect(postComposer.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("Unrelated saved draft");
 });
 

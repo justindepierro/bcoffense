@@ -424,16 +424,8 @@
   margin-block-end: var(--space-md);
 }
 
-.coach-daily-home__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm);
-  margin-block-end: var(--space-sm);
-}
-
-.coach-daily-home__header h2 {
-  margin: 0;
+.coach-daily-home > h2 {
+  margin: 0 0 var(--space-sm);
   color: var(--color-text);
   font-size: var(--font-size-lg);
 }

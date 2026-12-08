@@ -56,7 +56,7 @@ async function shellGeometry(page) {
         height: box.height,
       };
     };
-    const quickTools = document.getElementById("quickTools");
+    const quickTools = document.getElementById("quickToolsFab");
     const pageActions = document.getElementById("pageActionsFab");
     return {
       quickTools: visibleBox(quickTools),
@@ -88,8 +88,8 @@ test.describe("staff iPad shell", () => {
       expect(geometry.headerOverflow, `${viewport.label}: Header More remains available`).not.toBeNull();
       expect(geometry.headerOverflow?.width || 0).toBeGreaterThanOrEqual(44);
       expect(geometry.headerOverflow?.height || 0).toBeGreaterThanOrEqual(44);
-      expect(geometry.quickToolsDisplay, `${viewport.label}: Quick Tools does not float over the canvas`).toBe("none");
-      expect(geometry.quickTools, `${viewport.label}: no hidden fixed hit target remains`).toBeNull();
+      expect(geometry.quickToolsDisplay, `${viewport.label}: utility tools use Header More`).toBe("none");
+      expect(geometry.quickTools, `${viewport.label}: the floating Tools launcher has no hit target`).toBeNull();
       expect(geometry.pageActions, `${viewport.label}: phone-only Actions FAB stays out of the rail workspace`).toBeNull();
       await expect(page.locator('#ipadRail [data-rail-tab="dashboard"]')).toHaveAttribute("aria-current", "page");
 

@@ -32,8 +32,9 @@ async function choosePostOption(page, post, name) {
 }
 
 async function openBoardComposer(board) {
-  await board.getByRole("button", { name: "Create", exact: true }).click();
-  await board.page().getByRole("menu", { name: "Create", exact: true })
+  const page = board.page();
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("menu", { name: "Create", exact: true })
     .getByRole("menuitem", { name: "New team post", exact: true }).click();
 }
 
@@ -231,7 +232,7 @@ test("publishes on Bulletin Board and returns from study to the active post", as
   await expect(activeTab).toHaveAttribute("data-active-tab", "bulletinboard");
   await expect(board).toBeVisible();
   await expect(tab).toHaveAttribute(isPhone ? "aria-current" : "aria-selected", isPhone ? "page" : "true");
-  await expect(board.getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create", exact: true })).toHaveCount(0);
   await expect(noBoardDialog).toHaveCount(0);
   await expect(streamPost).toContainText("Review these five before");
   const releasedDiagram = streamPost.locator("img").first();

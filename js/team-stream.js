@@ -1137,17 +1137,13 @@ function _teamStreamHomeShell(home) {
   _teamStreamImageFallback(home);
 }
 
-function _teamStreamRenderCreate(wrap, visible) {
-  if (!wrap) return;
-  if (visible && !wrap.firstElementChild) {
-    const template = document.getElementById("teamStreamCreateTemplate");
-    wrap.append(template.content.cloneNode(true));
-    const menu = wrap.querySelector(".tool-menu");
-    menu.id = `${wrap.id}Menu`;
-    wrap.querySelector(".team-stream-create-trigger").setAttribute("aria-controls", menu.id);
+function _teamStreamRenderCreate(origin = "") {
+  const wrap = document.getElementById("teamStreamCreate");
+  if (wrap.dataset.teamStreamCreate !== origin && wrap.classList.contains("open")) {
+    closeAnchoredMenu(wrap, { returnFocus: false });
   }
-  if (!visible && wrap.classList.contains("open")) closeAnchoredMenu(wrap, { returnFocus: false });
-  wrap.hidden = !visible;
+  wrap.dataset.teamStreamCreate = origin;
+  wrap.hidden = !origin;
 }
 
 function openTeamStreamCreateItem(item, button) {
@@ -1293,7 +1289,10 @@ function _teamStreamRender(state) {
   const pin = _teamStreamPost(state, state.pinnedPostId);
   const posts = pin ? [pin, ...chronological.filter((post) => post.id !== pin.id)] : chronological;
   const canCompose = typeof canPublishTeamStream === "function" && canPublishTeamStream() && (!state.checked || state.canPublish);
-  _teamStreamRenderCreate(document.getElementById("teamStreamDashboardCreate"), canCompose);
+  const boardVisible = _teamStreamBoardVisible();
+  if (boardVisible && (!canCompose || !state.canPublish) && state.managementView) _teamStreamDismissManagement(state);
+  const createOrigin = _teamStreamHomeVisible() ? "home" : boardVisible && !state.managementView ? "feed" : "";
+  _teamStreamRenderCreate(canCompose ? createOrigin : "");
   const home = document.getElementById("teamStreamHome");
   if (home && !home.hidden) {
     renderTeamCalendar(state, home, canCompose);
@@ -1306,7 +1305,7 @@ function _teamStreamRender(state) {
     status.hidden = !message;
   }
   const body = document.getElementById("teamStreamBody");
-  if (!body || !_teamStreamBoardVisible()) {
+  if (!body || !boardVisible) {
     _teamEventRsvpRender(state);
     _teamPostAcknowledgmentRender(state);
     _teamPlayReviewRender(state);
@@ -1315,13 +1314,8 @@ function _teamStreamRender(state) {
     return;
   }
   _teamStreamFeedShell(body);
-  const create = document.getElementById("teamStreamBulletinCreate");
   const management = document.querySelector("[data-team-stream-management]");
-  if ((!canCompose || !state.canPublish) && state.managementView) _teamStreamDismissManagement(state);
-  if (create) {
-    create.closest(".team-stream-header").hidden = Boolean(state.managementView);
-    _teamStreamRenderCreate(create, canCompose && !state.managementView);
-  }
+  document.getElementById("bulletinBoardTitle").closest(".team-stream-header").hidden = Boolean(state.managementView);
   const feed = body.querySelector("[data-team-stream-feed]");
   const detail = body.querySelector("[data-team-stream-detail]");
   management.hidden = !canCompose || !state.canPublish || Boolean(state.detailId || state.managementView);
@@ -1680,6 +1674,7 @@ document.addEventListener("play-presentation-closed", ({ detail }) => {
   } else _teamStreamRestoreAfterPresentation();
 });
 document.addEventListener("bc:tabchange", ({ detail }) => {
+  _teamStreamRenderCreate();
   const state = _teamStream;
   if (!state) return;
   const tab = detail?.tabName;
@@ -1729,9 +1724,7 @@ window.addEventListener("bc-auth-context-changed", () => {
     home.hidden = true;
   }
   document.getElementById("teamStreamBody")?.replaceChildren();
-  for (const id of ["teamStreamDashboardCreate", "teamStreamBulletinCreate"]) {
-    _teamStreamRenderCreate(document.getElementById(id), false);
-  }
+  _teamStreamRenderCreate();
   const management = document.querySelector("[data-team-stream-management]");
   if (management) management.hidden = true;
   if (typeof playPresentationState !== "undefined" && playPresentationState.source === "team-stream" &&

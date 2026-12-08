@@ -4754,10 +4754,10 @@ body.shell-tablet.is-mobile-screen.is-staff-mobile-shell .quick-tools {
   );
 }
 
-/* Compact staff tablets also reserve the corner for page Actions. Both
-   compact and roomy landscape workspaces surface Help in the header overflow;
-   Print is already there and Script Display lives in the page Actions path. */
-body.is-staff-mobile-shell[data-layout-profile="tablet-compact"] #quickTools {
+/* Compact staff tablets surface utility tools in Header More and keep the
+   floating tray available for the team Create action. */
+body.is-staff-mobile-shell[data-layout-profile="tablet-compact"] #quickTools:not(:has(#teamStreamCreate:not([hidden]))),
+body.is-staff-mobile-shell[data-layout-profile="tablet-compact"] :is(#quickToolsFab, #quickToolsMenu) {
   display: none;
 }
 
@@ -5571,7 +5571,8 @@ body.shell-tablet.is-mobile-screen.is-staff-mobile-shell.is-landscape-screen
   cursor: pointer;
 }
 
-body[data-active-tab="playbook"][data-auth-can-edit="true"] .quick-tools-add:not([hidden]) {
+body[data-active-tab="playbook"][data-auth-can-edit="true"] .quick-tools-add:not([hidden]),
+.team-stream-create .quick-tools-add {
   display: inline-flex;
 }
 

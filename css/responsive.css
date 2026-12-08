@@ -88,12 +88,10 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen .page-library-btn {
   display: inline-flex;
 }
 
-/* A roomy iPad coach workspace owns its own dense action bars. Keep fixed
-   Quick Tools out of that canvas: Help and Print remain in header More, while
-   page-specific work stays in the existing inline Actions/Library controls.
-   This removes a floating hit target from the lower-right work area instead
-   of merely moving it to another place it can cover live controls. */
-body.shell-tablet.is-staff-mobile-shell.is-landscape-screen #quickTools {
+/* In roomy iPad workspaces, Help and Print live in Header More and page
+   actions stay inline. The team Create action uses the floating tray. */
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen #quickTools:not(:has(#teamStreamCreate:not([hidden]))),
+body.shell-tablet.is-staff-mobile-shell.is-landscape-screen :is(#quickToolsFab, #quickToolsMenu) {
   display: none;
 }
 
