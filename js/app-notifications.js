@@ -458,7 +458,7 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
   listEl.setAttribute("aria-busy", "true");
   if (!append && !keepList) {
     listEl.innerHTML = _notifStateHtml({
-      icon: "⏳", title: "Checking updates",
+      icon: "loader", title: "Checking updates",
       body: "Looking for practice, coach replies, assignments, and announcements.", tone: "loading",
     });
   }
@@ -466,7 +466,7 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
   try {
     if (navigator.onLine === false) {
       const notice = _notifStateHtml({
-        icon: "📵",
+        icon: "wifi-off",
         title: _isPlayerNotificationUser() ? "Offline practice is available" : "Updates are offline",
         body: _isPlayerNotificationUser()
           ? "Your loaded practice still works. Updates will show here after you reconnect."
@@ -523,7 +523,7 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
     }
     const unavailable = /\b(?:503|404)\b/.test(String(err?.message || ""));
     listEl.innerHTML = _notifStateHtml({
-      icon: unavailable ? "🛠️" : "📵",
+      icon: unavailable ? "alert-triangle" : "wifi-off",
       title: unavailable ? "Alerts are unavailable right now" : "Updates paused",
       body: "Loaded practice is still available. Try checking updates again.",
       action: "retryNotifs", actionLabel: "Retry", tone: "error",
@@ -558,23 +558,23 @@ function _showNotificationMore(label = "Load more", action = "loadMoreNotifs") {
 // ── HTML helpers ──────────────────────────────────────────────────────────────
 
 const _NOTIF_ICONS = {
-  player_comment: "💬",
-  player_question: "❓",
-  player_reply: "↩️",
-  coach_reply: "💬",
-  question_resolved: "✅",
-  question_reopened: "↩️",
-  official_answer: "✅",
-  reply: "💬",
-  mention: "🏷️",
-  visual_reply: "🖼️",
-  script_published: "📋",
-  new_quiz: "📝",
-  quiz_homework: "📚",
-  media_update: "🎞️",
-  team_update: "🏈",
-  team_announcement: "📣",
-  moderation_alert: "⚠️",
+  player_comment: "message-circle",
+  player_question: "message-question",
+  player_reply: "arrow-back-up",
+  coach_reply: "arrow-back-up",
+  question_resolved: "circle-check",
+  question_reopened: "refresh",
+  official_answer: "circle-check",
+  reply: "arrow-back-up",
+  mention: "at",
+  visual_reply: "photo",
+  script_published: "clipboard-list",
+  new_quiz: "file-pencil",
+  quiz_homework: "books",
+  media_update: "video",
+  team_update: "ball-american-football",
+  team_announcement: "speakerphone",
+  moderation_alert: "alert-triangle",
 };
 
 const _NOTIF_LABELS = {
@@ -625,7 +625,7 @@ function _syncNotifFilterButtons() {
 function _syncNotifDrawerRoleLabels() {
   const player = _isPlayerNotificationUser();
   const drawer = document.getElementById("notifDrawer");
-  const title = drawer?.querySelector(".notif-drawer-title");
+  const title = drawer?.querySelector("[data-notif-role-title]") || drawer?.querySelector(".notif-drawer-title");
   if (title) title.textContent = player ? "Updates" : "Notifications";
   drawer?.setAttribute("aria-label", player ? "Updates" : "Notifications");
   const labels = player
@@ -648,22 +648,22 @@ function _syncNotifDrawerRoleLabels() {
     inbox.className = "btn btn-xs notif-player-inbox-btn";
     inbox.dataset.action = "openQuestionInbox";
     inbox.dataset.arg = "needs_response";
-    inbox.textContent = "Player Inbox";
+    inbox.innerHTML = `${communicationIcon("inbox")} Player Inbox`;
     toolbar.appendChild(inbox);
   }
   inbox.hidden = typeof canAccessCoachInbox !== "function" || !canAccessCoachInbox();
   const staffActions = [
-    { action: "openTeamAnnouncementComposer", label: "Send announcement", allowed: !player && typeof canPublishTeamAnnouncement === "function" && canPublishTeamAnnouncement() },
-    { action: "openDiscModerationQueue", label: "Moderation queue", allowed: !player && typeof canModerateDiscussions === "function" && canModerateDiscussions() },
+    { action: "openTeamAnnouncementComposer", label: "Send announcement", icon: "speakerphone", allowed: !player && typeof canPublishTeamAnnouncement === "function" && canPublishTeamAnnouncement() },
+    { action: "openDiscModerationQueue", label: "Moderation queue", icon: "shield-check", allowed: !player && typeof canModerateDiscussions === "function" && canModerateDiscussions() },
   ];
-  for (const { action, label, allowed } of staffActions) {
+  for (const { action, label, icon, allowed } of staffActions) {
     let button = toolbar.querySelector(`[data-action="${action}"]`);
     if (!button && allowed) {
       button = document.createElement("button");
       button.type = "button";
       button.className = "btn btn-xs notif-player-inbox-btn";
       button.dataset.action = action;
-      button.textContent = label;
+      button.innerHTML = `${communicationIcon(icon)} ${escapeHtml(label)}`;
       toolbar.appendChild(button);
     }
     if (button) button.hidden = !allowed;
@@ -705,7 +705,7 @@ function _renderNotificationList(listEl = document.getElementById("notifList"), 
     quiz: "quiz updates", announcements: "announcements",
   }[_notifFilter];
   listEl.innerHTML = _notifStateHtml({
-    icon: "✅",
+    icon: "circle-check",
     title: category ? `No ${category} yet` : "No updates yet",
     body: category ? "Choose All to see your other updates." : "Coach replies, practice, assignments, and announcements will appear here.",
     action: category ? "setNotifFilter" : (_isPlayerNotificationUser() ? "showTab" : ""),
@@ -721,7 +721,7 @@ function _notifStateHtml({ icon, title, body, action = "", actionArg = "", actio
     : "";
   return (
     `<li class="notif-state${tone ? ` notif-state--${escapeHtml(tone)}` : ""}">` +
-    `<span class="notif-state__icon" aria-hidden="true">${icon}</span>` +
+    `<span class="notif-state__icon" aria-hidden="true">${communicationIcon(icon)}</span>` +
     `<strong>${escapeHtml(title)}</strong>` +
     `<span>${escapeHtml(body)}</span>` +
     (action && actionLabel
@@ -732,7 +732,7 @@ function _notifStateHtml({ icon, title, body, action = "", actionArg = "", actio
 }
 
 function _notifItemHtml(n) {
-  const icon = _NOTIF_ICONS[n.type] || "🔔";
+  const icon = Object.hasOwn(_NOTIF_ICONS, n.type) ? _NOTIF_ICONS[n.type] : "bell";
   const label = _NOTIF_LABELS[n.type] || "Team update";
   const unreadCls = n.read ? "" : " notif-item--unread";
   const typeCls = n.type ? ` notif-item--${escapeHtml(String(n.type).replace(/[^a-z0-9_-]/gi, "-"))}` : "";
@@ -741,12 +741,12 @@ function _notifItemHtml(n) {
     : "";
   return (
     `<li class="notif-item${unreadCls}${typeCls}" id="notif-${escapeHtml(n.id)}"${link}>` +
-    `<div class="notif-item-icon" aria-hidden="true">${icon}</div>` +
+    `<div class="notif-item-icon" aria-hidden="true">${communicationIcon(icon)}</div>` +
     `<div class="notif-item-content">` +
     `<div class="notif-item-kicker">${escapeHtml(label)}${n.read ? "" : `<span>New</span>`}</div>` +
     `<div class="notif-item-title">${escapeHtml(n.title)}</div>` +
     (n.body ? `<div class="notif-item-body">${escapeHtml(n.body)}</div>` : "") +
-    (n.deepLink ? `<div class="notif-item-destination">${escapeHtml(_notifDestination(n))}<span aria-hidden="true">→</span></div>` : "") +
+    (n.deepLink ? `<div class="notif-item-destination">${escapeHtml(_notifDestination(n))}${communicationIcon("arrow-right")}</div>` : "") +
     `<div class="notif-item-time">${escapeHtml(_notifRelTime(n.createdAt))}</div>` +
     `</div>` +
     (n.read ? "" : `<span class="notif-unread-dot" aria-hidden="true"></span>`) +

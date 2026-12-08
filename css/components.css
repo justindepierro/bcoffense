@@ -7275,10 +7275,22 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
 }
 
 .notif-item-icon {
-  font-size: 20px;
-  line-height: 1.3;
-  text-align: center;
-  padding-top: 2px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-light);
+  color: var(--color-text-secondary);
+  font-size: 18px;
+}
+.notif-item--unread .notif-item-icon {
+  background: var(--color-bg-blue-tint);
+  color: var(--color-primary);
+}
+.notif-item--moderation_alert .notif-item-icon {
+  background: var(--color-warning-light);
+  color: var(--color-status-warn-text);
 }
 .notif-item-content {
   min-width: 0;
@@ -7362,6 +7374,7 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   height: 46px;
   border-radius: var(--radius-lg);
   background: var(--color-bg-blue-tint);
+  color: var(--color-primary);
   font-size: 24px;
 }
 .notif-state strong {
@@ -7380,6 +7393,7 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
 .notif-state--offline .notif-state__icon,
 .notif-state--error .notif-state__icon {
   background: var(--color-warning-light);
+  color: var(--color-status-warn-text);
 }
 
 .notif-state--offline strong,
@@ -7393,6 +7407,7 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
 }
 .notif-state--empty .notif-state__icon {
   background: var(--color-success-light);
+  color: var(--color-success);
 }
 .notif-load-more {
   display: block;
@@ -7435,13 +7450,6 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
     padding: 12px var(--space-md);
     position: relative;
   }
-  .notif-item-icon {
-    font-size: 19px;
-    width: 34px;
-    min-height: 34px;
-    display: grid;
-    place-items: center;
-  }
   .notif-item-title {
     font-size: 14px;
     line-height: 1.3;
@@ -7482,6 +7490,8 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   height: 34px;
   border-radius: var(--radius-md);
   background: var(--color-bg-blue-tint);
+  color: var(--color-primary);
+  font-size: 17px;
 }
 .push-notif-copy {
   display: grid;
@@ -7715,7 +7725,9 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   font-size: var(--font-size-xs);
   font-weight: 700;
   color: var(--color-primary);
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-bottom: 2px;
 }
 .pport-reply-body {

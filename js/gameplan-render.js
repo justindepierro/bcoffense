@@ -957,7 +957,7 @@ function _gpRenderBoxPlay(boxId, play, idx, allowReorder, rawIdx, renderCtx) {
   const discPlayId = typeof getPlayThreadId === "function" ? getPlayThreadId(play) : null;
   const discAttr = discPlayId ? ` data-disc-play-id="${escapeHtml(discPlayId)}"` : "";
   const discBtn = discPlayId
-    ? `<button class="gp-box-play-disc" data-action="openGamePlanPlayDiscussion" data-arg="${escapeHtml(discPlayId)}" title="View discussion">💬<span class="gp-disc-badge hidden"></span></button>`
+    ? `<button class="gp-box-play-disc" data-action="openGamePlanPlayDiscussion" data-arg="${escapeHtml(discPlayId)}" title="View discussion">${communicationIcon("message-circle")}<span class="gp-disc-badge hidden"></span></button>`
     : "";
   const reorderBtns = allowReorder ? `
     <button class="gp-box-play-btn gp-box-play-up" aria-label="Move up"

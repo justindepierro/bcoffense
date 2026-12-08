@@ -1809,7 +1809,7 @@ function _streamComposerRenderReceipt(view) {
   const post = view.receipt;
   receipt.hidden = !post;
   receipt.innerHTML = post ? `<article class="team-stream-composer-sent">
-    <strong><span aria-hidden="true">✓</span> Posted to Bulletin Board</strong>
+    <strong>${communicationIcon("circle-check")} Posted to Bulletin Board</strong>
     ${post.body ? `<p>${escapeHtml(post.body)}</p>` : ""}
     ${post.plays?.length ? `<small>${post.plays.length} ${post.plays.length === 1 ? "play" : "plays"} included</small>` : ""}
     ${post.tutorials?.length ? `<p><small>${post.tutorials.length} tutorial ${post.tutorials.length === 1 ? "video" : "videos"} attached</small></p>` : ""}
@@ -1974,7 +1974,7 @@ async function _streamComposerConfirmEventCancel(view) {
     : audience?.kind === "groups" ? "Cancellation is permanent. Active players in this audience will be notified."
       : "Cancellation is permanent. Active players will be notified.";
   const confirmation = showConfirm(message, {
-    title: "Cancel event?", icon: "📅", confirmText: "Cancel event", cancelText: "Keep event", danger: true,
+    title: "Cancel event?", iconName: "calendar", confirmText: "Cancel event", cancelText: "Keep event", danger: true,
   });
   _streamComposerRenderControls(view);
   const confirmed = await confirmation;

@@ -1,6 +1,15 @@
 /* ============ Base: Tokens, Reset, Forms ============ */
 /* Auto-split from styles.css */
 
+.communication-icon {
+  display: inline-block;
+  inline-size: 1.125em;
+  block-size: 1.125em;
+  flex: none;
+  vertical-align: -.2em;
+  pointer-events: none;
+}
+
 /* ============ CSS Custom Properties ============ */
 :root {
   /* ── Brand Palette ──

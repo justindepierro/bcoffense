@@ -355,6 +355,7 @@
   width: 38px;
   height: 38px;
   border-radius: var(--radius-md);
+  font-size: var(--font-size-base);
   color: var(--color-primary);
   background: var(--color-bg-blue-tint);
 }
@@ -4244,6 +4245,9 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
 }
 
 .q-same-q-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-size: 11px;
   color: var(--color-text-muted);
   background: var(--color-bg-light);

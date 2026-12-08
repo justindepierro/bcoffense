@@ -112,7 +112,7 @@ assert(
 );
 assert(
   notifications.includes('deepLink.startsWith("quiz-assignment:")')
-    && notifications.includes('quiz_homework: "📚"'),
+    && notifications.includes('quiz_homework: "books"'),
   "homework notification opens exactly the assigned quiz",
 );
 assert(

@@ -554,10 +554,10 @@ function renderScriptPlayControls(play, index, playLabel, reps, signalCount = 0)
     ? `<button class="script-signal-btn" data-action="openScriptSignalSelector" data-arg="${index}" title="Watch signals" aria-label="Watch ${signalCount} signal clips for ${escapeHtml(playLabel)}">Signals</button>`
     : "";
   const discussionBtn = typeof getPlayThreadId === "function"
-    ? `<button class="script-disc-btn" data-action="openScriptDiscussion" data-arg="${index}" title="View discussion" aria-label="Discussion for ${escapeHtml(playLabel)}">💬</button>`
+    ? `<button class="script-disc-btn" data-action="openScriptDiscussion" data-arg="${index}" title="View discussion" aria-label="Discussion for ${escapeHtml(playLabel)}">${communicationIcon("message-circle")}</button>`
     : "";
   const askCoachBtn = typeof getPlayThreadId === "function"
-    ? `<button class="script-ask-coach-btn" data-action="scriptAskCoachQuestion" data-arg="${index}" title="Ask a question about this play" aria-label="Ask coach about ${escapeHtml(playLabel)}">❓</button>`
+    ? `<button class="script-ask-coach-btn" data-action="scriptAskCoachQuestion" data-arg="${index}" title="Ask a question about this play" aria-label="Ask coach about ${escapeHtml(playLabel)}">${communicationIcon("help-circle")}</button>`
     : "";
   // Put the script-only personnel picker in the play's primary action strip.
   // It is intentionally beside the pencil so it is discoverable while the
@@ -746,7 +746,7 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
             ${(() => {
         const discPlayId = typeof getPlayThreadId === "function" ? getPlayThreadId(play) : null;
         return discPlayId
-          ? `<button class="script-player-disc-btn" data-action="openScriptDiscussion" data-arg="${index}" data-disc-play-id="${escapeHtml(discPlayId)}" title="Discussion" aria-label="View discussion for ${escapeHtml(playLabel)}">💬</button>`
+          ? `<button class="script-player-disc-btn" data-action="openScriptDiscussion" data-arg="${index}" data-disc-play-id="${escapeHtml(discPlayId)}" title="Discussion" aria-label="View discussion for ${escapeHtml(playLabel)}">${communicationIcon("message-circle")}</button>`
           : "";
       })()}
             <button class="script-player-open-btn" data-action="openScriptPresentation"
@@ -810,7 +810,7 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
       if (opts.printStyle) return "";
       const discPlayId = typeof getPlayThreadId === "function" ? getPlayThreadId(play) : null;
       return discPlayId
-        ? `<button class="script-disc-badge" data-action="openScriptDiscussion" data-arg="${index}" data-disc-play-id="${escapeHtml(discPlayId)}" title="View discussion" aria-label="Discussion for ${escapeHtml(playLabel)}">💬 <span class="script-disc-count"></span></button>`
+        ? `<button class="script-disc-badge" data-action="openScriptDiscussion" data-arg="${index}" data-disc-play-id="${escapeHtml(discPlayId)}" title="View discussion" aria-label="Discussion for ${escapeHtml(playLabel)}">${communicationIcon("message-circle")} <span class="script-disc-count"></span></button>`
         : "";
     })()}
         </div>

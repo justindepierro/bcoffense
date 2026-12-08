@@ -10,7 +10,7 @@
  *   - Stale-while-revalidate for other same-origin assets
  */
 
-const CACHE_NAME = "bcoffense-v2092";
+const CACHE_NAME = "bcoffense-v2093";
 
 const NETWORK_FIRST_PATTERNS = [
   /\/index\.html$/,
@@ -275,6 +275,7 @@ const LOCAL_ASSETS = [
   "./js/app-init.js",
   "./js/app.js",
   // Icons
+  "./icons/communication.svg",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   // Offline fallback

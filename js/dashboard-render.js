@@ -1359,6 +1359,7 @@ function getPlayerHomeNotificationStatus() {
   const unread = Number(state.unread || 0);
   if (navigator.onLine === false) {
     return {
+      icon: "wifi-off",
       tone: "offline",
       title: "Offline Practice",
       body: "Loaded practice works here. New alerts wait until you reconnect.",
@@ -1366,6 +1367,7 @@ function getPlayerHomeNotificationStatus() {
   }
   if (unread > 0 && state.verified) {
     return {
+      icon: "bell-ringing",
       tone: "on",
       title: `${unread} Coach Update${unread === 1 ? "" : "s"}`,
       body: "Open Updates for practice, coach replies, and homework.",
@@ -1884,7 +1886,7 @@ function renderPlayerDashboardHome() {
       <button type="button" class="player-notify-btn player-notify-btn--${escapeHtml(notificationStatus.tone)}"
         data-action="openPlayerNotificationSettings" aria-label="${escapeHtml(notificationStatus.title)}">
         <span class="player-notify-btn__icon" aria-hidden="true">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          ${communicationIcon(notificationStatus.icon || "bell")}
         </span>
         <span class="player-notify-btn__copy">
           <strong>${escapeHtml(notificationStatus.title)}</strong>

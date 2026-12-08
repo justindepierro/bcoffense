@@ -75,7 +75,7 @@ async function openTeamAnnouncement(id, { isCurrent = () => true } = {}) {
     const data = response.ok ? await response.json() : null;
     if (data?.announcement?.id !== id) throw new Error("Announcement unavailable");
     if (!isCurrent()) return false;
-    showModal(escapeHtml(data.announcement.body), { title: "Team announcement", icon: "📣" });
+    showModal(escapeHtml(data.announcement.body), { title: "Team announcement", iconName: "speakerphone" });
     return true;
   } catch (_) {
     if (isCurrent()) showToast("Could not open this announcement. Try again when you’re connected.", { type: "warning" });

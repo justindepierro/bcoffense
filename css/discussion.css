@@ -233,6 +233,7 @@
   color: var(--color-success);
 }
 .disc-type-icon {
+  color: var(--color-warning);
   font-size: var(--font-size-xs);
 }
 .disc-author-pos {
@@ -395,6 +396,9 @@
   margin-top: 0;
 }
 .disc-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
   background: none;
   border: none;
   min-height: 36px;
@@ -682,7 +686,7 @@
   flex-wrap: wrap;
   margin-top: 0;
 }
-/* Compact reaction chip (shows emoji + count) */
+/* Compact reaction chip */
 .disc-react-chip {
   display: inline-flex;
   align-items: center;
@@ -832,8 +836,9 @@
     transform: none;
   }
 }
-.disc-reaction-picker.is-bottom-sheet .disc-picker-emoji {
-  font-size: 26px;
+.disc-reaction-picker.is-bottom-sheet .disc-picker-btn > .communication-icon {
+  inline-size: 24px;
+  block-size: 24px;
 }
 .disc-reaction-picker.is-bottom-sheet .disc-picker-btn {
   min-height: 48px;
@@ -906,9 +911,9 @@
   box-shadow: var(--shadow-focus);
   border-color: var(--color-primary);
 }
-.disc-picker-emoji {
-  font-size: 20px;
-  line-height: 1;
+.disc-picker-btn > .communication-icon {
+  inline-size: 20px;
+  block-size: 20px;
 }
 .disc-picker-label {
   font-size: 9px;
@@ -954,6 +959,9 @@
   }
 }
 .disc-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
   background: none;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
@@ -1540,7 +1548,9 @@ body[data-keyboard-open="true"] .disc-reply-sheet.visible {
 
 /* ── Question state badge ───────────────────────────────────────────────────── */
 .disc-q-state {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   font-size: 10px;
   font-weight: 600;
   padding: 1px 6px;
@@ -1614,11 +1624,9 @@ body[data-keyboard-open="true"] .disc-reply-sheet.visible {
   font-size: var(--font-size-sm);
   padding: 2px 0;
 }
-.disc-breakdown-emoji {
-  font-size: var(--font-size-md);
-  width: 24px;
-  text-align: center;
-  flex-shrink: 0;
+.disc-breakdown-row > .communication-icon {
+  inline-size: 20px;
+  block-size: 20px;
 }
 .disc-breakdown-label {
   flex: 1;
@@ -1673,6 +1681,9 @@ body[data-keyboard-open="true"] .disc-reply-sheet.visible {
 }
 
 .disc-attachment-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
   font-size: 10px;
   font-weight: 600;
   padding: 2px 6px;
@@ -2220,8 +2231,13 @@ label.disc-attach-btn {
   }
 
   .disc-reactions .disc-react-see-all,
-  .disc-post .disc-more-btn {
+  .disc-post .disc-more-btn,
+  .disc-picker-close {
     min-width: 44px;
+  }
+
+  .disc-picker-close {
+    min-height: 44px;
   }
 
   body.play-presentation-mobile .pp-disc-drawer :is(.disc-composer-mode-btn, .disc-reply-btn, .disc-same-q-btn,

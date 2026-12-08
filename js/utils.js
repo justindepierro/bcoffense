@@ -343,18 +343,25 @@ function _closeCustomModalLayer(overlay) {
   closeLayer(overlay, { returnFocus: false });
 }
 
+// Communication controls share a local Tabler sprite. Button text or an
+// accessible label supplies the name, so the graphic is decorative.
+function communicationIcon(name) {
+  if (typeof name !== "string" || !/^[a-z][a-z0-9-]*$/.test(name)) return "";
+  return `<svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#${name}"></use></svg>`;
+}
+
 function showModal(message, opts = {}) {
   return new Promise((resolve) => {
     const previouslyFocused = document.activeElement;
     const title = opts.title || "Notice";
-    const icon = opts.icon || "ℹ️";
+    const icon = communicationIcon(opts.iconName) || escapeHtml(opts.icon || "ℹ️");
     const mid = ++_modalIdCounter;
     const overlay = document.createElement("div");
     overlay.className = "custom-modal-overlay";
     overlay.innerHTML = `
       <div class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle${mid}" aria-describedby="modalBody${mid}">
         <div class="custom-modal-header">
-          <span class="custom-modal-icon">${escapeHtml(icon)}</span>
+          <span class="custom-modal-icon">${icon}</span>
           <h3 class="custom-modal-title" id="modalTitle${mid}">${escapeHtml(title)}</h3>
         </div>
         <div class="custom-modal-body" id="modalBody${mid}">${formatModalMessage(message)}</div>
@@ -523,14 +530,14 @@ function showToast(message, durationOrOpts = 2000) {
 /**
  * Show a styled confirm modal (replaces confirm())
  * @param {string} message - The message to display
- * @param {object} opts - Options: { title, icon, confirmText, cancelText, danger }
+ * @param {object} opts - Options: { title, icon, iconName, confirmText, cancelText, danger }
  * @returns {Promise<boolean>}
  */
 function showConfirm(message, opts = {}) {
   return new Promise((resolve) => {
     const previouslyFocused = document.activeElement;
     const title = opts.title || "Confirm";
-    const icon = opts.icon || "❓";
+    const icon = communicationIcon(opts.iconName) || escapeHtml(opts.icon || "❓");
     const confirmText = opts.confirmText || "OK";
     const cancelText = opts.cancelText || "Cancel";
     const danger = opts.danger || false;
@@ -541,7 +548,7 @@ function showConfirm(message, opts = {}) {
     overlay.innerHTML = `
       <div class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle${mid}" aria-describedby="modalBody${mid}">
         <div class="custom-modal-header">
-          <span class="custom-modal-icon">${escapeHtml(icon)}</span>
+          <span class="custom-modal-icon">${icon}</span>
           <h3 class="custom-modal-title" id="modalTitle${mid}">${escapeHtml(title)}</h3>
         </div>
         <div class="custom-modal-body" id="modalBody${mid}">${formatModalMessage(message)}</div>
@@ -590,14 +597,14 @@ function showConfirm(message, opts = {}) {
  * Show a styled prompt modal (replaces prompt())
  * @param {string} message - The prompt message
  * @param {string} defaultValue - Default input value
- * @param {object} opts - Options: { title, icon, placeholder, confirmText }
+ * @param {object} opts - Options: { title, icon, iconName, placeholder, confirmText }
  * @returns {Promise<string|null>} The entered value or null if cancelled
  */
 function showPrompt(message, defaultValue = "", opts = {}) {
   return new Promise((resolve) => {
     const previouslyFocused = document.activeElement;
     const title = opts.title || "Input";
-    const icon = opts.icon || "✏️";
+    const icon = communicationIcon(opts.iconName) || escapeHtml(opts.icon || "✏️");
     const placeholder = opts.placeholder || "";
     const confirmText = opts.confirmText || "OK";
     const mid = ++_modalIdCounter;
@@ -607,7 +614,7 @@ function showPrompt(message, defaultValue = "", opts = {}) {
     overlay.innerHTML = `
       <div class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle${mid}" aria-describedby="modalBody${mid}">
         <div class="custom-modal-header">
-          <span class="custom-modal-icon">${escapeHtml(icon)}</span>
+          <span class="custom-modal-icon">${icon}</span>
           <h3 class="custom-modal-title" id="modalTitle${mid}">${escapeHtml(title)}</h3>
         </div>
         <div class="custom-modal-body" id="modalBody${mid}">${formatModalMessage(message)}</div>

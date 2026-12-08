@@ -2814,11 +2814,11 @@ function getPlayPresentationPlayerMarkup(item) {
         <div class="pp-player-chat-row">
           <button class="btn btn-primary pp-player-chat-btn" data-action="askPresentationQuestion"
             aria-label="Ask the coach a question about this play">
-            Ask Coach
+            ${communicationIcon("message-question")} Ask Coach
           </button>
           <button class="btn btn-secondary pp-player-chat-btn" data-action="togglePresentationDiscussion"
             aria-label="Review discussion for this play">
-            Review Thread
+            ${communicationIcon("message-circle")} Review Thread
           </button>
         </div>
       </section>

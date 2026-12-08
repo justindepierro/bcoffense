@@ -21,26 +21,26 @@ function _pushDeviceContext() {
   if (getCurrentAuthUser()?.role !== "player") return { tone: "muted" };
   if (navigator.onLine === false) {
     return {
-      icon: "📵", tone: "offline", title: "Alert settings wait for connection",
+      icon: "wifi-off", tone: "offline", title: "Alert settings wait for connection",
       body: "Your loaded practice works offline. Reconnect to check alert settings.",
     };
   }
   if (_pushRequiresHomeScreen()) {
     return {
-      icon: "📱", tone: "ready", title: "Install for practice alerts",
+      icon: "device-mobile", tone: "ready", title: "Install for practice alerts",
       body: "Add BCOffense to your Home Screen, then open it to enable alerts.",
       action: "installPlayerA2HS", actionLabel: "How to install",
     };
   }
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
     return {
-      icon: "📱", tone: "muted", title: "Home will show your updates",
+      icon: "device-mobile", tone: "muted", title: "Home will show your updates",
       body: "Open Updates in BCOffense for coach posts and replies.",
     };
   }
   if (Notification.permission === "denied") {
     return {
-      icon: "🔕", tone: "blocked", title: "Alerts are off in browser",
+      icon: "bell-off", tone: "blocked", title: "Alerts are off in browser",
       body: "You can allow notifications in your device settings. Coach updates are still available here.",
     };
   }
@@ -48,21 +48,21 @@ function _pushDeviceContext() {
 }
 
 const _PUSH_CHECKING = {
-  icon: "🔔", tone: "muted", title: "Checking alert settings",
+  icon: "bell", tone: "muted", title: "Checking alert settings",
   body: "Checking this device and your player account.",
 };
 const _PUSH_ON = {
-  icon: "🔔", tone: "on", title: "Practice alerts are on",
+  icon: "bell-ringing", tone: "on", title: "Practice alerts are on",
   body: "Coach updates can reach this device.",
   action: "disablePushNotifications", actionLabel: "Turn off", actionClass: "push-notif-off-btn",
 };
 const _PUSH_READY = {
-  icon: "🔔", tone: "ready", title: "Practice alerts are off",
+  icon: "bell-off", tone: "ready", title: "Practice alerts are off",
   body: "Get a heads-up when coach publishes practice, assigns homework, or replies.",
   action: "enablePushNotifications", actionLabel: "Enable alerts", actionClass: "btn-primary push-notif-enable-btn",
 };
 const _PUSH_UNVERIFIED = {
-  icon: "🔔", tone: "warning", title: "Could not verify practice alerts",
+  icon: "alert-triangle", tone: "warning", title: "Could not verify practice alerts",
   body: "You can still see coach updates here.",
   action: "refreshPushAlertSettings", actionLabel: "Check again",
 };
@@ -271,7 +271,7 @@ function _setPushStatus(status) {
     if (el.dataset.status !== title) {
       el.dataset.status = title;
       el.innerHTML = `
-        <span class="push-notif-status__icon" aria-hidden="true">${icon}</span>
+        <span class="push-notif-status__icon" aria-hidden="true">${communicationIcon(icon)}</span>
         <span class="push-notif-copy push-notif-copy--${escapeHtml(tone)}">
           <strong>${escapeHtml(title)}</strong><small>${escapeHtml(body)}</small>
         </span>

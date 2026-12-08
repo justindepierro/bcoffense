@@ -12,7 +12,7 @@ function _teamStreamTutorialsHtml(entry, postId = entry.id, messageId = "") {
       <div class="team-stream-tutorial-head">
         <span class="team-stream-tutorial-title"><strong>${label}</strong>${play}</span>
         ${available ? `<button type="button" class="btn btn-secondary" data-action="playTeamStreamTutorial" data-arg="${arg}"
-          aria-expanded="false"><span aria-hidden="true">▶</span> <span data-tutorial-action>Play video</span></button>` :
+          aria-expanded="false"><span data-tutorial-icon>${communicationIcon("player-play")}</span> <span data-tutorial-action>Play video</span></button>` :
           `<small>${entry.pending ? "Tutorial video" : "Video unavailable"}</small>`}
       </div>
       ${available ? '<p class="team-stream-tutorial-status" role="status" hidden></p><div data-tutorial-stage></div>' : ""}
@@ -50,6 +50,7 @@ function _teamStreamStopTutorialPlayback(message = "") {
   player.listeners.abort();
   player.stage.replaceChildren();
   player.button.setAttribute("aria-expanded", "false");
+  player.button.querySelector("[data-tutorial-icon]").innerHTML = communicationIcon("player-play");
   player.button.querySelector("[data-tutorial-action]").textContent = "Play video";
   _teamStreamTutorialSetStatus(player, message);
 }
@@ -164,6 +165,7 @@ function playTeamStreamTutorial(arg, button) {
   }, options);
   stage.append(video);
   button.setAttribute("aria-expanded", "true");
+  button.querySelector("[data-tutorial-icon]").innerHTML = communicationIcon("x");
   button.querySelector("[data-tutorial-action]").textContent = "Close video";
   void _teamStreamLoadTutorial(player);
 }

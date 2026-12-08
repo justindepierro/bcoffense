@@ -962,8 +962,11 @@ button.team-stream-play:focus-visible {
 }
 
 .team-stream-reaction-summary [data-team-stream-reaction-icons] {
-  font-size: 1rem;
-  letter-spacing: -.12em;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--color-primary);
+  font-size: .875rem;
 }
 
 .team-stream-conversation-count.btn {
@@ -1036,23 +1039,8 @@ button.team-stream-play:focus-visible {
   background: var(--color-surface);
 }
 
-.team-stream-engagement-actions .btn > span[aria-hidden="true"] {
+.team-stream-engagement-actions .btn .communication-icon {
   font-size: 1rem;
-}
-
-.team-stream-engagement-actions > [data-compose="question"] > span[aria-hidden="true"] {
-  display: grid;
-  place-items: center;
-  inline-size: 1rem;
-  block-size: 1rem;
-  border: 1px solid currentColor;
-  border-radius: var(--radius-round);
-  font-size: 0;
-}
-
-.team-stream-engagement-actions > [data-compose="question"] > span[aria-hidden="true"]::before {
-  content: "?";
-  font-size: .6875rem;
 }
 
 .team-stream-engagement-actions .team-stream-reaction-button {
@@ -1097,7 +1085,7 @@ button.team-stream-play:focus-visible {
   font-size: .75rem;
 }
 
-.team-stream-reaction-picker .btn > span[aria-hidden="true"] {
+.team-stream-reaction-picker .btn .communication-icon {
   font-size: 1.125rem;
 }
 
@@ -1493,7 +1481,7 @@ button.team-stream-play:focus-visible {
     font-size: 0;
   }
 
-  .team-stream-thread-messages .team-stream-emoji-toggle > span {
+  .team-stream-thread-messages .team-stream-emoji-toggle > .communication-icon {
     font-size: var(--font-size-base);
   }
 }

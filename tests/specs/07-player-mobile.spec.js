@@ -2072,6 +2072,10 @@ test.describe("Player mobile experience", () => {
     await expect(drawer).toHaveClass(/is-open/);
     await expect(page.locator("#notifBackdrop")).not.toHaveAttribute("hidden", "");
     await expect(drawer.getByText("Coach posted Friday Walkthrough")).toBeVisible();
+    const titleIcon = drawer.getByRole("heading", { name: "Updates", exact: true }).locator('svg use[href$="#bell"]');
+    const itemIcon = drawer.locator('#notif-notif-practice-1 .notif-item-icon svg use[href$="#clipboard-list"]');
+    await expect.poll(() => titleIcon.evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
+    await expect.poll(() => itemIcon.evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
     await expect(drawer.locator("#pushNotifFooter")).toBeVisible();
     await expect(drawer.locator("#pushNotifStatus")).toContainText(
       /Practice alerts|Home will show your updates|Checking alert settings|Alerts are off/i,
@@ -2192,11 +2196,19 @@ test.describe("Player mobile experience", () => {
       confirmPost();
       const sentPost = panel.locator(`[data-post-id="${clientId}"]`);
       await expect(sentPost.locator(".disc-post-body")).toHaveText(text);
-      await expect(sentPost.getByRole("status")).toHaveText("✓Message sent");
-      await expect(composerReceipt).toHaveText("✓ Sent");
+      await expect(sentPost.getByRole("status")).toHaveText("Message sent");
+      await expect(composerReceipt).toHaveText("Sent");
+      await expect(composerReceipt.locator('svg use[href$="#check"]')).toHaveCount(1);
       expect(submitted).toHaveLength(1);
       await modelDiscussionKeyboard(page, false);
       await expect(sentPost.getByRole("button", { name: "Same question", exact: true })).toBeVisible();
+      const replyIcon = sentPost.getByRole("button", { name: "Reply", exact: true }).locator('svg use[href$="#arrow-back-up"]');
+      await expect.poll(() => replyIcon.evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
+      await sentPost.getByRole("button", { name: "More reactions", exact: true }).click();
+      const picker = page.getByRole("dialog", { name: "Choose a reaction" });
+      const likeIcon = picker.getByRole("button", { name: "Like", exact: true }).locator('svg use[href$="#thumb-up"]');
+      await expect.poll(() => likeIcon.evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
+      await picker.getByRole("button", { name: "Close reaction picker", exact: true }).click();
       await sentPost.locator("summary.disc-more-btn").click();
       await sentPost.locator('[data-action="startEditPost"]').click();
       await expect(sentPost.locator(".disc-edit-textarea")).toHaveValue(text);

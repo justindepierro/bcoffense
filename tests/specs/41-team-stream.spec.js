@@ -2117,7 +2117,7 @@ test("opens a slow thread in place and keeps both feed cards mounted", async ({ 
   await expect.poll(() => alert.read).toBe(true);
 });
 
-test("separates posts, offers emoji reactions, and keeps the conversation in its post card", async ({ page }) => {
+test("separates posts, offers reactions, and keeps the conversation in its post card", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   const secondPost = { id: "f6b22ccd-9d04-4d1d-9aee-d199206216ca", body: "Bring your wristbands tomorrow.",
     authorName: "Coach Riley", createdAt: 1796563190, plays: [], mentions: [] };
@@ -2157,6 +2157,8 @@ test("separates posts, offers emoji reactions, and keeps the conversation in its
     .not.toBe(await plain.evaluate((element) => getComputedStyle(element).borderTopColor));
   const quickReaction = featured.locator('[data-action="toggleTeamStreamReactionPicker"]');
   await expect(quickReaction).toHaveAccessibleName("Like, choose a reaction");
+  await expect(quickReaction.locator("svg")).toHaveAttribute("aria-hidden", "true");
+  await expect.poll(() => quickReaction.locator("use").evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
   await quickReaction.click();
   const picker = featured.getByRole("group", { name: "Post reactions" });
   await expect(picker).toBeVisible();
@@ -2230,9 +2232,11 @@ test("keeps a Bulletin Board reply above the phone keyboard and checks it only a
   const card = page.locator(`#bulletinboard [data-team-stream-post="${fixture.postId()}"]`);
   await card.getByRole("button", { name: /1 comment/ }).click();
   const thread = card.locator("[data-team-stream-thread]");
-  await thread.getByRole("button", { name: "Reply", exact: true }).click();
-  const reply = thread.getByRole("textbox", { name: "Your reply" });
   const touch = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+  const replyButton = thread.getByRole("button", { name: "Reply", exact: true });
+  if (touch) expect((await replyButton.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await replyButton.click();
+  const reply = thread.getByRole("textbox", { name: "Your reply" });
   await expect(reply).toBeFocused();
   await expect(reply).toHaveAttribute("enterkeyhint", touch ? "send" : "enter");
 
@@ -2296,7 +2300,9 @@ test("keeps a Bulletin Board reply above the phone keyboard and checks it only a
     });
     await expect(message.locator(".is-sent")).toHaveCount(0);
     fixture.released.replyWrite.resolve();
-    await expect(message.getByRole("status")).toHaveText("✓ Sent");
+    const receipt = message.getByRole("status");
+    await expect(receipt).toHaveText("Sent");
+    await expect(receipt.locator("svg")).toHaveAttribute("aria-hidden", "true");
     expect(fixture.writes.filter((write) => write.action === "reply")).toHaveLength(1);
   } finally {
     fixture.released.replyWrite.resolve();

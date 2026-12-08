@@ -220,7 +220,7 @@ function _renderPlayerPortal(summary) {
       body._pportEmptyFilter = _pportState;
       body.innerHTML = `<div class="pport-empty">
         <p>You have no ${escapeHtml(labels[_pportState] || "questions")} yet.</p>
-        <p class="pport-empty-hint">Tap the 💬 button on any play during practice to ask your coach a question.</p>
+        <p class="pport-empty-hint">Tap ${communicationIcon("message-question")} Ask Coach on any play to send a question.</p>
       </div>`;
     }
     return;
@@ -287,7 +287,7 @@ function _renderQuestion(q) {
 
   const replyHtml = !visible ? "" : q.coachReply
     ? `<div class="pport-reply">
-        <span class="pport-reply-label">${bulletin ? "Reply" : "Coach reply"}${q.coachName ? ` (${escapeHtml(q.coachName)})` : ""}:</span>
+        <span class="pport-reply-label">${communicationIcon("arrow-back-up")} ${bulletin ? "Reply" : "Coach reply"}${q.coachName ? ` (${escapeHtml(q.coachName)})` : ""}:</span>
         <p class="pport-reply-body">${escapeHtml(bulletin ? q.coachReply : _discStoredBodyText(q.coachReply))}</p>
        </div>`
     : `<p class="pport-no-reply">${bulletin ? "No reply yet." : "No coach reply yet."}</p>`;
@@ -296,9 +296,9 @@ function _renderQuestion(q) {
   const playTarget = `${playId}::${encodeURIComponent(q.coachReplyId || postId)}`;
   const replyTarget = `${playId}::${encodeURIComponent(postId)}::reply`;
   const threadAction = bulletin
-    ? `<button class="btn btn-xs pport-view-btn" data-action="pportOpenBulletin" data-arg="${escapeHtml(_pportQuestionId(q))}">View thread</button>`
-    : `<button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(playTarget)}">View Discussion</button>
-       ${postId ? `<button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(replyTarget)}">Reply</button>` : ""}`;
+    ? `<button class="btn btn-xs pport-view-btn" data-action="pportOpenBulletin" data-arg="${escapeHtml(_pportQuestionId(q))}">${communicationIcon("message-circle")} View thread</button>`
+    : `<button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(playTarget)}">${communicationIcon("message-circle")} View Discussion</button>
+       ${postId ? `<button class="btn btn-xs pport-view-btn" data-action="pportOpenDiscussion" data-arg="${escapeHtml(replyTarget)}">${communicationIcon("arrow-back-up")} Reply</button>` : ""}`;
 
   return `<li class="pport-item">
     <div class="pport-item-head">
@@ -379,11 +379,11 @@ function _pportOutgoingCard(job) {
   const link = escapeHtml(`${encodeURIComponent(job.playId || "")}::${encodeURIComponent(job.sentPostId || "")}`);
   const controls = sent
     ? job.moderationStatus === "approved"
-      ? `<button class="btn btn-sm pport-view-btn" data-action="pportOpenDiscussion" data-arg="${link}">View Discussion</button>`
+      ? `<button class="btn btn-sm pport-view-btn" data-action="pportOpenDiscussion" data-arg="${link}">${communicationIcon("message-circle")} View Discussion</button>`
       : ""
     : sending ? "" : `
-      <button class="btn btn-sm" data-action="pportRetryOutgoing" data-arg="${id}">${job.teamId ? "Retry" : "Review &amp; send"}</button>
-      ${job.editable && job.teamId ? `<button class="btn btn-sm" data-action="pportEditOutgoing" data-arg="${id}">Edit</button>` : ""}
+      <button class="btn btn-sm" data-action="pportRetryOutgoing" data-arg="${id}">${communicationIcon(job.teamId ? "refresh" : "send")} ${job.teamId ? "Retry" : "Review &amp; send"}</button>
+      ${job.editable && job.teamId ? `<button class="btn btn-sm" data-action="pportEditOutgoing" data-arg="${id}">${communicationIcon("pencil")} Edit</button>` : ""}
       <button class="btn btn-sm" data-action="pportDiscardOutgoing" data-arg="${id}">Discard</button>`;
   const date = new Date(job.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   return `<li class="pport-item" data-outgoing-id="${id}">
@@ -394,7 +394,7 @@ function _pportOutgoingCard(job) {
     ${sent ? `<p class="pport-date">Sent ${escapeHtml(date)}</p>` : ""}
     ${!sent || awaiting ? `
       <p class="disc-outbox-message">${escapeHtml(job.body || "")}</p>
-      ${job.attachment ? '<p class="pport-date">Includes attachment</p>' : ""}
+      ${job.attachment ? `<p class="pport-date">${communicationIcon("paperclip")} Includes attachment</p>` : ""}
       ${job.lastError && job.state === "failed" ? `<p class="pport-date">${escapeHtml(job.lastError)}</p>` : ""}` : ""}
     ${controls ? `<div class="disc-outbox-controls">${controls}</div>` : ""}
   </li>`;
@@ -466,6 +466,7 @@ async function pportRetryOutgoing(id) {
     if (!job || user !== getCurrentAuthUser()) return;
     if (!job.teamId) {
       const agreed = await showConfirm("Send this previously saved message to your current team?", {
+        iconName: "send",
         confirmText: "Send to current team",
         cancelText: "Cancel",
       });
@@ -530,6 +531,7 @@ async function pportDiscardOutgoing(id) {
   const user = getCurrentAuthUser();
   const confirmed = await showConfirm("Discard this saved message?", {
     danger: true,
+    iconName: "alert-triangle",
     confirmText: "Discard",
     cancelText: "Keep message",
   });

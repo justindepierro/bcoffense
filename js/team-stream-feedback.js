@@ -1,11 +1,11 @@
 /* Scoped feedback state, optimistic reactions, and the inline Bulletin Board thread. */
 const TEAM_STREAM_MESSAGE_LIMIT = 2000;
 const TEAM_STREAM_REACTION_CHOICES = {
-  like: { emoji: "👍", label: "Like" },
-  love: { emoji: "❤️", label: "Love" },
-  nice: { emoji: "🙌", label: "Nice" },
-  fire: { emoji: "🔥", label: "Fire" },
-  ready: { emoji: "🏈", label: "Ready" },
+  like: { icon: "thumb-up", label: "Like" },
+  love: { icon: "heart", label: "Love" },
+  nice: { icon: "sparkles", label: "Nice" },
+  fire: { icon: "flame", label: "Fire" },
+  ready: { icon: "ball-american-football", label: "Ready" },
 };
 let _teamStreamReactionPicker = null;
 window.addEventListener("bc-auth-context-changed", () => _teamStreamCloseReactionPicker());
@@ -18,18 +18,18 @@ function _teamStreamReactionsHtml(id, view) {
     <div class="team-stream-engagement-actions">
       <button type="button" class="btn btn-ghost team-stream-reaction-button" data-action="toggleTeamStreamReactionPicker" data-arg="${postId}"
         aria-label="Like, choose a reaction" aria-expanded="false" aria-controls="${pickerId}">
-        <span aria-hidden="true" data-team-stream-reaction-emoji>👍</span> <span data-team-stream-reaction-label>Like</span>
+        <span data-team-stream-reaction-icon="thumb-up">${communicationIcon("thumb-up")}</span> <span data-team-stream-reaction-label>Like</span>
       </button>
       <div class="team-stream-reaction-picker" id="${pickerId}" data-team-stream-reaction-picker role="group" aria-label="Post reactions" hidden>
-        ${Object.entries(TEAM_STREAM_REACTION_CHOICES).map(([key, { emoji, label }]) => `
+        ${Object.entries(TEAM_STREAM_REACTION_CHOICES).map(([key, { icon, label }]) => `
           <button type="button" class="btn btn-ghost" data-action="selectTeamStreamReaction" data-arg="${key}"
-            data-post-id="${postId}" aria-pressed="false"><span aria-hidden="true">${emoji}</span>${label}</button>`).join("")}
+            data-post-id="${postId}" aria-pressed="false">${communicationIcon(icon)}${label}</button>`).join("")}
       </div>
       <button type="button" class="btn btn-ghost" data-action="openTeamStreamThread" data-arg="${postId}" data-compose="comment" aria-label="Comment">
-        <span aria-hidden="true">💬</span> <span>Comment</span>
+        ${communicationIcon("message-circle")} <span>Comment</span>
       </button>
       <button type="button" class="btn btn-ghost" data-action="openTeamStreamThread" data-arg="${postId}" data-compose="question" aria-label="Ask a question">
-        <span aria-hidden="true">❔</span> <span>Ask</span>
+        ${communicationIcon("help-circle")} <span>Ask</span>
       </button>
     </div>
     <div class="team-stream-engagement-summary" data-team-stream-engagement-summary hidden>
@@ -65,11 +65,15 @@ function _teamStreamRenderReactions(state, card, post) {
   const pending = state.reactions.get(post.id);
   const confirmed = _teamStreamConfirmedReaction(feedback);
   const selected = pending ? pending.desired : confirmed;
-  const { emoji, label } = TEAM_STREAM_REACTION_CHOICES[selected || "like"];
+  const { icon, label } = TEAM_STREAM_REACTION_CHOICES[selected || "like"];
   const accessibleLabel = `${label}, ${selected ? "change reaction" : "choose a reaction"}`;
   button.toggleAttribute("data-team-stream-reaction-selected", Boolean(selected));
   if (button.getAttribute("aria-label") !== accessibleLabel) button.setAttribute("aria-label", accessibleLabel);
-  if (button.firstElementChild.textContent !== emoji) button.firstElementChild.textContent = emoji;
+  const currentIcon = button.firstElementChild;
+  if (currentIcon.dataset.teamStreamReactionIcon !== icon) {
+    currentIcon.dataset.teamStreamReactionIcon = icon;
+    currentIcon.innerHTML = communicationIcon(icon);
+  }
   if (button.lastElementChild.textContent !== label) button.lastElementChild.textContent = label;
   for (const option of card.querySelectorAll('[data-action="selectTeamStreamReaction"]')) {
     const checked = option.dataset.arg === selected;
@@ -87,8 +91,12 @@ function _teamStreamRenderReactions(state, card, post) {
   const summary = card.querySelector("[data-team-stream-reaction-summary]");
   summary.hidden = total === 0;
   const icons = summary.querySelector("[data-team-stream-reaction-icons]");
-  const iconText = activeReactions.map((choice) => choice.emoji).join(" ");
-  if (icons.textContent !== iconText) icons.textContent = iconText;
+  const reactionIcons = activeReactions.map((choice) => choice.icon);
+  const iconSignature = reactionIcons.join(" ");
+  if (icons.dataset.teamStreamReactionIcons !== iconSignature) {
+    icons.dataset.teamStreamReactionIcons = iconSignature;
+    icons.innerHTML = reactionIcons.map((name) => communicationIcon(name)).join("");
+  }
   const tally = summary.querySelector("[data-team-stream-likes]");
   const tallyText = total ? String(total) : "";
   if (tally.textContent !== tallyText) tally.textContent = tallyText;
@@ -285,7 +293,7 @@ async function _teamStreamSendReactions(state, postId, reaction) {
 function _teamStreamThreadHtml() {
   return `<section class="team-stream-thread" id="teamStreamThread" data-team-stream-thread aria-labelledby="teamStreamThreadTitle" hidden>
     <div class="team-stream-thread-heading">
-      <h3 id="teamStreamThreadTitle" tabindex="-1"><span aria-hidden="true">💬</span> Thread</h3>
+      <h3 id="teamStreamThreadTitle" tabindex="-1">${communicationIcon("message-circle")} Thread</h3>
       <div class="team-stream-thread-controls">
         <button type="button" class="btn btn-quiet" data-action="loadMoreTeamStreamThread" hidden>Earlier messages</button>
         <button type="button" class="btn btn-quiet" data-team-stream-thread-retry data-action="retryInlineTeamStreamThread" hidden>Retry</button>
@@ -298,7 +306,7 @@ function _teamStreamThreadHtml() {
     <div class="team-stream-thread-compose" data-team-stream-compose hidden>
       <div class="team-stream-thread-compose-heading">
         <div>
-          <p class="team-stream-thread-replying" id="teamStreamThreadReplying" data-team-stream-replying hidden><span aria-hidden="true">↳</span> <span data-team-stream-reply-label></span></p>
+          <p class="team-stream-thread-replying" id="teamStreamThreadReplying" data-team-stream-replying hidden>${communicationIcon("corner-down-right")} <span data-team-stream-reply-label></span></p>
           <label for="teamStreamThreadText"><span data-team-stream-compose-label>Your message</span></label>
         </div>
         <button type="button" class="btn btn-quiet" data-action="insertTeamStreamThreadNewline" hidden>New line</button>
@@ -315,7 +323,7 @@ function _teamStreamThreadHtml() {
         ${_teamStreamEmojiHtml("teamStreamThreadText")}
         <div class="team-stream-thread-actions">
           <button type="button" class="btn btn-quiet" data-action="cancelTeamStreamMessage">Cancel</button>
-          <button type="button" class="btn btn-primary" data-action="submitTeamStreamMessage">Send</button>
+          <button type="button" class="btn btn-primary" data-action="submitTeamStreamMessage">${communicationIcon("send")} <span data-team-stream-submit-label>Send</span></button>
         </div>
       </div>
     </div>
@@ -447,7 +455,7 @@ function _teamStreamThreadMessageHtml(thread, entry, playOptions, replies) {
   const playId = message.playId;
   const playLabel = playOptions.get(playId) || message.playLabel;
   const play = playLabel && !delivery && moderationStatus === "approved" && playOptions.has(playId)
-    ? `<button type="button" class="btn btn-ghost team-stream-context-play" ${_teamStreamStudyAttrs(thread.postId, { play: playId })}>🏈 ${escapeHtml(playLabel)}</button>`
+    ? `<button type="button" class="btn btn-ghost team-stream-context-play" ${_teamStreamStudyAttrs(thread.postId, { play: playId })}>${communicationIcon("ball-american-football")} ${escapeHtml(playLabel)}</button>`
     : playLabel ? `<span class="team-stream-context-play">${escapeHtml(playLabel)}</span>` : "";
   const tutorials = message.tutorials?.length && (delivery || moderationStatus === "approved")
     ? _teamStreamTutorialsHtml(delivery ? { ...message, pending: true } : message, thread.postId, id) : "";
@@ -459,7 +467,7 @@ function _teamStreamThreadMessageHtml(thread, entry, playOptions, replies) {
   }
   if (_teamStreamCanReplyTo(thread, message, depth)) {
     const label = _teamStreamReplyKind(message) === "answer" ? "Answer" : "Reply";
-    actions.push(`<button type="button" class="btn btn-quiet" data-action="startTeamStreamReply" data-arg="${escapeAttr(id)}"><span aria-hidden="true">↪</span> ${label}</button>`);
+    actions.push(`<button type="button" class="btn btn-quiet" data-action="startTeamStreamReply" data-arg="${escapeAttr(id)}">${communicationIcon("arrow-back-up")} ${label}</button>`);
   }
   if (questionState === "answered" && moderationStatus === "approved" && message.isMine) {
     const answer = replies.find((reply) => _teamStreamIsAnswerTo(reply, id));
@@ -484,14 +492,14 @@ function _teamStreamThreadMessageHtml(thread, entry, playOptions, replies) {
       <div class="team-stream-thread-bubble">
         <header class="team-stream-thread-meta">
           <strong>${escapeHtml(author)}</strong>${_teamStreamDateHtml(message.createdAt)}
-          ${parent ? `<span class="team-stream-thread-parent"><span aria-hidden="true">↳</span> ${message.kind === "answer" ? "Answer" : "Reply"} to ${escapeHtml(parent.authorName || "team member")}</span>` : ""}
-          ${question ? `<span class="team-stream-question-state"><span aria-hidden="true">${questionState === "understood" ? "✅" : "❔"}</span> Question · ${questionLabel}</span>` : ""}
+          ${parent ? `<span class="team-stream-thread-parent">${communicationIcon("corner-down-right")} ${message.kind === "answer" ? "Answer" : "Reply"} to ${escapeHtml(parent.authorName || "team member")}</span>` : ""}
+          ${question ? `<span class="team-stream-question-state">${communicationIcon(questionState === "understood" ? "circle-check" : "help-circle")} Question · ${questionLabel}</span>` : ""}
         </header>
         ${message.body ? `<p class="team-stream-thread-copy">${_teamStreamBodyHtml(message, Infinity)}</p>` : ""}
         ${play}
         ${tutorials}
         ${status ? `<p class="team-stream-thread-delivery" role="status">${status}</p>` : ""}
-        ${sent ? '<p class="team-stream-thread-delivery is-sent" role="status"><span aria-hidden="true">✓</span> Sent</p>' : ""}
+        ${sent ? `<p class="team-stream-thread-delivery is-sent" role="status">${communicationIcon("circle-check")} Sent</p>` : ""}
         ${message.deliveryError || message.displayWarning ? `<p class="team-stream-status">${escapeHtml(message.deliveryError || message.displayWarning)}</p>` : ""}
       </div>
       ${actions.length || fold ? `<div class="team-stream-thread-actions">${actions.join("")}
@@ -860,7 +868,7 @@ function _teamStreamRenderCompose(thread, panel, options, fresh, tutorialPicker)
   const play = panel.querySelector("[data-team-stream-question-play]");
   const copy = _TEAM_STREAM_COMPOSER_COPY[target.kind];
   const label = panel.querySelector("[data-team-stream-compose-label]");
-  const submit = panel.querySelector('[data-action="submitTeamStreamMessage"]');
+  const submit = panel.querySelector("[data-team-stream-submit-label]");
   const replying = panel.querySelector("[data-team-stream-replying]");
   if (fresh || panel._teamStreamComposeKey !== key) {
     text.value = thread.drafts.get(key) || "";

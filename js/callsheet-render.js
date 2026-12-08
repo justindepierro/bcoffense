@@ -1765,7 +1765,7 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
   const playLabel = (play.formation || "") + " " + (play.play || "");
   const discPlayId = typeof getPlayThreadId === "function" ? getPlayThreadId(play) : null;
   const discAttr = discPlayId ? ` data-disc-play-id="${escapeHtml(discPlayId)}"` : "";
-  const discWarn = discPlayId ? `<span class="cs-disc-warning hidden" title="Open player questions">❓</span>` : "";
+  const discWarn = discPlayId ? `<span class="cs-disc-warning hidden" title="Open player questions">${communicationIcon("help-circle")}</span>` : "";
 
   return `
     <div class="callsheet-play ${highlightClass} ${tempoClass}${play.cellTextColor ? " cs-cell-custom-text" : ""}${noteText ? " cs-play-has-note" : ""}${deadVsBadgeHtml ? " cs-play-has-warning" : ""}" draggable="true"

@@ -53,9 +53,9 @@ assert.match(threadRoute, /status: 304/, "an unchanged thread avoids re-sending 
 for (const route of [countRoute, indexRoute, itemRoute]) {
   assert.match(route, /ensureNotificationUser\(env\.DB, session\)/, "all notification endpoints resolve static staff consistently");
 }
-assert.match(client, /player_comment: "💬"/, "the bell has an icon for player comments");
-assert.match(client, /player_question: "❓"/, "the bell has an icon for player questions");
-assert.match(client, /player_reply: "↩️"/, "the bell has an icon for player replies");
+assert.match(client, /player_comment: "message-circle"/, "the bell has an icon for player comments");
+assert.match(client, /player_question: "message-question"/, "the bell has an icon for player questions");
+assert.match(client, /player_reply: "arrow-back-up"/, "the bell has an icon for player replies");
 assert.match(client, /getCurrentAuthUser === "function" \? getCurrentAuthUser\(\) : null/, "the unread poll waits for a verified session before calling its protected endpoint");
 assert.match(client, /credentials: "same-origin"[\s\S]*cache: "no-store"/, "notification reads use the current same-site session and never reuse a stale count");
 assert.match(client, /canAttemptBackgroundRequest\?\.\("notification-count"\)/, "notification polling respects the shared background service cooldown");
@@ -77,7 +77,7 @@ assert.match(discussionClient, /targetPostId \? `\?post=\$\{encodeURIComponent\(
 assert.match(notifications, /script_published: 24 \* 60 \* 60/, "script publish alerts coalesce for a full day");
 assert.match(notifications, /media_update: 24 \* 60 \* 60/, "media alerts coalesce for a full day");
 assert.match(notifications, /team_update: 20 \* 60/, "one player-facing team update coalesces a publish burst");
-assert.match(client, /team_update: "🏈"/, "the bell gives a grouped team update a clear icon");
+assert.match(client, /team_update: "ball-american-football"/, "the bell gives a grouped team update a clear icon");
 assert.match(client, /deepLink === "dashboard"/, "a grouped team update routes players to Home");
 assert.match(indexHtml, /class="notif-filter-bar"/, "notification filters are present in the shell");
 assert.match(cloudSync, /function requestImmediateTeamPublish\(reason = "substantial-update", opts = \{\}\)/, "substantial player-facing changes bypass the routine autosave delay");

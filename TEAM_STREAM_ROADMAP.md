@@ -106,7 +106,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 - Give each post its own card with an author, time, reactions, and a conversation count. Expand the thread beneath the post’s actions while keeping the feed in place. Show conversation loading and retry inside the card.
 - Keep replies close to their parent. Fold longer comment branches behind their reply count, and expand the branch when someone opens a link to a specific reply.
 - Show released diagrams as play thumbnails. Use a football diagram icon and the play type’s color when an image is missing or fails to load.
-- Offer quick emoji reactions and an emoji picker for posts and replies.
+- Offer quick reactions using outline icons and an emoji picker for composing posts and replies.
 - Open the post reaction picker from the reaction button. Label and outline posts, play shares, calendar events, polls, and reviews by type.
 - Keep the desktop tab strip above long feeds. Return from Board study in one step and restore the original post and scroll position.
 - Support bold, italic, text colors, highlights, and links in post drafts and published posts, including on phones.

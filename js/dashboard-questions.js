@@ -97,7 +97,7 @@ function _qItemHtml(q) {
   const time = _qRelTime(q.createdAt);
   const isQuestion = q.postType === "question";
   const sameQ = isQuestion && q.sameQuestionCount > 0
-    ? `<span class="q-same-q-badge" title="Others also asked this">❓×${q.sameQuestionCount}</span>`
+    ? `<span class="q-same-q-badge" title="Others also asked this">${communicationIcon("message-question")} ${escapeHtml(String(q.sameQuestionCount))}</span>`
     : "";
   const typeB = _qTypeBadge(q.postType || "question");
   const stateB = _qStateBadge(isQuestion ? q.state : q.reviewedAt ? "reviewed" : "review", bulletin);
@@ -106,18 +106,18 @@ function _qItemHtml(q) {
   const draft = _qReplyDrafts.get(q.id);
   const busy = _qBusyPosts.has(q.id) ? " disabled" : "";
   const replyBtn = canRespond
-    ? `<button type="button" class="btn btn-xs btn-primary" data-action="qInboxShowReply" data-arg="${postId}" aria-expanded="${Boolean(draft?.open)}"${busy}>Reply</button>`
+    ? `<button type="button" class="btn btn-xs btn-primary" data-action="qInboxShowReply" data-arg="${postId}" aria-expanded="${Boolean(draft?.open)}"${busy}>${communicationIcon("arrow-back-up")} Reply</button>`
     : "";
   const resolveBtn = canRespond && isQuestion && q.state !== "resolved"
-    ? `<button type="button" class="btn btn-xs q-resolve-btn" data-action="qInboxResolve" data-arg="${postId}"${busy}>Resolve</button>`
+    ? `<button type="button" class="btn btn-xs q-resolve-btn" data-action="qInboxResolve" data-arg="${postId}"${busy}>${communicationIcon("circle-check")} Resolve</button>`
     : "";
   const reviewBtn = canRespond && !isQuestion && !q.reviewedAt
-    ? `<button type="button" class="btn btn-xs" data-action="qInboxReview" data-arg="${postId}"${busy}>Mark reviewed</button>`
+    ? `<button type="button" class="btn btn-xs" data-action="qInboxReview" data-arg="${postId}"${busy}>${communicationIcon("circle-check")} Mark reviewed</button>`
     : "";
   const openBtn = bulletin
-    ? `<button type="button" class="btn btn-xs" data-action="qInboxOpenBulletin" data-arg="${postId}">Open thread</button>`
+    ? `<button type="button" class="btn btn-xs" data-action="qInboxOpenBulletin" data-arg="${postId}">${communicationIcon("message-circle")} Open thread</button>`
     : canRespond
-    ? `<button type="button" class="btn btn-xs" data-action="qInboxOpenPlay" data-arg="${postId}::${escapeHtml(q.playId)}">Open discussion</button>`
+    ? `<button type="button" class="btn btn-xs" data-action="qInboxOpenPlay" data-arg="${postId}::${escapeHtml(q.playId)}">${communicationIcon("message-circle")} Open discussion</button>`
     : "";
 
   return `<li class="q-inbox-item" data-q-id="${postId}" data-play-id="${escapeHtml(q.playId)}">
@@ -163,7 +163,7 @@ function _qUpdateDashboardCard(summary) {
         <h3>Player Inbox</h3>
         <strong id="dashQuestionsValue">Checking inbox…</strong>
         <p>Questions and comments</p>
-        <button type="button" class="btn btn-sm btn-secondary" data-action="openQuestionInbox" data-arg="needs_response">Open inbox</button>
+        <button type="button" class="btn btn-sm btn-secondary" data-action="openQuestionInbox" data-arg="needs_response">${communicationIcon("inbox")} Open inbox</button>
       </article>`);
     card = document.getElementById("dashQuestionsCard");
   }
@@ -503,7 +503,7 @@ function _qReplyEditorHtml(postId, draft, isQuestion) {
     <p class="q-inbox-reply-error" data-q-draft-save-error hidden>Your draft is only available in this tab.</p>
     <div class="q-inbox-actions">
       <button type="button" class="btn btn-xs" data-action="qInboxHideReply" data-arg="${safeId}"${busy}>Close reply</button>
-      <button type="button" class="btn btn-xs btn-primary" data-action="qInboxSendReply" data-arg="${safeId}"${busy}>Send reply</button>
+      <button type="button" class="btn btn-xs btn-primary" data-action="qInboxSendReply" data-arg="${safeId}"${busy}>${communicationIcon("send")} Send reply</button>
     </div>
   </div>`;
 }
@@ -525,9 +525,9 @@ function _qReplyReceiptsHtml(postId, latestReply = _qInboxItems.get(postId)?.lat
     const body = latestReply && receipt.state === "sent" && receipt.sentPostId === latestReply.id
       ? _discStoredBodyText(latestReply.body) : receipt.body;
     const action = receipt.state === "failed" && receipt.editable
-      ? '<button type="button" class="btn btn-xs" data-action="qInboxOpenOutbox">Edit in Outbox</button>'
+      ? `<button type="button" class="btn btn-xs" data-action="qInboxOpenOutbox">${communicationIcon("pencil")} Edit in Outbox</button>`
       : ["failed", "queued", "waiting-sign-in"].includes(receipt.state)
-        ? `<button type="button" class="btn btn-xs" data-action="qInboxRetryReply" data-arg="${arg}">Retry reply</button>` : "";
+        ? `<button type="button" class="btn btn-xs" data-action="qInboxRetryReply" data-arg="${arg}">${communicationIcon("refresh")} Retry reply</button>` : "";
     return `<article class="q-inbox-receipt" data-q-reply-id="${escapeHtml(receipt.id)}">
       ${body ? `<p class="q-inbox-receipt-body">${escapeHtml(body)}</p>` : ""}
       <div class="q-inbox-receipt-meta">

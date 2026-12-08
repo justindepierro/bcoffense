@@ -102,17 +102,17 @@ const _DISC_ROLE_COLORS = {
 // ── Reaction helpers ──────────────────────────────────────────────────────────
 
 const _REACTION_META = {
-  thumbs_up: { emoji: "👍", label: "Like" },
-  thumbs_down: { emoji: "😕", label: "Still Confused" },
-  heart: { emoji: "❤️", label: "Love it" },
-  football: { emoji: "🏈", label: "Great play" },
-  gold_medal: { emoji: "🥇", label: "Gold" },
-  six: { emoji: "6️⃣", label: "Touchdown" },
-  happy: { emoji: "😀", label: "Happy" },
-  strong: { emoji: "💪", label: "Strong" },
-  got_it: { emoji: "✅", label: "Got it" },
-  same_question: { emoji: "❓", label: "Same question" },
-  helpful: { emoji: "🙌", label: "Helpful" },
+  thumbs_up: { icon: "thumb-up", label: "Like" },
+  thumbs_down: { icon: "mood-confused", label: "Still Confused" },
+  heart: { icon: "heart", label: "Love it" },
+  football: { icon: "ball-american-football", label: "Great play" },
+  gold_medal: { icon: "award", label: "Gold" },
+  six: { icon: "number-6", label: "Touchdown" },
+  happy: { icon: "mood-smile", label: "Happy" },
+  strong: { icon: "barbell", label: "Strong" },
+  got_it: { icon: "circle-check", label: "Got it" },
+  same_question: { icon: "help-circle", label: "Same question" },
+  helpful: { icon: "bulb", label: "Helpful" },
 };
 
 const _REACTION_SUMMARY_ORDER = [
@@ -143,26 +143,26 @@ function _discReactionsHtml(postId, reactions, isQuestion, isReply) {
   const mineReaction = (reactions || []).find((r) => r.mine);
 
   const chips = active.map((r) => {
-    const meta = _REACTION_META[r.key] || { emoji: "❓", label: r.key };
+    const meta = _REACTION_META[r.key] || { icon: "help-circle", label: r.key };
     return (
       `<button class="disc-react-chip${r.mine ? " is-mine" : ""}"` +
       ` data-action="toggleDiscReaction" data-arg="${escapeHtml(postId)}::${r.key}"` +
       ` title="${escapeHtml(meta.label)}" aria-label="${escapeHtml(meta.label)} — ${r.count} reaction${r.count === 1 ? "" : "s"}" aria-pressed="${r.mine ? "true" : "false"}">` +
-      `<span aria-hidden="true">${meta.emoji}</span> <span class="disc-react-count">${r.count}</span></button>`
+      `${communicationIcon(meta.icon)} <span class="disc-react-count">${r.count}</span></button>`
     );
   }).join("");
 
   const quick = direct.filter((key) => key !== "same_question").map((key) => {
-    const { emoji, label } = _REACTION_META[key];
+    const { icon, label } = _REACTION_META[key];
     const count = Number(reactionMap[key]?.count) || 0;
     const mine = mineReaction?.key === key;
     return `<button type="button" class="disc-react-open-btn disc-react-quick${mine ? " is-mine" : ""}"
       data-action="toggleDiscReaction" data-arg="${escapeAttr(postId)}::${key}" aria-pressed="${mine}">
-      <span aria-hidden="true">${emoji}</span> ${escapeHtml(label)}${count > 0 ? ` <span class="disc-react-count">${count}</span>` : ""}</button>`;
+      ${communicationIcon(icon)} ${escapeHtml(label)}${count > 0 ? ` <span class="disc-react-count">${count}</span>` : ""}</button>`;
   }).join("");
-  const openBtn = `<button type="button" class="disc-react-open-btn" data-action="openDiscReactionPicker" data-arg="${escapeAttr(postId)}" aria-label="More reactions"><span aria-hidden="true">🙂</span> React</button>`;
+  const openBtn = `<button type="button" class="disc-react-open-btn" data-action="openDiscReactionPicker" data-arg="${escapeAttr(postId)}" aria-label="More reactions">${communicationIcon("mood-smile")} React</button>`;
   const seeAllBtn = (reactions || []).some(({ count }) => count > 0)
-    ? `<button class="disc-react-see-all" data-action="openDiscReactionBreakdown" data-arg="${escapeHtml(postId)}" title="See who reacted" aria-label="See all reactions">⋯</button>`
+    ? `<button class="disc-react-see-all" data-action="openDiscReactionBreakdown" data-arg="${escapeHtml(postId)}" title="See who reacted" aria-label="See all reactions">${communicationIcon("dots")}</button>`
     : "";
   const userReactionAttr = mineReaction ? ` data-user-reaction="${escapeHtml(mineReaction.key)}"` : "";
   return `<div class="disc-reactions" role="group" aria-label="Post reactions" data-disc-direct-reactions="${direct.join(" ")}"
@@ -211,13 +211,13 @@ function openDiscReactionPicker(postId, el) {
   const direct = (reactionsEl?.dataset.discDirectReactions || "").split(" ");
 
   const reactionButtons = (keys) => keys.map((key) => {
-    const meta = _REACTION_META[key] || { emoji: "?", label: key };
+    const meta = _REACTION_META[key] || { icon: "help-circle", label: key };
     const isMine = key === userReaction;
     return (
       `<button class="disc-picker-btn${isMine ? " is-mine" : ""}" data-action="selectDiscReaction" data-arg="${escapeHtml(postId)}::${key}"` +
       ` title="${escapeHtml(meta.label)}" aria-label="${escapeHtml(meta.label)}"` +
       ` aria-pressed="${isMine ? "true" : "false"}">` +
-      `<span class="disc-picker-emoji">${meta.emoji}</span>` +
+      `${communicationIcon(meta.icon)}` +
       `<span class="disc-picker-label">${escapeHtml(meta.label)}</span>` +
       `</button>`
     );
@@ -225,7 +225,7 @@ function openDiscReactionPicker(postId, el) {
   const quickButtons = reactionButtons(_REACTION_QUICK_PICKER_ORDER.filter((key) => !direct.includes(key)));
   const moreButtons = reactionButtons(_REACTION_MORE_PICKER_ORDER);
 
-  const closeBtn = `<button class="disc-picker-close" data-action="closeDiscReactionPicker" aria-label="Close reaction picker">✕</button>`;
+  const closeBtn = `<button class="disc-picker-close" data-action="closeDiscReactionPicker" aria-label="Close reaction picker">${communicationIcon("x")}</button>`;
   setInnerHTML(picker,
     `<div class="disc-picker-head"><div><strong>React</strong><span>Choose a quick response</span></div>${closeBtn}</div>` +
     `<div class="disc-picker-grid" role="group" aria-label="Quick reactions">${quickButtons}</div>` +
@@ -343,10 +343,10 @@ document.addEventListener("click", (e) => {
 // ── Question state helpers ────────────────────────────────────────────────────
 
 const _Q_STATE_META = {
-  open: { label: "Open", icon: "❓", cls: "open" },
-  answered: { label: "Answered", icon: "✅", cls: "answered" },
-  resolved: { label: "Resolved", icon: "✅", cls: "resolved" },
-  reopened: { label: "Reopened", icon: "🔄", cls: "reopened" },
+  open: { label: "Open", icon: "help-circle", cls: "open" },
+  answered: { label: "Answered", icon: "circle-check", cls: "answered" },
+  resolved: { label: "Resolved", icon: "circle-check", cls: "resolved" },
+  reopened: { label: "Reopened", icon: "refresh", cls: "reopened" },
 };
 
 const _DISC_Q_CATEGORIES = {
@@ -407,8 +407,8 @@ function switchDiscComposerType(arg) {
 
 function _discQStateBadge(state) {
   if (!state || state === "open") return "";
-  const m = _Q_STATE_META[state] || { label: state, icon: "❓", cls: "open" };
-  return `<span class="disc-q-state disc-q-state--${m.cls}">${m.icon} ${escapeHtml(m.label)}</span>`;
+  const m = _Q_STATE_META[state] || { label: state, icon: "help-circle", cls: "open" };
+  return `<span class="disc-q-state disc-q-state--${m.cls}">${communicationIcon(m.icon)} ${escapeHtml(m.label)}</span>`;
 }
 
 function _discRoleBadge(role) {
@@ -592,7 +592,7 @@ async function renderDiscussionSection(play, container, options = {}) {
   section.dataset.playId = playId;
   section.innerHTML =
     `<div class="pb-wf-s-header">` +
-    `<span class="pb-wf-s-icon">💬</span>` +
+    `<span class="pb-wf-s-icon">${communicationIcon("message-circle")}</span>` +
     `<span class="pb-wf-s-title">Discussion</span>` +
     `<span class="disc-count"></span>` +
     `</div>` +
@@ -712,8 +712,8 @@ function _discRenderBody(container, data, playId, playSig, targetPostId = "") {
   const filterBar = !targetPostId
     ? `<div class="disc-filter-bar" role="group" aria-label="Filter discussion" hidden>` +
     `<button class="disc-filter-btn active" data-action="setDiscFilter" data-arg="all::${escapeHtml(playId)}" aria-pressed="true">All</button>` +
-    `<button class="disc-filter-btn" data-action="setDiscFilter" data-arg="comment::${escapeHtml(playId)}" aria-pressed="false">💬 Comments</button>` +
-    `<button class="disc-filter-btn" data-action="setDiscFilter" data-arg="question::${escapeHtml(playId)}" aria-pressed="false">❓ Questions</button>` +
+    `<button class="disc-filter-btn" data-action="setDiscFilter" data-arg="comment::${escapeHtml(playId)}" aria-pressed="false">${communicationIcon("message-circle")} Comments</button>` +
+    `<button class="disc-filter-btn" data-action="setDiscFilter" data-arg="question::${escapeHtml(playId)}" aria-pressed="false">${communicationIcon("help-circle")} Questions</button>` +
     `</div>`
     : "";
 
@@ -730,7 +730,7 @@ function _discRenderBody(container, data, playId, playSig, targetPostId = "") {
       `<button type="button" class="btn btn-xs disc-load-more" data-action="loadMoreDiscussion" data-play-id="${escapeAttr(playId)}" hidden>Earlier messages</button></div>` +
     `<div class="disc-compose-area" data-disc-compose-area${targetPostId ? " hidden" : ""}>` +
       (_discAuthUser() ? _discComposerHtml(playId, playSig) : "") +
-      `<p class="disc-locked" data-disc-locked hidden>🔒 This discussion is closed to posting.</p>${monitoringNotice}</div>` +
+      `<p class="disc-locked" data-disc-locked hidden>${communicationIcon("lock")} This discussion is closed to posting.</p>${monitoringNotice}</div>` +
     (isStaff ? `<div class="disc-thread-controls" data-disc-thread-controls hidden><button class="btn btn-xs disc-lock-btn" data-action="toggleDiscThreadLock"></button></div>` : "");
   _discWireTextDraft(_discRootComposer(container), playId);
   _discRefreshOutgoing(container);
@@ -850,7 +850,7 @@ function _discMergeThread(bodyEl, data) {
     controls.hidden = !data.thread;
     const lock = controls.querySelector("button");
     lock.dataset.arg = `${bodyEl.dataset.discPlayId}::${data.thread?.locked ? "0" : "1"}`;
-    lock.textContent = data.thread?.locked ? "Unlock discussion" : "Lock discussion";
+    lock.innerHTML = data.thread?.locked ? `${communicationIcon("lock-open")} Unlock discussion` : `${communicationIcon("lock")} Lock discussion`;
   }
   const blocked = data.thread?.enabled === false || (data.thread?.locked && !_discIsStaff());
   bodyEl.dataset.discPostingLocked = blocked ? "true" : "false";
@@ -900,8 +900,8 @@ function _discAttachmentsHtml(attachments) {
     const src = `/api/attachments/${escapeHtml(a.id)}`;
     const caption = a.caption ? `<span class="disc-attachment-caption">${escapeHtml(a.caption)}</span>` : "";
     const badge = a.type === "markup"
-      ? `<span class="disc-attachment-badge disc-attachment-badge--markup">✏️ Play Markup</span>`
-      : `<span class="disc-attachment-badge disc-attachment-badge--image">📎 Image</span>`;
+      ? `<span class="disc-attachment-badge disc-attachment-badge--markup">${communicationIcon("pencil")} Play Markup</span>`
+      : `<span class="disc-attachment-badge disc-attachment-badge--image">${communicationIcon("paperclip")} Image</span>`;
     return (
       `<div class="disc-attachment-item">` +
       badge +
@@ -926,29 +926,29 @@ function _discPostHtml(p, playId, isReply = false, justSent = false) {
   // Player can request reopen on their own resolved question
   const canReopen = isQuestion && mine && !isStaff && isResolved;
   const reopenBtn = canReopen
-    ? `<button class="disc-action-btn" data-action="resolveDiscPost" data-arg="${escapeHtml(p.id)}::reopened" title="Request reopen">↩ Reopen</button>`
+    ? `<button class="disc-action-btn" data-action="resolveDiscPost" data-arg="${escapeHtml(p.id)}::reopened" title="Request reopen">${communicationIcon("refresh")} Reopen</button>`
     : "";
 
   const canReply = !isReply || (p.depth || 1) < 2;
   const replyBtn = canReply
-    ? `<button class="disc-reply-btn" data-action="openDiscReplyComposer" data-arg="${escapeHtml(p.id)}::${escapeHtml(playId)}" title="Reply to ${escapeHtml(p.authorName)}"><span aria-hidden="true">↩</span> Reply</button>`
+    ? `<button class="disc-reply-btn" data-action="openDiscReplyComposer" data-arg="${escapeHtml(p.id)}::${escapeHtml(playId)}" title="Reply to ${escapeHtml(p.authorName)}">${communicationIcon("arrow-back-up")} Reply</button>`
     : "";
 
   const editBtn = canAct
-    ? `<button class="disc-action-btn" data-action="startEditPost" data-arg="${escapeHtml(p.id)}" title="Edit">✏️</button>`
+    ? `<button class="disc-action-btn" data-action="startEditPost" data-arg="${escapeHtml(p.id)}" title="Edit" aria-label="Edit">${communicationIcon("pencil")}</button>`
     : "";
   const deleteBtn = canAct
-    ? `<button class="disc-action-btn disc-action-btn--danger" data-action="deleteDiscPost" data-arg="${escapeHtml(p.id)}" data-play-id="${escapeHtml(playId)}" title="Delete">🗑</button>`
+    ? `<button class="disc-action-btn disc-action-btn--danger" data-action="deleteDiscPost" data-arg="${escapeHtml(p.id)}" data-play-id="${escapeHtml(playId)}" title="Delete" aria-label="Delete">${communicationIcon("trash")}</button>`
     : "";
 
   const resolveBtn = (isStaff && isQuestion)
     ? (isResolved
-      ? `<button class="disc-action-btn" data-action="resolveDiscPost" data-arg="${escapeHtml(p.id)}::reopened" title="Reopen">🔄 Reopen</button>`
-      : `<button class="disc-action-btn disc-action-btn--resolve" data-action="resolveDiscPost" data-arg="${escapeHtml(p.id)}::resolved" title="Resolve">✅ Resolve</button>`)
+      ? `<button class="disc-action-btn" data-action="resolveDiscPost" data-arg="${escapeHtml(p.id)}::reopened" title="Reopen">${communicationIcon("refresh")} Reopen</button>`
+      : `<button class="disc-action-btn disc-action-btn--resolve" data-action="resolveDiscPost" data-arg="${escapeHtml(p.id)}::resolved" title="Resolve">${communicationIcon("circle-check")} Resolve</button>`)
     : "";
 
   const copyLinkBtn = isQuestion
-    ? `<button class="disc-action-btn" data-action="discCopyQuestionLink" data-arg="${escapeHtml(p.id)}" title="Copy link to this question">🔗 Copy Link</button>`
+    ? `<button class="disc-action-btn" data-action="discCopyQuestionLink" data-arg="${escapeHtml(p.id)}" title="Copy link to this question">${communicationIcon("link")} Copy Link</button>`
     : "";
 
   // Coach-only: pin a reply as the official answer
@@ -956,7 +956,7 @@ function _discPostHtml(p, playId, isReply = false, justSent = false) {
     ? `<button class="disc-action-btn disc-action-btn--pin${isOfficial ? " is-official" : ""}"
         data-action="markDiscPostOfficial" data-arg="${escapeHtml(p.id)}::${escapeHtml(playId)}"
         title="${isOfficial ? "Unpin official answer" : "Mark as official answer"}">
-        📌 ${isOfficial ? "Unpin" : "Official"}</button>`
+        ${communicationIcon("pin")} ${isOfficial ? "Unpin" : "Official"}</button>`
     : "";
 
   // Moderation — held posts show a neutral placeholder to non-authors
@@ -968,7 +968,7 @@ function _discPostHtml(p, playId, isReply = false, justSent = false) {
 
   const qStateBadge = isQuestion ? _discQStateBadge(p.questionState) : "";
   const qCatBadge = isQuestion ? _discQCategoryBadge(p.questionCategory) : "";
-  const typeIcon = isQuestion ? `<span class="disc-type-icon">❓</span>` : "";
+  const typeIcon = isQuestion ? `<span class="disc-type-icon">${communicationIcon("help-circle")}<span class="sr-only">Question</span></span>` : "";
   const coachHighlight = (p.authorRole === "coach" || p.authorRole === "admin" || p.authorRole === "assistant" || p.authorRole === "assistant_coach") ? " disc-post--coach" : "";
 
   // ── Prominent "I Have This Question Too" button for question root posts ──
@@ -981,14 +981,14 @@ function _discPostHtml(p, playId, isReply = false, justSent = false) {
     ? `<button class="disc-same-q-btn${userHasSameQ ? " is-mine" : ""}"` +
     ` data-action="toggleDiscReaction" data-arg="${escapeHtml(p.id)}::same_question"` +
     ` aria-pressed="${userHasSameQ ? "true" : "false"}" title="I have this question too">` +
-    `<span aria-hidden="true">❓</span> Same question${sameQCount > 1 ? ` <span class="disc-same-q-count">· ${sameQCount}</span>` : ""}` +
+    `${communicationIcon("help-circle")} Same question${sameQCount > 1 ? ` <span class="disc-same-q-count">· ${sameQCount}</span>` : ""}` +
     `</button>`
     : "";
   const canRewardDiscussion = isStaff && p.authorRole === "player" && !String(p.id || "").startsWith("opt-");
   const discussionRewardBtn = canRewardDiscussion && isQuestion && !isReply
-    ? `<button class="disc-reward-btn" data-action="coachStageDiscussionReward" data-arg="${escapeHtml(p.id)}::question" title="Stage question points for approval">🏆 Question +</button>`
+    ? `<button class="disc-reward-btn" data-action="coachStageDiscussionReward" data-arg="${escapeHtml(p.id)}::question" title="Stage question points for approval">${communicationIcon("trophy")} Question +</button>`
     : canRewardDiscussion && isReply
-      ? `<button class="disc-reward-btn" data-action="coachStageDiscussionReward" data-arg="${escapeHtml(p.id)}::answer" title="Stage answer points for approval">🏆 Answer +</button>`
+      ? `<button class="disc-reward-btn" data-action="coachStageDiscussionReward" data-arg="${escapeHtml(p.id)}::answer" title="Stage answer points for approval">${communicationIcon("trophy")} Answer +</button>`
       : "";
 
   // ── Actions: Reply always visible; edit/delete/moderate in ⋯ more menu ──
@@ -996,7 +996,7 @@ function _discPostHtml(p, playId, isReply = false, justSent = false) {
   const moreItems = [resolveBtn, reopenBtn, pinBtn, copyLinkBtn, editBtn, deleteBtn].filter(Boolean).join("");
   const moreMenu = moreItems
     ? `<details class="disc-more-wrap">` +
-    `<summary class="disc-more-btn" title="More options" aria-label="More options">⋯</summary>` +
+    `<summary class="disc-more-btn" title="More options" aria-label="More options">${communicationIcon("dots")}</summary>` +
     `<div class="disc-more-menu">${moreItems}</div></details>`
     : "";
   const actionsHtml = (inlineActions || moreMenu)
@@ -1042,14 +1042,14 @@ function _discPostHtml(p, playId, isReply = false, justSent = false) {
     ` data-author-name="${escapeHtml(p.authorName)}" data-author-role="${escapeHtml(p.authorRole || "")}" data-body-text="${escapeHtml(bodyText.slice(0, 120))}">` +
     `<div class="disc-post-avatar" style="background:${_DISC_ROLE_COLORS[p.authorRole] || "var(--color-text-muted)"}" aria-hidden="true">${escapeHtml(_discInitials(p.authorName))}</div>` +
     `<div class="disc-post-content">` +
-    (isOfficial ? `<div class="disc-official-badge">⭐ Official Answer</div>` : "") +
+    (isOfficial ? `<div class="disc-official-badge">${communicationIcon("star")} Official Answer</div>` : "") +
     `<div class="disc-post-meta">` +
     `<span class="disc-author">${escapeHtml(p.authorName)}</span>` +
     _discRoleBadge(p.authorRole) +
     (p.authorPosition ? `<span class="disc-author-pos">${escapeHtml(p.authorPosition)}</span>` : "") +
     typeIcon + qStateBadge + qCatBadge +
     `<span class="disc-time" title="${escapeHtml(_discExactTime(p.createdAt))}">${escapeHtml(_discRelTime(p.createdAt))}</span>` +
-    (justSent ? '<span class="disc-sent-check" role="status"><span aria-hidden="true">✓</span><span class="sr-only">Message sent</span></span>' : "") +
+    (justSent ? `<span class="disc-sent-check" role="status">${communicationIcon("check")}<span class="sr-only">Message sent</span></span>` : "") +
     (p.editedAt ? `<span class="disc-edited">(edited)</span>` : "") +
     (p.sourceContext ? `<span class="disc-post-ctx">${escapeHtml(p.sourceContext)}</span>` : "") +
     `</div>` +
@@ -1196,22 +1196,22 @@ function _discComposerHtml(playId, playSig, parentPostId = null) {
   const clarifySelect = isReply && isStaff
     ? `<select class="disc-type-select disc-type-select--reply" aria-label="Reply type">` +
     `<option value="comment">Reply</option>` +
-    `<option value="coach_clarification">Clarification 📋</option>` +
+    `<option value="coach_clarification">Clarification</option>` +
     `</select>`
     : "";
   const rootComposerMode = !isReply
     ? `<div class="disc-composer-mode" role="group" aria-label="Choose message type">` +
       `<button type="button" class="disc-composer-mode-btn is-active" data-action="switchDiscComposerType"` +
-      ` data-arg="${escapeHtml(playId)}::comment" data-disc-type="comment" aria-pressed="true"><span aria-hidden="true">💬</span> Comment</button>` +
+      ` data-arg="${escapeHtml(playId)}::comment" data-disc-type="comment" aria-pressed="true">${communicationIcon("message-circle")} Comment</button>` +
       `<button type="button" class="disc-composer-mode-btn" data-action="switchDiscComposerType"` +
-      ` data-arg="${escapeHtml(playId)}::question" data-disc-type="question" aria-pressed="false"><span aria-hidden="true">❓</span> Ask question</button>` +
+      ` data-arg="${escapeHtml(playId)}::question" data-disc-type="question" aria-pressed="false">${communicationIcon("help-circle")} Ask question</button>` +
       `</div>`
     : "";
   const typeSelect = isReply ? clarifySelect :
     `<select class="disc-type-select disc-type-select--native" aria-hidden="true" tabindex="-1"
       data-onchange="discToggleQCategory" data-pass="event">` +
     `<option value="comment">Comment</option>` +
-    `<option value="question">Question ❓</option>` +
+    `<option value="question">Question</option>` +
     `</select>`;
   const questionCategory = !isReply
     ? `<div class="disc-q-category-row" hidden>` +
@@ -1234,9 +1234,9 @@ function _discComposerHtml(playId, playSig, parentPostId = null) {
     ? `<div class="disc-composer-attach-row">` +
     `<button class="btn btn-xs disc-attach-btn" data-action="discOpenMarkupOverlay"` +
     ` data-play-id="${escapeHtml(playId)}" title="Annotate play diagram">` +
-    `✏️ Mark Up Play</button>` +
+    `${communicationIcon("pencil")} Mark Up Play</button>` +
     `<label class="btn btn-xs disc-attach-btn" title="Attach image">` +
-    `📎 Image` +
+    `${communicationIcon("paperclip")} Image` +
     `<input type="file" accept="image/jpeg,image/png,image/webp" class="disc-img-file-input"` +
     ` data-play-id="${escapeHtml(playId)}" style="display:none">` +
     `</label>` +
@@ -1244,8 +1244,8 @@ function _discComposerHtml(playId, playSig, parentPostId = null) {
     `<img class="disc-pending-thumb" alt="Pending attachment" src="">` +
     `<span class="disc-upload-spinner" aria-hidden="true"></span>` +
     `<button class="btn btn-xs disc-upload-retry-btn"` +
-    ` style="display:none" data-action="discRetryAttachmentUpload">↺ Retry</button>` +
-    `<button class="btn btn-xs disc-remove-attach-btn" data-action="discRemovePendingAttachment">✕</button>` +
+    ` style="display:none" data-action="discRetryAttachmentUpload">${communicationIcon("refresh")} Retry</button>` +
+    `<button class="btn btn-xs disc-remove-attach-btn" data-action="discRemovePendingAttachment" aria-label="Remove attachment">${communicationIcon("x")}</button>` +
     `</div>` +
     `</div>`
     : "";
@@ -1267,9 +1267,9 @@ function _discComposerHtml(playId, playSig, parentPostId = null) {
     (isReply
       ? `<button class="btn btn-xs" data-action="closeDiscReplyComposer" data-arg="${escapeHtml(parentPostId)}">Cancel</button>` +
       `<button class="btn btn-xs btn-primary" data-action="submitDiscReply"` +
-      ` data-post-id="${escapeHtml(parentPostId)}" data-play-id="${escapeHtml(playId)}" data-play-sig="${escapeHtml(playSig)}">Reply</button>`
+      ` data-post-id="${escapeHtml(parentPostId)}" data-play-id="${escapeHtml(playId)}" data-play-sig="${escapeHtml(playSig)}">${communicationIcon("send")} <span data-disc-submit-label>Reply</span></button>`
       : `<button class="btn btn-sm btn-primary" data-action="submitDiscPost"` +
-      ` data-play-id="${escapeHtml(playId)}" data-play-sig="${escapeHtml(playSig)}">Post</button>`) +
+      ` data-play-id="${escapeHtml(playId)}" data-play-sig="${escapeHtml(playSig)}">${communicationIcon("send")} <span data-disc-submit-label>Post</span></button>`) +
     `</div></div>`
   );
 }
@@ -1339,8 +1339,9 @@ async function _discSubmitComposer(btn) {
   const staged = { id, playId, playSig, parentPostId, rootPostId, body, postType, questionCategory,
     teamId: user?.teamId, owner: user?.d1UserId || user?.username, state: "saving" };
   let saved = false;
+  const submitLabel = btn.querySelector("[data-disc-submit-label]") || btn;
   btn.disabled = true;
-  btn.textContent = "Saving…";
+  submitLabel.textContent = "Saving…";
   textarea.readOnly = true;
   if (user && scope) {
     if (!parentPostId && scope.querySelector(".disc-filter-btn.active")?.dataset.arg !== `all::${playId}`) {
@@ -1353,7 +1354,7 @@ async function _discSubmitComposer(btn) {
 
   const release = () => {
     btn.disabled = false;
-    btn.textContent = parentPostId ? "Reply" : "Post";
+    submitLabel.textContent = parentPostId ? "Reply" : "Post";
     textarea.readOnly = false;
   };
   const onSaved = (job = staged) => {
@@ -1503,7 +1504,7 @@ function openDiscReplyComposer(arg, el) {
   const parentBody = parentPostEl?.dataset?.bodyText || "";
   const bannerHtml = parentAuthor
     ? `<div class="disc-reply-to-banner">` +
-    `↩ Replying to <strong>${escapeHtml(parentAuthor)}</strong>` +
+    `${communicationIcon("arrow-back-up")} Replying to <strong>${escapeHtml(parentAuthor)}</strong>` +
     (parentBody
       ? `: <em class="disc-reply-preview">${escapeHtml(parentBody.slice(0, 60))}${parentBody.length >= 60 ? "…" : ""}</em>`
       : "") +
@@ -1564,7 +1565,7 @@ function openDiscReplyComposer(arg, el) {
     sheet.innerHTML =
       `<div class="disc-reply-sheet-head">` +
       `<div class="disc-reply-sheet-handle" aria-hidden="true"></div>` +
-      `<button type="button" class="disc-reply-sheet-close" data-action="closeDiscReplyComposer" data-arg="${escapeHtml(parentPostId)}" aria-label="Close reply">✕</button>` +
+      `<button type="button" class="disc-reply-sheet-close" data-action="closeDiscReplyComposer" data-arg="${escapeHtml(parentPostId)}" aria-label="Close reply">${communicationIcon("x")}</button>` +
       `</div>` + bannerHtml + _discComposerHtml(playId, playSig, parentPostId);
     overlay.classList.add("visible");
     overlay.setAttribute("aria-hidden", "false");
@@ -1910,7 +1911,7 @@ async function approveDiscPost(postId) {
 }
 
 async function rejectDiscPost(postId) {
-  const reason = await showPrompt("Reason for keeping this post hidden (optional)", "", { title: "Keep post hidden", icon: "🛡️" });
+  const reason = await showPrompt("Reason for keeping this post hidden (optional)", "", { title: "Keep post hidden", iconName: "shield" });
   if (reason === null) return; // cancelled
   await _discModerationAction(postId, "reject", reason || "Rejected by coach");
 }
@@ -1919,20 +1920,20 @@ async function editApproveDiscPost(postId) {
   // Find the post body in the current queue DOM
   const item = _discModerationRow(postId);
   const currentBody = item ? (item.querySelector(".disc-mod-body")?.textContent || "") : "";
-  const editedBody = await showPrompt("Edit the post before approving:", currentBody, { title: "Edit & Approve", icon: "✏️", placeholder: "Revised post content…" });
+  const editedBody = await showPrompt("Edit the post before approving:", currentBody, { title: "Edit & Approve", iconName: "pencil", placeholder: "Revised post content…" });
   if (editedBody === null) return; // cancelled
   if (!editedBody.trim()) { showToast("Post body cannot be empty.", { duration: 2500, type: "error" }); return; }
   await _discModerationAction(postId, "edit_approve", "Edited and approved by coach", { editedBody });
 }
 
 async function warnDiscPost(postId) {
-  const reason = await showPrompt("Record the reason for the warning. The post stays in review.", "", { title: "Log warning", icon: "⚠️", placeholder: "e.g. Language did not meet team standards" });
+  const reason = await showPrompt("Record the reason for the warning. The post stays in review.", "", { title: "Log warning", iconName: "alert-triangle", placeholder: "e.g. Language did not meet team standards" });
   if (reason === null) return; // cancelled
   await _discModerationAction(postId, "warn", reason || "Warning issued by coach");
 }
 
 async function muteDiscPost(postId) {
-  const daysStr = await showPrompt("Choose 1–30 days to mute this author. The post stays in review.", "1", { title: "Mute author", icon: "🔇" });
+  const daysStr = await showPrompt("Choose 1–30 days to mute this author. The post stays in review.", "1", { title: "Mute author", iconName: "volume-off" });
   if (daysStr === null) return; // cancelled
   const days = parseInt(daysStr, 10);
   if (!days || days < 1 || days > 30) { showToast("Enter a number between 1 and 30.", { duration: 2500, type: "error" }); return; }
@@ -1941,13 +1942,13 @@ async function muteDiscPost(postId) {
 }
 
 async function lockDiscThreadFromQueue(postId) {
-  const confirmed = await showConfirm("Lock this thread to new player replies?", { title: "Lock thread", icon: "🔒", confirmText: "Lock thread" });
+  const confirmed = await showConfirm("Lock this thread to new player replies?", { title: "Lock thread", iconName: "lock", confirmText: "Lock thread" });
   if (!confirmed) return;
   await _discModerationAction(postId, "lock_thread", "Thread locked from moderation queue");
 }
 
 async function accountReviewDiscPost(postId) {
-  const reason = await showPrompt("Reason for account review flag (visible in moderation log):", "", { title: "Flag Account for Review", icon: "🔍", placeholder: "e.g. Repeated policy violations" });
+  const reason = await showPrompt("Reason for account review flag (visible in moderation log):", "", { title: "Flag Account for Review", iconName: "search", placeholder: "e.g. Repeated policy violations" });
   if (reason === null) return; // cancelled
   await _discModerationAction(postId, "account_review", reason || "Flagged for account review");
 }
@@ -1966,12 +1967,12 @@ async function openDiscModerationSettings() {
     const stats = statsData.stats || {};
 
     let html = `<div class="disc-mod-settings">`;
-    html += `<h3 style="margin:0 0 var(--space-sm)">📊 Moderation Activity</h3>`;
+    html += `<h3 style="margin:0 0 var(--space-sm)">${communicationIcon("chart-bar")} Moderation Activity</h3>`;
     html += `<div class="disc-mod-stat-row"><span>Last 7 days</span><strong>${stats.last7Days || 0} actions</strong></div>`;
     html += `<div class="disc-mod-stat-row"><span>Last 30 days</span><strong>${stats.last30Days || 0} actions</strong></div>`;
     html += `<div class="disc-mod-stat-row"><span>False-positive reversals</span><strong>${stats.falsePositiveReversals || 0}</strong></div>`;
 
-    html += `<h3 style="margin:var(--space-md) 0 var(--space-sm)">⚙️ Custom Term List</h3>`;
+    html += `<h3 style="margin:var(--space-md) 0 var(--space-sm)">${communicationIcon("settings")} Custom Term List</h3>`;
     html += `<p style="font-size:var(--font-size-xs);color:var(--color-text-muted)">Add terms to the football allowlist (prevent false blocks) or increase severity of observed coded language. Review this list monthly.</p>`;
 
     if (terms.length) {
@@ -1981,7 +1982,7 @@ async function openDiscModerationSettings() {
           `<span class="disc-mod-category disc-mod-category--${t.type === "allowlist" ? "allow" : "blocked"}">${escapeHtml(t.type)}</span>` +
           ` <strong>${escapeHtml(t.term_display)}</strong>` +
           (t.category ? ` <em>${escapeHtml(t.category)}</em>` : "") +
-          ` <button class="btn btn-xs btn-danger" data-action="deleteCustomModTerm" data-arg="${escapeHtml(t.id)}">✕</button>` +
+          ` <button class="btn btn-xs btn-danger" data-action="deleteCustomModTerm" data-arg="${escapeHtml(t.id)}" aria-label="Delete custom term">${communicationIcon("x")}</button>` +
           `</div>`;
       }
       html += `</div>`;
@@ -1997,7 +1998,7 @@ async function openDiscModerationSettings() {
       `</div>`;
     html += `</div>`;
 
-    await showModal(html, { title: "Moderation Settings", icon: "⚙️" });
+    await showModal(html, { title: "Moderation Settings", iconName: "settings" });
   } catch (err) {
     showToast("Failed to load settings: " + err.message, { duration: 3000, type: "error" });
   }
@@ -2198,7 +2199,7 @@ async function deleteDiscPost(postId, el) {
   const scopeRoot = _discResolveScope(el, playId);
 
   const ok = await showConfirm("Delete this post? This can't be undone.", {
-    title: "Delete Post", icon: "🗑", confirmText: "Delete", danger: true,
+    title: "Delete Post", iconName: "trash", confirmText: "Delete", danger: true,
   });
   if (!ok) return;
 
@@ -2456,7 +2457,7 @@ function _discUpdateQState(postId, newState, scopeRoot = null) {
     const nowResolved = isResolved;
     resolveBtn.dataset.arg = `${postId}::${nowResolved ? "reopened" : "resolved"}`;
     resolveBtn.title = nowResolved ? "Reopen" : "Resolve";
-    resolveBtn.textContent = nowResolved ? "🔄 Reopen" : "✅ Resolve";
+    resolveBtn.innerHTML = nowResolved ? `${communicationIcon("refresh")} Reopen` : `${communicationIcon("circle-check")} Resolve`;
     resolveBtn.classList.toggle("disc-action-btn--resolve", !nowResolved);
   }
 }
@@ -2498,7 +2499,7 @@ async function markDiscPostOfficial(arg, el) {
     let badge = postEl.querySelector(".disc-official-badge");
     const contentEl = postEl.querySelector(".disc-post-content");
     if (nowOfficial && !badge && contentEl) {
-      contentEl.insertAdjacentHTML("afterbegin", `<div class="disc-official-badge">⭐ Official Answer</div>`);
+      contentEl.insertAdjacentHTML("afterbegin", `<div class="disc-official-badge">${communicationIcon("star")} Official Answer</div>`);
     } else if (!nowOfficial && badge) {
       badge.remove();
     }
@@ -2508,7 +2509,7 @@ async function markDiscPostOfficial(arg, el) {
     if (pinBtn) {
       pinBtn.classList.toggle("is-official", nowOfficial);
       pinBtn.title = nowOfficial ? "Unpin official answer" : "Mark as official answer";
-      pinBtn.innerHTML = `📌 ${nowOfficial ? "Unpin" : "Official"}`;
+      pinBtn.innerHTML = `${communicationIcon("pin")} ${nowOfficial ? "Unpin" : "Official"}`;
     }
 
     // Move official reply to top of the replies container
@@ -2527,12 +2528,12 @@ async function markDiscPostOfficial(arg, el) {
         if (!qBadge) {
           const meta = parentPost.querySelector(".disc-post-meta");
           if (meta) meta.insertAdjacentHTML("beforeend",
-            `<span class="disc-q-state disc-q-state--answered">✅ Answered</span>`);
+            _discQStateBadge("answered"));
         }
       }
     }
 
-    showToast(nowOfficial ? "⭐ Marked as Official Answer" : "Official answer unpinned", { type: "success", duration: 2500 });
+    showToast(nowOfficial ? "Marked as Official Answer" : "Official answer unpinned", { type: "success", duration: 2500 });
   } catch (err) {
     showToast("Couldn't update — try again.", { duration: 3000, type: "error" });
   }
@@ -2553,8 +2554,8 @@ async function openDiscReactionBreakdown(postId, el) {
     if (!reactions.length) return `<p class="disc-empty">No reactions yet.</p>`;
     return `<div class="disc-breakdown">` +
       reactions.map(({ key, count }) => {
-        const meta = _REACTION_META[key] || { emoji: "❓", label: key };
-        return `<div class="disc-breakdown-row"><span class="disc-breakdown-emoji">${meta.emoji}</span>` +
+        const meta = _REACTION_META[key] || { icon: "help-circle", label: key };
+        return `<div class="disc-breakdown-row">${communicationIcon(meta.icon)}` +
           `<span class="disc-breakdown-label">${escapeHtml(meta.label)}</span>` +
           `<span class="disc-breakdown-count">${Number(count) || 0}</span></div>`;
       }).join("") + `</div>`;
@@ -2564,7 +2565,7 @@ async function openDiscReactionBreakdown(postId, el) {
     const res = await fetch(`/api/threads/${playId}/posts/${postId}/reactions`);
     if (!res.ok) {
       // Graceful fallback — show counts we already have in DOM
-      await showModal(buildFallbackHtml(), { title: "Reactions", icon: "👍" });
+      await showModal(buildFallbackHtml(), { title: "Reactions", iconName: "thumb-up" });
       return;
     }
     const data = await res.json();
@@ -2574,20 +2575,20 @@ async function openDiscReactionBreakdown(postId, el) {
       .filter(([, r]) => (r.count || 0) > 0)
       .sort(([, a], [, b]) => (b.count || 0) - (a.count || 0))
       .map(([key, r]) => {
-        const meta = _REACTION_META[key] || { emoji: "❓", label: key };
+        const meta = _REACTION_META[key] || { icon: "help-circle", label: key };
         const usersHtml = isStaff && Array.isArray(r.users) && r.users.length
           ? `<span class="disc-breakdown-users">${r.users.map((u) => escapeHtml(u.name || u)).join(", ")}</span>`
           : "";
         return `<div class="disc-breakdown-row">` +
-          `<span class="disc-breakdown-emoji">${meta.emoji}</span>` +
+          `${communicationIcon(meta.icon)}` +
           `<span class="disc-breakdown-label">${escapeHtml(meta.label)}</span>` +
           `<span class="disc-breakdown-count">${r.count || 0}</span>` +
           usersHtml + `</div>`;
       }).join("") || `<p class="disc-empty">No reactions yet.</p>`;
 
-    await showModal(`<div class="disc-breakdown">${rows}</div>`, { title: "Reactions", icon: "👍" });
+    await showModal(`<div class="disc-breakdown">${rows}</div>`, { title: "Reactions", iconName: "thumb-up" });
   } catch (_) {
-    await showModal(buildFallbackHtml(), { title: "Reactions", icon: "👍" });
+    await showModal(buildFallbackHtml(), { title: "Reactions", iconName: "thumb-up" });
   }
 }
 
@@ -2614,7 +2615,7 @@ async function toggleDiscThreadLock(arg, el) {
     const scopeRoot = _discResolveScope(el, playId);
     const btn = scopeRoot?.querySelector("[data-action='toggleDiscThreadLock']") || null;
     if (btn) {
-      btn.textContent = isNowLocked ? "🔓 Unlock Thread" : "🔒 Lock Thread";
+      btn.innerHTML = isNowLocked ? `${communicationIcon("lock-open")} Unlock discussion` : `${communicationIcon("lock")} Lock discussion`;
       btn.dataset.arg = `${playId}::${isNowLocked ? "0" : "1"}`;
     }
 
@@ -2626,7 +2627,7 @@ async function toggleDiscThreadLock(arg, el) {
       if (!lockedEl) {
         const p = document.createElement("p");
         p.className = "disc-locked";
-        p.textContent = "🔒 Thread is locked.";
+        p.innerHTML = `${communicationIcon("lock")} Thread is locked.`;
         _discPostsRoot(scopeRoot)?.insertAdjacentElement("afterend", p);
       }
     } else {
@@ -2730,7 +2731,7 @@ function _ppCurrentPlay() {
 
 /**
  * Open (or refresh) the discussion drawer for the current presentation play.
- * Called by the 💬 button and by syncPresentationDiscussion() on navigation.
+ * Called by the Discussion button and by syncPresentationDiscussion() on navigation.
  */
 async function openPresentationDiscussion(options = {}) {
   const play = _ppCurrentPlay();
@@ -2746,7 +2747,7 @@ async function openPresentationDiscussion(options = {}) {
   const titleEl = document.getElementById("ppDiscDrawerTitle");
   if (titleEl && play) {
     const label = [play.formation, play.play].filter(Boolean).join(" ");
-    titleEl.textContent = `💬 ${label || "Discussion"}`;
+    titleEl.innerHTML = `${communicationIcon("message-circle")} ${escapeHtml(label || "Discussion")}`;
   }
 
   if (!play) {
@@ -3012,8 +3013,8 @@ function _getOrCreateDiscModal() {
     overlay.innerHTML = `
       <div class="disc-floating-panel" role="dialog" aria-modal="true" aria-label="Play Discussion">
         <div class="disc-floating-header">
-          <span id="gpDiscModalTitle" class="disc-floating-title">💬 Discussion</span>
-          <button class="disc-floating-close" data-action="closeGPDiscModal" aria-label="Close discussion">×</button>
+          <span id="gpDiscModalTitle" class="disc-floating-title">${communicationIcon("message-circle")} Discussion</span>
+          <button class="disc-floating-close" data-action="closeGPDiscModal" aria-label="Close discussion">${communicationIcon("x")}</button>
         </div>
         <div id="gpDiscModalBody" class="disc-floating-body"></div>
       </div>`;
@@ -3052,7 +3053,8 @@ async function openGamePlanPlayDiscussion(discPlayId) {
   const title = document.getElementById("gpDiscModalTitle");
   if (!body || !title) return;
 
-  title.textContent = `💬 ${play.formation || ""} ${play.play || ""}`.trim();
+  const label = [play.formation, play.play].filter(Boolean).join(" ");
+  title.innerHTML = `${communicationIcon("message-circle")} ${escapeHtml(label || "Discussion")}`;
   body.innerHTML = "";
 
   overlay.classList.add("visible");
@@ -3097,7 +3099,8 @@ async function openWristbandCellDiscussion() {
   const title = document.getElementById("gpDiscModalTitle");
   if (!body || !title) return;
 
-  title.textContent = `💬 ${play.formation || ""} ${play.play || ""}`.trim();
+  const label = [play.formation, play.play].filter(Boolean).join(" ");
+  title.innerHTML = `${communicationIcon("message-circle")} ${escapeHtml(label || "Discussion")}`;
   body.innerHTML = "";
 
   overlay.classList.add("visible");
@@ -3321,7 +3324,7 @@ function _discAppendDelivered(job, post) {
     const composer = _discRootComposer(bodyEl);
     if (composer?._discLastSubmitted === job.id) {
       const status = composer.querySelector("[data-disc-composer-receipt]");
-      status.textContent = "✓ Sent";
+      status.innerHTML = `${communicationIcon("check")} Sent`;
     }
     const outgoing = _discSenderRow(bodyEl, job.id);
     if (!_discOutgoingFitsView(bodyEl, job)) { outgoing?.remove(); return; }

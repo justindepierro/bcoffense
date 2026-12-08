@@ -97,7 +97,7 @@ async function _discUploadAttachment(blob, type, caption, sourcePlayId, uploadId
 }
 
 /**
- * Remove the pending attachment for a composer (called by "✕" remove button).
+ * Remove the pending attachment for a composer (called by the Remove attachment button).
  * data-action="discRemovePendingAttachment" scoped to the active composer.
  */
 function discRemovePendingAttachment(arg, el) {
@@ -281,12 +281,12 @@ function _discBuildMarkupOverlay() {
   overlay.innerHTML =
     `<div class="disc-markup-panel">` +
     `<div class="disc-markup-toolbar">` +
-    `<span class="disc-markup-title">✏️ Mark Up Play</span>` +
+    `<span class="disc-markup-title">${communicationIcon("pencil")} Mark Up Play</span>` +
     `<div class="disc-markup-tools">` +
-    `<button class="disc-markup-tool active" data-action="discMarkupTool" data-arg="pen" title="Pen">✏️</button>` +
-    `<button class="disc-markup-tool" data-action="discMarkupTool" data-arg="arrow" title="Arrow">→</button>` +
-    `<button class="disc-markup-tool" data-action="discMarkupTool" data-arg="circle" title="Circle">⭕</button>` +
-    `<button class="disc-markup-tool" data-action="discMarkupTool" data-arg="eraser" title="Eraser">🧹</button>` +
+    `<button class="disc-markup-tool active" data-action="discMarkupTool" data-arg="pen" title="Pen" aria-label="Pen">${communicationIcon("pencil")}</button>` +
+    `<button class="disc-markup-tool" data-action="discMarkupTool" data-arg="arrow" title="Arrow" aria-label="Arrow">${communicationIcon("arrow-right")}</button>` +
+    `<button class="disc-markup-tool" data-action="discMarkupTool" data-arg="circle" title="Circle" aria-label="Circle">${communicationIcon("circle")}</button>` +
+    `<button class="disc-markup-tool" data-action="discMarkupTool" data-arg="eraser" title="Eraser" aria-label="Eraser">${communicationIcon("eraser")}</button>` +
     `</div>` +
     `<div class="disc-markup-colors">` +
     ["#ffd400", "#ff4444", "#44aaff", "#44cc44", "#ffffff", "#000000"].map((c) =>
@@ -300,10 +300,10 @@ function _discBuildMarkupOverlay() {
     ` data-oninput="discMarkupSetWidth" data-pass="value">` +
     `</div>` +
     `<div class="disc-markup-btns">` +
-    `<button class="btn btn-xs" data-action="discMarkupUndo" title="Undo">↩ Undo</button>` +
-    `<button class="btn btn-xs" data-action="discMarkupClear" title="Clear">🗑 Clear</button>` +
-    `<button class="btn btn-xs btn-primary" data-action="discMarkupAttach" title="Attach to reply">✓ Attach</button>` +
-    `<button class="btn btn-xs" data-action="discMarkupClose" title="Cancel">✕ Cancel</button>` +
+    `<button class="btn btn-xs" data-action="discMarkupUndo" title="Undo">${communicationIcon("arrow-back-up")} Undo</button>` +
+    `<button class="btn btn-xs" data-action="discMarkupClear" title="Clear">${communicationIcon("trash")} Clear</button>` +
+    `<button class="btn btn-xs btn-primary" data-action="discMarkupAttach" title="Attach to reply">${communicationIcon("check")} Attach</button>` +
+    `<button class="btn btn-xs" data-action="discMarkupClose" title="Cancel">${communicationIcon("x")} Cancel</button>` +
     `</div>` +
     `</div>` +
     `<canvas id="discMarkupCanvas" class="disc-markup-canvas"></canvas>` +
@@ -520,7 +520,7 @@ async function discMarkupAttach() {
   // Prompt for optional caption
   let caption = "";
   if (typeof showPrompt === "function") {
-    caption = (await showPrompt("Add a caption for this markup (optional):", "", { title: "Caption", icon: "✏️" })) || "";
+    caption = (await showPrompt("Add a caption for this markup (optional):", "", { title: "Caption", iconName: "pencil" })) || "";
   }
 
   showToast("Uploading markup…", { duration: 2500 });
@@ -566,7 +566,7 @@ function openDiscAttachmentViewer(arg) {
     viewer.setAttribute("aria-hidden", "true");
     viewer.innerHTML =
       `<div class="disc-attachment-viewer-inner">` +
-      `<button class="disc-attachment-viewer-close" data-action="closeDiscAttachmentViewer" aria-label="Close">✕</button>` +
+      `<button class="disc-attachment-viewer-close" data-action="closeDiscAttachmentViewer" aria-label="Close">${communicationIcon("x")}</button>` +
       `<img id="discAttachmentViewerImg" class="disc-attachment-viewer-img" alt="" src="">` +
       `<p id="discAttachmentViewerCaption" class="disc-attachment-viewer-caption"></p>` +
       `</div>`;

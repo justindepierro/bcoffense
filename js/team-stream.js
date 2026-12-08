@@ -758,7 +758,7 @@ function _teamStreamDateHtml(createdAt) {
 function _teamStreamEmojiHtml(fieldId) {
   return `<div class="team-stream-emoji" data-team-stream-emoji="${fieldId}">
     <button type="button" class="btn btn-ghost team-stream-emoji-toggle" data-action="toggleTeamStreamEmoji"
-      aria-label="Add emoji" aria-expanded="false" aria-controls="${fieldId}EmojiChoices"><span aria-hidden="true">😊</span> Emoji</button>
+      aria-label="Add emoji" aria-expanded="false" aria-controls="${fieldId}EmojiChoices">${communicationIcon("mood-smile")} Emoji</button>
     <div class="team-stream-emoji-choices" id="${fieldId}EmojiChoices" role="group" aria-label="Choose an emoji" hidden>
       ${Object.entries(TEAM_STREAM_EMOJI).map(([id, [emoji, label]]) => `<button type="button" class="btn btn-ghost"
         data-action="insertTeamStreamEmoji" data-arg="${id}" aria-label="${label}">${emoji}</button>`).join("")}
@@ -975,7 +975,7 @@ function _teamStreamCardHtml(post, view) {
     ? `<button type="button" data-action="withdrawTeamStreamPost" data-arg="${escapeAttr(post.id)}">Withdraw post</button>` : "";
   const options = edit || pin || withdraw ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${edit || withdraw ? "" : " hidden"}>
     <button type="button" class="btn btn-ghost team-stream-post-menu-trigger" data-action="toggleParentOpen"
-      data-arg="${escapeAttr(post.id)}" aria-label="Post options" aria-haspopup="menu" aria-expanded="false"><span aria-hidden="true">⋯</span></button>
+      data-arg="${escapeAttr(post.id)}" aria-label="Post options" aria-haspopup="menu" aria-expanded="false">${communicationIcon("dots")}</button>
     <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${pin}${withdraw}</div>
   </div>` : "";
   return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"
@@ -989,7 +989,7 @@ function _teamStreamCardHtml(post, view) {
       </div>
       <div class="team-stream-card-meta">
         <div class="team-stream-post-labels"><span class="team-stream-post-type">${kindLabel}</span>${pending}<span class="team-stream-pin-label"
-          data-team-stream-pin-label hidden><span aria-hidden="true">📌</span> Pinned</span></div>${options}
+          data-team-stream-pin-label hidden>${communicationIcon("pin")} Pinned</span></div>${options}
       </div>
     </header>
     ${_teamStreamEventHtml(post, view)}
@@ -1134,13 +1134,13 @@ function _teamStreamFeedShell(body) {
     <div class="team-stream-posts" data-team-stream-posts></div>
     <button type="button" class="btn btn-secondary team-stream-load-more" data-action="loadMoreTeamStream" hidden>Load more posts</button>
   </section><section data-team-stream-detail aria-label="Team post" hidden>
-    <button type="button" class="btn btn-ghost team-stream-back" data-action="showTeamStreamFeed"><span aria-hidden="true">←</span> Back to Bulletin Board</button>
+    <button type="button" class="btn btn-ghost team-stream-back" data-action="showTeamStreamFeed">${communicationIcon("arrow-left")} Back to Bulletin Board</button>
     <p class="team-stream-status" data-team-stream-detail-status role="status"></p>
     <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button>
     <div class="team-stream-detail-card"><div data-team-stream-detail-post></div>${_teamStreamThreadHtml()}</div>
   </section><section class="team-stream-private" data-team-stream-private aria-labelledby="teamStreamManagementTitle" hidden>
     <header class="team-stream-header team-stream-management-head">
-      <button type="button" class="btn btn-quiet" data-action="closeTeamStreamManagement" aria-label="Back to Bulletin Board"><span aria-hidden="true">←</span> Board</button>
+      <button type="button" class="btn btn-quiet" data-action="closeTeamStreamManagement" aria-label="Back to Bulletin Board">${communicationIcon("arrow-left")} Board</button>
       <h3 id="teamStreamManagementTitle"></h3>
     </header>
     <p class="team-stream-status" data-team-stream-private-status role="status"></p>

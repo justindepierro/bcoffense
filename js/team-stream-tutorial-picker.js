@@ -10,7 +10,7 @@ function _teamStreamTutorialRefs(items = []) {
 function _teamStreamTutorialPicker(container, { id, getSeason, isActive, readVersion, onCatalog, onChange, onReveal }) {
   container.innerHTML = `<button type="button" class="btn btn-secondary team-stream-tutorial-toggle"
     data-stream-tutorial-action="toggle" aria-controls="${id}" aria-expanded="false">
-    <span aria-hidden="true">📎</span> Attach tutorial video</button>
+    ${communicationIcon("paperclip")} Attach tutorial video</button>
     <ul class="team-stream-tutorial-picks" aria-label="Attached tutorial videos" data-stream-tutorial-selected hidden></ul>
     <section id="${id}" class="team-stream-tutorial-picker-panel" hidden>
       <label for="${id}Search">Search tutorial videos</label>
