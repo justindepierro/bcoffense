@@ -390,7 +390,7 @@ async function _teamStreamLoad(state, { append = false, filter = "all" } = {}) {
     const query = new URLSearchParams();
     if (filter !== "all") query.set("filter", filter);
     if (append) query.set("before", cursor);
-    const data = await _teamStreamRead(query.size ? query : null, request.controller);
+    const data = await _teamStreamRead(query.toString(), request.controller);
     if (!_teamStreamIsCurrent(state) || state.load !== request) return;
     _teamStreamAcceptSeason(state, data.seasonId);
     if (append && data.seasonId !== previousSeason) {

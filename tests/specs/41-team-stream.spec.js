@@ -892,6 +892,8 @@ test("searches Bulletin Board and opens the matching post or exact reply", async
 
 test("filters the Bulletin Board feed and keeps searches and Home separate", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  // Exercise older Safari, where URLSearchParams has no size property.
+  await page.addInitScript(() => Reflect.deleteProperty(URLSearchParams.prototype, "size"));
   const question = { id: "b1c802af-3c3d-4cba-804f-14aa10bd8318", kind: "question", body: "Can we run this against an even front?",
     authorName: "Fixture player", authorRole: "player", createdAt: 1796563201, moderationStatus: "approved", depth: 0 };
   const announcement = { id: "09959f23-67ab-469a-a397-b777e18e3aca", body: "Leave helmets in the locker room.",
