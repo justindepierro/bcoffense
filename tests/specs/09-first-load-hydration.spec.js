@@ -514,15 +514,15 @@ test.describe("Local first-load hydration", () => {
       // runtime guards below measure the document opened by this reload.
       await page.evaluate(() => window.loadQuizSuite());
       await resetRuntimeErrorGuards(page);
-      // The previous Dashboard render schedules a non-critical summary fetch.
-      // If it starts in the same turn as this intentional reload, Chromium
-      // correctly cancels it before the local server receives it. Scope that
-      // one known prior-document cancellation to this reload only.
-      await reloadWithExpectedAbort(page, ["/api/questions?summary=1"], {
+      // The outgoing Dashboard can still be fetching its summary and icons
+      // when this intentional reload tears down the document.
+      await reloadWithExpectedAbort(page, ["/api/questions?summary=1", "/icons/communication.svg"], {
         waitUntil: "domcontentloaded",
       });
       await waitForHydratedTab(page, target.tab);
       await target.assert(page);
+      const searchIcon = page.locator("#commandPaletteBtn use");
+      await expect.poll(() => searchIcon.evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
       await assertRuntimeClean(page, {
         maxMainFrameNavigations: 1,
         // WebKit reports this Chromium viewport extension as a console error.
