@@ -74,6 +74,10 @@ body:has(#teamStreamCreate:not([hidden])) .workspace-sync-dock {
   min-height: 44px;
 }
 
+.team-stream-create-templates {
+  border-block-start: 1px solid var(--color-border-light);
+}
+
 .team-stream-board .team-stream-body {
   min-width: 0;
   overflow-anchor: none;

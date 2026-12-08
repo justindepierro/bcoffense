@@ -123,6 +123,7 @@ const _ELEMENT_FNS = new Set([
   "openTeamStreamCreateItem",
   "openTeamStreamPostEditor",
   "openTeamStreamEventEditor",
+  "duplicateTeamStreamPost",
   "openTeamStreamReminders",
   "handleTeamEventRsvp",
   "handleTeamPostAcknowledgment",

@@ -91,7 +91,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 
 ### Milestone 11 — Faster posting and fewer unnecessary alerts
 
-17. [ ] **Reusable post templates.** Give coaches starting points for game-day details, film review, and practice reminders. Let them duplicate a past post into a fresh draft with date, audience, and alert controls ready for review.
+17. [x] **Reusable post templates.** Coaches can start a draft for game-day details, film review, or a practice reminder from **Create**. **Duplicate post** copies a past post into a fresh draft for reviewing dates, audience, and alerts before publishing.
 18. [ ] **Attach photos and PDFs.** Let staff share items such as a field map or printable schedule. Show an inline preview where practical, with a clearly named download and access limited to the post’s audience.
 19. [ ] **Follow or mute a conversation.** Let people choose which posts send them new reply updates. Give them control from the post and from Updates, and keep direct team notices easy to find.
 20. [ ] **Subscribe to a team calendar.** Offer an opt-in calendar feed for team-wide events. Carry reschedules and cancellations into the feed and let staff revoke the subscription link.

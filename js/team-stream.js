@@ -1195,10 +1195,12 @@ function _teamStreamCardHtml(post, view, savedView) {
       ${communicationIcon("bookmark")} <span data-team-stream-save-action-label>Save post</span></button>` : "";
   const copy = !post.pending
     ? `<button type="button" data-action="copyTeamStreamLink" data-arg="${escapeAttr(post.id)}">${communicationIcon("link")} Copy link</button>` : "";
+  const duplicate = !post.pending && canPublishTeamStream()
+    ? `<button type="button" data-action="duplicateTeamStreamPost" data-arg="${escapeAttr(post.id)}">Duplicate post</button>` : "";
   const options = copy || edit || pin || withdraw || reminders ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${copy || edit || withdraw || reminders ? "" : " hidden"}>
     <button type="button" class="btn btn-ghost team-stream-post-menu-trigger" data-action="toggleParentOpen"
       data-arg="${escapeAttr(post.id)}" aria-label="Post options" aria-haspopup="menu" aria-expanded="false">${communicationIcon("dots")}</button>
-    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${reminders}${pin}${save}${copy}${withdraw}</div>
+    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${reminders}${pin}${save}${copy}${duplicate}${withdraw}</div>
   </div>` : "";
   return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"
     data-team-stream-card-kind="${kind}"${post.pending ? ' data-team-stream-pending="true"' : ""}>
@@ -1365,7 +1367,7 @@ function openTeamStreamCreateItem(item, button) {
   if (!trigger || wrap.hidden || !canPublishTeamStream()) return false;
   if (item === "event") return openTeamCalendarComposer(trigger);
   if (item === "post") return openTeamStreamComposer(wrap.dataset.teamStreamCreate, trigger);
-  return false;
+  return openTeamStreamTemplate(item, trigger, wrap.dataset.teamStreamCreate);
 }
 
 function _teamStreamRenderSaved(state, card, post) {

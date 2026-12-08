@@ -17,6 +17,7 @@ import {
 import { teamStreamCalendarResponse } from "../_lib/team-stream-events.js";
 import { publishTeamStreamNotificationEvents } from "../_lib/team-stream-notification-events.js";
 import { teamStreamReviewPresentation } from "../_lib/team-stream-play-review.js";
+import { readTeamStreamPostDuplicate } from "../_lib/team-stream-post-copy.js";
 import { readPlayerPlayReviewCards } from "../_lib/team-stream-play-review-progress.js";
 import { readTeamStreamPollCards } from "../_lib/team-stream-poll-votes.js";
 import { readPlayerPostAcknowledgments } from "../_lib/team-stream-post-acknowledgments.js";
@@ -180,6 +181,16 @@ export async function onRequestGet(context) {
     const readCatalog = streamCatalogReader(context, teamId, scope);
     const { seasonId, releaseRevision } = scope;
     const params = new URL(context.request.url).searchParams;
+
+    if (params.has("duplicate")) {
+      const id = params.get("post");
+      if (params.get("duplicate") !== "1" || !TEAM_STREAM_POST_ID.test(id)) return streamPostUnavailable();
+      if (!canPublish) throw new TeamStreamError("Coach publishing access is required.", 403, "stream_publish_denied");
+      const copy = await readTeamStreamPostDuplicate(context.env, session, scope, id.toLowerCase(), readCatalog);
+      return copy
+        ? authJson({ ok: true, seasonId, releaseRevision, timeZone: scope.timeZone, canSchedule: canScheduleTeamStreamPosts(session), ...copy })
+        : streamPostUnavailable();
+    }
 
     if (params.get("search") === "1") {
       const result = await searchTeamStream(db, session, scope, params.get("q"), params.get("before"), readCatalog);

@@ -1348,6 +1348,92 @@ async function audienceFixture(t, practices = []) {
   return { ...f, first, groups: (...groupIds) => ({ kind: "groups", groupIds, revision: directory.body.revision }) };
 }
 
+test("Bulletin Board can copy a visible post into a safe fresh draft without sending or broadening its audience", async (t) => {
+  const { call, sqlite, first, groups, release } = await audienceFixture(t, [walk]);
+  const clips = [{ uid: "copy-buck", playId: buck.mediaId }, { uid: "copy-verts", playId: verts.mediaId }];
+  for (const clip of clips) seedTutorial(sqlite, { ...clip, label: clip.uid });
+  const body = "@Player A review @Gun Buck Sweep and @Doubles Verts";
+  const mention = (id, text) => ({ kind: "play", id, start: body.indexOf(text), end: body.indexOf(text) + text.length });
+  const receiverGroups = groups("receivers");
+  const format = [{ start: body.indexOf("review"), end: body.indexOf("review") + 6, bold: true }];
+  const event = { ...futurePractice(), date: "2020-12-04", location: "Field 2", practiceId: walk.id };
+  const original = message({
+    body, bodyFormat: format, playIds: [buck.mediaId, verts.mediaId],
+    mentions: [mention(buck.mediaId, "@Gun Buck Sweep"), mention(verts.mediaId, "@Doubles Verts")],
+    tutorials: clips, event, playReview: { dueDate: event.date, practiceId: walk.id }, requiresAcknowledgment: true,
+    poll: { question: "Which start?", options: ["Walkthrough", "Indy"], resultsVisibility: "after_close",
+      closesAt: Math.floor(Date.now() / 1000) + 3600 },
+    audience: receiverGroups, notifyTeam: true, releaseRevision: first.playerRelease.revision,
+    tags: [{ kind: "player", id: "player-a", start: 0, end: "@Player A".length }], tagsRevision: receiverGroups.revision,
+  });
+  const published = await call("coach-a", "", original);
+  assert.equal(published.status, 201, JSON.stringify(published.body));
+
+  const copyLink = `?post=${original.id}&duplicate=1`;
+  const counts = () => ["team_stream_posts", "team_stream_notification_events", "notification_outbox"]
+    .map((name) => sqlite.prepare(`SELECT count(*) AS n FROM ${name}`).get().n);
+  const beforeCopy = counts();
+  for (const actor of ["coach-a", "admin-a"]) {
+    const response = await call(actor, copyLink);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    assert.match(response.headers.get("Cache-Control"), /no-store/);
+    const { sourcePostId, draft, skippedReferences } = response.body;
+    assert.equal(sourcePostId, original.id);
+    assert.equal(response.body.releaseRevision, first.playerRelease.revision);
+    assert.equal(skippedReferences, 0);
+    assert.equal(draft.body, body);
+    assert.deepEqual(draft.bodyFormat, format);
+    assert.deepEqual(draft.plays.map(({ id }) => id), original.playIds);
+    assert.equal(draft.mentions.length, 2);
+    assert.deepEqual(draft.tutorials.map(({ uid }) => uid), clips.map(({ uid }) => uid));
+    assert.deepEqual(draft.audience, receiverGroups);
+    assert.equal(draft.reviewAudience, true);
+    assert.deepEqual(draft.tags, []);
+    assert.equal(draft.notifyTeam, false);
+    assert.equal(draft.requiresAcknowledgment, true);
+    assert.deepEqual(draft.event, { ...event, date: "", endDate: "", dateOnly: !event.startTime, practiceLabel: walk.name });
+    assert.deepEqual(draft.playReview, { dueDate: "", source: "practice", practiceId: walk.id, practiceLabel: walk.name });
+    assert.deepEqual(draft.poll, { question: "Which start?", options: ["Walkthrough", "Indy"],
+      resultsVisibility: "after_close", closes: "" });
+    assert.doesNotMatch(JSON.stringify(draft), /pa@example\.test|roster-receiver|tagRecipients|schedule|reminder|myVote|completedPlayIds/);
+  }
+  assert.deepEqual(counts(), beforeCopy);
+  assert.equal((await call("player-a", copyLink)).status, 403);
+  assert.equal((await call("coach-a-other", copyLink)).status, 403);
+  assert.equal((await call("admin-b", copyLink)).status, 404);
+  assert.equal((await call("coach-a", copyLink, null, { "X-BC-Expected-Actor": "admin-a", "X-BC-Expected-Team": "team-a" })).status, 409);
+
+  const current = await release("team-a", "retired copied references", [{ ...buck, play: "Renamed sweep" }], [], first, [audienceRoster[1]]);
+  const copy = (await call("coach-a", copyLink)).body;
+  assert.equal(copy.ok, true);
+  assert.equal(copy.releaseRevision, current.playerRelease.revision);
+  assert.deepEqual(copy.draft.plays.map(({ label }) => label), ["Gun Renamed sweep"]);
+  assert.deepEqual(copy.draft.mentions, [], "withdrawn and renamed mentions remain plain text");
+  assert.equal(copy.draft.body, body);
+  assert.deepEqual(copy.draft.tutorials.map(({ uid }) => uid), [clips[0].uid]);
+  assert.equal(copy.draft.event.practiceId, undefined);
+  assert.equal(copy.draft.playReview.practiceId, "");
+  assert.equal(copy.draft.audience.kind, "groups", "missing groups cannot widen the audience");
+  assert.deepEqual(copy.draft.audience.groupIds, []);
+  assert.equal(copy.draft.reviewAudience, true);
+  assert.equal(copy.skippedReferences, 6);
+
+  const calendarOnly = message({ event: futurePractice(), postToBulletin: false });
+  assert.equal((await call("coach-a", "", calendarOnly)).status, 201);
+  assert.equal((await call("coach-a", `?post=${calendarOnly.id}&duplicate=1&calendarDetail=1`)).status, 404);
+  assert.equal((await call("coach-a", "?duplicate=1")).status, 404);
+
+  const staff = message({ audience: { kind: "staff" } });
+  assert.equal((await call("coach-a", "", staff)).status, 201);
+  assert.deepEqual((await call("coach-a", `?post=${staff.id}&duplicate=1`)).body.draft.audience, { kind: "staff" });
+  assert.equal((await call("coach-a", "", { action: "withdraw", postId: original.id, expectedActor: "coach-a", expectedTeamId: "team-a",
+    seasonId: null, visibilityRevision: 0 })).status, 200);
+  assert.equal((await call("coach-a", copyLink)).status, 404);
+
+  sqlite.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('team-a', 'new-season', 'New season')");
+  assert.equal((await call("coach-a", `?post=${staff.id}&duplicate=1`)).status, 404);
+});
+
 test("Saved Bulletin Board posts are personal, scoped to visible posts, and silent", async (t) => {
   const { env, call, sqlite, groups } = await audienceFixture(t);
   const open = message({ body: "Team schedule" });

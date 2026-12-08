@@ -31,11 +31,11 @@ async function choosePostOption(page, post, name) {
     .getByRole("menuitem", { name, exact: true }).click();
 }
 
-async function openBoardComposer(board) {
+async function openBoardComposer(board, item = "New team post") {
   const page = board.page();
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await page.getByRole("menu", { name: "Create", exact: true })
-    .getByRole("menuitem", { name: "New team post", exact: true }).click();
+    .getByRole("menuitem", { name: item, exact: true }).click();
 }
 
 test("publishes on Bulletin Board and returns from study to the active post", async ({ page }) => {
@@ -1520,6 +1520,165 @@ test("schedules posts privately, updates the time, and cancels without publishin
   } finally {
     await playerContext.close();
   }
+});
+
+test("starts Bulletin Board posts from templates with explicit saved draft replacement", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(70_000);
+  const fixture = boardFeedbackFixture({ allowTags: true });
+  await fixture.install(page, "coach");
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+
+  const board = page.locator("#bulletinboard");
+  const composer = page.locator("#teamStreamComposerOverlay").getByRole("dialog");
+  const close = composer.getByRole("button", { name: "Close team post composer", exact: true });
+  const message = composer.locator("#teamStreamComposerText");
+  const audience = composer.getByLabel("Audience", { exact: true });
+  const publish = composer.getByRole("button", { name: "Post to Bulletin Board", exact: true });
+  const ordinaryDraft = "Keep the current install notes.";
+  const practiceDraft = "Updated arrival time for this week's practice.";
+  const replaceDraft = page.getByRole("dialog", { name: "Replace post draft?", exact: true });
+
+  await openBoardComposer(board);
+  await message.fill(ordinaryDraft);
+  await close.click();
+  await openBoardComposer(board, "Game-day details");
+  await replaceDraft.getByRole("button", { name: "Keep draft", exact: true }).click();
+  await expect(message).toHaveValue(ordinaryDraft);
+  await close.click();
+
+  for (const [name, copy, kind] of [
+    ["Game-day details", /^Game-day details/, "game"],
+    ["Film review", /film/i, null],
+    ["Practice reminder", /practice/i, "practice"],
+  ]) {
+    await openBoardComposer(board, name);
+    await replaceDraft.getByRole("button", { name: "Replace draft", exact: true }).click();
+    await expect(message).toHaveValue(copy);
+    await expect(audience).toHaveValue("team");
+    await expect(composer.getByRole("checkbox", { name: "Notify team", exact: true })).not.toBeChecked();
+    if (kind) {
+      await expect(composer.getByLabel("Event type", { exact: true })).toHaveValue(kind);
+      await expect(composer.getByLabel("Event date", { exact: true })).toHaveValue("");
+    } else {
+      await expect(composer.getByRole("checkbox", { name: "Assign play review", exact: true })).toBeChecked();
+      await expect(composer.getByLabel("Review due date", { exact: true })).toHaveValue("");
+    }
+    await expect(publish).toBeDisabled();
+    if (kind === "practice") await message.fill(practiceDraft);
+    await assertNoHorizontalOverflow(page);
+    await close.click();
+  }
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await goToTab(page, "bulletinboard");
+  await openBoardComposer(board, "Practice reminder");
+  await expect(message).toHaveValue(practiceDraft);
+  await expect(replaceDraft).toBeHidden();
+  expect(fixture.writes).toEqual([]);
+});
+
+test("duplicates a Bulletin Board post as a fresh draft for date and audience review", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(70_000);
+  await page.clock.setFixedTime(new Date("2026-12-08T15:00:00Z"));
+  const group = { id: TAGGED_GROUP.id, label: TAGGED_GROUP.label };
+  const original = {
+    id: "2afbc6d3-3c05-4a03-8a8a-9306acde1809",
+    body: "Meet at the north gate with your install sheet.",
+    authorName: "Fixture coach",
+    createdAt: 1795159200,
+    canEdit: true,
+    revision: 3,
+    plays: [RELEASED_CARDS[0]],
+    mentions: [],
+    audience: { kind: "groups", groups: [group] },
+    event: {
+      kind: "game", title: "Previous home game", date: "2026-11-20", startTime: "18:00", endTime: "21:00",
+      timeZone: "America/New_York", location: "North gate",
+    },
+  };
+  const fixture = boardFeedbackFixture({ allowTags: true, secondPost: original });
+  const duplicateReads = [];
+  await fixture.install(page, "coach");
+  await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    if (request.method() !== "GET" || params.get("duplicate") !== "1") return route.fallback();
+    expect(request.headers()["x-bc-expected-actor"]).toBe(SESSION_USER.coach);
+    expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
+    duplicateReads.push(params.get("post"));
+    return route.fulfill({ json: {
+      ok: true, seasonId: SEASON, releaseRevision: "a".repeat(64), sourcePostId: original.id, skippedReferences: 0,
+      draft: {
+        body: original.body, plays: original.plays, mentions: [], tags: [], notifyTeam: false,
+        event: { ...original.event, date: "", endDate: "", dateOnly: false },
+        audience: { kind: "groups", groupIds: [group.id], revision: fixture.tagRevision() }, reviewAudience: true,
+      },
+    } });
+  });
+
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+  const board = page.locator("#bulletinboard");
+  const source = board.locator(`[data-team-stream-post="${original.id}"]`);
+  const composer = page.locator("#teamStreamComposerOverlay").getByRole("dialog");
+  const message = composer.locator("#teamStreamComposerText");
+  const close = composer.getByRole("button", { name: "Close team post composer", exact: true });
+  const day = composer.getByLabel("Event date", { exact: true });
+  const publish = composer.getByRole("button", { name: "Post to Bulletin Board", exact: true });
+  const ordinaryDraft = "An unrelated team post draft.";
+  const newMessage = "Meet at the south gate for the next home game.";
+  const replaceDraft = page.getByRole("dialog", { name: "Replace post draft?", exact: true });
+
+  await openBoardComposer(board);
+  await message.fill(ordinaryDraft);
+  await close.click();
+
+  await choosePostOption(page, source, "Duplicate post");
+  await replaceDraft.getByRole("button", { name: "Keep draft", exact: true }).click();
+  await expect(message).toHaveValue(ordinaryDraft);
+  await close.click();
+
+  await choosePostOption(page, source, "Duplicate post");
+  await replaceDraft.getByRole("button", { name: "Replace draft", exact: true }).click();
+  await expect(message).toHaveValue(original.body);
+  await expect(composer.locator("#teamStreamComposerSelected")).toContainText(RELEASED_CARDS[0].label);
+  await expect(day).toHaveValue("");
+  await expect(composer.getByRole("combobox", { name: "Audience", exact: true })).toHaveValue("groups");
+  await expect(composer.getByRole("checkbox", { name: group.label, exact: true })).toBeChecked();
+  await expect(composer.getByRole("checkbox", { name: "Notify audience", exact: true })).not.toBeChecked();
+  await expect(publish).toBeDisabled();
+  await day.fill("2026-12-11");
+  await expect(publish).toBeDisabled();
+  await composer.getByRole("button", { name: "Confirm updated audience", exact: true }).click();
+  await message.fill(newMessage);
+  await expect(publish).toBeEnabled();
+  await assertNoHorizontalOverflow(page);
+  expect(duplicateReads).toContain(original.id);
+  expect(new Set(duplicateReads)).toEqual(new Set([original.id]));
+  expect(fixture.writes).toEqual([]);
+
+  await publish.click();
+  await expect(composer).toBeHidden();
+  expect(fixture.writes).toHaveLength(1);
+  const [write] = fixture.writes;
+  expect(write.id).not.toBe(original.id);
+  expect(write).not.toHaveProperty("action");
+  expect(write).not.toHaveProperty("expectedRevision");
+  expect(write).toMatchObject({
+    body: newMessage, playIds: [RELEASED_CARDS[0].id], seasonId: SEASON, notifyTeam: false,
+    event: { title: original.event.title, date: "2026-12-11", startTime: original.event.startTime, endTime: original.event.endTime },
+    audience: { kind: "groups", groupIds: [group.id], revision: fixture.tagRevision() },
+  });
+  await expect(source).toContainText(original.body);
+  await expect(board.locator(`[data-team-stream-post="${write.id}"]`)).toContainText(newMessage);
+
+  await openBoardComposer(board);
+  await expect(message).toHaveValue("");
 });
 
 test("keeps the selected Bulletin Board audience through draft recovery and edits", async ({ page }) => {
