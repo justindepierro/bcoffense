@@ -1057,9 +1057,9 @@ function closeInlineTeamStreamThread() {
   return true;
 }
 
-async function openTeamStreamThreadMessage(postId, messageId, { isCurrent = () => true } = {}) {
+async function openTeamStreamThreadMessage(postId, messageId, { isCurrent = () => true, trigger = null } = {}) {
   if (!messageId || !isCurrent()) return false;
-  const opened = await openTeamStreamPost(postId, null, { messageId, isCurrent });
+  const opened = await openTeamStreamPost(postId, trigger, { messageId, isCurrent });
   if (!opened || !isCurrent() || _teamStream?.detailId !== postId || !_teamStreamBoardVisible() || !_teamStreamIsCurrent(_teamStream)) return false;
   const thread = _teamStream.threads.get(postId);
   if (!thread?.messages.has(messageId)) return false;

@@ -1276,6 +1276,114 @@ async function audienceFixture(t) {
   return { ...f, first, groups: (...groupIds) => ({ kind: "groups", groupIds, revision: directory.body.revision }) };
 }
 
+test("Bulletin Board search only returns authorized posts and approved conversations", async (t) => {
+  const { call, sqlite, first, groups, release } = await audienceFixture(t);
+  const alpha = message({ body: `${"Opening notes. ".repeat(20)} Find the sideline markers. Keep them clear.`,
+    playIds: [buck.mediaId], releaseRevision: first.playerRelease.revision });
+  const staff = message({ body: "Sideline discussion for staff", audience: { kind: "staff" } });
+  const restricted = message({ body: "Sideline discussion for receivers", audience: groups("receivers") });
+  const withdrawn = message({ body: "Sideline discussion withdrawn" });
+  const event = message({ body: "Details will follow", event: { ...futurePractice(), title: "Sideline recovery meeting" } });
+  const literal = message({ body: "ÉQUIPE\nGameday question\nUse the markings [A]*?" });
+  const other = message({ expectedActor: "admin-b", expectedTeamId: "team-b", body: "Sideline discussion for another team" });
+  for (const item of [alpha, staff, restricted, withdrawn, event, literal]) {
+    assert.equal((await call("coach-a", "", item)).status, 201);
+  }
+  sqlite.prepare("UPDATE team_stream_posts SET author_name = 'Émilie' WHERE id = ?").run(literal.id);
+  assert.equal((await call("admin-b", "", other)).status, 201);
+  assert.equal((await call("coach-a", "", { action: "withdraw", expectedActor: "coach-a", expectedTeamId: "team-a",
+    seasonId: null, postId: withdrawn.id, visibilityRevision: 0 })).status, 200);
+
+  const add = sqlite.prepare(`INSERT INTO team_stream_messages
+    (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+    VALUES ('team-a', ?, ?, ?, ?, 'player-a', 'Player A', 'player', ?, ?, ?, ?)`);
+  const comment = crypto.randomUUID();
+  const reply = crypto.randomUUID();
+  const blocked = crypto.randomUUID();
+  const nestedUnderBlocked = crypto.randomUUID();
+  const privateReply = crypto.randomUUID();
+  add.run(alpha.id, comment, null, "comment", "Here is my question", 100, 100, "approved");
+  add.run(alpha.id, reply, comment, "reply", "Sideline markers are ready", 101, 101, "approved");
+  add.run(alpha.id, blocked, null, "comment", "Sideline blocked message", 102, 102, "blocked");
+  add.run(alpha.id, nestedUnderBlocked, blocked, "reply", "Sideline hidden descendant", 103, 103, "approved");
+  add.run(restricted.id, privateReply, null, "comment", "Sideline receivers only reply", 104, 104, "approved");
+
+  const search = (user, q, before) => call(user, `?${new URLSearchParams({
+    search: "1", q, ...(before ? { before } : {}),
+  })}`);
+  const ids = ({ results }) => new Set(results.map((result) => result.messageId ?? result.postId));
+  const hit = await search("player-a", "SIDELINE");
+  assert.equal(hit.status, 200, JSON.stringify(hit.body));
+  assert.match(hit.headers.get("Cache-Control"), /no-store/);
+  assert.deepEqual(ids(hit.body), new Set([alpha.id, restricted.id, event.id, reply, privateReply]));
+  const alphaResult = hit.body.results.find(({ postId, messageId }) => postId === alpha.id && messageId === null);
+  assert.match(alphaResult.body, /^….*sideline markers/);
+  assert.ok(alphaResult.body.length <= 172);
+  assert.equal(hit.body.results.find(({ postId }) => postId === event.id).contextLabel, "Sideline recovery meeting");
+  assert.deepEqual(ids((await search("player-a-other", "sideline")).body), new Set([alpha.id, event.id, reply]));
+  assert.deepEqual(ids((await search("admin-a", "sideline")).body), new Set([alpha.id, staff.id, restricted.id, event.id, reply, privateReply]));
+  assert.deepEqual(ids((await search("player-b", "sideline")).body), new Set([other.id]));
+  assert.deepEqual(ids((await search("player-a", "Player A")).body), new Set([comment, reply, privateReply]));
+  assert.deepEqual(ids((await search("player-a", "émilie")).body), new Set([literal.id]));
+  assert.deepEqual(ids((await search("player-a", "équipe gameday")).body), new Set([literal.id]));
+  assert.deepEqual(ids((await search("player-a", "[A]*?")).body), new Set([literal.id]));
+  assert.deepEqual(ids((await search("player-a", "**")).body), new Set());
+  assert.equal((await call("player-a-other", `?post=${alpha.id}&thread=1&message=${reply}`)).body.thread.messages
+    .find(({ id }) => id === reply).parentId, comment);
+  assert.equal((await call("player-a-other", `?post=${restricted.id}&thread=1&message=${privateReply}`)).status, 404);
+  assert.equal((await search("player-a", "a")).status, 400);
+  assert.equal((await search("player-a", "sideline", "invalid")).status, 400);
+  assert.equal((await call("player-a", "?search=1&q=sideline", null,
+    { "X-BC-Expected-Actor": "player-a-other", "X-BC-Expected-Team": "team-a" })).status, 409);
+
+  const attachmentSearch = (await search("player-a-other", "BUCK SWEEP")).body;
+  assert.deepEqual(ids(attachmentSearch), new Set([alpha.id]));
+  assert.equal(attachmentSearch.results[0].contextLabel, "Gun Buck Sweep");
+  const practice = { ...walk, plays: [buck] };
+  const assigned = await release("team-a", "practice assignment", [buck, verts], [practice], first, audienceRoster);
+  const review = message({ body: "Study these calls", playReview: { dueDate: futurePractice().date, practiceId: practice.id },
+    releaseRevision: assigned.playerRelease.revision });
+  assert.equal((await call("coach-a", "", review)).status, 201);
+  const sameName = { ...verts, play: "Buck Sweep" };
+  const changed = await release("team-a", "practice changes", [buck, sameName], [{ ...practice, plays: [sameName, buck] }], assigned, audienceRoster);
+  const practiceSearch = (await search("player-a-other", "BUCK SWEEP")).body;
+  assert.equal(practiceSearch.results.find(({ postId }) => postId === review.id).contextLabel, "Gun Buck Sweep");
+  assert.deepEqual((await search("player-a-other", "Doubles Buck Sweep")).body.results, [],
+    "new calls in the linked practice are outside the original review checklist");
+  await release("team-a", "retired attachment", [verts], [], changed, audienceRoster);
+  assert.deepEqual((await search("player-a-other", "Buck Sweep")).body.results, []);
+
+  sqlite.exec("INSERT INTO team_seasons(team_id, season_id, name) VALUES ('team-a', 'new-season', 'New season')");
+  assert.equal((await call("coach-a", "", message({ seasonId: "new-season", body: "Sideline details for the new season" }))).status, 201);
+  const newSeason = await search("player-a", "sideline");
+  assert.equal(newSeason.status, 200, JSON.stringify(newSeason.body));
+  assert.equal(newSeason.body.seasonId, "new-season");
+  assert.deepEqual(newSeason.body.results.map(({ body }) => body), ["Sideline details for the new season"]);
+});
+
+test("Bulletin Board search pages through equal timestamps and post and reply IDs", async (t) => {
+  const { call, sqlite } = await fixture(t);
+  const post = message({ body: "Huddle notes" });
+  assert.equal((await call("coach-a", "", post)).status, 201);
+  sqlite.prepare("UPDATE team_stream_posts SET created_at = 100 WHERE id = ?").run(post.id);
+  const add = sqlite.prepare(`INSERT INTO team_stream_messages
+    (team_id, post_id, id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+    VALUES ('team-a', ?, ?, 'comment', 'player-a', 'Player A', 'player', 'Huddle notes', 100, 100, 'approved')`);
+  add.run(post.id, post.id);
+  for (let i = 0; i < 21; i += 1) add.run(post.id, crypto.randomUUID());
+  const first = await call("player-a", "?search=1&q=huddle");
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.results.length, 20);
+  assert.ok(first.body.nextCursor);
+  const next = await call("player-a", `?search=1&q=huddle&before=${encodeURIComponent(first.body.nextCursor)}`);
+  assert.equal(next.body.results.length, 3);
+  assert.equal(next.body.nextCursor, null);
+  const all = [...first.body.results, ...next.body.results];
+  assert.equal(new Set(all.map(({ postId, messageId }) => `${postId}:${messageId}`)).size, 23);
+  assert.ok(all.some(({ messageId }) => messageId === post.id));
+  assert.ok(all.some(({ messageId }) => messageId === null));
+});
+
 test("Bulletin Board audience controls protect feed, exact links, study, threads, and notifications", async (t) => {
   const { call, sqlite, groups, first, release } = await audienceFixture(t);
   const open = message({ body: "Everyone can see this" });

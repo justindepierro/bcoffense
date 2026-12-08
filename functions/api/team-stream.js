@@ -23,6 +23,7 @@ import { readPlayerPostAcknowledgments } from "../_lib/team-stream-post-acknowle
 import {
   canScheduleTeamStreamPosts, changeScheduledTeamStreamPost, listScheduledTeamStreamPosts, scheduleTeamStreamPost,
 } from "../_lib/team-stream-schedule.js";
+import { searchTeamStream } from "../_lib/team-stream-search.js";
 import { readTeamStreamTagDirectory, searchTeamStreamTags } from "../_lib/team-stream-tags.js";
 import {
   formatTeamStreamTutorials, isTeamStreamTutorialUid, readReadyTeamStreamTutorials, searchTeamStreamTutorials,
@@ -164,6 +165,11 @@ export async function onRequestGet(context) {
     const readCatalog = streamCatalogReader(context, teamId, scope);
     const { seasonId, releaseRevision } = scope;
     const params = new URL(context.request.url).searchParams;
+
+    if (params.get("search") === "1") {
+      const result = await searchTeamStream(db, session, scope, params.get("q"), params.get("before"), readCatalog);
+      return authJson({ ok: true, seasonId, ...result });
+    }
 
     if (params.get("scheduled") === "1") {
       const result = await listScheduledTeamStreamPosts(db, session, scope, parseCursor(params.get("after")));

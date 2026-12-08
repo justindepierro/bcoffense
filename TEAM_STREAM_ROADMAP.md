@@ -84,7 +84,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 
 ### Milestone 10 — Find and revisit posts
 
-13. [ ] **Search Bulletin Board.** Find authorized posts and replies by text, author, play name, or event title. Open the matching post or reply directly from the results.
+13. [x] **Search Bulletin Board.** Find posts and replies you can open by text, author, play name, or event title. Jump to the matching post or reply and return to the search results.
 14. [ ] **Filter the feed.** Offer quick views for **Announcements**, **Events**, **Play review**, and **Questions**. Add an **Upcoming** view for future team dates.
 15. [ ] **Save posts privately.** Let players and staff bookmark posts and reopen them from **Saved**. Keep the saved list personal and take unavailable posts out of the results.
 16. [ ] **Copy a post or reply link.** Give each post and reply a shareable link that opens the exact item after sign-in. Apply the existing team, season, and audience permissions each time someone opens it.

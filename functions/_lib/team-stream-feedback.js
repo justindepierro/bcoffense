@@ -243,7 +243,8 @@ function scopedActorBinds(session, authorId, keys) {
   return keys.length ? [authorId, session.role, Number(isManagedCoachSession(session)), DEFAULT_PERMISSION_JSON, ...keys] : [authorId, session.role];
 }
 
-function approvedReplyPath(teamId, postId, parentId) {
+// The SQL expressions come from server-side queries, never request values.
+export function approvedReplyPath(teamId, postId, parentId) {
   return `WITH RECURSIVE ancestors AS (
     SELECT id, parent_id, kind, author_id, moderation_status, 1 AS level
     FROM team_stream_messages WHERE team_id = ${teamId} AND post_id = ${postId} AND id = ${parentId}

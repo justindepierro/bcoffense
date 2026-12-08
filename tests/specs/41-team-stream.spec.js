@@ -759,6 +759,130 @@ test("withdraws a Bulletin Board post and restores its conversation and exact li
   }
 });
 
+test("searches Bulletin Board and opens the matching post or exact reply", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  const comment = { id: "8c532e85-e775-43eb-afd6-a750e37761f7", kind: "comment", body: "Where should we aim?",
+    authorName: "Fixture player", authorRole: "player", createdAt: 1796563201, moderationStatus: "approved", depth: 0 };
+  const reply = { id: "e0c52b18-28ec-4f92-9101-5289f82aa5d1", parentId: comment.id, kind: "reply", body: ANSWER_COPY,
+    authorName: "Fixture coach", authorRole: "coach", createdAt: comment.createdAt + 1, moderationStatus: "approved", depth: 1 };
+  const olderPost = { id: "a83f3cc6-118b-454b-9eb8-e6530c0ea392", body: "Bring your Buck Sweep notes.",
+    authorName: "Fixture coach", createdAt: 1796563199, plays: [], mentions: [] };
+  const fixture = boardFeedbackFixture({ seedPost: true, initialMessages: [comment, reply], secondPost: olderPost });
+  const postId = fixture.postId();
+  const heldSearch = Promise.withResolvers();
+  const requestQueries = [];
+  let failReplySearch = true;
+  let failReplyOpen = true;
+  await fixture.install(page, "player");
+  await page.route(/\/api\/team-stream(?:\?|$)/, async (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    if (params.get("message") === reply.id && failReplyOpen) {
+      failReplyOpen = false;
+      return route.fulfill({ status: 503, json: { ok: false, error: "Fixture reply interrupted" } });
+    }
+    if (params.get("search") !== "1") return route.fallback();
+    expect(request.method()).toBe("GET");
+    expect(request.headers()["x-bc-expected-actor"]).toBe(SESSION_USER.player);
+    expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
+    const query = params.get("q").toLowerCase();
+    requestQueries.push(query);
+    let results = [];
+    let nextCursor = null;
+    if (query === "buck sweep") {
+      if (params.has("before")) {
+        expect(params.get("before")).toBe(`1796563200:${postId}:post`);
+        results = [{ postId: olderPost.id, messageId: null, kind: "post", authorLabel: olderPost.authorName,
+          body: olderPost.body, contextLabel: "", createdAt: olderPost.createdAt }];
+      } else {
+        await heldSearch.promise;
+        results = [{ postId, messageId: null, kind: "post", authorLabel: "Fixture coach", body: POST_COPY,
+          contextLabel: "Trips Buck Sweep", createdAt: 1796563200 }];
+        nextCursor = `1796563200:${postId}:post`;
+      }
+    } else if (query === "outside hip") {
+      if (failReplySearch) {
+        failReplySearch = false;
+        return route.fulfill({ status: 503, json: { ok: false, error: "Fixture search interrupted" } });
+      }
+      results = [{ postId, messageId: reply.id, kind: reply.kind, authorLabel: reply.authorName,
+        body: reply.body, contextLabel: "", createdAt: reply.createdAt }];
+    }
+    return route.fulfill({ json: { ok: true, seasonId: SEASON, results, nextCursor } });
+  });
+
+  try {
+    await login(page, { role: "player" });
+    await dismissFirstUse(page);
+    await goToTab(page, "bulletinboard");
+    const board = page.locator("#bulletinboard");
+    const feed = board.getByRole("region", { name: "Team posts", exact: true });
+    const detail = board.getByRole("region", { name: "Team post", exact: true });
+    const search = board.getByRole("searchbox", { name: "Search Bulletin Board" });
+    const results = board.getByRole("region", { name: "Bulletin Board search results" });
+    const resultButtons = results.locator("[data-team-stream-search-result]");
+    const back = detail.getByRole("button", { name: "Back to search results", exact: true });
+    await expect(feed.getByText(POST_COPY)).toBeVisible();
+    await search.fill("Buck Sweep");
+    await search.press("Enter");
+    await expect.poll(() => requestQueries[0]).toBe("buck sweep");
+    await expect(results.getByRole("status")).toContainText(/searching/i);
+    heldSearch.resolve();
+
+    const postResult = resultButtons.filter({ hasText: POST_COPY });
+    await expect(postResult).toBeVisible();
+    await expect(postResult).toContainText("Trips Buck Sweep");
+    await results.getByRole("button", { name: "Load more results", exact: true }).click();
+    await expect(resultButtons).toHaveCount(2);
+    await postResult.click();
+    await expect(detail.getByText(POST_COPY)).toBeVisible();
+    await expect.poll(() => fixture.detailRequests).toContainEqual({ role: "player", post: postId, targetMessage: null });
+    await back.click();
+    await expect(search).toHaveValue("Buck Sweep");
+    await expect(postResult).toBeFocused();
+
+    await search.fill("outside hip");
+    const retry = results.getByRole("button", { name: "Retry search", exact: true });
+    await expect(retry).toBeVisible();
+    await retry.click();
+    const replyResult = resultButtons.filter({ hasText: reply.body });
+    await expect(replyResult).toBeVisible();
+    expect(requestQueries.filter((query) => query === "outside hip")).toHaveLength(2);
+    expect((await replyResult.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await assertNoHorizontalOverflow(page);
+    await replyResult.click();
+    const exactReply = detail.locator(`[data-team-stream-message="${reply.id}"]`);
+    await expect(detail.getByText("Couldn’t load this post. Try again.", { exact: true })).toBeVisible();
+    await detail.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect.poll(() => fixture.detailRequests).toContainEqual({ role: "player", post: postId, targetMessage: reply.id });
+    fixture.released.exactReply.resolve();
+    await expect(exactReply).toBeFocused();
+    await expect(exactReply).toBeInViewport();
+    await expect(exactReply).toContainText(reply.body);
+    await back.click();
+    await expect(search).toHaveValue("outside hip");
+    await expect(replyResult).toBeFocused();
+
+    await search.fill("no results fixture");
+    await expect(results.getByRole("status")).toHaveText("No matching results.");
+    await board.getByRole("button", { name: "Clear search", exact: true }).click();
+    await expect(search).toHaveValue("");
+    await expect(results).toBeHidden();
+    await expect(feed.getByText(POST_COPY)).toBeVisible();
+
+    const previousRequestCount = requestQueries.length;
+    await page.evaluate(() => Object.defineProperty(navigator, "onLine", { configurable: true, value: false }));
+    await search.fill("offline fixture");
+    await expect(results.getByRole("status")).toHaveText("You’re offline. Reconnect to search the Bulletin Board.");
+    expect(requestQueries).toHaveLength(previousRequestCount);
+    await board.getByRole("button", { name: "Clear search", exact: true }).click();
+    await expect(feed.getByText(POST_COPY)).toBeVisible();
+  } finally {
+    heldSearch.resolve();
+    fixture.released.exactReply.resolve();
+  }
+});
+
 test("schedules and cancels an RSVP reminder from a published post", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   const deadlineAt = Math.floor(Date.now() / 1000) + 4 * 86_400;

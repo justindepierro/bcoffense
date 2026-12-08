@@ -242,7 +242,7 @@ export function normalizeTeamStreamPost(input, { edit = false } = {}) {
   return { ...post, ...normalizePostEditIdentity(input) };
 }
 
-function playLabel(play) {
+export function playLabel(play) {
   return [play.formation, play.play].filter(Boolean).join(" ") || play.basePlay || "Released play";
 }
 

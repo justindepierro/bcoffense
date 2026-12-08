@@ -30,6 +30,7 @@ function _teamStreamState() {
     _teamStream?.detailRequest?.abort();
     _teamStream?.presentation?.abort();
     _teamStream?.tagDirectoryRequest?.controller.abort();
+    if (_teamStream) _teamStreamResetSearch(_teamStream);
     _teamStreamStopTutorialPlayback();
     _teamEventRsvpReset();
     _teamPostAcknowledgmentReset();
@@ -40,8 +41,8 @@ function _teamStreamState() {
       reactions: new Map(), threads: new Map(),
       pinnedPostId: null, pinPost: null, pinRevision: undefined, pinRequest: null,
       nextCursor: null, canPublish: false, canSchedule: false, checkedAt: 0, checked: false, paged: false, feedVisibilityRevision: null,
-      load: null, detailId: "", inlineThread: null, detailRequest: null, detailTrigger: null, detailError: "",
-      managementView: null, visibilityWrite: null,
+      load: null, detailId: "", detailMessageId: "", inlineThread: null, detailRequest: null, detailTrigger: null, detailError: "",
+      managementView: null, visibilityWrite: null, search: null,
       feedScroll: 0, boardScroll: 0, restoreBoardScroll: false, presentation: null, error: "",
     };
   }
@@ -286,8 +287,10 @@ function _teamStreamCanPin(state) {
 
 function _teamStreamAcceptSeason(state, seasonId) {
   if (seasonId !== null && typeof seasonId !== "string") throw new Error("Bulletin Board season unavailable");
+  const changedSeason = state.seasonId !== undefined && state.seasonId !== seasonId;
+  if (changedSeason || (state.search?.seasonId !== undefined && state.search.seasonId !== seasonId)) _teamStreamResetSearch(state);
   if (state.seasonVerified && seasonId === state.seasonId) return;
-  if (state.seasonId !== undefined && state.seasonId !== seasonId) {
+  if (changedSeason) {
     _teamStreamInvalidateTagDirectory(state);
     _teamEventRsvpReset();
     _teamPostAcknowledgmentReset();
@@ -303,6 +306,7 @@ function _teamStreamAcceptSeason(state, seasonId) {
     state.pinRevision = undefined;
     state.pinRequest = null;
     state.detailId = "";
+    state.detailMessageId = "";
     state.inlineThread = null;
     _teamStreamDismissManagement(state);
     state.visibilityWrite = null;
@@ -368,7 +372,10 @@ async function _teamStreamLoad(state, { append = false } = {}) {
           state.threads.delete(post.id);
         }
       }
-      if (visibilityChanged) state.paged = false;
+      if (visibilityChanged) {
+        state.paged = false;
+        _teamStreamRefreshSearch(state);
+      }
     }
     for (const post of posts) {
       const previous = _teamStreamPost(state, post.id);
@@ -721,6 +728,7 @@ function _teamStreamForgetPost(state, id) {
   state.posts.delete(id);
   state.writes.set(id, ++state.version);
   state.threads.delete(id);
+  _teamStreamRemoveSearchResults(state, id);
   if (state.pinnedPostId === id) {
     state.pinnedPostId = null;
     state.pinPost = null;
@@ -1132,13 +1140,13 @@ function _teamStreamHomeShell(home) {
 
 function _teamStreamFeedShell(body) {
   if (body.querySelector("[data-team-stream-feed]")) return;
-  body.innerHTML = `<section data-team-stream-feed aria-label="Team posts">
+  body.innerHTML = `${_teamStreamSearchHtml()}<section data-team-stream-feed aria-label="Team posts">
     <div class="team-stream-feedback"><p class="team-stream-status" data-team-stream-status role="status"></p>
       <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button></div>
     <div class="team-stream-posts" data-team-stream-posts></div>
     <button type="button" class="btn btn-secondary team-stream-load-more" data-action="loadMoreTeamStream" hidden>Load more posts</button>
   </section><section data-team-stream-detail aria-label="Team post" hidden>
-    <button type="button" class="btn btn-ghost team-stream-back" data-action="showTeamStreamFeed">${communicationIcon("arrow-left")} Back to Bulletin Board</button>
+    <button type="button" class="btn btn-ghost team-stream-back" data-action="showTeamStreamFeed">${communicationIcon("arrow-left")} <span>Back to Bulletin Board</span></button>
     <p class="team-stream-status" data-team-stream-detail-status role="status"></p>
     <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button>
     <div class="team-stream-detail-card"><div data-team-stream-detail-post></div>${_teamStreamThreadHtml()}</div>
@@ -1153,6 +1161,7 @@ function _teamStreamFeedShell(body) {
     <button type="button" class="btn btn-secondary" data-action="loadTeamStreamManagement" data-arg="more" hidden>Load more posts</button>
   </section>`;
   _teamStreamImageFallback(body);
+  _teamStreamBindSearch(body);
 }
 
 function _teamStreamMountSelectedThread(state, region, list, detail) {
@@ -1297,7 +1306,8 @@ function _teamStreamRender(state) {
   management.hidden = !canCompose || !state.canPublish || Boolean(state.detailId || state.managementView);
   document.getElementById("teamStreamScheduledBtn").hidden = !state.canSchedule && getCurrentAuthUser()?.role !== "admin";
   _teamStreamClosePostMenu(state.detailId ? feed : detail);
-  feed.hidden = Boolean(state.detailId || state.managementView);
+  const showingSearch = _teamStreamRenderSearch(state, body);
+  feed.hidden = Boolean(state.detailId || state.managementView || showingSearch);
   detail.hidden = !state.detailId;
   _teamStreamRenderManagement(state, body);
   const status = body.querySelector("[data-team-stream-status]");
@@ -1318,6 +1328,7 @@ function _teamStreamRender(state) {
   const anchorTop = anchor && anchor.getBoundingClientRect().top;
   _teamStreamRenderCards(state, list, posts, "feed");
   if (state.detailId) {
+    detail.querySelector(".team-stream-back span").textContent = state.search?.query ? "Back to search results" : "Back to Bulletin Board";
     const selected = state.posts.get(state.detailId);
     const detailStatus = body.querySelector("[data-team-stream-detail-status]");
     detailStatus.textContent = state.detailError || (selected ? "" : "Loading post…");
@@ -1376,9 +1387,11 @@ function openTeamStream() {
   if (!state) return false;
   const alreadyActive = _teamStreamBoardVisible();
   _teamStreamDismissManagement(state);
+  _teamStreamResetSearch(state);
   state.detailRequest?.abort();
   state.detailRequest = null;
   state.detailId = "";
+  state.detailMessageId = "";
   state.inlineThread = null;
   state.detailError = "";
   state.detailTrigger = null;
@@ -1398,7 +1411,11 @@ function refreshTeamStream() {
   const state = _teamStreamState();
   if (!state) return;
   if (state.managementView && _teamStreamBoardVisible()) return _teamStreamLoadManagement(state);
-  return state.detailId && _teamStreamBoardVisible() ? _teamStreamLoadDetail(state, state.detailId) : _teamStreamLoad(state);
+  if (state.detailId && _teamStreamBoardVisible()) {
+    return state.detailMessageId ? openTeamStreamThreadMessage(state.detailId, state.detailMessageId, { trigger: state.detailTrigger })
+      : _teamStreamLoadDetail(state, state.detailId);
+  }
+  return _teamStreamLoad(state);
 }
 
 function loadMoreTeamStream() {
@@ -1426,6 +1443,7 @@ async function openTeamStreamPost(id, trigger, { messageId = "", isCurrent = () 
     state.detailRequest = null;
   }
   state.detailId = id;
+  state.detailMessageId = messageId;
   state.detailError = "";
   if (!_teamStreamActivateBoard()) return false;
   _teamStreamRender(state);
@@ -1478,6 +1496,7 @@ async function _teamStreamLoadDetail(state, id, { before = "", messageId = "", i
     }
     _teamStreamAcceptPin(state, data, version);
     if (data.thread) _teamStreamAcceptThread(state, id, data.thread, { before, messageId, version });
+    if (!inline) state.detailMessageId = "";
     return true;
   } catch (error) {
     if (!current()) return false;
@@ -1487,6 +1506,7 @@ async function _teamStreamLoadDetail(state, id, { before = "", messageId = "", i
       else if (unavailable) state.threads.delete(id);
       inline.error = unavailable ? "This conversation is no longer available." : "Couldn’t load the conversation.";
     } else if (messageId && error.code !== "stream_post_unavailable" && (error.status === 404 || error.status === 403)) {
+      _teamStreamRemoveSearchResults(state, id, messageId);
       state.detailError = "This message is no longer available.";
     } else if (error.status === 404 || error.status === 403) {
       _teamStreamForgetPost(state, id);
@@ -1512,11 +1532,13 @@ function showTeamStreamFeed() {
   state.detailRequest?.abort();
   state.detailRequest = null;
   state.detailId = "";
+  state.detailMessageId = "";
   state.detailError = "";
   _teamStreamRender(state);
   const scroller = _teamStreamScrollOwner(body);
   if (scroller) scroller.scrollTop = state.feedScroll;
-  const target = state.detailTrigger?.isConnected ? state.detailTrigger : document.getElementById("bulletinBoardTitle");
+  const target = state.detailTrigger?.isConnected ? state.detailTrigger
+    : state.search?.query ? body.querySelector("#teamStreamSearchInput") : document.getElementById("bulletinBoardTitle");
   target?.focus({ preventScroll: true });
   state.detailTrigger = null;
   if (!state.checked) void _teamStreamLoad(state);
@@ -1600,8 +1622,10 @@ async function _teamStreamRefreshVisible() {
   const state = _teamStream;
   if (document.hidden || !state || !_teamStreamIsCurrent(state) || state.presentation || _teamStreamReturn) return;
   if (_teamStreamHomeVisible()) refreshTeamCalendar();
-  if (state.detailId && _teamStreamBoardVisible()) void _teamStreamLoadDetail(state, state.detailId);
-  else {
+  if (state.detailId && _teamStreamBoardVisible()) {
+    if (!state.detailMessageId) void _teamStreamLoadDetail(state, state.detailId);
+    else if (!state.detailRequest && !state.detailError) void refreshTeamStream();
+  } else {
     await _teamStreamLoad(state);
     const management = state.managementView;
     if (management?.kind === "scheduled" && !management.paged && !management.edit && !management.confirming && !management.error) {
@@ -1657,7 +1681,10 @@ document.addEventListener("bc:tabchange", ({ detail }) => {
 });
 window.addEventListener("bc-auth-context-changed", () => {
   _teamStreamClosePostMenu();
-  if (_teamStream) _teamStreamDismissManagement(_teamStream);
+  if (_teamStream) {
+    _teamStreamDismissManagement(_teamStream);
+    _teamStreamResetSearch(_teamStream);
+  }
   _teamStream?.load?.controller.abort();
   _teamStream?.detailRequest?.abort();
   _teamStream?.presentation?.abort();

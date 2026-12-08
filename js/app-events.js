@@ -132,6 +132,7 @@ const _ELEMENT_FNS = new Set([
   "shareCollectionToBulletin",
   "shareSavedPracticeToBulletin",
   "openTeamStreamPost",
+  "openTeamStreamSearchResult",
   "openTeamStreamThread",
   "openTeamStreamPresentation",
   "playTeamStreamTutorial",
