@@ -1,3 +1,5 @@
+import { teamStreamPlayerAudienceSql } from "./team-stream-audience.js";
+
 // Each inbox uses this source with its own visibility filter. Bulletin Board
 // closes over the active season even when the surrounding play discussions
 // have a longer history.
@@ -7,6 +9,7 @@ export const TEAM_STREAM_QUESTION_SOURCE = `
   JOIN users player ON player.id = question.author_id AND player.team_id = question.team_id
   WHERE question.team_id = ? AND question.kind = 'question'
     AND player.role = 'player' AND player.status = 'active'
+    AND ${teamStreamPlayerAudienceSql("post.audience_json", "player.id")}
     AND post.withdrawn_at IS NULL
     AND post.season_id IS (SELECT season_id FROM team_seasons WHERE team_id = post.team_id AND archived_at IS NULL)
 `;

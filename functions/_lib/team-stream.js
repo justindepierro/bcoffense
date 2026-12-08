@@ -1,13 +1,17 @@
 import { readCanonicalPlayerReleaseWithPointer } from "./player-release.js";
 import { hasCoachPermission, isManagedCoachSession } from "./staff-access.js";
 import { TeamStreamError } from "./team-stream-errors.js";
+import {
+  assertTeamStreamAudienceFeatures, formatTeamStreamAudience, normalizeTeamStreamAudience, rejectTeamStreamAudienceEdit,
+  teamStreamAudienceChanged, teamStreamPlayerAudienceSql, validateTeamStreamAudience,
+} from "./team-stream-audience.js";
 import { normalizeTeamStreamBodyFormat, retainTeamStreamBodyFormat } from "./team-stream-body-format.js";
 import { normalizeTeamStreamEvent, teamStreamEventLifecycle } from "./team-stream-events.js";
 import {
   PLAY_REVIEW_ONLY_BODY, formatTeamStreamPlayReview, normalizeTeamStreamPlayReview, playReviewRequest, resolveTeamStreamPlayReview,
 } from "./team-stream-play-review.js";
 import { normalizeTeamStreamPoll, pollClosesInPast, pollIsLocked, pollRequest } from "./team-stream-poll.js";
-import { normalizeTeamStreamTags, teamStreamTagsChanged, validateTeamStreamTags } from "./team-stream-tags.js";
+import { normalizeTeamStreamTags, readTeamStreamTagDirectory, teamStreamTagsChanged, validateTeamStreamTags } from "./team-stream-tags.js";
 import {
   TEAM_STREAM_TUTORIAL_FENCE, TUTORIAL_ONLY_BODY, assertTeamStreamTutorialFence, formatTeamStreamTutorials,
   normalizeTeamStreamTutorials, sameTeamStreamTutorial, teamStreamTutorialFenceBinds, teamStreamTutorialsMatch,
@@ -53,11 +57,11 @@ export function teamStreamTagFenceBinds(teamId, { workspaceRevision = null, reci
   return [Number(Boolean(workspaceRevision)), workspaceRevision, teamId, JSON.stringify(recipients), teamId];
 }
 
-export async function assertTeamStreamTagFence(db, teamId, selection) {
+export async function assertTeamStreamTagFence(db, teamId, selection, onChange = teamStreamTagsChanged) {
   if (!selection.workspaceRevision) return;
   const row = await db.prepare(`SELECT ${TEAM_STREAM_TAG_FENCE} AS valid`)
     .bind(...teamStreamTagFenceBinds(teamId, selection)).first();
-  if (!row?.valid) throw teamStreamTagsChanged();
+  if (!row?.valid) throw onChange();
 }
 
 export function publicTeamStreamTags(storedTags) {
@@ -168,6 +172,7 @@ function normalizePostEvent(input) {
 
 export function normalizeTeamStreamEventEdit(input) {
   if (input.poll !== undefined) throw pollIsLocked();
+  rejectTeamStreamAudienceEdit(input);
   const identity = { ...normalizePostIdentity(input), ...normalizePostEditIdentity(input) };
   const releaseRevision = normalizePostReleaseRevision(input.releaseRevision);
   if (input.action === "event-cancel") {
@@ -181,6 +186,8 @@ export function normalizeTeamStreamEventEdit(input) {
 
 export function normalizeTeamStreamPost(input, { edit = false } = {}) {
   if (edit && input.poll !== undefined) throw pollIsLocked();
+  if (edit) rejectTeamStreamAudienceEdit(input);
+  const audience = normalizeTeamStreamAudience(input.audience);
   const identity = normalizePostIdentity(input);
   if (input.notifyTeam !== undefined && typeof input.notifyTeam !== "boolean") {
     throw new TeamStreamError("Choose whether to notify the team.");
@@ -194,6 +201,7 @@ export function normalizeTeamStreamPost(input, { edit = false } = {}) {
   const tutorials = edit && input.tutorials === undefined ? undefined : normalizeTeamStreamTutorials(input.tutorials, isTeamStreamReference);
   const playReview = normalizeTeamStreamPlayReview(input.playReview, isTeamStreamReference);
   const poll = normalizeTeamStreamPoll(input.poll);
+  assertTeamStreamAudienceFeatures(audience, { poll, playReview, requiresAcknowledgment });
   const practiceId = event?.details.practiceId;
   let body = input.body === undefined && (event || edit || tutorials?.length || playReview || poll) ? "" : input.body;
   if (typeof body !== "string" || body.length > 2000 || /[\u0000\uD800-\uDFFF]/u.test(body)) {
@@ -228,7 +236,8 @@ export function normalizeTeamStreamPost(input, { edit = false } = {}) {
   const hasReferences = Boolean(playIds.length || mentions.length || practiceId || tutorials?.length || playReview?.practiceId);
   const releaseRevision = normalizePostReleaseRevision(input.releaseRevision);
   const post = { ...identity, releaseRevision, body, bodyFormat, playIds, mentions, event, tutorials, playReview, poll, hasReferences, requiresAcknowledgment,
-    notifyTeam: Boolean(input.notifyTeam), ...normalizeTeamStreamTags(input, body, mentions, { allowMissingRevision: edit }) };
+    notifyTeam: audience?.kind !== "staff" && Boolean(input.notifyTeam),
+    ...normalizeTeamStreamTags(input, body, mentions, { allowMissingRevision: edit }), ...(audience ? { audience } : {}) };
   if (!edit) return post;
   return { ...post, ...normalizePostEditIdentity(input) };
 }
@@ -373,23 +382,33 @@ function publishPostDigest(post, notifyTeam) {
   return sha256Hex(JSON.stringify([canonicalPostContent(post), notifyTeam,
     ...(post.requiresAcknowledgment ? ["require-acknowledgment"] : []),
     ...(post.playReview ? [["play-review", playReviewRequest(post.playReview)]] : []),
-    ...(post.poll ? [["poll", pollRequest(post.poll)]] : [])]));
+    ...(post.poll ? [["poll", pollRequest(post.poll)]] : []),
+    ...(post.audience ? [["audience", post.audience.kind, post.audience.groupIds, post.audience.revision]] : [])]));
 }
 
-export async function readTeamStreamPost(db, teamId, seasonId, id) {
+// Server-side publication and edit bookkeeping can read without a viewer.
+const POST_AUDIENCE_FILTER = `(? = 1 OR ${teamStreamPlayerAudienceSql("audience_json", "?")})`;
+
+function postAudienceBinds(session) {
+  return [Number(session?.role !== "player"), session?.d1UserId || null];
+}
+
+export async function readTeamStreamPost(db, teamId, seasonId, id, session) {
   const row = await db.prepare(`SELECT * FROM team_stream_posts
-    WHERE team_id = ? AND season_id IS ? AND id = ? AND withdrawn_at IS NULL`)
-    .bind(teamId, seasonId, id).first();
+    WHERE team_id = ? AND season_id IS ? AND id = ? AND withdrawn_at IS NULL AND ${POST_AUDIENCE_FILTER}`)
+    .bind(teamId, seasonId, id, ...postAudienceBinds(session)).first();
   return row ? decodePost(row) : null;
 }
 
-export async function listTeamStreamPosts(db, teamId, seasonId, before) {
+export async function listTeamStreamPosts(db, teamId, seasonId, before, session) {
   const bounds = before ? [before.createdAt, before.id] : [];
+  const audience = postAudienceBinds(session);
   const { results = [] } = await db.prepare(`SELECT *,
-    (SELECT COALESCE(SUM(visibility_revision), 0) FROM team_stream_posts WHERE team_id = ? AND season_id IS ?) AS feed_visibility_revision
-    FROM team_stream_posts WHERE team_id = ? AND season_id IS ? AND withdrawn_at IS NULL
+    (SELECT COALESCE(SUM(visibility_revision), 0) FROM team_stream_posts
+      WHERE team_id = ? AND season_id IS ? AND ${POST_AUDIENCE_FILTER}) AS feed_visibility_revision
+    FROM team_stream_posts WHERE team_id = ? AND season_id IS ? AND withdrawn_at IS NULL AND ${POST_AUDIENCE_FILTER}
     ${before ? "AND (created_at, id) < (?, ?)" : ""} ORDER BY created_at DESC, id DESC LIMIT ?`)
-    .bind(teamId, seasonId, teamId, seasonId, ...bounds, PAGE_SIZE + 1).all();
+    .bind(teamId, seasonId, ...audience, teamId, seasonId, ...audience, ...bounds, PAGE_SIZE + 1).all();
   const posts = results.slice(0, PAGE_SIZE).map(decodePost);
   const last = posts.at(-1);
   return { posts, nextCursor: last && results.length > PAGE_SIZE ? `${last.created_at}:${last.id}` : null,
@@ -453,7 +472,7 @@ export async function setTeamStreamVisibility(db, session, scope, id, { action, 
 export async function readTeamStreamPin(db, teamId, seasonId) {
   const row = await db.prepare(`SELECT pin.revision AS pin_revision, post.* FROM team_stream_pins pin
     LEFT JOIN team_stream_posts post ON post.team_id = pin.team_id AND post.id = pin.post_id AND post.season_id IS pin.season_id
-      AND post.withdrawn_at IS NULL
+      AND post.withdrawn_at IS NULL AND post.audience_json IS NULL
     WHERE pin.team_id = ? AND pin.season_id IS ?`).bind(teamId, seasonId).first();
   return { pinnedPost: row?.id ? decodePost(row) : null, pinRevision: row?.pin_revision || 0 };
 }
@@ -472,7 +491,7 @@ export async function setTeamStreamPin(db, session, scope, postId, { pinned, pin
     SELECT post.team_id, post.season_id, ?, ?
     FROM team_stream_posts post LEFT JOIN team_stream_pins current_pin
       ON current_pin.team_id = post.team_id AND current_pin.season_id IS post.season_id
-    WHERE post.team_id = ? AND post.season_id IS ? AND post.id = ? AND post.withdrawn_at IS NULL
+    WHERE post.team_id = ? AND post.season_id IS ? AND post.id = ? AND post.withdrawn_at IS NULL AND post.audience_json IS NULL
       AND post.season_id IS (SELECT season_id FROM team_seasons WHERE team_id = post.team_id AND archived_at IS NULL)
       AND COALESCE(current_pin.revision, 0) = ?
       AND current_pin.post_id IS NOT ? AND (? = 1 OR current_pin.post_id = post.id)
@@ -491,6 +510,7 @@ export async function setTeamStreamPin(db, session, scope, postId, { pinned, pin
 
 export async function validateTeamStreamPostForPublication(env, teamId, scope, input) {
   if (scope.seasonId !== input.seasonId) throw seasonAdvanced();
+  assertTeamStreamAudienceFeatures(input.audience, input);
   let catalog = null;
   if (input.hasReferences) {
     validateTeamStreamReleaseSelection(scope, input.releaseRevision);
@@ -498,10 +518,14 @@ export async function validateTeamStreamPostForPublication(env, teamId, scope, i
     validateReferences(input, catalog);
   }
   const playReview = resolveTeamStreamPlayReview(input.playReview, input.playIds, null, catalog, 0);
-  const [selection, tutorials] = await Promise.all([
-    validateTeamStreamTags(env, teamId, scope, input), validateTeamStreamTutorials(env.DB, teamId, input.tutorials, catalog),
+  const directory = input.audience?.kind === "groups" && input.tags.length
+    ? readTeamStreamTagDirectory(env, teamId, scope) : undefined;
+  const [selection, tutorials, audience] = await Promise.all([
+    validateTeamStreamTags(env, teamId, scope, input, directory),
+    validateTeamStreamTutorials(env.DB, teamId, input.tutorials, catalog),
+    validateTeamStreamAudience(env, teamId, scope, input.audience, directory),
   ]);
-  return { catalog, playReview, selection, tutorials };
+  return { catalog, playReview, selection, tutorials, audience };
 }
 
 export async function publishTeamStreamPost(env, session, teamId, scope, input, { scheduleRevision = null } = {}) {
@@ -514,6 +538,7 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input, 
       const digest = await publishPostDigest(input, input.notifyTeam);
       if (post.publish_digest === digest) return { post, catalog: null };
     } else if (post?.author_key === authorKey && post.body === input.body && post.play_ids_json === plays &&
+        !post.audience_json && !input.audience &&
         post.mentions_json === mentions && sameEvent(post.event, input.event) && teamStreamTutorialsMatch(post.tutorials, input.tutorials) &&
         JSON.stringify(post.bodyFormat) === JSON.stringify(input.bodyFormat ?? []) &&
         Boolean(post.notify_team) === input.notifyTeam && post.requiresAcknowledgment === requiresAcknowledgment &&
@@ -528,8 +553,10 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input, 
   if (scope.seasonId !== input.seasonId) throw seasonAdvanced();
   const original = await readTeamStreamPost(env.DB, teamId, scope.seasonId, input.id);
   if (original) return verifyReplay(original);
-  const { catalog, playReview, selection, tutorials } = await validateTeamStreamPostForPublication(env, teamId, scope, input);
+  const { catalog, playReview, selection, tutorials, audience } = await validateTeamStreamPostForPublication(env, teamId, scope, input);
   const { storedBody, eventJson, tutorialOnly, reviewJson, pollJson } = postBodyStorage({ ...input, playReview });
+  const audienceJson = audience.snapshot ? JSON.stringify(audience.snapshot) : null;
+  const publishDigest = audience.snapshot ? await publishPostDigest(input, input.notifyTeam) : null;
 
   // Fence the committed season and the exact release used to authorize links.
   // A managed coach's grant can also change while R2 is reading the release.
@@ -544,11 +571,13 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input, 
   const scheduleBinds = scheduleRevision === null ? [teamId, input.id] : [teamId, input.id, session.d1UserId, scheduleRevision];
   const result = await env.DB.prepare(`INSERT INTO team_stream_posts
     (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, notify_team,
-      tags_json, tag_recipients_json, event_json, tutorials_json, tutorial_only, requires_acknowledgment, play_review_json, poll_json, body_format_json)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      tags_json, tag_recipients_json, event_json, tutorials_json, tutorial_only, requires_acknowledgment, play_review_json, poll_json, body_format_json,
+      audience_json, publish_digest)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE ? IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
       AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
       AND ${TEAM_STREAM_PUBLISHER_FENCE}
+      AND ${TEAM_STREAM_TAG_FENCE}
       AND ${TEAM_STREAM_TAG_FENCE}
       AND ${TEAM_STREAM_TUTORIAL_FENCE}
       AND COALESCE(? > unixepoch(), 1)
@@ -558,9 +587,10 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input, 
     .bind(teamId, seasonId, input.id, authorKey, authorName, storedBody, plays, mentions, now, Number(input.notifyTeam),
       JSON.stringify(selection.tags), JSON.stringify(selection.recipients.map(({ id }) => id)), eventJson,
       JSON.stringify(tutorials), Number(tutorialOnly), Number(requiresAcknowledgment), reviewJson, pollJson,
-      input.bodyFormat?.length ? JSON.stringify(input.bodyFormat) : null, seasonId, teamId,
+      input.bodyFormat?.length ? JSON.stringify(input.bodyFormat) : null, audienceJson, publishDigest, seasonId, teamId,
       Number(input.hasReferences), scope.releaseRevision, teamId, ...teamStreamPublisherFenceBinds(session),
-      ...teamStreamTagFenceBinds(teamId, selection), ...teamStreamTutorialFenceBinds(teamId, tutorials), input.poll?.closesAt ?? null,
+      ...teamStreamTagFenceBinds(teamId, selection), ...teamStreamTagFenceBinds(teamId, audience),
+      ...teamStreamTutorialFenceBinds(teamId, tutorials), input.poll?.closesAt ?? null,
       ...scheduleBinds).first();
   if (result) return { post: decodePost(result), catalog, inserted: true };
 
@@ -581,6 +611,7 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input, 
     if (input.poll.closesAt <= now) throw pollClosesInPast();
   }
   await assertTeamStreamTagFence(env.DB, teamId, selection);
+  await assertTeamStreamTagFence(env.DB, teamId, audience, teamStreamAudienceChanged);
   await assertTeamStreamTutorialFence(env.DB, teamId, tutorials);
   throw new TeamStreamError("Your team publishing access changed.", 403, "stream_publish_denied");
 }
@@ -655,6 +686,10 @@ export async function editTeamStreamPost(env, session, scope, input) {
   const requestedEvent = input.event;
   const requestedTutorials = input.tutorials;
   const requestedReview = input.playReview;
+  assertTeamStreamAudienceFeatures(formatTeamStreamAudience(original.audience_json), {
+    poll: original.poll, playReview: requestedReview === undefined ? original.playReview : requestedReview,
+    requiresAcknowledgment: input.requiresAcknowledgment ?? original.requiresAcknowledgment,
+  });
   input = { ...input, event: original.event, body: original.event && !input.body.trim() ? "" : input.body };
   const editDigestForEvent = (event) => sha256Hex(JSON.stringify([input.expectedRevision,
     canonicalPostContent({ ...input, event, tutorials: requestedTutorials }), input.notifyTeam,
@@ -803,6 +838,7 @@ export function teamStreamPostHasReferences(post) {
 
 export function formatTeamStreamPost(post, catalog, session, tutorialRows) {
   const event = post.event?.details;
+  const audience = formatTeamStreamAudience(post.audience_json);
   return {
     id: post.id,
     authorName: post.author_name,
@@ -813,6 +849,7 @@ export function formatTeamStreamPost(post, catalog, session, tutorialRows) {
     editedAt: post.edited_at ?? null,
     canEdit: canEditTeamStreamPost(session, post),
     ...(canManageTeamStreamVisibility(session, post) ? { visibilityRevision: post.visibility_revision } : {}),
+    ...(audience ? { audience } : {}),
     ...(post.requiresAcknowledgment ? { requiresAcknowledgment: true } : {}),
     ...(post.playReview ? { playReview: formatTeamStreamPlayReview(post.playReview, catalog, playLabel) } : {}),
     ...(event ? { event: { ...event, ...teamStreamEventLifecycle(post.event),

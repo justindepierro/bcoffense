@@ -2,6 +2,7 @@ import {
   TEAM_STREAM_POST_ID, TEAM_STREAM_PUBLISHER_FENCE, TeamStreamError, isTeamStreamReference,
   readTeamStreamPost, readTeamStreamScope, teamStreamPublisherFenceBinds,
 } from "./team-stream.js";
+import { teamStreamPlayerAudienceSql } from "./team-stream-audience.js";
 
 const ACTIVE_SEASON = "p.season_id IS (SELECT season_id FROM team_seasons WHERE team_id = p.team_id AND archived_at IS NULL)";
 const ACTIVE_PLAYER = "u.role = 'player' AND u.status = 'active'";
@@ -45,6 +46,7 @@ export async function readStaffPostAcknowledgments(db, session, postId) {
   const { results = [] } = await db.prepare(`SELECT p.id AS postId, p.season_id AS seasonId, p.revision,
       u.id, u.display_name, a.post_revision = p.revision AS acknowledged
     FROM team_stream_posts p LEFT JOIN users u ON u.team_id = p.team_id AND ${ACTIVE_PLAYER}
+      AND ${teamStreamPlayerAudienceSql("p.audience_json", "u.id")}
     LEFT JOIN team_stream_post_acknowledgments a
       ON a.team_id = p.team_id AND a.post_id = p.id AND a.player_id = u.id
     WHERE p.team_id = ? AND p.id = ? AND p.requires_acknowledgment = 1 AND p.withdrawn_at IS NULL AND ${ACTIVE_SEASON}
@@ -69,6 +71,7 @@ export async function savePlayerPostAcknowledgment(db, session, input) {
     FROM team_stream_posts p JOIN users u ON u.id = ?2 AND u.team_id = p.team_id AND ${ACTIVE_PLAYER}
     WHERE p.team_id = ?3 AND p.id = ?4 AND p.season_id IS ?5 AND p.withdrawn_at IS NULL AND ${ACTIVE_SEASON}
       AND p.requires_acknowledgment = 1 AND p.revision = ?6
+      AND ${teamStreamPlayerAudienceSql("p.audience_json", "u.id")}
     ON CONFLICT (team_id, post_id, player_id) DO UPDATE SET
       acknowledged_at = CASE WHEN team_stream_post_acknowledgments.post_revision < excluded.post_revision
         THEN excluded.acknowledged_at ELSE team_stream_post_acknowledgments.acknowledged_at END,
@@ -85,6 +88,6 @@ export async function savePlayerPostAcknowledgment(db, session, input) {
   const actor = await db.prepare(`SELECT id FROM users u WHERE u.team_id = ? AND u.id = ? AND ${ACTIVE_PLAYER}`)
     .bind(teamId, d1UserId).first();
   if (!actor) throw teamStreamAcknowledgmentDenied();
-  if (!await readTeamStreamPost(db, teamId, seasonId, postId)) throw unavailablePost();
+  if (!await readTeamStreamPost(db, teamId, seasonId, postId, session)) throw unavailablePost();
   throw new TeamStreamError("This post changed. Review the latest version before confirming.", 409, "stream_post_changed");
 }

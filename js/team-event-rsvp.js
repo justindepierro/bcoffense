@@ -9,7 +9,7 @@ const TEAM_EVENT_RSVP_CHOICES = {
 let _teamEventRsvp = null;
 
 function _teamEventRsvpHtml(post, view) {
-  if (!post.event || post.pending) return "";
+  if (!post.event || post.pending || post.audience?.kind === "staff") return "";
   const { role } = getCurrentAuthUser() || {};
   if (role === "player" && post.rsvp && post.event.status !== "canceled") {
     const selected = post.rsvp.needsConfirmation ? null : post.rsvp.status;
@@ -298,7 +298,7 @@ async function _teamEventRsvpRefresh(context, response) {
 }
 
 function _teamEventRsvpOpenRoster(context, post, trigger) {
-  if (!_teamEventRsvpCanView(context.stream) || context.roster) return;
+  if (!_teamEventRsvpCanView(context.stream) || context.roster || post.audience?.kind === "staff") return;
   const overlay = document.createElement("div");
   overlay.id = "teamEventRsvpRoster";
   overlay.className = "custom-modal-overlay team-event-rsvp-overlay visible";
@@ -319,6 +319,7 @@ function _teamEventRsvpOpenRoster(context, post, trigger) {
   </section>`;
   const roster = {
     overlay, postId: post.id, sequence: _teamEventRsvpSequence(post), eventStatus: post.event.status, trigger,
+    audienceKind: post.audience?.kind,
     title: overlay.querySelector("#teamEventRsvpEventTitle"),
     closed: overlay.querySelector("[data-event-rsvp-roster-closed]"),
     status: overlay.querySelector("[data-event-rsvp-roster-status]"),
@@ -396,9 +397,11 @@ async function _teamEventRsvpLoadRoster(context, roster) {
       throw new Error(data.eventStatus === "canceled" ? "This event was canceled." : "The event changed. Check the updated event before viewing RSVPs.");
     }
     if (!Array.isArray(data.players)) throw new Error("The RSVP roster is unavailable.");
-    roster.list.innerHTML = _teamEventRsvpRosterRows(data.players);
-    roster.status.hidden = data.players.length > 0;
-    roster.status.textContent = data.players.length ? "" : "No active players on the roster.";
+    const hasPlayers = data.players.length > 0;
+    roster.list.innerHTML = hasPlayers ? _teamEventRsvpRosterRows(data.players) : "";
+    roster.status.hidden = hasPlayers;
+    roster.status.textContent = hasPlayers ? "" : roster.audienceKind === "groups"
+      ? "No active players in this event’s audience." : "No active players on the roster.";
   } catch (error) {
     if (!current()) return;
     roster.status.textContent = error.name === "AbortError" ? "Loading RSVPs took too long. Try again." : error.message;

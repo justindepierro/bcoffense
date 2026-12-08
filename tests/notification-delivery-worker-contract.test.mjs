@@ -180,7 +180,7 @@ const outboxMigration = await source("migrations/0030_notification_outbox.sql");
 db.raw.exec(outboxMigration);
 db.raw.exec(await source("migrations/0048_discussion_notification_events.sql"));
 for (const migration of ["0049_team_announcements", "0051_team_stream", "0052_team_stream_feedback", "0053_team_stream_notification_events",
-  "0054_team_stream_pins", "0067_team_stream_withdrawals"]) {
+  "0054_team_stream_pins", "0067_team_stream_withdrawals", "0068_team_stream_scheduled_posts", "0069_team_stream_audiences"]) {
   db.raw.exec(await source(`migrations/${migration}.sql`));
 }
 db.raw.prepare("INSERT INTO teams (id, name) VALUES (?, ?)").run("team-a", "Burke Catholic");
@@ -466,6 +466,48 @@ assert.deepEqual(lifecycleAlerts.map(({ event_key, recipient_user_id, deep_link,
   [`bulletin:correction:event-updated:board-team:event-post:${movedId}`, "other-player", "bulletin:event-post", "Team event updated"],
 ]);
 assert.equal((await sweepNotificationOutbox(boardSweepEnv)).enqueued, 0, "recovery does not duplicate lifecycle alerts");
+
+db.raw.exec(`
+  INSERT INTO users (id, email, team_id, role, status)
+  VALUES ('role-change-staff', 'role@example.test', 'board-team', 'assistant_coach', 'active');
+  INSERT INTO team_stream_posts
+    (team_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, notify_team, tag_recipients_json, audience_json)
+  VALUES
+    ('board-team', 'group-post', 'staff:coach', 'Coach', 'Group post', '[]', '[]', ${now}, 1, '["other-player"]',
+     '{"kind":"groups","groups":[{"id":"qbs","label":"Quarterbacks"}],"playerIds":["board-player"]}'),
+    ('board-team', 'staff-post', 'staff:coach', 'Coach', 'Staff post', '[]', '[]', ${now}, 1, '["other-player"]', '{"kind":"staff"}');
+  INSERT INTO team_stream_messages
+    (team_id, post_id, id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status)
+  VALUES ('board-team', 'group-post', 'staff-comment', 'comment', 'role-change-staff', 'Staff', 'assistant_coach',
+    'Group discussion', ${now}, ${now}, 'approved');
+  INSERT INTO team_stream_messages
+    (team_id, post_id, id, parent_id, kind, author_id, author_name, author_role, body, created_at, updated_at, moderation_status, tag_recipients_json)
+  VALUES ('board-team', 'group-post', 'group-reply', 'staff-comment', 'reply', 'board-coach', 'Coach', 'coach',
+    'A scope-checked reply', ${now}, ${now}, 'approved', '["other-player"]');
+`);
+let scopedAlerts = 0;
+for (let pass = 0; pass < 3; pass++) scopedAlerts += (await sweepNotificationOutbox(boardSweepEnv)).enqueued;
+assert.equal(scopedAlerts, 2, "the worker reconciles only eligible group and staff recipients");
+const privateAlerts = db.raw.prepare(`SELECT id, user_id, deep_link, type FROM notifications
+  WHERE deep_link LIKE 'bulletin:group-post%' OR deep_link = 'bulletin:staff-post'
+  ORDER BY deep_link, user_id`).all();
+assert.deepEqual(privateAlerts.map(({ user_id, deep_link, type }) => [user_id, deep_link, type]), [
+  ["board-player", "bulletin:group-post", "team_announcement"],
+  ["role-change-staff", "bulletin:group-post?message=group-reply", "reply"],
+], "neither broad tags nor team-wide alert flags widen the audience");
+db.raw.prepare("UPDATE users SET role = 'player' WHERE id = ?").run("role-change-staff");
+const displacedRecipientActions = [];
+await worker.queue({ messages: [{
+  id: "scope-change-queue-message",
+  body: { v: 1, id: privateAlerts[1].id },
+  ack() { displacedRecipientActions.push("ack"); },
+  retry() { displacedRecipientActions.push("retry"); },
+}] }, boardSweepEnv);
+assert.deepEqual(displacedRecipientActions, ["ack"]);
+assert.equal((await getNotificationOutboxDeliveryState(db, privateAlerts[1].id)).state, "cancelled",
+  "a queued reply does not reach a former staff recipient who is outside the player audience");
+assert.equal(db.raw.prepare("SELECT id FROM notifications WHERE id = ?").get(privateAlerts[1].id), undefined,
+  "canceling a private queued reply removes its bell entry");
 
 db.raw.exec(`INSERT INTO team_stream_posts
   (team_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, notify_team)

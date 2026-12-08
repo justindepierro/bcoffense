@@ -184,9 +184,9 @@ export function searchTeamStreamTags(directory, kind, query, selected = []) {
     ...groups.sort(byLabel).map(({ id }) => publicTag(directory, "group", id))];
 }
 
-export async function validateTeamStreamTags(env, teamId, scope, { tags, tagsRevision, body }) {
+export async function validateTeamStreamTags(env, teamId, scope, { tags, tagsRevision, body }, directoryPromise) {
   if (!tags.length) return { tags, workspaceRevision: null, recipients: [] };
-  const directory = await readTeamStreamTagDirectory(env, teamId, scope);
+  const directory = await (directoryPromise ?? readTeamStreamTagDirectory(env, teamId, scope));
   if (directory.tagsRevision !== tagsRevision) throw teamStreamTagsChanged();
   const recipients = new Map();
   const validatedTags = tags.map((tag) => {

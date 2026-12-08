@@ -9,9 +9,19 @@ import { publishDueTeamStreamPosts } from "../functions/_lib/team-stream-schedul
 import { commitWorkspaceAndPlayerRelease } from "../functions/_lib/workspace-revisions.js";
 import { onRequestGet, onRequestPost } from "../functions/api/team-stream.js";
 import { onRequestGet as getTeamCalendar } from "../functions/api/team-calendar.js";
+import * as eventRsvp from "../functions/api/team-event-rsvp.js";
+import * as playReview from "../functions/api/team-play-review.js";
+import * as poll from "../functions/api/team-poll.js";
+import * as postAcknowledgment from "../functions/api/team-post-acknowledgment.js";
 import { onRequest as getModerationQueue } from "../functions/api/moderation/queue.js";
 
 const migrationDir = new URL("../migrations/", import.meta.url);
+const followThroughEndpoints = {
+  "team-event-rsvp": eventRsvp,
+  "team-play-review": playReview,
+  "team-poll": poll,
+  "team-post-acknowledgment": postAcknowledgment,
+};
 
 async function fixture(t) {
   const sqlite = new DatabaseSync(":memory:");
@@ -110,6 +120,8 @@ async function fixture(t) {
     context.next = () => {
       if (endpoint === "moderation/queue") return getModerationQueue(context);
       if (endpoint === "team-calendar") return getTeamCalendar(context);
+      const followThrough = followThroughEndpoints[endpoint];
+      if (followThrough) return form ? followThrough.onRequestPost(context) : followThrough.onRequestGet(context);
       return form ? onRequestPost(context) : onRequestGet(context);
     };
     const response = await middleware(context);
@@ -1073,6 +1085,149 @@ test("Bulletin Board pagination keeps its order on tied timestamps", async (t) =
   assert.equal((await call("player-a")).body.feedVisibilityRevision, 1, "a withdrawal on an older page invalidates cached pages");
   assert.equal((await setVisibility("restore", 1)).status, 200);
   assert.equal((await call("player-a")).body.feedVisibilityRevision, 2);
+});
+
+const audienceRoster = [
+  { id: "roster-receiver", accountUsername: "pa@example.test", name: "Player A", position: "WR", tags: ["captains"] },
+  { id: "roster-qb", accountUsername: "pao@example.test", name: "Player Other", position: "QB" },
+];
+
+async function audienceFixture(t) {
+  const f = await fixture(t);
+  const first = await f.release("team-a", "audience roster", [buck, verts], [], null, audienceRoster);
+  const directory = await f.call("coach-a", "?tags=1&kind=group");
+  assert.equal(directory.status, 200);
+  return { ...f, first, groups: (...groupIds) => ({ kind: "groups", groupIds, revision: directory.body.revision }) };
+}
+
+test("Bulletin Board audience controls protect feed, exact links, study, threads, and notifications", async (t) => {
+  const { call, sqlite, groups, first, release } = await audienceFixture(t);
+  const open = message({ body: "Everyone can see this" });
+  const staff = message({ body: "Staff meeting notes", audience: { kind: "staff" }, notifyTeam: true });
+  const receiver = message({
+    body: "Review this @Player Other", audience: groups("receivers", "captains"), notifyTeam: true,
+    releaseRevision: first.playerRelease.revision, playIds: [buck.mediaId],
+    tagsRevision: groups("receivers").revision, tags: [{ kind: "player", id: "player-a-other", start: 12, end: 25 }],
+  });
+  for (const draft of [open, staff, receiver]) {
+    const result = await call("coach-a", "", draft);
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    assert.doesNotMatch(JSON.stringify(result.body.post.audience ?? {}), /playerIds|accountEmail|@example\.test/u);
+  }
+  const feed = async (user) => new Set((await call(user)).body.posts.map(({ id }) => id));
+  assert.deepEqual(await feed("coach-a-other"), new Set([open.id, staff.id, receiver.id]));
+  assert.deepEqual(await feed("player-a"), new Set([open.id, receiver.id]));
+  assert.deepEqual(await feed("player-a-other"), new Set([open.id]));
+  assert.deepEqual(await feed("player-b"), new Set());
+  assert.deepEqual((await call("player-a", `?post=${receiver.id}`)).body.post.audience,
+    { kind: "groups", groups: [{ id: "captains", label: "captains" }, { id: "receivers", label: "Receivers" }] });
+  for (const suffix of ["", "&thread=1", "&presentation=1", "&calendar=1", "&tutorial=abcdefgh12345678"]) {
+    for (const [user, id] of [["player-a", staff.id], ["player-a-other", receiver.id], ["player-b", receiver.id]]) {
+      const denied = await call(user, `?post=${id}${suffix}`);
+      assert.equal(denied.status, 404);
+      assert.equal(denied.body.code, "stream_post_unavailable");
+    }
+  }
+  assert.equal((await call("player-a", `?post=${receiver.id}&presentation=1`)).status, 200);
+  assert.equal((await call("coach-a", "", receiver)).status, 201);
+  assert.equal((await call("coach-a", "", { ...receiver, audience: groups("qbs") })).body.code, "stream_id_conflict");
+  const edit = message({ action: "edit", id: receiver.id, editId: crypto.randomUUID(), expectedRevision: 0, body: "Updated receiver instructions",
+    releaseRevision: first.playerRelease.revision, playIds: [buck.mediaId], notifyTeam: true });
+  assert.equal((await call("coach-a", "", { ...edit, audience: { kind: "team" } })).body.code, "stream_invalid_audience");
+  assert.equal((await call("coach-a", "", edit)).status, 200);
+  assert.throws(() => sqlite.prepare("UPDATE team_stream_posts SET audience_json = NULL WHERE id = ?").run(receiver.id), /immutable/);
+  const feedback = (user, fields) => call(user, "", { expectedActor: user, expectedTeamId: "team-a", seasonId: null, postId: receiver.id, ...fields });
+  assert.equal((await feedback("player-a-other", { action: "react", reaction: "like" })).status, 404);
+  const comment = { action: "comment", id: crypto.randomUUID(), body: "Ready for practice" };
+  assert.equal((await feedback("player-a", comment)).status, 200);
+  assert.equal((await feedback("player-a-other", { ...comment, id: crypto.randomUUID() })).status, 404);
+  assert.equal((await call("player-a", `?post=${receiver.id}&thread=1&message=${comment.id}`)).body.thread.messages[0].body, comment.body);
+  assert.equal((await call("player-a-other", `?post=${receiver.id}&thread=1&message=${comment.id}`)).status, 404);
+  assert.notEqual((await feedback("coach-a", { action: "pin", pinRevision: 0, pinned: true })).status, 200);
+  assert.equal((await call("player-a-other")).body.pinnedPost, null);
+
+  const deliveries = sqlite.prepare("SELECT user_id FROM notifications ORDER BY user_id").all().map(({ user_id }) => user_id);
+  assert.deepEqual(deliveries, ["player-a", "player-a"], "group publication and correction never alert the excluded tag");
+  await release("team-a", "receiver group changes", [buck, verts], [], first, [
+    { ...audienceRoster[0], position: "QB" }, { ...audienceRoster[1], position: "WR" },
+  ]);
+  assert.deepEqual(await feed("player-a-other"), new Set([open.id]), "a later roster change does not grant old notices");
+  assert.equal((await call("coach-a", "", message({ audience: groups("receivers") }))).body.code, "stream_audience_changed");
+});
+
+test("scheduled Bulletin Board audiences stay private and a stale group preview blocks publication", async (t) => {
+  const { call, first, release, groups, sqlite, env } = await audienceFixture(t);
+  const schedule = { action: "schedule", timeZone: "UTC", publishAt: Math.floor(Date.now() / 1000) + 3600 };
+  const staff = message({ ...schedule, audience: { kind: "staff" }, notifyTeam: true });
+  const group = message({ ...schedule, audience: groups("receivers"), notifyTeam: true });
+  for (const draft of [staff, group]) {
+    const saved = await call("coach-a", "", draft);
+    assert.equal(saved.status, 201, JSON.stringify(saved.body));
+    assert.equal(saved.body.item.audience.kind, draft.audience.kind);
+  }
+  assert.throws(() => sqlite.prepare(`INSERT INTO team_stream_posts
+    (team_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at)
+    VALUES ('team-a', ?, 'account:coach-a', 'Coach A', 'Scheduled notice', '[]', '[]', unixepoch())`).run(staff.id),
+  /restricted scheduled post requires its audience/);
+  assert.deepEqual((await call("player-a")).body.posts, []);
+  await release("team-a", "preview changed", [buck, verts], [], first, [{ ...audienceRoster[0], position: "QB" }, audienceRoster[1]]);
+  sqlite.exec("UPDATE team_stream_scheduled_posts SET publish_at = unixepoch() - 1");
+  assert.deepEqual(await publishDueTeamStreamPosts(env), { due: 2, published: [{ teamId: "team-a", postId: staff.id }], blocked: 1, deferred: 0 });
+  assert.equal((await call("coach-a", `?post=${staff.id}`)).body.post.audience.kind, "staff");
+  assert.equal((await call("player-a", `?post=${staff.id}`)).status, 404);
+  assert.equal((await call("coach-a", `?post=${group.id}`)).status, 404);
+  const blocked = (await call("coach-a", "?scheduled=1")).body.items;
+  assert.equal(blocked[0].status, "blocked");
+  assert.equal(blocked[0].audience.kind, "groups");
+  assert.match(blocked[0].error, /audience|roster/i);
+});
+
+test("Bulletin Board follow-through and calendar use the same group audience", async (t) => {
+  const { call, first, groups } = await audienceFixture(t);
+  const audience = groups("receivers");
+  const event = message({ audience, event: {
+    kind: "practice", title: "Receiver release drills", date: "2026-12-11", startTime: "15:00", endTime: "16:00",
+    endDate: "2026-12-11", timeZone: "America/New_York", location: "Field",
+  } });
+  const read = message({ audience, requiresAcknowledgment: true });
+  const review = message({ audience, playIds: [buck.mediaId], releaseRevision: first.playerRelease.revision,
+    playReview: { dueDate: "2026-12-12" } });
+  const vote = message({ audience, poll: { question: "Ready?", options: ["Yes", "Need help"],
+    closesAt: Math.floor(Date.now() / 1000) + 3600, resultsVisibility: "live" } });
+  const published = new Map();
+  for (const draft of [event, read, review, vote]) {
+    const result = await call("coach-a", "", draft);
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    published.set(draft.id, result.body.post);
+  }
+  const calendar = (user) => call(user, "?month=2026-12", null,
+    { "X-BC-Expected-Actor": user, "X-BC-Expected-Team": "team-a" }, "team-calendar");
+  assert.deepEqual((await calendar("player-a")).body.events.map(({ id }) => id), [event.id]);
+  assert.deepEqual((await calendar("player-a-other")).body.events, []);
+  assert.equal((await calendar("coach-a")).body.events[0].audience.kind, "groups");
+  assert.equal((await call("player-a", `?post=${event.id}&calendar=1`)).status, 200);
+  assert.equal((await call("player-a-other", `?post=${event.id}&calendar=1`)).status, 404);
+  const cases = [
+    ["team-event-rsvp", event.id, { status: "going", eventSequence: 0, expectedRevision: 0, operationId: crypto.randomUUID() }],
+    ["team-post-acknowledgment", read.id, { revision: 0 }],
+    ["team-play-review", review.id, { version: published.get(review.id).playReview.version, playId: buck.mediaId }],
+    ["team-poll", vote.id, { optionIndex: 0, expectedRevision: 0, operationId: crypto.randomUUID() }],
+  ];
+  for (const [endpoint, postId, fields] of cases) {
+    const request = (user) => call(user, "", { ...fields, postId, seasonId: null, expectedActor: user, expectedTeamId: "team-a" }, {}, endpoint);
+    const denied = await request("player-a-other");
+    assert.equal(denied.status, 404, `${endpoint} ${JSON.stringify(denied.body)}`);
+    const accepted = await request("player-a");
+    assert.equal(accepted.status, 200, `${endpoint} ${JSON.stringify(accepted.body)}`);
+    const staff = await call("coach-a", `?post=${postId}`, null, {}, endpoint);
+    assert.equal(staff.status, 200);
+    if (staff.body.players) {
+      assert.deepEqual(staff.body.players.map(({ id }) => id), ["player-a"]);
+    }
+  }
+  for (const [endpoint, postId] of [["team-event-rsvp", event.id], ["team-poll", vote.id]]) {
+    assert.equal((await call("player-a-other", `?post=${postId}`, null, {}, endpoint)).status, 404);
+  }
 });
 
 test("Bulletin Board pins stay separate from paging and stale choices cannot replace a newer pin", async (t) => {

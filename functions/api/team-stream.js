@@ -210,7 +210,7 @@ export async function onRequestGet(context) {
     if (id !== null) {
       if (!TEAM_STREAM_POST_ID.test(id)) return streamPostUnavailable();
       const postId = id.toLowerCase();
-      const post = await readTeamStreamPost(db, teamId, seasonId, postId);
+      const post = await readTeamStreamPost(db, teamId, seasonId, postId, session);
       if (!post) return streamPostUnavailable();
       if (params.has("tutorial")) return await streamTutorialPlayback(context, teamId, scope, post, readCatalog, params);
       if (params.get("calendar") === "1") {
@@ -251,7 +251,7 @@ export async function onRequestGet(context) {
       if (!teamStreamPostHasReferences(post)) return streamPostUnavailable();
       const catalog = await readCatalog();
       if (review) {
-        const current = await readTeamStreamPost(db, teamId, seasonId, postId);
+        const current = await readTeamStreamPost(db, teamId, seasonId, postId, session);
         const presentation = teamStreamReviewPresentation(current?.playReview, catalog, playId);
         await assertTeamStreamScope(db, teamId, scope, true);
         return presentation ? authJson({ ok: true, ...presentation }) : streamPostUnavailable();
@@ -265,7 +265,7 @@ export async function onRequestGet(context) {
       return streamPostUnavailable();
     }
     const [result, pin] = await Promise.all([
-      listTeamStreamPosts(db, teamId, seasonId, parseCursor(params.get("before"))),
+      listTeamStreamPosts(db, teamId, seasonId, parseCursor(params.get("before")), session),
       readTeamStreamPin(db, teamId, seasonId),
     ]);
     const pinnedIndex = pin.pinnedPost ? result.posts.findIndex((post) => post.id === pin.pinnedPost.id) : -1;
@@ -291,9 +291,14 @@ async function mutateFeedback(context, session, body) {
     const { pinRevision } = await readTeamStreamPin(db, teamId, scope.seasonId);
     return authJson({ ok: true, seasonId: scope.seasonId, pinRevision, ...visibility });
   }
-  const post = await readTeamStreamPost(db, teamId, scope.seasonId, id);
+  const post = await readTeamStreamPost(db, teamId, scope.seasonId, id, session);
   if (!post) return streamPostUnavailable();
-  if (body.action === "pin") return authJson({ ok: true, ...await setTeamStreamPin(db, session, scope, id, body) });
+  if (body.action === "pin") {
+    if (post.audience_json && canPublishTeamStream(session)) {
+      throw new TeamStreamError("Only whole-team posts can be pinned to the Board.", 422, "stream_invalid_audience");
+    }
+    return authJson({ ok: true, ...await setTeamStreamPin(db, session, scope, id, body) });
+  }
   let result = {};
   switch (body.action) {
     case "react":

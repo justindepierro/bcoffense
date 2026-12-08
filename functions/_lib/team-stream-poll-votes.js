@@ -1,4 +1,5 @@
 import { TeamStreamError } from "./team-stream-errors.js";
+import { teamStreamPlayerAudienceSql } from "./team-stream-audience.js";
 import { pollRequest } from "./team-stream-poll.js";
 import { TEAM_STREAM_POST_ID, assertTeamStreamScope, isTeamStreamReference } from "./team-stream.js";
 
@@ -47,8 +48,9 @@ function pollRows(db, session, postIds, operationId = null) {
     LEFT JOIN team_stream_poll_vote_receipts receipt ON receipt.team_id = p.team_id AND receipt.post_id = p.id
       AND receipt.player_id = u.id AND receipt.operation_id = ?3
     WHERE p.team_id = ?1 AND ${ACTIVE_SEASON} AND p.poll_json IS NOT NULL AND p.withdrawn_at IS NULL
-      AND p.id IN (SELECT value FROM json_each(?4))`)
-    .bind(session.teamId, voter, operationId, JSON.stringify(postIds));
+      AND p.id IN (SELECT value FROM json_each(?4))
+      AND (?5 = 1 OR ${teamStreamPlayerAudienceSql("p.audience_json", "?2")})`)
+    .bind(session.teamId, voter, operationId, JSON.stringify(postIds), Number(session.role !== "player"));
 }
 
 function projectPoll(row) {
@@ -87,6 +89,7 @@ export async function saveTeamStreamPollVote(db, session, input) {
     FROM team_stream_posts p JOIN users u ON u.id = ?3 AND ${ACTIVE_PLAYER}
     WHERE p.team_id = ?1 AND p.id = ?2 AND ${ACTIVE_SEASON} AND p.season_id IS ?6 AND p.withdrawn_at IS NULL
       AND p.poll_json IS NOT NULL AND NOT (${POLL_CLOSED}) AND ?4 < json_array_length(p.poll_json, '$.options')
+      AND ${teamStreamPlayerAudienceSql("p.audience_json", "u.id")}
       AND COALESCE((SELECT revision FROM team_stream_poll_votes WHERE team_id = ?1 AND post_id = ?2 AND player_id = ?3), 0) = ?7
       AND NOT EXISTS (SELECT 1 FROM team_stream_poll_vote_receipts
         WHERE team_id = ?1 AND post_id = ?2 AND player_id = ?3 AND operation_id = ?5)

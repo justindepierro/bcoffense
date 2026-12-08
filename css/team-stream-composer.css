@@ -279,7 +279,8 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
 }
 
 /* Native WebKit selects can draw shorter than their min-height. */
-.team-stream-composer-schedule select {
+.team-stream-composer-schedule select,
+.team-stream-composer-audience select {
   height: max(44px, 2.75em);
 }
 
@@ -422,6 +423,68 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
 
 .team-stream-acknowledgment-option input {
   flex: none;
+}
+
+.team-stream-composer-audience {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  padding-block-start: var(--space-sm);
+  border-block-start: 1px solid var(--color-border-light);
+}
+
+.team-stream-composer-audience > label {
+  font-weight: 650;
+}
+
+.team-stream-composer-audience select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  font-size: max(16px, var(--font-size-base));
+}
+
+.team-stream-composer-audience > :is(fieldset, p) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.team-stream-audience-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 44px;
+  padding: var(--space-xs) 0;
+  cursor: pointer;
+}
+
+.team-stream-audience-choice + .team-stream-audience-choice {
+  border-block-start: 1px solid var(--color-border-light);
+}
+
+.team-stream-audience-choice input {
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+  margin: 0;
+  accent-color: var(--color-primary);
+}
+
+.team-stream-audience-choice span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.team-stream-audience-choice small {
+  margin-inline-start: var(--space-xs);
+  color: var(--color-text-muted);
+}
+
+.team-stream-audience-choice [data-stream-audience-members] {
+  display: block;
+  margin-inline-start: 0;
 }
 
 .team-stream-composer-play-options,

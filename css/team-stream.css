@@ -436,6 +436,12 @@
   font-size: var(--font-size-sm);
 }
 
+.team-stream-audience-label {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+}
+
 .team-stream-post-labels {
   display: grid;
   justify-items: end;

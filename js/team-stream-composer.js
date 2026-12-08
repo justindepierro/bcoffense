@@ -10,6 +10,7 @@ const _streamComposer = {
 const TEAM_STREAM_BODY_LIMIT = 2000;
 const TEAM_STREAM_PLAY_LIMIT = 8;
 const TEAM_STREAM_MENTION_LIMIT = 12;
+const TEAM_STREAM_AUDIENCE_GROUP_LIMIT = 12;
 const TEAM_STREAM_SHARE_SOURCE_LIMIT = 256;
 const TEAM_STREAM_EVENT_FIELDS = ["kind", "title", "date", "startTime", "endDate", "endTime", "timeZone", "location", "practiceId"];
 const TEAM_STREAM_EVENT_ZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Phoenix",
@@ -107,6 +108,7 @@ function _streamComposerElements() {
     notifyTeamLabel: document.getElementById("teamStreamComposerNotifyTeamLabel"),
     requireAcknowledgment: document.getElementById("teamStreamComposerRequireAcknowledgment"),
     status: document.getElementById("teamStreamComposerStatus"),
+    audience: document.getElementById("teamStreamComposerAudience"),
     receipt: document.getElementById("teamStreamComposerReceipt"),
     publish: document.getElementById("teamStreamComposerPublish"),
   };
@@ -150,6 +152,17 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
     eventLaunch: options.eventDate,
     eventCopy: options.eventCopy,
   };
+  const audience = els.audience;
+  view.audienceForm = {
+    kind: audience.querySelector("select"),
+    label: audience.querySelector("label"),
+    locked: audience.querySelector("[data-stream-audience-locked]"),
+    fields: audience.querySelector("[data-stream-audience-groups]"),
+    choices: audience.querySelector("[data-stream-audience-choices]"),
+    refresh: audience.querySelector("[data-stream-audience-refresh]"),
+    confirm: audience.querySelector("[data-stream-audience-confirm]"),
+    status: audience.querySelector("[role=status]"),
+  };
   if (!view.edit || view.edit.eventOnly) {
     const fields = els.event.querySelector("fieldset");
     view.eventForm = {
@@ -185,6 +198,7 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
         fields: scheduleFields, inputs: scheduleFields.elements,
         toggle: els.scheduleToggle,
         alerts: scheduleFields.querySelector("[data-stream-schedule-alerts]"),
+        audience: scheduleFields.querySelector("[data-stream-schedule-audience]"),
         when: scheduleFields.querySelector("[data-stream-schedule-when]"),
         status: document.getElementById("teamStreamComposerScheduleStatus"),
       };
@@ -198,7 +212,6 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
   els.overlay.toggleAttribute("data-editing-event", view.edit?.eventOnly === true);
   els.title.textContent = view.edit?.eventOnly ? "Edit event" : view.edit ? "Edit post" : "New team post";
   view.launchCard = view.edit?.eventOnly && trigger instanceof Element ? trigger.closest("[data-team-stream-post]") : null;
-  els.notifyTeamLabel.textContent = view.edit ? "Notify team of correction" : "Notify team";
   els.text.value = "";
   els.search.value = "";
   els.emoji.innerHTML = _teamStreamEmojiHtml(els.text.id);
@@ -288,6 +301,7 @@ function _streamComposerWire(view) {
   if (view.reviewForm) _streamComposerWirePlayReview(view, options);
   if (view.pollForm) _streamComposerWirePoll(view, options);
   if (view.scheduleForm) _streamComposerWireSchedule(view, options);
+  if (!view.edit) _streamComposerWireAudience(view, options);
   if (view.edit?.eventOnly) {
     view.els.eventCancel.addEventListener("click", () => void _streamComposerConfirmEventCancel(view), options);
   }
@@ -340,6 +354,98 @@ function _streamComposerWire(view) {
 function _streamComposerCanEdit(view) {
   return view && _streamComposerIsOpen(view) && view.key && !view.share && !view.record.pending && !view.waiting &&
     !view.requests.edit && !view.edit?.conflict && !view.edit?.seasonChanged && !view.edit?.canceled && !view.confirmingCancel && !view.copySeasonChanged;
+}
+
+function _streamComposerWireAudience(view, options) {
+  const { kind, choices, confirm, refresh } = view.audienceForm;
+  kind.addEventListener("change", () => {
+    if (!_streamComposerCanEdit(view)) return;
+    const audience = kind.value === "team" ? undefined : { kind: kind.value };
+    if (kind.value === "groups") audience.groupIds = [];
+    const draft = view.record.draft;
+    _streamComposerSave(view, { ...draft, audience, reviewAudience: false,
+      notifyTeam: kind.value !== "staff" && draft.notifyTeam === true });
+  }, options);
+  choices.addEventListener("change", (event) => {
+    const item = event.target.closest("[data-stream-audience-choice]");
+    if (!item || !_streamComposerCanEdit(view) || !view.audienceDirectory) return;
+    const { draft } = view.record;
+    const { audience } = draft;
+    if (audience?.kind !== "groups") return;
+    const selected = new Set(audience.groupIds);
+    if (item.checked && selected.size < TEAM_STREAM_AUDIENCE_GROUP_LIMIT) selected.add(item.value);
+    else selected.delete(item.value);
+    const reviewAudience = _streamComposerAudienceNeedsReview(view);
+    _streamComposerSave(view, { ...draft, reviewAudience,
+      audience: { kind: "groups", groupIds: [...selected].sort(), revision: reviewAudience ? audience.revision : view.audienceDirectory.revision } });
+  }, options);
+  confirm.addEventListener("click", () => {
+    if (!_streamComposerCanEdit(view) || !_streamComposerAudienceNeedsReview(view)) return;
+    const { draft } = view.record;
+    const { groups, revision } = view.audienceDirectory;
+    const groupIds = draft.audience.groupIds.filter((id) => groups.has(id));
+    if (_streamComposerSave(view, { ...draft, reviewAudience: false, audience: { kind: "groups", groupIds, revision } })) {
+      view.audienceForm.kind.focus({ preventScroll: true });
+    }
+  }, options);
+  refresh.addEventListener("click", () => void _streamComposerLoadAudience(view), options);
+}
+
+async function _streamComposerLoadAudience(view) {
+  if (!_streamComposerCanEdit(view) || view.requests.audience || view.record.draft.audience?.kind !== "groups") return;
+  const seasonId = view.seasonId;
+  const controller = new AbortController();
+  view.requests.audience = controller;
+  view.audienceError = "";
+  _streamComposerRenderAudience(view);
+  try {
+    const data = await _teamStreamReadTags(seasonId, { kind: "group" }, controller);
+    if (!_streamComposerIsOpen(view) || view.requests.audience !== controller || view.seasonId !== seasonId) return;
+    const groups = new Map(data.tags.filter((group) => group.kind === "group" && group.memberCount > 0)
+      .map((group) => [group.id, group]));
+    view.audienceDirectory = { groups, revision: data.revision };
+  } catch (error) {
+    if (view.requests.audience === controller) view.audienceError = error.name === "AbortError"
+      ? "Loading groups took too long. Try again." : error.message || "Couldn’t load roster groups.";
+  } finally {
+    if (view.requests.audience === controller) {
+      delete view.requests.audience;
+      if (_streamComposerIsOpen(view)) _streamComposerRenderControls(view);
+    }
+  }
+}
+
+function _streamComposerAudienceNeedsReview(view) {
+  const { audience, reviewAudience } = view.record.draft;
+  const directory = view.audienceDirectory;
+  return Boolean(directory && audience?.kind === "groups" && audience.groupIds?.length &&
+    (reviewAudience || audience.revision !== directory.revision || audience.groupIds.some((id) => !directory.groups.has(id))));
+}
+
+function _streamComposerAudienceConflict(view) {
+  const { draft } = view.record;
+  const audience = view.edit ? view.edit.audience : draft.audience;
+  return audience?.kind === "staff" && (draft.requiresAcknowledgment || draft.playReview || draft.poll);
+}
+
+function _streamComposerReadAudience(view) {
+  if (_streamComposerAudienceConflict(view)) return null;
+  const { audience } = view.record.draft;
+  if (view.edit || !audience) return {};
+  if (audience.kind === "staff") return { audience: { kind: "staff" } };
+  if (audience.kind !== "groups" || !audience.groupIds?.length || !view.audienceDirectory || view.requests.audience ||
+      audience.groupIds.length > TEAM_STREAM_AUDIENCE_GROUP_LIMIT || view.audienceError || _streamComposerAudienceNeedsReview(view)) return null;
+  return { audience: { kind: "groups", groupIds: audience.groupIds, revision: view.audienceDirectory.revision } };
+}
+
+function _streamComposerAudienceDisplay(view) {
+  if (view.edit) return view.edit.audience;
+  if (view.record.pending) return view.record.pending.audience;
+  const { audience } = view.record.draft;
+  if (audience?.kind !== "groups") return audience;
+  const directory = view.audienceDirectory;
+  return { kind: "groups", groups: (audience.groupIds || []).map((id) => directory?.groups.get(id)).filter(Boolean)
+    .map(({ id, label }) => ({ id, label })) };
 }
 
 function _streamComposerWireSchedule(view, options) {
@@ -861,6 +967,10 @@ function _streamComposerAcceptRelease(view, data, sequence) {
   const switchedSeason = view.key && firstCatalog;
   if (firstCatalog) {
     view.tutorialPicker.close();
+    view.requests.audience?.abort();
+    delete view.requests.audience;
+    view.audienceDirectory = null;
+    view.audienceError = "";
     view.key = key;
     view.seasonId = data.seasonId;
     view.record = _streamComposerRead(key);
@@ -934,6 +1044,7 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
     edit.hasPlayReview = Boolean(post.playReview);
     edit.hasPoll = Boolean(post.poll);
     edit.hasBodyFormat = Boolean(post.bodyFormat?.length);
+    edit.audience = post.audience;
     edit.canceled = edit.eventOnly && post.event.status === "canceled";
     const draft = edit.eventOnly ? { ..._streamComposerBlank().draft, event: {
       ...post.event, dateOnly: !post.event.startTime,
@@ -1260,6 +1371,7 @@ function _streamComposerRenderControls(view) {
   const review = _streamComposerReadPlayReview(draft);
   const poll = _streamComposerReadPoll(draft.poll);
   const schedule = _streamComposerReadSchedule(draft.schedule, poll.payload);
+  const audience = _streamComposerAudienceDisplay(view);
   const hasContent = draft.body.trim() || draft.plays.length || draft.tutorials?.length || edit?.hasEvent || edit?.hasPoll ||
     validEvent || review.payload || poll.payload;
   const editedContent = edit?.eventOnly ? JSON.stringify(validEvent) : edit ? _streamComposerEditContent(draft) : "";
@@ -1271,18 +1383,27 @@ function _streamComposerRenderControls(view) {
   search.disabled = !view.key || text.readOnly || Boolean(edit?.eventOnly);
   view.els.tutorials.hidden = Boolean(view.share);
   view.tutorialPicker.update(draft.tutorials, search.disabled);
-  notifyTeam.disabled = search.disabled;
-  notifyTeam.checked = draft.notifyTeam === true;
+  const staffOnly = audience?.kind === "staff";
+  notifyTeam.closest("label").hidden = staffOnly;
+  notifyTeam.disabled = search.disabled || staffOnly;
+  notifyTeam.checked = !staffOnly && draft.notifyTeam === true;
+  const notifyLabel = audience?.kind === "groups" ? "Notify audience" : "Notify team";
+  view.els.notifyTeamLabel.textContent = edit ? `${notifyLabel} of correction` : notifyLabel;
   requireAcknowledgment.disabled = search.disabled;
   requireAcknowledgment.checked = draft.requiresAcknowledgment === true;
   publish.hidden = Boolean(edit?.eventOnly && edit.canceled && !pending);
   publish.disabled = !view.key || Boolean(view.share) || view.waiting || Boolean(blockedEdit) || view.copySeasonChanged || (!pending &&
     (!hasContent || Boolean(draft.event && !validEvent) || _streamComposerTagsNeedReview(draft) ||
       Boolean(review.error) || Boolean(poll.error) || Boolean(scheduling && (!schedule.payload || view.canSchedule === false)) ||
-      Boolean(edit && edit.baseline === editedContent)));
+      !_streamComposerReadAudience(view) || Boolean(edit && edit.baseline === editedContent)));
   eventCancel.hidden = !edit?.eventOnly || !edit.hasEvent || edit.canceled;
   eventCancel.disabled = !eventCancel.hidden && !_streamComposerCanEdit(view);
-  eventAlert.hidden = eventCancel.hidden;
+  eventAlert.hidden = eventCancel.hidden || staffOnly;
+  if (!eventAlert.hidden) {
+    eventAlert.textContent = audience?.kind === "groups"
+      ? "Saving event changes or canceling the event notifies active players in this audience."
+      : "Saving event changes or canceling the event notifies active players.";
+  }
   editRecovery.hidden = !edit || edit.seasonChanged || edit.canceled || Boolean(pending) || !(edit.conflict || edit.loadFailed);
   editRecovery.disabled = editLoading;
   if (!editRecovery.hidden) editRecovery.textContent = edit.conflict ? "Load latest version" : edit.eventOnly ? "Retry loading event" : "Retry loading post";
@@ -1296,11 +1417,70 @@ function _streamComposerRenderControls(view) {
   _streamComposerRenderEvent(view);
   _streamComposerRenderPlayReview(view);
   _streamComposerRenderPoll(view, poll);
-  _streamComposerRenderSchedule(view, schedule);
+  _streamComposerRenderSchedule(view, schedule, audience);
+  _streamComposerRenderAudience(view);
   _teamPostFormatRender(view);
 }
 
-function _streamComposerRenderSchedule(view, validation) {
+function _streamComposerRenderAudience(view) {
+  const { kind, label, locked, fields, choices, confirm, refresh, status } = view.audienceForm;
+  view.els.audience.hidden = !view.key || Boolean(view.share);
+  if (view.els.audience.hidden) return;
+  const readOnly = Boolean(view.edit || view.record.pending);
+  const { audience } = view.record.draft;
+  kind.hidden = label.hidden = readOnly;
+  locked.hidden = !readOnly;
+  if (readOnly) locked.textContent = `Audience · ${teamStreamAudienceLabel(_streamComposerAudienceDisplay(view))}`;
+  else {
+    kind.value = audience?.kind || "team";
+    kind.disabled = !_streamComposerCanEdit(view);
+  }
+  fields.hidden = readOnly || audience?.kind !== "groups";
+  fields.disabled = kind.disabled;
+  let message = "";
+  if (!fields.hidden) {
+    const directory = view.audienceDirectory;
+    const selected = new Set(audience.groupIds);
+    if (view.audienceRendered !== directory) {
+      choices.innerHTML = directory ? [...directory.groups.values()].map((group, index) => {
+        const membersId = `teamStreamAudienceMembers-${index}`;
+        const count = group.memberCount;
+        return `<label class="team-stream-audience-choice">
+          <input type="checkbox" value="${escapeAttr(group.id)}" aria-label="${escapeAttr(group.label)}"
+            data-stream-audience-choice data-auth-allow-input="true">
+          <span><strong>${escapeHtml(group.label)}</strong>
+            <small>${count} ${count === 1 ? "player" : "players"}</small>
+            <small id="${membersId}" data-stream-audience-members hidden>${escapeHtml(group.memberLabels.join(", "))}</small>
+          </span>
+        </label>`;
+      }).join("") : "";
+      view.audienceRendered = directory;
+    }
+    choices.querySelectorAll("[data-stream-audience-choice]").forEach((input) => {
+      const members = input.parentElement.querySelector("[data-stream-audience-members]");
+      input.checked = selected.has(input.value);
+      input.disabled = !input.checked && selected.size >= TEAM_STREAM_AUDIENCE_GROUP_LIMIT;
+      members.hidden = !input.checked;
+      if (input.checked) input.setAttribute("aria-describedby", members.id);
+      else input.removeAttribute("aria-describedby");
+    });
+    const review = _streamComposerAudienceNeedsReview(view);
+    const hasMissing = directory && [...selected].some((id) => !directory.groups.has(id));
+    confirm.hidden = !review || Boolean(view.audienceError);
+    refresh.hidden = !view.audienceError;
+    message = view.audienceError || (!directory ? "Loading roster groups…"
+      : !directory.groups.size ? "No roster groups have linked player accounts."
+        : hasMissing ? "Some groups are unavailable. Confirm the available groups you want to keep."
+          : review ? "The roster changed. Review the members and confirm the updated audience."
+            : "Selected players and staff can see this post.");
+    if (!directory && !view.audienceError && !view.requests.audience) void _streamComposerLoadAudience(view);
+  } else if (!view.record.pending && _streamComposerAudienceConflict(view)) {
+    message = "Remove the player poll, play review, or read confirmation, or choose an audience with players.";
+  }
+  if (status.textContent !== message) status.textContent = message;
+}
+
+function _streamComposerRenderSchedule(view, validation, audience) {
   const section = view.els.schedule;
   const form = view.scheduleForm;
   const { schedule, notifyTeam, tags } = view.record.draft;
@@ -1326,7 +1506,11 @@ function _streamComposerRenderSchedule(view, validation) {
   }
   const today = teamStreamScheduleWallTime(Math.floor(Date.now() / 1000), schedule.timeZone)?.date;
   inputs.date.min = today || "";
-  const alertPreview = notifyTeam ? "All active players" : tags?.length ? "Tagged players" : "No alert";
+  const audienceLabel = audience ? teamStreamAudienceLabel(audience) : "Entire team";
+  if (form.audience.textContent !== audienceLabel) form.audience.textContent = audienceLabel;
+  const alertPreview = audience?.kind === "staff" ? "No alert" : audience?.kind === "groups"
+    ? notifyTeam ? "Players in this audience" : tags?.length ? "Tagged players in this audience" : "No alert"
+    : notifyTeam ? "All active players" : tags?.length ? "Tagged players" : "No alert";
   if (alerts.textContent !== alertPreview) alerts.textContent = alertPreview;
   const dateLabel = validation.payload && teamStreamScheduleDateLabel(validation.payload.publishAt, schedule.timeZone);
   when.hidden = !dateLabel;
@@ -1685,6 +1869,7 @@ function _streamComposerPendingInFeed(owner, intent, status) {
     id: intent.id, seasonId: intent.payload.seasonId, authorName: owner.authorName,
     body: intent.payload.body, bodyFormat: intent.payload.bodyFormat, plays: intent.plays, mentions: intent.mentions, tags: intent.payload.tags,
     event: intent.payload.event, tutorials: intent.tutorials,
+    audience: intent.audience,
     createdAt: intent.createdAt, pending: true, status,
   }) !== false;
 }
@@ -1733,10 +1918,11 @@ function publishTeamStreamPost() {
   const { payload: poll, error: pollError } = _streamComposerReadPoll(draft.poll);
   const scheduling = Boolean(view.scheduleForm && draft.schedule);
   const { payload: schedule } = _streamComposerReadSchedule(draft.schedule, poll);
+  const audience = _streamComposerReadAudience(view);
   if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !event && !playReview && !poll) || (draft.event && !event) ||
       draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
-      reviewError || pollError || (scheduling && (!schedule || view.canSchedule === false)) || _streamComposerTagsNeedReview(draft)) {
-    if (pollError || scheduling) _streamComposerRenderControls(view);
+      reviewError || pollError || !audience || (scheduling && (!schedule || view.canSchedule === false)) || _streamComposerTagsNeedReview(draft)) {
+    if (pollError || scheduling || !audience) _streamComposerRenderControls(view);
     return false;
   }
   const id = crypto.randomUUID();
@@ -1745,7 +1931,8 @@ function publishTeamStreamPost() {
     seasonId: view.seasonId, releaseRevision: view.revision, body: poll && !draft.body.trim() ? "" : draft.body,
     playIds: draft.plays.map((play) => play.id),
     mentions: draft.mentions.map(({ kind, id, start, end }) => ({ kind, id, start, end })),
-    notifyTeam: draft.notifyTeam === true, ..._teamStreamTagPayload(draft.tags || []),
+    notifyTeam: draft.audience?.kind !== "staff" && draft.notifyTeam === true, ..._teamStreamTagPayload(draft.tags || []),
+    ...audience,
     ...(draft.requiresAcknowledgment === true ? { requiresAcknowledgment: true } : {}),
     ...(draft.body.trim() && draft.bodyFormat?.length ? { bodyFormat: draft.bodyFormat } : {}),
     ...(event ? { event } : {}),
@@ -1754,7 +1941,8 @@ function publishTeamStreamPost() {
     ...(draft.tutorials?.length ? { tutorials: _teamStreamTutorialRefs(draft.tutorials) } : {}),
     ...(scheduling ? { action: "schedule", ...schedule } : {}),
   };
-  const intent = { id, payload, plays: draft.plays, mentions: draft.mentions, tutorials: draft.tutorials, createdAt: Math.floor(Date.now() / 1000) };
+  const intent = { id, payload, plays: draft.plays, mentions: draft.mentions, tutorials: draft.tutorials,
+    audience: _streamComposerAudienceDisplay(view), createdAt: Math.floor(Date.now() / 1000) };
   const next = { ...view.record, draft, pending: intent };
   if (!_streamComposerWrite(view.key, next)) {
     _streamComposer.memory.set(view.key, view.record);
@@ -1781,7 +1969,11 @@ async function _streamComposerRequest(url, options) {
 async function _streamComposerConfirmEventCancel(view) {
   if (!view.edit?.eventOnly || !_streamComposerCanEdit(view)) return false;
   view.confirmingCancel = true;
-  const confirmation = showConfirm("Cancellation is permanent. Active players will be notified.", {
+  const audience = view.edit.audience;
+  const message = audience?.kind === "staff" ? "Cancellation is permanent."
+    : audience?.kind === "groups" ? "Cancellation is permanent. Active players in this audience will be notified."
+      : "Cancellation is permanent. Active players will be notified.";
+  const confirmation = showConfirm(message, {
     title: "Cancel event?", icon: "📅", confirmText: "Cancel event", cancelText: "Keep event", danger: true,
   });
   _streamComposerRenderControls(view);
@@ -1824,13 +2016,14 @@ function _streamComposerSaveEdit(view, requestedAction = "") {
     const { payload: playReview, error: reviewError } = _streamComposerReadPlayReview(draft);
     if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !view.edit.hasEvent && !view.edit.hasPoll && !playReview) ||
         draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
-        reviewError || view.edit.baseline === _streamComposerEditContent(draft) || _streamComposerTagsNeedReview(draft)) return false;
+        reviewError || view.edit.baseline === _streamComposerEditContent(draft) || _streamComposerTagsNeedReview(draft) ||
+        _streamComposerAudienceConflict(view)) return false;
     const tags = _teamStreamTagPayload(draft.tags || []);
     if (tags.tags) tags.tagsRevision = draft.tags.find((tag) => !tag.retained)?.revision;
     payload = {
       ...scope, action: "edit", releaseRevision: view.revision, body: draft.body, playIds: draft.plays.map((play) => play.id),
       mentions: draft.mentions.map(({ kind, id, start, end }) => ({ kind, id, start, end })),
-      notifyTeam: draft.notifyTeam === true, ...tags,
+      notifyTeam: view.edit.audience?.kind !== "staff" && draft.notifyTeam === true, ...tags,
       requiresAcknowledgment: draft.requiresAcknowledgment === true,
       ...(draft.bodyFormat?.length || view.edit.hasBodyFormat ? { bodyFormat: draft.body.trim() ? draft.bodyFormat || [] : [] } : {}),
       ...(playReview || view.edit.hasPlayReview ? { playReview } : {}),
@@ -1925,7 +2118,10 @@ async function _streamComposerLookup(intent) {
     });
     if (response.status === 404) return { missing: true };
     if (response.ok && data?.ok && data.seasonId === intent.payload.seasonId && data.post?.id === intent.id) {
-      if (data.post.body === intent.payload.body &&
+      const audience = data.post.audience?.kind || "team";
+      const groups = (data.post.audience?.groups || []).map(({ id }) => id).sort();
+      if (audience === (intent.payload.audience?.kind || "team") &&
+          JSON.stringify(groups) === JSON.stringify(intent.payload.audience?.groupIds || []) && data.post.body === intent.payload.body &&
           JSON.stringify(data.post.bodyFormat || []) === JSON.stringify(intent.payload.bodyFormat || [])) return { post: data.post };
       return { conflict: true };
     }
@@ -1933,7 +2129,8 @@ async function _streamComposerLookup(intent) {
   return {};
 }
 
-function _streamComposerSettle(view, intent, { post, scheduled, error = "", rejected = false, queued = false, reviewTags = false } = {}) {
+function _streamComposerSettle(view, intent,
+  { post, scheduled, error = "", rejected = false, queued = false, reviewTags = false, reviewAudience = false } = {}) {
   const seasonId = intent.payload.seasonId;
   const scope = view.eventCopy ? _streamComposerCopyKey(view.owner, seasonId) : _streamComposerKey(view.owner, seasonId);
   const active = _streamComposer.view;
@@ -1943,13 +2140,18 @@ function _streamComposerSettle(view, intent, { post, scheduled, error = "", reje
   if (post || scheduled || rejected) {
     const record = post || scheduled ? _streamComposerBlank() : {
       ...saved,
-      draft: { ...saved.draft, reviewTags: saved.draft.reviewTags || reviewTags }, pending: null,
+      draft: { ...saved.draft, reviewTags: saved.draft.reviewTags || reviewTags,
+        reviewAudience: saved.draft.reviewAudience || reviewAudience }, pending: null,
     };
     _streamComposerWrite(scope, record);
     if (editor) {
       editor.record = record;
       editor.els.text.value = record.draft.body;
       editor.receipt = post || null;
+      if (reviewAudience) {
+        editor.audienceDirectory = null;
+        editor.audienceError = "";
+      }
     }
   }
   if (!_streamComposerSameOwner(view.owner, view.generation)) return;
@@ -2040,6 +2242,8 @@ async function _streamComposerSend(view, intent, { retry = false } = {}) {
     const { response, data } = await _streamComposerRequest("/api/team-stream", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(intent.payload),
     });
+    const reviewAudience = intent.payload.audience?.kind === "groups" &&
+      ["stream_audience_changed", "stream_invalid_audience"].includes(data?.code);
     if (scheduling) {
       if (response.ok && data?.ok && data.seasonId === intent.payload.seasonId && data.item?.id === intent.id) {
         _streamComposerSettle(view, intent, { scheduled: data.item });
@@ -2048,7 +2252,7 @@ async function _streamComposerSend(view, intent, { retry = false } = {}) {
       const rejected = data?.ok === false && response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status);
       const reviewTags = rejected && ["stream_tags_changed", "stream_invalid_tag"].includes(data?.code);
       if (reviewTags && canContinue()) _teamStreamInvalidateTagDirectory(_teamStreamState());
-      _streamComposerSettle(view, intent, { rejected, reviewTags, error: data?.error || unconfirmed });
+      _streamComposerSettle(view, intent, { rejected, reviewTags, reviewAudience, error: data?.error || unconfirmed });
       if (data?.code === "stream_release_changed" && _streamComposerIsOpen(view)) void _streamComposerLoadCatalog(view);
       return false;
     }
@@ -2066,10 +2270,11 @@ async function _streamComposerSend(view, intent, { retry = false } = {}) {
         return true;
       }
       const reviewTags = ["stream_tags_changed", "stream_invalid_tag"].includes(data?.code);
-      if ((existing.missing && (response.status === 422 || data?.code === "stream_release_changed" || reviewTags || invalidEvent || tutorialDenied)) ||
+      if ((existing.missing && (response.status === 422 || data?.code === "stream_release_changed" || reviewTags || reviewAudience || invalidEvent || tutorialDenied)) ||
           (existing.conflict && data?.code === "stream_id_conflict")) {
         if (reviewTags) _teamStreamInvalidateTagDirectory(_teamStreamState());
-        _streamComposerSettle(view, intent, { rejected: true, reviewTags, error: data?.error || "Review your saved draft before trying again." });
+        _streamComposerSettle(view, intent, { rejected: true, reviewTags, reviewAudience,
+          error: data?.error || "Review your saved draft before trying again." });
         if (data?.code === "stream_release_changed" && _streamComposerIsOpen(view)) void _streamComposerLoadCatalog(view);
         return false;
       }

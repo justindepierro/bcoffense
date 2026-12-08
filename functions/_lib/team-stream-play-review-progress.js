@@ -2,6 +2,7 @@ import {
   TEAM_STREAM_POST_ID, TEAM_STREAM_PUBLISHER_FENCE, TeamStreamError, assertTeamStreamScope, isTeamStreamReference,
   readReleasedTeamStreamCatalog, readTeamStreamPost, readTeamStreamScope, teamStreamPublisherFenceBinds,
 } from "./team-stream.js";
+import { teamStreamPlayerAudienceSql } from "./team-stream-audience.js";
 import { releasedPlayReviewItems } from "./team-stream-play-review.js";
 
 const ACTIVE_SEASON = "p.season_id IS (SELECT season_id FROM team_seasons WHERE team_id = p.team_id AND archived_at IS NULL)";
@@ -55,7 +56,7 @@ export async function readStaffPlayReviewProgress(env, session, postId) {
   const { DB: db } = env;
   const { teamId } = session;
   const scope = await readTeamStreamScope(db, teamId);
-  const post = await readTeamStreamPost(db, teamId, scope.seasonId, postId);
+  const post = await readTeamStreamPost(db, teamId, scope.seasonId, postId, session);
   if (!post?.playReview) throw reviewUnavailable();
   const { version } = post.playReview;
   const catalog = await readReleasedTeamStreamCatalog(env, teamId, scope);
@@ -66,6 +67,7 @@ export async function readStaffPlayReviewProgress(env, session, postId) {
       COUNT(c.play_id) AS completedCount
     FROM team_stream_posts p LEFT JOIN users player
       ON player.team_id = p.team_id AND player.role = 'player' AND player.status = 'active'
+      AND ${teamStreamPlayerAudienceSql("p.audience_json", "player.id")}
     LEFT JOIN team_stream_play_review_completions c
       ON c.team_id = p.team_id AND c.post_id = p.id AND c.review_version = ${REVIEW_VERSION} AND c.player_id = player.id
       AND c.play_id IN (SELECT value FROM json_each(?))
@@ -92,7 +94,7 @@ export async function savePlayerPlayReviewCompletion(env, session, input) {
   if (scope.seasonId !== seasonId) {
     throw new TeamStreamError("The active season changed. Reopen Bulletin Board and try again.", 409, "stream_season_changed");
   }
-  const post = await readTeamStreamPost(db, teamId, seasonId, postId);
+  const post = await readTeamStreamPost(db, teamId, seasonId, postId, session);
   if (!post) throw reviewUnavailable();
   if (post.playReview?.version !== version) throw reviewChanged();
   if (!post.playReview.playIds.includes(playId)) {
@@ -109,6 +111,7 @@ export async function savePlayerPlayReviewCompletion(env, session, input) {
     FROM team_stream_posts p JOIN users u ON u.id = ? AND u.team_id = p.team_id AND u.role = 'player' AND u.status = 'active'
     WHERE p.team_id = ? AND p.id = ? AND p.season_id IS ? AND p.withdrawn_at IS NULL
       AND ${ACTIVE_SEASON} AND ${REVIEW_VERSION} = ? AND ${CURRENT_RELEASE}
+      AND ${teamStreamPlayerAudienceSql("p.audience_json", "u.id")}
       AND EXISTS (SELECT 1 FROM json_each(p.play_review_json, '$.playIds') WHERE value = ?)
     ON CONFLICT (team_id, post_id, review_version, player_id, play_id) DO UPDATE
       SET completed_at = team_stream_play_review_completions.completed_at

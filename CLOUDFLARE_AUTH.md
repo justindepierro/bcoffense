@@ -414,6 +414,14 @@ notification repair on a separate trigger. Check both schedules in the
 Worker's Triggers tab and confirm successful minute invocations. New triggers
 can take up to 15 minutes to start running.
 
+### Bulletin Board post audiences
+
+Apply `0069_team_stream_audiences.sql`, then deploy the notification Worker
+before deploying Pages. Both services use the same audience check for alerts.
+Existing posts and scheduled drafts keep their whole-team audience. After
+restricted posts have been published, any rollback must keep the audience
+checks in both services.
+
 ## Daily media workflow after the containment release
 
 ### Diagrams

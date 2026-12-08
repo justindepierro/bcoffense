@@ -939,6 +939,126 @@ test("schedules posts privately, updates the time, and cancels without publishin
   }
 });
 
+test("keeps the selected Bulletin Board audience through draft recovery and edits", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(70_000);
+  const scope = { ok: true, seasonId: SEASON, canPublish: true, canSchedule: true, releaseRevision: "a".repeat(64), timeZone: "America/New_York" };
+  const receivers = { id: "receivers", label: "Receivers" };
+  const line = { id: "line", label: "Offensive line" };
+  const writes = [];
+  let revision = "b".repeat(64);
+  let members = ["Riley Smith"];
+  let post = null;
+  await page.route("**/auth/me", (route) => route.fulfill({ json: {
+    authenticated: true, user: { username: "coach", role: "coach", label: "Fixture coach", teamId: "team-e2e", d1UserId: SESSION_USER.coach },
+  } }));
+  await page.route(/\/api\/team-stream(?:\?|$)/, async (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    if (request.method() === "POST") {
+      const body = request.postDataJSON();
+      writes.push(body);
+      if (body.action === "edit") {
+        expect(body.audience).toBeUndefined();
+        post = { ...post, body: body.body, revision: post.revision + 1, editedAt: post.createdAt + 1 };
+        return route.fulfill({ json: { ...scope, post, appliedRevision: post.revision } });
+      }
+      if (body.audience.revision !== revision) {
+        return route.fulfill({ status: 409, json: { ok: false, code: "stream_audience_changed",
+          error: "The roster changed. Review who can see this post before sending." } });
+      }
+      post = { id: body.id, body: body.body, canEdit: true, revision: 0, authorName: "Fixture coach", createdAt: 1796563200,
+        audience: { kind: "groups", groups: [receivers] }, plays: [], mentions: [] };
+      return route.fulfill({ status: 201, json: { ...scope, post } });
+    }
+    if (params.has("catalog")) return route.fulfill({ json: { ...scope, plays: [], practices: [] } });
+    if (params.has("tags")) {
+      expect(params.get("kind")).toBe("group");
+      return route.fulfill({ json: { ...scope, revision, tags: [
+        { kind: "group", ...receivers, memberCount: members.length, memberLabels: members },
+        { kind: "group", ...line, memberCount: 1, memberLabels: ["Evan Cruz"] },
+      ] } });
+    }
+    if (params.has("post")) {
+      if (post?.id === params.get("post")) return route.fulfill({ json: { ...scope, post, editTags: [] } });
+      return route.fulfill({ status: 404, json: { ok: false, code: "stream_post_unavailable" } });
+    }
+    return route.fulfill({ json: { ...scope, posts: post ? [post] : [], nextCursor: null } });
+  });
+
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+  const board = page.locator("#bulletinboard");
+  const openComposer = () => board.getByRole("button", { name: "New team post", exact: true }).click();
+  const composer = page.getByRole("dialog", { name: "New team post" });
+  const audience = composer.getByRole("combobox", { name: "Audience", exact: true });
+  const text = composer.getByRole("textbox", { name: "Message", exact: true });
+  const receiversChoice = composer.getByRole("checkbox", { name: "Receivers", exact: true });
+  const acknowledgment = composer.getByRole("checkbox", { name: "Require players to confirm they’ve read this" });
+  const publish = composer.getByRole("button", { name: "Post to Bulletin Board", exact: true });
+
+  await openComposer();
+  await text.fill("Receivers meet at the north gate.");
+  await expect(audience).toHaveValue("team");
+  expect((await audience.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await acknowledgment.check();
+  await audience.selectOption("staff");
+  await expect(composer.locator("#teamStreamComposerNotifyTeam")).toBeHidden();
+  await expect(publish).toBeDisabled();
+  await expect(acknowledgment).toBeChecked();
+  await acknowledgment.uncheck();
+  await expect(publish).toBeEnabled();
+
+  await audience.selectOption("groups");
+  await expect(publish).toBeDisabled();
+  await receiversChoice.check();
+  await expect(composer.getByText("Riley Smith", { exact: true })).toBeVisible();
+  expect((await receiversChoice.locator("..").boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await composer.getByRole("checkbox", { name: "Notify audience", exact: true }).check();
+  await composer.getByRole("button", { name: "Schedule", exact: true }).click();
+  const schedule = composer.locator("#teamStreamComposerScheduleFields");
+  await expect(schedule.locator("[data-stream-schedule-audience]")).toHaveText("Receivers");
+  await expect(schedule.locator("[data-stream-schedule-alerts]")).toHaveText("Players in this audience");
+  await composer.getByRole("button", { name: "Clear schedule", exact: true }).click();
+  await composer.getByRole("button", { name: "Close team post composer", exact: true }).click();
+  await openComposer();
+  await expect(receiversChoice).toBeChecked();
+
+  revision = "c".repeat(64);
+  members = ["Riley Smith", "Avery Jones"];
+  await publish.click();
+  await expect(page.locator(".toast-warning")).toContainText("The roster changed. Review who can see this post before sending.");
+  await openComposer();
+  await expect(publish).toBeDisabled();
+  await expect(composer.getByText("Riley Smith, Avery Jones", { exact: true })).toBeVisible();
+  await expect(receiversChoice).toBeChecked();
+  await expect(composer.getByRole("checkbox", { name: "Offensive line", exact: true })).not.toBeChecked();
+  await composer.getByRole("button", { name: "Confirm updated audience" }).click();
+  await expect(publish).toBeEnabled();
+  await assertNoHorizontalOverflow(page);
+  await publish.click();
+  const card = board.getByRole("article");
+  await expect(card.getByText("Audience · Receivers", { exact: true })).toBeVisible();
+  await expect(card.getByText("Receivers meet at the north gate.", { exact: true })).toBeVisible();
+  expect(writes.slice(0, 2).map(({ audience, notifyTeam }) => ({ audience, notifyTeam }))).toEqual([
+    { audience: { kind: "groups", groupIds: ["receivers"], revision: "b".repeat(64) }, notifyTeam: true },
+    { audience: { kind: "groups", groupIds: ["receivers"], revision }, notifyTeam: true },
+  ]);
+
+  await postOptions(card).click();
+  const menu = page.getByRole("menu", { name: "Post options", exact: true });
+  await expect(menu.getByRole("menuitem", { name: "Pin post", exact: true })).toHaveCount(0);
+  await menu.getByRole("menuitem", { name: "Edit post", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "Edit post", exact: true });
+  await expect(editor.getByText("Audience · Receivers", { exact: true })).toBeVisible();
+  await expect(editor.getByRole("combobox", { name: "Audience", exact: true })).toBeHidden();
+  await editor.getByRole("textbox", { name: "Message", exact: true }).fill("Receivers meet at the main entrance.");
+  await editor.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(card.getByText("Receivers meet at the main entrance.", { exact: true })).toBeVisible();
+  await expect(card.getByText("Audience · Receivers", { exact: true })).toBeVisible();
+});
+
 test("edits a Bulletin Board post in place with conflict recovery and one correction alert", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   test.setTimeout(85_000);

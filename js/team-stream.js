@@ -135,12 +135,14 @@ function _teamStreamInsertMention(text, token, choice, limit) {
 }
 
 async function _teamStreamReadTags(seasonId, options, controller) {
-  if (navigator.onLine === false) throw new Error("Reconnect to load roster tags.");
+  const description = options.kind === "group" ? "roster groups" : "roster tags";
+  if (navigator.onLine === false) throw new Error(`Reconnect to load ${description}.`);
   const query = new URLSearchParams({ tags: "1" });
+  if (options.kind) query.set("kind", options.kind);
   if (options.selected) query.set("selected", JSON.stringify(options.selected));
   const data = await _teamStreamRead(query, controller);
   if (data.seasonId !== seasonId || typeof data.revision !== "string" || !Array.isArray(data.tags)) {
-    throw new Error("Couldn’t check the current roster tags.");
+    throw new Error(`Couldn’t check the current ${description}.`);
   }
   return data;
 }
@@ -942,6 +944,12 @@ function _teamStreamCardType(post, plays) {
   return ["post", "Post"];
 }
 
+function teamStreamAudienceLabel(audience) {
+  if (audience?.kind === "staff") return "Staff only";
+  if (audience?.kind === "groups") return audience.groups?.map(({ label }) => label).join(", ") || "Roster groups";
+  return "Whole team";
+}
+
 function _teamStreamCardHtml(post, view) {
   const plays = Array.isArray(post.plays) ? post.plays : [];
   const [kind, kindLabel] = _teamStreamCardType(post, plays);
@@ -961,7 +969,7 @@ function _teamStreamCardHtml(post, view) {
     ? `<button type="button" class="btn btn-secondary" data-action="retryTeamStreamPost" data-arg="${escapeAttr(post.id)}">Retry post</button>` : "";
   const edit = !post.pending && post.canEdit === true
     ? `<button type="button" data-action="openTeamStreamPostEditor" data-arg="${escapeAttr(post.id)}">Edit post</button>` : "";
-  const pin = view !== "home" && !post.pending
+  const pin = view !== "home" && !post.pending && !post.audience
     ? `<button type="button" class="team-stream-pin" data-action="toggleTeamStreamPin" data-arg="${escapeAttr(post.id)}" hidden>Pin post</button>` : "";
   const withdraw = view !== "home" && !post.pending && Number.isSafeInteger(post.visibilityRevision)
     ? `<button type="button" data-action="withdrawTeamStreamPost" data-arg="${escapeAttr(post.id)}">Withdraw post</button>` : "";
@@ -977,6 +985,7 @@ function _teamStreamCardHtml(post, view) {
       ${_teamStreamAvatarHtml(author)}
       <div class="team-stream-byline"><strong>${escapeHtml(author)}</strong>
         <div class="team-stream-post-date">${_teamStreamDateHtml(post.createdAt)}${post.editedAt ? '<span class="team-stream-edited-label">Edited</span>' : ""}</div>
+        ${post.audience ? `<span class="team-stream-audience-label">Audience · ${escapeHtml(teamStreamAudienceLabel(post.audience))}</span>` : ""}
       </div>
       <div class="team-stream-card-meta">
         <div class="team-stream-post-labels"><span class="team-stream-post-type">${kindLabel}</span>${pending}<span class="team-stream-pin-label"
@@ -1016,7 +1025,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
     let card = existing.get(post.id);
     const review = post.playReview;
     const poll = post.poll;
-    const signature = JSON.stringify([post.authorName, post.createdAt, post.editedAt, post.canEdit, post.visibilityRevision,
+    const signature = JSON.stringify([post.authorName, post.createdAt, post.editedAt, post.canEdit, post.visibilityRevision, post.audience,
       post.body, post.bodyFormat, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.pending, post.status,
       post.requiresAcknowledgment === true, post.requiresAcknowledgment ? post.revision : null, typeof post.acknowledged === "boolean",
       review && [review.version, review.dueDate, review.practiceId, review.practiceLabel, review.items, Array.isArray(review.completedPlayIds)],
@@ -1159,6 +1168,9 @@ function _teamStreamScheduledCard(view, item) {
   const displayTime = teamStreamScheduleDateLabel(item.publishAt, item.timeZone);
   const edit = view.edit?.id === item.id ? view.edit : null;
   const warning = item.status === "blocked" ? item.error || "This post could not publish." : "";
+  const alert = item.audience?.kind === "staff" ? "No alert" : item.audience?.kind === "groups"
+    ? item.notifyTeam ? "Audience notification on" : item.hasTags ? "Tagged players in this audience" : "Audience notification off"
+    : (item.notifyTeam ? "Team notification on" : "Team notification off") + (item.hasTags ? " · Tagged players notified" : "");
   const zoneOptions = edit && teamStreamScheduleTimeZones(edit.timeZone, view.timeZone).map((zone) =>
     `<option value="${escapeAttr(zone)}"${zone === edit.timeZone ? " selected" : ""}>${escapeHtml(zone.replaceAll("_", " "))}</option>`).join("");
   return `<article class="team-stream-private-post" data-scheduled-post="${id}">
@@ -1167,7 +1179,8 @@ function _teamStreamScheduledCard(view, item) {
       <p class="team-stream-scheduled-date">${escapeHtml(displayTime)}</p>
       <div class="team-stream-scheduled-meta">
         <span>${escapeHtml(item.authorName || "Coach")}</span>
-        <span>${item.notifyTeam ? "Team notification on" : "Team notification off"}${item.hasTags ? " · Tagged players notified" : ""}</span>
+        ${item.audience ? `<span>Audience · ${escapeHtml(teamStreamAudienceLabel(item.audience))}</span>` : ""}
+        <span>${alert}</span>
       </div>
       ${warning ? `<p class="team-stream-scheduled-warning"><strong>Couldn’t publish.</strong> ${escapeHtml(warning)}</p>` : ""}
     </div>

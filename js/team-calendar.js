@@ -396,7 +396,7 @@ async function _teamCalendarCopyEvent(state, id) {
     if (seasonId !== season || canPublish !== true || post?.id !== id || !post.event?.date) {
       throw new Error("Couldn’t copy this event. Refresh the team calendar and try again.");
     }
-    state.copied = { id, body: post.body || "", event: post.event, bodyFormat: post.bodyFormat || [] };
+    state.copied = { id, body: post.body || "", event: post.event, bodyFormat: post.bodyFormat || [], audience: post.audience };
   } catch (error) {
     if (current()) state.copyError = error.name === "AbortError" ? "Copying this event took too long. Try again."
       : navigator.onLine === false ? "Reconnect to copy this event." : error.message;
@@ -433,7 +433,10 @@ function _teamCalendarPasteEvent(state, button) {
     event.practiceAvailable = copied.event.practiceAvailable;
   }
   state.copyError = "";
-  openTeamStreamEventCopy(button, season, { body: copied.body, bodyFormat: copied.bodyFormat, event });
+  const audience = copied.audience?.kind === "groups"
+    ? { kind: "groups", groupIds: (copied.audience.groups || []).map(({ id }) => id).sort() }
+    : copied.audience?.kind === "staff" ? { kind: "staff" } : undefined;
+  openTeamStreamEventCopy(button, season, { body: copied.body, bodyFormat: copied.bodyFormat, event, audience });
 }
 
 async function _teamCalendarDiscardCopy(state) {

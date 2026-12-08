@@ -1,7 +1,9 @@
+import { teamStreamPlayerAudienceSql } from "./team-stream-audience.js";
+
 // Used when materializing inbox entries and again before each push delivery.
 export function teamStreamDeliveryRecipientsSql(eventKey, recipientFilter = "1") {
   return `WITH RECURSIVE source AS (
-    SELECT e.team_id, e.post_id, e.message_id, e.event_type, post.author_key, post.notify_team,
+    SELECT e.team_id, e.post_id, e.message_id, e.event_type, post.author_key, post.notify_team, post.audience_json,
            (e.event_type = 'post' AND e.event_key GLOB 'bulletin:correction:*') AS is_correction,
            message.author_id, author.role AS author_role, parent.id AS parent_id,
            parent.author_id AS parent_author_id,
@@ -58,7 +60,7 @@ export function teamStreamDeliveryRecipientsSql(eventKey, recipientFilter = "1")
     LEFT JOIN tagged ON tagged.user_id = recipient.id
    WHERE (${recipientFilter}) AND NOT EXISTS (
      SELECT 1 FROM ancestors WHERE moderation_status != 'approved' OR (depth = 16 AND parent_id IS NOT NULL)
-   ) AND (
+   ) AND (recipient.role != 'player' OR ${teamStreamPlayerAudienceSql("source.audience_json", "recipient.id")}) AND (
      (recipient.role = 'player' AND (tagged.user_id IS NOT NULL OR
        (source.event_type = 'post' AND (source.notify_team = 1 OR source.is_correction)))) OR
      (source.event_type IN ('answer', 'reply') AND recipient.id = source.parent_author_id

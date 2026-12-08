@@ -1,5 +1,6 @@
 import { authJson, getSessionFromContext } from "../_lib/auth.js";
 import { TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, readTeamStreamScope } from "../_lib/team-stream.js";
+import { formatTeamStreamAudience, teamStreamPlayerAudienceSql } from "../_lib/team-stream-audience.js";
 
 const CALENDAR_ROLES = new Set(["player", "admin", "coach", "assistant", "assistant_coach"]);
 const MONTH = /^(?!0000)\d{4}-(?:0[1-9]|1[0-2])$/;
@@ -28,10 +29,12 @@ function calendarCursor(cursor) {
   return [date, time, id.toLowerCase()];
 }
 
-function compactEvent({ id, details, sequence, status, changed_at }) {
+function compactEvent({ id, details, sequence, status, changed_at, audience_json }) {
   const { kind, title, date, startTime, endDate, endTime, timeZone, location } = JSON.parse(details);
+  const audience = formatTeamStreamAudience(audience_json);
   return { id, event: { kind, title, date, startTime, endDate, endTime, timeZone, location,
-    ...(sequence > 0 ? { sequence, status, changedAt: changed_at } : {}) } };
+    ...(sequence > 0 ? { sequence, status, changedAt: changed_at } : {}) },
+    ...(audience ? { audience } : {}) };
 }
 
 export async function onRequestGet(context) {
@@ -55,7 +58,7 @@ export async function onRequestGet(context) {
     const db = env.DB;
     const scope = await readTeamStreamScope(db, session.teamId);
     const { results } = await db.prepare(`WITH events AS (
-      SELECT id, json_extract(event_json, '$.details') AS details,
+      SELECT id, audience_json, json_extract(event_json, '$.details') AS details,
         json_extract(event_json, '$.sequence') AS sequence,
         json_extract(event_json, '$.status') AS status,
         json_extract(event_json, '$.changedAt') AS changed_at,
@@ -64,11 +67,13 @@ export async function onRequestGet(context) {
         COALESCE(NULLIF(json_extract(event_json, '$.details.endDate'), ''), json_extract(event_json, '$.details.date')) AS end_date
       FROM team_stream_posts
       WHERE team_id = ? AND season_id IS ? AND event_json IS NOT NULL AND withdrawn_at IS NULL
+        AND (? = 1 OR ${teamStreamPlayerAudienceSql("audience_json", "?")})
     )
-    SELECT id, details, sequence, status, changed_at FROM events
+    SELECT id, details, sequence, status, changed_at, audience_json FROM events
     WHERE start_date <= ? AND end_date >= ? AND (start_date, start_time, id) > (?, ?, ?)
     ORDER BY start_date, start_time, id
-    LIMIT ?`).bind(session.teamId, scope.seasonId, last, first, ...after, PAGE_SIZE + 1).all();
+    LIMIT ?`).bind(session.teamId, scope.seasonId, Number(session.role !== "player"), session.d1UserId || null,
+      last, first, ...after, PAGE_SIZE + 1).all();
     await assertTeamStreamScope(db, session.teamId, scope, false);
 
     const events = results.slice(0, PAGE_SIZE).map(compactEvent);

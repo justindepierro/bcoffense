@@ -1,4 +1,5 @@
 import { parseCoachPermissions } from "./staff-access.js";
+import { formatTeamStreamAudience, teamStreamAudienceChanged } from "./team-stream-audience.js";
 import { assertTeamStreamTutorialFence, TEAM_STREAM_TUTORIAL_FENCE, teamStreamTutorialFenceBinds } from "./team-stream-tutorials.js";
 import { sha256Hex } from "./workspace-revisions.js";
 import {
@@ -17,6 +18,8 @@ const BLOCK_REASONS = {
   stream_schedule_release_unavailable: "The player release is unavailable. Publish the team’s playbook before rescheduling.",
   stream_tags_changed: "The tagged roster changed. Review the recipients before scheduling a new post.",
   stream_invalid_tag: "A tagged player or group changed. Review the recipients before scheduling a new post.",
+  stream_audience_changed: "The roster changed. Review the audience before scheduling a new post.",
+  stream_invalid_audience: "This post’s audience needs a review before it can publish.",
   stream_invalid_poll: "The poll closed before this post could publish.",
 };
 
@@ -58,17 +61,20 @@ function validateFuturePublishTime(publishAt, pollClose) {
 }
 
 function scheduleCard(row) {
+  const audience = formatTeamStreamAudience(row.audience_json);
   return {
     id: row.id, text: row.preview_text, publishAt: row.publish_at, timeZone: row.time_zone,
     notifyTeam: Boolean(row.notify_team), hasTags: Boolean(row.has_tags), revision: row.revision, authorName: row.author_name, status: row.status,
+    ...(audience ? { audience } : {}),
     ...(row.status === "blocked" ? { error: BLOCK_REASONS[row.error_code] || "This post needs a review before it can publish." } : {}),
   };
 }
 
-const HAS_TAGS = "COALESCE(json_array_length(payload_json, '$.tags'), 0) > 0 AS has_tags";
+const SCHEDULE_CARD_FIELDS = `COALESCE(json_array_length(payload_json, '$.tags'), 0) > 0 AS has_tags,
+  json_extract(payload_json, '$.audience') AS audience_json`;
 
 function readScheduledPost(db, teamId, id) {
-  return db.prepare(`SELECT *, ${HAS_TAGS} FROM team_stream_scheduled_posts WHERE team_id = ? AND id = ?`)
+  return db.prepare(`SELECT *, ${SCHEDULE_CARD_FIELDS} FROM team_stream_scheduled_posts WHERE team_id = ? AND id = ?`)
     .bind(teamId, id).first();
 }
 
@@ -77,7 +83,7 @@ export async function listScheduledTeamStreamPosts(db, session, scope, after) {
   const { teamId } = session;
   const bounds = after ? [after.createdAt, after.id] : [];
   const { results = [] } = await db.prepare(`SELECT id, preview_text, publish_at, time_zone, notify_team, revision, author_name, status, error_code,
-      ${HAS_TAGS} FROM team_stream_scheduled_posts
+      ${SCHEDULE_CARD_FIELDS} FROM team_stream_scheduled_posts
     WHERE team_id = ? AND season_id IS ? AND status IN ('scheduled', 'blocked') AND (? = 1 OR author_user_id = ?)
       ${after ? "AND (publish_at, id) > (?, ?)" : ""}
     ORDER BY publish_at, id LIMIT ?`)
@@ -99,8 +105,7 @@ export async function scheduleTeamStreamPost(env, session, scope, input, options
   const { teamId, d1UserId } = session;
   const db = env.DB;
   const { publishAt, timeZone } = normalizePublishTime(options);
-  const payload = JSON.stringify(input);
-  const digest = await sha256Hex(JSON.stringify([payload, publishAt, timeZone]));
+  const digest = await sha256Hex(JSON.stringify([JSON.stringify(input), publishAt, timeZone]));
   const replay = (row) => {
     if (row.author_user_id !== d1UserId || row.season_id !== scope.seasonId || row.creation_digest !== digest || row.status === "canceled") {
       throw scheduleChanged();
@@ -112,7 +117,11 @@ export async function scheduleTeamStreamPost(env, session, scope, input, options
   if (saved) return replay(saved);
 
   validateFuturePublishTime(publishAt, input.poll?.closesAt);
-  const { selection, tutorials } = await validateTeamStreamPostForPublication(env, teamId, scope, input);
+  const { selection, tutorials, audience } = await validateTeamStreamPostForPublication(env, teamId, scope, input);
+  // Store the reviewed group labels for the private queue. The clock job
+  // still resolves the members again and checks the original roster revision.
+  const payload = JSON.stringify(audience.snapshot?.kind === "groups"
+    ? { ...input, audience: { ...input.audience, groups: audience.snapshot.groups } } : input);
   const authorName = String(session.label || "Coach").trim().slice(0, 160) || "Coach";
   const preview = input.event?.details?.title || input.body.trim() || input.poll?.question || "Post with attachments";
   const created = await db.prepare(`INSERT INTO team_stream_scheduled_posts
@@ -121,14 +130,14 @@ export async function scheduleTeamStreamPost(env, session, scope, input, options
     WHERE ? > unixepoch()
       AND ? IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
       AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
-      AND ${TEAM_STREAM_PUBLISHER_FENCE} AND ${TEAM_STREAM_TAG_FENCE} AND ${TEAM_STREAM_TUTORIAL_FENCE}
+      AND ${TEAM_STREAM_PUBLISHER_FENCE} AND ${TEAM_STREAM_TAG_FENCE} AND ${TEAM_STREAM_TAG_FENCE} AND ${TEAM_STREAM_TUTORIAL_FENCE}
       AND NOT EXISTS (SELECT 1 FROM team_stream_posts WHERE team_id = ? AND id = ?)
     ON CONFLICT(team_id, id) DO NOTHING
-    RETURNING *, ${HAS_TAGS}`)
+    RETURNING *, ${SCHEDULE_CARD_FIELDS}`)
     .bind(teamId, scope.seasonId, input.id, d1UserId, authorName, payload, preview, Number(input.notifyTeam), timeZone, publishAt, digest, publishAt,
       scope.seasonId, teamId, Number(input.hasReferences), scope.releaseRevision, teamId,
       ...teamStreamPublisherFenceBinds(session), ...teamStreamTagFenceBinds(teamId, selection),
-      ...teamStreamTutorialFenceBinds(teamId, tutorials), teamId, input.id).first();
+      ...teamStreamTagFenceBinds(teamId, audience), ...teamStreamTutorialFenceBinds(teamId, tutorials), teamId, input.id).first();
   if (created) return scheduleCard(created);
 
   const concurrent = await readScheduledPost(db, teamId, input.id);
@@ -136,6 +145,7 @@ export async function scheduleTeamStreamPost(env, session, scope, input, options
   await assertTeamStreamScope(db, teamId, scope, input.hasReferences);
   validateFuturePublishTime(publishAt, input.poll?.closesAt);
   await assertTeamStreamTagFence(db, teamId, selection);
+  await assertTeamStreamTagFence(db, teamId, audience, teamStreamAudienceChanged);
   await assertTeamStreamTutorialFence(db, teamId, tutorials);
   if (await db.prepare("SELECT 1 FROM team_stream_posts WHERE team_id = ? AND id = ?").bind(teamId, input.id).first()) throw scheduleChanged();
   throw new TeamStreamError("Your team publishing access changed.", 403, "stream_publish_denied");
@@ -171,7 +181,7 @@ export async function changeScheduledTeamStreamPost(db, session, scope, body) {
       AND season_id IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
       AND (? = 1 OR author_user_id = ?) AND ${TEAM_STREAM_PUBLISHER_FENCE}
       ${cancel ? "" : "AND ? > unixepoch()"}
-    RETURNING *, ${HAS_TAGS}`)
+    RETURNING *, ${SCHEDULE_CARD_FIELDS}`)
     .bind(...(cancel ? [] : [targetTime.publishAt, targetTime.timeZone]), teamId, scope.seasonId, id, revision, teamId,
       Number(session.role === "admin"), d1UserId, ...teamStreamPublisherFenceBinds(session), ...(cancel ? [] : [targetTime.publishAt])).first();
   if (changed) return response(changed);

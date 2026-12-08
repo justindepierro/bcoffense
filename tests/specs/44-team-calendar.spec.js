@@ -135,14 +135,17 @@ test("Team calendar shows published dates on Home and lets staff add an event on
   }
 });
 
-test("staff can copy an overnight event to another month without replacing a Bulletin Board draft", async ({ page }) => {
+test("staff can copy a restricted overnight event to another month without replacing a Bulletin Board draft", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
   await page.clock.setFixedTime(new Date("2026-12-08T15:00:00Z"));
   await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: {
     username: "coach", role: "coach", label: "Fixture coach", teamId: "calendar-team", d1UserId: "calendar-coach",
   } } }));
   const event = { ...PUBLISHED.event, startTime: "22:00", endDate: "2026-12-13", endTime: "01:00", practiceId: "overnight-schedule" };
-  const source = { ...PUBLISHED, event, poll: { question: "Ready?" }, rsvp: { counts: [1] } };
+  const group = { id: "receivers", label: "Receivers" };
+  const audience = { kind: "groups", groups: [group] };
+  const revision = "b".repeat(64);
+  const source = { ...PUBLISHED, event, audience, poll: { question: "Ready?" }, rsvp: { counts: [1] } };
   const writes = [];
   let saved;
   await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => {
@@ -157,7 +160,7 @@ test("staff can copy an overnight event to another month without replacing a Bul
       writes.push(body);
       if (writes.length === 1) return route.fulfill({ status: 503, json: { ok: false } });
       saved = { id: body.id, authorName: source.authorName, createdAt: source.createdAt + 1, body: body.body,
-        plays: [], mentions: [], event: body.event };
+        plays: [], mentions: [], event: body.event, audience };
       return route.fulfill({ status: 201, json: { ok: true, post: saved } });
     }
     const params = new URL(request.url()).searchParams;
@@ -169,6 +172,8 @@ test("staff can copy an overnight event to another month without replacing a Bul
     if (params.has("catalog")) return route.fulfill({ json: { ...scope, releaseRevision: "a".repeat(64), plays: [], practices: [
       { id: event.practiceId, label: "Overnight schedule", date: "2026-12-12" },
     ] } });
+    if (params.get("kind") === "group") return route.fulfill({ json: { ...scope, revision,
+      tags: [{ kind: "group", ...group, memberCount: 1, memberLabels: ["Avery Jones"] }] } });
     return route.fulfill({ json: { ...scope, posts: [], nextCursor: null } });
   });
   await login(page, { role: "coach" });
@@ -194,14 +199,22 @@ test("staff can copy an overnight event to another month without replacing a Bul
   const type = composer.getByRole("combobox", { name: "Event type" });
   await expect(type.locator('option[value="weight_room"]')).toHaveText("Weight room");
   await expect(type.locator('option[value="team_event"]')).toHaveText("Team event");
+  const publish = composer.getByRole("button", { name: "Post to Bulletin Board" });
+  await expect(composer.getByRole("combobox", { name: "Audience", exact: true })).toHaveValue("groups");
+  await expect(composer.getByRole("checkbox", { name: "Receivers", exact: true })).toBeChecked();
+  await expect(composer.getByText("Avery Jones", { exact: true })).toBeVisible();
+  await expect(publish).toBeDisabled();
+  await composer.getByRole("button", { name: "Confirm updated audience" }).click();
   await composer.getByRole("button", { name: "Close team post composer" }).click();
   await page.reload();
   await goToTab(page, "dashboard");
   await calendar.getByRole("button", { name: "Resume copied event" }).click();
   await expect(composer.getByLabel("Event date", { exact: true })).toHaveValue("2027-01-16");
-  await composer.getByRole("button", { name: "Post to Bulletin Board" }).click();
+  await publish.click();
   await expect.poll(() => writes.length).toBe(1);
-  expect(writes[0]).toMatchObject({ body: source.body, notifyTeam: false, event: { ...event, date: "2027-01-16", endDate: "2027-01-17" } });
+  expect(writes[0]).toMatchObject({ body: source.body, notifyTeam: false,
+    audience: { kind: "groups", groupIds: ["receivers"], revision },
+    event: { ...event, date: "2027-01-16", endDate: "2027-01-17" } });
   expect(writes[0].id).not.toBe(source.id);
   for (const key of ["poll", "rsvp", "playReview", "requiresAcknowledgment"]) expect(writes[0]).not.toHaveProperty(key);
   await expect(composer.getByRole("button", { name: "Retry post" })).toBeEnabled();

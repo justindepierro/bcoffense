@@ -1,6 +1,7 @@
 import {
   TEAM_STREAM_POST_ID, TeamStreamError, assertTeamStreamScope, isTeamStreamReference, readTeamStreamScope,
 } from "./team-stream.js";
+import { teamStreamPlayerAudienceSql } from "./team-stream-audience.js";
 import { teamStreamEventLifecycle } from "./team-stream-events.js";
 
 const RSVP_STATUSES = new Set(["going", "not_going", "unsure"]);
@@ -10,7 +11,8 @@ const EVENT_SCOPE = `p.team_id = ?1 AND p.id = ?2 AND p.event_json IS NOT NULL A
   AND p.season_id IS (SELECT season_id FROM team_seasons WHERE team_id = p.team_id AND archived_at IS NULL)`;
 const EVENT_FIELDS = `p.id AS postId, p.season_id AS seasonId, ${EVENT_SEQUENCE} AS eventSequence, ${EVENT_STATUS} AS eventStatus`;
 const RSVP_FIELDS = "r.status, r.revision, r.event_sequence AS responseSequence";
-const PLAYER_ACTIVE = "u.team_id = p.team_id AND u.role = 'player' AND u.status = 'active'";
+const ELIGIBLE_PLAYER = `u.team_id = p.team_id AND u.role = 'player' AND u.status = 'active'
+  AND ${teamStreamPlayerAudienceSql("p.audience_json", "u.id")}`;
 const JOIN_RSVP = "r.team_id = p.team_id AND r.post_id = p.id AND r.player_id = u.id";
 
 function invalidRsvp() {
@@ -54,7 +56,7 @@ function projectResponse(row, { eventSequence, eventStatus }) {
 async function readPlayerRsvpRow(db, session, postId, operationId = null) {
   return db.prepare(`SELECT ${EVENT_FIELDS}, ${RSVP_FIELDS},
       receipt.status AS receiptStatus, receipt.event_sequence AS receiptSequence, receipt.revision AS receiptRevision
-    FROM team_stream_posts p JOIN users u ON u.id = ?3 AND ${PLAYER_ACTIVE}
+    FROM team_stream_posts p JOIN users u ON u.id = ?3 AND ${ELIGIBLE_PLAYER}
     LEFT JOIN team_event_rsvps r ON ${JOIN_RSVP}
     LEFT JOIN team_event_rsvp_receipts receipt ON receipt.team_id = p.team_id AND receipt.post_id = p.id
       AND receipt.player_id = u.id AND receipt.operation_id = ?4
@@ -74,7 +76,7 @@ export async function readPlayerEventRsvp(db, session, postId) {
 
 export async function readStaffEventRsvps(db, teamId, postId) {
   const { results = [] } = await db.prepare(`SELECT ${EVENT_FIELDS}, ${RSVP_FIELDS}, u.id, u.display_name
-    FROM team_stream_posts p LEFT JOIN users u ON ${PLAYER_ACTIVE}
+    FROM team_stream_posts p LEFT JOIN users u ON ${ELIGIBLE_PLAYER}
     LEFT JOIN team_event_rsvps r ON ${JOIN_RSVP}
     WHERE ${EVENT_SCOPE} ORDER BY u.display_name COLLATE NOCASE, u.id`)
     .bind(teamId, postId).all();
@@ -142,7 +144,7 @@ export async function savePlayerEventRsvp(db, session, input) {
   const saved = await db.prepare(`INSERT INTO team_event_rsvps
     (team_id, post_id, player_id, status, event_sequence, revision, operation_id, updated_at)
     SELECT p.team_id, p.id, u.id, ?4, ?5, 1, ?6, ?7
-    FROM team_stream_posts p JOIN users u ON u.id = ?3 AND ${PLAYER_ACTIVE}
+    FROM team_stream_posts p JOIN users u ON u.id = ?3 AND ${ELIGIBLE_PLAYER}
     WHERE ${EVENT_SCOPE} AND p.season_id IS ?8 AND ${EVENT_STATUS} = 'scheduled' AND ${EVENT_SEQUENCE} = ?5
       AND COALESCE((SELECT revision FROM team_event_rsvps WHERE team_id = ?1 AND post_id = ?2 AND player_id = ?3), 0) = ?9
       AND NOT EXISTS (SELECT 1 FROM team_event_rsvp_receipts WHERE team_id = ?1 AND post_id = ?2 AND player_id = ?3 AND operation_id = ?6)
