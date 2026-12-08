@@ -1033,6 +1033,24 @@ test("filters the Bulletin Board feed and keeps searches and Home separate", asy
     await thread.getByRole("button", { name: "Close thread", exact: true }).click();
 
     const search = board.getByRole("searchbox", { name: "Search Bulletin Board" });
+    const wide = page.viewportSize();
+    if (wide.width > 600) {
+      const scrollPosition = () => page.evaluate(() => [
+        window.scrollY, document.getElementById("mainApp").scrollTop, document.getElementById("bulletinboard").scrollTop,
+      ]);
+      await search.focus();
+      const before = await scrollPosition();
+      await page.setViewportSize({ width: 320, height: wide.height });
+      await expect.poll(() => filter("Questions").evaluate((button) => {
+        const viewport = button.closest(".team-stream-feed-filters").getBoundingClientRect();
+        const bounds = button.getBoundingClientRect();
+        return bounds.left >= viewport.left - 1 && bounds.right <= viewport.right + 1;
+      })).toBe(true);
+      await expect(search).toBeFocused();
+      expect(await scrollPosition()).toEqual(before);
+      await assertNoHorizontalOverflow(page);
+      await page.setViewportSize(wide);
+    }
     await search.fill("helmets");
     await search.press("Enter");
     await expect(board.getByRole("region", { name: "Bulletin Board search results" }).getByText(announcement.body)).toBeVisible();

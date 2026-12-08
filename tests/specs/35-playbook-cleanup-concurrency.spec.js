@@ -221,6 +221,60 @@ test("bucket cleanup groups each preference and moves only the selected membersh
   expect(savedDowns).toEqual(["3,2", "1"]);
 });
 
+test("bucket cleanup distinguishes blank values from a literal Unassigned and names each play's controls", async ({ page }) => {
+  await page.evaluate(async () => {
+    await closePlaybookSanitize();
+    plays[0].play = "Power & Go";
+    Object.assign(plays[1], { play: "Power & Go", preferredFieldPosition: "Unassigned" });
+    plays.push({ id: "p3", type: "Run", formation: "Bunch", play: "Power & Go", preferredFieldPosition: "Unassigned" });
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Fixture save failed.");
+    await openPlaybookSanitize();
+  });
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await expect(cleanup.locator("#pbSanitizeInput-0")).toHaveAccessibleName("Notes for Trips Power & Go");
+  await cleanup.locator("#playbookSanitizeField").selectOption("preferredFieldPosition");
+  await cleanup.getByRole("checkbox", { name: "Bucket view" }).check();
+  const blank = cleanup.getByRole("button", { name: "Unassigned (blank) 1", exact: true });
+  const literal = cleanup.getByRole("button", { name: "Unassigned 2", exact: true });
+  await expect(blank).toHaveAttribute("aria-pressed", "true");
+  await expect(cleanup.getByRole("combobox", { name: "Assign bucket for Trips Power & Go", exact: true })).toHaveValue("");
+  await literal.click();
+  await expect(literal).toHaveAttribute("aria-pressed", "true");
+  await expect(blank).toHaveAttribute("aria-pressed", "false");
+  await expect(cleanup.locator(".pb-sanitize-bucket-row")).toHaveCount(2);
+  for (const call of ["trips Power & Go", "Bunch Power & Go"]) {
+    await expect(cleanup.getByRole("combobox", { name: `Change bucket for ${call}`, exact: true })).toHaveValue("Unassigned");
+    await expect(cleanup.getByRole("checkbox", { name: `Select ${call}`, exact: true })).toBeVisible();
+    await expect(cleanup.getByRole("button", { name: `Open full play editor for ${call}`, exact: true })).toBeVisible();
+  }
+});
+
+test("bucket cleanup keeps search and the first play in view on a narrow phone", async ({ page }, testInfo) => {
+  test.skip(!["phone-narrow", "webkit-iphone"].includes(testInfo.project.name), "Narrow phone layout.");
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.evaluate(async () => {
+    await closePlaybookSanitize();
+    plays[0].preferredFieldPosition = "Custom Field Position for Late Two-Minute Situations";
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Fixture save failed.");
+    await openPlaybookSanitize();
+  });
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  await cleanup.locator("#playbookSanitizeField").selectOption("preferredFieldPosition");
+  await cleanup.getByRole("checkbox", { name: "Bucket view" }).check();
+  const search = cleanup.getByRole("searchbox", { name: "Find plays" });
+  const active = cleanup.locator('.pb-sanitize-bucket[aria-pressed="true"]');
+  await expect(active).toHaveAccessibleName("Unassigned 1");
+  await expect(active).toBeInViewport({ ratio: 0.99 });
+  await expect(search).toBeInViewport({ ratio: 0.99 });
+  await expect(cleanup.locator("#pbSanitizeCall-1")).toBeInViewport({ ratio: 0.99 });
+  const custom = cleanup.getByRole("button", { name: "Custom Field Position for Late Two-Minute Situations 1", exact: true });
+  await custom.click();
+  await expect(custom).toBeFocused();
+  await expect(custom).toBeInViewport({ ratio: 0.99 });
+  await expect(search).toBeInViewport({ ratio: 0.99 });
+  await expect(cleanup.locator("#pbSanitizeCall-0")).toBeInViewport({ ratio: 0.99 });
+});
+
 test("bucket bulk moves and adds only the selected plays in one guarded save each", async ({ page }) => {
   await page.evaluate(async () => {
     await closePlaybookSanitize();
@@ -243,7 +297,7 @@ test("bucket bulk moves and adds only the selected plays in one guarded save eac
   const moveConfirm = page.getByRole("dialog", { name: "Move Plays", exact: true });
   const addConfirm = page.getByRole("dialog", { name: "Add Plays", exact: true });
   const find = cleanup.getByRole("searchbox", { name: "Find plays" });
-  const select = (play) => cleanup.getByRole("checkbox", { name: `Select ${play}`, exact: true });
+  const select = (call) => cleanup.getByRole("checkbox", { name: `Select ${call}`, exact: true });
   const dest = cleanup.getByRole("combobox", { name: "Destination bucket" });
   const savedDowns = () => page.evaluate(async () => (await storageManager.getPlaybook()).map((play) => play.preferredDown));
 
@@ -251,14 +305,14 @@ test("bucket bulk moves and adds only the selected plays in one guarded save eac
   await cleanup.getByRole("checkbox", { name: "Bucket view" }).check();
   await bucket("1").click();
   await expect(cleanup.getByText("Also in 2", { exact: true })).toBeVisible();
-  await select("Mesh").check();
+  await select("trips Mesh").check();
   await find.fill("power");
-  await expect(select("Mesh")).toHaveCount(0);
+  await expect(select("trips Mesh")).toHaveCount(0);
   await cleanup.getByRole("checkbox", { name: "Select shown" }).check();
-  await expect(select("Power")).toBeChecked();
-  await expect(select("Power Read")).toBeChecked();
+  await expect(select("Trips Power")).toBeChecked();
+  await expect(select("Trips Power Read")).toBeChecked();
   await find.clear();
-  await expect(select("Mesh")).not.toBeChecked();
+  await expect(select("trips Mesh")).not.toBeChecked();
   await dest.selectOption("3");
   await cleanup.getByRole("button", { name: "Move selected" }).click();
   await expect(moveConfirm).toContainText("Move 2 plays");
@@ -267,7 +321,7 @@ test("bucket bulk moves and adds only the selected plays in one guarded save eac
   expect(await page.evaluate(() => window.bucketWriteGuards)).toEqual([true]);
 
   await bucket("3").click();
-  await select("Power").check();
+  await select("Trips Power").check();
   await dest.selectOption("4");
   await cleanup.getByRole("button", { name: "Add selected" }).click();
   await expect(addConfirm).toContainText("Add 1 play");

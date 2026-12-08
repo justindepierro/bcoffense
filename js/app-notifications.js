@@ -346,6 +346,7 @@ async function openNotifDrawer() {
   const restored = _restoreNotificationFilter();
   if (backdrop) backdrop.hidden = false;
   drawer.classList.add("is-open");
+  drawer.inert = false;
   drawer.setAttribute("aria-hidden", "false");
   drawer.setAttribute("aria-modal", "true");
   // Notifications are a real modal surface on phones. Register it with the
@@ -375,9 +376,10 @@ function closeNotifDrawer() {
   _notifListRequest = null;
   _notifRefreshPending = false;
   drawer.classList.remove("is-open");
+  if (typeof closeLayer === "function") closeLayer("notification-drawer");
+  drawer.inert = true;
   drawer.setAttribute("aria-hidden", "true");
   drawer.setAttribute("aria-modal", "false");
-  if (typeof closeLayer === "function") closeLayer("notification-drawer");
   if (backdrop) backdrop.hidden = true;
   document.getElementById("notifBellBtn")?.setAttribute("aria-expanded", "false");
 }

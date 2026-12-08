@@ -8,6 +8,17 @@ function boxIsCentered(box, viewport) {
 }
 
 test.describe("Script Workspace Tools modal", () => {
+  test("keeps the Practice Title and Date fields named in the coach workbench", async ({ page }, testInfo) => {
+    test.skip(!["chromium-desktop", "ipad-portrait", "ipad-landscape"].includes(testInfo.project.name), "The phone workspace hides the Script header.");
+    await login(page, { role: "coach", username: "coach", password: "password" });
+    await dismissFirstUse(page);
+    await goToTab(page, "script");
+
+    await expect(page.locator("#scriptDate")).toBeVisible();
+    await expect(page.locator("#scriptName")).toHaveAccessibleName("Practice Title");
+    await expect(page.locator("#scriptDate")).toHaveAccessibleName("Date");
+  });
+
   test("keeps the header above page chrome when saved scripts are present", async ({ page }, testInfo) => {
     test.skip(!["chromium-desktop", "ipad-landscape"].includes(testInfo.project.name));
     await login(page, { role: "coach", username: "coach", password: "password" });

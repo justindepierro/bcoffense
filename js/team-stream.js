@@ -25,6 +25,7 @@ const TEAM_STREAM_EMOJI = {
 let _teamStream = null;
 let _teamStreamReturn = null;
 let _teamStreamConversationView = null;
+let _teamStreamFeedFilterResizeObserver = null;
 const TEAM_STREAM_CONVERSATION_OPTIONS = {
   follow: { label: "Follow conversation", icon: "bell-ringing", description: "Get updates for new comments, questions, and replies.", state: "Following", receipt: "Following this conversation" },
   mute: { label: "Mute conversation", icon: "bell-off", description: "Pause general conversation alerts. Direct replies, tags, and team notices still come through.", state: "Muted", receipt: "Conversation muted" },
@@ -1662,10 +1663,18 @@ function _teamStreamFeedShell(body) {
   </section>`;
   _teamStreamImageFallback(body);
   _teamStreamBindSearch(body);
-  body.querySelector(".team-stream-feed-filters").addEventListener("focusin", (event) => {
+  const rail = body.querySelector(".team-stream-feed-filters");
+  rail.addEventListener("focusin", (event) => {
     const button = event.target.closest("button:focus-visible");
     if (button) _teamStreamRevealFeedFilter(button);
   });
+  if (typeof ResizeObserver === "function") {
+    _teamStreamFeedFilterResizeObserver = new ResizeObserver(() => {
+      const button = rail.querySelector("button:focus-visible") || rail.querySelector('[aria-pressed="true"]');
+      if (button) _teamStreamRevealFeedFilter(button);
+    });
+    _teamStreamFeedFilterResizeObserver.observe(rail);
+  }
 }
 
 function _teamStreamMountSelectedThread(state, region, list, detail) {
@@ -2238,6 +2247,8 @@ window.addEventListener("bc-auth-context-changed", () => {
     home.replaceChildren();
     home.hidden = true;
   }
+  _teamStreamFeedFilterResizeObserver?.disconnect();
+  _teamStreamFeedFilterResizeObserver = null;
   document.getElementById("teamStreamBody")?.replaceChildren();
   _teamStreamRenderCreate();
   const management = document.querySelector("[data-team-stream-management]");

@@ -2270,6 +2270,7 @@ function isQuizPageActive() {
 }
 
 function renderQuizPage() {
+  if (!quizSuiteReady) return renderDeferredQuizPage();
   const page = document.getElementById("quizPage");
   if (!page) return;
   const playerWorkspace = _isPlayerQuizWorkspace();

@@ -342,7 +342,7 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
   font-size: var(--font-size-xs);
   font-style: italic;
   text-align: center;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   border-right: 1px solid var(--color-border);
 }
 
@@ -3877,7 +3877,7 @@ body.is-mobile-screen .cs-context-menu :is(.cs-ctx-note-input, .cs-ctx-note-save
   padding: 10px 8px;
   border: 1px dashed var(--color-border);
   border-radius: var(--radius-md);
-  color: var(--color-text-placeholder);
+  color: var(--color-text-muted);
   font-size: var(--font-size-sm);
   pointer-events: none;
   margin-bottom: 4px;

@@ -25,6 +25,30 @@ const UTILITY_TABS = new Set([
   "offensebuilder",
 ]);
 
+function getMainNavigationTabs(tablist) {
+  return Array.from(tablist.querySelectorAll(':scope > [role="tab"]'));
+}
+
+function isAvailableMainNavigationTab(tab) {
+  if (tab.matches(':disabled, [hidden], [inert], [aria-hidden="true"]')) return false;
+  return getComputedStyle(tab).display !== "none";
+}
+
+function syncMainNavigationTabStop() {
+  const tablist = document.querySelector('#mainApp > .tabs[role="tablist"]');
+  if (!tablist) return;
+  const tabs = getMainNavigationTabs(tablist);
+  const available = tabs.filter(isAvailableMainNavigationTab);
+  // Staff utility destinations leave the primary tab group without a selected tab.
+  const stop = available.find((tab) => tab.getAttribute("aria-selected") === "true") ||
+    available.find((tab) => tab.tabIndex === 0) ||
+    available[0];
+  tabs.forEach((tab) => {
+    const index = tab === stop ? 0 : -1;
+    if (tab.getAttribute("tabindex") !== String(index)) tab.tabIndex = index;
+  });
+}
+
 function scrollTabStripToTab(tab) {
   if (!(tab instanceof HTMLElement)) return;
   const strip = tab.closest(".tabs");
@@ -121,6 +145,7 @@ function showTab(tabName) {
       else tab.removeAttribute("aria-current");
     }
   });
+  syncMainNavigationTabStop();
 
   // Highlight by id (robust to tab reordering and to utility tabs that live
   // inside the Utilities menu rather than the primary strip).

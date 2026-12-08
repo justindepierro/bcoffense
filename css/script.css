@@ -1,6 +1,10 @@
 /* ============ Script: Practice Script Builder ============ */
 /* Auto-split from styles.css */
 
+#scriptPlays .empty-state__hint {
+  color: var(--color-text-muted);
+}
+
 /* Private player quiz homework */
 .player-homework,
 .coach-quiz-homework {

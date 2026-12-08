@@ -33,6 +33,7 @@ const DEFAULT_PLAYWRIGHT_ROOT =
 const ROLE_TABS = {
   admin: [
     "dashboard",
+    "bulletinboard",
     "playbook",
     "signals",
     "script",
@@ -43,9 +44,11 @@ const ROLE_TABS = {
     "installation",
     "identity",
     "offensebuilder",
+    "quiz",
   ],
   coach: [
     "dashboard",
+    "bulletinboard",
     "playbook",
     "signals",
     "script",
@@ -56,8 +59,9 @@ const ROLE_TABS = {
     "installation",
     "identity",
     "offensebuilder",
+    "quiz",
   ],
-  player: ["dashboard", "playbook", "signals", "script"],
+  player: ["dashboard", "bulletinboard", "playbook", "signals", "script", "quiz"],
 };
 
 const CALLSHEET_FRONT = [
@@ -235,16 +239,22 @@ function safePathFromUrl(requestUrl) {
   return resolved;
 }
 
+function stressAuthUser(role) {
+  return { username: role, role, label: role.charAt(0).toUpperCase() + role.slice(1) };
+}
+
 function serveStatic(port) {
   const server = createServer((req, res) => {
     const parsed = new URL(req.url || "/", "http://localhost");
+    const jsonHeaders = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
     if (parsed.pathname === "/auth/me") {
-      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify({ user: null }));
+      const role = String(req.headers.cookie || "").match(/(?:^|;\s*)stress_role=(admin|coach|player)(?:;|$)/)?.[1];
+      res.writeHead(role ? 200 : 401, jsonHeaders);
+      res.end(JSON.stringify(role ? { authenticated: true, user: stressAuthUser(role) } : { authenticated: false }));
       return;
     }
     if (parsed.pathname === "/auth/logout") {
-      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.writeHead(200, { ...jsonHeaders, "Set-Cookie": "stress_role=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" });
       res.end(JSON.stringify({ ok: true }));
       return;
     }
@@ -257,18 +267,12 @@ function serveStatic(port) {
         const parsedBody = safeJson(body);
         const role = String(parsedBody.username || "").toLowerCase();
         if (!ROLE_TABS[role] || !parsedBody.password) {
-          res.writeHead(401, { "Content-Type": "application/json; charset=utf-8" });
+          res.writeHead(401, jsonHeaders);
           res.end(JSON.stringify({ error: "Invalid username or password." }));
           return;
         }
-        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
-        res.end(JSON.stringify({
-          user: {
-            username: role,
-            role,
-            label: role.charAt(0).toUpperCase() + role.slice(1),
-          },
-        }));
+        res.writeHead(200, { ...jsonHeaders, "Set-Cookie": `stress_role=${role}; Path=/; HttpOnly; SameSite=Lax` });
+        res.end(JSON.stringify({ user: stressAuthUser(role) }));
       });
       return;
     }
@@ -639,11 +643,10 @@ function generateQuizResults(roster, count) {
 
 async function loginAs(page, role) {
   await page.goto(page.url() || "/index.html", { waitUntil: "domcontentloaded" }).catch(() => {});
+  await page.evaluate(() => window.whenAuthReady?.());
   const overlay = page.locator("#authLoginOverlay");
   if (!(await overlay.isVisible().catch(() => false))) {
-    await page.evaluate(() => {
-      if (typeof logoutAuth === "function") logoutAuth();
-    }).catch(() => {});
+    await page.evaluate(() => window.logoutAuth?.());
   }
   await overlay.waitFor({ state: "visible", timeout: 10000 });
   const roleButton = page.locator(`#authLoginOverlay [data-login-role="${role}"]`);
@@ -652,7 +655,8 @@ async function loginAs(page, role) {
   await page.locator("#authPassword").fill("stress-audit");
   await page.locator("#authLoginSubmit").click();
   await page.waitForFunction(
-    (expectedRole) => document.body?.dataset.authRole === expectedRole,
+    (expectedRole) => document.body?.dataset.authRole === expectedRole &&
+      document.body.classList.contains("app-ready") && !document.body.classList.contains("app-booting"),
     role,
     { timeout: 15000 },
   );
@@ -913,7 +917,7 @@ async function auditTab(page, tab, opts) {
       switchError = err?.message || String(err);
     }
     const waitForPanelReady = async () => {
-      const deadline = performance.now() + 1200;
+    const deadline = performance.now() + 3000;
       let snapshot = null;
       while (performance.now() < deadline) {
         await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -935,7 +939,7 @@ async function auditTab(page, tab, opts) {
           ),
           textLength: (panel?.innerText || "").trim().length,
         };
-        if (snapshot.visible && snapshot.textLength > 0) return snapshot;
+      if (snapshot.visible && snapshot.textLength >= 12) return snapshot;
       }
       return snapshot || {};
     };
@@ -1116,8 +1120,9 @@ async function main() {
   const playwright = await findPlaywright();
   const served = await serveStatic(args.port);
   const browser = await playwright.chromium.launch({ headless: !args.headed });
-  const context = await browser.newContext();
+  const context = await browser.newContext({ serviceWorkers: "block" });
   const page = await context.newPage();
+  const authStatusUrl = new URL("/auth/me", served.url).href;
   await page.addInitScript(() => {
     window.__stressConsoleErrors = [];
     window.addEventListener("error", (event) => {
@@ -1137,6 +1142,7 @@ async function main() {
   });
   page.on("console", (msg) => {
     if (msg.type() !== "error") return;
+    if (msg.location().url === authStatusUrl && msg.text().includes("401")) return;
     page.evaluate(({ location, text }) => {
       window.__stressConsoleErrors = window.__stressConsoleErrors || [];
       window.__stressConsoleErrors.push({ type: "console", message: text, location });
@@ -1146,6 +1152,7 @@ async function main() {
     const status = response.status();
     if (status < 400) return;
     const url = response.url();
+    if (status === 401 && url === authStatusUrl) return;
     page.evaluate(({ statusCode, urlText }) => {
       window.__stressConsoleErrors = window.__stressConsoleErrors || [];
       window.__stressConsoleErrors.push({

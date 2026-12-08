@@ -5368,11 +5368,37 @@ body.shell-tablet #playbook .pb-card-actions {
     min-width: 0;
     width: auto;
   }
+  .pb-sanitize-buckets {
+    display: flex;
+    flex-shrink: 0;
+    margin-bottom: var(--space-xs);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+  .pb-sanitize-bucket {
+    flex: 0 0 auto;
+    max-width: calc(100% - var(--space-md));
+  }
+  .pb-sanitize-bucket span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pb-sanitize-bucket:focus-visible {
+    outline-offset: -3px;
+  }
   .pb-sanitize-bucket-tools {
-    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-xs) var(--space-sm);
+    margin-bottom: var(--space-xs);
+    padding-block: var(--space-xs);
   }
   .pb-sanitize-bucket-search input {
     font-size: max(16px, var(--font-size-sm));
+  }
+  .pb-sanitize-bucket-selection {
+    display: grid;
+    gap: 0;
   }
   .pb-sanitize-bulk-actions {
     grid-template-columns: repeat(2, minmax(0, 1fr));

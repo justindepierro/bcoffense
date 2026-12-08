@@ -425,6 +425,7 @@ function _teamCalendarOpenDetail(state, id, trigger) {
   </section>`;
   const view = {
     state, id, trigger, overlay, post: null, controller: null,
+    dismiss: overlay.querySelector("[data-team-calendar-dismiss]"),
     status: overlay.querySelector("[data-team-calendar-detail-status]"),
     retry: overlay.querySelector("[data-team-calendar-detail-retry]"),
     bulletin: overlay.querySelector("[data-team-calendar-detail-bulletin]"),
@@ -480,8 +481,22 @@ function _teamCalendarReconcileDetail(state) {
   if (changed || missing) void _teamCalendarLoadDetail(view);
 }
 
+function _teamCalendarDetailFocusTarget(content, previous) {
+  const attribute = ["data-team-stream-calendar", "data-event-rsvp-choice", "data-event-rsvp-retry", "data-event-rsvp-roster"]
+    .find((name) => previous.hasAttribute(name));
+  if (attribute) {
+    return content.querySelector(`[${attribute}="${CSS.escape(previous.getAttribute(attribute))}"]:not([hidden])`);
+  }
+  if (previous.dataset.action) {
+    return Array.from(content.querySelectorAll(`[data-action="${CSS.escape(previous.dataset.action)}"]:not([hidden])`))
+      .find((control) => control.dataset.arg === previous.dataset.arg);
+  }
+  const href = previous.getAttribute("href");
+  return href ? content.querySelector(`a[href="${CSS.escape(href)}"]`) : null;
+}
+
 async function _teamCalendarLoadDetail(view) {
-  const { state, id, status, retry, bulletin, content } = view;
+  const { state, id, dismiss, status, retry, bulletin, content } = view;
   if (_teamCalendarDetail !== view || state.owner !== _teamStreamOwner()) return;
   view.controller?.abort();
   const controller = new AbortController();
@@ -504,30 +519,37 @@ async function _teamCalendarLoadDetail(view) {
     const audience = post.audience ? `<p class="team-stream-audience-label">Audience · ${escapeHtml(teamStreamAudienceLabel(post.audience))}</p>` : "";
     const notes = post.body ? `<div class="team-stream-card-copy">${_teamStreamBodyHtml(post, post.body.length)}</div>` : "";
     const html = `${_teamStreamEventHtml(post, "calendar")}${audience}${notes}`;
+    const active = document.activeElement;
+    const changed = html !== view.html;
+    const replacedFocus = changed && content.contains(active);
     view.post = post;
-    if (html !== view.html) {
-      const action = content.contains(document.activeElement) ? document.activeElement.dataset.action : "";
+    if (changed) {
       view.html = html;
       content.innerHTML = html;
-      if (action) (content.querySelector(`[data-action="${CSS.escape(action)}"]`) || view.overlay.querySelector("[data-team-calendar-dismiss]"))?.focus({ preventScroll: true });
     }
     status.textContent = "";
-    if (document.activeElement === retry) view.overlay.querySelector("[data-team-calendar-dismiss]").focus({ preventScroll: true });
     retry.hidden = true;
     bulletin.hidden = post.postToBulletin === false;
     _teamEventRsvpRender(stream);
+    if (replacedFocus) {
+      (_teamCalendarDetailFocusTarget(content, active) || dismiss).focus({ preventScroll: true });
+    } else if (active === retry || (active === bulletin && bulletin.hidden)) {
+      dismiss.focus({ preventScroll: true });
+    }
   } catch (error) {
     if (!current()) return;
+    const active = document.activeElement;
+    const unavailable = [401, 403, 404, 409].includes(error.status);
+    const lostFocus = content.contains(active) || active === bulletin || (unavailable && active === retry);
     view.post = null;
     view.html = "";
     content.replaceChildren();
-    const unavailable = [401, 403, 404, 409].includes(error.status);
     const message = navigator.onLine === false ? "Reconnect to load this event." : "Couldn’t load this event. Try again.";
     status.textContent = unavailable ? "This event is no longer available." : message;
-    if (unavailable && document.activeElement === retry) view.overlay.querySelector("[data-team-calendar-dismiss]").focus({ preventScroll: true });
     retry.hidden = unavailable;
     bulletin.hidden = true;
     _teamEventRsvpRender();
+    if (lostFocus) dismiss.focus({ preventScroll: true });
   } finally {
     if (current()) {
       view.controller = null;

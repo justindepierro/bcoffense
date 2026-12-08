@@ -181,6 +181,84 @@ async function assertAppChromeTopLayer(page) {
 }
 
 test.describe("Header and toolbar contract", () => {
+  test("closed notifications stay out of the keyboard sequence", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires local desktop chrome.");
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    await seedTinyPlaybook(page);
+    await goToTab(page, "playbook");
+
+    const drawer = page.locator("#notifDrawer");
+    const bell = page.locator("#notifBellBtn");
+    const quickTools = page.locator("#quickToolsFab");
+    const focusIsInsideDrawer = () => drawer.evaluate((el) => el.contains(document.activeElement));
+
+    await quickTools.focus();
+    await expect(quickTools).toBeFocused();
+    await page.keyboard.press("Tab");
+    expect(await focusIsInsideDrawer()).toBe(false);
+
+    await bell.focus();
+    await page.keyboard.press("Enter");
+    await expect(drawer.getByRole("button", { name: "Close notifications" })).toBeFocused();
+    await expect(bell).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(bell).toBeFocused();
+    await expect(drawer).toHaveAttribute("aria-hidden", "true");
+
+    await quickTools.focus();
+    await page.keyboard.press("Tab");
+    expect(await focusIsInsideDrawer()).toBe(false);
+  });
+
+  test("staff tab stop follows pointer and keyboard selection", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local desktop tab bar.");
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    await seedTinyPlaybook(page);
+    const callSheet = page.locator("#tab-callsheet");
+    const board = page.locator("#tab-bulletinboard");
+    const tabStop = page.locator('#mainApp > .tabs > [role="tab"][tabindex="0"]');
+
+    await callSheet.click();
+    await expect(tabStop).toHaveAttribute("id", "tab-callsheet");
+    await expect(callSheet).toHaveAttribute("aria-selected", "true");
+    await callSheet.press("ArrowRight");
+    await expect(board).toBeFocused();
+    await expect(tabStop).toHaveAttribute("id", "tab-bulletinboard");
+    await expect(board).toHaveAttribute("aria-selected", "true");
+
+    await page.locator("#utilitiesMenuBtn").click();
+    await page.locator("#tab-dashboard").click();
+    await expect(tabStop).toHaveAttribute("id", "tab-bulletinboard");
+    await expect(board).toHaveAttribute("aria-selected", "false");
+  });
+
+  test("player tabs wrap across available study destinations", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local desktop tab bar.");
+    await login(page, { role: "player" });
+    await dismissFirstUse(page);
+    await seedTinyPlaybook(page);
+    const quiz = page.locator("#tab-quiz");
+    const home = page.locator("#tab-dashboard");
+    const board = page.locator("#tab-bulletinboard");
+    const tabStop = page.locator('#mainApp > .tabs > [role="tab"][tabindex="0"]');
+
+    await quiz.click();
+    await expect(tabStop).toHaveAttribute("id", "tab-quiz");
+    await quiz.press("ArrowRight");
+    await expect(home).toBeFocused();
+    await expect(home).toHaveAttribute("aria-selected", "true");
+    await expect(tabStop).toHaveAttribute("id", "tab-dashboard");
+    await page.keyboard.press("ArrowRight");
+    await expect(board).toBeFocused();
+    await expect(tabStop).toHaveAttribute("id", "tab-bulletinboard");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    await expect(quiz).toBeFocused();
+    await expect(tabStop).toHaveAttribute("id", "tab-quiz");
+  });
+
   test("Playbook row actions are visible and keyboard-operable before hover", async ({ page }, testInfo) => {
     test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires a local desktop table.");
     await page.route("**/auth/me", (route) => route.fulfill({ json: {

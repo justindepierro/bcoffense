@@ -1024,9 +1024,13 @@ test("refreshing the month updates open event details after a remote move or rem
   const calendar = page.getByRole("region", { name: "Team calendar", exact: true });
   const eventButton = calendar.getByRole("button", { name: `Open ${PUBLISHED.event.title} event details`, exact: true });
   const details = page.getByRole("dialog", { name: "Event details", exact: true });
+  const close = details.getByRole("button", { name: "Close event details", exact: true });
+  const google = details.getByRole("link", { name: "Add to Google Calendar", exact: true });
   const refresh = () => page.evaluate(() => window.dispatchEvent(new Event("online")));
   await eventButton.click();
   await expect(details.locator('time[datetime="2026-12-12"]')).toBeVisible();
+  await google.focus();
+  await expect(google).toBeFocused();
 
   post = { ...post, revision: 1, event: {
     ...post.event, date: "2027-01-09", sequence: 1, status: "scheduled", location: "South field",
@@ -1034,17 +1038,31 @@ test("refreshing the month updates open event details after a remote move or rem
   await refresh();
   await expect(details.locator('time[datetime="2027-01-09"]')).toBeVisible();
   await expect(details.getByText("South field", { exact: true })).toBeVisible();
+  await expect(google).toBeFocused();
   await expect(eventButton).toHaveCount(0);
-  await details.getByRole("button", { name: "Close event details", exact: true }).click();
+  await close.click();
   await expect(calendar.locator('[data-team-calendar-day="2026-12-08"]')).toBeFocused();
 
   await calendar.getByRole("button", { name: "Next month", exact: true }).click();
   await eventButton.click();
   await expect(details.locator('time[datetime="2027-01-09"]')).toBeVisible();
+  const calendarLink = details.getByRole("link", { name: "Add updated date", exact: true });
+  await calendarLink.focus();
+  await expect(calendarLink).toBeFocused();
+  post = { ...post, revision: 2, event: { ...post.event, sequence: 2, status: "canceled" } };
+  await refresh();
+  await expect(details.getByText("Event canceled", { exact: true })).toBeVisible();
+  await expect(calendarLink).toHaveCount(0);
+  await expect(close).toBeFocused();
+
+  const viewRsvps = details.getByRole("button", { name: "View RSVPs", exact: true });
+  await viewRsvps.focus();
+  await expect(viewRsvps).toBeFocused();
   post = null;
   await refresh();
   await expect(details.getByText("This event is no longer available.", { exact: true })).toBeVisible();
-  await expect(details.getByRole("button", { name: "Edit event", exact: true })).toHaveCount(0);
+  await expect(viewRsvps).toHaveCount(0);
+  await expect(close).toBeFocused();
 });
 
 test("moves a published event between months and cancels it on the original Bulletin Board post", async ({ page: coach, browser, baseURL }, testInfo) => {

@@ -683,6 +683,7 @@
         if (dashboardTab.nextElementSibling !== firstStudyTab) tabStrip.insertBefore(dashboardTab, firstStudyTab);
       } else {
         dashboardTab.classList.remove("tab");
+        if (dashboardTab.getAttribute("role") === "tab") dashboardTab.removeAttribute("tabindex");
         dashboardTab.setAttribute("role", "menuitem");
         dashboardTab.removeAttribute("aria-controls");
         delete dashboardTab.dataset.shortLabel;
@@ -1227,6 +1228,7 @@
       // as one atomic group. This closes the short DOM-mutation window where
       // Home used to be able to look like it had no primary navigation.
       syncPlayerPortalChrome();
+      if (typeof syncMainNavigationTabStop === "function") syncMainNavigationTabStop();
     });
 
     const userBadge = document.getElementById("authUserBadge");

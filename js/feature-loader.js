@@ -217,17 +217,18 @@ async function loadDeferredHlsEngine() {
 // ── Deferred module bundles ────────────────────────────────────────────
 // Some coach-only tools span several interdependent files that must all load
 // before any entry runs. Load the whole set on first use of any entry action.
-function registerDeferredBundle(name, paths, actions) {
+function registerDeferredBundle(name, paths, actions, onReady) {
   let bundlePromise = null;
   const loadBundle = () => {
     if (!bundlePromise) {
-      bundlePromise = paths.reduce(
+      const scripts = paths.reduce(
         (chain, path, i) =>
           chain.then(() =>
             loadDeferredFeature(`${name}#${i}`, deferredFeatureSrc(path)),
           ),
         Promise.resolve(),
       );
+      bundlePromise = onReady ? scripts.then(onReady) : scripts;
     }
     return bundlePromise;
   };
@@ -298,6 +299,7 @@ registerDeferredBundle(
 // user-action entries are bridged here — render-path functions that return
 // markup (renderPlayerQuizHomeworkDashboard, _renderPlayerQuizHub) are left
 // unbridged and hydrate on the post-load surface refresh instead.
+let quizSuiteReady = false;
 const loadQuizSuite = registerDeferredBundle(
   "quiz-suite",
   [
@@ -323,6 +325,10 @@ const loadQuizSuite = registerDeferredBundle(
     "refreshQuizAssignments",
     "coachStageDiscussionReward",
   ],
+  () => { quizSuiteReady = true; },
 );
+// Keep the bridge available when the foundation defines the renderer before
+// the rest of the suite has loaded.
+const renderDeferredQuizPage = window.renderQuizPage;
 // Exposed so app-init can preload the bundle after first paint.
 window.loadQuizSuite = loadQuizSuite;

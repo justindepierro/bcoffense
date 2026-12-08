@@ -397,6 +397,32 @@ async function mockStaffLeaderboardAwards(page) {
   });
 }
 
+test("opens the coach Quiz while its deferred runtime is downloading", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Exercises the desktop coach Quiz tab.");
+  let releaseQuizRuntime;
+  const pendingRuntime = new Promise((resolve) => { releaseQuizRuntime = resolve; });
+  await page.route(/\/js\/script-quiz\.js(?:\?|$)/, async (route) => {
+    await pendingRuntime;
+    await route.continue();
+  });
+  try {
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    await page.waitForFunction(() => typeof isQuizPageActive === "function" && typeof _getQuizPositions === "undefined");
+
+    await goToTab(page, "quiz");
+    await expect(page).toHaveTitle(/^Quiz —/);
+  } finally {
+    releaseQuizRuntime();
+  }
+
+  const sources = page.locator("#coachQuizSetupPage").getByRole("tab", { name: "Sources", exact: true });
+  await expect(sources).toBeVisible();
+  await goToTab(page, "script");
+  await goToTab(page, "quiz");
+  await expect(sources).toBeVisible();
+});
+
 test.describe("Player mobile experience", () => {
   test.use({
     viewport: { width: 393, height: 852 },

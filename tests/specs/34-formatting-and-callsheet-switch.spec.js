@@ -1329,6 +1329,12 @@ test("hash rows and blank spacers stay aligned when the opposite call is taller"
     switchCallSheetPage("front");
   });
   const category = page.locator('.callsheet-category[data-category="2nd-medium"]');
+  const leftHash = category.getByRole("group", { name: "Left Hash", exact: true });
+  const rightHash = category.getByRole("group", { name: "Right Hash", exact: true });
+  await expect(leftHash.getByRole("button", { name: "Add play to left hash" })).toBeVisible();
+  await expect(rightHash.getByRole("button", { name: "Add play to right hash" })).toBeVisible();
+  await expect(leftHash.getByRole("group", { name: "Left Next", exact: true })).toBeVisible();
+  await expect(rightHash.getByRole("group", { name: "Right Next", exact: true })).toBeVisible();
   const geometry = async () => category.evaluate((element) => {
     const left = element.querySelectorAll(".hash-column.left > .callsheet-play, .hash-column.left > .cs-blank-row");
     const right = element.querySelectorAll(".hash-column.right > .callsheet-play, .hash-column.right > .cs-blank-row");
@@ -1376,6 +1382,9 @@ test("hash rows and blank spacers stay aligned when the opposite call is taller"
   assertAligned(await geometry());
   await page.evaluate(() => toggleCallSheetCategoryColumns("2nd-medium"));
   await expect(category).toHaveClass(/cs-single-column/);
+  const sequence = category.getByRole("group", { name: "Scripted Calls", exact: true });
+  await expect(sequence.getByRole("group", { name: "Left Hash", exact: true })).toBeVisible();
+  await expect(sequence.getByRole("group", { name: "Right Hash", exact: true })).toBeVisible();
   await expect(category.locator(".cs-alignment-placeholder")).toHaveCount(0);
   const singlePrint = await page.evaluate(() => {
     const cat = getCallSheetCategoriesForPage("front").find((item) => item.id === "2nd-medium");

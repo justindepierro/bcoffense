@@ -419,6 +419,7 @@ function _sanitizeBuckets(def, entries) {
     if (!values.length) buckets.get("").entries.push(entry);
   });
   if (_sanitizeBucketValue) add(_sanitizeBucketValue);
+  if (buckets.has("unassigned")) buckets.get("").label = "Unassigned (blank)";
   return buckets;
 }
 
@@ -881,6 +882,17 @@ function _focusSanitizeActiveBucket() {
   document.querySelector('#playbookSanitizeBody .pb-sanitize-bucket[aria-pressed="true"]')?.focus({ preventScroll: true });
 }
 
+function _revealSanitizeActiveBucket(body) {
+  const rail = body.querySelector(".pb-sanitize-buckets");
+  if (!rail || rail.scrollWidth <= rail.clientWidth) return;
+  const active = rail.querySelector('[aria-pressed="true"]');
+  if (!active) return;
+  const railRect = rail.getBoundingClientRect();
+  const activeRect = active.getBoundingClientRect();
+  if (activeRect.left >= railRect.left && activeRect.right <= railRect.right) return;
+  rail.scrollLeft += activeRect.left - railRect.left - (rail.clientWidth - activeRect.width) / 2;
+}
+
 function _renderSanitizeBuckets(def, buckets, selectedKey) {
   const buttons = [...buckets].map(([key, bucket]) => `
     <button type="button" class="pb-sanitize-bucket" aria-pressed="${key === selectedKey}"
@@ -1071,6 +1083,7 @@ function _renderSanitizeList() {
     _sanitizeBucketSelection.clear();
     const message = total === 0 && _sanitizeUseFiltered ? "No plays in the filtered review set." : "No plays in this bucket.";
     body.innerHTML = `${bucketPanel}<p class="pb-sanitize-empty">${message}</p>`;
+    _revealSanitizeActiveBucket(body);
     return;
   }
 
@@ -1098,14 +1111,20 @@ function _renderSanitizeList() {
     </datalist>`;
   const showKeyPlayers = /^keyPlayer(?:Name)?[1-3]$/.test(def.key);
   const roster = showKeyPlayers ? getTeamRoster() : [];
+  const fieldLabel = buckets ? (selectedKey ? "Change bucket" : "Assign bucket") : def.label;
+  const controlLabels = `
+    <span id="pbSanitizeFieldAction" hidden>${escapeHtml(fieldLabel)} for</span>
+    <span id="pbSanitizeEditAction" hidden>Open full play editor for</span>
+    ${buckets ? '<span id="pbSanitizeSelectAction" hidden>Select</span>' : ""}`;
 
   const inputHtmlFor = (play, masterIdx) => {
     const value = String(play[def.key] ?? "");
     const inputId = `pbSanitizeInput-${masterIdx}`;
+    const inputLabel = `aria-labelledby="pbSanitizeFieldAction pbSanitizeCall-${masterIdx}"`;
     if (buckets) {
       return `
         <select id="${inputId}" class="pb-sanitize-input pb-sanitize-select"
-          aria-label="${escapeHtml(`${selectedKey ? "Change bucket" : "Assign bucket"} for ${play.play || "unnamed play"}`)}"
+          ${inputLabel}
           data-master-idx="${masterIdx}" data-sanitize-bucket="${escapeHtml(selectedKey)}">
           ${bucketOptions}
         </select>`;
@@ -1115,7 +1134,7 @@ function _renderSanitizeList() {
       const cur = v === true ? "true" : v === false ? "false" : "";
       return `
         <select id="${inputId}" class="pb-sanitize-input pb-sanitize-select pb-sanitize-bool"
-          data-master-idx="${masterIdx}" data-bool="1">
+          ${inputLabel} data-master-idx="${masterIdx}" data-bool="1">
           <option value="" ${cur === "" ? "selected" : ""}>—</option>
           <option value="true" ${cur === "true" ? "selected" : ""}>✅ Yes</option>
           <option value="false" ${cur === "false" ? "selected" : ""}>❌ No</option>
@@ -1133,13 +1152,14 @@ function _renderSanitizeList() {
       }).join("");
       return `
         <select id="${inputId}" class="pb-sanitize-input pb-sanitize-select"
-          data-master-idx="${masterIdx}">
+          ${inputLabel} data-master-idx="${masterIdx}">
           ${options}
         </select>`;
     }
     // All text-y fields (including select+canAddNew) share the same datalist.
     return `
       <input id="${inputId}" type="text" list="${sharedDatalistId}" class="pb-sanitize-input"
+        ${inputLabel}
         ${showKeyPlayers ? `aria-describedby="pbSanitizeKeyPlayers-${masterIdx}"` : ""}
         data-master-idx="${masterIdx}" value="${escapeHtml(value)}"
         placeholder="Type or pick — ${vocab.length} known" autocomplete="off" spellcheck="false" />`;
@@ -1153,14 +1173,14 @@ function _renderSanitizeList() {
       .filter((key) => key !== selectedKey).map((key) => buckets.get(key).label) : [];
     const selectRow = buckets ? `
       <label class="pb-sanitize-bucket-select">
-        <input id="pbSanitizeSelect-${idx}" type="checkbox" data-onchange="setPlaybookSanitizeBucketSelection" data-pass="event" />
-        <span class="sr-only">Select ${escapeHtml(play.play || "unnamed play")}</span>
+        <input id="pbSanitizeSelect-${idx}" type="checkbox" aria-labelledby="pbSanitizeSelectAction pbSanitizeCall-${idx}"
+          data-onchange="setPlaybookSanitizeBucketSelection" data-pass="event" />
       </label>` : "";
     return `
       <div class="pb-sanitize-row ${filled ? "is-filled" : ""}${buckets ? " pb-sanitize-bucket-row" : ""}" data-master-idx="${idx}">
         ${selectRow}
         <div class="pb-sanitize-row-info">
-          <div class="pb-sanitize-row-name">${fullCallHtml}</div>
+          <div class="pb-sanitize-row-name" id="pbSanitizeCall-${idx}">${fullCallHtml}</div>
           ${context ? `<div class="pb-sanitize-row-summary">${escapeHtml(context)}</div>` : ""}
           ${memberships.length ? `<p class="pb-sanitize-bucket-memberships">Also in ${escapeHtml(memberships.join(", "))}</p>` : ""}
           ${showKeyPlayers ? `<div class="pb-sanitize-key-players" id="pbSanitizeKeyPlayers-${idx}">${_renderSanitizeKeyPlayers(play, roster)}</div>` : ""}
@@ -1168,6 +1188,7 @@ function _renderSanitizeList() {
         <div class="pb-sanitize-row-input">
           ${inputHtmlFor(play, idx)}
           <button class="btn btn-sm btn-secondary pb-sanitize-edit-btn" type="button"
+            aria-labelledby="pbSanitizeEditAction pbSanitizeCall-${idx}"
             data-action="openPlayEditorFromSanitize" data-arg="${idx}"
             title="Open full play editor">✏️</button>
         </div>
@@ -1181,11 +1202,13 @@ function _renderSanitizeList() {
     sharedDatalistHtml +
     (focusActive ? _renderSanitizeFocusPanel(def, scopedEntries) : "") +
     standardizePanel +
+    controlLabels +
     rowsHtml;
   _bindSanitizeStandardizeHandlers(body);
   _bindSanitizeFocusHandlers();
   _bindSanitizeRowHandlers(body);
   if (buckets) {
+    _revealSanitizeActiveBucket(body);
     _sanitizeBucketRows = Array.from(body.querySelectorAll(".pb-sanitize-bucket-row"), (row, index) => ({
       row,
       play: visibleEntries[index].play,

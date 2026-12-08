@@ -1271,13 +1271,13 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
     }
 
     html += `
-      <div class="category-subheader" role="row">
+      <div class="category-subheader" aria-hidden="true">
         ${columnMode === "single"
-    ? '<div class="hash-header" role="columnheader">Scripted Calls</div>'
-    : '<div class="hash-header" role="columnheader">Left Hash</div><div class="hash-header" role="columnheader">Right Hash</div>'}
+    ? '<div class="hash-header">Scripted Calls</div>'
+    : '<div class="hash-header">Left Hash</div><div class="hash-header">Right Hash</div>'}
       </div>
-      <div class="category-content" role="grid" aria-label="${escapeHtml(displayName)} plays"${columnMode === "hashes" ? ` style="--cs-hash-row-count: ${hashRowCount + 1}"` : ""}>
-        <div class="hash-column left" data-drop="csHashDrop" data-cat="${cat.id}" data-hash="left" role="rowgroup" aria-label="Left hash">`;
+      <div class="category-content" ${columnMode === "single" ? 'role="group" aria-label="Scripted Calls"' : `style="--cs-hash-row-count: ${hashRowCount + 1}"`}>
+        <div class="hash-column left" data-drop="csHashDrop" data-cat="${cat.id}" data-hash="left" role="group" aria-label="Left Hash">`;
 
     leftPlays.forEach((play, idx) => {
       html += renderCallSheetPlay(
@@ -1303,7 +1303,7 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
 
     html += `
         </div>
-        <div class="hash-column right" data-drop="csHashDrop" data-cat="${cat.id}" data-hash="right" role="rowgroup" aria-label="Right hash">`;
+        <div class="hash-column right" data-drop="csHashDrop" data-cat="${cat.id}" data-hash="right" role="group" aria-label="Right Hash">`;
 
     rightPlays.forEach((play, idx) => {
       html += renderCallSheetPlay(
@@ -1664,7 +1664,7 @@ function csBuildPlayCellStyle(play, options = {}) {
 function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
   if (play && play._divider) {
     const label = escapeHtml(play.label || "Divider");
-    return `<div class="cs-divider-row" draggable="true" role="row" aria-label="Divider: ${label}"
+    return `<div class="cs-divider-row" draggable="true" role="group" aria-label="Divider: ${label}"
          data-category="${categoryId}" data-hash="${hash}" data-index="${index}">
       <span class="cs-reorder-grip" aria-hidden="true" title="Drag to reorder">⠿</span>
       <button type="button" class="cs-divider-label" data-action="editCallSheetDivider" data-arg="${categoryId}|${hash}|${index}" title="Edit divider">${label}</button>
@@ -1679,7 +1679,7 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
   }
   // Blank spacer row
   if (play && play._blank) {
-    return `<div class="cs-blank-row" draggable="true" role="row" aria-label="Blank spacer — drag to reorder"
+    return `<div class="cs-blank-row" draggable="true" role="group" aria-label="Blank spacer — drag to reorder"
          data-category="${categoryId}" data-hash="${hash}" data-index="${index}">
       <span class="cs-reorder-grip" aria-hidden="true" title="Drag to reorder">⠿</span>
       <span class="cs-play-touch-actions">
@@ -1770,13 +1770,13 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
   return `
     <div class="callsheet-play ${highlightClass} ${tempoClass}${play.cellTextColor ? " cs-cell-custom-text" : ""}${noteText ? " cs-play-has-note" : ""}${deadVsBadgeHtml ? " cs-play-has-warning" : ""}" draggable="true"
          style="${cellStyleStr}"
-         role="row" aria-label="${escapeHtml(playLabel.trim())}"
+         role="group" aria-label="${escapeHtml(playLabel.trim())}"
          data-category="${categoryId}" data-hash="${hash}" data-index="${index}"${discAttr}>
       <span class="cs-reorder-grip" aria-hidden="true" title="Drag to reorder">⠿</span>
       ${wristbandHtml}
       ${personnelHtml}
       ${additionalPersonnelHtml}
-      <span class="play-text" role="cell">${visiblePlayText}</span>
+      <span class="play-text">${visiblePlayText}</span>
       ${renderPlayCanLine(play)}
       ${noteText}
       ${displayIndicator}

@@ -2446,34 +2446,22 @@ window.addEventListener("error", (e) => {
 
 // Tab bar arrow-key navigation (WCAG 2.1.1)
 document.addEventListener("DOMContentLoaded", () => {
-  const tablist = document.querySelector('[role="tablist"]');
+  const tablist = document.querySelector('#mainApp > .tabs[role="tablist"]');
   if (!tablist) return;
-
-  tablist.querySelectorAll('[role="tab"]').forEach((tab) => {
-    tab.setAttribute(
-      "tabindex",
-      tab.getAttribute("aria-selected") === "true" ? "0" : "-1",
-    );
-  });
+  syncMainNavigationTabStop();
 
   tablist.addEventListener("keydown", (e) => {
-    const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+    if ((e.key !== "ArrowRight" && e.key !== "ArrowLeft") || e.altKey || e.ctrlKey || e.metaKey) return;
+    const tabs = getMainNavigationTabs(tablist).filter(isAvailableMainNavigationTab);
     const index = tabs.indexOf(e.target);
     if (index < 0) return;
 
-    let next;
-    if (e.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
-    else if (e.key === "ArrowLeft") {
-      next = tabs[(index - 1 + tabs.length) % tabs.length];
-    }
-
-    if (next) {
-      e.preventDefault();
-      tabs.forEach((tab) => tab.setAttribute("tabindex", "-1"));
-      next.setAttribute("tabindex", "0");
-      next.focus();
-      next.click();
-    }
+    e.preventDefault();
+    const step = e.key === "ArrowRight" ? 1 : -1;
+    const next = tabs[(index + step + tabs.length) % tabs.length];
+    if (next === e.target) return;
+    next.focus({ preventScroll: true });
+    next.click();
   });
 });
 
