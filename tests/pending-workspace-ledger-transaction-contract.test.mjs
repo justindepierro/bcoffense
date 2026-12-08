@@ -707,6 +707,8 @@ settings = { workspaceTeamId: "team-a" };
     CANONICAL_TEAM_WORKSPACE_KEYS: new Set(["playbook", "savedScripts"]),
     fetchCanonicalWorkspace: async () => ({ revision: "rev-2", backup: teamPayload }),
     buildCloudBackupPayload: async () => localPayload,
+    rebaseCanonicalWorkspaceForAutoPush: () => localPayload,
+    getProtectedWorkspaceCollections: () => [],
     parseBackupField: (backup, key, fallback) => backup[key] ?? fallback,
     _cloudStableJson: (value) => JSON.stringify(value),
     restoreCloudBackup: async (head) => { restored = head; return false; },
@@ -1204,6 +1206,8 @@ function createHoldReleaseHarness({ journal, settings, remote, local }) {
         : control.remote;
     }
     async function buildCloudBackupPayload() { control.builds += 1; return control.local; }
+    function rebaseCanonicalWorkspaceForAutoPush(local) { return local; }
+    function getProtectedWorkspaceCollections() { return []; }
     function parseBackupField(backup, key, fallback) {
       if (!backup || backup[key] === undefined) return fallback;
       return typeof backup[key] === "string" ? JSON.parse(backup[key]) : backup[key];

@@ -7,8 +7,9 @@
 const { test, expect } = require("@playwright/test");
 const { readFile } = require("node:fs/promises");
 const { readFileSync } = require("node:fs");
+const { createServer, request: httpRequest } = require("node:http");
 const { join } = require("node:path");
-const { login, dismissFirstUse } = require("./helpers");
+const { login, dismissFirstUse, goToTab } = require("./helpers");
 
 const E2E_LOCAL = process.env.BCOFFENSE_E2E_LOCAL === "1";
 
@@ -65,6 +66,198 @@ async function readAnnouncementRecords(page, teamId) {
 
 test.describe("pending workspace sync ledger", () => {
   test.skip(!E2E_LOCAL, "The device-only ledger regression requires the local app server.");
+
+  test.describe("Call Sheet publishing", () => {
+    test.use({ serviceWorkers: "block" });
+    let fixtureServer;
+
+    test.afterEach(async () => {
+      if (!fixtureServer) return;
+      const server = fixtureServer;
+      fixtureServer = undefined;
+      await new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      });
+    });
+
+    async function openCallSheetPublishFixture(page, { teamId, race = false }) {
+      const initialRevision = "a".repeat(64);
+      const concurrentRevision = "b".repeat(64);
+      const publishedRevision = "c".repeat(64);
+      const release = "d".repeat(64);
+      const power = { id: "power", formation: "Trips", play: "Power", type: "Run" };
+      const counter = { id: "counter", formation: "Trips", play: "Counter", type: "Run" };
+      const wristband = { id: "saved-wristband", title: "Game Wristband", cards: [{ data: [power] }] };
+      let revision = initialRevision;
+      let workspace = {
+        app: "BCOffense", version: 3, playbook: JSON.stringify([power, counter]),
+        teamName: JSON.stringify("Initial team name"),
+        callSheet: JSON.stringify({ "1st-down": { left: [power], right: [] } }),
+        savedWristbands: JSON.stringify([wristband]),
+      };
+      const attempts = [];
+      const status = () => ({ workspaceRevision: revision, playerReleaseRevision: release });
+      const upstream = new URL(test.info().project.use.baseURL);
+
+      await page.route("**/auth/me", (route) => route.fulfill({ json: {
+        authenticated: true,
+        user: { teamId, d1UserId: "callsheet-coach", username: "coach@example.invalid", role: "coach" },
+      } }));
+      // WebKit cannot fulfill a routed response with 304. Serve the workspace
+      // endpoint over HTTP and proxy the rest of the app on the same origin.
+      fixtureServer = createServer(async (request, response) => {
+        if (new URL(request.url, upstream).pathname !== "/workspace/revision") {
+          const proxy = httpRequest(upstream, {
+            method: request.method, path: request.url, headers: request.headers,
+          }, (reply) => {
+            response.writeHead(reply.statusCode, reply.headers);
+            reply.pipe(response);
+          });
+          proxy.on("error", () => response.writeHead(502).end());
+          request.pipe(proxy);
+          return;
+        }
+
+        const json = (data, statusCode = 200, headers = {}) => {
+          response.writeHead(statusCode, { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers });
+          response.end(JSON.stringify(data));
+        };
+        const headers = {
+          ETag: `"${revision}"`, "X-BC-Workspace-Season": "null", "X-BC-Workspace-Release": release,
+        };
+        if (request.method === "GET") {
+          if (request.headers["if-none-match"] === headers.ETag) {
+            response.writeHead(304, { "Cache-Control": "no-store", ...headers }).end();
+            return;
+          }
+          json({ ok: true, revision, seasonId: null, workspace }, 200, headers);
+          return;
+        }
+
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const callSheet = JSON.parse(payload.callSheet);
+        const firstDown = callSheet["1st-down"].left.map((play) => play.play);
+        attempts.push({ revision: request.headers["x-bc-expected-workspace-revision"], firstDown, payload });
+        if (race && attempts.length === 1) {
+          revision = concurrentRevision;
+          workspace.teamName = JSON.stringify("Another coach's team name");
+          json({
+            ok: false, error: "This workspace changed on another device. Refresh before saving.", current: status(),
+          }, 409);
+          return;
+        }
+        const protectedCollections = [];
+        if (Object.values(callSheet).every((category) => !category.left.length && !category.right.length)) {
+          protectedCollections.push("callSheetPlays");
+        }
+        if (!JSON.parse(payload.savedWristbands || "[]").length) protectedCollections.push("savedWristbands");
+        if (protectedCollections.length) {
+          json({
+            ok: false, error: "Publishing would remove populated team data.", current: status(),
+            code: "BC_DESTRUCTIVE_WORKSPACE_REPLACEMENT_BLOCKED", protectedCollections,
+          }, 409);
+          return;
+        }
+        workspace = payload;
+        revision = publishedRevision;
+        json({ ok: true, revision, playerReleaseRevision: release });
+      });
+      await new Promise((resolve) => fixtureServer.listen(0, "127.0.0.1", resolve));
+
+      await page.goto(`http://127.0.0.1:${fixtureServer.address().port}/`, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+      await dismissFirstUse(page);
+      await goToTab(page, "callsheet");
+      const pending = () => page.evaluate((team) => storageManager.getPendingWorkspaceSyncLedger(team), teamId);
+      return { attempts, pending, initialRevision, concurrentRevision, publishedRevision, wristband };
+    }
+
+    test("holds a rejected empty Call Sheet and publishes corrected edits", async ({ page }) => {
+      await page.clock.install();
+      const { attempts, pending, initialRevision, publishedRevision } = await openCallSheetPublishFixture(page, {
+        teamId: "callsheet-destructive-conflict-team",
+      });
+
+      expect(await page.evaluate(async () => {
+        await clearCallSheet();
+        return flushCloudAutoPush();
+      })).toBe(false);
+      expect(attempts).toHaveLength(1);
+      expect(attempts[0]).toMatchObject({ revision: initialRevision, firstDown: [] });
+      const held = await pending();
+      expect(held).toMatchObject({ reviewRequired: true, keys: expect.arrayContaining(["callSheet"]) });
+      expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.CALL_SHEET)["1st-down"].left)).toEqual([]);
+      await expect(page.locator("#saveStatus")).toHaveAttribute("data-sync-state", "error");
+
+      await page.clock.fastForward(61_000);
+      expect(await page.evaluate(() => flushCloudAutoPush())).toBe(false);
+      expect(attempts).toHaveLength(1);
+      expect(await pending()).toMatchObject({ intentId: held.intentId, reviewRequired: true });
+
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => document.body.classList.contains("app-ready"));
+      await goToTab(page, "callsheet");
+      expect(await pending()).toMatchObject({ intentId: held.intentId, reviewRequired: true });
+      expect(await page.evaluate(() => callSheet["1st-down"].left)).toEqual([]);
+
+      await page.evaluate(() => {
+        openCallSheetPlayPicker("1st-down", "left");
+        addCallSheetPlayFromPicker(plays.find((play) => play.id === "counter"));
+      });
+      await page.clock.fastForward(61_000);
+      await expect.poll(pending).toBeNull();
+      expect(attempts).toHaveLength(2);
+      expect(attempts[1]).toMatchObject({ revision: initialRevision, firstDown: ["Counter"] });
+      await expect.poll(() => page.evaluate(() =>
+        storageManager.get(STORAGE_KEYS.CLOUD_SYNC_SETTINGS).lastWorkspaceRevision)).toBe(publishedRevision);
+    });
+
+    test("rebases a Call Sheet save when this device is missing an untouched wristband", async ({ page }) => {
+      const { attempts, pending, initialRevision, wristband } = await openCallSheetPublishFixture(page, {
+        teamId: "callsheet-missing-wristband-team",
+      });
+      expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS)[0].id)).toBe(wristband.id);
+      expect(await page.evaluate(() =>
+        storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [], { skipCloudAutoPush: true }))).toBe(true);
+      expect(await pending()).toBeNull();
+
+      expect(await page.evaluate(async () => {
+        openCallSheetPlayPicker("1st-down", "left");
+        addCallSheetPlayFromPicker(plays.find((play) => play.id === "counter"));
+        return flushCloudAutoPush();
+      })).toBe(true);
+
+      expect(attempts).toHaveLength(2);
+      expect(attempts[0]).toMatchObject({ revision: initialRevision, firstDown: ["Power", "Counter"],
+        payload: { savedWristbands: "[]" } });
+      expect(attempts[1]).toMatchObject({ revision: initialRevision, firstDown: ["Power", "Counter"],
+        payload: { savedWristbands: JSON.stringify([wristband]) } });
+      expect(await pending()).toBeNull();
+    });
+
+    test("retries a concurrent revision while keeping the saved Call Sheet edit", async ({ page }) => {
+      const { attempts, pending, initialRevision, concurrentRevision } = await openCallSheetPublishFixture(page, {
+        teamId: "callsheet-revision-race-team", race: true,
+      });
+      expect(await page.evaluate(async () => {
+        openCallSheetPlayPicker("1st-down", "left");
+        addCallSheetPlayFromPicker(plays.find((play) => play.id === "counter"));
+        return flushCloudAutoPush();
+      })).toBe(false);
+      expect(attempts[0]).toMatchObject({ revision: initialRevision, firstDown: ["Power", "Counter"] });
+      expect(await pending()).toMatchObject({ reviewRequired: false, keys: expect.arrayContaining(["callSheet"]) });
+
+      await expect.poll(pending).toBeNull();
+      expect(attempts).toHaveLength(2);
+      expect(attempts[1]).toMatchObject({
+        revision: concurrentRevision, firstDown: ["Power", "Counter"],
+        payload: { teamName: JSON.stringify("Another coach's team name") },
+      });
+    });
+  });
 
   test("an early coach save survives a reload without journaling canonical startup work", async ({ page }) => {
     const teamId = "startup-journal-team";

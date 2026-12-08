@@ -207,6 +207,7 @@
   function workspaceConflictNeedsReview(error) {
     return error?.code === "BC_WORKSPACE_SEASON_ORIGIN_CONFLICT" ||
       error?.code === "BC_WORKSPACE_REVISION_REVIEW" ||
+      error?.code === "BC_DESTRUCTIVE_WORKSPACE_REPLACEMENT_BLOCKED" ||
       error?.code === "BC_WORKSPACE_SYNC_UNJOURNALED";
   }
 
@@ -935,6 +936,20 @@
         } catch (_seasonConflict) {
           return "held";
         }
+        const local = await buildCloudBackupPayload({ interactive: false });
+        assertReady();
+        assertWorkspaceAuthContext(context);
+        const verdict = {
+          teamId: context.teamId, intentId: current.intentId,
+          generation: current.generation, revision: remote.revision,
+        };
+        const candidate = rebaseCanonicalWorkspaceForAutoPush(local, remote.backup, current.keys);
+        // A matching head proves that nobody else edited it. It does not
+        // make an empty replacement of a populated team collection safe.
+        if (getProtectedWorkspaceCollections(candidate, remote.backup).length) {
+          workspaceHoldVerdict = verdict;
+          return "held";
+        }
         const touchesUnappliedArea = pendingEditsTouchUnappliedAreas(settings, current.keys);
         if (!touchesUnappliedArea && settings.lastWorkspaceRevision && remote.revision === settings.lastWorkspaceRevision) {
           const released = await queuePendingWorkspaceSyncLedgerMutation(context.teamId, (existing) => {
@@ -949,9 +964,6 @@
           return released && !released.reviewRequired ? "released" : "held";
         }
         if (current.keys.every((key) => key !== "playImages" && CANONICAL_TEAM_WORKSPACE_KEYS.has(key))) {
-          const local = await buildCloudBackupPayload({ interactive: false });
-          assertReady();
-          assertWorkspaceAuthContext(context);
           const alreadyPublished = current.keys.every((key) =>
             _cloudStableJson(parseBackupField(local, key, null)) ===
             _cloudStableJson(parseBackupField(remote.backup, key, null)));
@@ -989,10 +1001,7 @@
             return released && !released.reviewRequired ? "released" : "held";
           }
         }
-        workspaceHoldVerdict = {
-          teamId: context.teamId, intentId: current.intentId,
-          generation: current.generation, revision: remote.revision,
-        };
+        workspaceHoldVerdict = verdict;
         return "held";
       });
     } catch (error) {
@@ -1754,30 +1763,31 @@
     return Array.isArray(plays) ? plays.length : 0;
   }
 
+  function getProtectedWorkspaceCollections(localBackup, remoteBackup) {
+    const counts = (backup) => ({
+      playbook: countBackupPlaybookPlays(backup),
+      savedScripts: countBackupCollection(parseBackupField(backup, STORAGE_KEYS.SAVED_SCRIPTS, [])),
+      savedWristbands: countBackupCollection(parseBackupField(backup, STORAGE_KEYS.SAVED_WRISTBANDS, [])),
+      callSheetPlays: countBackupCallSheetPlays(parseBackupField(backup, STORAGE_KEYS.CALL_SHEET, {})),
+      gamePlanBoards: countBackupCollection(parseBackupField(backup, STORAGE_KEYS.GAME_PLAN_BOARDS, {})),
+    });
+    const local = counts(localBackup);
+    const remote = counts(remoteBackup);
+    return Object.keys(remote).filter((key) => remote[key] > 0 && local[key] === 0);
+  }
+
+  function protectedWorkspaceCollectionsMessage(collections) {
+    return `This update would clear the team's ${getDirtyCloudKeyLabels(collections).join(", ")}. Your edits are saved on this device.`;
+  }
+
   function preventEmptyPlaybookOverwrite(localBackup, remoteBackup, opts = {}) {
-    const local = {
-      playbook: countBackupPlaybookPlays(localBackup),
-      savedScripts: countBackupCollection(parseBackupField(localBackup, STORAGE_KEYS.SAVED_SCRIPTS, [])),
-      savedWristbands: countBackupCollection(parseBackupField(localBackup, STORAGE_KEYS.SAVED_WRISTBANDS, [])),
-      callSheetPlays: countBackupCallSheetPlays(parseBackupField(localBackup, STORAGE_KEYS.CALL_SHEET, {})),
-      gamePlanBoards: countBackupCollection(parseBackupField(localBackup, STORAGE_KEYS.GAME_PLAN_BOARDS, {})),
-    };
-    const remote = {
-      playbook: countBackupPlaybookPlays(remoteBackup),
-      savedScripts: countBackupCollection(parseBackupField(remoteBackup, STORAGE_KEYS.SAVED_SCRIPTS, [])),
-      savedWristbands: countBackupCollection(parseBackupField(remoteBackup, STORAGE_KEYS.SAVED_WRISTBANDS, [])),
-      callSheetPlays: countBackupCallSheetPlays(parseBackupField(remoteBackup, STORAGE_KEYS.CALL_SHEET, {})),
-      gamePlanBoards: countBackupCollection(parseBackupField(remoteBackup, STORAGE_KEYS.GAME_PLAN_BOARDS, {})),
-    };
     // A blank or half-hydrated browser can carry settings that make it look
     // structurally valid. It must never erase an independently authored team
     // collection. The Worker repeats this invariant so old cached clients
     // cannot bypass it.
-    const protectedCollections = Object.keys(remote).filter((key) => remote[key] > 0 && local[key] === 0);
+    const protectedCollections = getProtectedWorkspaceCollections(localBackup, remoteBackup);
     if (protectedCollections.length && opts.allowDestructiveWorkspaceReplace !== true) {
-      const err = new Error(
-        `Publish paused: this device is missing team data (${protectedCollections.join(", ")}). Reload the team workspace before publishing.`,
-      );
+      const err = new Error(protectedWorkspaceCollectionsMessage(protectedCollections));
       err.code = "BC_DESTRUCTIVE_WORKSPACE_REPLACEMENT_BLOCKED";
       err.protectedCollections = protectedCollections;
       throw err;
@@ -2297,6 +2307,7 @@
       const err = new Error(`${data.error || `Workspace request failed with ${response.status}`}${detail}`);
       err.status = response.status;
       err.data = data;
+      if (typeof data.code === "string") err.code = data.code;
       // Callers can distinguish an intentionally-ended secure session from
       // a transient workspace outage. auth.js owns the one clear re-login
       // transition; background freshness checks must never surface it again.
@@ -3407,7 +3418,7 @@
       if (opts.auto || needsLocalRefresh) journalKeys.forEach((key) => dirtyKeys.add(key));
       const remoteBeforePush = await fetchCanonicalWorkspace({
         allowMissing: true,
-        ifNoneMatch: needsLocalRefresh ? "" : localRevision,
+        ifNoneMatch: needsLocalRefresh || opts.readFullWorkspace ? "" : localRevision,
         authContext,
       });
       assertReady();
@@ -3703,7 +3714,7 @@
         if (currentIntent?.seasonOriginConflict || currentIntent?.reviewRequired) {
           throw workspacePendingReviewError(currentIntent);
         }
-        return pushCloudBackupInternal({
+        const pushOptions = {
           silent,
           auto: opts.auto === true,
           replaceWorkspace: opts.replaceWorkspace === true,
@@ -3713,7 +3724,22 @@
           dirtyKeys: opts.dirtyKeys,
           pendingWorkspaceSyncIntent: pendingIntentAtStart,
           assertReady,
-        });
+        };
+        try {
+          return await pushCloudBackupInternal(pushOptions);
+        } catch (error) {
+          if (!pushOptions.auto || error.data?.code !== "BC_DESTRUCTIVE_WORKSPACE_REPLACEMENT_BLOCKED") throw error;
+          // A 304 leaves the local snapshot in place. Load the team copy
+          // once so a missing, untouched collection does not block a save.
+          // Pending areas still go through the same revision and data checks.
+          const retryIntent = await waitForPendingWorkspaceSyncLedger(authContext.teamId);
+          assertReady();
+          assertWorkspaceAuthContext(authContext);
+          if (retryIntent?.seasonOriginConflict || retryIntent?.reviewRequired) {
+            throw workspacePendingReviewError(retryIntent);
+          }
+          return pushCloudBackupInternal({ ...pushOptions, readFullWorkspace: true });
+        }
       });
       publishCommitted = true;
       assertReady();
@@ -3840,7 +3866,10 @@
         }
         return { authContextChanged: true, committed: err.committed === true };
       }
-      if (workspaceConflictNeedsReview(err)) {
+      // A denied manual replacement may have no edits queued for review.
+      const needsReview = workspaceConflictNeedsReview(err) &&
+        (err.code !== "BC_DESTRUCTIVE_WORKSPACE_REPLACEMENT_BLOCKED" || Boolean(pendingIntentAtStart?.keys.length));
+      if (needsReview) {
         rememberWorkspaceReviewForSession(authContext, err);
         try {
           const held = await markPendingWorkspaceSyncForReview(authContext.teamId);
@@ -3864,12 +3893,11 @@
       // the transient network issue itself.
       if (!opts.auto) {
         _cloudFailJob(publishJobKey, err, {
-          label: err?.code === "BC_CALLSHEET_UNSAVED" ? "Call Sheet changes are not saved" : workspaceConflictNeedsReview(err)
+          label: err?.code === "BC_CALLSHEET_UNSAVED" ? "Call Sheet changes are not saved" : needsReview
             ? workspacePausedLabel()
             : "Publish needs attention — saved on this device",
-          retry: workspaceConflictNeedsReview(err)
-            ? null : () => publishTeamWorkspace(opts),
-          ...(workspaceConflictNeedsReview(err) ? REVIEW_LOCAL_WORK_ACTION : {}),
+          retry: needsReview ? null : () => publishTeamWorkspace(opts),
+          ...(needsReview ? REVIEW_LOCAL_WORK_ACTION : {}),
         });
       }
       if (!deferredToOtherTab) {
@@ -3878,12 +3906,12 @@
           domains: getDirtyCloudKeyLabels(opts.dirtyKeys),
           summary: err.message || "Publish failed",
           failedDomain: (opts.dirtyKeys instanceof Set ? opts.dirtyKeys : cloudAutoPushDirtyKeys).has("playImages") ? "media" : "workspace",
-          retryAction: workspaceConflictNeedsReview(err)
+          retryAction: needsReview
             ? "Review local work before publishing."
             : silent ? "Use Retry from the save status chip." : "Open Recovery Tools and retry the local workspace republish.",
         });
         updateCloudSyncModalStatus(err.message, "error");
-        if (!silent) showToast(err.message, workspaceConflictNeedsReview(err)
+        if (!silent) showToast(err.message, needsReview
           ? { type: "warning", persistent: true, actionLabel: "Review local work", action: "reviewLocalSeasonWork" }
           : { type: "error", duration: 6000 });
       }
@@ -3975,7 +4003,9 @@
         label: getDirtyCloudKeyLabels([key])[0],
         differs: _cloudStableJson(parseBackupField(local, key, null)) !== _cloudStableJson(parseBackupField(head.backup, key, null)),
       }));
-    return { head, areas };
+    const candidate = rebaseCanonicalWorkspaceForAutoPush(local, head.backup, intent.keys);
+    const protectedCollections = getProtectedWorkspaceCollections(candidate, head.backup);
+    return { head, areas, protectedCollections };
   }
 
   // After the coach restores the team's version, this device matches the team
@@ -4022,10 +4052,20 @@
       const areaText = comparison?.areas?.length
         ? `\n\nCompared with the team's copy right now:\n${comparison.areas.map((area) => `• ${area.label}: ${area.differs ? "different from the team's" : "same as the team's"}`).join("\n")}`
         : "";
-      const canKeepLocal = Boolean(comparison?.head);
+      const protectedCollections = comparison?.protectedCollections || [];
+      const blockedByReplacement = protectedCollections.length > 0;
+      const canKeepLocal = Boolean(comparison?.head && !blockedByReplacement);
       const canUseTeam = Boolean(comparison?.head && comparison.areas.some((area) => area.differs));
+      const intro = blockedByReplacement
+        ? protectedWorkspaceCollectionsMessage(protectedCollections)
+        : "Your edits are safe on this device. They are paused because the team version changed since you started them, and this device cannot tell whether it is safe to overwrite it.";
+      const keepLocalText = canKeepLocal
+        ? "Keep my changes: publishes your edits over the team version reviewed here. Only the listed areas are replaced.\n"
+        : blockedByReplacement
+          ? "Add content to the affected area to resume publishing.\n"
+          : "Reopen this review when the team version is available to choose what to publish.\n";
       const choice = await showChoice(
-        `Your edits are safe on this device. They are paused because the team version changed since you started them, and this device cannot tell whether it is safe to overwrite it.\n\n${originText}\n${journalText}${areaText}\n\n${canKeepLocal ? "Keep my changes: publishes your edits over the team version reviewed here. Only the listed areas are replaced.\n" : "Reopen this review when the team version is available to choose what to publish.\n"}${canUseTeam ? "Use the team's version: replaces this device's copy with the team's. A snapshot of this device is saved first and the restore can be undone.\n" : ""}Download review file: saves a copy of your work. Nothing is published or removed.\n\nThe file excludes unsaved screen edits, diagrams, videos, and upload queues. Store it securely; it contains team data and cannot be imported as a normal backup.`,
+        `${intro}\n\n${originText}\n${journalText}${areaText}\n\n${keepLocalText}${canUseTeam ? "Use the team's version: replaces this device's copy with the team's. A snapshot of this device is saved first and the restore can be undone.\n" : ""}Download review file: saves a copy of your work. Nothing is published or removed.\n\nThe file excludes unsaved screen edits, diagrams, videos, and upload queues. Store it securely; it contains team data and cannot be imported as a normal backup.`,
         {
           title: "Review Local Work",
           icon: "🛟",
@@ -5347,6 +5387,8 @@
         showToast(err.message, { type: "warning", persistent: true });
       } else if (workspaceConflictNeedsReview(err)) {
         cloudAutoPushSeasonConflict = true;
+        cloudAutoPushHoldCheckedAt = Date.now();
+        scheduleCloudAutoPushTimer(WORKSPACE_HOLD_RECHECK_MS, context);
         _cloudFailJob(cloudJobKey, err, { label: workspacePausedLabel(), retry: null, ...REVIEW_LOCAL_WORK_ACTION });
         if (typeof window.failPlayerPublishJobs === "function") {
           window.failPlayerPublishJobs(err, { label: workspacePausedLabel(), retry: null, ...REVIEW_LOCAL_WORK_ACTION });
