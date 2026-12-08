@@ -26,11 +26,11 @@ const SANITIZE_FIELDS = [
   { key: "motion", label: "Motion" },
   { key: "protection", label: "Protection" },
   { key: "lineCall", label: "Line Call" },
-  { key: "preferredSituation", label: "Preferred Situation", type: "select", optionsFn: () => _editorOptions("preferredSituation", _SITUATION_DEFAULTS) },
-  { key: "preferredDown", label: "Preferred Down", type: "select", options: ["", "1", "2", "3", "4"] },
-  { key: "preferredDistance", label: "Preferred Distance", type: "select", options: ["", "Short", "Medium", "Long"] },
+  { key: "preferredSituation", label: "Preferred Situation", type: "select", bucketOptions: _SITUATION_DEFAULTS, optionsFn: () => _editorOptions("preferredSituation", _SITUATION_DEFAULTS) },
+  { key: "preferredDown", label: "Preferred Down", type: "select", bucketOptions: true, options: ["", "1", "2", "3", "4"] },
+  { key: "preferredDistance", label: "Preferred Distance", type: "select", bucketOptions: true, options: ["", "Short", "Medium", "Long"] },
   { key: "preferredHash", label: "Preferred Hash", type: "select", options: ["", "Left", "Middle", "Right", "Any"] },
-  { key: "preferredFieldPosition", label: "Preferred Field Position", type: "select", optionsFn: () => _editorOptions("preferredFieldPosition", _FIELD_POS_DEFAULTS) },
+  { key: "preferredFieldPosition", label: "Preferred Field Position", type: "select", bucketOptions: _FIELD_POS_DEFAULTS, optionsFn: () => _editorOptions("preferredFieldPosition", _FIELD_POS_DEFAULTS) },
   { key: "tempo", label: "Tempo" },
   { key: "practiceFront", label: "Practice Front" },
   { key: "practiceDefense", label: "Practice Defense" },
@@ -75,6 +75,8 @@ let _sanitizeSaving = false;
 let _sanitizeNeedsReview = false;
 let _sanitizeOppositeFilter = "all";
 let _sanitizeSameAsFilter = "all";
+let _sanitizeBucketView = false;
+let _sanitizeBucketValue = "";
 
 // A filtered cleanup must operate on the exact review set that was visible
 // when the coach opened it. Metadata changes can legitimately alter a live
@@ -96,7 +98,7 @@ function hasUnsavedPlaybookCleanup() {
   const original = def.type === "boolean"
     ? (typeof play[def.key] === "boolean" ? String(play[def.key]) : "")
     : String(play[def.key] || "").trim();
-  return String(active.value || "").trim() !== original;
+  return _sanitizeInputValue(active, original) !== original;
 }
 
 function _sanitizeDownloadReview() {
@@ -332,6 +334,14 @@ async function _persistSanitizeChanges(options = {}) {
     const download = document.getElementById("playbookSanitizeReviewDownload");
     if (notice) notice.hidden = true;
     if (download) download.hidden = true;
+    if (_sanitizeBucketViewActive()) {
+      const restoreFocus = active?.closest("#playbookSanitizeBody");
+      _renderSanitizeList();
+      if (restoreFocus) {
+        const input = active.id && document.getElementById(active.id);
+        (input || restoreFocus.querySelector('.pb-sanitize-bucket[aria-pressed="true"]'))?.focus({ preventScroll: true });
+      }
+    }
     return true;
   } catch (error) {
     console.error("Cleanup was saved but could not refresh:", error);
@@ -371,6 +381,58 @@ function _sanitizeScopeLabel() {
 
 function _sanitizeFieldDef(key) {
   return SANITIZE_FIELDS.find((f) => f.key === key) || SANITIZE_FIELDS[0];
+}
+
+function _sanitizeBucketViewAvailable(def = _sanitizeFieldDef(_sanitizeFieldKey)) {
+  return Boolean(def.bucketOptions && !_sanitizeFocusAppliesTo(def));
+}
+
+function _sanitizeBucketViewActive(def) {
+  return _sanitizeBucketView && _sanitizeBucketViewAvailable(def);
+}
+
+function _sanitizeBucketValues(value) {
+  // Match the separators accepted by call sheet criteria, retaining display case.
+  return String(value ?? "").split(/[,|;\/]+/).map((part) => part.trim()).filter(Boolean);
+}
+
+function _sanitizeBuckets(def, entries) {
+  const buckets = new Map([["", { label: "Unassigned", entries: [] }]]);
+  const add = (value) => {
+    const key = value.toLowerCase();
+    if (!buckets.has(key)) buckets.set(key, { label: value, entries: [] });
+    return buckets.get(key);
+  };
+  (def.options ?? def.bucketOptions).forEach(add);
+  entries.forEach((entry) => {
+    const values = _sanitizeBucketValues(entry.play[def.key]);
+    const seen = new Set();
+    values.forEach((value) => {
+      const bucket = add(value);
+      if (!seen.has(bucket)) bucket.entries.push(entry);
+      seen.add(bucket);
+    });
+    if (!values.length) buckets.get("").entries.push(entry);
+  });
+  if (_sanitizeBucketValue) add(_sanitizeBucketValue);
+  return buckets;
+}
+
+function _sanitizeInputValue(input, previous) {
+  const value = input.value.trim();
+  const source = input.dataset.sanitizeBucket;
+  if (source === undefined) return value;
+  const target = value.toLowerCase();
+  if (source === target) return previous;
+  const values = _sanitizeBucketValues(previous);
+  if (!source) return values.length ? previous : value;
+  const sourceIndex = values.findIndex((tag) => tag.toLowerCase() === source);
+  if (sourceIndex < 0) return previous;
+  const remaining = values.filter((tag) => tag.toLowerCase() !== source);
+  if (value && !remaining.some((tag) => tag.toLowerCase() === target)) {
+    remaining.splice(sourceIndex, 0, value);
+  }
+  return remaining.join(",");
 }
 
 /**
@@ -603,7 +665,10 @@ async function openPlaybookSanitize(options = {}) {
     showToast("Import a playbook CSV first", { duration: 2500, type: "error" });
     return;
   }
-  if (options.fieldKey) _sanitizeFieldKey = options.fieldKey;
+  if (options.fieldKey && options.fieldKey !== _sanitizeFieldKey) {
+    _sanitizeFieldKey = options.fieldKey;
+    _sanitizeBucketValue = "";
+  }
   if (!options.keepFocus) _sanitizeClearFocus();
   if (!options.keepFiltered) {
     _sanitizeUseFiltered = false;
@@ -656,6 +721,7 @@ async function openPlaybookSanitizeFocused(fieldKey, values) {
     .filter((value, idx, arr) => arr.indexOf(value) === idx);
   if (!cleanValues.length) return;
   _sanitizeFieldKey = fieldKey;
+  _sanitizeBucketValue = "";
   _sanitizeUseFiltered = false;
   _sanitizeFilteredSnapshot = null;
   _sanitizeHideCompleted = false;
@@ -731,7 +797,10 @@ function _renderSanitizePicker() {
 
   const hideToggle = document.getElementById("playbookSanitizeHideToggle");
   if (hideToggle) hideToggle.checked = _sanitizeHideCompleted;
-  document.getElementById("playbookSanitizeHideLabel").hidden = _sanitizeFieldKey === "relatedPlays";
+  document.getElementById("playbookSanitizeHideLabel").hidden =
+    _sanitizeFieldKey === "relatedPlays" || _sanitizeBucketViewActive();
+  document.getElementById("playbookSanitizeBucketViewLabel").hidden = !_sanitizeBucketViewAvailable();
+  document.getElementById("playbookSanitizeBucketViewToggle").checked = _sanitizeBucketViewActive();
   document.getElementById("playbookSanitizeRelationFilters").hidden = _sanitizeFieldKey !== "relatedPlays";
   document.getElementById("playbookSanitizeOppositeFilter").value = _sanitizeOppositeFilter;
   document.getElementById("playbookSanitizeSameAsFilter").value = _sanitizeSameAsFilter;
@@ -745,6 +814,7 @@ async function setPlaybookSanitizeField(key) {
     if (picker) picker.value = _sanitizeFieldKey;
     return;
   }
+  if (key !== _sanitizeFieldKey) _sanitizeBucketValue = "";
   _sanitizeFieldKey = key;
   _sanitizeClearFocus();
   _renderSanitizePicker();
@@ -766,6 +836,35 @@ async function setPlaybookSanitizeHide(eventOrValue) {
   _renderSanitizeList();
 }
 
+async function setPlaybookSanitizeBucketView(event) {
+  const toggle = event.target;
+  const checked = toggle.checked;
+  if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) {
+    toggle.checked = _sanitizeBucketViewActive();
+    return;
+  }
+  _sanitizeBucketView = checked;
+  _renderSanitizePicker();
+  _renderSanitizeList();
+}
+
+async function setPlaybookSanitizeBucket(value) {
+  if (!_sanitizeBucketViewActive() || value === _sanitizeBucketValue) return;
+  if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) return;
+  _sanitizeBucketValue = value;
+  _renderSanitizeList();
+  document.querySelector('#playbookSanitizeBody .pb-sanitize-bucket[aria-pressed="true"]')?.focus({ preventScroll: true });
+}
+
+function _renderSanitizeBuckets(def, buckets, selectedKey) {
+  const buttons = [...buckets].map(([key, bucket]) => `
+    <button type="button" class="pb-sanitize-bucket" aria-pressed="${key === selectedKey}"
+      data-action="setPlaybookSanitizeBucket" data-arg="${escapeHtml(key ? bucket.label : "")}">
+      <span>${escapeHtml(bucket.label)}</span><strong>${bucket.entries.length}</strong>
+    </button>`).join("");
+  return `<div class="pb-sanitize-buckets" role="group" aria-label="${escapeHtml(def.label)} buckets">${buttons}</div>`;
+}
+
 function _renderSanitizeList() {
   const body = document.getElementById("playbookSanitizeBody");
   const status = document.getElementById("playbookSanitizeStatus");
@@ -779,16 +878,28 @@ function _renderSanitizeList() {
   const total = entries.length;
   const scopeLabel = _sanitizeScopeLabel();
   const focusActive = _sanitizeFocusAppliesTo(def);
+  const buckets = _sanitizeBucketViewActive(def) ? _sanitizeBuckets(def, entries) : null;
+  const selectedKey = _sanitizeBucketValue.toLowerCase();
+  const selectedBucket = buckets?.get(selectedKey);
+  const bucketPanel = buckets ? _renderSanitizeBuckets(def, buckets, selectedKey) : "";
+  const bucketOptions = buckets ? [...buckets].map(([key, { label }]) => {
+    const value = key ? label : "";
+    const optionLabel = key ? label : selectedKey ? "Remove from this bucket" : "Choose a bucket";
+    return `<option value="${escapeHtml(value)}" ${key === selectedKey ? "selected" : ""}>${escapeHtml(optionLabel)}</option>`;
+  }).join("") : "";
   const scopedEntries = focusActive
     ? entries.filter((entry) => _sanitizeEntryMatchesFocus(entry, def))
     : entries;
-  const missingPlays = scopedEntries.filter(({ play }) =>
+  const visibleEntries = selectedBucket?.entries ?? scopedEntries.filter(({ play }) =>
     _sanitizeHideCompleted ? _sanitizeIsEmpty(play, def.key) : true,
   );
   const missingCount = entries.filter(({ play }) => _sanitizeIsEmpty(play, def.key)).length;
-  const standardizePanel = focusActive ? "" : _renderSanitizeStandardizePanel(def, scopedEntries);
+  const standardizePanel = focusActive || buckets ? "" : _renderSanitizeStandardizePanel(def, scopedEntries);
   if (status) {
-    if (focusActive) {
+    if (selectedBucket) {
+      const count = visibleEntries.length;
+      status.textContent = `${selectedBucket.label} · ${count} ${count === 1 ? (_sanitizeUseFiltered ? "filtered play" : "play") : scopeLabel}`;
+    } else if (focusActive) {
       status.textContent = `${scopedEntries.length} focused ${scopeLabel} for ${def.label}`;
     } else {
       status.textContent = _sanitizeHideCompleted
@@ -797,7 +908,13 @@ function _renderSanitizeList() {
     }
   }
 
-  if (missingPlays.length === 0) {
+  if (selectedBucket && visibleEntries.length === 0) {
+    const message = total === 0 && _sanitizeUseFiltered ? "No plays in the filtered review set." : "No plays in this bucket.";
+    body.innerHTML = `${bucketPanel}<p class="pb-sanitize-empty">${message}</p>`;
+    return;
+  }
+
+  if (visibleEntries.length === 0) {
     body.innerHTML = `
       ${focusActive ? _renderSanitizeFocusPanel(def, scopedEntries) : ""}
       ${standardizePanel}
@@ -813,9 +930,9 @@ function _renderSanitizeList() {
   // Build a single shared datalist of every existing value (including from
   // related fields if vocabKeys is set) so all text inputs autocomplete from
   // the same vocabulary. Drives the typo-suggestion logic in commit too.
-  const vocab = _sanitizeVocab(def);
+  const vocab = buckets ? [] : _sanitizeVocab(def);
   const sharedDatalistId = "pbSanitizeSharedVocab";
-  const sharedDatalistHtml = `
+  const sharedDatalistHtml = buckets ? "" : `
     <datalist id="${sharedDatalistId}">
       ${vocab.map((v) => `<option value="${escapeHtml(v)}"></option>`).join("")}
     </datalist>`;
@@ -825,6 +942,14 @@ function _renderSanitizeList() {
   const inputHtmlFor = (play, masterIdx) => {
     const value = String(play[def.key] || "");
     const inputId = `pbSanitizeInput-${masterIdx}`;
+    if (buckets) {
+      return `
+        <select id="${inputId}" class="pb-sanitize-input pb-sanitize-select"
+          aria-label="${escapeHtml(`${selectedKey ? "Change bucket" : "Assign bucket"} for ${play.play || "unnamed play"}`)}"
+          data-master-idx="${masterIdx}" data-sanitize-bucket="${escapeHtml(selectedKey)}">
+          ${bucketOptions}
+        </select>`;
+    }
     if (def.type === "boolean") {
       const v = play[def.key];
       const cur = v === true ? "true" : v === false ? "false" : "";
@@ -860,7 +985,7 @@ function _renderSanitizeList() {
         placeholder="Type or pick — ${vocab.length} known" autocomplete="off" spellcheck="false" />`;
   };
 
-  const rowsHtml = missingPlays.map(({ play, idx }) => {
+  const rowsHtml = visibleEntries.map(({ play, idx }) => {
     const fullCallHtml = _sanitizePlaySummary(play); // already HTML-safe
     const context = _sanitizePlayContext(play);
     const filled = !_sanitizeIsEmpty(play, def.key);
@@ -882,6 +1007,7 @@ function _renderSanitizeList() {
   }).join("");
 
   body.innerHTML =
+    bucketPanel +
     sharedDatalistHtml +
     (focusActive ? _renderSanitizeFocusPanel(def, scopedEntries) : "") +
     standardizePanel +
@@ -1329,8 +1455,8 @@ function _commitSanitizeInput(el) {
     return;
   }
 
-  const value = String(el.value || "").trim();
   const previous = String(play[def.key] || "").trim();
+  const value = _sanitizeInputValue(el, previous);
 
   // Always re-render suggestions: a typed value that's new gets a typo
   // warning; an exact match clears any prior warning.
@@ -1359,7 +1485,7 @@ function _commitSanitizeInput(el) {
   // If suggestions are showing, we let the user resolve them first.
   const suggestEl = document.getElementById(`pbSanitizeSuggest-${masterIdx}`);
   const hasSuggestions = suggestEl && !suggestEl.hidden;
-  if (_sanitizeHideCompleted && value && row && !hasSuggestions) {
+  if (_sanitizeHideCompleted && !_sanitizeBucketViewActive(def) && value && row && !hasSuggestions) {
     setTimeout(() => {
       if (row.isConnected && _sanitizeHideCompleted && !_sanitizeNeedsReview) {
         const status = document.getElementById("playbookSanitizeStatus");

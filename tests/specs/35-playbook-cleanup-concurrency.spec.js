@@ -159,6 +159,68 @@ test("cleanup preserves an existing multi-value select when leaving the field", 
   await expect.poll(() => page.evaluate(async () => (await storageManager.getPlaybook())[0].preferredDown)).toBe("3");
 });
 
+test("bucket cleanup groups each preference and moves only the selected membership", async ({ page }) => {
+  await page.evaluate(async () => {
+    await closePlaybookSanitize();
+    Object.assign(plays[0], {
+      preferredSituation: "2 Minute|Short Yardage",
+      preferredDown: "1,2",
+      preferredDistance: "short/SHORT;Long",
+      preferredFieldPosition: "Green;Custom Zone",
+    });
+    plays[1].preferredDown = "1";
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Fixture save failed.");
+    filteredPlays = [plays[0]];
+    await openPlaybookSanitizeFiltered();
+  });
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  const field = cleanup.locator("#playbookSanitizeField");
+  const view = cleanup.getByRole("checkbox", { name: "Bucket view" });
+  const bucket = (label) => cleanup.locator(".pb-sanitize-bucket")
+    .filter({ has: page.locator("span").and(page.getByText(label, { exact: true })) });
+  await expect(view).not.toBeVisible();
+  await field.selectOption("preferredSituation");
+  await view.check();
+  for (const [key, labels] of [
+    ["preferredSituation", ["2 Minute", "Short Yardage"]],
+    ["preferredDistance", ["Short", "Long"]],
+    ["preferredFieldPosition", ["Green", "Custom Zone"]],
+    ["preferredDown", ["1", "2"]],
+  ]) {
+    await field.selectOption(key);
+    await expect(bucket("Unassigned")).toHaveAttribute("aria-pressed", "true");
+    for (const label of labels) {
+      await expect(bucket(label).locator("strong")).toHaveText("1");
+    }
+  }
+
+  await bucket("1").click();
+  const power = cleanup.locator("#pbSanitizeInput-0");
+  await expect(power).toHaveValue("1");
+  await expect(cleanup.locator("#pbSanitizeInput-1")).toHaveCount(0);
+  await page.evaluate(() => { filteredPlays = []; });
+  await power.selectOption("3");
+  await expect(bucket("1").locator("strong")).toHaveText("0");
+  await expect(bucket("2").locator("strong")).toHaveText("1");
+  await expect(bucket("3").locator("strong")).toHaveText("1");
+  await bucket("3").click();
+  await expect(power).toHaveValue("3");
+
+  const filteredOnly = cleanup.getByRole("checkbox", { name: "Only filtered plays" });
+  await filteredOnly.uncheck();
+  await expect(bucket("1").locator("strong")).toHaveText("1");
+  await filteredOnly.check();
+  await expect(bucket("1").locator("strong")).toHaveText("0");
+  await expect(bucket("3").locator("strong")).toHaveText("0");
+  await expect(cleanup.locator(".pb-sanitize-input")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(cleanup).not.toBeVisible();
+  const savedDowns = await page.evaluate(async () => (
+    (await storageManager.getPlaybook()).map((play) => play.preferredDown)
+  ));
+  expect(savedDowns).toEqual(["3,2", "1"]);
+});
+
 test("changing a key player name in cleanup clears its old roster link", async ({ page }) => {
   await page.evaluate(async () => {
     await closePlaybookSanitize();
