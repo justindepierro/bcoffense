@@ -494,7 +494,7 @@ async function createWristbandCardFromScript() {
   }
 
   const defaultName = (document.getElementById("scriptName") || {}).value || "From Script";
-  const cardName = await showPrompt("Card name:", defaultName, { title: "Create Card from Script", icon: "📋" });
+  const cardName = await showPrompt("Card name:", defaultName, { title: "Create Card from Script", iconName: "clipboard-list" });
   if (!cardName) return;
 
   // #148: Preserve script order
@@ -537,12 +537,12 @@ function updateWristbandSourceBadge() {
     badge.className = "wb-source-badge hidden";
     return;
   }
-  const icon = src.type === "gameplan" ? "🎯" : "📋";
+  const icon = src.type === "gameplan" ? "target" : "clipboard-list";
   const label = src.type === "gameplan"
     ? `From Game Plan${src.opponent ? ` · vs ${escapeHtml(src.opponent)}` : ""}`
     : "From Script";
   const ts = src.ts ? new Date(src.ts).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "";
-  badge.innerHTML = `${icon} ${label}${ts ? ` <span class="wb-source-ts">${ts}</span>` : ""}`;
+  badge.innerHTML = `${communicationIcon(icon)} ${label}${ts ? ` <span class="wb-source-ts">${ts}</span>` : ""}`;
   badge.className = "wb-source-badge";
 }
 
@@ -590,7 +590,7 @@ async function showWristbandNotYetList() {
   await showModal(
     `<p style="margin-bottom:var(--space-sm);"><strong>${notYet.length}</strong> of ${sourcePlays.length} ${escapeHtml(sourceLabel)} play${sourcePlays.length !== 1 ? "s" : ""} not yet on wristband:</p>
      <ul style="list-style:disc;margin-left:var(--space-md);max-height:240px;overflow-y:auto;font-size:var(--font-size-sm);">${listHtml}</ul>`,
-    { title: `Not Yet on Wristband (${notYet.length})`, icon: "📋" }
+    { title: `Not Yet on Wristband (${notYet.length})`, iconName: "clipboard-list" }
   );
 }
 
@@ -659,7 +659,7 @@ async function reconcileWristbandWithSource() {
   const user = getCurrentAuthUser();
   const ok = await showConfirm(
     `<p>${parts}</p><p style="margin-top:var(--space-sm);font-size:var(--font-size-sm);color:var(--color-text-muted);">Manual cell colors and write-ins are preserved. Only source-tagged cells are removed.</p>`,
-    { title: `Reconcile with ${sourceLabel}`, icon: "🔄", confirmText: "Reconcile" }
+    { title: `Reconcile with ${sourceLabel}`, iconName: "refresh", confirmText: "Reconcile" }
   );
   if (!ok) return;
   const currentSource = src.type === "gameplan" ? _gpReadWristbandTransferSource(src)?.plays : script.filter((play) => !play.isSeparator);

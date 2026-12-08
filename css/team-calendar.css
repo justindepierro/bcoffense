@@ -101,18 +101,8 @@ section.team-calendar .btn,
   white-space: normal;
 }
 
-.team-calendar-month-trigger::after {
-  content: "";
-  flex: 0 0 auto;
-  inline-size: .4em;
-  block-size: .4em;
-  border-block-end: 2px solid currentColor;
-  border-inline-end: 2px solid currentColor;
-  transform: translateY(-.12em) rotate(45deg);
-}
-
-.team-calendar-month-trigger[aria-expanded="true"]::after {
-  transform: translateY(.12em) rotate(225deg);
+.team-calendar-month-trigger[aria-expanded="true"] > .communication-icon {
+  transform: rotate(180deg);
 }
 
 .team-calendar-month-picker {
@@ -394,10 +384,11 @@ button.team-calendar-event {
 
 .team-calendar-event-arrow {
   position: absolute;
+  display: grid;
   inset-block-start: 50%;
   inset-inline-end: var(--space-sm);
   color: var(--color-text-muted);
-  font-size: var(--font-size-lg);
+  font-size: var(--font-size-sm);
   line-height: 1;
   transform: translateY(-50%);
 }

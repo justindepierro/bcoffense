@@ -245,6 +245,12 @@ table.sortable th {
   outline-offset: 1px;
 }
 
+#playbookTable .pb-row-actions > button > .communication-icon,
+#playbookTable .col-gameplan > .gp-toggle-btn > .communication-icon {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
 @media (hover: hover) {
   #playbookTable .pb-row-actions > button:hover {
     border-color: var(--color-primary);
@@ -263,6 +269,7 @@ table.sortable th {
 }
 
 #playbookTable .pb-row-actions > .pb-readiness-btn {
+  gap: var(--space-xs);
   padding-inline: 6px;
   color: var(--color-primary);
   font-weight: 800;

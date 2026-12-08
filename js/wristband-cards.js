@@ -20,15 +20,15 @@ function renderCardTabs() {
     .join("");
 
   if (wristbandCards.length < MAX_CARDS) {
-    html += `<button class="add-card-btn" data-action="addNewCard" title="Add new card">+ Add Card</button>`;
+    html += `<button class="add-card-btn" data-action="addNewCard" title="Add new card">${communicationIcon("plus")} Add Card</button>`;
   }
 
   if (wristbandCards.length < MAX_CARDS) {
-    html += `<button class="btn btn-sm wb-duplicate-card-btn" data-action="duplicateCard" title="Duplicate current card">📋 Duplicate</button>`;
+    html += `<button class="btn btn-sm wb-duplicate-card-btn" data-action="duplicateCard" title="Duplicate current card">${communicationIcon("copy")} Duplicate</button>`;
   }
 
   if (wristbandCards.length > 1) {
-    html += `<button class="btn btn-danger btn-sm wb-remove-card-btn" data-action="removeCurrentCard" title="Remove current card">🗑 Remove</button>`;
+    html += `<button class="btn btn-danger btn-sm wb-remove-card-btn" data-action="removeCurrentCard" title="Remove current card">${communicationIcon("trash")} Remove</button>`;
   }
 
   container.innerHTML = html;

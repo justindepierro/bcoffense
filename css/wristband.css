@@ -3860,6 +3860,7 @@ body.shell-phone #wristband .wb-phone-editor-action {
 
 body.shell-phone #wristband .wb-phone-editor-action {
   padding: 0 10px;
+  gap: 3px;
   color: var(--color-primary);
   background: var(--color-primary-light);
 }

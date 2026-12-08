@@ -3284,7 +3284,8 @@ body.is-mobile-screen .cs-context-menu :is(.cs-ctx-note-input, .cs-ctx-note-save
 }
 
 .cs-cell-note-badge {
-  font-size: var(--font-size-3xs);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
   flex-shrink: 0;
   cursor: default;
   margin-left: 1px;
@@ -3681,6 +3682,7 @@ body.is-mobile-screen .cs-context-menu :is(.cs-ctx-note-input, .cs-ctx-note-save
 .cs-suggest-btn {
   background: none;
   border: none;
+  color: inherit;
   cursor: pointer;
   font-size: var(--font-size-base);
   padding: 0 4px;
@@ -3698,6 +3700,7 @@ body.is-mobile-screen .cs-context-menu :is(.cs-ctx-note-input, .cs-ctx-note-save
 
 /* Dead-vs warning badge */
 .cs-dead-vs-badge {
+  color: var(--color-warning);
   font-size: var(--font-size-sm);
   cursor: help;
   flex-shrink: 0;

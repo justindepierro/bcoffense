@@ -843,13 +843,13 @@ function updateActiveFilterBar() {
 
   // Workflow filters (#112-114)
   const workflowFilters = [
-    { id: "pbScoutFilter", label: "🔍 Scout Recs" },
-    { id: "pbInWeekFilter", label: "📋 In Week" },
-    { id: "pbUnusedFilter", label: "📄 Unused" },
+    { id: "pbScoutFilter", label: "Scout Recs", icon: "search" },
+    { id: "pbInWeekFilter", label: "In Week", icon: "calendar" },
+    { id: "pbUnusedFilter", label: "Unused", icon: "file" },
   ];
-  workflowFilters.forEach(({ id, label }) => {
+  workflowFilters.forEach(({ id, label, icon }) => {
     if (document.getElementById(id)?.checked) {
-      parts.push({ label, layer: id, value: "1" });
+      parts.push({ label, icon, layer: id, value: "1" });
     }
   });
   const studyFilterLabels = {
@@ -866,12 +866,12 @@ function updateActiveFilterBar() {
     });
   });
   const mediaFilterLabels = {
-    hasDiagram: "🖼️ Has diagram",
-    noDiagram: "◻️ No diagram",
-    hasClips: "🎬 Has clips",
+    hasDiagram: { label: "Has diagram", icon: "photo" },
+    noDiagram: { label: "No diagram", icon: "eye-off" },
+    hasClips: { label: "Has clips", icon: "video" },
   };
   playbookMediaFilters.forEach((value) => {
-    parts.push({ label: mediaFilterLabels[value] || value, layer: "media", value });
+    parts.push({ label: value, ...mediaFilterLabels[value], layer: "media", value });
   });
   // Show/hide bulk add button based on whether any plays are filtered
   const bulkBtn = document.getElementById("pbBulkAddBtn");
@@ -889,7 +889,7 @@ function updateActiveFilterBar() {
   pills.innerHTML = parts
     .map(
       (part) =>
-        `<span class="pb-pill" data-layer="${part.layer}" data-value="${escapeHtml(part.value)}">${escapeHtml(part.label)} <button data-action="removeFilter" data-layer="${part.layer}" data-filter-value="${escapeHtml(part.value)}">&times;</button></span>`,
+        `<span class="pb-pill" data-layer="${part.layer}" data-value="${escapeHtml(part.value)}">${communicationIcon(part.icon)}${escapeHtml(part.label)} <button type="button" data-action="removeFilter" data-layer="${part.layer}" data-filter-value="${escapeHtml(part.value)}" aria-label="Remove ${escapeHtml(part.label)} filter">${communicationIcon("x")}</button></span>`,
     )
     .join("");
   if (

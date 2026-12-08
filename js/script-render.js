@@ -354,14 +354,14 @@ function renderPeriodHeaderMoreMenu(index, periodLabel, hideProtection) {
   const protectionLabel = hideProtection ? "Show protection" : "Hide protection";
   return `
     <details class="period-header-more">
-      <summary title="More actions for ${escapeHtml(periodLabel)}" aria-label="More actions for ${escapeHtml(periodLabel)}">⋯ <span>More</span></summary>
+      <summary title="More actions for ${escapeHtml(periodLabel)}" aria-label="More actions for ${escapeHtml(periodLabel)}">${communicationIcon("dots")} <span>More</span></summary>
       <div class="period-header-more-panel" role="group" aria-label="More actions for ${escapeHtml(periodLabel)}">
-        <button type="button" class="ph-btn" data-action="movePeriod" data-idx="${index}" data-dir="-1" title="Move period up" aria-label="Move ${escapeHtml(periodLabel)} up">▲</button>
-        <button type="button" class="ph-btn" data-action="movePeriod" data-idx="${index}" data-dir="1" title="Move period down" aria-label="Move ${escapeHtml(periodLabel)} down">▼</button>
-        <button type="button" class="ph-btn" data-action="duplicatePeriod" data-idx="${index}" title="Duplicate period" aria-label="Duplicate ${escapeHtml(periodLabel)}">⧉</button>
+        <button type="button" class="ph-btn" data-action="movePeriod" data-idx="${index}" data-dir="-1" title="Move period up" aria-label="Move ${escapeHtml(periodLabel)} up">${communicationIcon("arrow-up")}</button>
+        <button type="button" class="ph-btn" data-action="movePeriod" data-idx="${index}" data-dir="1" title="Move period down" aria-label="Move ${escapeHtml(periodLabel)} down">${communicationIcon("arrow-down")}</button>
+        <button type="button" class="ph-btn" data-action="duplicatePeriod" data-idx="${index}" title="Duplicate period" aria-label="Duplicate ${escapeHtml(periodLabel)}">${communicationIcon("copy")}</button>
         <button type="button" class="ph-btn" data-action="savePeriodAsTemplate" data-idx="${index}" title="Save as template" aria-label="Save ${escapeHtml(periodLabel)} as a template">${communicationIcon("device-floppy")}</button>
         <button type="button" class="ph-btn ph-period-setting${hideProtection ? " ph-btn-active" : ""}" data-action="togglePeriodProtection" data-idx="${index}" title="${escapeHtml(protectionTitle)}" aria-label="${escapeHtml(protectionTitle)}">${escapeHtml(protectionLabel)}</button>
-        <button type="button" class="remove btn-inline-offset" data-action="removeFromScript" data-idx="${index}" aria-label="Delete ${escapeHtml(periodLabel)}">✕ Delete</button>
+        <button type="button" class="remove btn-inline-offset" data-action="removeFromScript" data-idx="${index}" aria-label="Delete ${escapeHtml(periodLabel)}">${communicationIcon("trash")} Delete</button>
         <button type="button" class="ph-btn" data-action="printPeriod" data-arg="${index}" title="Print ${escapeHtml(periodLabel)}" aria-label="Print ${escapeHtml(periodLabel)}">${communicationIcon("printer")}</button>
       </div>
     </details>`;
@@ -406,7 +406,7 @@ function renderPeriodActionsToolbar(index, periodLabel) {
           </details>
           <details class="period-actions-menu period-tools-menu">
             <summary title="Organization and sharing tools for ${escapeHtml(periodLabel)}" aria-label="Organize and share ${escapeHtml(periodLabel)}">
-              <span aria-hidden="true">⋯</span> Organize &amp; share
+              ${communicationIcon("dots")} Organize &amp; share
             </summary>
             <div class="period-actions-menu-panel" role="group" aria-label="Actions for ${escapeHtml(periodLabel)}">
               ${actions.map(([action, label, icon, title, extraClass = ""]) => renderPeriodActionButton(action, index, label, icon, title, extraClass)).join("")}
@@ -548,10 +548,10 @@ function renderScriptPlayControls(play, index, playLabel, reps, signalCount = 0)
     typeof window.playVideos.hasForPlay === "function" &&
     window.playVideos.hasForPlay(play);
   const tutorialBtn = hasTutorial
-    ? `<button class="script-clip-btn script-tutorial-btn" data-action="openScriptTutorialViewer" data-arg="${index}" title="Watch tutorial video" aria-label="Watch tutorial video for ${escapeHtml(playLabel)}">${communicationIcon("video")}</button>`
+    ? `<button class="script-clip-btn script-tutorial-btn" data-action="openScriptTutorialViewer" data-arg="${index}" title="Watch tutorial video" aria-label="Watch tutorial video for ${escapeHtml(playLabel)}">${communicationIcon("books")}</button>`
     : "";
   const signalBtn = signalCount
-    ? `<button class="script-signal-btn" data-action="openScriptSignalSelector" data-arg="${index}" title="Watch signals" aria-label="Watch ${signalCount} signal clips for ${escapeHtml(playLabel)}">Signals</button>`
+    ? `<button class="script-signal-btn" data-action="openScriptSignalSelector" data-arg="${index}" title="Watch signals" aria-label="Watch ${signalCount} signal clips for ${escapeHtml(playLabel)}">${communicationIcon("radio")} Signals</button>`
     : "";
   const discussionBtn = typeof getPlayThreadId === "function"
     ? `<button class="script-disc-btn" data-action="openScriptDiscussion" data-arg="${index}" title="View discussion" aria-label="Discussion for ${escapeHtml(playLabel)}">${communicationIcon("message-circle")}</button>`
@@ -571,16 +571,16 @@ function renderScriptPlayControls(play, index, playLabel, reps, signalCount = 0)
           <input class="play-reps-input" type="number" value="${reps}" min="1" data-field="reps" data-idx="${index}" title="Reps" aria-label="Reps for ${escapeHtml(playLabel)}">
         </div>
         <div class="play-control-actions" aria-label="Actions for ${escapeHtml(playLabel)}">
-          <button class="script-present-btn" data-action="openScriptPresentation" data-idx="${index}" title="Open player study view" aria-label="Open player study view for ${escapeHtml(playLabel)}">▶</button>
+          <button class="script-present-btn" data-action="openScriptPresentation" data-idx="${index}" title="Open player study view" aria-label="Open player study view for ${escapeHtml(playLabel)}">${communicationIcon("player-play")}</button>
           <details class="script-row-actions">
-            <summary title="More actions for ${escapeHtml(playLabel)}" aria-label="More actions for ${escapeHtml(playLabel)}">⋯</summary>
+            <summary title="More actions for ${escapeHtml(playLabel)}" aria-label="More actions for ${escapeHtml(playLabel)}">${communicationIcon("dots")}</summary>
             <div class="script-row-actions-panel">
               <div class="script-play-action-group script-play-action-group--study" aria-label="Study media">${signalBtn}${clipBtn}${tutorialBtn}</div>
               ${discussionBtn || askCoachBtn ? `<div class="script-play-action-group script-play-action-group--discussion" aria-label="Discussion">${discussionBtn}${askCoachBtn}</div>` : ""}
               ${personnelBtn ? `<div class="script-play-action-group script-play-action-group--personnel" aria-label="Script personnel">${personnelBtn}</div>` : ""}
               <div class="script-play-action-group script-play-action-group--call" aria-label="Script call wording">${typeof renderScriptCallOverrideButton === "function" ? renderScriptCallOverrideButton(play, index, playLabel) : ""}</div>
-              <div class="script-play-action-group script-play-action-group--edit" aria-label="Playbook and script actions"><button class="script-edit-play-btn" data-action="openPlayEditorFromScript" data-arg="${index}" title="Edit this play in the playbook" aria-label="Edit play ${escapeHtml(playLabel)}">${communicationIcon("pencil")}</button><button class="dup-btn" data-action="duplicatePlay" data-idx="${index}" title="Duplicate this script play" aria-label="Duplicate ${escapeHtml(playLabel)}">⧉</button></div>
-              <div class="script-play-action-group script-play-action-group--remove" aria-label="Remove from script"><button class="remove" data-action="removeFromScript" data-idx="${index}" title="Remove from this script" aria-label="Remove ${escapeHtml(playLabel)}">✕ Remove</button></div>
+              <div class="script-play-action-group script-play-action-group--edit" aria-label="Playbook and script actions"><button class="script-edit-play-btn" data-action="openPlayEditorFromScript" data-arg="${index}" title="Edit this play in the playbook" aria-label="Edit play ${escapeHtml(playLabel)}">${communicationIcon("pencil")}</button><button class="dup-btn" data-action="duplicatePlay" data-idx="${index}" title="Duplicate this script play" aria-label="Duplicate ${escapeHtml(playLabel)}">${communicationIcon("copy")}</button></div>
+              <div class="script-play-action-group script-play-action-group--remove" aria-label="Remove from script"><button class="remove" data-action="removeFromScript" data-idx="${index}" title="Remove from this script" aria-label="Remove ${escapeHtml(playLabel)}">${communicationIcon("x")} Remove</button></div>
             </div>
           </details>
         </div>
@@ -780,7 +780,7 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
     <div class="${itemClasses}" draggable="true" data-drag="scriptStart" data-idx="${index}" role="group" aria-label="Draggable play ${playNumber}: ${escapeHtml(playLabel)}">
       <div class="script-select-tools">
         <input type="checkbox" class="bulk-select-cb" data-index="${index}" ${isSelected ? "checked" : ""} data-field="bulkSelect" data-idx="${index}" title="Select for bulk edit" aria-label="Select play ${playNumber} for bulk edit">
-        <button type="button" class="script-move-menu-btn" data-action="openScriptMoveMenu" data-idx="${index}" title="Move options" aria-label="Open move options for ${escapeHtml(playLabel)}">↕</button>
+        <button type="button" class="script-move-menu-btn" data-action="openScriptMoveMenu" data-idx="${index}" title="Move options" aria-label="Open move options for ${escapeHtml(playLabel)}">${communicationIcon("arrows-sort")}</button>
       </div>
       <div class="play-num" aria-hidden="true"><span class="play-num-badge">${playNumber}</span>${wbBadge}</div>
       <div class="play-call">
@@ -801,7 +801,7 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
         ? getScriptGamePlanSourceDisplay(play)
         : (play._gpSource ? { label: "GP", title: "Added from Game Plan", jv: false } : null);
       return gpSource
-        ? `<span class="script-gp-source-badge" title="${escapeHtml(gpSource.title)}">🎯 ${escapeHtml(gpSource.label)}</span>${gpSource.jv ? '<span class="script-gp-jv-badge" title="Marked JV in Game Plan">🟡 JV</span>' : ""}`
+        ? `<span class="script-gp-source-badge" title="${escapeHtml(gpSource.title)}">${communicationIcon("target")} ${escapeHtml(gpSource.label)}</span>${gpSource.jv ? `<span class="script-gp-jv-badge" title="Marked JV in Game Plan">${communicationIcon("users")} JV</span>` : ""}`
         : "";
     })()}
           ${sourceStatusBadge}
@@ -1578,7 +1578,7 @@ function updateScriptOpponentBadge() {
   const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
   const opp = gw && gw.opponentName ? gw.opponentName : "";
   if (opp) {
-    badge.textContent = `🏈 Game Plan: ${opp}`;
+    badge.innerHTML = `${communicationIcon("target")} Game Plan: ${escapeHtml(opp)}`;
     badge.hidden = false;
   } else {
     badge.hidden = true;

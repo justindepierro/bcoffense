@@ -1238,9 +1238,9 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
   }
   const sortBtn =
     playCount > 1
-      ? `<button type="button" class="cs-sort-btn" title="Sort plays" aria-label="Sort plays in ${escapeHtml(displayName)}" data-action="openCsSortModal" data-arg="${cat.id}">⇅</button>`
+      ? `<button type="button" class="cs-sort-btn" title="Sort plays" aria-label="Sort plays in ${escapeHtml(displayName)}" data-action="openCsSortModal" data-arg="${cat.id}">${communicationIcon("arrows-sort")}</button>`
       : "";
-  const collapseIcon = isCollapsed ? "▶" : "▼";
+  const collapseIcon = communicationIcon(isCollapsed ? "chevron-right" : "chevron-down");
 
   let html = `
     <div class="callsheet-category${isCollapsed ? " cs-collapsed" : ""}${columnMode === "single" ? " cs-single-column" : ""}" data-category="${cat.id}"
@@ -1252,10 +1252,10 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
         <span class="header-text" data-dblaction="editCategoryName" data-cat="${cat.id}">${escapeHtml(displayName)}</span>
         ${countDisplay}
         ${sortBtn}
-        <button type="button" class="cs-column-mode-btn" data-action="toggleCallSheetCategoryColumns" data-arg="${cat.id}" title="${columnMode === "single" ? "Use left/right hash columns" : "Use one full-width sequence column"}">${columnMode === "single" ? "▤" : "▥"}</button>
-        ${isPlayerSpecific ? '<span class="edit-hint" title="Double-click to rename">✏️</span>' : ""}
-        <button type="button" class="cs-cat-menu-btn" data-action="openCategoryMenu" data-arg="${cat.id}" title="Category options" aria-label="${escapeHtml(displayName)} category options">⋯</button>
-        ${csScoutingOverlayOn ? `<button class="cs-suggest-btn" data-action="openSmartSuggestionsModal" data-arg="${cat.id}" title="Smart play suggestions">💡</button>` : ""}
+        <button type="button" class="cs-column-mode-btn" data-action="toggleCallSheetCategoryColumns" data-arg="${cat.id}" title="${columnMode === "single" ? "Use left/right hash columns" : "Use one full-width sequence column"}">${communicationIcon(columnMode === "single" ? "columns-2" : "list")}</button>
+        ${isPlayerSpecific ? `<span class="edit-hint" title="Double-click to rename">${communicationIcon("pencil")}</span>` : ""}
+        <button type="button" class="cs-cat-menu-btn" data-action="openCategoryMenu" data-arg="${cat.id}" title="Category options" aria-label="${escapeHtml(displayName)} category options">${communicationIcon("dots")}</button>
+        ${csScoutingOverlayOn ? `<button class="cs-suggest-btn" data-action="openSmartSuggestionsModal" data-arg="${cat.id}" title="Smart play suggestions">${communicationIcon("bulb")}</button>` : ""}
       </div>`;
 
   // Scouting intel badge (below header, above plays)
@@ -1364,16 +1364,16 @@ function renderCallSheetPhoneCategory(cat, data, dupeMap, displayOptions) {
   }
   const sortBtn =
     playCount > 1
-      ? `<button type="button" class="cs-mobile-card-btn cs-sort-btn" title="Sort plays" data-action="openCsSortModal" data-arg="${cat.id}">⇅</button>`
+      ? `<button type="button" class="cs-mobile-card-btn cs-sort-btn" title="Sort plays" aria-label="Sort plays in ${escapeHtml(displayName)}" data-action="openCsSortModal" data-arg="${cat.id}">${communicationIcon("arrows-sort")}</button>`
       : "";
-  const collapseIcon = isCollapsed ? "▶" : "▼";
+  const collapseIcon = communicationIcon(isCollapsed ? "chevron-right" : "chevron-down");
   const note = csNotes[cat.id];
 
   let html = `
     <section class="cs-mobile-situation-card${isCollapsed ? " cs-collapsed" : ""}${columnMode === "single" ? " cs-mobile-situation-card--single" : ""}" data-category="${cat.id}"
       aria-label="${escapeHtml(displayName)} — ${playCount} play${playCount !== 1 ? "s" : ""}">
       <div class="cs-mobile-card-header" style="--cs-cat-color: ${headerColor}; --cs-cat-text: ${textColor};">
-        <button type="button" class="cs-mobile-card-btn cs-collapse-btn" data-action="toggleCategoryCollapse" data-arg="${cat.id}" title="Collapse/Expand" aria-expanded="${!isCollapsed}">${collapseIcon}</button>
+        <button type="button" class="cs-mobile-card-btn cs-collapse-btn" data-action="toggleCategoryCollapse" data-arg="${cat.id}" title="Collapse/Expand" aria-label="${isCollapsed ? "Expand" : "Collapse"} ${escapeHtml(displayName)}" aria-expanded="${!isCollapsed}">${collapseIcon}</button>
         <div class="cs-mobile-card-title">
           <h3 data-dblaction="editCategoryName" data-cat="${cat.id}">${escapeHtml(displayName)}</h3>
           ${note ? `<p data-dblaction="editCategoryNote" data-cat="${cat.id}">${escapeHtml(note)}</p>` : ""}
@@ -1381,8 +1381,8 @@ function renderCallSheetPhoneCategory(cat, data, dupeMap, displayOptions) {
         ${countDisplay}
         <div class="cs-mobile-card-actions">
           ${sortBtn}
-          ${csScoutingOverlayOn ? `<button type="button" class="cs-mobile-card-btn cs-suggest-btn" data-action="openSmartSuggestionsModal" data-arg="${cat.id}" title="Smart play suggestions">💡</button>` : ""}
-          <button type="button" class="cs-mobile-card-btn cs-cat-menu-btn" data-action="openCategoryMenu" data-arg="${cat.id}" title="Category options">⋯</button>
+          ${csScoutingOverlayOn ? `<button type="button" class="cs-mobile-card-btn cs-suggest-btn" data-action="openSmartSuggestionsModal" data-arg="${cat.id}" title="Smart play suggestions">${communicationIcon("bulb")}</button>` : ""}
+          <button type="button" class="cs-mobile-card-btn cs-cat-menu-btn" data-action="openCategoryMenu" data-arg="${cat.id}" title="Category options" aria-label="${escapeHtml(displayName)} category options">${communicationIcon("dots")}</button>
         </div>
       </div>`;
 
@@ -1670,10 +1670,10 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
       <button type="button" class="cs-divider-label" data-action="editCallSheetDivider" data-arg="${categoryId}|${hash}|${index}" title="Edit divider">${label}</button>
       <span class="cs-play-touch-actions">
         <span class="cs-mobile-reorder-controls" aria-label="Move divider">
-          <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|-1" aria-label="Move divider up">↑</button>
-          <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|1" aria-label="Move divider down">↓</button>
+          <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|-1" aria-label="Move divider up">${communicationIcon("arrow-up")}</button>
+          <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|1" aria-label="Move divider down">${communicationIcon("arrow-down")}</button>
         </span>
-        <button class="remove-play cs-divider-remove" data-action="removeCallSheetPlay" data-category="${categoryId}" data-hash="${hash}" data-index="${index}" aria-label="Remove divider" title="Remove divider">×</button>
+        <button class="remove-play cs-divider-remove" data-action="removeCallSheetPlay" data-category="${categoryId}" data-hash="${hash}" data-index="${index}" aria-label="Remove divider" title="Remove divider">${communicationIcon("x")}</button>
       </span>
     </div>`;
   }
@@ -1684,12 +1684,12 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
       <span class="cs-reorder-grip" aria-hidden="true" title="Drag to reorder">⠿</span>
       <span class="cs-play-touch-actions">
         <span class="cs-mobile-reorder-controls" aria-label="Move blank spacer">
-          <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|-1" aria-label="Move blank spacer up">↑</button>
-          <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|1" aria-label="Move blank spacer down">↓</button>
+          <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|-1" aria-label="Move blank spacer up">${communicationIcon("arrow-up")}</button>
+          <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|1" aria-label="Move blank spacer down">${communicationIcon("arrow-down")}</button>
         </span>
         <button class="remove-play cs-blank-remove" data-action="removeCallSheetPlay"
           data-category="${categoryId}" data-hash="${hash}" data-index="${index}"
-          aria-label="Remove blank row" title="Remove blank spacer">×</button>
+          aria-label="Remove blank row" title="Remove blank spacer">${communicationIcon("x")}</button>
       </span>
     </div>`;
   }
@@ -1716,7 +1716,7 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
   const { styleStr: cellStyleStr, highlightClass, tempoClass, hasFormat } =
     csBuildPlayCellStyle(play, options);
   const formatIndicator = hasFormat
-    ? `<span class="cs-cell-format-dot" title="Custom cell formatting applied">✦</span>`
+    ? `<span class="cs-cell-format-dot" role="img" aria-label="Custom cell formatting applied" title="Custom cell formatting applied">${communicationIcon("palette")}</span>`
     : "";
   const displayIndicator = displaySummary
     ? `<span class="cs-cell-display-badge" title="${escapeHtml(displaySummary.title)}">${escapeHtml(displaySummary.label)}</span>`
@@ -1735,7 +1735,7 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
   // A note stays discoverable in compact mode, and can be expanded into the
   // actual call cell from Display options (which Index Cards share too).
   const noteBadge = play.cellNote && !displayOptions.showCellNotes
-    ? `<span class="cs-cell-note-badge" title="${escapeHtml(play.cellNote)}">📝</span>`
+    ? `<span class="cs-cell-note-badge" role="img" aria-label="Play note: ${escapeHtml(play.cellNote)}" title="${escapeHtml(play.cellNote)}">${communicationIcon("file-pencil")}</span>`
     : "";
   const noteText = play.cellNote && displayOptions.showCellNotes
     ? `<span class="cs-cell-note">${escapeHtml(play.cellNote)}</span>`
@@ -1755,7 +1755,7 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
 
   // Hash swap arrow
   const otherHash = hash === "left" ? "right" : "left";
-  const swapArrow = hash === "left" ? "→" : "←";
+  const swapArrow = communicationIcon(hash === "left" ? "arrow-right" : "arrow-left");
   const swapBtn = `<button class="cs-hash-swap" data-action="swapPlayHash" data-category="${categoryId}" data-hash="${hash}" data-index="${index}" title="Move to ${otherHash} hash">${swapArrow}</button>`;
 
   // Dead-vs warning badge (scouting overlay)
@@ -1788,13 +1788,13 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
       ${discWarn}
       <span class="cs-play-touch-actions">
         <button type="button" class="cs-cell-menu-btn" data-action="openCallSheetCellMenu"
-          aria-label="Format ${escapeHtml(playLabel.trim())}" title="Format and actions">⋯</button>
+          aria-label="Format ${escapeHtml(playLabel.trim())}" title="Format and actions">${communicationIcon("dots")}</button>
         <span class="cs-mobile-reorder-controls" aria-label="Move ${escapeHtml(playLabel.trim())}">
-          <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|-1" aria-label="Move ${escapeHtml(playLabel.trim())} up">↑</button>
-          <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|1" aria-label="Move ${escapeHtml(playLabel.trim())} down">↓</button>
+          <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|-1" aria-label="Move ${escapeHtml(playLabel.trim())} up">${communicationIcon("arrow-up")}</button>
+          <button data-action="moveCallSheetPlay" data-arg="${categoryId}|${hash}|${index}|1" aria-label="Move ${escapeHtml(playLabel.trim())} down">${communicationIcon("arrow-down")}</button>
         </span>
         ${swapBtn}
-        <button class="remove-play" data-action="removeCallSheetPlay" data-category="${categoryId}" data-hash="${hash}" data-index="${index}" aria-label="Remove ${escapeHtml(playLabel.trim())}">×</button>
+        <button class="remove-play" data-action="removeCallSheetPlay" data-category="${categoryId}" data-hash="${hash}" data-index="${index}" aria-label="Remove ${escapeHtml(playLabel.trim())}">${communicationIcon("x")}</button>
       </span>
     </div>
   `;

@@ -24,6 +24,8 @@ const SAFE_ATTRS = new Set([
   "id",
   "width",
   "height",
+  "viewbox",
+  "focusable",
   "colspan",
   "rowspan",
   "type",

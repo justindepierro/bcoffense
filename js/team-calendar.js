@@ -41,17 +41,17 @@ function _teamCalendarSection(home) {
     section.className = "team-calendar";
     section.setAttribute("aria-labelledby", "teamCalendarTitle");
     section.innerHTML = `<header class="team-calendar-head">
-      <h3 id="teamCalendarTitle">Team calendar</h3>
+      <h3 id="teamCalendarTitle">${communicationIcon("calendar")} Team calendar</h3>
       <div class="team-calendar-head-actions" data-team-calendar-head-actions>
         <button type="button" class="btn btn-ghost" data-team-calendar-action="today">Today</button>
-        <button type="button" class="btn btn-primary" data-team-calendar-action="add" hidden>Add event</button>
+        <button type="button" class="btn btn-primary" data-team-calendar-action="add" hidden>${communicationIcon("plus")} <span>Add event</span></button>
       </div>
     </header>
     <div class="team-calendar-copy" data-team-calendar-clipboard hidden>
       <p class="team-calendar-status" data-team-calendar-copy-status role="status" tabindex="-1"></p>
       <div class="team-calendar-copy-actions">
-        <button type="button" class="btn btn-secondary" data-team-calendar-action="paste" hidden>Paste event here</button>
-        <button type="button" class="btn btn-secondary" data-team-calendar-action="copy-next-week" hidden>Copy to next week</button>
+        <button type="button" class="btn btn-secondary" data-team-calendar-action="paste" hidden>${communicationIcon("copy")} <span>Paste event here</span></button>
+        <button type="button" class="btn btn-secondary" data-team-calendar-action="copy-next-week" hidden>${communicationIcon("arrow-right")} Copy to next week</button>
         <button type="button" class="btn btn-ghost" data-team-calendar-action="clear-copy" hidden>Clear copy</button>
         <button type="button" class="btn btn-ghost" data-team-calendar-action="discard-copy" hidden>Discard copied draft</button>
       </div>
@@ -59,14 +59,15 @@ function _teamCalendarSection(home) {
     <div class="team-calendar-layout">
       <div>
         <div class="team-calendar-month-nav">
-          <button type="button" class="btn btn-ghost" data-team-calendar-action="previous" aria-label="Previous month">‹</button>
+          <button type="button" class="btn btn-ghost" data-team-calendar-action="previous" aria-label="Previous month">${communicationIcon("chevron-left")}</button>
           <h4 id="teamCalendarMonth" aria-live="polite">
             <button type="button" class="btn btn-ghost team-calendar-month-trigger" data-team-calendar-action="choose-month"
               aria-expanded="false" aria-controls="teamCalendarMonthPicker" aria-describedby="teamCalendarMonthHint">
               <span data-team-calendar-month></span>
+              ${communicationIcon("chevron-down")}
             </button>
           </h4>
-          <button type="button" class="btn btn-ghost" data-team-calendar-action="next" aria-label="Next month">›</button>
+          <button type="button" class="btn btn-ghost" data-team-calendar-action="next" aria-label="Next month">${communicationIcon("chevron-right")}</button>
         </div>
         <span class="sr-only" id="teamCalendarMonthHint">Choose a month and year</span>
         <form class="team-calendar-month-picker" id="teamCalendarMonthPicker" data-team-calendar-month-picker hidden>
@@ -85,7 +86,7 @@ function _teamCalendarSection(home) {
         <div class="team-calendar-agenda-head">
           <h4 id="teamCalendarAgendaTitle" data-team-calendar-agenda-title aria-live="polite">Events this month</h4>
           <div class="team-calendar-agenda-actions" data-team-calendar-agenda-actions>
-            <button type="button" class="btn btn-ghost" data-team-calendar-action="all" hidden>Back to month</button>
+            <button type="button" class="btn btn-ghost" data-team-calendar-action="all" hidden>${communicationIcon("arrow-left")} Back to month</button>
             <button type="button" class="btn btn-ghost" data-team-calendar-action="toggle-agenda"
               aria-controls="teamCalendarAgendaEvents" aria-expanded="false" hidden>Show full month</button>
           </div>
@@ -93,7 +94,7 @@ function _teamCalendarSection(home) {
         <p class="team-calendar-agenda-summary" data-team-calendar-agenda-summary aria-live="polite" hidden></p>
         <div class="team-calendar-events" id="teamCalendarAgendaEvents" data-team-calendar-events></div>
         <p class="team-calendar-status" data-team-calendar-status role="status"></p>
-        <button type="button" class="btn btn-secondary" data-team-calendar-action="retry" hidden>Retry</button>
+        <button type="button" class="btn btn-secondary" data-team-calendar-action="retry" hidden>${communicationIcon("refresh")} Retry</button>
         <button type="button" class="btn btn-secondary" data-team-calendar-action="more" hidden>Load more events</button>
       </div>
     </div>`;
@@ -410,9 +411,9 @@ function _teamCalendarOpenDetail(state, id, trigger) {
     </header>
     <div class="custom-modal-body team-calendar-detail-body">
       <p data-team-calendar-detail-status role="status">Loading event…</p>
-      <button type="button" class="btn btn-secondary" data-team-calendar-detail-retry hidden>Retry</button>
+      <button type="button" class="btn btn-secondary" data-team-calendar-detail-retry hidden>${communicationIcon("refresh")} Retry</button>
       <div data-team-calendar-detail-content></div>
-      <button type="button" class="btn btn-secondary" data-team-calendar-detail-bulletin hidden>Open Bulletin Board post</button>
+      <button type="button" class="btn btn-secondary" data-team-calendar-detail-bulletin hidden>${communicationIcon("arrow-right")} Open Bulletin Board post</button>
     </div>
   </section>`;
   const view = {
@@ -579,8 +580,8 @@ function _teamCalendarEventHtml({ id, event, pending, postToBulletin }, dayId, c
   const visibilityId = calendarOnly && canCompose ? `teamCalendarVisibility-${escapeAttr(id)}` : "";
   const description = [dayId, kindId, when && whenId, event.location && placeId, visibilityId].filter(Boolean).join(" ");
   const summary = `<strong class="team-calendar-event-title">${escapeHtml(event.title)}</strong>
-    ${when ? `<span class="team-calendar-event-when" id="${whenId}">${when}</span>` : ""}
-    <span class="team-calendar-event-meta"><span class="team-calendar-kind" id="${kindId}">${label}${status ? ` · ${status}` : ""}</span>
+    ${when ? `<span class="team-calendar-event-when" id="${whenId}">${communicationIcon(event.startTime ? "clock" : "calendar")} ${when}</span>` : ""}
+    <span class="team-calendar-event-meta"><span class="team-calendar-kind" id="${kindId}">${communicationIcon(TEAM_STREAM_EVENT_ICONS[kind] || "calendar")} ${label}${status ? ` · ${status}` : ""}</span>
     ${event.location ? `<span aria-hidden="true"> · </span><span id="${placeId}">${escapeHtml(event.location)}</span>` : ""}
     ${visibilityId ? `<span class="team-calendar-visibility" id="${visibilityId}">Calendar only</span>` : ""}</span>`;
   const pendingText = calendarOnly
@@ -588,9 +589,9 @@ function _teamCalendarEventHtml({ id, event, pending, postToBulletin }, dayId, c
     : ({ retry: "Send unconfirmed", queued: "Waiting to send" }[pending] || "Posting…");
   return `<li class="team-calendar-event-row${canceled ? " is-canceled" : ""}" data-team-calendar-kind="${kind}">${pending ? `<div class="team-calendar-event">${summary}<span class="team-calendar-pending" role="status">${pendingText}</span></div>` :
     `<button type="button" class="team-calendar-event" data-team-calendar-post="${escapeAttr(id)}" aria-haspopup="dialog"
-      aria-label="Open ${escapeAttr(event.title)} event details" aria-describedby="${description}">${summary}<span class="team-calendar-event-arrow" aria-hidden="true">›</span></button>
+      aria-label="Open ${escapeAttr(event.title)} event details" aria-describedby="${description}">${summary}<span class="team-calendar-event-arrow" aria-hidden="true">${communicationIcon("chevron-right")}</span></button>
       ${canCopy ? `<button type="button" class="btn btn-ghost team-calendar-copy-event" data-team-calendar-copy-event="${escapeAttr(id)}"
-        aria-label="Copy ${escapeAttr(event.title)}" aria-disabled="${copying}">Copy</button>` : ""}`}</li>`;
+        aria-label="Copy ${escapeAttr(event.title)}" aria-disabled="${copying}">${communicationIcon("copy")} Copy</button>` : ""}`}</li>`;
 }
 
 function _teamCalendarAgendaHtml(items, state, canCopy) {
@@ -658,7 +659,7 @@ function _teamCalendarRenderCopy(state) {
     : !selectedDay ? `${copied.event.title} copied. Select a date to paste.` : `${copied.event.title} copied.`);
   if (status.textContent !== message) status.textContent = message;
   const paste = clipboard.querySelector('[data-team-calendar-action="paste"]');
-  paste.textContent = draft ? "Resume copied event" : "Paste event here";
+  paste.querySelector("span").textContent = draft ? "Resume copied event" : "Paste event here";
   paste.hidden = Boolean(copyRequest) || (!draft && (!selectedDay || !copied));
   const nextWeek = clipboard.querySelector('[data-team-calendar-action="copy-next-week"]');
   const nextDate = _teamCalendarNextCopyDate(copied);
@@ -798,7 +799,10 @@ function _teamCalendarRender(state) {
     ? getTeamCalendarComposerDraftState(state.season) : "";
   const addLabel = draftState === "draft" ? "Resume event draft" : draftState === "pending" ? "Review event save" : "Add event";
   if (add.parentElement !== addActions) addActions.append(add);
-  if (add.textContent !== addLabel) add.textContent = addLabel;
+  if (add.querySelector("span").textContent !== addLabel) {
+    const icon = draftState === "draft" ? "pencil" : draftState === "pending" ? "alert-triangle" : "plus";
+    add.innerHTML = `${communicationIcon(icon)} <span>${addLabel}</span>`;
+  }
   if (selectedDay && !draftState) add.setAttribute("aria-label", `Add event on ${title}`);
   else add.removeAttribute("aria-label");
   _teamCalendarRenderCopy(state);

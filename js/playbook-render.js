@@ -337,10 +337,10 @@ function renderPlaybook() {
           ? '<span class="pb-jv-badge" title="Marked JV in Game Plan">JV</span>'
           : "";
         const wbFlagBadge = isWbFlagged
-          ? `<span class="pb-wbflag-badge" role="img" aria-label="Marked for wristband in Game Plan" title="Marked for wristband in Game Plan">${communicationIcon("clipboard-list")}</span>`
+          ? `<span class="pb-wbflag-badge" role="img" aria-label="Marked for wristband in Game Plan" title="Marked for wristband in Game Plan">${communicationIcon("device-watch")}</span>`
           : "";
         const wbIndicator = onWristband
-          ? `<span class="wb-indicator" role="img" aria-label="On wristband" title="On wristband">${communicationIcon("ball-american-football")}</span>`
+          ? `<span class="wb-indicator" role="img" aria-label="On wristband" title="On wristband">${communicationIcon("device-watch")}</span>`
           : "";
         const playerHiddenBadge = item.playerHidden
           ? '<span class="pb-player-hidden-badge" title="Hidden from player playbook">Hidden</span>'
@@ -359,7 +359,7 @@ function renderPlaybook() {
           ? `<button type="button" class="pb-player-visibility-btn${item.playerHidden ? " is-hidden" : ""}" data-action="togglePlayPlayerVisibility" data-idx="${idx}" data-arg="${idx}" title="${item.playerHidden ? "Show this play to players" : "Hide this play from players"}" aria-label="${item.playerHidden ? "Show" : "Hide"} ${escapeHtml(play.play || "this play")} ${item.playerHidden ? "in" : "from"} the player playbook">${communicationIcon(item.playerHidden ? "eye-off" : "eye")}</button>`
           : "";
         const readinessButton = item.readinessSummary
-          ? `<button type="button" class="pb-readiness-btn" data-action="showPlayReadinessPlaybookHistory" data-arg="${idx}" title="Open readiness for this play" aria-label="Open readiness for ${escapeHtml(play.play || "this play")}">Readiness</button>`
+          ? `<button type="button" class="pb-readiness-btn" data-action="showPlayReadinessPlaybookHistory" data-arg="${idx}" title="Open readiness for this play" aria-label="Open readiness for ${escapeHtml(play.play || "this play")}">${communicationIcon("activity")} Readiness</button>`
           : "";
         const shareButton = _renderPlaybookShareButton(play, { compact: true });
         const playLabel = escapeHtml(getPlayPresentationPlayLabel(play));
@@ -425,7 +425,7 @@ function renderPlaybook() {
           ? '<span class="pb-jv-badge" title="Marked JV in Game Plan">JV</span>'
           : "";
         const cardWbFlag = wbFlagged.has(gpSig)
-          ? `<span class="pb-wbflag-badge" role="img" aria-label="Marked for wristband in Game Plan" title="Marked for wristband in Game Plan">${communicationIcon("clipboard-list")}</span>`
+          ? `<span class="pb-wbflag-badge" role="img" aria-label="Marked for wristband in Game Plan" title="Marked for wristband in Game Plan">${communicationIcon("device-watch")}</span>`
           : "";
         const hasCoachNotes = String(play.playerNotes || "").trim();
         const studyBadges = [
@@ -444,9 +444,9 @@ function renderPlaybook() {
           : "";
         const cardEditButton = isReadOnlyViewer
           ? ""
-          : `<button type="button" class="pb-card-action pb-card-action--edit" data-action="openPlayEditor" data-idx="${idx}" data-arg="${idx}" title="Edit this play" aria-label="Edit ${escapeHtml(play.play)}">Edit</button>`;
+          : `<button type="button" class="pb-card-action pb-card-action--edit" data-action="openPlayEditor" data-idx="${idx}" data-arg="${idx}" title="Edit this play" aria-label="Edit ${escapeHtml(play.play)}">${communicationIcon("pencil")} Edit</button>`;
         const cardReadinessButton = item.readinessCardBadge
-          ? `<button type="button" class="pb-card-action" data-action="showPlayReadinessPlaybookHistory" data-arg="${idx}" title="Open readiness for this play">Readiness</button>`
+          ? `<button type="button" class="pb-card-action" data-action="showPlayReadinessPlaybookHistory" data-arg="${idx}" title="Open readiness for this play">${communicationIcon("activity")} Readiness</button>`
           : "";
         const cardPlayerVisibilityButton = canTogglePlayerVisibility
           ? `<button type="button" class="pb-card-action pb-card-action--visibility${item.playerHidden ? " is-hidden" : ""}" data-action="togglePlayPlayerVisibility" data-idx="${idx}" data-arg="${idx}" title="${item.playerHidden ? "Show this play to players" : "Hide this play from players"}" aria-label="${item.playerHidden ? "Show" : "Hide"} ${escapeHtml(play.play || "this play")} ${item.playerHidden ? "in" : "from"} the player playbook">${communicationIcon(item.playerHidden ? "eye-off" : "eye")} ${item.playerHidden ? "Hidden" : "Players"}</button>`
@@ -454,10 +454,10 @@ function renderPlaybook() {
         const staffCardActions = isStudyPortal
           ? ""
           : `<div class="pb-card-actions pb-card-actions--staff" aria-label="Coach play actions">
-              <button type="button" class="pb-card-action pb-card-action--study" data-action="openPlaybookPresentation" data-arg="${idx}" title="Present this play" aria-label="Present ${escapeHtml(getPlayPresentationPlayLabel(play))}">Present</button>
+              <button type="button" class="pb-card-action pb-card-action--study" data-action="openPlaybookPresentation" data-arg="${idx}" title="Present this play" aria-label="Present ${escapeHtml(getPlayPresentationPlayLabel(play))}">${communicationIcon("player-play")} Present</button>
               ${cardReadinessButton}
               ${cardPlayerVisibilityButton}
-              <button type="button" class="pb-card-action" data-action="addPlayToWeek" data-arg="${idx}" title="Add to week — Game Plan, Script, Wristband, or Call Sheet" aria-label="Add ${escapeHtml(play.play)} to week">Add Week</button>
+              <button type="button" class="pb-card-action" data-action="addPlayToWeek" data-arg="${idx}" title="Add to week — Game Plan, Script, Wristband, or Call Sheet" aria-label="Add ${escapeHtml(play.play)} to week">${communicationIcon("plus")} Add Week</button>
               ${_renderPlaybookShareButton(play)}
               ${cardEditButton}
             </div>`;
@@ -679,7 +679,7 @@ function _renderPlaybookShareButton(play, { compact = false } = {}) {
   if (!id) return "";
   const label = getPlayPresentationPlayLabel(play);
   return `<button type="button" class="${compact ? "pb-share-btn" : "pb-card-action"}" data-action="sharePlayToBulletin"
-    data-arg="${escapeAttr(id)}" title="Share to Bulletin Board" aria-label="Share ${escapeAttr(label)} to Bulletin Board">${compact ? communicationIcon("external-link") : "Share"}</button>`;
+    data-arg="${escapeAttr(id)}" title="Share to Bulletin Board" aria-label="Share ${escapeAttr(label)} to Bulletin Board">${communicationIcon("send")}${compact ? "" : " Share"}</button>`;
 }
 
 function _playerPlaybookDiagramTypeMeta(play) {
@@ -1392,12 +1392,12 @@ function openPlayWorkflowPanel(idx, discussion = {}) {
       : [];
     const periodNames = _wfScriptPeriods(scriptMatches);
     if (scriptMatches.length > 0) {
-      sections.push(_wfSection("📋 Practice Script", true,
+      sections.push(_wfSection("clipboard-list", "Practice Script", true,
         `<span class="pb-wf-s-ok">${scriptMatches.length} rep${scriptMatches.length > 1 ? "s" : ""} in script</span>` +
         (periodNames ? `<span class="pb-wf-s-meta"> · ${escapeHtml(periodNames)}</span>` : "")
       ));
     } else {
-      sections.push(_wfSection("📋 Practice Script", false,
+      sections.push(_wfSection("clipboard-list", "Practice Script", false,
         `<span class="pb-wf-s-empty">Not in current script</span>` +
         (play === filteredPlay ? `<button class="btn btn-xs btn-primary" data-action="addPlayToWeek" data-arg="${idx}">Add…</button>` : "")
       ));
@@ -1407,18 +1407,18 @@ function openPlayWorkflowPanel(idx, discussion = {}) {
     const csLocs = typeof getCallSheetPlayLocations === "function" ? getCallSheetPlayLocations(play) : [];
     const csNames = [...new Set(csLocs.map((l) => l.replace(/ - (Left|Right)$/, "")))];
     if (csNames.length > 0) {
-      sections.push(_wfSection("📄 Call Sheet", true,
+      sections.push(_wfSection("file", "Call Sheet", true,
         `<span class="pb-wf-s-ok">${csNames.map((n) => escapeHtml(n)).join(", ")}</span>`
       ));
     } else {
-      sections.push(_wfSection("📄 Call Sheet", false,
+      sections.push(_wfSection("file", "Call Sheet", false,
         `<span class="pb-wf-s-empty">Not on call sheet</span>`
       ));
     }
 
     // ── Wristband ──
     const wbInfo = _wfFindOnWristband(play);
-    sections.push(_wfSection("🏈 Wristband", wbInfo.found,
+    sections.push(_wfSection("device-watch", "Wristband", wbInfo.found,
       wbInfo.found
         ? `<span class="pb-wf-s-ok">${escapeHtml(wbInfo.label)}</span>`
         : `<span class="pb-wf-s-empty">Not on active wristband</span>`
@@ -1426,7 +1426,7 @@ function openPlayWorkflowPanel(idx, discussion = {}) {
 
     // ── Game Plan ──
     const gpInfo = _wfFindInGamePlan(play);
-    sections.push(_wfSection("🎯 Game Plan", gpInfo.found,
+    sections.push(_wfSection("target", "Game Plan", gpInfo.found,
       gpInfo.found
         ? `<span class="pb-wf-s-ok">${escapeHtml(gpInfo.label)}</span>`
         : `<span class="pb-wf-s-empty">Not in game plan</span>`
@@ -1434,7 +1434,7 @@ function openPlayWorkflowPanel(idx, discussion = {}) {
 
     // ── Scout ──
     const scoutInfo = _wfGetScoutInfo(play);
-    sections.push(_wfSection("🔍 Scout", !!scoutInfo,
+    sections.push(_wfSection("search", "Scout", !!scoutInfo,
       scoutInfo
         ? `<span class="pb-wf-s-scout">${escapeHtml(scoutInfo)}</span>`
         : `<span class="pb-wf-s-empty">No recommendation for active opponent</span>`
@@ -1620,9 +1620,9 @@ function closePlayWorkflowPanel(options = {}) {
   panel.setAttribute("inert", "");
 }
 
-function _wfSection(title, active, content) {
+function _wfSection(iconName, title, active, content) {
   return `<div class="pb-wf-section${active ? " pb-wf-section--on" : ""}">
-    <div class="pb-wf-sh"><span class="pb-wf-dot${active ? " pb-wf-dot--on" : ""}"></span><strong>${title}</strong></div>
+    <div class="pb-wf-sh"><span class="pb-wf-dot${active ? " pb-wf-dot--on" : ""}"></span><strong>${communicationIcon(iconName)} ${escapeHtml(title)}</strong></div>
     <div class="pb-wf-sb">${content}</div>
   </div>`;
 }

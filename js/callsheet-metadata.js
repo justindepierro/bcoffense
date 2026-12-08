@@ -194,26 +194,26 @@ function openCategoryMenu(event, categoryId) {
 
   menu.innerHTML = `
     <button class="cs-ctx-item" data-action="editCategoryNote" data-arg="${categoryId}" data-ctx-close="true">
-      ${hasNote ? "✏️ Edit Note" : "📝 Add Note"}
+      ${communicationIcon("file-pencil")} ${hasNote ? "Edit Note" : "Add Note"}
     </button>
     <button class="cs-ctx-item" data-action="setCategoryTarget" data-arg="${categoryId}" data-ctx-close="true">
-      ${hasTarget ? "🎯 Edit Target (" + hasTarget + ")" : "🎯 Set Target Count"}
+      ${communicationIcon("target")} ${hasTarget ? `Edit Target (${escapeHtml(hasTarget)})` : "Set Target Count"}
     </button>
     <button class="cs-ctx-item" data-action="editCategoryName" data-arg="${categoryId}" data-ctx-close="true">
-      ✏️ Rename
+      ${communicationIcon("pencil")} Rename
     </button>
     <div class="cs-ctx-divider"></div>
     <button class="cs-ctx-item" data-action="applyCategoryDisplayPreset" data-arg="${categoryId}" data-ctx-close="true">
-      🎛️ Apply Display Preset
+      ${communicationIcon("settings")} Apply Display Preset
     </button>
     <button class="cs-ctx-item" data-action="clearCategoryDisplayOverrides" data-arg="${categoryId}" data-ctx-close="true">
-      🧹 Clear Side Display Overrides
+      ${communicationIcon("eraser")} Clear Side Display Overrides
     </button>
-    ${blankCount ? `<button class="cs-ctx-item" data-action="removeCallSheetBlankRows" data-arg="${categoryId}" data-ctx-close="true">↕️ Remove ${blankCount} spacer${blankCount === 1 ? "" : "s"}</button>` : ""}
-    ${cat.custom ? `<button class="cs-ctx-item cs-ctx-clear" data-action="deleteCustomCallSheetCategory" data-arg="${categoryId}" data-ctx-close="true">🗑️ Delete Category</button>` : ""}
+    ${blankCount ? `<button class="cs-ctx-item" data-action="removeCallSheetBlankRows" data-arg="${categoryId}" data-ctx-close="true">${communicationIcon("eraser")} Remove ${blankCount} spacer${blankCount === 1 ? "" : "s"}</button>` : ""}
+    ${cat.custom ? `<button class="cs-ctx-item cs-ctx-clear" data-action="deleteCustomCallSheetCategory" data-arg="${categoryId}" data-ctx-close="true">${communicationIcon("trash")} Delete Category</button>` : ""}
     <div class="cs-ctx-divider"></div>
     <button class="cs-ctx-item" data-action="clearCategory" data-arg="${categoryId}" data-ctx-close="true">
-      🗑️ Clear Category
+      ${communicationIcon("eraser")} Clear Category
     </button>
   `;
 

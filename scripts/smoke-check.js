@@ -142,6 +142,30 @@ function checkIndexReferences() {
   console.log(`index references ok (${refs.length} assets)`);
 }
 
+function checkCommunicationSprite() {
+  const helper = extractFunctionSource(read("js/utils.js"), "communicationIcon");
+  const sprite = helper.match(/\.\/(icons\/communication-v\d+\.svg)#/)?.[1];
+  if (!sprite || !fs.existsSync(path.join(root, sprite)) ||
+      !read("sw.js").includes(`"./${sprite}"`)) {
+    return fail("the versioned icon sprite is missing from the shared helper or offline assets");
+  }
+  const references = [...read("index.html").matchAll(/href="\.\/(icons\/communication[^"#]*\.svg[^"#]*)#([^"]+)"/g)];
+  if (!references.length || references.some(([, asset]) => asset !== sprite)) {
+    fail("static controls and the shared helper must use the same versioned icon sprite");
+  }
+  const ids = [...read(sprite).matchAll(/<symbol\b[^>]*\bid="([^"]+)"/g)].map((match) => match[1]);
+  const symbols = new Set(ids);
+  if (symbols.size !== ids.length) fail("the current icon sprite has duplicate symbol IDs");
+
+  const literalNames = walk("js")
+    .filter((file) => file.endsWith(".js"))
+    .flatMap((file) => [...read(file).matchAll(/(?:\bcommunicationIcon\(\s*|\biconName:\s*)["']([a-z][a-z0-9-]*)["']/g)]
+      .map((match) => match[1]));
+  const missing = unique([...references.map((match) => match[2]), ...literalNames])
+    .filter((id) => !symbols.has(id));
+  if (missing.length) fail(`icon references missing from ${sprite}: ${missing.join(", ")}`);
+}
+
 function checkCssGuardrails() {
   const files = walk("css").filter((file) => file.endsWith(".css"));
   const baseCss = read("css/base.css");
@@ -3881,7 +3905,7 @@ function checkE2eLocalHarness() {
     !/Local first-load hydration/.test(hydrationSpec) ||
     !/installRuntimeErrorGuards/.test(hydrationSpec) ||
     !/assertRuntimeClean/.test(hydrationSpec) ||
-    !/reloadWithExpectedAbort\(page, \["\/api\/questions\?summary=1", "\/icons\/communication\.svg"\]/.test(hydrationSpec) ||
+    !/reloadWithExpectedAbort\(page, \["\/api\/questions\?summary=1", iconPath\]/.test(hydrationSpec) ||
     !/LAST_ACTIVE_TAB/.test(hydrationSpec) ||
     !/dashboard/.test(hydrationSpec) ||
     !/gameplan/.test(hydrationSpec) ||
@@ -6269,6 +6293,7 @@ function checkWorkflowPersistenceContracts() {
 checkJsSyntax();
 checkServiceWorkerAssets();
 checkIndexReferences();
+checkCommunicationSprite();
 checkCssGuardrails();
 checkPageStyleContracts();
 checkAppChromeStackingContract();

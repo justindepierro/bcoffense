@@ -181,12 +181,12 @@ function syncWristbandGridEmptyState(cardData, cellsPerCard) {
     emptyOverlay = document.createElement("div");
     emptyOverlay.className = "wb-grid-empty-state";
     emptyOverlay.innerHTML = `
-      <div class="wb-empty-icon">📋</div>
+      <div class="wb-empty-icon">${communicationIcon("device-watch")}</div>
       <div class="wb-empty-title">Empty Card</div>
       <div class="wb-empty-hint">Add from the play library, choose a cell manually, or fill the card from the current filters.</div>
       <div class="wb-empty-actions">
-        <button class="btn btn-sm btn-primary" data-action="openFirstEmptyWristbandCell">Choose a Play</button>
-        <button class="btn btn-sm" data-action="autoFillWristband">Auto-Fill</button>
+        <button class="btn btn-sm btn-primary" data-action="openFirstEmptyWristbandCell">${communicationIcon("plus")} Choose a Play</button>
+        <button class="btn btn-sm" data-action="autoFillWristband">${communicationIcon("bolt")} Auto-Fill</button>
       </div>
     `;
     cardEl.appendChild(emptyOverlay);
@@ -417,7 +417,7 @@ function renderWristbandGrid() {
             ${sourceStatusBadge}
             ${writeInHtml}
           </span>
-          <span class="wb-phone-editor-action">${play ? "Edit" : "Add"}</span>
+          <span class="wb-phone-editor-action">${communicationIcon(play ? "pencil" : "plus")} ${play ? "Edit" : "Add"}</span>
         </div>
       `;
     }

@@ -345,9 +345,11 @@ function _closeCustomModalLayer(overlay) {
 
 // Communication controls share a local Tabler sprite. Button text or an
 // accessible label supplies the name, so the graphic is decorative.
+// Advance the sprite filename here, in index.html, and in sw.js when icons
+// change. Existing service workers ignore query strings on asset cache hits.
 function communicationIcon(name) {
   if (typeof name !== "string" || !/^[a-z][a-z0-9-]*$/.test(name)) return "";
-  return `<svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication.svg#${name}"></use></svg>`;
+  return `<svg class="communication-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="./icons/communication-v2.svg#${name}"></use></svg>`;
 }
 
 function showModal(message, opts = {}) {

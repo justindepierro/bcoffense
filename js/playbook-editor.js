@@ -235,7 +235,7 @@ async function renamePlayPersonnelVariant() {
   if (!play || !selected || selected.isBase) return;
   const context = _playEditorVariantActionContext(basePlay);
   const value = await showPrompt("Rename this approved personnel variant.", selected.personnel, {
-    title: "Rename Personnel Variant", icon: "✏️",
+    title: "Rename Personnel Variant", iconName: "pencil",
   });
   if (!value) return;
   if (!_playEditorVariantActionIsCurrent(context)) return;
@@ -267,7 +267,7 @@ async function removePlayPersonnelVariant() {
   const context = _playEditorVariantActionContext(basePlay);
   const confirmed = await showConfirm(
     `Remove <strong>${escapeHtml(selected.personnel)}</strong> as an approved variant? Base play data will not change.`,
-    { title: "Remove Personnel Variant", icon: "🗑️", confirmText: "Remove", danger: true },
+    { title: "Remove Personnel Variant", iconName: "trash", confirmText: "Remove", danger: true },
   );
   if (!confirmed) return;
   if (!_playEditorVariantActionIsCurrent(context)) return;
@@ -922,7 +922,7 @@ function _populateEditorForm(play, isNew, options = {}) {
   const phoneEditor = document.body.classList.contains("is-phone-screen");
 
   title.textContent = isNew ? "New Play" : "Edit Play";
-  icon.textContent = isNew ? "➕" : "✏️";
+  icon.innerHTML = communicationIcon(isNew ? "plus" : "pencil");
   deleteBtn.style.display = isNew ? "none" : "";
   if (saveAddAnotherBtn) saveAddAnotherBtn.style.display = isNew ? "" : "none";
 
@@ -962,7 +962,7 @@ function _populateEditorForm(play, isNew, options = {}) {
   if (!isNew && gw.opponentName) {
     const isTagged = isPlayTaggedForOpponent(play, gw.opponentName);
     html += `<div class="pb-editor-section pb-editor-gameplan">
-      <div class="pb-editor-section-title">🎯 Game Plan — ${escapeHtml(gw.opponentName)}${gw.weekLabel ? " (" + escapeHtml(gw.weekLabel) + ")" : ""}</div>
+      <div class="pb-editor-section-title">${communicationIcon("target")} Game Plan — ${escapeHtml(gw.opponentName)}${gw.weekLabel ? " (" + escapeHtml(gw.weekLabel) + ")" : ""}</div>
       <label class="pb-gp-toggle" for="pe-gameplan">
         <input type="checkbox" id="pe-gameplan" ${isTagged ? "checked" : ""} />
         <span>Include in game plan for <strong>${escapeHtml(gw.opponentName)}</strong></span>
@@ -975,7 +975,7 @@ function _populateEditorForm(play, isNew, options = {}) {
       ? isPlayHiddenFromPlayers(play)
       : Boolean(play?.playerHidden);
   html += `<div class="pb-editor-section pb-editor-player-access">
-    <div class="pb-editor-section-title">👁️ Player Access</div>
+    <div class="pb-editor-section-title">${communicationIcon("eye")} Player Access</div>
     <label class="pb-player-access-toggle" for="pe-playerHidden">
       <input type="checkbox" id="pe-playerHidden" data-bool-field="playerHidden" ${isPlayerHidden ? "checked" : ""}${editingVariant ? " disabled" : ""} />
       <span>Hide this play from the player playbook</span>
@@ -985,19 +985,19 @@ function _populateEditorForm(play, isNew, options = {}) {
 
   // Defensive match-up flags (good vs Man / Bear / Okie)
   html += `<div class="pb-editor-section pb-editor-matchups">
-    <div class="pb-editor-section-title">🛡️ Defensive Match-ups</div>
+    <div class="pb-editor-section-title">${communicationIcon("shield")} Defensive Match-ups</div>
     <div class="pb-editor-matchup-grid">
       <label class="pb-matchup-toggle" for="pe-goodVsMan">
         <input type="checkbox" id="pe-goodVsMan" data-bool-field="goodVsMan" ${play.goodVsMan ? "checked" : ""}${editingVariant ? " disabled" : ""} />
-        <span>✅ Good vs. <strong>Man</strong></span>
+        <span>Good vs. <strong>Man</strong></span>
       </label>
       <label class="pb-matchup-toggle" for="pe-goodVsBear">
         <input type="checkbox" id="pe-goodVsBear" data-bool-field="goodVsBear" ${play.goodVsBear ? "checked" : ""}${editingVariant ? " disabled" : ""} />
-        <span>🐻 Good vs. <strong>Bear</strong></span>
+        <span>Good vs. <strong>Bear</strong></span>
       </label>
       <label class="pb-matchup-toggle" for="pe-goodVsOkie">
         <input type="checkbox" id="pe-goodVsOkie" data-bool-field="goodVsOkie" ${play.goodVsOkie ? "checked" : ""}${editingVariant ? " disabled" : ""} />
-        <span>🤠 Good vs. <strong>Okie</strong></span>
+        <span>Good vs. <strong>Okie</strong></span>
       </label>
     </div>
   </div>`;
@@ -1006,7 +1006,7 @@ function _populateEditorForm(play, isNew, options = {}) {
   const _peImgUrl = (!isNew && typeof getPlayImageUrl === "function")
     ? getPlayImageUrl(play) : null;
   html += `<div class="pb-editor-section pb-editor-image">
-    <div class="pb-editor-section-title">🖼️ Play Image</div>
+    <div class="pb-editor-section-title">${communicationIcon("photo")} Play Image</div>
     <div class="pb-editor-image-row">
       <div class="pb-editor-image-preview" id="peImagePreview">
         ${_peImgUrl
@@ -1026,7 +1026,7 @@ function _populateEditorForm(play, isNew, options = {}) {
   if (typeof window.playClips !== "undefined") {
     const _peCanManageClips = window.playClips.canManage();
     html += `<div class="pb-editor-section pb-editor-clips">
-    <div class="pb-editor-section-title">🎬 Video Clips <span class="pb-editor-clips-count" id="peClipsCount"></span></div>
+    <div class="pb-editor-section-title">${communicationIcon("video")} Video Clips <span class="pb-editor-clips-count" id="peClipsCount"></span></div>
     <div class="pb-editor-clips-list" id="peClipsList">
       <div class="pb-editor-clips-empty">Loading clips…</div>
     </div>
@@ -1043,7 +1043,7 @@ function _populateEditorForm(play, isNew, options = {}) {
   // play with a stable media ID — never to pending editor state.
   if (typeof window.playVideos !== "undefined" && window.playVideos.canManage()) {
     html += `<div class="pb-editor-section pb-editor-tutorials">
-    <div class="pb-editor-section-title">🎥 Tutorial Videos <span class="pb-editor-clips-count" id="peTutorialsCount"></span></div>
+    <div class="pb-editor-section-title">${communicationIcon("books")} Tutorial Videos <span class="pb-editor-clips-count" id="peTutorialsCount"></span></div>
     <div class="pb-editor-clips-list" id="peTutorialsList">
       <div class="pb-editor-clips-empty">${isNew ? "Save the play first, then attach tutorial videos." : "Loading tutorial videos…"}</div>
     </div>
@@ -1588,7 +1588,7 @@ async function _deletePlayFromEditor() {
   if (!play) { closePlayEditor(); return; }
   const ok = await showConfirm(
     `Delete <strong>${escapeHtml(play.play || "this play")}</strong> from the playbook?`,
-    { title: "Delete Play", icon: "🗑️", confirmText: "Delete", danger: true },
+    { title: "Delete Play", iconName: "trash", confirmText: "Delete", danger: true },
   );
   if (!ok) return;
   if (_playEditorSaving || plays[_editingMasterIdx] !== play) return;
@@ -2736,7 +2736,7 @@ function _playEditorRelationsMarkup(isNew) {
       ? `<span class="pb-rel-none">Same-as group has different opposites. Pick one.</span>`
       : `<span class="pb-rel-none">Via same-as group: ${escapeHtml(getPlayRelationLabel(hint.play))}</span>`
     : "";
-  return `<div class="pb-editor-section-title">🔗 Related Plays</div>
+  return `<div class="pb-editor-section-title">${communicationIcon("link")} Related Plays</div>
     <p class="pb-editor-hint">Opposite is the mirror image (Rip ↔ Liz, Rt ↔ Lt). Same as is a different call for the same play. Links go both ways. Can is the bad-situation fallback; it is one-way.${isNew ? " This play is not saved yet, so links are saved together with it when you press Save." : ""}</p>
     <div class="pb-rel-row">
       <span class="pb-rel-label" id="peRelOppositeLabel">Opposite</span>
@@ -2749,7 +2749,7 @@ function _playEditorRelationsMarkup(isNew) {
       <button type="button" class="btn btn-sm btn-secondary pb-rel-add" data-action="addPlayEditorSameAs">Add same-as…</button>
     </div>
     <div class="pb-rel-row">
-      <span class="pb-rel-label" id="peRelCanLabel">🗑️ Can</span>
+      <span class="pb-rel-label" id="peRelCanLabel">${communicationIcon("arrow-back-up")} Can</span>
       <div class="pb-rel-chips" aria-labelledby="peRelCanLabel">${can ? _playEditorRelationChip("can", can) : none}</div>
       <button type="button" class="btn btn-sm btn-secondary pb-rel-add" data-action="findPlayEditorCan">${can ? "Change can…" : "Find can…"}</button>
     </div>`;

@@ -17,8 +17,8 @@ function toggleScoutingOverlay() {
   const opp = getActiveOpponent();
   if (!opp && !csScoutingOverlayOn) {
     showModal(
-      "No active opponent selected.\n\nGo to the 📊 Dashboard tab and select an opponent first, or use 🏈 Set Active in the Tendencies tab.",
-      { title: "No Opponent", icon: "🎯" },
+      "No active opponent selected.\n\nSelect an opponent in Dashboard or use Set Active in Tendencies.",
+      { title: "No Opponent", iconName: "target" },
     );
     return;
   }
@@ -93,7 +93,8 @@ function buildDeadVsBadge(play, categoryId) {
   }
 
   if (allReasons.length === 0) return "";
-  return `<span class="cs-dead-vs-badge" title="${allReasons.join(", ").replace(/"/g, "&quot;")}">⚠️</span>`;
+  const reason = escapeHtml(allReasons.join(", "));
+  return `<span class="cs-dead-vs-badge" role="img" aria-label="Scouting warning: ${reason}" title="${reason}">${communicationIcon("alert-triangle")}</span>`;
 }
 
 /**
@@ -113,7 +114,7 @@ function openSmartSuggestionsModal(categoryId) {
   let intelHtml = "";
   if (intel && intel.total > 0) {
     intelHtml = `<div class="cs-suggest-intel">
-      <strong>🎯 Opponent Intel (${escapeHtml(opp?.name || "Unknown")}):</strong> ${intel.summary}
+      <strong>${communicationIcon("target")} Opponent Intel (${escapeHtml(opp?.name || "Unknown")}):</strong> ${intel.summary}
     </div>`;
   } else if (!opp) {
     intelHtml = `<div class="cs-suggest-intel cs-suggest-no-intel">No opponent selected — suggestions based on play metadata only</div>`;
@@ -173,8 +174,8 @@ function openSmartSuggestionsModal(categoryId) {
     <div id="csSuggestOverlay" class="modal-overlay show">
       <div class="modal-content cs-suggest-modal" role="dialog" aria-modal="true" aria-labelledby="csSuggestTitle">
         <div class="cs-suggest-header">
-          <h3 id="csSuggestTitle">💡 Smart Suggestions — ${escapeHtml(catName)}</h3>
-          <button data-action="closeCsSuggest" class="modal-close-btn" aria-label="Close smart suggestions">✕</button>
+          <h3 id="csSuggestTitle">${communicationIcon("bulb")} Smart Suggestions — ${escapeHtml(catName)}</h3>
+          <button data-action="closeCsSuggest" class="modal-close-btn" aria-label="Close smart suggestions">${communicationIcon("x")}</button>
         </div>
         ${intelHtml}
         <div class="cs-suggest-list">${listHtml}</div>

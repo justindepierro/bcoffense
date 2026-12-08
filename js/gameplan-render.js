@@ -792,30 +792,30 @@ function _gpRenderBox(box, board, renderCtx) {
     const hasRules = _gpHasCriteria(meta.criteria) || !!meta.callSheetCategoryId;
     const summary = _gpFormatBoxMetaSummary(meta);
     return `<button class="btn btn-sm btn-secondary${hasRules ? " gp-btn-active" : ""}" title="${hasRules ? `Matching rules: ${escapeHtml(summary)}` : "Set matching rules — auto-route plays into this box and Push to Call Sheet"}"
-          data-action="editGamePlanBoxMatching" data-arg="${escapeHtml(box.id)}">🧩<span class="gp-box-more-label"> Matching rules</span></button>`;
+          data-action="editGamePlanBoxMatching" data-arg="${escapeHtml(box.id)}">${communicationIcon("puzzle")}<span class="gp-box-more-label"> Matching rules</span></button>`;
   })() : "";
   const targetAction = `<button class="btn btn-sm btn-secondary" title="${target > 0 ? `Edit target (currently ${target})` : "Set target count"}"
-          data-action="setGamePlanBoxTarget" data-arg="${escapeHtml(box.id)}">🎯<span class="gp-box-more-label"> ${target > 0 ? "Edit target" : "Set target"}</span></button>`;
+          data-action="setGamePlanBoxTarget" data-arg="${escapeHtml(box.id)}">${communicationIcon("target")}<span class="gp-box-more-label"> ${target > 0 ? "Edit target" : "Set target"}</span></button>`;
   const noteAction = `<button class="btn btn-sm btn-secondary" title="${note ? "Edit note" : "Add a note for this box"}"
-          data-action="editGamePlanBoxNote" data-arg="${escapeHtml(box.id)}">${note ? "📝" : "📄"}<span class="gp-box-more-label"> ${note ? "Edit note" : "Add note"}</span></button>`;
+          data-action="editGamePlanBoxNote" data-arg="${escapeHtml(box.id)}">${communicationIcon(note ? "file-pencil" : "file")}<span class="gp-box-more-label"> ${note ? "Edit note" : "Add note"}</span></button>`;
   const infoAction = `<button class="btn btn-sm btn-secondary" title="What goes in this box? View stats and breakdown"
-          data-action="showGamePlanBoxInfo" data-arg="${escapeHtml(box.id)}">ℹ️<span class="gp-box-more-label"> Bucket info</span></button>`;
+          data-action="showGamePlanBoxInfo" data-arg="${escapeHtml(box.id)}">${communicationIcon("help-circle")}<span class="gp-box-more-label"> Bucket info</span></button>`;
   const reorderActions = !isHolding ? `
           <button class="btn btn-sm btn-secondary" title="Move up"
-            data-action="moveGamePlanBoxUp" data-arg="${escapeHtml(box.id)}">↑<span class="gp-box-more-label"> Move up</span></button>
+            data-action="moveGamePlanBoxUp" data-arg="${escapeHtml(box.id)}">${communicationIcon("arrow-up")}<span class="gp-box-more-label"> Move up</span></button>
           <button class="btn btn-sm btn-secondary" title="Move down"
-            data-action="moveGamePlanBoxDown" data-arg="${escapeHtml(box.id)}">↓<span class="gp-box-more-label"> Move down</span></button>
+            data-action="moveGamePlanBoxDown" data-arg="${escapeHtml(box.id)}">${communicationIcon("arrow-down")}<span class="gp-box-more-label"> Move down</span></button>
           <button class="btn btn-sm btn-secondary" title="Rename this box"
-            data-action="renameAnyGamePlanBox" data-arg="${escapeHtml(box.id)}">✏️<span class="gp-box-more-label"> Rename</span></button>
+            data-action="renameAnyGamePlanBox" data-arg="${escapeHtml(box.id)}">${communicationIcon("pencil")}<span class="gp-box-more-label"> Rename</span></button>
           <button class="btn btn-sm btn-secondary" title="Hide this box (Manage Boxes to restore)"
-            data-action="hideGamePlanBox" data-arg="${escapeHtml(box.id)}">👁️‍🗨️<span class="gp-box-more-label"> Hide bucket</span></button>
+            data-action="hideGamePlanBox" data-arg="${escapeHtml(box.id)}">${communicationIcon("eye-off")}<span class="gp-box-more-label"> Hide bucket</span></button>
         ` : "";
   const deleteAction = isCustom
     ? `<button class="btn btn-sm btn-danger" title="Delete box"
-              data-action="deleteGamePlanBox" data-arg="${escapeHtml(box.id)}">🗑️<span class="gp-box-more-label"> Delete bucket</span></button>`
+              data-action="deleteGamePlanBox" data-arg="${escapeHtml(box.id)}">${communicationIcon("trash")}<span class="gp-box-more-label"> Delete bucket</span></button>`
     : "";
   const clearAction = `<button class="btn btn-sm" title="Clear plays in this box"
-          data-action="clearGamePlanBox" data-arg="${escapeHtml(box.id)}">⨯<span class="gp-box-more-label"> Clear plays</span></button>`;
+          data-action="clearGamePlanBox" data-arg="${escapeHtml(box.id)}">${communicationIcon("eraser")}<span class="gp-box-more-label"> Clear plays</span></button>`;
   const boxMoreOpen = _gpOpenBoxMoreId === box.id;
   const boxMoreMenuId = _gpBoxMoreMenuId(box.id);
   const compactHeaderActions = `
@@ -825,7 +825,7 @@ function _gpRenderBox(box, board, renderCtx) {
           <button class="btn btn-sm btn-secondary gp-box-more-toggle" id="${escapeHtml(_gpBoxMoreToggleId(box.id))}"
             type="button" title="More actions for ${escapeHtml(box.label)}" data-action="toggleGamePlanBoxMore"
             data-arg="${escapeHtml(box.id)}" aria-controls="${escapeHtml(boxMoreMenuId)}"
-            aria-expanded="${boxMoreOpen ? "true" : "false"}">⋯ More</button>
+            aria-expanded="${boxMoreOpen ? "true" : "false"}">${communicationIcon("dots")} More</button>
         </div>
           <div class="gp-box-more-menu" id="${escapeHtml(boxMoreMenuId)}" role="group"
             aria-label="More actions for ${escapeHtml(box.label)}"${boxMoreOpen ? "" : " hidden"}>
@@ -961,9 +961,9 @@ function _gpRenderBoxPlay(boxId, play, idx, allowReorder, rawIdx, renderCtx) {
     : "";
   const reorderBtns = allowReorder ? `
     <button class="gp-box-play-btn gp-box-play-up" aria-label="Move up"
-      data-action="moveGamePlanPlayUp" data-arg="${escapeHtml(actionArg)}" title="Move up">▲</button>
+      data-action="moveGamePlanPlayUp" data-arg="${escapeHtml(actionArg)}" title="Move up">${communicationIcon("arrow-up")}</button>
     <button class="gp-box-play-btn gp-box-play-down" aria-label="Move down"
-      data-action="moveGamePlanPlayDown" data-arg="${escapeHtml(actionArg)}" title="Move down">▼</button>` : "";
+      data-action="moveGamePlanPlayDown" data-arg="${escapeHtml(actionArg)}" title="Move down">${communicationIcon("arrow-down")}</button>` : "";
   const flagBtns = `
     <button class="gp-box-play-flag gp-box-play-flag-wb${wbOn ? " is-on" : ""}"
       role="checkbox" aria-checked="${wbOn ? "true" : "false"}" aria-label="Send to wristband"
@@ -986,15 +986,15 @@ function _gpRenderBoxPlay(boxId, play, idx, allowReorder, rawIdx, renderCtx) {
       </div>
       <div class="gp-box-play-actions">
         <button type="button" class="gp-box-play-tablet-menu" aria-label="Actions for this play"
-          data-action="openGamePlanPlayActionMenu" data-arg="${escapeHtml(actionArg)}" title="Actions for this play">⋯</button>
+          data-action="openGamePlanPlayActionMenu" data-arg="${escapeHtml(actionArg)}" title="Actions for this play">${communicationIcon("dots")}</button>
         ${discBtn}
         ${flagBtns}
         ${reorderBtns}
         <button class="gp-box-play-btn" aria-label="Move to another box"
-          data-action="moveGamePlanPlay" data-arg="${escapeHtml(actionArg)}" title="Move to…">↔</button>
+          data-action="moveGamePlanPlay" data-arg="${escapeHtml(actionArg)}" title="Move to…">${communicationIcon("arrows-exchange")}</button>
         <button class="gp-box-play-remove" aria-label="Remove from box"
           data-action="removeFromGamePlanBox"
-          data-arg="${escapeHtml(actionArg)}" title="Remove">×</button>
+          data-arg="${escapeHtml(actionArg)}" title="Remove">${communicationIcon("x")}</button>
       </div>
     </div>`;
 }
@@ -1018,7 +1018,7 @@ function _gpScoutBadge(play) {
   // Confidence: 3 = all 3 factors, 2 = 2 factors, 1 = 1 factor
   const conf = reasons.length >= 3 ? "high" : reasons.length === 2 ? "med" : "low";
   const tip = reasons.length > 0 ? `Scout: ${reasons.join(" · ")}` : "Scout recommended";
-  return `<span class="gp-scout-badge gp-scout-${conf}" title="${escapeHtml(tip)}">🔍${reasons.length > 0 ? " " + escapeHtml(reasons[0]) : ""}</span>`;
+  return `<span class="gp-scout-badge gp-scout-${conf}" title="${escapeHtml(tip)}">${communicationIcon("search")}${reasons.length > 0 ? " " + escapeHtml(reasons[0]) : "<span class='sr-only'>Scout recommended</span>"}</span>`;
 }
 
 /* Sort helpers for per-box sort modes.
@@ -1268,47 +1268,47 @@ if (typeof window !== "undefined") {
    ------------------------------------------------------------------------- */
 
 const _GP_CHIP_LABELS = {
-  search: { icon: "🔎", label: (v) => `“${v}”` },
-  type: { icon: "🏷️", label: () => _gpFormatChipMultiLabel("type") },
-  formation: { icon: "📐", label: (v) => v },
-  personnel: { icon: "🧮", label: () => _gpFormatChipMultiLabel("personnel") },
-  basePlay: { icon: "🌳", label: (v) => v },
-  tempo: { icon: "⏱️", label: (v) => v },
-  preferredDown: { icon: "🔢", label: (v) => `Down ${v}` },
-  preferredDistance: { icon: "📏", label: (v) => v },
-  preferredSituation: { icon: "🕒", label: (v) => v },
-  preferredFieldPosition: { icon: "🟩", label: (v) => v },
-  preferredHash: { icon: "#", label: (v) => `Hash ${v}` },
-  formTag1: { icon: "F1", label: (v) => v },
-  formTag2: { icon: "F2", label: (v) => v },
-  under: { icon: "UC", label: (v) => v },
-  back: { icon: "B", label: (v) => v },
-  shift: { icon: "↔", label: (v) => v },
-  motion: { icon: "→", label: (v) => v },
-  protection: { icon: "P", label: (v) => v },
-  lineCall: { icon: "OL", label: (v) => v },
-  playName: { icon: "▶", label: (v) => `Play: ${v}` },
-  playTag1: { icon: "T1", label: (v) => v },
-  playTag2: { icon: "T2", label: (v) => v },
-  oneWord: { icon: "1W", label: (v) => v },
-  practiceFront: { icon: "FR", label: (v) => v },
-  practiceDefense: { icon: "D", label: (v) => v },
-  practiceCoverage: { icon: "CV", label: (v) => v },
-  practiceBlitz: { icon: "BL", label: (v) => v },
-  practiceStunt: { icon: "ST", label: (v) => v },
-  keyPlayer: { icon: "KP", label: (v) => v },
-  keyPlayerName: { icon: "👤", label: (v) => v },
-  constraint: { icon: "⛓", label: (v) => v },
-  hitChart: { icon: "🎯", label: (v) => v },
-  deadVs: { icon: "🚫", label: (v) => `Dead vs: ${v}` },
-  opponent: { icon: "OP", label: (v) => v },
-  notes: { icon: "📝", label: (v) => `Notes: ${v}` },
-  onlyOpponentTagged: { icon: "🎯", label: () => "Opponent-tagged" },
-  hideAssigned: { icon: "🙈", label: () => "Hide drafted" },
-  filterBoxes: { icon: "🧺", label: () => "Filter buckets" },
-  goodVsMan: { icon: "✅", label: () => "vs. Man" },
-  goodVsBear: { icon: "🐻", label: () => "vs. Bear" },
-  goodVsOkie: { icon: "🤠", label: () => "vs. Okie" },
+  search: { icon: "search", label: (v) => `“${v}”` },
+  type: { icon: "tag", label: () => _gpFormatChipMultiLabel("type") },
+  formation: { icon: "layout-grid", label: (v) => v },
+  personnel: { icon: "users", label: () => _gpFormatChipMultiLabel("personnel") },
+  basePlay: { icon: "books", label: (v) => v },
+  tempo: { icon: "clock", label: (v) => v },
+  preferredDown: { icon: "hash", label: (v) => `Down ${v}` },
+  preferredDistance: { icon: "ruler", label: (v) => v },
+  preferredSituation: { icon: "clipboard-list", label: (v) => v },
+  preferredFieldPosition: { icon: "pin", label: (v) => v },
+  preferredHash: { icon: "hash", label: (v) => `Hash ${v}` },
+  formTag1: { abbreviation: "F1", label: (v) => v },
+  formTag2: { abbreviation: "F2", label: (v) => v },
+  under: { abbreviation: "UC", label: (v) => v },
+  back: { abbreviation: "B", label: (v) => v },
+  shift: { icon: "arrows-exchange", label: (v) => v },
+  motion: { icon: "arrow-right", label: (v) => v },
+  protection: { abbreviation: "P", label: (v) => v },
+  lineCall: { abbreviation: "OL", label: (v) => v },
+  playName: { icon: "player-play", label: (v) => `Play: ${v}` },
+  playTag1: { abbreviation: "T1", label: (v) => v },
+  playTag2: { abbreviation: "T2", label: (v) => v },
+  oneWord: { abbreviation: "1W", label: (v) => v },
+  practiceFront: { abbreviation: "FR", label: (v) => v },
+  practiceDefense: { abbreviation: "D", label: (v) => v },
+  practiceCoverage: { abbreviation: "CV", label: (v) => v },
+  practiceBlitz: { abbreviation: "BL", label: (v) => v },
+  practiceStunt: { abbreviation: "ST", label: (v) => v },
+  keyPlayer: { abbreviation: "KP", label: (v) => v },
+  keyPlayerName: { icon: "users", label: (v) => v },
+  constraint: { icon: "link", label: (v) => v },
+  hitChart: { icon: "target", label: (v) => v },
+  deadVs: { icon: "alert-triangle", label: (v) => `Dead vs: ${v}` },
+  opponent: { abbreviation: "OP", label: (v) => v },
+  notes: { icon: "file-pencil", label: (v) => `Notes: ${v}` },
+  onlyOpponentTagged: { icon: "target", label: () => "Opponent-tagged" },
+  hideAssigned: { icon: "eye-off", label: () => "Hide drafted" },
+  filterBoxes: { icon: "filter", label: () => "Filter buckets" },
+  goodVsMan: { icon: "shield-check", label: () => "vs. Man" },
+  goodVsBear: { icon: "shield-check", label: () => "vs. Bear" },
+  goodVsOkie: { icon: "shield-check", label: () => "vs. Okie" },
 };
 
 function _gpRenderFilterChips() {
@@ -1324,9 +1324,9 @@ function _gpRenderFilterChips() {
     chips.push(`
       <button class="gp-chip" data-action="clearGamePlanFilterField" data-arg="${escapeHtml(k)}"
         title="Clear this filter">
-        <span class="gp-chip-icon">${cfg.icon}</span>
+        <span class="gp-chip-icon">${cfg.icon ? communicationIcon(cfg.icon) : escapeHtml(cfg.abbreviation)}</span>
         <span class="gp-chip-label">${escapeHtml(cfg.label(v))}</span>
-        <span class="gp-chip-x">×</span>
+        <span class="gp-chip-x">${communicationIcon("x")}</span>
       </button>`);
   });
   if (chips.length === 0) return "";
@@ -1335,7 +1335,7 @@ function _gpRenderFilterChips() {
       <span class="gp-chip-bar-label">Filters:</span>
       ${chips.join("")}
       <button class="gp-chip gp-chip-clear" data-action="clearGamePlanFilters" title="Clear all filters">
-        <span class="gp-chip-x">×</span> Clear all
+        <span class="gp-chip-x">${communicationIcon("x")}</span> Clear all
       </button>
     </div>`;
 }

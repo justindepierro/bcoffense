@@ -1083,6 +1083,8 @@ function _teamStreamPlayTile(post, play) {
 
 const TEAM_STREAM_EVENT_LABELS = { practice: "Practice", game: "Game", meeting: "Meeting", deadline: "Deadline",
   weight_room: "Weight room", team_event: "Team event" };
+const TEAM_STREAM_EVENT_ICONS = { practice: "clipboard-list", game: "ball-american-football", meeting: "users", deadline: "clock",
+  weight_room: "barbell", team_event: "calendar" };
 
 function _teamStreamEventTime(date, time) {
   const value = time ? `${date}T${time}` : date;
@@ -1122,24 +1124,24 @@ function _teamStreamEventHtml(post, view) {
   const calendar = `/api/team-stream?${new URLSearchParams({ post: post.id, calendar: "1" })}`;
   const calendarLabel = updated ? "Add updated date" : view === "calendar" ? "Add to personal calendar" : "Add to calendar";
   const calendarLinks = post.pending || canceled ? "" : `<a class="btn btn-primary" data-team-stream-calendar="ical"
-    href="${escapeAttr(calendar)}" target="_blank" rel="noopener noreferrer">${calendarLabel}</a>
+    href="${escapeAttr(calendar)}" target="_blank" rel="noopener noreferrer">${communicationIcon("calendar")} ${calendarLabel}</a>
     <a class="btn btn-ghost" data-team-stream-calendar="google" href="${escapeAttr(`${calendar}&provider=google`)}"
-      target="_blank" rel="noopener noreferrer" aria-label="Add to Google Calendar">Google Calendar</a>`;
+      target="_blank" rel="noopener noreferrer" aria-label="Add to Google Calendar">${communicationIcon("external-link")} Google Calendar</a>`;
   const practice = event.practiceId && !post.pending
     ? event.practiceAvailable === false
       ? '<span class="team-stream-event-unavailable">Published practice unavailable</span>'
-      : `<button type="button" class="btn btn-ghost" ${_teamStreamStudyAttrs(post.id, { practice: event.practiceId })}>Open published practice</button>`
+      : `<button type="button" class="btn btn-ghost" ${_teamStreamStudyAttrs(post.id, { practice: event.practiceId })}>${communicationIcon("clipboard-list")} Open published practice</button>`
     : "";
   const edit = !post.pending && !canceled && post.canEdit === true
-    ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamEventEditor" data-arg="${escapeAttr(post.id)}">Edit event</button>` : "";
+    ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamEventEditor" data-arg="${escapeAttr(post.id)}">${communicationIcon("pencil")} Edit event</button>` : "";
   const status = canceled ? "Event canceled" : updated ? "Event updated" : "";
   return `<section class="team-stream-event" data-team-stream-event="${event.kind}"${status ? ` data-team-stream-event-status="${canceled ? "canceled" : "updated"}"` : ""}>
     <div class="team-stream-event-details">
-      <div class="team-stream-event-kinds"><p class="team-stream-event-type">${TEAM_STREAM_EVENT_LABELS[event.kind]}</p>
-        ${status ? `<span class="team-stream-event-status">${status}</span>` : ""}</div>
+      <div class="team-stream-event-kinds"><p class="team-stream-event-type">${communicationIcon(TEAM_STREAM_EVENT_ICONS[event.kind])} ${TEAM_STREAM_EVENT_LABELS[event.kind]}</p>
+        ${status ? `<span class="team-stream-event-status">${communicationIcon(canceled ? "x" : "refresh")} ${status}</span>` : ""}</div>
       <h3>${escapeHtml(event.title)}</h3>
-      <p class="team-stream-event-when">${_teamStreamEventWhen(event)}</p>
-      ${event.location ? `<p>${escapeHtml(event.location)}</p>` : ""}
+      <p class="team-stream-event-when">${communicationIcon("calendar")} ${_teamStreamEventWhen(event)}</p>
+      ${event.location ? `<p>${communicationIcon("map-pin")} ${escapeHtml(event.location)}</p>` : ""}
       ${canceled ? '<p class="team-stream-event-copy">Remove any copy you saved to your personal calendar.</p>' :
         updated ? '<p class="team-stream-event-copy">If you saved the original date, check your calendar after adding the updated date.</p>' : ""}
     </div>
@@ -1150,10 +1152,10 @@ function _teamStreamEventHtml(post, view) {
 
 function _teamStreamCardType(post, plays) {
   if (post.event) return ["event", "Calendar event"];
-  if (post.playReview) return ["review", "Play review"];
-  if (post.poll) return ["poll", "Poll"];
+  if (post.playReview) return ["review", "Play review", "clipboard-list"];
+  if (post.poll) return ["poll", "Poll", "chart-bar"];
   if (plays.length || post.mentions?.some(({ kind }) => kind === "play" || kind === "practice")) {
-    return ["plays", plays.length > 1 ? "Plays" : "Play"];
+    return ["plays", plays.length > 1 ? "Plays" : "Play", "ball-american-football"];
   }
   return ["post", "Post"];
 }
@@ -1166,7 +1168,7 @@ function teamStreamAudienceLabel(audience) {
 
 function _teamStreamCardHtml(post, view, savedView) {
   const plays = Array.isArray(post.plays) ? post.plays : [];
-  const [kind, kindLabel] = _teamStreamCardType(post, plays);
+  const [kind, kindLabel, kindIcon] = _teamStreamCardType(post, plays);
   const available = plays.filter((play) => play.available !== false).length;
   const limit = view === "home" ? 1 : plays.length;
   const bodyLimit = view === "home" ? 160 : view === "feed" ? 340 : Infinity;
@@ -1174,19 +1176,19 @@ function _teamStreamCardHtml(post, view, savedView) {
   const author = post.authorName || "Coach";
   const pendingCopy = { retry: "Send unconfirmed", queued: "Waiting to send", sending: "Posting…" }[post.status] || "Posting…";
   const pending = post.pending
-    ? `<span class="team-stream-post-status" role="status">${pendingCopy}</span>` : "";
+    ? `<span class="team-stream-post-status" role="status">${communicationIcon(post.status === "retry" ? "alert-triangle" : "loader")} ${pendingCopy}</span>` : "";
   const group = available && plays.length > 1 && !post.pending
-    ? `<button type="button" class="btn btn-primary team-stream-study" ${_teamStreamStudyAttrs(post.id)}>Study ${available} ${available === 1 ? "play" : "plays"}</button>` : "";
+    ? `<button type="button" class="btn btn-primary team-stream-study" ${_teamStreamStudyAttrs(post.id)}>${communicationIcon("player-play")} Study ${available} ${available === 1 ? "play" : "plays"}</button>` : "";
   const details = view !== "detail" && !post.pending && (savedView || (!post.playReview && (view === "home" || truncated)))
     ? `<button type="button" class="btn btn-ghost" data-action="openTeamStreamPost" data-arg="${escapeAttr(post.id)}">Read post</button>` : "";
   const retry = post.pending && post.status === "retry"
-    ? `<button type="button" class="btn btn-secondary" data-action="retryTeamStreamPost" data-arg="${escapeAttr(post.id)}">Retry post</button>` : "";
+    ? `<button type="button" class="btn btn-secondary" data-action="retryTeamStreamPost" data-arg="${escapeAttr(post.id)}">${communicationIcon("refresh")} Retry post</button>` : "";
   const edit = !post.pending && post.canEdit === true
-    ? `<button type="button" data-action="openTeamStreamPostEditor" data-arg="${escapeAttr(post.id)}">Edit post</button>` : "";
+    ? `<button type="button" data-action="openTeamStreamPostEditor" data-arg="${escapeAttr(post.id)}">${communicationIcon("pencil")} Edit post</button>` : "";
   const pin = view !== "home" && !post.pending && !post.audience
-    ? `<button type="button" class="team-stream-pin" data-action="toggleTeamStreamPin" data-arg="${escapeAttr(post.id)}" hidden>Pin post</button>` : "";
+    ? `<button type="button" class="team-stream-pin" data-action="toggleTeamStreamPin" data-arg="${escapeAttr(post.id)}" hidden>${communicationIcon("pin")} <span data-team-stream-pin-action-label>Pin post</span></button>` : "";
   const withdraw = view !== "home" && !post.pending && Number.isSafeInteger(post.visibilityRevision)
-    ? `<button type="button" data-action="withdrawTeamStreamPost" data-arg="${escapeAttr(post.id)}">Withdraw post</button>` : "";
+    ? `<button type="button" data-action="withdrawTeamStreamPost" data-arg="${escapeAttr(post.id)}">${communicationIcon("archive")} Withdraw post</button>` : "";
   const reminders = view !== "home" && typeof canManageTeamStreamReminders === "function" && canManageTeamStreamReminders(post)
     ? `<button type="button" data-action="openTeamStreamReminders" data-arg="${escapeAttr(post.id)}"
       aria-haspopup="dialog">${communicationIcon("bell")} Reminders</button>` : "";
@@ -1196,7 +1198,7 @@ function _teamStreamCardHtml(post, view, savedView) {
   const copy = !post.pending
     ? `<button type="button" data-action="copyTeamStreamLink" data-arg="${escapeAttr(post.id)}">${communicationIcon("link")} Copy link</button>` : "";
   const duplicate = !post.pending && canPublishTeamStream()
-    ? `<button type="button" data-action="duplicateTeamStreamPost" data-arg="${escapeAttr(post.id)}">Duplicate post</button>` : "";
+    ? `<button type="button" data-action="duplicateTeamStreamPost" data-arg="${escapeAttr(post.id)}">${communicationIcon("copy")} Duplicate post</button>` : "";
   const options = copy || edit || pin || withdraw || reminders ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${copy || edit || withdraw || reminders ? "" : " hidden"}>
     <button type="button" class="btn btn-ghost team-stream-post-menu-trigger" data-action="toggleParentOpen"
       data-arg="${escapeAttr(post.id)}" aria-label="Post options" aria-haspopup="menu" aria-expanded="false">${communicationIcon("dots")}</button>
@@ -1209,10 +1211,10 @@ function _teamStreamCardHtml(post, view, savedView) {
       ${_teamStreamAvatarHtml(author)}
       <div class="team-stream-byline"><strong>${escapeHtml(author)}</strong>
         <div class="team-stream-post-date">${_teamStreamDateHtml(post.createdAt)}${post.editedAt ? '<span class="team-stream-edited-label">Edited</span>' : ""}</div>
-        ${post.audience ? `<span class="team-stream-audience-label">Audience · ${escapeHtml(teamStreamAudienceLabel(post.audience))}</span>` : ""}
+        ${post.audience ? `<span class="team-stream-audience-label">${communicationIcon(post.audience.kind === "staff" ? "lock" : "users")} Audience · ${escapeHtml(teamStreamAudienceLabel(post.audience))}</span>` : ""}
       </div>
       <div class="team-stream-card-meta">
-        <div class="team-stream-post-labels"><span class="team-stream-post-type">${kindLabel}</span>${pending}<span class="team-stream-pin-label"
+        <div class="team-stream-post-labels"><span class="team-stream-post-type">${kindIcon ? `${communicationIcon(kindIcon)} ` : ""}${kindLabel}</span>${pending}<span class="team-stream-pin-label"
           data-team-stream-pin-label hidden>${communicationIcon("pin")} Pinned</span>
           <span class="team-stream-saved-label" data-team-stream-saved-label hidden>${communicationIcon("bookmark")} Saved</span></div>${options}
       </div>
@@ -1339,7 +1341,8 @@ function _teamStreamRenderPin(state, card, id) {
   if (hideOptions) _teamStreamClosePostMenu(card);
   if (wrap.hidden !== hideOptions) wrap.hidden = hideOptions;
   if (button.hidden !== hidden) button.hidden = hidden;
-  if (button.textContent !== text) button.textContent = text;
+  const label = button.querySelector("[data-team-stream-pin-action-label]");
+  if (label.textContent !== text) label.textContent = text;
   if (button.getAttribute("aria-disabled") !== busy) button.setAttribute("aria-disabled", busy);
 }
 
@@ -1347,7 +1350,7 @@ function _teamStreamHomeShell(home) {
   if (home.querySelector("[data-team-stream-home-posts]")) return;
   home.innerHTML = `<div class="team-stream-home-head">
     <h3>Team posts</h3>
-    <button type="button" class="btn btn-secondary" data-action="openTeamStream">Open Bulletin Board</button>
+    <button type="button" class="btn btn-secondary" data-action="openTeamStream">${communicationIcon("arrow-right")} Open Bulletin Board</button>
   </div><div data-team-stream-home-posts></div><p class="team-stream-status" data-team-stream-home-status role="status"></p>`;
   _teamStreamImageFallback(home);
 }

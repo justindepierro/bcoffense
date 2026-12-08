@@ -249,6 +249,8 @@ test.describe("Game Plan tablet landscape rail", () => {
       await expect(playMenu).toBeVisible();
       await expect(playMenu).toContainText("Mark for wristband");
       await expect(playMenu).toContainText("Mark as JV / freshmen");
+      const wristbandIcon = playMenu.getByRole("button", { name: "Mark for wristband" }).locator('use[href$="#device-watch"]');
+      await expect.poll(() => wristbandIcon.evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
       const playMenuTargets = await playMenu.locator("button").evaluateAll((elements) =>
         elements.map((element) => {
           const rect = element.getBoundingClientRect();

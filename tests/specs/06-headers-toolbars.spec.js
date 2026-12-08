@@ -183,9 +183,20 @@ async function assertAppChromeTopLayer(page) {
 test.describe("Header and toolbar contract", () => {
   test("Playbook row actions are visible and keyboard-operable before hover", async ({ page }, testInfo) => {
     test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires a local desktop table.");
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true,
+      user: { username: "admin", role: "admin", label: "Fixture Admin", teamId: "icon-fixture", d1UserId: "icon-admin" },
+    } }));
     await login(page, { role: "admin", username: "admin" });
     await dismissFirstUse(page);
     await goToTab(page, "playbook");
+    await page.evaluate(() => {
+      const buckSweep = filteredPlays.find((play) => play.play === "Buck Sweep");
+      buckSweep.mediaId = "play:icon-fixture-buck-sweep";
+      storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, [{ id: "icon-opponent", name: "Riverside", plays: [] }]);
+      setGameWeek(0, "Week 3");
+      renderPlaybook();
+    });
 
     const row = page.locator("#playbookTable tbody tr").filter({ hasText: "Buck Sweep" }).first();
     const present = row.getByRole("button", { name: /^Present .*Buck Sweep/ });
@@ -197,11 +208,28 @@ test.describe("Header and toolbar contract", () => {
       await expect(button).toBeEnabled();
     }
 
+    const iconControls = [
+      [page.locator("#pbFilterToggleBtn"), "filter"],
+      [page.getByRole("button", { name: "Columns", exact: true }), "columns-2"],
+      [row.getByRole("button", { name: "Add to game plan" }), "target"],
+      [row.getByRole("button", { name: "Hide Buck Sweep from the player playbook" }), "eye"],
+      [row.getByRole("button", { name: /^Share .*Buck Sweep to Bulletin Board/ }), "send"],
+    ];
+    for (const [control, symbol] of iconControls) {
+      const icon = control.locator("use");
+      await expect(control).toBeVisible();
+      await expect(icon).toHaveAttribute("href", new RegExp(`#${symbol}$`));
+      await expect.poll(() => icon.evaluate((element) => element.getBBox().width)).toBeGreaterThan(0);
+    }
+
     await present.press("Enter");
     await expect(page.locator("#playPresentationOverlay")).toBeVisible();
     await page.locator("#playPresentationClose").click();
     await edit.press("Enter");
     await expect(page.locator("#playEditorOverlay")).toBeVisible();
+    const diagramHeadingIcon = page.locator(".pb-editor-image .pb-editor-section-title svg");
+    await expect(diagramHeadingIcon).toHaveAttribute("viewBox", "0 0 24 24");
+    await expect.poll(() => diagramHeadingIcon.locator("use").evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
     await page.keyboard.press("Escape");
     await add.press("Enter");
     const addDialog = page.getByRole("dialog", { name: "Add to Week" });

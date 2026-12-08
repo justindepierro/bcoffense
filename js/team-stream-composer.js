@@ -1610,7 +1610,11 @@ function _streamComposerRenderControls(view) {
   editRecovery.hidden = !edit || edit.seasonChanged || edit.canceled || Boolean(pending) || !(edit.conflict || edit.loadFailed);
   editRecovery.disabled = editLoading;
   if (!editRecovery.hidden) editRecovery.textContent = edit.conflict ? "Load latest version" : edit.eventOnly ? "Retry loading event" : "Retry loading post";
-  if (publish.textContent !== title) publish.textContent = title;
+  if (publish.textContent.trim() !== title) {
+    const icon = view.waiting ? "loader" : pending ? "refresh"
+      : edit || calendarOnly ? "device-floppy" : scheduling ? "clock" : "send";
+    publish.innerHTML = `${communicationIcon(icon)} ${title}`;
+  }
   if (scheduling && !pending && view.scheduleForm) publish.setAttribute("aria-describedby", view.scheduleForm.status.id);
   else publish.removeAttribute("aria-describedby");
   const message = view.status || eventError || (!view.key && !view.share ? edit ? "Loading post…" : "Checking the current season…" : "");
@@ -1694,7 +1698,7 @@ function _streamComposerRenderSchedule(view, validation, audience) {
   if (!visible) return;
   const { fields, inputs, toggle, alerts, when, status } = form;
   toggle.disabled = !_streamComposerCanEdit(view);
-  toggle.textContent = schedule ? "Clear schedule" : "Schedule";
+  toggle.querySelector("span").textContent = schedule ? "Clear schedule" : "Schedule";
   toggle.setAttribute("aria-expanded", String(Boolean(schedule)));
   fields.disabled = toggle.disabled;
   fields.hidden = !schedule;

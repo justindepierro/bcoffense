@@ -17,6 +17,41 @@ const {
 
 const E2E_LOCAL = process.env.BCOFFENSE_E2E_LOCAL === "1";
 
+test("versioned icons render offline alongside a stale sprite", async ({ browserName, context, page }) => {
+  test.skip(!E2E_LOCAL, "Uses the loopback service worker cache.");
+  test.skip(browserName !== "chromium", "Service worker offline emulation requires Chromium.");
+  await page.goto("/offline.html");
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await page.evaluate(async () => {
+    const [cacheName] = await caches.keys();
+    const cache = await caches.open(cacheName);
+    // An older cached sprite contained some symbols but lacked these controls.
+    const oldSprite = '<svg xmlns="http://www.w3.org/2000/svg"><symbol id="photo" viewBox="0 0 24 24"><rect width="24" height="24"/></symbol></svg>';
+    await cache.put("/icons/communication.svg", new Response(oldSprite, {
+      headers: { "Content-Type": "image/svg+xml" },
+    }));
+  });
+  await context.setOffline(true);
+  await page.addScriptTag({ url: "/js/utils.js" });
+  const names = ["filter", "columns-2", "target", "eye", "external-link"];
+  await page.evaluate((names) => {
+    const fixture = document.createElement("div");
+    fixture.id = "sprite-fixture";
+    fixture.innerHTML = names.map(communicationIcon).join("");
+    document.body.appendChild(fixture);
+  }, names);
+  const icons = page.locator("#sprite-fixture use");
+  await expect(icons).toHaveCount(names.length);
+  await expect.poll(() => icons.evaluateAll((icons) =>
+    icons.filter((icon) => icon.getBBox().width > 0 && icon.getBBox().height > 0).length,
+  )).toBe(names.length);
+});
+
 test("player startup skips coach tools and a later coach login prepares them for offline use", async ({ page }) => {
   test.skip(!E2E_LOCAL, "Uses the loopback player and coach accounts.");
   const loginResponse = await page.request.post("/auth/login", {
@@ -516,12 +551,13 @@ test.describe("Local first-load hydration", () => {
       await resetRuntimeErrorGuards(page);
       // The outgoing Dashboard can still be fetching its summary and icons
       // when this intentional reload tears down the document.
-      await reloadWithExpectedAbort(page, ["/api/questions?summary=1", "/icons/communication.svg"], {
+      const searchIcon = page.locator("#commandPaletteBtn use");
+      const iconPath = new URL(await searchIcon.getAttribute("href"), page.url()).pathname;
+      await reloadWithExpectedAbort(page, ["/api/questions?summary=1", iconPath], {
         waitUntil: "domcontentloaded",
       });
       await waitForHydratedTab(page, target.tab);
       await target.assert(page);
-      const searchIcon = page.locator("#commandPaletteBtn use");
       await expect.poll(() => searchIcon.evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
       await assertRuntimeClean(page, {
         maxMainFrameNavigations: 1,

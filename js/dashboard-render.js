@@ -1711,7 +1711,7 @@ function renderPlayerDashboardHome() {
       })
       .join("")
     : `<div class="player-home-empty-state player-study-state">
-        <svg aria-hidden="true" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+        ${communicationIcon("clipboard-list")}
         <strong>Nothing yet</strong>
         <span>Your coach will publish a practice here. Check back before your next session.</span>
       </div>`;
@@ -1729,7 +1729,7 @@ function renderPlayerDashboardHome() {
         <span class="player-home-eyebrow">${escapeHtml(greeting)}</span>
         <h2>${escapeHtml(displayName)}</h2>
         <time datetime="${todayValue}">${escapeHtml(todayLabel)}</time>
-        ${unreadUpdates && updatesChecked ? `<button type="button" class="btn btn-ghost btn-sm player-home-updates" data-action="openNotifDrawer">${unreadUpdates} unread ${unreadUpdates === 1 ? "update" : "updates"}</button>` : ""}
+        ${unreadUpdates && updatesChecked ? `<button type="button" class="btn btn-ghost btn-sm player-home-updates" data-action="openNotifDrawer">${communicationIcon("bell-ringing")} ${unreadUpdates} unread ${unreadUpdates === 1 ? "update" : "updates"}</button>` : ""}
       </div>
       ${commandCenterMarkup}
     </section>
@@ -1742,22 +1742,22 @@ function renderPlayerDashboardHome() {
     </div>
     <section class="player-home-quick-actions" aria-label="Player study tools">
       <button type="button" class="player-home-quick-action player-home-quick-action--film" ${swipeAction}>
-        <span class="player-home-quick-icon"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></span>
+        <span class="player-home-quick-icon">${communicationIcon("player-play")}</span>
         <strong>Swipe View</strong>
         <small>Diagram plus your rules</small>
       </button>
       <button type="button" class="player-home-quick-action player-home-quick-action--quiz" ${quizAction}>
-        <span class="player-home-quick-icon"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11h6"/><path d="M12 8v6"/><path d="M20 6.5 17.5 4 15 6.5"/><path d="M4 17.5 6.5 20 9 17.5"/><rect x="4" y="4" width="16" height="16" rx="3"/></svg></span>
+        <span class="player-home-quick-icon">${communicationIcon("brain")}</span>
         <strong>Quiz</strong>
         <small>Test the call before reveal</small>
       </button>
       <button type="button" class="player-home-quick-action player-home-quick-action--questions" ${questionsAction}>
-        <span class="player-home-quick-icon"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a4 4 0 0 1-4 4H7l-4 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z"/><path d="M9 9h6"/><path d="M9 13h4"/></svg></span>
+        <span class="player-home-quick-icon">${communicationIcon("message-question")}</span>
         <strong>Questions</strong>
         <small>Ask, review, and follow up</small>
       </button>
       <button type="button" class="player-home-quick-action player-home-quick-action--playbook" ${playbookAction}>
-        <span class="player-home-quick-icon"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg></span>
+        <span class="player-home-quick-icon">${communicationIcon("books")}</span>
         <strong>Playbook</strong>
         <small>Search, filter, and study</small>
       </button>
@@ -2185,7 +2185,10 @@ function renderCoachDailyHome(gameWeek, opponent) {
   prepButton.dataset.action = canOpenPlan ? "showTab" : "focusDashOpponentSelect";
   if (canOpenPlan) prepButton.dataset.arg = "gameplan";
   else delete prepButton.dataset.arg;
-  prepButton.textContent = canOpenPlan ? "Open game plan" : opponentName ? "View opponent" : "Pick opponent";
+  const prepLabel = canOpenPlan ? "Open game plan" : opponentName ? "View opponent" : "Pick opponent";
+  if (prepButton.textContent.trim() !== prepLabel || !prepButton.firstElementChild) {
+    prepButton.innerHTML = `${communicationIcon(canOpenPlan ? "target" : "search")} ${prepLabel}`;
+  }
 
   const publishing = home.querySelector("#coachDailyPublishing");
   publishing.hidden = typeof canPublishTeamStream !== "function" || !canPublishTeamStream() ||

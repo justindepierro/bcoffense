@@ -434,7 +434,9 @@ test("uses the newly selected date for an untouched calendar entry and preserves
   await expect(composer.getByRole("button", { name: "Retry save", exact: true })).toBeEnabled();
   await expect(composer.getByRole("button", { name: "Discard event draft", exact: true, includeHidden: true })).toBeHidden();
   await close(composer);
-  await expect(calendar.getByRole("button", { name: "Review event save", exact: true })).toBeVisible();
+  const reviewSave = calendar.getByRole("button", { name: "Review event save", exact: true });
+  await expect(reviewSave).toBeVisible();
+  await expect.poll(() => reviewSave.locator("svg use").evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
 });
 
 test("calendar-only events stay on Home and can be edited from their details", async ({ page }) => {

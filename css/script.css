@@ -7758,6 +7758,7 @@ body[data-active-tab="script"] .script-display-fab {
 #script .script-gp-source-badge {
   display: inline-flex;
   align-items: center;
+  gap: 3px;
   padding: 1px 5px;
   border-radius: var(--radius-pill);
   background: var(--color-warning-light, #fef3c7);
@@ -7772,6 +7773,7 @@ body[data-active-tab="script"] .script-display-fab {
 #script .script-gp-jv-badge {
   display: inline-flex;
   align-items: center;
+  gap: 3px;
   padding: 1px 5px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--color-warning);
@@ -7788,6 +7790,7 @@ body[data-active-tab="script"] .script-display-fab {
 .script-opp-badge {
   display: inline-flex;
   align-items: center;
+  gap: var(--space-xs);
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: var(--color-accent-light, var(--color-primary-light));

@@ -1007,18 +1007,20 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx) {
   const playArg = _gpBuildBoxPlayArg(boxId, sig, idx >= 0 ? idx : rawIdx);
   const items = [];
   items.push({
-    label: "↔ Move to box…",
+    label: "Move to box…",
+    icon: "arrows-exchange",
     onClick: () => moveGamePlanPlay(playArg),
   });
   items.push({
-    label: "📋 Duplicate to other box…",
+    label: "Duplicate to other box…",
+    icon: "copy",
     onClick: async () => {
       const allBoxes = [GP_HOLDING_BOX, ...GP_DEFAULT_BOXES, ...(board.customBoxes || [])]
         .filter((b) => b.id !== boxId);
       const dest = await showListPicker(
         "Duplicate this play to which box?",
         allBoxes.map((b) => ({ value: b.id, label: b.label })),
-        { title: "Duplicate Play", icon: "📋" },
+        { title: "Duplicate Play", iconName: "copy" },
       );
       if (!dest) return;
       _gpAddSigsToBox([sig], dest);
@@ -1026,7 +1028,8 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx) {
   });
   if (boxId !== GP_HOLDING_ID) {
     items.push({
-      label: "📥 Send to Holding",
+      label: "Send to Holding",
+      icon: "inbox",
       onClick: () => _gpMoveBetweenBoxes(boxId, GP_HOLDING_ID, sig, idx >= 0 ? idx : rawIdx),
     });
   }
@@ -1034,20 +1037,23 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx) {
   const jvOn = _gpHasFlag(play, "jv");
   items.push({ separator: true });
   items.push({
-    label: wbOn ? "📋 Remove wristband flag" : "📋 Mark for wristband",
+    label: wbOn ? "Remove wristband flag" : "Mark for wristband",
+    icon: "device-watch",
     onClick: () => toggleGamePlanPlayFlag(
       _gpBuildBoxPlayArg(boxId, sig, idx >= 0 ? idx : rawIdx, { flag: "wb" }),
     ),
   });
   items.push({
-    label: jvOn ? "🟡 Remove JV / freshmen flag" : "🟡 Mark as JV / freshmen",
+    label: jvOn ? "Remove JV / freshmen flag" : "Mark as JV / freshmen",
+    icon: "users",
     onClick: () => toggleGamePlanPlayFlag(
       _gpBuildBoxPlayArg(boxId, sig, idx >= 0 ? idx : rawIdx, { flag: "jv" }),
     ),
   });
   items.push({ separator: true });
   items.push({
-    label: "👥 Change personnel / Game Plan-only override…",
+    label: "Change personnel / Game Plan-only override…",
+    icon: "users",
     onClick: () => openGamePlanPersonnelVariant(playArg),
   });
   const source = _gpFindPlayBySig(sig) || play;
@@ -1056,17 +1062,20 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx) {
     : [];
   if (personnelOptions.length > 1) {
     items.push({
-      label: "＋ Add approved personnel version…",
+      label: "Add approved personnel version…",
+      icon: "plus",
       onClick: () => openGamePlanPersonnelVariantsPicker(playArg),
     });
   }
   items.push({ separator: true });
   items.push({
-    label: "▲ Move up",
+    label: "Move up",
+    icon: "arrow-up",
     onClick: () => moveGamePlanPlayUp(playArg),
   });
   items.push({
-    label: "▼ Move down",
+    label: "Move down",
+    icon: "arrow-down",
     onClick: () => moveGamePlanPlayDown(playArg),
   });
   items.push({ separator: true });
@@ -1074,13 +1083,15 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx) {
     const playbookIdx = Array.isArray(plays) ? plays.findIndex((p) => _gpPlaySignature(p) === sig) : -1;
     if (playbookIdx >= 0) {
       items.push({
-        label: "✏️ Edit play in playbook",
+        label: "Edit play in playbook",
+        icon: "pencil",
         onClick: () => openPlayEditor(playbookIdx),
       });
     }
   }
   items.push({
-    label: "× Remove from box",
+    label: "Remove from box",
+    icon: "x",
     danger: true,
     onClick: () => removeFromGamePlanBox(playArg),
   });
@@ -1097,7 +1108,7 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = item.danger ? "cs-ctx-item cs-ctx-clear" : "cs-ctx-item";
-      button.textContent = item.label;
+      button.innerHTML = `${communicationIcon(item.icon)} <span>${escapeHtml(item.label)}</span>`;
       button.disabled = Boolean(item.disabled);
       button.addEventListener("click", async () => {
         menu.remove();

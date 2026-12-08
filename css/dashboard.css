@@ -3992,7 +3992,9 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
   color: var(--color-text-muted);
 }
 
-.player-home-empty-state svg {
+.player-home-empty-state .communication-icon {
+  inline-size: 34px;
+  block-size: 34px;
   color: var(--color-text-light);
   margin-bottom: 2px;
 }
