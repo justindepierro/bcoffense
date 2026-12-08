@@ -5000,6 +5000,67 @@ body.shell-tablet #playbook .pb-card-actions {
   background: var(--color-surface);
   color: var(--color-text);
 }
+.pb-sanitize-bucket-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+.pb-sanitize-bucket-search,
+.pb-sanitize-bucket-destination {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+}
+.pb-sanitize-bucket-search input,
+.pb-sanitize-bucket-destination select {
+  width: 100%;
+  min-width: 0;
+  height: var(--tap-min);
+  font-weight: 400;
+}
+.pb-sanitize-bucket-destination select,
+.pb-sanitize-bucket-row .pb-sanitize-input {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pb-sanitize-bucket-selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+.pb-sanitize-bucket-selection .pb-sanitize-toggle {
+  min-height: var(--tap-min);
+}
+.pb-sanitize-bulk-actions {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) repeat(2, auto);
+  align-items: end;
+  gap: var(--space-xs);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--color-border-light);
+}
+.pb-sanitize-bulk-actions .btn {
+  min-height: var(--tap-min);
+  white-space: normal;
+}
+.pb-sanitize-bucket-row[hidden],
+.pb-sanitize-bulk-actions[hidden] {
+  display: none;
+}
 .pb-sanitize-focus-panel {
   display: flex;
   flex-direction: column;
@@ -5231,6 +5292,43 @@ body.shell-tablet #playbook .pb-card-actions {
   border-color: var(--color-primary);
   box-shadow: var(--shadow-focus);
 }
+.pb-sanitize-bucket-row {
+  display: grid;
+  grid-template-columns: var(--tap-min) minmax(0, 1fr) minmax(12rem, 0.7fr);
+}
+.pb-sanitize-bucket-row:has(.pb-sanitize-bucket-select input:checked) {
+  border-color: var(--color-primary);
+  background: var(--color-primary-light);
+}
+.pb-sanitize-bucket-select {
+  display: grid;
+  place-items: center;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  cursor: pointer;
+}
+.pb-sanitize-bucket-select input,
+.pb-sanitize-bucket-selection input {
+  accent-color: var(--color-primary);
+}
+.pb-sanitize-bucket-row .pb-sanitize-row-input {
+  min-width: 0;
+}
+.pb-sanitize-bucket-row .pb-sanitize-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--tap-min);
+}
+.pb-sanitize-bucket-row .pb-sanitize-edit-btn {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+}
+.pb-sanitize-bucket-memberships {
+  margin-top: var(--space-xs);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
 .pb-sanitize-edit-btn {
   flex-shrink: 0;
 }
@@ -5269,6 +5367,26 @@ body.shell-tablet #playbook .pb-card-actions {
     flex: 1;
     min-width: 0;
     width: auto;
+  }
+  .pb-sanitize-bucket-tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pb-sanitize-bucket-search input {
+    font-size: max(16px, var(--font-size-sm));
+  }
+  .pb-sanitize-bulk-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pb-sanitize-bucket-destination,
+  .pb-sanitize-bulk-actions .btn:only-of-type {
+    grid-column: 1 / -1;
+  }
+  .pb-sanitize-bucket-row {
+    grid-template-columns: var(--tap-min) minmax(0, 1fr);
+    align-items: center;
+  }
+  .pb-sanitize-bucket-row .pb-sanitize-row-input {
+    grid-column: 1 / -1;
   }
 }
 

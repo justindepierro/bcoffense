@@ -77,6 +77,9 @@ let _sanitizeOppositeFilter = "all";
 let _sanitizeSameAsFilter = "all";
 let _sanitizeBucketView = false;
 let _sanitizeBucketValue = "";
+let _sanitizeBucketSearch = "";
+let _sanitizeBucketRows = [];
+const _sanitizeBucketSelection = new Set();
 
 // A filtered cleanup must operate on the exact review set that was visible
 // when the coach opened it. Metadata changes can legitimately alter a live
@@ -97,7 +100,7 @@ function hasUnsavedPlaybookCleanup() {
   const def = _sanitizeFieldDef(_sanitizeFieldKey);
   const original = def.type === "boolean"
     ? (typeof play[def.key] === "boolean" ? String(play[def.key]) : "")
-    : String(play[def.key] || "").trim();
+    : String(play[def.key] ?? "").trim();
   return _sanitizeInputValue(active, original) !== original;
 }
 
@@ -339,7 +342,8 @@ async function _persistSanitizeChanges(options = {}) {
       _renderSanitizeList();
       if (restoreFocus) {
         const input = active.id && document.getElementById(active.id);
-        (input || restoreFocus.querySelector('.pb-sanitize-bucket[aria-pressed="true"]'))?.focus({ preventScroll: true });
+        if (input && !input.disabled && !input.closest("[hidden]")) input.focus({ preventScroll: true });
+        else _focusSanitizeActiveBucket();
       }
     }
     return true;
@@ -421,13 +425,21 @@ function _sanitizeBuckets(def, entries) {
 function _sanitizeInputValue(input, previous) {
   const value = input.value.trim();
   const source = input.dataset.sanitizeBucket;
-  if (source === undefined) return value;
+  return source === undefined ? value : _sanitizeBucketEditValue(previous, source, value);
+}
+
+function _sanitizeBucketEditValue(previous, source, value, add = false) {
   const target = value.toLowerCase();
   if (source === target) return previous;
   const values = _sanitizeBucketValues(previous);
   if (!source) return values.length ? previous : value;
   const sourceIndex = values.findIndex((tag) => tag.toLowerCase() === source);
   if (sourceIndex < 0) return previous;
+  if (add) {
+    return values.some((tag) => tag.toLowerCase() === target)
+      ? previous
+      : [...values, value].join(",");
+  }
   const remaining = values.filter((tag) => tag.toLowerCase() !== source);
   if (value && !remaining.some((tag) => tag.toLowerCase() === target)) {
     remaining.splice(sourceIndex, 0, value);
@@ -646,6 +658,7 @@ function _sanitizeShowOverlay() {
   const overlay = document.getElementById("playbookSanitizeOverlay");
   if (!overlay) return;
   const alreadyOpen = overlay.classList.contains("visible");
+  _sanitizeBucketSelection.clear();
   overlay.classList.add("visible");
   _renderSanitizePicker();
   _renderSanitizeList();
@@ -761,6 +774,7 @@ async function setPlaybookSanitizeFiltered(eventOrValue) {
     return;
   }
   _sanitizeUseFiltered = next;
+  _sanitizeBucketSelection.clear();
   if (next) _captureSanitizeFilteredSnapshot();
   else _sanitizeFilteredSnapshot = null;
   _renderSanitizePicker();
@@ -776,6 +790,9 @@ async function closePlaybookSanitize() {
   overlay.classList.remove("visible");
   closeLayer("playbookSanitizeOverlay");
   _sanitizeFilteredSnapshot = null;
+  _sanitizeBucketRows = [];
+  _sanitizeBucketSearch = "";
+  _sanitizeBucketSelection.clear();
   if (_sanitizeHasPendingPlaybookRender) {
     _sanitizeHasPendingPlaybookRender = false;
     if (typeof filterPlays === "function") filterPlays();
@@ -816,6 +833,7 @@ async function setPlaybookSanitizeField(key) {
   }
   if (key !== _sanitizeFieldKey) _sanitizeBucketValue = "";
   _sanitizeFieldKey = key;
+  _sanitizeBucketSelection.clear();
   _sanitizeClearFocus();
   _renderSanitizePicker();
   _renderSanitizeList();
@@ -844,6 +862,8 @@ async function setPlaybookSanitizeBucketView(event) {
     return;
   }
   _sanitizeBucketView = checked;
+  _sanitizeBucketSelection.clear();
+  if (!checked) _sanitizeBucketSearch = "";
   _renderSanitizePicker();
   _renderSanitizeList();
 }
@@ -852,7 +872,12 @@ async function setPlaybookSanitizeBucket(value) {
   if (!_sanitizeBucketViewActive() || value === _sanitizeBucketValue) return;
   if (hasUnsavedPlaybookCleanup() && !await _sanitizeFlushBeforeAction()) return;
   _sanitizeBucketValue = value;
+  _sanitizeBucketSelection.clear();
   _renderSanitizeList();
+  _focusSanitizeActiveBucket();
+}
+
+function _focusSanitizeActiveBucket() {
   document.querySelector('#playbookSanitizeBody .pb-sanitize-bucket[aria-pressed="true"]')?.focus({ preventScroll: true });
 }
 
@@ -865,10 +890,144 @@ function _renderSanitizeBuckets(def, buckets, selectedKey) {
   return `<div class="pb-sanitize-buckets" role="group" aria-label="${escapeHtml(def.label)} buckets">${buttons}</div>`;
 }
 
+function _renderSanitizeBucketTools(buckets, source, destination) {
+  const options = [...buckets].filter(([key]) => key && key !== source).map(([, { label }]) =>
+    `<option value="${escapeHtml(label)}" ${label === destination ? "selected" : ""}>${escapeHtml(label)}</option>`,
+  ).join("");
+  return `
+    <div class="pb-sanitize-bucket-tools">
+      <label class="pb-sanitize-bucket-search">Find plays
+        <input id="pbSanitizeBucketSearch" type="search" value="${escapeHtml(_sanitizeBucketSearch)}"
+          autocomplete="off" data-oninput="setPlaybookSanitizeBucketSearch" data-pass="value" />
+      </label>
+      <div class="pb-sanitize-bucket-selection">
+        <label class="pb-sanitize-toggle">
+          <input id="pbSanitizeBucketSelectShown" type="checkbox" data-onchange="setPlaybookSanitizeBucketSelection" data-pass="event" />
+          Select shown
+        </label>
+        <span id="pbSanitizeBucketSelectedCount" role="status"></span>
+      </div>
+      <div id="pbSanitizeBucketBulkActions" class="pb-sanitize-bulk-actions" hidden>
+        <label class="pb-sanitize-bucket-destination">Destination bucket
+          <select id="pbSanitizeBucketDestination" data-onchange="refreshSanitizeBucketSelection">
+            <option value="">Choose a bucket</option>${options}
+          </select>
+        </label>
+        <button id="pbSanitizeBucketMove" class="btn btn-primary" type="button" disabled
+          data-action="applySanitizeBucketSelection" data-arg="move">${source ? "Move selected" : "Assign selected"}</button>
+        ${source ? `<button id="pbSanitizeBucketAdd" class="btn btn-secondary" type="button" disabled
+          data-action="applySanitizeBucketSelection" data-arg="add">Add selected</button>` : ""}
+      </div>
+      <p id="pbSanitizeBucketNoMatches" class="pb-sanitize-empty" hidden>No matching plays in this bucket.</p>
+    </div>`;
+}
+
+function setPlaybookSanitizeBucketSearch(value) {
+  _sanitizeBucketSearch = value;
+  refreshSanitizeBucketSelection();
+}
+
+function setPlaybookSanitizeBucketSelection(event) {
+  const control = event.target;
+  const selectShown = control.id === "pbSanitizeBucketSelectShown";
+  for (const { play, row, checkbox } of _sanitizeBucketRows) {
+    if (row.hidden || (!selectShown && checkbox !== control)) continue;
+    if (control.checked) _sanitizeBucketSelection.add(play);
+    else _sanitizeBucketSelection.delete(play);
+  }
+  refreshSanitizeBucketSelection();
+}
+
+function refreshSanitizeBucketSelection() {
+  const selectShown = document.getElementById("pbSanitizeBucketSelectShown");
+  if (!selectShown) return;
+  const visible = new Set();
+  for (const { play, row, checkbox } of _sanitizeBucketRows) {
+    row.hidden = !playbookCleanupSearchMatches(play, _sanitizeBucketSearch);
+    if (!row.hidden) visible.add(play);
+    checkbox.checked = !row.hidden && _sanitizeBucketSelection.has(play);
+  }
+  for (const play of _sanitizeBucketSelection) {
+    if (!visible.has(play)) _sanitizeBucketSelection.delete(play);
+  }
+  const count = _sanitizeBucketSelection.size;
+  selectShown.disabled = _sanitizeNeedsReview || visible.size === 0;
+  selectShown.checked = count > 0 && count === visible.size;
+  selectShown.indeterminate = count > 0 && count < visible.size;
+  document.getElementById("pbSanitizeBucketSelectedCount").textContent = `${count} selected`;
+  document.getElementById("pbSanitizeBucketNoMatches").hidden = visible.size > 0;
+  document.getElementById("pbSanitizeBucketBulkActions").hidden = count === 0;
+  const destination = document.getElementById("pbSanitizeBucketDestination");
+  if (!count) destination.value = "";
+  const disabled = _sanitizeNeedsReview || !count || !destination.value;
+  document.getElementById("pbSanitizeBucketMove").disabled = disabled;
+  const add = document.getElementById("pbSanitizeBucketAdd");
+  if (add) add.disabled = disabled;
+}
+
+async function applySanitizeBucketSelection(action) {
+  const fieldKey = _sanitizeFieldKey;
+  const source = _sanitizeBucketValue.toLowerCase();
+  const scope = _sanitizeFilteredSnapshot;
+  const search = _sanitizeBucketSearch;
+  const destination = document.getElementById("pbSanitizeBucketDestination")?.value;
+  const sameView = () => _sanitizeBucketViewActive() && _sanitizeFieldKey === fieldKey &&
+    _sanitizeBucketValue.toLowerCase() === source && _sanitizeFilteredSnapshot === scope &&
+    _sanitizeBucketSearch === search && document.getElementById("pbSanitizeBucketDestination")?.value === destination;
+  const add = action === "add";
+  if (!destination || (add ? !source : action !== "move") || !_sanitizeBucketSelection.size ||
+      !await _sanitizeFlushBeforeAction() || !sameView()) return;
+
+  const def = _sanitizeFieldDef(fieldKey);
+  const buckets = _sanitizeBuckets(def, _sanitizeSourceEntries());
+  const targetKey = destination.toLowerCase();
+  if (!buckets.has(targetKey) || targetKey === source) return;
+  const sourceBucket = buckets.get(source);
+  const selection = new Set(_sanitizeBucketSelection);
+  const changes = [];
+  for (const { play } of sourceBucket.entries) {
+    if (!selection.has(play) || !playbookCleanupSearchMatches(play, search)) continue;
+    const previous = String(play[def.key] ?? "").trim();
+    const value = _sanitizeBucketEditValue(previous, source, destination, add);
+    if (value !== previous) changes.push({ play, value });
+  }
+  if (!changes.length) {
+    showToast(`The selected plays are already in ${destination}.`, { type: "info" });
+    return;
+  }
+  const confirmation = _sanitizeConfirmationSnapshot();
+  if (!confirmation) return;
+  const actionLabel = add ? "Add" : source ? "Move" : "Assign";
+  const count = `${changes.length} ${changes.length === 1 ? "play" : "plays"}`;
+  const from = actionLabel === "Move" ? ` from <strong>${escapeHtml(sourceBucket.label)}</strong>` : "";
+  const title = `${actionLabel} Plays`;
+  const ok = await showConfirm(
+    `${actionLabel} ${count}${from} to <strong>${escapeHtml(destination)}</strong> for ${escapeHtml(def.label)}?`,
+    { title, confirmText: title, iconName: "check" },
+  );
+  if (!ok) return;
+  if (!_sanitizeConfirmationUnchanged(confirmation) || !sameView() || hasUnsavedPlaybookCleanup() ||
+      selection.size !== _sanitizeBucketSelection.size || [...selection].some((play) => !_sanitizeBucketSelection.has(play))) {
+    showToast("The playbook or selection changed during confirmation. Review the bucket and try again.", { type: "error" });
+    return;
+  }
+  if (!_sanitizeBeginPending()) return;
+  for (const { play, value } of changes) setPlayFieldPreservingRosterIdentity(play, def.key, value);
+  _sanitizeInvalidateVocab();
+  if (!_sanitizeRecordMutation() || !await _persistSanitizeChanges({ captureActive: false })) return;
+  const focusWasInActions = document.activeElement?.closest("#pbSanitizeBucketBulkActions");
+  _sanitizeBucketSelection.clear();
+  refreshSanitizeBucketSelection();
+  if (focusWasInActions) _focusSanitizeActiveBucket();
+  const result = add ? "Added" : source ? "Moved" : "Assigned";
+  showToast(`${result} ${count} to ${destination}`, { type: "success" });
+}
+
 function _renderSanitizeList() {
   const body = document.getElementById("playbookSanitizeBody");
   const status = document.getElementById("playbookSanitizeStatus");
   if (!body) return;
+  _sanitizeBucketRows = [];
   if (_sanitizeFieldKey === "relatedPlays") {
     _renderSanitizeRelations(body, status);
     return;
@@ -909,6 +1068,7 @@ function _renderSanitizeList() {
   }
 
   if (selectedBucket && visibleEntries.length === 0) {
+    _sanitizeBucketSelection.clear();
     const message = total === 0 && _sanitizeUseFiltered ? "No plays in the filtered review set." : "No plays in this bucket.";
     body.innerHTML = `${bucketPanel}<p class="pb-sanitize-empty">${message}</p>`;
     return;
@@ -940,7 +1100,7 @@ function _renderSanitizeList() {
   const roster = showKeyPlayers ? getTeamRoster() : [];
 
   const inputHtmlFor = (play, masterIdx) => {
-    const value = String(play[def.key] || "");
+    const value = String(play[def.key] ?? "");
     const inputId = `pbSanitizeInput-${masterIdx}`;
     if (buckets) {
       return `
@@ -989,11 +1149,20 @@ function _renderSanitizeList() {
     const fullCallHtml = _sanitizePlaySummary(play); // already HTML-safe
     const context = _sanitizePlayContext(play);
     const filled = !_sanitizeIsEmpty(play, def.key);
+    const memberships = buckets ? [...new Set(_sanitizeBucketValues(play[def.key]).map((value) => value.toLowerCase()))]
+      .filter((key) => key !== selectedKey).map((key) => buckets.get(key).label) : [];
+    const selectRow = buckets ? `
+      <label class="pb-sanitize-bucket-select">
+        <input id="pbSanitizeSelect-${idx}" type="checkbox" data-onchange="setPlaybookSanitizeBucketSelection" data-pass="event" />
+        <span class="sr-only">Select ${escapeHtml(play.play || "unnamed play")}</span>
+      </label>` : "";
     return `
-      <div class="pb-sanitize-row ${filled ? "is-filled" : ""}" data-master-idx="${idx}">
+      <div class="pb-sanitize-row ${filled ? "is-filled" : ""}${buckets ? " pb-sanitize-bucket-row" : ""}" data-master-idx="${idx}">
+        ${selectRow}
         <div class="pb-sanitize-row-info">
           <div class="pb-sanitize-row-name">${fullCallHtml}</div>
           ${context ? `<div class="pb-sanitize-row-summary">${escapeHtml(context)}</div>` : ""}
+          ${memberships.length ? `<p class="pb-sanitize-bucket-memberships">Also in ${escapeHtml(memberships.join(", "))}</p>` : ""}
           ${showKeyPlayers ? `<div class="pb-sanitize-key-players" id="pbSanitizeKeyPlayers-${idx}">${_renderSanitizeKeyPlayers(play, roster)}</div>` : ""}
         </div>
         <div class="pb-sanitize-row-input">
@@ -1002,12 +1171,13 @@ function _renderSanitizeList() {
             data-action="openPlayEditorFromSanitize" data-arg="${idx}"
             title="Open full play editor">✏️</button>
         </div>
-        <div class="pb-sanitize-row-suggest" id="pbSanitizeSuggest-${idx}" hidden></div>
+        ${buckets ? "" : `<div class="pb-sanitize-row-suggest" id="pbSanitizeSuggest-${idx}" hidden></div>`}
       </div>`;
   }).join("");
 
   body.innerHTML =
     bucketPanel +
+    (buckets ? _renderSanitizeBucketTools(buckets, selectedKey, document.getElementById("pbSanitizeBucketDestination")?.value) : "") +
     sharedDatalistHtml +
     (focusActive ? _renderSanitizeFocusPanel(def, scopedEntries) : "") +
     standardizePanel +
@@ -1015,6 +1185,14 @@ function _renderSanitizeList() {
   _bindSanitizeStandardizeHandlers(body);
   _bindSanitizeFocusHandlers();
   _bindSanitizeRowHandlers(body);
+  if (buckets) {
+    _sanitizeBucketRows = Array.from(body.querySelectorAll(".pb-sanitize-bucket-row"), (row, index) => ({
+      row,
+      play: visibleEntries[index].play,
+      checkbox: row.querySelector(".pb-sanitize-bucket-select input"),
+    }));
+    refreshSanitizeBucketSelection();
+  }
 }
 
 function setPlaybookSanitizeRelationFilter(event) {
@@ -1455,7 +1633,7 @@ function _commitSanitizeInput(el) {
     return;
   }
 
-  const previous = String(play[def.key] || "").trim();
+  const previous = String(play[def.key] ?? "").trim();
   const value = _sanitizeInputValue(el, previous);
 
   // Always re-render suggestions: a typed value that's new gets a typo

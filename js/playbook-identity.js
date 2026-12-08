@@ -585,7 +585,7 @@ function _renderCatCleanupTypeChips() {
   wrap.innerHTML = chips.join("");
 }
 
-function _catCleanupSearchMatch(play, q) {
+function playbookCleanupSearchMatches(play, q) {
   if (!q) return true;
   const needle = q.toLowerCase().trim();
   if (!needle) return true;
@@ -689,7 +689,7 @@ function _renderCatCleanupList() {
     visible = visible.filter((e) => !_catPlayMatches(e.play, cat));
   }
   if (_catCleanupSearch) {
-    visible = visible.filter((e) => _catCleanupSearchMatch(e.play, _catCleanupSearch));
+    visible = visible.filter((e) => playbookCleanupSearchMatches(e.play, _catCleanupSearch));
   }
 
   if (sumEl) {

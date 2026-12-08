@@ -221,6 +221,94 @@ test("bucket cleanup groups each preference and moves only the selected membersh
   expect(savedDowns).toEqual(["3,2", "1"]);
 });
 
+test("bucket bulk moves and adds only the selected plays in one guarded save each", async ({ page }) => {
+  await page.evaluate(async () => {
+    await closePlaybookSanitize();
+    plays[0].preferredDown = "1,2";
+    plays[1].preferredDown = "1";
+    plays.push({ id: "p3", type: "Run", formation: "Trips", play: "Power Read", preferredDown: "1,3" });
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Fixture save failed.");
+    filteredPlays = plays.slice();
+    const original = storageManager.setPlaybook;
+    window.bucketWriteGuards = [];
+    storageManager.setPlaybook = (data, options) => {
+      window.bucketWriteGuards.push(typeof options?.expectedPlaybookJson === "string");
+      return original.call(storageManager, data, options);
+    };
+    await openPlaybookSanitize();
+  });
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  const bucket = (label) => cleanup.locator(".pb-sanitize-bucket")
+    .filter({ has: page.locator("span").and(page.getByText(label, { exact: true })) });
+  const moveConfirm = page.getByRole("dialog", { name: "Move Plays", exact: true });
+  const addConfirm = page.getByRole("dialog", { name: "Add Plays", exact: true });
+  const find = cleanup.getByRole("searchbox", { name: "Find plays" });
+  const select = (play) => cleanup.getByRole("checkbox", { name: `Select ${play}`, exact: true });
+  const dest = cleanup.getByRole("combobox", { name: "Destination bucket" });
+  const savedDowns = () => page.evaluate(async () => (await storageManager.getPlaybook()).map((play) => play.preferredDown));
+
+  await cleanup.locator("#playbookSanitizeField").selectOption("preferredDown");
+  await cleanup.getByRole("checkbox", { name: "Bucket view" }).check();
+  await bucket("1").click();
+  await expect(cleanup.getByText("Also in 2", { exact: true })).toBeVisible();
+  await select("Mesh").check();
+  await find.fill("power");
+  await expect(select("Mesh")).toHaveCount(0);
+  await cleanup.getByRole("checkbox", { name: "Select shown" }).check();
+  await expect(select("Power")).toBeChecked();
+  await expect(select("Power Read")).toBeChecked();
+  await find.clear();
+  await expect(select("Mesh")).not.toBeChecked();
+  await dest.selectOption("3");
+  await cleanup.getByRole("button", { name: "Move selected" }).click();
+  await expect(moveConfirm).toContainText("Move 2 plays");
+  await moveConfirm.getByRole("button", { name: "Move Plays" }).click();
+  await expect.poll(savedDowns).toEqual(["3,2", "1", "3"]);
+  expect(await page.evaluate(() => window.bucketWriteGuards)).toEqual([true]);
+
+  await bucket("3").click();
+  await select("Power").check();
+  await dest.selectOption("4");
+  await cleanup.getByRole("button", { name: "Add selected" }).click();
+  await expect(addConfirm).toContainText("Add 1 play");
+  await addConfirm.getByRole("button", { name: "Add Plays" }).click();
+  await expect.poll(savedDowns).toEqual(["3,2,4", "1", "3"]);
+  expect(await page.evaluate(() => window.bucketWriteGuards)).toEqual([true, true]);
+});
+
+test("bucket bulk moves keep a newer stored playbook intact on conflict", async ({ page }) => {
+  await page.evaluate(async () => {
+    await closePlaybookSanitize();
+    plays[0].preferredDown = "1,2";
+    plays[1].preferredDown = "1";
+    if (!await storageManager.setPlaybook(plays)) throw new Error("Fixture save failed.");
+    await openPlaybookSanitize();
+  });
+  const cleanup = page.locator("#playbookSanitizeOverlay");
+  const confirm = page.getByRole("dialog", { name: "Move Plays", exact: true });
+  await cleanup.locator("#playbookSanitizeField").selectOption("preferredDown");
+  await cleanup.getByRole("checkbox", { name: "Bucket view" }).check();
+  await cleanup.locator(".pb-sanitize-bucket").filter({
+    has: page.locator("span").and(page.getByText("1", { exact: true })),
+  }).click();
+  await cleanup.getByRole("checkbox", { name: "Select shown" }).check();
+  await cleanup.getByRole("combobox", { name: "Destination bucket" }).selectOption("3");
+  await cleanup.getByRole("button", { name: "Move selected" }).click();
+  await expect(confirm).toBeVisible();
+  await page.evaluate(async () => {
+    const stored = await storageManager.getPlaybook();
+    stored[0].preferredDown = "4,2";
+    if (!await storageManager.setPlaybook(stored)) throw new Error("Competing write failed.");
+  });
+  await confirm.getByRole("button", { name: "Move Plays" }).click();
+  await expect(cleanup.locator("#playbookSanitizeSaveNotice")).toContainText("changed in another tab");
+  await expect(cleanup.locator("#playbookSanitizeReviewDownload")).toBeVisible();
+  expect(await page.evaluate(async () => ({
+    persisted: (await storageManager.getPlaybook()).map((play) => play.preferredDown),
+    held: plays.map((play) => play.preferredDown),
+  }))).toEqual({ persisted: ["4,2", "1"], held: ["3,2", "3"] });
+});
+
 test("changing a key player name in cleanup clears its old roster link", async ({ page }) => {
   await page.evaluate(async () => {
     await closePlaybookSanitize();
