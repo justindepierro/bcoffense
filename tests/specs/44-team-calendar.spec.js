@@ -87,12 +87,26 @@ test("staff can enable and revoke the calendar link and players can copy it", as
 
     await open(coach);
     await dialog(coach).getByRole("button", { name: "Enable subscription" }).click();
+    const showLink = (page) => dialog(page).getByRole("button", { name: "Show link", exact: true });
+    await expect(showLink(coach)).toHaveAttribute("aria-expanded", "false");
+    await expect(link(coach)).toHaveCount(0);
+    await showLink(coach).click();
     await expect(link(coach)).toHaveValue(url);
+    await expect(dialog(coach).getByRole("button", { name: "Hide link", exact: true })).toHaveAttribute("aria-expanded", "true");
     await open(player);
-    await expect(link(player)).toHaveValue(url);
     await expect(dialog(player).getByRole("button", { name: "Revoke link" })).toHaveCount(0);
-    await dialog(player).getByRole("button", { name: "Copy subscription link" }).click();
+    const copy = dialog(player).getByRole("button", { name: "Copy subscription link" });
+    await copy.click();
     await expect.poll(() => player.evaluate(() => window.copiedCalendarLink)).toBe(url);
+    await expect(link(player)).toHaveCount(0);
+    await player.evaluate(() => {
+      navigator.clipboard.writeText = async () => { throw new Error("Clipboard unavailable"); };
+    });
+    await copy.click();
+    await expect(link(player)).toHaveValue(url);
+    await expect(link(player)).toBeFocused();
+    await dialog(player).getByRole("button", { name: "Hide link", exact: true }).click();
+    await expect(link(player)).toHaveCount(0);
     await close(player);
 
     await dialog(coach).getByRole("button", { name: "Revoke link" }).click();

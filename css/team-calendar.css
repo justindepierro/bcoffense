@@ -436,6 +436,11 @@ body:has(:is(#teamCalendarEventDetail, #teamCalendarSubscriptionOverlay).app-lay
   justify-content: space-between;
 }
 
+.team-calendar-subscription {
+  align-self: flex-start;
+  max-width: 420px;
+}
+
 .team-calendar-detail [data-team-calendar-dismiss],
 .team-calendar-subscription [data-team-calendar-subscription-action="close"] {
   display: grid;
@@ -451,41 +456,52 @@ body:has(:is(#teamCalendarEventDetail, #teamCalendarSubscriptionOverlay).app-lay
 
 .team-calendar-subscription-link {
   display: grid;
-  gap: var(--space-xs);
+  gap: var(--space-sm);
   min-width: 0;
-  margin-block-start: var(--space-md);
+  margin-block-start: var(--space-sm);
 }
 
-.team-calendar-subscription-link label {
+.team-calendar-subscription-link-details {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+}
+
+.team-calendar-subscription-link-details label {
   color: var(--color-text);
   font-size: var(--font-size-sm);
   font-weight: 650;
 }
 
-.team-calendar-subscription-link input {
+.team-calendar-subscription-link-details input {
   min-width: 0;
   min-height: 44px;
   font-size: max(16px, var(--font-size-sm));
+}
+
+.team-calendar-subscription-link-details p,
+.team-calendar-subscription-note {
+  font-size: var(--font-size-sm);
 }
 
 .team-calendar-subscription-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-xs);
-  margin-block-start: var(--space-xs);
 }
 
 .team-calendar-subscription-actions .btn {
   min-height: 44px;
+  min-width: 0;
   white-space: normal;
 }
 
 .team-calendar-subscription-management {
   margin-block-start: var(--space-sm);
-}
-
-.team-calendar-subscription-management:not(:has(> button:not([hidden]))) {
-  display: none;
 }
 
 .team-calendar-detail [data-team-calendar-detail-status]:empty {

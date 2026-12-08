@@ -547,33 +547,40 @@ function _teamCalendarOpenSubscription(state, trigger) {
       <button type="button" class="btn btn-ghost" data-team-calendar-subscription-action="close" aria-label="Close calendar subscription">${communicationIcon("x")}</button>
     </header>
     <div class="custom-modal-body">
-      <p>See team-wide events in your calendar app. Changes appear when that app refreshes the subscription.</p>
+      <p>Get team-wide events in your calendar app. Changes appear when your app refreshes.</p>
       <p data-team-calendar-subscription-status role="status"></p>
       <div class="team-calendar-subscription-link" data-team-calendar-subscription-link hidden>
-        <p>Anyone with the link can see these events. Keep it private.</p>
-        <label for="teamCalendarSubscriptionUrl">Subscription link</label>
-        <input id="teamCalendarSubscriptionUrl" class="custom-modal-input" type="text" autocomplete="off" spellcheck="false" data-auth-allow-input="true" readonly>
         <div class="team-calendar-subscription-actions">
           <button type="button" class="btn btn-primary" data-team-calendar-subscription-action="copy">${communicationIcon("copy")} Copy subscription link</button>
           <a class="btn btn-secondary" data-team-calendar-subscription-launch rel="noreferrer" hidden>${communicationIcon("external-link")} Open in calendar app</a>
+          <button type="button" class="btn btn-ghost" data-team-calendar-subscription-action="show-link"
+            aria-controls="teamCalendarSubscriptionLinkDetails" aria-expanded="false">Show link</button>
         </div>
-        <p>Use the link in your calendar app’s subscription or Add by URL option.</p>
+        <div class="team-calendar-subscription-link-details" id="teamCalendarSubscriptionLinkDetails" hidden>
+          <label for="teamCalendarSubscriptionUrl">Subscription link</label>
+          <input id="teamCalendarSubscriptionUrl" class="custom-modal-input" type="text" autocomplete="off" spellcheck="false" data-auth-allow-input="true" readonly>
+          <p>Paste this link into your calendar app’s subscription or Add by URL option.</p>
+        </div>
+        <p class="team-calendar-subscription-note">Keep this link private. Anyone with it can see team-wide events.</p>
       </div>
-      <div class="team-calendar-subscription-actions team-calendar-subscription-management">
+      <div class="team-calendar-subscription-actions team-calendar-subscription-management" data-team-calendar-subscription-management hidden>
         <button type="button" class="btn btn-primary" data-team-calendar-subscription-action="enable" hidden>Enable subscription</button>
         <button type="button" class="btn btn-secondary" data-team-calendar-subscription-action="revoke" hidden>Revoke link</button>
-        <button type="button" class="btn btn-secondary" data-team-calendar-subscription-action="refresh" hidden>Refresh subscription</button>
+        <button type="button" class="btn btn-secondary" data-team-calendar-subscription-action="refresh" hidden>Try again</button>
       </div>
     </div>
   </section>`;
   const control = (action) => overlay.querySelector(`[data-team-calendar-subscription-action="${action}"]`);
   const view = {
-    state, overlay, request: null, subscription: null, message: "", failed: false, confirming: false,
+    state, overlay, request: null, subscription: null, message: "", retryLabel: "", showingLink: false, confirming: false,
     status: overlay.querySelector("[data-team-calendar-subscription-status]"),
     link: overlay.querySelector("[data-team-calendar-subscription-link]"),
+    linkDetails: overlay.querySelector("#teamCalendarSubscriptionLinkDetails"),
     field: overlay.querySelector("#teamCalendarSubscriptionUrl"),
     launch: overlay.querySelector("[data-team-calendar-subscription-launch]"),
-    close: control("close"), copy: control("copy"), enable: control("enable"), revoke: control("revoke"), refresh: control("refresh"),
+    management: overlay.querySelector("[data-team-calendar-subscription-management]"),
+    close: control("close"), copy: control("copy"), showLink: control("show-link"),
+    enable: control("enable"), revoke: control("revoke"), refresh: control("refresh"),
   };
   _teamCalendarSubscription = view;
   overlay.addEventListener("click", (event) => _teamCalendarSubscriptionClick(view, event));
@@ -602,20 +609,31 @@ function _teamCalendarSubscriptionCurrent(view) {
     view.state.owner === _teamStreamOwner() && _teamStreamHomeVisible();
 }
 
+function _teamCalendarRenderSubscriptionLink(view) {
+  const url = view.subscription?.url || "";
+  const show = Boolean(url && view.showingLink);
+  view.linkDetails.hidden = !show;
+  view.field.value = show ? url : "";
+  view.showLink.textContent = show ? "Hide link" : "Show link";
+  view.showLink.setAttribute("aria-expanded", String(show));
+}
+
 function _teamCalendarRenderSubscription(view) {
-  const { subscription, message, failed } = view;
+  const { subscription, message, retryLabel } = view;
   const url = subscription?.url || "";
   view.status.textContent = message || (subscription && !url
     ? (subscription.canManage ? "The team calendar subscription is off." : "A coach can enable the team calendar subscription.")
     : "");
   view.link.hidden = !url;
-  view.field.value = url;
+  _teamCalendarRenderSubscriptionLink(view);
   view.launch.hidden = !url.startsWith("https:");
   if (view.launch.hidden) view.launch.removeAttribute("href");
   else view.launch.href = `webcal:${url.slice("https:".length)}`;
   view.enable.hidden = !subscription?.canManage || Boolean(url);
   view.revoke.hidden = !subscription?.canManage || !url;
-  view.refresh.hidden = !failed;
+  view.refresh.hidden = !retryLabel;
+  if (retryLabel) view.refresh.textContent = retryLabel;
+  view.management.hidden = view.enable.hidden && view.revoke.hidden && view.refresh.hidden;
   if (document.activeElement?.closest("[hidden]")) view.close.focus({ preventScroll: true });
 }
 
@@ -627,9 +645,11 @@ async function _teamCalendarRequestSubscription(view, method = "GET", version = 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
   const current = () => _teamCalendarSubscriptionCurrent(view) && view.request === controller;
+  const retrying = Boolean(view.retryLabel);
   view.request = controller;
   view.subscription = null;
-  view.failed = false;
+  view.showingLink = false;
+  view.retryLabel = "";
   view.message = method === "GET" ? "Checking the calendar subscription…" : "Updating the calendar subscription…";
   _teamCalendarRenderSubscription(view);
   try {
@@ -657,17 +677,19 @@ async function _teamCalendarRequestSubscription(view, method = "GET", version = 
     view.message = method === "DELETE" ? "Subscription link revoked." : "";
   } catch (error) {
     if (!current()) return;
-    view.failed = true;
+    view.retryLabel = error.status === 412 ? "Refresh link" : "Try again";
     view.message = navigator.onLine === false ? "Reconnect to check the calendar subscription."
       : error.status === 412 ? "The subscription changed. Refresh to see the current link."
-      : "Couldn’t verify the calendar subscription. Refresh to try again.";
+      : "Couldn’t load the calendar subscription.";
   } finally {
     clearTimeout(timeout);
     if (current()) {
       view.request = null;
       _teamCalendarRenderSubscription(view);
-      const target = method === "POST" ? view.copy : method === "DELETE" ? view.enable : null;
-      if (target && !view.failed && !target.closest("[hidden]")) target.focus({ preventScroll: true });
+      if (view.retryLabel || retrying || method !== "GET") {
+        const target = view.retryLabel ? view.refresh : view.subscription?.url ? view.copy : view.enable;
+        if (!target.closest("[hidden]")) target.focus({ preventScroll: true });
+      }
     }
   }
 }
@@ -691,6 +713,9 @@ async function _teamCalendarSubscriptionClick(view, event) {
     });
     view.confirming = false;
     if (confirmed && view.subscription?.version === version) await _teamCalendarRequestSubscription(view, "DELETE", version);
+  } else if (action === "show-link" && view.subscription?.url) {
+    view.showingLink = !view.showingLink;
+    _teamCalendarRenderSubscriptionLink(view);
   } else if (action === "copy" && view.subscription?.url) {
     const { url } = view.subscription;
     try {
@@ -698,7 +723,9 @@ async function _teamCalendarSubscriptionClick(view, event) {
       if (_teamCalendarSubscriptionCurrent(view) && view.subscription?.url === url) view.status.textContent = "Subscription link copied.";
     } catch {
       if (!_teamCalendarSubscriptionCurrent(view) || view.subscription?.url !== url) return;
-      view.status.textContent = "Select and copy the subscription link below.";
+      view.showingLink = true;
+      _teamCalendarRenderSubscriptionLink(view);
+      view.status.textContent = "Copy the selected subscription link.";
       view.field.focus({ preventScroll: true });
       view.field.select();
     }

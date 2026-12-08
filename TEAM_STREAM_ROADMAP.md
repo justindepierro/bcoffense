@@ -54,12 +54,11 @@ Bulletin Board is the dedicated tab for the live team feed. Player Home brings p
 - [x] Add a paperclip for staff to attach a ready tutorial from the play’s video library to a post or reply. Show the video name and related play before sending.
 - [x] Play the attachment inline after a tap using signed tutorial playback. Keep the reader’s place in the thread.
 - [x] Store the tutorial and play references together. Check the current player release before opening playback and show an unavailable state if the coach withdraws the play or tutorial.
-- [ ] Verify reconnect and expired playback links with live tutorial media on physical phones.
-  The browser regression verifies both paths with fixture media on Chromium and WebKit.
+- Live tutorial reconnect and expired playback links still need [physical device verification](#physical-device-checks).
 
 ## Milestones 7–11 — 20 follow-on features
 
-Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar**, and event changes and cancellations. A coach should be able to correct Friday walkthrough’s start time, and a player should be able to save the updated event from the same card on a phone.
+A coach can correct Friday walkthrough’s start time, and a player can save the updated event from the same card on a phone.
 
 ### Milestone 7 — Post controls
 
@@ -71,8 +70,8 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 ### Milestone 8 — Team dates and attendance
 
 5. [x] **Event cards.** Put practices, games, meetings, and deadlines on the board. Include a time zone, start and end times or a due date, and room for location and instructions. Start from an existing scheduled game or link a published practice so players can open it from the card.
-6. [x] **Add to phone calendar.** Give each event an **Add to calendar** action for a one-time `.ics` import and a **Google Calendar** action that opens a prefilled event. Each includes a link back to the signed-in event card, where players can read the instructions.
-   - **Dashboard Team Calendar.** Browse all published events by month on coach and player Home. Open the original post from any event, or start a new event on a selected day with publishing access.
+6. [x] **Add to phone calendar.** **Add to calendar** exports the current details for a one-time `.ics` import, and **Google Calendar** opens a prefilled event. Both include a link back to BCOffense for event details and instructions.
+   - **Dashboard Team Calendar.** Browse published events by month on coach and player Home. Open an event’s details from the calendar, and follow its post link when it was shared to Bulletin Board. Staff with publishing access can start a new event on a selected day.
 7. [x] **RSVP for events.** Let players choose **Going**, **Can’t make it**, or **Unsure**, then change their answer. Give staff a private roster view of current responses, players who haven’t responded, and players who need to confirm an updated event.
 8. [x] **Update or cancel an event.** Keep the original card and conversation, mark the change on Bulletin Board and Team Calendar, alert players, and offer an updated one-time calendar entry when the event moves.
 
@@ -95,12 +94,14 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 17. [x] **Reusable post templates.** Coaches can start a draft for game-day details, film review, or a practice reminder from **Create**. **Duplicate post** copies a past post into a fresh draft for reviewing dates, audience, and alerts before publishing.
 18. [x] **Attach photos and PDFs.** Staff can attach up to four files to a Bulletin Board post. Photos preview on the post and PDFs have named downloads. Each file read checks access to the post for the current team, season, and audience.
 19. [x] **Follow or mute a conversation.** Members can follow, mute, or return to default alerts from the post or a thread alert in Updates. Muting quiets general thread activity while direct replies, mentions, and team notices remain available.
-20. [x] **Subscribe to a team calendar.** From **Home → Team calendar → Subscribe**, staff can enable and revoke a private link. Team members can add it to their calendar for published team-wide dates, reschedules, and cancellations.
+20. [x] **Subscribe to a team calendar.** From **Home → Team calendar → Subscribe**, staff with team publishing access can enable and revoke a private link. Team members can add it to their calendar for published team-wide dates, reschedules, and cancellations as their calendar app refreshes.
 
-### Calendar behavior to verify
+## Physical device checks
 
-- Treat the Bulletin Board event as the source of truth. Export the current details for a one-time import. For subscriptions, verify how and when each calendar app picks up changes or cancellations.
-- Verify the event flow on real iPhone and Android devices from the browser and the installed app. Check duplicate imports, reschedules, cancellations, and schedule changes around daylight saving time.
+Chromium and WebKit browser tests cover tutorial reconnect and expired links with fixture media. Automated calendar tests cover time zones, reschedules, cancellations, and subscription revocation.
+
+- [ ] Verify reconnect and expired playback links with live tutorial media in a Bulletin Board thread on physical phones.
+- [ ] On physical iPhone and Android devices, check one-time calendar imports and duplicate handling from the browser and installed app. Verify when subscribed calendar apps refresh reschedules and cancellations, including around daylight saving time.
 
 ## Feed presentation
 
@@ -117,9 +118,9 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 
 ## Calendar improvements
 
-- Include Weight room and Team event as calendar types.
-- Let staff copy an event and paste a new draft on a selected day. Preserve the event details and duration and give the copy its own conversation and attendance.
-- Group the agenda by date and include a Today shortcut in the calendar header.
+- Calendar event types include **Weight room** and **Team event**.
+- Staff can copy an event and paste a new draft on a selected day. The copy keeps the event details and duration and has its own conversation and attendance.
+- The agenda groups events by date, and **Today** returns to the current date.
 
 ## Data and delivery rules
 

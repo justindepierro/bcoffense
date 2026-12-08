@@ -977,6 +977,25 @@ test("filters the Bulletin Board feed and keeps searches and Home separate", asy
       expect(heights).toHaveLength(7);
       expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
     }
+    if (await page.evaluate(() => matchMedia("(max-width: 600px)").matches)) {
+      const rows = await controls.getByRole("button").evaluateAll((buttons) =>
+        new Set(buttons.map((button) => button.getBoundingClientRect().top)).size);
+      expect(rows).toBe(1);
+      await page.keyboard.press("Tab");
+      const focused = await filter("Saved").evaluate((button) => {
+        const rail = button.closest(".team-stream-feed-filters");
+        const shell = document.getElementById("mainApp");
+        const boardPanel = document.getElementById("bulletinboard");
+        const outerScroll = () => [window.scrollY, shell.scrollTop, boardPanel.scrollTop];
+        const before = outerScroll();
+        button.focus({ preventScroll: true });
+        return {
+          revealed: button.getBoundingClientRect().right <= rail.getBoundingClientRect().right,
+          onlyRailMoved: rail.scrollLeft > 0 && before.every((position, index) => position === outerScroll()[index]),
+        };
+      });
+      expect(focused).toEqual({ revealed: true, onlyRailMoved: true });
+    }
 
     await filter("Announcements").click();
     await expect.poll(() => requests).toContainEqual({ filter: "announcements", before: null });

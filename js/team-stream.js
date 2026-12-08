@@ -1334,8 +1334,8 @@ function _teamStreamEventHtml(post, view) {
       <h3>${escapeHtml(event.title)}</h3>
       <p class="team-stream-event-when">${communicationIcon("calendar")} ${_teamStreamEventWhen(event)}</p>
       ${event.location ? `<p>${communicationIcon("map-pin")} ${escapeHtml(event.location)}</p>` : ""}
-      ${canceled ? '<p class="team-stream-event-copy">Remove any copy you saved to your personal calendar.</p>' :
-        updated ? '<p class="team-stream-event-copy">If you saved the original date, check your calendar after adding the updated date.</p>' : ""}
+      ${canceled ? '<p class="team-stream-event-copy">If you added this event individually, remove that copy from your calendar.</p>' :
+        updated ? '<p class="team-stream-event-copy">If you added this event individually, check for a duplicate after adding the updated event.</p>' : ""}
     </div>
     ${_teamEventRsvpHtml(post, view)}
     ${calendarLinks || practice || edit ? `<div class="team-stream-event-actions">${calendarLinks}${practice}${edit}</div>` : ""}
@@ -1625,6 +1625,18 @@ function _teamStreamFeedFiltersHtml() {
   return `<div class="team-stream-feed-filters" role="group" aria-label="Board feed filters">${buttons}</div>`;
 }
 
+function _teamStreamRevealFeedFilter(button) {
+  const rail = button.closest(".team-stream-feed-filters");
+  if (!rail?.clientWidth || rail.scrollWidth <= rail.clientWidth) return;
+  const inset = parseFloat(getComputedStyle(rail).paddingInlineStart) || 0;
+  const viewport = rail.getBoundingClientRect();
+  const bounds = button.getBoundingClientRect();
+  const before = bounds.left - viewport.left - inset;
+  const after = bounds.right - viewport.right + inset;
+  if (before < 0) rail.scrollLeft += before;
+  else if (after > 0) rail.scrollLeft += after;
+}
+
 function _teamStreamFeedShell(body) {
   if (body.querySelector("[data-team-stream-feed]")) return;
   body.innerHTML = `${_teamStreamSearchHtml()}<section data-team-stream-feed aria-label="Team posts">
@@ -1650,6 +1662,10 @@ function _teamStreamFeedShell(body) {
   </section>`;
   _teamStreamImageFallback(body);
   _teamStreamBindSearch(body);
+  body.querySelector(".team-stream-feed-filters").addEventListener("focusin", (event) => {
+    const button = event.target.closest("button:focus-visible");
+    if (button) _teamStreamRevealFeedFilter(button);
+  });
 }
 
 function _teamStreamMountSelectedThread(state, region, list, detail) {
@@ -1806,7 +1822,9 @@ function _teamStreamRender(state) {
   }
   for (const button of feed.querySelectorAll('[data-action="setTeamStreamFeedFilter"]')) {
     const pressed = String(button.dataset.arg === filter);
-    if (button.getAttribute("aria-pressed") !== pressed) button.setAttribute("aria-pressed", pressed);
+    if (button.getAttribute("aria-pressed") === pressed) continue;
+    button.setAttribute("aria-pressed", pressed);
+    if (pressed === "true") _teamStreamRevealFeedFilter(button);
   }
   const status = body.querySelector("[data-team-stream-status]");
   const request = state.load?.filter === filter ? state.load : null;

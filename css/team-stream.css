@@ -1913,6 +1913,19 @@ button.team-stream-play:focus-visible {
     column-gap: var(--space-xs);
   }
 
+  .team-stream-feed-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    margin-inline: calc(-1 * var(--space-xs));
+    padding: var(--space-xs);
+    scrollbar-width: thin;
+  }
+
+  .team-stream-feed-filters > .btn {
+    flex: 0 0 auto;
+  }
+
   #bulletinBoardTitle {
     font-size: 1.1875rem;
   }
