@@ -88,7 +88,7 @@ function fieldMatches(column) {
 const SEARCH_SQL = `WITH
   visible_posts AS MATERIALIZED (
     SELECT p.team_id, p.id, p.author_name, p.body, p.created_at, p.event_json, p.poll_json, p.play_ids_json,
-      p.play_review_json, p.mentions_json, p.tutorial_only, p.tutorials_json
+      p.play_review_json, p.mentions_json, p.tutorial_only, p.tutorials_json, p.attachment_only
     FROM team_stream_posts p
     WHERE p.team_id = ?1 AND p.season_id IS ?2 AND p.withdrawn_at IS NULL AND p.post_to_bulletin = 1
       AND (?3 <> 'player' OR ${teamStreamPlayerAudienceSql("p.audience_json", "?4")})
@@ -104,7 +104,7 @@ const SEARCH_SQL = `WITH
   ),
   posts AS (
     SELECT p.id AS result_id, p.id AS post_id, 'post' AS kind, p.author_name, p.created_at,
-      CASE WHEN p.tutorial_only = 1 OR json_extract(p.event_json, '$.headlineOnly') = 1
+      CASE WHEN p.tutorial_only = 1 OR p.attachment_only = 1 OR json_extract(p.event_json, '$.headlineOnly') = 1
         OR json_extract(p.play_review_json, '$.reviewOnly') = 1 OR json_extract(p.poll_json, '$.pollOnly') = 1
         THEN '' ELSE p.body END AS body,
       json_extract(p.event_json, '$.details.title') AS event_title,

@@ -35,6 +35,7 @@ export async function readTeamStreamPostDuplicate(env, session, scope, postId, r
   const draft = {
     body: card.body, bodyFormat: post.bodyFormat, plays, mentions, tutorials: availableTutorials,
     tags: [], notifyTeam: false, requiresAcknowledgment: post.requiresAcknowledgment,
+    ...(post.attachments.length ? { attachments: post.attachments.map((file) => ({ ...file, sourcePostId: post.id })) } : {}),
   };
   let skippedReferences = card.plays.length - plays.length + card.mentions.length - mentions.length +
     post.tutorials.length - availableTutorials.length;

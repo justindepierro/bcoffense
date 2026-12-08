@@ -74,7 +74,7 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
       "team_id", "season_id", "id", "author_key", "author_name", "body", "play_ids_json", "mentions_json", "created_at", "notify_team",
       "tags_json", "tag_recipients_json", "revision", "edited_at", "edit_operation_id", "edit_digest", "edit_notify_team", "publish_digest", "event_json",
       "tutorials_json", "tutorial_only", "requires_acknowledgment", "play_review_json", "poll_json", "body_format_json",
-      "withdrawn_at", "visibility_revision", "audience_json", "post_to_bulletin",
+      "withdrawn_at", "visibility_revision", "audience_json", "post_to_bulletin", "attachments_json", "attachment_only",
     ]),
     team_stream_post_edit_receipts: Object.freeze(["team_id", "post_id", "operation_id", "input_digest", "revision", "edited_at"]),
     team_stream_post_acknowledgments: Object.freeze(["team_id", "post_id", "player_id", "post_revision", "acknowledged_at"]),
@@ -86,6 +86,9 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     team_stream_pins: Object.freeze(["team_id", "season_id", "post_id", "revision"]),
     team_stream_reactions: Object.freeze(["team_id", "post_id", "actor_key", "reaction"]),
     team_stream_saved_posts: Object.freeze(["team_id", "post_id", "actor_key", "saved_at"]),
+    team_stream_attachments: Object.freeze([
+      "team_id", "id", "season_id", "author_key", "name", "content_type", "byte_size", "checksum", "created_at", "ready_at",
+    ]),
     team_stream_messages: Object.freeze([
       "team_id", "post_id", "id", "parent_id", "kind", "author_id", "author_name", "author_role", "body", "play_id",
       "play_label", "created_at", "updated_at", "moderation_status", "mod_reason", "reviewed_by", "reviewed_at",
@@ -150,6 +153,9 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     }),
     idx_team_stream_calendar_events: Object.freeze({
       table: "team_stream_posts", columns: Object.freeze(["team_id", "season_id"]), where: "where event_json is not null",
+    }),
+    idx_team_stream_attachments_author_created: Object.freeze({
+      table: "team_stream_attachments", columns: Object.freeze(["team_id", "author_key", "created_at"]),
     }),
     idx_team_stream_saved_posts_recent: Object.freeze({
       table: "team_stream_saved_posts", columns: Object.freeze(["team_id", "actor_key", "saved_at", "post_id"]),

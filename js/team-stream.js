@@ -1223,6 +1223,7 @@ function _teamStreamCardHtml(post, view, savedView) {
     ${post.body ? `<div class="team-stream-card-copy">${_teamStreamBodyHtml(post, bodyLimit)}</div>` : ""}
     ${_teamPollHtml(post, view)}
     ${_teamStreamTutorialsHtml(post)}
+    ${_teamStreamPostAttachmentsHtml(post)}
     ${plays.length ? `<div class="team-stream-plays" aria-label="Shared plays">${plays.slice(0, limit).map((play) => _teamStreamPlayTile(post, play)).join("")}</div>` : ""}
     ${plays.length > limit ? `<p class="team-stream-more-plays">+ ${plays.length - limit} ${plays.length - limit === 1 ? "play" : "plays"}</p>` : ""}
     ${group || details || retry ? `<footer class="team-stream-card-actions">${group}${details}${retry}</footer>` : ""}
@@ -1254,7 +1255,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
     const review = post.playReview;
     const poll = post.poll;
     const signature = JSON.stringify([savedView, post.authorName, post.createdAt, post.editedAt, post.canEdit, post.visibilityRevision, post.audience,
-      post.body, post.bodyFormat, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.pending, post.status,
+      post.body, post.bodyFormat, post.plays, post.mentions, post.tags, post.event, Boolean(post.rsvp), post.tutorials, post.attachments, post.pending, post.status,
       post.requiresAcknowledgment === true, post.requiresAcknowledgment ? post.revision : null, typeof post.acknowledged === "boolean",
       review && [review.version, review.dueDate, review.practiceId, review.practiceLabel, review.items, Array.isArray(review.completedPlayIds)],
       poll && [poll.question, poll.options, poll.closesAt, poll.resultsVisibility]]);
@@ -1275,7 +1276,7 @@ function _teamStreamRenderCards(state, region, posts, view) {
         const content = card.firstElementChild;
         const trackedControl = ["data-event-rsvp-choice", "data-event-rsvp-retry", "data-event-rsvp-roster",
           "data-post-acknowledgment-read", "data-post-acknowledgment-roster", "data-play-review-item", "data-play-review-roster",
-          "data-team-poll-option", "data-team-poll-retry"]
+          "data-team-poll-option", "data-team-poll-retry", "data-team-stream-attachment-download"]
           .find((name) => active.hasAttribute(name));
         let replacement;
         if (active.closest("[data-team-stream-reaction-picker]")) {

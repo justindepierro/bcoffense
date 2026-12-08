@@ -5,6 +5,7 @@ import {
   assertTeamStreamAudienceFeatures, formatTeamStreamAudience, normalizeTeamStreamAudience, rejectTeamStreamAudienceEdit,
   teamStreamAudienceChanged, teamStreamPlayerAudienceSql, validateTeamStreamAudience,
 } from "./team-stream-audience.js";
+import { resolveTeamStreamAttachments, teamStreamAttachmentUnavailable } from "./team-stream-attachment-storage.js";
 import { normalizeTeamStreamBodyFormat, retainTeamStreamBodyFormat } from "./team-stream-body-format.js";
 import { normalizeTeamStreamEvent, teamStreamEventLifecycle, teamStreamLocalDate } from "./team-stream-events.js";
 import {
@@ -25,7 +26,8 @@ export const TEAM_STREAM_POST_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}
 const RELEASE_REVISION = /^[0-9a-f]{64}$/;
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/u;
 const PAGE_SIZE = 20;
-const MAX_ATTACHMENTS = 8;
+const MAX_ATTACHED_PLAYS = 8;
+const MAX_ATTACHED_FILES = 4;
 const MAX_MENTIONS = 12;
 const READ_ROLES = new Set(["player", "admin", "coach", "assistant", "assistant_coach"]);
 export const TEAM_STREAM_PUBLISHER_FENCE = `(? IS NULL OR EXISTS (
@@ -193,6 +195,53 @@ export function normalizeTeamStreamEventEdit(input) {
   return { ...result, eventNotes: { body: notes, bodyFormat: normalizeTeamStreamBodyFormat(bodyFormat, notes) ?? [] } };
 }
 
+function invalidPostAttachment(message = "Choose a valid photo or PDF attachment.") {
+  return new TeamStreamError(message, 422, "stream_invalid_attachment");
+}
+
+function normalizePostAttachments(attachments) {
+  if (attachments === undefined) return undefined;
+  if (!Array.isArray(attachments) || attachments.length > MAX_ATTACHED_FILES) {
+    throw invalidPostAttachment("Attach up to four photos or PDFs.");
+  }
+  const seen = new Set();
+  return attachments.map((attachment) => {
+    const { id, sourcePostId } = attachment ?? {};
+    if (typeof id !== "string" || !TEAM_STREAM_POST_ID.test(id) ||
+        (sourcePostId !== undefined && (typeof sourcePostId !== "string" || !TEAM_STREAM_POST_ID.test(sourcePostId)))) {
+      throw invalidPostAttachment();
+    }
+    const normalized = id.toLowerCase();
+    if (seen.has(normalized)) throw invalidPostAttachment("Attach each photo or PDF once.");
+    seen.add(normalized);
+    return { id: normalized, ...(sourcePostId === undefined ? {} : { sourcePostId: sourcePostId.toLowerCase() }) };
+  });
+}
+
+// Every post writer is fenced to an authorized staff actor. Staff may read
+// all published posts in their active season, including roster-group posts.
+export const TEAM_STREAM_ATTACHMENT_SOURCE_FENCE = `NOT EXISTS (
+  SELECT 1 FROM json_each(?) requested
+  WHERE NOT EXISTS (
+    SELECT 1 FROM team_stream_posts source, json_each(source.attachments_json) attached
+    WHERE source.team_id = ? AND source.season_id IS ?
+      AND source.id = json_extract(requested.value, '$.sourcePostId')
+      AND source.withdrawn_at IS NULL AND source.post_to_bulletin = 1
+      AND json_extract(attached.value, '$.id') = json_extract(requested.value, '$.id')
+  )
+)`;
+
+export function teamStreamAttachmentSourceFenceBinds(teamId, seasonId, refs = []) {
+  return [JSON.stringify(refs.filter(({ sourcePostId }) => sourcePostId)), teamId, seasonId];
+}
+
+export async function assertTeamStreamAttachmentSourceFence(db, teamId, seasonId, refs) {
+  if (!refs?.some(({ sourcePostId }) => sourcePostId)) return;
+  const row = await db.prepare(`SELECT ${TEAM_STREAM_ATTACHMENT_SOURCE_FENCE} AS valid`)
+    .bind(...teamStreamAttachmentSourceFenceBinds(teamId, seasonId, refs)).first();
+  if (!row?.valid) throw teamStreamAttachmentUnavailable();
+}
+
 export function normalizeTeamStreamPost(input, { edit = false } = {}) {
   if (edit && input.poll !== undefined) throw pollIsLocked();
   if (edit) rejectTeamStreamAudienceEdit(input);
@@ -212,23 +261,24 @@ export function normalizeTeamStreamPost(input, { edit = false } = {}) {
     throw new TeamStreamError("Choose whether to post this new event to Bulletin Board.", 400, "stream_invalid_event");
   }
   const tutorials = edit && input.tutorials === undefined ? undefined : normalizeTeamStreamTutorials(input.tutorials, isTeamStreamReference);
+  const attachments = normalizePostAttachments(input.attachments);
   const playReview = normalizeTeamStreamPlayReview(input.playReview, isTeamStreamReference);
   const poll = normalizeTeamStreamPoll(input.poll);
   assertTeamStreamAudienceFeatures(audience, { poll, playReview, requiresAcknowledgment });
   const practiceId = event?.details.practiceId;
-  let body = input.body === undefined && (event || edit || tutorials?.length || playReview || poll) ? "" : input.body;
+  let body = input.body === undefined && (event || edit || tutorials?.length || attachments?.length || playReview || poll) ? "" : input.body;
   if (typeof body !== "string" || body.length > 2000 || /[\u0000\uD800-\uDFFF]/u.test(body)) {
     throw new TeamStreamError("Enter up to 2,000 valid characters.");
   }
-  if ((event || tutorials?.length || playReview || poll) && !body.trim()) body = "";
+  if ((event || tutorials?.length || attachments?.length || playReview || poll) && !body.trim()) body = "";
   const bodyFormat = normalizeTeamStreamBodyFormat(input.bodyFormat, body);
   const requestedPlays = input.playIds ?? [];
-  if (!Array.isArray(requestedPlays) || requestedPlays.length > MAX_ATTACHMENTS || !requestedPlays.every(isTeamStreamReference)) {
+  if (!Array.isArray(requestedPlays) || requestedPlays.length > MAX_ATTACHED_PLAYS || !requestedPlays.every(isTeamStreamReference)) {
     throw new TeamStreamError("Attach up to eight released plays.");
   }
   const playIds = [...new Set(requestedPlays)];
-  if (!edit && !body.trim() && !playIds.length && !event && !tutorials.length && !playReview && !poll) {
-    throw new TeamStreamError("Enter a post, attach a released play or tutorial, or add an event, play review, or poll.");
+  if (!edit && !body.trim() && !playIds.length && !event && !tutorials.length && !attachments?.length && !playReview && !poll) {
+    throw new TeamStreamError("Enter a post, add an attachment, or add an event, play review, or poll.");
   }
 
   const requestedMentions = input.mentions ?? [];
@@ -250,9 +300,10 @@ export function normalizeTeamStreamPost(input, { edit = false } = {}) {
   const releaseRevision = normalizePostReleaseRevision(input.releaseRevision);
   const post = { ...identity, releaseRevision, body, bodyFormat, playIds, mentions, event, tutorials, playReview, poll, hasReferences, requiresAcknowledgment,
     notifyTeam: postToBulletin !== false && audience?.kind !== "staff" && Boolean(input.notifyTeam),
-    ...normalizeTeamStreamTags(input, body, mentions, { allowMissingRevision: edit }), ...(audience ? { audience } : {}) };
+    ...normalizeTeamStreamTags(input, body, mentions, { allowMissingRevision: edit }), ...(audience ? { audience } : {}),
+    ...(attachments?.length || (edit && attachments) ? { attachments } : {}) };
   if (postToBulletin === false) {
-    if (playIds.length || mentions.length || tutorials.length || playReview || poll || requiresAcknowledgment || post.tags.length) {
+    if (playIds.length || mentions.length || tutorials.length || attachments?.length || playReview || poll || requiresAcknowledgment || post.tags.length) {
       throw new TeamStreamError("To include Bulletin Board attachments, tags, or responses, choose Post to Bulletin Board.", 400, "stream_invalid_event");
     }
     post.postToBulletin = false;
@@ -366,7 +417,8 @@ function decodePost(row) {
   const event = row.event_json ? JSON.parse(row.event_json) : null;
   const playReview = row.play_review_json ? JSON.parse(row.play_review_json) : null;
   const poll = row.poll_json ? JSON.parse(row.poll_json) : null;
-  return { ...row, body: event?.headlineOnly || row.tutorial_only || playReview?.reviewOnly || poll?.pollOnly ? "" : row.body,
+  return { ...row, body: event?.headlineOnly || row.tutorial_only || row.attachment_only || playReview?.reviewOnly || poll?.pollOnly ? "" : row.body,
+    attachments: JSON.parse(row.attachments_json || "[]"),
     event, playReview, poll, bodyFormat: row.body_format_json ? JSON.parse(row.body_format_json) : [],
     requiresAcknowledgment: Boolean(row.requires_acknowledgment),
     playIds: JSON.parse(row.play_ids_json), mentions: JSON.parse(row.mentions_json), tutorials: JSON.parse(row.tutorials_json || "[]") };
@@ -376,25 +428,27 @@ function sameEvent(first, second) {
   return JSON.stringify(first?.details ?? null) === JSON.stringify(second?.details ?? null);
 }
 
-function postBodyStorage({ body, event, tutorials, playIds, playReview, poll }) {
+function postBodyStorage({ body, event, tutorials, attachments = [], playIds, playReview, poll }) {
   // The original table requires a body when a post has no attached plays.
   // The API keeps that storage placeholder separate from the author's text.
   const headlineOnly = Boolean(event && !body.trim());
   const tutorialOnly = Boolean(!event && tutorials.length && !body.trim());
   const reviewOnly = Boolean(playReview?.practiceId && !event && !tutorials.length && !playIds.length && !body.trim());
   const pollOnly = Boolean(poll && !headlineOnly && !tutorialOnly && !reviewOnly && !playIds.length && !body.trim());
+  const attachmentOnly = Boolean(attachments.length && !headlineOnly && !tutorialOnly && !reviewOnly && !pollOnly && !playIds.length && !body.trim());
   const reviewJson = playReview ? JSON.stringify({ ...playReview, ...(reviewOnly ? { reviewOnly: true } : {}) }) : null;
   const pollJson = poll ? JSON.stringify({ ...pollRequest(poll), ...(pollOnly ? { pollOnly: true } : {}) }) : null;
   const storedBody = headlineOnly ? event.details.title : tutorialOnly ? TUTORIAL_ONLY_BODY
-    : reviewOnly ? PLAY_REVIEW_ONLY_BODY : pollOnly ? poll.question : body;
-  return { storedBody, reviewJson, pollJson, eventJson: event ? JSON.stringify({ ...event, headlineOnly }) : null, tutorialOnly };
+    : reviewOnly ? PLAY_REVIEW_ONLY_BODY : pollOnly ? poll.question : attachmentOnly ? "Post with attachments" : body;
+  return { storedBody, reviewJson, pollJson, eventJson: event ? JSON.stringify({ ...event, headlineOnly }) : null, tutorialOnly, attachmentOnly };
 }
 
-function canonicalPostContent({ body, bodyFormat, playIds, mentions, tags, event, tutorials }) {
+function canonicalPostContent({ body, bodyFormat, playIds, mentions, tags, event, tutorials, attachments }) {
   const bind = ({ kind, id, start, end }) => [kind, id, start, end];
   return [body, playIds, mentions.map(bind), tags.map(bind), ...(event ? [event.details] : []),
     ...(tutorials?.length ? [["tutorials", tutorials.map(({ uid, playId }) => [uid, playId])]] : []),
-    ...(bodyFormat?.length ? [["body-format", bodyFormat]] : [])];
+    ...(bodyFormat?.length ? [["body-format", bodyFormat]] : []),
+    ...(attachments?.length ? [["attachments", attachments.map(({ id, sourcePostId }) => [id, sourcePostId ?? null])]] : [])];
 }
 
 function publishPostDigest(post, notifyTeam) {
@@ -580,7 +634,8 @@ export async function setTeamStreamPin(db, session, scope, postId, { pinned, pin
   throw new TeamStreamError("This pin changed. Check the current post and try again.", 409, "stream_pin_changed");
 }
 
-export async function validateTeamStreamPostForPublication(env, teamId, scope, input) {
+export async function validateTeamStreamPostForPublication(env, session, scope, input) {
+  const { teamId } = session;
   if (scope.seasonId !== input.seasonId) throw seasonAdvanced();
   assertTeamStreamAudienceFeatures(input.audience, input);
   let catalog = null;
@@ -592,12 +647,13 @@ export async function validateTeamStreamPostForPublication(env, teamId, scope, i
   const playReview = resolveTeamStreamPlayReview(input.playReview, input.playIds, null, catalog, 0);
   const directory = input.audience?.kind === "groups" && input.tags.length
     ? readTeamStreamTagDirectory(env, teamId, scope) : undefined;
-  const [selection, tutorials, audience] = await Promise.all([
+  const [selection, tutorials, audience, attachments] = await Promise.all([
     validateTeamStreamTags(env, teamId, scope, input, directory),
     validateTeamStreamTutorials(env.DB, teamId, input.tutorials, catalog),
     validateTeamStreamAudience(env, teamId, scope, input.audience, directory),
+    resolveTeamStreamAttachments(env.DB, session, scope, input.attachments ?? []),
   ]);
-  return { catalog, playReview, selection, tutorials, audience };
+  return { catalog, playReview, selection, tutorials, audience, attachments };
 }
 
 export async function publishTeamStreamPost(env, session, teamId, scope, input, { scheduleRevision = null } = {}) {
@@ -611,7 +667,7 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input, 
       if (post.publish_digest === digest) return { post, catalog: null };
     } else if (post?.author_key === authorKey && post.body === input.body && post.play_ids_json === plays &&
         (post.post_to_bulletin !== 0) === (input.postToBulletin !== false) &&
-        !post.audience_json && !input.audience &&
+        !post.audience_json && !input.audience && !post.attachments.length && !input.attachments?.length &&
         post.mentions_json === mentions && sameEvent(post.event, input.event) && teamStreamTutorialsMatch(post.tutorials, input.tutorials) &&
         JSON.stringify(post.bodyFormat) === JSON.stringify(input.bodyFormat ?? []) &&
         Boolean(post.notify_team) === input.notifyTeam && post.requiresAcknowledgment === requiresAcknowledgment &&
@@ -626,10 +682,10 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input, 
   if (scope.seasonId !== input.seasonId) throw seasonAdvanced();
   const original = await readTeamStreamPost(env.DB, teamId, scope.seasonId, input.id, null, { includeCalendar: true });
   if (original) return verifyReplay(original);
-  const { catalog, playReview, selection, tutorials, audience } = await validateTeamStreamPostForPublication(env, teamId, scope, input);
-  const { storedBody, eventJson, tutorialOnly, reviewJson, pollJson } = postBodyStorage({ ...input, playReview });
+  const { catalog, playReview, selection, tutorials, audience, attachments } = await validateTeamStreamPostForPublication(env, session, scope, input);
+  const { storedBody, eventJson, tutorialOnly, attachmentOnly, reviewJson, pollJson } = postBodyStorage({ ...input, playReview, attachments });
   const audienceJson = audience.snapshot ? JSON.stringify(audience.snapshot) : null;
-  const publishDigest = audience.snapshot ? await publishPostDigest(input, input.notifyTeam) : null;
+  const publishDigest = audience.snapshot || attachments.length ? await publishPostDigest(input, input.notifyTeam) : null;
 
   // Fence the committed season and the exact release used to authorize links.
   // A managed coach's grant can also change while R2 is reading the release.
@@ -645,14 +701,15 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input, 
   const result = await env.DB.prepare(`INSERT INTO team_stream_posts
     (team_id, season_id, id, author_key, author_name, body, play_ids_json, mentions_json, created_at, notify_team,
       tags_json, tag_recipients_json, event_json, tutorials_json, tutorial_only, requires_acknowledgment, play_review_json, poll_json, body_format_json,
-      audience_json, publish_digest, post_to_bulletin)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      audience_json, publish_digest, post_to_bulletin, attachments_json, attachment_only)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE ? IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
       AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
       AND ${TEAM_STREAM_PUBLISHER_FENCE}
       AND ${TEAM_STREAM_TAG_FENCE}
       AND ${TEAM_STREAM_TAG_FENCE}
       AND ${TEAM_STREAM_TUTORIAL_FENCE}
+      AND ${TEAM_STREAM_ATTACHMENT_SOURCE_FENCE}
       AND COALESCE(? > unixepoch(), 1)
       AND ${scheduleFence}
     ON CONFLICT(team_id, id) DO NOTHING
@@ -661,10 +718,11 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input, 
       JSON.stringify(selection.tags), JSON.stringify(selection.recipients.map(({ id }) => id)), eventJson,
       JSON.stringify(tutorials), Number(tutorialOnly), Number(requiresAcknowledgment), reviewJson, pollJson,
       input.bodyFormat?.length ? JSON.stringify(input.bodyFormat) : null, audienceJson, publishDigest,
-      Number(input.postToBulletin !== false), seasonId, teamId,
+      Number(input.postToBulletin !== false), JSON.stringify(attachments), Number(attachmentOnly), seasonId, teamId,
       Number(input.hasReferences), scope.releaseRevision, teamId, ...teamStreamPublisherFenceBinds(session),
       ...teamStreamTagFenceBinds(teamId, selection), ...teamStreamTagFenceBinds(teamId, audience),
-      ...teamStreamTutorialFenceBinds(teamId, tutorials), input.poll?.closesAt ?? null,
+      ...teamStreamTutorialFenceBinds(teamId, tutorials), ...teamStreamAttachmentSourceFenceBinds(teamId, seasonId, input.attachments),
+      input.poll?.closesAt ?? null,
       ...scheduleBinds).first();
   if (result) return { post: decodePost(result), catalog, inserted: true };
 
@@ -687,6 +745,7 @@ export async function publishTeamStreamPost(env, session, teamId, scope, input, 
   await assertTeamStreamTagFence(env.DB, teamId, selection);
   await assertTeamStreamTagFence(env.DB, teamId, audience, teamStreamAudienceChanged);
   await assertTeamStreamTutorialFence(env.DB, teamId, tutorials);
+  await assertTeamStreamAttachmentSourceFence(env.DB, teamId, seasonId, input.attachments);
   throw new TeamStreamError("Your team publishing access changed.", 403, "stream_publish_denied");
 }
 
@@ -759,6 +818,7 @@ export async function editTeamStreamPost(env, session, scope, input) {
   const original = await readPostEditTarget(db, session, scope, input);
   const requestedEvent = input.event;
   const requestedTutorials = input.tutorials;
+  const requestedAttachments = input.attachments;
   const requestedReview = input.playReview;
   assertTeamStreamAudienceFeatures(formatTeamStreamAudience(original.audience_json), {
     poll: original.poll, playReview: requestedReview === undefined ? original.playReview : requestedReview,
@@ -768,6 +828,7 @@ export async function editTeamStreamPost(env, session, scope, input) {
   const editDigestForEvent = (event) => sha256Hex(JSON.stringify([input.expectedRevision,
     canonicalPostContent({ ...input, event, tutorials: requestedTutorials }), input.notifyTeam,
     ...(requestedTutorials?.length === 0 ? ["clear-tutorials"] : []),
+    ...(requestedAttachments?.length === 0 ? ["clear-attachments"] : []),
     ...(input.bodyFormat?.length === 0 ? ["clear-body-format"] : []),
     ...(input.requiresAcknowledgment === undefined ? [] : [["requires-acknowledgment", input.requiresAcknowledgment]]),
     ...(requestedReview === undefined ? [] : [["play-review", playReviewRequest(requestedReview)]])]));
@@ -791,13 +852,15 @@ export async function editTeamStreamPost(env, session, scope, input) {
   }
   input.tutorials = requestedTutorials ?? original.tutorials;
   const reviewRequest = requestedReview === undefined ? original.playReview : requestedReview;
-  if (!input.body.trim() && (input.tutorials.length || reviewRequest || original.poll)) input.body = "";
-  if (!input.body.trim() && !input.playIds.length && !input.event && !input.tutorials.length && !reviewRequest && !original.poll) {
-    throw new TeamStreamError("Enter a post or attach a released play or tutorial.");
+  const attachmentsRequested = requestedAttachments ?? original.attachments;
+  if (!input.body.trim() && (input.tutorials.length || attachmentsRequested.length || reviewRequest || original.poll)) input.body = "";
+  if (!input.body.trim() && !input.playIds.length && !input.event && !input.tutorials.length &&
+      !attachmentsRequested.length && !reviewRequest && !original.poll) {
+    throw new TeamStreamError("Enter a post or add an attachment.");
   }
   const bodyFormat = input.body.trim()
     ? input.bodyFormat ?? retainTeamStreamBodyFormat(original.body, input.body, original.bodyFormat) : [];
-  const inputContent = canonicalPostContent({ ...input, bodyFormat });
+  const inputContent = canonicalPostContent({ ...input, bodyFormat, attachments: attachmentsRequested.map(({ id }) => ({ id })) });
 
   const originalTags = JSON.parse(original.tags_json || "[]");
   const originalContent = canonicalPostContent({ ...original, tags: originalTags });
@@ -819,9 +882,15 @@ export async function editTeamStreamPost(env, session, scope, input) {
   }
   const playReview = resolveTeamStreamPlayReview(reviewRequest, input.playIds, original.playReview, catalog, original.revision + 1);
   if (newTags.length && !input.tagsRevision) throw teamStreamTagsChanged();
-  const [selection, selectedTutorials] = await Promise.all([
-    validateTeamStreamTags(env, teamId, scope, { ...input, tags: newTags }), validateTeamStreamTutorials(db, teamId, newTutorials, catalog),
+  const priorFiles = new Map(original.attachments.map((file) => [file.id, file]));
+  const newAttachments = attachmentsRequested.filter(({ id }) => !priorFiles.has(id));
+  const [selection, selectedTutorials, selectedAttachments] = await Promise.all([
+    validateTeamStreamTags(env, teamId, scope, { ...input, tags: newTags }),
+    validateTeamStreamTutorials(db, teamId, newTutorials, catalog),
+    resolveTeamStreamAttachments(db, session, scope, newAttachments),
   ]);
+  const files = new Map(selectedAttachments.map((file) => [file.id, file]));
+  const attachments = attachmentsRequested.map(({ id }) => priorFiles.get(id) ?? files.get(id));
   let selectedIndex = 0;
   const tags = input.tags.map((tag, index) => oldTags[index]
     ? { ...tag, label: oldTags[index].label } : selection.tags[selectedIndex++]);
@@ -834,27 +903,32 @@ export async function editTeamStreamPost(env, session, scope, input) {
 
   // The post, retry receipt and optional correction marker change together.
   // Keep the publish-time audience snapshot on previously queued alerts.
-  const { storedBody, eventJson, tutorialOnly, reviewJson, pollJson } = postBodyStorage({ ...input, playReview, poll: original.poll });
+  const { storedBody, eventJson, tutorialOnly, attachmentOnly, reviewJson, pollJson } = postBodyStorage({
+    ...input, playReview, poll: original.poll, attachments,
+  });
   const changed = await db.prepare(`UPDATE team_stream_posts
     SET body = ?, play_ids_json = ?, mentions_json = ?, tags_json = ?, event_json = ?, tutorials_json = ?, tutorial_only = ?, edited_at = ?,
         revision = revision + 1, edit_operation_id = ?, edit_digest = ?, edit_notify_team = ?, publish_digest = ?, requires_acknowledgment = ?,
-        play_review_json = ?, poll_json = ?, body_format_json = ?
+        play_review_json = ?, poll_json = ?, body_format_json = ?, attachments_json = ?, attachment_only = ?
     WHERE ${POST_EDIT_FENCE}
       AND ${TEAM_STREAM_TAG_FENCE}
       AND ${TEAM_STREAM_TUTORIAL_FENCE}
+      AND ${TEAM_STREAM_ATTACHMENT_SOURCE_FENCE}
     RETURNING *`)
     .bind(storedBody, JSON.stringify(input.playIds), JSON.stringify(input.mentions), JSON.stringify(tags), eventJson,
       JSON.stringify(tutorials), Number(tutorialOnly), Math.floor(Date.now() / 1000),
       input.editId, inputDigest, Number(notifyTeam), publishDigest, Number(requiresAcknowledgment), reviewJson, pollJson,
-      bodyFormat.length ? JSON.stringify(bodyFormat) : null,
+      bodyFormat.length ? JSON.stringify(bodyFormat) : null, JSON.stringify(attachments), Number(attachmentOnly),
       ...postEditFenceBinds(session, scope, input, original, validateRelease),
-      ...teamStreamTagFenceBinds(teamId, selection), ...teamStreamTutorialFenceBinds(teamId, newTutorials)).first();
+      ...teamStreamTagFenceBinds(teamId, selection), ...teamStreamTutorialFenceBinds(teamId, newTutorials),
+      ...teamStreamAttachmentSourceFenceBinds(teamId, scope.seasonId, newAttachments)).first();
   if (changed) return { post: decodePost(changed), catalog, appliedRevision: changed.revision };
 
   const concurrent = await postEditAfterWriteMiss(db, teamId, scope, input, validateRelease, replay);
   if (concurrent) return concurrent;
   await assertTeamStreamTagFence(db, teamId, selection);
   await assertTeamStreamTutorialFence(db, teamId, newTutorials);
+  await assertTeamStreamAttachmentSourceFence(db, teamId, scope.seasonId, newAttachments);
   throw new TeamStreamError("Your team publishing access changed.", 403, "stream_publish_denied");
 }
 
@@ -927,6 +1001,7 @@ export function formatTeamStreamPost(post, catalog, session, tutorialRows) {
     authorName: post.author_name,
     body: post.body,
     ...(post.bodyFormat?.length ? { bodyFormat: post.bodyFormat } : {}),
+    ...(post.attachments?.length ? { attachments: post.attachments } : {}),
     createdAt: post.created_at,
     revision: post.revision ?? 0,
     editedAt: post.edited_at ?? null,

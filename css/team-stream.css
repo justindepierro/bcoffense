@@ -896,6 +896,71 @@ body:has(#teamStreamCreate:not([hidden])) .workspace-sync-dock {
   text-decoration: none;
 }
 
+.team-stream-post-attachments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  align-items: start;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-stream-post-attachment {
+  min-inline-size: 0;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.team-stream-post-attachment-preview {
+  display: block;
+  inline-size: 100%;
+  max-block-size: 16rem;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  border-start-start-radius: var(--radius-md);
+  border-start-end-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+}
+
+.team-stream-post-attachment-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-block-size: 44px;
+  padding: var(--space-xs) var(--space-sm);
+  color: var(--color-primary);
+  text-decoration: none;
+  border-radius: inherit;
+}
+
+a.team-stream-post-attachment-link:is(:hover, :focus-visible) .team-stream-post-attachment-name {
+  text-decoration: underline;
+}
+
+.team-stream-post-attachment-link .communication-icon {
+  flex: 0 0 auto;
+}
+
+.team-stream-post-attachment-details {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+  line-height: 1.35;
+}
+
+.team-stream-post-attachment-name {
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.team-stream-post-attachment-meta {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
 .team-stream-tutorials {
   display: grid;
   gap: var(--space-xs);

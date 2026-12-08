@@ -1071,6 +1071,7 @@
     if (["openTeamStreamComposer", "openTeamStreamCreateItem", "openTeamStreamPostEditor", "openTeamStreamEventEditor",
       "duplicateTeamStreamPost", "loadLatestTeamStreamPostEdit",
       "publishTeamStreamPost", "retryTeamStreamPost", "retryTeamStreamComposerCatalog",
+      "chooseTeamStreamPostAttachments", "retryTeamStreamPostAttachment", "removeTeamStreamPostAttachment",
       "selectTeamStreamComposerMention", "addTeamStreamComposerPlay", "removeTeamStreamComposerPlay",
       "moveTeamStreamComposerPlay", "unlinkTeamStreamComposerMention", "reviewTeamStreamComposerTags", "sharePlayToBulletin", "shareCollectionToBulletin",
       "shareSavedPracticeToBulletin", "addTeamStreamShareToDraft", "retryTeamStreamShare", "cancelTeamStreamShare"].includes(action)) {

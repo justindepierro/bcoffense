@@ -12,6 +12,7 @@
   "tests/push-deep-link-contract.test.mjs",
   "tests/player-updates-inbox.test.mjs",
   "tests/team-stream.test.mjs",
+  "tests/team-stream-attachment-storage.test.mjs",
   "tests/team-calendar.test.mjs",
   "tests/team-rsvp.test.mjs",
   "tests/team-post-acknowledgment.test.mjs",

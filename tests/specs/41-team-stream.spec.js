@@ -1522,6 +1522,122 @@ test("schedules posts privately, updates the time, and cancels without publishin
   }
 });
 
+test("uploads photos and PDFs to a Bulletin Board post and keeps the files after reopening the draft", async ({ page, browserName }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  test.setTimeout(70_000);
+  const photo = { name: "Field map.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE9cAAAAASUVORK5CYII=", "base64") };
+  const pdf = { name: "Practice schedule.pdf", mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.7\n%%EOF\n") };
+  const uploaded = new Map();
+  const attempts = [];
+  const publishedWrites = [];
+  const firstPdf = Promise.withResolvers();
+  let published = null;
+  const fixture = boardFeedbackFixture({ allowTags: true });
+  await fixture.install(page, "coach");
+  await page.route((url) => url.pathname === "/api/team-stream-attachment", async (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    const id = params.get("file");
+    if (request.method() === "PUT") {
+      const name = params.get("name");
+      const file = [photo, pdf].find((candidate) => candidate.name === name);
+      expect(id).toMatch(/^[a-f0-9-]{36}$/);
+      expect(params.get("season")).toBe(SEASON);
+      expect(request.headers()["x-bc-expected-actor"]).toBe(SESSION_USER.coach);
+      expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
+      expect(request.headers()["content-type"]).toBe(file.mimeType);
+      // Playwright cannot read a WebKit File request body from a route.
+      if (browserName !== "webkit") expect(request.postDataBuffer()).toEqual(file.buffer);
+      attempts.push({ id, name });
+      if (file === pdf && attempts.filter(({ name: attemptedName }) => attemptedName === name).length === 1) {
+        await firstPdf.promise;
+        return route.fulfill({ status: 503, json: { ok: false, error: "Fixture upload temporarily unavailable." } });
+      }
+      const attachment = { id, name, type: file.mimeType, size: file.buffer.length };
+      uploaded.set(id, attachment);
+      return route.fulfill({ json: { ok: true, attachment } });
+    }
+    if (params.get("post") === published?.id && uploaded.get(id)?.type === "image/png") {
+      return route.fulfill({ contentType: "image/png", body: photo.buffer });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+    const request = route.request();
+    const params = new URL(request.url()).searchParams;
+    if (request.method() === "POST") {
+      const body = request.postDataJSON();
+      if (body.action) return route.fallback();
+      publishedWrites.push(body);
+      published = { id: body.id, body: body.body, authorName: "Fixture coach", canEdit: true,
+        createdAt: 1796563210, plays: [], mentions: [], attachments: body.attachments.map(({ id }) => uploaded.get(id)) };
+      return route.fulfill({ status: 201, json: { ok: true, seasonId: SEASON, post: published } });
+    }
+    if (published && params.size === 0) {
+      return route.fulfill({ json: { ok: true, seasonId: SEASON, posts: [published], canPublish: true, nextCursor: null } });
+    }
+    return route.fallback();
+  });
+
+  try {
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    await goToTab(page, "bulletinboard");
+    const board = page.locator("#bulletinboard");
+    const composer = page.locator("#teamStreamComposerOverlay").getByRole("dialog");
+    const picker = composer.locator("#teamStreamComposerAttachments");
+    const publish = composer.getByRole("button", { name: "Post to Bulletin Board", exact: true });
+    const message = composer.locator("#teamStreamComposerText");
+
+    await openBoardComposer(board);
+    await expect(picker.getByRole("button", { name: "Attach photo or PDF", exact: true })).toBeVisible();
+    await message.fill("Bring these to practice.");
+    await expect(publish).toBeEnabled();
+    await picker.locator('input[type="file"]').setInputFiles([photo, pdf]);
+    await expect.poll(() => attempts.some(({ name }) => name === pdf.name)).toBe(true);
+    await expect(publish).toBeDisabled();
+    firstPdf.resolve();
+    const retry = picker.locator('[data-action="retryTeamStreamPostAttachment"]');
+    await expect(retry).toBeVisible();
+    expect(publishedWrites).toHaveLength(0);
+    await retry.click();
+    await expect(publish).toBeEnabled();
+    expect(new Set(attempts.filter(({ name }) => name === pdf.name).map(({ id }) => id)).size).toBe(1);
+
+    await composer.getByRole("button", { name: "Close team post composer", exact: true }).click();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await goToTab(page, "bulletinboard");
+    await openBoardComposer(board);
+    await expect(picker.getByText(photo.name, { exact: true })).toBeVisible();
+    await expect(picker.getByText(pdf.name, { exact: true })).toBeVisible();
+    expect(attempts).toHaveLength(3);
+    await message.fill("");
+    await expect(publish).toBeEnabled();
+    await publish.click();
+    await expect(composer).toBeHidden();
+
+    expect(publishedWrites).toHaveLength(1);
+    expect(publishedWrites[0].body).toBe("");
+    expect(publishedWrites[0].attachments).toEqual([...uploaded.keys()].map((id) => ({ id })));
+    const card = board.locator(`[data-team-stream-post="${published.id}"]`);
+    const files = card.locator("[data-team-stream-post-attachments]");
+    const preview = files.locator("img");
+    await expect(preview).toBeVisible();
+    await expect.poll(() => preview.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+    const link = files.getByRole("link", { name: `Download ${pdf.name}`, exact: true });
+    const href = new URL(await link.getAttribute("href"), page.url());
+    expect(href.pathname).toBe("/api/team-stream-attachment");
+    expect(href.searchParams.get("post")).toBe(published.id);
+    expect(href.searchParams.get("file")).toBe(attempts.find(({ name }) => name === pdf.name).id);
+    expect(href.searchParams.get("download")).toBe("1");
+    await assertNoHorizontalOverflow(page);
+  } finally {
+    firstPdf.resolve();
+  }
+});
+
 test("starts Bulletin Board posts from templates with explicit saved draft replacement", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   test.setTimeout(70_000);

@@ -92,7 +92,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 ### Milestone 11 — Faster posting and fewer unnecessary alerts
 
 17. [x] **Reusable post templates.** Coaches can start a draft for game-day details, film review, or a practice reminder from **Create**. **Duplicate post** copies a past post into a fresh draft for reviewing dates, audience, and alerts before publishing.
-18. [ ] **Attach photos and PDFs.** Let staff share items such as a field map or printable schedule. Show an inline preview where practical, with a clearly named download and access limited to the post’s audience.
+18. [x] **Attach photos and PDFs.** Staff can attach up to four files to a Bulletin Board post. Photos preview on the post and PDFs have named downloads. Each file read checks access to the post for the current team, season, and audience.
 19. [ ] **Follow or mute a conversation.** Let people choose which posts send them new reply updates. Give them control from the post and from Updates, and keep direct team notices easy to find.
 20. [ ] **Subscribe to a team calendar.** Offer an opt-in calendar feed for team-wide events. Carry reschedules and cancellations into the feed and let staff revoke the subscription link.
 

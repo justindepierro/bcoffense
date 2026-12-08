@@ -152,6 +152,64 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
   background: var(--color-surface-raised);
 }
 
+.team-stream-post-attachments-picker {
+  flex-basis: 100%;
+  min-inline-size: 0;
+}
+
+.team-stream-post-attachments-picker [hidden] {
+  display: none;
+}
+
+.team-stream-post-attachment-picker-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+}
+
+.team-stream-post-attachments-picker .btn {
+  min-block-size: 44px;
+}
+
+.team-stream-post-attachment-upload-list {
+  display: grid;
+  gap: var(--space-xs);
+  margin: var(--space-xs) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-stream-post-attachment-upload {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  padding: var(--space-xs);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
+}
+
+.team-stream-post-attachment-upload > :is(.communication-icon, .btn) {
+  flex: 0 0 auto;
+}
+
+.team-stream-post-attachment-upload .btn {
+  min-inline-size: 44px;
+  padding-inline: var(--space-xs);
+}
+
+.team-stream-post-attachment-upload-status {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.team-stream-post-attachment-upload[data-state="failed"] .team-stream-post-attachment-upload-status {
+  color: var(--color-danger);
+}
+
 .team-stream-tutorial-picker {
   margin-block: var(--space-sm);
   min-width: 0;

@@ -176,6 +176,88 @@ function message(overrides = {}) {
   };
 }
 
+function seedPostFile(sqlite, name, type = "application/pdf") {
+  const file = { id: crypto.randomUUID(), name, type, size: 2048 };
+  sqlite.prepare(`INSERT INTO team_stream_attachments
+    (team_id, id, author_key, name, content_type, byte_size, checksum, created_at, ready_at)
+    VALUES ('team-a', ?, 'account:coach-a', ?, ?, ?, ?, unixepoch(), unixepoch())`)
+    .run(file.id, file.name, file.type, file.size, "d".repeat(64));
+  return file;
+}
+
+test("Board files work on attachment-only posts, on duplicate drafts and across legacy edits", async (t) => {
+  const { call, sqlite } = await fixture(t);
+  const photo = seedPostFile(sqlite, "walkthrough.png", "image/png");
+  const pdf = seedPostFile(sqlite, "install.pdf");
+  const draft = message({ body: undefined, attachments: [{ id: photo.id, name: "untrusted" }, { id: pdf.id }], notifyTeam: true });
+  const published = await call("coach-a", "", draft);
+  assert.equal(published.status, 201, JSON.stringify(published.body));
+  assert.equal(published.body.post.body, "");
+  assert.deepEqual(published.body.post.attachments, [photo, pdf]);
+  assert.equal((await call("coach-a", "", draft)).status, 201, "identical publishes replay");
+  assert.equal((await call("coach-a", "", { ...draft, attachments: [{ id: pdf.id }] })).body.code, "stream_id_conflict");
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM team_stream_notification_events").get().n, 1);
+  const visible = await call("player-a", `?post=${draft.id}`);
+  assert.deepEqual(visible.body.post.attachments, [photo, pdf]);
+  assert.equal((await call("admin-b", `?post=${draft.id}`)).status, 404);
+
+  const duplicated = await call("admin-a", `?post=${draft.id}&duplicate=1`);
+  assert.equal(duplicated.status, 200, JSON.stringify(duplicated.body));
+  assert.deepEqual(duplicated.body.draft.attachments, [photo, pdf].map((file) => ({ ...file, sourcePostId: draft.id })));
+  const copy = message({ expectedActor: "admin-a", attachments: duplicated.body.draft.attachments });
+  assert.equal((await call("admin-a", "", { ...copy, attachments: [{ id: photo.id }] })).body.code, "attachment_unavailable");
+  assert.equal((await call("admin-a", "", { ...copy, attachments: [{ id: photo.id, sourcePostId: copy.id }] })).body.code, "attachment_unavailable");
+  assert.deepEqual((await call("admin-a", "", copy)).body.post.attachments, [photo, pdf]);
+
+  const legacyEdit = message({ action: "edit", id: copy.id, expectedActor: "admin-a", expectedRevision: 0, editId: crypto.randomUUID() });
+  const legacyResult = await call("admin-a", "", legacyEdit);
+  assert.deepEqual(legacyResult.body.post.attachments, [photo, pdf]);
+  assert.equal((await call("admin-a", "", { ...legacyEdit, attachments: [] })).body.code, "stream_id_conflict");
+  const removePhoto = { ...legacyEdit, expectedRevision: 1, editId: crypto.randomUUID(), attachments: [{ id: pdf.id }] };
+  const edited = await call("admin-a", "", removePhoto);
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  assert.deepEqual(edited.body.post.attachments, [pdf], "an editor can keep files copied from a different author");
+  const removed = await call("admin-a", "", { ...removePhoto, expectedRevision: 2, editId: crypto.randomUUID(), attachments: [] });
+  assert.equal(removed.status, 200, JSON.stringify(removed.body));
+  assert.equal(removed.body.post.attachments, undefined);
+  const wouldEmpty = { ...legacyEdit, id: draft.id, expectedActor: "coach-a", body: "", attachments: [] };
+  assert.equal((await call("coach-a", "", wouldEmpty)).status, 422);
+  assert.equal((await call("coach-a", "", message({ attachments: [null] }))).body.code, "stream_invalid_attachment");
+  assert.equal((await call("coach-a", "", message({ attachments: [photo, photo] }))).body.code, "stream_invalid_attachment");
+  const calendarOnly = message({ event: futurePractice(), postToBulletin: false, attachments: [photo] });
+  assert.equal((await call("coach-a", "", calendarOnly)).body.code, "stream_invalid_event");
+});
+
+test("Board file copies require an active source association through both publication paths", async (t) => {
+  const { call, env, sqlite, beforeInsert } = await fixture(t);
+  const pdf = seedPostFile(sqlite, "install.pdf");
+  const source = message({ attachments: [pdf] });
+  assert.equal((await call("coach-a", "", source)).status, 201);
+  const sourceRef = { id: pdf.id, sourcePostId: source.id };
+  const scheduled = (fields) => message({ action: "schedule", timeZone: "UTC", publishAt: Math.floor(Date.now() / 1000) + 3600,
+    body: "", ...fields });
+  const freshUpload = scheduled({ attachments: [{ id: pdf.id }] });
+  const fromSource = scheduled({ expectedActor: "admin-a", attachments: [sourceRef] });
+  const queue = await call("coach-a", "", freshUpload);
+  assert.equal(queue.status, 201, JSON.stringify(queue.body));
+  assert.deepEqual((await call("coach-a", "", freshUpload)).body, queue.body);
+  assert.equal((await call("admin-a", "", fromSource)).status, 201);
+  assert.equal((await call("player-a", `?post=${freshUpload.id}`)).status, 404);
+  beforeInsert(async () => {
+    const edit = { ...source, action: "edit", editId: crypto.randomUUID(), expectedRevision: 0, attachments: [] };
+    assert.equal((await call("coach-a", "", edit)).status, 200);
+  });
+  const duringChange = await call("admin-a", "", message({ expectedActor: "admin-a", attachments: [sourceRef] }));
+  assert.equal(duringChange.body.code, "attachment_unavailable");
+  sqlite.exec("UPDATE team_stream_scheduled_posts SET publish_at = unixepoch() - 1");
+  const result = await publishDueTeamStreamPosts(env);
+  assert.deepEqual(result, { due: 2, published: [{ teamId: "team-a", postId: freshUpload.id }], blocked: 1, deferred: 0 });
+  assert.deepEqual((await call("player-a", `?post=${freshUpload.id}`)).body.post.attachments, [pdf]);
+  const { items } = (await call("admin-a", "?scheduled=1")).body;
+  assert.equal(items[0].id, fromSource.id);
+  assert.match(items[0].error, /photo or PDF is no longer available/);
+});
+
 function seedTutorial(sqlite, { uid, playId, label, status = "ready", team = "team-a" }) {
   sqlite.prepare(`INSERT INTO team_tutorial_videos (team_id, media_id, stream_uid, label, status, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, '2026-12-07', '2026-12-07')`).run(team, playId, uid, label, status);

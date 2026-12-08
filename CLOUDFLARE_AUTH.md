@@ -428,6 +428,13 @@ Apply `0070_team_stream_reminders.sql`, then deploy the notification Worker
 before deploying Pages. The existing minute trigger checks due reminders. The
 outbox checks the current event, review, and player progress before delivering.
 
+### Bulletin Board photos and PDFs
+
+Apply `0073_team_stream_attachments.sql`, then deploy the notification Worker
+before deploying Pages. The Worker and Pages both verify files on scheduled
+posts. The existing private `CLIPS` bucket stores the bytes. The Pages file
+route checks the current post audience before each photo or PDF read.
+
 ## Daily media workflow after the containment release
 
 ### Diagrams

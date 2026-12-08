@@ -3,8 +3,9 @@ import { formatTeamStreamAudience, teamStreamAudienceChanged } from "./team-stre
 import { assertTeamStreamTutorialFence, TEAM_STREAM_TUTORIAL_FENCE, teamStreamTutorialFenceBinds } from "./team-stream-tutorials.js";
 import { sha256Hex } from "./workspace-revisions.js";
 import {
-  TEAM_STREAM_POST_ID, TEAM_STREAM_PUBLISHER_FENCE, TEAM_STREAM_TAG_FENCE, TeamStreamError, assertTeamStreamScope,
-  assertTeamStreamTagFence, canPublishTeamStream, publishTeamStreamPost, readTeamStreamScope, teamStreamPublisherFenceBinds,
+  TEAM_STREAM_ATTACHMENT_SOURCE_FENCE, TEAM_STREAM_POST_ID, TEAM_STREAM_PUBLISHER_FENCE, TEAM_STREAM_TAG_FENCE, TeamStreamError, assertTeamStreamScope,
+  assertTeamStreamAttachmentSourceFence, assertTeamStreamTagFence, canPublishTeamStream, publishTeamStreamPost, readTeamStreamScope,
+  teamStreamAttachmentSourceFenceBinds, teamStreamPublisherFenceBinds,
   teamStreamTagFenceBinds, validateTeamStreamPostForPublication,
 } from "./team-stream.js";
 
@@ -14,6 +15,7 @@ const SCHEDULE_ZONE = /^[A-Za-z][A-Za-z0-9_.+-]*(?:\/[A-Za-z0-9_.+-]+)*$/;
 const BLOCK_REASONS = {
   stream_publish_denied: "The author’s publishing access changed.",
   stream_season_changed: "The season is no longer active.",
+  attachment_unavailable: "An attached photo or PDF is no longer available. Replace it before scheduling a new post.",
   stream_invalid_reference: "An attached play or practice changed. Review the attachments before scheduling a new post.",
   stream_schedule_release_unavailable: "The player release is unavailable. Publish the team’s playbook before rescheduling.",
   stream_tags_changed: "The tagged roster changed. Review the recipients before scheduling a new post.",
@@ -117,7 +119,7 @@ export async function scheduleTeamStreamPost(env, session, scope, input, options
   if (saved) return replay(saved);
 
   validateFuturePublishTime(publishAt, input.poll?.closesAt);
-  const { selection, tutorials, audience } = await validateTeamStreamPostForPublication(env, teamId, scope, input);
+  const { selection, tutorials, audience } = await validateTeamStreamPostForPublication(env, session, scope, input);
   // Store the reviewed group labels for the private queue. The clock job
   // still resolves the members again and checks the original roster revision.
   const payload = JSON.stringify(audience.snapshot?.kind === "groups"
@@ -131,13 +133,15 @@ export async function scheduleTeamStreamPost(env, session, scope, input, options
       AND ? IS (SELECT season_id FROM team_seasons WHERE team_id = ? AND archived_at IS NULL)
       AND (? = 0 OR ? IS (SELECT player_release_revision FROM team_player_release_current WHERE team_id = ?))
       AND ${TEAM_STREAM_PUBLISHER_FENCE} AND ${TEAM_STREAM_TAG_FENCE} AND ${TEAM_STREAM_TAG_FENCE} AND ${TEAM_STREAM_TUTORIAL_FENCE}
+      AND ${TEAM_STREAM_ATTACHMENT_SOURCE_FENCE}
       AND NOT EXISTS (SELECT 1 FROM team_stream_posts WHERE team_id = ? AND id = ?)
     ON CONFLICT(team_id, id) DO NOTHING
     RETURNING *, ${SCHEDULE_CARD_FIELDS}`)
     .bind(teamId, scope.seasonId, input.id, d1UserId, authorName, payload, preview, Number(input.notifyTeam), timeZone, publishAt, digest, publishAt,
       scope.seasonId, teamId, Number(input.hasReferences), scope.releaseRevision, teamId,
       ...teamStreamPublisherFenceBinds(session), ...teamStreamTagFenceBinds(teamId, selection),
-      ...teamStreamTagFenceBinds(teamId, audience), ...teamStreamTutorialFenceBinds(teamId, tutorials), teamId, input.id).first();
+      ...teamStreamTagFenceBinds(teamId, audience), ...teamStreamTutorialFenceBinds(teamId, tutorials),
+      ...teamStreamAttachmentSourceFenceBinds(teamId, scope.seasonId, input.attachments), teamId, input.id).first();
   if (created) return scheduleCard(created);
 
   const concurrent = await readScheduledPost(db, teamId, input.id);
@@ -147,6 +151,7 @@ export async function scheduleTeamStreamPost(env, session, scope, input, options
   await assertTeamStreamTagFence(db, teamId, selection);
   await assertTeamStreamTagFence(db, teamId, audience, teamStreamAudienceChanged);
   await assertTeamStreamTutorialFence(db, teamId, tutorials);
+  await assertTeamStreamAttachmentSourceFence(db, teamId, scope.seasonId, input.attachments);
   if (await db.prepare("SELECT 1 FROM team_stream_posts WHERE team_id = ? AND id = ?").bind(teamId, input.id).first()) throw scheduleChanged();
   throw new TeamStreamError("Your team publishing access changed.", 403, "stream_publish_denied");
 }

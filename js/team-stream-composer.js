@@ -58,11 +58,11 @@ function _streamComposerCalendarKey(owner, seasonId) {
 function _streamComposerCalendarDraftState(record) {
   if (record.pending) return "pending";
   if (record.calendarDraft) return "draft";
-  const { body, plays, mentions, tags, tutorials, postToBulletin, notifyTeam, requiresAcknowledgment, playReview, poll, event } = record.draft;
+  const { body, plays, mentions, tags, tutorials, attachments, postToBulletin, notifyTeam, requiresAcknowledgment, playReview, poll, event } = record.draft;
   // Older drafts can contain an untouched event and the audience carried from the previous entry.
   const hasDetails = event && (event.kind !== "practice" || event.title || event.dateOnly || event.startTime ||
     event.endDate || event.endTime || event.location || event.practiceId);
-  return body || plays.length || mentions.length || tags?.length || tutorials?.length || postToBulletin || notifyTeam ||
+  return body || plays.length || mentions.length || tags?.length || tutorials?.length || attachments?.length || postToBulletin || notifyTeam ||
     requiresAcknowledgment || playReview || poll || hasDetails ? "draft" : "";
 }
 
@@ -134,6 +134,7 @@ function _streamComposerElements() {
     emoji: document.getElementById("teamStreamComposerEmoji"),
     mentions: document.getElementById("teamStreamComposerMentions"),
     tutorials: document.getElementById("teamStreamComposerTutorials"),
+    attachments: document.getElementById("teamStreamComposerAttachments"),
     event: document.getElementById("teamStreamComposerEvent"),
     schedule: document.getElementById("teamStreamComposerSchedule"),
     scheduleToggle: document.getElementById("teamStreamComposerScheduleToggle"),
@@ -316,6 +317,9 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   view.listeners?.abort();
   view.tutorialPicker.dispose();
   view.els.tutorials.hidden = true;
+  _streamComposerResetAttachments(view);
+  view.els.attachments.hidden = true;
+  view.els.attachments.replaceChildren();
   const { overlay, text, search, share, mentions, selected, catalog, status, receipt } = view.els;
   closeLayer(overlay.id, { returnFocus });
   overlay.classList.remove("visible");
@@ -327,7 +331,7 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   overlay.removeAttribute("data-editing-event-notes");
   overlay.removeAttribute("data-calendar-entry");
   overlay.removeAttribute("data-calendar-only");
-  if (view.calendarEntry) view.els.tutorials.after(view.els.event);
+  if (view.calendarEntry) view.els.attachments.after(view.els.event);
   view.els.eventCancel.hidden = true;
   view.els.eventAlert.hidden = true;
   view.els.discardDraft.hidden = true;
@@ -365,6 +369,7 @@ function _streamComposerWire(view) {
   view.listeners = new AbortController();
   const options = { signal: view.listeners.signal };
   _teamPostFormatWire(view, options);
+  _streamComposerWireAttachments(view, options);
   if (view.eventForm) _streamComposerWireEvent(view, options);
   if (view.reviewForm) _streamComposerWirePlayReview(view, options);
   if (view.pollForm) _streamComposerWirePoll(view, options);
@@ -1048,6 +1053,7 @@ function _streamComposerAcceptRelease(view, data, sequence) {
       : _streamComposerKey(view.owner, data.seasonId, view.edit?.postId, view.edit?.eventOnly);
   const firstCatalog = view.key !== key;
   const switchedSeason = view.key && firstCatalog;
+  if (switchedSeason) _streamComposerResetAttachments(view);
   if (firstCatalog) {
     view.tutorialPicker.close();
     view.requests.audience?.abort();
@@ -1099,7 +1105,8 @@ function _streamComposerResumePending(view) {
 function _streamComposerEditContent(draft) {
   const bindings = (items) => items.map(({ kind, id, start, end }) => [kind, id, start, end]);
   return JSON.stringify([draft.body, draft.plays.map(({ id }) => id), bindings(draft.mentions), bindings(draft.tags || []),
-    _teamStreamTutorialRefs(draft.tutorials), draft.requiresAcknowledgment === true, _streamComposerReadPlayReview(draft).payload, draft.bodyFormat || []]);
+    _teamStreamTutorialRefs(draft.tutorials), _teamStreamPostAttachmentRefs(draft.attachments),
+    draft.requiresAcknowledgment === true, _streamComposerReadPlayReview(draft).payload, draft.bodyFormat || []]);
 }
 
 function _streamComposerEventEditNotes(edit, draft) {
@@ -1144,6 +1151,7 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
     const saved = _streamComposerRead(key);
     edit.hasEvent = Boolean(post.event);
     edit.hasTutorials = Boolean(post.tutorials?.length);
+    edit.hasAttachments = Boolean(post.attachments?.length);
     edit.hasPlayReview = Boolean(post.playReview);
     edit.hasPoll = Boolean(post.poll);
     edit.hasBodyFormat = Boolean(post.bodyFormat?.length);
@@ -1155,7 +1163,7 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
       ...post.event, dateOnly: !post.event.startTime,
       keepDeadlineRange: post.event.kind === "deadline" && Boolean(post.event.endDate || post.event.endTime),
     } } : {
-      body: post.body, plays: post.plays || [], tutorials: post.tutorials || [], notifyTeam: false,
+      body: post.body, plays: post.plays || [], tutorials: post.tutorials || [], attachments: post.attachments || [], notifyTeam: false,
       bodyFormat: post.bodyFormat || [],
       requiresAcknowledgment: post.requiresAcknowledgment === true,
       playReview: post.playReview ? { dueDate: post.playReview.dueDate, source: post.playReview.practiceId ? "practice" : "plays",
@@ -1170,7 +1178,13 @@ async function _streamComposerLoadEdit(view, { replaceDraft = false } = {}) {
     if (saved.pending || (!replaceDraft && !edit.canceled && Number.isSafeInteger(saved.baseRevision))) view.record = saved;
     else {
       view.record = latest;
-      if (replaceDraft) _streamComposerClearEdit(key);
+      if (replaceDraft) {
+        _streamComposerResetAttachments(view);
+        _streamComposerClearEdit(key);
+      }
+    }
+    if (!edit.eventOnly && !view.record.pending && view.record.draft.attachments === undefined) {
+      view.record = { ...view.record, draft: { ...view.record.draft, attachments: draft.attachments } };
     }
     if (!edit.eventOnly && !view.record.pending && view.record.draft.requiresAcknowledgment === undefined) {
       view.record = { ...view.record, draft: { ...view.record.draft, requiresAcknowledgment: draft.requiresAcknowledgment } };
@@ -1367,7 +1381,7 @@ function _streamComposerTemplateDraft(view, templateKey) {
 }
 
 function _streamComposerHasPostDraft({ draft }) {
-  return Boolean(draft.body || draft.plays.length || draft.mentions.length || draft.tags?.length || draft.tutorials?.length ||
+  return Boolean(draft.body || draft.plays.length || draft.mentions.length || draft.tags?.length || draft.tutorials?.length || draft.attachments?.length ||
     draft.event || draft.playReview || draft.poll || draft.schedule || draft.audience || draft.notifyTeam || draft.requiresAcknowledgment);
 }
 
@@ -1413,6 +1427,7 @@ async function _streamComposerPrepareStarter(view) {
       return;
     }
 
+    _streamComposerResetAttachments(view);
     const blank = _streamComposerBlank();
     const saved = _streamComposerWrite(key, {
       ...blank, starterId: starter.id, draft: { ...blank.draft, ...draft, notifyTeam: false },
@@ -1569,7 +1584,7 @@ function _streamComposerRenderControls(view) {
   const schedule = _streamComposerReadSchedule(draft.schedule, poll.payload);
   const audience = _streamComposerAudienceDisplay(view);
   const hasContent = draft.body.trim() || draft.plays.length || draft.tutorials?.length || edit?.hasEvent || edit?.hasPoll ||
-    validEvent || review.payload || poll.payload;
+    (!calendarOnly && draft.attachments?.length) || validEvent || review.payload || poll.payload;
   const editedContent = edit?.eventOnly ? _streamComposerEventEditContent(edit, draft, validEvent) : edit ? _streamComposerEditContent(draft) : "";
   const textLabel = draft.event || edit?.hasEvent ? "Event instructions (optional)" : "Message";
   if (text.labels[0].textContent !== textLabel) text.labels[0].textContent = textLabel;
@@ -1592,7 +1607,7 @@ function _streamComposerRenderControls(view) {
   requireAcknowledgment.checked = draft.requiresAcknowledgment === true;
   publish.hidden = Boolean(edit?.eventOnly && edit.canceled && !pending);
   publish.disabled = !view.key || Boolean(view.share || view.starter) || view.waiting || Boolean(blockedEdit) || view.confirming || view.copySeasonChanged || (!pending &&
-    (!hasContent || Boolean((draft.event || view.calendarEntry) && !validEvent) || (!calendarOnly && _streamComposerTagsNeedReview(draft)) ||
+    (!hasContent || (!calendarOnly && view.attachmentPicker.uploads.size > 0) || Boolean((draft.event || view.calendarEntry) && !validEvent) || (!calendarOnly && _streamComposerTagsNeedReview(draft)) ||
       Boolean(review.error) || Boolean(poll.error) || Boolean(scheduling && (!schedule.payload || view.canSchedule === false)) ||
       !_streamComposerReadAudience(view) || Boolean(edit && edit.baseline === editedContent)));
   addAnother.hidden = !view.calendarEntry || Boolean(view.eventCopy || pending || !view.key);
@@ -1621,6 +1636,7 @@ function _streamComposerRenderControls(view) {
   if (status.textContent !== message) status.textContent = message;
   if (editLoading || (!view.key && (view.catalogLoading || view.share?.loading))) overlay.setAttribute("aria-busy", "true");
   else overlay.removeAttribute("aria-busy");
+  _streamComposerRenderAttachments(view);
   _streamComposerRenderEvent(view);
   _streamComposerRenderPlayReview(view);
   _streamComposerRenderPoll(view, poll);
@@ -2082,7 +2098,7 @@ function _streamComposerPendingInFeed(owner, intent, status) {
   return teamStreamUpsertPost({
     id: intent.id, seasonId: intent.payload.seasonId, authorName: owner.authorName,
     body: intent.payload.body, bodyFormat: intent.payload.bodyFormat, plays: intent.plays, mentions: intent.mentions, tags: intent.payload.tags,
-    event: intent.payload.event, tutorials: intent.tutorials,
+    event: intent.payload.event, tutorials: intent.tutorials, attachments: intent.attachments,
     audience: intent.audience,
     createdAt: intent.createdAt, pending: true, status,
   }) !== false;
@@ -2147,13 +2163,15 @@ function _streamComposerPublish({ addAnother = false } = {}) {
   }
   const { draft } = view.record;
   const calendarOnly = _streamComposerCalendarOnly(view);
+  const attachments = calendarOnly ? [] : draft.attachments || [];
   const { payload: event } = _streamComposerReadEvent(draft.event);
   const { payload: playReview, error: reviewError } = calendarOnly ? {} : _streamComposerReadPlayReview(draft);
   const { payload: poll, error: pollError } = calendarOnly ? {} : _streamComposerReadPoll(draft.poll);
   const scheduling = Boolean(view.scheduleForm && draft.schedule);
   const { payload: schedule } = _streamComposerReadSchedule(draft.schedule, poll);
   const audience = _streamComposerReadAudience(view);
-  if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !event && !playReview && !poll) || ((draft.event || view.calendarEntry) && !event) ||
+  if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !attachments.length && !event && !playReview && !poll) ||
+      ((draft.event || view.calendarEntry) && !event) || (!calendarOnly && view.attachmentPicker.uploads.size) ||
       draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
       reviewError || pollError || !audience || (scheduling && (!schedule || view.canSchedule === false)) || (!calendarOnly && _streamComposerTagsNeedReview(draft))) {
     if (pollError || scheduling || !audience) _streamComposerRenderControls(view);
@@ -2175,9 +2193,10 @@ function _streamComposerPublish({ addAnother = false } = {}) {
     ...(playReview ? { playReview } : {}),
     ...(poll ? { poll } : {}),
     ...(tutorials?.length ? { tutorials: _teamStreamTutorialRefs(tutorials) } : {}),
+    ...(attachments.length ? { attachments: _teamStreamPostAttachmentRefs(attachments) } : {}),
     ...(scheduling ? { action: "schedule", ...schedule } : {}),
   };
-  const intent = { id, payload, plays, mentions, tutorials, ...(addAnother ? { addAnother: true } : {}),
+  const intent = { id, payload, plays, mentions, tutorials, attachments, ...(addAnother ? { addAnother: true } : {}),
     audience: _streamComposerAudienceDisplay(view), createdAt: Math.floor(Date.now() / 1000) };
   const next = { ...view.record, draft, pending: intent };
   if (!_streamComposerWrite(view.key, next)) {
@@ -2187,6 +2206,7 @@ function _streamComposerPublish({ addAnother = false } = {}) {
     return false;
   }
   view.record = next;
+  if (calendarOnly) _streamComposerResetAttachments(view);
   return _streamComposerSend(view, intent);
 }
 
@@ -2205,13 +2225,12 @@ async function _streamComposerRequest(url, options) {
 async function _streamComposerDiscardCalendarDraft(view) {
   if (!view.calendarEntry || view.eventCopy || !_streamComposerCanEdit(view) || _streamComposerCalendarDraftState(view.record) !== "draft") return false;
   const { key, record } = view;
-  view.confirming = true;
-  const confirmation = showConfirm("Discard the unsaved changes in this event draft?", {
+  view.confirming = showConfirm("Discard the unsaved changes in this event draft?", {
     title: "Discard event draft?", iconName: "trash", confirmText: "Discard draft", cancelText: "Keep draft", danger: true,
   });
   _streamComposerRenderControls(view);
-  const confirmed = await confirmation;
-  view.confirming = false;
+  const confirmed = await view.confirming;
+  view.confirming = null;
   if (!_streamComposerIsOpen(view)) return false;
   if (confirmed && _streamComposerCanEdit(view) && view.key === key && view.record === record) {
     if (JSON.stringify(_streamComposerRead(key)) === JSON.stringify(record)) {
@@ -2227,17 +2246,16 @@ async function _streamComposerDiscardCalendarDraft(view) {
 
 async function _streamComposerConfirmEventCancel(view) {
   if (!view.edit?.eventOnly || !_streamComposerCanEdit(view)) return false;
-  view.confirming = true;
   const audience = view.edit.audience;
   const message = view.edit.postToBulletin === false || audience?.kind === "staff" ? "Cancellation is permanent."
     : audience?.kind === "groups" ? "Cancellation is permanent. Active players in this audience will be notified."
       : "Cancellation is permanent. Active players will be notified.";
-  const confirmation = showConfirm(message, {
+  view.confirming = showConfirm(message, {
     title: "Cancel event?", iconName: "calendar", confirmText: "Cancel event", cancelText: "Keep event", danger: true,
   });
   _streamComposerRenderControls(view);
-  const confirmed = await confirmation;
-  view.confirming = false;
+  const confirmed = await view.confirming;
+  view.confirming = null;
   if (!_streamComposerIsOpen(view)) return false;
   if (confirmed) return _streamComposerSaveEdit(view, "event-cancel");
   _streamComposerRenderControls(view);
@@ -2273,7 +2291,8 @@ function _streamComposerSaveEdit(view, requestedAction = "") {
     }
   } else {
     const { payload: playReview, error: reviewError } = _streamComposerReadPlayReview(draft);
-    if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !view.edit.hasEvent && !view.edit.hasPoll && !playReview) ||
+    if ((!draft.body.trim() && !draft.plays.length && !draft.tutorials?.length && !draft.attachments?.length && !view.edit.hasEvent && !view.edit.hasPoll && !playReview) ||
+        view.attachmentPicker.uploads.size ||
         draft.body.length > TEAM_STREAM_BODY_LIMIT || view.composing ||
         reviewError || view.edit.baseline === _streamComposerEditContent(draft) || _streamComposerTagsNeedReview(draft) ||
         _streamComposerAudienceConflict(view)) return false;
@@ -2287,6 +2306,7 @@ function _streamComposerSaveEdit(view, requestedAction = "") {
       ...(draft.bodyFormat?.length || view.edit.hasBodyFormat ? { bodyFormat: draft.body.trim() ? draft.bodyFormat || [] : [] } : {}),
       ...(playReview || view.edit.hasPlayReview ? { playReview } : {}),
       ...(draft.tutorials?.length || view.edit.hasTutorials ? { tutorials: _teamStreamTutorialRefs(draft.tutorials) } : {}),
+      ...(draft.attachments?.length || view.edit.hasAttachments ? { attachments: _teamStreamPostAttachmentRefs(draft.attachments) } : {}),
     };
   }
   const intent = { id: scope.editId, payload };
@@ -2386,7 +2406,9 @@ async function _streamComposerLookup(intent) {
       const groups = (data.post.audience?.groups || []).map(({ id }) => id).sort();
       const matchesVisibility = (data.post.postToBulletin !== false) === (intent.payload.postToBulletin !== false);
       const matchesEvent = !intent.payload.event || Object.entries(intent.payload.event).every(([key, value]) => data.post.event?.[key] === value);
-      if (matchesVisibility && matchesEvent && audience === (intent.payload.audience?.kind || "team") &&
+      const attachmentIds = (items = []) => items.map(({ id }) => id);
+      const matchesAttachments = JSON.stringify(attachmentIds(data.post.attachments)) === JSON.stringify(attachmentIds(intent.payload.attachments));
+      if (matchesVisibility && matchesEvent && matchesAttachments && audience === (intent.payload.audience?.kind || "team") &&
           JSON.stringify(groups) === JSON.stringify(intent.payload.audience?.groupIds || []) && data.post.body === intent.payload.body &&
           JSON.stringify(data.post.bodyFormat || []) === JSON.stringify(intent.payload.bodyFormat || [])) return { post: data.post };
       return { conflict: true };
@@ -2564,7 +2586,8 @@ async function _streamComposerSend(view, intent, { retry = false } = {}) {
         return true;
       }
       const reviewTags = ["stream_tags_changed", "stream_invalid_tag"].includes(data?.code);
-      if ((existing.missing && (response.status === 422 || data?.code === "stream_release_changed" || reviewTags || reviewAudience || invalidEvent || tutorialDenied)) ||
+      const attachmentUnavailable = data?.code === "attachment_unavailable";
+      if ((existing.missing && (response.status === 422 || data?.code === "stream_release_changed" || reviewTags || reviewAudience || invalidEvent || tutorialDenied || attachmentUnavailable)) ||
           (existing.conflict && data?.code === "stream_id_conflict")) {
         if (reviewTags) _teamStreamInvalidateTagDirectory(_teamStreamState());
         _streamComposerSettle(view, intent, { rejected: true, reviewTags, reviewAudience,
