@@ -43,83 +43,8 @@ function toggleGamePlanPlayFlag(arg) {
   });
 }
 
-async function sendGamePlanToWristbandCard() {
-  if (typeof getGamePlanFlaggedPlays !== "function") return;
-  const flagged = getGamePlanFlaggedPlays("wb");
-  if (!flagged.length) {
-    showToast("Tap 📋 on plays in the game plan to mark them for the wristband first.", {
-      duration: 3500, type: "warning",
-    });
-    return;
-  }
-  if (typeof wristbandCards === "undefined" || !Array.isArray(wristbandCards)) {
-    showToast("Wristband module not ready yet.", { type: "error" });
-    return;
-  }
-  if (wristbandCards.length >= MAX_CARDS) {
-    showToast(`Maximum ${MAX_CARDS} wristband cards reached. Remove one first.`, {
-      duration: 3500, type: "error",
-    });
-    return;
-  }
-  const cellsPerCard = getActiveWristbandCellCount();
-  if (flagged.length > cellsPerCard) {
-    const ok = await showConfirm(
-      `You marked ${flagged.length} plays but a wristband card holds ${cellsPerCard}. ` +
-      `Continue and use the first ${cellsPerCard}?`,
-      { title: "Trim to fit", icon: "📋", confirmText: "Continue", cancelText: "Cancel" },
-    );
-    if (!ok) return;
-  }
-  const gw = (typeof getGameWeek === "function") ? getGameWeek() : null;
-  const opp = gw && gw.opponentName ? gw.opponentName : "";
-  const cardName = opp ? `vs ${opp} (Game Plan)` : "Game Plan";
-  const data = createEmptyWristbandCardData();
-  const cellOrder = getWristbandCellIndexesInNumberOrder(cellsPerCard);
-  flagged.slice(0, cellsPerCard).forEach((p, i) => {
-    const copy = { ...p };
-    delete copy._gpFlags;
-    // A custom personnel label is planning context only. A wristband is a
-    // separate artifact and must continue to use the approved play record.
-    delete copy.gamePlanPersonnelOverride;
-    data[cellOrder[i]] = copy;
-  });
-  if (typeof mutateWristbandState === "function") {
-    mutateWristbandState(() => {
-      wristbandCards.push({ name: cardName, data, cardColor: "#cce5ff" });
-      currentCardIndex = wristbandCards.length - 1;
-    });
-  } else {
-    wristbandCards.push({ name: cardName, data, cardColor: "#cce5ff" });
-    currentCardIndex = wristbandCards.length - 1;
-    if (typeof refreshWristbandCardView === "function") {
-      refreshWristbandCardView({ updateCardColorPicker: true });
-    }
-  }
-  showToast(`Created wristband card "${cardName}" with ${Math.min(flagged.length, cellsPerCard)} plays.`, {
-    duration: 3500, type: "success",
-  });
-  if (typeof confirmWristbandHandoffPersistence === "function") {
-    await confirmWristbandHandoffPersistence(
-      `Created wristband card "${cardName}" from ${Math.min(flagged.length, cellsPerCard)} Game Plan play${Math.min(flagged.length, cellsPerCard) === 1 ? "" : "s"}.`,
-    );
-  }
-  if (typeof showTab === "function") showTab("wristband");
-  // Offer to apply current wristband sort criteria so the new card reads top-down nicely.
-  if (
-    typeof wbSortCriteria !== "undefined" &&
-    Array.isArray(wbSortCriteria) &&
-    wbSortCriteria.length > 0 &&
-    typeof applyWristbandSort === "function"
-  ) {
-    setTimeout(async () => {
-      const sortNow = await showConfirm(
-        "Apply your current wristband sort to the new card?",
-        { title: "Sort Wristband", icon: "🔤", confirmText: "Sort", cancelText: "Skip" },
-      );
-      if (sortNow) applyWristbandSort();
-    }, 250);
-  }
+function sendGamePlanToWristbandCard() {
+  return pushGamePlanToWristband({ source: "marked", destination: "new" });
 }
 
 async function clearGamePlanBox(boxId) {

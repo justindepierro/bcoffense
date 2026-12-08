@@ -65,12 +65,20 @@ function _gpPushPlayIntoCategory(play, categoryId, fallbackWristbandNumber = nul
       ? getWristbandNumberForPlay(externalPlay)
       : null
   ) ?? fallbackWristbandNumber;
+  _gpAppendCallSheetPlay(externalPlay, categoryId, wb);
+  return true;
+}
+
+function _gpAppendCallSheetPlay(play, categoryId, wristbandNumber) {
+  const externalPlay = _gpExternalPlayCopy(play);
+  if (!callSheet[categoryId]) callSheet[categoryId] = { left: [], right: [] };
+  const bucket = callSheet[categoryId];
   const entry = typeof copyPlayForCallSheet === "function"
-    ? copyPlayForCallSheet(externalPlay, { wristbandNumber: wb })
+    ? copyPlayForCallSheet(externalPlay, { wristbandNumber })
     : {
       ...externalPlay,
       playType: externalPlay.type,
-      wristbandNumber: wb,
+      wristbandNumber,
       highlighted: false,
       highlightColor: null,
       borderColor: null,
@@ -83,7 +91,7 @@ function _gpPushPlayIntoCategory(play, categoryId, fallbackWristbandNumber = nul
       cellFontSize: null,
       cellNote: null,
     };
-  const hash = (externalPlay.preferredHash || "").toLowerCase().trim();
+  const hash = String(externalPlay.preferredHash || "").toLowerCase().trim();
   if (hash === "left" || hash === "l") {
     bucket.left.push(entry);
   } else if (hash === "right" || hash === "r") {
@@ -93,132 +101,234 @@ function _gpPushPlayIntoCategory(play, categoryId, fallbackWristbandNumber = nul
   } else {
     bucket.right.push(entry);
   }
-  return true;
 }
 
-async function pushGamePlanToCallSheet() {
-  if (typeof callSheet !== "object" || !callSheet) {
-    showToast("Call sheet isn't ready yet.", { type: "error" });
-    return;
-  }
-  const board = _gpEnsureBoard();
-  // Collect drafted plays from every box (default + custom), excluding Holding.
-  const sourceBoxes = [
-    ...GP_DEFAULT_BOXES,
-    ...((board.customBoxes || []).filter((b) => b && b.id !== GP_HOLDING_ID)),
-  ];
-  /** @type {Array<{play:object, sourceBoxId:string}>} */
-  const allEntries = [];
-  sourceBoxes.forEach((b) => {
-    const list = board.assignments[b.id] || [];
-    list.forEach((p) => allEntries.push({ play: p, sourceBoxId: b.id }));
-  });
-  if (allEntries.length === 0) {
-    showToast("No drafted plays to push.", { type: "warning" });
-    return;
-  }
+function getCallSheetTransferCategories() {
+  const hidden = getHiddenCallSheetCategoryIds();
+  return CALLSHEET_CATEGORIES.filter((category) => !hidden.has(category.id));
+}
 
-  const sheetTransfer = _csPrepareTransfer();
-  if (!sheetTransfer) return;
-  const boardState = JSON.stringify([_gpActiveOpponentKey(), board]);
-  // Fan-out: per play, compute target category set
-  const playerTargets =
-    typeof buildPlayerCategoryAutoFillTargets === "function"
-      ? buildPlayerCategoryAutoFillTargets(allEntries, { getPlay: (entry) => entry.play })
-      : [];
-  const fanOut = allEntries.map(({ play, sourceBoxId }, index) => {
-    const targets = _gpComputeCallSheetTargets(play, sourceBoxId);
-    (playerTargets[index] || new Set()).forEach((catId) => targets.add(catId));
-    return { play, sourceBoxId, targets };
-  });
-
-  // Tally targets per category
-  const byCat = {};
-  fanOut.forEach(({ targets }) => {
-    targets.forEach((id) => {
-      byCat[id] = (byCat[id] || 0) + 1;
-    });
-  });
-  const filledCatIds = Object.keys(byCat);
-  const filledCount = filledCatIds.length;
-  if (filledCount === 0) {
-    showToast(
-      "Drafted plays don't match any call sheet category. Set Preferred Down/Distance/Situation/Position or Type on those plays.",
-      { type: "warning", duration: 4500 },
-    );
-    return;
-  }
-
-  // Build human-readable breakdown ordered by call sheet category order
-  const orderIds = CALLSHEET_CATEGORIES.map((c) => c.id);
-  const summaryItems = orderIds
-    .filter((id) => byCat[id])
-    .map((id) => {
-      const cat = CALLSHEET_CATEGORIES.find((c) => c.id === id);
-      const dn = cat
-        ? typeof getCategoryDisplayName === "function"
-          ? getCategoryDisplayName(cat)
-          : cat.name
-        : id;
-      return `<li>${escapeHtml(dn)}: <strong>${byCat[id]}</strong></li>`;
-    })
-    .join("");
-
-  const choice = await showChoice(
-    `<p>Push <strong>${allEntries.length}</strong> drafted play${allEntries.length === 1 ? "" : "s"} into <strong>${filledCount}</strong> call sheet categor${filledCount === 1 ? "y" : "ies"}?</p>
-     <p style="font-size:var(--font-size-sm);color:var(--color-text-muted);margin-bottom:var(--space-xs);">Plays fan-out to every matching bucket — front-page situations (down, distance, field position), back-page play types, and player buckets matched by Key Player 1 first with Key Player 2 backfill up to six.</p>
-     <details style="font-size:var(--font-size-sm);"><summary style="cursor:pointer;color:var(--color-text-muted);">Show breakdown</summary><ul style="margin:var(--space-xs) 0 0 var(--space-md);columns:2;-webkit-columns:2;">${summaryItems}</ul></details>`,
-    {
-      title: "Push to Call Sheet",
-      icon: "➡️",
-      option1: "Append to existing",
-      option2: "Replace target categories",
-    },
-  );
-  if (!choice) return;
-  if (!_csTransferIsCurrent(sheetTransfer) ||
-      boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
-    _csTransferChanged();
-    return;
-  }
-  const replace = choice === "option2";
-
-  // #127: snapshot for undo
-  const csPreSnapshot = typeof safeDeepClone === "function" ? safeDeepClone(callSheet) : JSON.parse(JSON.stringify(callSheet));
-
-  // If replace: only clear categories we're about to fill (#130: preserve rest)
-  if (replace) {
-    filledCatIds.forEach((id) => {
-      if (!callSheet[id]) callSheet[id] = { left: [], right: [] };
-      callSheet[id].left = [];
-      callSheet[id].right = [];
-    });
-  }
-
-  let pushed = 0;
-  fanOut.forEach(({ play, targets }) => {
-    targets.forEach((id) => {
-      if (_gpPushPlayIntoCategory(play, id)) pushed += 1;
+function planCallSheetPlayTransfer(entries, { fallbackCategoryId = "", numberSource } = {}) {
+  const visibleCategories = getCallSheetTransferCategories();
+  const visibleIds = new Set(visibleCategories.map((category) => category.id));
+  const eligible = [];
+  const excluded = [];
+  entries.forEach((entry) => (isCallSheetPlayAllowed(entry.play) ? eligible : excluded).push(entry));
+  const playerTargets = buildPlayerCategoryAutoFillTargets(eligible);
+  const plays = [];
+  const linkedWristband = callSheetSettings.loadedWristbandId || callSheetSettings.loadedWristbandName;
+  eligible.forEach(({ play, sourceBoxId, wristbandNumber }, index) => {
+    let item = plays.find((candidate) => gamePlanTransferCallsMatch(candidate.play, play));
+    if (!item) {
+      const linkedNumber = getWristbandNumberForPlay(
+        { ...play, wristbandNumber: wristbandNumber ?? play.wristbandNumber },
+        callSheetSettings.loadedWristbandPlays,
+      );
+      const sourceNumber = numberSource === "saved" || (numberSource === "live" && !linkedWristband);
+      item = { play, wristbandNumber: (sourceNumber ? wristbandNumber : linkedNumber) ?? null, targets: new Set() };
+      plays.push(item);
+    }
+    const targets = _gpComputeCallSheetTargets(play, sourceBoxId || String(play.type || ""));
+    [...targets, ...playerTargets[index]].forEach((id) => {
+      if (visibleIds.has(id)) item.targets.add(id);
     });
   });
 
+  const unmatched = plays.filter(({ targets }) => targets.size === 0);
+  const usesFallback = visibleIds.has(fallbackCategoryId);
+  if (usesFallback) unmatched.forEach(({ targets }) => targets.add(fallbackCategoryId));
+
+  const added = new Set();
+  let addedEntries = 0;
+  const categories = visibleCategories.flatMap((category) => {
+    const routed = plays.filter(({ targets }) => targets.has(category.id));
+    if (!routed.length) return [];
+    const bucket = callSheet[category.id];
+    const existing = [...(bucket?.left || []), ...(bucket?.right || [])]
+      .filter((play) => play && !play._blank && !play._divider);
+    const additions = routed.filter((item) => !existing.some((play) => gamePlanTransferCallsMatch(item.play, play)));
+    additions.forEach((item) => added.add(item));
+    addedEntries += additions.length;
+    return [{ id: category.id, name: getCategoryDisplayName(category), routed, additions }];
+  });
+
+  // A call already on the sheet can gain its number without adding another
+  // row or discarding its formatting. This also covers manual categories.
+  const numberUpdates = [];
+  if (numberSource) {
+    Object.entries(callSheet).forEach(([categoryId, bucket]) => {
+      [...(bucket?.left || []), ...(bucket?.right || [])].forEach((row) => {
+        if (!row || row._blank || row._divider) return;
+        const item = plays.find(({ play }) => gamePlanTransferCallsMatch(play, row));
+        if (item?.wristbandNumber != null && row.wristbandNumber !== item.wristbandNumber) {
+          numberUpdates.push({ row, categoryId, number: item.wristbandNumber });
+        }
+      });
+    });
+  }
+  const routedPlays = plays.filter(({ targets }) => targets.size > 0).length;
+  return {
+    entries, categories, numberUpdates, unmatched, usesFallback, excluded,
+    routedPlays, repeats: eligible.length - plays.length,
+    addedPlays: added.size, addedEntries, alreadyPresent: routedPlays - added.size,
+    totalEntries: categories.reduce((sum, category) => sum + category.routed.length, 0),
+  };
+}
+
+function getCallSheetPlayTransferReceipt(plan, { replace = false } = {}) {
+  const plays = replace ? plan.routedPlays : plan.addedPlays;
+  const entries = replace ? plan.totalEntries : plan.addedEntries;
+  const numbered = plan.numberUpdates.filter(({ categoryId }) =>
+    !replace || !plan.categories.some(({ id }) => id === categoryId)).length;
+  return [
+    `${plays} play${plays === 1 ? "" : "s"} added to Call Sheet`,
+    entries > plays ? `${entries} category entries` : "",
+    !replace && plan.alreadyPresent ? `${plan.alreadyPresent} already placed` : "",
+    numbered ? `${numbered} existing row${numbered === 1 ? "" : "s"} renumbered` : "",
+    plan.excluded.length ? `${plan.excluded.length} excluded by play type` : "",
+    !plan.usesFallback && plan.unmatched.length ? `${plan.unmatched.length} without a category` : "",
+  ].filter(Boolean).join(" · ");
+}
+
+function renderCallSheetPlayTransferPreview(plan) {
+  const playLabel = (play) => [play.formation, play.play || play.oneWord].filter(Boolean).join(" · ") || "Unnamed play";
+  const breakdown = plan.categories.map(({ name, routed, additions }) =>
+    `<li><strong>${escapeHtml(name)}</strong> · ${additions.length} new, ${routed.length - additions.length} already placed
+       <ul>${routed.map(({ play, wristbandNumber }) =>
+         `<li>${wristbandNumber == null ? "" : `#${escapeHtml(wristbandNumber)} `}${escapeHtml(playLabel(play))}</li>`).join("")}</ul></li>`);
+  if (plan.excluded.length) {
+    breakdown.push(`<li><strong>Excluded by Call Sheet play types</strong><ul>${plan.excluded.map(({ play }) =>
+      `<li>${escapeHtml(playLabel(play))}</li>`).join("")}</ul></li>`);
+  }
+  if (!plan.usesFallback && plan.unmatched.length) {
+    breakdown.push(`<li><strong>Without a category</strong><ul>${plan.unmatched.map(({ play }) =>
+      `<li>${escapeHtml(playLabel(play))}</li>`).join("")}</ul></li>`);
+  }
+  return `<p role="status"><strong>${plan.entries.length} selected</strong> · ${plan.addedPlays} to add · ${plan.alreadyPresent} already placed</p>
+    <p>${plan.addedEntries} new category entries · ${plan.numberUpdates.length} existing rows get a number
+      ${plan.repeats ? ` · ${plan.repeats} repeated in source` : ""}
+      ${plan.excluded.length ? ` · ${plan.excluded.length} excluded by play type` : ""}
+      ${plan.unmatched.length ? ` · ${plan.unmatched.length} need a category` : ""}</p>
+    ${breakdown.length ? `<details><summary>Play and category details</summary><ul>${breakdown.join("")}</ul></details>` : ""}`;
+}
+
+async function reviewCallSheetPlayTransfer(sources, { title, allowReplace = true, numberSource } = {}) {
+  const categories = getCallSheetTransferCategories();
+  const fallbackCategory = categories.find(({ id }) => id === "must-haves") || categories[0];
+  const form = document.createElement("form");
+  form.className = "cs-transfer-form";
+  form.innerHTML = `
+    ${sources.length > 1 ? `<label>Cards<select name="source">${sources.map(({ label }, index) =>
+      `<option value="${index}">${escapeHtml(label)}</option>`).join("")}</select></label>` : ""}
+    <label data-transfer-fallback>Category for unmatched plays<select name="fallback">
+      ${categories.map((category) =>
+        `<option value="${escapeAttr(category.id)}"${category.id === fallbackCategory?.id ? " selected" : ""}>${escapeHtml(getCategoryDisplayName(category))}</option>`).join("")}
+      <option value="">Leave unmatched plays on source</option>
+    </select></label>
+    <div data-transfer-preview></div>
+    ${allowReplace ? "<p>Replace clears the categories shown in the details before adding these plays.</p>" : ""}
+  `;
+  const source = form.elements.namedItem("source");
+  const fallback = form.elements.namedItem("fallback");
+  const fallbackField = form.querySelector("[data-transfer-fallback]");
+  const preview = form.querySelector("[data-transfer-preview]");
+  let plan;
+  const update = () => {
+    const selected = sources[Number(source?.value || 0)];
+    plan = planCallSheetPlayTransfer(selected.entries, { fallbackCategoryId: fallback.value, numberSource });
+    fallbackField.hidden = !plan.unmatched.length;
+    preview.innerHTML = renderCallSheetPlayTransferPreview(plan);
+  };
+  form.addEventListener("change", update);
+  update();
+
+  const linkedName = callSheetSettings.loadedWristbandName;
+  const description = numberSource === "live"
+    ? linkedName ? `Numbers follow the Call Sheet’s linked wristband, ${escapeHtml(linkedName)}.` : "Numbers come from the selected Wristband cards."
+    : numberSource === "saved" ? "Numbers come from the selected saved Wristband." : "";
+  const sourceLabel = sources.length === 1 && sources[0].label;
+  const message = [
+    sourceLabel ? `<p><strong>${escapeHtml(sourceLabel)}</strong></p>` : "",
+    description ? `<p>${description}</p>` : "",
+  ].join("");
+  const choice = await showChoice(message, {
+    title,
+    icon: "📄",
+    form,
+    choices: [
+      { label: allowReplace ? "Append to Call Sheet" : "Add Plays & Link", value: "option1" },
+      ...(allowReplace ? [{ label: "Replace Target Categories", value: "option2" }] : []),
+      { label: "Cancel", value: "cancel" },
+    ],
+  });
+  if (choice !== "option1" && !(allowReplace && choice === "option2")) return null;
+  return { plan, replace: choice === "option2" };
+}
+
+function applyCallSheetPlayTransfer(plan, { replace = false } = {}) {
+  const replaced = new Set();
+  let changed = false;
+  plan.categories.forEach(({ id, routed, additions }) => {
+    if (replace) {
+      _csClearCategoryPlays(id);
+      replaced.add(id);
+    }
+    (replace ? routed : additions).forEach(({ play, wristbandNumber }) => {
+      _gpAppendCallSheetPlay(play, id, wristbandNumber);
+      changed = true;
+    });
+  });
+  plan.numberUpdates.forEach(({ row, categoryId, number }) => {
+    if (replaced.has(categoryId)) return;
+    row.wristbandNumber = number;
+    changed = true;
+  });
+  return changed;
+}
+
+function finishCallSheetPlayTransfer(plan, replace, undoMessage) {
+  const previous = safeDeepClone(callSheet);
+  const summary = getCallSheetPlayTransferReceipt(plan, { replace });
+  if (!applyCallSheetPlayTransfer(plan, { replace })) {
+    showToast(summary, { type: "info" });
+    return false;
+  }
   const saved = saveCallSheet();
-  if (typeof scheduleRenderCallSheet === "function") {
-    scheduleRenderCallSheet();
-  } else if (typeof renderCallSheet === "function") {
-    renderCallSheet();
-  }
-
+  scheduleRenderCallSheet();
   const expected = _csTransferSnapshot();
   if (saved && !hasUnsavedCallSheetWrites()) {
-    _gpStorePushReceipt("callsheet", pushed, 0);
     showUndoToast(
-      `${pushed} entr${pushed === 1 ? "y" : "ies"} pushed to ${filledCount} Call Sheet categor${filledCount === 1 ? "y" : "ies"}`,
-      () => _csUndoTransfer(csPreSnapshot, expected, "Call sheet push undone"),
+      summary,
+      () => _csUndoTransfer(previous, expected, undoMessage),
       8000,
     );
   }
-  if (pushed > 0 && typeof showTab === "function") showTab("callsheet");
+  return saved && !hasUnsavedCallSheetWrites();
+}
+
+async function pushGamePlanToCallSheet() {
+  const board = _gpEnsureBoard();
+  const boxes = _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true });
+  const entries = boxes.flatMap(({ id }) => (board.assignments[id] || []).filter(Boolean)
+    .map((play) => ({ play, sourceBoxId: id })));
+  if (!entries.length) {
+    showToast("No drafted plays to send.", { type: "warning" });
+    return;
+  }
+  const snapshot = _csPrepareTransfer();
+  if (!snapshot) return;
+  const boardState = JSON.stringify([_gpActiveOpponentKey(), board]);
+  const transfer = await reviewCallSheetPlayTransfer([{ entries }], { title: "Send Game Plan to Call Sheet" });
+  if (!transfer) return;
+  if (!_csTransferIsCurrent(snapshot) || boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
+    _csTransferChanged();
+    return;
+  }
+  const { plan, replace } = transfer;
+  if (finishCallSheetPlayTransfer(plan, replace, "Call Sheet transfer undone")) {
+    _gpStorePushReceipt("callsheet", replace ? plan.totalEntries : plan.addedEntries, plan.alreadyPresent);
+    showTab("callsheet");
+  }
 }
 
 function sendGamePlanToIndexCallSheet() {
@@ -558,105 +668,243 @@ async function pushGamePlanToScript() {
   if (pushed > 0 && typeof showTab === "function") showTab("script");
 }
 
-// #122: Push all Game Plan plays to active wristband
-async function pushGamePlanToWristband() {
-  if (!Array.isArray(typeof wristbandCards !== "undefined" ? wristbandCards : null) || !wristbandCards.length) {
-    if (typeof showTab === "function") showTab("wristband");
-    showToast("Open and set up the Wristband first, then try again.", { type: "warning", duration: 4000 });
-    return;
-  }
-  const board = _gpEnsureBoard();
-  const allBoxes = [...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
-  const allPlays = [];
-  allBoxes.forEach((b) => (board.assignments[b.id] || []).forEach((p) => allPlays.push(p)));
-  if (!allPlays.length) {
-    showToast("No drafted plays to send.", { type: "warning" });
-    return;
-  }
+function _gpGetWristbandTransferSources(board) {
+  const boxes = _gpGetBoardBoxes(board, { includeHidden: true }).map(({ id, label }) => ({
+    id,
+    label,
+    plays: _gpSortedBoxList((board.assignments[id] || []).filter(Boolean), board.sort?.[id]),
+  }));
+  const groups = [
+    { value: "all", label: "All drafted plays", plays: boxes.filter(({ id }) => id !== GP_HOLDING_ID).flatMap(({ plays }) => plays) },
+    { value: "marked", label: "Marked for Wristband", plays: boxes.flatMap(({ plays }) => plays.filter((play) => _gpHasFlag(play, "wb"))) },
+    ...boxes.filter(({ plays }) => plays.length).map(({ id, label, plays }) => ({ value: `box:${id}`, label, plays })),
+  ];
+  return groups;
+}
 
-  // #124: Duplicate detection on wristband
-  const existingWbSigs = new Set();
-  wristbandCards.forEach((card) => {
-    if (!Array.isArray(card.data)) return;
-    card.data.forEach((cell) => {
-      if (cell && typeof _gpPlaySignature === "function") existingWbSigs.add(_gpAssignmentIdentity(cell));
+function gamePlanTransferCallsMatch(left, right) {
+  if (_gpAssignmentVariantId(left) !== _gpAssignmentVariantId(right) || !samePlayRef(left, right)) return false;
+  // Legacy cells can lack source IDs. In that case keep distinct tagged or
+  // adjusted calls separate even when their formation and name match.
+  return Boolean(getStablePlaySourceId(left) && getStablePlaySourceId(right)) ||
+    _gpAssignmentIdentity(left) === _gpAssignmentIdentity(right);
+}
+
+function _gpUniqueWristbandCalls(plays) {
+  const unique = [];
+  plays.forEach((play) => {
+    if (!unique.some((existing) => gamePlanTransferCallsMatch(existing, play))) unique.push(play);
+  });
+  return unique;
+}
+
+function _gpReadWristbandTransferSource(link = null) {
+  const opponentKey = link ? link.opponent || "__unassigned__" : _gpActiveOpponentKey();
+  const board = opponentKey === _gpActiveOpponentKey() ? _gpEnsureBoard() : _gpLoadBoards()[opponentKey];
+  if (!board) return null;
+  const group = _gpGetWristbandTransferSources(board).find(({ value }) => value === (link?.scope || "all"));
+  if (!group) return null;
+  const opponent = opponentKey === "__unassigned__" ? "" : opponentKey;
+  const title = opponent ? `Game Plan vs ${opponent}` : "Game Plan";
+  return { label: group.value === "all" ? title : `${title} · ${group.label}`, plays: _gpUniqueWristbandCalls(group.plays) };
+}
+
+function _gpWristbandDestinationSlots(cardIndex) {
+  return getWristbandEmptyCellIndexes(cardIndex).filter((cellIndex) =>
+    !String(cellCustomizations[getWristbandCellCustomizationKey(cardIndex, cellIndex)]?.customWriteIn || "").trim());
+}
+
+function _gpVisibleWristbandCalls(cardIndexes) {
+  const indexes = getWristbandCellIndexesInNumberOrder();
+  return cardIndexes.flatMap((cardIndex) => {
+    const absorbed = getWristbandCardAbsorbedSet(cardIndex);
+    return indexes.flatMap((cellIndex) => {
+      const play = wristbandCards[cardIndex]?.data?.[cellIndex];
+      if (!play || absorbed.has(cellIndex)) return [];
+      const variant = cellCustomizations[getWristbandCellCustomizationKey(cardIndex, cellIndex)]?.personnelVariantId;
+      return [variant ? { ...play, personnelVariantId: variant } : play];
     });
   });
-  const toAdd = allPlays.filter((p) => {
-    const sig = typeof _gpPlaySignature === "function" ? _gpAssignmentIdentity(p) : null;
-    return !sig || !existingWbSigs.has(sig);
-  });
-  const skippedCount = allPlays.length - toAdd.length;
+}
 
-  if (!toAdd.length) {
-    showToast(`All ${allPlays.length} plays already on wristband`, { type: "info" });
-    return;
-  }
-
-  // #120: preview — count empty slots available
-  const openSlots = wristbandCards.map((_, cardIdx) => getWristbandEmptyCellIndexes(cardIdx).length);
-  const totalEmpty = openSlots.reduce((total, open) => total + open, 0);
-  const cardOptions = [
-    { value: "__auto__", label: `📦 Fill across all cards (${toAdd.length} plays, ${totalEmpty} open slots)` },
-    ...wristbandCards.map((card, ci) => {
-      const open = openSlots[ci];
-      return { value: ci.toString(), label: `${card.name || `Card ${ci + 1}`} — ${open} open slot${open !== 1 ? "s" : ""}` };
-    }),
-  ];
-
-  const targetCard = await showListPicker(`Send ${toAdd.length} new plays to wristband:`, cardOptions, {
-    title: "🏈 Send to Wristband",
-    icon: "🏈",
-  });
-  if (!targetCard) return;
-
-  // #127: snapshot for undo
-  const preSnapshot = typeof safeDeepClone === "function" ? safeDeepClone(wristbandCards) : JSON.parse(JSON.stringify(wristbandCards));
-
-  let added = 0;
-  const fillCard = (cardIdx, plays) => {
-    const card = wristbandCards[cardIdx];
-    let pi = 0;
-    for (const ci of getWristbandEmptyCellIndexes(cardIdx)) {
-      if (pi >= plays.length) break;
-      const externalPlay = _gpExternalPlayCopy(plays[pi++]);
-      card.data[ci] = typeof copyPlayWithSourceIdentity === "function"
-        ? copyPlayWithSourceIdentity(externalPlay, { _gpSource: true })
-        : { ...externalPlay, _gpSource: true };
-      added++;
-    }
-    return plays.slice(pi);
+function _gpPlanWristbandTransfer(sourcePlays, destination) {
+  const cardIndexes = destination === "append"
+    ? wristbandCards.map((_, index) => index)
+    : destination === "new" ? [] : [Number(destination)];
+  const currentPlays = _gpVisibleWristbandCalls(cardIndexes);
+  const unique = _gpUniqueWristbandCalls(sourcePlays);
+  const plays = unique.filter((play) => !currentPlays.some((existing) => gamePlanTransferCallsMatch(play, existing)));
+  const slots = cardIndexes.flatMap((cardIndex) =>
+    _gpWristbandDestinationSlots(cardIndex).map((cellIndex) => ({ cardIndex, cellIndex })));
+  const cellOrder = getWristbandCellIndexesInNumberOrder();
+  const availableCards = destination === "append" || destination === "new"
+    ? Math.max(0, MAX_CARDS - wristbandCards.length)
+    : 0;
+  const existingSlots = slots.slice(0, plays.length);
+  const remaining = plays.length - existingSlots.length;
+  return {
+    plays,
+    existingSlots,
+    cellOrder,
+    newCards: Math.min(availableCards, Math.ceil(remaining / cellOrder.length)),
+    missing: Math.max(0, remaining - availableCards * cellOrder.length),
+    repeated: sourcePlays.length - unique.length,
+    alreadyPresent: unique.length - plays.length,
   };
+}
 
-  if (targetCard === "__auto__") {
-    let remaining = [...toAdd];
-    for (let cardIdx = 0; cardIdx < wristbandCards.length; cardIdx++) {
-      if (!remaining.length) break;
-      remaining = fillCard(cardIdx, remaining);
+function _gpWristbandTransferFingerprint() {
+  return JSON.stringify([activeWristbandSaveId, activeWristbandTitle, wristbandType, wbPlayerCardMode, wbClassicColumns,
+    wbNumberStyle, wristbandCards, currentCardIndex, cellCustomizations]);
+}
+
+async function pushGamePlanToWristband(options = {}) {
+  if (_storageArtifactHeldForReview("wristband", true)) return false;
+  const board = _gpEnsureBoard();
+  const opponentKey = _gpActiveOpponentKey();
+  const opponent = opponentKey === "__unassigned__" ? "" : opponentKey;
+  const groups = _gpGetWristbandTransferSources(board);
+  if (!groups.some(({ plays }) => plays.length)) {
+    showToast("Add plays to the Game Plan before sending to the Wristband.", { type: "warning" });
+    return false;
+  }
+  const saved = getActiveSavedWristbandForAutosave();
+  const boardState = JSON.stringify(board);
+  const wristbandState = _gpWristbandTransferFingerprint();
+  const destinations = [
+    { value: "append", label: "Fill open cells, then add cards" },
+    { value: "new", label: "Build new cards" },
+    ...wristbandCards.map((card, index) => ({
+      value: String(index),
+      label: `Only ${card.name || `Card ${index + 1}`} (${_gpWristbandDestinationSlots(index).length} open)`,
+    })),
+  ];
+  const choices = (items) => items.map(({ value, label }) =>
+    `<option value="${escapeAttr(value)}">${escapeHtml(label)}</option>`).join("");
+  const defaultName = opponent ? `vs ${opponent}` : "Game Plan";
+  const holding = groups.find(({ value }) => value === `box:${GP_HOLDING_ID}`);
+  const form = document.createElement("form");
+  form.innerHTML = `
+    <p><label class="modal-field-label">Plays
+      <select class="modal-field-input" name="source">${choices(groups.map((group) => ({
+        ...group, label: `${group.label} (${group.plays.length})`,
+      })))}</select>
+    </label></p>
+    <p><label class="modal-field-label">Destination
+      <select class="modal-field-input" name="destination">${choices(destinations)}</select>
+    </label></p>
+    <p data-card-name><label class="modal-field-label">New card name
+      <input class="modal-field-input" name="cardName" value="${escapeAttr(defaultName)}" maxlength="100">
+    </label></p>
+    <p class="modal-note" role="status" data-transfer-preview></p>
+  `;
+  const sourceControl = form.elements.namedItem("source");
+  const destinationControl = form.elements.namedItem("destination");
+  const nameControl = form.elements.namedItem("cardName");
+  const preview = form.querySelector("[data-transfer-preview]");
+  sourceControl.value = options.source || "all";
+  destinationControl.value = options.destination || "append";
+  const getSource = () => groups.find(({ value }) => value === sourceControl.value) || groups[0];
+  const updatePreview = () => {
+    const source = getSource();
+    const plan = _gpPlanWristbandTransfer(source.plays, destinationControl.value);
+    const count = plan.plays.length;
+    const parts = [`${count} to add`];
+    if (plan.repeated) parts.push(`${plan.repeated} repeated in the Game Plan`);
+    if (plan.alreadyPresent) parts.push(`${plan.alreadyPresent} already on the selected cards`);
+    const summary = [];
+    if (plan.existingSlots.length) summary.push(`${plan.existingSlots.length} into open cells`);
+    if (plan.newCards) summary.push(`${plan.newCards} new card${plan.newCards === 1 ? "" : "s"}`);
+    let issue = "";
+    if (plan.missing) {
+      issue = `${plan.missing} play${plan.missing === 1 ? "" : "s"} would be left out. Choose more space or a smaller source.`;
+    } else if (!count) {
+      issue = source.plays.length ? "All selected calls are already on the selected cards." : "Choose a source with plays.";
     }
-  } else {
-    const cardIdx = parseInt(targetCard, 10);
-    if (wristbandCards[cardIdx]) fillCard(cardIdx, toAdd);
+    preview.textContent = `${parts.join(" · ")}.${summary.length ? ` ${summary.join(" and ")}.` : ""}${issue ? ` ${issue}` : ""}`;
+    destinationControl.setCustomValidity(issue);
+    nameControl.disabled = !plan.newCards;
+    form.querySelector("[data-card-name]").hidden = nameControl.disabled;
+    return plan;
+  };
+  form.addEventListener("change", updatePreview);
+  form.addEventListener("submit", (event) => event.preventDefault());
+  updatePreview();
+
+  const context = new AbortController();
+  const accountChanged = () => context.abort();
+  window.addEventListener("bc-auth-context-changed", accountChanged, { once: true });
+  try {
+    const wristbandName = saved?.active.title || "the open Wristband";
+    const message = [`Add plays to ${escapeHtml(wristbandName)}.`,
+      holding ? "Choose Holding to include plays still in that bucket." : ""].filter(Boolean).join(" ");
+    const choice = await showChoice(message, {
+      title: "Send Game Plan to Wristband",
+      icon: "🃏",
+      form,
+      signal: context.signal,
+      choices: [{ label: "Send Plays", value: "send" }, { label: "Cancel", value: "cancel" }],
+    });
+    if (choice !== "send" || context.signal.aborted) return false;
+    if (_storageArtifactHeldForReview("wristband", true)) return false;
+    if (wristbandState !== _gpWristbandTransferFingerprint() || opponentKey !== _gpActiveOpponentKey() ||
+        boardState !== JSON.stringify(_gpEnsureBoard())) {
+      showToast("The Game Plan or Wristband changed. Review the transfer again.", { type: "warning" });
+      return false;
+    }
+    const plan = updatePreview();
+    if (!plan.plays.length || plan.missing) return false;
+    const source = { type: "gameplan", opponent, scope: getSource().value, ts: Date.now() };
+    const baseName = nameControl.value.trim() || defaultName;
+    const copies = plan.plays.map((play) =>
+      copyPlayWithSourceIdentity(_gpStripFlags(_gpExternalPlayCopy(play)), { _gpSource: true }));
+    const touched = new Set();
+    mutateWristbandState(() => {
+      let cursor = 0;
+      plan.existingSlots.forEach(({ cardIndex, cellIndex }) => {
+        const card = wristbandCards[cardIndex];
+        const copy = copies[cursor++];
+        // A card can receive plays from another source without later treating
+        // the added calls as stale entries from this card's linked Game Plan.
+        const linked = card._source;
+        if (linked?.type === "gameplan" &&
+            ((linked.opponent || "") !== opponent || (linked.scope || "all") !== source.scope)) delete copy._gpSource;
+        card.data[cellIndex] = copy;
+        touched.add(cardIndex);
+      });
+      for (let cardNumber = 1; cardNumber <= plan.newCards; cardNumber += 1) {
+        const data = createEmptyWristbandCardData();
+        for (const cellIndex of plan.cellOrder) {
+          if (cursor === copies.length) break;
+          data[cellIndex] = copies[cursor++];
+        }
+        const name = plan.newCards === 1 ? baseName : `${baseName} ${cardNumber}/${plan.newCards}`;
+        touched.add(wristbandCards.length);
+        wristbandCards.push({ name, data, _source: { ...source } });
+      }
+      currentCardIndex = touched.values().next().value;
+    }, { renderPlays: true, updateCardColorPicker: true });
+    if (!wristbandType) startClassicWristband();
+    showTab("wristband");
+
+    const parts = [`Sent ${copies.length} play${copies.length === 1 ? "" : "s"} to ${touched.size} card${touched.size === 1 ? "" : "s"}`];
+    if (plan.alreadyPresent) parts.push(`${plan.alreadyPresent} already present`);
+    if (plan.repeated) parts.push(`${plan.repeated} repeated assignments skipped`);
+    const msg = `${parts.join(" · ")}.`;
+    _gpStorePushReceipt("wristband", copies.length, plan.repeated + plan.alreadyPresent);
+    if (!saved) {
+      await confirmWristbandHandoffPersistence(msg);
+      return true;
+    }
+    if (!flushPendingWristbandAutosaveBeforeWorkspaceChange()) {
+      showToast(`${msg} Changes are still open. Use Save to retry.`, { type: "warning" });
+      return true;
+    }
+    showToast(msg, { type: "success", duration: 6500 });
+    return true;
+  } finally {
+    window.removeEventListener("bc-auth-context-changed", accountChanged);
   }
-
-  if (typeof markWristbandDirty === "function") markWristbandDirty();
-  if (typeof scheduleWristbandAutosave === "function") scheduleWristbandAutosave();
-  renderWristbandGrid();
-
-  _gpStorePushReceipt("wristband", added, skippedCount);
-
-  // #126 + #127: counts in undo toast
-  const msg = `${added} play${added !== 1 ? "s" : ""} sent to Wristband${skippedCount > 0 ? ` · ${skippedCount} skipped (duplicates)` : ""}`;
-  showUndoToast(msg, () => {
-    wristbandCards.splice(0, wristbandCards.length, ...preSnapshot);
-    if (typeof markWristbandDirty === "function") markWristbandDirty();
-    renderWristbandGrid();
-    showToast("Wristband push undone", { type: "info", duration: 2000 });
-  }, 8000);
-  if (added > 0 && typeof confirmWristbandHandoffPersistence === "function") {
-    await confirmWristbandHandoffPersistence(msg);
-  }
-  if (added > 0 && typeof showTab === "function") showTab("wristband");
 }
 
 // #128: Store push receipt (lightweight sync tracking)

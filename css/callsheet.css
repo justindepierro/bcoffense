@@ -2413,6 +2413,38 @@ body.shell-phone #callsheet .cs-empty-cat {
   font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
 }
+
+.cs-transfer-form {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.cs-transfer-form > label {
+  display: grid;
+  gap: var(--space-xs);
+  font-weight: 600;
+}
+
+.cs-transfer-form > label[hidden] {
+  display: none;
+}
+
+.cs-transfer-form select {
+  width: 100%;
+  font-weight: normal;
+}
+
+.cs-transfer-form details ul {
+  padding-inline-start: var(--space-lg);
+}
+.cs-wb-modal-preview {
+  margin-bottom: var(--space-md);
+  font-size: var(--font-size-sm);
+}
+.cs-wb-modal-preview p + p {
+  margin-top: var(--space-xs);
+  color: var(--color-text-secondary);
+}
 .cs-wb-modal-select {
   width: 100%;
   padding: 10px;
@@ -2422,6 +2454,7 @@ body.shell-phone #callsheet .cs-empty-cat {
 }
 .cs-wb-modal-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   justify-content: flex-end;
 }

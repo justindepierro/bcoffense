@@ -46,7 +46,7 @@ assert.match(callSheetExport, /esc\(p\.personnel\)/,
   "call-sheet export continues to use primary personnel until variant export is explicitly added");
 assert.match(gamePlanIntegrations, /function _gpExternalPlayCopy\(play\)[\s\S]*?delete copy\.gamePlanPersonnelOverride/,
   "Game Plan-only personnel labels are removed before any cross-workspace handoff");
-assert.match(gamePlanIntegrations, /copyPlayForCallSheet\(externalPlay, \{ wristbandNumber: wb \}\)/,
+assert.match(gamePlanIntegrations, /copyPlayForCallSheet\(externalPlay, \{ wristbandNumber \}\)/,
   "Game Plan continues to copy the canonical play identity into Call Sheet entries");
 
 const helpers = new Function(`${utils}

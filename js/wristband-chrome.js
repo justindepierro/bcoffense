@@ -473,59 +473,8 @@ function renderPlayerCardGrid() {
 }
 
 // ─── #146: Create wristband card from Game Plan ───────────────────────────────
-async function createWristbandCardFromGamePlan() {
-  if (typeof _gpEnsureBoard !== "function") {
-    showToast("Open the Game Plan tab first", { type: "warning" });
-    return;
-  }
-  const board = _gpEnsureBoard();
-  const allBoxes = [...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
-  const sourcePlays = [];
-  allBoxes.forEach((b) => (board.assignments[b.id] || []).forEach((p) => sourcePlays.push(p)));
-
-  if (!sourcePlays.length) {
-    showToast("No drafted plays in the Game Plan", { type: "warning" });
-    return;
-  }
-  if (wristbandCards.length >= MAX_CARDS) {
-    showToast(`Max ${MAX_CARDS} cards reached — remove a card first`, { type: "warning" });
-    return;
-  }
-
-  const gw = getGameWeek();
-  const opp = gw && gw.opponentName ? `vs ${gw.opponentName}` : "Game Plan";
-  const cardName = await showPrompt("Card name:", opp, { title: "Create Card from Game Plan", icon: "🎯" });
-  if (!cardName) return;
-
-  // #148: Preserve source order — GP box order is maintained
-  const cardData = createEmptyWristbandCardData();
-  const cellOrder = getWristbandCellIndexesInNumberOrder();
-  sourcePlays.slice(0, cellOrder.length).forEach((p, i) => {
-    cardData[cellOrder[i]] = typeof copyPlayWithSourceIdentity === "function"
-      ? copyPlayWithSourceIdentity(p, { _gpSource: true })
-      : { ...p, _gpSource: true };
-  });
-
-  historyManager.saveState("wristband", getWristbandState());
-  wristbandCards.push({
-    name: cardName.trim(),
-    data: cardData,
-    _source: { type: "gameplan", opponent: gw ? gw.opponentName || "" : "", ts: Date.now() },
-  });
-  currentCardIndex = wristbandCards.length - 1;
-
-  markWristbandDirty();
-  scheduleWristbandAutosave();
-  if (typeof refreshWristbandCardView === "function") refreshWristbandCardView();
-  if (typeof renderWristbandGrid === "function") renderWristbandGrid();
-  updateWristbandSourceBadge();
-
-  const capped = Math.min(sourcePlays.length, getActiveWristbandCellCount());
-  const overflow = sourcePlays.length - capped;
-  showToast(
-    `Card "${cardName.trim()}" created — ${capped} play${capped !== 1 ? "s" : ""}${overflow > 0 ? ` (${overflow} didn't fit)` : ""}`,
-    { type: "success", duration: 4000 }
-  );
+function createWristbandCardFromGamePlan() {
+  return pushGamePlanToWristband({ destination: "new" });
 }
 
 // ─── #147/#148: Create wristband card from Practice Script ───────────────────
@@ -603,23 +552,19 @@ async function showWristbandNotYetList() {
   const src = card && card._source;
   let sourcePlays = [];
   let sourceLabel = "";
+  let matches = gamePlanTransferCallsMatch;
 
-  if (src && src.type === "gameplan" && typeof _gpEnsureBoard === "function") {
-    const board = _gpEnsureBoard();
-    const allBoxes = [...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
-    allBoxes.forEach((b) => (board.assignments[b.id] || []).forEach((p) => sourcePlays.push(p)));
-    sourceLabel = `Game Plan${src.opponent ? ` (vs ${src.opponent})` : ""}`;
-  } else if (src && src.type === "script" && Array.isArray(script)) {
+  if (src?.type === "script" && Array.isArray(script)) {
     sourcePlays = script.filter((s) => !s.isSeparator);
     sourceLabel = "Practice Script";
-  } else if (typeof _gpEnsureBoard === "function") {
-    const board = _gpEnsureBoard();
-    const allBoxes = [...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
-    allBoxes.forEach((b) => (board.assignments[b.id] || []).forEach((p) => sourcePlays.push(p)));
-    sourceLabel = "Game Plan";
+    matches = (left, right) => _gpPlaySignature(left) === _gpPlaySignature(right);
   } else {
-    showToast("No source available — create a card from Game Plan or Script first", { type: "info" });
-    return;
+    const linked = _gpReadWristbandTransferSource(src?.type === "gameplan" ? src : null);
+    if (!linked) {
+      showToast("The original Game Plan source is unavailable.", { type: "info" });
+      return;
+    }
+    ({ plays: sourcePlays, label: sourceLabel } = linked);
   }
 
   if (!sourcePlays.length) {
@@ -627,16 +572,8 @@ async function showWristbandNotYetList() {
     return;
   }
 
-  const existingSigs = new Set();
-  wristbandCards.forEach((c) =>
-    c.data.forEach((cell) => {
-      if (cell) existingSigs.add(_gpPlaySignature(cell));
-    })
-  );
-  const notYet = sourcePlays.filter((p) => {
-    const sig = _gpPlaySignature(p);
-    return !existingSigs.has(sig);
-  });
+  const existing = _gpVisibleWristbandCalls(wristbandCards.map((_, index) => index));
+  const notYet = sourcePlays.filter((play) => !existing.some((call) => matches(play, call)));
 
   if (!notYet.length) {
     showToast(`All ${sourcePlays.length} ${sourceLabel} plays are on the wristband ✓`, { type: "success" });
@@ -666,15 +603,19 @@ async function reconcileWristbandWithSource() {
   const src = card._source;
   let sourcePlays = [];
   let sourceLabel = "";
+  let matches = gamePlanTransferCallsMatch;
 
-  if (src && src.type === "gameplan" && typeof _gpEnsureBoard === "function") {
-    const board = _gpEnsureBoard();
-    const allBoxes = [...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
-    allBoxes.forEach((b) => (board.assignments[b.id] || []).forEach((p) => sourcePlays.push(p)));
-    sourceLabel = `Game Plan${src.opponent ? ` vs ${src.opponent}` : ""}`;
+  if (src?.type === "gameplan") {
+    const linked = _gpReadWristbandTransferSource(src);
+    if (!linked) {
+      showToast("The original Game Plan source is unavailable.", { type: "warning" });
+      return;
+    }
+    ({ plays: sourcePlays, label: sourceLabel } = linked);
   } else if (src && src.type === "script" && Array.isArray(script)) {
     sourcePlays = script.filter((s) => !s.isSeparator);
     sourceLabel = "Practice Script";
+    matches = (left, right) => _gpPlaySignature(left) === _gpPlaySignature(right);
   } else {
     showToast("No source linked to this card. Create from Game Plan or Script first.", { type: "warning" });
     return;
@@ -685,51 +626,65 @@ async function reconcileWristbandWithSource() {
     return;
   }
 
-  const sig = (p) => _gpPlaySignature(p);
-  const sourceSigs = new Set(sourcePlays.map(sig));
-  const cardSigs = new Set(card.data.filter(Boolean).map(sig));
-
-  const newPlays = sourcePlays.filter((p) => !cardSigs.has(sig(p)));
-  // #153: detect cells that came from source but are no longer in it
-  const removedIndices = card.data.reduce((acc, cell, i) => {
-    if (cell && (cell._gpSource || cell._scriptSource) && !sourceSigs.has(sig(cell))) acc.push(i);
-    return acc;
-  }, []);
+  const cardIndexes = src.scope ? wristbandCards.map((_, index) => index) : [cardIdx];
+  const existing = _gpVisibleWristbandCalls(cardIndexes);
+  const newPlays = sourcePlays.filter((play) => !existing.some((call) => matches(play, call)));
+  const flag = src.type === "gameplan" ? "_gpSource" : "_scriptSource";
+  const absorbed = getWristbandCardAbsorbedSet(cardIdx);
+  const removedIndices = getWristbandCellIndexesInNumberOrder().filter((index) => {
+    const cell = card.data[index];
+    return cell?.[flag] && !absorbed.has(index) && !sourcePlays.some((play) => matches(play, cell));
+  });
 
   if (!newPlays.length && !removedIndices.length) {
     showToast(`Wristband is already in sync with ${escapeHtml(sourceLabel)} ✓`, { type: "success" });
     return;
   }
 
+  const addable = Math.min(newPlays.length, _gpWristbandDestinationSlots(cardIdx).length + removedIndices.filter((index) =>
+    !String(cellCustomizations[getWristbandCellCustomizationKey(cardIdx, index)]?.customWriteIn || "").trim()).length);
+  const overflow = newPlays.length - addable;
   const parts = [
-    newPlays.length ? `<strong>${newPlays.length}</strong> new play${newPlays.length !== 1 ? "s" : ""} to add` : "",
+    addable ? `<strong>${addable}</strong> new play${addable !== 1 ? "s" : ""} to add` : "",
     removedIndices.length ? `<strong>${removedIndices.length}</strong> stale play${removedIndices.length !== 1 ? "s" : ""} to remove` : "",
+    overflow ? `<strong>${overflow}</strong> still need${overflow === 1 ? "s" : ""} space` : "",
   ].filter(Boolean).join(" · ");
 
+  if (!addable && !removedIndices.length) {
+    showToast(`${overflow} play${overflow === 1 ? " still needs" : "s still need"} space on this card.`, { type: "warning" });
+    return;
+  }
+
+  const state = _gpWristbandTransferFingerprint();
+  const user = getCurrentAuthUser();
   const ok = await showConfirm(
     `<p>${parts}</p><p style="margin-top:var(--space-sm);font-size:var(--font-size-sm);color:var(--color-text-muted);">Manual cell colors and write-ins are preserved. Only source-tagged cells are removed.</p>`,
     { title: `Reconcile with ${sourceLabel}`, icon: "🔄", confirmText: "Reconcile" }
   );
-  if (!ok || wristbandCards[cardIdx] !== card) return;
+  if (!ok) return;
+  const currentSource = src.type === "gameplan" ? _gpReadWristbandTransferSource(src)?.plays : script.filter((play) => !play.isSeparator);
+  if (user !== getCurrentAuthUser() || state !== _gpWristbandTransferFingerprint() ||
+      JSON.stringify(sourcePlays) !== JSON.stringify(currentSource)) {
+    showToast("The source or Wristband changed. Review it before reconciling.", { type: "warning" });
+    return;
+  }
+  if (_storageArtifactHeldForReview("wristband", true)) return;
 
   // #154: snapshot for undo — preserves all customizations
   const preSnapshot = safeDeepClone(card.data);
+  const previousSourceTime = card._source?.ts;
   historyManager.saveState("wristband", getWristbandState());
 
   // Remove stale source-tagged plays (#153)
   removedIndices.forEach((i) => { card.data[i] = null; });
 
   // Fill empty cells with new plays (#152)
-  const emptyIndices = getWristbandEmptyCellIndexes(cardIdx);
+  const emptyIndices = _gpWristbandDestinationSlots(cardIdx);
   let added = 0;
   newPlays.forEach((p, pi) => {
     if (pi >= emptyIndices.length) return;
-    card.data[emptyIndices[pi]] = typeof copyPlayWithSourceIdentity === "function"
-      ? copyPlayWithSourceIdentity(p, {
-        _gpSource: src.type === "gameplan",
-        _scriptSource: src.type === "script",
-      })
-      : { ...p, _gpSource: src.type === "gameplan", _scriptSource: src.type === "script" };
+    const play = src.type === "gameplan" ? _gpStripFlags(_gpExternalPlayCopy(p)) : p;
+    card.data[emptyIndices[pi]] = copyPlayWithSourceIdentity(play, { [flag]: true });
     added++;
   });
 
@@ -740,112 +695,58 @@ async function reconcileWristbandWithSource() {
   if (typeof renderWristbandGrid === "function") renderWristbandGrid();
   updateWristbandSourceBadge();
 
-  const summary = [added > 0 ? `+${added} added` : "", removedIndices.length > 0 ? `-${removedIndices.length} removed` : ""].filter(Boolean).join(", ");
+  const summary = [added > 0 ? `${added} added` : "", removedIndices.length > 0 ? `${removedIndices.length} removed` : "",
+    overflow ? `${overflow} still need${overflow === 1 ? "s" : ""} space` : ""].filter(Boolean).join(" · ");
+  const applied = _gpWristbandTransferFingerprint();
   showUndoToast(`Reconciled: ${summary}`, () => {
+    if (user !== getCurrentAuthUser() || applied !== _gpWristbandTransferFingerprint()) {
+      showToast("The Wristband changed. Use Undo to review recent edits.", { type: "warning" });
+      return;
+    }
     card.data = preSnapshot;
-    if (card._source) card._source.ts = src.ts;
+    if (card._source) card._source.ts = previousSourceTime;
     markWristbandDirty();
+    scheduleWristbandAutosave();
     if (typeof renderWristbandGrid === "function") renderWristbandGrid();
     updateWristbandSourceBadge();
     showToast("Reconcile undone", { type: "info" });
   }, 8000);
 }
 
-// ─── #155: Send wristband card to Call Sheet ─────────────────────────────────
+// ─── #155: Send wristband plays to Call Sheet ───────────────────────────────
 async function sendWristbandToCallSheet() {
-  if (typeof callSheet === "undefined" || typeof CALLSHEET_CATEGORIES === "undefined") {
-    showToast("Open Call Sheet tab first to initialize it", { type: "warning" });
+  const getRecord = () => ({
+    cards: wristbandCards,
+    cellStyles: cellCustomizations,
+    wristbandType: wbPlayerCardMode ? "player" : "classic",
+    wristbandColumns: getWristbandColumnCount(),
+    numberStyle: wbNumberStyle,
+  });
+  const record = getRecord();
+  const cards = record.cards.flatMap((card, cardIndex) => {
+    const entries = buildCallSheetWristbandPlays(record, { cardIndex })
+      .map((play) => ({ play, wristbandNumber: play.wristbandNumber }));
+    // Card position stays visible even when two cards share their name.
+    const name = card.name ? ` · ${card.name}` : "";
+    return entries.length ? [{ label: `Card ${cardIndex + 1}${name} (${entries.length})`, entries }] : [];
+  });
+  if (!cards.length) {
+    showToast("Add plays to a Wristband card before sending.", { type: "warning" });
     return;
   }
-  const cardIndex = currentCardIndex;
-  const card = wristbandCards[cardIndex];
-  if (!card) { showToast("No active card", { type: "warning" }); return; }
-
-  const getCellNumbers = () => {
-    const absorbed = getWristbandCardAbsorbedSet(cardIndex);
-    const cellsPerCard = getActiveWristbandCellCount();
-    return card.data.slice(0, cellsPerCard).map((play, cellIndex) => play && !absorbed.has(cellIndex)
-      ? getWristbandCellNumber(cardIndex, cellIndex, cellsPerCard)
-      : null);
-  };
-  const cellNumbers = getCellNumbers();
-  const plays = getWristbandCellIndexesInNumberOrder().flatMap((cellIndex) => cellNumbers[cellIndex] != null
-    ? [{ play: card.data[cellIndex], wristbandNumber: cellNumbers[cellIndex] }]
-    : []);
-  if (!plays.length) { showToast("Current card is empty", { type: "warning" }); return; }
-
-  if (typeof _gpComputeCallSheetTargets !== "function" || typeof _gpPushPlayIntoCategory !== "function") {
-    showToast("Call sheet mapping unavailable", { type: "warning" });
-    return;
-  }
-
   const sheetTransfer = _csPrepareTransfer();
   if (!sheetTransfer) return;
-  const cardState = JSON.stringify(card);
+  const readWristbandState = () => JSON.stringify([getRecord(), currentCardIndex]);
+  const wristbandState = readWristbandState();
   const boardState = JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()]);
-  const fanOut = plays.map(({ play, wristbandNumber }) => ({
-    play,
-    wristbandNumber,
-    targets: _gpComputeCallSheetTargets(play, play.type || ""),
-  }));
-  const byCat = {};
-  fanOut.forEach(({ targets }) => targets.forEach((id) => { byCat[id] = (byCat[id] || 0) + 1; }));
-  const filledCatIds = Object.keys(byCat);
-
-  if (!filledCatIds.length) {
-    showToast(
-      "Wristband plays don't match any call sheet category. Set Preferred Down/Distance/Type on those plays.",
-      { type: "warning", duration: 5000 }
-    );
-    return;
-  }
-
-  const summaryItems = CALLSHEET_CATEGORIES.filter((c) => byCat[c.id])
-    .map((c) => {
-      const dn = typeof getCategoryDisplayName === "function" ? getCategoryDisplayName(c) : c.name;
-      return `<li>${escapeHtml(dn)}: <strong>${byCat[c.id]}</strong></li>`;
-    })
-    .join("");
-
-  const choice = await showChoice(
-    `<p>Send <strong>${plays.length}</strong> play${plays.length !== 1 ? "s" : ""} from <strong>${escapeHtml(card.name || "this card")}</strong> into <strong>${filledCatIds.length}</strong> call sheet categor${filledCatIds.length !== 1 ? "ies" : "y"}?</p>
-     <details style="font-size:var(--font-size-sm);"><summary style="cursor:pointer;color:var(--color-text-muted);">Show breakdown</summary><ul style="margin:var(--space-xs) 0 0 var(--space-md);">${summaryItems}</ul></details>`,
-    { title: "Send to Call Sheet", icon: "📄", option1: "Append to existing", option2: "Replace categories" }
-  );
-  if (!choice) return;
-  if (!_csTransferIsCurrent(sheetTransfer) || currentCardIndex !== cardIndex ||
-      wristbandCards[cardIndex] !== card || JSON.stringify(card) !== cardState ||
-      JSON.stringify(getCellNumbers()) !== JSON.stringify(cellNumbers) ||
+  const allEntries = cards.flatMap(({ entries }) => entries);
+  const sources = cards.length > 1 ? [{ label: `All cards (${allEntries.length} plays)`, entries: allEntries }, ...cards] : cards;
+  const transfer = await reviewCallSheetPlayTransfer(sources, { title: "Send Wristband to Call Sheet", numberSource: "live" });
+  if (!transfer) return;
+  if (!_csTransferIsCurrent(sheetTransfer) || readWristbandState() !== wristbandState ||
       boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
     _csTransferChanged();
     return;
   }
-
-  const csPreSnapshot = safeDeepClone(callSheet);
-
-  if (choice === "option2") {
-    filledCatIds.forEach((id) => {
-      if (!callSheet[id]) callSheet[id] = { left: [], right: [] };
-      callSheet[id].left = [];
-      callSheet[id].right = [];
-    });
-  }
-
-  let pushed = 0;
-  const linkedWristband = callSheetSettings.loadedWristbandId || callSheetSettings.loadedWristbandName;
-  fanOut.forEach(({ play, wristbandNumber, targets }) => {
-    const fallback = linkedWristband ? null : wristbandNumber;
-    targets.forEach((id) => { if (_gpPushPlayIntoCategory(play, id, fallback)) pushed++; });
-  });
-
-  const saved = saveCallSheet();
-  if (typeof renderCallSheet === "function") renderCallSheet();
-
-  const expected = _csTransferSnapshot();
-  if (saved && !hasUnsavedCallSheetWrites()) showUndoToast(
-    `${pushed} entr${pushed !== 1 ? "ies" : "y"} sent to ${filledCatIds.length} call sheet categor${filledCatIds.length !== 1 ? "ies" : "y"}`,
-    () => _csUndoTransfer(csPreSnapshot, expected, "Wristband → Call Sheet undone"),
-    8000
-  );
-  if (pushed > 0 && typeof showTab === "function") showTab("callsheet");
+  if (finishCallSheetPlayTransfer(transfer.plan, transfer.replace, "Wristband → Call Sheet undone")) showTab("callsheet");
 }

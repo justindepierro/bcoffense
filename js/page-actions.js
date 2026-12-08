@@ -69,7 +69,7 @@ const PAGE_ACTIONS_CONFIG = {
       {
         label: "Review & sideline",
         items: [
-          { icon: "📋", label: "Load Wristband", run: () => _paCall("openLoadWristbandModal") },
+          { icon: "📋", label: "Load Wristband", sublabel: "Link numbers or add plays", run: () => _paCall("openLoadWristbandModal") },
           { icon: "🎯", label: "Scouting Intel", run: () => _paCall("toggleScoutingOverlay") },
           { icon: "📋", label: "Sideline View", run: () => _paCall("toggleCsSidelineMode") },
           { icon: "📊", label: "Stats", run: () => _paCall("toggleStatsPanel") },
@@ -126,7 +126,7 @@ const PAGE_ACTIONS_CONFIG = {
       { icon: "📂", label: "Load Templates", run: () => _paCall("openWristbandTemplatesMenu") },
       { icon: "💾", label: "Save Template", run: () => _paCall("saveWristbandTemplate") },
       { icon: "💾", label: "Save As", run: () => _paCall("saveWristbandAs") },
-      { icon: "📄", label: "Send to Call Sheet", run: () => _paCall("sendWristbandToCallSheet") },
+      { icon: "📄", label: "Send to Call Sheet", sublabel: "All cards or one card", run: () => _paCall("sendWristbandToCallSheet") },
       { icon: "🎯", label: "Send to Game Plan", run: () => _paCall("sendWristbandToGamePlan") },
       { icon: "🖼️", label: "Logo Card", run: () => _paCall("openWbLogoCardModal") },
       { icon: "📊", label: "Export CSV", run: () => _paCall("exportWristbandCSV") },
@@ -165,8 +165,7 @@ const PAGE_ACTIONS_CONFIG = {
           { icon: "📋", label: "Create Script", run: () => _paCall("createScriptFromGamePlan") },
           { icon: "➡️", label: "Send to Call Sheet", run: () => _paCall("pushGamePlanToCallSheet") },
           { icon: "🗂️", label: "Build Index Card", sublabel: "Smart 4×6 front / back", run: () => _paCall("sendGamePlanToIndexCallSheet") },
-          { icon: "🃏", label: "Send to Wristband", run: () => _paCall("pushGamePlanToWristband") },
-          { icon: "🃏", label: "Build WB Card", run: () => _paCall("sendGamePlanToWristbandCard") },
+          { icon: "🃏", label: "Send to Wristband", sublabel: "All drafted, marked, or one bucket", run: () => _paCall("pushGamePlanToWristband") },
           {
             icon: "🛡️",
             label: "Constraints",

@@ -385,17 +385,17 @@ async function confirmUnnamedWristbandBeforeLibraryLoad() {
 
 async function confirmWristbandHandoffPersistence(summary) {
   const choice = await showChoice(
-    `<p>${escapeHtml(summary)}</p><p>This is currently a local recovery draft. Save it to the Wristband Library so Script and Call Sheet can load this exact version.</p>`,
+    `<p>${escapeHtml(summary)}</p><p>Send the open cards to the Call Sheet from the Wristband tab. Save this wristband to the Library to load it again later.</p>`,
     {
-      title: "Save Wristband Destination?",
+      title: "Save Wristband?",
       icon: "💾",
       option1: "Save to Wristband Library",
-      option2: "Keep recovery draft",
+      option2: "Keep Editing",
     },
   );
   if (choice === "option1") return saveWristband();
   if (choice === "option2") {
-    showToast("Wristband kept as a local recovery draft. Use Save to add it to the Wristband Library.", {
+    showToast("The wristband is open with unsaved changes. Use Save to add it to the Wristband Library.", {
       type: "info",
       duration: 4500,
     });

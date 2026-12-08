@@ -2203,7 +2203,7 @@ function updateCSSourceBar() {
     </span>
     ${wristband.loaded
       ? `<span class="csb-item csb-source-card csb-wb" title="Loaded wristband"><span aria-hidden="true">📟</span><span><strong>Wristband</strong><small>${escapeHtml(wristband.name)} · ${wristband.count} play${wristband.count === 1 ? "" : "s"}</small></span></span>`
-      : '<button class="csb-item csb-wb csb-wb--missing" data-action="openLoadWristbandModal" title="Load a saved wristband to show its numbers on this call sheet">📟 Load wristband</button>'}
+      : '<button class="csb-item csb-wb csb-wb--missing" data-action="openLoadWristbandModal" title="Link numbers or add plays from a saved wristband">📟 Load wristband</button>'}
     <button class="btn btn-xs csb-finalize-btn" data-action="finalizeWeek" title="Validate and save game-day snapshot">🏁 Finalize</button>
   `;
 }

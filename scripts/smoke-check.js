@@ -1745,12 +1745,12 @@ function checkPlayPresentationContracts() {
     !/copyPlayWithSourceIdentity\(p, \{ _gpSource: true/.test(
       scriptIntegrations,
     ) ||
-    // Game Plan strips board-only display fields before preserving canonical
-    // source identity. Either direct or sanitized copies are valid handoffs.
-    !/(?:copyPlayWithSourceIdentity\(p, \{ _gpSource: true|copyPlayWithSourceIdentity\(_gpExternalPlayCopy\(p\), \{ _gpSource: true)/.test(
+    // The shared Game Plan transfer strips board-only fields and preserves
+    // canonical source identity from either workspace.
+    !/copyPlayWithSourceIdentity\(_gpStripFlags\(_gpExternalPlayCopy\(play\)\), \{ _gpSource: true \}\)/.test(
       gameplanIntegrations,
     ) ||
-    !/copyPlayWithSourceIdentity\(p, \{[\s\S]*?_gpSource:/.test(
+    !/function createWristbandCardFromGamePlan\(\) \{\s*return pushGamePlanToWristband\(/.test(
       wristbandChrome,
     ) ||
     !/playbookId: play\.playbookId \|\| play\.sourcePlayId \|\| play\.id/.test(
@@ -1951,7 +1951,7 @@ function checkPlayIdentityHandoffFixtures() {
     !/copyPlayForCallSheet\(play, \{ wristbandNumber/.test(callsheetPicker) ||
     !/copyPlayForCallSheet\(s\.play\)/.test(callsheetSmart) ||
     // Game Plan removes board-only fields before creating a Call Sheet record.
-    !/(?:copyPlayForCallSheet\(play, \{ wristbandNumber: wb \}|copyPlayForCallSheet\(externalPlay, \{ wristbandNumber: wb \})/.test(gameplanIntegrations) ||
+    !/copyPlayForCallSheet\(externalPlay, \{ wristbandNumber \}\)/.test(gameplanIntegrations) ||
     !/copyPlayForCallSheet\(play\)/.test(scriptPeriodSync) ||
     !/copyPlayWithSourceIdentity\(play\)/.test(gameplanDnd) ||
     !/copyPlayWithSourceIdentity\(play\)/.test(gameplanSmart) ||

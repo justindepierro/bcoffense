@@ -538,6 +538,57 @@ function addCallSheetPlayFromPicker(playData) {
 
 let _csWristbandLoaderState = null;
 
+function getCallSheetWristbandAutoCategory() {
+  const categoryId = String(callSheetSettings.wristbandAutoCategoryId || "").trim();
+  return CALLSHEET_CATEGORIES.find((category) => category.id === categoryId);
+}
+
+function collectCallSheetWristbandPassingPlays(wristbandPlays) {
+  const passing = (Array.isArray(wristbandPlays) ? wristbandPlays : [])
+    .filter((play) => isCallSheetPassingPlay(play) && isCallSheetPlayAllowed(play));
+  return passing.filter((play, index) => passing.findIndex((other) => gamePlanTransferCallsMatch(play, other)) === index);
+}
+
+function updateCallSheetWristbandLoadPreview() {
+  const index = document.getElementById("loadWristbandSelect").value;
+  const preview = document.getElementById("loadWristbandPreview");
+  const record = _csWristbandLoaderState?.records[index];
+  const valid = Array.isArray(record?.cards);
+  const numberedPlays = valid ? buildCallSheetWristbandPlays(record) : [];
+  const canAdd = numberedPlays.length > 0;
+  const counts = document.getElementById("loadWristbandCounts");
+  const autoNotice = document.getElementById("loadWristbandAutoCategory");
+  document.getElementById("loadWristbandLinkBtn").disabled = !valid;
+  document.getElementById("loadWristbandAddBtn").disabled = !canAdd;
+  document.getElementById("loadWristbandAddNote").hidden = !canAdd;
+  preview.hidden = index === "";
+  if (!valid) {
+    counts.textContent = "This wristband has no readable card data.";
+    autoNotice.hidden = true;
+    return;
+  }
+
+  const cardCount = record.cards.length;
+  const playCount = numberedPlays.length;
+  const calls = CALLSHEET_CATEGORIES.flatMap(({ id }) =>
+    ["left", "right"].flatMap((side) => callSheet[id]?.[side] || []));
+  const matchingCalls = calls.filter((play) =>
+    play && !play._blank && !play._divider && getWristbandNumberForPlay(play, numberedPlays) != null,
+  ).length;
+  counts.textContent =
+    `${playCount} numbered play${playCount === 1 ? "" : "s"} across ${cardCount} card${cardCount === 1 ? "" : "s"}. ${matchingCalls} matching call${matchingCalls === 1 ? "" : "s"} on this sheet.`;
+
+  const autoCategory = getCallSheetWristbandAutoCategory();
+  autoNotice.hidden = !autoCategory;
+  if (autoCategory) {
+    const passCount = collectCallSheetWristbandPassingPlays(numberedPlays).length;
+    const categoryName = getCategoryDisplayName(autoCategory);
+    autoNotice.textContent = passCount
+      ? `“Link numbers” replaces ${categoryName} with ${passCount} matching pass${passCount === 1 ? "" : "es"}.`
+      : `“Link numbers” clears ${categoryName} because this wristband has zero eligible passing plays.`;
+  }
+}
+
 function openLoadWristbandModal() {
   const select = document.getElementById("loadWristbandSelect");
   const modal = document.getElementById("loadWristbandModal");
@@ -564,15 +615,16 @@ function openLoadWristbandModal() {
     showToast("Saved wristband data is invalid. Review it before loading.", { type: "error" });
     return;
   }
-  _csWristbandLoaderState = { sheetTransfer, saved: JSON.stringify(saved) };
+  _csWristbandLoaderState = { sheetTransfer, records: saved, librarySnapshot: JSON.stringify(saved) };
   select.innerHTML =
-    '<option value="">Select a wristband...</option>' +
+    `<option value="">${saved.length ? "Select a wristband..." : "No saved wristbands"}</option>` +
     saved
       .map(
         (wristband, index) =>
-          `<option value="${index}">${escapeHtml(wristband.title || "Untitled")}</option>`,
+          `<option value="${index}">${escapeHtml(wristband?.title || "Untitled wristband")}</option>`,
       )
       .join("");
+  updateCallSheetWristbandLoadPreview();
 
   setCallSheetOverlayVisibility("loadWristbandModal", true);
   if (typeof openLayer === "function") {
@@ -601,26 +653,9 @@ function closeLoadWristbandModal(eventOrOptions) {
 function syncLoadedWristbandToCallSheetCategory(
   wristbandPlays = callSheetSettings.loadedWristbandPlays,
 ) {
-  const categoryId = String(
-    callSheetSettings.wristbandAutoCategoryId || "",
-  ).trim();
-  if (!categoryId || !CALLSHEET_CATEGORIES.some((cat) => cat.id === categoryId)) {
-    return 0;
-  }
-
-  const seen = new Set();
-  const passingPlays = (Array.isArray(wristbandPlays) ? wristbandPlays : [])
-    .filter(
-      (play) =>
-        isCallSheetPassingPlay(play) &&
-        isCallSheetPlayAllowed(play),
-    )
-    .filter((play) => {
-      const key = csPlayKey(play);
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+  const categoryId = getCallSheetWristbandAutoCategory()?.id;
+  if (!categoryId) return 0;
+  const passingPlays = collectCallSheetWristbandPassingPlays(wristbandPlays);
 
   _csClearCategoryPlays(categoryId);
   passingPlays.forEach((play) => {
@@ -644,13 +679,7 @@ function syncLoadedWristbandToCallSheetCategory(
   return passingPlays.length;
 }
 
-function loadWristbandToCallSheet() {
-  const wristbandIdx = document.getElementById("loadWristbandSelect").value;
-  if (wristbandIdx === "") {
-    showToast("⚠️ Please select a wristband", { type: "warning" });
-    return;
-  }
-
+function verifyCallSheetWristbandLoad(loader, wristbandIdx) {
   let saved;
   try {
     saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, [], { throwOnError: true });
@@ -659,35 +688,64 @@ function loadWristbandToCallSheet() {
     showToast("Could not verify saved wristbands. Try again before loading.", { type: "error" });
     return;
   }
-  if (!_csWristbandLoaderState ||
-      !_csTransferIsCurrent(_csWristbandLoaderState.sheetTransfer) ||
-      JSON.stringify(saved) !== _csWristbandLoaderState.saved) {
-    closeLoadWristbandModal();
+  if (!loader || loader !== _csWristbandLoaderState ||
+      document.getElementById("loadWristbandSelect").value !== wristbandIdx ||
+      !_csTransferIsCurrent(loader.sheetTransfer) || JSON.stringify(saved) !== loader.librarySnapshot) {
+    if (loader === _csWristbandLoaderState) closeLoadWristbandModal();
     _csTransferChanged();
     return;
   }
-  const wristbandData = saved[parseInt(wristbandIdx, 10)];
+  const wristbandData = saved[Number(wristbandIdx)];
 
   if (!wristbandData || !Array.isArray(wristbandData.cards)) {
     showToast("⚠️ Could not load wristband data", { type: "warning" });
     return;
   }
+  return wristbandData;
+}
 
+async function loadWristbandToCallSheet(mode) {
+  const wristbandIdx = document.getElementById("loadWristbandSelect").value;
+  if (wristbandIdx === "") {
+    showToast("⚠️ Please select a wristband", { type: "warning" });
+    return;
+  }
+
+  const loader = _csWristbandLoaderState;
+  const wristbandData = verifyCallSheetWristbandLoad(loader, wristbandIdx);
+  if (!wristbandData) return;
   const wristbandPlays = buildCallSheetWristbandPlays(wristbandData);
-  callSheetSettings.loadedWristbandName = wristbandData.title;
+  const wristbandName = wristbandData.title || "Untitled wristband";
+  let reviewed = null;
+  if (mode === "add") {
+    if (!wristbandPlays.length) return;
+    const entries = wristbandPlays.map((play) => ({ play, wristbandNumber: play.wristbandNumber }));
+    reviewed = await reviewCallSheetPlayTransfer([{ label: wristbandName, entries }], {
+      title: "Add Wristband Plays", allowReplace: false, numberSource: "saved",
+    });
+    if (!reviewed || !verifyCallSheetWristbandLoad(loader, wristbandIdx)) return;
+  }
+
+  callSheetSettings.loadedWristbandName = wristbandName;
   callSheetSettings.loadedWristbandId = String(wristbandData.id || wristbandIdx);
   callSheetSettings.loadedWristbandPlays = wristbandPlays;
-  const syncedCount = syncLoadedWristbandToCallSheetCategory(wristbandPlays);
+  let syncedCount = 0;
+  if (reviewed) applyCallSheetPlayTransfer(reviewed.plan, { replace: false });
+  else syncedCount = syncLoadedWristbandToCallSheetCategory(wristbandPlays);
   saveCallSheetSettings();
 
-  refreshWristbandNumbers();
+  refreshWristbandNumbers({ recordHistory: Boolean(reviewed) });
   updateLoadedWristbandDisplay();
 
   closeLoadWristbandModal();
-  if (!hasUnsavedCallSheetWrites()) showToast(
-    `📋 Loaded "${wristbandData.title}" (${wristbandPlays.length} plays)` +
-    (syncedCount > 0 ? ` · synced ${syncedCount} passing plays` : ""),
-  );
+  if (hasUnsavedCallSheetWrites()) return;
+  const linkReceipt = `Linked numbers from "${wristbandName}"`;
+  if (reviewed) {
+    showToast(`${getCallSheetPlayTransferReceipt(reviewed.plan)} · ${linkReceipt}`);
+    return;
+  }
+  showToast(`${linkReceipt} · ${wristbandPlays.length} plays available in the picker` +
+    (syncedCount > 0 ? ` · ${syncedCount} passing play${syncedCount === 1 ? "" : "s"} added to ${getCategoryDisplayName(getCallSheetWristbandAutoCategory())}` : ""));
 }
 
 function applyCallSheetWristbandNumbers() {
@@ -707,9 +765,13 @@ function applyCallSheetWristbandNumbers() {
   return changed;
 }
 
-function refreshWristbandNumbers() {
+function refreshWristbandNumbers({ recordHistory = false } = {}) {
   applyCallSheetWristbandNumbers();
   renderCallSheet();
+  if (recordHistory) {
+    saveCallSheet();
+    return;
+  }
   _csUndoInProgress = true;
   try { saveCallSheet(); } finally { _csUndoInProgress = false; }
 }

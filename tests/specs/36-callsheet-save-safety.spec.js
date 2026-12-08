@@ -157,8 +157,11 @@ for (const [numberStyle, expectedNumber] of [["letters", "B11"], [undefined, "51
 
     await page.locator("#callsheet .cs-load-wristband-btn").click();
     const loader = page.locator("#loadWristbandModal");
+    const link = loader.getByRole("button", { name: "Link numbers", exact: true });
+    await expect(link).toBeDisabled();
     await loader.locator("#loadWristbandSelect").selectOption({ label: callSheetNumberedWristband.title });
-    await loader.getByRole("button", { name: "Load Wristband", exact: true }).click();
+    await expect(loader.locator("#loadWristbandCounts")).toHaveText("2 numbered plays across 2 cards. 0 matching calls on this sheet.");
+    await link.click();
     await expect(loader).toBeHidden();
 
     await page.locator('#callSheetGrid [data-action="openCallSheetPlayPicker"][data-cat="2nd-medium"][data-hash="left"]').click();
@@ -747,6 +750,47 @@ test("Wristband load saves its numbered calls and auto category after retry", as
     entries: [...callSheet["base-pass"].left, ...callSheet["base-pass"].right].map((play) => [play.play, play.wristbandNumber]),
   }));
   expect(restored).toEqual({ name: "Test band", entries: [["Mesh", 11]] });
+});
+
+test("Wristband load can add and link numbered plays from every saved card", async ({ page }) => {
+  await page.evaluate(() => {
+    callSheetSettings.wristbandAutoCategoryId = "base-pass";
+    callSheet["base-pass"].left.push({ id: "previous-pass", play: "Previous Pass", type: "Pass" });
+    saveCallSheetSettings();
+    saveCallSheet();
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [{
+      id: "add-and-link",
+      title: "Game Day",
+      numberStyle: "letters",
+      cards: [
+        { name: "Card A", data: [{ id: "transfer-run", play: "Power", type: "Run" }] },
+        { name: "Card B", data: [{ id: "transfer-pass", play: "Mesh", type: "Pass" }] },
+      ],
+    }]);
+    openLoadWristbandModal();
+  });
+  const loader = page.getByRole("dialog", { name: "Load Wristband to Call Sheet" });
+  await loader.getByRole("combobox", { name: "Saved wristband" }).selectOption({ label: "Game Day" });
+  await expect(loader.getByRole("status")).toContainText("2 numbered plays across 2 cards");
+  await expect(loader.getByRole("status")).toContainText(/“Link numbers” replaces .* with 1 matching pass/);
+  await loader.getByRole("button", { name: "Add plays & link" }).click();
+  const review = page.getByRole("dialog", { name: "Add Wristband Plays" });
+  await review.getByRole("button", { name: /append|add.*play/i }).click();
+  await expect(loader).toBeHidden();
+
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => ({
+    linked: callSheetSettings.loadedWristbandName,
+    runs: [...callSheet["base-run"].left, ...callSheet["base-run"].right]
+      .map((play) => [play.play, play.wristbandNumber]),
+    passes: [...callSheet["base-pass"].left, ...callSheet["base-pass"].right]
+      .map((play) => [play.play, play.wristbandNumber ?? null]),
+  }))).toEqual({
+    linked: "Game Day",
+    runs: [["Power", "A11"]],
+    passes: [["Previous Pass", null], ["Mesh", "B11"]],
+  });
 });
 
 test("failed sheet and settings writes retain recovery and retry the latest edits", async ({ page }) => {
@@ -3302,4 +3346,88 @@ test("CSV export rejects a sheet containing only layout rows", async ({ page }) 
   });
   expect(result.downloads).toBe(0);
   expect(result.message).toContain("nothing to export");
+});
+
+test("Game Plan sends every drafted call across Wristband cards and into the Call Sheet", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses a synthetic team workspace.");
+
+  await page.evaluate(() => {
+    const runs = Array.from({ length: 40 }, (_, index) => ({
+      id: `transfer-run-${index + 1}`, formation: "Trips", type: "Run", play: `Transfer run ${index + 1}`,
+    }));
+    const unmatched = { id: "transfer-unmatched", formation: "Doubles", play: "Unclassified call" };
+    _gpUpdateBoard((board) => {
+      board.assignments.Run = runs;
+      board.assignments.Pass = [{ ...runs[0] }];
+      board.assignments[GP_HOLDING_ID] = [{ id: "transfer-holding", play: "Holding call", type: "Pass" }];
+      board.customBoxes = [{ id: "transfer-custom", label: "Unclassified" }];
+      board.assignments["transfer-custom"] = [unmatched];
+    });
+    callSheet["base-run"].left = [copyPlayForCallSheet(runs[0], { cellNote: "Keep this note" })];
+    saveCallSheet();
+    showWbTypeChoice();
+    wbClassicColumns = 2;
+    wristbandCards = [];
+    currentCardIndex = 0;
+    cellCustomizations = {};
+  });
+
+  const runAction = async (tab, label) => {
+    await page.locator(`#${tab} [data-action="openPageActions"]:visible, #pageActionsFab:visible`).first().click();
+    await page.locator("#pageActionsSheet").getByRole("button", { name: label, exact: true }).click();
+  };
+
+  await goToTab(page, "gameplan");
+  await runAction("gameplan", "Send to Wristband");
+  const toWristband = page.getByRole("dialog", { name: "Send Game Plan to Wristband" });
+  await expect(toWristband.getByLabel("Plays")).toHaveValue("all");
+  await expect(toWristband.getByLabel("Destination")).toHaveValue("append");
+  await expect(toWristband.locator("[data-transfer-preview]")).toContainText("41 to add");
+  await expect(toWristband.locator("[data-transfer-preview]")).toContainText("1 repeated in the Game Plan");
+  await expect(toWristband.locator("[data-transfer-preview]")).toContainText("2 new cards");
+  await toWristband.getByRole("button", { name: "Send Plays" }).click();
+  await page.getByRole("dialog", { name: /^Save Wristband/ })
+    .getByRole("button", { name: "Keep Editing" }).click();
+  await expect(page.locator("#wristband.panel.active")).toBeVisible();
+
+  const runIds = Array.from({ length: 40 }, (_, index) => `transfer-run-${index + 1}`);
+  const allIds = [...runIds, "transfer-unmatched"];
+  expect(await page.evaluate(() => wristbandCards.map(({ data }) =>
+    data.filter(Boolean).map((play) => play.sourcePlayId)))).toEqual([runIds, ["transfer-unmatched"]]);
+
+  await runAction("wristband", "Send to Call Sheet");
+  const toCallSheet = page.getByRole("dialog", { name: "Send Wristband to Call Sheet" });
+  const cards = toCallSheet.getByLabel("Cards");
+  await expect(cards.locator("option:checked")).toHaveText("All cards (41 plays)");
+  await cards.selectOption("2");
+  await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("1 selected");
+  await cards.selectOption({ label: "All cards (41 plays)" });
+  await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("40 to add");
+  await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("1 already placed");
+  await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("1 existing row");
+  await expect(toCallSheet.getByLabel("Category for unmatched plays")).toHaveValue("must-haves");
+  await toCallSheet.getByRole("button", { name: "Append to Call Sheet" }).click();
+  await expect(page.locator("#callsheet.panel.active")).toBeVisible();
+
+  await goToTab(page, "wristband");
+  await runAction("wristband", "Send to Call Sheet");
+  await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("0 to add");
+  await expect(toCallSheet.locator("[data-transfer-preview]")).toContainText("41 already placed");
+  await toCallSheet.getByRole("button", { name: "Append to Call Sheet" }).click();
+  await expect(toCallSheet).toBeHidden();
+
+  await page.reload();
+  await goToTab(page, "callsheet");
+  const result = await page.evaluate(() => {
+    const rows = (category) => [...callSheet[category].left, ...callSheet[category].right];
+    const firstCall = rows("base-run").find((play) => play.sourcePlayId === "transfer-run-1");
+    return {
+      ids: Object.keys(callSheet).flatMap((category) => rows(category).map((play) => play.sourcePlayId)),
+      firstCall: { note: firstCall.cellNote, number: firstCall.wristbandNumber },
+      fallback: rows("must-haves").map((play) => ({ id: play.sourcePlayId, number: play.wristbandNumber })),
+    };
+  });
+  expect(result.ids.sort()).toEqual(allIds.sort());
+  expect(result.firstCall).toEqual({ note: "Keep this note", number: "A11" });
+  expect(result.fallback).toEqual([{ id: "transfer-unmatched", number: "B11" }]);
 });
