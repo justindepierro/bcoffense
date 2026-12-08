@@ -9,13 +9,14 @@ const TEAM_STREAM_REACTION_CHOICES = {
 };
 let _teamStreamReactionPicker = null;
 window.addEventListener("bc-auth-context-changed", () => _teamStreamCloseReactionPicker());
+document.addEventListener("bc:tabchange", () => _teamStreamCloseReactionPicker());
 
 function _teamStreamReactionsHtml(id, view) {
   const postId = escapeAttr(id);
   const pickerId = `teamStreamReactions-${escapeAttr(view)}-${postId}`;
   return `<div class="team-stream-engagement">
     <div class="team-stream-engagement-summary" data-team-stream-engagement-summary hidden>
-      <span class="team-stream-reaction-summary" data-team-stream-reaction-summary hidden>
+      <span class="team-stream-reaction-summary" data-team-stream-reaction-summary role="img" hidden>
         <span aria-hidden="true" data-team-stream-reaction-icons></span>
         <span data-team-stream-likes></span>
       </span>
@@ -91,10 +92,8 @@ function _teamStreamRenderReactions(state, card, post) {
   const tally = summary.querySelector("[data-team-stream-likes]");
   const tallyText = total ? String(total) : "";
   if (tally.textContent !== tallyText) tally.textContent = tallyText;
-  if (total) {
-    const description = activeReactions.map((choice) => `${choice.label}: ${choice.count}`).join(", ");
-    if (summary.getAttribute("aria-description") !== description) summary.setAttribute("aria-description", description);
-  }
+  const summaryLabel = activeReactions.map((choice) => `${choice.label}: ${choice.count}`).join(", ");
+  if (summary.getAttribute("aria-label") !== summaryLabel) summary.setAttribute("aria-label", summaryLabel);
 
   const conversation = card.querySelector("[data-team-stream-conversation-count]");
   const conversationText = _teamStreamConversationCounts(feedback).filter(Boolean).join(" · ");
@@ -218,11 +217,14 @@ function toggleTeamStreamReactionPicker(postId, button) {
   document.addEventListener("scroll", reposition, { ...options, capture: true, passive: true });
   window.addEventListener("resize", reposition, options);
   window.visualViewport?.addEventListener("resize", reposition, options);
-  picker.addEventListener("keydown", (event) => {
+  const closeOnEscape = (event) => {
     if (event.key !== "Escape") return;
+    event.preventDefault();
     event.stopPropagation();
     _teamStreamCloseReactionPicker(true);
-  }, options);
+  };
+  picker.addEventListener("keydown", closeOnEscape, options);
+  button.addEventListener("keydown", closeOnEscape, options);
   (picker.querySelector('[aria-pressed="true"]') || picker.firstElementChild)?.focus({ preventScroll: true });
 }
 
@@ -585,7 +587,7 @@ function _teamStreamThreadScroll(element) {
   if (scroller) scroller.scrollTop += element.getBoundingClientRect().top - _teamStreamThreadViewportTop(scroller) - 16;
 }
 
-function _teamStreamRevealThreadControl(element) {
+function _teamStreamRevealControl(element) {
   const scroller = _teamStreamScrollOwner(element.parentElement);
   if (!scroller) return;
   const viewport = window.visualViewport;
@@ -631,7 +633,7 @@ function _teamStreamWireThread(state, region, thread, post) {
     revealFrame = requestAnimationFrame(() => {
       revealFrame = 0;
       if (!events.signal.aborted && document.activeElement === text && text.getClientRects().length &&
-          (window.visualViewport?.scale ?? 1) < 1.05) _teamStreamRevealThreadControl(text);
+          (window.visualViewport?.scale ?? 1) < 1.05) _teamStreamRevealControl(text);
     });
   };
   text.addEventListener("focus", revealInput, events);
@@ -658,7 +660,7 @@ function _teamStreamWireThread(state, region, thread, post) {
       picker.update(items);
       return true;
     },
-    onReveal: _teamStreamRevealThreadControl,
+    onReveal: _teamStreamRevealControl,
   });
   region._teamStreamTutorialPicker = picker;
   text.setAttribute("aria-controls", "teamStreamThreadMentions");
@@ -966,7 +968,7 @@ function _teamStreamFocusConversation(postId, kind) {
   }
   const title = document.getElementById("teamStreamThreadTitle");
   if (!title?.getClientRects().length) return false;
-  _teamStreamRevealThreadControl(title);
+  _teamStreamRevealControl(title);
   title.focus({ preventScroll: true });
   return true;
 }
@@ -1029,7 +1031,7 @@ function closeInlineTeamStreamThread() {
   state.inlineThread = null;
   _teamStreamRender(state);
   if (target?.getClientRects().length) {
-    _teamStreamRevealThreadControl(target);
+    _teamStreamRevealControl(target);
     target.focus({ preventScroll: true });
   }
   return true;
@@ -1163,7 +1165,7 @@ function _teamStreamStartCompose(state, thread, region, target) {
   _teamStreamRender(state);
   const compose = region.querySelector("[data-team-stream-compose]");
   const input = compose.querySelector("[data-team-stream-message-text]");
-  _teamStreamRevealThreadControl(target.parentId ? compose : input);
+  _teamStreamRevealControl(target.parentId ? compose : input);
   input.focus({ preventScroll: true });
 }
 
@@ -1184,7 +1186,7 @@ function cancelTeamStreamMessage() {
   thread.compose = null;
   _teamStreamRender(state);
   if (target) {
-    _teamStreamRevealThreadControl(target);
+    _teamStreamRevealControl(target);
     target.focus({ preventScroll: true });
   } else {
     region.querySelector("h3")?.focus({ preventScroll: true });
@@ -1234,7 +1236,7 @@ function submitTeamStreamMessage() {
     ...(tutorials.length ? { tutorials, releaseRevision: attachmentDraft.releaseRevision } : {}) });
   const row = region.querySelector(`[data-team-stream-message="${CSS.escape(id)}"]`);
   if (row) {
-    _teamStreamRevealThreadControl(row);
+    _teamStreamRevealControl(row);
     row.focus({ preventScroll: true });
   }
 }

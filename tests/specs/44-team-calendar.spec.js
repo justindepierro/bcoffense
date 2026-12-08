@@ -102,6 +102,17 @@ test("Team calendar shows published dates on Home and lets staff add an event on
     await expect(home.getByRole("button", { name: "Copy Saturday walkthrough" })).toHaveCount(0);
     await expect(home.getByRole("button", { name: `Open ${title} on Bulletin Board` })).toBeVisible();
     await expect(home.getByText(PUBLISHED.body, { exact: true })).toHaveCount(0);
+    const lastDecemberDay = home.locator('[data-team-calendar-day="2026-12-31"]');
+    const firstJanuaryDay = home.locator('[data-team-calendar-day="2027-01-01"]');
+    await lastDecemberDay.focus();
+    await lastDecemberDay.press("ArrowRight");
+    await expect(firstJanuaryDay).toBeFocused();
+    await expect(firstJanuaryDay).toBeInViewport();
+    await expect(home.getByRole("heading", { name: "January 2027" })).toBeVisible();
+    await firstJanuaryDay.press("ArrowLeft");
+    await expect(lastDecemberDay).toBeFocused();
+    await expect(lastDecemberDay).toBeInViewport();
+    await expect(home.getByRole("heading", { name: "December 2026" })).toBeVisible();
     await home.getByRole("button", { name: "Next month" }).click();
     await expect(home.getByRole("heading", { name: "January 2027" })).toBeVisible();
     await expect(home.getByText("No events this month.")).toBeVisible();

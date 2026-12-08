@@ -94,6 +94,19 @@
   gap: var(--space-sm);
 }
 
+.team-stream-board .team-stream-management-head {
+  inline-size: 100%;
+  min-height: 0;
+  padding: 4px var(--space-sm);
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+
+.team-stream-management-head .btn {
+  flex: 0 0 auto;
+  padding-inline: var(--space-sm);
+}
+
 .team-stream-private h3 {
   margin: 0;
   font-size: var(--font-size-lg);
@@ -144,6 +157,20 @@
   white-space: pre-wrap;
 }
 
+.team-stream-scheduled-date {
+  margin: var(--space-xs) 0;
+  font-size: var(--font-size-sm);
+  font-weight: 650;
+}
+
+.team-stream-scheduled-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-sm);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+}
+
 .team-stream-scheduled-warning {
   margin: var(--space-xs) 0 0;
   color: var(--color-status-warn-text);
@@ -177,13 +204,32 @@
 .team-stream-schedule-editor :is(input, select) {
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  height: max(44px, 2.75em);
+  padding-inline: var(--space-sm);
+  border: 1px solid var(--color-border-med);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  color: var(--color-text);
   font-size: max(16px, var(--font-size-sm));
 }
 
 .team-stream-schedule-editor-zone,
-.team-stream-schedule-editor .team-stream-private-actions {
+.team-stream-schedule-editor :is(.team-stream-private-actions, p) {
   grid-column: 1 / -1;
+}
+
+.team-stream-schedule-editor p {
+  margin: 0;
+}
+
+.team-stream-schedule-editor [aria-invalid="true"] {
+  border-color: var(--color-status-warn-text);
+}
+
+@media (max-width: 380px) {
+  .team-stream-schedule-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .team-stream-card,

@@ -761,6 +761,7 @@ test("schedules posts privately, updates the time, and cancels without publishin
   const scheduled = new Map();
   const live = [];
   const writes = [];
+  let rejectFirstTimeChange = true;
   const { userAgent, deviceScaleFactor, isMobile, hasTouch } = testInfo.project.use;
   const playerContext = await browser.newContext({ baseURL, userAgent, deviceScaleFactor, isMobile, hasTouch,
     viewport: coach.viewportSize(), serviceWorkers: "block" });
@@ -794,6 +795,10 @@ test("schedules posts privately, updates the time, and cancels without publishin
         const item = scheduled.get(body.postId);
         expect(body.scheduleRevision).toBe(item.revision);
         if (body.action === "reschedule") {
+          if (rejectFirstTimeChange) {
+            rejectFirstTimeChange = false;
+            return route.fulfill({ status: 503, json: { ok: false, error: "Couldn’t save this time. Try again." } });
+          }
           Object.assign(item, { publishAt: body.publishAt, timeZone: body.timeZone, revision: item.revision + 1 });
           return route.fulfill({ json: { ...scope, item } });
         }
@@ -817,8 +822,23 @@ test("schedules posts privately, updates the time, and cancels without publishin
     await board(coach).getByRole("button", { name: "New team post" }).click();
     await composer.getByRole("textbox", { name: "Message" }).fill(copy);
     await composer.locator("#teamStreamComposerNotifyTeam").setChecked(notify);
-    await composer.getByRole("button", { name: "Schedule", exact: true }).click();
-    await expect(scheduleFields.getByRole("combobox", { name: "Publish time zone", exact: true })).toHaveValue(timeZone);
+    const scheduleToggle = composer.getByRole("button", { name: "Schedule", exact: true });
+    const timeZoneField = scheduleFields.getByRole("combobox", { name: "Publish time zone", exact: true });
+    await composer.locator("#teamStreamComposerBody").evaluate((body) => { body.scrollTop = body.scrollHeight; });
+    await expect(scheduleToggle).toBeInViewport();
+    await scheduleToggle.click();
+    await expect(scheduleFields).toBeFocused();
+    await expect(timeZoneField).toBeInViewport();
+    await expect(timeZoneField).toHaveValue(timeZone);
+    expect((await timeZoneField.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    await expect(scheduleFields.getByRole("status")).toHaveText("Choose a publish date and time.");
+    await expect(composer.getByRole("button", { name: "Schedule post", exact: true })).toBeDisabled();
+    if (notify) {
+      await composer.getByRole("button", { name: "Clear schedule", exact: true }).click();
+      await expect(composer.getByRole("textbox", { name: "Message" })).toHaveValue(copy);
+      await expect(composer.getByRole("button", { name: "Post to Bulletin Board", exact: true })).toBeEnabled();
+      await scheduleToggle.click();
+    }
     await scheduleFields.getByLabel("Publish date", { exact: true }).fill(dateAhead(14));
     await scheduleFields.getByLabel("Publish time", { exact: true }).fill("18:00");
     await expect(composer.getByText("Entire team", { exact: true })).toBeVisible();
@@ -849,17 +869,44 @@ test("schedules posts privately, updates the time, and cancels without publishin
     expect(writes.map(({ action, notifyTeam }) => [action, notifyTeam])).toEqual([["schedule", true], ["schedule", false]]);
 
     await openQueue();
+    await expect(board(coach).getByRole("heading", { name: "Bulletin Board", exact: true })).toBeHidden();
     const practice = queue.getByRole("article").filter({ hasText: practiceNotice });
     await expect(practice.getByText("Team notification on")).toBeVisible();
     await practice.getByRole("button", { name: "Reschedule" }).click();
-    await expect(practice.getByLabel("Time", { exact: true })).toHaveValue("18:00");
-    await practice.getByLabel("Date", { exact: true }).fill(dateAhead(16));
-    await practice.getByLabel("Time", { exact: true }).fill("17:30");
-    await practice.getByRole("combobox", { name: "Time zone", exact: true }).selectOption("America/Chicago");
-    await practice.getByRole("button", { name: "Save new time" }).click();
+    const date = practice.getByLabel("Date", { exact: true });
+    const time = practice.getByLabel("Time", { exact: true });
+    const timeZonePicker = practice.getByRole("combobox", { name: "Time zone", exact: true });
+    const saveTime = practice.getByRole("button", { name: "Save new time" });
+    const rescheduleError = practice.locator("[data-team-stream-reschedule-error]");
+    await expect(date).toBeFocused();
+    await expect(time).toHaveValue("18:00");
+    await assertNoHorizontalOverflow(coach);
+    expect((await timeZonePicker.boundingBox()).height).toBeGreaterThanOrEqual(44);
+    if (coach.viewportSize().width <= 380) {
+      expect((await date.boundingBox()).width).toBeGreaterThan(180);
+      expect((await time.boundingBox()).width).toBeGreaterThan(180);
+    }
+    await date.fill(dateAhead(-2));
+    await saveTime.click();
+    await expect(rescheduleError).toHaveText("Choose today or a later date.");
+    await expect(date).toHaveAttribute("aria-invalid", "true");
+    expect(writes).toHaveLength(2);
+
+    await date.fill(dateAhead(16));
+    await time.fill("17:30");
+    await timeZonePicker.selectOption("America/Chicago");
+    await expect(rescheduleError).toBeHidden();
+    await expect(practice.locator("[data-team-stream-reschedule-preview]")).toBeVisible();
+    await saveTime.click();
+    await expect(rescheduleError).toHaveText("Couldn’t save this time. Try again.");
+    await expect(date).toHaveValue(dateAhead(16));
+    await expect(time).toHaveValue("17:30");
+    await expect(timeZonePicker).toHaveValue("America/Chicago");
+    await saveTime.click();
     await expect(practice.getByRole("button", { name: "Reschedule" })).toBeVisible();
-    expect(writes[2]).toMatchObject({ action: "reschedule", postId: writes[0].id, scheduleRevision: 0, timeZone: "America/Chicago" });
-    expect(writes[2].publishAt).toBeGreaterThan(writes[0].publishAt);
+    expect(writes[3]).toMatchObject({ action: "reschedule", postId: writes[0].id, scheduleRevision: 0, timeZone: "America/Chicago" });
+    expect(writes[3]).toEqual(writes[2]);
+    expect(writes[3].publishAt).toBeGreaterThan(writes[0].publishAt);
 
     const canceled = queue.getByRole("article").filter({ hasText: canceledNotice });
     await canceled.getByRole("button", { name: "Cancel post" }).click();
@@ -869,7 +916,7 @@ test("schedules posts privately, updates the time, and cancels without publishin
     await canceled.getByRole("button", { name: "Cancel post" }).click();
     await confirm.getByRole("button", { name: "Cancel scheduled post" }).click();
     await expect(canceled).toHaveCount(0);
-    expect(writes[3]).toMatchObject({ action: "cancel-scheduled", postId: writes[1].id, scheduleRevision: 0 });
+    expect(writes[4]).toMatchObject({ action: "cancel-scheduled", postId: writes[1].id, scheduleRevision: 0 });
 
     const due = scheduled.get(writes[0].id);
     live.push({ id: due.id, body: due.text, authorName: due.authorName, createdAt: due.publishAt, plays: [], mentions: [] });
@@ -1996,10 +2043,24 @@ test("separates posts, offers emoji reactions, and keeps the conversation in its
   await expect(picker).toBeHidden();
   await expect(quickReaction).toBeFocused();
   await quickReaction.click();
+  await expect(picker).toBeVisible();
+  await quickReaction.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(quickReaction).toBeFocused();
+  await quickReaction.click();
+  await expect(picker).toBeVisible();
+  await page.evaluate(() => {
+    showTab("dashboard");
+    showTab("bulletinboard");
+  });
+  await expect(picker).toBeHidden();
+  await expect(quickReaction).toHaveAttribute("aria-expanded", "false");
+  await quickReaction.click();
   await picker.getByRole("button", { name: "Ready", exact: true }).click();
   await expect(picker).toBeHidden();
   await expect(quickReaction).toHaveAttribute("data-team-stream-reaction-selected", "");
   await expect(quickReaction).toHaveAccessibleName("Ready, change reaction");
+  await expect(featured.getByRole("img", { name: "Ready: 1", exact: true })).toBeVisible();
   await expect.poll(() => fixture.writes.find((write) => write.action === "react")).toMatchObject({ reaction: "ready" });
   fixture.released.react.resolve();
   await expect(plain.locator('[data-action="toggleTeamStreamReactionPicker"]')).toHaveAccessibleName("Like, choose a reaction");

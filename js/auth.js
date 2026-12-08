@@ -1055,7 +1055,8 @@
     if (!currentAuthUser) return false;
     if (["toggleTeamStreamPin", "openWithdrawnTeamStreamPosts", "openScheduledTeamStreamPosts", "closeTeamStreamManagement",
       "loadTeamStreamManagement", "withdrawTeamStreamPost", "restoreTeamStreamPost", "openTeamStreamScheduleEditor",
-      "closeTeamStreamScheduleEditor", "saveTeamStreamScheduledTime", "cancelScheduledTeamStreamPost"].includes(action)) {
+      "closeTeamStreamScheduleEditor", "updateTeamStreamScheduledTime", "saveTeamStreamScheduledTime",
+      "cancelScheduledTeamStreamPost"].includes(action)) {
       return typeof canPublishTeamStream === "function" && canPublishTeamStream();
     }
     if (["openTeamStreamComposer", "openTeamStreamPostEditor", "openTeamStreamEventEditor", "loadLatestTeamStreamPostEdit",

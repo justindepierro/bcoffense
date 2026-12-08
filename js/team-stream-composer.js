@@ -95,6 +95,7 @@ function _streamComposerElements() {
     tutorials: document.getElementById("teamStreamComposerTutorials"),
     event: document.getElementById("teamStreamComposerEvent"),
     schedule: document.getElementById("teamStreamComposerSchedule"),
+    scheduleToggle: document.getElementById("teamStreamComposerScheduleToggle"),
     playReview: document.getElementById("teamStreamComposerPlayReview"),
     poll: document.getElementById("teamStreamComposerPoll"),
     eventAlert: document.getElementById("teamStreamEventAlert"),
@@ -182,10 +183,10 @@ function openTeamStreamComposer(argOrElement, triggerElement, shareSource = null
       const scheduleFields = els.schedule.querySelector("fieldset");
       view.scheduleForm = {
         fields: scheduleFields, inputs: scheduleFields.elements,
-        toggle: els.schedule.querySelector("[data-stream-schedule-toggle]"),
+        toggle: els.scheduleToggle,
         alerts: scheduleFields.querySelector("[data-stream-schedule-alerts]"),
         when: scheduleFields.querySelector("[data-stream-schedule-when]"),
-        status: scheduleFields.querySelector("[data-stream-schedule-status]"),
+        status: document.getElementById("teamStreamComposerScheduleStatus"),
       };
     }
   }
@@ -256,6 +257,7 @@ function closeTeamStreamComposer({ returnFocus = true } = {}) {
   view.els.event.hidden = true;
   view.els.poll.hidden = true;
   view.els.schedule.hidden = true;
+  view.els.scheduleToggle.hidden = true;
   if (view.eventForm) {
     const { fields, inputs, status: eventStatus } = view.eventForm;
     fields.hidden = true;
@@ -341,13 +343,22 @@ function _streamComposerCanEdit(view) {
 }
 
 function _streamComposerWireSchedule(view, options) {
+  const { body } = view.els;
   const { toggle, fields, inputs } = view.scheduleForm;
   toggle.addEventListener("click", () => {
     if (!_streamComposerCanEdit(view)) return;
     const { draft } = view.record;
     const schedule = draft.schedule ? null : { date: "", time: "",
       timeZone: view.teamTimeZone || draft.event?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" };
-    if (_streamComposerSave(view, { ...draft, schedule }) && schedule) inputs.date.focus();
+    const scroll = body.scrollTop;
+    if (!_streamComposerSave(view, { ...draft, schedule })) return;
+    if (schedule) {
+      view.scheduleForm.previousScroll = scroll;
+      fields.focus({ preventScroll: true });
+      body.scrollTop += fields.getBoundingClientRect().top - body.getBoundingClientRect().top - 12;
+    } else {
+      body.scrollTop = view.scheduleForm.previousScroll || 0;
+    }
   }, options);
   fields.addEventListener("change", () => {
     if (!_streamComposerCanEdit(view) || !view.record.draft.schedule) return;
@@ -1276,6 +1287,8 @@ function _streamComposerRenderControls(view) {
   editRecovery.disabled = editLoading;
   if (!editRecovery.hidden) editRecovery.textContent = edit.conflict ? "Load latest version" : edit.eventOnly ? "Retry loading event" : "Retry loading post";
   if (publish.textContent !== title) publish.textContent = title;
+  if (scheduling && !pending && view.scheduleForm) publish.setAttribute("aria-describedby", view.scheduleForm.status.id);
+  else publish.removeAttribute("aria-describedby");
   const message = view.status || eventError || (!view.key && !view.share ? edit ? "Loading post…" : "Checking the current season…" : "");
   if (status.textContent !== message) status.textContent = message;
   if (editLoading || (!view.key && (view.catalogLoading || view.share?.loading))) overlay.setAttribute("aria-busy", "true");
@@ -1291,11 +1304,13 @@ function _streamComposerRenderSchedule(view, validation) {
   const section = view.els.schedule;
   const form = view.scheduleForm;
   const { schedule, notifyTeam, tags } = view.record.draft;
-  section.hidden = !form || Boolean(view.share) || (!schedule && view.canSchedule === false);
-  if (section.hidden) return;
+  const visible = Boolean(form && !view.share && (schedule || view.canSchedule !== false));
+  view.els.scheduleToggle.hidden = !visible;
+  section.hidden = !visible || !schedule;
+  if (!visible) return;
   const { fields, inputs, toggle, alerts, when, status } = form;
   toggle.disabled = !_streamComposerCanEdit(view);
-  toggle.textContent = schedule ? "Post now instead" : "Schedule";
+  toggle.textContent = schedule ? "Clear schedule" : "Schedule";
   toggle.setAttribute("aria-expanded", String(Boolean(schedule)));
   fields.disabled = toggle.disabled;
   fields.hidden = !schedule;
@@ -1317,8 +1332,9 @@ function _streamComposerRenderSchedule(view, validation) {
   when.hidden = !dateLabel;
   const summary = when.querySelector("dd");
   if (summary.textContent !== (dateLabel || "")) summary.textContent = dateLabel || "";
-  const message = view.record.pending ? "" : view.canSchedule === false
-    ? "Scheduling is unavailable for this account." : (validation.error || "");
+  const error = view.canSchedule === false ? "Scheduling is unavailable for this account." : validation.error;
+  const message = view.record.pending ? "" : error || (!validation.payload ? "Choose a publish date and time." : "");
+  status.toggleAttribute("data-invalid", Boolean(error && !view.record.pending));
   if (status.textContent !== message) status.textContent = message;
 }
 

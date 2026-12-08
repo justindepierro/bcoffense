@@ -494,11 +494,11 @@ function _teamCalendarRender(state) {
   more.disabled = Boolean(state.request);
 }
 
-function _teamCalendarShowMonth(state, month, selectedDay = "") {
+function _teamCalendarShowMonth(state, month, selectedDay = "", focusDay = selectedDay) {
   const changed = state.month !== month;
   state.month = month;
   state.selectedDay = selectedDay;
-  state.focusDay = selectedDay;
+  state.focusDay = focusDay;
   if (changed) {
     _teamCalendarClearMonth(state);
     void _teamCalendarLoad(state);
@@ -556,11 +556,18 @@ function _teamCalendarDayKey(event) {
   event.preventDefault();
   const shifted = _teamCalendarDate(date);
   shifted.setUTCDate(shifted.getUTCDate() + offset);
+  if (shifted.getUTCFullYear() < 1 || shifted.getUTCFullYear() > 9999) return;
   const target = shifted.toISOString().slice(0, 10);
-  if (!target.startsWith(state.month)) return;
-  state.focusDay = target;
-  _teamCalendarRender(state);
-  state.section.querySelector(`[data-team-calendar-day="${target}"]`)?.focus({ preventScroll: true });
+  const month = target.slice(0, 7);
+  if (month === state.month) {
+    state.focusDay = target;
+    _teamCalendarRender(state);
+  } else {
+    _teamCalendarShowMonth(state, month, "", target);
+  }
+  const day = state.section.querySelector(`[data-team-calendar-day="${target}"]`);
+  scrollElementWithinPanel(day, { behavior: "auto" });
+  day?.focus({ preventScroll: true });
 }
 
 window.addEventListener("online", () => {

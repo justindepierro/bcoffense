@@ -34,13 +34,30 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
   font-size: max(1.0625rem, var(--font-size-lg));
 }
 
-.team-stream-composer-header .btn {
+.team-stream-composer-header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.team-stream-composer-header [data-action="closeTeamStreamComposer"] {
   flex: 0 0 44px;
   inline-size: 44px;
   min-inline-size: 44px;
   padding: 0;
   border-radius: var(--radius-pill);
   font-size: 1rem;
+}
+
+.team-stream-schedule-toggle {
+  padding-inline: var(--space-sm);
+  font-size: max(.8125rem, var(--font-size-sm));
+}
+
+.team-stream-schedule-toggle[aria-expanded="true"] {
+  border-color: var(--color-primary);
+  background: var(--color-info-light);
 }
 
 .team-stream-composer-body {
@@ -247,6 +264,23 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
 .team-stream-composer-post-options label:has(> :checked) > span {
   color: var(--color-primary);
   font-weight: 650;
+}
+
+.team-stream-composer-schedule {
+  margin-block: var(--space-md) var(--space-sm);
+}
+
+.team-stream-composer-schedule .team-stream-event-source-status {
+  margin: 0 0 var(--space-sm);
+}
+
+.team-stream-composer-schedule .team-stream-event-source-status[data-invalid] {
+  color: var(--color-status-error-text);
+}
+
+/* Native WebKit selects can draw shorter than their min-height. */
+.team-stream-composer-schedule select {
+  height: max(44px, 2.75em);
 }
 
 .team-stream-schedule-preview {
@@ -572,6 +606,11 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
 }
 
 @media (max-width: 360px) {
+  .team-stream-composer-header {
+    gap: var(--space-xs);
+    padding-inline: var(--space-sm);
+  }
+
   .team-stream-composer-event-fields {
     padding-inline: var(--space-sm);
   }

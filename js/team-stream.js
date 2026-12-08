@@ -521,7 +521,12 @@ function openTeamStreamScheduleEditor(id) {
   view.load = null;
   view.edit = { ...wallTime, id, timeZone: item.timeZone, revision: item.revision };
   _teamStreamRender(_teamStream);
-  document.getElementById("teamStreamRescheduleDate")?.focus({ preventScroll: true });
+  const fields = document.getElementById("teamStreamRescheduleFields");
+  updateTeamStreamScheduledTime();
+  if (fields) {
+    _teamStreamRevealControl(fields);
+    fields.elements.publishDate.focus({ preventScroll: true });
+  }
 }
 
 function closeTeamStreamScheduleEditor() {
@@ -539,21 +544,64 @@ function _teamStreamScheduleFocus(id) {
   (editButton || section?.querySelector('[data-action="closeTeamStreamManagement"]'))?.focus({ preventScroll: true });
 }
 
-function saveTeamStreamScheduledTime() {
+function updateTeamStreamScheduledTime() {
+  _teamStreamValidateScheduleEditor();
+}
+
+function _teamStreamShowRescheduleError(fields, message) {
+  const error = fields.querySelector("[data-team-stream-reschedule-error]");
+  error.hidden = !message;
+  error.textContent = message;
+}
+
+function _teamStreamValidateScheduleEditor(reportError = false) {
   const view = _teamStreamScheduledView();
-  if (!view?.edit || view.write || view.confirming) return;
-  const { edit } = view;
-  const date = document.getElementById("teamStreamRescheduleDate");
-  const time = document.getElementById("teamStreamRescheduleTime");
-  const timeZone = document.getElementById("teamStreamRescheduleZone");
-  const publishAt = teamStreamScheduleTimestamp(date.value, time.value, timeZone.value);
-  if (!publishAt || publishAt * 1000 <= Date.now()) {
-    showToast("Choose a future date and time that exists in the selected time zone.", { type: "warning" });
-    (date.value ? time : date).focus({ preventScroll: true });
+  const fields = document.getElementById("teamStreamRescheduleFields");
+  if (!view?.edit || !fields || view.write || view.confirming) return;
+  const { publishDate, publishTime, publishTimeZone } = fields.elements;
+  const timeZone = publishTimeZone.value;
+  const now = Date.now();
+  const earliest = teamStreamScheduleWallTime(Math.floor(now / 1000), timeZone)?.date || "";
+  publishDate.min = earliest;
+  const publishAt = teamStreamScheduleTimestamp(publishDate.value, publishTime.value, timeZone);
+  const dateInvalid = !publishDate.value || publishDate.value < earliest;
+  const invalidField = dateInvalid ? publishDate : !publishTime.value || publishAt === null || publishAt * 1000 <= now ? publishTime : null;
+  const current = view.items.find((item) => item.id === view.edit.id);
+  const preview = fields.querySelector("[data-team-stream-reschedule-preview]");
+  const timeChanged = publishAt !== current?.publishAt || timeZone !== current?.timeZone;
+  preview.textContent = !invalidField && timeChanged ? teamStreamScheduleDateLabel(publishAt, timeZone) : "";
+  preview.hidden = !preview.textContent;
+  _teamStreamShowRescheduleError(fields, "");
+  for (const field of [publishDate, publishTime]) {
+    const invalid = reportError && field === invalidField;
+    if (invalid) {
+      field.setAttribute("aria-invalid", "true");
+      field.setAttribute("aria-describedby", "teamStreamRescheduleError");
+    } else {
+      field.removeAttribute("aria-invalid");
+      field.removeAttribute("aria-describedby");
+    }
+  }
+  if (invalidField) {
+    if (reportError) {
+      const message = dateInvalid ? "Choose today or a later date." : !publishTime.value ? "Choose a publish time."
+        : publishAt === null ? "That time doesn’t exist in this time zone. Choose another time." : "Choose a future publish time.";
+      _teamStreamShowRescheduleError(fields, message);
+      _teamStreamRevealControl(invalidField);
+      invalidField.focus({ preventScroll: true });
+    }
     return;
   }
+  return { publishAt, timeZone };
+}
+
+function saveTeamStreamScheduledTime() {
+  const view = _teamStreamScheduledView();
+  const input = _teamStreamValidateScheduleEditor(true);
+  if (!input) return;
+  const { edit } = view;
   return _teamStreamChangeScheduled(view, { action: "reschedule", postId: edit.id,
-    scheduleRevision: edit.revision, publishAt, timeZone: timeZone.value });
+    scheduleRevision: edit.revision, ...input });
 }
 
 async function cancelScheduledTeamStreamPost(id) {
@@ -601,7 +649,9 @@ async function _teamStreamChangeScheduled(view, input) {
       view.edit = null;
       reload = true;
     }
-    showToast(error.message, { type: "warning" });
+    const fields = document.getElementById("teamStreamRescheduleFields");
+    if (!canceled && view.edit?.id === postId && fields) _teamStreamShowRescheduleError(fields, error.message);
+    else showToast(error.message, { type: "warning" });
   } finally {
     if (current()) {
       view.write = null;
@@ -1084,8 +1134,10 @@ function _teamStreamFeedShell(body) {
     <button type="button" class="btn btn-secondary" data-action="refreshTeamStream" hidden>Retry</button>
     <div class="team-stream-detail-card"><div data-team-stream-detail-post></div>${_teamStreamThreadHtml()}</div>
   </section><section class="team-stream-private" data-team-stream-private aria-labelledby="teamStreamManagementTitle" hidden>
-    <button type="button" class="btn btn-ghost team-stream-back" data-action="closeTeamStreamManagement"><span aria-hidden="true">←</span> Back to Bulletin Board</button>
-    <h3 id="teamStreamManagementTitle"></h3>
+    <header class="team-stream-header team-stream-management-head">
+      <button type="button" class="btn btn-quiet" data-action="closeTeamStreamManagement" aria-label="Back to Bulletin Board"><span aria-hidden="true">←</span> Board</button>
+      <h3 id="teamStreamManagementTitle"></h3>
+    </header>
     <p class="team-stream-status" data-team-stream-private-status role="status"></p>
     <div class="team-stream-posts" data-team-stream-private-posts></div>
     <button type="button" class="btn btn-secondary" data-action="loadTeamStreamManagement" hidden>Retry</button>
@@ -1116,17 +1168,22 @@ function _teamStreamScheduledCard(view, item) {
   return `<article class="team-stream-private-post" data-scheduled-post="${id}">
     <div class="team-stream-scheduled-info">
       <strong>${escapeHtml(item.text || "Post with attachments")}</strong>
-      <p class="team-stream-status">${escapeHtml(displayTime)} · ${escapeHtml(item.authorName || "Coach")}</p>
-      <p class="team-stream-status">${item.notifyTeam ? "Team notification on" : "Team notification off"}${item.hasTags ? " · Tagged players notified" : ""}</p>
+      <p class="team-stream-scheduled-date">${escapeHtml(displayTime)}</p>
+      <div class="team-stream-scheduled-meta">
+        <span>${escapeHtml(item.authorName || "Coach")}</span>
+        <span>${item.notifyTeam ? "Team notification on" : "Team notification off"}${item.hasTags ? " · Tagged players notified" : ""}</span>
+      </div>
       ${warning ? `<p class="team-stream-scheduled-warning"><strong>Couldn’t publish.</strong> ${escapeHtml(warning)}</p>` : ""}
     </div>
-    ${edit ? `<fieldset class="team-stream-schedule-editor">
+    ${edit ? `<fieldset id="teamStreamRescheduleFields" class="team-stream-schedule-editor">
       <legend>Change publish time</legend>
-      <label>Date<input id="teamStreamRescheduleDate" type="date" value="${escapeAttr(edit.date)}" data-auth-allow-input="true"></label>
-      <label>Time<input id="teamStreamRescheduleTime" type="time" value="${escapeAttr(edit.time)}" data-auth-allow-input="true"></label>
-      <label class="team-stream-schedule-editor-zone">Time zone<select id="teamStreamRescheduleZone" data-auth-allow-input="true">${zoneOptions}</select></label>
+      <label>Date<input id="teamStreamRescheduleDate" name="publishDate" type="date" value="${escapeAttr(edit.date)}" data-onchange="updateTeamStreamScheduledTime" data-auth-allow-input="true" required></label>
+      <label>Time<input id="teamStreamRescheduleTime" name="publishTime" type="time" value="${escapeAttr(edit.time)}" data-onchange="updateTeamStreamScheduledTime" data-auth-allow-input="true" required></label>
+      <label class="team-stream-schedule-editor-zone">Time zone<select id="teamStreamRescheduleZone" name="publishTimeZone" data-onchange="updateTeamStreamScheduledTime" data-auth-allow-input="true">${zoneOptions}</select></label>
+      <p class="team-stream-status" data-team-stream-reschedule-preview role="status" hidden></p>
+      <p class="team-stream-scheduled-warning" id="teamStreamRescheduleError" data-team-stream-reschedule-error role="alert" hidden></p>
       <div class="team-stream-private-actions">
-        <button type="button" class="btn btn-quiet" data-action="closeTeamStreamScheduleEditor">Back</button>
+        <button type="button" class="btn btn-quiet" data-action="closeTeamStreamScheduleEditor">Keep current time</button>
         <button type="button" class="btn btn-primary" data-action="saveTeamStreamScheduledTime">Save new time</button>
       </div>
     </fieldset>` : `<div class="team-stream-private-actions">
@@ -1175,6 +1232,12 @@ function _teamStreamRenderManagement(state, body) {
     const disabled = String(Boolean(scheduled ? view.write : state.visibilityWrite));
     if (button.getAttribute("aria-disabled") !== disabled) button.setAttribute("aria-disabled", disabled);
   }
+  const saveTime = list.querySelector('[data-action="saveTeamStreamScheduledTime"]');
+  if (saveTime) {
+    const saving = view.write && view.write === view.edit?.id;
+    const label = saving ? "Saving…" : "Save new time";
+    if (saveTime.textContent !== label) saveTime.textContent = label;
+  }
   section.querySelector('[data-action="loadTeamStreamManagement"]:not([data-arg])').hidden = !view.error;
   const more = section.querySelector('[data-action="loadTeamStreamManagement"][data-arg="more"]');
   more.hidden = !view.nextCursor || Boolean(view.error);
@@ -1211,7 +1274,10 @@ function _teamStreamRender(state) {
   _teamStreamFeedShell(body);
   const compose = document.getElementById("teamStreamComposeBtn");
   if ((!canCompose || !state.canPublish) && state.managementView) _teamStreamDismissManagement(state);
-  if (compose) compose.hidden = !canCompose || Boolean(state.managementView);
+  if (compose) {
+    compose.closest(".team-stream-header").hidden = Boolean(state.managementView);
+    compose.hidden = !canCompose;
+  }
   const feed = body.querySelector("[data-team-stream-feed]");
   const detail = body.querySelector("[data-team-stream-detail]");
   feed.querySelector("[data-team-stream-management]").hidden = !canCompose || !state.canPublish;
