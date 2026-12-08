@@ -47,6 +47,7 @@ const {
   getNotificationOutboxDeliveryState,
 } = await import("../functions/_lib/notification-outbox.js");
 const { normalizeTeamStreamPost, readTeamStreamScope } = await import("../functions/_lib/team-stream.js");
+const { getNotifications } = await import("../functions/_lib/d1-notifications.js");
 const { scheduleTeamStreamPost } = await import("../functions/_lib/team-stream-schedule.js");
 const {
   default: worker,
@@ -595,6 +596,29 @@ try {
   assert.deepEqual(sent, [{ v: 1, id: alert.id }], "publishing a scheduled post queues its alert using only the durable ID");
   await minuteTick();
   assert.equal(sent.length, 1, "another minute tick cannot republish or notify twice");
+
+  const reminderId = "8e601216-a00c-4581-b4ae-d99096814a14";
+  scheduleDatabase.prepare("UPDATE team_stream_posts SET event_json = ? WHERE id = ?")
+    .run(JSON.stringify({ details: { title: "Friday practice" }, startsAt: (now + 7200) * 1000 }), postId);
+  scheduleDatabase.prepare(`INSERT INTO team_stream_reminders
+      (id, team_id, post_id, kind, send_at, deadline_at, time_zone, target_revision)
+    VALUES (?, ?, ?, 'rsvp', ?, ?, 'UTC', 0)`).run(reminderId, teamId, postId, now + 3600, now + 7200);
+  await minuteTick();
+  assert.equal(sent.length, 1, "the minute trigger doesn't send a future reminder");
+  scheduleDatabase.prepare("UPDATE team_stream_reminders SET send_at = unixepoch() - 1 WHERE id = ?").run(reminderId);
+  await worker.scheduled({ cron: "*/5 * * * *" }, env);
+  assert.equal(sent.length, 1, "the repair trigger leaves scheduled reminders to the minute trigger");
+  await minuteTick();
+  const reminder = scheduleDatabase.prepare(`SELECT id, state, deep_link FROM notification_outbox
+    WHERE notification_type = 'team_reminder'`).get();
+  assert.equal(reminder.state, "queued");
+  assert.equal(reminder.deep_link, `bulletin:${postId}`);
+  assert.deepEqual(sent.at(-1), { v: 1, id: reminder.id });
+  const { notifications } = await getNotifications(env.DB, "schedule-player", { filter: "practice" });
+  assert.deepEqual(notifications.map(({ id, type, category }) => [id, type, category]),
+    [[reminder.id, "team_reminder", "practice"]], "the new alert appears in the Practice filter");
+  await minuteTick();
+  assert.equal(sent.length, 2, "the reminder only queues one delivery across minute ticks");
 } finally {
   scheduleDatabase.close();
 }

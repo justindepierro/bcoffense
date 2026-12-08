@@ -293,6 +293,7 @@ function _teamStreamAcceptSeason(state, seasonId) {
     _teamPostAcknowledgmentReset();
     _teamPlayReviewReset();
     _teamPollReset();
+    if (typeof closeTeamStreamReminders === "function") closeTeamStreamReminders({ returnFocus: false });
     state.posts.clear();
     state.writes.clear();
     state.reactions.clear();
@@ -973,10 +974,13 @@ function _teamStreamCardHtml(post, view) {
     ? `<button type="button" class="team-stream-pin" data-action="toggleTeamStreamPin" data-arg="${escapeAttr(post.id)}" hidden>Pin post</button>` : "";
   const withdraw = view !== "home" && !post.pending && Number.isSafeInteger(post.visibilityRevision)
     ? `<button type="button" data-action="withdrawTeamStreamPost" data-arg="${escapeAttr(post.id)}">Withdraw post</button>` : "";
-  const options = edit || pin || withdraw ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${edit || withdraw ? "" : " hidden"}>
+  const reminders = view !== "home" && typeof canManageTeamStreamReminders === "function" && canManageTeamStreamReminders(post)
+    ? `<button type="button" data-action="openTeamStreamReminders" data-arg="${escapeAttr(post.id)}"
+      aria-haspopup="dialog">${communicationIcon("bell")} Reminders</button>` : "";
+  const options = edit || pin || withdraw || reminders ? `<div class="tool-menu-wrap team-stream-post-menu" data-anchored${edit || withdraw || reminders ? "" : " hidden"}>
     <button type="button" class="btn btn-ghost team-stream-post-menu-trigger" data-action="toggleParentOpen"
       data-arg="${escapeAttr(post.id)}" aria-label="Post options" aria-haspopup="menu" aria-expanded="false">${communicationIcon("dots")}</button>
-    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${pin}${withdraw}</div>
+    <div class="tool-menu team-stream-post-options" aria-label="Post options">${edit}${reminders}${pin}${withdraw}</div>
   </div>` : "";
   return `<article class="team-stream-card team-stream-card--${view}" data-team-stream-post="${escapeAttr(post.id)}"
     data-team-stream-card-kind="${kind}"${post.pending ? ' data-team-stream-pending="true"' : ""}>
@@ -1107,7 +1111,7 @@ function _teamStreamRenderPin(state, card, id) {
   const hidden = !_teamStreamCanPin(state);
   const text = state.pinRequest?.postId === id ? "Saving…" : pinned ? "Unpin post" : "Pin post";
   const busy = String(Boolean(state.pinRequest));
-  const hideOptions = hidden && !menu.querySelector('[data-action="openTeamStreamPostEditor"], [data-action="withdrawTeamStreamPost"]');
+  const hideOptions = hidden && !menu.querySelector('[data-action="openTeamStreamPostEditor"], [data-action="withdrawTeamStreamPost"], [data-action="openTeamStreamReminders"]');
   if (hideOptions) _teamStreamClosePostMenu(card);
   if (wrap.hidden !== hideOptions) wrap.hidden = hideOptions;
   if (button.hidden !== hidden) button.hidden = hidden;

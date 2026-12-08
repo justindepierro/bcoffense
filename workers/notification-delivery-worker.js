@@ -4,7 +4,8 @@
  * This Worker deliberately has no `fetch()` handler. Pages Functions enqueue
  * an opaque `{ v: 1, id }` reference after durable outbox work is committed;
  * all notification content remains in D1 instead of travelling through Queue
- * storage or logs. A separate cron publishes scheduled Bulletin Board posts.
+ * storage or logs. A separate cron publishes scheduled Bulletin Board posts
+ * and sends due reminders.
  *
  * Core outbox contract (implemented in functions/_lib/notification-outbox.js):
  *
@@ -31,6 +32,7 @@ import {
   claimNotificationOutboxDelivery,
   completeNotificationOutboxDelivery,
   findDueNotificationOutboxIds,
+  recheckTeamStreamReminderDelivery,
   retryNotificationOutboxDelivery,
 } from "../functions/_lib/notification-outbox.js";
 import { sendPushToUser } from "../functions/_lib/d1-push.js";
@@ -53,6 +55,7 @@ import {
   reconcileTeamStreamNotificationEvent,
 } from "../functions/_lib/team-stream-notification-events.js";
 import { publishDueTeamStreamPosts } from "../functions/_lib/team-stream-schedule.js";
+import { dispatchDueTeamStreamReminders } from "../functions/_lib/team-stream-reminder-delivery.js";
 
 const OUTBOX_MESSAGE_VERSION = 1;
 const OUTBOX_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -290,6 +293,10 @@ async function processNotificationOutboxMessage(message, env) {
   }
 
   try {
+    if (delivery.requiresReminderEligibility && !await recheckTeamStreamReminderDelivery(env.DB, delivery, nowSeconds())) {
+      await cancelMalformedClaim(message, env, delivery.id, delivery.leaseToken, "reminder_recipient_ineligible", delivery.attemptCount);
+      return;
+    }
     const outcome = await sendPushToUser(
       env,
       env.DB,
@@ -502,9 +509,18 @@ export default {
     if (controller.cron === NOTIFICATION_REPAIR_CRON) {
       await sweepNotificationOutbox(env);
     } else if (controller.cron === BULLETIN_PUBLISH_CRON) {
-      const { due, published, blocked, deferred } = await publishDueTeamStreamPosts(env, { limit: SCHEDULED_POST_LIMIT });
-      for (const post of published) await publishTeamStreamNotificationEvents({ env }, post);
-      if (due) log("info", "bulletin_scheduled_publish", { due, published: published.length, blocked, deferred });
+      try {
+        const { due, published, blocked, deferred } = await publishDueTeamStreamPosts(env, { limit: SCHEDULED_POST_LIMIT });
+        for (const post of published) await publishTeamStreamNotificationEvents({ env }, post);
+        if (due) log("info", "bulletin_scheduled_publish", { due, published: published.length, blocked, deferred });
+      } finally {
+        try {
+          const reminders = await dispatchDueTeamStreamReminders(env);
+          if (reminders.due) log("info", "bulletin_scheduled_reminders", reminders);
+        } catch (error) {
+          log("error", "bulletin_scheduled_reminders_failed", { error: safeErrorDetail(error) });
+        }
+      }
     }
   },
 };

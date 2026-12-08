@@ -78,6 +78,33 @@ function eventUtcTime(date, time, formatter, label) {
   return Math.min(...candidates);
 }
 
+export function teamStreamLocalDayStart(date, timeZone) {
+  const midnight = eventDate(date, "date");
+  const formatter = zoneFormatter(timeZone);
+  try {
+    return eventUtcTime(date, "00:00", formatter, "date");
+  } catch (error) {
+    if (!(error instanceof TeamStreamError)) throw error;
+    // If a clock change skips midnight, find the first instant of the date.
+    // Use second boundaries to match the precision of the formatter.
+    const firstSample = Math.floor((midnight - 24 * HOUR) / 1000);
+    const lastSample = Math.floor((midnight + 24 * HOUR) / 1000);
+    let after = firstSample;
+    for (; after <= lastSample; after += HOUR / 1000) {
+      if (localTimeAsUtc(formatter, after * 1000) >= midnight) break;
+    }
+    let before = after - HOUR / 1000;
+    while (after - before > 1) {
+      const sample = Math.floor((before + after) / 2);
+      if (localTimeAsUtc(formatter, sample * 1000) < midnight) before = sample;
+      else after = sample;
+    }
+    const local = localTimeAsUtc(formatter, after * 1000);
+    if (Number.isFinite(local) && local >= midnight && local < midnight + 24 * HOUR) return after * 1000;
+    throw error;
+  }
+}
+
 export function normalizeTeamStreamEvent(input) {
   if (input === undefined || input === null) return null;
   if (typeof input !== "object" || Array.isArray(input) || !EVENT_KINDS.has(input.kind)) {

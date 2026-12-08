@@ -405,7 +405,7 @@ function _notificationRank(item) {
   const category = item.category || (_NOTIF_CONVERSATION_TYPES.has(item.type) || String(item.deepLink || "").startsWith("play:")
     ? "questions" : item.type === "team_announcement" ? "announcements" : "");
   const important = ["questions", "announcements"].includes(category) ||
-    ["script_published", "quiz_homework"].includes(item.type);
+    ["script_published", "quiz_homework", "team_reminder"].includes(item.type);
   return important ? 0 : 1;
 }
 
@@ -574,6 +574,7 @@ const _NOTIF_ICONS = {
   media_update: "video",
   team_update: "ball-american-football",
   team_announcement: "speakerphone",
+  team_reminder: "bell",
   moderation_alert: "alert-triangle",
 };
 
@@ -594,6 +595,7 @@ const _NOTIF_LABELS = {
   media_update: "Media updated",
   team_update: "Team update",
   team_announcement: "Announcement",
+  team_reminder: "Reminder",
   moderation_alert: "Needs review",
 };
 

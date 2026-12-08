@@ -1056,7 +1056,7 @@
     if (["toggleTeamStreamPin", "openWithdrawnTeamStreamPosts", "openScheduledTeamStreamPosts", "closeTeamStreamManagement",
       "loadTeamStreamManagement", "withdrawTeamStreamPost", "restoreTeamStreamPost", "openTeamStreamScheduleEditor",
       "closeTeamStreamScheduleEditor", "updateTeamStreamScheduledTime", "saveTeamStreamScheduledTime",
-      "cancelScheduledTeamStreamPost"].includes(action)) {
+      "cancelScheduledTeamStreamPost", "openTeamStreamReminders", "cancelTeamStreamReminder", "retryTeamStreamReminders"].includes(action)) {
       return typeof canPublishTeamStream === "function" && canPublishTeamStream();
     }
     if (["openTeamStreamComposer", "openTeamStreamPostEditor", "openTeamStreamEventEditor", "loadLatestTeamStreamPostEdit",

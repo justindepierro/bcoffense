@@ -80,7 +80,7 @@ Build **Edit post** first. Follow with **Event cards**, **Add to phone calendar*
 9. [x] **Required acknowledgments.** Let staff ask players to tap **I’ve read this** for a key announcement. Give staff a private list of who confirmed the current version and who still needs a follow-up. Ask players to confirm again when staff update a post that requires it.
 10. [x] **Assign a play review.** Turn attached plays or a published practice into an ordered review checklist with a due date. Players can open and mark each available play reviewed. Staff can see a private completion summary. Changing the assigned plays resets progress, and editing the due date preserves it.
 11. [x] **Run a team poll.** Add a short multiple-choice poll to a post with a closing time. Let players update their vote while the poll is open. The author can show anonymous totals while voting is open, after a player votes, or once the poll closes.
-12. [ ] **Send scheduled reminders.** Let staff set reminders for upcoming events, responses, or review deadlines. Stop reminders when an event is canceled or when the player completes the requested action.
+12. [x] **Send scheduled reminders.** Staff can open **Reminders** from a published event or play review. An event reminder skips players who declined, an RSVP reminder skips players who already answered, and a play-review reminder skips completed checklists. Check the post audience again at delivery. Moving or canceling an event, withdrawing the post, or changing the review assignment ends its old reminders.
 
 ### Milestone 10 — Find and revisit posts
 

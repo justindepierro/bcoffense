@@ -759,6 +759,103 @@ test("withdraws a Bulletin Board post and restores its conversation and exact li
   }
 });
 
+test("schedules and cancels an RSVP reminder from a published post", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  const deadlineAt = Math.floor(Date.now() / 1000) + 4 * 86_400;
+  const timeZone = "America/Los_Angeles";
+  const post = {
+    id: "051359f3-32df-4845-991d-f278b0eb76b9", createdAt: 1796563200, authorName: "Fixture coach",
+    body: "", plays: [], mentions: [], visibilityRevision: 0, audience: { kind: "groups", groups: [{ id: "varsity", label: "Varsity" }] },
+    event: { title: "Varsity practice", kind: "practice", timeZone, status: "scheduled",
+      date: new Date(deadlineAt * 1000).toISOString().slice(0, 10), startTime: "15:00", endTime: "16:00" },
+  };
+  const fixture = boardFeedbackFixture({ secondPost: post });
+  await fixture.install(page, "coach");
+  const writes = [];
+  let reads = 0;
+  let targetRevision = 0;
+  let currentDeadline = deadlineAt;
+  let scheduled = null;
+  const snapshot = () => ({
+    ok: true, postId: post.id, seasonId: SEASON, timeZone,
+    kinds: ["event", "rsvp"].map((kind) => ({ kind, deadlineAt: currentDeadline, targetRevision })),
+    reminders: scheduled ? [scheduled] : [],
+  });
+  await page.route(/\/api\/team-stream-reminders(?:\?|$)/, (route) => {
+    const request = route.request();
+    expect(request.headers()["x-bc-expected-actor"]).toBe(SESSION_USER.coach);
+    expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
+    expect(new URL(request.url()).searchParams.get("post")).toBe(post.id);
+    if (request.method() === "GET") {
+      reads++;
+      return reads === 1
+        ? route.fulfill({ status: 503, json: { ok: false, error: "Reminder loading was interrupted." } })
+        : route.fulfill({ json: snapshot() });
+    }
+    const body = request.postDataJSON();
+    expect(body).toMatchObject({ postId: post.id, expectedActor: SESSION_USER.coach, expectedTeamId: "team-e2e", seasonId: SEASON });
+    writes.push(body);
+    if (body.action === "schedule") {
+      expect(body).toMatchObject({ kind: "rsvp", timeZone, expectedDeadlineAt: currentDeadline, expectedTargetRevision: targetRevision });
+      expect(body.sendAt).toBeLessThan(deadlineAt);
+      expect(body.sendAt).toBeGreaterThan(Math.floor(Date.now() / 1000));
+      if (writes.length === 1) {
+        return route.fulfill({ status: 503, json: { ok: false, error: "Couldn’t confirm the reminder change. Try again." } });
+      }
+      expect(body.id).toBe(writes[0].id);
+      if (writes.length === 2) {
+        currentDeadline += 1800;
+        targetRevision++;
+        return route.fulfill({ status: 409, json: { ok: false, code: "stream_reminder_changed",
+          error: "The event time changed. Check the new reminder deadline." } });
+      }
+      scheduled = { id: body.id, kind: body.kind, sendAt: body.sendAt, timeZone, status: "scheduled" };
+      return route.fulfill({ status: 201, json: { ...snapshot(), reminder: scheduled } });
+    }
+    expect(body).toMatchObject({ action: "cancel", id: scheduled.id });
+    scheduled = null;
+    return route.fulfill({ json: snapshot() });
+  });
+
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+  const card = page.locator(`#bulletinboard [data-team-stream-post="${post.id}"]`);
+  await choosePostOption(page, card, "Reminders");
+  const dialog = page.getByRole("dialog", { name: "Reminders", exact: true });
+  const status = dialog.getByRole("status");
+  await expect(status).toContainText("Reminder loading was interrupted.");
+  await dialog.getByRole("button", { name: "Retry loading reminders" }).click();
+  await dialog.getByLabel("Reminder type").selectOption("rsvp");
+  await expect(dialog.getByLabel("Time zone")).toHaveValue(timeZone);
+  await expect(dialog.getByText("Alerts players who haven’t responded to the current event date.")).toBeVisible();
+  const schedule = dialog.getByRole("button", { name: "Schedule reminder", exact: true });
+  expect((await schedule.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await assertNoHorizontalOverflow(page);
+  await schedule.click();
+  await expect(status).toHaveText("Couldn’t confirm the reminder change. Try again.");
+  await schedule.click();
+  await expect(status).toHaveText("The event time changed. Check the new reminder deadline.");
+  await expect(dialog.getByLabel("Reminder type")).toHaveValue("rsvp");
+  await schedule.click();
+  await expect(status).toHaveText("Reminder scheduled.");
+  const scheduledList = dialog.getByRole("list", { name: "Scheduled reminders" });
+  await expect(scheduledList).toContainText("RSVP reminder");
+  await expect(dialog.getByLabel("Reminder type")).toHaveValue("event");
+  await dialog.getByRole("button", { name: "Close reminders" }).click();
+  await expect(postOptions(card)).toBeFocused();
+
+  await choosePostOption(page, card, "Reminders");
+  await scheduledList.getByRole("button", { name: "Cancel RSVP reminder" }).click();
+  await expect(status).toHaveText("Reminder canceled.");
+  await expect(scheduledList).toBeHidden();
+  await dialog.getByLabel("Reminder type").selectOption("rsvp");
+  await expect(dialog.getByLabel("Send date")).not.toHaveValue("");
+  await dialog.getByRole("button", { name: "Close reminders" }).click();
+  await expect(postOptions(card)).toBeFocused();
+  expect(writes.map(({ action }) => action)).toEqual(["schedule", "schedule", "schedule", "cancel"]);
+});
+
 test("schedules posts privately, updates the time, and cancels without publishing", async ({ page: coach, browser, baseURL }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   test.setTimeout(70_000);

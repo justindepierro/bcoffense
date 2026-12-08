@@ -11,6 +11,7 @@
 
 import { discussionDeliveryRecipientsSql } from "./discussion-notification-audience.js";
 import { teamStreamDeliveryRecipientsSql } from "./team-stream-notification-audience.js";
+import { TEAM_STREAM_REMINDER_EVENT_PREFIX, teamStreamReminderRecipientsSql } from "./team-stream-reminder-audience.js";
 
 export const NOTIFICATION_OUTBOX_QUEUE_VERSION = 1;
 export const NOTIFICATION_OUTBOX_LEASE_SECONDS = 120;
@@ -39,6 +40,9 @@ const DELIVERY_KINDS = new Set(["team_broadcast", "quiz_homework", "discussion"]
 const TERMINAL_STATES = new Set(["delivered", "dead"]);
 
 function conversationRecipientsSql(eventKey, recipientFilter, eventKeyExpression = "?") {
+  if (eventKey.startsWith(TEAM_STREAM_REMINDER_EVENT_PREFIX)) {
+    return teamStreamReminderRecipientsSql(eventKeyExpression, recipientFilter);
+  }
   const selectRecipients = eventKey.startsWith("bulletin:") ? teamStreamDeliveryRecipientsSql : discussionDeliveryRecipientsSql;
   return selectRecipients(eventKeyExpression, recipientFilter);
 }
@@ -288,6 +292,7 @@ function toClaimedDelivery(row) {
     // can never complete a newer claimant's delivery.
     leaseToken: String(row.lease_token || ""),
     attemptCount: Number(row.attempt_count || 0),
+    ...(row.event_key.startsWith(TEAM_STREAM_REMINDER_EVENT_PREFIX) ? { requiresReminderEligibility: true } : {}),
     notification: {
       type: String(row.notification_type || ""),
       title: String(row.title || ""),
@@ -697,6 +702,14 @@ export async function claimNotificationOutboxDelivery(db, outboxId, now = Date.n
     return { state: "cancelled" };
   }
   return { state: "not_due" };
+}
+
+export async function recheckTeamStreamReminderDelivery(db, delivery, now = Date.now()) {
+  const row = await db.prepare(`SELECT 1 FROM notification_outbox o
+    WHERE o.id = ? AND o.lease_token = ? AND o.lease_expires_at > ? AND o.state = 'processing'
+      AND EXISTS (${teamStreamReminderRecipientsSql("o.event_key", "recipient.id = o.recipient_user_id AND source.team_id = o.team_id")})`)
+    .bind(delivery.id, delivery.leaseToken, nowSeconds(now)).first();
+  return Boolean(row);
 }
 
 /** Finalize a claimed delivery after the push worker has reached a terminal outcome. */

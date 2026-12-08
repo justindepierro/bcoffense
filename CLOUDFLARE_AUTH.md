@@ -422,6 +422,12 @@ Existing posts and scheduled drafts keep their whole-team audience. After
 restricted posts have been published, any rollback must keep the audience
 checks in both services.
 
+### Bulletin Board scheduled reminders
+
+Apply `0070_team_stream_reminders.sql`, then deploy the notification Worker
+before deploying Pages. The existing minute trigger checks due reminders. The
+outbox checks the current event, review, and player progress before delivering.
+
 ## Daily media workflow after the containment release
 
 ### Diagrams

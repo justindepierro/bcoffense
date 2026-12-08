@@ -240,6 +240,113 @@
   }
 }
 
+.team-stream-reminder-overlay.app-layer-active {
+  height: var(--app-visual-viewport-height, 100dvh);
+  overflow: hidden;
+}
+
+.team-stream-reminder-dialog.custom-modal {
+  width: min(100%, 30rem);
+  max-height: var(--app-layer-usable-height, calc(100dvh - 56px));
+}
+
+.team-stream-reminder-head {
+  justify-content: space-between;
+  gap: var(--space-sm);
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.team-stream-reminder-dialog .btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.team-stream-reminder-body.custom-modal-body {
+  display: grid;
+  gap: var(--space-sm);
+  padding-block: var(--space-sm);
+}
+
+.team-stream-reminder-body.custom-modal-body p {
+  margin: 0;
+}
+
+.team-stream-reminder-post {
+  color: var(--color-text);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.team-stream-reminder-body [data-reminder-status]:empty {
+  position: absolute;
+}
+
+.team-stream-reminder-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-stream-reminder-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding: var(--space-xs) 0;
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.team-stream-reminder-list p {
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.team-stream-reminder-form fieldset {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+}
+
+.team-stream-reminder-form legend {
+  padding-inline: var(--space-xs);
+  font-weight: 650;
+}
+
+.team-stream-reminder-form label {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-xs);
+  font-size: var(--font-size-sm);
+}
+
+.team-stream-reminder-form .custom-modal-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: var(--space-sm);
+  font-size: max(16px, var(--font-size-sm));
+}
+
+.team-stream-reminder-wide,
+.team-stream-reminder-form button {
+  grid-column: 1 / -1;
+}
+
+.team-stream-reminder-form button {
+  justify-self: start;
+}
+
+@media (max-width: 380px) {
+  .team-stream-reminder-form fieldset {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .team-stream-card,
 .team-stream-detail-card {
   --team-stream-kind-accent: var(--color-border-med);

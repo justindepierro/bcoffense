@@ -65,6 +65,11 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
       "team_id", "season_id", "id", "author_user_id", "author_name", "payload_json", "preview_text", "notify_team",
       "time_zone", "publish_at", "retry_at", "revision", "status", "error_code", "creation_digest",
     ]),
+    team_stream_reminders: Object.freeze([
+      "id", "team_id", "post_id", "kind", "send_at", "deadline_at", "time_zone",
+      "target_revision", "target_date", "status", "retry_at", "review_play_ids_json",
+      "release_revision", "created_at", "processed_at",
+    ]),
     team_stream_posts: Object.freeze([
       "team_id", "season_id", "id", "author_key", "author_name", "body", "play_ids_json", "mentions_json", "created_at", "notify_team",
       "tags_json", "tag_recipients_json", "revision", "edited_at", "edit_operation_id", "edit_digest", "edit_notify_team", "publish_digest", "event_json",
@@ -115,6 +120,7 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
     team_stream_unpin_withdrawn: "team_stream_posts",
     team_stream_keep_published_audience: "team_stream_posts",
     team_stream_require_scheduled_audience: "team_stream_posts",
+    team_stream_cancel_obsolete_reminders: "team_stream_posts",
     team_event_rsvp_record_insert: "team_event_rsvps",
     team_event_rsvp_record_update: "team_event_rsvps",
     team_stream_poll_vote_record_insert: "team_stream_poll_votes",
@@ -128,6 +134,11 @@ export const CRITICAL_D1_SCHEMA = Object.freeze({
       where: "where status = 'scheduled'" }),
     idx_team_stream_scheduled_queue: Object.freeze({ table: "team_stream_scheduled_posts", columns: Object.freeze(["team_id", "season_id", "publish_at", "id"]),
       where: "where status in ('scheduled', 'blocked')" }),
+    idx_team_stream_reminders_due: Object.freeze({ table: "team_stream_reminders", columns: Object.freeze(["send_at", "retry_at", "id"]),
+      where: "where status = 'scheduled'" }),
+    idx_team_stream_reminders_active_kind: Object.freeze({ table: "team_stream_reminders", columns: Object.freeze(["team_id", "post_id", "kind"]),
+      unique: true, where: "where status = 'scheduled'" }),
+    idx_team_stream_reminders_post: Object.freeze({ table: "team_stream_reminders", columns: Object.freeze(["team_id", "post_id", "created_at", "id"]) }),
     idx_team_stream_posts_recent: Object.freeze({ table: "team_stream_posts", columns: Object.freeze(["team_id", "season_id", "created_at", "id"]) }),
     idx_team_stream_withdrawn_recent: Object.freeze({
       table: "team_stream_posts", columns: Object.freeze(["team_id", "season_id", "withdrawn_at", "id"]), where: "where withdrawn_at is not null",

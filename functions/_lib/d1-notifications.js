@@ -244,7 +244,7 @@ const NOTIFICATION_CATEGORY_SQL = `CASE
   WHEN type IN ('player_comment', 'player_question', 'player_reply', 'coach_reply',
                 'question_resolved', 'question_reopened', 'official_answer', 'reply', 'visual_reply')
     OR deep_link LIKE 'play:%' THEN 'questions'
-  WHEN type = 'script_published' OR deep_link = 'script' OR deep_link LIKE 'script:%' THEN 'practice'
+  WHEN type IN ('script_published', 'team_reminder') OR deep_link = 'script' OR deep_link LIKE 'script:%' THEN 'practice'
   ELSE 'updates'
 END`;
 
@@ -280,7 +280,7 @@ export async function getNotifications(db, userId, { limit = 25, offset = 0, fil
       ), prioritized AS (
         SELECT *, CASE
           WHEN read_at IS NOT NULL THEN 2
-          WHEN category IN ('questions', 'announcements') OR type IN ('script_published', 'quiz_homework') THEN 0
+          WHEN category IN ('questions', 'announcements') OR type IN ('script_published', 'quiz_homework', 'team_reminder') THEN 0
           ELSE 1 END AS rank
         FROM inbox WHERE (? = 'all' OR category = ?)
       )

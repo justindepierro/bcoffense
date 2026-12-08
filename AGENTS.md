@@ -293,13 +293,14 @@ The startup shell uses `defer` and loads in this exact order from index.html. Ex
 121. js/team-stream-tutorial-picker.js
 122. js/team-stream-feedback.js
 123. js/team-stream-composer.js
-124. js/app-shell.js
-125. js/app-session.js
-126. js/app-navigation.js
-127. js/app-module-init.js
-128. js/app-bootstrap.js
-129. js/app-init.js
-130. js/app.js
+124. js/team-stream-reminders.js
+125. js/app-shell.js
+126. js/app-session.js
+127. js/app-navigation.js
+128. js/app-module-init.js
+129. js/app-bootstrap.js
+130. js/app-init.js
+131. js/app.js
 ```
 
 All files share the **global scope** — there are no modules, imports, or bundling. Any function or variable declared at the top level of any file is accessible from any other file, but only after that file's script has executed. If you create a new JS file, you must add it to both `index.html` (in the correct position) and the `LOCAL_ASSETS` array in `sw.js`.
@@ -573,6 +574,7 @@ const _ELEMENT_FNS = new Set([
   "openTeamStreamComposer",
   "openTeamStreamPostEditor",
   "openTeamStreamEventEditor",
+  "openTeamStreamReminders",
   "handleTeamEventRsvp",
   "handleTeamPostAcknowledgment",
   "handleTeamPlayReview",

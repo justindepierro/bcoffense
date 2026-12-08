@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { onRequest as middleware } from "../functions/_middleware.js";
 import { createSessionCookie } from "../functions/_lib/auth.js";
 import { PLAYER_RELEASE_SCHEMA } from "../functions/_lib/player-release.js";
+import { claimNotificationOutboxDelivery, getNotificationOutboxDeliveryState, recheckTeamStreamReminderDelivery } from "../functions/_lib/notification-outbox.js";
+import { dispatchDueTeamStreamReminders } from "../functions/_lib/team-stream-reminder-delivery.js";
 import { publishDueTeamStreamPosts } from "../functions/_lib/team-stream-schedule.js";
 import { commitWorkspaceAndPlayerRelease } from "../functions/_lib/workspace-revisions.js";
 import { onRequestGet, onRequestPost } from "../functions/api/team-stream.js";
@@ -13,6 +15,7 @@ import * as eventRsvp from "../functions/api/team-event-rsvp.js";
 import * as playReview from "../functions/api/team-play-review.js";
 import * as poll from "../functions/api/team-poll.js";
 import * as postAcknowledgment from "../functions/api/team-post-acknowledgment.js";
+import * as reminders from "../functions/api/team-stream-reminders.js";
 import { onRequest as getModerationQueue } from "../functions/api/moderation/queue.js";
 
 const migrationDir = new URL("../migrations/", import.meta.url);
@@ -21,6 +24,7 @@ const followThroughEndpoints = {
   "team-play-review": playReview,
   "team-poll": poll,
   "team-post-acknowledgment": postAcknowledgment,
+  "team-stream-reminders": reminders,
 };
 
 async function fixture(t) {
@@ -1060,6 +1064,178 @@ test("a scheduled post cannot publish after cancellation or an audience authoriz
   assert.match(oldRows.find(({ id }) => id === missingAttachment.id).error, /attached play or practice changed/);
   assert.deepEqual((await call("player-a")).body.posts, []);
   assert.equal(sqlite.prepare("SELECT COUNT(*) AS count FROM team_stream_notification_events").get().count, 0);
+});
+
+function futurePractice() {
+  const start = Date.now() + 2 * 86400_000;
+  const begins = new Date(start).toISOString();
+  const ends = new Date(start + 3600_000).toISOString();
+  return {
+    kind: "practice", title: "Saturday walkthrough", timeZone: "UTC",
+    date: begins.slice(0, 10), startTime: begins.slice(11, 16),
+    endDate: ends.slice(0, 10), endTime: ends.slice(11, 16),
+  };
+}
+
+function reminderRequests(call, postId) {
+  const endpoint = "team-stream-reminders";
+  const read = (user = "coach-a") => call(user, `?post=${postId}`, null,
+    { "X-BC-Expected-Actor": user, "X-BC-Expected-Team": user === "admin-b" ? "team-b" : "team-a" }, endpoint);
+  const write = (form, user = "coach-a") => call(user, "", {
+    expectedActor: user, expectedTeamId: "team-a", seasonId: null, postId, ...form,
+  }, {}, endpoint);
+  const schedule = (kind, fields = {}) => ({
+    action: "schedule", id: crypto.randomUUID(), kind,
+    sendAt: Math.floor(Date.now() / 1000) + 3600, timeZone: "UTC", ...fields,
+  });
+  return { read, write, schedule };
+}
+
+function moveReminderToNow(sqlite, id) {
+  sqlite.prepare("UPDATE team_stream_reminders SET send_at = unixepoch() - 1 WHERE id = ?").run(id);
+}
+
+function queuedReminderIds(sqlite, postId) {
+  return sqlite.prepare(`SELECT id, recipient_user_id FROM notification_outbox
+    WHERE deep_link = ? AND notification_type = 'team_reminder' ORDER BY recipient_user_id`)
+    .all(`bulletin:${postId}`);
+}
+
+test("staff schedule or cancel reminders for the current published event", async (t) => {
+  const { call, sqlite } = await fixture(t);
+  const event = message({ event: futurePractice() });
+  assert.equal((await call("coach-a", "", event)).status, 201);
+  sqlite.prepare("UPDATE staff_access SET permissions_json = ? WHERE user_id = ?")
+    .run('["feature:publish_team"]', "coach-a");
+  const { read, write, schedule } = reminderRequests(call, event.id);
+  const options = await read();
+  assert.equal(options.status, 200, JSON.stringify(options.body));
+  assert.deepEqual(new Set(options.body.kinds.map(({ kind }) => kind)), new Set(["event", "rsvp"]));
+  assert.equal((await read("player-a")).status, 403);
+  assert.equal((await read("admin-b")).status, 404);
+  assert.equal((await read("coach-a-other")).status, 403);
+  assert.equal((await read("admin-a")).status, 200);
+
+  const eventTarget = options.body.kinds.find(({ kind }) => kind === "event");
+  assert.equal(eventTarget.targetRevision, 0);
+  const invalid = await write(schedule("event", { sendAt: eventTarget.deadlineAt }));
+  assert.equal(invalid.body.code, "stream_invalid_reminder");
+  assert.equal((await write(schedule("review"))).body.code, "stream_invalid_reminder");
+  assert.equal((await write(schedule("event", { timeZone: "Mars/Nowhere" }))).body.code, "stream_invalid_reminder");
+  const wrongAccount = await write(schedule("event", { expectedActor: "admin-a" }));
+  assert.equal(wrongAccount.body.code, "stream_account_changed");
+  assert.equal((await write(schedule("event", { expectedDeadlineAt: eventTarget.deadlineAt - 1 }))).body.code,
+    "stream_reminder_changed");
+  const first = schedule("event", { expectedDeadlineAt: eventTarget.deadlineAt, expectedTargetRevision: eventTarget.targetRevision });
+  const created = await write(first);
+  assert.equal(created.body.ok, true, JSON.stringify(created.body));
+  assert.equal((await write(first)).body.ok, true, "exact retries reuse the scheduled reminder");
+  assert.equal((await write({ ...first, sendAt: first.sendAt + 120 })).body.code, "stream_reminder_conflict");
+  const duplicate = await Promise.all([write(schedule("rsvp")), write(schedule("rsvp"))]);
+  assert.equal(duplicate.filter(({ body }) => body.ok).length, 1);
+  assert.ok(duplicate.some(({ body }) => body.code === "stream_reminder_conflict"));
+  assert.equal(sqlite.prepare("SELECT count(*) AS n FROM team_stream_reminders WHERE status = 'scheduled'").get().n, 2);
+  const cancel = { action: "cancel", id: first.id };
+  assert.equal((await write(cancel, "admin-a")).body.ok, true);
+  assert.equal((await write(cancel)).body.ok, true, "cancellation receipts are replay-safe");
+  const expired = schedule("event");
+  assert.equal((await write(expired)).body.ok, true, "canceled slots can be scheduled again");
+  sqlite.prepare(`UPDATE team_stream_reminders SET send_at = unixepoch() - 120, deadline_at = unixepoch() - 60
+    WHERE id = ?`).run(expired.id);
+  const available = await read();
+  assert.ok(!available.body.reminders.some(({ id }) => id === expired.id), "expired schedules are hidden");
+  const replacement = await write(schedule("event"));
+  assert.equal(replacement.body.ok, true, "an expired reminder does not block an available target");
+  assert.equal(replacement.body.reminders.find(({ id }) => id === expired.id).status, "canceled");
+
+  const changedEvent = await call("coach-a", "", message({
+    action: "event-update", id: event.id, editId: crypto.randomUUID(), expectedRevision: 0,
+    event: { ...event.event, title: "Updated walkthrough" },
+  }));
+  assert.equal(changedEvent.status, 200, JSON.stringify(changedEvent.body));
+  assert.equal((await write(schedule("event", { expectedTargetRevision: eventTarget.targetRevision }))).body.code,
+    "stream_reminder_changed");
+  assert.equal((await write(first)).body.reminder.status, "canceled", "a stale retry leaves the original reminder canceled");
+
+  const other = message({ audience: { kind: "staff" }, event: futurePractice() });
+  assert.equal((await call("coach-a", "", other)).status, 201);
+  const staff = reminderRequests(call, other.id);
+  assert.notEqual((await staff.write(staff.schedule("event"))).body.ok, true);
+});
+
+test("event and RSVP reminders honor audience, response, replay, and event cancellation", async (t) => {
+  const { call, env, groups, sqlite } = await audienceFixture(t);
+  const groupEvent = message({ event: futurePractice(), audience: groups("receivers") });
+  const rsvpEvent = message({ event: futurePractice() });
+  for (const draft of [groupEvent, rsvpEvent]) assert.equal((await call("coach-a", "", draft)).status, 201);
+  const group = reminderRequests(call, groupEvent.id);
+  const whole = reminderRequests(call, rsvpEvent.id);
+  const visit = (user, postId, status) => call(user, "", {
+    expectedActor: user, expectedTeamId: "team-a", postId, seasonId: null,
+    status, eventSequence: 0, expectedRevision: 0, operationId: crypto.randomUUID(),
+  }, {}, "team-event-rsvp");
+  assert.equal((await visit("player-a", rsvpEvent.id, "going")).status, 200);
+  const firstReminder = group.schedule("event");
+  const secondReminder = whole.schedule("rsvp");
+  assert.equal((await group.write(firstReminder)).body.ok, true);
+  assert.equal((await whole.write(secondReminder)).body.ok, true);
+  const envelopes = [];
+  env.NOTIFICATION_QUEUE = { async send(body) { envelopes.push(body); } };
+  assert.equal((await dispatchDueTeamStreamReminders(env)).due, 0);
+  moveReminderToNow(sqlite, firstReminder.id);
+  moveReminderToNow(sqlite, secondReminder.id);
+  await Promise.all([
+    dispatchDueTeamStreamReminders(env, { limit: 2 }),
+    dispatchDueTeamStreamReminders(env, { limit: 2 }),
+  ]);
+  const groupDelivery = queuedReminderIds(sqlite, groupEvent.id);
+  const rsvpDelivery = queuedReminderIds(sqlite, rsvpEvent.id);
+  assert.deepEqual(groupDelivery.map(({ recipient_user_id }) => recipient_user_id), ["player-a"]);
+  assert.deepEqual(rsvpDelivery.map(({ recipient_user_id }) => recipient_user_id), ["player-a-other"]);
+  assert.ok(envelopes.length > 0);
+  assert.equal((await dispatchDueTeamStreamReminders(env)).due, 0, "the clock does not materialize the same alerts again");
+  assert.equal((await visit("player-a-other", rsvpEvent.id, "not_going")).status, 200);
+  assert.equal((await claimNotificationOutboxDelivery(env.DB, rsvpDelivery[0].id)).state, "cancelled");
+
+  const stop = await call("coach-a", "", message({
+    action: "event-cancel", id: groupEvent.id, editId: crypto.randomUUID(), expectedRevision: 0,
+  }));
+  assert.equal(stop.status, 200, JSON.stringify(stop.body));
+  assert.equal((await claimNotificationOutboxDelivery(env.DB, groupDelivery[0].id)).state, "cancelled");
+  assert.equal((await getNotificationOutboxDeliveryState(env.DB, groupDelivery[0].id)).state, "cancelled");
+  assert.equal(sqlite.prepare("SELECT id FROM notifications WHERE id = ?").get(groupDelivery[0].id), undefined);
+});
+
+test("a play review reminder goes only to players with released items left to review", async (t) => {
+  const { call, env, sqlite, release } = await fixture(t);
+  const first = await release("team-a", "full review", [buck, verts], []);
+  const post = message({
+    releaseRevision: first.playerRelease.revision, playIds: [buck.mediaId, verts.mediaId],
+    playReview: { dueDate: futurePractice().date },
+  });
+  const created = await call("coach-a", "", post);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const version = created.body.post.playReview.version;
+  const complete = (user) => call(user, "", {
+    expectedActor: user, expectedTeamId: "team-a", postId: post.id, version, playId: buck.mediaId, seasonId: null,
+  }, {}, "team-play-review");
+  assert.equal((await complete("player-a")).status, 200);
+  const review = reminderRequests(call, post.id);
+  const reminder = review.schedule("review");
+  assert.equal((await review.write(reminder)).body.ok, true);
+  await release("team-a", "one play is retired", [buck], [], first);
+  moveReminderToNow(sqlite, reminder.id);
+  env.NOTIFICATION_QUEUE = { async send() {} };
+  assert.equal((await dispatchDueTeamStreamReminders(env)).dispatched, 1);
+  const deliveries = queuedReminderIds(sqlite, post.id);
+  assert.deepEqual(deliveries.map(({ recipient_user_id }) => recipient_user_id), ["player-a-other"],
+    "a retired item doesn't make a finished checklist incomplete");
+  const claim = await claimNotificationOutboxDelivery(env.DB, deliveries[0].id);
+  assert.equal(claim.state, "claimed");
+  assert.equal(await recheckTeamStreamReminderDelivery(env.DB, claim.delivery), true);
+  assert.equal((await complete("player-a-other")).status, 200);
+  assert.equal(await recheckTeamStreamReminderDelivery(env.DB, claim.delivery), false,
+    "an item completed while the notice was being prepared stops the push");
 });
 
 test("Bulletin Board pagination keeps its order on tied timestamps", async (t) => {
