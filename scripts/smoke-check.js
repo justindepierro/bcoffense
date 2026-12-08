@@ -3881,7 +3881,7 @@ function checkE2eLocalHarness() {
     !/Local first-load hydration/.test(hydrationSpec) ||
     !/installRuntimeErrorGuards/.test(hydrationSpec) ||
     !/assertRuntimeClean/.test(hydrationSpec) ||
-    !/reloadWithExpectedAbort\(page, \["\/api\/questions\?summary=1"\]/.test(hydrationSpec) ||
+    !/reloadWithExpectedAbort\(page, \["\/api\/questions\?summary=1", "\/icons\/communication\.svg"\]/.test(hydrationSpec) ||
     !/LAST_ACTIVE_TAB/.test(hydrationSpec) ||
     !/dashboard/.test(hydrationSpec) ||
     !/gameplan/.test(hydrationSpec) ||
