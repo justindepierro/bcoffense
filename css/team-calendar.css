@@ -354,7 +354,8 @@ section.team-calendar .btn,
   font-size: var(--font-size-sm);
 }
 
-.team-calendar-copy-event[aria-disabled="true"] {
+.team-calendar-copy-event[aria-disabled="true"],
+.team-calendar-agenda > button[aria-disabled="true"] {
   opacity: .65;
   cursor: wait;
 }

@@ -7174,13 +7174,15 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   color: var(--color-primary);
 }
 .notif-filter-btn[hidden],
-.notif-player-inbox-btn[hidden] {
+.notif-player-inbox-btn[hidden],
+.notif-staff-tools[hidden] {
   display: none;
 }
-.notif-player-inbox-btn {
-  flex-shrink: 0;
-  margin-inline-start: auto;
-  white-space: nowrap;
+.notif-staff-tools {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  gap: 6px;
 }
 .notif-close-btn {
   background: none;
@@ -7335,17 +7337,21 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+.notif-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-sm);
+  margin-top: 6px;
+}
 .notif-item-time {
-  display: block;
   font-size: 11px;
   color: var(--color-text-light);
-  margin-top: 4px;
 }
 .notif-item-destination {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  margin-top: 7px;
   color: var(--color-primary);
   font-size: 11px;
   font-weight: 800;
@@ -7440,12 +7446,29 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
     min-height: 44px;
   }
   .notif-filter-bar {
-    padding: 8px var(--space-md);
+    gap: 4px;
+    padding: 6px var(--space-sm);
   }
-  .notif-filter-btn,
-  .notif-player-inbox-btn {
-    flex: 0 0 auto;
+  .notif-filter-btn {
+    min-width: 44px;
     min-height: 44px;
+    padding-inline: 6px;
+  }
+  .notif-staff-tools {
+    flex-wrap: nowrap;
+    gap: 4px;
+    min-inline-size: 0;
+  }
+  .notif-player-inbox-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 4px 6px;
+    gap: 4px;
+    line-height: 1.2;
+    white-space: normal;
+  }
+  .notif-player-inbox-btn .communication-icon {
+    flex-shrink: 0;
   }
   .notif-item:not(.notif-item--with-conversation),
   .notif-item-open {
@@ -7468,7 +7491,7 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   }
   .notif-item--with-conversation .notif-item-title { padding-right: 0; }
   .notif-item-body { font-size: 12px; line-height: 1.4; -webkit-line-clamp: 3; }
-  .notif-item-time { margin-top: 6px; font-weight: 650; }
+  .notif-item-time { font-weight: 650; }
   .notif-unread-dot { position: absolute; right: 14px; top: 14px; }
   .notif-drawer-body { padding-bottom: max(var(--space-md), env(safe-area-inset-bottom, 0px)); }
 }

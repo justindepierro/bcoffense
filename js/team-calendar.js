@@ -86,7 +86,7 @@ function _teamCalendarSection(home) {
       </div>
       <div class="team-calendar-agenda">
         <div class="team-calendar-agenda-head">
-          <h4 id="teamCalendarAgendaTitle" data-team-calendar-agenda-title aria-live="polite">Events this month</h4>
+          <h4 id="teamCalendarAgendaTitle" data-team-calendar-agenda-title aria-live="polite" tabindex="-1">Events this month</h4>
           <div class="team-calendar-agenda-actions" data-team-calendar-agenda-actions>
             <button type="button" class="btn btn-ghost" data-team-calendar-action="all" hidden>${communicationIcon("arrow-left")} Back to month</button>
             <button type="button" class="btn btn-ghost" data-team-calendar-action="toggle-agenda"
@@ -270,7 +270,7 @@ function _teamCalendarPruneAccepted(state, acceptedBeforeRead, events, after) {
   }
 }
 
-async function _teamCalendarLoad(state, after = "") {
+async function _teamCalendarLoad(state, after = "", trigger = null) {
   if (state.request || state.owner !== _teamStreamOwner()) return;
   state.checkedAt = Date.now();
   if (navigator.onLine === false) {
@@ -281,7 +281,7 @@ async function _teamCalendarLoad(state, after = "") {
   }
   const month = state.month;
   const controller = new AbortController();
-  const request = { controller, after };
+  const request = { controller, after, trigger };
   state.request = request;
   state.error = "";
   _teamCalendarRender(state);
@@ -343,11 +343,24 @@ async function _teamCalendarLoad(state, after = "") {
     state.error = "Couldn’t load team events. Try again.";
   } finally {
     if (current()) {
+      const keepFocus = trigger && document.activeElement === trigger;
       state.failedCursor = state.error ? retryCursor : "";
       state.request = null;
       _teamCalendarRender(state);
+      if (keepFocus && trigger.hidden) _teamCalendarFocusAfterLoad(state, events);
     }
   }
+}
+
+function _teamCalendarFocusAfterLoad(state, events) {
+  const { section } = state;
+  const action = state.error ? "retry" : "more";
+  const next = section.querySelector(`[data-team-calendar-action="${action}"]:not([hidden])`);
+  const event = Array.from(section.querySelectorAll("[data-team-calendar-post]"))
+    .find((button) => events.has(button.dataset.teamCalendarPost));
+  const target = next || event || section.querySelector("[data-team-calendar-agenda-title]");
+  scrollElementWithinPanel(target, { behavior: "auto" });
+  target.focus({ preventScroll: true });
 }
 
 function _teamCalendarEvents(state) {
@@ -1054,12 +1067,14 @@ function _teamCalendarRender(state) {
   setText("[data-team-calendar-status]", state.error || (!showing.length ? (!state.checked ? "Loading team events…"
     : state.nextCursor ? "Load more events to see additional dates." : selectedDay ? "No events on this day." : "No events this month.") : ""));
   section.querySelector('[data-team-calendar-action="all"]').hidden = !selectedDay;
-  section.querySelector('[data-team-calendar-action="retry"]').hidden = !state.error;
   section.querySelector('[data-team-calendar-action="previous"]').disabled = month === "0001-01";
   section.querySelector('[data-team-calendar-action="next"]').disabled = month === "9999-12";
+  const retry = section.querySelector('[data-team-calendar-action="retry"]');
   const more = section.querySelector('[data-team-calendar-action="more"]');
-  more.hidden = !state.nextCursor || Boolean(state.error);
-  more.disabled = Boolean(state.request);
+  const retrying = state.request?.trigger === retry;
+  retry.hidden = !state.error && !retrying;
+  more.hidden = !state.nextCursor || Boolean(state.error) || retrying;
+  for (const button of [retry, more]) button.setAttribute("aria-disabled", String(Boolean(state.request)));
 }
 
 function _teamCalendarShowMonth(state, month, selectedDay = "", focusDay = selectedDay) {
@@ -1116,6 +1131,11 @@ function _teamCalendarClick(event) {
     state.focusDay = teamCalendarDay;
     state.copyError = "";
     _teamCalendarRender(state);
+    // On phones the agenda sits below the grid and can be behind the tab bar.
+    // Leave keyboard focus on the dates so arrow navigation can continue.
+    if (state.selectedDay && event.detail > 0 && document.body.classList.contains("shell-phone")) {
+      scrollElementWithinPanel(state.section.querySelector(".team-calendar-agenda"), { behavior: "auto", block: "start" });
+    }
   } else if (teamCalendarPost) {
     _teamCalendarOpenDetail(state, teamCalendarPost, button);
   } else if (teamCalendarCopyEvent) {
@@ -1138,12 +1158,14 @@ function _teamCalendarClick(event) {
   } else if (teamCalendarAction === "all") {
     state.selectedDay = "";
     _teamCalendarRender(state);
-    state.section.querySelector(`[data-team-calendar-day="${state.focusDay}"]`)?.focus();
+    const day = state.section.querySelector(`[data-team-calendar-day="${state.focusDay}"]`);
+    scrollElementWithinPanel(day, { behavior: "auto" });
+    day?.focus({ preventScroll: true });
   } else if (teamCalendarAction === "toggle-agenda") {
     state.agendaExpanded = !state.agendaExpanded;
     _teamCalendarRender(state);
   } else if (teamCalendarAction === "retry" || teamCalendarAction === "more") {
-    void _teamCalendarLoad(state, teamCalendarAction === "more" ? state.nextCursor : state.failedCursor);
+    void _teamCalendarLoad(state, teamCalendarAction === "more" ? state.nextCursor : state.failedCursor, button);
   } else if (teamCalendarAction === "today") {
     const today = _teamCalendarToday();
     _teamCalendarShowMonth(state, today.slice(0, 7), today);

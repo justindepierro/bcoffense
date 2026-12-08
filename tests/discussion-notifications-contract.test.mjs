@@ -62,7 +62,11 @@ assert.match(client, /canAttemptBackgroundRequest\?\.\("notification-count"\)/, 
 assert.match(client, /recordBackgroundRequestFailure\?\.\("notification-count", err\)/, "temporary notification service failures are recorded for a calm retry");
 assert.match(client, /const _NOTIF_CONVERSATION_TYPES = new Set/, "discussion alerts are explicitly classified as conversation work");
 assert.match(notifications, /ORDER BY rank ASC, created_at DESC, id DESC/, "actionable unread updates stay ahead of read history");
-assert.match(client, /inbox\.dataset\.action = "openQuestionInbox"[\s\S]*canAccessCoachInbox\(\)/, "authorized staff can open the Player Inbox from notifications");
+assert.match(
+  client,
+  /\{ action: "openQuestionInbox", arg: "needs_response", [^}]*allowed: typeof canAccessCoachInbox === "function" && canAccessCoachInbox\(\) \}[\s\S]*if \(!button && allowed\) \{[\s\S]*button\.dataset\.action = action;[\s\S]*if \(button\) button\.hidden = !allowed;/,
+  "the notification staff tools expose the Player Inbox action only when authorized",
+);
 assert.doesNotMatch(client, /Coach follow-up/, "notification receipts do not imply unanswered work");
 assert.match(client, /function setNotifFilter\(filter = "all"\)/, "the mobile drawer can focus on messages or practice work");
 assert.match(client, /isCurrent, onOpen: acknowledge/, "opening an exact reply acknowledges it only after the discussion view renders it");

@@ -1070,9 +1070,9 @@ body[data-auth-role="player"] .player-study-state strong {
     height: 44px;
   }
 
-  body.is-phone-screen[data-auth-role="player"] .auth-user-badge {
-    /* The account name already appears in the mobile overflow menu. Keeping
-       it here squeezes it into an unreadable sliver beside the player tools. */
+  body.is-phone-screen .auth-user-badge {
+    /* More actions already shows the account. Give the app title and season
+       the space they need beside the phone’s primary controls. */
     display: none !important;
   }
 

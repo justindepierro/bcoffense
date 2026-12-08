@@ -3118,6 +3118,58 @@ test("opens a slow thread in place and keeps both feed cards mounted", async ({ 
   await expect.poll(() => alert.read).toBe(true);
 });
 
+test("a slow thread preserves search focus and reveals the composer when requested", async ({ page }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
+  const comment = { id: "b21d752e-6fa0-4dac-8e76-93c78941e05d", kind: "comment", body: "Bring a wristband.",
+    authorName: "Fixture coach", authorRole: "coach", createdAt: 1796563201, moderationStatus: "approved", depth: 0 };
+  const fixture = boardFeedbackFixture({ seedPost: true, initialMessages: [comment] });
+  const pending = Promise.withResolvers();
+  await fixture.install(page, "player");
+  await page.route((url) => url.pathname === "/api/team-stream" && url.searchParams.get("post") === fixture.postId() &&
+    url.searchParams.get("thread") === "1", async (route) => {
+    await pending.promise;
+    return route.fallback();
+  });
+  await login(page, { role: "player" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+
+  const board = page.locator("#bulletinboard");
+  const card = board.locator(`[data-team-stream-post="${fixture.postId()}"]`);
+  const commentButton = card.getByRole("button", { name: "Comment", exact: true });
+  const thread = card.locator(":scope > [data-team-stream-thread]");
+  const search = board.getByRole("searchbox", { name: "Search Bulletin Board" });
+  try {
+    await commentButton.click();
+    await expect(thread.getByText("Loading conversation…")).toBeVisible();
+    await search.focus();
+    await expect(search).toBeFocused();
+    pending.resolve();
+    await expect(thread.getByText(comment.body)).toBeVisible();
+    await expect(search).toBeFocused();
+
+    const touch = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+    // Reopen from the bottom edge of the feed to exercise the composer scroll.
+    if (touch) await commentButton.evaluate((button) => {
+      const nav = document.getElementById("mobilePrimaryNav")?.getBoundingClientRect();
+      const bottom = nav?.height ? nav.top : window.innerHeight;
+      const scroller = _teamStreamScrollOwner(button);
+      scroller.scrollTop += button.getBoundingClientRect().bottom - bottom + 10;
+    });
+    await commentButton.click();
+    await expect(thread.getByRole("textbox", { name: "Your comment" })).toBeFocused();
+    if (touch) {
+      await expect.poll(() => thread.getByRole("button", { name: "Post comment", exact: true }).evaluate((button) => {
+        const nav = document.getElementById("mobilePrimaryNav")?.getBoundingClientRect();
+        const bottom = nav?.height ? nav.top : window.innerHeight;
+        return button.getBoundingClientRect().bottom <= bottom;
+      })).toBe(true);
+    }
+  } finally {
+    pending.resolve();
+  }
+});
+
 test("separates posts, offers reactions, and keeps the conversation in its post card", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses the loopback workspace and synthetic accounts.");
   const secondPost = { id: "f6b22ccd-9d04-4d1d-9aee-d199206216ca", body: "Bring your wristbands tomorrow.",

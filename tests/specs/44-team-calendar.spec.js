@@ -287,9 +287,10 @@ test("refreshes all loaded calendar pages together and keeps them on a transient
   await expect(item(SECOND_EVENT)).toBeVisible();
   await expect(item(updated)).toHaveCount(0);
 
-  await calendar.getByRole("button", { name: "Retry", exact: true }).click();
+  await calendar.getByRole("button", { name: "Retry", exact: true }).press("Enter");
   await expect(item(updated)).toBeVisible();
   await expect(item(added)).toBeVisible();
+  await expect(calendar.getByRole("button", { name: "Load more events", exact: true })).toBeFocused();
   await expect(item(PUBLISHED)).toHaveCount(0);
   await expect(item(SECOND_EVENT)).toHaveCount(0);
   expect(reads).toEqual([null, cursorFor(PUBLISHED), null, cursorFor(updated), null, cursorFor(updated)]);
@@ -1258,6 +1259,7 @@ test("players can jump months and navigate dates with the keyboard", async ({ pa
   await expect(date("2029-03-03")).toBeInViewport();
   await page.keyboard.press("Enter");
   await expect(date("2029-03-03")).toHaveAttribute("aria-pressed", "true");
+  await expect(date("2029-03-03")).toBeFocused();
   await expect(calendar.getByRole("heading", { name: "Saturday, March 3" })).toBeVisible();
 });
 
@@ -1271,12 +1273,15 @@ test("busy month agendas preview the next dates and remember expansion within th
   const january = [2, 4, 7, 11, 13, 18, 24].map((day) =>
     entry(`${JANUARY}-${String(day).padStart(2, "0")}`, `January practice ${day}`));
   const late = entry(`${JANUARY}-28`, "Late January walkthrough");
+  let finishPage;
+  const nextPage = new Promise((resolve) => { finishPage = resolve; });
   await page.clock.setFixedTime(new Date("2026-12-16T15:00:00Z"));
   await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
-  await page.route(/\/api\/team-calendar(?:\?|$)/, (route) => {
+  await page.route(/\/api\/team-calendar(?:\?|$)/, async (route) => {
     const query = new URL(route.request().url()).searchParams;
     const month = query.get("month");
     const nextCursor = month === JANUARY && !query.has("after") ? "january-next" : null;
+    if (month === JANUARY && query.has("after")) await nextPage;
     const events = month === DECEMBER ? december : month === JANUARY ? (nextCursor ? january : [late]) : [];
     return route.fulfill({ json: { ok: true, month, seasonId: SEASON, events, nextCursor } });
   });
@@ -1301,9 +1306,17 @@ test("busy month agendas preview the next dates and remember expansion within th
 
   await expect(date(`${DECEMBER}-02`)).toHaveAccessibleName(/1 event/);
   await date(`${DECEMBER}-02`).click();
-  await expect(row("Overnight camp")).toBeVisible();
+  const overnight = row("Overnight camp");
+  await expect(overnight).toBeVisible();
+  if (await page.evaluate(() => document.body.classList.contains("shell-phone"))) {
+    await expect.poll(() => overnight.evaluate((event) => {
+      const box = event.getBoundingClientRect();
+      return event.contains(document.elementFromPoint(box.left + 16, box.top + 16));
+    })).toBe(true);
+  }
   await expect(expand).toBeHidden();
   await back.click();
+  await expect(date(`${DECEMBER}-02`)).toBeFocused();
   await expand.press("Enter");
   await expect(reduce).toHaveAttribute("aria-expanded", "true");
   await expect(reduce).toBeFocused();
@@ -1323,8 +1336,16 @@ test("busy month agendas preview the next dates and remember expansion within th
   await calendar.getByRole("button", { name: "Show more dates", exact: true }).click();
   await expect(row("January practice 18")).toBeVisible();
   await expect(row("Late January walkthrough")).toHaveCount(0);
-  await calendar.getByRole("button", { name: "Load more events", exact: true }).click();
-  await expect(row("Late January walkthrough")).toBeVisible();
+  const more = calendar.getByRole("button", { name: "Load more events", exact: true });
+  await more.press("Enter");
+  try {
+    await expect(more).toBeFocused({ timeout: 2000 });
+    await expect(more).toHaveAttribute("aria-disabled", "true", { timeout: 2000 });
+  } finally {
+    finishPage();
+  }
+  await expect(row("Late January walkthrough")).toBeFocused();
+  await expect(row("Late January walkthrough")).toBeInViewport();
   await expect(calendar.getByText("8 dates", { exact: true })).toBeVisible();
 
   await calendar.getByRole("button", { name: "Previous month", exact: true }).click();

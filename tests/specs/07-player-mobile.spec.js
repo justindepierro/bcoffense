@@ -2056,6 +2056,30 @@ test.describe("Player mobile experience", () => {
     }
   });
 
+  test("returns focus to the Home Updates button after a new unread count refreshes Home", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.route("**/api/notifications/count", (route) => route.fulfill({ json: { ok: true, unread: 1 } }));
+    await page.route("**/api/notifications?**", (route) => route.fulfill({
+      json: { ok: true, unread: 2, hasMore: false, notifications: [{
+        id: "qa-updates-focus", type: "team_update", title: "A new update", read: false, createdAt: 100,
+      }] },
+    }));
+    await login(page, { role: "player", username: "player" });
+    await dismissFirstUse(page);
+    await seedPlayerPractice(page);
+    await page.evaluate(() => refreshNotificationStatus());
+
+    const opener = page.locator("#playerDashboardHome .player-home-updates");
+    await expect(opener).toHaveText(/1 unread update/);
+    await opener.tap();
+    const drawer = page.getByRole("dialog", { name: "Updates", exact: true });
+    await expect(drawer.getByText("A new update", { exact: true })).toBeVisible();
+    await expect(opener).toHaveText(/2 unread updates/);
+    await drawer.getByRole("button", { name: "Close notifications", exact: true }).tap();
+    await expect(drawer).toBeHidden();
+    await expect(opener).toBeFocused();
+  });
+
   test("makes player notifications and offline states clear", async ({ page, context }) => {
     await page.route("**/api/notifications/count", async (route) => {
       await route.fulfill({

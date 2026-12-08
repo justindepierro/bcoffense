@@ -8,6 +8,7 @@
 
 let _notifInitialized = false;
 let _notifDrawerOpen = false;
+let _notifDrawerTrigger = null;
 let _notifListRequest = null;
 let _notifRefreshPending = false;
 let _notifCountRequest = 0;
@@ -335,11 +336,14 @@ function _setNotificationState(state = {}, opts = {}) {
 
 // ── Drawer open/close ─────────────────────────────────────────────────────────
 
-async function openNotifDrawer() {
+async function openNotifDrawer(trigger) {
   const drawer = document.getElementById("notifDrawer");
   if (!drawer || !_notificationUserKey()) return;
   if (_notifDrawerOpen) return;
   const backdrop = document.getElementById("notifBackdrop");
+  const focused = document.activeElement;
+  _notifDrawerTrigger = trigger instanceof HTMLElement ? trigger
+    : focused && focused !== document.body ? focused : document.getElementById("notifBellBtn");
   _notifDrawerOpen = true;
   _syncNotifDrawerRoleLabels();
   _syncNotifFilterButtons();
@@ -358,6 +362,7 @@ async function openNotifDrawer() {
       scrollElement: "notifDrawerBody",
       safeArea: false,
       blocking: true,
+      returnFocus: _notifDrawerTrigger,
       onEscape: () => closeNotifDrawer(),
     });
   }
@@ -371,21 +376,33 @@ function closeNotifDrawer() {
   const drawer = document.getElementById("notifDrawer");
   if (!drawer) return;
   const backdrop = document.getElementById("notifBackdrop");
+  const trigger = _notifDrawerTrigger;
+  _notifDrawerTrigger = null;
   _notifDrawerOpen = false;
   _notifListRequest?.abort();
   _notifListRequest = null;
   _notifRefreshPending = false;
   drawer.classList.remove("is-open");
-  if (typeof closeLayer === "function") closeLayer("notification-drawer");
+  if (typeof closeLayer === "function") closeLayer("notification-drawer", { returnFocus: false });
   drawer.inert = true;
   drawer.setAttribute("aria-hidden", "true");
   drawer.setAttribute("aria-modal", "false");
   if (backdrop) backdrop.hidden = true;
-  document.getElementById("notifBellBtn")?.setAttribute("aria-expanded", "false");
+  const bell = document.getElementById("notifBellBtn");
+  bell?.setAttribute("aria-expanded", "false");
+  if (trigger) {
+    // A new unread count or push status can redraw the Home shortcut while
+    // the drawer is open. Send focus to the matching current control.
+    const replacement = [".player-home-updates", ".player-notify-btn"]
+      .find((selector) => trigger.matches(selector));
+    const target = trigger.isConnected ? trigger
+      : replacement && document.querySelector(`#playerDashboardHome ${replacement}`);
+    if (!focusLayerElement(target)) focusLayerElement(bell);
+  }
 }
 
-function toggleNotifDrawer() {
-  _notifDrawerOpen ? closeNotifDrawer() : openNotifDrawer();
+function toggleNotifDrawer(trigger) {
+  _notifDrawerOpen ? closeNotifDrawer() : openNotifDrawer(trigger);
 }
 
 // ── Load notifications ─────────────────────────────────────────────────────────
@@ -649,30 +666,30 @@ function _syncNotifDrawerRoleLabels() {
   });
   const toolbar = document.querySelector("#notifDrawer .notif-filter-bar");
   if (!toolbar) return;
-  let inbox = toolbar.querySelector('[data-action="openQuestionInbox"]');
-  if (!inbox) {
-    inbox = document.createElement("button");
-    inbox.type = "button";
-    inbox.className = "btn btn-xs notif-player-inbox-btn";
-    inbox.dataset.action = "openQuestionInbox";
-    inbox.dataset.arg = "needs_response";
-    inbox.innerHTML = `${communicationIcon("inbox")} Player Inbox`;
-    toolbar.appendChild(inbox);
+  let tools = toolbar.querySelector(".notif-staff-tools");
+  if (!tools) {
+    tools = document.createElement("div");
+    tools.className = "notif-staff-tools";
+    tools.setAttribute("role", "group");
+    tools.setAttribute("aria-label", "Staff tools");
+    toolbar.appendChild(tools);
   }
-  inbox.hidden = typeof canAccessCoachInbox !== "function" || !canAccessCoachInbox();
   const staffActions = [
+    { action: "openQuestionInbox", arg: "needs_response", label: "Player Inbox", icon: "inbox", allowed: typeof canAccessCoachInbox === "function" && canAccessCoachInbox() },
     { action: "openTeamAnnouncementComposer", label: "Send announcement", icon: "speakerphone", allowed: !player && typeof canPublishTeamAnnouncement === "function" && canPublishTeamAnnouncement() },
     { action: "openDiscModerationQueue", label: "Moderation queue", icon: "shield-check", allowed: !player && typeof canModerateDiscussions === "function" && canModerateDiscussions() },
   ];
-  for (const { action, label, icon, allowed } of staffActions) {
-    let button = toolbar.querySelector(`[data-action="${action}"]`);
+  tools.hidden = !staffActions.some(({ allowed }) => allowed);
+  for (const { action, arg, label, icon, allowed } of staffActions) {
+    let button = tools.querySelector(`[data-action="${action}"]`);
     if (!button && allowed) {
       button = document.createElement("button");
       button.type = "button";
       button.className = "btn btn-xs notif-player-inbox-btn";
       button.dataset.action = action;
-      button.innerHTML = `${communicationIcon(icon)} ${escapeHtml(label)}`;
-      toolbar.appendChild(button);
+      if (arg) button.dataset.arg = arg;
+      button.innerHTML = `${communicationIcon(icon)} <span>${escapeHtml(label)}</span>`;
+      tools.appendChild(button);
     }
     if (button) button.hidden = !allowed;
   }
@@ -757,8 +774,10 @@ function _notifItemHtml(n) {
       <span class="notif-item-kicker">${escapeHtml(label)}${n.read ? "" : `<span>New</span>`}</span>
       <span class="notif-item-title">${escapeHtml(n.title)}</span>
       ${n.body ? `<span class="notif-item-body">${escapeHtml(n.body)}</span>` : ""}
-      ${link ? `<span class="notif-item-destination">${escapeHtml(_notifDestination(n))}${communicationIcon("arrow-right")}</span>` : ""}
-      <span class="notif-item-time">${escapeHtml(_notifRelTime(n.createdAt))}</span>
+      <span class="notif-item-meta">
+        ${link ? `<span class="notif-item-destination">${escapeHtml(_notifDestination(n))}${communicationIcon("arrow-right")}</span>` : ""}
+        <span class="notif-item-time">${escapeHtml(_notifRelTime(n.createdAt))}</span>
+      </span>
     </span>`;
   const unreadDot = n.read ? "" : `<span class="notif-unread-dot" aria-hidden="true"></span>`;
   if (!postId) {
@@ -1019,9 +1038,9 @@ function setNotifFilter(filter = "all") {
   _loadNotifications(false, { keepList: _restoreNotificationFilter() });
 }
 
-function openPlayerNotificationSettings() {
+function openPlayerNotificationSettings(trigger) {
   if (typeof initPushNotifications === "function") initPushNotifications();
-  openNotifDrawer();
+  openNotifDrawer(trigger);
   const footer = document.getElementById("pushNotifFooter");
   footer?.querySelector("button")?.focus({ preventScroll: true });
 }

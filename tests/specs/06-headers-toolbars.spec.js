@@ -181,6 +181,38 @@ async function assertAppChromeTopLayer(page) {
 }
 
 test.describe("Header and toolbar contract", () => {
+  for (const role of ["admin", "coach"]) {
+    test(`narrow phone ${role} header keeps the title and season readable`, async ({ page }, testInfo) => {
+      test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["phone-narrow", "webkit-iphone"].includes(testInfo.project.name),
+        "Requires a local phone layout.");
+      await page.setViewportSize({ width: 320, height: 568 });
+      const identity = { username: role, role, label: "Fixture staff member", teamId: "team-e2e", d1UserId: `qa-${role}` };
+      await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
+      await login(page, { role });
+      await dismissFirstUse(page);
+      const header = page.locator(".app-header");
+      const season = header.locator("#teamSeasonSubtitle");
+      await season.evaluate((element) => {
+        element.textContent = "2026 Season";
+        element.hidden = false;
+      });
+      for (const selector of [".app-title", "#teamSeasonSubtitle"]) {
+        const label = header.locator(selector);
+        await expect(label).toBeVisible();
+        await expect.poll(() => label.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      }
+      const bell = header.locator("#notifBellBtn");
+      await expect(bell).toBeVisible();
+      expect((await bell.boundingBox())?.width).toBeGreaterThanOrEqual(44);
+      const more = header.getByRole("button", { name: "More actions", exact: true });
+      await more.click();
+      const account = page.locator("#headerOverflowAccount");
+      await expect(account).toBeVisible();
+      await expect(account).toHaveText(`Fixture staff member: ${role}`);
+      await assertNoHorizontalOverflow(page);
+    });
+  }
+
   test("closed notifications stay out of the keyboard sequence", async ({ page }, testInfo) => {
     test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires local desktop chrome.");
     await login(page, { role: "coach" });

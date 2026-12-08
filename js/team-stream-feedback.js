@@ -1010,7 +1010,11 @@ function _teamStreamOpenInline(state, postId, trigger) {
     if (!kind) return closeInlineTeamStreamThread();
     current.kind = kind;
     current.trigger = trigger;
-    if (_teamStreamFocusConversation(postId, kind) || state.detailRequest) return true;
+    if (_teamStreamFocusConversation(postId, kind)) return true;
+    if (state.detailRequest) {
+      trigger.focus({ preventScroll: true });
+      return true;
+    }
     return retryInlineTeamStreamThread();
   }
 
@@ -1034,8 +1038,11 @@ function _teamStreamOpenInline(state, postId, trigger) {
   return _teamStreamFocusAfterInlineRead(state, inline, read);
 }
 
-async function _teamStreamFocusAfterInlineRead(state, inline, read) {
+async function _teamStreamFocusAfterInlineRead(state, inline, read, waitingFocus = document.activeElement) {
   if (!await read || !_teamStreamIsCurrent(state) || state.inlineThread !== inline || state.detailId) return false;
+  const focused = document.activeElement;
+  // Preserve another control's focus if the reader moved on while the thread loaded.
+  if (hasBlockingAppLayer() || (focused !== waitingFocus && focused !== inline.trigger)) return true;
   return _teamStreamFocusConversation(inline.postId, inline.kind);
 }
 
@@ -1195,7 +1202,7 @@ function _teamStreamStartCompose(state, thread, region, target) {
   _teamStreamRender(state);
   const compose = region.querySelector("[data-team-stream-compose]");
   const input = compose.querySelector("[data-team-stream-message-text]");
-  _teamStreamRevealControl(target.parentId ? compose : input);
+  _teamStreamRevealControl(compose);
   input.focus({ preventScroll: true });
 }
 
