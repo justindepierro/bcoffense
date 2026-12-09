@@ -240,6 +240,48 @@ test("lineup and personnel controls are independently keyboard accessible", asyn
   await expect(details).toHaveAttribute("open", "");
 });
 
+test("Call Sheet display drawer only accepts keyboard focus while open", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Exercises the desktop tab sequence.");
+  await goToTab(page, "playbook");
+  const drawer = page.locator("#csDisplayPanel");
+  const search = page.locator("#searchPlay");
+  await search.focus();
+  await expect(search).toBeFocused();
+  for (let step = 0; step < 60; step++) {
+    await page.keyboard.press("Tab");
+    expect(
+      await drawer.evaluate((el) => el.contains(document.activeElement)),
+      `Closed drawer received focus on Tab press ${step + 1}`,
+    ).toBe(false);
+  }
+  await expect(drawer).toHaveAttribute("aria-hidden", "true");
+  await expect(drawer).toHaveJSProperty("inert", true);
+
+  await goToTab(page, "callsheet");
+  const actions = page.locator("#callsheet .cs-toolbar").getByRole("button", { name: "Actions", exact: true });
+  const display = page.locator("#pageActionsSheet").getByRole("button", { name: /^Display\b/ });
+  const close = drawer.getByRole("button", { name: "Close", exact: true });
+  await actions.click();
+  await display.click();
+  await expect(drawer).toHaveAttribute("aria-hidden", "false");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(drawer.locator("#csDisplayPreset")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveJSProperty("inert", true);
+  await expect(actions).toBeFocused();
+
+  await actions.click();
+  await display.click();
+  await expect(close).toBeFocused();
+  const playbookTab = page.locator("#tab-playbook");
+  await playbookTab.press("Enter");
+  await expect(page.locator("#playbook.active")).toBeVisible();
+  await expect(playbookTab).toBeFocused();
+  await expect(drawer).toHaveJSProperty("inert", true);
+  await expect(drawer).toHaveAttribute("aria-hidden", "true");
+});
+
 test("personnel border selectors have independent accessible names", async ({ page }) => {
   await goToTab(page, "callsheet");
   await page.evaluate(() => openDisplayPanel());

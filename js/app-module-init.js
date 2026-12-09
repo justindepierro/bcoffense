@@ -12,7 +12,10 @@ function ensureScriptWorkspaceReady(force = false) {
 
 function ensureTendenciesReady(force = false) {
   if (typeof initTendencies !== "function") return;
-  if (!force && !tendenciesNeedsInit) return;
+  if (!force && !tendenciesNeedsInit) {
+    syncTendenciesActiveOpponentBadges();
+    return;
+  }
 
   initTendencies();
   tendenciesNeedsInit = false;

@@ -43,6 +43,45 @@ test.describe("Opponent Scout (#11 #12 #13 #100)", () => {
     await expect(page.locator("#tendenciesContent .td-toolbar")).toBeVisible();
   });
 
+  test("Scout home follows Dashboard opponent changes without reloading", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Uses the local desktop opponent picker.");
+    const first = "North QA";
+    const second = "South QA";
+    await addOpponent(page, first);
+    await addOpponent(page, second);
+
+    const badgeFor = (name) => page.locator(".td-opponent-card", { hasText: name }).locator(".td-opp-badge--active");
+    const opponent = page.locator("#dashOpponentSelect");
+    const scoutTab = page.getByTestId("tab-tendencies");
+    const gameWeekOpponent = page.locator("#gwBarOpponent");
+    const openDashboard = async () => {
+      await page.locator("#utilitiesMenuBtn").click();
+      await page.getByTestId("tab-dashboard").click();
+      await expect(opponent).toBeVisible();
+    };
+
+    await expect(badgeFor(first)).toBeHidden();
+    await openDashboard();
+    await opponent.selectOption({ label: `${first} (0 plays)` });
+    await expect(gameWeekOpponent).toHaveText(first);
+    await scoutTab.click();
+    await expect(badgeFor(first)).toBeVisible();
+    await expect(badgeFor(second)).toBeHidden();
+
+    await openDashboard();
+    await opponent.selectOption({ label: `${second} (0 plays)` });
+    await expect(gameWeekOpponent).toHaveText(second);
+    await scoutTab.click();
+    await expect(badgeFor(first)).toBeHidden();
+    await expect(badgeFor(second)).toBeVisible();
+
+    await openDashboard();
+    await opponent.selectOption("");
+    await expect(page.locator("#gameWeekBar")).toBeHidden();
+    await scoutTab.click();
+    await expect(badgeFor(second)).toBeHidden();
+  });
+
   test("#13 Rename/delete actions do not accidentally open the card", async ({ page }) => {
     // Find an opponent card with action buttons
     const actionBtn = page.locator(

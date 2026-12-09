@@ -14,9 +14,12 @@
 function openDisplayPanel() {
   const overlay = document.getElementById("csDisplayPanel");
   if (!overlay) return;
+  overlay.removeAttribute("inert");
+  overlay.setAttribute("aria-hidden", "false");
   overlay.classList.add("visible");
   const btn = document.getElementById("csDisplayPanelBtn");
   if (btn) btn.classList.add("active");
+  const closeBtn = overlay.querySelector(".cs-display-panel-close");
   if (typeof openLayer === "function") {
     openLayer(overlay, {
       id: "csDisplayPanel",
@@ -24,20 +27,21 @@ function openDisplayPanel() {
       blocking: false,
       exclusive: false,
       trapFocus: false,
+      initialFocus: closeBtn,
       onEscape: () => closeDisplayPanel(),
     });
+  } else {
+    closeBtn?.focus();
   }
-  // Move focus to the panel's close control without trapping the rest of the
-  // Call Sheet; this is a nonblocking side drawer.
-  const closeBtn = overlay.querySelector(".cs-display-panel-close");
-  if (closeBtn) closeBtn.focus();
 }
 
-function closeDisplayPanel() {
+function closeDisplayPanel({ returnFocus = true } = {}) {
   const overlay = document.getElementById("csDisplayPanel");
   if (!overlay) return;
   overlay.classList.remove("visible");
-  if (typeof closeLayer === "function") closeLayer("csDisplayPanel");
+  overlay.setAttribute("inert", "");
+  if (typeof closeLayer === "function") closeLayer("csDisplayPanel", { returnFocus });
+  overlay.setAttribute("aria-hidden", "true");
   const btn = document.getElementById("csDisplayPanelBtn");
   if (btn) btn.classList.remove("active");
 }

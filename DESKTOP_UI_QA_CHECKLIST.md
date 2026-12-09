@@ -172,6 +172,9 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `3ee46439` | 60, 66, 68–73, 79–83 · Selected feature checks | Seven targeted Chromium tests passed and four skipped for fixture prerequisites. Direct pointer checks confirmed Game Plan filter and add to Holding, plus Offense Builder rating, filter, and persistence. |
 | `v2123` | 04, 07, 93 · Desktop snapshots and Print Studio | Captured 21 screenshots across Chromium 149 and desktop WebKit 26.5, with 1,237 rendered control occurrences in the initial inventory. Chromium checked five artifact cards, empty-data guidance, preset changes, the actual copied filename, and close behavior. WebKit checked card rendering and Escape. Screenshots and control list in `.gate-artifacts/desktop-audit/inventory/`. |
 | `v2123` | 06, 100 · First fix batch retest | All three quick-check jobs and six focused Chromium tests passed. The browser report is in `.gate-artifacts/desktop-audit/batch-one/`. |
+| `v2124` | 06, 100 · Second fix batch retest | All three quick-check jobs and five focused Chromium regressions passed. The [Scout](tests/specs/02-scout.spec.js), [Playbook](tests/specs/11-playbook-tablet-drawers.spec.js), [Call Sheet](tests/specs/34-formatting-and-callsheet-switch.spec.js), and [Game Plan](tests/specs/45-gameplan-library-filters.spec.js) tests cover the four findings. The browser report is in `.gate-artifacts/desktop-audit/batch-two/`. |
+| `v2124` | 03, 08, 19–20, 24, 60, 66, 68 · Native Safari spot checks | Safari 27.2 opened About and Terms, returned focus after Playbook Filters and Data dismissal, restored focus from Call Sheet Display & Format, preserved an applied Game Plan filter after outside click and Escape, and displayed Scout’s Active badge after a Dashboard change without reload. Used a private window and a disposable local fixture. |
+| `v2124` | 03 · Firefox | Blocked on this Mac. The cached Firefox build reported an unusable profile through its native launcher. Playwright’s isolated profiles also failed to start the browser because macOS denied its helper process. Browser verification remains open. |
 
 ### First fix batch
 
@@ -182,11 +185,11 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 20, 72 | Identity cards collapse visibly when their expanded state changes. Smart Installation Report receives and retains focus, supports keyboard Print, and closes on Escape. Verified desktop and narrow Identity layouts and the report’s keyboard path. |
 | 20, 93 | Print Studio closes on Escape and restores focus to Print. Verified Chromium desktop and desktop WebKit. |
 
-### Open findings
+### Second fix batch
 
-| Point | Reproduction and expected outcome |
+| Point | Fix and verification |
 | --- | --- |
-| 19–20 | In desktop Playbook, open Filters or Data and press Escape. The layer closes, then focus lands on Columns. Focus should return to the control that opened the dismissed surface. |
-| 20, 24 | From Playbook search, Tab through the page. Focus can land on the Close button inside the closed Call Sheet Display & Format drawer. A closed drawer should stay out of the keyboard sequence. |
-| 19, 60 | In Game Plan, open Filter → Play Types. Clicking Library search leaves the disclosure open. After selecting Run, pressing Escape clears the filter and restores all results. Dismissal should preserve the applied filter. |
-| 66, 68 | Visit Scout, then select an opponent on Dashboard and return to Scout. The Game Week bar updates immediately, while the opponent card lacks the Active badge until reload. Both screens should reflect the same selection. |
+| 19–20 | Escape returns focus to the Playbook Filters, Data, or Columns trigger that opened the dismissed surface. Retested desktop and iPad drawer behavior. |
+| 20, 24 | Call Sheet Display & Format stays out of the keyboard sequence while closed. Opening it focuses Close. Escape restores focus to Actions. A tab switch closes the drawer and preserves the new destination’s focus. |
+| 19, 60 | Outside click and Escape dismiss the desktop Game Plan Play Types disclosure while keeping checked filters. The outside control retains pointer focus, and Escape returns focus to the trigger. Explicit Clear still clears the filter. |
+| 66, 68 | Scout’s Active badge follows Dashboard opponent selection. Retested setting, changing, and clearing the opponent without reloading the Scout home. |

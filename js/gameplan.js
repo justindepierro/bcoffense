@@ -1472,6 +1472,20 @@ function _gpAttachTrashZoneHandlers() {
    Keyboard shortcuts
    ------------------------------------------------------------------------- */
 
+function _gpDismissDesktopMultiFilter({ returnFocus = false } = {}) {
+  if (!_gpOpenMultiFilter || document.body.classList.contains("is-mobile-screen")) return false;
+  const disclosure = document.querySelector("#gpLibraryFilters .gp-multi-filter.is-open");
+  if (!disclosure) return false;
+  const trigger = disclosure.querySelector(".gp-multi-filter-btn");
+  // Avoid replacing the board DOM while an outside click is being dispatched.
+  _gpOpenMultiFilter = "";
+  disclosure.classList.remove("is-open");
+  disclosure.querySelector(".gp-multi-filter-menu")?.remove();
+  trigger.setAttribute("aria-expanded", "false");
+  if (returnFocus) trigger.focus({ preventScroll: true });
+  return true;
+}
+
 function _gpHandleKeydown(e) {
   // Only when the gameplan tab is the active tab
   if (typeof currentActiveTab !== "undefined" && currentActiveTab !== "gameplan") return;
@@ -1485,6 +1499,12 @@ function _gpHandleKeydown(e) {
     return;
   }
   if (e.key === "Escape") {
+    if (e.defaultPrevented || hasBlockingAppLayer()) return;
+    if (_gpDismissDesktopMultiFilter({ returnFocus: true })) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     const search = document.getElementById("gpLibrarySearch");
     if (document.activeElement === search) {
       search.blur();
@@ -1537,7 +1557,7 @@ function openGamePlanShortcutsHelp() {
   const html = `
     <div style="display:grid;grid-template-columns:auto 1fr;gap:var(--space-xs) var(--space-md);font-size:var(--font-size-sm);">
       <kbd>/</kbd><span>Focus library search</span>
-      <kbd>Esc</kbd><span>Blur search · clear all filters</span>
+      <kbd>Esc</kbd><span>Close the open filter menu · blur search · clear all filters</span>
       <kbd>1</kbd>–<kbd>9</kbd><span>Jump to box (1 = Holding, 2 = Run, 3 = Pass…)</span>
       <kbd>?</kbd><span>This help</span>
     </div>
@@ -1618,8 +1638,13 @@ function refreshGamePlanFromPlaybook() {
   return updated;
 }
 
-// Bind keyboard shortcuts once at script load
+// Bind keyboard shortcuts and click-away dismissal once at script load.
 if (typeof document !== "undefined" && !window._gpKeydownBound) {
   document.addEventListener("keydown", _gpHandleKeydown);
+  document.addEventListener("click", (event) => {
+    if (_gpOpenMultiFilter && !event.target.closest?.("#gpLibraryFilters .gp-multi-filter.is-open")) {
+      _gpDismissDesktopMultiFilter();
+    }
+  });
   window._gpKeydownBound = true;
 }

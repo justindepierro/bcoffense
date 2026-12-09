@@ -304,7 +304,7 @@ window.addEventListener("bc:layoutchange", () => {
 });
 
 function hideColumnMenu() {
-  const wrap = document.querySelector(".column-toggle.tool-menu-wrap");
+  const wrap = document.querySelector(".column-toggle.tool-menu-wrap.open");
   if (wrap && typeof closeAnchoredMenu === "function") {
     closeAnchoredMenu(wrap);
   } else {

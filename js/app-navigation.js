@@ -87,6 +87,7 @@ function dismissTabControlSurfaces(previousTab) {
   } else if (previousTab === "script") {
     if (document.getElementById("scriptToolsDrawer")?.classList.contains("open")) closeScriptToolsDrawer(options);
   } else if (previousTab === "callsheet") {
+    if (document.getElementById("csDisplayPanel")?.classList.contains("visible")) closeDisplayPanel(options);
     if (document.getElementById("gpDrawer")?.classList.contains("gp-drawer-open")) closeGameplanDrawer(options);
   } else if (previousTab === "gameplan" && typeof closeGamePlanBulkSheet === "function") {
     closeGamePlanBulkSheet(options);

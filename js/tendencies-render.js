@@ -1,6 +1,7 @@
 // Tendencies Render Functions
 // Owns: `renderTendenciesLoading`, `renderTendenciesError`,
-// `renderTendenciesHome`, `renderScoutOverview`, `renderOpponentDetail`,
+// `renderTendenciesHome`, `syncTendenciesActiveOpponentBadges`,
+// `renderScoutOverview`, `renderOpponentDetail`,
 // `renderPlayLog`, `renderStatsDashboard`, `renderRapidChart`, `renderWizard`,
 // `filterPlaybookForScout`, `sendScoutRecsToGamePlan`,
 // `createPracticeFromTendency`, `addScoutNoteToCallSheet`.
@@ -57,6 +58,15 @@ function _tdComputeCompleteness(opp) {
   return { score, pct: score, label, level };
 }
 
+function syncTendenciesActiveOpponentBadges() {
+  const cards = document.querySelectorAll("#tendenciesContent .td-opponent-card");
+  if (!cards.length) return;
+  const { index } = resolveGameWeekOpponent(tendenciesOpponents);
+  cards.forEach((card) => {
+    card.querySelector(".td-opp-badge--active").hidden = Number(card.dataset.idx) !== index;
+  });
+}
+
 function renderTendenciesHome() {
   const container = document.getElementById("tendenciesContent");
   if (!container) return;
@@ -66,8 +76,6 @@ function renderTendenciesHome() {
       .map((opp, i) => {
         const safeName = escapeHtml(opp.name);
         const playLabel = `${opp.plays.length} play${opp.plays.length !== 1 ? "s" : ""}`;
-        const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
-        const isActiveOpp = gw && String(gw.opponentName || "").toLowerCase() === String(opp.name || "").toLowerCase();
         const gameCnt = typeof _tdGetGameGroups === "function"
           ? _tdGetGameGroups(opp.plays).filter((g) => g.label !== "No Game Label").length
           : 0;
@@ -84,7 +92,7 @@ function renderTendenciesHome() {
         <span class="td-opponent-card-info">
           <span class="td-opp-name-row">
             <span class="td-opponent-name">${safeName}</span>
-            ${isActiveOpp ? `<span class="td-opp-badge td-opp-badge--active">✅ Active</span>` : ""}
+            <span class="td-opp-badge td-opp-badge--active" hidden>✅ Active</span>
           </span>
           <span class="td-opp-meta">
             <span class="td-opponent-count">${playLabel}</span>
@@ -152,6 +160,7 @@ function renderTendenciesHome() {
       }
     </div>
   `;
+    syncTendenciesActiveOpponentBadges();
   } catch (err) {
     console.error("renderTendenciesHome failed", err);
     renderTendenciesError(err, "initTendencies");

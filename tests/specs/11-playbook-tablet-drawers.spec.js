@@ -148,3 +148,36 @@ test.describe("Playbook tablet drawers", () => {
   });
 
 });
+
+test("desktop Playbook returns focus to the control dismissed by Escape", async ({ page }, testInfo) => {
+  test.skip(
+    process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop",
+    "Requires the local desktop Playbook.",
+  );
+
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "playbook");
+
+  const filters = page.locator("#pbFilterToggleBtn");
+  const filterDrawer = page.locator("#pbFilterDrawer");
+  await filters.click();
+  await expect(filterDrawer.getByRole("button", { name: /Close filters/i })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(filterDrawer).toHaveAttribute("aria-hidden", "true");
+  await expect(filters).toBeFocused();
+
+  const data = page.getByRole("button", { name: "Open data management menu" });
+  await data.click();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menuitem", { name: "Export CSV", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(data).toHaveAttribute("aria-expanded", "false");
+  await expect(data).toBeFocused();
+
+  const columns = page.getByRole("button", { name: "Columns", exact: true });
+  await columns.click();
+  await page.locator("#columnMenu").getByRole("checkbox", { name: "Play", exact: true }).press("Escape");
+  await expect(columns).toHaveAttribute("aria-expanded", "false");
+  await expect(columns).toBeFocused();
+});

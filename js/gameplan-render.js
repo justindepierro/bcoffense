@@ -89,9 +89,10 @@ function _gpRenderMultiFilterDropdown(field, label, values) {
   const selectedSet = new Set(selected);
   const isOpen = _gpOpenMultiFilter === field;
   const countText = selected.length ? `${selected.length}` : "multi";
+  const triggerId = `gpMultiFilter-${escapeHtml(field)}`;
   return `
     <div class="gp-multi-filter ${isOpen ? "is-open" : ""}">
-      <button class="gp-multi-filter-btn app-control-trigger" type="button"
+      <button id="${triggerId}" class="gp-multi-filter-btn app-control-trigger" type="button"
         data-action="toggleGamePlanMultiFilterMenu" data-arg="${escapeHtml(field)}"
         title="Choose one or more ${escapeHtml(label.toLowerCase())}"
         aria-expanded="${isOpen ? "true" : "false"}">
@@ -107,9 +108,9 @@ function _gpRenderMultiFilterDropdown(field, label, values) {
               ${selected.length === 0 ? "disabled" : ""}>Clear</button>
           </div>
           <div class="gp-multi-filter-options">
-            ${values.map((value) => `
+            ${values.map((value, index) => `
               <label class="gp-multi-filter-option">
-                <input type="checkbox"
+                <input id="${triggerId}-${index}" type="checkbox"
                   data-onchange="updateGamePlanMultiFilter" data-arg="${escapeHtml(field)}" data-pass="event"
                   data-value="${escapeHtml(value)}"
                   ${selectedSet.has(value) ? "checked" : ""} />
@@ -124,7 +125,9 @@ function _gpRenderMultiFilterDropdown(field, label, values) {
 function renderGamePlan() {
   const root = document.getElementById("gameplan");
   if (!root) return;
-  const focusedDisclosureId = document.activeElement?.closest(".gp-bulk-trigger, .gp-box-more-toggle")?.id;
+  const active = document.activeElement;
+  const focusedDisclosureId = active?.closest(".gp-bulk-trigger, .gp-box-more-toggle")?.id ||
+    (!document.body.classList.contains("is-mobile-screen") && active?.closest(".gp-multi-filter [id]")?.id);
   const libraryCollapsed = root.classList.contains("gp-library-collapsed");
   if (typeof plays === "undefined" || !Array.isArray(plays) || plays.length === 0) {
     // The phone Bulk sheet is portaled to <body>, so a playbook reset cannot
