@@ -36,7 +36,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 
 ## 08–15 · Sign-in, header, and navigation
 
-- [ ] **08. Sign-in.** Exercise mouse submit and Enter, password reveal, invalid credentials, loading, and retry. Verify the correct workspace opens.
+- [x] **08. Sign-in.** Exercise mouse submit and Enter, password reveal, invalid credentials, loading, and retry. Verify the correct workspace opens.
 - [ ] **09. Account lifecycle.** Verify invite, set or reset password, account security, expired session, logout, and return through a supported deep link.
 - [ ] **10. Role-specific UI.** Compare admin, full coach, managed coach with and without grants, and player. Check direct routes and alternate entry points against the same permissions.
 - [x] **11. Navigation.** Open every primary tab and Utilities destination. Check selected state, keyboard movement, saved tab, and focus across tab changes.
@@ -100,7 +100,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [ ] **54. Categories.** Add, rename, color, collapse, reorder, and delete. Verify targets, notes, dividers, spacers, and paired hashes.
 - [ ] **55. Layout and row actions.** Test Smart Layout, manual reorder, reset, category sort, row menus, and history where offered. Compare each face’s order and membership.
 - [ ] **56. Display and formatting.** Exercise display presets, full-call styling, widths or wrapping, and row overrides. Verify changing personnel and display preserves pending notes.
-- [ ] **57. Save safety.** Load a template or saved sheet, update the current sheet, create a copy, and switch drafts. Verify destination, source contents, and recovery on failure.
+- [x] **57. Save safety.** Load a template or saved sheet, update the current sheet, create a copy, and switch drafts. Verify destination, source contents, and recovery on failure.
 - [ ] **58. Index Card editor.** Edit both 4×6 faces, inspect fit, compare source and local notes, and save, reopen, or remove a card from the library.
 - [ ] **59. Sideline tools.** Exercise Game Plan drawer, Load Wristband, Scouting Intel, Stats, Not on Sheet, Constraints, and Sideline View against a known plan.
 
@@ -143,7 +143,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **85. Identity and portal.** Edit team identity, welcome, logo, accent, MOTD, and announcements. Compare previews, saved values, and the player view.
 - [x] **86. Roster.** Add, edit, remove, paste, import, and filter. Verify account linking, missing positions, and homework tags.
 - [ ] **87. Personnel and depth.** Manage packages, sub packages, assignment labels, starters, and depth order. Reopen workbench pickers and check the changes.
-- [ ] **88. Player Accounts and Coach Access.** Invite, copy or resend, link, enable or disable, and change grants. Verify resulting access from the recipient account.
+- [x] **88. Player Accounts and Coach Access.** Invite, copy or resend, link, enable or disable, and change grants. Verify resulting access from the recipient account.
 - [ ] **89. Backup and restore.** Inspect a downloaded backup. Try invalid input, preview, cancel, apply in a disposable workspace, and verify rollback and recovered contents.
 - [ ] **90. Recovery Center and seasons.** Review blocked drafts and held media, reopen a season plan, and preview archived plays, diagrams, and videos. Verify season and import scope.
 - [ ] **91. Sync and release.** Verify queued, saving, offline, conflict, retry, and complete states. Confirm the exact release and missing-media feedback in a second player session.
@@ -201,6 +201,11 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2129` | 85 · Identity and portal sign-off | Chromium and desktop WebKit verified team name in the header and Print Studio, welcome, logo, accent and Home note, and announcement cancel, send and read. Two fixture releases applied custom branding and then reset it in a separate player session. Verified invalid URL and failed-save handling, and welcome and logo inputs reduced from 160px to 30px at 1280×800. See the [settings spec](tests/specs/47-desktop-team-settings.spec.js) and `.gate-artifacts/desktop-audit/batch-seven-identity/`. |
 | `v2129` | 96 · Wristband output sign-off | Inspected nine pages from five Chromium PDF jobs covering Classic standard, wide and direct stock, and Player standard and four-position flags. Verified stock dimensions, copy counts, card order, complete calls and rules, and preview agreement. The direct-stock artwork now fills its 432×288pt page and wide stock has clean margins. Desktop WebKit covered preview typography. See the [wristband spec](tests/specs/39-wristband-cell-display.spec.js) and `.gate-artifacts/desktop-audit/batch-seven-wristband-print/live-after/`. |
 | `v2129` | 06, 100 · Seventh fix batch retest | Twenty-three focused desktop checks and four iPad header checks passed. The recurring Call Sheet Retry regression waits for the replacement toast to finish appearing before clicking, then still checks immediate save state and persistence after reload. It passed three times in each iPad orientation. Reports in `.gate-artifacts/desktop-audit/batch-seven-final/`, `batch-seven-header/tablet-final/`, and `batch-seven-retry-ipad/`. |
+| `v2130` | 08 · Sign-in sign-off | At 1440×900, Chromium 149 and desktop WebKit 26.5 verified password reveal by pointer and hide by Space, invalid credentials by click and Enter, and the cleared and refocused password field. A held request displayed its pending state and accepted only one submission. Enter retry opened Player Home with staff Call Sheet hidden, while mouse sign-in opened the requested coach Call Sheet. Rejected credentials used a strict local auth fixture on a disposable origin. See `.gate-artifacts/desktop-audit/batch-eight-sign-in/sign-in-results.json`. |
+| `v2130` | 57 · Call Sheet save safety sign-off | At 1440×900, Chromium 149 and desktop WebKit 26.5 loaded the Standard template, updated a named working sheet, saved a separate copy, switched both ways, and verified exact names, identities, calls and notes after reload. A failed notes write blocked switching and kept Retry available. Named saves are the supported switching path. See the [save safety spec](tests/specs/36-callsheet-save-safety.spec.js) and `.gate-artifacts/desktop-audit/batch-eight-callsheet-save/`. |
+| `v2130` | 88 · Player Accounts and Coach Access sign-off | Chromium and desktop WebKit verified invite, clipboard copy and fallback, resend, acceptance, manual and auto-link, and disable cancel and confirm. A separate player signed in immediately after re-enable, while the earlier session remained revoked. The Coach Access tests verified a manual invitation surviving a failed list refresh and adding and revoking Quiz and Player Accounts from a separate coach session. Print Studio is reserved for the staff workspace. See the [coach spec](tests/specs/49-desktop-coach-access.spec.js), [player spec](tests/specs/50-desktop-player-accounts.spec.js), and `.gate-artifacts/desktop-audit/batch-eight-player-accounts/`. |
+| `v2130` | 97 · Print retest | Inspected 29 Chromium PDF pages across Letter and Tabloid jobs, portrait and landscape, alternate margins and columns, the Call Sheet Personnel face, and both Index Card builders. All 16 tested 4×6 faces used 288×432pt and matching artwork bounds. Game Plan printed both faces of both cards and the following Call Sheet returned to Letter. See `.gate-artifacts/desktop-audit/batch-eight-print/after/`. Native Cancel, physical feed registration, and Game Plan one-page wrapping remain open. |
+| `v2130` | 06, 100 · Eighth fix batch retest | Quick checks, 15 focused Chromium checks, and three desktop WebKit account checks passed. The Call Sheet and account workbench regressions also passed in both iPad orientations. The same-second session contract verifies fresh login after re-enable and grant changes with the previous session revoked. Reports in `.gate-artifacts/desktop-audit/batch-eight-final/` and `batch-eight-desktop-webkit/`. |
 
 ### First fix batch
 
@@ -269,8 +274,17 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 85 | Player Home applies or clears the accent as a release arrives. The portal fields fit their single-line content, the logo field accepts supported image URLs, and a rejected save keeps the entered value and shows the failure. |
 | 96 | Classic Wristband printing isolates the cards from the app shell and sets the direct-stock page container to the 6-inch card width. |
 
+### Eighth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 57 | Save As Copy makes a separate record even with an existing name. Saved sheet actions follow the displayed record after a reorder. Manage Saves opens one library dialog, and Retry stays available when a failed write blocks a switch. |
+| 10, 88 | Coach Access shows study tabs that can actually be granted. Quiz grants persist, and explicitly granted Player Accounts opens from the header and More. Invitation drafts and manual links survive refreshes. Player row actions restore focus, and re-enabled players can sign in immediately with a new session. |
+| 97 | Call Sheet and Game Plan use explicit Tabloid dimensions. Game Plan Index Cards print every face in an isolated document. Print cleanup restores focus and leaves the next job’s paper selection intact. |
+
 ### Open desktop findings
 
 | Point | Severity | Reproduction and evidence |
 | --- | --- | --- |
 | 97 | Native paper defaults | Selecting Legal landscape in Game Plan opens Safari’s native dialog at Letter portrait on this Mac. Selecting Legal landscape in the native dialog produces the requested PDF. Chromium uses the app’s chosen dimensions directly. |
+| 97 | One-page call truncation | Game Plan’s Fit the board on one page clips the end of a long call in a 16-call Letter portrait job. A wrapping trial preserved that call but dropped six calls from a dense 54-call job. The standard board format wraps the same fixture. See `.gate-artifacts/desktop-audit/batch-eight-print/one-page/`. |

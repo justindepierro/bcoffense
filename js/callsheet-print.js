@@ -404,10 +404,10 @@ function _csRunPrint(opts) {
     container.classList.remove("hidden");
     document.body.dataset.printMode = "callsheet";
 
-    const paper = printJob.paperSize;
+    const pageSize = getPrintPageSize(printJob.paperSize, orientation);
     const printMargin = _csPrintMarginValue(orientation, printJob.margin);
     setupPrintPageStyle(
-      `@media print { @page { size: ${paper} ${orientation}; margin: ${printMargin}; } }`,
+      `@media print { @page { size: ${pageSize}; margin: ${printMargin}; } }`,
     );
 
     setTimeout(() => {

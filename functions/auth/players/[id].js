@@ -11,7 +11,7 @@
  */
 
 import { getSessionFromRequest, authJson, withSecurityHeaders } from "../../_lib/auth.js";
-import { findUserById, createVerificationToken, setD1SessionInvalidBefore } from "../../_lib/d1-auth.js";
+import { findUserById, createVerificationToken, invalidateAllD1Sessions } from "../../_lib/d1-auth.js";
 import { sendInvitationEmail } from "../../_lib/email.js";
 import { hasCoachPermission, parseCoachPermissions } from "../../_lib/staff-access.js";
 import { RequestBodyError, readBoundedJsonOrFormObject } from "../../_lib/request-body.js";
@@ -121,7 +121,7 @@ export async function onRequest(context) {
           updated_at = excluded.updated_at`)
       .bind(userId, session.teamId, JSON.stringify(permissions), session.d1UserId || null, now)
       .run();
-    await setD1SessionInvalidBefore(env.DB, userId, now + 1);
+    await invalidateAllD1Sessions(env.DB, userId);
     return withSecurityHeaders(authJson({ ok: true, permissions }));
   }
 
@@ -131,11 +131,9 @@ export async function onRequest(context) {
   if (action === "disable") {
     await env.DB
       .prepare("UPDATE users SET status = 'disabled', disabled_at = ?, updated_at = ? WHERE id = ?")
-      // The cookie validator uses a strict less-than comparison, so +1 makes
-      // a same-second existing cookie invalid while the account is disabled.
       .bind(now, now, userId)
       .run();
-    await setD1SessionInvalidBefore(env.DB, userId, now + 1);
+    await invalidateAllD1Sessions(env.DB, userId);
     return withSecurityHeaders(authJson({ ok: true, status: "disabled" }));
   }
 
@@ -149,7 +147,8 @@ export async function onRequest(context) {
       .prepare("UPDATE users SET status = 'active', disabled_at = NULL, updated_at = ? WHERE id = ?")
       .bind(now, userId)
       .run();
-    await setD1SessionInvalidBefore(env.DB, userId, now + 1);
+    // Rotate the epoch without rejecting a fresh login in the same second.
+    await invalidateAllD1Sessions(env.DB, userId);
     return withSecurityHeaders(authJson({ ok: true, status: "active" }));
   }
 

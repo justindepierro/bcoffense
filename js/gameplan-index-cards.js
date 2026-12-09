@@ -146,9 +146,21 @@ async function _gpHandleIndexCardAction(event) {
 }
 
 function printGamePlanIndexCards() {
-  const board = _gpEnsureBoard(); const cards = _gpIndexCards(board); if (!cards.length) return;
-  let host = document.getElementById("gpIndexCardPrintRoot"); if (!host) { host = document.createElement("div"); host.id = "gpIndexCardPrintRoot"; document.body.appendChild(host); }
-  host.innerHTML = cards.flatMap((card) => ["front", "back"].map((side) => `<section class="gp-index-print-page">${_gpIndexCardCardMarkup(card, side, board, { printable: true })}</section>`)).join("");
-  document.body.classList.add("gp-index-printing"); let style = document.getElementById("gpIndexCardPrintStyle"); if (!style) { style = document.createElement("style"); style.id = "gpIndexCardPrintStyle"; document.head.appendChild(style); } style.textContent = "@page { size: 4in 6in; margin: 0.08in; }";
-  window.setTimeout(() => { window.print(); window.setTimeout(() => document.body.classList.remove("gp-index-printing"), 500); }, 80);
+  const board = _gpEnsureBoard();
+  const cards = _gpIndexCards(board);
+  if (!cards.length) return;
+
+  const returnFocus = document.activeElement;
+  const host = document.createElement("div");
+  host.innerHTML = cards.flatMap((card) => ["front", "back"].map((side) =>
+    `<section class="gp-index-print-page">${_gpIndexCardCardMarkup(card, side, board, { printable: true })}</section>`,
+  )).join("");
+  return printIsolatedArtifact(host, {
+    bodyClass: "gp-index-printing",
+    title: buildPrintStudioFilename("Game Plan Index Cards", board.sheetTitle),
+    pageStyle: "@page { size: 4in 6in; margin: 0.08in; }",
+    onAfterPrint: () => {
+      if (returnFocus instanceof HTMLElement) returnFocus.focus({ preventScroll: true });
+    },
+  });
 }

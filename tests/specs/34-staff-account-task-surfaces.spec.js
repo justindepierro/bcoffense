@@ -19,7 +19,7 @@ async function seedAccountApi(page) {
         contentType: "application/json",
         body: JSON.stringify({
           ok: true,
-          permissions: ["tab:dashboard", "tab:playbook", "feature:questions", "feature:print"],
+          permissions: route.request().postDataJSON().permissions,
         }),
       });
       return;
@@ -390,7 +390,7 @@ test.describe("Staff account task surfaces", () => {
       expect(state.list?.width || 0).toBeGreaterThan(200);
       expect(state.detail?.width || 0).toBeGreaterThan((state.list?.width || 0));
     }
-    await page.locator('#coachAccessOverlay input[data-permission="feature:print"]').check();
+    await page.locator('#coachAccessOverlay input[data-permission="feature:manage_players"]').check();
     await page.locator("#coachAccessOverlay .coach-access-save .btn").click();
     await expect(page.locator("#coachAccessOverlay .coach-access-save .btn")).toContainText("Save access");
     await expect(page.locator("#coachAccessOverlay .coach-access-state")).toContainText(/coach tool|edit workspace|view-only/i);

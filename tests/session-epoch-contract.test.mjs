@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
@@ -9,6 +10,7 @@ const { createSessionCookie, getSessionFromRequest } = await import("../function
 const { hashPassword, verifyD1Credentials } = await import("../functions/_lib/d1-auth.js");
 const { onRequest: authMiddleware } = await import("../functions/_middleware.js");
 const { onRequestGet: playerReleaseGet } = await import("../functions/player/release.js");
+const { onRequest: changeAccount } = await import("../functions/auth/players/[id].js");
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const source = (path) => readFile(new URL(path, `file://${root}/`), "utf8");
@@ -128,6 +130,78 @@ assert.equal(normalLogin?.session_epoch, freshEpoch, "normal named login carries
 const normalLoginCookie = await createSessionCookie(normalLogin, env);
 env.DB = epochDb(freshEpoch);
 assert.ok(await getSessionFromRequest(requestFor(normalLoginCookie), env), "a normal new login remains authenticated after a prior revocation");
+
+{
+  const database = new DatabaseSync(":memory:");
+  const dateNow = Date.now;
+  Date.now = () => 1796810400000;
+  try {
+    for (const migration of ["0001_initial_schema", "0003_lockout_sessions", "0013_account_session_state", "0023_staff_access", "0027_account_session_epochs"]) {
+      database.exec(await source(`migrations/${migration}.sql`));
+    }
+    database.exec("INSERT INTO teams (id, name) VALUES ('test-accounts', 'Fixture team')");
+    const password = "disposable-account-password";
+    const passwordHash = await hashPassword(password);
+    const add = database.prepare(`INSERT INTO users (id, email, display_name, role, team_id, status, password_hash)
+      VALUES (?, ?, ?, ?, 'test-accounts', 'active', ?)`);
+    for (const role of ["admin", "coach", "player"]) add.run(role, `${role}@example.test`, role, role, passwordHash);
+    const accountEnv = {
+      ...env,
+      DB: {
+        prepare(sql) {
+          const statement = database.prepare(sql);
+          return { bind: (...args) => ({
+            first: async () => statement.get(...args) ?? null,
+            run: async () => ({ success: true, meta: statement.run(...args) }),
+          }) };
+        },
+        async batch(statements) {
+          database.exec("BEGIN");
+          try {
+            const results = await Promise.all(statements.map((statement) => statement.run()));
+            database.exec("COMMIT");
+            return results;
+          } catch (error) {
+            database.exec("ROLLBACK");
+            throw error;
+          }
+        },
+      },
+    };
+    async function signIn(role) {
+      const user = await verifyD1Credentials(`${role}@example.test`, password, accountEnv.DB);
+      return user ? await createSessionCookie(user, accountEnv) : null;
+    }
+    const adminCookie = await signIn("admin");
+    const playerBefore = await signIn("player");
+    const coachBefore = await signIn("coach");
+    const apply = (role, body) => changeAccount({
+      env: accountEnv, params: { id: role },
+      request: new Request(`https://bcoffense.example/auth/players/${role}`, {
+        method: "POST",
+        headers: { Cookie: adminCookie.split(";")[0], "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    });
+    const session = (cookie) => getSessionFromRequest(requestFor(cookie), accountEnv);
+
+    assert.equal((await apply("player", { action: "disable" })).status, 200);
+    assert.equal(await signIn("player"), null, "disabled players cannot sign in");
+    assert.equal(await session(playerBefore), null, "disabling immediately revokes the current session");
+    assert.equal((await apply("player", { action: "enable" })).status, 200);
+    assert.ok(await session(await signIn("player")), "a re-enabled player can use a fresh session in the same second");
+    assert.equal(await session(playerBefore), null, "re-enabling does not restore the pre-disable session");
+
+    const grant = await apply("coach", { action: "set-coach-access", permissions: ["tab:playbook", "tab:quiz", "tab:leaderboard"] });
+    assert.deepEqual(await grant.json(), { ok: true, permissions: ["tab:playbook", "tab:quiz", "tab:leaderboard"] });
+    assert.equal(await session(coachBefore), null, "the old same-second coach session is revoked");
+    assert.deepEqual((await session(await signIn("coach")))?.permissions, ["tab:playbook", "tab:quiz", "tab:leaderboard"],
+      "a fresh coach session receives the saved grants immediately");
+  } finally {
+    Date.now = dateNow;
+    database.close();
+  }
+}
 
 {
   let sessionReads = 0;

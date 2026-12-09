@@ -1,5 +1,8 @@
+const AUTH_CORE_PLAYER_TABS = { player: ["dashboard", "bulletinboard", "playbook", "signals", "script"] };
+// The player-style workspace limits which tabs a managed coach can receive.
+const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
+
 (function () {
-  const AUTH_CORE_PLAYER_TABS = { player: ["dashboard", "bulletinboard", "playbook", "signals", "script"] };
   const AUTH_ROLE_TABS = {
     admin: [
       "playbook",
@@ -31,7 +34,7 @@
       "dashboard",
       "bulletinboard",
     ],
-    player: [...AUTH_CORE_PLAYER_TABS.player, "quiz"],
+    player: STUDY_PORTAL_TABS,
   };
 
   const AUTH_ROLE_DEFAULT_TAB = {
@@ -40,10 +43,6 @@
     player: "dashboard",
   };
 
-  // Managed coaches temporarily use the same focused material browser as
-  // players. Additional coach-workspace tabs remain deliberately unavailable
-  // until that authoring experience is ready to ship.
-  const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
   // Keep the player study rail in one intentional order. This is separate
   // from AUTH_ROLE_TABS because the DOM also contains coach-only tabs which
   // are projected out by role gating.
@@ -1170,7 +1169,9 @@
     }
 
     if (currentAuthUser.role === "player" || isManagedCoachUser()) {
-      if (el.dataset.authPlayerHide === "true") return true;
+      // The action check above already requires the explicit grant.
+      const managedCoachPlayerAccounts = isManagedCoachUser() && action === "openPlayersAdmin";
+      if (el.dataset.authPlayerHide === "true" && !managedCoachPlayerAccounts) return true;
       if (el.closest("#pbPrintPanel, .cr-panel")) return true;
     }
 

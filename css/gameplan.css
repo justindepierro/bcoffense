@@ -4271,8 +4271,6 @@ body.gp-printing .gp-print-detail-val {
 }
 
 @media print {
-  body.gp-index-printing > * { display: none !important; }
-  body.gp-index-printing #gpIndexCardPrintRoot { display: block !important; }
   body.gp-index-printing .gp-index-print-page { display: block; width: 3.84in; height: 5.84in; break-after: page; page-break-after: always; }
   body.gp-index-printing .gp-index-print-page:last-child { break-after: auto; page-break-after: auto; }
   body.gp-index-printing .gp-index-card { box-sizing: border-box; width: 3.84in; min-height: 5.84in; height: 5.84in; margin: 0; padding: .08in; border-width: 1.5pt; border-radius: 0; box-shadow: none; }

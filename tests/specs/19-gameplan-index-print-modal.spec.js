@@ -32,12 +32,12 @@ test("desktop Game Plan print keeps filtered calls and starts each bucket on its
 
   const options = page.getByRole("dialog", { name: "Print Game Plan Board" });
   const frame = page.locator("iframe.isolated-print-frame");
-  const getPaper = async (bucketPerPage) => {
+  const getPaper = async ({ paperSize, orientation, columns, bucketPerPage }) => {
     await page.locator("#gameplan .page-actions-open-btn").click();
     await page.locator("#pageActionsSheet").getByRole("button", { name: /^Print/ }).click();
-    await options.getByLabel("Paper", { exact: true }).selectOption("legal");
-    await options.getByLabel("Orientation", { exact: true }).selectOption("landscape");
-    await options.getByLabel("Columns", { exact: true }).selectOption("3");
+    await options.getByLabel("Paper", { exact: true }).selectOption(paperSize);
+    await options.getByLabel("Orientation", { exact: true }).selectOption(orientation);
+    await options.getByLabel("Columns", { exact: true }).selectOption(columns);
     await options.getByLabel("Personnel", { exact: true }).selectOption("11");
     await options.getByLabel("One bucket per page").setChecked(bucketPerPage);
     await options.getByRole("button", { name: "Print", exact: true }).click();
@@ -50,8 +50,13 @@ test("desktop Game Plan print keeps filtered calls and starts each bucket on its
     return paper;
   };
 
-  for (const bucketPerPage of [true, false]) {
-    const paper = await getPaper(bucketPerPage);
+  for (const job of [
+    { paperSize: "legal", orientation: "landscape", columns: "3", bucketPerPage: true, mediaBox: /\/MediaBox\s*\[0 0 1008 612\]/ },
+    { paperSize: "legal", orientation: "landscape", columns: "3", bucketPerPage: false, mediaBox: /\/MediaBox\s*\[0 0 1008 612\]/ },
+    { paperSize: "tabloid", orientation: "portrait", columns: "4", bucketPerPage: false, mediaBox: /\/MediaBox\s*\[0 0 792 1224\]/ },
+    { paperSize: "tabloid", orientation: "landscape", columns: "5", bucketPerPage: false, mediaBox: /\/MediaBox\s*\[0 0 1224 792\]/ },
+  ]) {
+    const paper = await getPaper(job);
     try {
       const board = paper.locator(".gp-print-root");
       await expect(board.locator(".gp-print-box-label")).toHaveText(["Red zone calls", "Opening calls", "Finish calls"]);
@@ -62,17 +67,67 @@ test("desktop Game Plan print keeps filtered calls and starts each bucket on its
       await expect(call).toHaveCSS("white-space", "normal");
       expect(await call.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
       await expect(paper.locator(".app-header, .skip-link")).toHaveCount(0);
-      await expect(board.locator(".gp-print-column-table td")).toHaveCount(bucketPerPage ? 0 : 3);
+      await expect(board.locator(".gp-print-column-table col")).toHaveCount(job.bucketPerPage ? 0 : Number(job.columns));
       const pdf = (await paper.pdf({ preferCSSPageSize: true })).toString("latin1");
-      expect(pdf).toMatch(/\/MediaBox\s*\[0 0 1008 612\]/);
-      expect(pdf.match(/\/Type\s*\/Page\b/g)).toHaveLength(bucketPerPage ? 3 : 1);
+      expect(pdf).toMatch(job.mediaBox);
+      expect(pdf.match(/\/Type\s*\/Page\b/g)).toHaveLength(job.bucketPerPage ? 3 : 1);
     } finally {
       await paper.close();
     }
     await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
     await expect(frame).toHaveCount(0);
+    await expect(page.locator("#gameplan .page-actions-open-btn")).toBeFocused();
   }
   expect(await page.locator("#appPrintStyle").textContent()).toBe("@page { size: tabloid portrait; }");
+});
+
+test("desktop Game Plan Index Cards print both faces in order and return to the builder", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local Chromium PDF renderer.");
+  await page.addInitScript(() => { window.print = () => {}; });
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "gameplan");
+  await page.evaluate(() => {
+    _gpUpdateBoard((board) => {
+      board.assignments = {
+        front: [{ id: "front", play: "Front alert" }],
+        back: [{ id: "back", play: "Back alert" }],
+      };
+      board.indexCards = ["Alpha", "Beta"].map((name) => ({
+        ..._gpNewIndexCard(name),
+        front: [{ id: "front", label: "Opening", sourceBoxId: "front" }],
+        back: [{ id: "back", label: "Adjustments", sourceBoxId: "back" }],
+      }));
+    });
+    setupPrintPageStyle("@page { size: letter portrait; }");
+  });
+
+  await page.locator("#gameplan .page-actions-open-btn").click();
+  await page.locator("#pageActionsSheet").getByRole("button", { name: /^Index Cards/ }).click();
+  const builder = page.getByRole("dialog", { name: "4×6 Game Day Index Cards" });
+  const print = builder.getByRole("button", { name: /Print front/ });
+  await print.click();
+  const frame = page.locator("iframe.isolated-print-frame");
+  await expect(frame).toHaveCount(1);
+  const source = await frame.getAttribute("srcdoc");
+  if (!source) throw new Error("Missing the Game Plan Index Cards print document");
+  const paper = await page.context().newPage();
+  try {
+    await paper.setContent(source);
+    await paper.emulateMedia({ media: "print" });
+    await expect(paper.locator(".gp-index-card-head")).toHaveText(["AlphaFront", "AlphaBack", "BetaFront", "BetaBack"]);
+    await expect(paper.locator(".gp-index-bucket header")).toHaveText(["Opening", "Adjustments", "Opening", "Adjustments"]);
+    await expect(paper.locator(".gp-index-bucket header").first()).toBeVisible();
+    const pdf = (await paper.pdf({ preferCSSPageSize: true })).toString("latin1");
+    expect(pdf).toMatch(/\/MediaBox\s*\[0 0 288 432\]/);
+    expect(pdf.match(/\/Type\s*\/Page\b/g)).toHaveLength(4);
+  } finally {
+    await paper.close();
+  }
+  await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+  await expect(frame).toHaveCount(0);
+  await expect(print).toBeFocused();
+  expect(await page.locator("#appPrintStyle").textContent()).toBe("@page { size: letter portrait; }");
 });
 
 async function openWithReturnTrigger(page, triggerId, openExpression) {

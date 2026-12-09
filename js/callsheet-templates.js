@@ -208,7 +208,7 @@ function saveCurrentCallSheet() {
   }
 }
 
-async function saveCallSheetTemplate() {
+async function saveCallSheetTemplate(mode) {
   try {
     if (!retryCallSheetWrites()) return;
     const originalState = JSON.stringify([callSheet, callSheetSettings, csNotes, csTargets, csCategoryOrder, [...csCollapsed], captureCallSheetDisplayState(), getCallSheetPrintOptions()]);
@@ -267,15 +267,18 @@ async function saveCallSheetTemplate() {
     );
 
     if (existing) {
-      const choice = await showChoice(
-        `A call sheet named "${existing.name}" already exists.`,
-        {
+      const copyOnly = mode === "copy";
+      const duplicateMessage = `A call sheet named "${escapeHtml(existing.name)}" already exists.`;
+      const choice = copyOnly
+        ? await showConfirm(`${duplicateMessage} Create a separate copy with the same name?`, {
+          title: "Duplicate Name", confirmText: "Save as Copy",
+        })
+        : await showChoice(duplicateMessage, {
           title: "Duplicate Name",
           icon: "⚠️",
           option1: "💾 Overwrite",
           option2: "➕ Save as Copy",
-        },
-      );
+        });
 
       const currentTemplates = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []);
       if (JSON.stringify(currentTemplates) !== JSON.stringify(templates) ||
@@ -300,7 +303,7 @@ async function saveCallSheetTemplate() {
         return;
       }
 
-      if (choice !== "option2") {
+      if (copyOnly ? choice !== true : choice !== "option2") {
         return;
       }
     }
@@ -334,21 +337,26 @@ async function saveCallSheetTemplate() {
 }
 
 let csTemplateModalMode = "manage";
+const csDisplayedTemplateLists = new WeakMap();
 
 function openLoadCallSheetModal() {
   openTemplatesModal("load");
 }
 
 function openTemplatesModal(mode = "manage") {
+  if (document.getElementById("csTemplateOverlay")) closeTemplateModal();
   csTemplateModalMode =
     mode === "load" ? "load" : mode === "save" ? "save" : "manage";
   const builtIn = getBuiltInCallSheetTemplates();
   const saved = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []);
   const isLoadMode = csTemplateModalMode === "load";
-  const title = isLoadMode ? "📂 Load Call Sheet" : "📁 Saved Call Sheets";
+  const isCopyMode = csTemplateModalMode === "save";
+  const title = isLoadMode ? "📂 Load Call Sheet" : isCopyMode ? "Save Call Sheet Copy" : "📁 Saved Call Sheets";
   const modalCopy = isLoadMode
     ? "Choose a built-in or saved call sheet template to replace the current one."
-    : "Start from a built-in template, or save the current call sheet as a reusable template.";
+    : isCopyMode
+      ? "Choose a name and save a separate copy of the working Call Sheet."
+      : "Start from a built-in template, or save the current call sheet as a reusable template.";
 
   const builtInHtml = builtIn
     .map(
@@ -425,7 +433,7 @@ function openTemplatesModal(mode = "manage") {
             <div class="cs-template-save-row">
               <label class="sr-only" for="csTemplateName">Call sheet name</label>
               <input type="text" id="csTemplateName" name="callSheetName" class="cs-template-name-input" placeholder="Call sheet name (e.g. vs. 4-3 Team)">
-              <button class="btn btn-sm btn-primary" data-action="saveCallSheetTemplate">💾 Save Current</button>
+              <button class="btn btn-sm btn-primary" data-action="saveCallSheetTemplate"${isCopyMode ? ' data-arg="copy"' : ""}>${isCopyMode ? "Save As Copy" : "💾 Save Current"}</button>
             </div>
           </div>
         </div>
@@ -449,6 +457,7 @@ function openTemplatesModal(mode = "manage") {
       if (e.target.id === "csTemplateOverlay") closeTemplateModal();
     });
   const overlay = document.getElementById("csTemplateOverlay");
+  csDisplayedTemplateLists.set(overlay, saved);
   if (typeof openLayer === "function") {
     openLayer(overlay, {
       id: "csTemplateOverlay",
@@ -465,10 +474,27 @@ function closeTemplateModal(options = {}) {
   overlay?.remove();
 }
 
+function findSavedCallSheetTemplateIndex(templates, template) {
+  return templates.findIndex((entry) => template.id
+    ? entry.id === template.id
+    : !entry.id && JSON.stringify(entry) === JSON.stringify(template));
+}
+
+function getDisplayedCallSheetTemplate(idx) {
+  const overlay = document.getElementById("csTemplateOverlay");
+  const displayed = csDisplayedTemplateLists.get(overlay)?.[idx];
+  const templates = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []);
+  const current = displayed && templates[findSavedCallSheetTemplateIndex(templates, displayed)];
+  if (!current || JSON.stringify(current) !== JSON.stringify(displayed)) {
+    showToast("The saved Call Sheet changed. Reopen the list and try again.", { type: "warning" });
+    return null;
+  }
+  return current;
+}
+
 async function loadTemplate(idx) {
   try {
-    const templates = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []);
-    const template = templates[idx];
+    const template = getDisplayedCallSheetTemplate(idx);
     if (!template) return;
     await applyCallSheetTemplate(template);
   } catch (err) {
@@ -495,7 +521,7 @@ async function loadBuiltInCallSheetTemplate(templateId) {
 
 async function applyCallSheetTemplate(template) {
   if (hasUnsavedCallSheetWrites()) {
-    showToast("Save or retry the pending Call Sheet changes before loading another sheet.", { type: "error", duration: 6000 });
+    _csShowRecoveryCaptureStatus("Retry the pending Call Sheet changes before loading another sheet.");
     return;
   }
   const originalState = JSON.stringify([callSheet, callSheetSettings, csNotes, csTargets, csCategoryOrder, [...csCollapsed]]);
@@ -517,11 +543,16 @@ async function applyCallSheetTemplate(template) {
       { title: "Load Template", icon: "📁", confirmText: isStructure ? "Load Structure" : "Load" },
     );
     if (!ok) return;
+    if (hasUnsavedCallSheetWrites()) {
+      _csShowRecoveryCaptureStatus("Retry the pending Call Sheet changes before loading another sheet.");
+      return;
+    }
     const currentState = JSON.stringify([callSheet, callSheetSettings, csNotes, csTargets, csCategoryOrder, [...csCollapsed]]);
     const currentUser = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
-    const currentTemplate = template.builtIn ? template : storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []).find((item) => item.id === template.id);
+    const savedTemplates = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []);
+    const currentTemplate = template.builtIn ? template : savedTemplates[findSavedCallSheetTemplateIndex(savedTemplates, template)];
     if (originalGeneration !== _csAuthGeneration || originalUser !== currentUser || originalState !== currentState ||
-        JSON.stringify(template) !== JSON.stringify(currentTemplate) || hasUnsavedCallSheetWrites()) {
+        JSON.stringify(template) !== JSON.stringify(currentTemplate)) {
       showToast("The Call Sheet or saved copy changed. Reopen it and try again.", { type: "warning", duration: 5000 });
       return;
     }
@@ -597,9 +628,9 @@ async function applyCallSheetTemplate(template) {
 }
 
 async function deleteTemplate(idx) {
-  const templates = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []);
-  const template = templates[idx];
-  const name = template?.name || "template";
+  const template = getDisplayedCallSheetTemplate(idx);
+  if (!template) return;
+  const name = template.name || "template";
   const originalGeneration = _csAuthGeneration;
   const ok = await showConfirm(`Delete "${name}"?`, {
     title: "Delete Template",
@@ -610,17 +641,18 @@ async function deleteTemplate(idx) {
   if (!ok) return;
 
   const currentTemplates = storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES, []);
-  const currentIndex = currentTemplates.findIndex((entry) => entry.id === template?.id);
+  const currentIndex = findSavedCallSheetTemplateIndex(currentTemplates, template);
   if (originalGeneration !== _csAuthGeneration || currentIndex < 0 || JSON.stringify(currentTemplates[currentIndex]) !== JSON.stringify(template)) {
     showToast("The saved Call Sheet changed. Reopen the list and try again.", { type: "warning" });
     return;
   }
+  const wasActive = currentTemplates[currentIndex] === getCurrentCallSheetSaveTarget(currentTemplates);
   currentTemplates.splice(currentIndex, 1);
   if (!storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, currentTemplates)) {
     showToast("Could not delete the saved Call Sheet.", { type: "error", duration: 6000 });
     return;
   }
-  if (String(template?.id || "") === String(callSheetSettings.activeSavedCallSheetId || "")) {
+  if (wasActive) {
     if (!clearCurrentCallSheetSaveTarget()) return;
   }
   closeTemplateModal();

@@ -433,7 +433,7 @@ async function openGamePlanPrintModal() {
       close(true);
       _gpPrintPending = true;
       try {
-        if (await _gpRenderPrintViewAndPrint()) return;
+        if (await _gpRenderPrintViewAndPrint(returnFocus)) return;
       } catch (error) {
         console.error("Game Plan print preparation failed", error);
         showToast("Could not prepare the Game Plan print job.", { type: "error" });
@@ -463,7 +463,7 @@ function _gpRenderPrintGrid(boxes, board, options) {
   return `<table class="gp-print-grid gp-print-column-table" role="presentation"><colgroup>${columns}</colgroup><tbody>${rows}</tbody></table>`;
 }
 
-async function _gpRenderPrintViewAndPrint() {
+async function _gpRenderPrintViewAndPrint(returnFocus) {
   const board = _gpEnsureBoard();
   const o = _gpPrintOptions;
   if (o.imageAppendix && window.playImages && typeof window.playImages.prefetchAll === "function") {
@@ -566,8 +566,11 @@ async function _gpRenderPrintViewAndPrint() {
   return printIsolatedArtifact(host, {
     bodyClass: "gp-printing",
     title: buildPrintStudioFilename("Game Plan", sheetTitle),
-    pageStyle: `@page { size: ${o.paperSize} ${o.orientation}; margin: ${pageMargin}; } ${pageNumRule}`,
-    onAfterPrint: () => { _gpPrintPending = false; },
+    pageStyle: `@page { size: ${getPrintPageSize(o.paperSize, o.orientation)}; margin: ${pageMargin}; } ${pageNumRule}`,
+    onAfterPrint: () => {
+      _gpPrintPending = false;
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    },
   });
 }
 

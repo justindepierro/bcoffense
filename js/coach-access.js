@@ -24,12 +24,12 @@ const COACH_ACCESS_GROUPS = [
     ["feature:questions", "Questions", "Ask questions through the team question flow."],
   ]],
   ["Coach tools", [
-    ["feature:print", "Print and export", "Create printable coach materials."],
+    ["feature:print", "Print and export", "Print Studio is reserved for the staff workspace."],
     ["feature:quiz_assignments", "Quiz assignments", "Build and assign player homework."],
     ["feature:manage_players", "Player accounts", "Invite players and manage roster links."],
     ["feature:media_upload", "Diagrams and clips", "Attach and replace media."],
     ["feature:publish_team", "Publish team updates", "Send new player-ready releases."],
-    ["feature:edit_workspace", "Edit workspace", "Edit playbook data, scripts, game plans, and settings."],
+    ["feature:edit_workspace", "Edit workspace", "Make changes in the coaching tools available to this account."],
   ]],
 ];
 
@@ -44,6 +44,8 @@ let coachAccessAccounts = [];
 let coachAccessSelectedId = "";
 const coachAccessDrafts = new Map();
 let coachAccessLoadController = null;
+let coachAccessSavingId = "";
+let coachInviteInFlight = false;
 
 function getCoachAccessOverlay() {
   return document.getElementById("coachAccessOverlay");
@@ -65,9 +67,16 @@ function openCoachAccessManager(trigger) {
   overlay.removeAttribute("aria-hidden");
   coachAccessDrafts.clear();
   coachAccessSelectedId = "";
+  const body = document.getElementById("coachAccessBody");
+  body.innerHTML = `
+    <div class="coach-access-intro">
+      <strong>Read-only by default</strong>
+      <span>Manage access to published study materials and separately granted coach tools.</span>
+    </div>
+    <div class="coach-access-layout"></div>
+    ${renderCoachInviteForm()}`;
   if (typeof openLayer === "function") {
     const panel = overlay.querySelector(".pa-panel");
-    const body = overlay.querySelector(".pa-body");
     const closeButton = overlay.querySelector(".pa-close-btn");
     openLayer(overlay, {
       id: "coachAccessOverlay",
@@ -93,14 +102,14 @@ function closeCoachAccessManager(options = {}) {
   overlay.setAttribute("aria-hidden", "true");
 }
 
-async function loadCoachAccessAccounts() {
-  const body = document.getElementById("coachAccessBody");
+async function loadCoachAccessAccounts(focusTarget = "") {
+  const layout = document.querySelector("#coachAccessBody .coach-access-layout");
   const overlay = getCoachAccessOverlay();
-  if (!body || !overlay) return;
+  if (!layout || !overlay) return;
   coachAccessLoadController?.abort();
   const controller = new AbortController();
   coachAccessLoadController = controller;
-  body.innerHTML = '<p class="pa-loading">Loading coach access…</p>';
+  layout.innerHTML = '<p class="pa-loading" role="status">Loading coach access…</p>';
   try {
     const response = await fetch("/auth/players", {
       credentials: "same-origin",
@@ -119,11 +128,13 @@ async function loadCoachAccessAccounts() {
     if (!coachAccessAccounts.some((coach) => coach.id === coachAccessSelectedId)) {
       coachAccessSelectedId = coachAccessAccounts[0]?.id || "";
     }
-    renderCoachAccessManager();
+    renderCoachAccessManager(focusTarget);
   } catch (error) {
     if (error?.name === "AbortError" || coachAccessLoadController !== controller) return;
     if (!overlay.classList.contains("visible")) return;
-    body.innerHTML = `<p class="pa-error">Failed to load coach access: ${escapeHtml(error.message)}</p>`;
+    layout.innerHTML = `<p class="pa-error" role="alert">Could not load coach access. ${escapeHtml(error.message)}
+      <button type="button" class="btn btn-sm btn-outline" data-action="refreshCoachAccessManager">Refresh</button></p>`;
+    if (focusTarget) focusLayerElement(layout.querySelector(focusTarget));
   } finally {
     if (coachAccessLoadController === controller) coachAccessLoadController = null;
   }
@@ -136,9 +147,16 @@ function coachAccessSummary(permissions) {
   return extraTools.length ? `View-only + ${extraTools.length} coach tool${extraTools.length === 1 ? "" : "s"}` : "View-only coach";
 }
 
-function renderCoachAccessManager() {
-  const body = document.getElementById("coachAccessBody");
-  if (!body) return;
+function renderCoachAccessManager(focusTarget = "") {
+  const layout = document.querySelector("#coachAccessBody .coach-access-layout");
+  if (!layout) return;
+  const focused = layout.querySelector(":focus");
+  if (!focusTarget && focused?.dataset.permission) {
+    focusTarget = `[data-permission="${CSS.escape(focused.dataset.permission)}"]`;
+  } else if (!focusTarget && focused?.dataset.action) {
+    focusTarget = `[data-action="${CSS.escape(focused.dataset.action)}"]`;
+    if (focused.dataset.arg) focusTarget += `[data-arg="${CSS.escape(focused.dataset.arg)}"]`;
+  }
   const selected = coachAccessAccounts.find((coach) => coach.id === coachAccessSelectedId);
   const list = coachAccessAccounts.length
     ? coachAccessAccounts.map((coach) => {
@@ -155,29 +173,25 @@ function renderCoachAccessManager() {
   const detail = selected ? renderCoachAccessDetail(selected) : `
     <div class="coach-access-empty"><strong>Add a coach when you are ready.</strong><span>They will see the current team workspace without being able to change it.</span></div>`;
 
-  body.innerHTML = `
-    <div class="coach-access-intro">
-      <strong>Read-only by default</strong>
-      <span>Coaches can study the published team workspace. Editing, publishing, media, player administration, and printing still require an explicit grant.</span>
-    </div>
-    <div class="coach-access-layout">
-      <section class="coach-access-list"><div class="coach-access-list-head"><span>Managed coaches</span><button class="btn btn-sm btn-outline" data-action="refreshCoachAccessManager">Refresh</button></div>${list}</section>
-      <section class="coach-access-detail">${detail}</section>
-    </div>
-    ${renderCoachInviteForm()}`;
+  layout.innerHTML = `
+    <section class="coach-access-list"><div class="coach-access-list-head"><span>Managed coaches</span><button class="btn btn-sm btn-outline" data-action="refreshCoachAccessManager"${coachAccessSavingId ? " disabled" : ""}>Refresh</button></div>${list}</section>
+    <section class="coach-access-detail">${detail}</section>`;
+  if (focusTarget) focusLayerElement(layout.querySelector(focusTarget));
 }
 
 function renderCoachAccessDetail(coach) {
   const permissions = coachAccessDrafts.get(coach.id) || new Set(COACH_ACCESS_DEFAULTS);
+  const saving = coachAccessSavingId === coach.id;
+  const isAvailable = ([key]) => !key.startsWith("tab:") || STUDY_PORTAL_TABS.includes(key.slice(4));
   const groups = COACH_ACCESS_GROUPS.map(([label, entries]) => `
     <fieldset class="coach-access-group"><legend>${escapeHtml(label)}</legend>
-      ${entries.map(([key, name, description]) => `<label class="coach-access-toggle">
-        <input type="checkbox" data-onchange="toggleCoachAccessPermission" data-pass="event" data-coach-id="${escapeAttr(coach.id)}" data-permission="${escapeAttr(key)}"${permissions.has(key) ? " checked" : ""}>
+      ${entries.filter(isAvailable).map(([key, name, description]) => `<label class="coach-access-toggle">
+        <input type="checkbox" data-onchange="toggleCoachAccessPermission" data-pass="event" data-coach-id="${escapeAttr(coach.id)}" data-permission="${escapeAttr(key)}"${permissions.has(key) ? " checked" : ""}${saving || key === "feature:print" ? " disabled" : ""}>
         <span><strong>${escapeHtml(name)}</strong><small>${escapeHtml(description)}</small></span>
       </label>`).join("")}
     </fieldset>`).join("");
   return `<div class="coach-access-detail-head"><div><strong>${escapeHtml(coach.displayName || coach.email)}</strong><span>${escapeHtml(coach.email)}</span></div><span class="coach-access-state">${escapeHtml(coachAccessSummary(permissions))}</span></div>${groups}
-    <div class="coach-access-save"><span>Changes take effect on this coach’s next request.</span><button class="btn btn-primary" data-action="saveCoachAccess">Save access</button></div>`;
+    <div class="coach-access-save"><span>The coach must sign in again after access changes.</span><button class="btn btn-primary" data-action="saveCoachAccess"${coachAccessSavingId ? " disabled" : ""}>${saving ? "Saving…" : "Save access"}</button></div>`;
 }
 
 function renderCoachInviteForm() {
@@ -187,7 +201,7 @@ function renderCoachInviteForm() {
     <div class="pa-invite-form">
       <input type="email" id="coachInviteEmail" class="pa-input" placeholder="Coach email address" autocomplete="off">
       <input type="text" id="coachInviteName" class="pa-input" placeholder="Coach display name" autocomplete="off">
-      <button class="btn btn-primary" data-action="submitCoachInvite">Invite coach</button>
+      <button class="btn btn-primary" data-action="submitCoachInvite"${coachInviteInFlight ? " disabled" : ""}>Invite coach</button>
     </div>
     <p id="coachInviteStatus" class="pa-invite-status" aria-live="polite"></p>
   </section>`;
@@ -195,14 +209,14 @@ function renderCoachInviteForm() {
 
 function selectCoachAccessAccount(id) {
   coachAccessSelectedId = String(id || "");
-  renderCoachAccessManager();
+  renderCoachAccessManager(`[data-action="selectCoachAccessAccount"][data-arg="${CSS.escape(coachAccessSelectedId)}"]`);
 }
 
 function toggleCoachAccessPermission(event) {
   const input = event?.target;
   const coachId = String(input?.dataset?.coachId || "");
   const permission = String(input?.dataset?.permission || "");
-  if (!coachId || !permission) return;
+  if (!coachId || !permission || coachAccessSavingId === coachId) return;
   const permissions = coachAccessDrafts.get(coachId) || new Set(COACH_ACCESS_DEFAULTS);
   if (input.checked) permissions.add(permission);
   else permissions.delete(permission);
@@ -212,15 +226,20 @@ function toggleCoachAccessPermission(event) {
 }
 
 function refreshCoachAccessManager() {
+  if (coachAccessSavingId) return;
   coachAccessDrafts.clear();
-  loadCoachAccessAccounts();
+  loadCoachAccessAccounts('[data-action="refreshCoachAccessManager"]');
 }
 
 async function saveCoachAccess() {
   const coach = coachAccessAccounts.find((candidate) => candidate.id === coachAccessSelectedId);
-  if (!coach) return;
+  if (!coach || coachAccessSavingId || !isCoachAccessAdmin()) return;
+  const user = getCurrentAuthUser();
+  const layout = document.querySelector("#coachAccessBody .coach-access-layout");
   const button = document.querySelector(".coach-access-save .btn");
-  if (button) { button.disabled = true; button.textContent = "Saving…"; }
+  const restoreSaveFocus = button === document.activeElement;
+  coachAccessSavingId = coach.id;
+  renderCoachAccessManager();
   try {
     const response = await fetch(`/auth/players/${encodeURIComponent(coach.id)}`, {
       method: "POST",
@@ -229,45 +248,80 @@ async function saveCoachAccess() {
       body: JSON.stringify({ action: "set-coach-access", permissions: Array.from(coachAccessDrafts.get(coach.id) || []) }),
     });
     const data = await response.json();
+    if (getCurrentAuthUser() !== user) return;
     if (!response.ok || !data.ok) throw new Error(data.error || "Unable to save coach access.");
     coach.permissions = data.permissions || [];
-    coachAccessDrafts.set(coach.id, new Set(coach.permissions));
+    if (layout?.isConnected) coachAccessDrafts.set(coach.id, new Set(coach.permissions));
     showToast(`Access saved for ${coach.displayName || coach.email}.`, { type: "success", duration: 3000 });
-    renderCoachAccessManager();
   } catch (error) {
-    showToast(error.message || "Unable to save coach access.", { type: "error", duration: 4200 });
-    if (button) { button.disabled = false; button.textContent = "Save access"; }
+    if (getCurrentAuthUser() === user) showToast(error.message || "Unable to save coach access.", { type: "error", duration: 4200 });
+  } finally {
+    coachAccessSavingId = "";
+    const overlay = getCoachAccessOverlay();
+    if (isCoachAccessAdmin() && overlay?.classList.contains("visible") && overlay.querySelector(".coach-access-detail")) {
+      const focusTarget = getCurrentAuthUser() === user && layout?.isConnected &&
+        restoreSaveFocus && coach.id === coachAccessSelectedId &&
+        document.activeElement === document.body
+        ? '[data-action="saveCoachAccess"]'
+        : "";
+      renderCoachAccessManager(focusTarget);
+    }
   }
 }
 
 async function submitCoachInvite() {
-  const email = document.getElementById("coachInviteEmail")?.value.trim();
-  const displayName = document.getElementById("coachInviteName")?.value.trim();
+  if (coachInviteInFlight || !isCoachAccessAdmin()) return;
+  const emailInput = document.getElementById("coachInviteEmail");
+  const nameInput = document.getElementById("coachInviteName");
   const status = document.getElementById("coachInviteStatus");
-  if (!email || !email.includes("@") || !displayName || !status) {
+  const email = emailInput?.value.trim();
+  const displayName = nameInput?.value.trim();
+  if (!email || !emailInput.validity.valid || !displayName || !status) {
     if (status) { status.textContent = "Coach name and valid email are required."; status.className = "pa-invite-status pa-invite-status--error"; }
     return;
   }
   status.textContent = "Sending…";
   status.className = "pa-invite-status";
+  const overlay = getCoachAccessOverlay();
+  const user = getCurrentAuthUser();
+  const button = overlay.querySelector('[data-action="submitCoachInvite"]');
+  button.disabled = true;
+  coachInviteInFlight = true;
   try {
     const response = await fetch("/auth/players", {
       method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
       body: JSON.stringify({ email, displayName, role: "coach" }),
     });
     const data = await response.json();
+    if (getCurrentAuthUser() !== user) return;
     if (!response.ok || !data.ok) throw new Error(data.error || "Unable to invite coach.");
-    document.getElementById("coachInviteEmail").value = "";
-    document.getElementById("coachInviteName").value = "";
+    if (emailInput.value.trim() === email) emailInput.value = "";
+    if (nameInput.value.trim() === displayName) nameInput.value = "";
     const feedback = getAccountInviteFeedback(data, email);
-    await loadCoachAccessAccounts();
     const currentStatus = document.getElementById("coachInviteStatus");
-    if (currentStatus) {
+    if (currentStatus && overlay.classList.contains("visible")) {
       currentStatus.innerHTML = accountInviteFeedbackHtml(feedback);
       currentStatus.className = `pa-invite-status pa-invite-status--${feedback.sent ? "success" : "error"}`;
+      if (!coachAccessSavingId) loadCoachAccessAccounts();
+    } else if (feedback.inviteUrl) {
+      showModal(accountInviteFeedbackHtml(feedback), { title: "Coach Invitation" });
+    } else {
+      showToast(feedback.message, { type: feedback.sent ? "success" : "warning" });
     }
   } catch (error) {
-    status.textContent = error.message || "Network error — try again.";
-    status.className = "pa-invite-status pa-invite-status--error";
+    if (getCurrentAuthUser() !== user) return;
+    const message = error instanceof TypeError
+      ? "Could not confirm the invitation. Refresh Coach Access before retrying."
+      : error.message || "Could not invite the coach.";
+    if (status.isConnected && overlay.classList.contains("visible")) {
+      status.textContent = message;
+      status.className = "pa-invite-status pa-invite-status--error";
+    } else {
+      showToast(message, { type: "warning" });
+    }
+  } finally {
+    coachInviteInFlight = false;
+    const currentButton = overlay.querySelector('[data-action="submitCoachInvite"]');
+    if (currentButton) currentButton.disabled = false;
   }
 }

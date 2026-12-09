@@ -1147,21 +1147,32 @@ test("printing from preview keeps the chosen paper, side, and columns", async ({
   await page.evaluate(() => {
     window.print = () => {
       const printed = document.querySelector("#callSheetPrintContent .cs-print-page");
+      const style = document.getElementById("appPrintStyle");
       document.body.dataset.testPrintJob = JSON.stringify({
-        paper: document.getElementById("appPrintStyle").textContent,
+        paper: style.sheet.cssRules[0].cssRules[0].style.getPropertyValue("size"),
         page: printed.dataset.csPrintPage,
         columns: printed.classList.contains("print-cs-cols-2"),
       });
       window.dispatchEvent(new Event("afterprint"));
     };
-    openCallSheetPrintPreview({ paperSize: "legal", orientation: "landscape", pages: "back", columns: 2 });
   });
-  await page.locator('.cs-print-preview-overlay [data-cs-preview-action="print"]').click();
-  await expect(page.locator("body")).toHaveAttribute("data-test-print-job", /legal landscape/);
-  const job = await page.evaluate(() => JSON.parse(document.body.dataset.testPrintJob));
-  expect(job.paper).toContain("size: legal landscape");
-  expect(job.page).toBe("back");
-  expect(job.columns).toBe(true);
+  for (const [paperSize, orientation, dimensions] of [
+    ["legal", "landscape", "legal landscape"],
+    ["tabloid", "portrait", "11in 17in"],
+    ["tabloid", "landscape", "17in 11in"],
+  ]) {
+    await page.evaluate(({ paperSize, orientation }) => {
+      delete document.body.dataset.testPrintJob;
+      openCallSheetPrintPreview({ paperSize, orientation, pages: "back", columns: 2 });
+    }, { paperSize, orientation });
+    await page.locator('.cs-print-preview-overlay [data-cs-preview-action="print"]').click();
+    await expect(page.locator("body")).toHaveAttribute("data-test-print-job", JSON.stringify({
+      paper: dimensions,
+      page: "back",
+      columns: true,
+    }));
+    await expect(page.locator(".cs-print-preview-overlay")).toHaveCount(0);
+  }
 });
 
 test("Index Card preview preserves manual duplex and prints separate sides", async ({ page }) => {

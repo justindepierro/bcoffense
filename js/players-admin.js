@@ -141,14 +141,14 @@ function closePlayersAdmin(options = {}) {
 
 // ── Load & render ─────────────────────────────────────────────────────────────
 
-async function loadPlayersAdminList() {
+async function loadPlayersAdminList({ refresh = false } = {}) {
   const body = document.getElementById("playersAdminBody");
   const overlay = document.getElementById("playersAdminOverlay");
   if (!body || !overlay) return;
   _paLoadController?.abort();
   const controller = new AbortController();
   _paLoadController = controller;
-  body.innerHTML = '<p class="pa-loading">Loading player accounts…</p>';
+  if (!refresh) body.innerHTML = '<p class="pa-loading">Loading player accounts…</p>';
 
   try {
     const res = await fetch("/auth/players", {
@@ -165,16 +165,21 @@ async function loadPlayersAdminList() {
   } catch (err) {
     if (err?.name === "AbortError" || _paLoadController !== controller) return;
     if (!overlay.classList.contains("visible")) return;
-    body.innerHTML = `<p class="pa-error">Failed to load players: ${escapeHtml(err.message)}</p>`;
+    if (refresh) showToast("The account list could not be refreshed. Reopen Player Accounts to retry.", { type: "warning" });
+    else body.innerHTML = `<p class="pa-error">Failed to load players: ${escapeHtml(err.message)}</p>`;
   } finally {
     if (_paLoadController === controller) _paLoadController = null;
   }
 }
 
 function renderPlayersAdminList(players, container) {
+  const activeElement = document.activeElement;
   const focusedSelect = container?.querySelector("select:focus");
   const linkAttribute = focusedSelect?.dataset.rosterPlayerId ? "data-roster-player-id" : "data-player-email";
   const linkValue = focusedSelect?.getAttribute(linkAttribute);
+  const focusedAction = activeElement?.closest(".pa-row-actions button[data-action]");
+  const actionPlayerId = focusedAction?.closest(".pa-row")?.dataset.playerId;
+  const invitation = container?.querySelector(".pa-invite-section");
   const active = players.filter((p) => p.status === "active").length;
   const invited = players.filter((p) => p.status === "invited").length;
   const disabled = players.filter((p) => p.status === "disabled").length;
@@ -205,9 +210,16 @@ function renderPlayersAdminList(players, container) {
     ${focusedRosterPlayer ? renderFocusedRosterPlayerLink(focusedRosterPlayer, players, linkContext) : ""}
     <p class="pa-linking-intro">Link each player portal login to one roster record. The roster remains the source of truth for personnel, while the account controls portal identity, quiz credit, and leaderboard names.</p>
     <div class="pa-list">${players.length ? '<div class="pa-list-head" aria-hidden="true"><span>Player account</span><span>Roster link</span><span>Access</span></div>' : ""}${listHtml}</div>
-    ${renderInviteForm()}`,
+    ${invitation ? "" : renderInviteForm()}`,
   );
+  if (invitation) container.append(invitation);
   if (linkValue) focusLayerElement(container.querySelector(`select[${linkAttribute}="${CSS.escape(linkValue)}"]`));
+  else if (invitation?.contains(activeElement)) focusLayerElement(activeElement);
+  else if (actionPlayerId) {
+    const actions = container.querySelector(`.pa-row[data-player-id="${CSS.escape(actionPlayerId)}"] .pa-row-actions`);
+    const replacement = actions?.querySelector(`button[data-action="${CSS.escape(focusedAction.dataset.action)}"]`);
+    focusLayerElement(replacement || actions?.querySelector("button"));
+  }
 }
 
 function renderFocusedRosterPlayerLink(rosterPlayer, players, context) {
@@ -578,7 +590,8 @@ async function _playerAction(userId, action, onSuccess) {
       return;
     }
     if (onSuccess) await onSuccess(data);
-    if (_pbPlaybookWriteSession() === session) await loadPlayersAdminList();
+    const needsRefresh = action === "disable" || action === "enable";
+    if (needsRefresh && _pbPlaybookWriteSession() === session) await loadPlayersAdminList({ refresh: true });
   } catch (_) {
     await showModal("Network error — try again.", { title: "Error", icon: "⚠️" });
   }

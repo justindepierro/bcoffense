@@ -3109,6 +3109,12 @@ function getSmartSuggestions(categoryId, limit = 20) {
 
 // ============ Smart Print Title ============
 
+function getPrintPageSize(paper, orientation) {
+  // Chromium does not support Tabloid as a CSS page-size keyword.
+  if (paper === "tabloid") return orientation === "landscape" ? "17in 11in" : "11in 17in";
+  return `${paper} ${orientation}`;
+}
+
 /**
  * Set document.title to a smart PDF filename before printing.
  * The browser uses document.title as the default "Save As" filename.

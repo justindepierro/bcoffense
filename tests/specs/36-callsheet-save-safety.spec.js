@@ -2209,6 +2209,67 @@ test("current Save respects saved identities and legacy name-only sheets", async
   expect(result.names).toContain("Old unrelated");
 });
 
+test("Save As Copy preserves the original when the copy has the same name", async ({ page }) => {
+  await page.evaluate(() => {
+    callSheet["1st-down"].left = [{ play: "Original call" }];
+    storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, [buildCallSheetTemplate("Friday", { id: "source-sheet" })]);
+    callSheetSettings.activeSavedCallSheetId = "source-sheet";
+    callSheet["1st-down"].left = [{ play: "Current call" }];
+  });
+  const mobileActions = page.locator("#pageActionsFab");
+  const actions = await mobileActions.isVisible() ? mobileActions : page.locator("#callsheet .page-actions-open-btn");
+  await actions.click();
+  await page.locator("#pageActionsSheet").getByRole("button", { name: "Save As Copy", exact: true }).click();
+  const copy = page.getByRole("dialog", { name: "Save Call Sheet Copy" });
+  await copy.getByRole("textbox", { name: "Call sheet name" }).fill("Friday");
+  await copy.getByRole("button", { name: "Save As Copy", exact: true }).click();
+  await page.getByRole("dialog", { name: "Template Contents" }).getByRole("button", { name: "Full sheet" }).click();
+  const duplicate = page.getByRole("dialog", { name: "Duplicate Name" });
+  await expect(duplicate.getByRole("button", { name: /Overwrite/ })).toHaveCount(0);
+  await duplicate.getByRole("button", { name: "Save as Copy", exact: true }).click();
+  await expect(copy.locator(".cs-template-item").filter({ hasText: "Friday" })).toHaveCount(2);
+  const result = await page.evaluate(() => ({
+    active: callSheetSettings.activeSavedCallSheetId,
+    copies: storageManager.get(STORAGE_KEYS.CALLSHEET_TEMPLATES).map((sheet) => ({
+      id: sheet.id, call: sheet.callSheet["1st-down"].left[0].play,
+    })),
+  }));
+  expect(result.active).not.toBe("source-sheet");
+  expect(result.copies).toEqual([{ id: result.active, call: "Current call" }, { id: "source-sheet", call: "Original call" }]);
+});
+
+test("saved sheet controls resolve the displayed records after the library is reordered", async ({ page }) => {
+  await page.evaluate(() => {
+    callSheet["1st-down"].left = [{ play: "Legacy call" }];
+    const first = buildCallSheetTemplate("Legacy Friday");
+    delete first.id;
+    callSheet["1st-down"].left = [{ play: "Other call" }];
+    const second = buildCallSheetTemplate("Saturday", { id: "saturday" });
+    storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, [first, second]);
+  });
+  await page.locator("#callsheet .cs-template-open-btn").click();
+  const library = page.locator("#csTemplateOverlay");
+  await library.getByRole("button", { name: "Manage Saves" }).click();
+  await expect(library).toHaveCount(1);
+  await expect(library.getByRole("dialog", { name: /Saved Call Sheets/ })).toBeVisible();
+  const legacy = library.locator(".cs-template-item").filter({ hasText: "Legacy Friday" });
+  const saturday = library.locator(".cs-template-item").filter({ hasText: "Saturday" });
+  await page.evaluate(() => {
+    const key = STORAGE_KEYS.CALLSHEET_TEMPLATES;
+    storageManager.set(key, storageManager.get(key).reverse());
+  });
+  await saturday.getByRole("button", { name: "Delete", exact: true }).click();
+  const remove = page.getByRole("dialog", { name: "Delete Template" });
+  await expect(remove).toContainText('Delete "Saturday"?');
+  await remove.getByRole("button", { name: "Cancel" }).click();
+  await legacy.getByRole("button", { name: "Load", exact: true }).click();
+  const load = page.getByRole("dialog", { name: "Load Template" });
+  await expect(load).toContainText('Load "Legacy Friday"?');
+  await load.getByRole("button", { name: "Load", exact: true }).click();
+  await expect(library).toHaveCount(0);
+  expect(await page.evaluate(() => callSheet["1st-down"].left[0].play)).toBe("Legacy call");
+});
+
 test("selected Full Sheet orientation survives reload and Index Card switching", async ({ page }) => {
   await page.locator("#callsheetPortraitBtn").click();
   await expect(page.locator("#callsheetPortraitBtn")).toHaveClass(/active/);
@@ -2227,28 +2288,51 @@ test("selected Full Sheet orientation survives reload and Index Card switching",
 });
 
 test("loading a saved sheet preserves draft and retries partial writes", async ({ page }) => {
-  const result = await page.evaluate(async () => {
+  await page.evaluate(() => {
     const template = buildCallSheetTemplate("Saved", { id: "saved-sheet" });
     template.callSheet["1st-down"].left = [{ play: "Loaded" }];
     template.notes = { "1st-down": "New note" };
-    storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, [template]);
+    storageManager.set(STORAGE_KEYS.CALLSHEET_TEMPLATES, [template, buildCallSheetTemplate("Other", { id: "other-sheet" })]);
     storageManager.set(STORAGE_KEYS.CALLSHEET_DRAFT, { timestamp: Date.now(), callSheet: { legacy: { left: [], right: [] } } });
     const originalSet = storageManager.set;
-    const originalConfirm = window.showConfirm;
+    const originalAppend = storageManager.appendBlockedEditorEvidence;
     storageManager.set = function (key, value, options) {
       if (key === STORAGE_KEYS.CALLSHEET_NOTES) return false;
       return originalSet.call(this, key, value, options);
     };
-    window.showConfirm = async () => true;
-    await applyCallSheetTemplate(template);
-    const retained = Boolean(storageManager.get(STORAGE_KEYS.CALLSHEET_DRAFT, null));
-    const pending = hasUnsavedCallSheetWrites();
-    storageManager.set = originalSet;
-    const retried = retryCallSheetWrites();
-    window.showConfirm = originalConfirm;
-    return { retained, pending, retried, note: storageManager.get(STORAGE_KEYS.CALLSHEET_NOTES)["1st-down"], play: storageManager.get(STORAGE_KEYS.CALL_SHEET)["1st-down"].left[0].play };
+    storageManager.appendBlockedEditorEvidence = async () => { throw new Error("Journal unavailable"); };
+    window.restoreCallSheetWrites = () => {
+      storageManager.set = originalSet;
+      storageManager.appendBlockedEditorEvidence = originalAppend;
+    };
   });
-  expect(result).toEqual({ retained: true, pending: true, retried: true, note: "New note", play: "Loaded" });
+
+  const templatesButton = page.locator("#callsheet .cs-template-open-btn");
+  const library = page.locator("#csTemplateOverlay");
+  await templatesButton.click();
+  await library.locator(".cs-template-item").filter({ hasText: "Saved" }).getByRole("button", { name: "Load Call Sheet" }).click();
+  const confirmation = page.getByRole("dialog", { name: "Load Template" });
+  await confirmation.getByRole("button", { name: "Load", exact: true }).click();
+  await expect(library).toHaveCount(0);
+  await expect(page.locator(".toast")).toContainText("a review copy could not be confirmed");
+  expect(await page.evaluate(() => ({
+    retained: Boolean(storageManager.get(STORAGE_KEYS.CALLSHEET_DRAFT, null)),
+    pending: hasUnsavedCallSheetWrites(),
+  }))).toEqual({ retained: true, pending: true });
+
+  await templatesButton.click();
+  await library.locator(".cs-template-item").filter({ hasText: "Other" }).getByRole("button", { name: "Load Call Sheet" }).click();
+  await expect(confirmation).toHaveCount(0);
+  await library.getByRole("button", { name: "Close call sheet templates modal" }).click();
+  const retryToast = page.locator(".toast").filter({ hasText: "Retry the pending Call Sheet changes" });
+  await expect(retryToast).toHaveCSS("opacity", "1");
+  await page.evaluate(() => window.restoreCallSheetWrites());
+  await retryToast.getByRole("button", { name: "Retry" }).click();
+  expect(await page.evaluate(() => ({
+    pending: hasUnsavedCallSheetWrites(),
+    note: storageManager.get(STORAGE_KEYS.CALLSHEET_NOTES)["1st-down"],
+    play: storageManager.get(STORAGE_KEYS.CALL_SHEET)["1st-down"].left[0].play,
+  }))).toEqual({ pending: false, note: "New note", play: "Loaded" });
 });
 
 test("cancelled category note and rename do not persist", async ({ page }) => {
