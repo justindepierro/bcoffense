@@ -189,6 +189,8 @@ function saveNewCallSheetCategory() {
     custom: true,
   };
 
+  // A name can reuse the ID of a category deleted by an older app version.
+  delete callSheetSettings.categoryColumnModes[newCategory.id];
   _csRegisterCustomCategory(newCategory, page);
 
   const settingsSaved = saveCallSheetSettings();
@@ -229,6 +231,7 @@ async function deleteCustomCallSheetCategory(categoryId) {
   delete callSheet[categoryId];
   delete callSheetSettings.customNames[categoryId];
   delete callSheetSettings.customColors[categoryId];
+  delete callSheetSettings.categoryColumnModes[categoryId];
   delete csNotes[categoryId];
   delete csTargets[categoryId];
   csCollapsed.delete(categoryId);

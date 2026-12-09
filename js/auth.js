@@ -1460,7 +1460,10 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
           </label>
           <div id="authLoginError" class="auth-login-error${opts.messageIsStatus ? " is-status" : ""}" aria-live="assertive" role="alert">${escapeHtml(message)}</div>
           <button type="submit" class="btn btn-primary auth-login-submit" id="authLoginSubmit">Sign In</button>
-          <p class="auth-login-help">Need help? Ask a coach or staff member for your login.</p>
+          <p class="auth-login-help">
+            <a class="auth-login-about-btn" href="/auth/reset-password">Forgot password?</a>
+            Ask a coach or staff member for other sign-in help.
+          </p>
           <div class="auth-login-legal-links">
             <button type="button" class="auth-login-about-btn" data-action="openAboutBCOffense">About BCOffense</button>
             <span aria-hidden="true">•</span>

@@ -39,6 +39,7 @@ let _gpPrintOptions = {
   sortMode3: "",       // tertiary tier (ignored when sortMode is perBox)
 };
 let _gpPrintPending = false;
+const GP_ONE_PAGE_MARGIN = { topBottom: 0.28, sides: 0.3 };
 
 // Smart preset: portrait, 2-col, no bucket splits, single-line plays.
 function _gpApplySmartPrintDefaults() {
@@ -434,11 +435,13 @@ async function openGamePlanPrintModal() {
       _gpPrintPending = true;
       try {
         if (await _gpRenderPrintViewAndPrint(returnFocus)) return;
+        _gpPrintPending = false;
+        void openGamePlanPrintModal();
       } catch (error) {
         console.error("Game Plan print preparation failed", error);
         showToast("Could not prepare the Game Plan print job.", { type: "error" });
+        _gpPrintPending = false;
       }
-      _gpPrintPending = false;
     });
     overlay.addEventListener("click", (e) => {
       if (e.target === overlay) close(false);
@@ -446,8 +449,7 @@ async function openGamePlanPrintModal() {
   });
 }
 
-function _gpRenderPrintGrid(boxes, board, options) {
-  const markup = boxes.map((box) => _gpRenderPrintBox(box, board));
+function _gpRenderPrintGrid(markup, options) {
   if (options.onePage || options.bucketPerPage) {
     return `<div class="gp-print-grid">${markup.join("")}</div>`;
   }
@@ -461,6 +463,52 @@ function _gpRenderPrintGrid(boxes, board, options) {
     rows += `<tr>${cells}</tr>`;
   }
   return `<table class="gp-print-grid gp-print-column-table" role="presentation"><colgroup>${columns}</colgroup><tbody>${rows}</tbody></table>`;
+}
+
+async function _gpMeasureOnePageFit(host, paper, orientation) {
+  const [width, height] = {
+    letter: [8.5, 11],
+    legal: [8.5, 14],
+    tabloid: [11, 17],
+  }[paper];
+  const printableWidth = (orientation === "landscape" ? height : width) - GP_ONE_PAGE_MARGIN.sides * 2;
+  const printableHeight = (orientation === "landscape" ? width : height) - GP_ONE_PAGE_MARGIN.topBottom * 2;
+  const probe = document.createElement("iframe");
+  probe.setAttribute("aria-hidden", "true");
+  probe.tabIndex = -1;
+  probe.style.cssText = `position:fixed;left:-20000px;top:0;width:${printableWidth}in;height:${printableHeight}in;border:0;opacity:0;pointer-events:none`;
+  const stylesheets = [...document.querySelectorAll('link[rel="stylesheet"][href]')]
+    .map((link) => `<link rel="stylesheet" href="${escapeAttr(link.href)}">`)
+    .join("");
+  const ready = new Promise((resolve) => {
+    probe.addEventListener("load", async () => {
+      const printDocument = probe.contentDocument;
+      await printDocument?.fonts?.ready;
+      resolve(printDocument);
+    }, { once: true });
+  });
+  let timeout;
+  try {
+    probe.srcdoc = `<!doctype html><html><head><meta charset="utf-8">
+      ${stylesheets}
+      <style>html,body{display:block;width:100%;height:auto;min-height:0;min-width:0;margin:0;padding:0;overflow:visible;scrollbar-gutter:auto}</style>
+      </head><body class="print-script print-isolated-artifact gp-printing">${host.outerHTML}</body></html>`;
+    document.body.appendChild(probe);
+    const printDocument = await Promise.race([
+      ready,
+      new Promise((resolve) => { timeout = setTimeout(() => resolve(null), 5000); }),
+    ]);
+    const root = printDocument?.querySelector(".gp-print-root");
+    if (!root?.clientWidth || root.getBoundingClientRect().height > printableHeight * 96) return false;
+    // Nested overflow does not have to change the size of the grid or the page.
+    return [root, ...root.querySelectorAll(".gp-print-grid, .gp-print-box, .gp-print-play")]
+      .every((element) =>
+        element.scrollWidth <= element.clientWidth + 1 &&
+        element.scrollHeight <= element.clientHeight + 1);
+  } finally {
+    clearTimeout(timeout);
+    probe.remove();
+  }
 }
 
 async function _gpRenderPrintViewAndPrint(returnFocus) {
@@ -482,26 +530,10 @@ async function _gpRenderPrintViewAndPrint(returnFocus) {
     allBoxes = allBoxes.filter((b) => _gpPrintBoxList(board, b.id).length > 0);
   }
 
-  const printPlayCounts = allBoxes.map(
-    (box) => _gpPrintBoxList(board, box.id).length,
-  );
-  const printPlayCount = printPlayCounts.reduce(
-    (sum, count) => sum + count,
+  const printPlayCount = allBoxes.reduce(
+    (sum, box) => sum + _gpPrintBoxList(board, box.id).length,
     0,
   );
-  const maxBoxPlayCount = Math.max(0, ...printPlayCounts);
-  if (o.onePage && (printPlayCount > 54 || maxBoxPlayCount > 10)) {
-    const proceed = await showConfirm(
-      `This board has ${printPlayCount} printable plays, including a box with ${maxBoxPlayCount}. Some content may be clipped by the one-page layout. Continue?`,
-      {
-        title: "One-page fit warning",
-        icon: "⚠️",
-        confirmText: "Print anyway",
-        cancelText: "Review board",
-      },
-    );
-    if (!proceed) return false;
-  }
 
   const totalAssigned = _gpPrintAssignedSigs(board, allBoxes).size;
   const sheetTitle = board.sheetTitle || "Game Plan";
@@ -558,11 +590,31 @@ async function _gpRenderPrintViewAndPrint(returnFocus) {
       <span>${new Date().toLocaleDateString()}</span>
     </div>` : "";
   const appendixHtml = o.imageAppendix ? _gpRenderPrintImageAppendix(allBoxes, board) : "";
-  host.innerHTML = headerHtml + _gpRenderPrintGrid(allBoxes, board, o) + appendixHtml + footerHtml;
+  const boxMarkup = allBoxes.map((box) => _gpRenderPrintBox(box, board));
+  host.innerHTML = headerHtml + _gpRenderPrintGrid(boxMarkup, o) + appendixHtml + footerHtml;
+  let onePage = o.onePage;
+  if (onePage && !(await _gpMeasureOnePageFit(host, o.paperSize, o.orientation))) {
+    const printReadable = await showConfirm(
+      "Game Plan could not fit every call on one page. Print across pages to keep the complete calls, or adjust your settings.",
+      {
+        title: "Game Plan needs more room",
+        confirmText: "Print readable pages",
+        cancelText: "Back to settings",
+        returnFocus,
+      },
+    );
+    if (!printReadable) return false;
+    onePage = false;
+    host.classList.remove("gp-print-one-page", "gp-print-many-boxes");
+    host.classList.add("gp-print-readable");
+    host.querySelector(".gp-print-grid").outerHTML = _gpRenderPrintGrid(boxMarkup, { ...o, onePage });
+  }
   const pageNumRule = o.showPageNumbers
     ? `@page { @bottom-right { content: counter(page) " / " counter(pages); font-family: ${"'Inter', sans-serif"}; font-size: 8pt; color: #555; } }`
     : "";
-  const pageMargin = o.onePage ? "0.28in 0.3in" : "0.45in 0.4in 0.5in";
+  const pageMargin = onePage
+    ? `${GP_ONE_PAGE_MARGIN.topBottom}in ${GP_ONE_PAGE_MARGIN.sides}in`
+    : "0.45in 0.4in 0.5in";
   return printIsolatedArtifact(host, {
     bodyClass: "gp-printing",
     title: buildPrintStudioFilename("Game Plan", sheetTitle),

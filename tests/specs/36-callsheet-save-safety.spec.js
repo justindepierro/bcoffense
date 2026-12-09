@@ -60,6 +60,11 @@ test("category actions work with a keyboard and preserve collapse state", async 
   await page.keyboard.press("Escape");
   await expect(page.locator(".cs-context-menu")).toHaveCount(0);
   await expect(menu).toBeFocused();
+  await menu.click();
+  await expect(page.locator(".cs-context-menu button").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".cs-context-menu")).toHaveCount(0);
+  await expect(menu).toBeFocused();
 
   await category.locator('[data-action="openCallSheetPlayPicker"][data-hash="left"]').focus();
   await page.keyboard.press("Enter");
@@ -2087,6 +2092,32 @@ test("the normal Call Sheet custom category form still saves and reloads", async
   })).toEqual({ exists: true, sheet: true, order: true });
 });
 
+test("recreating a deleted custom category uses paired hashes and clears legacy layout remnants", async ({ page }) => {
+  await page.evaluate(() => {
+    _csRegisterCustomCategory({ id: "special-calls", name: "Special Calls", color: CS_COLORS.teal, custom: true, manual: true }, "front");
+    toggleCallSheetCategoryColumns("special-calls");
+  });
+  const category = page.locator('[data-category="special-calls"]').filter({ has: page.locator('[data-action="openCategoryMenu"]') });
+  await category.getByRole("button", { name: "Special Calls category options" }).click();
+  await page.locator(".cs-context-menu").getByRole("button", { name: "Delete Category" }).click();
+  await page.getByRole("dialog", { name: "Delete Category" }).getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(category).toHaveCount(0);
+  expect(await page.evaluate(() => storageManager.get(STORAGE_KEYS.CALL_SHEET_SETTINGS).categoryColumnModes["special-calls"])).toBeUndefined();
+
+  await page.evaluate(() => {
+    // Simulate a category deleted by an older release that kept its column mode.
+    callSheetSettings.categoryColumnModes["special-calls"] = "single";
+    openAddCallSheetCategoryModal();
+  });
+  await page.locator("#csAddCategoryName").fill("Special Calls");
+  await page.locator('#csAddCategoryOverlay [data-action="saveNewCallSheetCategory"]').click();
+  await expect(category).toHaveCount(1);
+  expect(await page.evaluate(() => getCallSheetCategoryColumnMode("special-calls"))).toBe("hashes");
+  await page.reload();
+  await goToTab(page, "callsheet");
+  expect(await page.evaluate(() => getCallSheetCategoryColumnMode("special-calls"))).toBe("hashes");
+});
+
 test("a new custom category does not adopt orphaned Call Sheet data", async ({ page }) => {
   await page.evaluate(() => {
     callSheet["special-calls"] = { left: [{ play: "Recovered call" }], right: [] };
@@ -2634,10 +2665,19 @@ test("layout editor refuses to overwrite a newer layout or colors", async ({ pag
 });
 
 test("layout edits and colors persist after a failed order write is retried", async ({ page }) => {
+  await page.evaluate(() => openCallSheetLayoutModal());
+  const card = page.locator('#csLayoutOverlay .cs-layout-card[data-category="2nd-medium"]');
+  const color = card.getByRole("combobox", { name: "Color" });
+  await color.focus();
+  await color.selectOption({ label: "Blue" });
+  await expect(color).toBeFocused();
+  await card.getByRole("button", { name: "Pick Up" }).press("Enter");
+  const picked = card.getByRole("button", { name: "Selected" });
+  await expect(picked).toBeFocused();
+  await picked.press("Enter");
+
   await page.evaluate(() => {
-    openCallSheetLayoutModal();
     nudgeCallSheetCategory(`${csLayoutDraft.front[1]}|up`);
-    setCallSheetLayoutDraftColor("2nd-medium", CS_COLORS.blue);
     const originalSet = storageManager.set;
     storageManager.set = function (key, value, options) {
       if (key === STORAGE_KEYS.CALLSHEET_CATEGORY_ORDER) return false;

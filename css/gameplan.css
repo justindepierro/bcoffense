@@ -2359,19 +2359,13 @@ body.gp-dragging-from-box .gp-trash-zone {
   cursor: pointer;
 }
 
-/* -------- Print render root (hidden in screen, shown only in print) -------- */
+/* -------- Isolated board print and one-page fit measurement -------- */
 .gp-print-root {
   display: none;
 }
 
-@media screen {
-  body.gp-printing .gp-print-root {
-    display: none;
-  } /* still hidden on screen even when printing flag set */
-}
-
-/* When printing, hide app chrome and show only the print root */
-@media print {
+/* Both documents are offscreen. Share their geometry and typography. */
+@media print, screen {
   body.gp-printing > * {
     display: none !important;
   }
@@ -2423,6 +2417,13 @@ body.gp-dragging-from-box .gp-trash-zone {
     break-inside: avoid;
     page-break-inside: avoid;
   }
+  /* A row that exceeded the one-page fit can keep flowing below the title. */
+  body.gp-printing .gp-print-readable .gp-print-column-table tr,
+  body.gp-printing .gp-print-readable .gp-print-column-table .gp-print-box {
+    break-inside: auto;
+    page-break-inside: auto;
+    -webkit-column-break-inside: auto;
+  }
   body.gp-printing .gp-print-column-table td {
     vertical-align: top;
     padding: 0 5px 6px;
@@ -2473,9 +2474,8 @@ body.gp-dragging-from-box .gp-trash-zone {
     font-size: var(--gp-one-page-play-size, 7.6pt);
     line-height: 1.16;
     padding: 0.5px 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   body.gp-printing .gp-print-one-page .gp-print-play-meta,
   body.gp-printing .gp-print-one-page .gp-print-oneword,
@@ -2620,7 +2620,7 @@ body.gp-dragging-from-box .gp-trash-zone {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  .gp-print-modal-preview-oneword {
+  body.gp-printing .gp-print-modal-preview-oneword {
     color: var(--color-primary);
     font-weight: 700;
     text-transform: uppercase;
@@ -3739,7 +3739,7 @@ body.gp-printing .gp-print-detail-val {
 /* ── Player Handout Print Mode ──────────────────────────────────────
    Triggered when the print modal "Player handout" toggle is on.
    Bigger text, expanded per-play coaching detail, single column reads. */
-@media print {
+@media print, screen {
   .gp-print-handout .gp-print-grid {
     --gp-print-cols: 1 !important;
     grid-template-columns: 1fr !important;

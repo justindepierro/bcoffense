@@ -104,7 +104,10 @@ async function recordAttempt(db, ip, username, success) {
 
 export async function onRequestGet(context) {
   const url = new URL(context.request.url);
-  return renderLoginPage({ next: safeRedirectTarget(url.searchParams.get("next")) });
+  return renderLoginPage({
+    next: safeRedirectTarget(url.searchParams.get("next")),
+    passwordUpdated: url.searchParams.get("message") === "Password updated",
+  });
 }
 
 export async function onRequestPost(context) {

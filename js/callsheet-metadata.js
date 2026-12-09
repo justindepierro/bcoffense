@@ -219,24 +219,19 @@ function openCategoryMenu(event, categoryId) {
 
   const keyboardActivation = event.detail === 0;
   const trigger = event.target.closest('[data-action="openCategoryMenu"]');
+  let menuEvent = event;
   if (keyboardActivation && trigger) {
     const rect = trigger.getBoundingClientRect();
-    showContextMenu({
+    menuEvent = {
       preventDefault: () => event.preventDefault(),
       clientX: rect.left,
       clientY: rect.bottom,
-    }, menu);
-    requestAnimationFrame(() => menu.querySelector("button")?.focus());
-    menu.addEventListener("keydown", (e) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      menu.remove();
-      trigger.focus({ preventScroll: true });
-    });
-  } else {
-    showContextMenu(event, menu);
+    };
   }
+  showContextMenu(menuEvent, menu, ".cs-context-menu", {
+    initialFocus: "button",
+    onEscape: () => trigger?.focus({ preventScroll: true }),
+  });
 }
 
 function removeCallSheetBlankRows(categoryId) {

@@ -180,6 +180,8 @@ function renderCallSheetLayoutPanel(page) {
 function renderCallSheetLayoutModal() {
   if (!csLayoutDraft) return;
 
+  const focused = document.activeElement;
+  const focusedCard = focused?.closest("#csLayoutOverlay .cs-layout-card");
   const frontList = document.getElementById("csLayoutFrontList");
   const backList = document.getElementById("csLayoutBackList");
   const frontCount = document.getElementById("csLayoutFrontCount");
@@ -189,6 +191,18 @@ function renderCallSheetLayoutModal() {
   if (backList) backList.innerHTML = renderCallSheetLayoutPanel("back");
   if (frontCount) frontCount.textContent = `${csLayoutDraft.front.length} categories`;
   if (backCount) backCount.textContent = `${csLayoutDraft.back.length} categories`;
+
+  if (!focusedCard) return;
+  const replacementCard = document.querySelector(
+    `#csLayoutOverlay .cs-layout-card[data-category="${CSS.escape(focusedCard.dataset.category)}"]`,
+  );
+  if (!replacementCard) return;
+  const replacement = focused.matches(".cs-layout-color-select")
+    ? replacementCard.querySelector(".cs-layout-color-select")
+    : [...replacementCard.querySelectorAll("button[data-action]:enabled")].find((button) =>
+      button.dataset.action === focused.dataset.action && button.dataset.arg === focused.dataset.arg);
+  const nextFocus = replacement || replacementCard.querySelector(".cs-layout-pick-btn");
+  nextFocus?.focus({ preventScroll: true });
 }
 
 function openCallSheetLayoutModal() {

@@ -281,7 +281,7 @@ function loadDisplayPreset(presetKey) {
   if (presetKey === "__manage") {
     const sel = document.getElementById("csDisplayPreset");
     if (sel) sel.value = "";
-    manageDisplayPresets();
+    manageDisplayPresets(sel);
     return;
   }
 
@@ -329,7 +329,7 @@ async function saveDisplayPreset() {
 
     const presets = storageManager.get(STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS, []);
     presets.push({
-      key: `user_${Date.now()}`,
+      key: createPlayId("user"),
       name,
       opts: captureCallSheetDisplayState(),
       savedAt: new Date().toISOString(),
@@ -385,10 +385,20 @@ function refreshPresetDropdown() {
   sel.value = "";
 }
 
+function renderDisplayPresetRows(presets) {
+  return presets.map((preset) => {
+    const date = new Date(preset.savedAt).toLocaleDateString();
+    return `<div class="cs-template-item">
+      <div class="cs-template-info"><strong>${escapeHtml(preset.name)}</strong><span class="cs-template-date">${date}</span></div>
+      <button type="button" class="btn btn-sm btn-danger" data-action="deleteDisplayPreset" data-arg="${escapeAttr(preset.key)}" aria-label="Delete display preset ${escapeAttr(preset.name)}">✕</button>
+    </div>`;
+  }).join("");
+}
+
 /**
  * Open manage presets modal to delete user presets
  */
-function manageDisplayPresets() {
+function manageDisplayPresets(returnFocus) {
   closeCsManagePresets({ returnFocus: false });
   const presets = storageManager.get(
     STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS,
@@ -399,16 +409,6 @@ function manageDisplayPresets() {
     return;
   }
 
-  const listHtml = presets
-    .map((p, idx) => {
-      const date = new Date(p.savedAt).toLocaleDateString();
-      return `<div class="cs-template-item">
-      <div class="cs-template-info"><strong>${escapeHtml(p.name)}</strong><span class="cs-template-date">${date}</span></div>
-      <button class="btn btn-sm btn-danger" data-action="deleteDisplayPreset" data-idx="${idx}">✕</button>
-    </div>`;
-    })
-    .join("");
-
   const overlay = document.createElement("div");
   overlay.id = "csManagePresetsOverlay";
   overlay.className = "cs-sort-overlay";
@@ -418,7 +418,7 @@ function manageDisplayPresets() {
         <h3 id="csManagePresetsTitle">🗑️ Manage Display Presets</h3>
         <button class="cs-sort-close" data-action="closeCsManagePresets" aria-label="Close display presets modal">&times;</button>
       </div>
-      <div class="cs-sort-body"><div class="cs-template-list">${listHtml}</div></div>
+      <div class="cs-sort-body"><div class="cs-template-list">${renderDisplayPresetRows(presets)}</div></div>
       <div class="cs-sort-actions">
         <button class="btn btn-sm" data-action="closeCsManagePresets">Close</button>
       </div>
@@ -432,6 +432,7 @@ function manageDisplayPresets() {
     openLayer(overlay, {
       id: "csManagePresetsOverlay",
       scrollElement: overlay.querySelector(".cs-sort-modal") || overlay,
+      returnFocus,
       blocking: true,
       // Keep the Display drawer usable after this nested management dialog
       // closes instead of treating it as a competing page-level modal.
@@ -451,25 +452,33 @@ function closeCsManagePresets(options = {}) {
   overlay.remove();
 }
 
-function deleteDisplayPreset(idx) {
+function deleteDisplayPreset(key) {
   const presets = storageManager.get(
     STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS,
     [],
   );
-  const name = presets[idx]?.name || "preset";
-  presets.splice(idx, 1);
-  if (!storageManager.set(STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS, presets)) {
+  const matches = presets.filter((preset) => preset.key === key);
+  if (!key || matches.length !== 1) {
+    showToast("This display preset could not be identified. Close Manage Presets and reopen it.", { type: "warning" });
+    return;
+  }
+  const [preset] = matches;
+  const remaining = presets.filter((entry) => entry !== preset);
+  if (!storageManager.set(STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS, remaining)) {
     showToast("Could not delete the display preset.", { type: "error", duration: 6000 });
     return;
   }
+  document.querySelector('.toast[data-dismiss-with-layer="csManagePresetsOverlay"]')?.remove();
   refreshPresetDropdown();
-  // Refresh the manage modal
-  const overlay = document.getElementById("csManagePresetsOverlay");
-  if (overlay) {
-    closeCsManagePresets({ returnFocus: false });
-    manageDisplayPresets();
+  const list = document.querySelector("#csManagePresetsOverlay .cs-template-list");
+  if (list && remaining.length) {
+    list.innerHTML = renderDisplayPresetRows(remaining);
+    const nextIndex = Math.min(presets.indexOf(preset), remaining.length - 1);
+    list.querySelectorAll("button")[nextIndex]?.focus();
+  } else if (list) {
+    closeCsManagePresets();
   }
-  showToast(`🗑️ Deleted "${name}"`);
+  showToast(`🗑️ Deleted "${preset.name}"`);
 }
 
 /**

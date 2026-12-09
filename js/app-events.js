@@ -663,9 +663,6 @@ document.addEventListener("click", (e) => {
     case "csPickerAddPlay":
       csPickerAddPlay(el);
       return;
-    case "deleteDisplayPreset":
-      deleteDisplayPreset(parseInt(el.dataset.idx, 10));
-      return;
     case "loadTemplate":
       loadTemplate(parseInt(el.dataset.idx, 10));
       return;

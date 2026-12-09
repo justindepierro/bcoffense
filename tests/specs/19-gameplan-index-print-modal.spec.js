@@ -81,6 +81,101 @@ test("desktop Game Plan print keeps filtered calls and starts each bucket on its
   expect(await page.locator("#appPrintStyle").textContent()).toBe("@page { size: tabloid portrait; }");
 });
 
+test("desktop Game Plan fit wraps sparse calls and offers readable pages for a dense board", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local Chromium PDF renderer.");
+  await page.addInitScript(() => { window.print = () => {}; });
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "gameplan");
+
+  const openPrint = async () => {
+    await page.locator("#gameplan .page-actions-open-btn").click();
+    await page.locator("#pageActionsSheet").getByRole("button", { name: /^Print/ }).click();
+  };
+  const options = page.getByRole("dialog", { name: "Print Game Plan Board" });
+  const confirm = page.getByRole("dialog", { name: "Game Plan needs more room" });
+  const frame = page.locator("iframe.isolated-print-frame");
+  const print = options.getByRole("button", { name: "Print", exact: true });
+
+  for (const dense of [false, true]) {
+    const { labels, playCount } = await page.evaluate((denseBoard) => {
+      const boxes = Array.from({ length: denseBoard ? 12 : 8 }, (_, index) => ({
+        id: `fit-box-${index}`,
+        label: `Bucket ${index + 1}`,
+      }));
+      const assignments = Object.fromEntries(boxes.map((box, boxIndex) => [
+        box.id,
+        Array.from({ length: denseBoard ? (boxIndex === 0 ? 10 : 4) : 2 }, (_, index) => {
+          const id = `fit-${boxIndex}-${index}`;
+          const details = denseBoard || (boxIndex === 0 && index === 0)
+            ? `Counter from Trips with late protection, jet motion, a switch release, and a final alert ALERT-${id}`
+            : "Power";
+          return { id, personnel: "11", formation: "Trips", play: `${id} ${details}` };
+        }),
+      ]));
+      assignments[boxes[0].id].push({ id: "outside-filter", personnel: "12", play: "Outside print selection" });
+      _gpUpdateBoard((board) => {
+        board.customBoxes = boxes;
+        board.boxOrder = boxes.map((box) => box.id);
+        board.assignments = assignments;
+      });
+      renderGamePlan();
+      return { labels: boxes.map((box) => box.label), playCount: denseBoard ? 54 : 16 };
+    }, dense);
+
+    await openPrint();
+    const columns = dense ? "5" : "2";
+    await options.getByLabel("Columns", { exact: true }).selectOption(columns);
+    await options.getByLabel("Personnel", { exact: true }).selectOption("11");
+    await options.getByLabel("Fit the board on one page").check();
+    await print.click();
+    if (dense) {
+      await expect(confirm).toBeVisible();
+      await expect(frame).toHaveCount(0);
+      await confirm.getByRole("button", { name: "Back to settings" }).click();
+      await expect(options.getByLabel("Fit the board on one page")).toBeChecked();
+      await expect(options.getByLabel("Columns", { exact: true })).toHaveValue(columns);
+      await expect(options.getByLabel("Personnel", { exact: true })).toHaveValue("11");
+      await print.click();
+      await confirm.getByRole("button", { name: "Print readable pages" }).click();
+    }
+
+    await expect(frame).toHaveCount(1);
+    const source = await frame.getAttribute("srcdoc");
+    if (!source) throw new Error("Missing the Game Plan print document");
+    const paper = await page.context().newPage();
+    try {
+      await paper.setViewportSize({ width: dense ? 739 : 758, height: dense ? 965 : 1002 });
+      await paper.setContent(source);
+      await paper.emulateMedia({ media: "print" });
+      await expect(paper.locator(".gp-print-box-label")).toHaveText(labels);
+      const calls = paper.locator(".gp-print-play");
+      await expect(calls).toHaveCount(playCount);
+      await expect(calls.first()).toContainText("ALERT-fit-0-0");
+      await expect(paper.locator(".gp-print-root")).not.toContainText("Outside print selection");
+      await expect(paper.locator(".gp-print-one-page")).toHaveCount(dense ? 0 : 1);
+      await expect(paper.locator(".gp-print-column-table col")).toHaveCount(dense ? 5 : 0);
+      expect(await paper.locator(".gp-print-box, .gp-print-play").evaluateAll((elements) =>
+        elements.every((element) => element.scrollWidth <= element.clientWidth + 1 &&
+          element.scrollHeight <= element.clientHeight + 1))).toBe(true);
+      const pdf = (await paper.pdf({ preferCSSPageSize: true })).toString("latin1");
+      const pageCount = (pdf.match(/\/Type\s*\/Page\b/g) || []).length;
+      expect(pdf).toMatch(/\/MediaBox\s*\[0 0 612 792\]/);
+      if (dense) expect(pageCount).toBeGreaterThan(1);
+      else expect(pageCount).toBe(1);
+    } finally {
+      await paper.close();
+    }
+    await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+    await expect(frame).toHaveCount(0);
+  }
+
+  await openPrint();
+  await expect(options.getByLabel("Fit the board on one page")).toBeChecked();
+  await expect(options.getByLabel("Columns", { exact: true })).toHaveValue("5");
+  await expect(options.getByLabel("Personnel", { exact: true })).toHaveValue("11");
+});
+
 test("desktop Game Plan Index Cards print both faces in order and return to the builder", async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local Chromium PDF renderer.");
   await page.addInitScript(() => { window.print = () => {}; });

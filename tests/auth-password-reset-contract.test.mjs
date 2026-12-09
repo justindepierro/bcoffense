@@ -8,7 +8,7 @@ if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
 const { RequestBodyError, readBoundedFormObject } = await import("../functions/_lib/request-body.js");
 const { parseLoginBody } = await import("../functions/_lib/auth.js");
-const { onRequestPost: postLogin } = await import("../functions/auth/login.js");
+const { onRequestGet: getLogin, onRequestPost: postLogin } = await import("../functions/auth/login.js");
 const { onRequest: requestPasswordReset } = await import("../functions/auth/reset-password.js");
 const { onRequest: acceptInvite } = await import("../functions/auth/accept-invite.js");
 const { onRequest: confirmPasswordReset } = await import("../functions/auth/reset-confirm.js");
@@ -72,6 +72,15 @@ assert.match(
   /if \(!reservation\.available\) \{[\s\S]*?return renderForm\(\{ success: true \}\);/,
   "quota exhaustion and ledger trouble return the same generic reset success page",
 );
+
+const readLoginPage = async (query = "") => (await getLogin({
+  request: new Request(`https://bcoffense.example/auth/login${query}`),
+})).text();
+const plainLogin = await readLoginPage();
+assert.match(plainLogin, /<a href="\/auth\/reset-password">Forgot password\?<\/a>/);
+assert.doesNotMatch(plainLogin, /Password updated\. Sign in with your new password\./);
+assert.match(await readLoginPage("?message=Password+updated"), /role="status">Password updated\. Sign in with your new password\./);
+assert.doesNotMatch(await readLoginPage("?message=Unknown+sign-in+message"), /Unknown sign-in message/);
 
 const jsonLogin = await parseLoginBody(new Request("https://bcoffense.example/auth/login", {
   method: "POST",

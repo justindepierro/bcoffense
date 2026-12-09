@@ -603,10 +603,19 @@ export function renderLoginPage(opts = {}) {
       font-size: 13px;
       font-weight: 800;
     }
+    form .status {
+      color: #166534;
+      font-size: 13px;
+      font-weight: 700;
+    }
     .help {
       color: #98a2b3;
       font-size: 12px;
       text-align: center;
+    }
+    .help a {
+      color: var(--navy-2);
+      font-weight: 700;
     }
     .legal-links {
       display: flex;
@@ -688,9 +697,9 @@ export function renderLoginPage(opts = {}) {
       </div>
       <label>Email or username <input name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus /></label>
       <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
-      <div class="error" role="alert">${escapedMessage}</div>
+      ${opts.passwordUpdated ? '<p class="status" role="status">Password updated. Sign in with your new password.</p>' : `<div class="error" role="alert">${escapedMessage}</div>`}
       <button type="submit">Sign In</button>
-      <div class="help">Need help? Ask a coach or staff member for your login.</div>
+      <div class="help"><a href="/auth/reset-password">Forgot password?</a> Ask a coach or staff member for other sign-in help.</div>
       <div class="legal-links"><button type="button" data-legal-dialog="about">About BCOffense</button><span aria-hidden="true">•</span><button type="button" data-legal-dialog="terms">Terms of Use</button></div>
     </form>
     <section class="hero" aria-label="Portal overview">
