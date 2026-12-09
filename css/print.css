@@ -36,6 +36,9 @@
     width: 8.5in !important;
     color: var(--wristband-print-ink) !important;
   }
+  body[data-print-mode="wristband"] > :not(#wristbandPrint) {
+    display: none !important;
+  }
   body:not(.print-script) .tabs,
   body:not(.print-script) .filters,
   body:not(.print-script) .pb-controls,
@@ -214,6 +217,8 @@
     font-size: calc(7pt + var(--wb-font-adjust, 0pt)) !important;
   }
   /* Printing straight onto 6 x 4 card stock: one card fills each page. */
+  body[data-print-mode="wristband"][data-wb-print-size="indexCardDirect"],
+  body[data-print-mode="wristband"][data-wb-print-size="indexCardDirect"] #wristbandPrint,
   body[data-wb-print-size="indexCardDirect"] #wristbandPrintCards.wristband-print-sheets,
   body[data-wb-print-size="indexCardDirect"] .wristband-print-sheet {
     width: 6in !important;

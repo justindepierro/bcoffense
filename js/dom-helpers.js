@@ -764,7 +764,20 @@ function showContextMenu(event, menu, selector = ".cs-context-menu", options = {
       menu.style.top = `${window.innerHeight - rect.height - 8}px`;
     }
     menu.style.visibility = "visible";
+    if (options.initialFocus && menu.isConnected) focusInitialLayerTarget(menu, options.initialFocus);
   });
+
+  if (options.onEscape) {
+    menu.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (options.canDismiss && !options.canDismiss()) return;
+      _contextMenuCleanup.get(menu)?.();
+      menu.remove();
+      options.onEscape();
+    }, true);
+  }
 
   const closeHandler = (e) => {
     if (!menu.isConnected) {

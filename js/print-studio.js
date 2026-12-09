@@ -409,7 +409,7 @@ function renderPrintStudio() {
     </div>`;
 }
 
-function openPrintStudio() {
+function openPrintStudio(trigger) {
   document.getElementById("printStudioOverlay")?.remove();
   const overlay = document.createElement("div");
   overlay.id = "printStudioOverlay";
@@ -435,6 +435,7 @@ function openPrintStudio() {
       id: "print-studio",
       exclusive: false,
       onEscape: closePrintStudio,
+      returnFocus: trigger,
     });
   requestAnimationFrame(() => overlay.classList.add("visible"));
 }

@@ -29,6 +29,13 @@ function _getMenuWrapFromEventTarget(target) {
   return portaledMenu?._anchoredWrap || null;
 }
 
+function _getActionFocusTrigger(element) {
+  // The overflow action is hidden as soon as the menu closes.
+  return element.closest(".header-overflow-menu")
+    ? document.getElementById("headerOverflowToggle") || element
+    : element;
+}
+
 // Shared dismissal order for the coach-facing control surfaces. Native
 // dropdowns already close on click-away; this fills the gap for the floating
 // panels that use the same toolbar language (Actions, Display, and drawers).
@@ -113,6 +120,8 @@ const _ELEMENT_FNS = new Set([
   "openCallSheetIndexPlayMenu",
   "openGamePlanPlayActionMenu",
   "openPlayersAdmin",
+  "openPrintStudio",
+  "openAccountSecurity",
   "openCoachAccessManager",
   "openQuestionInbox",
   "openNotifDrawer",
@@ -492,10 +501,7 @@ document.addEventListener("click", (e) => {
 
   switch (action) {
     case "openCommandPalette": {
-      const returnFocus = el.closest(".header-overflow-menu")
-        ? document.getElementById("headerOverflowToggle")
-        : el;
-      openCommandPalette("", returnFocus);
+      openCommandPalette("", _getActionFocusTrigger(el));
       return;
     }
     case "addPlayPersonnelVariant":
@@ -773,14 +779,13 @@ document.addEventListener("click", (e) => {
 
   const arg = el.dataset.arg;
   let result;
-  if (arg !== undefined && _ELEMENT_FNS.has(action)) {
-    result = fn(arg, el);
+  if (_ELEMENT_FNS.has(action)) {
+    const trigger = _getActionFocusTrigger(el);
+    result = arg !== undefined ? fn(arg, trigger) : fn(trigger);
   } else if (arg !== undefined && _BOOL_FNS.has(action)) {
     result = fn(arg === "true");
   } else if (arg !== undefined) {
     result = fn(arg);
-  } else if (_ELEMENT_FNS.has(action)) {
-    result = fn(el);
   } else {
     result = fn();
   }

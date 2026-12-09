@@ -1592,6 +1592,10 @@ body.app-ready:not(.is-mobile-screen) #script.panel {
   padding-bottom: var(--space-md);
 }
 
+.team-settings-portal-field > .team-settings-input {
+  flex: none;
+}
+
 .team-settings-portal-field label {
   font-size: var(--font-size-sm);
   font-weight: 600;

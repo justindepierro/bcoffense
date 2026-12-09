@@ -1699,6 +1699,9 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
     </div>`;
   }
 
+  // Duplicate counts use the saved play, including when alternate personnel
+  // or formation is shown on the cell.
+  const duplicateKey = csPlayKey(play);
   play = getCallSheetEffectivePlay(play);
 
   if (!options) options = getCallSheetDisplayOptions();
@@ -1747,8 +1750,7 @@ function renderCallSheetPlay(play, categoryId, hash, index, dupeMap, options) {
     : "";
 
   // Duplicate badge
-  const playKey = csPlayKey(play);
-  const dupeCount = dupeMap ? dupeMap[playKey] || 0 : 0;
+  const dupeCount = dupeMap ? dupeMap[duplicateKey] || 0 : 0;
   const dupeBadge =
     dupeCount > 1
       ? `<span class="badge badge-sm badge-warning cs-dupe-badge" title="Appears in ${dupeCount} categories">×${dupeCount}</span>`

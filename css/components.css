@@ -6557,6 +6557,10 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
 body.is-phone-screen > :is(.tool-menu, .more-tools-menu) {
   z-index: var(--z-anchored-menu);
 }
+/* Header More is portaled out of the header. Keep it above the tab shelf. */
+body > .header-overflow-menu {
+  z-index: var(--z-anchored-menu);
+}
 /* Open upward for toolbars near the bottom of the viewport */
 .tool-menu-wrap.tool-menu-up .tool-menu {
   top: auto;

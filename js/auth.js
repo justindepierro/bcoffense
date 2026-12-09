@@ -826,7 +826,7 @@
     }
   }
 
-  function openAccountSecurity() {
+  function openAccountSecurity(trigger) {
     if (!hasPersonalAccount()) {
       showToast("Password changes are available through personal BCOffense accounts.", {
         type: "warning",
@@ -849,6 +849,7 @@
         scrollElement: overlay.querySelector(".pa-panel") || overlay,
         blocking: true,
         onEscape: () => closeAccountSecurity(),
+        returnFocus: trigger,
       });
     }
     requestAnimationFrame(() => document.getElementById("accountSecurityCurrentPassword")?.focus());

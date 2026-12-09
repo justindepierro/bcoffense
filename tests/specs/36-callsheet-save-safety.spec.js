@@ -137,6 +137,49 @@ test("play picker rows support keyboard selection and persist calls", async ({ p
   expect(await page.evaluate(() => callSheet["2nd-medium"].left.map((play) => play.play))).toEqual(["Power", "Counter"]);
 });
 
+test("picker duplicates retain their category badges with approved personnel variants", async ({ page }) => {
+  await page.evaluate(async () => {
+    const sample = [{
+      id: "picker-variant-power", formation: "Trips", personnel: "11", type: "Run", play: "Picker Power",
+      personnelVariants: [{ id: "heavy", personnel: "21", overrides: { formation: "Bunch" } }],
+    }];
+    await storageManager.setPlaybook(sample);
+    plays = sample;
+    invalidatePlaybookRuntimeIndex();
+  });
+
+  const picker = page.getByRole("dialog", { name: "Add Play to Call Sheet" });
+  const pickerRow = picker.getByRole("button", { name: /Picker Power/ });
+  for (const [category, hash] of [["2nd-medium", "right"], ["2nd-long", "left"]]) {
+    await page.locator(`#callSheetGrid [data-action="openCallSheetPlayPicker"][data-cat="${category}"][data-hash="${hash}"]`).click();
+    if (category === "2nd-long") {
+      await expect(pickerRow.locator(".cs-picker-chip-onsheet")).toHaveText("2nd Down Medium (4-6) - Right");
+    }
+    await pickerRow.click();
+    await expect(picker).toBeHidden();
+
+    const cell = page.locator(`#callSheetGrid .callsheet-play[data-category="${category}"][data-hash="${hash}"]`);
+    await expect(cell).toHaveCount(1);
+    await cell.getByRole("button", { name: "Format Trips Picker Power" }).press("Enter");
+    const menu = page.locator(".cs-context-menu.cs-ctx-wide");
+    await expect(menu.getByRole("button", { name: "Border color: None" })).toBeFocused();
+    const personnel = menu.getByRole("combobox", { name: "Approved personnel for this call-sheet cell" });
+    await personnel.focus();
+    await personnel.selectOption("heavy");
+    await expect(cell).toHaveAttribute("aria-label", "Bunch Picker Power");
+    await expect(personnel).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(cell.getByRole("button", { name: "Format Bunch Picker Power" })).toBeFocused();
+  }
+
+  const badges = page.locator('#callSheetGrid [aria-label="Bunch Picker Power"] .cs-dupe-badge');
+  await expect(badges).toHaveText(["×2", "×2"]);
+  await page.reload();
+  await goToTab(page, "callsheet");
+  await expect(badges).toHaveText(["×2", "×2"]);
+});
+
 test("the Call Sheet picker keeps Not On Sheet counts scoped to the chosen source", async ({ page }) => {
   await page.evaluate(() => {
     plays = [
@@ -1105,12 +1148,13 @@ test("Call Sheet evidence failure keeps the failed save visible and retryable", 
     saveCallSheet();
     storageManager.set = originalSet;
   });
-  await expect(page.locator(".toast")).toContainText("review copy could not be confirmed");
+  const failureToast = page.locator(".toast").filter({ hasText: "review copy could not be confirmed" });
+  await expect(failureToast).toHaveCSS("opacity", "1");
   expect(await page.evaluate(() => ({
     pending: hasUnsavedCallSheetWrites(),
     call: callSheet["1st-down"].left[0].play,
   }))).toEqual({ pending: true, call: "Unsaved" });
-  await page.locator(".toast").getByRole("button", { name: "Retry" }).click();
+  await failureToast.getByRole("button", { name: "Retry" }).click();
   expect(await page.evaluate(() => hasUnsavedCallSheetWrites())).toBe(false);
   await page.reload();
   await goToTab(page, "callsheet");

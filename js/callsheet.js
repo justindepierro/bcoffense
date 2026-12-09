@@ -1185,6 +1185,14 @@ function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = nul
   };
   return showContextMenu(event, menu, ".cs-context-menu", {
     canDismiss,
+    initialFocus: "button",
+    onEscape: () => {
+      if (menuGeneration !== _csAuthGeneration || callSheet[categoryId]?.[hash]?.[index] !== play) return;
+      const row = document.querySelector(
+        `#callSheetGrid .callsheet-play[data-category="${CSS.escape(categoryId)}"][data-hash="${CSS.escape(hash)}"][data-index="${index}"]`,
+      );
+      row?.querySelector('[data-action="openCallSheetCellMenu"]')?.focus({ preventScroll: true });
+    },
     replaceMenu: replacingMenu,
     ignoreDismissEvent: (dismissEvent) => {
       if (dismissEvent.button !== 0 || dismissEvent.ctrlKey) return true;

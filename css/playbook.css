@@ -9,6 +9,16 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 600px;
 }
+
+/* WebKit can keep a skipped table at zero height when scrolling moves from
+   the compact desktop document back into the Playbook pane. */
+@media (max-width: 768px) and (pointer: fine) {
+  #playbookContainer {
+    content-visibility: visible;
+    contain-intrinsic-size: none;
+  }
+}
+
 table {
   width: 100%;
   border-collapse: collapse;

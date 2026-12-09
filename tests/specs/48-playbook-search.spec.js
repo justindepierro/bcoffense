@@ -63,6 +63,70 @@ test("desktop Playbook searches fields and tags from the first results page", as
   await expect(pager.getByRole("button", { name: /Prev/ })).toBeDisabled();
 });
 
+test("desktop WebKit keeps Playbook rows visible when resizing a short viewport", async ({ playwright, baseURL }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires local desktop WebKit.");
+  const browser = await playwright.webkit.launch();
+  try {
+    const page = await browser.newPage({ baseURL, viewport: { width: 769, height: 600 } });
+    await login(page, { role: "admin" });
+    await dismissFirstUse(page);
+    await page.evaluate(() => {
+      const sample = plays.slice();
+      plays = Array.from({ length: 40 }, (_, index) => ({
+        ...sample[index % sample.length],
+        _id: `playbook-resize-${index}`,
+        play: `Scout 769 ${index}`,
+      }));
+      invalidateFilterCache();
+      filterPlays();
+    });
+
+    const body = page.locator("body");
+    const tablePane = page.locator("#playbookContainer");
+    const rows = tablePane.locator("tbody tr");
+    const search = page.locator("#searchPlay");
+    const settleLayout = () => page.evaluate(() => new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+    }));
+    await rows.first().waitFor();
+    await page.setViewportSize({ width: 590, height: 310 });
+    await settleLayout();
+    await page.mouse.move(530, 220);
+    await page.mouse.wheel(0, 380);
+    await settleLayout();
+    await page.keyboard.press("/");
+    await settleLayout();
+
+    await page.setViewportSize({ width: 769, height: 600 });
+    await settleLayout();
+    const resized = await tablePane.evaluate((pane) => {
+      const table = pane.querySelector("table");
+      return {
+        paneHeight: pane.clientHeight,
+        tableHeight: table.getBoundingClientRect().height,
+        rowHeight: table.tBodies[0].rows[0]?.getBoundingClientRect().height,
+      };
+    });
+    expect(resized.paneHeight).toBeGreaterThan(0);
+    expect(resized.tableHeight).toBeGreaterThan(resized.paneHeight);
+    expect(resized.rowHeight).toBeGreaterThan(0);
+    await expect(body).toHaveAttribute("data-scroll-owner", "panel");
+    await expect(search).toBeFocused();
+    await expect(rows).toHaveCount(40);
+    await expect(rows.first()).toBeInViewport();
+    await expect.poll(() => tablePane.evaluate((pane) => {
+      const rect = pane.getBoundingClientRect();
+      return Boolean(document.elementFromPoint(rect.left + 60, rect.top + 54)?.closest("tbody tr"));
+    })).toBe(true);
+    await tablePane.hover({ position: { x: 60, y: 54 } });
+    await page.mouse.wheel(0, 380);
+    await expect.poll(() => tablePane.evaluate((pane) => pane.scrollTop)).toBeGreaterThan(100);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  } finally {
+    await browser.close();
+  }
+});
+
 test("desktop command palette finds an exact command title and runs it", async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires local desktop navigation.");
   await login(page, { role: "coach" });

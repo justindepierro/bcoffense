@@ -567,6 +567,8 @@ const _ELEMENT_FNS = new Set([
   "openCallSheetIndexPlayMenu",
   "openGamePlanPlayActionMenu",
   "openPlayersAdmin",
+  "openPrintStudio",
+  "openAccountSecurity",
   "openCoachAccessManager",
   "openQuestionInbox",
   "openNotifDrawer",

@@ -433,6 +433,31 @@ test.describe("Wristband cell display", () => {
     expect(indexProfiles.page).toEqual({ width: "6in", height: "4in" });
   });
 
+  test("Classic direct stock fills a 6-by-4-inch print layout without app chrome", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires local desktop printing.");
+    await seedCard(page);
+    await page.evaluate(() => openWristbandPrintPreview("classic"));
+    await page.locator("#wbPrintSizeMode").selectOption("indexCardDirect");
+    await expect(page.locator("#wbPrintPreviewSummary")).toContainText("6 x 4 in");
+    await page.evaluate(() => {
+      const schedule = window.setTimeout;
+      window.setTimeout = () => 0;
+      try {
+        executeWristbandPrintPreview();
+      } finally {
+        window.setTimeout = schedule;
+      }
+    });
+
+    await page.emulateMedia({ media: "print" });
+    const print = page.locator("#wristbandPrint");
+    await expect(page.locator("body")).toHaveCSS("width", "576px");
+    await expect(print).toHaveCSS("width", "576px");
+    await expect(print.locator(".wristband-card")).toHaveCSS("height", "384px");
+    await expect(print.locator(".wristband-card")).toContainText("Inside Zone Right");
+    await expect(page.locator("#mainApp")).toHaveCSS("display", "none");
+  });
+
   test("merged cells preserve vertical numbering and their horizontal span in print", async ({ page }) => {
     await page.evaluate(() => {
       startClassicWristband(3);

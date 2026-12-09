@@ -3188,6 +3188,7 @@
     assertPlayerReleaseAuthContext(authContext, release);
     await reloadAppFromStorage(targetTab ? { targetTab } : {});
     assertPlayerReleaseAuthContext(authContext, release);
+    _applyPortalAccentCssVar(getPortalBranding().accent);
     renderTeamNameSubtitle();
     _cloudRenderSeasonHeader();
     if (targetTab === "script" && typeof showPlayerPracticeLanding === "function") {

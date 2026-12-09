@@ -532,6 +532,45 @@ body[data-auth-role="player"] .player-study-state strong {
   }
 }
 
+/* The staff header needs its own breakpoint. A desktop workbench can fit
+   while its full action row is still too wide. */
+@media (pointer: fine) and (width < 1024px) {
+  body:is([data-auth-role="admin"], [data-auth-role="coach"]):not(.is-mobile-screen)
+    .app-header :is(.header-action-secondary, #authUserBadge) {
+    display: none;
+  }
+  body:is([data-auth-role="admin"], [data-auth-role="coach"]):not(.is-mobile-screen)
+    .app-header .header-overflow {
+    display: inline-flex;
+  }
+}
+
+@media (pointer: fine) and (min-width: 1024px) {
+  body:is([data-auth-role="admin"], [data-auth-role="coach"]):not(.is-mobile-screen) .app-header {
+    column-gap: var(--space-sm);
+  }
+  body:is([data-auth-role="admin"], [data-auth-role="coach"]):not(.is-mobile-screen) .app-header-actions {
+    min-width: 0;
+  }
+  body:is([data-auth-role="admin"], [data-auth-role="coach"]):not(.is-mobile-screen) .app-header-actions > .header-action-btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  body:is([data-auth-role="admin"], [data-auth-role="coach"]):not(.is-mobile-screen) #authUserBadge:not([hidden]) {
+    display: block;
+    min-width: 0;
+    align-content: center;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (pointer: fine) and (1024px <= width < 1180px) {
+  body:is([data-auth-role="admin"], [data-auth-role="coach"]):not(.is-mobile-screen) .app-header-actions > .header-action-btn {
+    padding-inline: 10px;
+  }
+}
+
 /* Compact pointer layouts scroll the document. The tabs need the document's
    scrollport so their sticky offset starts at the viewport, like the header. */
 @media (min-width: 641px) and (max-width: 768px) and (pointer: fine) {
@@ -1453,15 +1492,6 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
        shared shelf. */
     min-height: 0;
     overflow: visible;
-  }
-
-  /* Anchored menus are portaled to body so they cannot be clipped by a
-     scroller. The shared dropdown layer normally sits below app chrome, but
-     this header-owned menu must remain above the persistent study shelf or
-     Safari hides its account row and first action behind the tabs. */
-  body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player"][data-study-navigation="top"]
-    .header-overflow-menu {
-    z-index: calc(var(--z-header) + 1);
   }
 
   /* On a roomy physical iPad, the player routes share one navigation shelf

@@ -35,6 +35,45 @@ test.describe("Desktop Team Settings", () => {
     });
   });
 
+  test("portal logo validation and failed saves keep the saved branding intact", async ({ page }) => {
+    await openTeamSettings(page, "portal");
+    const logo = page.getByRole("textbox", { name: "Team Logo URL" });
+    const welcome = page.getByRole("textbox", { name: "Custom Welcome Message" });
+    const status = page.locator("#teamSettingsSaveStatus");
+    const savedLogo = () => page.evaluate(() => getPortalBranding().logoUrl);
+    const localLogo = "/icons/icon-192.png";
+    for (const field of [logo, welcome]) {
+      await expect.poll(() => field.evaluate((input) => input.getBoundingClientRect().height)).toBeLessThan(60);
+    }
+    for (const url of ["data:image/png;base64,AA==", "https://customer-example.cloudflarestream.com/play/thumbnails/thumbnail.jpg", localLogo]) {
+      await logo.fill(url);
+      await logo.press("Tab");
+      await expect.poll(savedLogo).toBe(url);
+    }
+
+    for (const url of ["unfinished logo", "https://example.com/logo.png"]) {
+      await logo.fill(url);
+      await logo.press("Tab");
+      await expect(logo).toHaveAttribute("aria-invalid", "true");
+      await expect(logo).toHaveValue(url);
+      await expect(status).toHaveText("Could not save changes");
+      expect(await savedLogo()).toBe(localLogo);
+    }
+
+    await page.evaluate(() => {
+      const original = storageManager.set;
+      storageManager.set = function (key, value, options) {
+        return key === STORAGE_KEYS.PLAYER_PORTAL_BRANDING ? false : original.call(this, key, value, options);
+      };
+    });
+    await welcome.fill("Unsaved welcome");
+    await expect(welcome).toHaveValue("Unsaved welcome");
+    await expect(status).toHaveText("Could not save changes");
+    expect(await page.evaluate(() => getPortalBranding().welcomeMessage)).not.toBe("Unsaved welcome");
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(status).toHaveText("Could not save changes");
+  });
+
   test("roster filters and keyboard edits preserve player identity through a rename", async ({ page }) => {
     await openTeamSettings(page, "roster");
     const healthFilter = page.getByTitle("Show players missing a position");
@@ -179,4 +218,49 @@ test.describe("Desktop Team Settings", () => {
         { id: "settings-four-minute", name: "Four minute", qb: ["settings-jordan"] },
       ]);
   });
+});
+
+test("player release applies and clears the portal accent while Home is open", async ({ page }, testInfo) => {
+  test.skip(
+    process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name),
+    "Uses a disposable player release in a desktop profile.",
+  );
+  const teamId = "team-settings-branding";
+  const player = { username: "player", role: "player", teamId, d1UserId: "branding-player", label: "Player" };
+  const play = { id: "branding-power", type: "Run", personnel: "11", formation: "Trips", play: "Power" };
+  let branding = { accent: "#147c64", welcomeMessage: "Welcome to the player portal" };
+  let revision = "a".repeat(64);
+  await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: player } }));
+  await page.route("**/api/notifications**", (route) => route.fulfill({ json: { ok: true, notifications: [], unread: 0 } }));
+  await page.route("**/api/quiz-assignments", (route) => route.fulfill({ json: { ok: true, assignments: [] } }));
+  await page.route("**/player/release", (route) => route.fulfill({ json: { ok: true, release: {
+    schema: "bcoffense.player-release/v1",
+    release: { teamId, revision },
+    team: { name: "Ridgeview Football", branding },
+    playbook: [play], scripts: [], media: { diagramMediaIds: [], diagrams: [], clipSigs: [] },
+  } } }));
+
+  await page.goto("/");
+  const hero = page.locator(".player-home-hero");
+  await expect(hero.getByRole("heading", { name: branding.welcomeMessage })).toBeVisible();
+  const accent = () => page.evaluate(() => document.documentElement.style.getPropertyValue("--color-primary"));
+  await expect.poll(accent).toBe("#147c64");
+  await page.waitForFunction(() => !playerTeamRefreshPromise);
+
+  branding = { accent: "#713acd", welcomeMessage: "Updated player portal" };
+  revision = "b".repeat(64);
+  const details = page.locator(".player-home-details").filter({ has: page.locator(".player-home-details__refresh") });
+  const refresh = details.getByRole("button", { name: "Check for coach updates" });
+  await details.locator("summary").click();
+  await refresh.click();
+  await expect(hero.getByRole("heading", { name: branding.welcomeMessage })).toBeVisible();
+  await expect.poll(accent).toBe("#713acd");
+  await page.waitForFunction(() => !playerTeamRefreshPromise);
+
+  branding = { accent: "", welcomeMessage: "" };
+  revision = "c".repeat(64);
+  if (!(await refresh.isVisible())) await details.locator("summary").click();
+  await refresh.click();
+  await expect(hero.getByRole("heading", { name: "Ridgeview Football" })).toBeVisible();
+  await expect.poll(accent).toBe("");
 });

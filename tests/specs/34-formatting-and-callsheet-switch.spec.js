@@ -1444,6 +1444,10 @@ test("dismissing or replacing a cell formatter protects a changed note", async (
   await note.fill("Changed draft");
   await menu.getByRole("button", { name: "Bold", exact: true }).click();
   await expect(note).toHaveValue("Changed draft");
+  await note.press("Escape");
+  await expect(note).toBeFocused();
+  await expect(note).toHaveValue("Changed draft");
+  await expect(page.locator(".toast")).toContainText("Save or discard the cell note before continuing.");
   expect(await page.evaluate(() => {
     const event = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(event);

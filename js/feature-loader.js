@@ -128,13 +128,13 @@ async function openDeferredMediaInventory() {
   }
 }
 
-async function openDeferredPrintStudio() {
+async function openDeferredPrintStudio(trigger) {
   try {
     await loadDeferredFeature("print-studio", deferredFeatureSrc("js/print-studio.js"));
     if (typeof window.openPrintStudio !== "function" || window.openPrintStudio === openDeferredPrintStudio) {
       throw new Error("Print Studio did not finish starting.");
     }
-    return window.openPrintStudio();
+    return window.openPrintStudio(trigger);
   } catch (err) {
     if (typeof showToast === "function") {
       showToast("Print Studio is unavailable right now. Check your connection and try again.", { type: "error" });

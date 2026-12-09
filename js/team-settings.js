@@ -456,14 +456,20 @@ function applyTeamSettingsCollapsedState() {
     });
 }
 
-function updateTeamSettingsAutosaveStatus() {
+function updateTeamSettingsAutosaveStatus(saved = true) {
   const el = document.getElementById("teamSettingsSaveStatus");
   if (!el) return;
+
+  clearTimeout(teamSettingsAutosaveTimer);
+  if (!saved) {
+    el.className = "team-settings-chip team-settings-chip--status";
+    el.textContent = "Could not save changes";
+    return;
+  }
 
   el.className = "team-settings-chip team-settings-chip--status is-saved";
   el.textContent = "Autosaved just now";
 
-  clearTimeout(teamSettingsAutosaveTimer);
   teamSettingsAutosaveTimer = setTimeout(() => {
     const nextEl = document.getElementById("teamSettingsSaveStatus");
     if (!nextEl) return;
@@ -1916,10 +1922,18 @@ function renderTeamNameSubtitle(name = getTeamName()) {
   }
 }
 
+function saveTeamIdentitySetting(key, value) {
+  let saved = false;
+  try {
+    saved = storageManager.set(key, value);
+    return saved;
+  } finally {
+    updateTeamSettingsAutosaveStatus(saved);
+  }
+}
+
 function setTeamName(name) {
-  storageManager.set(STORAGE_KEYS.TEAM_NAME, name);
-  updateTeamSettingsAutosaveStatus();
-  renderTeamNameSubtitle(name);
+  if (saveTeamIdentitySetting(STORAGE_KEYS.TEAM_NAME, name)) renderTeamNameSubtitle(name);
 }
 
 // ── Player Portal settings (items 46, 50) ──
@@ -2376,38 +2390,57 @@ window.addEventListener("bc-auth-context-changed", () => {
 function savePortalWelcomeMessage(value) {
   const branding = getPortalBranding();
   branding.welcomeMessage = String(value || "").trim();
-  storageManager.set(STORAGE_KEYS.PLAYER_PORTAL_BRANDING, branding);
-  updateTeamSettingsAutosaveStatus();
+  saveTeamIdentitySetting(STORAGE_KEYS.PLAYER_PORTAL_BRANDING, branding);
 }
 
 function savePortalAccent(value) {
   const color = String(value || "").trim();
   const branding = getPortalBranding();
   branding.accent = color || "";
-  storageManager.set(STORAGE_KEYS.PLAYER_PORTAL_BRANDING, branding);
+  if (!saveTeamIdentitySetting(STORAGE_KEYS.PLAYER_PORTAL_BRANDING, branding)) return;
   const hexEl = document.getElementById("portalAccentHex");
   if (hexEl) hexEl.textContent = color || "#1d6cd9";
   // Apply live if currently in player role
   if (document.body.dataset.authRole === "player") _applyPortalAccentCssVar(color);
-  updateTeamSettingsAutosaveStatus();
+}
+
+function isSupportedPortalLogoUrl(value) {
+  if (/^data:image\/[\w.+-]+(?:;[^,]*)?,/i.test(value)) return true;
+  if (/\s/.test(value)) return false;
+  try {
+    const url = new URL(value, document.baseURI);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+    if (url.origin === location.origin) return /[/.]/.test(value);
+    return url.protocol === "https:" && url.hostname.endsWith(".cloudflarestream.com");
+  } catch {
+    return false;
+  }
 }
 
 function savePortalLogoUrl(value) {
+  const logoUrl = String(value || "").trim();
+  const valid = !logoUrl || isSupportedPortalLogoUrl(logoUrl);
+  const input = document.getElementById("portalLogoUrlInput");
+  if (!valid) {
+    input?.setAttribute("aria-invalid", "true");
+    updateTeamSettingsAutosaveStatus(false);
+    showToast("Enter a logo URL hosted on this site or on Cloudflare Stream.", { type: "warning" });
+    return;
+  }
+  input?.removeAttribute("aria-invalid");
   const branding = getPortalBranding();
-  branding.logoUrl = String(value || "").trim();
-  storageManager.set(STORAGE_KEYS.PLAYER_PORTAL_BRANDING, branding);
-  updateTeamSettingsAutosaveStatus();
+  branding.logoUrl = logoUrl;
+  saveTeamIdentitySetting(STORAGE_KEYS.PLAYER_PORTAL_BRANDING, branding);
 }
 
 function clearPortalAccent() {
   const branding = getPortalBranding();
   delete branding.accent;
-  storageManager.set(STORAGE_KEYS.PLAYER_PORTAL_BRANDING, branding);
+  if (!saveTeamIdentitySetting(STORAGE_KEYS.PLAYER_PORTAL_BRANDING, branding)) return;
   const accentEl = document.getElementById("portalAccentInput");
   const hexEl = document.getElementById("portalAccentHex");
   if (accentEl) accentEl.value = "#1d6cd9";
   if (hexEl) hexEl.textContent = "#1d6cd9";
   _applyPortalAccentCssVar("");
   showToast("Accent color reset to default");
-  updateTeamSettingsAutosaveStatus();
 }

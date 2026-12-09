@@ -266,6 +266,10 @@ test.describe("Header and toolbar contract", () => {
 
   test("compact pointer widths route secondary header controls through More actions", async ({ page }, testInfo) => {
     test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local pointer desktop shell.");
+    const username = "desktop.audit.administrator@example.test";
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true, user: { username, role: "admin", label: "Admin", teamId: "team-e2e", d1UserId: "desktop-header-admin" },
+    } }));
     await login(page, { role: "admin" });
     await dismissFirstUse(page);
     await page.locator(".app-header [data-action='showUpload']:visible").click();
@@ -274,23 +278,60 @@ test.describe("Header and toolbar contract", () => {
 
     const trigger = page.locator("#headerOverflowToggle");
     const search = page.locator("#commandPaletteBtn");
-    for (const width of [720, 640]) {
+    const menu = page.locator(".header-overflow-menu");
+    for (const width of [640, 720, 769, 821, 1023]) {
       await page.setViewportSize({ width, height: 450 });
       await expect(trigger).toBeVisible();
+      await expect(trigger).toBeInViewport({ ratio: 1 });
       await expect(search).toBeHidden();
       await expect(page.locator("#authLogoutBtn")).toBeHidden();
       expect(await page.evaluate(() => document.body.scrollWidth)).toBe(width);
       await trigger.press("Enter");
-      await expect(page.locator(".header-overflow-menu").getByRole("menuitem", { name: "Search", exact: true })).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "Search", exact: true })).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "Account security" })).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "Import / Export" })).toBeVisible();
+      await expect(menu.locator("#headerOverflowAccount")).toContainText(username);
       await page.keyboard.press("End");
       await expect(page.locator("#headerOverflowLogout")).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(trigger).toBeFocused();
     }
 
-    await page.setViewportSize({ width: 769, height: 800 });
-    await expect(trigger).toBeHidden();
-    await expect(search).toBeVisible();
+    await trigger.click();
+    await menu.getByRole("menuitem", { name: "Player Accounts" }).click();
+    const players = page.locator("#playersAdminOverlay");
+    await expect(players.locator(".pa-close-btn")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(players).toHaveAttribute("aria-hidden", "true");
+    await expect(trigger).toBeFocused();
+
+    for (const width of [1024, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect(trigger).toBeHidden();
+      await expect(search).toBeInViewport({ ratio: 1 });
+      await expect(page.locator("#accountSecurityHeaderTrigger")).toBeInViewport({ ratio: 1 });
+      await expect(page.locator("#authLogoutBtn")).toBeInViewport({ ratio: 1 });
+    }
+  });
+
+  test("compact player account security opens above desktop study tabs", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local pointer desktop shell.");
+    await page.route("**/auth/me", (route) => route.fulfill({ json: {
+      authenticated: true,
+      user: { username: "desktop.player@example.test", role: "player", label: "Player", teamId: "team-e2e", d1UserId: "desktop-header-player" },
+    } }));
+    await login(page, { role: "player" });
+    await dismissFirstUse(page);
+    await page.setViewportSize({ width: 720, height: 620 });
+
+    const more = page.locator("#headerOverflowToggle");
+    const security = page.locator("#accountSecurityOverlay");
+    await more.click();
+    await page.getByRole("menuitem", { name: "Account security" }).click();
+    await expect(security.locator("#accountSecurityCurrentPassword")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(security).toHaveAttribute("aria-hidden", "true");
+    await expect(more).toBeFocused();
   });
 
   test("compact pointer tabs stay below the header as the Playbook scrolls", async ({ page }, testInfo) => {

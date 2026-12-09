@@ -40,7 +40,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [ ] **09. Account lifecycle.** Verify invite, set or reset password, account security, expired session, logout, and return through a supported deep link.
 - [ ] **10. Role-specific UI.** Compare admin, full coach, managed coach with and without grants, and player. Check direct routes and alternate entry points against the same permissions.
 - [x] **11. Navigation.** Open every primary tab and Utilities destination. Check selected state, keyboard movement, saved tab, and focus across tab changes.
-- [ ] **12. Header and overflow.** Exercise Search, Print, Players, Vision, Refresh, Theme, Settings, Help, Account Security, and Log Out wherever each is offered.
+- [x] **12. Header and overflow.** Exercise Search, Print, Players, Vision, Refresh, Theme, Settings, Help, Account Security, and Log Out wherever each is offered.
 - [x] **13. Command palette.** Open by shortcut and button, search for plays and commands, check empty results, select with arrows and Enter, and dismiss with Escape.
 - [ ] **14. Help and shared panels.** Verify context help, shortcuts, About, Terms, quick tools, and Page Actions. Check Back, close, and focus when switching surfaces.
 - [ ] **15. Startup and refresh.** Follow clean startup, warm reload, no Playbook, slow loading, and refresh with unsaved work. Compare the status and actual destination.
@@ -96,7 +96,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 ## 52–59 · Call Sheet
 
 - [ ] **52. Views and scopes.** Switch Full Sheet Front, Back, Personnel, and Index Card faces. Change orientation with pending edits and verify draft continuity.
-- [ ] **53. Play picker.** Search, combine and clear filters, choose a variant, and add to a category. Verify duplicates and stale targets get clear feedback.
+- [x] **53. Play picker.** Search, combine and clear filters, choose a variant, and add to a category. Verify duplicates and stale targets get clear feedback.
 - [ ] **54. Categories.** Add, rename, color, collapse, reorder, and delete. Verify targets, notes, dividers, spacers, and paired hashes.
 - [ ] **55. Layout and row actions.** Test Smart Layout, manual reorder, reset, category sort, row menus, and history where offered. Compare each face’s order and membership.
 - [ ] **56. Display and formatting.** Exercise display presets, full-call styling, widths or wrapping, and row overrides. Verify changing personnel and display preserves pending notes.
@@ -140,7 +140,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 
 ## 85–92 · Settings, accounts, and recovery
 
-- [ ] **85. Identity and portal.** Edit team identity, welcome, logo, accent, MOTD, and announcements. Compare previews, saved values, and the player view.
+- [x] **85. Identity and portal.** Edit team identity, welcome, logo, accent, MOTD, and announcements. Compare previews, saved values, and the player view.
 - [x] **86. Roster.** Add, edit, remove, paste, import, and filter. Verify account linking, missing positions, and homework tags.
 - [ ] **87. Personnel and depth.** Manage packages, sub packages, assignment labels, starters, and depth order. Reopen workbench pickers and check the changes.
 - [ ] **88. Player Accounts and Coach Access.** Invite, copy or resend, link, enable or disable, and change grants. Verify resulting access from the recipient account.
@@ -154,7 +154,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [ ] **93. Print Studio.** Open each artifact route. Verify branding, density, columns, Apply Presets, Copy Name, and empty-data guidance.
 - [x] **94. Playbook print.** Verify the separate drawer, filtered scope, fields, sort, long calls, and actual output.
 - [x] **95. Practice packet.** Inspect a generated packet for period order, page breaks, header/footer, wristband numbers, and per-period formatting.
-- [ ] **96. Wristband output.** Inspect actual print or PDF for Classic and Player formats. Verify stock dimensions, copy count, card order, legibility, and preview agreement.
+- [x] **96. Wristband output.** Inspect actual print or PDF for Classic and Player formats. Verify stock dimensions, copy count, card order, legibility, and preview agreement.
 - [ ] **97. Call Sheet and Game Plan output.** Inspect paper sizes, orientation, margins, columns, wrapping, board print, 4×6 faces, duplex alignment where offered, and the return from print or cancel.
 - [ ] **98. Downloads and clipboard.** Open available CSV, JSON, PDF, and text exports. Verify filenames, quoting, special characters, content, selected scope, and row counts.
 - [ ] **99. Full coaching workflow.** Take a known play from Playbook through Script, Wristband, Game Plan, Call Sheet, print, and player release. Track play identity, personnel, call text, order, and wristband numbers.
@@ -195,6 +195,12 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2128` | 25, 27 · Playbook search, columns, and sorting sign-off | Chromium 149 and desktop WebKit 26.5 at 1280×800 verified shortcut focus, name, formation, and tag matches, punctuation, highlights, next and previous pages, and Clear from an empty result. A separate four-play fixture covered column toggles, both header sort directions, formation ascending with play descending, and reload. Header and cell geometry stayed aligned during horizontal wheel scroll. See `.gate-artifacts/desktop-audit/batch-six-playbook/` and the [desktop search spec](tests/specs/48-playbook-search.spec.js). |
 | `v2128` | 86 · Roster sign-off | Chromium 149 and desktop WebKit 26.5 verified manual add, keyboard edit, paste, CSV import, all six filter choices, visible # tags and jersey numbers, missing-position repair, homework-tag deduplication, mocked account link and unlink, exact removal, and reload. Remove cleared the intended player and that player’s assignments. The isolated mock account remained available. See the [roster spec](tests/specs/47-desktop-team-settings.spec.js) and `.gate-artifacts/desktop-audit/batch-six-roster/`. |
 | `v2128` | 06, 100 · Sixth fix batch retest | Quick checks and 24 focused Chromium tests passed for navigation, header and keyboard focus, Playbook search and columns, Game Plan filters, and Team Settings. Reports in `.gate-artifacts/desktop-audit/batch-six-final/` and `.gate-artifacts/desktop-audit/batch-six-{quick,focused}.log`. |
+| `v2129` | 12 · Header and overflow sign-off | Chromium 149 and desktop WebKit 26.5 exercised admin, coach, and player header actions at 1280px and in compact modes. Opened Search, Print, Players, Help, Account Security, and Notifications. Toggled Vision and Theme, confirmed Refresh and Settings Back preserved the intended state, and verified Log Out returned HTTP 401 from the local session endpoint. Personal player Account Security now opens by pointer from More at 720px. Checked long admin account geometry and keyboard access across the 769px and 1024px boundaries. See the [header spec](tests/specs/06-headers-toolbars.spec.js) and `.gate-artifacts/desktop-audit/batch-seven-header/`. |
+| `v2129` | 16, 18 · Playbook resize retest | In Chromium 149 and desktop WebKit 26.5, scrolling at 590×310, focusing Search with `/`, and resizing back to 769×600 kept Search focused and all 40 rows visible in light and dark themes. A wheel scroll moved the table pane 380px while the document stayed still. Checked iPad portrait, iPad landscape, and WebKit iPhone Playbook paths separately. See the [resize regression](tests/specs/48-playbook-search.spec.js) and `.gate-artifacts/desktop-audit/batch-seven-playbook-resize/`. |
+| `v2129` | 53 · Call Sheet play picker sign-off | Chromium 149 and desktop WebKit 26.5 verified search, combined filters and sort, empty results and Clear, exact category and hash placement, and the placed cell’s Approved Personnel chooser. Both copies of the alternate personnel version showed the duplicate badge, and picker chips named both locations. A stale picker target showed a warning and preserved the replacement sheet after reload. See the [Call Sheet spec](tests/specs/36-callsheet-save-safety.spec.js) and `.gate-artifacts/desktop-audit/batch-seven-callsheet-picker/`. |
+| `v2129` | 85 · Identity and portal sign-off | Chromium and desktop WebKit verified team name in the header and Print Studio, welcome, logo, accent and Home note, and announcement cancel, send and read. Two fixture releases applied custom branding and then reset it in a separate player session. Verified invalid URL and failed-save handling, and welcome and logo inputs reduced from 160px to 30px at 1280×800. See the [settings spec](tests/specs/47-desktop-team-settings.spec.js) and `.gate-artifacts/desktop-audit/batch-seven-identity/`. |
+| `v2129` | 96 · Wristband output sign-off | Inspected nine pages from five Chromium PDF jobs covering Classic standard, wide and direct stock, and Player standard and four-position flags. Verified stock dimensions, copy counts, card order, complete calls and rules, and preview agreement. The direct-stock artwork now fills its 432×288pt page and wide stock has clean margins. Desktop WebKit covered preview typography. See the [wristband spec](tests/specs/39-wristband-cell-display.spec.js) and `.gate-artifacts/desktop-audit/batch-seven-wristband-print/live-after/`. |
+| `v2129` | 06, 100 · Seventh fix batch retest | Twenty-three focused desktop checks and four iPad header checks passed. The recurring Call Sheet Retry regression waits for the replacement toast to finish appearing before clicking, then still checks immediate save state and persistence after reload. It passed three times in each iPad orientation. Reports in `.gate-artifacts/desktop-audit/batch-seven-final/`, `batch-seven-header/tablet-final/`, and `batch-seven-retry-ipad/`. |
 
 ### First fix batch
 
@@ -252,10 +258,19 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 25 | A new search or Clear starts on the first page. Formation and play tags highlight matching text, and Clear returns focus to Search. |
 | 86, 88 | Roster search matches the displayed # prefixes. After a roster or account update rerenders the active control, keyboard focus returns to the matching account chooser or roster control. |
 
+### Seventh fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 12, 19–20 | Narrow staff desktops use More while the workbench stays in the desktop shell. Wide header buttons retain room for their labels and long account names shrink before the actions. More stays above the player’s study tabs. Print Studio, Player Accounts, and Account Security return focus to their visible trigger in both desktop engines. |
+| 18 | The Playbook table uses normal rendering in compact pointer viewports. WebKit lays out the table when the shell switches to panel scrolling at 769px, including after Search takes focus. |
+| 19–20, 56 | Escape closes the Call Sheet cell formatter and returns focus to the same call’s Format button. The Approved Personnel chooser keeps focus after a rerender. An unsaved note stays open with an explanation. |
+| 53 | Call Sheet duplicate badges now use the saved play’s identity. Selecting an approved personnel variant preserves the duplicate count and category locations. |
+| 85 | Player Home applies or clears the accent as a release arrives. The portal fields fit their single-line content, the logo field accepts supported image URLs, and a rejected save keeps the entered value and shows the failure. |
+| 96 | Classic Wristband printing isolates the cards from the app shell and sets the direct-stock page container to the 6-inch card width. |
+
 ### Open desktop findings
 
 | Point | Severity | Reproduction and evidence |
 | --- | --- | --- |
-| 12 | Clipped admin actions | With the full admin header and Dark mode TEST enabled, Chromium clips Settings at 769px and Log Out remains past the right edge through 821px. All actions fit at 1024px. See the before and after boundary screenshots in `.gate-artifacts/desktop-audit/batch-six-compact-header/`. |
-| 18 | Blank Playbook table after resize | In desktop WebKit with 40 plays, scroll at 590×310, focus Search with `/`, then resize to 769×600. The tabs and table wrapper align after the shell fix, but the table can still paint at zero height until a wider resize. Direct load and a 1440px-to-769px resize paint and scroll normally. See `webkit-769-debug.json` in `.gate-artifacts/desktop-audit/batch-six-compact-header/`. |
 | 97 | Native paper defaults | Selecting Legal landscape in Game Plan opens Safari’s native dialog at Letter portrait on this Mac. Selecting Legal landscape in the native dialog produces the requested PDF. Chromium uses the app’s chosen dimensions directly. |
