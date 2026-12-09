@@ -784,6 +784,7 @@ test("searches Bulletin Board and opens the matching post or exact reply", async
   const requestQueries = [];
   let failReplySearch = true;
   let failReplyOpen = true;
+  let failMore = true;
   await fixture.install(page, "player");
   await page.route(/\/api\/team-stream(?:\?|$)/, async (route) => {
     const request = route.request();
@@ -803,6 +804,10 @@ test("searches Bulletin Board and opens the matching post or exact reply", async
     if (query === "buck sweep") {
       if (params.has("before")) {
         expect(params.get("before")).toBe(`1796563200:${postId}:post`);
+        if (failMore) {
+          failMore = false;
+          return route.fulfill({ status: 503, json: { ok: false, error: "Fixture next page interrupted" } });
+        }
         results = [{ postId: olderPost.id, messageId: null, kind: "post", authorLabel: olderPost.authorName,
           body: olderPost.body, contextLabel: "", createdAt: olderPost.createdAt }];
       } else {
@@ -831,20 +836,29 @@ test("searches Bulletin Board and opens the matching post or exact reply", async
     const detail = board.getByRole("region", { name: "Team post", exact: true });
     const search = board.getByRole("searchbox", { name: "Search Bulletin Board" });
     const results = board.getByRole("region", { name: "Bulletin Board search results" });
+    const status = results.getByRole("status");
     const resultButtons = results.locator("[data-team-stream-search-result]");
     const back = detail.getByRole("button", { name: "Back to search results", exact: true });
     await expect(feed.getByText(POST_COPY)).toBeVisible();
     await search.fill("Buck Sweep");
     await search.press("Enter");
+    await expect(status).toBeFocused();
     await expect.poll(() => requestQueries[0]).toBe("buck sweep");
-    await expect(results.getByRole("status")).toContainText(/searching/i);
+    await expect(status).toContainText(/searching/i);
     heldSearch.resolve();
 
     const postResult = resultButtons.filter({ hasText: POST_COPY });
     await expect(postResult).toBeVisible();
     await expect(postResult).toContainText("Trips Buck Sweep");
-    await results.getByRole("button", { name: "Load more results", exact: true }).click();
+    await results.getByRole("button", { name: "Load more results", exact: true }).press("Enter");
+    const retry = results.getByRole("button", { name: "Retry search", exact: true });
+    await expect(retry).toBeVisible();
+    await expect(retry).toBeFocused();
+    await retry.press("Enter");
     await expect(resultButtons).toHaveCount(2);
+    const olderResult = resultButtons.filter({ hasText: olderPost.body });
+    await expect(olderResult).toBeFocused();
+    await expect(olderResult).toBeInViewport();
     await postResult.click();
     await expect(detail.getByText(POST_COPY)).toBeVisible();
     await expect.poll(() => fixture.detailRequests).toContainEqual({ role: "player", post: postId, targetMessage: null });
@@ -853,7 +867,6 @@ test("searches Bulletin Board and opens the matching post or exact reply", async
     await expect(postResult).toBeFocused();
 
     await search.fill("outside hip");
-    const retry = results.getByRole("button", { name: "Retry search", exact: true });
     await expect(retry).toBeVisible();
     await retry.click();
     const replyResult = resultButtons.filter({ hasText: reply.body });

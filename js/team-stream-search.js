@@ -12,7 +12,7 @@ function _teamStreamSearchHtml() {
     <button type="button" class="btn btn-quiet team-stream-search-clear" data-action="clearTeamStreamSearch" aria-label="Clear search" hidden>${communicationIcon("x")}</button>
   </form>
   <section id="teamStreamSearchResults" class="team-stream-search-results" aria-label="Bulletin Board search results" hidden>
-    <p class="team-stream-status team-stream-search-status" role="status"></p>
+    <p class="team-stream-status team-stream-search-status" role="status" tabindex="-1"></p>
     <ul class="team-stream-search-list" data-team-stream-search-list></ul>
     <button type="button" class="btn btn-secondary" data-action="loadTeamStreamSearch" hidden>Retry search</button>
     <button type="button" class="btn btn-secondary" data-action="loadTeamStreamSearch" data-arg="more" hidden>Load more results</button>
@@ -22,10 +22,11 @@ function _teamStreamSearchHtml() {
 function _teamStreamBindSearch(body) {
   const form = body.querySelector("[data-team-stream-search-form]");
   const input = form.querySelector("input");
+  const status = body.querySelector("#teamStreamSearchResults [role=status]");
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (input.value.trim().length < 2) return;
-    input.blur();
+    status.focus({ preventScroll: true });
     void loadTeamStreamSearch();
   });
   input.addEventListener("compositionend", updateTeamStreamSearch);
@@ -94,21 +95,30 @@ function _teamStreamRenderSearch(state, body) {
       : `${search.nextCursor ? "Showing " : ""}${resultCount} ${resultCount === 1 ? "result" : "results"}${search.nextCursor ? " so far" : ""}`);
   if (status.textContent !== message) status.textContent = message;
   const rendered = _teamStreamRenderedSearchRows.get(rows);
+  let firstNewResult;
   if (rendered !== search.results) {
     if (rendered?.length < resultCount && rendered.every((result, index) => result === search.results[index])) {
       rows.insertAdjacentHTML("beforeend", search.results.slice(rendered.length).map(_teamStreamSearchResultHtml).join(""));
+      firstNewResult = rows.children[rendered.length]?.querySelector("[data-team-stream-search-result]");
     } else rows.innerHTML = search.results.map(_teamStreamSearchResultHtml).join("");
     _teamStreamRenderedSearchRows.set(rows, search.results);
   }
   rows.hidden = !resultCount;
   rows.setAttribute("aria-busy", String(Boolean(search.request)));
-  const [retry, more] = region.querySelectorAll('[data-action="loadTeamStreamSearch"]');
+  const controls = Array.from(region.querySelectorAll('[data-action="loadTeamStreamSearch"]'));
+  const [retry, more] = controls;
+  const focused = document.activeElement;
   retry.hidden = !search.error;
   if (search.failedAppend) retry.dataset.arg = "more";
   else delete retry.dataset.arg;
   more.hidden = !search.nextCursor || Boolean(search.error);
   more.setAttribute("aria-disabled", String(Boolean(search.request)));
   more.textContent = search.request?.append ? "Loading results…" : "Load more results";
+  if (showingResults && controls.includes(focused) && (firstNewResult || focused.hidden)) {
+    const target = firstNewResult || controls.find((button) => !button.hidden) || status;
+    target.focus({ preventScroll: true });
+    _teamStreamRevealControl(target);
+  }
   return showingResults;
 }
 

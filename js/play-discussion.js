@@ -2832,9 +2832,12 @@ function _discRefreshCharCount(ta) {
 
 document.addEventListener("input", (e) => _discRefreshCharCount(e.target));
 
+// Play discussion and Coach Inbox share the same reply outbox and shortcuts.
+const DISC_TYPING_COMPOSERS = ".disc-composer, .q-inbox-reply";
+
 function _discTypingComposer(textarea) {
-  if (!textarea.matches?.("textarea.disc-textarea:not([readonly]):not(:disabled)")) return null;
-  return textarea.closest(".disc-composer");
+  if (!textarea.matches?.("textarea:not([readonly]):not(:disabled)")) return null;
+  return textarea.closest(DISC_TYPING_COMPOSERS);
 }
 
 function _discInsertLineBreak(textarea) {
@@ -2845,7 +2848,7 @@ function _discInsertLineBreak(textarea) {
 }
 
 function discInsertComposerLineBreak(button) {
-  const textarea = button.closest(".disc-composer")?.querySelector("textarea.disc-textarea");
+  const textarea = button.closest(DISC_TYPING_COMPOSERS)?.querySelector("textarea");
   if (!textarea || !_discTypingComposer(textarea)) return;
   textarea.focus({ preventScroll: true });
   _discInsertLineBreak(textarea);
@@ -2854,11 +2857,11 @@ function discInsertComposerLineBreak(button) {
 document.addEventListener("mousedown", (event) => {
   // Adding a line should keep the phone's keyboard and the selection in the editor.
   const button = event.target.closest?.("[data-action='discInsertComposerLineBreak']");
-  if (button?.closest(".disc-composer")?.contains(document.activeElement)) event.preventDefault();
+  if (button?.closest(DISC_TYPING_COMPOSERS)?.contains(document.activeElement)) event.preventDefault();
 });
 
 function _discSendFromKeyboard(event, composer) {
-  const button = composer?.querySelector("[data-action='submitDiscPost'], [data-action='submitDiscReply']");
+  const button = composer?.querySelector("[data-action='submitDiscPost'], [data-action='submitDiscReply'], [data-action='qInboxSendReply']");
   if (!event.cancelable || !button || button.disabled) return;
   event.preventDefault();
   if (event.target.value.trim()) button.click();

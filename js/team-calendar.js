@@ -433,7 +433,6 @@ function _teamCalendarOpenDetail(state, id, trigger) {
       <p data-team-calendar-detail-status role="status">Loading event…</p>
       <button type="button" class="btn btn-secondary" data-team-calendar-detail-retry hidden>${communicationIcon("refresh")} Retry</button>
       <div data-team-calendar-detail-content></div>
-      <button type="button" class="btn btn-secondary" data-team-calendar-detail-bulletin hidden>${communicationIcon("arrow-right")} Open Bulletin Board post</button>
     </div>
   </section>`;
   const view = {
@@ -441,7 +440,6 @@ function _teamCalendarOpenDetail(state, id, trigger) {
     dismiss: overlay.querySelector("[data-team-calendar-dismiss]"),
     status: overlay.querySelector("[data-team-calendar-detail-status]"),
     retry: overlay.querySelector("[data-team-calendar-detail-retry]"),
-    bulletin: overlay.querySelector("[data-team-calendar-detail-bulletin]"),
     content: overlay.querySelector("[data-team-calendar-detail-content]"),
   };
   _teamCalendarDetail = view;
@@ -495,7 +493,7 @@ function _teamCalendarReconcileDetail(state) {
 }
 
 function _teamCalendarDetailFocusTarget(content, previous) {
-  const attribute = ["data-team-stream-calendar", "data-event-rsvp-choice", "data-event-rsvp-retry", "data-event-rsvp-roster"]
+  const attribute = ["data-team-stream-calendar", "data-team-calendar-detail-bulletin", "data-event-rsvp-choice", "data-event-rsvp-retry", "data-event-rsvp-roster"]
     .find((name) => previous.hasAttribute(name));
   if (attribute) {
     return content.querySelector(`[${attribute}="${CSS.escape(previous.getAttribute(attribute))}"]:not([hidden])`);
@@ -509,7 +507,7 @@ function _teamCalendarDetailFocusTarget(content, previous) {
 }
 
 async function _teamCalendarLoadDetail(view) {
-  const { state, id, dismiss, status, retry, bulletin, content } = view;
+  const { state, id, dismiss, status, retry, content } = view;
   if (_teamCalendarDetail !== view || state.owner !== _teamStreamOwner()) return;
   view.controller?.abort();
   const controller = new AbortController();
@@ -530,8 +528,10 @@ async function _teamCalendarLoadDetail(view) {
     if (!current()) return;
     if (typeof canPublish === "boolean") stream.canPublish = canPublish;
     const audience = post.audience ? `<p class="team-stream-audience-label">Audience · ${escapeHtml(teamStreamAudienceLabel(post.audience))}</p>` : "";
+    const bulletin = post.postToBulletin === false ? "" :
+      `<button type="button" class="btn btn-secondary" data-team-calendar-detail-bulletin>${communicationIcon("arrow-right")} Open Bulletin Board post</button>`;
     const notes = post.body ? `<div class="team-stream-card-copy">${_teamStreamBodyHtml(post, post.body.length)}</div>` : "";
-    const html = `${_teamStreamEventHtml(post, "calendar")}${audience}${notes}`;
+    const html = `${_teamStreamEventHtml(post, "calendar")}${audience}${bulletin}${notes}`;
     const active = document.activeElement;
     const changed = html !== view.html;
     const replacedFocus = changed && content.contains(active);
@@ -542,25 +542,23 @@ async function _teamCalendarLoadDetail(view) {
     }
     status.textContent = "";
     retry.hidden = true;
-    bulletin.hidden = post.postToBulletin === false;
     _teamEventRsvpRender(stream);
     if (replacedFocus) {
       (_teamCalendarDetailFocusTarget(content, active) || dismiss).focus({ preventScroll: true });
-    } else if (active === retry || (active === bulletin && bulletin.hidden)) {
+    } else if (active === retry) {
       dismiss.focus({ preventScroll: true });
     }
   } catch (error) {
     if (!current()) return;
     const active = document.activeElement;
     const unavailable = [401, 403, 404, 409].includes(error.status);
-    const lostFocus = content.contains(active) || active === bulletin || (unavailable && active === retry);
+    const lostFocus = content.contains(active) || (unavailable && active === retry);
     view.post = null;
     view.html = "";
     content.replaceChildren();
     const message = navigator.onLine === false ? "Reconnect to load this event." : "Couldn’t load this event. Try again.";
     status.textContent = unavailable ? "This event is no longer available." : message;
     retry.hidden = unavailable;
-    bulletin.hidden = true;
     _teamEventRsvpRender();
     if (lostFocus) dismiss.focus({ preventScroll: true });
   } finally {

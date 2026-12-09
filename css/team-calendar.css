@@ -531,7 +531,7 @@ body:has(:is(#teamCalendarEventDetail, #teamCalendarSubscriptionOverlay).app-lay
   margin-block-start: var(--space-xs);
 }
 
-.team-calendar-detail [data-team-calendar-detail-bulletin]:not([hidden]) {
+.team-calendar-detail [data-team-calendar-detail-bulletin] {
   margin-block-start: var(--space-sm);
   min-height: 44px;
 }

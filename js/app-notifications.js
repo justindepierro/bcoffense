@@ -468,6 +468,10 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
   const listCountRequest = ++_notifCountRequest;
   const readVersion = _notifReadVersion;
   const loadMore = document.getElementById("notifLoadMore");
+  const focused = document.activeElement;
+  const retryFocused = !append && focused?.dataset.action === "retryNotifs" &&
+    document.getElementById("notifDrawerBody")?.contains(focused);
+  let loadingStatus;
   if (append && loadMore) {
     loadMore.disabled = true;
     loadMore.textContent = "Loading…";
@@ -480,6 +484,11 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
       icon: "loader", title: "Checking updates",
       body: "Looking for practice, coach replies, assignments, and announcements.", tone: "loading",
     });
+    if (retryFocused) {
+      loadingStatus = listEl.firstElementChild;
+      loadingStatus.tabIndex = -1;
+      focusLayerElement(loadingStatus);
+    }
   }
 
   try {
@@ -552,6 +561,12 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
     if (isCurrent()) {
       _notifListRequest = null;
       listEl.setAttribute("aria-busy", "false");
+      if (retryFocused && (document.activeElement === document.body || document.activeElement === loadingStatus)) {
+        const actions = listEl.querySelectorAll(".notif-state__action, [data-action='openNotifDeepLink']");
+        const next = actions[focused === loadMore ? actions.length - 1 : 0] ||
+          document.getElementById("notifLoadMore") || document.querySelector("#notifDrawer .notif-close-btn");
+        focusLayerElement(next);
+      }
       if (_notifRefreshPending) {
         _notifRefreshPending = false;
         _refreshVisibleNotifications();
@@ -733,8 +748,8 @@ function _renderNotificationList(listEl = document.getElementById("notifList"), 
     icon: "circle-check",
     title: category ? `No ${category} yet` : "No updates yet",
     body: category ? "Choose All to see your other updates." : "Coach replies, practice, assignments, and announcements will appear here.",
-    action: category ? "setNotifFilter" : (_isPlayerNotificationUser() ? "showTab" : ""),
-    actionArg: category ? "all" : "script",
+    action: category ? "setNotifFilter" : (_isPlayerNotificationUser() ? "openNotifDeepLink" : ""),
+    actionArg: category ? "all" : "::script",
     actionLabel: category ? "Show all" : "Open Practice",
     tone: "empty",
   });
@@ -780,14 +795,14 @@ function _notifItemHtml(n) {
       </span>
     </span>`;
   const unreadDot = n.read ? "" : `<span class="notif-unread-dot" aria-hidden="true"></span>`;
-  if (!postId) {
-    return `<li class="notif-item${unreadCls}${typeCls}" id="${id}"${link ? `${link} role="button" tabindex="0"` : ""}>${content}${unreadDot}</li>`;
+  if (!link) {
+    return `<li class="notif-item${unreadCls}${typeCls}" id="${id}">${content}${unreadDot}</li>`;
   }
-  return `<li class="notif-item notif-item--with-conversation${unreadCls}${typeCls}" id="${id}">
+  return `<li class="notif-item notif-item--actionable${postId ? " notif-item--with-conversation" : ""}${unreadCls}${typeCls}" id="${id}">
     <button type="button" class="notif-item-open" id="${id}-open"${link}>${content}</button>
-    <button type="button" class="btn btn-secondary notif-item-conversation" id="${id}-conversation"
+    ${postId ? `<button type="button" class="btn btn-secondary notif-item-conversation" id="${id}-conversation"
       data-action="openTeamStreamConversationPreference" data-arg="${postId}" aria-label="Conversation alerts"
-      title="Conversation alerts" aria-haspopup="dialog">${communicationIcon("bell")}</button>
+      title="Conversation alerts" aria-haspopup="dialog">${communicationIcon("bell")}</button>` : ""}
     ${unreadDot}
   </li>`;
 }
@@ -853,8 +868,17 @@ function _updateCachedNotificationReads(isRead) {
 
 function _openNotificationTab(tab) {
   if (typeof showTab !== "function" || (typeof canAccessTab === "function" && !canAccessTab(tab))) return false;
+  const previousTab = document.body.dataset.activeTab;
   showTab(tab);
-  return document.body.dataset.activeTab === tab;
+  if (document.body.dataset.activeTab !== tab) return false;
+  if (previousTab !== tab) {
+    const key = CSS.escape(tab);
+    const destination = [...document.querySelectorAll(
+      `#tab-${key}, [data-mobile-tab="${key}"], [data-rail-tab="${key}"]`,
+    )].find((control) => control.getClientRects().length && isLayerFocusCandidate(control));
+    focusLayerElement(destination);
+  }
+  return true;
 }
 
 function _notificationTargetId(deepLink) {

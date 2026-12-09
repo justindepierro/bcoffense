@@ -4359,6 +4359,16 @@ body.is-mobile-screen[data-auth-role="player"] #dashboard .player-sticky-bar {
   color: var(--color-text-muted);
 }
 
+.q-inbox-receipt-sent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-status-ok-bg);
+  color: var(--color-status-ok-text);
+}
+
 .q-inbox-reply-error {
   color: var(--color-danger);
 }

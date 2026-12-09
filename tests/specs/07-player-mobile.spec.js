@@ -2150,6 +2150,51 @@ test.describe("Player mobile experience", () => {
     await assertNoHorizontalOverflow(page);
   });
 
+  test("retries Updates and opens Practice from the same drawer on a short phone", async ({ page }) => {
+    await page.setViewportSize({ width: 568, height: 320 });
+    let requests = 0;
+    const update = { id: "qa-open-home", type: "team_update", title: "New team resources", read: false,
+      createdAt: Math.floor(Date.now() / 1000), deepLink: "dashboard" };
+    await page.route("**/api/notifications/qa-open-home", async (route) => {
+      expect(route.request().method()).toBe("PATCH");
+      expect(await page.locator("body").getAttribute("data-active-tab")).toBe("dashboard");
+      update.read = true;
+      await route.fulfill({ json: { ok: true } });
+    });
+    await page.route("**/api/notifications?**", (route) => {
+      requests++;
+      return requests === 1
+        ? route.fulfill({ status: 503, json: { ok: false } })
+        : route.fulfill({ json: { ok: true, hasMore: false,
+          unread: Number(requests > 2 && !update.read), notifications: requests > 2 ? [update] : [] } });
+    });
+    await login(page, { role: "player", username: "player" });
+    await dismissFirstUse(page);
+    await seedPlayerPractice(page);
+    await page.locator("#notifBellBtn").tap();
+
+    const drawer = page.getByRole("dialog", { name: "Updates", exact: true });
+    const retry = drawer.getByRole("button", { name: "Retry", exact: true });
+    const practice = drawer.getByRole("button", { name: "Open Practice", exact: true });
+    await expect(retry).toBeVisible();
+    await expect(retry).toBeInViewport({ ratio: 1 });
+    await retry.focus();
+    await retry.press("Enter");
+    await expect(practice).toBeVisible();
+    await expect(practice).toBeFocused();
+    await practice.tap();
+    await expect(page.locator("body")).toHaveAttribute("data-active-tab", "script");
+    await expect(drawer).toBeHidden();
+    await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+
+    await page.locator("#notifBellBtn").tap();
+    const alert = drawer.getByRole("button", { name: /New team resources/ });
+    const read = page.waitForResponse("**/api/notifications/qa-open-home");
+    await alert.press("Enter");
+    await expect(drawer).toBeHidden();
+    expect((await read).ok()).toBe(true);
+  });
+
   test("sends a play question from the phone keyboard and merges its receipt in place", async ({ page }, testInfo) => {
     if (testInfo.project.name === "phone-narrow") await page.setViewportSize({ width: 320, height: 568 });
     const text = "If Q & H see a safety < 5 steps away, who takes it? The note reads &lt;.";

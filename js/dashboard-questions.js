@@ -491,10 +491,11 @@ function _qReplyEditorHtml(postId, draft, isQuestion) {
   const busy = _qBusyPosts.has(postId) ? " disabled" : "";
   const error = draft.error ? `<p class="q-inbox-reply-error" role="alert">${escapeHtml(draft.error)}</p>` : "";
   const kind = draft.postType || "comment";
+  const phoneKeyboard = _discPhoneKeyboardSend();
   return `<div class="q-inbox-reply">
     <label for="qInboxReply-${safeId}">Reply in the team discussion</label>
     <textarea id="qInboxReply-${safeId}" rows="3" maxlength="2000" data-auth-allow-input="true"
-      data-oninput="qInboxDraftChanged" data-arg="${safeId}" data-pass="value"${busy}>${escapeHtml(draft.text || "")}</textarea>
+      data-oninput="qInboxDraftChanged" data-arg="${safeId}" data-pass="value"${phoneKeyboard ? ' enterkeyhint="send"' : ""}${busy}>${escapeHtml(draft.text || "")}</textarea>
     ${isQuestion ? `<label class="q-inbox-kind" for="qInboxKind-${safeId}">Reply type</label>
       <select id="qInboxKind-${safeId}" class="q-inbox-kind" data-auth-allow-input="true"
         data-onchange="qInboxReplyTypeChanged" data-arg="${safeId}" data-pass="value"${busy}>
@@ -504,6 +505,7 @@ function _qReplyEditorHtml(postId, draft, isQuestion) {
     ${error}
     <p class="q-inbox-reply-error" data-q-draft-save-error hidden>Your draft is only available in this tab.</p>
     <div class="q-inbox-actions">
+      ${phoneKeyboard ? `<button type="button" class="btn btn-xs btn-ghost" data-action="discInsertComposerLineBreak"${busy}>New line</button>` : ""}
       <button type="button" class="btn btn-xs" data-action="qInboxHideReply" data-arg="${safeId}"${busy}>Close reply</button>
       <button type="button" class="btn btn-xs btn-primary" data-action="qInboxSendReply" data-arg="${safeId}"${busy}>${communicationIcon("send")} Send reply</button>
     </div>
@@ -524,6 +526,7 @@ function _qReplyReceiptsHtml(postId, latestReply = _qInboxItems.get(postId)?.lat
   </article>` : "";
   const outgoing = receipts.map((receipt) => {
     const arg = escapeHtml(`${postId}::${receipt.id}`);
+    const sent = receipt.state === "sent";
     const body = latestReply && receipt.state === "sent" && receipt.sentPostId === latestReply.id
       ? _discStoredBodyText(latestReply.body) : receipt.body;
     const action = receipt.state === "failed" && receipt.editable
@@ -534,7 +537,7 @@ function _qReplyReceiptsHtml(postId, latestReply = _qInboxItems.get(postId)?.lat
       ${body ? `<p class="q-inbox-receipt-body">${escapeHtml(body)}</p>` : ""}
       <div class="q-inbox-receipt-meta">
         <span>${receipt.postType === "coach_clarification" ? "Your clarification" : "Your reply"}</span>
-        <strong>${statuses[receipt.state] || statuses.queued}</strong>
+        <strong${sent ? ' class="q-inbox-receipt-sent"' : ""}>${sent ? communicationIcon("check") : ""}${statuses[receipt.state] || statuses.queued}</strong>
         ${action}
       </div>
       ${receipt.error ? `<p class="q-inbox-reply-error">${escapeHtml(receipt.error)}</p>` : ""}

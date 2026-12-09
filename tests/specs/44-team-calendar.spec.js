@@ -434,7 +434,13 @@ test("Team calendar shows published dates on Home and lets staff post an event o
     const eventDetails = player.getByRole("dialog", { name: "Event details", exact: true });
     await expect(eventDetails.getByText(PUBLISHED.body, { exact: true })).toBeVisible();
     await expect(player.locator("#dashboard")).toBeVisible();
-    await eventDetails.getByRole("button", { name: "Open Bulletin Board post", exact: true }).click();
+    const openBulletin = eventDetails.getByRole("button", { name: "Open Bulletin Board post", exact: true });
+    await expect(openBulletin).toBeVisible();
+    expect(await openBulletin.evaluate((button) => {
+      const notes = button.closest(".team-calendar-detail").querySelector(".team-stream-card-copy");
+      return Boolean(button.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING);
+    })).toBe(true);
+    await openBulletin.click();
     await expect(eventDetails).toBeHidden();
     const detail = player.locator("#bulletinboard").getByRole("region", { name: "Team post", exact: true });
     await expect(player.getByRole("button", { name: "Create", exact: true })).toHaveCount(0);

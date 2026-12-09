@@ -168,19 +168,36 @@ test.describe("Coach Inbox iPad layer", () => {
     await expect(editor).toBeFocused();
     await editor.fill("Which concept are you asking about?");
     await questionRow.getByRole("combobox", { name: "Reply type" }).selectOption("coach_clarification");
-    await questionRow.getByRole("button", { name: "Send reply" }).click();
+    const phoneKeyboard = testInfo.project.name === "webkit-iphone";
+    if (phoneKeyboard) {
+      await expect(editor).toHaveAttribute("enterkeyhint", "send");
+      await editor.press("Enter");
+    } else await questionRow.getByRole("button", { name: "Send reply" }).click();
     const clarification = questionRow.locator(".q-inbox-receipt").filter({ hasText: "Your clarification" });
     await expect(clarification).toContainText("Sent");
     await expect(questionRow).toContainText("Open");
     expect(posted[0]).toMatchObject({ body: "Which concept are you asking about?", parent_post_id: question.id, post_type: "coach_clarification" });
 
     await questionRow.getByRole("button", { name: "Reply", exact: true }).click();
-    await editor.fill("First step goes to the near hip.");
-    await questionRow.getByRole("button", { name: "Send reply" }).click();
-    const answer = questionRow.locator(".q-inbox-receipt").filter({ hasText: "First step goes to the near hip." });
+    const answerText = "First step goes to the near hip.";
+    await editor.fill(answerText);
+    if (phoneKeyboard) {
+      await questionRow.getByRole("button", { name: "New line", exact: true }).click();
+      await expect(editor).toBeFocused();
+      await expect(editor).toHaveValue(answerText + "\n");
+      await editor.press("Shift+Enter");
+      await expect(editor).toHaveValue(answerText + "\n\n");
+      await editor.dispatchEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true });
+      expect(posted).toHaveLength(1);
+      await editor.evaluate((textarea) => textarea.dispatchEvent(new InputEvent("beforeinput", {
+        inputType: "insertLineBreak", bubbles: true, cancelable: true,
+      })));
+    } else await editor.press("Control+Enter");
+    const answer = questionRow.locator(".q-inbox-receipt").filter({ hasText: answerText });
     await expect(answer).toContainText("Sending…");
+    await expect(answer.locator(".q-inbox-receipt-sent")).toHaveCount(0);
     finishAnswer();
-    await expect(answer).toContainText("Sent");
+    await expect(answer.locator(".q-inbox-receipt-sent")).toHaveText("Sent");
     await expect(questionRow).toContainText("Answered");
     expect(posted[1]).toMatchObject({ body: "First step goes to the near hip.", parent_post_id: question.id, post_type: "comment", client_post_id: expect.any(String) });
 
