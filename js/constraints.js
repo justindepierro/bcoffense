@@ -709,6 +709,7 @@ function categorizePlay(play) {
       player = roleMap[k] || "";
     }
     if (player) {
+      touches.add(player);
       weightedTouches[player] = (weightedTouches[player] || 0) + w;
     }
   });
@@ -755,7 +756,8 @@ function evaluateBucket(bucketKey, bucketObj) {
   const global = CALLSHEET_CONSTRAINTS.global;
 
   // Collect all plays (left + right combined)
-  const all = [...(bucketObj.left || []), ...(bucketObj.right || [])];
+  const all = [...(bucketObj.left || []), ...(bucketObj.right || [])]
+    .filter((play) => play && !play._blank && !play._divider);
   const total = all.length;
 
   // Categorize each play

@@ -882,6 +882,7 @@ function renderCallSheet() {
 
   // Insert into grid container
   container.innerHTML = html;
+  applyCallSheetSidelineGrid(container);
 
   // Update page toggle buttons
   updatePageToggle();
@@ -953,16 +954,13 @@ function updatePageToggle() {
   const portraitBtn = document.getElementById("callsheetPortraitBtn");
   const landscapeBtn = document.getElementById("callsheetLandscapeBtn");
   if (portraitBtn && landscapeBtn) {
-    portraitBtn.classList.toggle(
-      "active",
-      callSheetSettings.currentPage === "index" || callSheetSettings.orientation === "portrait",
-    );
-    landscapeBtn.classList.toggle(
-      "active",
-      callSheetSettings.currentPage !== "index" && callSheetSettings.orientation === "landscape",
-    );
-    portraitBtn.disabled = callSheetSettings.currentPage === "index";
-    landscapeBtn.disabled = callSheetSettings.currentPage === "index";
+    const isPortrait = isIndex || callSheetSettings.orientation === "portrait";
+    portraitBtn.classList.toggle("active", isPortrait);
+    landscapeBtn.classList.toggle("active", !isPortrait);
+    portraitBtn.setAttribute("aria-pressed", String(isPortrait));
+    landscapeBtn.setAttribute("aria-pressed", String(!isPortrait));
+    portraitBtn.disabled = isIndex;
+    landscapeBtn.disabled = isIndex;
   }
 }
 
@@ -1174,8 +1172,10 @@ function switchCallSheetPage(page) {
 }
 
 function returnToCallSheetFromIndex() {
+  const focusFromReturn = document.activeElement?.dataset.action === "returnToCallSheetFromIndex";
   const page = callSheetSettings.lastGridPage;
   switchCallSheetPage(["front", "back", "personnel"].includes(page) ? page : "front");
+  if (focusFromReturn) document.getElementById("callsheetFullSheetBtn")?.focus({ preventScroll: true });
 }
 
 function switchToCallSheetView() {
@@ -1295,7 +1295,7 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
       );
     });
     if (leftPlays.length === 0) {
-      html += `<div class="cs-empty-cat">Drop plays here</div>`;
+      html += `<div class="cs-empty-cat">${_csSidelineMode ? "No calls" : "Drop plays here"}</div>`;
     }
     if (columnMode === "hashes") {
       html += '<div class="cs-alignment-placeholder" aria-hidden="true"></div>'.repeat(hashRowCount - Math.max(leftPlays.length, 1));
@@ -1321,7 +1321,7 @@ function renderCategory(cat, data, dupeMap, displayOptions) {
       );
     });
     if (rightPlays.length === 0) {
-      html += `<div class="cs-empty-cat">Drop plays here</div>`;
+      html += `<div class="cs-empty-cat">${_csSidelineMode ? "No calls" : "Drop plays here"}</div>`;
     }
     if (columnMode === "hashes") {
       html += '<div class="cs-alignment-placeholder" aria-hidden="true"></div>'.repeat(hashRowCount - Math.max(rightPlays.length, 1));

@@ -1780,13 +1780,21 @@ body.shell-phone #callsheet .cs-empty-cat {
 }
 
 .cs-layout-modal {
+  display: flex;
+  flex-direction: column;
   width: min(920px, calc(100vw - 32px));
   max-width: 920px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .cs-layout-modal-header {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: space-between;
   align-items: flex-start;
   gap: var(--space-md);
+  padding-bottom: var(--space-md);
 }
 
 .cs-layout-modal-copy {
@@ -1797,7 +1805,10 @@ body.shell-phone #callsheet .cs-empty-cat {
 }
 
 .cs-layout-modal-body {
-  padding-top: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .cs-layout-grid {
@@ -2015,10 +2026,11 @@ body.shell-phone #callsheet .cs-empty-cat {
 
 .cs-layout-actions {
   display: flex;
+  flex-shrink: 0;
   gap: var(--space-sm);
   justify-content: flex-end;
   flex-wrap: wrap;
-  padding: 0 var(--space-lg) var(--space-lg);
+  padding-top: var(--space-md);
 }
 
 .cs-add-cat-form {
@@ -4019,6 +4031,10 @@ body.is-mobile-screen .cs-context-menu :is(.cs-ctx-note-input, .cs-ctx-note-save
   border-radius: var(--radius-sm, 6px);
   cursor: pointer;
   border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
   transition: background 0.15s;
   user-select: none;
 }
@@ -4213,6 +4229,7 @@ body.is-mobile-screen .cs-context-menu :is(.cs-ctx-note-input, .cs-ctx-note-save
   min-width: 40px;
 }
 .cr-dist-bar-fill {
+  display: block;
   width: var(--fill-width, 0%);
   height: 100%;
   border-radius: 7px;
@@ -4278,12 +4295,17 @@ body.is-mobile-screen .cs-context-menu :is(.cs-ctx-note-input, .cs-ctx-note-save
   gap: 8px;
   min-height: 44px;
   padding: 6px 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
   cursor: pointer;
   border-radius: var(--radius-sm, 6px);
   transition: background var(--transition-fast, 0.15s);
   font-size: 0.78rem;
 }
-.ta-player-row:hover {
+.ta-player-row:hover,
+.ta-player-row:focus-visible {
   background: var(--color-bg-hover-row, #f3f4f8);
 }
 .ta-player-dot {
@@ -5650,28 +5672,33 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
 
 /* ── Sideline View Mode (#170) ─────────────────────────────── */
 /* Hide most toolbar controls but keep the exit button visible */
-#callsheet.cs-sideline-mode .cs-toolbar-left,
-#callsheet.cs-sideline-mode .cs-toolbar-right > *:not(#csSidelineModeBtn) {
+#callsheet.cs-sideline-mode .cs-toolbar-left > :not(.cs-title),
+#callsheet.cs-sideline-mode .cs-toolbar-right > :not(#csSidelineModeBtn),
+#callsheet.cs-sideline-mode :is(#csSourceBar, #csNotOnSheetPanel, .cs-quick-actions-wrap, .cs-constraints-panel),
+#callsheet.cs-sideline-mode #callSheetGrid :is(
+  button:not(.cs-divider-label, .cs-index-divider-label, .cs-index-manual-row-label),
+  .cs-cat-drag-handle, .cs-reorder-grip, .cs-index-bucket-grip, .cs-index-play-grip,
+  .cs-col-footer, .cs-mobile-hash-actions
+) {
   display: none;
 }
 #callsheet.cs-sideline-mode .cs-toolbar {
-  grid-template-columns: 1fr;
-  justify-content: flex-end;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 #callsheet.cs-sideline-mode .cs-toolbar-right {
   display: flex;
   justify-content: flex-end;
   margin-left: 0;
 }
-#callsheet.cs-sideline-mode .cs-quick-actions-wrap {
-  display: none;
+#callsheet.cs-sideline-mode #callSheetGrid :is(.play-text, .cs-index-play-text, .cs-personnel-play) {
+  font-size: max(var(--font-size-md), var(--cs-cell-font-size, 0px));
 }
-#callsheet.cs-sideline-mode .cs-constraints-panel {
-  display: none;
+#callsheet.cs-sideline-mode #callSheetGrid :is(.cs-divider-label, .cs-index-divider-label, .cs-index-manual-row-label, .cs-index-card-title-input):disabled {
+  opacity: 1;
+  cursor: default;
 }
-#callsheet.cs-sideline-mode .cs-cell {
-  font-size: var(--font-size-md);
-  min-height: 28px;
+#callsheet.cs-sideline-mode #callSheetGrid :is(.callsheet-play, .cs-divider-row, .cs-blank-row, .cs-category-header) {
+  cursor: default;
 }
 #callsheet.cs-sideline-mode .cs-page {
   padding: var(--space-sm);
@@ -5886,7 +5913,14 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
 .cs-index-side-label { color: var(--color-text); font-weight: 900; text-transform: uppercase; letter-spacing: .05em; }
 .cs-index-fit-status { width: min(100%, 504px); margin: 0 auto; padding: 6px 8px; border: 1px solid var(--color-success, #168a52); border-radius: var(--radius-sm); background: linear-gradient(90deg, color-mix(in srgb, var(--color-success, #168a52) 16%, white) var(--cs-index-fill, 0%), color-mix(in srgb, var(--color-success, #168a52) 4%, white) var(--cs-index-fill, 0%)); color: var(--color-text-secondary); font-size: var(--font-size-xs); font-weight: 700; text-align: center; }
 .cs-index-fit-status strong, .cs-index-fit-status span { display: block; }
-.cs-index-fit-status.is-overfull { border-color: var(--color-warning, #d39b18); background: color-mix(in srgb, var(--color-warning, #d39b18) 12%, white); color: var(--color-text); }
+.cs-index-fit-status.is-overfull {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-color: var(--color-warning, #d39b18);
+  background: color-mix(in srgb, var(--color-warning, #d39b18) 12%, white);
+  color: var(--color-text);
+}
 .cs-index-card--overfull { border-color: var(--color-warning, #d39b18); }
 .cs-index-main-empty { display: grid; min-height: 340px; place-content: center; gap: var(--space-sm); text-align: center; }
 .cs-index-bucket { display: flex; flex-direction: column; min-height: 48px; border: 1px solid var(--color-border-strong, #8795ae); box-shadow: var(--shadow-xs); }
@@ -5983,24 +6017,6 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
     padding-right: max(var(--space-md), env(safe-area-inset-right));
     padding-bottom: max(var(--space-md), env(safe-area-inset-bottom));
     padding-left: max(var(--space-md), env(safe-area-inset-left));
-  }
-
-  body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
-    #csLayoutOverlay
-    .cs-layout-modal {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
-  }
-
-  body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])
-    #csLayoutOverlay
-    .cs-layout-modal-body {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: auto;
-    overscroll-behavior: contain;
   }
 
   body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="player"])

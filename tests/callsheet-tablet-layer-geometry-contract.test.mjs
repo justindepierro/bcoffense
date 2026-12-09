@@ -41,8 +41,13 @@ assert.match(
 );
 assert.match(
   css,
-  /#csLayoutOverlay[\s\S]*?\.cs-layout-modal-body \{[\s\S]*?flex: 1 1 auto;[\s\S]*?min-height: 0;[\s\S]*?overflow: auto;[\s\S]*?overscroll-behavior: contain;/,
-  "Call Sheet Layout has one deliberate tablet scroll owner",
+  /^\.cs-layout-modal \{[^}]*display: flex;[^}]*flex-direction: column;[^}]*overflow: hidden;/m,
+  "Call Sheet Layout keeps the dialog and its actions outside the category list's scroll",
+);
+assert.match(
+  css,
+  /^\.cs-layout-modal-body \{[^}]*flex: 1 1 auto;[^}]*min-height: 0;[^}]*overflow: auto;[^}]*overscroll-behavior: contain;/m,
+  "Call Sheet Layout uses the category list as its scroll owner on desktop and tablet",
 );
 assert.match(
   css,

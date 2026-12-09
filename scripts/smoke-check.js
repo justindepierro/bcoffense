@@ -315,7 +315,8 @@ function checkPageStyleContracts() {
     !/\.cs-toolbar-groups\s*\{[\s\S]*display:\s*grid[\s\S]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(168px,\s*1fr\)\)/.test(callsheetCss) ||
     !/\.cs-tool-group-row\s*\{[\s\S]*display:\s*grid[\s\S]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(96px,\s*1fr\)\)/.test(callsheetCss) ||
     !/\.cs-tool-btn\s*\{[\s\S]*min-width:\s*0[\s\S]*white-space:\s*normal[\s\S]*overflow-wrap:\s*anywhere/.test(callsheetCss) ||
-    !/#callsheet\.cs-sideline-mode \.cs-toolbar-left,[\s\S]*#callsheet\.cs-sideline-mode \.cs-toolbar-right > \*:not\(#csSidelineModeBtn\)/.test(callsheetCss)
+    !/#callsheet\.cs-sideline-mode \.cs-toolbar-left > :not\(\.cs-title\),\s*#callsheet\.cs-sideline-mode \.cs-toolbar-right > :not\(#csSidelineModeBtn\)/.test(callsheetCss) ||
+    !/<button\b[^>]*id="csSidelineModeBtn"[^>]*data-action="toggleCsSidelineMode"[^>]*\bhidden\b/.test(read("index.html"))
   ) {
     fail("Call Sheet quick actions or sideline toolbar rules are incomplete");
   }

@@ -1309,34 +1309,59 @@ function _csIndexLibrarySummary(item) {
     .reduce((count, bucket) => count + _csSafeList(bucket?.playKeys).length, 0);
   return `${buckets} situation${buckets === 1 ? "" : "s"} · ${scopedCalls} selected call${scopedCalls === 1 ? "" : "s"}`;
 }
-function closeCallSheetIndexCardLibrary() {
-  const overlay = document.getElementById("csIndexCardLibraryOverlay");
-  if (typeof closeLayer === "function") closeLayer("csIndexCardLibraryOverlay");
-  overlay?.remove();
+function _csIndexCardMoreTrigger() {
+  return document.querySelector("#csIndexToolbarContext:not([hidden]) .cs-index-main-more-trigger");
 }
-function openCallSheetIndexCardLibrary() {
+function closeCallSheetIndexCardLibrary({ returnFocus = true } = {}) {
+  const overlay = document.getElementById("csIndexCardLibraryOverlay");
+  if (!overlay) return;
+  const trigger = activeAppLayers.get(overlay.id)?.returnFocus;
+  closeLayer(overlay, { returnFocus });
+  overlay.remove();
+  // Saving or loading a card redraws the toolbar while the library is open.
+  if (returnFocus && trigger?.matches(".cs-index-main-more-trigger") && !trigger.isConnected) {
+    _csIndexCardMoreTrigger()?.focus({ preventScroll: true });
+  }
+}
+function openCallSheetIndexCardLibrary({ returnFocus, focusItemIndex } = {}) {
+  if (document.getElementById("csIndexCardLibraryOverlay")) return;
   const active = _csActiveCard();
   const library = _csIndexCardLibrary();
+  const linkedIds = new Set(_csCards().map((card) => String(card.libraryId || "")));
   const items = library.length
     ? library.map((item) => {
       const saved = item.savedAt ? new Date(item.savedAt).toLocaleString() : "Saved earlier";
-      return `<div class="cs-index-library-item"><div class="cs-index-library-item-copy"><strong>${escapeHtml(item.name || item.card?.name || "Untitled card")}</strong><span>${escapeHtml(_csIndexLibrarySummary(item))}</span><small>${escapeHtml(saved)}</small></div><div class="cs-index-library-item-actions"><button class="btn btn-sm btn-primary" data-action="loadCallSheetIndexCardFromLibrary" data-arg="${escapeAttr(item.id)}">Load & link</button><button class="btn btn-sm btn-danger" data-action="deleteCallSheetIndexCardLibraryItem" data-arg="${escapeAttr(item.id)}" aria-label="Delete ${escapeAttr(item.name || "Index Card")}">Delete</button></div></div>`;
+      const loadLabel = linkedIds.has(String(item.id)) ? "Open linked card" : "Load & link";
+      return `<div class="cs-index-library-item"><div class="cs-index-library-item-copy"><strong>${escapeHtml(item.name || item.card?.name || "Untitled card")}</strong><span>${escapeHtml(_csIndexLibrarySummary(item))}</span><small>${escapeHtml(saved)}</small></div><div class="cs-index-library-item-actions"><button class="btn btn-sm btn-primary" data-action="loadCallSheetIndexCardFromLibrary" data-arg="${escapeAttr(item.id)}">${loadLabel}</button><button class="btn btn-sm btn-danger" data-action="deleteCallSheetIndexCardLibraryItem" data-arg="${escapeAttr(item.id)}" aria-label="Delete ${escapeAttr(item.name || "Index Card")}">Delete</button></div></div>`;
     }).join("")
     : '<div class="empty-state cs-index-library-empty">No saved Index Cards yet. Save the current card here and it will be available on every Call Sheet.</div>';
   const overlay = document.createElement("div");
   overlay.id = "csIndexCardLibraryOverlay";
   overlay.className = "cs-sort-overlay";
   const linked = active && library.some((item) => String(item.id) === String(active.libraryId || ""));
-  overlay.innerHTML = `<div class="cs-sort-modal cs-index-library-modal" role="dialog" aria-modal="true" aria-labelledby="csIndexLibraryTitle"><div class="cs-sort-header"><div><h3 id="csIndexLibraryTitle">🗃️ Index Card Library</h3><p>Loading adds a linked editable card to this Call Sheet. From then on, normal card edits automatically update that same saved card.</p></div><button class="cs-sort-close" data-action="closeCallSheetIndexCardLibrary" aria-label="Close Index Card Library">×</button></div><div class="cs-sort-body"><section class="cs-index-library-save"><h4>${linked ? "Linked card" : "Save current card"}</h4><p>${active ? (linked ? `“${escapeHtml(active.name || "Untitled card")}” is linked to the library and auto-saves as you edit.` : `Save “${escapeHtml(active.name || "Untitled card")}” once to link it for automatic updates.`) : "Create an Index Card before saving it to the library."}</p><div class="cs-template-save-row"><label class="sr-only" for="csIndexLibraryName">Index Card name</label><input id="csIndexLibraryName" name="indexCardLibraryName" type="text" value="${escapeAttr(active?.name || "")}" placeholder="Index Card name" ${active ? "" : "disabled"}><button class="btn btn-primary" data-action="saveCallSheetIndexCardToLibrary" ${active ? "" : "disabled"}>${linked ? "💾 Save now" : "💾 Save & link"}</button></div></section><section class="cs-index-library-list"><div class="cs-template-section-head"><div><h4>Saved cards</h4><p>${library.length} reusable card${library.length === 1 ? "" : "s"}. They travel with the team workspace.</p></div></div>${items}</section></div><div class="cs-sort-actions"><button class="btn btn-sm" data-action="closeCallSheetIndexCardLibrary">Close</button></div></div>`;
+  overlay.innerHTML = `<div class="cs-sort-modal cs-index-library-modal" role="dialog" aria-modal="true" aria-labelledby="csIndexLibraryTitle"><div class="cs-sort-header"><div><h3 id="csIndexLibraryTitle">🗃️ Index Card Library</h3><p>Load saved cards onto this Call Sheet. Edits to a linked card automatically update its library copy.</p></div><button class="cs-sort-close" data-action="closeCallSheetIndexCardLibrary" aria-label="Close Index Card Library">×</button></div><div class="cs-sort-body"><section class="cs-index-library-save"><h4>${linked ? "Linked card" : "Save current card"}</h4><p>${active ? (linked ? `“${escapeHtml(active.name || "Untitled card")}” is linked to the library and auto-saves as you edit.` : `Save “${escapeHtml(active.name || "Untitled card")}” once to link it for automatic updates.`) : "Create an Index Card before saving it to the library."}</p><div class="cs-template-save-row"><label class="sr-only" for="csIndexLibraryName">Index Card name</label><input id="csIndexLibraryName" name="indexCardLibraryName" type="text" value="${escapeAttr(active?.name || "")}" placeholder="Index Card name" ${active ? "" : "disabled"}><button class="btn btn-primary" data-action="saveCallSheetIndexCardToLibrary" ${active ? "" : "disabled"}>${linked ? "💾 Save now" : "💾 Save & link"}</button></div></section><section class="cs-index-library-list"><div class="cs-template-section-head"><div><h4>Saved cards</h4><p>${library.length} reusable card${library.length === 1 ? "" : "s"}. They travel with the team workspace.</p></div></div>${items}</section></div><div class="cs-sort-actions"><button class="btn btn-sm" data-action="closeCallSheetIndexCardLibrary">Close</button></div></div>`;
   document.body.appendChild(overlay);
   overlay.addEventListener("click", (event) => { if (event.target === overlay) closeCallSheetIndexCardLibrary(); });
-  if (typeof openLayer === "function") openLayer(overlay, { id: "csIndexCardLibraryOverlay", scrollElement: overlay.querySelector(".cs-sort-modal") || overlay, blocking: true, onEscape: () => closeCallSheetIndexCardLibrary() });
-  requestAnimationFrame(() => document.getElementById("csIndexLibraryName")?.focus());
+  const deleteButtons = overlay.querySelectorAll('[data-action="deleteCallSheetIndexCardLibraryItem"]');
+  openLayer(overlay, {
+    scrollElement: overlay.querySelector(".cs-sort-body"),
+    initialFocus: deleteButtons[focusItemIndex] || overlay.querySelector("#csIndexLibraryName:enabled"),
+    returnFocus: returnFocus?.isConnected ? returnFocus : _csIndexCardMoreTrigger() || document.activeElement,
+    onEscape: () => closeCallSheetIndexCardLibrary(),
+  });
+}
+function _csUnlinkLibraryCard(libraryId, except = null) {
+  _csCards().forEach((card) => {
+    if (card !== except && String(card.libraryId || "") === String(libraryId)) {
+      delete card.libraryId;
+      delete card.libraryName;
+    }
+  });
 }
 async function saveCallSheetIndexCardToLibrary() {
   const active = _csActiveCard();
   const input = document.getElementById("csIndexLibraryName");
-  const name = String(input?.value || active?.name || "").trim();
+  const name = String(input?.value ?? active?.name ?? "").trim();
   if (!active || !name) { showToast("Give this Index Card a name before saving.", { type: "warning" }); return; }
   const library = _csIndexCardLibrary();
   const linked = library.find((item) => String(item.id) === String(active.libraryId || "")) || null;
@@ -1358,6 +1383,7 @@ async function saveCallSheetIndexCardToLibrary() {
     return;
   }
   const savedId = linked?.id || replace?.id || _csNewIndexLibraryId();
+  if (replace) _csUnlinkLibraryCard(savedId, active);
   active.name = name;
   active.libraryId = savedId;
   active.libraryName = name;
@@ -1372,28 +1398,33 @@ async function saveCallSheetIndexCardToLibrary() {
 function loadCallSheetIndexCardFromLibrary(id) {
   const item = _csIndexCardLibrary().find((entry) => String(entry.id) === String(id));
   if (!item) { showToast("That saved Index Card is no longer available.", { type: "warning" }); return; }
-  const card = _csCloneIndexCard(item.card, item.name || item.card?.name, item.id);
-  const buckets = [...card.front, ...card.back];
-  if (buckets.some(_csIndexSourceConflict)) {
-    showToast("This saved card has a custom situation that conflicts with another Call Sheet category.", { type: "warning" });
-    return;
+  const existing = _csCards().find((card) => String(card.libraryId || "") === String(item.id));
+  const card = existing || _csCloneIndexCard(item.card, item.name || item.card?.name, item.id);
+  if (!existing) {
+    const buckets = [...card.front, ...card.back];
+    if (buckets.some(_csIndexSourceConflict)) {
+      showToast("This saved card has a custom situation that conflicts with another Call Sheet category.", { type: "warning" });
+      return;
+    }
+    const createdSources = buckets.reduce((created, bucket) =>
+      bucket.indexCardSource ? _csIndexEnsureBucketSource(bucket, bucket.indexCardSource.page) || created : created, false);
+    if (createdSources) _csSaveIndexBucketSources();
+    callSheetSettings.indexCards = [..._csCards(), card];
   }
-  const createdSources = buckets.reduce((created, bucket) =>
-    bucket.indexCardSource ? _csIndexEnsureBucketSource(bucket, bucket.indexCardSource.page) || created : created, false);
-  if (createdSources) _csSaveIndexBucketSources();
-  callSheetSettings.indexCards = [..._csCards(), card];
   _csIndexCardId = card.id;
   _csIndexSide = "front";
-  _csPersistCards({ syncLibrary: false });
-  closeCallSheetIndexCardLibrary();
-  if (!hasUnsavedCallSheetWrites()) showToast(`🗂️ Loaded and linked “${card.name}”. Future edits auto-save to this library card.`);
+  switchCallSheetPage("index");
+  closeCallSheetIndexCardLibrary({ returnFocus: false });
+  document.querySelector(`#csIndexToolbarContext [data-action="selectCallSheetIndexCard"][data-arg="${CSS.escape(card.id)}"]`)?.focus({ preventScroll: true });
+  if (!existing && !hasUnsavedCallSheetWrites()) showToast(`🗂️ Loaded and linked “${card.name}”. Future edits auto-save to this library card.`);
 }
 async function deleteCallSheetIndexCardLibraryItem(id) {
   const library = _csIndexCardLibrary();
   const item = library.find((entry) => String(entry.id) === String(id));
   if (!item) return;
   const originalGeneration = _csAuthGeneration;
-  const confirmed = await showConfirm(`Delete “${item.name || "this saved card"}” from the Index Card Library? Existing Call Sheets and cards will not change.`, { title: "Delete saved card", icon: "🗑️", confirmText: "Delete" });
+  const deleteButton = document.querySelector(`#csIndexCardLibraryOverlay [data-action="deleteCallSheetIndexCardLibraryItem"][data-arg="${CSS.escape(String(item.id))}"]`);
+  const confirmed = await showConfirm(`Delete “${item.name || "this saved card"}” from the Index Card Library? The working card remains on the Call Sheet.`, { title: "Delete saved card", icon: "🗑️", confirmText: "Delete", danger: true, returnFocus: deleteButton });
   if (!confirmed) return;
   const currentLibrary = _csIndexCardLibrary();
   const current = currentLibrary.find((entry) => entry.id === item.id);
@@ -1401,24 +1432,33 @@ async function deleteCallSheetIndexCardLibraryItem(id) {
     showToast("The saved Index Card changed. Reopen the library and try again.", { type: "warning" });
     return;
   }
-  _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, currentLibrary.filter((entry) => entry.id !== item.id));
-  _csCards().forEach((card) => {
-    if (String(card?.libraryId || "") === String(item.id)) {
-      delete card.libraryId;
-      delete card.libraryName;
-    }
-  });
-  saveCallSheetSettings();
-  closeCallSheetIndexCardLibrary();
-  openCallSheetIndexCardLibrary();
+  const remaining = currentLibrary.filter((entry) => entry.id !== item.id);
+  const focusItemIndex = Math.min(currentLibrary.indexOf(current), remaining.length - 1);
+  const returnFocus = activeAppLayers.get("csIndexCardLibraryOverlay")?.returnFocus;
+  const removed = _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_INDEX_CARD_LIBRARY, remaining);
+  _csUnlinkLibraryCard(item.id);
+  _csPersistCards({ syncLibrary: false });
+  closeCallSheetIndexCardLibrary({ returnFocus: false });
+  openCallSheetIndexCardLibrary({ returnFocus, focusItemIndex });
+  if (removed && !hasUnsavedCallSheetWrites()) showToast(`🗑️ Removed “${item.name || "Index Card"}” from the library.`);
 }
 
 function renderCallSheetIndexToolbarContext() {
   const cards = _csCards(); const card = _csActiveCard();
   if (!card) return "";
   const saveLabel = card.libraryId ? "💾 Save linked card now" : "💾 Save & link to card library";
-  const moreMenu = `<div class="tool-menu cs-index-main-more-menu" data-action="removeParentOpen"><button data-action="saveCallSheetIndexCardToLibrary">${saveLabel}</button><button data-action="openCallSheetIndexCardLibrary">🗃️ Open card library</button><button data-action="renameCallSheetIndexCard">✏️ Rename card</button><button data-action="recoverCallSheetIndexCard">☁️ Cloud recovery paused</button><button data-action="toggleCallSheetIndexCardHeader">${card.hideHeader ? "Show title band" : "Hide title band"}</button><button data-action="removeEmptyCallSheetIndexBuckets">Remove empty</button><button class="tool-menu-danger" data-action="deleteCallSheetIndexCard">🗑️ Delete card</button></div>`;
-  return `<div class="cs-index-main-tabs" aria-label="Index cards">${cards.map((item, index) => `<button class="btn btn-sm ${item.id === card.id ? "btn-primary" : "btn-outline"}" data-action="selectCallSheetIndexCard" data-arg="${escapeAttr(item.id)}" title="${escapeAttr(item.name || `Card ${index + 1}`)}">${escapeHtml(item.name || `Card ${index + 1}`)}</button>`).join("")}</div><div class="cs-index-main-sides" aria-label="Card side"><span class="cs-index-side-label">Side</span><button class="btn btn-sm ${_csIndexSide === "front" ? "btn-primary" : "btn-outline"}" data-action="setCallSheetIndexCardSide" data-arg="front">Front</button><button class="btn btn-sm ${_csIndexSide === "back" ? "btn-primary" : "btn-outline"}" data-action="setCallSheetIndexCardSide" data-arg="back">Back</button><div class="tool-menu-wrap cs-index-main-more"><button class="cs-index-main-more-trigger" type="button" data-action="toggleParentOpen" title="More card actions" aria-label="More card actions" aria-expanded="false">⋯</button>${moreMenu}</div></div>`;
+  const moreMenu = `<div class="tool-menu cs-index-main-more-menu"><button data-action="saveCallSheetIndexCardToLibrary">${saveLabel}</button><button data-action="openCallSheetIndexCardLibrary">🗃️ Open card library</button><button data-action="renameCallSheetIndexCard">✏️ Rename card</button><button data-action="recoverCallSheetIndexCard">☁️ Cloud recovery paused</button><button data-action="toggleCallSheetIndexCardHeader">${card.hideHeader ? "Show title band" : "Hide title band"}</button><button data-action="removeEmptyCallSheetIndexBuckets">Remove empty</button><button class="tool-menu-danger" data-action="deleteCallSheetIndexCard">🗑️ Delete card</button></div>`;
+  const cardButtons = cards.map((item, index) => {
+    const name = item.name || `Card ${index + 1}`;
+    const selected = item.id === card.id;
+    return `<button class="btn btn-sm ${selected ? "btn-primary" : "btn-outline"}" data-action="selectCallSheetIndexCard" data-arg="${escapeAttr(item.id)}" title="${escapeAttr(name)}" aria-pressed="${selected}">${escapeHtml(name)}</button>`;
+  }).join("");
+  const sideButtons = ["Front", "Back"].map((name) => {
+    const side = name.toLowerCase();
+    const selected = _csIndexSide === side;
+    return `<button class="btn btn-sm ${selected ? "btn-primary" : "btn-outline"}" data-action="setCallSheetIndexCardSide" data-arg="${side}" aria-pressed="${selected}">${name}</button>`;
+  }).join("");
+  return `<div class="cs-index-main-tabs" role="group" aria-label="Index cards">${cardButtons}</div><div class="cs-index-main-sides" role="group" aria-label="Card side"><span class="cs-index-side-label">Side</span>${sideButtons}<div class="tool-menu-wrap cs-index-main-more"><button class="cs-index-main-more-trigger" type="button" data-action="toggleParentOpen" title="More card actions" aria-label="More card actions" aria-expanded="false">⋯</button>${moreMenu}</div></div>`;
 }
 
 function renderCallSheetIndexCardPage() {
@@ -1449,8 +1489,23 @@ document.addEventListener("click", (event) => {
   wrap.classList.toggle("open", willOpen);
   trigger.setAttribute("aria-expanded", willOpen ? "true" : "false");
 }, true);
-function selectCallSheetIndexCard(id) { _csIndexCardId = String(id || ""); renderCallSheet(); }
-function setCallSheetIndexCardSide(side) { _csIndexSide = side === "back" ? "back" : "front"; renderCallSheet(); }
+function _csRenderIndexSelection(action) {
+  const restoreFocus = document.activeElement?.dataset.action === action;
+  renderCallSheet();
+  if (restoreFocus) {
+    document.querySelector(`#csIndexToolbarContext button[data-action="${action}"][aria-pressed="true"]`)?.focus({ preventScroll: true });
+  }
+}
+
+function selectCallSheetIndexCard(id) {
+  _csIndexCardId = String(id || "");
+  _csRenderIndexSelection("selectCallSheetIndexCard");
+}
+
+function setCallSheetIndexCardSide(side) {
+  _csIndexSide = side === "back" ? "back" : "front";
+  _csRenderIndexSelection("setCallSheetIndexCardSide");
+}
 function setCallSheetIndexCardTitle(name) { const card = _csActiveCard(); if (!card) return; card.name = String(name || "").trim() || "Game Day Call Card"; _csPersistCards(); }
 function toggleCallSheetIndexCardHeader() { const card = _csActiveCard(); if (!card) return; card.hideHeader = !card.hideHeader; _csPersistCards(); }
 function addCallSheetIndexCardBucket() { return _csAddBucket(); }

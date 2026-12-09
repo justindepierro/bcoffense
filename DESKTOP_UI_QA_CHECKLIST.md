@@ -95,14 +95,14 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 
 ## 52–59 · Call Sheet
 
-- [ ] **52. Views and scopes.** Switch Full Sheet Front, Back, Personnel, and Index Card faces. Change orientation with pending edits and verify draft continuity.
+- [x] **52. Views and scopes.** Switch Full Sheet Front, Back, Personnel, and Index Card faces. Change orientation with pending edits and verify draft continuity.
 - [x] **53. Play picker.** Search, combine and clear filters, choose a variant, and add to a category. Verify duplicates and stale targets get clear feedback.
 - [x] **54. Categories.** Add, rename, color, collapse, reorder, and delete. Verify targets, notes, dividers, spacers, and paired hashes.
-- [ ] **55. Layout and row actions.** Test Smart Layout, manual reorder, reset, category sort, row menus, and history where offered. Compare each face’s order and membership.
+- [x] **55. Layout and row actions.** Test Smart Layout, manual reorder, reset, category sort, row menus, and history where offered. Compare each face’s order and membership.
 - [x] **56. Display and formatting.** Exercise display presets, full-call styling, widths or wrapping, and row overrides. Verify changing personnel and display preserves pending notes.
 - [x] **57. Save safety.** Load a template or saved sheet, update the current sheet, create a copy, and switch drafts. Verify destination, source contents, and recovery on failure.
-- [ ] **58. Index Card editor.** Edit both 4×6 faces, inspect fit, compare source and local notes, and save, reopen, or remove a card from the library.
-- [ ] **59. Sideline tools.** Exercise Game Plan drawer, Load Wristband, Scouting Intel, Stats, Not on Sheet, Constraints, and Sideline View against a known plan.
+- [x] **58. Index Card editor.** Edit both 4×6 faces, inspect fit, compare source and local notes, and save, reopen, or remove a card from the library.
+- [x] **59. Sideline tools.** Exercise Game Plan drawer, Load Wristband, Scouting Intel, Stats, Not on Sheet, Constraints, and Sideline View against a known plan.
 
 ## 60–67 · Game Plan and Dashboard
 
@@ -211,6 +211,11 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2131` | 56 · Call Sheet display and formatting sign-off | Chromium and desktop WebKit at 1280×800 verified preset deletion after a list reorder and failed write, focus on the surviving row, and focus return to Preset. Full calls wrapped within paired hashes and gained width in sequence mode. The full-call override, alternate personnel, red shift and motion treatments, line call, and saved note remained visible as appropriate after applying global One Word and reloading. The formatter kept the pending note during edits and prompted before leaving it. See the [display spec](tests/specs/51-desktop-callsheet-display.spec.js) and `.gate-artifacts/desktop-audit/batch-nine-display/`. |
 | `v2131` | 97 · Game Plan one-page retest | The 16-call Letter portrait job fit on one page with its long call intact. The 54-call job offered readable pages before printing and preserved all calls, the selected five columns, and category order across three Chromium PDF pages. Back to settings retained the print options and did not open native print. Desktop WebKit print media confirmed both layouts and call counts. See the [Game Plan print spec](tests/specs/19-gameplan-index-print-modal.spec.js) and `.gate-artifacts/desktop-audit/batch-nine-gameplan-print/`. |
 | `v2131` | 06, 100 · Ninth fix batch retest | Quick smoke, global audit and contracts passed. Targeted browser runs covered Call Sheet formatting and category actions, password recovery, and Game Plan printing. Category actions also passed in both iPad orientations. |
+| `v2132` | 52 · Call Sheet views and scopes sign-off | Chromium and desktop WebKit at 1440×900 verified exact Front and Back calls, deduplicated Personnel calls, both Index Card faces, and return to the prior Full Sheet page and orientation. A dirty note stayed in the formatter during attempted switches. An injected write failure retained the note across orientation and page changes, and Retry preserved it through reload. See the [views spec](tests/specs/53-desktop-callsheet-views.spec.js) and `.gate-artifacts/desktop-audit/batch-ten-callsheet-views/`. |
+| `v2132` | 55 · Call Sheet layout and row actions sign-off | Chromium and desktop WebKit at 1440×900 verified Smart Layout on both faces, drag, nudge and keyboard reorder, reset and cancel, all three sort scopes, and paired or independent hash sorting. Copy destinations matched the category’s current face. Swap, move, remove, undo and redo preserved expected order and membership through reload. The Reorder footer remained visible while the long category list scrolled. See the [layout spec](tests/specs/54-desktop-callsheet-layout.spec.js) and `.gate-artifacts/desktop-audit/batch-ten-callsheet-layout/`. |
+| `v2132` | 58 · Call Sheet Index Card editor sign-off | Chromium and desktop WebKit at 1440×900 verified both editor and preview faces, live source notes, card-only write-ins, and fit reporting from sparse to over capacity. The warning stayed visible while scrolling to the add control. Save and load preserved the intended card and working copies. Delete defaulted to Cancel and removed only the library entry after confirmation. See the [Index Card spec](tests/specs/55-desktop-callsheet-index.spec.js) and `.gate-artifacts/desktop-audit/batch-ten-callsheet-index/`. |
+| `v2132` | 59 · Call Sheet sideline tools sign-off | Chromium and desktop WebKit at 1440×900 verified drawer scope, search, filters, usage sort, routing cancel and confirm, and drag to the right hash. Verified saved Wristband linking and numbers after reload, Scouting Intel with and without an opponent, Stats, all four Not On Sheet sources, and Constraints details by keyboard. Sideline View kept calls and dividers visible and Edit View restored the row tools. See the [sideline spec](tests/specs/56-desktop-callsheet-sideline.spec.js) and `.gate-artifacts/desktop-audit/batch-ten-callsheet-sideline/`. |
+| `v2132` | 06, 100 · Tenth fix batch retest | Quick smoke, global audit, and contracts passed. The 13 desktop cases passed in each engine. Focused iPad checks covered orientation, the card library, reorder, sorting, wristband import, and Constraints. See `.gate-artifacts/desktop-audit/batch-ten-chromium/`, `batch-ten-webkit-verified/`, and `batch-ten-ipad-verified/`. |
 
 ### First fix batch
 
@@ -295,6 +300,15 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 54 | Category Options responds to Escape after pointer activation. Reorder keeps keyboard focus on the edited control. Deleting or recreating a category clears its prior column mode. |
 | 56 | Manage Presets deletes by the saved preset key and labels each removal button. A failed write leaves the preset and retry available. After removal, focus advances within the list or returns to Preset. |
 | 97 | The one-page Game Plan layout wraps calls and measures the selected paper before printing. When the board needs more room, the coach can keep the selected settings and print the full board across pages or go back to adjust them. |
+
+### Tenth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 52 | Orientation, card, and face controls announce their selected state. Keyboard focus follows the selected card or face and returns to Full Sheet when leaving the card editor. |
+| 55 | Sort retains focus during changes and rejects a stale sheet. Cancelling Custom Order preserves its saved values. Row Copy follows the current category face, and Reorder keeps its footer in view. |
+| 58 | The fit warning stays visible during long card edits. Card Library reuses the existing linked card, opens saved cards in the editor, and protects the working card when deleting a library entry. |
+| 59 | Sideline View has a focused Edit View exit and disables row editing. Stats, Constraints, and Stale ignore spacers and dividers. The source bar counts placed calls, and Constraints details use keyboard controls. |
 
 ### Open desktop findings
 

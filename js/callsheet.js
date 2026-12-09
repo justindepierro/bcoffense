@@ -680,9 +680,10 @@ function hasUnsavedCallSheetNoteDraft() {
  * Show context menu for play (border color, copy to category, move)
  */
 function showPlayContextMenu(event, categoryId, hash, index, replacingMenu = null) {
+  if (_csSidelineMode) return;
   const play = callSheet[categoryId]?.[hash]?.[index];
   if (!play || play._blank || play._divider) return;
-  const page = CALLSHEET_BACK.some((category) => category.id === categoryId) ? "back" : "front";
+  const page = normalizeCallSheetCategoryOrder(csCategoryOrder).back.includes(categoryId) ? "back" : "front";
   const categories = getCallSheetCategoriesForPage(page);
   const otherHash = hash === "left" ? "right" : "left";
   const menuGeneration = _csAuthGeneration;
@@ -1900,6 +1901,7 @@ function updateStatsPanel() {
     const data = callSheet[cat.id];
     if (!data) return;
     [...(data.left || []), ...(data.right || [])].forEach((play) => {
+      if (!play || play._blank || play._divider) return;
       allPlays.push(play);
       seenKeys.add(csPlayKey(play));
     });
@@ -2025,7 +2027,8 @@ function updateNotOnSheetPanel(tab) {
   try {
     const board = _gpEnsureBoard();
     const seen = new Set();
-    Object.values(board.assignments || {}).forEach((boxPlays) => {
+    Object.entries(board.assignments || {}).forEach(([boxId, boxPlays]) => {
+      if (boxId === GP_HOLDING_ID) return;
       (boxPlays || []).forEach((p) => {
         const k = csPlayKey(p);
         if (!seen.has(k)) {
@@ -2061,6 +2064,7 @@ function updateNotOnSheetPanel(tab) {
     const allPlayKeys = new Set(plays.map((p) => csPlayKey(p)));
     Object.entries(callSheet).forEach(([catId, cat]) => {
       [...(cat.left || []), ...(cat.right || [])].forEach((p) => {
+        if (!p || p._blank || p._divider) return;
         if (!allPlayKeys.has(csPlayKey(p))) stale.push({ play: p, catId });
       });
     });
@@ -2078,13 +2082,13 @@ function updateNotOnSheetPanel(tab) {
   tabs.forEach((t) => {
     const isCurrent = t.id === activeTab;
     const badge = t.count > 0 ? ` <span class="cs-nos-badge">${t.count}</span>` : "";
-    html += `<button class="cs-nos-tab${isCurrent ? " active" : ""}" data-action="switchCsReconcileTab" data-arg="${t.id}">${t.label}${badge}</button>`;
+    html += `<button type="button" class="cs-nos-tab${isCurrent ? " active" : ""}" data-action="switchCsReconcileTab" data-arg="${t.id}" aria-pressed="${isCurrent}">${t.label}${badge}</button>`;
   });
-  html += `</div><button class="btn btn-xs cs-nos-close" data-action="toggleNotOnSheet" title="Close">✕</button></div>`;
+  html += `</div><button type="button" class="btn btn-xs cs-nos-close" data-action="toggleNotOnSheet" aria-label="Close">✕</button></div>`;
 
   // --- Tab content ---
   if (activeTab === "playbook") {
-    html += _renderCsNosPlays(pbMissing, "All playbook plays are on the call sheet!", "📚 Missing from Playbook");
+    html += _renderCsNosPlays(pbMissing, "All playbook plays are on the call sheet!", "📚 Playbook Plays Not on Call Sheet");
   } else if (activeTab === "gp") {
     html += _renderCsNosPlays(gpMissing, "All Game Plan plays are on the call sheet!", "📋 GP Plays Not on Call Sheet");
   } else if (activeTab === "wristband") {
@@ -2110,6 +2114,7 @@ function updateNotOnSheetPanel(tab) {
 
 function switchCsReconcileTab(tab) {
   updateNotOnSheetPanel(tab);
+  document.querySelector('#csNotOnSheetPanel button[aria-pressed="true"]')?.focus({ preventScroll: true });
 }
 
 function _renderCsNosPlays(missing, emptyMsg, heading) {
@@ -2159,6 +2164,7 @@ function updateCSSourceBar() {
   if (!bar) return;
 
   const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
+  const onSheet = getCallSheetUsedPlayKeys();
   bar.classList.remove("hidden");
 
   // GP: count unique plays across all GP boxes for this opponent
@@ -2167,13 +2173,14 @@ function updateCSSourceBar() {
     const board = _gpEnsureBoard();
     gpBoardName = String(board?.sheetTitle || "").trim();
     const seen = new Set();
-    Object.values(board.assignments || {}).forEach((boxPlays) => {
+    Object.entries(board.assignments || {}).forEach(([boxId, boxPlays]) => {
+      if (boxId === GP_HOLDING_ID) return;
       (boxPlays || []).forEach((p) => {
         const k = csPlayKey(p);
         if (!seen.has(k)) {
           seen.add(k);
           gpTotal++;
-          if (isPlayOnCallSheet(p)) gpOnCS++;
+          if (onSheet.has(k)) gpOnCS++;
         }
       });
     });
@@ -2185,7 +2192,7 @@ function updateCSSourceBar() {
     if (typeof script !== "undefined") {
       const rows = script.filter((s) => !s.isSeparator);
       scriptTotal = rows.length;
-      scriptOnCS = rows.filter((p) => isPlayOnCallSheet(p)).length;
+      scriptOnCS = rows.filter((p) => onSheet.has(csPlayKey(p))).length;
     }
   } catch (_) { /* benign: script module may not be loaded */ }
 

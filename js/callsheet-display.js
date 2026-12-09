@@ -505,15 +505,29 @@ function restoreCallSheetDisplayOptions(
 let _csSidelineMode = false;
 
 function toggleCsSidelineMode() {
+  if (!_csSidelineMode && hasUnsavedCallSheetNoteDraft()) {
+    showToast("Save or discard the cell note before continuing.", { type: "warning" });
+    return;
+  }
   _csSidelineMode = !_csSidelineMode;
   const panel = document.getElementById("callsheet");
-  const btn = document.getElementById("csSidelineModeBtn");
-  if (panel) panel.classList.toggle("cs-sideline-mode", _csSidelineMode);
-  if (btn) {
-    btn.classList.toggle("btn-primary", _csSidelineMode);
-    btn.title = _csSidelineMode
-      ? "Exit sideline view"
-      : "Toggle sideline read-only view (larger text, no editing controls)";
-    btn.textContent = _csSidelineMode ? "✏️ Edit View" : "📋 Sideline View";
-  }
+  const exit = document.getElementById("csSidelineModeBtn");
+  panel?.classList.toggle("cs-sideline-mode", _csSidelineMode);
+  if (exit) exit.hidden = !_csSidelineMode;
+  const drawerToggle = document.getElementById("gpDrawerToggleBtn");
+  if (drawerToggle) drawerToggle.hidden = _csSidelineMode;
+  if (_csSidelineMode) closeGameplanDrawer({ returnFocus: false });
+  renderCallSheet();
+  const focusTarget = _csSidelineMode ? exit : panel?.querySelector(".cs-toolbar .page-actions-open-btn");
+  focusTarget?.focus({ preventScroll: true });
+}
+
+function applyCallSheetSidelineGrid(grid) {
+  if (!_csSidelineMode) return;
+  grid.querySelectorAll("button, input, select, textarea").forEach((control) => { control.disabled = true; });
+  grid.querySelectorAll('[draggable="true"]').forEach((element) => { element.draggable = false; });
+  grid.querySelectorAll("[data-dblaction], [data-drop]").forEach((element) => {
+    element.removeAttribute("data-dblaction");
+    element.removeAttribute("data-drop");
+  });
 }

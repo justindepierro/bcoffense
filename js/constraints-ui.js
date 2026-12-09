@@ -2,7 +2,8 @@
 // Extracted from constraints.js
 
 function computeTouchAnalysis(playsArr) {
-  if (!playsArr || playsArr.length === 0) {
+  const calls = (playsArr || []).filter((play) => play && !play._blank && !play._divider);
+  if (!calls.length) {
     return {
       players: {},
       weighted: {},
@@ -26,7 +27,7 @@ function computeTouchAnalysis(playsArr) {
   const hitZones = {}; // player → { zone: count }
   const playTypes = {}; // player → { typeName: Set<playIdx> } — to dedupe
 
-  playsArr.forEach((play, idx) => {
+  calls.forEach((play, idx) => {
     const cat = categorizePlay(play);
 
     // ── Weighted + flat touches from categorizePlay ──
@@ -152,7 +153,7 @@ function computeTouchAnalysis(playsArr) {
     byType,
     bySlot,
     hitZones,
-    totalPlays: playsArr.length,
+    totalPlays: calls.length,
     totalWeightedPts,
   };
 }
@@ -243,17 +244,17 @@ function renderTouchAnalysis(analysis, opts) {
       }
 
       return `
-      <div class="ta-player-row" data-action="toggleTaDetail" data-arg="${id}">
+      <button type="button" class="ta-player-row" data-action="toggleTaDetail" data-arg="${id}" aria-controls="${id}" aria-expanded="false">
         <span class="ta-player-dot" style="--ta-color:${color}"></span>
         <span class="ta-player-name">${escapeHtml(p.name)}</span>
-        <div class="cr-dist-bar-track ta-bar">
-          <div class="cr-dist-bar-fill" style="--fill-width:${p.pct.toFixed(1)}%;--fill-color:${color}"></div>
-        </div>
+        <span class="cr-dist-bar-track ta-bar">
+          <span class="cr-dist-bar-fill" style="--fill-width:${p.pct.toFixed(1)}%;--fill-color:${color}"></span>
+        </span>
         <span class="ta-player-pct">${p.pct.toFixed(0)}%</span>
         <span class="ta-player-pts">${Number.isInteger(p.weightedPts) ? p.weightedPts : p.weightedPts.toFixed(1)} pts</span>
         <span class="ta-player-flat">${p.flatCount} plays</span>
-        <span class="ta-expand-arrow">›</span>
-      </div>
+        <span class="ta-expand-arrow" aria-hidden="true">›</span>
+      </button>
       <div class="ta-detail hidden" id="${id}">
         <div class="ta-detail-row"><span class="ta-detail-label">🔵 Priority Slots</span>${slotBar}${slotLabels}</div>
         <div class="ta-detail-row"><span class="ta-detail-label">🏃 Play Types</span><div class="ta-detail-chips">${typeChips || '<span class="ta-none">—</span>'}</div></div>
@@ -278,6 +279,7 @@ function toggleTaDetail(id) {
   el.classList.toggle("hidden", isOpen);
   const row = el.previousElementSibling;
   if (row) {
+    row.setAttribute("aria-expanded", String(!isOpen));
     const arrow = row.querySelector(".ta-expand-arrow");
     if (arrow) arrow.textContent = isOpen ? "›" : "⌄";
   }
@@ -378,13 +380,13 @@ function renderConstraintPanel(report) {
       const safeKey = escapeHtml(key);
 
       return `
-      <div class="cr-bucket-row cr-status-${r.status}" data-bucket="${safeKey}" data-action="toggleConstraintDetail" data-arg="${safeKey}">
+      <button type="button" class="cr-bucket-row cr-status-${r.status}" data-bucket="${safeKey}" data-action="toggleConstraintDetail" data-arg="${safeKey}" aria-controls="cr-detail-${safeKey}" aria-expanded="false">
         <span class="cr-bucket-icon">${icon}</span>
         <span class="cr-bucket-name">${escapeHtml(name)}</span>
         <span class="cr-bucket-count">${r.total} plays</span>
         <span class="cr-bucket-score">${r.status !== "empty" ? r.score + "%" : ""}</span>
-        <span class="cr-bucket-arrow">›</span>
-      </div>
+        <span class="cr-bucket-arrow" aria-hidden="true">›</span>
+      </button>
       <div class="cr-bucket-detail hidden" id="cr-detail-${safeKey}">
         ${renderBucketDetail(key, r)}
       </div>
@@ -472,8 +474,9 @@ function toggleConstraintDetail(key) {
   const isOpen = !el.classList.contains("hidden");
   el.classList.toggle("hidden", isOpen);
   // Update arrow
-  const row = document.querySelector(`.cr-bucket-row[data-bucket="${key}"]`);
+  const row = el.previousElementSibling;
   if (row) {
+    row.setAttribute("aria-expanded", String(!isOpen));
     const arrow = row.querySelector(".cr-bucket-arrow");
     if (arrow) arrow.textContent = isOpen ? "›" : "⌄";
   }

@@ -23,6 +23,7 @@ const CS_SORT_FIELDS = [
 let csSortCriteria = [{ field: "personnel", direction: "asc" }];
 let csSortCustomOrders = {};
 let csSortDraggedIdx = null;
+let csSortBaseline = null;
 
 /**
  * Get unique values for a sort field from the call sheet plays
@@ -71,6 +72,11 @@ function csSortCompare(valA, valB, field, direction) {
  */
 function openCsSortModal(categoryId) {
   closeCsSortModal({ returnFocus: false });
+  csSortBaseline = {
+    sheet: callSheet,
+    page: callSheetSettings.currentPage,
+    generation: _csAuthGeneration,
+  };
   const cat = CALLSHEET_CATEGORIES.find((c) => c.id === categoryId);
   const displayName = cat ? getCategoryDisplayName(cat) : categoryId;
 
@@ -149,6 +155,7 @@ function openCsSortModal(categoryId) {
       id: "csSortOverlay",
       scrollElement: overlay?.querySelector(".cs-sort-modal") || overlay,
       blocking: true,
+      returnFocus: getCsSortTrigger(categoryId),
       onEscape: () => closeCsSortModal(),
     });
   } else if (overlay && typeof trapFocus === "function") {
@@ -162,9 +169,14 @@ function openCsSortModal(categoryId) {
  * Close the sort modal
  */
 function closeCsSortModal(options = {}) {
+  csSortBaseline = null;
   if (typeof closeLayer === "function") closeLayer("csSortOverlay", options);
   const overlay = document.getElementById("csSortOverlay");
   if (overlay) overlay.remove();
+}
+
+function getCsSortTrigger(categoryId) {
+  return document.querySelector(`#callSheetGrid [data-action="openCsSortModal"][data-arg="${CSS.escape(categoryId)}"]`);
 }
 
 /**
@@ -173,6 +185,8 @@ function closeCsSortModal(options = {}) {
 function renderCsSortCriteria() {
   const container = document.getElementById("csSortCriteriaList");
   if (!container) return;
+  const focused = document.activeElement;
+  const focusedRow = container.contains(focused) && focused.closest(".cs-sort-criteria-item");
 
   container.innerHTML = csSortCriteria
     .map((criteria, idx) => {
@@ -199,13 +213,19 @@ function renderCsSortCriteria() {
           <span class="drag-handle">☰</span>
           <label class="sr-only" for="csSortField-${idx}">Sort field ${idx + 1}</label>
           <select id="csSortField-${idx}" name="sortField-${idx}" data-onchange="updateCsSortField" data-key="${idx}" data-pass="value">${fieldOptions}</select>
-          <button class="sort-dir-btn" data-action="toggleCsSortDirection" data-idx="${idx}" title="${dirTitle}">${dirIcon}</button>
-          <button class="custom-order-btn custom-order-btn-compact" data-action="openCsCustomOrderModal" data-arg="${criteria.field}" title="${customTitle}">${customIcon}</button>
-          <button class="remove-sort-btn" data-action="removeCsSortCriteria" data-idx="${idx}">✕</button>
+          <button type="button" class="sort-dir-btn" data-action="toggleCsSortDirection" data-idx="${idx}" title="${dirTitle}" aria-label="Sort field ${idx + 1} direction: ${dirTitle}">${dirIcon}</button>
+          <button type="button" class="custom-order-btn custom-order-btn-compact" data-action="openCsCustomOrderModal" data-arg="${criteria.field}" title="${customTitle}" aria-label="Custom value order for sort field ${idx + 1}">${customIcon}</button>
+          <button type="button" class="remove-sort-btn" data-action="removeCsSortCriteria" data-idx="${idx}" aria-label="Remove sort field ${idx + 1}">✕</button>
         </div>
       `;
     })
     .join("");
+
+  if (focusedRow) {
+    const index = Math.min(Number(focusedRow.dataset.idx), csSortCriteria.length - 1);
+    const selector = focused.matches("select") ? "select" : `button[data-action="${focused.dataset.action}"]`;
+    container.querySelector(`.cs-sort-criteria-item[data-idx="${index}"] ${selector}`)?.focus({ preventScroll: true });
+  }
 }
 
 /**
@@ -283,7 +303,8 @@ function openCsCustomOrderModal(field) {
     return;
   }
 
-  let orderedValues = csSortCustomOrders[field] || [];
+  const originalOrder = csSortCustomOrders[field];
+  let orderedValues = [...(originalOrder || [])];
   uniqueValues.forEach((val) => {
     if (!orderedValues.includes(val)) orderedValues.push(val);
   });
@@ -296,12 +317,13 @@ function openCsCustomOrderModal(field) {
       showToast(
         `Custom order saved for ${CS_SORT_FIELDS.find((f) => f.value === field)?.label || field}`,
       );
-      renderCsSortCriteria();
     },
     onClear() {
       delete csSortCustomOrders[field];
       showToast("Custom order cleared");
-      renderCsSortCriteria();
+    },
+    onClose() {
+      if (originalOrder !== csSortCustomOrders[field]) renderCsSortCriteria();
     },
   });
 }
@@ -318,6 +340,14 @@ function updateCsSortMode() {
  */
 function applyCsSort(originCategoryId) {
   if (csSortCriteria.length === 0) return;
+  if (csSortBaseline && (csSortBaseline.sheet !== callSheet ||
+      csSortBaseline.page !== callSheetSettings.currentPage ||
+      csSortBaseline.generation !== _csAuthGeneration)) {
+    closeCsSortModal({ returnFocus: false });
+    getCsSortTrigger(originCategoryId)?.focus({ preventScroll: true });
+    showToast("The Call Sheet changed. Reopen Sort Plays to sort the current sheet.", { type: "warning" });
+    return;
+  }
 
   // Get scope
   const scopeRadio = document.querySelector(
@@ -382,6 +412,7 @@ function applyCsSort(originCategoryId) {
 
   // Close modal
   closeCsSortModal({ returnFocus: false });
+  getCsSortTrigger(originCategoryId)?.focus({ preventScroll: true });
 
   const scopeLabel =
     scope === "category"

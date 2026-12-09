@@ -89,10 +89,12 @@ test.describe("Call Sheet Constraints layer", () => {
     expect(openState.close?.width).toBeGreaterThanOrEqual(44);
     expect(openState.close?.height).toBeGreaterThanOrEqual(44);
 
-    // Bucket rows are keyboard controls after the report renders. Tab must
-    // remain within the dialog rather than reaching the Call Sheet behind it.
-    await page.keyboard.press("Tab");
+    // WebKit's Option-Tab includes buttons with the default keyboard settings.
+    await page.keyboard.press("Alt+Tab");
     await expect.poll(() => getConstraintLayerState(page).then((state) => state.activeWithinLayer)).toBe(true);
+    await expect(page.locator("#constraintPanel .cr-bucket-row").first()).toBeFocused();
+    await page.keyboard.press("Alt+Shift+Tab");
+    await expect.poll(() => getConstraintLayerState(page).then((state) => state.activeIsClose)).toBe(true);
 
     await page.keyboard.press("Escape");
     await expect(page.locator("#constraintPanel")).toHaveAttribute("aria-hidden", "true");
