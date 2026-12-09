@@ -11,6 +11,7 @@ const TAB_INDEX_MAP = {
   offensebuilder: 9,
   dashboard: 10,
   bulletinboard: 11,
+  quiz: 12,
 };
 
 // Timer for debounced last-tab persistence per opponent (#28)

@@ -1910,6 +1910,9 @@ function handleFileUpload(event) {
           document.getElementById("mainApp").classList.remove("hidden");
         }
         initAllModules();
+        if (!hasExisting && typeof applyPendingRestoredStartupTab === "function") {
+          applyPendingRestoredStartupTab();
+        }
         hideLoadingOverlay();
 
         if (skippedRows.length > 0) {

@@ -375,7 +375,7 @@ function renderPlaybook() {
                 <td class="col-type col-type--${(play.type || '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z-]/g, '')}">${wbIndicator}${jvBadge}${wbFlagBadge}${_renderPlaybookMediaBadges(item)}${playerHiddenBadge}<span class="play-type-chip">${highlight(play.type)}</span></td>
                 ${renderOptionalCell("personnel", play.personnel)}
                 <td class="col-formation">${highlight(play.formation)}</td>
-                <td class="col-tags">${escapeHtml([play.formTag1, play.formTag2].filter(Boolean).join(", ") || "-")}</td>
+                <td class="col-tags">${highlight([play.formTag1, play.formTag2].filter(Boolean).join(", ") || "-")}</td>
                 ${renderOptionalCell("under", play.under)}
                 <td class="col-back">${highlight(play.back || "-")}</td>
                 ${renderOptionalCell("shift", play.shift)}
@@ -383,7 +383,7 @@ function renderPlaybook() {
                 <td class="col-protection">${highlight(play.protection || "-")}</td>
                 ${renderOptionalCell("lineCall", play.lineCall)}
                 <td class="col-play play-cell" data-action="copyPlayName" data-play="${escapeHtml(play.play)}">
-                  <strong>${highlight(play.play)}</strong> ${escapeHtml([play.playTag1, play.playTag2].filter(Boolean).join(" "))}${item.relationBadge}${item.picturePill}${_renderPlayUsagePills(item.usage, usageIndex?.weekLabel)}${_renderWorkflowChips(play, idx, _wfScriptLookup, _wfScoutLookup)}${item.readinessBadge}
+                  <strong>${highlight(play.play)}</strong> ${highlight([play.playTag1, play.playTag2].filter(Boolean).join(" "))}${item.relationBadge}${item.picturePill}${_renderPlayUsagePills(item.usage, usageIndex?.weekLabel)}${_renderWorkflowChips(play, idx, _wfScriptLookup, _wfScoutLookup)}${item.readinessBadge}
                   <span class="pb-row-actions" role="group" aria-label="Actions for ${playLabel}">
                     <button type="button" class="pb-present-btn" data-action="openPlaybookPresentation" data-idx="${idx}" data-arg="${idx}" title="Present this play" aria-label="Present ${playLabel}">${communicationIcon("player-play")}</button>
                     ${editButton}${playerVisibilityButton}${readinessButton}

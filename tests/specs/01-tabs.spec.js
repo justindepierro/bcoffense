@@ -5,6 +5,7 @@
  */
 const { test, expect } = require("@playwright/test");
 const { login, goToTab, dismissFirstUse } = require("./helpers");
+const { shortcuts } = require("../../manifest.json");
 
 const TABS = [
   { arg: "playbook", label: "Playbook" },
@@ -98,6 +99,82 @@ test.describe("Tab navigation (#10)", () => {
       await expect(menu.locator('[data-arg="quiz"]')).toHaveAttribute("aria-current", "page");
     }
   });
+
+  test("restores Quiz after choosing it with the desktop More menu and reloading", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "chromium-desktop");
+    const more = page.locator("#utilitiesMenuBtn");
+    const quiz = page.locator("#tab-quiz-coach");
+    await more.press("Enter");
+    await quiz.press("Enter");
+    await expect(page.locator("#quiz.panel.active")).toBeVisible();
+    await expect(more).toBeFocused();
+    await page.reload();
+    await expect(page.locator("#quiz.panel.active")).toBeVisible();
+    await more.click();
+    await expect(quiz).toHaveAttribute("aria-current", "page");
+  });
+});
+
+test.describe("App shortcut navigation", () => {
+  test.skip(({ isMobile }) => process.env.BCOFFENSE_E2E_LOCAL !== "1" || isMobile, "Uses a local desktop session and disposable roles.");
+
+  test("manifest shortcut routes beat the saved tab and survive reload and history", async ({ page }) => {
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    const expectStartupTab = async (tab) => {
+      await expect(page.locator("body")).toHaveClass(/app-ready/);
+      await expect(page.locator(`#${tab}.panel.active`)).toBeVisible();
+      await expect(page.locator(`#tab-${tab}`)).toHaveAttribute("aria-selected", "true");
+    };
+
+    for (const { url } of shortcuts) {
+      const destination = new URL(url, page.url()).searchParams.get("tab");
+      await page.goto(url);
+      await expectStartupTab(destination);
+    }
+
+    await page.reload();
+    await expectStartupTab("callsheet");
+    await page.goBack();
+    await expectStartupTab("playbook");
+    await page.goForward();
+    await expectStartupTab("callsheet");
+
+    await page.goto("/");
+    await expectStartupTab("callsheet");
+  });
+
+  test("call sheet shortcut opens the authorized destination after signed-out login", async ({ page }) => {
+    await page.goto("/?tab=callsheet");
+    const signIn = page.locator("#authLoginOverlay");
+    await expect(signIn).toBeVisible();
+    await expect(page.locator("#callsheet.panel.active")).toHaveCount(0);
+    await signIn.locator("#authUsername").fill("coach");
+    await signIn.locator("#authPassword").fill("password");
+    await signIn.locator("#authLoginSubmit").click();
+
+    await expect(signIn).toBeHidden();
+    await expect(page.locator("#callsheet.panel.active")).toBeVisible();
+    await expect(page.locator("#tab-callsheet")).toBeFocused();
+  });
+
+  for (const [label, role, permissions, fallback] of [
+    ["players", "player", null, "dashboard"],
+    ["managed coaches without grants", "coach", [], "bulletinboard"],
+    ["managed coaches with study grants", "coach", ["tab:dashboard", "tab:playbook"], "playbook"],
+  ]) {
+    test(`call sheet shortcut stays unavailable for ${label}`, async ({ page }) => {
+      await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: {
+        username: role, role, label: "Local role fixture", teamId: "team-e2e",
+        d1UserId: `shortcut-${role}`, managedCoach: Boolean(permissions), permissions: permissions || [],
+      } } }));
+      await page.goto("/?tab=callsheet");
+      await expect(page.locator("body")).toHaveClass(/app-ready/);
+      await expect(page.locator(`#${fallback}.panel.active`)).toBeVisible();
+      await expect(page.locator("#callsheet.panel.active")).toHaveCount(0);
+      await expect(page.locator("#tab-callsheet")).toBeHidden();
+    });
+  }
 });
 
 test.describe("Bulletin Board navigation", () => {

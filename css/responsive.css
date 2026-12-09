@@ -532,6 +532,22 @@ body[data-auth-role="player"] .player-study-state strong {
   }
 }
 
+/* Compact pointer layouts scroll the document. The tabs need the document's
+   scrollport so their sticky offset starts at the viewport, like the header. */
+@media (min-width: 641px) and (max-width: 768px) and (pointer: fine) {
+  html.is-mobile-screen {
+    scroll-padding-top: calc(
+      var(--app-header-height, 50px) + var(--app-tabs-height, 44px) +
+        var(--space-sm)
+    );
+  }
+
+  body.is-mobile-screen #mainApp {
+    overflow: visible;
+    overflow-x: clip;
+  }
+}
+
 @media (max-width: 640px),
   (pointer: coarse) and (max-width: 820px),
   (pointer: coarse) and (max-height: 640px) {

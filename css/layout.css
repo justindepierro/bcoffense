@@ -897,9 +897,9 @@ body[data-scroll-owner="panel"] #bulletinboard.panel {
 
 /* Desktop shell: header + tabs pinned to the top, each panel owns its own
    scroll. The body becomes a fixed-height flex column so #mainApp can bound
-   its children instead of the tab bar floating away from the header.
-   Below 821px the mobile shell in responsive.css scrolls the body instead. */
-@media (min-width: 821px) {
+   its children instead of the tab bar floating away from the header. Fine
+   pointer viewports use this shell as soon as the compact layout ends. */
+@media (min-width: 821px), (min-width: 769px) and (pointer: fine) {
   html:not(.is-mobile-screen) {
     height: 100%;
     overflow: hidden;
@@ -919,9 +919,7 @@ body[data-scroll-owner="panel"] #bulletinboard.panel {
     top: 0;
     flex: 0 0 auto;
   }
-}
 
-@media (min-width: 821px) {
   /* These panels sit beside #mainApp and should take the available height
      without shrinking the tab strip when their content grows. */
   body.app-ready:not(.is-mobile-screen)[data-active-tab="bulletinboard"] #mainApp,

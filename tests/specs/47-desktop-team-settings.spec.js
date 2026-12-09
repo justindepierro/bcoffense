@@ -9,6 +9,7 @@ async function openTeamSettings(page, surface) {
 }
 
 test.describe("Desktop Team Settings", () => {
+  test.use({ serviceWorkers: "block" });
   test.beforeEach(async ({ page }, testInfo) => {
     test.skip(
       process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name),
@@ -43,9 +44,13 @@ test.describe("Desktop Team Settings", () => {
     await expect(healthFilter).toHaveAttribute("aria-pressed", "true");
     await expect(rosterFilter).toHaveValue("missing-position");
     await expect(total).toHaveText("1 of 3");
-    await page.locator("#teamRosterSearchInput").fill("redzone");
-    await expect(page.locator("#teamRosterList")).toContainText("Avery Bend");
-    await page.locator("#teamRosterSearchInput").clear();
+    const search = page.locator("#teamRosterSearchInput");
+    for (const query of ["redzone", "#redzone", "41", "#41"]) {
+      await search.fill(query);
+      await expect(total).toHaveText("1 of 3");
+      await expect(page.locator("#teamRosterList")).toContainText("Avery Bend");
+    }
+    await search.clear();
 
     await rosterFilter.selectOption("linked");
     await expect(healthFilter).toHaveAttribute("aria-pressed", "false");
@@ -72,6 +77,57 @@ test.describe("Desktop Team Settings", () => {
       name: "Riley Updated", number: "12", accountUsername: "riley", tags: ["varsity"],
     });
     expect(await page.evaluate(() => getPersonnelPackageDepthChart("Flex").qb)).toEqual(["settings-riley", "settings-avery"]);
+  });
+
+  test("roster account linking keeps focus in the drawer and returns to the rebuilt roster", async ({ page }) => {
+    await page.context().route("**/auth/players", (route) => route.fulfill({ json: {
+      ok: true,
+      players: [
+        { id: "account-avery", displayName: "Avery Bend", email: "avery@example.test", role: "player", status: "active" },
+        { id: "account-riley", displayName: "Riley Arc", email: "riley", role: "player", status: "active" },
+        { id: "account-staff", displayName: "Coach QA", email: "coach@example.test", role: "coach", status: "active" },
+      ],
+    } }));
+    await openTeamSettings(page, "roster");
+    const rosterRow = page.locator('.team-roster-row[data-player-id="settings-avery"]');
+    const link = rosterRow.getByRole("button", { name: "Link account", exact: true });
+    const linkedAccount = rosterRow.getByRole("button", { name: "avery@example.test", exact: true });
+    const accounts = page.getByRole("dialog", { name: /Player Accounts & Roster Links/ });
+    const choice = accounts.getByRole("combobox", { name: "Portal account for Avery Bend" });
+    const rosterFilter = page.getByRole("combobox", { name: "Filter roster" });
+
+    await link.press("Enter");
+    await expect(choice.locator('option[value="riley"]')).toHaveJSProperty("disabled", true);
+    await expect(choice.locator('option[value="coach@example.test"]')).toHaveCount(0);
+    await choice.focus();
+    await choice.selectOption("avery@example.test");
+    await expect(choice).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(accounts).toBeHidden();
+    await expect(linkedAccount).toBeFocused();
+    await page.reload();
+    await openTeamSettings(page, "roster");
+    await expect(linkedAccount).toBeVisible();
+
+    await rosterFilter.selectOption("linked");
+    await linkedAccount.press("Enter");
+    await expect(choice).toHaveValue("avery@example.test");
+    await choice.focus();
+    await choice.selectOption("");
+    await expect(choice).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(accounts).toBeHidden();
+    await expect(rosterRow).toHaveCount(0);
+    await expect(rosterFilter).toBeFocused();
+
+    await rosterFilter.selectOption("all");
+    await page.getByRole("button", { name: "Manage links", exact: true }).click();
+    const accountRowChoice = accounts.getByRole("combobox", { name: "Roster link for Avery Bend" });
+    await accountRowChoice.focus();
+    await accountRowChoice.selectOption("settings-avery");
+    await expect(accountRowChoice).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(linkedAccount).toBeVisible();
   });
 
   test("package names reject blanks and duplicates without changing either lineup", async ({ page }) => {

@@ -93,7 +93,10 @@ function isPlayOnHighlightedWristband(play) {
   return highlightedWristbandPlays.some((wbPlay) => playsMatch(play, wbPlay));
 }
 
-const _debouncedFilterPlays = debounce(filterPlays, 150);
+const _debouncedFilterPlays = debounce(() => {
+  currentPage = 0;
+  filterPlays();
+}, 150);
 
 function debouncedFilterPlays() {
   _debouncedFilterPlays();
@@ -551,7 +554,9 @@ function clearPbSearch() {
   if (input) input.value = "";
   const clearBtn = document.getElementById("clearPbSearch");
   if (clearBtn) clearBtn.classList.add("hidden");
+  currentPage = 0;
   filterPlays();
+  input?.focus({ preventScroll: true });
 }
 
 function _getPlayerPlaybookFilterGroups() {

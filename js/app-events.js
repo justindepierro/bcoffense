@@ -491,6 +491,13 @@ document.addEventListener("click", (e) => {
   }
 
   switch (action) {
+    case "openCommandPalette": {
+      const returnFocus = el.closest(".header-overflow-menu")
+        ? document.getElementById("headerOverflowToggle")
+        : el;
+      openCommandPalette("", returnFocus);
+      return;
+    }
     case "addPlayPersonnelVariant":
       window.addPlayPersonnelVariant?.();
       return;

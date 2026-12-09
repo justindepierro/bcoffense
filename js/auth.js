@@ -1559,8 +1559,8 @@
       // A mobile browser may have suspended Swipe View and lost its secure
       // cookie. Reopen the same authorized packet only after the fresh
       // workspace check and successful sign-in have completed.
-      const opensRequestedBoard = typeof getRequestedBulletinBoardTab === "function" && getRequestedBulletinBoardTab();
-      if (!opensRequestedBoard && typeof restorePlayPresentationResume === "function") {
+      const requestedTab = typeof getRequestedStartupTab === "function" && getRequestedStartupTab();
+      if (!requestedTab && typeof restorePlayPresentationResume === "function") {
         restorePlayPresentationResume();
       }
       requestAnimationFrame(() => {

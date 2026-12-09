@@ -235,7 +235,10 @@ function getTeamRosterBrowseText(player = {}) {
 }
 
 function getVisibleTeamRoster(roster = []) {
-  const query = String(teamRosterBrowseState.query || "").trim().toLowerCase();
+  const query = String(teamRosterBrowseState.query || "")
+    .trim()
+    .toLowerCase()
+    .replace(/(^|\s)#(?=\S)/g, "$1");
   const filter = String(teamRosterBrowseState.filter || "all");
   return roster.filter((player) => {
     if (query && !getTeamRosterBrowseText(player).includes(query)) return false;

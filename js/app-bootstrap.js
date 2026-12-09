@@ -244,7 +244,7 @@ function ensureMobileStartupSurface() {
     currentUser && !isPlayer && isLocalWorkspacePreviewHost(),
   );
   const storedTab = getRestorableStoredTab();
-  const boardStartup = Boolean(currentUser && (getRequestedBulletinBoardTab() || storedTab === "bulletinboard"));
+  const boardStartup = Boolean(currentUser && (getRequestedStartupTab() || storedTab) === "bulletinboard");
   const shouldShowEmptyApp = isPlayer || isMobileStartupShell() || isLocalStaffPreview || boardStartup;
   if (!shouldShowEmptyApp || (!isPlayer && plays.length > 0)) return;
 
@@ -279,9 +279,11 @@ function ensureMobileStartupSurface() {
   }
 }
 
-function getRequestedBulletinBoardTab() {
-  const search = window.location?.search;
-  return search && new URLSearchParams(search).get("tab") === "bulletinboard" ? "bulletinboard" : "";
+function getRequestedStartupTab() {
+  const tabName = new URLSearchParams(window.location?.search).get("tab");
+  // The manifest links to the three coach workbenches, and Bulletin Board
+  // shares use this same parameter to open posts and messages.
+  return ["bulletinboard", "callsheet", "playbook", "script"].includes(tabName) ? tabName : "";
 }
 
 function initRequestedBulletinBoardItem() {
@@ -373,7 +375,7 @@ function refreshHydratedStartupSurfaces(tabName = "") {
   }
 }
 
-function applyPendingRestoredStartupTab(tabName = pendingRestoredStartupTab || getRequestedBulletinBoardTab()) {
+function applyPendingRestoredStartupTab(tabName = getRequestedStartupTab() || pendingRestoredStartupTab) {
   if (!tabName) return false;
   if (
     tabName === "installation" ||
@@ -394,6 +396,10 @@ function applyPendingRestoredStartupTab(tabName = pendingRestoredStartupTab || g
       pendingRestoredStartupTab = tabName;
       return false;
     }
+  }
+  if (targetTab !== "bulletinboard" && document.getElementById("mainApp")?.classList.contains("hidden")) {
+    pendingRestoredStartupTab = tabName;
+    return false;
   }
 
   pendingRestoredStartupTab = "";
@@ -438,7 +444,7 @@ async function restoreStoredPlaybookSession(storedPlaybook, hydrationContext) {
   initAllModules();
   _syncSortUI();
 
-  const lastTab = getRequestedBulletinBoardTab() || getRestorableStoredTab();
+  const lastTab = getRequestedStartupTab() || getRestorableStoredTab();
   if (lastTab) {
     if (!applyPendingRestoredStartupTab(lastTab)) {
       queueRestoredStartupTab(lastTab);

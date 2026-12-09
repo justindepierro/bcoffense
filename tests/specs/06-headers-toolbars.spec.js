@@ -293,6 +293,86 @@ test.describe("Header and toolbar contract", () => {
     await expect(search).toBeVisible();
   });
 
+  test("compact pointer tabs stay below the header as the Playbook scrolls", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local pointer desktop shell.");
+    await login(page, { role: "admin" });
+    await dismissFirstUse(page);
+    await page.evaluate(() => {
+      const sample = plays.slice();
+      plays = Array.from({ length: 40 }, (_, index) => ({
+        ...sample[index % sample.length],
+        _id: `compact-scroll-${index}`,
+        play: `Audit play ${index + 1}`,
+      }));
+      invalidateFilterCache();
+      filterPlays();
+    });
+
+    const search = page.locator("#searchPlay");
+    const readChromeGeometry = () => page.evaluate(() => {
+      const header = document.querySelector(".app-header").getBoundingClientRect();
+      const tabs = document.querySelector("#mainApp > .tabs").getBoundingClientRect();
+      const field = document.getElementById("searchPlay");
+      const bounds = field.getBoundingClientRect();
+      return {
+        headerAtTop: Math.abs(header.top) <= 1,
+        tabsBelowHeader: Math.abs(tabs.top - header.bottom) <= 1,
+        searchUncovered: field === document.elementFromPoint(
+          (bounds.left + bounds.right) / 2,
+          (bounds.top + bounds.bottom) / 2,
+        ),
+      };
+    });
+    const expectAligned = () => expect.poll(readChromeGeometry).toMatchObject({
+      headerAtTop: true,
+      tabsBelowHeader: true,
+    });
+
+    for (const theme of ["light", "dark"]) {
+      if (theme === "dark") {
+        await page.setViewportSize({ width: 1280, height: 800 });
+        await page.locator(".app-header [data-action='showUpload']:visible").click();
+        await page.locator("#darkModeTestToggle").click();
+        await page.locator("#backToAppBtn").click();
+        if (!(await page.locator("html[data-theme='dark']").count())) {
+          await page.locator("#headerThemeToggleBtn").click();
+        }
+        await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+        await goToTab(page, "playbook");
+      }
+
+      await page.setViewportSize({ width: 720, height: 450 });
+      await expect(page.locator("body")).toHaveAttribute("data-scroll-owner", "document");
+      await expectAligned();
+      await expect.poll(readChromeGeometry).toMatchObject({ searchUncovered: true });
+      await page.mouse.move(684, 375);
+      await page.mouse.wheel(0, 380);
+      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
+      await expectAligned();
+      await page.keyboard.press("/");
+      await expect(search).toBeFocused();
+      await expect.poll(readChromeGeometry).toMatchObject({ searchUncovered: true });
+      await search.press("Tab");
+      await page.evaluate(() => window.scrollTo(0, 0));
+    }
+
+    for (const [width, height] of [[590, 310], [769, 600], [820, 600], [821, 600]]) {
+      await page.setViewportSize({ width, height });
+      await expectAligned();
+      await expect.poll(readChromeGeometry).toMatchObject({ searchUncovered: true });
+    }
+
+    await page.setViewportSize({ width: 769, height: 600 });
+    await expect(page.locator("body")).toHaveAttribute("data-scroll-owner", "panel");
+    const table = page.locator("#playbookContainer");
+    await table.hover();
+    await page.mouse.wheel(0, 380);
+    await expect.poll(() => table.evaluate((element) => element.scrollTop)).toBeGreaterThan(100);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+    await expectAligned();
+    await expect.poll(readChromeGeometry).toMatchObject({ searchUncovered: true });
+  });
+
   test("desktop Print Studio closes on Escape and returns focus to Print", async ({ page }, testInfo) => {
     test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local desktop shell.");
     await login(page, { role: "admin" });

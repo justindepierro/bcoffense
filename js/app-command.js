@@ -415,7 +415,7 @@ function _getCommandPlaySearchText(play) {
 function _scoreCommandItem(item, tokens) {
   const title = _normalizeCommandText(item.title);
   const haystack = _normalizeCommandText(`${item.title} ${item.subtitle || ""} ${item.keywords || ""}`);
-  if (!tokens.every((token) => haystack.includes(token))) return -1;
+  if (!tokens.every((token) => haystack.includes(token))) return null;
 
   let score = item.priority || 100;
   tokens.forEach((token) => {
@@ -635,7 +635,7 @@ function _buildCommandPaletteItems(rawQuery) {
 
   const matchedBase = baseItems
     .map((item) => ({ item, score: _scoreCommandItem(item, tokens) }))
-    .filter((entry) => entry.score >= 0)
+    .filter((entry) => entry.score !== null)
     .sort((a, b) => a.score - b.score)
     .map((entry) => entry.item);
   const playItems = _buildCommandPlayItems(query, tokens);
@@ -742,7 +742,7 @@ function isCommandPaletteOpen() {
   return Boolean(overlay && !overlay.hidden && overlay.classList.contains("visible"));
 }
 
-function openCommandPalette(seed = "") {
+function openCommandPalette(seed = "", returnFocus = document.activeElement) {
   const overlay = document.getElementById("commandPaletteOverlay");
   const input = document.getElementById("commandPaletteInput");
   if (!overlay || !input) return;
@@ -751,7 +751,7 @@ function openCommandPalette(seed = "") {
     clearTimeout(_commandPaletteHideTimer);
     _commandPaletteHideTimer = null;
   }
-  _commandPaletteReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  _commandPaletteReturnFocus = returnFocus instanceof HTMLElement ? returnFocus : null;
   overlay.hidden = false;
   input.value = typeof seed === "string" ? seed : "";
   _commandPaletteActiveIndex = 0;

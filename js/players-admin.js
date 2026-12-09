@@ -120,12 +120,23 @@ function openPlayersAdmin(rosterPlayerId = "", trigger) {
 function closePlayersAdmin(options = {}) {
   const overlay = document.getElementById("playersAdminOverlay");
   if (!overlay) return;
+  const returnFocus = activeAppLayers.get("playersAdminOverlay")?.returnFocus;
   _paLoadController?.abort();
   _paLoadController = null;
   if (typeof closeLayer === "function") closeLayer("playersAdminOverlay", options);
   overlay.classList.remove("visible");
   overlay.setAttribute("inert", "");
   overlay.setAttribute("aria-hidden", "true");
+  // A link change refreshes the underlying roster and replaces its buttons.
+  const rosterRow = returnFocus?.closest(".team-roster-row");
+  if (options.returnFocus !== false && rosterRow && !returnFocus.isConnected) {
+    const playerId = CSS.escape(rosterRow.dataset.playerId);
+    const selector = returnFocus.closest(".team-roster-editor")
+      ? '.team-roster-editor [data-action="openPlayersAdmin"]'
+      : ".team-roster-account-link";
+    const replacement = document.querySelector(`#teamRosterList .team-roster-row[data-player-id="${playerId}"] ${selector}`);
+    if (!focusLayerElement(replacement)) focusLayerElement(document.getElementById("teamRosterFilterInput"));
+  }
 }
 
 // ── Load & render ─────────────────────────────────────────────────────────────
@@ -161,6 +172,9 @@ async function loadPlayersAdminList() {
 }
 
 function renderPlayersAdminList(players, container) {
+  const focusedSelect = container?.querySelector("select:focus");
+  const linkAttribute = focusedSelect?.dataset.rosterPlayerId ? "data-roster-player-id" : "data-player-email";
+  const linkValue = focusedSelect?.getAttribute(linkAttribute);
   const active = players.filter((p) => p.status === "active").length;
   const invited = players.filter((p) => p.status === "invited").length;
   const disabled = players.filter((p) => p.status === "disabled").length;
@@ -193,6 +207,7 @@ function renderPlayersAdminList(players, container) {
     <div class="pa-list">${players.length ? '<div class="pa-list-head" aria-hidden="true"><span>Player account</span><span>Roster link</span><span>Access</span></div>' : ""}${listHtml}</div>
     ${renderInviteForm()}`,
   );
+  if (linkValue) focusLayerElement(container.querySelector(`select[${linkAttribute}="${CSS.escape(linkValue)}"]`));
 }
 
 function renderFocusedRosterPlayerLink(rosterPlayer, players, context) {

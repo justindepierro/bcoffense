@@ -4195,7 +4195,7 @@ function checkStartupTabRestoreContracts() {
   });
 
   if (
-    !/restoreStoredPlaybookSession[\s\S]*?const lastTab = getRequestedBulletinBoardTab\(\) \|\| getRestorableStoredTab\(\)/.test(
+    !/restoreStoredPlaybookSession[\s\S]*?const lastTab = getRequestedStartupTab\(\) \|\| getRestorableStoredTab\(\)/.test(
       bootstrap,
     ) ||
     !/restoreStoredPlaybookSession[\s\S]*?queueRestoredStartupTab\(lastTab\)/.test(
