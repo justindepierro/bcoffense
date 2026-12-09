@@ -114,9 +114,6 @@ let _gpOpenMultiFilter = "";
 // disclosure. This is presentation state only: a board render recreates the
 // menu without changing any saved Game Plan data.
 let _gpOpenBoxMoreId = "";
-// Game Plan renders replace the library DOM. Preserve an active search input
-// across that work so typing never loses focus or its caret mid-query.
-let _gpLibrarySearchRestore = null;
 
 function _gpBoxMoreDomToken(boxId) {
   return encodeURIComponent(String(boxId || "box")).replace(/%/g, "_");
@@ -243,30 +240,6 @@ function requestRenderGamePlan(opts = {}) {
   }
   clearTimeout(_gpRenderDebounceTimer);
   queue();
-}
-
-function rememberGamePlanLibrarySearchFocus() {
-  const input = document.getElementById("gpLibrarySearch");
-  if (!input || document.activeElement !== input) return;
-  _gpLibrarySearchRestore = {
-    value: input.value,
-    selectionStart: input.selectionStart,
-    selectionEnd: input.selectionEnd,
-  };
-}
-
-function restoreGamePlanLibrarySearchFocus() {
-  const restore = _gpLibrarySearchRestore;
-  _gpLibrarySearchRestore = null;
-  if (!restore) return;
-  const input = document.getElementById("gpLibrarySearch");
-  if (!input || input.value !== restore.value) return;
-  input.focus({ preventScroll: true });
-  const max = input.value.length;
-  input.setSelectionRange(
-    Math.max(0, Math.min(Number(restore.selectionStart) || 0, max)),
-    Math.max(0, Math.min(Number(restore.selectionEnd) || 0, max)),
-  );
 }
 
 // Type-alias map (used by Send to Game Plan + Holding auto-route)
@@ -601,7 +574,7 @@ const GP_COVERAGE_SCENARIOS = [
   },
   {
     id: "rz", label: "Red Zone",
-    filters: { preferredFieldPosition: "Lo-RZ" },
+    filters: {},
     match: (p) => p.preferredFieldPosition === "Lo-RZ" || p.preferredFieldPosition === "Hi-RZ"
   },
   {
@@ -1365,13 +1338,14 @@ function _gpHasActivePlayFilters(options = {}) {
   const includeBoxToggle = options.includeBoxToggle !== false;
   const f = _gpFilters || {};
   return Boolean(
-    GP_PLAY_FILTER_KEYS.some((key) => _gpFilterHasValue(f[key])) ||
+    f.spotlight || GP_PLAY_FILTER_KEYS.some((key) => _gpFilterHasValue(f[key])) ||
     (includeHideAssigned && f.hideAssigned) ||
     (includeBoxToggle && f.filterBoxes)
   );
 }
 
 function _gpPlayMatchesCurrentFilters(p, board, options = {}) {
+  if (_gpFilters.spotlight && !_gpPlayMatchesSpotlight(p)) return false;
   const includeHideAssigned = options.includeHideAssigned !== false;
   const search = options.search !== undefined
     ? options.search

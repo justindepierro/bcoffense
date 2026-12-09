@@ -834,6 +834,7 @@ function showChoice(message, opts = {}) {
 function showListPicker(message, items, opts = {}) {
   return new Promise((resolve) => {
     const previouslyFocused = document.activeElement;
+    let closed = false;
     const title = opts.title || "Select";
     const icon = communicationIcon(opts.iconName) ||
       (opts.icon ? escapeHtml(opts.icon) : communicationIcon("clipboard-list"));
@@ -886,18 +887,22 @@ function showListPicker(message, items, opts = {}) {
     _openCustomModalLayer(overlay, `custom-modal-${mid}`);
     const cancelButton = overlay.querySelector("#modalCancelBtn");
     requestAnimationFrame(() => {
+      if (closed) return;
       overlay.classList.add("visible");
       (overlay.querySelector(".custom-modal-list-item") || cancelButton).focus({ preventScroll: true });
     });
 
     function close(val) {
-      _closeCustomModalLayer(overlay);
+      if (closed) return;
+      closed = true;
+      // A picker can hand off straight to another prompt. Return focus before
+      // resolving so the outgoing transition cannot steal it from that prompt.
+      if (typeof closeLayer === "function") closeLayer(overlay);
+      else previouslyFocused?.focus?.();
       overlay.classList.remove("visible");
-      setTimeout(() => {
-        overlay.remove();
-        if (previouslyFocused && previouslyFocused.focus)
-          previouslyFocused.focus();
-      }, 200);
+      overlay.style.pointerEvents = "none";
+      overlay.setAttribute("aria-hidden", "true");
+      setTimeout(() => overlay.remove(), 200);
       resolve(val);
     }
 

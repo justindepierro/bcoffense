@@ -35,7 +35,8 @@ function _gpRenderAdvancedSelect(field, label, opts = {}) {
   const current = String(_gpFilters[field] || "");
   const title = opts.title || label;
   return `
-    <select data-onchange="updateGamePlanFilter" data-arg="${escapeHtml(field)}" data-pass="value" title="${escapeHtml(title)}">
+    <select id="gpFilter-${escapeAttr(field)}" aria-label="${escapeAttr(title)}"
+      data-onchange="updateGamePlanFilter" data-arg="${escapeHtml(field)}" data-pass="value" title="${escapeHtml(title)}">
       <option value="">${escapeHtml(label)}</option>
       ${values.map((value) => `<option value="${escapeHtml(value)}" ${value === current ? "selected" : ""}>${escapeHtml(value)}</option>`).join("")}
     </select>`;
@@ -43,7 +44,7 @@ function _gpRenderAdvancedSelect(field, label, opts = {}) {
 
 function _gpRenderAdvancedText(field, label, title) {
   return `
-    <input type="search" class="gp-filter-input" placeholder="${escapeHtml(label)}"
+    <input id="gpFilter-${escapeAttr(field)}" type="search" class="gp-filter-input" aria-label="${escapeAttr(label)}" placeholder="${escapeHtml(label)}"
       value="${escapeHtml(_gpFilters[field] || "")}"
       data-oninput="updateGamePlanFilter" data-arg="${escapeHtml(field)}" data-pass="value"
       title="${escapeHtml(title || label)}" />`;
@@ -52,7 +53,7 @@ function _gpRenderAdvancedText(field, label, title) {
 function _gpRenderAdvancedToggle(field, label, title) {
   return `
     <label class="gp-filter-toggle" title="${escapeHtml(title || label)}">
-      <input type="checkbox" ${_gpFilters[field] ? "checked" : ""}
+      <input id="gpFilter-${escapeAttr(field)}" type="checkbox" ${_gpFilters[field] ? "checked" : ""}
         data-onchange="updateGamePlanFilter" data-arg="${escapeHtml(field)}" data-pass="event" />
       ${label}
     </label>`;
@@ -122,12 +123,46 @@ function _gpRenderMultiFilterDropdown(field, label, values) {
 }
 
 
+function _gpCaptureLibraryFocus(active) {
+  if (!active?.closest("#gpLibraryPane")) return null;
+  const selector = active.matches(".gp-play-row-checkbox")
+    ? `.gp-play-row-checkbox[data-arg="${CSS.escape(active.dataset.arg)}"]`
+    : active.id && `#${CSS.escape(active.id)}`;
+  if (!selector) return null;
+  return {
+    selector,
+    value: active.value,
+    start: active.selectionStart,
+    end: active.selectionEnd,
+    direction: active.selectionDirection,
+  };
+}
+
+function _gpRestoreLibraryFocus(root, focus) {
+  if (!focus) return;
+  const target = root.querySelector(focus.selector);
+  if (!target || target.disabled) {
+    root.querySelector("#gpLibrarySearch")?.focus({ preventScroll: true });
+    return;
+  }
+  target.focus({ preventScroll: true });
+  if (target.value === focus.value && Number.isInteger(focus.start)) {
+    target.setSelectionRange(focus.start, focus.end, focus.direction);
+  }
+}
+
 function renderGamePlan() {
   const root = document.getElementById("gameplan");
   if (!root) return;
   const active = document.activeElement;
-  const focusedDisclosureId = active?.closest(".gp-bulk-trigger, .gp-box-more-toggle")?.id ||
-    (!document.body.classList.contains("is-mobile-screen") && active?.closest(".gp-multi-filter [id]")?.id);
+  const focusedSpotlightButton = active?.closest('button[data-action="filterGamePlanByPlayer"], button[data-action="applyGamePlanScenario"]');
+  const touchTrackerOpen = root.querySelector(".gp-touch-tracker")?.open;
+  const focusedDisclosureId = active?.closest(".gp-box-more-toggle, .gp-box-title, #gpBoardActions")?.id;
+  const libraryFocus = _gpCaptureLibraryFocus(active);
+  const libraryScrollports = ["#gpLibraryFilters", "#gpLibraryList"].map((selector) => ({
+    selector,
+    scrollTop: root.querySelector(selector)?.scrollTop || 0,
+  }));
   const libraryCollapsed = root.classList.contains("gp-library-collapsed");
   if (typeof plays === "undefined" || !Array.isArray(plays) || plays.length === 0) {
     // The phone Bulk sheet is portaled to <body>, so a playbook reset cannot
@@ -183,7 +218,7 @@ function renderGamePlan() {
           </div>
           <div class="gp-command-group gp-command-group-primary">
             <span class="gp-command-group-label">Workspace</span>
-            <button class="btn btn-sm btn-outline page-actions-open-btn" data-action="openPageActions" title="Save, print, load plans, send, and open advanced Game Plan tools" aria-haspopup="dialog">
+            <button id="gpBoardActions" class="btn btn-sm btn-outline page-actions-open-btn" data-action="openPageActions" title="Save, print, load plans, send, and open advanced Game Plan tools" aria-haspopup="dialog">
               ${communicationIcon("bolt")} Actions
             </button>
           </div>
@@ -263,36 +298,34 @@ function renderGamePlan() {
     <div id="gpLibraryFilters" class="gp-filters-drawer" role="region" aria-label="Play filters">
     <div class="gp-toolbar toolbar-surface toolbar-surface--compact app-command-toolbar coach-grid-command-strip">
       ${_gpRenderMultiFilterDropdown("type", "Play Types", types)}
-      <select id="gpFilterFormation" data-onchange="updateGamePlanFilter" data-arg="formation" data-pass="value">
+      <select id="gpFilterFormation" aria-label="Formation" data-onchange="updateGamePlanFilter" data-arg="formation" data-pass="value">
         <option value="">All Formations</option>
         ${formations.map((f) => `<option value="${escapeHtml(f)}" ${f === _gpFilters.formation ? "selected" : ""}>${escapeHtml(f)}</option>`).join("")}
       </select>
       ${_gpRenderMultiFilterDropdown("personnel", "Personnel Groups", personnel)}
-      <button class="btn btn-sm btn-secondary" data-action="toggleGamePlanAdvancedFilters"
+      <button id="gpAdvancedFiltersToggle" type="button" class="btn btn-sm btn-secondary" data-action="toggleGamePlanAdvancedFilters"
+        aria-expanded="${_gpFilters.showAdvanced ? "true" : "false"}"
         title="Toggle advanced filters">
         ${communicationIcon("settings")} Advanced${advBadge > 0 ? ` <span class="gp-adv-badge">${advBadge}</span>` : ""}
       </button>
       <label class="gp-toolbar-toggle">
-        <input type="checkbox" ${_gpFilters.hideAssigned ? "checked" : ""}
+        <input id="gpHideAssigned" type="checkbox" ${_gpFilters.hideAssigned ? "checked" : ""}
           data-onchange="updateGamePlanFilter" data-arg="hideAssigned" data-pass="event" />
         Hide already drafted
       </label>
       <span class="gp-toolbar-spacer"></span>
       <span class="gp-matchup-chip-row">
-        <button class="gp-matchup-chip ${_gpFilters.goodVsMan ? "is-on" : ""}"
+        <button id="gpMatchupMan" type="button" class="gp-matchup-chip ${_gpFilters.goodVsMan ? "is-on" : ""}" aria-pressed="${_gpFilters.goodVsMan}"
           data-action="toggleGamePlanMatchupFilter" data-arg="goodVsMan"
           title="Show only plays marked Good vs. Man">Man</button>
-        <button class="gp-matchup-chip ${_gpFilters.goodVsBear ? "is-on" : ""}"
+        <button id="gpMatchupBear" type="button" class="gp-matchup-chip ${_gpFilters.goodVsBear ? "is-on" : ""}" aria-pressed="${_gpFilters.goodVsBear}"
           data-action="toggleGamePlanMatchupFilter" data-arg="goodVsBear"
           title="Show only plays marked Good vs. Bear">Bear</button>
-        <button class="gp-matchup-chip ${_gpFilters.goodVsOkie ? "is-on" : ""}"
+        <button id="gpMatchupOkie" type="button" class="gp-matchup-chip ${_gpFilters.goodVsOkie ? "is-on" : ""}" aria-pressed="${_gpFilters.goodVsOkie}"
           data-action="toggleGamePlanMatchupFilter" data-arg="goodVsOkie"
           title="Show only plays marked Good vs. Okie">Okie</button>
       </span>
-      <button class="btn btn-sm btn-secondary" data-action="clearGamePlanFilters" title="Reset all filters">Reset</button>
-      <button class="btn btn-sm gp-filter-add-selection" data-action="assignSelectedToGamePlanBox" title="Add selected plays to a box you choose">
-        ${communicationIcon("plus")} Add Selected to…
-      </button>
+      <button id="gpResetLibraryFilters" type="button" class="btn btn-sm btn-secondary" data-action="clearGamePlanFilters" title="Reset all filters">Reset</button>
     </div>
     ${advancedHtml}
     </div>` : "";
@@ -315,15 +348,16 @@ function renderGamePlan() {
         <label class="sr-only" for="gpLibrarySearch">Search Game Plan library</label>
         <input type="search" id="gpLibrarySearch" class="gp-library-search" placeholder="Search library…"
           value="${escapeHtml(_gpFilters.search || "")}" data-oninput="updateGamePlanFilter" data-arg="search" data-pass="value" />
-        <button type="button" class="btn btn-sm gp-library-filters${_gpFilters.showFilters ? " is-active" : ""}" data-action="toggleGamePlanFilters"
+        <button id="gpLibraryFilterToggle" type="button" class="btn btn-sm gp-library-filters${_gpFilters.showFilters ? " is-active" : ""}" data-action="toggleGamePlanFilters"
           title="Filter this library by type, formation, personnel, and more" aria-controls="gpLibraryFilters" aria-expanded="${_gpFilters.showFilters ? "true" : "false"}">${communicationIcon("filter")} Filter${_gpActiveFilterCount() > 0 ? ` (${_gpActiveFilterCount()})` : ""}</button>
       </div>
       ${toolbarHtml}
       <div class="gp-library-bulk">
-        <button class="btn btn-sm btn-secondary" data-action="gpSelectAllVisible" title="Check every play matching current filters">${communicationIcon("checks")} All visible</button>
-        <button class="btn btn-sm btn-secondary" data-action="gpClearLibrarySelection" title="Uncheck all">▢ None</button>
-        <button class="btn btn-sm btn-secondary" data-action="gpInvertVisibleSelection" title="Invert selection within visible">⇄ Invert</button>
-        <button class="btn btn-sm" data-action="gpAddAllVisibleToBox" title="Add every visible play to a box you pick">${communicationIcon("plus")} Add all visible to…</button>
+        <button id="gpLibrarySelectAll" type="button" class="btn btn-sm btn-secondary" data-action="gpSelectAllVisible" title="Check every play matching current filters">${communicationIcon("checks")} All visible</button>
+        <button id="gpLibrarySelectNone" type="button" class="btn btn-sm btn-secondary" data-action="gpClearLibrarySelection" title="Uncheck all">▢ None</button>
+        <button id="gpLibraryInvertSelection" type="button" class="btn btn-sm btn-secondary" data-action="gpInvertVisibleSelection" title="Invert selection within visible">⇄ Invert</button>
+        <button id="gpAddSelected" type="button" class="btn btn-sm" data-action="assignSelectedToGamePlanBox" title="Add selected plays to a box you choose" ${_gpSelected.size ? "" : "disabled"}>${communicationIcon("plus")} Add selected to…</button>
+        <button id="gpAddAllVisible" type="button" class="btn btn-sm" data-action="gpAddAllVisibleToBox" title="Add every visible play to a box you pick">${communicationIcon("plus")} Add all visible to…</button>
       </div>
       <div class="gp-library-list app-library-list" id="gpLibraryList"
         data-approved-scroller="gameplan-library-results">
@@ -385,12 +419,22 @@ function renderGamePlan() {
     `<div class="gp-command-zone">${headerHtml}</div>` +
     `<div class="gp-board-scroll">${statsBarHtml}${chipsHtml}${jumpBarHtml}${spotlightBannerHtml}${trashZoneHtml}${libraryRailToggleHtml}<div class="gp-layout">${libraryHtml}${boxesHtml}</div></div>`;
   while (wrapper.firstChild) root.appendChild(wrapper.firstChild);
+  if (touchTrackerOpen) {
+    const touchTracker = root.querySelector(".gp-touch-tracker");
+    if (touchTracker) touchTracker.open = true;
+  }
+  if (focusedSpotlightButton) {
+    const { action, arg } = focusedSpotlightButton.dataset;
+    root.querySelector(`button[data-action="${action}"][data-arg="${CSS.escape(arg)}"]`)?.focus({ preventScroll: true });
+  }
   _gpAttachLibraryHandlers();
   _gpAttachBoxHandlers();
   _gpAttachTrashZoneHandlers();
-  if (typeof restoreGamePlanLibrarySearchFocus === "function") {
-    restoreGamePlanLibrarySearchFocus();
-  }
+  libraryScrollports.forEach(({ selector, scrollTop }) => {
+    const scrollport = root.querySelector(selector);
+    if (scrollport) scrollport.scrollTop = scrollTop;
+  });
+  _gpRestoreLibraryFocus(root, libraryFocus);
   // Background media checks can redraw the board after an action returns focus.
   if (focusedDisclosureId) {
     document.getElementById(focusedDisclosureId)?.focus({ preventScroll: true });
@@ -443,10 +487,11 @@ function _gpRenderLibraryRow(play, assignedSigs, renderCtx) {
   const assigned = assignedSigs.has(sig);
   const callHtml = _gpRenderCallHtml(play, renderCtx);
   const meta = [play.type, play.personnel, play.formation].filter(Boolean).join(" • ");
+  const selectionLabel = [play.formation, play.play, play.personnel].filter(Boolean).join(" ");
   return `
     <div class="gp-play-row app-library-row ${checked ? "is-selected" : ""} ${assigned ? "is-assigned" : ""}"
          draggable="true" data-sig="${escapeHtml(sig)}">
-      <input type="checkbox" class="gp-play-row-checkbox" ${checked ? "checked" : ""}
+      <input type="checkbox" class="gp-play-row-checkbox" aria-label="Select ${escapeAttr(selectionLabel)}" ${checked ? "checked" : ""}
         data-action="toggleGamePlanLibrarySelect" data-arg="${escapeHtml(sig)}" />
       <div class="gp-play-row-body">
         <div class="gp-play-row-call">${callHtml}${_gpMatchupBadges(play)}</div>
@@ -699,7 +744,8 @@ function _gpRenderBox(box, board, renderCtx) {
   // Per-box variety (unique formations + personnel)
   const uniqForms = new Set();
   const uniqPers = new Set();
-  visibleList.forEach((p) => {
+  visibleList.forEach((assignment) => {
+    const p = _gpBoxDisplayPlay(assignment);
     if (p.formation) uniqForms.add(p.formation);
     if (p.personnel) uniqPers.add(p.personnel);
   });
@@ -857,15 +903,16 @@ function _gpRenderBox(box, board, renderCtx) {
   const filterNote = boxFilterActive && list.length > 0
     ? `<div class="gp-box-filter-note">${visibleList.length} of ${list.length} shown by filters</div>`
     : "";
+  const boxTitleId = `gpBoxTitle-${encodeURIComponent(box.id)}`;
 
   const headerHtml = `
-    <div class="gp-box-header" data-action="toggleGamePlanBoxCollapse" data-arg="${escapeHtml(box.id)}">
-      <div class="gp-box-title">
-        <span class="gp-box-chevron">${collapsed ? "▶" : "▼"}</span>
+    <div class="gp-box-header">
+      <button type="button" class="gp-box-title" id="${escapeAttr(boxTitleId)}" data-action="toggleGamePlanBoxCollapse" data-arg="${escapeAttr(box.id)}" aria-expanded="${!collapsed}" aria-label="${escapeAttr(`${box.label}, ${countTitle}`)}">
+        <span class="gp-box-chevron" aria-hidden="true">${collapsed ? "▶" : "▼"}</span>
         <span>${escapeHtml(box.label)}</span>
         <span class="gp-box-count" title="${escapeHtml(countTitle)}">${countText}</span>
         ${varietyHtml}
-      </div>
+      </button>
       <div class="gp-box-actions" data-stop-toggle="1">
         ${addPlayAction}
         ${suggestAction}
@@ -927,17 +974,22 @@ function _gpRenderBox(box, board, renderCtx) {
     </div>`;
 }
 
+function _gpBoxDisplayPlay(play, sourcePlay) {
+  const variantId = _gpAssignmentVariantId(play);
+  const effective = variantId === "base" ? play
+    : getEffectivePlayVariant(sourcePlay || _gpFindPlayBySig(_gpPlaySignature(play)) || play, variantId);
+  const personnelOverride = String(play.gamePlanPersonnelOverride || "").trim();
+  return personnelOverride ? { ...effective, personnel: personnelOverride } : effective;
+}
+
 function _gpRenderBoxPlay(boxId, play, idx, allowReorder, rawIdx, renderCtx) {
   const sig = _gpRenderSig(play, renderCtx);
   const stableRawIdx = _gpNormalizeBoxPlayIndex(rawIdx);
   const actionArg = _gpBuildBoxPlayArg(boxId, sig, stableRawIdx);
   const sourcePlay = typeof _gpFindPlayBySig === "function" ? _gpFindPlayBySig(sig) || play : play;
-  const variantId = String(play.personnelVariantId || "base").trim() || "base";
-  const effectivePlay = variantId !== "base" && typeof getEffectivePlayVariant === "function"
-    ? getEffectivePlayVariant(sourcePlay, variantId) || play
-    : play;
+  const variantId = _gpAssignmentVariantId(play);
   const gamePlanPersonnelOverride = String(play.gamePlanPersonnelOverride || "").trim();
-  const displayPlay = gamePlanPersonnelOverride ? { ...effectivePlay, personnel: gamePlanPersonnelOverride } : effectivePlay;
+  const displayPlay = _gpBoxDisplayPlay(play, sourcePlay);
   const callHtml = _gpRenderCallHtml(displayPlay, renderCtx);
   const meta = [displayPlay.formation, displayPlay.personnel].filter(Boolean).join(" • ");
   const variantOptions = typeof getPlayPersonnelOptions === "function"
@@ -1060,10 +1112,13 @@ function _gpSortedBoxList(list, mode) {
     if (m === "play") return p.play || "";
     return "";
   };
+  // Keep the original assignments so rendered rows and moves retain their
+  // underlying identity. Compare the same personnel and formation as the chips.
+  const display = new Map(list.map((play) => [play, _gpBoxDisplayPlay(play)]));
   return list.slice().sort((a, b) => {
     for (const m of tiers) {
-      const av = getField(a, m);
-      const bv = getField(b, m);
+      const av = getField(display.get(a), m);
+      const bv = getField(display.get(b), m);
       const cmp = av.localeCompare(bv, undefined, { numeric: true });
       if (cmp !== 0) return cmp;
     }
@@ -1410,7 +1465,7 @@ function _gpRenderScoreboard(board, draftedPlays) {
     else if (count <= 2) status = "warn";
     const isActive = spot && spot.kind === "scenario" && spot.id === s.id;
     return `
-      <button class="gp-score-tile gp-score-${status}${isActive ? " is-active" : ""}"
+      <button type="button" class="gp-score-tile gp-score-${status}${isActive ? " is-active" : ""}" aria-pressed="${Boolean(isActive)}"
         data-action="applyGamePlanScenario" data-arg="${escapeHtml(s.id)}"
         title="${count === 0 ? `No plays for ${s.label} yet — click to highlight matching buckets` : `${count} drafted • click to spotlight matching buckets`}">
         <span class="gp-score-label">${escapeHtml(s.label)}</span>
@@ -1585,11 +1640,8 @@ function applyGamePlanScenario(id) {
   const alreadyActive = _gpFilters.spotlight
     && _gpFilters.spotlight.kind === "scenario"
     && _gpFilters.spotlight.id === id;
-  if (alreadyActive) {
-    // Toggle off: clear spotlight + clear the library filters that were applied.
-    _gpFilters.spotlight = null;
-    Object.keys(sc.filters).forEach((k) => { _gpFilters[k] = ""; });
-  } else {
+  _gpResetSpotlightFilters();
+  if (!alreadyActive) {
     // Apply: set library filters AND turn on spotlight to highlight matching boxes/plays.
     Object.entries(sc.filters).forEach(([k, v]) => { _gpFilters[k] = v; });
     _gpFilters.showAdvanced = true;

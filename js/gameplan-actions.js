@@ -49,16 +49,22 @@ function sendGamePlanToWristbandCard() {
 
 async function clearGamePlanBox(boxId) {
   if (!boxId) return;
+  const boardState = JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()]);
+  const label = _gpBoxLabel(boxId);
   const ok = await showConfirm(
-    `Clear all plays from <strong>${escapeHtml(boxId)}</strong>?`,
+    `Clear all plays from <strong>${escapeHtml(label)}</strong>?`,
     { title: "Clear Box", icon: "⨯", confirmText: "Clear", danger: true },
   );
   if (!ok) return;
+  if (boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
+    showToast("The Game Plan changed. Review the current bucket before clearing it.", { type: "warning" });
+    return;
+  }
   _gpUpdateBoard((board) => {
     board.assignments[boxId] = [];
   });
   requestRenderGamePlan();
-  showToast(`Cleared ${boxId}`, { type: "success" });
+  showToast(`Cleared ${label}`, { type: "success" });
 }
 
 async function clearGamePlanBoard() {
@@ -179,9 +185,6 @@ function toggleGamePlanLibrarySelect(sig) {
 
 function updateGamePlanFilter(field, valueOrEvent) {
   if (!field) return;
-  if (field === "search" && typeof rememberGamePlanLibrarySearchFocus === "function") {
-    rememberGamePlanLibrarySearchFocus();
-  }
   const booleanFields = typeof GP_BOOLEAN_FILTER_FIELDS !== "undefined"
     ? GP_BOOLEAN_FILTER_FIELDS
     : new Set(["hideAssigned", "onlyOpponentTagged", "filterBoxes"]);
@@ -245,9 +248,9 @@ function clearGamePlanFilters() {
     keyPlayer: "", keyPlayerName: "", constraint: "", hitChart: "",
     deadVs: "", opponent: "", notes: "",
     onlyOpponentTagged: false, hideAssigned: false, filterBoxes: false,
-    density: _gpFilters.density || "comfortable", showProgress: true,
+    density: _gpFilters.density, showProgress: _gpFilters.showProgress,
     goodVsMan: false, goodVsBear: false, goodVsOkie: false,
-    showAdvanced: _gpFilters.showAdvanced || false,
+    showAdvanced: _gpFilters.showAdvanced, showFilters: _gpFilters.showFilters,
     spotlight: null,
   };
   _gpOpenMultiFilter = "";
@@ -271,30 +274,61 @@ async function assignSelectedToGamePlanBox() {
     showToast("Check one or more plays in the library first.", { type: "warning" });
     return;
   }
-  const board = _gpEnsureBoard();
-  const allBoxes = [GP_HOLDING_BOX, ...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
+  const sigs = Array.from(_gpSelected);
+  return _gpChooseLibraryDestination(sigs, "Add to Box", `Add ${sigs.length} selected play${sigs.length === 1 ? "" : "s"} to which box?`);
+}
+
+async function _gpChooseLibraryDestination(sigs, title, message, board = _gpEnsureBoard()) {
+  const opponentKey = _gpActiveOpponentKey();
+  const boardSnapshot = JSON.stringify(board);
+  const sources = sigs.map(_gpFindPlayBySig);
+  if (sources.some((play) => !play)) {
+    showToast("The selected library plays changed. Review them before adding.", { type: "warning" });
+    return;
+  }
+  const sourceSnapshot = JSON.stringify(sources);
   const choice = await showListPicker(
-    `Add ${_gpSelected.size} selected play${_gpSelected.size === 1 ? "" : "s"} to which box?`,
-    allBoxes.map((b) => ({ value: b.id, label: b.label })),
-    { title: "Add to Box", icon: "➕" },
+    message,
+    _gpGetBoardBoxes(board).map((box) => ({ value: box.id, label: box.label })),
+    { title, icon: "➕" },
   );
   if (!choice) return;
   if (_gpShowBulkSheet) {
     document.querySelector("#gpBulkSheetOverlay .gp-bulk-close")?.focus({ preventScroll: true });
   }
-  _gpAddSigsToBox(Array.from(_gpSelected), choice, { boardWide: true });
+  if (_gpActiveOpponentKey() !== opponentKey || JSON.stringify(_gpEnsureBoard()) !== boardSnapshot) {
+    showToast("The Game Plan changed. Open the box picker again.", { type: "warning" });
+    return;
+  }
+  if (JSON.stringify(sigs.map(_gpFindPlayBySig)) !== sourceSnapshot) {
+    showToast("The selected library plays changed. Review them before adding.", { type: "warning" });
+    return;
+  }
+  _gpAddSigsToBox(sigs, choice, { boardWide: true });
 }
 
 async function deleteGamePlanBox(boxId) {
-  if (!boxId) return;
+  const board = _gpEnsureBoard();
+  const box = board.customBoxes.find((item) => item.id === boxId);
+  if (!box) return;
+  const boardState = JSON.stringify([_gpActiveOpponentKey(), board]);
   const ok = await showConfirm(
-    `Delete custom box <strong>${escapeHtml(boxId)}</strong> and discard its plays?`,
+    `Delete custom box <strong>${escapeHtml(box.label)}</strong> and discard its plays?`,
     { title: "Delete Box", icon: "🗑️", confirmText: "Delete", danger: true },
   );
   if (!ok) return;
+  if (boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
+    showToast("The Game Plan changed. Review the current bucket before deleting it.", { type: "warning" });
+    return;
+  }
   _gpUpdateBoard((b) => {
-    b.customBoxes = (b.customBoxes || []).filter((x) => x.id !== boxId);
-    delete b.assignments[boxId];
+    b.customBoxes = b.customBoxes.filter((item) => item.id !== boxId);
+    [b.assignments, b.targets, b.notes, b.sort, b.boxLabels, b.boxMeta].forEach((record) => {
+      if (record) delete record[boxId];
+    });
+    b.collapsed = b.collapsed.filter((id) => id !== boxId);
+    b.hiddenBoxes = b.hiddenBoxes.filter((id) => id !== boxId);
+    b.boxOrder = b.boxOrder.filter((id) => id !== boxId);
   });
   requestRenderGamePlan();
 }
@@ -426,7 +460,11 @@ async function moveGamePlanPlay(combined) {
   const ref = _gpParseBoxPlayArg(combined);
   if (!ref || !ref.boxId || !ref.sig) return;
   const fromBoxId = ref.boxId;
+  const opponentKey = _gpActiveOpponentKey();
   const board = _gpEnsureBoard();
+  const play = _gpFindBoxPlay(board.assignments[fromBoxId], ref.sig, ref.rawIdx);
+  if (!play) return;
+  const identity = _gpAssignmentIdentity(play);
   const choices = _gpGetBoardBoxes(board, { includeHolding: true })
     .filter((b) => b.id !== fromBoxId)
     .map((b) => ({ value: b.id, label: b.label }));
@@ -437,7 +475,16 @@ async function moveGamePlanPlay(combined) {
     { title: "Move Play", icon: "↔" },
   );
   if (!dest) return;
-  _gpMoveBetweenBoxes(fromBoxId, dest, ref.sig, ref.rawIdx);
+  const current = _gpEnsureBoard();
+  const source = current.assignments[fromBoxId] || [];
+  const currentIndex = _gpAssignmentIdentity(source[ref.rawIdx]) === identity
+    ? ref.rawIdx
+    : source.findIndex((entry) => _gpAssignmentIdentity(entry) === identity);
+  if (_gpActiveOpponentKey() !== opponentKey || currentIndex < 0 || !Array.isArray(current.assignments[dest])) {
+    showToast("The Game Plan call or destination changed. Reopen Move Play.", { type: "warning" });
+    return;
+  }
+  _gpMoveBetweenBoxes(fromBoxId, dest, ref.sig, currentIndex);
 }
 function autoRouteHoldingBox() {
   const board = _gpEnsureBoard();
@@ -515,14 +562,12 @@ async function gpAddAllVisibleToBox() {
     showToast("No visible plays to add.", { type: "warning" });
     return;
   }
-  const allBoxes = [GP_HOLDING_BOX, ...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
-  const choice = await showListPicker(
+  return _gpChooseLibraryDestination(
+    filtered.map((play) => _gpPlaySignature(play)),
+    "Add Visible to Box",
     `Add all ${filtered.length} visible play${filtered.length === 1 ? "" : "s"} to which box?`,
-    allBoxes.map((b) => ({ value: b.id, label: b.label })),
-    { title: "Add Visible to Box", icon: "➕" },
+    board,
   );
-  if (!choice) return;
-  _gpAddSigsToBox(filtered.map((p) => _gpPlaySignature(p)), choice, { boardWide: true });
 }
 
 /* -------------------------------------------------------------------------
@@ -612,10 +657,11 @@ function setGamePlanBoxSort(boxId, mode) {
 
 function openGamePlanSortAllBuckets() {
   const existing = document.getElementById("gpSortAllBucketsOverlay");
-  if (existing) return;
+  if (existing?.classList.contains("visible")) return;
+  existing?.remove();
   const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const board = _gpEnsureBoard();
-  const boxes = _gpGetBoardBoxes(board);
+  const boxes = _gpGetBoardBoxes(board, { includeHidden: true });
   const currentModes = new Set(boxes.map((box) => (board.sort && board.sort[box.id]) || "manual"));
   const selected = currentModes.size === 1 ? [...currentModes][0] : "manual";
   const overlay = document.createElement("div");
@@ -646,6 +692,8 @@ function openGamePlanSortAllBuckets() {
     closed = true;
     if (typeof closeLayer === "function") closeLayer("gpSortAllBucketsOverlay");
     else if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    overlay.inert = true;
+    overlay.setAttribute("aria-hidden", "true");
     overlay.classList.remove("visible");
     setTimeout(() => overlay.remove(), 180);
   };
@@ -685,7 +733,7 @@ function applyGamePlanSortAllBuckets(mode) {
   const nextMode = allowed.has(mode) ? mode : "manual";
   _gpUpdateBoard((board) => {
     const nextSort = {};
-    _gpGetBoardBoxes(board).forEach((box) => {
+    _gpGetBoardBoxes(board, { includeHidden: true }).forEach((box) => {
       if (nextMode !== "manual") nextSort[box.id] = nextMode;
     });
     board.sort = nextSort;
@@ -997,7 +1045,7 @@ async function openGamePlanPersonnelVariantsPicker(combined) {
    Right-click / long-press context menu on a box play
    ------------------------------------------------------------------------- */
 
-function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx) {
+function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx, trigger) {
   if (!boxId || !sig) return;
   const board = _gpEnsureBoard();
   const list = board.assignments[boxId] || [];
@@ -1005,6 +1053,10 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx) {
   const play = idx >= 0 ? list[idx] : _gpFindPlayBySig(sig);
   if (!play) return;
   const playArg = _gpBuildBoxPlayArg(boxId, sig, idx >= 0 ? idx : rawIdx);
+  const row = e.target?.closest(".gp-box-play");
+  const active = document.activeElement;
+  const returnFocus = trigger || e.target?.closest("button") ||
+    (row?.contains(active) ? active : row?.querySelector(".gp-box-play-personnel"));
   const items = [];
   items.push({
     label: "Move to box…",
@@ -1015,15 +1067,46 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx) {
     label: "Duplicate to other box…",
     icon: "copy",
     onClick: async () => {
-      const allBoxes = [GP_HOLDING_BOX, ...GP_DEFAULT_BOXES, ...(board.customBoxes || [])]
-        .filter((b) => b.id !== boxId);
+      const boardKey = _gpActiveOpponentKey();
+      const identity = _gpAssignmentIdentity(play);
+      const allBoxes = _gpGetBoardBoxes(board, { includeHidden: true }).filter((b) => b.id !== boxId);
       const dest = await showListPicker(
         "Duplicate this play to which box?",
         allBoxes.map((b) => ({ value: b.id, label: b.label })),
         { title: "Duplicate Play", iconName: "copy" },
       );
       if (!dest) return;
-      _gpAddSigsToBox([sig], dest);
+      if (_gpActiveOpponentKey() !== boardKey) {
+        showToast("The active Game Plan changed. Reopen the play menu to duplicate this call.", { type: "warning" });
+        return;
+      }
+      let duplicated = false;
+      let warning = "The source call or destination box changed.";
+      const saved = _gpUpdateBoard((currentBoard) => {
+        const source = (currentBoard.assignments[boxId] || []).find((entry) => _gpAssignmentIdentity(entry) === identity);
+        const destination = currentBoard.assignments[dest];
+        if (!source || !Array.isArray(destination)) return;
+        if (destination.some((entry) => _gpAssignmentIdentity(entry) === identity)) {
+          warning = "That exact personnel version is already in the destination box.";
+          return;
+        }
+        if (!_gpPlayAllowedOnBoard(source, currentBoard)) {
+          warning = "This template accepts passing play types only.";
+          return;
+        }
+        const copy = copyPlayWithSourceIdentity(source);
+        if (source._gpFlags) copy._gpFlags = { ...source._gpFlags };
+        destination.push(copy);
+        duplicated = true;
+      });
+      if (!duplicated) {
+        showToast(warning, { type: "warning" });
+        return;
+      }
+      if (saved) {
+        requestRenderGamePlan();
+        showToast(`Duplicated to ${_gpBoxLabel(dest)}`, { type: "success" });
+      }
     },
   });
   if (boxId !== GP_HOLDING_ID) {
@@ -1112,11 +1195,15 @@ function _gpOpenPlayContextMenu(e, boxId, sig, rawIdx) {
       button.disabled = Boolean(item.disabled);
       button.addEventListener("click", async () => {
         menu.remove();
+        returnFocus?.focus({ preventScroll: true });
         if (typeof item.onClick === "function") await item.onClick();
       });
       menu.appendChild(button);
     });
-    showContextMenu(e, menu);
+    showContextMenu(e, menu, ".cs-context-menu", {
+      initialFocus: "button",
+      onEscape: () => returnFocus?.focus({ preventScroll: true }),
+    });
   }
 }
 
@@ -1136,43 +1223,31 @@ function openGamePlanPlayActionMenu(playArg, trigger) {
     ref.boxId,
     ref.sig,
     ref.rawIdx,
+    trigger,
   );
-  requestAnimationFrame(() => {
-    document.querySelector(".gp-play-context-menu .cs-ctx-item")?.focus({ preventScroll: true });
-  });
 }
 /* -------------------------------------------------------------------------
    Box Reorder + Hide + Rename
    ------------------------------------------------------------------------- */
 
-async function openGamePlanReorderBoxes() {
+function openGamePlanReorderBoxes(options = {}) {
   const board = _gpEnsureBoard();
-  const visibleBoxes = [
-    ...GP_DEFAULT_BOXES,
-    ...(board.customBoxes || []),
-  ];
-  // Apply current order
-  const orderIdx = (id) => {
-    const i = (board.boxOrder || []).indexOf(id);
-    return i >= 0 ? i : 9999;
-  };
-  const ordered = visibleBoxes.slice().sort((x, y) => {
-    const dx = orderIdx(x.id);
-    const dy = orderIdx(y.id);
-    if (dx !== dy) return dx - dy;
-    return visibleBoxes.indexOf(x) - visibleBoxes.indexOf(y);
-  });
-  const labels = ordered.map((b) => b.label);
-  const idsByLabel = new Map();
-  ordered.forEach((b) => idsByLabel.set(b.label, b.id));
-
-  showReorderModal(labels, {
+  const ordered = _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true });
+  const labels = new Map(ordered.map(({ id, label }) => [id, label]));
+  const labelCounts = new Map();
+  labels.forEach((label) => labelCounts.set(label, (labelCounts.get(label) || 0) + 1));
+  showReorderModal(ordered.map((box) => box.id), {
     title: "↕️ Reorder Boxes",
     note: "Drag boxes to set the display order. Holding always stays first.",
     saveLabel: "💾 Save Order",
+    getLabel(id) {
+      const label = labels.get(id);
+      if (labelCounts.get(label) === 1) return label;
+      return `${label} (${label === id ? "original" : id})`;
+    },
+    returnFocus: options.returnFocus,
     onSave: (newOrder) => {
-      const newIds = newOrder.map((lab) => idsByLabel.get(lab)).filter(Boolean);
-      _gpUpdateBoard((b) => { b.boxOrder = newIds; });
+      _gpUpdateBoard((b) => { b.boxOrder = newOrder; });
       requestRenderGamePlan();
       showToast("Box order saved", { type: "success" });
     },
@@ -1221,10 +1296,10 @@ async function hideGamePlanBox(boxId) {
   showToast(`Hidden. Click 👁️ Manage Boxes to restore.`, { type: "info" });
 }
 
-async function openGamePlanManageBoxes() {
-  const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+async function openGamePlanManageBoxes(options = {}) {
+  const returnFocus = options.returnFocus || document.activeElement;
   const board = _gpEnsureBoard();
-  const all = [...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
+  const all = _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true });
   const hidden = new Set(board.hiddenBoxes || []);
   const rowsHtml = all.map((b) => {
     const count = (board.assignments[b.id] || []).length;

@@ -106,10 +106,10 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 
 ## 60–67 · Game Plan and Dashboard
 
-- [ ] **60. Library.** Test search, formation and advanced filters, matchup chips, visible selection, clear, counts, and adding selected plays to the chosen box.
-- [ ] **61. Board structure.** Add, rename, hide, collapse, reorder, clear, and remove boxes. Verify notes, targets, and matching rules after reload.
-- [ ] **62. Play chips.** Move by drag and menu. Exercise remove, flags, variants, and single-box or all-box sort. Verify order, counts, and destination.
-- [ ] **63. Smart tools and analysis.** Exercise Smart Builder, suggested fill, scenarios, health, touches, coverage, matchup analysis, and constraints against known data.
+- [x] **60. Library.** Test search, formation and advanced filters, matchup chips, visible selection, clear, counts, and adding selected plays to the chosen box.
+- [x] **61. Board structure.** Add, rename, hide, collapse, reorder, clear, and remove boxes. Verify notes, targets, and matching rules after reload.
+- [x] **62. Play chips.** Move by drag and menu. Exercise remove, flags, variants, and single-box or all-box sort. Verify order, counts, and destination.
+- [x] **63. Smart tools and analysis.** Exercise Smart Builder, suggested fill, scenarios, health, touches, coverage, matchup analysis, and constraints against known data.
 - [ ] **64. Plans.** Test Save, Save As, load, compare, rename, delete, snapshots, and templates. Verify the active board and copies after reload.
 - [ ] **65. Handoffs.** Preview and send to Script, Call Sheet, Index Cards, or Wristband. Check destination, box order, selected membership, and duplicates.
 - [ ] **66. Dashboard and schedule.** Search and select an opponent, add or remove games, activate a game, and edit week notes. Check opponent, week, and summary agree.
@@ -216,6 +216,11 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2132` | 58 · Call Sheet Index Card editor sign-off | Chromium and desktop WebKit at 1440×900 verified both editor and preview faces, live source notes, card-only write-ins, and fit reporting from sparse to over capacity. The warning stayed visible while scrolling to the add control. Save and load preserved the intended card and working copies. Delete defaulted to Cancel and removed only the library entry after confirmation. See the [Index Card spec](tests/specs/55-desktop-callsheet-index.spec.js) and `.gate-artifacts/desktop-audit/batch-ten-callsheet-index/`. |
 | `v2132` | 59 · Call Sheet sideline tools sign-off | Chromium and desktop WebKit at 1440×900 verified drawer scope, search, filters, usage sort, routing cancel and confirm, and drag to the right hash. Verified saved Wristband linking and numbers after reload, Scouting Intel with and without an opponent, Stats, all four Not On Sheet sources, and Constraints details by keyboard. Sideline View kept calls and dividers visible and Edit View restored the row tools. See the [sideline spec](tests/specs/56-desktop-callsheet-sideline.spec.js) and `.gate-artifacts/desktop-audit/batch-ten-callsheet-sideline/`. |
 | `v2132` | 06, 100 · Tenth fix batch retest | Quick smoke, global audit, and contracts passed. The 13 desktop cases passed in each engine. Focused iPad checks covered orientation, the card library, reorder, sorting, wristband import, and Constraints. See `.gate-artifacts/desktop-audit/batch-ten-chromium/`, `batch-ten-webkit-verified/`, and `batch-ten-ipad-verified/`. |
+| `v2133` | 60 · Game Plan library sign-off | Chromium and desktop WebKit at 1440×900 verified search, formation and personnel, advanced fields, Man, Bear, and Okie filters, an empty result, and visible selection and reset. Results and Add Selected stayed visible with advanced filters open. The box picker used current labels and placed the selected calls in the requested bucket. A replaced board rejected the old picker. See the [library spec](tests/specs/57-desktop-gameplan-library.spec.js) and `.gate-artifacts/desktop-audit/batch-eleven-gameplan-library/`. |
+| `v2133` | 61 · Game Plan board structure sign-off | Chromium and desktop WebKit at 1440×900 verified add, rename, hide and restore, collapse and expand, reorder with identical names, and clear or delete with cancel and confirm. Notes, targets, matching rules, order, and membership survived reload. Recreating a deleted name started with clean settings. Clear and Delete preserved replacement and other-opponent boards. See the [board structure spec](tests/specs/58-desktop-gameplan-structure.spec.js) and `.gate-artifacts/desktop-audit/batch-eleven-gameplan-structure/`. |
+| `v2133` | 62 · Game Plan play chips sign-off | Chromium and desktop WebKit at 1440×900 verified drag and menu moves, exact approved variant duplication, duplicate handling, wristband and JV flags, local personnel labels, removal, and reload. A pending move followed the selected variant when the row changed position. Sort used displayed personnel and call text, and Sort All covered hidden buckets. Keyboard and pointer menus returned focus on Escape. See the [play chips spec](tests/specs/59-desktop-gameplan-chips.spec.js) and `.gate-artifacts/desktop-audit/batch-eleven-gameplan-chips/`. |
+| `v2133` | 63 · Game Plan smart tools and analysis sign-off | Chromium and desktop WebKit at 1440×900 verified Smart Builder added the selected call to Openers and retained it on reload. Suggest honored its destination and rejected a choice after an opponent switch. Red Zone showed both ranges in the library and on the board, and the position-only Touch Tracker tile spotlighted its call. Known fixtures verified Health, Variety, the reordered Coverage Matrix, opponent pressure, and the separately labeled Call Sheet Constraints report. See the [smart tools spec](tests/specs/60-desktop-gameplan-smart.spec.js) and `.gate-artifacts/desktop-audit/batch-eleven-gameplan-smart/`. |
+| `v2133` | 06, 100 · Eleventh fix batch retest | Quick smoke, globals, and contracts passed. All 14 desktop cases passed in Chromium and desktop WebKit. Focused phone and iPad runs covered bulk selection, reorder, Game Plan dialogs, and the Coverage and Touch Tracker summaries. See `.gate-artifacts/desktop-audit/batch-eleven-chromium-final/`, `batch-eleven-webkit-final/`, and `batch-eleven-picker-phone/`. |
 
 ### First fix batch
 
@@ -309,6 +314,15 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 55 | Sort retains focus during changes and rejects a stale sheet. Cancelling Custom Order preserves its saved values. Row Copy follows the current category face, and Reorder keeps its footer in view. |
 | 58 | The fit warning stays visible during long card edits. Card Library reuses the existing linked card, opens saved cards in the editor, and protects the working card when deleting a library entry. |
 | 59 | Sideline View has a focused Edit View exit and disables row editing. Stats, Constraints, and Stale ignore spacers and dividers. The source bar counts placed calls, and Constraints details use keyboard controls. |
+
+### Eleventh fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 60 | Add Selected stays with the library selections. Advanced filters keep results in view and restore keyboard focus. Box pickers use current labels and reject a stale board or selection. |
+| 61 | Reorder uses bucket IDs and shows current names. Collapse and the bucket picker’s name prompt keep keyboard focus. Delete clears the bucket’s settings, and Clear and Delete reject a changed board. |
+| 62 | Move and Duplicate preserve the selected personnel version. Sort uses displayed values and includes hidden buckets when sorting all. The chip menu supports keyboard activation and Escape. |
+| 63 | Red Zone and Touch Tracker use matching calls in the library and on the board. Coverage uses current bucket labels and order, and the matrix fits all columns at desktop width. Suggest rejects a changed board, and the Constraints shortcut names the Call Sheet it evaluates. |
 
 ### Open desktop findings
 

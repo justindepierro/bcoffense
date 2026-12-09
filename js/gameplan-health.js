@@ -125,6 +125,10 @@ function openGamePlanHealthDetail() {
   showModal(html, { title: "🩺 Plan Health Breakdown", icon: "🩺" });
 }
 
+function _gpTouchPlayerName(play, slot) {
+  return String(play[`keyPlayerName${slot}`] || "").trim() || String(play[`keyPlayer${slot}`] || "").trim();
+}
+
 function _gpComputeTouchCounts(board, draftedPlays) {
   const drafted = Array.isArray(draftedPlays)
     ? draftedPlays
@@ -133,8 +137,7 @@ function _gpComputeTouchCounts(board, draftedPlays) {
   drafted.forEach((p) => {
     [1, 2, 3].forEach((i) => {
       const pos = p[`keyPlayer${i}`] || "";
-      const name = p[`keyPlayerName${i}`] || "";
-      const display = (name && name.trim()) || (pos && pos.trim()) || "";
+      const display = _gpTouchPlayerName(p, i);
       if (!display) return;
       if (!counts[display]) counts[display] = { count: 0, positions: new Set() };
       counts[display].count += 1;
@@ -156,7 +159,7 @@ function _gpRenderTouchTracker(board, draftedPlays) {
     const positions = Array.from(info.positions).join(", ");
     const isActive = spot && spot.kind === "player" && spot.name === name;
     return `
-      <button class="gp-touch-tile${isActive ? " is-active" : ""}" data-action="filterGamePlanByPlayer"
+      <button type="button" class="gp-touch-tile${isActive ? " is-active" : ""}" data-action="filterGamePlanByPlayer" aria-pressed="${Boolean(isActive)}"
         data-arg="${escapeHtml(name)}"
         title="${escapeHtml(name)} — ${info.count} touches${positions ? ` • ${escapeHtml(positions)}` : ""}. Click to spotlight buckets featuring this player.">
         <div class="gp-touch-name">${escapeHtml(name)}</div>
@@ -177,16 +180,11 @@ function filterGamePlanByPlayer(name) {
   if (!name) return;
   const spot = _gpFilters.spotlight;
   const alreadyActive = spot && spot.kind === "player" && spot.name === name;
-  if (alreadyActive) {
-    _gpFilters.spotlight = null;
-    _gpFilters.search = "";
-  } else {
+  _gpResetSpotlightFilters();
+  if (!alreadyActive) {
     _gpFilters.spotlight = { kind: "player", name };
-    _gpFilters.search = name;
   }
   renderGamePlan();
-  const search = document.getElementById("gpLibrarySearch");
-  if (search) search.value = _gpFilters.search;
 }
 
 function _gpPlayMatchesSpotlight(play) {
@@ -199,33 +197,42 @@ function _gpPlayMatchesSpotlight(play) {
   if (spot.kind === "player") {
     const target = (spot.name || "").trim().toLowerCase();
     if (!target) return false;
-    const names = [play.keyPlayerName1, play.keyPlayerName2, play.keyPlayerName3]
-      .filter(Boolean).map((n) => String(n).trim().toLowerCase());
-    return names.includes(target);
+    return [1, 2, 3].some((slot) => _gpTouchPlayerName(play, slot).toLowerCase() === target);
   }
   return false;
 }
 
-function clearGamePlanSpotlight() {
+function _gpResetSpotlightFilters() {
   if (!_gpFilters.spotlight) return;
   const spot = _gpFilters.spotlight;
   _gpFilters.spotlight = null;
-  // Also clear the library filter side-effects so the library returns to normal.
   if (spot.kind === "scenario") {
     const sc = GP_COVERAGE_SCENARIOS.find((s) => s.id === spot.id);
-    if (sc) Object.keys(sc.filters).forEach((k) => { _gpFilters[k] = ""; });
-  } else if (spot.kind === "player") {
-    _gpFilters.search = "";
+    if (sc) Object.entries(sc.filters).forEach(([key, value]) => {
+      if (_gpFilters[key] === value) _gpFilters[key] = "";
+    });
   }
+}
+
+function clearGamePlanSpotlight() {
+  const spot = _gpFilters.spotlight;
+  if (!spot) return;
+  const fromClearButton = document.activeElement?.dataset.action === "clearGamePlanSpotlight";
+  _gpResetSpotlightFilters();
   renderGamePlan();
+  if (fromClearButton) {
+    const action = spot.kind === "player" ? "filterGamePlanByPlayer" : "applyGamePlanScenario";
+    const arg = spot.kind === "player" ? spot.name : spot.id;
+    document.querySelector(`#gameplan button[data-action="${action}"][data-arg="${CSS.escape(arg)}"]`)?.focus({ preventScroll: true });
+  }
 }
 
 function openGamePlanCoverageMatrix() {
   const board = _gpEnsureBoard();
-  const visibleBoxes = [...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
+  const boxes = _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true });
   // Compute matrix
   let max = 0;
-  const matrix = visibleBoxes.map((b) => {
+  const matrix = boxes.map((b) => {
     const list = board.assignments[b.id] || [];
     const cells = GP_COVERAGE_SCENARIOS.map((s) => {
       const c = list.filter(s.match).length;
@@ -235,7 +242,7 @@ function openGamePlanCoverageMatrix() {
     return { box: b, cells, total: list.length };
   });
   const headerCells = GP_COVERAGE_SCENARIOS.map((s) =>
-    `<th class="gp-cmx-col-head" title="${escapeHtml(s.label)}">${escapeHtml(s.icon || "")}<br>${escapeHtml(s.shortLabel || s.label)}</th>`,
+    `<th scope="col" class="gp-cmx-col-head" title="${escapeHtml(s.label)}">${escapeHtml(s.shortLabel || s.label)}</th>`,
   ).join("");
   const bodyRows = matrix.map((row) => {
     const cells = row.cells.map((c, i) => {
@@ -245,7 +252,7 @@ function openGamePlanCoverageMatrix() {
     }).join("");
     return `
       <tr>
-        <th class="gp-cmx-row-head">${escapeHtml(row.box.label)}</th>
+        <th scope="row" class="gp-cmx-row-head">${escapeHtml(row.box.label)}</th>
         ${cells}
         <td class="gp-cmx-total">${row.total}</td>
       </tr>`;
@@ -253,14 +260,14 @@ function openGamePlanCoverageMatrix() {
   const html = `
     <div class="gp-cmx">
       <p class="gp-cmx-help">Heatmap of how each box covers the 9 game scenarios. Hot cells = strong coverage, gray = no plays match. Use this to spot gaps.</p>
-      <div class="gp-cmx-scroll">
+      <div class="gp-cmx-scroll" role="region" aria-label="Coverage by bucket and scenario" tabindex="0">
         <table class="gp-cmx-table">
-          <thead><tr><th class="gp-cmx-corner">Box \\ Scenario</th>${headerCells}<th class="gp-cmx-col-head">Total</th></tr></thead>
+          <thead><tr><th scope="col" class="gp-cmx-corner">Bucket</th>${headerCells}<th scope="col" class="gp-cmx-col-head">Total</th></tr></thead>
           <tbody>${bodyRows}</tbody>
         </table>
       </div>
     </div>`.replace(/\n\s+/g, " ");
-  showModal(html, { title: "🌡️ Coverage Matrix", icon: "🌡️" });
+  showModal(html, { title: "Coverage Matrix", icon: "🌡️" });
 }
 
 function _gpResolveOpponentTendencies() {

@@ -815,6 +815,7 @@ function showReorderModal(values, opts = {}) {
   const listId = "_reorderList";
   const layerId = "reorder-modal";
   const sourceValues = Array.isArray(values) ? values : [];
+  const getLabel = opts.getLabel || ((value) => String(value));
 
   // The helper is intentionally a singleton because every caller supplies an
   // ordered list of labels. Clean up a prior dynamic instance before the new
@@ -834,19 +835,22 @@ function showReorderModal(values, opts = {}) {
   function renderList() {
     return _reorderTempOrder
       .map(
-        (val, idx) => `
+        (val, idx) => {
+          const label = getLabel(val);
+          return `
       <div class="custom-order-item reorder-modal-item" draggable="true" data-idx="${idx}"
            data-drag="reorder" role="listitem">
         <span class="drag-handle" aria-hidden="true">☰</span>
         <span class="order-number" aria-hidden="true">${idx + 1}.</span>
-        <span class="order-value">${escapeHtml(val)}</span>
-        <span class="reorder-modal-item-actions" aria-label="Move ${escapeAttr(String(val))}">
+        <span class="order-value">${escapeHtml(label)}</span>
+        <span class="reorder-modal-item-actions" aria-label="Move ${escapeAttr(label)}">
           <button type="button" class="reorder-modal-move" data-reorder-move="up" data-idx="${idx}"
-            aria-label="Move ${escapeAttr(String(val))} up" title="Move up"${idx === 0 ? " disabled" : ""}>▲</button>
+            aria-label="Move ${escapeAttr(label)} up" title="Move up"${idx === 0 ? " disabled" : ""}>▲</button>
           <button type="button" class="reorder-modal-move" data-reorder-move="down" data-idx="${idx}"
-            aria-label="Move ${escapeAttr(String(val))} down" title="Move down"${idx === _reorderTempOrder.length - 1 ? " disabled" : ""}>▼</button>
+            aria-label="Move ${escapeAttr(label)} down" title="Move down"${idx === _reorderTempOrder.length - 1 ? " disabled" : ""}>▼</button>
         </span>
-      </div>`,
+      </div>`;
+        },
       )
       .join("");
   }
@@ -946,7 +950,7 @@ function showReorderModal(values, opts = {}) {
     _reorderTempOrder.splice(targetIdx, 0, moved);
     _reorderDraggedIdx = targetIdx;
     renderIntoList();
-    if (announcer) announcer.textContent = `${moved} moved to position ${targetIdx + 1}.`;
+    if (announcer) announcer.textContent = `${getLabel(moved)} moved to position ${targetIdx + 1}.`;
 
     // Keep the deterministic control focused after the list re-renders so
     // keyboard and switch users can make repeated moves without starting over.
@@ -1020,7 +1024,7 @@ function showReorderModal(values, opts = {}) {
       scrollElement: body,
       initialFocus: closeButton || overlay,
       onEscape: () => close(),
-      returnFocus: true,
+      returnFocus: opts.returnFocus ?? true,
     });
   } else if (typeof trapFocus === "function") {
     trapFocus(overlay);

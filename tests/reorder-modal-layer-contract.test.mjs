@@ -40,7 +40,7 @@ assert.match(
 );
 assert.match(
   reorder,
-  /openLayer\(overlay, \{[\s\S]*?id: layerId,[\s\S]*?exclusive: false,[\s\S]*?blocking: true,[\s\S]*?safeArea: true,[\s\S]*?scrollElement: body,[\s\S]*?initialFocus: closeButton \|\| overlay,[\s\S]*?onEscape: \(\) => close\(\),[\s\S]*?returnFocus: true,/,
+  /openLayer\(overlay, \{[\s\S]*?id: layerId,[\s\S]*?exclusive: false,[\s\S]*?blocking: true,[\s\S]*?safeArea: true,[\s\S]*?scrollElement: body,[\s\S]*?initialFocus: closeButton \|\| overlay,[\s\S]*?onEscape: \(\) => close\(\),[\s\S]*?returnFocus: opts\.returnFocus \?\? true,/,
   "reorder opens as a blocking, safe-area, nested-safe managed layer with a named body scroll owner, Close focus, Escape, and return focus",
 );
 assert.match(
@@ -119,8 +119,8 @@ assert.match(
 );
 assert.match(
   gamePlanActions,
-  /const idsByLabel = new Map\(\);[\s\S]*?showReorderModal\(labels,[\s\S]*?newOrder\.map\(\(lab\) => idsByLabel\.get\(lab\)\)/,
-  "the Game Plan caller retains its label-to-box-id mapping",
+  /showReorderModal\(ordered\.map\(\(box\) => box\.id\),[\s\S]*?getLabel\(id\)[\s\S]*?labels\.get\(id\)[\s\S]*?b\.boxOrder = newOrder/,
+  "the Game Plan caller carries stable ids through reorder while letting displayed labels change or repeat",
 );
 
 console.log("reorder modal layer contract: nested layer lifecycle, one scroller, touch moves, and six caller mappings passed");

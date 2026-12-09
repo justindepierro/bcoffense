@@ -486,7 +486,7 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
   body:not(.is-mobile-screen):not([data-auth-role="player"]) #gameplan .gp-library-search,
   body:not(.is-mobile-screen):not([data-auth-role="player"]) #gameplan .gp-library-filters { min-height: var(--coach-grid-control-height); font-size: var(--font-size-xs); }
   body:not(.is-mobile-screen):not([data-auth-role="player"]) #gameplan .gp-library .gp-filters-drawer {
-    max-height: min(40vh, 360px);
+    max-height: min(25vh, 240px);
     overflow: auto;
     overscroll-behavior: contain;
     padding-right: 2px;
@@ -626,6 +626,10 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
 }
 
 .gp-box-title {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
   font-weight: 600;
   font-size: var(--font-size-sm);
   color: var(--color-text);
@@ -634,6 +638,8 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
   gap: var(--space-xs);
   flex: 1 1 auto;
   min-width: 0;
+  text-align: start;
+  cursor: pointer;
 }
 
 .gp-box-count {
@@ -2961,6 +2967,9 @@ body.gp-dragging-from-box .gp-trash-zone {
 }
 
 /* -------- Coverage Matrix heatmap -------- */
+.custom-modal:has(.gp-cmx) {
+  max-width: 920px;
+}
 .gp-cmx {
   display: flex;
   flex-direction: column;
@@ -2981,6 +2990,7 @@ body.gp-dragging-from-box .gp-trash-zone {
 .gp-cmx-table {
   border-collapse: collapse;
   width: 100%;
+  min-width: 610px;
   font-size: var(--font-size-xs);
 }
 .gp-cmx-table th,
@@ -2989,6 +2999,9 @@ body.gp-dragging-from-box .gp-trash-zone {
   padding: var(--space-xs);
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+.gp-cmx-table th {
+  color: var(--color-text);
 }
 .gp-cmx-corner {
   background: var(--color-bg-light);
@@ -3003,7 +3016,9 @@ body.gp-dragging-from-box .gp-trash-zone {
   position: sticky;
   left: 0;
   z-index: var(--z-base);
-  white-space: nowrap;
+  min-width: 8rem;
+  max-width: 14rem;
+  overflow-wrap: anywhere;
 }
 .gp-cmx-col-head {
   background: var(--color-bg-light);
@@ -3011,6 +3026,7 @@ body.gp-dragging-from-box .gp-trash-zone {
 }
 .gp-cmx-cell {
   font-weight: 700;
+  color: var(--color-text);
 }
 .gp-cmx-zero {
   background: var(--color-bg-input);
@@ -3018,15 +3034,12 @@ body.gp-dragging-from-box .gp-trash-zone {
 }
 .gp-cmx-cool {
   background: var(--color-info-alpha-12);
-  color: var(--color-info);
 }
 .gp-cmx-warm {
   background: var(--color-warning-alpha-25);
-  color: var(--color-warning);
 }
 .gp-cmx-hot {
   background: var(--color-danger-alpha-30);
-  color: var(--color-danger);
 }
 .gp-cmx-total {
   font-weight: 700;
@@ -4294,7 +4307,6 @@ body.gp-printing .gp-print-detail-val {
   body.shell-phone #gameplan :is(
     .gp-command-group-primary,
     .gp-command-group-label,
-    .gp-filter-add-selection,
     .gp-box-header > .gp-box-actions:not(.gp-box-tablet-actions)
   ) {
     display: none;

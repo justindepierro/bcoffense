@@ -268,6 +268,14 @@ function _gpWireDnd() {
     e.preventDefault();
     _gpOpenPlayContextMenu(e, row.dataset.boxId, row.dataset.sig, row.dataset.rawIdx);
   });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+    const row = e.target?.closest?.(".gp-box-play[draggable='true']");
+    if (!row) return;
+    e.preventDefault();
+    const { boxId, sig, rawIdx } = row.dataset;
+    openGamePlanPlayActionMenu(_gpBuildBoxPlayArg(boxId, sig, rawIdx), e.target);
+  });
 }
 
 // Called from renderGamePlan -- now mostly a no-op for drag (delegated).
@@ -284,7 +292,13 @@ function _gpAttachBoxHandlers() {
   const boxes = document.querySelectorAll(".gp-box");
   boxes.forEach((box) => {
     const boxId = box.dataset.boxId;
-    // Prevent header-action clicks from bubbling up and toggling box collapse
+    // Keep the original pointer hit area on the header background.
+    const header = box.querySelector(".gp-box-header");
+    const titleEl = header?.querySelector(".gp-box-title");
+    header?.addEventListener("click", (event) => {
+      if (event.target === header) titleEl?.click();
+    });
+    // Prevent header-action clicks from bubbling to document-level delegation.
     box.querySelectorAll("[data-stop-toggle], .gp-box-sort").forEach((el) => {
       el.addEventListener("click", (e) => e.stopPropagation());
       el.addEventListener("mousedown", (e) => e.stopPropagation());
@@ -303,7 +317,6 @@ function _gpAttachBoxHandlers() {
       });
     });
     // Double-click on title to rename
-    const titleEl = box.querySelector(".gp-box-title");
     if (titleEl && boxId && boxId !== GP_HOLDING_ID) {
       titleEl.addEventListener("dblclick", (e) => {
         e.preventDefault();

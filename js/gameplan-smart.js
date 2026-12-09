@@ -5,10 +5,7 @@
 
 function openGamePlanStats() {
   const board = _gpEnsureBoard();
-  const allPlays = [];
-  Object.values(board.assignments || {}).forEach((arr) => {
-    (arr || []).forEach((p) => allPlays.push(p));
-  });
+  const allPlays = _gpAllDraftedPlays(board);
   if (allPlays.length === 0) {
     showToast("No plays drafted yet.", { type: "warning" });
     return;
@@ -341,7 +338,9 @@ const GP_BOX_PICTURE_PREF = {
 
 async function gpSuggestFillBox(boxId) {
   if (!boxId || !Array.isArray(plays)) return;
+  const boardKey = _gpActiveOpponentKey();
   const board = _gpEnsureBoard();
+  const baseline = JSON.stringify(board);
   const inBoxSigs = new Set((board.assignments[boxId] || []).map(_gpAssignmentIdentity));
   const intent = GP_BOX_INTENT_TYPES[boxId];
   const meta = _gpGetBoxMeta(board, boxId);
@@ -413,11 +412,15 @@ async function gpSuggestFillBox(boxId) {
     return { value: sig, label };
   });
   const choice = await showListPicker(
-    `💡 ${candidates.length} suggestion${candidates.length === 1 ? "" : "s"} for ${boxId}${opponent ? ` (opponent-tagged first)` : ""}${visionOn && pictureOrder.length ? ` • 🎯 Vision: ${pictureOrder.map((k) => pictureLabels[k] || k).join(" → ")}` : ""}:`,
+    `💡 ${candidates.length} suggestion${candidates.length === 1 ? "" : "s"} for ${escapeHtml(_gpBoxLabel(boxId))}${opponent ? ` (opponent-tagged first)` : ""}${visionOn && pictureOrder.length ? ` • 🎯 Vision: ${pictureOrder.map((k) => pictureLabels[k] || k).join(" → ")}` : ""}:`,
     items,
     { title: "Smart Fill", icon: "💡" },
   );
   if (!choice) return;
+  if (boardKey !== _gpActiveOpponentKey() || baseline !== JSON.stringify(_gpEnsureBoard())) {
+    showToast("The Game Plan changed. Reopen Suggest to review the current bucket.", { type: "warning" });
+    return;
+  }
   _gpAddSigsToBox([choice], boxId);
 }
 
