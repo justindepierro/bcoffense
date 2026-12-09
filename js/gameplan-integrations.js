@@ -15,6 +15,15 @@ function _gpExternalPlayCopy(play) {
   return copy;
 }
 
+function _gpBoxTransferPlays(board, boxId) {
+  return _gpSortedBoxList((board.assignments[boxId] || []).filter(Boolean), board.sort?.[boxId]);
+}
+
+function _gpRenderHandoffReview(groups) {
+  return `<ul class="gp-handoff-review">${groups.map(({ label, plays }) =>
+    `<li><strong>${escapeHtml(label)}</strong><ul>${plays.map((play) => `<li>${escapeHtml(play.play || play.oneWord || "Unnamed play")}</li>`).join("")}</ul></li>`).join("")}</ul>`;
+}
+
 /**
  * Build the set of call sheet category ids a single play should fan-out to.
  * - findMatchingCategories() handles all auto categories (front-page situations,
@@ -212,7 +221,7 @@ function renderCallSheetPlayTransferPreview(plan) {
     ${breakdown.length ? `<details><summary>Play and category details</summary><ul>${breakdown.join("")}</ul></details>` : ""}`;
 }
 
-async function reviewCallSheetPlayTransfer(sources, { title, allowReplace = true, numberSource } = {}) {
+async function reviewCallSheetPlayTransfer(sources, { title, allowReplace = true, useDefaultFallback = true, numberSource } = {}) {
   const categories = getCallSheetTransferCategories();
   const fallbackCategory = categories.find(({ id }) => id === "must-haves") || categories[0];
   const form = document.createElement("form");
@@ -222,8 +231,8 @@ async function reviewCallSheetPlayTransfer(sources, { title, allowReplace = true
       `<option value="${index}">${escapeHtml(label)}</option>`).join("")}</select></label>` : ""}
     <label data-transfer-fallback>Category for unmatched plays<select name="fallback">
       ${categories.map((category) =>
-        `<option value="${escapeAttr(category.id)}"${category.id === fallbackCategory?.id ? " selected" : ""}>${escapeHtml(getCategoryDisplayName(category))}</option>`).join("")}
-      <option value="">Leave unmatched plays on source</option>
+        `<option value="${escapeAttr(category.id)}"${useDefaultFallback && category.id === fallbackCategory?.id ? " selected" : ""}>${escapeHtml(getCategoryDisplayName(category))}</option>`).join("")}
+      <option value=""${useDefaultFallback ? "" : " selected"}>Leave unmatched plays on source</option>
     </select></label>
     <div data-transfer-preview></div>
     ${allowReplace ? "<p>Replace clears the categories shown in the details before adding these plays.</p>" : ""}
@@ -286,7 +295,7 @@ function applyCallSheetPlayTransfer(plan, { replace = false } = {}) {
   return changed;
 }
 
-function finishCallSheetPlayTransfer(plan, replace, undoMessage) {
+function finishCallSheetPlayTransfer(plan, replace, undoMessage, toastOptions = 8000) {
   const previous = safeDeepClone(callSheet);
   const summary = getCallSheetPlayTransferReceipt(plan, { replace });
   if (!applyCallSheetPlayTransfer(plan, { replace })) {
@@ -300,7 +309,7 @@ function finishCallSheetPlayTransfer(plan, replace, undoMessage) {
     showUndoToast(
       summary,
       () => _csUndoTransfer(previous, expected, undoMessage),
-      8000,
+      toastOptions,
     );
   }
   return saved && !hasUnsavedCallSheetWrites();
@@ -309,7 +318,7 @@ function finishCallSheetPlayTransfer(plan, replace, undoMessage) {
 async function pushGamePlanToCallSheet() {
   const board = _gpEnsureBoard();
   const boxes = _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true });
-  const entries = boxes.flatMap(({ id }) => (board.assignments[id] || []).filter(Boolean)
+  const entries = boxes.flatMap(({ id }) => _gpBoxTransferPlays(board, id)
     .map((play) => ({ play, sourceBoxId: id })));
   if (!entries.length) {
     showToast("No drafted plays to send.", { type: "warning" });
@@ -331,21 +340,36 @@ async function pushGamePlanToCallSheet() {
   }
 }
 
-function sendGamePlanToIndexCallSheet() {
+async function sendGamePlanToIndexCallSheet() {
   if (typeof createSmartCallSheetIndexCard !== "function") {
     showToast("Index Card builder is unavailable", { type: "warning" });
     return;
   }
   const board = _gpEnsureBoard();
-  const boxes = [...GP_DEFAULT_BOXES, ...(board.customBoxes || [])]
-    .filter((box) => box && box.id !== GP_HOLDING_ID && box.id !== "holding");
-  const entries = boxes.flatMap((box) => (board.assignments?.[box.id] || []).map((play) => ({ play, sourceBoxId: box.id })));
+  const boxes = _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true });
+  const entries = boxes.flatMap(({ id }) => _gpBoxTransferPlays(board, id).map((play) => ({ play, sourceBoxId: id })));
   if (!entries.length) {
     showToast("Add drafted Game Plan calls before building an Index Card.", { type: "warning" });
     return;
   }
+  const snapshot = _csPrepareTransfer();
+  if (!snapshot) return;
+  const boardState = JSON.stringify([_gpActiveOpponentKey(), board]);
   const opponent = typeof getGameWeek === "function" ? getGameWeek()?.opponentName : "";
-  createSmartCallSheetIndexCard(entries, { name: `${opponent || "Game Day"} Call Card` });
+  const name = `${opponent || "Game Day"} Call Card`;
+  const plan = _csSmartIndexPlan(entries);
+  const repeated = entries.length - plan.playCount;
+  const groups = plan.groups.map(([categoryId, plays]) => ({ label: _csSmartIndexBucketLabel(categoryId), plays }));
+  const confirmed = await showConfirm(
+    `<p>Build <strong>${escapeHtml(name)}</strong> in Call Sheet → Index Cards with ${plan.playCount} drafted call${plan.playCount === 1 ? "" : "s"}${repeated ? ` · ${repeated} repeated` : ""}.</p>${_gpRenderHandoffReview(groups)}`,
+    { title: "Build Index Card", iconName: "cards", confirmText: "Build Card" },
+  );
+  if (!confirmed) return;
+  if (!_csTransferIsCurrent(snapshot) || boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
+    _csTransferChanged();
+    return;
+  }
+  createSmartCallSheetIndexCard(entries, { name });
 }
 /* -------------------------------------------------------------------------
    Send tagged plays from the dashboard's active game plan to the boxes
@@ -452,13 +476,9 @@ async function sendDashboardGamePlanToBoxes() {
 
 async function pushGamePlanBoxToCallSheet(boxId) {
   if (!boxId) return;
-  if (typeof callSheet !== "object" || !callSheet) {
-    showToast("Call sheet isn't ready yet.", { type: "error" });
-    return;
-  }
   const board = _gpEnsureBoard();
-  const list = board.assignments[boxId] || [];
-  if (list.length === 0) {
+  const entries = _gpBoxTransferPlays(board, boxId).map((play) => ({ play, sourceBoxId: boxId }));
+  if (!entries.length) {
     showToast("This box has no plays.", { type: "warning" });
     return;
   }
@@ -466,87 +486,22 @@ async function pushGamePlanBoxToCallSheet(boxId) {
   const sheetTransfer = _csPrepareTransfer();
   if (!sheetTransfer) return;
   const boardState = JSON.stringify([_gpActiveOpponentKey(), board]);
-  // Fan-out: per play, compute target category set
-  const playerTargets =
-    typeof buildPlayerCategoryAutoFillTargets === "function"
-      ? buildPlayerCategoryAutoFillTargets(list)
-      : [];
-  const fanOut = list.map((play, index) => {
-    const targets = _gpComputeCallSheetTargets(play, boxId);
-    (playerTargets[index] || new Set()).forEach((catId) => targets.add(catId));
-    return { play, targets };
+  const box = _gpGetBoardBoxes(board, { includeHidden: true }).find(({ id }) => id === boxId);
+  const transfer = await reviewCallSheetPlayTransfer([{ label: box?.label || boxId, entries }], {
+    title: "Push Box to Call Sheet",
+    useDefaultFallback: false,
   });
-  const byCat = {};
-  fanOut.forEach(({ targets }) => {
-    targets.forEach((id) => {
-      byCat[id] = (byCat[id] || 0) + 1;
-    });
-  });
-  const filledCatIds = Object.keys(byCat);
-  if (filledCatIds.length === 0) {
-    showToast(
-      "Plays in this box don't match any call sheet category.",
-      { type: "warning" },
-    );
-    return;
-  }
-  const orderIds = CALLSHEET_CATEGORIES.map((c) => c.id);
-  const summaryItems = orderIds
-    .filter((id) => byCat[id])
-    .map((id) => {
-      const cat = CALLSHEET_CATEGORIES.find((c) => c.id === id);
-      const dn = cat
-        ? typeof getCategoryDisplayName === "function"
-          ? getCategoryDisplayName(cat)
-          : cat.name
-        : id;
-      return `<li>${escapeHtml(dn)}: <strong>${byCat[id]}</strong></li>`;
-    })
-    .join("");
-
-  const choice = await showChoice(
-    `<p>Push <strong>${list.length}</strong> play${list.length === 1 ? "" : "s"} from <strong>${escapeHtml(boxId)}</strong> into <strong>${filledCatIds.length}</strong> call sheet categor${filledCatIds.length === 1 ? "y" : "ies"}?</p>
-     <details style="font-size:var(--font-size-sm);"><summary style="cursor:pointer;color:var(--color-text-muted);">Show breakdown</summary><ul style="margin:var(--space-xs) 0 0 var(--space-md);">${summaryItems}</ul></details>`,
-    {
-      title: "Push Box to Call Sheet",
-      icon: "➡️",
-      option1: "Append",
-      option2: "Replace",
-    },
-  );
-  if (!choice) return;
+  if (!transfer) return;
   if (!_csTransferIsCurrent(sheetTransfer) ||
       boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
     _csTransferChanged();
     return;
   }
-  const replace = choice === "option2";
-
-  if (replace) {
-    filledCatIds.forEach((id) => {
-      if (!callSheet[id]) callSheet[id] = { left: [], right: [] };
-      callSheet[id].left = [];
-      callSheet[id].right = [];
-    });
-  }
-
-  let pushed = 0;
-  fanOut.forEach(({ play, targets }) => {
-    targets.forEach((id) => {
-      if (_gpPushPlayIntoCategory(play, id)) pushed += 1;
-    });
+  finishCallSheetPlayTransfer(transfer.plan, transfer.replace, "Call Sheet transfer undone", {
+    duration: 8000,
+    actionLabel: "→ Call Sheet",
+    action: () => showTab("callsheet"),
   });
-
-  const saved = saveCallSheet();
-  if (typeof scheduleRenderCallSheet === "function") {
-    scheduleRenderCallSheet();
-  } else if (typeof renderCallSheet === "function") {
-    renderCallSheet();
-  }
-  if (saved && !hasUnsavedCallSheetWrites()) showToast(
-    `Pushed ${pushed} entr${pushed === 1 ? "y" : "ies"} into ${filledCatIds.length} Call Sheet categor${filledCatIds.length === 1 ? "y" : "ies"}`,
-    { type: "success", duration: 4000, actionLabel: "→ Call Sheet", action: () => showTab("callsheet") },
-  );
 }
 /* -------------------------------------------------------------------------
    Push to Practice Script
@@ -672,7 +627,7 @@ function _gpGetWristbandTransferSources(board) {
   const boxes = _gpGetBoardBoxes(board, { includeHidden: true }).map(({ id, label }) => ({
     id,
     label,
-    plays: _gpSortedBoxList((board.assignments[id] || []).filter(Boolean), board.sort?.[id]),
+    plays: _gpBoxTransferPlays(board, id),
   }));
   const groups = [
     { value: "all", label: "All drafted plays", plays: boxes.filter(({ id }) => id !== GP_HOLDING_ID).flatMap(({ plays }) => plays) },
@@ -916,41 +871,62 @@ function _gpStorePushReceipt(dest, added, skipped) {
   } catch (error) { console.warn("Push receipt could not be stored:", error); }
 }
 
-// #135: One-click Create Script from Game Plan (period-per-box, no dialog)
+// Create Script periods from the drafted boxes in their board order.
 async function createScriptFromGamePlan() {
   if (typeof script === "undefined" || !Array.isArray(script)) {
     showToast("Script tab isn't ready yet.", { type: "error" });
     return;
   }
+  if (_storageArtifactHeldForReview("script", true)) return;
   const board = _gpEnsureBoard();
-  const allBoxes = [...GP_DEFAULT_BOXES, ...(board.customBoxes || [])];
-  const populated = allBoxes.filter((b) => (board.assignments[b.id] || []).length > 0);
-  if (!populated.length) {
-    showToast("No drafted plays in the Game Plan.", { type: "warning" });
-    return;
-  }
+  const boxes = _gpGetBoardBoxes(board, { includeHolding: false, includeHidden: true });
   const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
   const opp = gw && gw.opponentName ? gw.opponentName : "";
-  const preSnapshot = typeof safeDeepClone === "function" ? safeDeepClone(script) : JSON.parse(JSON.stringify(script));
-  const existingSigs = new Set();
-  if (typeof _gpPlaySignature === "function") {
-    script.filter((s) => !s.isSeparator).forEach((s) => existingSigs.add(_gpAssignmentIdentity({
-      ...s,
-      personnelVariantId: s.scriptPersonnelVariantId || s.personnelVariantId || "base",
-    })));
+  const existing = script.filter((row) => row && !row.isSeparator).map((row) => ({
+    ...row,
+    personnelVariantId: row.scriptPersonnelVariantId || row.personnelVariantId || "base",
+  }));
+  let pushed = 0;
+  let skipped = 0;
+  const periods = boxes.flatMap((box) => {
+    const plays = _gpBoxTransferPlays(board, box.id).filter((p) => {
+      if (existing.some((call) => gamePlanTransferCallsMatch(call, p))) {
+        skipped++;
+        return false;
+      }
+      existing.push(p);
+      pushed++;
+      return true;
+    });
+    return plays.length ? [{ box, plays, label: opp ? `${box.label} — vs ${opp}` : box.label }] : [];
+  });
+  if (!periods.length) {
+    showToast(skipped ? "All drafted calls are already in this Script." : "No drafted plays in the Game Plan.", { type: "info" });
+    return;
   }
-  let pushed = 0, skipped = 0;
-  populated.forEach((b) => {
-    const list = board.assignments[b.id] || [];
-    if (!list.length) return;
-    script.push({ isSeparator: true, label: opp ? `${b.label} — vs ${opp}` : b.label, id: Date.now() + Math.random() });
-    list.forEach((p) => {
-      const sig = typeof _gpPlaySignature === "function" ? _gpAssignmentIdentity(p) : null;
-      if (sig && existingSigs.has(sig)) { skipped++; return; }
-      if (sig) existingSigs.add(sig);
+  const boardState = JSON.stringify([_gpActiveOpponentKey(), board]);
+  const scriptState = JSON.stringify(script);
+  const revision = scriptEditorRevision;
+  const destination = activeScriptSaveTitle || document.getElementById("scriptName")?.value.trim() || "the open Script";
+  const confirmed = await showConfirm(
+    `<p>Append ${pushed} play${pushed === 1 ? "" : "s"} in ${periods.length} new period${periods.length === 1 ? "" : "s"} to <strong>${escapeHtml(destination)}</strong>${skipped ? ` · ${skipped} duplicate${skipped === 1 ? "" : "s"} skipped` : ""}.</p>${_gpRenderHandoffReview(periods)}`,
+    { title: "Create Script from Game Plan", iconName: "clipboard-list", confirmText: "Create Periods" },
+  );
+  if (!confirmed || _storageArtifactHeldForReview("script", true)) return;
+  if (revision !== scriptEditorRevision || scriptState !== JSON.stringify(script) ||
+      boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
+    showToast("The Game Plan or Script changed. Review the transfer again.", { type: "warning" });
+    return;
+  }
+
+  const previous = safeDeepClone(script);
+  saveScriptState();
+  periods.forEach(({ box, label, plays }) => {
+    script.push({ isSeparator: true, label, id: Date.now() + Math.random() });
+    plays.forEach((p) => {
       script.push(
         typeof createScriptPlayFromGamePlan === "function"
-          ? createScriptPlayFromGamePlan(_gpExternalPlayCopy(p), { board, box: b })
+          ? createScriptPlayFromGamePlan(_gpExternalPlayCopy(p), { board, box })
           : (typeof copyPlayWithSourceIdentity === "function"
             ? copyPlayWithSourceIdentity(_gpExternalPlayCopy(p), { _gpSource: true, id: Date.now() + Math.random() })
             : {
@@ -963,24 +939,24 @@ async function createScriptFromGamePlan() {
               id: Date.now() + Math.random(),
             }),
       );
-      pushed++;
     });
   });
-  if (typeof markScriptDirty === "function") markScriptDirty();
-  if (typeof scheduleScriptAutosave === "function") scheduleScriptAutosave();
-  if (typeof renderScript === "function") renderScript();
-  if (pushed > 0 && typeof confirmScriptHandoffPersistence === "function") {
-    await confirmScriptHandoffPersistence(
-      `Created ${pushed} Script play${pushed !== 1 ? "s" : ""} from the Game Plan.`,
-    );
-  }
-  showUndoToast(`Script created: ${pushed} play${pushed !== 1 ? "s" : ""} in ${populated.length} periods${skipped > 0 ? ` · ${skipped} skipped` : ""}`, () => {
-    script.splice(0, script.length, ...preSnapshot);
-    if (typeof markScriptDirty === "function") markScriptDirty();
-    if (typeof renderScript === "function") renderScript();
-    showToast("Create from Game Plan undone", { type: "info", duration: 2000 });
+  renderScript();
+  const transferredScript = JSON.stringify(script);
+  const authGeneration = blockedArtifactReviewAuthGeneration;
+  const saved = await confirmScriptHandoffPersistence(`Created ${pushed} Script play${pushed === 1 ? "" : "s"} from the Game Plan.`);
+  if (authGeneration !== blockedArtifactReviewAuthGeneration || transferredScript !== JSON.stringify(script)) return;
+  const savedId = activeScriptSaveId;
+  if (saved) showUndoToast(`Script created: ${pushed} play${pushed === 1 ? "" : "s"} in ${periods.length} period${periods.length === 1 ? "" : "s"}${skipped ? ` · ${skipped} skipped` : ""}`, () => {
+    if (authGeneration !== blockedArtifactReviewAuthGeneration || savedId !== activeScriptSaveId || transferredScript !== JSON.stringify(script)) {
+      showToast("The Script changed. Review your latest edits before undoing the transfer.", { type: "warning" });
+      return false;
+    }
+    saveScriptState();
+    script.splice(0, script.length, ...previous);
+    renderScript();
   }, 8000);
-  if (typeof showTab === "function") showTab("script");
+  showTab("script");
 }
 
 /* -------------------------------------------------------------------------
@@ -991,47 +967,34 @@ async function openGamePlanCompare() {
   const snaps = _gpSnapshotsForOpponent();
   const board = _gpEnsureBoard();
   const totalDrafted = _gpAllAssignedSigs(board).size;
-  // Build pickable list: current + saved snapshots
-  const items = [];
-  if (totalDrafted > 0) items.push({ value: "__current__", label: `🟢 Current board (${totalDrafted} plays)` });
-  snaps.forEach((s) => {
-    items.push({ value: s.id, label: `💾 ${s.name} — ${new Date(s.savedAt).toLocaleDateString()}` });
-  });
+  const sources = new Map([["__current__", { name: "Current board", board }]]);
+  const items = [{ value: "__current__", label: `🟢 Current board (${totalDrafted} plays)` }];
+  for (const snap of snaps) {
+    sources.set(snap.id, snap);
+    items.push({ value: snap.id, label: `💾 ${snap.name} — ${new Date(snap.savedAt).toLocaleDateString()}` });
+  }
   if (items.length < 2) {
     showToast("Save at least one snapshot to compare. (Use 💾 Save Plan first.)", { type: "warning" });
     return;
   }
-  const a = await showListPicker("Pick the FIRST plan:", items, { title: "🔄 Compare Plans (1/2)", icon: "🔄" });
+  const a = await showListPicker("Pick the FIRST plan:", items, { title: "Compare Plans (1/2)", iconName: "arrows-exchange" });
   if (!a) return;
   const b = await showListPicker("Pick the SECOND plan:", items.filter((x) => x.value !== a),
-    { title: "🔄 Compare Plans (2/2)", icon: "🔄" });
+    { title: "Compare Plans (2/2)", iconName: "arrows-exchange" });
   if (!b) return;
-  _gpRenderCompareModal(a, b);
-}
-
-function _gpResolvePlanSource(id) {
-  if (id === "__current__") {
-    const board = _gpEnsureBoard();
-    return { name: "Current board", board };
-  }
-  const snap = _gpSnapshotsForOpponent().find((s) => s.id === id);
-  if (!snap) return null;
-  return { name: snap.name, board: snap.board };
+  _gpRenderCompareModal(sources.get(a), sources.get(b));
 }
 
 function _gpAssignmentsByBox(board) {
-  // Return Map<boxId, Set<base play + personnel version>>
   const map = new Map();
   Object.entries(board.assignments || {}).forEach(([boxId, list]) => {
-    map.set(boxId, new Set((list || []).map(_gpAssignmentIdentity)));
+    map.set(boxId, new Map((list || []).map((play) => [_gpAssignmentIdentity(play), play])));
   });
   return map;
 }
 
-function _gpRenderCompareModal(idA, idB) {
-  const a = _gpResolvePlanSource(idA);
-  const b = _gpResolvePlanSource(idB);
-  if (!a || !b) {
+function _gpRenderCompareModal(a, b) {
+  if (!a?.board || !b?.board) {
     showToast("Couldn't load one of those plans.", { type: "error" });
     return;
   }
@@ -1040,10 +1003,12 @@ function _gpRenderCompareModal(idA, idB) {
   const allBoxIds = new Set([...mapA.keys(), ...mapB.keys()]);
   const labelFor = (id) => {
     if (id === GP_HOLDING_ID) return "📥 Holding";
+    for (const board of [b.board, a.board]) {
+      const label = board.boxLabels?.[id] || board.customBoxes?.find((box) => box.id === id)?.label;
+      if (label) return label;
+    }
     const def = GP_DEFAULT_BOXES.find((x) => x.id === id);
-    if (def) return def.label;
-    const cb = (a.board.customBoxes || []).concat(b.board.customBoxes || []).find((x) => x.id === id);
-    return cb ? cb.label : id;
+    return def ? def.label : id;
   };
 
   let totalAdded = 0;
@@ -1051,39 +1016,40 @@ function _gpRenderCompareModal(idA, idB) {
   let totalShared = 0;
   const rows = [];
   allBoxIds.forEach((boxId) => {
-    const sa = mapA.get(boxId) || new Set();
-    const sb = mapB.get(boxId) || new Set();
-    const added = [...sb].filter((s) => !sa.has(s));
-    const removed = [...sa].filter((s) => !sb.has(s));
-    const shared = [...sa].filter((s) => sb.has(s));
-    if (added.length === 0 && removed.length === 0 && shared.length === 0) return;
+    const sa = mapA.get(boxId) || new Map();
+    const sb = mapB.get(boxId) || new Map();
+    if (sa.size === 0 && sb.size === 0) return;
+    const added = [...sb].filter(([identity]) => !sa.has(identity)).map(([, play]) => play);
+    const removed = [...sa].filter(([identity]) => !sb.has(identity)).map(([, play]) => play);
+    const shared = sa.size - removed.length;
     totalAdded += added.length;
     totalRemoved += removed.length;
-    totalShared += shared.length;
+    totalShared += shared;
     rows.push({ boxId, added, removed, shared });
   });
 
   rows.sort((x, y) => (y.added.length + y.removed.length) - (x.added.length + x.removed.length));
 
-  const sigToShort = (sig) => {
-    const p = _gpFindPlayBySig(sig);
-    if (!p) return escapeHtml(sig);
-    return typeof getFullCall === "function"
-      ? getFullCall(p, { showLineCall: false, showEmoji: true })
-      : escapeHtml(p.play || sig);
+  const shortCall = (play) => {
+    const variantId = _gpAssignmentVariantId(play);
+    const savedVariant = getPlayPersonnelVariant(play, variantId);
+    const display = _gpBoxDisplayPlay(play, savedVariant ? play : undefined);
+    const call = getFullCall(display, { showLineCall: false, showEmoji: true });
+    const personnel = (variantId !== "base" || play.gamePlanPersonnelOverride) && display.personnel;
+    return personnel ? `${call} (${escapeHtml(personnel)})` : call;
   };
 
   const rowsHtml = rows.map((r) => {
     const addedHtml = r.added.length === 0 ? `<li class="gp-cmp-empty">—</li>`
-      : r.added.map((s) => `<li class="gp-cmp-added">+ ${sigToShort(s)}</li>`).join("");
+      : r.added.map((play) => `<li class="gp-cmp-added">+ ${shortCall(play)}</li>`).join("");
     const removedHtml = r.removed.length === 0 ? `<li class="gp-cmp-empty">—</li>`
-      : r.removed.map((s) => `<li class="gp-cmp-removed">− ${sigToShort(s)}</li>`).join("");
+      : r.removed.map((play) => `<li class="gp-cmp-removed">− ${shortCall(play)}</li>`).join("");
     return `
       <div class="gp-cmp-row">
         <div class="gp-cmp-row-head">
           <span class="gp-cmp-row-label">${escapeHtml(labelFor(r.boxId))}</span>
           <span class="gp-cmp-row-stats">
-            <span class="gp-cmp-shared">${r.shared.length} shared</span>
+            <span class="gp-cmp-shared">${r.shared} shared</span>
             <span class="gp-cmp-added-count">+${r.added.length}</span>
             <span class="gp-cmp-removed-count">−${r.removed.length}</span>
           </span>
@@ -1107,7 +1073,7 @@ function _gpRenderCompareModal(idA, idB) {
       </div>
       <div class="gp-cmp-rows">${rowsHtml || `<p class="gp-cmp-empty">Both plans are identical.</p>`}</div>
     </div>`.replace(/\n\s+/g, " ");
-  showModal(html, { title: "🔄 Plan Comparison", icon: "🔄" });
+  showModal(html, { title: "Plan Comparison", iconName: "arrows-exchange" });
 }
 
 /* -------------------------------------------------------------------------

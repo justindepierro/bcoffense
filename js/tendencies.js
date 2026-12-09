@@ -1116,7 +1116,7 @@ async function addTendenciesOpponent() {
     icon: "🏈",
   });
   if (!name || !name.trim()) return;
-  tendenciesOpponents.push({ name: name.trim(), plays: [] });
+  tendenciesOpponents.push({ id: createPlayId("opp"), name: name.trim(), plays: [] });
   saveTendencies();
   renderTendenciesHome();
 }

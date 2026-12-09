@@ -3270,6 +3270,18 @@ body.gp-dragging-from-box .gp-trash-zone {
 /* =========================================================================
    v349: Box info popup (ℹ️) + print bucket-detail block
    ========================================================================= */
+.gp-handoff-review {
+  display: grid;
+  gap: var(--space-sm);
+  margin: var(--space-sm) 0 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.gp-handoff-review ul {
+  padding-inline-start: var(--space-lg);
+}
+
 .gp-info-modal {
   max-width: 720px;
   width: min(720px, 100%);

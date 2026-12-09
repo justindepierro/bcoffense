@@ -38,7 +38,10 @@ function _gpSetActiveSnapshot(snapshot, key = _gpActiveOpponentKey()) {
     return true;
   }
   boards[key] = { ...board, activeSnapshotId: id, activeSnapshotName: name, sheetTitle: title };
-  return _gpSaveBoards(boards);
+  if (!_gpSaveBoards(boards)) return false;
+  const titleEl = document.querySelector?.("#gameplan .gp-cmd-title");
+  if (titleEl && key === _gpActiveOpponentKey()) titleEl.textContent = title || "Game Plan";
+  return true;
 }
 
 function _gpActiveSnapshotForBoard(board, snapshots) {
@@ -207,7 +210,7 @@ async function openGamePlanSnapshotsMenu() {
   const choice = await showListPicker(
     "Pick a saved plan:",
     items,
-    { title: "📂 Saved Plans", icon: "📂" },
+    { title: "Saved Plans", iconName: "folder-open" },
   );
   if (!choice) return;
   const action = await showChoice(
@@ -225,17 +228,23 @@ async function openGamePlanSnapshotsMenu() {
 }
 
 async function _gpLoadSnapshot(snapId) {
-  const all = _gpLoadAllSnapshots();
   const key = _gpActiveOpponentKey();
-  const snap = (all[key] || []).find((s) => s.id === snapId);
+  const snap = _gpSnapshotsForOpponent().find((s) => s.id === snapId);
   if (!snap) return;
+  const board = _gpEnsureBoard();
   const ok = await showConfirm(
     `Load <strong>${escapeHtml(snap.name)}</strong>? This replaces the current game plan board for ${escapeHtml(key === "__unassigned__" ? "this session" : key)}.`,
     { title: "Load Plan", icon: "📂", confirmText: "Load", danger: true },
   );
   if (!ok) return;
+  const current = _gpSnapshotsForOpponent().find((s) => s.id === snapId);
+  if (key !== _gpActiveOpponentKey() || JSON.stringify(board) !== JSON.stringify(_gpEnsureBoard())
+    || JSON.stringify(snap) !== JSON.stringify(current)) {
+    showToast("The board or saved plan changed. Review the current board and try loading again.", { type: "warning" });
+    return false;
+  }
   const boards = _gpLoadBoards();
-  boards[key] = _gpBoardWithActiveSnapshot(snap.board, snap);
+  boards[key] = _gpPrepareBoardForSnapshot(snap.board, snap);
   if (!_gpConfirmPlanWrite(() => _gpSaveBoards(boards), "The saved plan could not be opened. Your current board is still open.")) return false;
   renderGamePlan();
   showToast(`Loaded “${snap.name}” · Save updates this plan`, { type: "success" });
@@ -243,15 +252,20 @@ async function _gpLoadSnapshot(snapId) {
 }
 
 async function _gpDeleteSnapshot(snapId) {
-  const all = _gpLoadAllSnapshots();
   const key = _gpActiveOpponentKey();
-  const snap = (all[key] || []).find((s) => s.id === snapId);
+  const snap = _gpSnapshotsForOpponent().find((s) => s.id === snapId);
   if (!snap) return;
   const ok = await showConfirm(
     `Delete saved plan <strong>${escapeHtml(snap.name)}</strong>?`,
     { title: "Delete Plan", icon: "🗑️", confirmText: "Delete", danger: true },
   );
   if (!ok) return;
+  const all = _gpLoadAllSnapshots();
+  const current = (all[key] || []).find((s) => s.id === snapId);
+  if (key !== _gpActiveOpponentKey() || JSON.stringify(snap) !== JSON.stringify(current)) {
+    showToast("The saved plan changed. Open Saved Plans and try again.", { type: "warning" });
+    return false;
+  }
   all[key] = (all[key] || []).filter((s) => s.id !== snapId);
   if (!_gpConfirmPlanWrite(() => _gpSaveAllSnapshots(all), "The plan could not be deleted. It is still in Saved Plans.")) return false;
   const board = _gpEnsureBoard();
@@ -489,8 +503,7 @@ function _gpTemplatePlayCount(templateOrBoard) {
   );
 }
 
-function _gpBuildTemplate(name, includePlays) {
-  const board = _gpEnsureBoard();
+function _gpBuildTemplate(board, name, includePlays) {
   const assignments = {};
   _gpTemplateBoxIds(board).forEach((boxId) => {
     assignments[boxId] = includePlays
@@ -577,6 +590,7 @@ function _gpTemplateLabel(template) {
 }
 
 async function saveGamePlanTemplate() {
+  const key = _gpActiveOpponentKey();
   const board = _gpEnsureBoard();
   const draftedCount = _gpTemplatePlayCount(board);
   const defaultName = (() => {
@@ -605,14 +619,12 @@ async function saveGamePlanTemplate() {
     includePlays = choice === "option2";
   }
 
-  const templates = _gpLoadTemplates();
-  const existingIdx = templates.findIndex(
+  const existing = _gpLoadTemplates().find(
     (template) => String(template.name || "").toLowerCase() === name.trim().toLowerCase(),
   );
-  const nextTemplate = _gpBuildTemplate(name, includePlays);
-  if (existingIdx >= 0) {
+  if (existing) {
     const ok = await showConfirm(
-      `Replace existing template <strong>${escapeHtml(templates[existingIdx].name)}</strong>?`,
+      `Replace existing template <strong>${escapeHtml(existing.name)}</strong>?`,
       {
         title: "Replace Template",
         icon: "📁",
@@ -621,7 +633,20 @@ async function saveGamePlanTemplate() {
       },
     );
     if (!ok) return;
-    nextTemplate.id = templates[existingIdx].id || nextTemplate.id;
+  }
+  if (key !== _gpActiveOpponentKey() || JSON.stringify(board) !== JSON.stringify(_gpEnsureBoard())) {
+    showToast("The Game Plan board changed. Review it before saving a template.", { type: "warning" });
+    return false;
+  }
+  const templates = _gpLoadTemplates();
+  const nextTemplate = _gpBuildTemplate(board, name, includePlays);
+  if (existing) {
+    const existingIdx = templates.findIndex((template) => template.id === existing.id);
+    if (JSON.stringify(existing) !== JSON.stringify(templates[existingIdx])) {
+      showToast("The template changed. Review Game Plan Templates and try again.", { type: "warning" });
+      return false;
+    }
+    nextTemplate.id = existing.id || nextTemplate.id;
     templates.splice(existingIdx, 1, nextTemplate);
   } else {
     templates.unshift(nextTemplate);
@@ -641,7 +666,7 @@ async function openGamePlanTemplatesMenu() {
       value: template.id,
       label: _gpTemplateLabel(template),
     })),
-    { title: "📁 Game Plan Templates", icon: "📁" },
+    { title: "Game Plan Templates", iconName: "folder-open" },
   );
   if (!choice) return;
   const selected = templates.find((template) => template.id === choice);
@@ -670,6 +695,7 @@ async function _gpLoadTemplate(templateId) {
   if (!template) return;
 
   const key = _gpActiveOpponentKey();
+  const board = _gpEnsureBoard();
   const opponentLabel = key === "__unassigned__" ? "the current board" : key;
   const playCopy = template.includePlays
     ? ` This also loads ${template.playCount || _gpTemplatePlayCount(template)} saved play${(template.playCount || _gpTemplatePlayCount(template)) === 1 ? "" : "s"}.`
@@ -685,6 +711,12 @@ async function _gpLoadTemplate(templateId) {
   );
   if (!ok) return;
 
+  const current = _gpAvailableTemplates().find((item) => item.id === templateId);
+  if (key !== _gpActiveOpponentKey() || JSON.stringify(board) !== JSON.stringify(_gpEnsureBoard())
+    || JSON.stringify(template) !== JSON.stringify(current)) {
+    showToast("The board or template changed. Review the current board and try loading again.", { type: "warning" });
+    return false;
+  }
   const all = _gpLoadBoards();
   all[key] = _gpBoardFromTemplate(template);
   if (!_gpConfirmPlanWrite(() => _gpSaveBoards(all), "The Game Plan template could not be opened. Your current board is still open.")) return false;
@@ -710,8 +742,7 @@ async function _gpLoadTemplate(templateId) {
 }
 
 async function _gpDeleteTemplate(templateId) {
-  const templates = _gpLoadTemplates();
-  const template = templates.find((item) => item.id === templateId);
+  const template = _gpLoadTemplates().find((item) => item.id === templateId);
   if (!template) return;
   if (template.builtIn) return;
   const ok = await showConfirm(
@@ -724,6 +755,12 @@ async function _gpDeleteTemplate(templateId) {
     },
   );
   if (!ok) return;
+  const templates = _gpLoadTemplates();
+  const current = templates.find((item) => item.id === templateId);
+  if (JSON.stringify(template) !== JSON.stringify(current)) {
+    showToast("The template changed. Review Game Plan Templates and try again.", { type: "warning" });
+    return false;
+  }
   if (!_gpConfirmPlanWrite(() => _gpSaveTemplates(templates.filter((item) => item.id !== templateId)), "The Game Plan template could not be deleted. It is still in Templates.")) return false;
   showToast("Template deleted", { type: "success" });
   return true;

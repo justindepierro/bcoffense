@@ -14,9 +14,6 @@ const TAB_INDEX_MAP = {
   quiz: 12,
 };
 
-// Timer for debounced last-tab persistence per opponent (#28)
-let _lastTabSaveTimer = null;
-
 // Supporting utilities surfaced through the Utilities menu rather than as
 // equal-weight primary tabs (roadmap immediate fix #7).
 const UTILITY_TABS = new Set([
@@ -288,16 +285,13 @@ function showTab(tabName) {
   if (typeof updateMobileCoachDock === "function") updateMobileCoachDock();
   if (typeof queueMobileShellStateSync === "function") queueMobileShellStateSync();
 
-  // #28: Persist last active tab per opponent (debounced to avoid excessive writes)
-  clearTimeout(_lastTabSaveTimer);
-  _lastTabSaveTimer = setTimeout(() => {
-    const gw = getGameWeek();
-    if (gw.opponentIndex === null) return;
-    if (!gw.lastTabs || typeof gw.lastTabs !== "object") gw.lastTabs = {};
-    gw.lastTabs[String(gw.opponentIndex)] = tabName;
-    // The remembered tab is a device-only convenience. GAME_WEEK also holds
-    // shared coach data, so this local navigation preference must never queue
-    // a multi-megabyte workspace publish by itself.
-    storageManager.set(STORAGE_KEYS.GAME_WEEK, gw, { skipCloudAutoPush: true });
-  }, 600);
+  if (!GAME_WEEK_WORK_TABS.has(tabName)) return;
+  const gw = getGameWeek();
+  if (!gw.opponentName) return;
+  const legacyKey = Number.isInteger(gw.opponentIndex) ? String(gw.opponentIndex) : "";
+  const key = gw.opponentId || legacyKey;
+  if (!key || gw.lastTabs?.[key] === tabName) return;
+  gw.lastTabs = { ...gw.lastTabs, [key]: tabName };
+  // Navigation is a device preference inside a shared record. Avoid queuing a workspace publish.
+  storageManager.set(STORAGE_KEYS.GAME_WEEK, gw, { skipCloudAutoPush: true });
 }

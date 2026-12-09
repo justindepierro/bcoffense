@@ -2,9 +2,8 @@
 /**
  * Dashboard staff-tablet-landscape command hierarchy contract.
  *
- * The active opponent and game-week field stay on the direct path. Snapshot
- * actions use the shared anchored menu, which must remain reachable above the
- * Dashboard panel's deliberate vertical scroll owner.
+ * The active opponent fields and snapshot actions stay directly accessible
+ * above the Dashboard panel's vertical scroll owner.
  */
 const { test, expect } = require("@playwright/test");
 const {
@@ -65,8 +64,6 @@ async function dashboardTabletState(page) {
     const search = document.getElementById("dashSearchInput");
     const opponent = document.getElementById("dashOpponentSelect");
     const week = document.getElementById("dashWeekLabel");
-    const more = document.getElementById("dashWeekTabletMoreTrigger");
-    const directActions = Array.from(panel?.querySelectorAll(".dash-week-desktop-action") || []).map(read);
     return {
       bodyClass: document.body.className,
       bodyOwner: document.body.dataset.scrollOwner || "",
@@ -75,14 +72,12 @@ async function dashboardTabletState(page) {
       search: read(search),
       opponent: read(opponent),
       week: read(week),
-      more: read(more),
-      directActions,
     };
   });
 }
 
 test.describe("Dashboard staff tablet landscape", () => {
-  test("coach keeps active week controls direct and moves snapshot tools into anchored More at 1024 and 1366", async ({ page }, testInfo) => {
+  test("coach keeps active week controls and snapshot tools reachable at 1024 and 1366", async ({ page }, testInfo) => {
     test.skip(
       testInfo.project.name !== "ipad-landscape",
       "This contract requires the touch-enabled iPad landscape project.",
@@ -110,13 +105,11 @@ test.describe("Dashboard staff tablet landscape", () => {
         search: state.search,
         opponent: state.opponent,
         week: state.week,
-        more: state.more,
       }).forEach(([name, target]) => {
         expect(target).not.toBeNull();
         expect(target?.width || 0, `${name}: ${JSON.stringify(target)}`).toBeGreaterThanOrEqual(44);
         expect(target?.height || 0, `${name}: ${JSON.stringify(target)}`).toBeGreaterThanOrEqual(44);
       });
-      state.directActions.forEach((action) => expect(action?.display).toBe("none"));
 
       // Prove the Dashboard panel owns the vertical axis rather than a nested
       // command strip. The temporary height is removed before the next size.
@@ -151,52 +144,21 @@ test.describe("Dashboard staff tablet landscape", () => {
       expect(ownership?.panelTop || 0).toBeGreaterThan(0);
       expect(ownership?.nestedScrollers || []).toEqual([]);
 
-      const more = page.locator("#dashWeekTabletMoreTrigger");
-      await more.click();
-      const menu = page.locator("#dashWeekTabletMoreMenu");
-      await expect(menu).toBeVisible();
-      const menuState = await menu.evaluate((element) => {
-        const rect = element.getBoundingClientRect();
-        const actions = [...element.querySelectorAll("button")].map((button) => {
-          const box = button.getBoundingClientRect();
-          return {
-            action: button.dataset.action || "",
-            width: Math.round(box.width),
-            height: Math.round(box.height),
-          };
-        });
-        return {
-          role: element.getAttribute("role") || "",
-          position: getComputedStyle(element).position,
-          rect: {
-            left: Math.round(rect.left),
-            top: Math.round(rect.top),
-            right: Math.round(rect.right),
-            bottom: Math.round(rect.bottom),
-          },
-          viewport: { width: window.innerWidth, height: window.innerHeight },
-          actions,
-        };
-      });
-      expect(menuState.role).toBe("menu");
-      expect(menuState.position).toBe("fixed");
-      expect(menuState.rect.left).toBeGreaterThanOrEqual(-1);
-      expect(menuState.rect.top).toBeGreaterThanOrEqual(-1);
-      expect(menuState.rect.right).toBeLessThanOrEqual(menuState.viewport.width + 1);
-      expect(menuState.rect.bottom).toBeLessThanOrEqual(menuState.viewport.height + 1);
-      expect(menuState.actions.map((item) => item.action)).toEqual([
-        "duplicateGameWeek",
-        "archiveGameWeek",
-        "showGameWeekArchive",
-      ]);
-      menuState.actions.forEach((target) => {
-        expect(target.width).toBeGreaterThanOrEqual(44);
-        expect(target.height).toBeGreaterThanOrEqual(44);
-      });
-
+      const actions = page.locator("#dashboard .dash-opponent-right");
+      const duplicate = actions.getByRole("button", { name: "Duplicate Week", exact: true });
+      await duplicate.press("Enter");
+      const prompt = page.getByRole("dialog", { name: "Duplicate Game Week", exact: true });
+      await expect(prompt.getByRole("textbox")).toHaveValue("Tablet Week (Rematch)");
       await page.keyboard.press("Escape");
-      await expect(menu).toBeHidden();
-      await expect(more).toBeFocused();
+      await expect(prompt).toBeHidden();
+      await expect(duplicate).toBeFocused();
+
+      await actions.getByRole("button", { name: "Archive Week", exact: true }).click();
+      await actions.getByRole("button", { name: "Archives", exact: true }).click();
+      const archive = page.getByRole("dialog", { name: "Game Week Archive", exact: true });
+      await expect(archive.getByRole("button", { name: /Tablet North — Tablet Week/ }).first()).toBeVisible();
+      await archive.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(archive).toBeHidden();
       await assertNoHorizontalOverflow(page);
     }
   });

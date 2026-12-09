@@ -1446,7 +1446,8 @@ function checkGamePlanActiveSnapshotSaveContract() {
     !/function _gpResolveCurrentSnapshotForSave\(board, all, key\)/.test(snapshots) ||
     !/_gpResolveCurrentSnapshotForSave\(board, all, key\)/.test(snapshots) ||
     !/if \(activeSnapshot\) \{[\s\S]*?activeSnapshot\.board = _gpPrepareBoardForSnapshot\(board, activeSnapshot\)/.test(snapshots) ||
-    !/boards\[key\] = _gpBoardWithActiveSnapshot\(snap\.board, snap\)/.test(snapshots) ||
+    !/boards\[key\] = _gpPrepareBoardForSnapshot\(snap\.board, snap\)/.test(snapshots) ||
+    !/function _gpPrepareBoardForSnapshot\(board, snapshot\) \{[\s\S]*?return _gpBoardWithActiveSnapshot\(board, snapshot\)/.test(snapshots) ||
     !/function saveGamePlanSnapshotAsNew\(\)/.test(snapshots) ||
     !/function openGamePlanPlanCenter\(\)/.test(actions) ||
     !/function saveGamePlanAsNewFromActions\(\)/.test(actions) ||

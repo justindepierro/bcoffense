@@ -23,12 +23,15 @@ const DASH_STALE_ARTIFACT_MS = 14 * 24 * 60 * 60 * 1000;
  */
 function onDashNotesChange(value, sourceId = "dashNotesArea") {
   _dashSyncNotesTextareas(value, sourceId);
+  const gw = getGameWeek();
+  gw.notes = value;
+  if (!storageManager.set(STORAGE_KEYS.GAME_WEEK, gw)) return;
   clearTimeout(_dashNotesTimer);
   _dashNotesTimer = setTimeout(() => {
-    const gw = getGameWeek();
-    gw.notes = value;
-    storageManager.set(STORAGE_KEYS.GAME_WEEK, gw);
-  }, 400);
+    if (currentActiveTab === "dashboard" && !isPlayerDashboardRole()) {
+      renderGameWeekCommandCenter(getGameWeek(), storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []));
+    }
+  }, 120);
 }
 
 function onMobileCoachNotesChange(value) {
@@ -134,13 +137,21 @@ async function addScheduleGame() {
     iconName: "calendar",
     placeholder: "e.g., Week 1",
   });
-  if (!week) return;
+  if (week === null) return;
+  if (!week.trim()) {
+    showToast("Enter a week label before adding a game.", { type: "warning" });
+    return;
+  }
   const opponent = await showPrompt("Opponent name:", "", {
     title: "Add Game",
     iconName: "ball-american-football",
     placeholder: "e.g., Alabama",
   });
-  if (!opponent) return;
+  if (opponent === null) return;
+  if (!opponent.trim()) {
+    showToast("Enter an opponent name before adding a game.", { type: "warning" });
+    return;
+  }
   const date = await showPrompt("Game date (optional):", "", {
     title: "Add Game",
     iconName: "calendar",
@@ -161,27 +172,44 @@ async function addScheduleGame() {
     opponent: opponent.trim(),
     location: location.trim(),
   });
-  saveSchedule(schedule);
-  renderSchedule();
+  if (!saveSchedule(schedule)) return;
+  requestRenderDashboard();
   showToast("Game added to schedule", { duration: 2000, type: "success" });
 }
 
-/**
- * Remove a game from the schedule
- */
-async function removeScheduleGame(element) {
-  const idx = parseInt(element.dataset.idx, 10);
+function _dashScheduleSelection(element) {
+  const index = Number(element.dataset.idx);
   const schedule = getSchedule();
-  if (idx < 0 || idx >= schedule.length) return;
-  const game = schedule[idx];
+  const game = schedule[index];
+  if (game && JSON.stringify(game) === element.closest("tr")?.dataset.scheduleGame) {
+    return { index, schedule, game };
+  }
+  _dashScheduleChanged();
+  return null;
+}
+
+function _dashScheduleChanged() {
+  requestRenderDashboard();
+  showToast("The schedule changed. Review the current games and try again.", { type: "warning" });
+}
+
+async function removeScheduleGame(element) {
+  const selection = _dashScheduleSelection(element);
+  if (!selection) return;
+  const { index, schedule, game } = selection;
+  const baseline = JSON.stringify(schedule);
   const ok = await showConfirm(
     `Remove <strong>${escapeHtml(game.week)} vs ${escapeHtml(game.opponent)}</strong> from the schedule?`,
-    { title: "Remove Game", iconName: "trash", confirmText: "Remove", danger: true },
+    { title: "Remove Game", iconName: "trash", confirmText: "Remove", danger: true, returnFocus: element },
   );
   if (!ok) return;
-  schedule.splice(idx, 1);
-  saveSchedule(schedule);
-  renderSchedule();
+  if (baseline !== JSON.stringify(getSchedule())) {
+    _dashScheduleChanged();
+    return;
+  }
+  schedule.splice(index, 1);
+  if (!saveSchedule(schedule)) return;
+  requestRenderDashboard();
   showToast("Game removed", { duration: 2000 });
 }
 
@@ -189,10 +217,9 @@ async function removeScheduleGame(element) {
  * Set a scheduled game as the active game week
  */
 function setScheduleActive(element) {
-  const idx = parseInt(element.dataset.idx, 10);
-  const schedule = getSchedule();
-  if (idx < 0 || idx >= schedule.length) return;
-  const game = schedule[idx];
+  const selection = _dashScheduleSelection(element);
+  if (!selection) return;
+  const { game } = selection;
 
   const oppIdx =
     typeof ensureTendenciesOpponent === "function"
@@ -200,10 +227,10 @@ function setScheduleActive(element) {
       : -1;
   if (oppIdx < 0) return;
 
-  setGameWeek(oppIdx, game.week);
+  if (!setGameWeek(oppIdx, game.week)) return;
   requestRenderDashboard();
   showToast(
-    `Active: ${escapeHtml(game.week)} vs ${escapeHtml(game.opponent)}`,
+    `Active: ${game.week} vs ${getGameWeek().opponentName}`,
     { duration: 2500, type: "success" },
   );
 }
@@ -374,30 +401,49 @@ function filterPlaybookToGamePlan() {
  * Handle opponent selection change on dashboard (#27: warn on unsaved state)
  */
 async function onDashOpponentChange(value) {
+  const selected = value === "" ? null : storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, [])[Number(value)];
+  const restoreSelection = () => {
+    const sel = document.getElementById("dashOpponentSelect");
+    const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
+    const { index } = resolveGameWeekOpponent(opponents);
+    if (sel) sel.value = index === null ? "" : String(index);
+    requestRenderDashboard();
+  };
+  if (value !== "" && !selected) {
+    restoreSelection();
+    return;
+  }
   if (scriptDirty || wristbandDirty) {
     const proceed = await showConfirm(
       "You have unsaved changes to your script or wristband. Switch opponents anyway?",
       { title: "Unsaved Changes", confirmText: "Switch Anyway", cancelText: "Stay", danger: true },
     );
     if (!proceed) {
-      const gw = getGameWeek();
-      const sel = document.getElementById("dashOpponentSelect");
-      if (sel) sel.value = gw.opponentIndex !== null ? String(gw.opponentIndex) : "";
+      restoreSelection();
       return;
     }
   }
-  const idx = value === "" ? null : parseInt(value, 10);
-  const weekLabel = document.getElementById("dashWeekLabel")?.value || "";
-  setGameWeek(idx, weekLabel);
+  const idx = selected ? resolveGameWeekOpponent(storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []), {
+    opponentId: selected.id,
+    opponentName: selected.name,
+  }).index : null;
+  if (selected && idx === null) {
+    restoreSelection();
+    showToast("That opponent is no longer available.", { type: "warning" });
+    return;
+  }
+  const weekLabel = document.getElementById("dashWeekLabel")?.value.trim() || "";
+  if (!setGameWeek(idx, weekLabel)) {
+    restoreSelection();
+    return;
+  }
   requestRenderDashboard();
   const gw = getGameWeek();
   if (gw.opponentName) {
     showToast(`Active opponent: ${gw.opponentName}`);
     // #28: Restore last active tab for this opponent if recorded
-    const savedTab = gw.lastTabs?.[String(idx)];
-    if (savedTab && typeof showTab === "function" && savedTab !== "dashboard") {
-      setTimeout(() => showTab(savedTab), 0);
-    }
+    const savedTab = getGameWeekResumeTab(gw);
+    if (savedTab) setTimeout(() => continueToModule(savedTab), 0);
   } else {
     showToast("Opponent cleared");
   }
@@ -408,8 +454,9 @@ async function onDashOpponentChange(value) {
  */
 function onDashWeekLabelChange(value) {
   const gw = getGameWeek();
-  gw.weekLabel = value;
-  storageManager.set(STORAGE_KEYS.GAME_WEEK, gw);
+  gw.weekLabel = value.trim();
+  if (!storageManager.set(STORAGE_KEYS.GAME_WEEK, gw)) return;
+  updateGameWeekBar();
   requestRenderDashboard();
 }
 
@@ -421,6 +468,25 @@ function dashGoToTab(tabName) {
 }
 
 // ── Game Week lifecycle actions (#54-55) ────────────────────────────────────
+
+const GAME_WEEK_WORK_TABS = new Set(["gameplan", "script", "callsheet", "wristband", "tendencies"]);
+
+function getGameWeekResumeTab(gw) {
+  const saved = gw.lastTabs?.[gw.opponentId];
+  if (GAME_WEEK_WORK_TABS.has(saved)) return saved;
+  const legacy = gw.lastTabs?.[String(gw.opponentIndex)];
+  return GAME_WEEK_WORK_TABS.has(legacy) ? legacy : "";
+}
+
+function resolveGameWeekTaskOpponent({ opponentId, opponentName, opponentIndex }) {
+  const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
+  return resolveGameWeekOpponent(opponents, {
+    opponentId,
+    opponentName,
+    // A saved index is only authoritative for legacy records without an identity.
+    opponentIndex: opponentId || opponentName ? null : opponentIndex,
+  });
+}
 
 /**
  * Guided wizard to start a fresh game week (#54).
@@ -448,6 +514,7 @@ async function startNewGameWeek() {
 
   const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
   let opponentIndex = null;
+  let oppName = "";
 
   if (opponents.length > 0) {
     const items = [
@@ -460,12 +527,23 @@ async function startNewGameWeek() {
       { title: "New Game Week — Opponent", iconName: "ball-american-football" },
     );
     if (picked === null) return;
-    if (picked !== "__none__") opponentIndex = parseInt(picked, 10);
+    if (picked !== "__none__") {
+      const requested = opponents[Number(picked)];
+      const { opponent, index } = resolveGameWeekTaskOpponent({
+        opponentId: requested.id,
+        opponentName: requested.name,
+      });
+      if (!opponent) {
+        showToast("This opponent is no longer available.", { type: "warning" });
+        return;
+      }
+      opponentIndex = index;
+      oppName = opponent.name;
+    }
   }
 
-  setGameWeek(opponentIndex, weekLabel.trim());
+  if (setGameWeek(opponentIndex, weekLabel.trim()) === false) return;
 
-  const oppName = opponentIndex !== null && opponents[opponentIndex] ? opponents[opponentIndex].name : "";
   showToast(
     `Game week started${weekLabel.trim() ? ": " + weekLabel.trim() : ""}${oppName ? " vs " + oppName : ""}.`,
     { duration: 3500, type: "success" },
@@ -486,7 +564,12 @@ async function duplicateGameWeek() {
     { title: "Duplicate Game Week", placeholder: "Week 12 — Rematch" },
   );
   if (weekLabel === null) return;
-  setGameWeek(gw.opponentIndex, weekLabel.trim());
+  const { index } = resolveGameWeekTaskOpponent(gw);
+  if (index === null && gw.opponentName) {
+    showToast("This opponent is no longer available.", { type: "warning" });
+    return;
+  }
+  if (setGameWeek(index, weekLabel.trim()) === false) return;
   showToast("Game week duplicated.", { type: "success" });
   if (typeof requestRenderDashboard === "function") requestRenderDashboard();
 }
@@ -503,7 +586,7 @@ function archiveGameWeek() {
   const archive = storageManager.get(STORAGE_KEYS.GAME_WEEK_ARCHIVE, []);
   archive.unshift({ ...gw, archivedAt: new Date().toISOString() });
   if (archive.length > 20) archive.splice(20);
-  storageManager.set(STORAGE_KEYS.GAME_WEEK_ARCHIVE, archive);
+  if (!storageManager.set(STORAGE_KEYS.GAME_WEEK_ARCHIVE, archive)) return;
   showToast("Game week archived.", { type: "success" });
 }
 
@@ -539,7 +622,14 @@ async function showGameWeekArchive() {
   if (!ok) return;
   // eslint-disable-next-line no-unused-vars
   const { archivedAt, ...gwData } = entry;
-  storageManager.set(STORAGE_KEYS.GAME_WEEK, gwData);
+  const { opponent, index } = resolveGameWeekTaskOpponent(gwData);
+  gwData.opponentIndex = index;
+  if (opponent) {
+    gwData.opponentId = opponent.id || gwData.opponentId || null;
+    gwData.opponentName ||= opponent.name;
+  }
+  if (!storageManager.set(STORAGE_KEYS.GAME_WEEK, gwData)) return;
+  if (typeof invalidateScoutCache === "function") invalidateScoutCache();
   if (typeof updateGameWeekBar === "function") updateGameWeekBar();
   if (typeof requestRenderDashboard === "function") requestRenderDashboard();
   showToast("Game week restored.", { type: "success" });
@@ -555,25 +645,12 @@ function resumeCurrentWeek() {
     showToast("No active game week. Use \"Start New Week\" to begin.", { type: "info", duration: 3000 });
     return;
   }
-  const lastTab = storageManager.get(STORAGE_KEYS.LAST_ACTIVE_TAB, "gameplan");
-  const workTabs = new Set(["gameplan", "script", "callsheet", "wristband", "tendencies"]);
-  const target = workTabs.has(lastTab) && lastTab !== "dashboard" ? lastTab : "gameplan";
-  if (typeof showTab === "function") showTab(target);
+  continueToModule(getGameWeekResumeTab(gw) || "gameplan");
 }
 
 function continueToModule(tabName) {
-  if (typeof showTab === "function") showTab(tabName);
-  if (tabName === "tendencies") {
-    requestAnimationFrame(() => {
-      const gw = getGameWeek();
-      if (!gw.opponentName) return;
-      const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
-      const idx = opponents.findIndex(
-        (o) => String(o.name || "").toLowerCase() === String(gw.opponentName || "").toLowerCase(),
-      );
-      if (idx >= 0 && typeof selectTendenciesOpponent === "function") {
-        selectTendenciesOpponent(idx);
-      }
-    });
-  }
+  showTab(tabName);
+  if (tabName !== "tendencies" || currentActiveTab !== "tendencies") return;
+  const { index } = resolveGameWeekOpponent(tendenciesOpponents);
+  if (index !== null) selectTendenciesOpponent(index);
 }

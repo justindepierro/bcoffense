@@ -362,10 +362,15 @@ function closePageActions({ returnFocus = true, immediate = false } = {}) {
     clearTimeout(pageActionsCloseTimer);
     pageActionsCloseTimer = null;
   }
+  const replacementTrigger = returnFocus && !getPageActionsLaunchTrigger()
+    && overlay.querySelector(".gp-plan-center-status")
+    ? document.getElementById("gpBoardActions")
+    : null;
   overlay.classList.remove("visible");
   overlay.setAttribute("aria-hidden", "true");
   overlay.setAttribute("inert", "");
   if (typeof closeLayer === "function") closeLayer(overlay, { returnFocus });
+  if (replacementTrigger) focusLayerElement(replacementTrigger);
   if (immediate) {
     overlay.hidden = true;
     return;
@@ -448,7 +453,10 @@ function runPageAction(arg) {
 
 function pageActionsBack() {
   const config = PAGE_ACTIONS_CONFIG[getActivePageActionsKey()];
-  if (config) renderPageActionsRoot(config);
+  if (!config) return;
+  const fromPlans = document.querySelector("#pageActionsBody .gp-plan-center-status");
+  renderPageActionsRoot(config);
+  if (fromPlans) focusLayerElement(document.querySelector('#pageActionsBody [data-arg="verb:0"]'));
 }
 
 /* ── Game Plan plan workspace ─────────────────────────────────────────────
@@ -481,11 +489,14 @@ function openGamePlanPlanCenter() {
   const titleEl = document.getElementById("pageActionsTitle");
   if (titleEl) titleEl.textContent = "Game Plans";
   _paRenderGamePlanPlanCenter();
+  focusLayerElement(document.querySelector("#pageActionsBody .page-actions-back"));
 }
 
 function _paRenderGamePlanPlanCenter() {
   const bodyEl = document.getElementById("pageActionsBody");
   if (!bodyEl) return;
+  const focused = document.activeElement?.closest("button[data-action]");
+  const restoreFocus = focused && bodyEl.contains(focused);
   const board = typeof _gpEnsureBoard === "function" ? _gpEnsureBoard() : null;
   const key = typeof _gpActiveOpponentKey === "function" ? _gpActiveOpponentKey() : "__unassigned__";
   const opponentLabel = key === "__unassigned__" ? "Current workspace" : `vs ${key}`;
@@ -539,7 +550,7 @@ function _paRenderGamePlanPlanCenter() {
             <div class="gp-plan-center-item-meta">${escapeHtml(_paGamePlanSnapshotMeta(snapshot))}</div>
           </div>
           <div class="gp-plan-center-item-actions">
-            <button type="button" class="btn btn-sm btn-primary" data-action="loadGamePlanSnapshotFromActions" data-arg="${escapeHtml(id)}">${isActive ? "Reload" : "Load"}</button>
+            <button type="button" class="btn btn-sm btn-primary" data-action="loadGamePlanSnapshotFromActions" data-arg="${escapeHtml(id)}" aria-label="${isActive ? "Reload" : "Load"} ${escapeHtml(snapshot.name || "plan")}">${isActive ? "Reload" : "Load"}</button>
             <button type="button" class="btn btn-sm" data-action="renameGamePlanSnapshotFromActions" data-arg="${escapeHtml(id)}" aria-label="Rename ${escapeHtml(snapshot.name || "plan")}" title="Rename">${communicationIcon("pencil")}</button>
             <button type="button" class="btn btn-sm btn-danger" data-action="deleteGamePlanSnapshotFromActions" data-arg="${escapeHtml(id)}" aria-label="Delete ${escapeHtml(snapshot.name || "plan")}" title="Delete">${communicationIcon("trash")}</button>
           </div>
@@ -548,6 +559,12 @@ function _paRenderGamePlanPlanCenter() {
     html += "</div>";
   }
   bodyEl.innerHTML = html;
+  if (restoreFocus) {
+    const replacement = Array.from(bodyEl.querySelectorAll("button[data-action]")).find(
+      (button) => button.dataset.action === focused.dataset.action && button.dataset.arg === focused.dataset.arg,
+    );
+    focusLayerElement(replacement || bodyEl.querySelector(".gp-plan-center-primary button"));
+  }
 }
 
 async function saveGamePlanFromActions() {
@@ -581,14 +598,12 @@ async function renameGamePlanSnapshotFromActions(snapshotId) {
   if (!nextName || !nextName.trim()) return;
   const all = _gpLoadAllSnapshots();
   const snapshot = (all[key] || []).find((item) => String(item?.id || "") === String(snapshotId));
-  if (key !== _gpActiveOpponentKey() || !snapshot || snapshot.name !== original.name) {
+  if (key !== _gpActiveOpponentKey() || JSON.stringify(snapshot) !== JSON.stringify(original)) {
     showToast("The saved plan changed. Open Saved Plans and try again.", { type: "warning" });
     return false;
   }
   snapshot.name = nextName.trim();
-  if (typeof _gpBoardWithActiveSnapshot === "function") {
-    snapshot.board = _gpBoardWithActiveSnapshot(snapshot.board, snapshot);
-  }
+  snapshot.board = _gpPrepareBoardForSnapshot(snapshot.board, snapshot);
   if (!_gpConfirmPlanWrite(() => _gpSaveAllSnapshots(all), "The plan could not be renamed. Try again.")) return false;
   const board = typeof _gpEnsureBoard === "function" ? _gpEnsureBoard() : null;
   if (String(board?.activeSnapshotId || "") === String(snapshot.id) && typeof _gpSetActiveSnapshot === "function") {

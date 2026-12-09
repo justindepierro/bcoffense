@@ -2754,18 +2754,22 @@ function resolveGameWeekOpponent(opponents, gameWeek = getGameWeek()) {
  */
 function setGameWeek(opponentIndex, weekLabel) {
   const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
-  ensureOpponentIds(opponents);
   const opp = opponentIndex !== null ? opponents[opponentIndex] : null;
+  if (opp && ensureOpponentIds(opponents) > 0) {
+    const saved = storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, opponents, { skipCloudAutoPush: true });
+    if (saved === false) return false;
+  }
   const gw = getGameWeek();
   gw.opponentIndex = opponentIndex;
   gw.opponentName = opp ? opp.name : null;
   gw.opponentId = opp ? (opp.id || null) : null;  // stable ID (#33)
   if (weekLabel !== undefined) gw.weekLabel = weekLabel;
-  storageManager.set(STORAGE_KEYS.GAME_WEEK, gw);
+  if (storageManager.set(STORAGE_KEYS.GAME_WEEK, gw) === false) return false;
   // Invalidate script's scouting cache so next render fetches fresh data
   if (typeof invalidateScoutCache === "function") invalidateScoutCache();
   // Sync the persistent game-week bar across all pages
   updateGameWeekBar();
+  return true;
 }
 
 /**
@@ -2848,7 +2852,7 @@ function getSchedule() {
  * Save the season schedule
  */
 function saveSchedule(schedule) {
-  storageManager.set(STORAGE_KEYS.SCHEDULE, schedule);
+  return storageManager.set(STORAGE_KEYS.SCHEDULE, schedule);
 }
 
 // ============ Game Plan Tags ============

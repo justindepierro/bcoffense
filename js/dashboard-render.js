@@ -886,7 +886,7 @@ function _dashBuildPrepChecklist(metrics, gw) {
       label: "Scouting charted",
       detail: `${metrics.scoutCount} tendency play${metrics.scoutCount === 1 ? "" : "s"}`,
       done: metrics.scoutCount > 0,
-      action: "showTab",
+      action: "continueToModule",
       arg: "tendencies",
     },
     {
@@ -2046,7 +2046,7 @@ function renderGameWeekCommandCenter(gw, opponents) {
     </div>
     <div class="dash-command-actions">
       ${primaryAction}
-      <button class="btn btn-sm" data-action="showTab" data-arg="tendencies">Scouting</button>
+      <button class="btn btn-sm" data-action="continueToModule" data-arg="tendencies">Scouting</button>
       <button class="btn btn-sm" data-action="showTab" data-arg="callsheet">Call Sheet</button>
       <button class="btn btn-sm" data-action="printFullGamePlan">Print Packet</button>
     </div>
@@ -2243,21 +2243,19 @@ function renderDashboard() {
       ? opponents
         .map((opp, idx) => ({ opp, idx }))
         .filter(({ opp }) =>
-          [opp.name, `${opp.plays?.length || 0}`]
-            .join(" ")
-            .toLowerCase()
-            .includes(normalizedSearch),
+          opp === activeOpponent.opponent ||
+          [opp.name, `${opp.plays?.length || 0}`].join(" ").toLowerCase().includes(normalizedSearch),
         )
       : opponents.map((opp, idx) => ({ opp, idx }));
 
     let optHtml = '<option value="">— Select Opponent —</option>';
     filteredOpponents.forEach(({ opp, idx }) => {
       const sel = activeOpponent.index === idx ? "selected" : "";
-      optHtml += `<option value="${idx}" ${sel}>${escapeHtml(opp.name)} (${opp.plays?.length ?? 0} plays)</option>`;
+      optHtml += `<option value="${idx}" ${sel}>${escapeHtml(opp.name)} (${_dashPlural(opp.plays?.length ?? 0, "play")})</option>`;
     });
     select.innerHTML = optHtml;
 
-    if (weekInput) weekInput.value = gw.weekLabel || "";
+    if (weekInput && weekInput !== document.activeElement) weekInput.value = gw.weekLabel || "";
 
     const notesArea = document.getElementById("dashNotesArea");
     if (notesArea && notesArea !== document.activeElement) {
@@ -2431,12 +2429,17 @@ function renderSchedule() {
   if (!body) return;
   const schedule = getSchedule();
   const gw = getGameWeek();
+  const activeGame = _dashFindScheduleGame(gw, schedule);
   const normalizedSearch = dashSearchTerm.trim().toLowerCase();
+  const focused = body.contains(document.activeElement) ? document.activeElement : null;
+  const focusedGame = focused?.closest("tr")?.dataset.scheduleGame;
+  const focusAdd = () => document.querySelector('#dashScheduleSection [data-action="addScheduleGame"]')?.focus({ preventScroll: true });
 
   if (schedule.length === 0) {
     body.innerHTML = `<div class="dash-schedule-empty">
       <p>No games scheduled yet. Add your season schedule to quickly set the active opponent each week.</p>
     </div>`;
+    if (focused) focusAdd();
     return;
   }
 
@@ -2455,6 +2458,7 @@ function renderSchedule() {
     body.innerHTML = `<div class="dash-schedule-empty">
       <p>No schedule entries match "${escapeHtml(dashSearchTerm)}".</p>
     </div>`;
+    if (focused) focusAdd();
     return;
   }
 
@@ -2463,24 +2467,28 @@ function renderSchedule() {
     "<th>Week</th><th>Date</th><th>Opponent</th><th>Location</th><th></th>";
   html += "</tr></thead><tbody>";
   filteredSchedule.forEach(({ game, idx }) => {
-    const isActive =
-      gw.opponentName &&
-      gw.opponentName === game.opponent &&
-      gw.weekLabel === game.week;
+    const isActive = game === activeGame;
     const activeClass = isActive ? " dash-schedule-active" : "";
-    html += `<tr class="${activeClass}">
+    const label = escapeAttr(`${game.week} vs ${game.opponent}`);
+    html += `<tr class="${activeClass}" data-schedule-game="${escapeAttr(JSON.stringify(game))}">
       <td>${escapeHtml(game.week)}</td>
       <td>${escapeHtml(game.date)}</td>
       <td><strong>${escapeHtml(game.opponent)}</strong></td>
       <td>${escapeHtml(game.location)}</td>
       <td class="dash-schedule-actions">
-        <button class="btn btn-sm btn-primary" data-action="setScheduleActive" data-idx="${idx}" title="Set as active game week" aria-label="Set as active game week">${communicationIcon("ball-american-football")}</button>
-        <button class="btn btn-sm btn-danger" data-action="removeScheduleGame" data-idx="${idx}" title="Remove" aria-label="Remove">${communicationIcon("trash")}</button>
+        <button type="button" class="btn btn-sm btn-primary" data-action="setScheduleActive" data-idx="${idx}" title="Set as active game week" aria-label="Set as active game week for ${label}" aria-pressed="${isActive}">${communicationIcon("ball-american-football")}</button>
+        <button type="button" class="btn btn-sm btn-danger" data-action="removeScheduleGame" data-idx="${idx}" title="Remove" aria-label="Remove ${label}">${communicationIcon("trash")}</button>
       </td>
     </tr>`;
   });
   html += "</tbody></table>";
   body.innerHTML = html;
+  if (focused) {
+    const row = [...body.querySelectorAll("tr[data-schedule-game]")].find((entry) => entry.dataset.scheduleGame === focusedGame);
+    const button = row?.querySelector(`button[data-action="${focused.dataset.action}"]`);
+    if (button) button.focus({ preventScroll: true });
+    else focusAdd();
+  }
 }
 
 function renderGamePlanSummary() {
