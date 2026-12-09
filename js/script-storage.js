@@ -428,27 +428,14 @@ function restoreSavedScriptWorkspace(workspace) {
     ? workspace.filters
     : null;
   if (filters) {
-    scriptSelectedTypes = Array.isArray(filters.selectedTypes)
-      ? [...filters.selectedTypes]
-      : [];
-    scriptSelectedSituation = Array.isArray(filters.selectedSituation)
-      ? [...filters.selectedSituation]
-      : [];
-    scriptSelectedDown = Array.isArray(filters.selectedDown)
-      ? [...filters.selectedDown]
-      : [];
-    scriptSelectedDistance = Array.isArray(filters.selectedDistance)
-      ? [...filters.selectedDistance]
-      : [];
-    scriptSelectedHash = Array.isArray(filters.selectedHash)
-      ? [...filters.selectedHash]
-      : [];
-    scriptSelectedFieldPos = Array.isArray(filters.selectedFieldPos)
-      ? [...filters.selectedFieldPos]
-      : [];
-    scriptSelectedPersonnel = Array.isArray(filters.selectedPersonnel)
-      ? [...filters.selectedPersonnel]
-      : [];
+    const uniqueValues = (values) => Array.isArray(values) ? [...new Set(values)] : [];
+    scriptSelectedTypes = uniqueValues(filters.selectedTypes);
+    scriptSelectedSituation = uniqueValues(filters.selectedSituation);
+    scriptSelectedDown = uniqueValues(filters.selectedDown);
+    scriptSelectedDistance = uniqueValues(filters.selectedDistance);
+    scriptSelectedHash = uniqueValues(filters.selectedHash);
+    scriptSelectedFieldPos = uniqueValues(filters.selectedFieldPos);
+    scriptSelectedPersonnel = uniqueValues(filters.selectedPersonnel);
 
     const formationFilter = document.getElementById("scriptFilterFormation");
     const basePlayFilter = document.getElementById("scriptFilterBasePlay");
@@ -671,7 +658,7 @@ function resetScriptForNewDraft() {
   historyManager.clear("script");
   script = [];
   bulkSelectedIndices = [];
-  selectedAvailablePlays = [];
+  selectedAvailablePlays.clear();
   collapsedPeriods = new Set();
   lastScriptTargetPeriodId = null;
   scriptAvailPage = 0;
@@ -1285,7 +1272,7 @@ async function _loadScriptTemplate(templateId) {
 
   script = _cloneTemplateRowsForLoad(template);
   bulkSelectedIndices = [];
-  selectedAvailablePlays = [];
+  selectedAvailablePlays.clear();
   collapsedPeriods = new Set();
   lastScriptTargetPeriodId = null;
   scriptAvailPage = 0;

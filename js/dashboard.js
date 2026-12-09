@@ -146,18 +146,20 @@ async function addScheduleGame() {
     iconName: "calendar",
     placeholder: "e.g., Sep 6",
   });
+  if (date === null) return;
   const location = await showPrompt("Location (optional):", "", {
     title: "Add Game",
     iconName: "pin",
     placeholder: "e.g., Home / @ Away",
   });
+  if (location === null) return;
 
   const schedule = getSchedule();
   schedule.push({
     week: week.trim(),
-    date: (date || "").trim(),
+    date: date.trim(),
     opponent: opponent.trim(),
-    location: (location || "").trim(),
+    location: location.trim(),
   });
   saveSchedule(schedule);
   renderSchedule();

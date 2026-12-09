@@ -52,30 +52,7 @@ function closeDisplayPanel({ returnFocus = true } = {}) {
  * Select All / Deselect All field checkboxes
  */
 function csSelectAllFields(selectAll) {
-  const fieldIds = [
-    "callsheetShowNumbers",
-    "callsheetShowPersonnel",
-    "callsheetShowFormation",
-    "callsheetShowFormationTags",
-    "callsheetShowBack",
-    "callsheetShowProtection",
-    "callsheetShowPlayName",
-    "callsheetShowTags",
-    "callsheetShowMotion",
-    "callsheetShowLineCall",
-    "callsheetShowEmoji",
-    "callsheetUseSquares",
-    "callsheetUnderEmoji",
-    "callsheetBoldShifts",
-    "callsheetRedShifts",
-    "callsheetItalicMotions",
-    "callsheetRedMotions",
-    "callsheetRemoveVowels",
-    "callsheetForceUppercase",
-    "callsheetHighlightHuddle",
-    "callsheetHighlightCandy",
-  ];
-  fieldIds.forEach((id) => {
+  CALLSHEET_CELL_FIELD_IDS.forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.checked = selectAll;
   });
@@ -101,6 +78,7 @@ const BUILTIN_PRESETS = {
       callsheetShowTags: true,
       callsheetShowMotion: true,
       callsheetShowLineCall: true,
+      callsheetShowCellNotes: true,
       callsheetShowEmoji: false,
       callsheetUseSquares: false,
       callsheetUnderEmoji: false,
@@ -307,111 +285,64 @@ function loadDisplayPreset(presetKey) {
     return;
   }
 
-  let opts;
-  if (BUILTIN_PRESETS[presetKey]) {
-    opts = BUILTIN_PRESETS[presetKey].opts;
-  } else {
-    // User-saved preset
-    const userPresets = storageManager.get(
+  const preset = Object.hasOwn(BUILTIN_PRESETS, presetKey)
+    ? BUILTIN_PRESETS[presetKey]
+    : storageManager.get(
       STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS,
       [],
-    );
-    const preset = userPresets.find((p) => p.key === presetKey);
-    if (!preset) {
-      showToast("⚠️ Preset not found", { type: "warning" });
-      return;
-    }
-    opts = preset.opts;
+    ).find((entry) => entry.key === presetKey);
+  if (!preset) {
+    showToast("⚠️ Preset not found", { type: "warning" });
+    return;
   }
+  const { name, opts } = preset;
 
-  // Apply all options
-  CALLSHEET_DISPLAY_IDS.forEach((id) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    const value =
-      opts[id] !== undefined ? opts[id] : CALLSHEET_DISPLAY_DEFAULTS[id];
-    if (value === undefined) return;
-    if (el.type === "checkbox") {
-      el.checked = value;
-    } else {
-      el.value = value;
-    }
-  });
-
+  applyCallSheetDisplayState(opts);
   requestRenderCallSheet();
 
   // Reset the select
   const sel = document.getElementById("csDisplayPreset");
   if (sel) sel.value = "";
 
-  const name = BUILTIN_PRESETS[presetKey]?.name || presetKey;
   showToast(`✅ Loaded "${name}" preset`);
 }
 
 /**
  * Save current display options as a named preset
  */
-function saveDisplayPreset() {
-  const nameInput = document.createElement("input");
-  nameInput.type = "text";
-  nameInput.placeholder = "Preset name...";
-  nameInput.className = "cs-template-name-input";
-
-  const overlay = document.createElement("div");
-  overlay.className = "cs-target-popup";
-  overlay.innerHTML = `<label><strong>💾 Save Display Preset</strong></label>`;
-  overlay.appendChild(nameInput);
-
-  const actions = document.createElement("div");
-  actions.className = "cs-target-actions";
-  actions.innerHTML = `
-    <button class="btn btn-sm btn-primary cs-preset-do-save">Save</button>
-    <button class="btn btn-sm cs-preset-do-cancel">Cancel</button>
-  `;
-  overlay.appendChild(actions);
-  document.body.appendChild(overlay);
-  nameInput.focus();
-
-  const close = () => overlay.remove();
-
-  const doSave = () => {
-    const name = nameInput.value.trim();
+async function saveDisplayPreset() {
+  document.querySelector("#csDisplayPanel .cs-preset-save-btn")?.focus({ preventScroll: true });
+  let name = "";
+  while (true) {
+    const input = await showPrompt("Enter a name for this preset.", name, {
+      title: "Save Display Preset",
+      icon: "💾",
+      placeholder: "Preset name...",
+      confirmText: "Save",
+    });
+    if (input === null) return;
+    name = input.trim();
     if (!name) {
       showToast("⚠️ Enter a name", { type: "warning" });
-      return;
+      continue;
     }
 
-    const opts = {};
-    CALLSHEET_DISPLAY_IDS.forEach((id) => {
-      const el = document.getElementById(id);
-      if (!el) return;
-      opts[id] = el.type === "checkbox" ? el.checked : el.value;
+    const presets = storageManager.get(STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS, []);
+    presets.push({
+      key: `user_${Date.now()}`,
+      name,
+      opts: captureCallSheetDisplayState(),
+      savedAt: new Date().toISOString(),
     });
-
-    const presets = storageManager.get(
-      STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS,
-      [],
-    );
-    const key = `user_${Date.now()}`;
-    presets.push({ key, name, opts, savedAt: new Date().toISOString() });
     if (!storageManager.set(STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS, presets)) {
       showToast("Could not save the display preset.", { type: "error", duration: 6000 });
-      return;
+      continue;
     }
 
     refreshPresetDropdown();
-    close();
     showToast(`💾 Saved preset "${name}"`);
-  };
-
-  actions.querySelector(".cs-preset-do-save").addEventListener("click", doSave);
-  actions
-    .querySelector(".cs-preset-do-cancel")
-    .addEventListener("click", close);
-  nameInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") doSave();
-    if (e.key === "Escape") close();
-  });
+    return;
+  }
 }
 
 /**
@@ -422,16 +353,8 @@ function refreshPresetDropdown() {
   if (!sel) return;
 
   // Keep built-in options, remove user ones
-  const builtInValues = [
-    "",
-    "__all",
-    "__minimal",
-    "__gameday",
-    "__print_friendly",
-    "__print_ultra_tight",
-  ];
   [...sel.options].forEach((opt) => {
-    if (!builtInValues.includes(opt.value)) opt.remove();
+    if (opt.value && !Object.hasOwn(BUILTIN_PRESETS, opt.value)) opt.remove();
   });
 
   // Add user presets

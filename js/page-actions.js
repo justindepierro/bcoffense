@@ -787,28 +787,18 @@ function _paScriptDisplayStatus() {
 }
 
 function _paCallsheetDisplayStatus() {
-  const ids = [
-    "callsheetShowNumbers",
-    "callsheetShowPersonnel",
-    "callsheetShowFormation",
-    "callsheetShowFormationTags",
-    "callsheetShowBack",
-    "callsheetShowProtection",
-    "callsheetShowPlayName",
-    "callsheetShowTags",
-    "callsheetShowMotion",
-    "callsheetShowLineCall",
-  ];
   let on = 0;
   let total = 0;
-  ids.forEach((id) => {
+  CALLSHEET_CELL_FIELD_IDS.forEach((id) => {
     const el = document.getElementById(id);
     if (el) {
       total += 1;
       if (el.checked) on += 1;
     }
   });
-  return total ? `${on} of ${total} fields` : "";
+  if (!total) return "";
+  const oneWord = document.getElementById("callsheetShowOneWordOnly")?.checked;
+  return `${on} of ${total} fields${oneWord ? " · One Word" : ""}`;
 }
 
 function _paWristbandDisplayStatus() {

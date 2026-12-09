@@ -515,19 +515,23 @@ const CS_SEVEN_ON_SEVEN_CATEGORIES = [
   },
 ];
 
-const CALLSHEET_DISPLAY_IDS = [
+const CALLSHEET_CELL_FIELD_IDS = [
   "callsheetShowNumbers",
   "callsheetShowPersonnel",
   "callsheetShowFormation",
   "callsheetShowFormationTags",
   "callsheetShowBack",
-  "callsheetShowOneWordOnly",
   "callsheetShowProtection",
   "callsheetShowPlayName",
   "callsheetShowTags",
   "callsheetShowMotion",
   "callsheetShowLineCall",
   "callsheetShowCellNotes",
+];
+
+const CALLSHEET_DISPLAY_IDS = [
+  ...CALLSHEET_CELL_FIELD_IDS,
+  "callsheetShowOneWordOnly",
   "callsheetShowEmoji",
   "callsheetUseSquares",
   "callsheetUnderEmoji",
@@ -551,6 +555,7 @@ const CALLSHEET_DISPLAY_IDS = [
 
 const CALLSHEET_DISPLAY_DEFAULTS = {
   callsheetShowBack: true,
+  callsheetShowCellNotes: false,
   callsheetFont: "standard",
 };
 

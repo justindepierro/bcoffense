@@ -703,15 +703,10 @@ function openScriptMoveMenu(event, index) {
  * Toggle a single available-play row's bulk-select checkbox.
  * Wired through app-events.js change delegation on #availablePlays.
  */
-function toggleAvailablePlaySelect(playIndex) {
-  playIndex = parseInt(playIndex, 10);
-  if (!Number.isInteger(playIndex)) return;
-  const idx = selectedAvailablePlays.indexOf(playIndex);
-  if (idx > -1) {
-    selectedAvailablePlays.splice(idx, 1);
-  } else {
-    selectedAvailablePlays.push(playIndex);
-  }
-  normalizeSelectedAvailablePlays();
+function toggleAvailablePlaySelect(playIndex, checked) {
+  const entry = currentFilteredPlayEntries.find((candidate) => candidate.playIdx === playIndex);
+  if (!entry) return;
+  if (checked) selectedAvailablePlays.set(playIndex, entry);
+  else selectedAvailablePlays.delete(playIndex);
   renderAvailablePlays();
 }

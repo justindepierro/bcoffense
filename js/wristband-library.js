@@ -65,36 +65,28 @@ function populateWristbandCheckboxFilters() {
     tempos,
     "tempo",
     "toggleWbCheckbox",
+    wbSelectedTempos,
   );
   buildCheckboxFilterGroup(
     "wbPersonnelFilters",
     personnel,
     "personnel",
     "toggleWbCheckbox",
+    wbSelectedPersonnel,
   );
 }
 
-function toggleWbCheckbox(el) {
-  const label = el.closest("[data-action='toggleWbCheckbox']") || el;
+function toggleWbCheckbox(event) {
+  const checkbox = event.target;
+  const label = checkbox.closest("label[data-filter-type]");
   const filterType = label.dataset.filterType;
   const value = label.dataset.filterValue;
-  const checkbox = label.querySelector('input[type="checkbox"]');
-  checkbox.checked = !checkbox.checked;
   label.classList.toggle("checked", checkbox.checked);
 
-  if (filterType === "tempo") {
-    if (checkbox.checked) {
-      wbSelectedTempos.push(value);
-    } else {
-      wbSelectedTempos = wbSelectedTempos.filter((tempo) => tempo !== value);
-    }
-  } else if (filterType === "personnel") {
-    if (checkbox.checked) {
-      wbSelectedPersonnel.push(value);
-    } else {
-      wbSelectedPersonnel = wbSelectedPersonnel.filter((personnel) => personnel !== value);
-    }
-  }
+  const selection = filterType === "tempo" ? wbSelectedTempos : wbSelectedPersonnel;
+  const index = selection.indexOf(value);
+  if (checkbox.checked && index === -1) selection.push(value);
+  else if (!checkbox.checked && index !== -1) selection.splice(index, 1);
 
   filterWristbandPlays();
   updateWbActiveFilterCount();

@@ -98,6 +98,70 @@ async function openFilterAndPrint(page) {
   return { filterToggle, filterDrawer, printTrigger, printPanel };
 }
 
+test("desktop Playbook print applies all options and paginates the complete list", async ({ page }, testInfo) => {
+  test.skip(
+    process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop",
+    "Requires local Chromium PDF output.",
+  );
+  await page.addInitScript(() => {
+    window.print = () => {};
+  });
+  await login(page, { role: "coach", username: "coach" });
+  await dismissFirstUse(page);
+  await page.evaluate(() => {
+    const source = plays[0];
+    plays = Array.from({ length: 170 }, (_, index) => ({
+      ...source,
+      id: "print-audit-" + index,
+      play: index === 0
+        ? "Print Audit Counter with a long call that must wrap and retain the final alert " + "ENDALERTCHECK".repeat(10)
+        : "Print Audit Power " + index,
+    }));
+    plays.push({ ...source, id: "print-audit-excluded", play: "Excluded Call" });
+    invalidateFilterCache();
+    filterPlays();
+  });
+  await page.locator("#searchPlay").fill("Print Audit");
+  await expect.poll(() => page.evaluate(() => filteredPlays.length)).toBe(170);
+
+  const { printPanel } = await openFilterAndPrint(page);
+  const selected = printPanel.locator(".pb-print-options-fieldset input[type='checkbox']:checked");
+  await printPanel.getByRole("button", { name: "All", exact: true }).click();
+  await expect(selected).toHaveCount(await printPanel.locator(".pb-print-options-fieldset input[type='checkbox']").count());
+  await printPanel.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(selected).toHaveCount(0);
+  const printButton = printPanel.getByRole("button", { name: "Print", exact: true });
+  await printButton.dblclick();
+  const frame = page.locator("iframe.isolated-print-frame");
+  await expect(frame).toHaveCount(1);
+  const source = await frame.getAttribute("srcdoc");
+  if (!source) throw new Error("The print frame was missing its document.");
+  const paper = await page.context().newPage();
+  try {
+    // Render the exact iframe document sent to the native print dialog.
+    await paper.setContent(source);
+    await paper.emulateMedia({ media: "print" });
+    await expect(paper.locator(".app-header, .skip-link")).toHaveCount(0);
+    const printable = paper.locator(".playbook-print");
+    await expect(printable.locator("li")).toHaveCount(170);
+    await expect(printable).not.toContainText("Excluded Call");
+    const firstCall = printable.locator(".pb-print-call").first();
+    await expect(firstCall).toHaveCSS("white-space", "normal");
+    expect(await firstCall.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+      await firstCall.evaluate((element) => element.clientWidth),
+    );
+    const pdf = await paper.pdf({ preferCSSPageSize: true });
+    expect(pdf.toString("latin1").match(/\/Type\s*\/Page\b/g)?.length).toBeGreaterThan(1);
+  } finally {
+    await paper.close();
+  }
+  await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+  await expect(frame).toHaveCount(0);
+  await expect(printPanel).toHaveClass(/open/);
+  await printButton.click();
+  await expect(frame).toHaveCount(1);
+});
+
 test.describe("Playbook Print blocking drawer", () => {
   test("Print options own the iPad visual viewport and safely nest shared reorder", async ({ page }, testInfo) => {
     test.skip(

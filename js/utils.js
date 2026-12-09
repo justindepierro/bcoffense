@@ -646,25 +646,37 @@ function showPrompt(message, defaultValue = "", opts = {}) {
       </div>
     `;
     document.body.appendChild(overlay);
-    _openCustomModalLayer(overlay, `custom-modal-${mid}`);
-    requestAnimationFrame(() => overlay.classList.add("visible"));
 
     const input = overlay.querySelector(`#modalInput${mid}`);
     const confirmBtn = overlay.querySelector(`#modalConfirmBtn${mid}`);
     const cancelBtn = overlay.querySelector(`#modalCancelBtn${mid}`);
-    input.focus();
-    input.select();
+    requestAnimationFrame(() => {
+      // A hidden prompt cannot focus its input.
+      overlay.classList.add("visible");
+      const id = `custom-modal-${mid}`;
+      if (typeof openLayer === "function") {
+        openLayer(overlay, {
+          id,
+          exclusive: false,
+          initialFocus: input,
+          returnFocus: previouslyFocused,
+          onEscape: () => close(null),
+        });
+      } else {
+        _openCustomModalLayer(overlay, id);
+        input.focus({ preventScroll: true });
+      }
+      input.select();
+    });
 
     function close(value) {
-      _closeCustomModalLayer(overlay);
+      // Restore focus before resolving so the next prompt can capture its opener.
+      if (typeof closeLayer === "function") closeLayer(overlay);
+      else previouslyFocused?.focus?.();
       overlay.classList.remove("visible");
       overlay.style.pointerEvents = "none";
       overlay.setAttribute("aria-hidden", "true");
-      setTimeout(() => {
-        overlay.remove();
-        if (previouslyFocused && previouslyFocused.focus)
-          previouslyFocused.focus();
-      }, 200);
+      setTimeout(() => overlay.remove(), 200);
       resolve(value);
     }
 
@@ -674,10 +686,6 @@ function showPrompt(message, defaultValue = "", opts = {}) {
       if (e.key === "Enter") {
         e.preventDefault();
         close(input.value);
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        close(null);
       }
     });
     overlay.addEventListener("click", (e) => {
@@ -1158,24 +1166,29 @@ function escapeHtml(text) {
  * @param {string} containerId - DOM element id to populate
  * @param {string[]} values - Sorted unique filter values
  * @param {string} filterType - Key passed to the toggle function (e.g. 'type', 'tempo')
- * @param {string} toggleFnName - Global toggle function name (e.g. 'toggleScriptCheckbox')
+ * @param {string} changeFnName - Global change handler (e.g. 'toggleScriptCheckbox')
+ * @param {string[]} selectedValues - Filter values to keep checked when rebuilding
  */
 function buildCheckboxFilterGroup(
   containerId,
   values,
   filterType,
-  toggleFnName,
+  changeFnName,
+  selectedValues = [],
 ) {
   const container = document.getElementById(containerId);
   if (!container) return;
+  const selected = new Set(selectedValues);
   container.innerHTML = values
-    .map(
-      (v) => `
-        <label data-action="${toggleFnName}" data-filter-type="${filterType}" data-filter-value="${escapeHtml(v)}">
-          <input type="checkbox" value="${escapeHtml(v)}"> ${escapeHtml(v)}
+    .map((value) => {
+      const checked = selected.has(value);
+      const escaped = escapeHtml(value);
+      return `
+        <label data-filter-type="${filterType}" data-filter-value="${escaped}"${checked ? ' class="checked"' : ""}>
+          <input type="checkbox" value="${escaped}" data-onchange="${changeFnName}" data-pass="event"${checked ? " checked" : ""}> ${escaped}
         </label>
-      `,
-    )
+      `;
+    })
     .join("");
 }
 

@@ -76,6 +76,49 @@ test.describe("Wristband cell display", () => {
     await goToTab(page, "wristband");
   });
 
+  test("saved Player view restores three Classic columns and prints the last slot", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Uses a disposable desktop Wristband record.");
+    const name = "Wristband three-column round trip";
+    await page.locator('#wristband [data-action="startClassicWristband"][data-arg="3"]').click();
+    await page.evaluate(() => {
+      wristbandCards[0].data[0] = { ...plays[0], id: "audit-first", play: "Early Audit Call" };
+      wristbandCards[0].data[59] = { ...plays[1], id: "audit-tail", play: "Late Audit Call" };
+      renderWristbandGrid();
+    });
+    await expect(cellText(page, 59)).toContainText("Late Audit Call");
+
+    const openAction = async (action) => {
+      await page.locator('#wristband [data-action="openPageActions"]:visible').click();
+      await page.locator("#pageActionsSheet").getByRole("button", { name: action }).click();
+    };
+    await openAction(/^Switch Format\b/);
+    const confirmation = page.getByRole("dialog", { name: "Switch to Player Format?" });
+    await confirmation.getByRole("button", { name: "Switch Format" }).click();
+    await expect(page.locator("#wristbandGrid [data-cell-idx]")).toHaveCount(20);
+
+    await page.getByTestId("save-wristband").click();
+    const save = page.getByRole("dialog", { name: "Save Wristband As" });
+    await save.getByRole("textbox").fill(name);
+    await save.getByRole("button", { name: "OK", exact: true }).click();
+    await expect(save).toBeHidden();
+
+    await page.reload();
+    await goToTab(page, "wristband");
+    const landingLibrary = page.locator('#wristband [data-action="openSavedWristbandManager"]:visible');
+    if (await landingLibrary.isVisible()) await landingLibrary.click();
+    else await openAction(/^Load\b/);
+    const library = page.locator("#wbSavedManagerOverlay");
+    await library.locator(".saved-script-card", { hasText: name }).getByRole("button", { name: "Load", exact: true }).click();
+    await expect(library).toBeHidden();
+
+    await openAction(/^Switch Format\b/);
+    await expect(page.locator("#wristbandGrid [data-cell-idx]")).toHaveCount(60);
+    await expect(cellText(page, 59)).toContainText("Late Audit Call");
+    await openAction(/^Print\b/);
+    await expect(page.locator("#wbPrintCardChoices")).toContainText("2 plays");
+    await expect(page.locator("#wbPrintPreviewCanvas")).toContainText("Late Audit Call");
+  });
+
   test("a single word can be hidden or have its vowels removed in one cell only", async ({ page }) => {
     await seedCard(page);
     await openCell(page, 0);

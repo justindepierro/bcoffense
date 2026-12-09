@@ -551,8 +551,6 @@ const _ELEMENT_FNS = new Set([
   "setCardColor",
   "csPickerAddPlay",
   "toggleSirCollapse",
-  "toggleScriptCheckbox",
-  "toggleWbCheckbox",
   "quickPlayReadinessScriptScore",
   "quickPlayReadinessPlaybookScore",
   "quickPlayReadinessPresentationScore",

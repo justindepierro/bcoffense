@@ -146,7 +146,7 @@ assert.match(scriptAvailable, /getEffectivePlayVariant\(play, variantId\)/,
   "Script library renders the selected approved personnel variant rather than the base call");
 assert.match(scriptAvailable, /script-library-variant-marker/,
   "Script library visibly marks approved personnel variant rows");
-assert.match(scriptAdd, /createScriptPlayFromAvailableLibrary\(playIndex\)/,
+assert.match(scriptAdd, /entries\.map\(\(\{ play, personnelVariantId \}\) =>\s*createScriptPlayFromPlaybook\(play, \{ personnelVariantId \}\)/,
   "Script library add actions preserve the displayed approved personnel variant");
 assert.match(scriptAdd, /copy\.scriptPersonnelVariantId = personnelVariantId/,
   "Script records retain a stable approved personnel variant reference");
@@ -164,8 +164,8 @@ assert.match(wristbandPopup, /getWristbandCanonicalPlaySource\(play\)/,
   "Wristband editing resolves approved personnel from the canonical Playbook source");
 assert.match(wristbandPopup, /personnelVariantId: existing\.personnelVariantId/,
   "Wristband component-order actions preserve an existing personnel selection");
-assert.match(wristbandExport, /personnelVariantId: custom\?\.personnelVariantId/,
-  "Wristband print caching distinguishes cells using different approved personnel selections");
+assert.match(wristbandExport, /const variantKey = JSON\.stringify\(custom \|\| \{\}\)/,
+  "Wristband print caching keys on cell customization, including approved personnel selections");
 assert.match(callSheetRender, /function getCallSheetEffectivePlay\(play\)/,
   "Call Sheet keeps a display-time effective personnel resolver instead of cloning plays");
 assert.match(callSheet, /Approved Personnel[\s\S]*?source play stays unchanged/,

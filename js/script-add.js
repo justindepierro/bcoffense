@@ -32,12 +32,11 @@ function getAvailablePersonnelVariantId(playIndex) {
   return String(entry?.personnelVariantId || "base").trim() || "base";
 }
 
-function createScriptPlayFromAvailableLibrary(playIndex) {
-  const play = plays[playIndex];
-  if (!play) return null;
-  return createScriptPlayFromPlaybook(play, {
-    personnelVariantId: getAvailablePersonnelVariantId(playIndex),
-  });
+function createScriptPlaysFromAvailableEntries(entries) {
+  if (!entries.every(isCurrentAvailablePlayEntry)) return [];
+  return entries.map(({ play, personnelVariantId }) =>
+    createScriptPlayFromPlaybook(play, { personnelVariantId }),
+  );
 }
 
 /* Game Plan → Script provenance stays with the copied Script record.  A plain
@@ -189,14 +188,13 @@ function buildAvailableTargetPeriodSelectMarkup(playIndex) {
 }
 
 function getAvailableAddSelection(playIndex) {
-  normalizeSelectedAvailablePlays();
-  if (selectedAvailablePlays.length > 1) {
-    const selectedSet = new Set(selectedAvailablePlays);
-    if (selectedSet.has(playIndex)) {
-      return [...selectedAvailablePlays].sort((a, b) => a - b);
-    }
+  pruneAvailablePlaySelections();
+  const entry = currentFilteredPlayEntries.find((candidate) => candidate.playIdx === playIndex);
+  if (!entry) return [];
+  if (selectedAvailablePlays.size > 1 && isAvailablePlaySelected(entry)) {
+    return [...selectedAvailablePlays.values()].sort((a, b) => a.playIdx - b.playIdx);
   }
-  return Number.isInteger(playIndex) ? [playIndex] : [];
+  return [entry];
 }
 
 function insertPlaysIntoPeriod(targetSeparatorIndex, playsToInsert) {
@@ -211,26 +209,17 @@ function insertPlaysIntoPeriod(targetSeparatorIndex, playsToInsert) {
   return playsToInsert.map((_, offset) => insertAt + offset);
 }
 
-function addAvailableSelectionToScript(playIndices, targetSeparatorIndex) {
-  const validIndices = playIndices
-    .filter((idx) => Number.isInteger(idx) && plays[idx])
-    .sort((a, b) => a - b);
-  if (!validIndices.length || !script[targetSeparatorIndex]?.isSeparator) return [];
+function addAvailableSelectionToScript(entries, targetSeparatorIndex) {
+  const selectedPlays = createScriptPlaysFromAvailableEntries(entries);
+  if (!selectedPlays.length || !script[targetSeparatorIndex]?.isSeparator) return [];
 
   lastScriptTargetPeriodId =
     script[targetSeparatorIndex]?.id || lastScriptTargetPeriodId;
   saveScriptState();
-  const insertedIndices = insertPlaysIntoPeriod(
-    targetSeparatorIndex,
-    validIndices
-      .map((playIndex) => createScriptPlayFromAvailableLibrary(playIndex))
-      .filter(Boolean),
-  );
+  const insertedIndices = insertPlaysIntoPeriod(targetSeparatorIndex, selectedPlays);
 
-  if (selectedAvailablePlays.length) {
-    selectedAvailablePlays = selectedAvailablePlays.filter(
-      (idx) => !validIndices.includes(idx),
-    );
+  for (const entry of entries) {
+    if (isAvailablePlaySelected(entry)) selectedAvailablePlays.delete(entry.playIdx);
   }
 
   renderScriptSoon(() => {
@@ -310,8 +299,8 @@ function handleDrop(event) {
 }
 
 function openAvailableAddMenu(event, playIndex) {
-  const indices = getAvailableAddSelection(playIndex);
-  if (!indices.length) return;
+  const entries = getAvailableAddSelection(playIndex);
+  if (!entries.length) return;
 
   const hadPeriod = script.some((item) => item?.isSeparator);
   ensureFirstPeriod();
@@ -320,7 +309,7 @@ function openAvailableAddMenu(event, playIndex) {
   const periodChoices = getScriptPeriodChoices();
   if (!periodChoices.length) return;
 
-  const selectionLabel = `${indices.length} play${indices.length === 1 ? "" : "s"}`;
+  const selectionLabel = `${entries.length} play${entries.length === 1 ? "" : "s"}`;
   const preferredTarget = getPreferredTargetPeriodIndex();
   const menu = document.createElement("div");
   menu.className = "cs-context-menu available-add-menu";
@@ -332,7 +321,7 @@ function openAvailableAddMenu(event, playIndex) {
     button.textContent = `${choice.value === preferredTarget ? "⭐ " : ""}Add ${selectionLabel} to ${choice.label} (${choice.sublabel})`;
     button.addEventListener("click", () => {
       menu.remove();
-      const insertedIndices = addAvailableSelectionToScript(indices, choice.value);
+      const insertedIndices = addAvailableSelectionToScript(entries, choice.value);
       if (!insertedIndices.length) {
         setScriptToolbarStatus("Could not add plays to that period", "error");
         return;
@@ -460,62 +449,59 @@ async function addToScript(playIndex, targetSeparatorIndex = null) {
 }
 
 async function addAllFilteredToScript() {
-  const filteredIndices = currentFilteredPlayIndices || [];
-  if (filteredIndices.length === 0) {
+  const entries = currentFilteredPlayEntries;
+  if (entries.length === 0) {
     showToast("No plays to add — adjust your filters");
     return;
   }
 
   const ok = await showConfirm(
-    `Add all ${filteredIndices.length} filtered plays to the script?`,
+    `Add all ${entries.length} filtered plays to the script?`,
     { title: "Add All Plays", icon: "➕", confirmText: "Add All" },
   );
   if (!ok) {
     return;
   }
 
-  const targetSeparatorIndex = await pickTargetPeriodForAdd(
-    filteredIndices.length,
-  );
+  const targetSeparatorIndex = await pickTargetPeriodForAdd(entries.length);
   if (targetSeparatorIndex === null) return;
+  const filteredPlays = createScriptPlaysFromAvailableEntries(entries);
+  if (!filteredPlays.length) {
+    showToast("The play library changed. Review the filtered plays before adding.", { type: "warning" });
+    return;
+  }
 
   saveScriptState();
-  insertPlaysIntoPeriod(
-    targetSeparatorIndex,
-    filteredIndices
-      .map((playIndex) => createScriptPlayFromAvailableLibrary(playIndex))
-      .filter(Boolean),
-  );
+  insertPlaysIntoPeriod(targetSeparatorIndex, filteredPlays);
   renderScriptSoon();
   setScriptToolbarStatus(
-    `Added ${filteredIndices.length} play${filteredIndices.length === 1 ? "" : "s"} to ${script[targetSeparatorIndex]?.label || "selected period"}`,
+    `Added ${entries.length} play${entries.length === 1 ? "" : "s"} to ${script[targetSeparatorIndex]?.label || "selected period"}`,
     "success",
     AUTOSAVE_DEBOUNCE_MS,
   );
 }
 
 async function addSelectedToScript() {
-  normalizeSelectedAvailablePlays();
-  if (selectedAvailablePlays.length === 0) {
+  pruneAvailablePlaySelections();
+  const entries = [...selectedAvailablePlays.values()];
+  if (entries.length === 0) {
     showToast("No plays selected — check the boxes first");
     return;
   }
 
-  const targetSeparatorIndex = await pickTargetPeriodForAdd(
-    selectedAvailablePlays.length,
-  );
+  const targetSeparatorIndex = await pickTargetPeriodForAdd(entries.length);
   if (targetSeparatorIndex === null) return;
+  const selectedPlays = createScriptPlaysFromAvailableEntries(entries);
+  if (!selectedPlays.length) {
+    showToast("The play library changed. Review the selected plays before adding.", { type: "warning" });
+    return;
+  }
 
   saveScriptState();
-  insertPlaysIntoPeriod(
-    targetSeparatorIndex,
-    selectedAvailablePlays
-      .map((playIndex) => createScriptPlayFromAvailableLibrary(playIndex))
-      .filter(Boolean),
-  );
+  insertPlaysIntoPeriod(targetSeparatorIndex, selectedPlays);
 
-  const addedCount = selectedAvailablePlays.length;
-  selectedAvailablePlays = [];
+  const addedCount = entries.length;
+  selectedAvailablePlays.clear();
   renderAvailablePlays();
   renderScriptSoon();
   setScriptToolbarStatus(

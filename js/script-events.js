@@ -288,7 +288,7 @@ function initScriptEvents() {
 
     availEl.addEventListener("change", (e) => {
       if (e.target.dataset.field === "availableSelect") {
-        toggleAvailablePlaySelect(parseInt(e.target.dataset.idx, 10));
+        toggleAvailablePlaySelect(parseInt(e.target.dataset.idx, 10), e.target.checked);
       }
     });
 

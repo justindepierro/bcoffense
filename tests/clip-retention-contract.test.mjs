@@ -248,10 +248,22 @@ console.log("\n▸ Clip R2 retention contract");
   const sig = "play/idempotent-two-tabs";
   const idempotencyKey = "clip-two-tab-durable-job-0001";
   const { env, kv, bucket } = makeEnvironment();
-  const [first, second] = await Promise.all([
-    onRequestPost({ request: await makeStaffRequest(env, "POST", sig, "", { idempotencyKey }), env }),
-    onRequestPost({ request: await makeStaffRequest(env, "POST", sig, "", { idempotencyKey }), env }),
+  const requests = await Promise.all([
+    makeStaffRequest(env, "POST", sig, "", { idempotencyKey }),
+    makeStaffRequest(env, "POST", sig, "", { idempotencyKey }),
   ]);
+  // Hold the first create until both requests have read the empty manifest.
+  const put = bucket.put.bind(bucket);
+  const ready = Promise.withResolvers();
+  let writers = 0;
+  bucket.put = async (...args) => {
+    if (++writers === 2) ready.resolve();
+    await ready.promise;
+    return put(...args);
+  };
+  const timeout = setTimeout(() => ready.reject(new Error("Both clip writers did not reach R2")), 5000);
+  const [first, second] = await Promise.all(requests.map((request) => onRequestPost({ request, env })))
+    .finally(() => clearTimeout(timeout));
   const [firstPayload, secondPayload] = await Promise.all([first.json(), second.json()]);
   const manifest = JSON.parse(kv.values.get(teamManifestKey(sig)));
   assert(first.status === 200 && second.status === 200, "same durable job can be submitted by two tabs");

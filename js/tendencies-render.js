@@ -58,13 +58,23 @@ function _tdComputeCompleteness(opp) {
   return { score, pct: score, label, level };
 }
 
-function syncTendenciesActiveOpponentBadges() {
-  const cards = document.querySelectorAll("#tendenciesContent .td-opponent-card");
+function syncTendenciesActiveOpponentBadges(cards) {
   if (!cards.length) return;
   const { index } = resolveGameWeekOpponent(tendenciesOpponents);
   cards.forEach((card) => {
     card.querySelector(".td-opp-badge--active").hidden = Number(card.dataset.idx) !== index;
   });
+}
+
+function refreshTendenciesHome() {
+  const section = document.querySelector("#tendenciesContent .td-opponent-section");
+  if (!section) return;
+  const cards = section.querySelectorAll(".td-opponent-card");
+  if (cards.length !== tendenciesOpponents.length) {
+    renderTendenciesHome();
+    return;
+  }
+  syncTendenciesActiveOpponentBadges(cards);
 }
 
 function renderTendenciesHome() {
@@ -160,7 +170,7 @@ function renderTendenciesHome() {
       }
     </div>
   `;
-    syncTendenciesActiveOpponentBadges();
+    syncTendenciesActiveOpponentBadges(container.querySelectorAll(".td-opponent-card"));
   } catch (err) {
     console.error("renderTendenciesHome failed", err);
     renderTendenciesError(err, "initTendencies");

@@ -174,7 +174,10 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2123` | 06, 100 · First fix batch retest | All three quick-check jobs and six focused Chromium tests passed. The browser report is in `.gate-artifacts/desktop-audit/batch-one/`. |
 | `v2124` | 06, 100 · Second fix batch retest | All three quick-check jobs and five focused Chromium regressions passed. The [Scout](tests/specs/02-scout.spec.js), [Playbook](tests/specs/11-playbook-tablet-drawers.spec.js), [Call Sheet](tests/specs/34-formatting-and-callsheet-switch.spec.js), and [Game Plan](tests/specs/45-gameplan-library-filters.spec.js) tests cover the four findings. The browser report is in `.gate-artifacts/desktop-audit/batch-two/`. |
 | `v2124` | 03, 08, 19–20, 24, 60, 66, 68 · Native Safari spot checks | Safari 27.2 opened About and Terms, returned focus after Playbook Filters and Data dismissal, restored focus from Call Sheet Display & Format, preserved an applied Game Plan filter after outside click and Escape, and displayed Scout’s Active badge after a Dashboard change without reload. Used a private window and a disposable local fixture. |
-| `v2124` | 03 · Firefox | Blocked on this Mac. The cached Firefox build reported an unusable profile through its native launcher. Playwright’s isolated profiles also failed to start the browser because macOS denied its helper process. Browser verification remains open. |
+| `v2124`–`v2125` | 03 · Firefox | The cached Playwright build failed to start. Signed Firefox 162 launched and stopped at its first-run Terms of Use agreement. Firefox verification remains open. |
+| `v2125` | 19–20, 26–27, 36, 44, 46, 53, 56, 66, 68, 94, 96–97 · Desktop controls and print | Focused Chromium and desktop WebKit checks covered filter inputs, selection, saved layouts, prompts, and picker counts. Native Safari 27.2 and Chromium PDFs contained all 170 filtered Playbook calls and the complete long alert. The Chromium Call Sheet PDF contained both Legal landscape faces in order with their complete wrapped calls. PDFs and full-size page renders are in `.gate-artifacts/desktop-audit/batch-three-print/`. |
+| `v2125` | 79–81, 83 · Bulletin Board and Calendar | Five focused Chromium checks covered scheduling and canceling a post, draft replacement from a template, edit conflict, editing from Calendar, and keyboard date navigation. Report in `.gate-artifacts/desktop-audit/batch-three-secondary/communications/`. |
+| `v2125` | 06, 100 · Third fix batch retest | Thirteen focused Chromium checks passed. Reports in `.gate-artifacts/desktop-audit/batch-three/` and `.gate-artifacts/desktop-audit/batch-three-density/`. |
 
 ### First fix batch
 
@@ -193,3 +196,21 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 20, 24 | Call Sheet Display & Format stays out of the keyboard sequence while closed. Opening it focuses Close. Escape restores focus to Actions. A tab switch closes the drawer and preserves the new destination’s focus. |
 | 19, 60 | Outside click and Escape dismiss the desktop Game Plan Play Types disclosure while keeping checked filters. The outside control retains pointer focus, and Escape returns focus to the trigger. Explicit Clear still clears the filter. |
 | 66, 68 | Scout’s Active badge follows Dashboard opponent selection. Retested setting, changing, and clearing the opponent without reloading the Scout home. |
+
+### Third fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 36, 46 | Script and Wristband filter checkboxes respond consistently to pointer, label, and Space activation. Wristband retains checked filters on tab return. Script adds the approved personnel version selected before a search change. Verified against the [library filter regressions](tests/specs/46-library-filters-and-selection.spec.js) and on desktop WebKit. |
+| 44, 51, 96 | A saved Player-view wristband restores its three-column Classic layout, including slot 60 in the grid and both copies in preview. Verified reload in Chromium and desktop WebKit. See the [wristband display spec](tests/specs/39-wristband-cell-display.spec.js). |
+| 20, 53, 56, 97 | Call Sheet Cell Fields count and bulk actions agree, Minimal clears Notes, and Large Print (3-Column) is available. Saved presets display their names, survive reload, and return focus on Cancel. Picker search, counts, and adding a play passed with a loaded source. See the [formatting spec](tests/specs/34-formatting-and-callsheet-switch.spec.js). |
+| 20, 66, 68 | Canceling either optional Dashboard schedule prompt discards the new game. Confirming with blank optional fields still saves. The prompt starts with focus in the input and returns focus to Add Game, and Scout lists a newly activated opponent without reload. See the [workflow spec](tests/specs/03-workflow.spec.js). |
+| 94 | Playbook print All/Clear includes vowel removal and uppercase. The isolated print document wraps long calls and preserves the full filtered list. The baseline Chromium PDF contained 106 of 170 calls and cut off the long alert. The fixed PDFs contain 170 calls and the full alert across two pages in Chromium and four in native Safari. See the [print spec](tests/specs/26-playbook-print-layer.spec.js). |
+
+### Open desktop findings
+
+| Point | Severity | Reproduction and evidence |
+| --- | --- | --- |
+| 19–20, 31 | Keyboard navigation | With Playbook Filters open, open Saved Collections. Focus should enter the dialog. Open a collection’s Delete confirmation, choose Cancel, then press Escape. Escape should dismiss Collections and restore focus to its trigger, with Filters still open. Focus initially remains below Collections, and Escape after Cancel closes both surfaces. Reproduced in Chromium and desktop WebKit. See `playbook-nested-collections-focus.png` and `results.json` in `.gate-artifacts/desktop-audit/batch-three-playbook-script/`. |
+| 53, 59 | Incorrect count | Open the Call Sheet picker with Playbook results, then switch to From Loaded Wristband with no wristband loaded. The Not On Sheet count should reflect the empty source. The picker shows its empty message and carries over the previous count. See `.gate-artifacts/desktop-audit/batch-three-display/cs-picker-unloaded-count.png`. |
+| 94 | Print layout | The same 170-call Letter job prints in one column across four pages in native Safari 27.2 and in two columns across two pages in Chromium. Both contain the complete ordered list and wrapped alert. See the PDFs in `.gate-artifacts/desktop-audit/batch-three-print/`. |

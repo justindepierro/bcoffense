@@ -20,6 +20,7 @@ const PB_PRINT_TRIGGER_ID = "pbPrintOptionsTrigger";
 let pbPrintSortCriteria = [{ field: "formation", direction: "asc" }];
 let _pbSortDragged = null;
 let _pbPrintFallbackReturnFocus = null;
+let _pbPrintPending = false;
 
 function renderPbPrintSort() {
   const container = document.getElementById("pbPrintSortList");
@@ -321,25 +322,13 @@ function syncFromWristbandOptions() {
 }
 
 function toggleAllPbPrintOptions(state) {
-  const ids = [
-    "pbShowEmoji",
-    "pbUseSquares",
-    "pbUnderEmoji",
-    "pbBoldShifts",
-    "pbRedShifts",
-    "pbItalicMotions",
-    "pbRedMotions",
-    "pbShowLineCall",
-    "pbHighlightHuddle",
-    "pbHighlightCandy",
-  ];
-  ids.forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.checked = state;
+  document.querySelectorAll('#pbPrintPanel .pb-print-options-fieldset input[type="checkbox"]').forEach((option) => {
+    option.checked = state;
   });
 }
 
 function printFilteredPlays() {
+  if (_pbPrintPending) return;
   if (!filteredPlays || filteredPlays.length === 0) {
     showToast("No plays to print — adjust your filters first.");
     return;
@@ -381,27 +370,21 @@ function printFilteredPlays() {
     html += "</ul>";
     container.innerHTML = html;
 
-    document.getElementById("playbookPrint").classList.remove("hidden");
-    document.body.dataset.printMode = "playbook";
-
     setupPrintPageStyle(
       "@media print { @page { size: letter portrait; margin: 0.35in 0.4in; } }",
     );
 
-    setTimeout(() => {
-      try {
-        const restoreTitle = setPrintTitle("Playbook");
-        window.print();
-        restoreTitle();
-      } finally {
-        document.getElementById("playbookPrint").classList.add("hidden");
-        delete document.body.dataset.printMode;
-      }
-    }, 100);
+    const restoreTitle = setPrintTitle("Playbook");
+    try {
+      _pbPrintPending = printIsolatedArtifact(document.getElementById("playbookPrint"), {
+        title: document.title,
+        onAfterPrint: () => { _pbPrintPending = false; },
+      });
+    } finally {
+      restoreTitle();
+    }
   } catch (err) {
     console.error("printFilteredPlays error:", err);
-    document.getElementById("playbookPrint")?.classList?.add("hidden");
-    delete document.body.dataset.printMode;
     showToast("❌ Error printing playbook.", {
       duration: 4000,
       type: "error",

@@ -140,7 +140,11 @@ function audit() {
 
   const missingInputHandlers = unique(
     inputHandlers
-      .map(({ name }) => (callable.has(name) ? "" : name))
+      .map(({ name }) => {
+        // Generated controls can supply a handler from the caller.
+        if (/^\$\{[A-Za-z_$][\w$]*\}$/.test(name)) return "";
+        return callable.has(name) ? "" : name;
+      })
       .filter(Boolean),
   );
 

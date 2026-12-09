@@ -18,6 +18,28 @@
 const { test, expect } = require("@playwright/test");
 const { login, goToTab, dismissFirstUse } = require("./helpers");
 
+async function openDashboardSchedule(page) {
+  await page.locator("#utilitiesMenuBtn").click();
+  await page.getByTestId("tab-dashboard").click();
+  const schedule = page.locator("#dashScheduleSection");
+  await expect(schedule).toBeVisible();
+  return schedule;
+}
+
+async function schedulePrompt(page, message) {
+  const dialog = page.getByRole("dialog", { name: "Add Game", exact: true });
+  await expect(dialog).toContainText(message);
+  await expect(page.locator(".custom-modal-overlay[data-layer-id^='custom-modal-'][aria-hidden='true']")).toHaveCount(0);
+  await expect(dialog.getByRole("textbox")).toBeFocused();
+  return dialog;
+}
+
+async function enterScheduleValue(page, message, value) {
+  await schedulePrompt(page, message);
+  if (value) await page.keyboard.type(value);
+  await page.keyboard.press("Enter");
+}
+
 test.describe("Full game-week workflow (#271–#281)", () => {
   test.beforeEach(async ({ page }) => {
     await login(page);
@@ -36,6 +58,57 @@ test.describe("Full game-week workflow (#271–#281)", () => {
     // It should have at least one option (even "None / Off Week")
     const options = oppSelect.locator("option");
     await expect(options).not.toHaveCount(0);
+  });
+
+  test("Dashboard Schedule cancels from either optional prompt and restores keyboard focus", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Uses the local desktop schedule.");
+    const schedule = await openDashboardSchedule(page);
+    const addGame = schedule.getByRole("button", { name: /Add Game/ });
+
+    await addGame.press("Enter");
+    await enterScheduleValue(page, "Week label:", "QA week");
+    await enterScheduleValue(page, "Opponent name:", "Discard date");
+    const date = await schedulePrompt(page, "Game date (optional):");
+    await page.keyboard.press("Shift+Tab");
+    await expect(date.getByRole("button", { name: "OK", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(date).toBeHidden();
+    await expect(addGame).toBeFocused();
+    await expect(schedule).toContainText("No games scheduled yet");
+
+    await page.keyboard.press("Enter");
+    await enterScheduleValue(page, "Week label:", "QA week");
+    await enterScheduleValue(page, "Opponent name:", "Discard location");
+    await enterScheduleValue(page, "Game date (optional):", "Sep 6");
+    const location = await schedulePrompt(page, "Location (optional):");
+    await location.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(location).toBeHidden();
+    await expect(addGame).toBeFocused();
+    await expect(schedule).toContainText("No games scheduled yet");
+  });
+
+  test("activating a newly scheduled opponent refreshes the Scout home without reloading", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Uses the local desktop schedule.");
+    const scoutTab = page.getByTestId("tab-tendencies");
+    const scout = page.locator("#tendenciesContent");
+    await scoutTab.click();
+    await expect(scout).toContainText("No opponents yet");
+
+    const schedule = await openDashboardSchedule(page);
+    const opponent = "New schedule opponent";
+    await schedule.getByRole("button", { name: /Add Game/ }).click();
+    await enterScheduleValue(page, "Week label:", "QA week");
+    await enterScheduleValue(page, "Opponent name:", opponent);
+    await enterScheduleValue(page, "Game date (optional):", "");
+    await enterScheduleValue(page, "Location (optional):", "");
+    const row = schedule.getByRole("row").filter({ hasText: opponent });
+    await row.getByRole("button", { name: "Set as active game week" }).click();
+    await expect(page.locator("#gwBarOpponent")).toHaveText(opponent);
+
+    await scoutTab.click();
+    const card = scout.locator(".td-opponent-card").filter({ hasText: opponent });
+    await expect(card).toBeVisible();
+    await expect(card.locator(".td-opp-badge--active")).toBeVisible();
   });
 
   test("#272 Scout charting creates a play with a stable _id", async ({ page }) => {

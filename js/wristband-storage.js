@@ -70,7 +70,7 @@ function hydrateWristbandState(source, opts = {}) {
   if (source?.wristbandType === "player" || source?.wristbandType === "classic") {
     wristbandType = source.wristbandType;
     wbPlayerCardMode = wristbandType === "player";
-    wbClassicColumns = getWristbandRecordColumns(source);
+    wbClassicColumns = getWristbandRecordClassicColumns(source);
     wbNumberStyle = normalizeWristbandNumberStyle(source.numberStyle);
     wbFontAdjust = normalizeWristbandFontAdjust(source.fontAdjust);
   }

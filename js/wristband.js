@@ -2059,9 +2059,13 @@ function applyWbDisplayPreset(preset) {
 // ── Moved from utils.js ──────────────────────────
 function getWristbandRecordColumns(record) {
   if (record?.wristbandType === "player") return 2;
+  return getWristbandRecordClassicColumns(record);
+}
+
+function getWristbandRecordClassicColumns(record) {
   if (record?.wristbandColumns !== undefined) return normalizeWristbandColumns(record.wristbandColumns);
-  // Records saved before the 3-column layout have no field; a card that holds
-  // more than 40 slots can only have come from a 3-column wristband.
+  // A card with more than 40 slots uses a 3-column Classic layout, even when
+  // its current Player view shows only the first 20 slots.
   const cards = Array.isArray(record?.cards) ? record.cards : [];
   return cards.some((card) => Array.isArray(card?.data) && card.data.length > CELLS_PER_CARD) ? 3 : 2;
 }

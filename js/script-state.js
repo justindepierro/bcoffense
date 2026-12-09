@@ -10,9 +10,9 @@ let scriptSelectedPersonnel = [];
 
 let collapsedPeriods = new Set();
 
-let selectedAvailablePlays = [];
+// Store the rendered library entry so a selected personnel version survives filtering.
+const selectedAvailablePlays = new Map();
 let lastScriptTargetPeriodId = null;
-let currentFilteredPlayIndices = [];
 // Each library result may represent an approved personnel version of its
 // canonical Playbook call. Keep that choice beside the stable source index.
 let currentFilteredPlayEntries = [];

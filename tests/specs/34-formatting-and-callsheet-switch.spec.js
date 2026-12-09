@@ -282,6 +282,103 @@ test("Call Sheet display drawer only accepts keyboard focus while open", async (
   await expect(drawer).toHaveAttribute("aria-hidden", "true");
 });
 
+test("Call Sheet Cell Fields count and bulk controls stay within their scope", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Uses the local desktop display drawer.");
+  await goToTab(page, "callsheet");
+  const actions = page.locator("#callsheet .cs-toolbar").getByRole("button", { name: "Actions", exact: true });
+  const display = page.locator("#pageActionsSheet").getByRole("button", { name: /^Display\b/ });
+  const drawer = page.locator("#csDisplayPanel");
+  const notes = drawer.getByRole("checkbox", { name: "Cell Notes", exact: true });
+  const oneWord = drawer.getByRole("checkbox", { name: "One Word", exact: true });
+  const uppercase = drawer.getByRole("checkbox", { name: "ALL CAPS", exact: true });
+
+  await actions.click();
+  await expect(display).toContainText("6 of 11 fields");
+  await display.click();
+  await notes.check();
+  await oneWord.check();
+  await page.keyboard.press("Escape");
+  await actions.click();
+  await expect(display).toContainText("7 of 11 fields · One Word");
+  await display.click();
+
+  await uppercase.check();
+  await drawer.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(notes).not.toBeChecked();
+  await expect(oneWord).not.toBeChecked();
+  await expect(uppercase).toBeChecked();
+  await uppercase.uncheck();
+  await drawer.getByRole("button", { name: "All", exact: true }).click();
+  await expect(notes).toBeChecked();
+  await expect(oneWord).not.toBeChecked();
+  await expect(uppercase).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await actions.click();
+  await expect(display).toContainText("11 of 11 fields");
+});
+
+test("Call Sheet display presets restore their fields and keep their visible names", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Uses the disposable desktop preset library.");
+  const name = "Audit Sideline";
+  const drawer = page.locator("#csDisplayPanel");
+  const preset = drawer.locator("#csDisplayPreset");
+  const notes = drawer.getByRole("checkbox", { name: "Cell Notes", exact: true });
+  const typeface = drawer.getByRole("combobox", { name: "Call Sheet play typeface" });
+  const savePreset = drawer.getByRole("button", { name: "Save Preset" });
+  const prompt = page.getByRole("dialog", { name: "Save Display Preset" });
+  const openDisplay = async () => {
+    await page.locator("#callsheet .cs-toolbar").getByRole("button", { name: "Actions", exact: true }).click();
+    await page.locator("#pageActionsSheet").getByRole("button", { name: /^Display\b/ }).click();
+  };
+
+  await goToTab(page, "callsheet");
+  await openDisplay();
+  await expect(preset.locator('option[value="__print_large_3col"]')).toHaveText("Large Print 3-Column");
+  await preset.selectOption("__all");
+  await expect(notes).toBeChecked();
+  await preset.selectOption("__minimal");
+  await expect(notes).not.toBeChecked();
+  await notes.check();
+  await typeface.selectOption("sideline");
+
+  await savePreset.click();
+  await expect(prompt.getByRole("textbox")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(prompt).toBeHidden();
+  await expect(drawer).toHaveAttribute("aria-hidden", "false");
+  await expect(savePreset).toBeFocused();
+
+  await savePreset.click();
+  await prompt.getByRole("textbox").fill(name);
+  await page.evaluate(() => {
+    const set = storageManager.set;
+    storageManager.set = function (key, ...args) {
+      if (key === STORAGE_KEYS.CALLSHEET_DISPLAY_PRESETS) {
+        this.set = set;
+        return false;
+      }
+      return set.call(this, key, ...args);
+    };
+  });
+  await prompt.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.locator(".toast.show")).toContainText("Could not save the display preset.");
+  await expect(prompt.getByRole("textbox")).toHaveValue(name);
+  await prompt.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(prompt).toBeHidden();
+  await preset.selectOption("__minimal");
+  await expect(notes).not.toBeChecked();
+  await preset.selectOption({ label: `⭐ ${name}` });
+  await expect(page.locator(".toast.show")).toContainText(`Loaded "${name}" preset`);
+  await expect(notes).toBeChecked();
+  await expect(typeface).toHaveValue("sideline");
+
+  await page.reload();
+  await goToTab(page, "callsheet");
+  await openDisplay();
+  await expect(preset.locator("option", { hasText: name })).toHaveCount(1);
+  await expect(typeface).toHaveValue("sideline");
+});
+
 test("personnel border selectors have independent accessible names", async ({ page }) => {
   await goToTab(page, "callsheet");
   await page.evaluate(() => openDisplayPanel());

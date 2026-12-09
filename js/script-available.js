@@ -5,19 +5,27 @@ const debouncedRenderAvailablePlays = debounce(() => {
   _scheduleRenderAvailable();
 }, 180);
 
-function normalizeSelectedAvailablePlays() {
-  selectedAvailablePlays = [...new Set(selectedAvailablePlays)]
-    .map((idx) => parseInt(idx, 10))
-    .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < plays.length);
+function isCurrentAvailablePlayEntry({ play, playIdx, personnelVariantId }) {
+  return plays[playIdx] === play && (
+    personnelVariantId === "base" || Boolean(getPlayPersonnelVariant(play, personnelVariantId))
+  );
+}
+
+function pruneAvailablePlaySelections() {
+  for (const [playIdx, entry] of selectedAvailablePlays) {
+    if (!isCurrentAvailablePlayEntry(entry)) selectedAvailablePlays.delete(playIdx);
+  }
+}
+
+function isAvailablePlaySelected({ playIdx, personnelVariantId }) {
+  return selectedAvailablePlays.get(playIdx)?.personnelVariantId === personnelVariantId;
 }
 
 function updateAvailableActionsUI(filteredCount = 0, pageCount = 0) {
-  normalizeSelectedAvailablePlays();
-
   const addFilteredBtn = document.getElementById("addAllFilteredBtn");
   const addSelectedBtn = document.getElementById("addSelectedBtn");
   const statusEl = document.getElementById("availableSelectionStatus");
-  const selectedCount = selectedAvailablePlays.length;
+  const selectedCount = selectedAvailablePlays.size;
 
   if (addFilteredBtn) {
     addFilteredBtn.textContent = `➕ Add Filtered (${filteredCount})`;
@@ -71,7 +79,7 @@ function syncScriptCheckboxFilterSelections() {
   };
 
   document
-    .querySelectorAll("#scriptFiltersContainer [data-action='toggleScriptCheckbox']")
+    .querySelectorAll("#scriptFiltersContainer label[data-filter-type]")
     .forEach((label) => {
       const filterType = label.dataset.filterType;
       const filterValue = label.dataset.filterValue;
@@ -198,15 +206,14 @@ function populateScriptCheckboxFilters() {
     "personnel",
     "toggleScriptCheckbox",
   );
+  syncScriptCheckboxFilterSelections();
 }
 
-function toggleScriptCheckbox(el) {
-  const label = el.closest("[data-action='toggleScriptCheckbox']") || el;
+function toggleScriptCheckbox(event) {
+  const checkbox = event.target;
+  const label = checkbox.closest("label[data-filter-type]");
   const filterType = label.dataset.filterType;
   const value = label.dataset.filterValue;
-  const checkbox = label.querySelector('input[type="checkbox"]');
-  if (!checkbox) return;
-  checkbox.checked = !checkbox.checked;
   label.classList.toggle("checked", checkbox.checked);
 
   const filterMap = {
@@ -219,17 +226,11 @@ function toggleScriptCheckbox(el) {
     personnel: scriptSelectedPersonnel,
   };
 
-  const arr = filterMap[filterType];
-  if (arr) {
-    if (checkbox.checked) {
-      arr.push(value);
-    } else {
-      const idx = arr.indexOf(value);
-      if (idx > -1) arr.splice(idx, 1);
-    }
-  }
+  const selection = filterMap[filterType];
+  const index = selection.indexOf(value);
+  if (checkbox.checked && index === -1) selection.push(value);
+  else if (!checkbox.checked && index !== -1) selection.splice(index, 1);
 
-  updateActiveFilterCount();
   filterScriptPlays();
 }
 
@@ -502,7 +503,7 @@ function renderAvailablePlays() {
   const jvOnly =
     document.getElementById("scriptJvFilter")?.checked || false;
   const searchQuery = search ? parseScriptSearchQuery(search) : null;
-  normalizeSelectedAvailablePlays();
+  pruneAvailablePlaySelections();
 
   const matchesFilter = (value, selectedArr) => {
     if (selectedArr.length === 0) return true;
@@ -565,10 +566,7 @@ function renderAvailablePlays() {
     );
   }
 
-  const filteredIndices = filteredEntries.map((entry) => entry.playIdx);
-
   const container = document.getElementById("availablePlays");
-  currentFilteredPlayIndices = filteredIndices;
   currentFilteredPlayEntries = filteredEntries;
 
   const totalAvail = filteredEntries.length;
@@ -577,8 +575,14 @@ function renderAvailablePlays() {
   if (scriptAvailPage < 0) scriptAvailPage = 0;
   const availStart = scriptAvailPage * AVAIL_PER_PAGE;
   const pageEntries = filteredEntries.slice(availStart, availStart + AVAIL_PER_PAGE);
-  const pageIndices = pageEntries.map((entry) => entry.playIdx);
   updateAvailableActionsUI(totalAvail, pageEntries.length);
+  const selectAllCb = document.getElementById("selectAllAvailable");
+  if (selectAllCb) {
+    const selectedOnPage = pageEntries.filter(isAvailablePlaySelected).length;
+    selectAllCb.disabled = pageEntries.length === 0;
+    selectAllCb.checked = selectedOnPage > 0 && selectedOnPage === pageEntries.length;
+    selectAllCb.indeterminate = selectedOnPage > 0 && !selectAllCb.checked;
+  }
 
   if (pageEntries.length === 0) {
     const activeFilters =
@@ -607,8 +611,6 @@ function renderAvailablePlays() {
       .map((item) => `${item.formation}||${item.protection}||${item.play}`),
   );
 
-  const selectedSet = new Set(selectedAvailablePlays);
-
   container.innerHTML = pageEntries
     .map((entry) => {
       const { play, playIdx } = entry;
@@ -617,7 +619,7 @@ function renderAvailablePlays() {
         ? getEffectivePlayVariant(play, variantId) || play
         : play;
       const isVariant = variantId !== "base";
-      const isSelected = selectedSet.has(playIdx);
+      const isSelected = isAvailablePlaySelected(entry);
       const alreadyIn = inScriptSet.has(
         `${play.formation}||${play.protection}||${play.play}`,
       );
@@ -671,39 +673,21 @@ function renderAvailablePlays() {
       <button class="btn btn-sm" data-action="availPageNext" ${scriptAvailPage >= totalAvailPages - 1 ? "disabled" : ""}>▶</button>
     `;
   }
-
-  const selectAllCb = document.getElementById("selectAllAvailable");
-  if (selectAllCb) {
-    const selectedSet = new Set(selectedAvailablePlays);
-    const allSelected =
-      pageIndices.length > 0 &&
-      pageIndices.every((idx) => selectedSet.has(idx));
-    const someSelected = pageIndices.some((idx) => selectedSet.has(idx));
-    selectAllCb.checked = allSelected;
-    selectAllCb.indeterminate = someSelected && !allSelected;
-  }
 }
 
 const _scheduleRenderAvailable = createRAFRenderer(renderAvailablePlays);
 
 function toggleSelectAllAvailable() {
   const availStart = scriptAvailPage * AVAIL_PER_PAGE;
-  const pageIndices = (currentFilteredPlayIndices || []).slice(
+  const pageEntries = currentFilteredPlayEntries.slice(
     availStart,
     availStart + AVAIL_PER_PAGE,
   );
-  if (pageIndices.length === 0) return;
-  const selectedSet = new Set(selectedAvailablePlays);
-  const pageSet = new Set(pageIndices);
-  const allSelected = pageIndices.every((idx) => selectedSet.has(idx));
-  if (allSelected) {
-    selectedAvailablePlays = selectedAvailablePlays.filter(
-      (idx) => !pageSet.has(idx),
-    );
-  } else {
-    pageIndices.forEach((idx) => {
-      if (!selectedSet.has(idx)) selectedAvailablePlays.push(idx);
-    });
+  if (!pageEntries.length) return;
+  const allSelected = pageEntries.every(isAvailablePlaySelected);
+  for (const entry of pageEntries) {
+    if (allSelected) selectedAvailablePlays.delete(entry.playIdx);
+    else selectedAvailablePlays.set(entry.playIdx, entry);
   }
   renderAvailablePlays();
 }
