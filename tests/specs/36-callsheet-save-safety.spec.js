@@ -137,6 +137,76 @@ test("play picker rows support keyboard selection and persist calls", async ({ p
   expect(await page.evaluate(() => callSheet["2nd-medium"].left.map((play) => play.play))).toEqual(["Power", "Counter"]);
 });
 
+test("the Call Sheet picker keeps Not On Sheet counts scoped to the chosen source", async ({ page }) => {
+  await page.evaluate(() => {
+    plays = [
+      { id: "picker-power", formation: "Trips", play: "Power", type: "Run" },
+      { id: "picker-counter", formation: "Trips", play: "Counter", type: "Run" },
+      { id: "picker-stick", formation: "Bunch", play: "Stick", type: "Pass" },
+    ];
+    invalidatePlaybookRuntimeIndex();
+    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [{
+      id: 3456,
+      title: "Picker wristband",
+      wristbandType: "classic",
+      wristbandColumns: 2,
+      cards: [{ name: "Card A", data: plays.slice(0, 2) }],
+    }]);
+  });
+
+  const addPlay = page.locator('#callSheetGrid [data-action="openCallSheetPlayPicker"][data-cat="2nd-medium"][data-hash="left"]');
+  const picker = page.locator("#callSheetPickerOverlay");
+  const rows = picker.locator('[data-action="csPickerAddPlay"]');
+  const count = picker.locator("#csPickerNotOnSheetCount");
+  const matches = picker.locator("#csPickerMatchCount");
+  const notOnSheet = picker.getByRole("checkbox", { name: /Not On Sheet/ });
+  const playbookSource = picker.getByRole("radio", { name: /Playbook/ });
+  const wristbandSource = picker.getByRole("radio", { name: /From Loaded Wristband/ });
+
+  await addPlay.click();
+  await rows.filter({ hasText: "Power" }).click();
+  await expect(picker).toBeHidden();
+  await addPlay.click();
+  await notOnSheet.check();
+  await expect(count).toHaveText("(2)");
+  await expect(matches).toHaveText("2 of 3 plays");
+
+  await wristbandSource.check();
+  await expect(picker.locator("#callSheetPlayList")).toContainText("No wristband loaded");
+  await expect(rows).toHaveCount(0);
+  await expect(matches).toBeEmpty();
+  await expect(count).toBeEmpty();
+  await expect(notOnSheet).toBeChecked();
+
+  await playbookSource.check();
+  await expect(count).toHaveText("(2)");
+  await expect(matches).toHaveText("2 of 3 plays");
+  await expect(rows).toHaveCount(2);
+  await picker.getByRole("button", { name: "Cancel" }).click();
+
+  await page.locator("#callsheet .cs-load-wristband-btn").click();
+  const loader = page.locator("#loadWristbandModal");
+  const link = loader.getByRole("button", { name: "Link numbers", exact: true });
+  await expect(link).toBeDisabled();
+  await loader.getByRole("combobox", { name: "Saved wristband" }).selectOption({ label: "Picker wristband" });
+  await link.click();
+  await expect(loader).toBeHidden();
+
+  await addPlay.click();
+  await wristbandSource.check();
+  await expect(count).toHaveText("(1)");
+  await expect(matches).toHaveText("1 of 2 plays");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Counter");
+  await expect(rows.locator(".wristband-badge")).toHaveText("#12");
+  await notOnSheet.uncheck();
+  await expect(matches).toHaveText("2 plays");
+  await expect(rows).toHaveCount(2);
+  await playbookSource.check();
+  await expect(count).toHaveText("(2)");
+  await expect(matches).toHaveText("3 plays");
+});
+
 const callSheetNumberedWristband = {
   id: 4242,
   title: "Two-card wristband",

@@ -1642,6 +1642,7 @@ async function _saveScriptPacketSampleImage(selectedScripts, options) {
 function openScriptPacketPrintModal(selectedScripts = _getSelectedScriptPacketRecords()) {
   if (!selectedScripts.length) return Promise.resolve(false);
   const o = _scriptPacketPrintOptions;
+  const returnFocus = document.activeElement;
 
   return new Promise((resolve) => {
     const overlay = document.createElement("div");
@@ -1706,8 +1707,6 @@ function openScriptPacketPrintModal(selectedScripts = _getSelectedScriptPacketRe
         </div>
       </div>`;
     document.body.appendChild(overlay);
-    if (typeof trapFocus === "function") trapFocus(overlay);
-    requestAnimationFrame(() => overlay.classList.add("visible"));
 
     let selectedDensity = o.diagramDensity || "large";
     let previewMediaLoading = Boolean(o.includeDiagrams);
@@ -1770,8 +1769,8 @@ function openScriptPacketPrintModal(selectedScripts = _getSelectedScriptPacketRe
     });
 
     const close = (confirmed) => {
-      overlay.classList.remove("visible");
-      setTimeout(() => overlay.remove(), 200);
+      overlay.remove();
+      closeLayer(overlay);
       resolve(confirmed);
     };
 
@@ -1783,23 +1782,26 @@ function openScriptPacketPrintModal(selectedScripts = _getSelectedScriptPacketRe
     overlay.addEventListener("click", (event) => {
       if (event.target === overlay) close(false);
     });
-    overlay.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close(false);
-      }
+    overlay.classList.add("visible");
+    openLayer(overlay, {
+      id: "scriptPacketPrintSetup",
+      exclusive: false,
+      initialFocus: ".script-packet-layout-choice.is-selected",
+      scrollElement: overlay.querySelector(".custom-modal-body"),
+      returnFocus,
+      onEscape: () => close(false),
     });
   });
 }
 
 function _scriptPacketPlayEntries(scriptData) {
   const entries = [];
-  let period = "Unassigned";
+  let separator = null;
   let periodPlayNumber = 0;
 
   (Array.isArray(scriptData?.plays) ? scriptData.plays : []).forEach((item) => {
     if (item?.isSeparator) {
-      period = item.label || "Period";
+      separator = item;
       periodPlayNumber = 0;
       return;
     }
@@ -1811,7 +1813,8 @@ function _scriptPacketPlayEntries(scriptData) {
         : null;
     entries.push({
       play: item,
-      period,
+      period: separator ? separator.label || "Period" : "Unassigned",
+      separator,
       periodPlayNumber,
       imageUrl,
     });
@@ -1903,11 +1906,12 @@ function _scriptPacketDiagramCard(entry, options) {
     : "";
   const displayOpts =
     typeof getScriptDisplayOptions === "function" ? getScriptDisplayOptions() : {};
+  const callOptions = getPeriodCallDisplayOptions(entry.separator, displayOpts);
   const callHtml =
     typeof getScriptFullCall === "function"
-      ? getScriptFullCall(play, displayOpts)
+      ? getScriptFullCall(play, callOptions)
       : typeof getFullCall === "function"
-        ? getFullCall(play, { showLineCall: true })
+        ? getFullCall(play, { ...callOptions, showLineCall: true })
         : escapeHtml(play.play || "");
   const imageHtml = entry.imageUrl
     ? `<img src="${escapeAttr(entry.imageUrl)}" alt="Play diagram for ${escapeAttr(play.play || "play")}" />`
@@ -2053,9 +2057,13 @@ async function _waitForScriptPacketImages(host) {
 }
 
 async function _renderScriptPacketAndPrint(selectedScripts) {
+  const returnFocus = document.activeElement;
   try {
     const options = _scriptPacketPrintOptions;
-    const displayOpts = getScriptDisplayOptions();
+    const tableDisplayOpts = {
+      ...getScriptDisplayOptions(),
+      showWbNum: options.showWristbandNumbers,
+    };
     const packetTitle =
       String(options.packetTitle || "").trim() ||
       document.getElementById("scriptPacketTitle")?.value.trim() ||
@@ -2091,7 +2099,7 @@ async function _renderScriptPacketAndPrint(selectedScripts) {
     const tableHtml = options.includeScriptTables
       ? selectedScripts
         .map((record, index) =>
-          _scriptPacketTableSection(record, packetTitle, displayOpts, index, options),
+          _scriptPacketTableSection(record, packetTitle, tableDisplayOpts, index, options),
         )
         .join("")
       : "";
@@ -2131,6 +2139,7 @@ async function _renderScriptPacketAndPrint(selectedScripts) {
       const finishPacket = () => {
         restoreTitle();
         cleanupPacket();
+        if (document.activeElement === document.body) focusLayerElement(returnFocus);
       };
       if (typeof printIsolatedArtifact === "function" && printIsolatedArtifact(host, {
         title: document.title,
@@ -2148,7 +2157,30 @@ async function _renderScriptPacketAndPrint(selectedScripts) {
     };
 
     if (typeof showPrintPreview === "function") {
-      showPrintPreview(host, printNow, cleanupPacket);
+      const layerId = "scriptPacketPrintPreview";
+      showPrintPreview(
+        host,
+        () => {
+          closeLayer(layerId);
+          printNow();
+        },
+        () => {
+          closeLayer(layerId);
+          cleanupPacket();
+        },
+      );
+      const preview = document.getElementById("ppContent").closest(".print-preview-overlay");
+      preview.setAttribute("role", "dialog");
+      preview.setAttribute("aria-modal", "true");
+      preview.setAttribute("aria-label", "Practice Script Packet Print Preview");
+      openLayer(preview, {
+        id: layerId,
+        exclusive: false,
+        initialFocus: "#ppPrintBtn",
+        scrollElement: preview.querySelector(".print-preview-content"),
+        returnFocus,
+        onEscape: () => preview.querySelector("#ppCancelBtn").click(),
+      });
     } else {
       printNow();
     }

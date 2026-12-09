@@ -110,9 +110,11 @@ test("desktop Playbook print applies all options and paginates the complete list
   await dismissFirstUse(page);
   await page.evaluate(() => {
     const source = plays[0];
-    plays = Array.from({ length: 170 }, (_, index) => ({
+    plays = Array.from({ length: 171 }, (_, index) => ({
       ...source,
       id: "print-audit-" + index,
+      formation: index === 170 ? "Z Trips" : "A Trips",
+      lineCall: "Line Check",
       play: index === 0
         ? "Print Audit Counter with a long call that must wrap and retain the final alert " + "ENDALERTCHECK".repeat(10)
         : "Print Audit Power " + index,
@@ -122,7 +124,7 @@ test("desktop Playbook print applies all options and paginates the complete list
     filterPlays();
   });
   await page.locator("#searchPlay").fill("Print Audit");
-  await expect.poll(() => page.evaluate(() => filteredPlays.length)).toBe(170);
+  await expect.poll(() => page.evaluate(() => filteredPlays.length)).toBe(171);
 
   const { printPanel } = await openFilterAndPrint(page);
   const selected = printPanel.locator(".pb-print-options-fieldset input[type='checkbox']:checked");
@@ -143,23 +145,38 @@ test("desktop Playbook print applies all options and paginates the complete list
     await paper.emulateMedia({ media: "print" });
     await expect(paper.locator(".app-header, .skip-link")).toHaveCount(0);
     const printable = paper.locator(".playbook-print");
-    await expect(printable.locator("li")).toHaveCount(170);
+    const printRows = printable.locator(".pb-print-list tr");
+    await expect(printRows).toHaveCount(86);
+    await expect(printRows.first().locator(".pb-print-item")).toHaveCount(2);
+    await expect(printRows.last().locator(".pb-print-item")).toHaveCount(1);
+    expect(await printable.locator(".pb-print-num").allTextContents()).toEqual(
+      Array.from({ length: 171 }, (_, index) => `${index + 1}.`),
+    );
     await expect(printable).not.toContainText("Excluded Call");
+    await expect(printable.locator(".line-call")).toHaveCount(0);
     const firstCall = printable.locator(".pb-print-call").first();
     await expect(firstCall).toHaveCSS("white-space", "normal");
     expect(await firstCall.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
       await firstCall.evaluate((element) => element.clientWidth),
     );
     const pdf = await paper.pdf({ preferCSSPageSize: true });
-    expect(pdf.toString("latin1").match(/\/Type\s*\/Page\b/g)?.length).toBeGreaterThan(1);
+    expect(pdf.toString("latin1").match(/\/Type\s*\/Page\b/g)?.length).toBe(2);
+    await testInfo.attach("playbook-letter-pdf", { body: pdf, contentType: "application/pdf" });
   } finally {
     await paper.close();
   }
   await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
   await expect(frame).toHaveCount(0);
   await expect(printPanel).toHaveClass(/open/);
+  await printPanel.getByRole("checkbox", { name: "Show [Line Call]" }).check();
+  await printPanel.getByRole("button", { name: "Ascending (A→Z)" }).click();
   await printButton.click();
   await expect(frame).toHaveCount(1);
+  const firstSortedCall = frame.contentFrame().locator(".pb-print-call").first();
+  await expect(firstSortedCall).toHaveText(/^Z Trips\b.*Print Audit Power 170 \[Line Check\]$/);
+  await expect(firstSortedCall.locator(".line-call")).toContainText("Line Check");
+  await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+  await expect(frame).toHaveCount(0);
 });
 
 test.describe("Playbook Print blocking drawer", () => {

@@ -138,9 +138,10 @@ function _syncPbFilterDrawerLayer(drawer, isOpen, options = {}) {
   const isLayerOpen = drawer.dataset.layerOpen === "true";
   const shouldUseLayer = isOpen && _shouldUsePbFilterModalLayer();
 
-  if (shouldUseLayer && !isLayerOpen && typeof openLayer === "function") {
+  if (shouldUseLayer && !isLayerOpen && !options.deferOpening && typeof openLayer === "function") {
     openLayer(drawer, {
       id: layerId,
+      exclusive: options.exclusive,
       scrollElement: drawer.querySelector(".pb-filter-drawer-body"),
       blocking: true,
       safeArea: false,
@@ -296,7 +297,11 @@ function closePbActionSheet({ returnFocus = true } = {}) {
 window.addEventListener("bc:layoutchange", () => {
   const drawer = document.getElementById("pbFilterDrawer");
   if (_pbFilterDrawerOpen && drawer) {
-    _syncPbFilterDrawerLayer(drawer, true, { returnFocus: false });
+    _syncPbFilterDrawerLayer(drawer, true, {
+      returnFocus: false,
+      // Collections owns the active layer if a resize turned Filters into a sheet.
+      deferOpening: document.getElementById("pbCollectionsPanel")?.classList.contains("open"),
+    });
   }
   if (_pbActionSheetOpen && !document.body?.classList.contains("shell-phone")) {
     closePbActionSheet();

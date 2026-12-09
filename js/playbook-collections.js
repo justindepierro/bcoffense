@@ -1,5 +1,7 @@
 // Playbook collections runtime: save, load, send, and panel UI.
 
+const PB_COLLECTIONS_LAYER_ID = "pb-collections-panel";
+
 async function savePlayCollection() {
   try {
     if (filteredPlays.length === 0) {
@@ -173,7 +175,7 @@ function _loadCollectionByKeys(coll) {
   updateActiveFilterBar();
 }
 
-async function deleteCollection(index) {
+async function deleteCollection(index, trigger) {
   try {
     const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [], { throwOnError: true });
     const coll = collections[index];
@@ -185,6 +187,7 @@ async function deleteCollection(index) {
       icon: "🗑️",
       confirmText: "Delete",
       danger: true,
+      returnFocus: trigger,
     });
     if (!ok) return;
     if (_pbPlaybookWriteSession() !== session ||
@@ -479,47 +482,45 @@ function _addPlaysToCallSheet(playList) {
   return totalPlaced;
 }
 
-function _pbCollectionsFocusClose(panel) {
-  if (panel.dataset.layerOpen !== "true" || !panel.classList.contains("open") ||
-      getActiveLayerState()?.element !== panel || panel.contains(document.activeElement)) return;
-  const close = panel.querySelector(".pb-drawer-close");
-  if (close) focusLayerElement(close);
-}
-
-function _syncPbCollectionsLayer(panel, isOpen, options = {}) {
-  const isPhone = document.body.classList.contains("is-phone-screen");
-  if (isOpen && isPhone && panel.dataset.layerOpen !== "true") {
-    openLayer(panel, {
-      id: "pb-collections-panel",
-      exclusive: false,
-      blocking: true,
-      scrollElement: panel.querySelector(".pb-drawer-body"),
-      initialFocus: panel.querySelector(".pb-drawer-close"),
-      returnFocus: document.getElementById("pbCollectionsTrigger"),
-      onEscape: () => toggleCollectionsPanel(),
-    });
-    requestAnimationFrame(() => _pbCollectionsFocusClose(panel));
-    // A just-closed shared prompt restores its old focus after 200ms.
-    setTimeout(() => _pbCollectionsFocusClose(panel), 240);
-  } else if ((!isOpen || !isPhone) && panel.dataset.layerOpen === "true") {
-    closeLayer("pb-collections-panel", { returnFocus: !isOpen && options.returnFocus !== false });
-  }
-}
-
-function toggleCollectionsPanel(options) {
+function toggleCollectionsPanel({ returnFocus = true } = {}) {
   const panel = document.getElementById("pbCollectionsPanel");
   if (!panel) return;
-  const isOpen = panel.classList.toggle("open");
-  panel.setAttribute("aria-hidden", isOpen ? "false" : "true");
+  const trigger = document.getElementById("pbCollectionsTrigger");
+  const isOpen = !panel.classList.contains("open");
+  if (!isOpen) {
+    if (returnFocus && _pbFilterDrawerOpen) {
+      // Keep the document locked if Filters became a phone sheet while this drawer was open.
+      _syncPbFilterDrawerLayer(document.getElementById("pbFilterDrawer"), true, { exclusive: false });
+    }
+    closeLayer(PB_COLLECTIONS_LAYER_ID, { returnFocus });
+  }
+  panel.classList.toggle("open", isOpen);
+  panel.setAttribute("aria-hidden", String(!isOpen));
   panel.toggleAttribute("inert", !isOpen);
-  document.getElementById("pbCollectionsTrigger")?.setAttribute("aria-expanded", String(isOpen));
-  if (isOpen) renderCollectionsPanel();
-  _syncPbCollectionsLayer(panel, isOpen, options);
+  trigger?.setAttribute("aria-expanded", String(isOpen));
+  if (!isOpen) return;
+
+  renderCollectionsPanel();
+  const isPhone = document.body.classList.contains("is-phone-screen");
+  openLayer(panel, {
+    id: PB_COLLECTIONS_LAYER_ID,
+    exclusive: false,
+    blocking: isPhone,
+    safeArea: isPhone,
+    scrollElement: panel.querySelector(".pb-drawer-body"),
+    initialFocus: panel.querySelector(".pb-drawer-close"),
+    returnFocus: trigger,
+    onEscape: () => toggleCollectionsPanel(),
+  });
 }
 
 window.addEventListener("bc:layoutchange", () => {
-  const panel = document.getElementById("pbCollectionsPanel");
-  if (panel?.classList.contains("open")) _syncPbCollectionsLayer(panel, true);
+  const layer = activeAppLayers.get(PB_COLLECTIONS_LAYER_ID);
+  if (!layer) return;
+  const isPhone = document.body.classList.contains("is-phone-screen");
+  // Resize may change scroll ownership while a confirmation remains above Collections.
+  syncLayerBlockingState(layer, isPhone);
+  layer.element.classList.toggle("app-layer-safe-area", isPhone);
 });
 
 function updateCollectionsBadge() {
@@ -535,6 +536,9 @@ function renderCollectionsPanel() {
   if (!list) return;
 
   const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, []);
+  if (list.contains(document.activeElement)) {
+    focusLayerElement(list.closest(".pb-drawer")?.querySelector(".pb-drawer-close"));
+  }
   if (collections.length === 0) {
     list.innerHTML =
       '<div class="pb-collection-empty">No saved collections yet.<br>Filter your playbook and click <strong>Save Collection</strong> to create one.</div>';

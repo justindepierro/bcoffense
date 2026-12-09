@@ -314,25 +314,12 @@ function populateCallSheetPlayList() {
     document.querySelector('input[name="callSheetSource"]:checked')?.value ||
     "playbook";
 
-  let sourceList = [];
-
+  let sourceList;
   if (source === "wristband") {
-    if (
-      callSheetSettings.loadedWristbandPlays &&
-      callSheetSettings.loadedWristbandPlays.length > 0
-    ) {
-      sourceList = callSheetSettings.loadedWristbandPlays.map((play, index) => ({
-        ...play,
-        _sourceIdx: index,
-      }));
-    } else {
-      const container = document.getElementById("callSheetPlayList");
-      container.innerHTML =
-        '<div class="empty-state">No wristband loaded. Click "Load Wristband" button first.</div>';
-      const countEl = document.getElementById("csPickerMatchCount");
-      if (countEl) countEl.textContent = "";
-      return;
-    }
+    sourceList = (callSheetSettings.loadedWristbandPlays || []).map((play, index) => ({
+      ...play,
+      _sourceIdx: index,
+    }));
   } else {
     sourceList = plays.map((play, index) => {
       const copy = { ...play, _sourceIdx: index };
@@ -341,6 +328,7 @@ function populateCallSheetPlayList() {
       return copy;
     });
   }
+  const unloadedWristband = source === "wristband" && sourceList.length === 0;
 
   const usedCallSheetKeys = refreshContext.usedKeys;
   const notOnSheetCountEl = document.getElementById("csPickerNotOnSheetCount");
@@ -422,7 +410,9 @@ function populateCallSheetPlayList() {
   const countEl = document.getElementById("csPickerMatchCount");
   if (countEl) {
     const total = sourceList.length;
-    if (
+    if (unloadedWristband) {
+      countEl.textContent = "";
+    } else if (
       search ||
       personnelFilter ||
       formationFilter ||
@@ -489,8 +479,9 @@ function populateCallSheetPlayList() {
     .join("");
 
   if (filtered.length === 0) {
-    container.innerHTML =
-      '<div class="empty-state">No plays match your search. Try different terms or clear filters.</div>';
+    container.innerHTML = unloadedWristband
+      ? '<div class="empty-state">No wristband loaded. Click "Load Wristband" button first.</div>'
+      : '<div class="empty-state">No plays match your search. Try different terms or clear filters.</div>';
   }
 }
 

@@ -4961,14 +4961,10 @@ body[data-auth-role="player"] .script-builder {
 }
 .script-packet-live-preview .script-packet-diagram-info { flex: 0 0 auto; min-width: 0; }
 .script-packet-live-preview .script-packet-diagram-call {
-  display: -webkit-box;
-  overflow: hidden;
   color: #111;
   font-size: 7px;
   font-weight: 800;
   line-height: 1.1;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 .script-packet-live-preview .script-packet-diagram-detail {
   display: grid;
@@ -5315,14 +5311,11 @@ body[data-auth-role="player"] .script-builder {
   min-height: 0;
 }
 .script-packet-diagram-call {
-  display: -webkit-box;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   color: var(--color-text);
   font-size: var(--font-size-sm);
   font-weight: 800;
   line-height: 1.1;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 .script-packet-diagram-detail {
   display: grid;

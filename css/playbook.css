@@ -3118,6 +3118,10 @@ body.shell-phone .pb-action-sheet {
   opacity: 1;
   visibility: visible;
 }
+#pbCollectionsPanel.open {
+  /* The close button must be focusable as soon as the drawer opens. */
+  transition-property: opacity;
+}
 .pb-drawer {
   display: flex;
   flex-direction: column;
@@ -3153,7 +3157,10 @@ body.shell-phone .pb-action-sheet {
   color: var(--color-text-muted);
   font-size: var(--font-size-md);
   cursor: pointer;
-  transition: all var(--transition-fast);
+  transition:
+    background var(--transition-fast),
+    border-color var(--transition-fast),
+    color var(--transition-fast);
 }
 body.shell-tablet .pb-drawer-close {
   width: 44px;

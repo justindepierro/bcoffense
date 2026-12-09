@@ -545,12 +545,12 @@ function showToast(message, durationOrOpts = 2000) {
 /**
  * Show a styled confirm modal (replaces confirm())
  * @param {string} message - The message to display
- * @param {object} opts - Options: { title, icon, iconName, confirmText, cancelText, danger }
+ * @param {object} opts - Options: { title, icon, iconName, confirmText, cancelText, danger, returnFocus }
  * @returns {Promise<boolean>}
  */
 function showConfirm(message, opts = {}) {
   return new Promise((resolve) => {
-    const previouslyFocused = document.activeElement;
+    const previouslyFocused = opts.returnFocus || document.activeElement;
     const title = opts.title || "Confirm";
     const icon = communicationIcon(opts.iconName) ||
       (opts.icon ? escapeHtml(opts.icon) : communicationIcon("help-circle"));
@@ -575,23 +575,35 @@ function showConfirm(message, opts = {}) {
       </div>
     `;
     document.body.appendChild(overlay);
-    _openCustomModalLayer(overlay, `custom-modal-${mid}`);
-    requestAnimationFrame(() => overlay.classList.add("visible"));
 
     const confirmBtn = overlay.querySelector(`#modalConfirmBtn${mid}`);
     const cancelBtn = overlay.querySelector(`#modalCancelBtn${mid}`);
-    confirmBtn.focus();
+    const initialFocus = danger ? cancelBtn : confirmBtn;
+    const id = `custom-modal-${mid}`;
+    if (typeof openLayer === "function") {
+      openLayer(overlay, {
+        id,
+        exclusive: false,
+        initialFocus,
+        returnFocus: previouslyFocused,
+        onEscape: () => close(false),
+      });
+    } else {
+      _openCustomModalLayer(overlay, id);
+    }
+    const openingFrame = requestAnimationFrame(() => {
+      overlay.classList.add("visible");
+      initialFocus.focus({ preventScroll: true });
+    });
 
     function close(result) {
-      _closeCustomModalLayer(overlay);
+      cancelAnimationFrame(openingFrame);
+      if (typeof closeLayer === "function") closeLayer(overlay);
+      else previouslyFocused?.focus?.();
       overlay.classList.remove("visible");
       overlay.style.pointerEvents = "none";
       overlay.setAttribute("aria-hidden", "true");
-      setTimeout(() => {
-        overlay.remove();
-        if (previouslyFocused && previouslyFocused.focus)
-          previouslyFocused.focus();
-      }, 200);
+      setTimeout(() => overlay.remove(), 200);
       resolve(result);
     }
 
@@ -603,6 +615,7 @@ function showConfirm(message, opts = {}) {
     overlay.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         close(false);
       }
     });

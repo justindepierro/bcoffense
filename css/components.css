@@ -5872,14 +5872,10 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   min-height: 0;
 }
 .print-preview-content--packet .script-packet-diagram-call {
-  display: -webkit-box;
-  overflow: hidden;
   color: #111;
   font-size: 8.5pt;
   font-weight: 800;
   line-height: 1.1;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
 }
 .print-preview-content--packet .script-packet-diagram-detail {
   display: grid;

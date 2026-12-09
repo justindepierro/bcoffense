@@ -351,9 +351,7 @@ function printFilteredPlays() {
       `<div class="pb-print-title">Playbook — ${escapeHtml(total + "")} Plays</div>` +
       `<div class="pb-print-meta">${escapeHtml(dateStr)}</div>`;
 
-    html += '<ul class="pb-print-list">';
-
-    sortedPlays.forEach((play, idx) => {
+    const cells = sortedPlays.map((play, idx) => {
       const isHuddle =
         highlightHuddle && play.tempo && play.tempo.toLowerCase() === "huddle";
       const isCandy =
@@ -364,10 +362,16 @@ function printFilteredPlays() {
           ? ` style="background:${UI_COLORS.highlightCandy};"`
           : "";
 
-      html += `<li${bgStyle}><span class="pb-print-num">${idx + 1}.</span><span class="pb-print-call">${getFullCall(play, opts)}</span></li>`;
+      return `<td><div class="pb-print-item"${bgStyle}><span class="pb-print-num">${idx + 1}.</span><span class="pb-print-call">${getFullCall(play, opts)}</span></div></td>`;
     });
 
-    html += "</ul>";
+    // WebKit prints CSS multicolumn content as one column. Table rows keep
+    // paired calls together and preserve their numbered order across pages.
+    html += '<table class="pb-print-list" role="presentation"><tbody>';
+    for (let index = 0; index < cells.length; index += 2) {
+      html += `<tr>${cells[index]}${cells[index + 1] || "<td></td>"}</tr>`;
+    }
+    html += "</tbody></table>";
     container.innerHTML = html;
 
     setupPrintPageStyle(

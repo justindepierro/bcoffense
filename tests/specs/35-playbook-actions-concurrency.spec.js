@@ -13,20 +13,56 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("desktop collections retain their nonblocking drawer behavior", async ({ page }, testInfo) => {
+test("desktop collections keep keyboard focus through nested delete and dismissal", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "chromium-desktop", "Requires the desktop shell.");
-  await page.locator("#pbFilterToggleBtn").click();
-  const trigger = page.locator("#pbCollectionsTrigger");
+  const filters = page.locator("#pbFilterToggleBtn");
+  await filters.click();
+  const drawer = page.locator("#pbFilterDrawer");
+  const trigger = drawer.locator("#pbCollectionsTrigger");
+  await drawer.getByRole("button", { name: /Save Collection/i }).click();
+  const save = page.getByRole("dialog", { name: "Save Collection" });
+  await save.locator("input").fill("Audit collection");
+  await save.getByRole("button", { name: "Save", exact: true }).click();
   await trigger.click();
   const panel = page.locator("#pbCollectionsPanel");
+  const close = panel.getByRole("button", { name: "Close collections" });
+  const remove = panel.getByRole("button", { name: "Delete collection Audit collection" });
   await expect(panel).toHaveClass(/open/);
   await expect(panel).not.toHaveAttribute("inert", "");
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(remove).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+
+  const confirm = page.getByRole("dialog", { name: "Delete Collection" });
+  await remove.click();
+  await expect(confirm.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(confirm).toBeHidden();
+  await expect(remove).toBeFocused();
+  await expect(drawer).toHaveAttribute("aria-hidden", "false");
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+
+  await page.keyboard.press("Enter");
+  await expect(confirm.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeHidden();
+  await expect(remove).toBeFocused();
+  await expect(panel).toHaveClass(/open/);
+  await expect(drawer).toHaveAttribute("aria-hidden", "false");
+
   await page.keyboard.press("Escape");
   await expect(panel).not.toHaveClass(/open/);
   await expect(panel).toHaveAttribute("inert", "");
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger).toBeFocused();
+  await expect(drawer).toHaveAttribute("aria-hidden", "false");
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveAttribute("aria-hidden", "true");
+  await expect(filters).toBeFocused();
 });
 
 test("restoring a playbook refreshes counts and available filters", async ({ page }) => {

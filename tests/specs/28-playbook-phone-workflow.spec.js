@@ -389,11 +389,13 @@ test("phone collections reconcile their layer when the viewport changes", async 
   await page.locator("#pbCollectionsTrigger").click();
   const panel = page.locator("#pbCollectionsPanel");
   await expect(panel).toHaveAttribute("data-layer-open", "true");
+  await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
   await page.setViewportSize({ width: 1024, height: 768 });
-  await expect(panel).toHaveAttribute("data-layer-open", "false");
+  await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+  await expect(panel).toHaveAttribute("data-layer-open", "true");
   await expect(panel).toHaveClass(/open/);
   await page.setViewportSize({ width: 320, height: 568 });
-  await expect(panel).toHaveAttribute("data-layer-open", "true");
+  await expect(page.locator("body")).toHaveClass(/app-layer-locked/);
   await page.keyboard.press("Escape");
   await expect(panel).not.toHaveClass(/open/);
   await page.locator("#pbFilterDrawer .pb-filter-drawer-close").click();

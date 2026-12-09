@@ -619,7 +619,7 @@ document.addEventListener("click", (e) => {
       sendCollectionToCallSheet(parseInt(el.dataset.idx, 10));
       return;
     case "deleteCollection":
-      deleteCollection(parseInt(el.dataset.idx, 10));
+      deleteCollection(parseInt(el.dataset.idx, 10), el);
       return;
     case "_pbSortToggleDir":
       _pbSortToggleDir(parseInt(el.dataset.idx, 10));

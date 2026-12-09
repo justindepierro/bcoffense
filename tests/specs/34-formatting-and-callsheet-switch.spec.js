@@ -210,6 +210,114 @@ test("script print uses each period's protection and display formatting", async 
   expect(printed.every((row) => row.boldRed && row.italic)).toBe(true);
 });
 
+test("desktop Script Packet preserves period formatting and wristband choices through print", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Exercises the desktop Packet controls and print artifact.");
+  await page.addInitScript(() => { window.print = () => { window.__packetPrintRequested = true; }; });
+  await goToTab(page, "script");
+  await page.evaluate((longCall) => {
+    script = [
+      { id: "packet-period-1", isSeparator: true, label: "Install", hideProtection: true },
+      { id: "packet-rep-1", playbookId: "packet-power", formation: "Trips", protection: "Hidden Protect", play: "Power" },
+      { id: "packet-rep-2", formation: "Trips", protection: "Hidden Protect", play: longCall },
+      { id: "packet-period-2", isSeparator: true, label: "Team" },
+      ...Array.from({ length: 7 }, (_, index) => ({
+        id: `packet-team-rep-${index}`, formation: "Bunch", protection: "Visible Protect", play: `Sweep ${index + 1}`,
+      })),
+    ];
+    scriptWristband = { cards: [{ data: [{ id: "packet-power", play: "Power" }] }] };
+    document.getElementById("scriptShowWbNum").checked = true;
+    renderScript();
+  }, "Counter Trey with an exceptionally long call that confirms the defense coverage adjustments after the tempo change and ends with the mandatory final alert QAPTAILVERIFY");
+
+  await page.locator("#script .page-actions-open-btn").click();
+  await page.locator("#pageActionsSheet").getByRole("button", { name: "Workspace Tools" }).click();
+  const tools = page.locator("#scriptToolsDrawer");
+  await tools.getByText("Print & Present", { exact: true }).click();
+  const packetTrigger = tools.getByRole("button", { name: "Print Packet", exact: true });
+  await packetTrigger.press("Enter");
+
+  const setup = page.getByRole("dialog", { name: "Diagram packet" });
+  const sample = setup.locator("#scriptPacketLivePreview");
+  await expect(sample.locator(".script-packet-wristband-number")).toHaveCount(1);
+  await expect(sample.locator(".script-packet-diagram-call").first()).toHaveText("Trips Power");
+  await expect(sample.locator(".script-packet-diagram-call").nth(2)).toHaveText("Bunch Visible Protect Sweep 1");
+  await setup.locator('[data-packet-density="compact"]').click();
+  await setup.getByLabel("Include detailed script tables").check();
+  await setup.getByLabel("Wristband numbers").uncheck();
+  await expect(sample.locator(".script-packet-wristband-number")).toHaveCount(0);
+  await setup.getByRole("button", { name: "Build Preview" }).click();
+
+  const verifyPacket = async (packet) => {
+    await expect(packet.locator(".script-packet-diagram-page")).toHaveCount(2);
+    const calls = packet.locator(".script-packet-diagram-call");
+    await expect(calls).toHaveCount(9);
+    await expect(calls.first()).toHaveText("Trips Power");
+    await expect(calls.nth(1)).toContainText("QAPTAILVERIFY");
+    await expect(calls.nth(1)).not.toContainText("Hidden Protect");
+    await expect(calls.last()).toHaveText("Bunch Visible Protect Sweep 7");
+    await expect(packet.locator(".script-packet-diagram-card-numbers").nth(2)).toHaveText("Play 1");
+    await expect(packet.locator(".print-period-title")).toHaveText(["Install", "Team"]);
+    await expect(packet.locator("th").filter({ hasText: "WB#" })).toHaveCount(0);
+  };
+  await verifyPacket(page.locator("#ppContent"));
+  await expect(page.locator("#ppPrintBtn")).toBeFocused();
+  await page.locator("#ppPrintBtn").click();
+  const frame = page.locator("iframe.isolated-print-frame");
+  await expect.poll(() => frame.evaluate((element) => element.contentWindow.__packetPrintRequested)).toBe(true);
+  await page.emulateMedia({ media: "print" });
+  const printedPacket = frame.contentFrame().locator(".script-packet-print-root");
+  await verifyPacket(printedPacket);
+  const longCall = printedPacket.locator(".script-packet-diagram-call").nth(1);
+  await expect(longCall).toHaveCSS("overflow-wrap", "anywhere");
+  expect(await longCall.evaluate((call) => {
+    const card = call.closest(".script-packet-diagram-card");
+    const bounds = call.getBoundingClientRect();
+    return call.scrollHeight <= call.clientHeight + 1 && bounds.bottom <= card.getBoundingClientRect().bottom;
+  })).toBe(true);
+  await page.emulateMedia({ media: "screen" });
+  await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+  await expect(frame).toHaveCount(0);
+  await expect(tools).toHaveAttribute("data-layer-open", "true");
+  await expect(packetTrigger).toBeFocused();
+});
+
+test("desktop Script Packet setup and preview keep keyboard focus above Workspace Tools", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Exercises the desktop Workspace Tools keyboard path.");
+  await goToTab(page, "script");
+  await page.evaluate(() => {
+    script = [{ id: "packet-focus-rep", formation: "Trips", play: "Power" }];
+    renderScript();
+  });
+
+  await page.locator("#script .page-actions-open-btn").click();
+  await page.locator("#pageActionsSheet").getByRole("button", { name: "Workspace Tools" }).click();
+  const tools = page.locator("#scriptToolsDrawer");
+  await tools.getByText("Print & Present", { exact: true }).click();
+  const trigger = tools.getByRole("button", { name: "Print Packet", exact: true });
+  const setup = page.getByRole("dialog", { name: "Diagram packet" });
+  const preview = page.getByRole("dialog", { name: "Practice Script Packet Print Preview" });
+
+  await trigger.press("Enter");
+  await expect(setup.locator('.script-packet-layout-choice[aria-pressed="true"]')).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(setup).toHaveCount(0);
+  await expect(tools).toHaveAttribute("data-layer-open", "true");
+  await expect(trigger).toBeFocused();
+
+  for (const dismissKey of ["Escape", "Enter"]) {
+    await trigger.press("Enter");
+    await setup.getByRole("button", { name: "Build Preview" }).click();
+    await expect(setup).toHaveCount(0);
+    await expect(preview.locator("#ppPrintBtn")).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(preview.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press(dismissKey);
+    await expect(preview).toHaveCount(0);
+    await expect(tools).toHaveAttribute("data-layer-open", "true");
+    await expect(trigger).toBeFocused();
+  }
+});
+
 test("lineup and personnel controls are independently keyboard accessible", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "chromium-desktop", "The lineup editor is hidden on the mobile shell.");
   await goToTab(page, "script");

@@ -246,25 +246,36 @@
   .pb-print-list {
     margin: 0 !important;
     padding: 0 !important;
-    list-style: none !important;
+    width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
     font-family: var(--font-mono) !important;
     font-size: 7.5pt !important;
     line-height: 1.35 !important;
     color: #000 !important;
-    columns: 2 !important;
-    column-gap: 0.3in !important;
-    column-fill: balance !important;
   }
-  .pb-print-list li {
-    padding: 1.5px 3px !important;
+  .pb-print-list tr {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
+  }
+  .pb-print-list td {
+    width: 50% !important;
+    vertical-align: top !important;
+  }
+  .pb-print-list td:first-child {
+    padding: 0 0.15in 0 0 !important;
+  }
+  .pb-print-list td:last-child {
+    padding: 0 0 0 0.15in !important;
+  }
+  .pb-print-item {
+    padding: 1.5px 3px !important;
     display: flex !important;
     align-items: baseline !important;
     gap: 4px !important;
     border-bottom: 0.5px solid #e0e0e0 !important;
   }
-  .pb-print-list li:last-child {
+  .pb-print-list tr:last-child .pb-print-item {
     border-bottom: none !important;
   }
   .pb-print-num {
@@ -856,14 +867,10 @@
   }
 
   body.script-packet-printing .script-packet-diagram-call {
-    display: -webkit-box;
-    overflow: hidden;
     color: #111 !important;
     font-size: 8.5pt;
     font-weight: 800;
     line-height: 1.1;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
   }
 
   body.script-packet-printing .script-packet-diagram-detail {
