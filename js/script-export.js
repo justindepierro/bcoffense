@@ -1391,13 +1391,11 @@ function _scriptPacketLivePreviewMarkup(selectedScripts, options, state = {}) {
   if (!scriptData) return "";
   const layout = _scriptPacketDiagramLayout(options);
   const dimensions = _scriptPacketPaperDimensions(options);
-  const allEntries = _scriptPacketPlayEntries(scriptData);
-  // Do not filter plays by media availability. A missing-diagram card is what
-  // makes a packet trustworthy when it is handed to staff.
-  const entries = allEntries;
   const coverage = _scriptPacketDiagramCoverage([scriptData], state);
-  const sampleEntries = entries.slice(0, layout.perPage);
-  const pageCount = Math.max(1, Math.ceil(entries.length / layout.perPage));
+  const pages = !state.loading && options.includeDiagrams
+    ? _scriptPacketPlanDiagramPages(scriptData, options.packetTitle, options)
+    : [];
+  const expandedPages = pages.filter((page) => page.expanded).length;
   const ratio = (dimensions.width - 0.6) / (dimensions.height - 0.6);
   const detailLabels = [
     options.includeScriptTables ? "Script table" : "",
@@ -1417,14 +1415,8 @@ function _scriptPacketLivePreviewMarkup(selectedScripts, options, state = {}) {
         </div>
         ${_scriptPacketPageFooter(scriptData, 1, 1, options)}
       </section>`
-    : options.includeDiagrams && sampleEntries.length
-    ? `<section class="script-packet-page script-packet-diagram-page script-packet-live-preview-page">
-        ${_scriptPacketPageHeader(options.packetTitle, scriptData, `Diagrams 1/${pageCount}`)}
-        <div class="script-packet-diagram-grid">
-          ${sampleEntries.map((entry) => _scriptPacketDiagramCard(entry, options)).join("")}
-        </div>
-        ${_scriptPacketPageFooter(scriptData, 1, pageCount, options)}
-      </section>`
+    : pages.length
+    ? _scriptPacketDiagramPage(scriptData, options.packetTitle, options, pages[0], 1, pages.length)
     : `<section class="script-packet-page script-packet-live-preview-page script-packet-live-preview-empty">
         ${_scriptPacketPageHeader(options.packetTitle, scriptData, "Sample page")}
         <div class="script-packet-live-preview-empty-copy">
@@ -1440,6 +1432,7 @@ function _scriptPacketLivePreviewMarkup(selectedScripts, options, state = {}) {
     </div>
     <div class="script-packet-live-preview-includes">${detailLabels.map((label) => `<span>${escapeHtml(label)}</span>`).join("") || "<span>No content selected</span>"}</div>
     <div class="script-packet-live-preview-coverage">${_scriptPacketCoverageMarkup(coverage)}</div>
+    ${expandedPages ? `<p class="script-packet-print-hint">${expandedPages === 1 ? "One play needs its own page" : `${expandedPages} plays need their own pages`} to fit the full call and diagram.</p>` : ""}
     <div class="script-packet-live-preview-stage">
       <div class="script-packet-live-preview-scale">
         <div class="script-packet-live-preview-sheet script-packet-diagrams-${escapeAttr(options.diagramDensity || "large")}" style="--script-packet-preview-ratio:${ratio};--script-packet-diagram-cols:${layout.cols};--script-packet-diagram-rows:${layout.rows};">
@@ -1508,12 +1501,18 @@ async function _saveScriptPacketSampleImage(selectedScripts, options) {
   if (!scriptData) return;
   const layout = _scriptPacketDiagramLayout(options);
   const dimensions = _scriptPacketPaperDimensions(options);
-  const allEntries = _scriptPacketPlayEntries(scriptData);
-  const entries = allEntries.slice(0, layout.perPage);
-  if (!options.includeDiagrams || !entries.length) {
+  const firstPage = options.includeDiagrams
+    ? _scriptPacketPlanDiagramPages(scriptData, options.packetTitle, options)[0]
+    : null;
+  if (!firstPage) {
     showToast("Turn on diagram pages and choose a script with at least one play to save a page image.", { type: "warning", duration: 3500 });
     return;
   }
+  if (firstPage.expanded) {
+    showToast("Use Build Preview to save the full-size diagram page.", { type: "warning", duration: 3500 });
+    return;
+  }
+  const entries = firstPage.cards.map((card) => card.entry);
 
   const pageWidth = 1536;
   const pageHeight = Math.round(pageWidth * ((dimensions.height - 0.6) / (dimensions.width - 0.6)));
@@ -1976,29 +1975,83 @@ function _scriptPacketPageFooter(scriptData, pageNumber, pageCount, options) {
   </footer>`;
 }
 
-function _scriptPacketDiagramPages(scriptData, packetTitle, options) {
-  const allEntries = _scriptPacketPlayEntries(scriptData);
-  // Preserve the script order and every period's play count. Missing media is
-  // represented by the card renderer rather than removed from packet output.
-  const entries = allEntries;
-  if (!entries.length) return "";
+function _scriptPacketDiagramPage(scriptData, packetTitle, options, page, pageNumber, pageCount) {
+  const label = `${page.expanded ? "Expanded diagram" : "Diagrams"} ${pageNumber}/${pageCount}`;
+  return `<section class="script-packet-page script-packet-diagram-page${page.expanded ? " script-packet-expanded-page" : ""}">
+    ${_scriptPacketPageHeader(packetTitle, scriptData, label)}
+    <div class="script-packet-diagram-grid">
+      ${page.cards.map((card) => card.html).join("")}
+    </div>
+    ${_scriptPacketPageFooter(scriptData, pageNumber, pageCount, options)}
+  </section>`;
+}
 
+function _scriptPacketPlanDiagramPages(scriptData, packetTitle, options) {
+  // An unresolved diagram still has a card at its original position.
+  const cards = _scriptPacketPlayEntries(scriptData).map((entry) => ({
+    entry,
+    html: _scriptPacketDiagramCard(entry, options),
+  }));
   const layout = _scriptPacketDiagramLayout(options);
-  const chunks = [];
-  for (let index = 0; index < entries.length; index += layout.perPage) {
-    chunks.push(entries.slice(index, index + layout.perPage));
+  const pages = [];
+  for (let index = 0; index < cards.length; index += layout.perPage) {
+    pages.push({ cards: cards.slice(index, index + layout.perPage) });
   }
-  return chunks
-    .map((chunk, pageIndex) => {
-      const pageNumber = pageIndex + 1;
-      return `<section class="script-packet-page script-packet-diagram-page">
-        ${_scriptPacketPageHeader(packetTitle, scriptData, `Diagrams ${pageNumber}/${chunks.length}`)}
-        <div class="script-packet-diagram-grid">
-          ${chunk.map((entry) => _scriptPacketDiagramCard(entry, options)).join("")}
-        </div>
-        ${_scriptPacketPageFooter(scriptData, pageNumber, chunks.length, options)}
-      </section>`;
-    })
+  if (!cards.length) return pages;
+
+  // Use the full-size preview geometry to detect cards that would squeeze
+  // away the diagram or clip the call. The existing preview font sizes and
+  // physical page dimensions match the isolated print document.
+  const staging = document.createElement("div");
+  staging.className = "print-preview-content print-preview-content--packet script-packet-layout-measurement";
+  staging.setAttribute("aria-hidden", "true");
+  const sheet = document.createElement("div");
+  sheet.className = `script-packet-diagrams-${options.diagramDensity || "large"}`;
+  _setScriptPacketPageGeometry(sheet, options);
+  const template = document.createElement("template");
+  template.innerHTML = pages.map((page, index) =>
+    _scriptPacketDiagramPage(scriptData, packetTitle, options, page, index + 1, pages.length),
+  ).join("");
+  template.content.querySelectorAll("img").forEach((image) => image.remove());
+  sheet.appendChild(template.content);
+  staging.appendChild(sheet);
+  document.body.appendChild(staging);
+  let needsExpandedPage;
+  try {
+    // Leave at least 3/8 in for the diagram or missing-diagram label.
+    needsExpandedPage = Array.from(sheet.querySelectorAll(".script-packet-diagram-card"), (card) =>
+      card.scrollHeight > card.clientHeight + 1 ||
+      card.querySelector(".script-packet-diagram-image").getBoundingClientRect().height < 36,
+    );
+  } finally {
+    staging.remove();
+  }
+  if (!needsExpandedPage.includes(true)) return pages;
+
+  const arrangedPages = [];
+  let packedCards = [];
+  const pushPackedCards = () => {
+    if (!packedCards.length) return;
+    arrangedPages.push({ cards: packedCards });
+    packedCards = [];
+  };
+  cards.forEach((card, index) => {
+    if (needsExpandedPage[index]) {
+      pushPackedCards();
+      arrangedPages.push({ expanded: true, cards: [card] });
+    } else {
+      packedCards.push(card);
+      if (packedCards.length === layout.perPage) pushPackedCards();
+    }
+  });
+  pushPackedCards();
+  return arrangedPages;
+}
+
+function _scriptPacketDiagramPages(scriptData, packetTitle, options) {
+  const pages = _scriptPacketPlanDiagramPages(scriptData, packetTitle, options);
+  return pages
+    .map((page, index) => _scriptPacketDiagramPage(scriptData, packetTitle, options, page, index + 1, pages.length))
     .join("");
 }
 
@@ -2042,6 +2095,15 @@ function _scriptPacketPaperDimensions(options) {
     : { width: selected[0], height: selected[1] };
 }
 
+function _setScriptPacketPageGeometry(element, options) {
+  const dimensions = _scriptPacketPaperDimensions(options);
+  const layout = _scriptPacketDiagramLayout(options);
+  element.style.setProperty("--script-packet-page-width", `${dimensions.width - 0.6}in`);
+  element.style.setProperty("--script-packet-page-height", `${dimensions.height - 0.6}in`);
+  element.style.setProperty("--script-packet-diagram-cols", layout.cols);
+  element.style.setProperty("--script-packet-diagram-rows", layout.rows);
+}
+
 async function _waitForScriptPacketImages(host) {
   const images = Array.from(host.querySelectorAll("img"));
   await Promise.all(
@@ -2083,18 +2145,13 @@ async function _renderScriptPacketAndPrint(selectedScripts) {
       document.body.appendChild(host);
     }
 
-    const dimensions = _scriptPacketPaperDimensions(options);
     host.className = [
       "script-packet-print-root",
       `script-packet-${options.paperSize}`,
       `script-packet-${options.orientation}`,
       `script-packet-diagrams-${options.diagramDensity || "large"}`,
     ].join(" ");
-    host.style.setProperty("--script-packet-page-width", `${dimensions.width - 0.6}in`);
-    host.style.setProperty("--script-packet-page-height", `${dimensions.height - 0.6}in`);
-    const diagramLayout = _scriptPacketDiagramLayout(options);
-    host.style.setProperty("--script-packet-diagram-cols", diagramLayout.cols);
-    host.style.setProperty("--script-packet-diagram-rows", diagramLayout.rows);
+    _setScriptPacketPageGeometry(host, options);
 
     const tableHtml = options.includeScriptTables
       ? selectedScripts

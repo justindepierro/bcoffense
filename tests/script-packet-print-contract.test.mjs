@@ -34,7 +34,7 @@ assert.match(
 );
 assert.match(
   scriptExport,
-  /function _scriptPacketDiagramPages\(scriptData, packetTitle, options\)[\s\S]*?const entries = allEntries;/,
+  /function _scriptPacketPlanDiagramPages\(scriptData, packetTitle, options\)[\s\S]*?_scriptPacketPlayEntries\(scriptData\)\.map\(\(entry\) => \(\{\s*entry,\s*html: _scriptPacketDiagramCard\(entry, options\)/,
   "diagram packet pages preserve every play rather than filtering unresolved diagrams",
 );
 assert.match(
@@ -59,7 +59,7 @@ assert.match(
 );
 assert.match(
   scriptExport,
-  /function _scriptPacketLivePreviewMarkup\(selectedScripts, options, state = \{\}\)[\s\S]*?_scriptPacketDiagramCard\(entry, options\)[\s\S]*?Live page sample/,
+  /function _scriptPacketLivePreviewMarkup\(selectedScripts, options, state = \{\}\)[\s\S]*?_scriptPacketPlanDiagramPages\(scriptData, options\.packetTitle, options\)[\s\S]*?_scriptPacketDiagramPage\(scriptData, options\.packetTitle, options, pages\[0\], 1, pages\.length\)[\s\S]*?Live page sample/,
   "packet setup renders a live sample from the selected script's real play cards",
 );
 assert.match(

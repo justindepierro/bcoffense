@@ -2375,8 +2375,7 @@ body.gp-dragging-from-box .gp-trash-zone {
   body.gp-printing > * {
     display: none !important;
   }
-  body.gp-printing > .gp-print-root,
-  body.gp-printing #gpPrintRoot {
+  body.gp-printing > .gp-print-root {
     display: block !important;
     position: static !important;
     color: #000 !important;
@@ -2415,12 +2414,29 @@ body.gp-dragging-from-box .gp-trash-zone {
     display: flex;
     gap: 12px;
   }
-  body.gp-printing .gp-print-grid {
-    /* CSS multicolumn flow: respects break-inside:avoid on each .gp-print-box,
-       so buckets that won't fit naturally push to the next column / page. */
-    column-count: var(--gp-print-cols, 2);
-    column-gap: 10px;
-    column-fill: balance;
+  body.gp-printing .gp-print-column-table {
+    width: 100%;
+    table-layout: fixed;
+    border-spacing: 0;
+  }
+  body.gp-printing .gp-print-column-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  body.gp-printing .gp-print-column-table td {
+    vertical-align: top;
+    padding: 0 5px 6px;
+    border: 0;
+    font: inherit;
+  }
+  body.gp-printing .gp-print-column-table td:first-child {
+    padding-left: 0;
+  }
+  body.gp-printing .gp-print-column-table td:last-child {
+    padding-right: 0;
+  }
+  body.gp-printing .gp-print-column-table .gp-print-box {
+    margin: 0;
   }
   body.gp-printing .gp-print-one-page {
     width: 100%;
@@ -2437,7 +2453,6 @@ body.gp-dragging-from-box .gp-trash-zone {
     gap: 7px;
   }
   body.gp-printing .gp-print-one-page .gp-print-grid {
-    column-count: auto;
     display: grid;
     grid-template-columns: repeat(var(--gp-print-cols, 3), minmax(0, 1fr));
     grid-template-rows: repeat(var(--gp-print-rows, 2), minmax(0, 1fr));
@@ -2458,6 +2473,9 @@ body.gp-dragging-from-box .gp-trash-zone {
     font-size: var(--gp-one-page-play-size, 7.6pt);
     line-height: 1.16;
     padding: 0.5px 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   body.gp-printing .gp-print-one-page .gp-print-play-meta,
   body.gp-printing .gp-print-one-page .gp-print-oneword,
@@ -2521,36 +2539,33 @@ body.gp-dragging-from-box .gp-trash-zone {
     background: #fff;
   }
   /* One bucket per page mode */
-  body.gp-printing.gp-print-bucket-per-page .gp-print-grid {
-    display: block;
-  }
-  body.gp-printing.gp-print-bucket-per-page .gp-print-box {
-    page-break-after: always;
-    break-after: page;
+  body.gp-printing .gp-print-bucket-per-page .gp-print-box {
     border: none;
     border-left: 6px solid var(--gp-box-accent, #000);
     padding: 12pt 14pt;
-    min-height: 9in;
+    break-inside: auto;
+    page-break-inside: auto;
+    -webkit-column-break-inside: auto;
   }
-  body.gp-printing.gp-print-bucket-per-page .gp-print-box:last-child {
-    page-break-after: auto;
-    break-after: auto;
+  body.gp-printing .gp-print-bucket-per-page .gp-print-box + .gp-print-box {
+    page-break-before: always;
+    break-before: page;
   }
-  body.gp-printing.gp-print-bucket-per-page .gp-print-box-label {
+  body.gp-printing .gp-print-bucket-per-page .gp-print-box-label {
     font-size: 18pt;
   }
-  body.gp-printing.gp-print-bucket-per-page .gp-print-target {
+  body.gp-printing .gp-print-bucket-per-page .gp-print-target {
     font-size: 12pt;
   }
-  body.gp-printing.gp-print-bucket-per-page .gp-print-play {
-    font-size: 12pt;
-    line-height: 1.5;
-    padding: 3px 0;
+  body.gp-printing .gp-print-bucket-per-page .gp-print-play {
+    font-size: 11pt;
+    line-height: 1.35;
+    padding: 2px 0;
   }
-  body.gp-printing.gp-print-bucket-per-page .gp-print-play-meta {
+  body.gp-printing .gp-print-bucket-per-page .gp-print-play-meta {
     font-size: 10pt;
   }
-  body.gp-printing.gp-print-bucket-per-page .gp-print-note {
+  body.gp-printing .gp-print-bucket-per-page .gp-print-note {
     font-size: 11pt;
   }
   body.gp-printing .gp-print-box-head {
@@ -2590,10 +2605,7 @@ body.gp-dragging-from-box .gp-trash-zone {
     line-height: 1.25;
     padding: 1px 0;
     break-inside: avoid;
-    /* Keep each play on a single line; clip rather than wrap so layout stays neat. */
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
   body.gp-printing .gp-print-play-meta {
     color: #555;

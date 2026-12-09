@@ -520,6 +520,18 @@ body[data-auth-role="player"] .player-study-state strong {
   border: 2px solid var(--color-bg-body);
 }
 
+/* Use the same compact header actions on phones and resized or zoomed desktops. */
+@media (max-width: 768px),
+  (pointer: coarse) and (max-width: 820px),
+  (pointer: coarse) and (max-height: 640px) {
+  body.is-mobile-screen .header-action-secondary {
+    display: none;
+  }
+  body.is-mobile-screen .header-overflow {
+    display: inline-flex;
+  }
+}
+
 @media (max-width: 640px),
   (pointer: coarse) and (max-width: 820px),
   (pointer: coarse) and (max-height: 640px) {
@@ -644,13 +656,6 @@ body[data-auth-role="player"] .player-study-state strong {
     display: none;
   }
 
-  /* M-022: collapse secondary header actions into the overflow menu on phone */
-  body.is-mobile-screen .header-action-secondary {
-    display: none;
-  }
-  body.is-mobile-screen .header-overflow {
-    display: inline-flex;
-  }
   body.is-mobile-screen .auth-user-badge:not([hidden]) {
     max-width: min(120px, 30vw);
     overflow: hidden;

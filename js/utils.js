@@ -196,6 +196,7 @@ function showPrintPreview(contentEl, onPrint, onCancel) {
  * @param {object} [options]
  * @param {string} [options.title] - Filename/title for the native print dialog.
  * @param {string} [options.bodyClass] - Additional print-mode class for artifact-specific print CSS.
+ * @param {string} [options.pageStyle] - Page rules scoped to this print job.
  * @param {Function} [options.onAfterPrint] - Called once printing is finished.
  * @returns {boolean} True when an isolated print job was started.
  */
@@ -210,7 +211,7 @@ function printIsolatedArtifact(contentEl, options = {}) {
   const stylesheetLinks = [...document.querySelectorAll('link[rel="stylesheet"][href]')]
     .map((link) => `<link rel="stylesheet" href="${escapeAttr(link.href)}">`)
     .join("");
-  const dynamicPrintCss = document.getElementById("appPrintStyle")?.textContent || "";
+  const dynamicPrintCss = options.pageStyle ?? document.getElementById("appPrintStyle")?.textContent ?? "";
   const title = String(options.title || document.title || "Print");
   const bodyClass = String(options.bodyClass || "")
     .trim()

@@ -262,6 +262,8 @@ function toggleTeamRosterPlayerEdit(playerId = "") {
   const nextId = String(playerId || "").trim();
   teamRosterBrowseState.editingPlayerId = teamRosterBrowseState.editingPlayerId === nextId ? "" : nextId;
   renderTeamRosterList();
+  document.querySelector(`#teamRosterList .team-roster-edit-toggle[data-arg="${CSS.escape(nextId)}"]`)
+    ?.focus({ preventScroll: true });
 }
 
 function buildTeamRosterListMarkup(roster = []) {
@@ -303,6 +305,9 @@ function renderTeamRosterList() {
   if (!rosterContainer) return;
   const filterInput = document.getElementById("teamRosterFilterInput");
   if (filterInput) filterInput.value = teamRosterBrowseState.filter;
+  document.querySelectorAll('#teamRosterHealth [data-action="setTeamRosterFilter"]').forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.arg === teamRosterBrowseState.filter));
+  });
   rosterContainer.innerHTML = buildTeamRosterListMarkup(getTeamRoster());
 }
 
@@ -675,7 +680,7 @@ function renderTeamSettings() {
               </div>
               <label class="team-package-name-field">
                 <span>Package label</span>
-                <input type="text" class="team-package-name" value="${escapeAttr(pkg.personnel)}" data-field="teamPackagePersonnel" data-package-index="${pkgIndex}" placeholder="11" aria-label="Personnel package name" />
+                <input type="text" class="team-package-name" value="${escapeAttr(pkg.personnel)}" data-field="teamPackagePersonnel" data-package-index="${pkgIndex}" placeholder="11" aria-label="Personnel package name"${pkg.isPlaybookPersonnel ? " readonly" : ""} />
               </label>
             </div>
             ${renderAssignmentRow(rowOne, depthChart, "teamPackageSlot", pkgIndex, pkg.personnel || "Package", { editableLabels: true, labelField: "teamPackageLabel", depthChart: true, depthKind: "package" })}
@@ -941,6 +946,39 @@ function addTeamPersonnelPackage() {
   showToast(`${personnel} package added`);
 }
 
+function renameTeamPersonnelPackage(input) {
+  const index = Number(input.dataset.packageIndex);
+  const packages = getTeamPersonnelPackages();
+  const current = packages[index];
+  if (!current || current.isPlaybookPersonnel) return false;
+
+  const personnel = input.value.trim();
+  const currentKey = current.personnel.toLowerCase();
+  const nextKey = personnel.toLowerCase();
+  if (!personnel || packages.some((pkg, idx) => idx !== index && pkg.personnel.toLowerCase() === nextKey)) {
+    input.value = current.personnel;
+    showToast(personnel ? `${personnel} is already in Team Settings` : "Enter a personnel group first", {
+      duration: 2500,
+      type: "warning",
+    });
+    return false;
+  }
+  if (personnel === current.personnel) {
+    input.value = current.personnel;
+    return false;
+  }
+
+  packages[index] = { ...current, personnel };
+  if (saveTeamPersonnelPackages(packages) === false) {
+    input.value = current.personnel;
+    return false;
+  }
+  const view = getTeamSettingsCollapsedState();
+  view.expandedPersonnel = view.expandedPersonnel.map((key) => key === currentKey ? nextKey : key);
+  saveTeamSettingsCollapsedState(view);
+  return true;
+}
+
 // Register a personnel label at the team level without opening or depending
 // on Team Settings. Editor workflows use this when a coach deliberately adds
 // a new approved variant so the label becomes reusable everywhere immediately.
@@ -1165,7 +1203,7 @@ function initTeamSettings() {
     });
   }
 
-  const updateRosterField = (control) => {
+  const updateRosterField = (control, committed = false) => {
     const input = control?.closest?.("[data-player-id][data-field]");
     if (!input) return false;
     const playerId = input.dataset.playerId;
@@ -1175,7 +1213,17 @@ function initTeamSettings() {
     if (!player) return false;
 
     if (field === "teamPlayerNumber") player.number = input.value;
-    if (field === "teamPlayerName") player.name = input.value;
+    if (field === "teamPlayerName") {
+      const name = input.value.trim();
+      if (!name) {
+        if (committed) {
+          input.value = player.name;
+          showToast("Enter a player name first", { duration: 2500, type: "warning" });
+        }
+        return false;
+      }
+      player.name = name;
+    }
     if (field === "teamPlayerPosition" || field === "teamPlayerPrimaryPosition") {
       player.primaryPosition = normalizeTeamRosterPosition(input.value);
       player.position = player.primaryPosition;
@@ -1202,13 +1250,13 @@ function initTeamSettings() {
   });
 
   rosterContainer.addEventListener("change", (event) => {
-    if (updateRosterField(event.target)) {
+    if (updateRosterField(event.target, true)) {
       renderTeamSettings();
     }
   });
 
   packageContainer.addEventListener("input", (event) => {
-    const input = event.target.closest('[data-field="teamPackagePersonnel"], [data-field="teamPackageLabel"]');
+    const input = event.target.closest('[data-field="teamPackageLabel"]');
     if (!input) return;
     const packageIndex = parseInt(
       input.dataset.packageIndex || input.dataset.itemIndex,
@@ -1217,21 +1265,23 @@ function initTeamSettings() {
     if (!Number.isInteger(packageIndex)) return;
     const packages = getTeamPersonnelPackages();
     if (!packages[packageIndex]) return;
-    if (input.dataset.field === "teamPackagePersonnel") {
-      packages[packageIndex].personnel = input.value;
-    }
-    if (input.dataset.field === "teamPackageLabel") {
-      const slotKey = input.dataset.slot;
-      const nextLabels = { ...(packages[packageIndex].labels || {}) };
-      if (slotKey) nextLabels[slotKey] = input.value;
-      packages[packageIndex].labels = nextLabels;
-    }
+    const slotKey = input.dataset.slot;
+    if (!slotKey) return;
+    packages[packageIndex].labels = { ...packages[packageIndex].labels, [slotKey]: input.value };
     saveTeamPersonnelPackages(packages);
     refreshTeamSettingsSelectionUI();
     if (typeof renderScript === "function") renderScript();
   });
 
   packageContainer.addEventListener("change", (event) => {
+    const nameInput = event.target.closest('[data-field="teamPackagePersonnel"]');
+    if (nameInput) {
+      if (renameTeamPersonnelPackage(nameInput)) {
+        syncTeamSettingsDependents();
+        if (typeof renderPlaybook === "function") renderPlaybook();
+      }
+      return;
+    }
     const select = event.target.closest('[data-field="teamPackageSlot"]');
     if (!select) {
       renderTeamSettings();
@@ -1275,7 +1325,9 @@ function initTeamSettings() {
     const groups = getTeamSwapGroups();
     if (!groups[groupIndex]) return;
     if (input.dataset.field === "teamSwapGroupName") {
-      groups[groupIndex].name = input.value;
+      const name = input.value.trim();
+      if (!name) return;
+      groups[groupIndex].name = name;
     }
     if (input.dataset.field === "teamSwapGroupPersonnel") {
       groups[groupIndex].personnel = input.value;
@@ -1286,6 +1338,13 @@ function initTeamSettings() {
   });
 
   swapContainer.addEventListener("change", (event) => {
+    const nameInput = event.target.closest('[data-field="teamSwapGroupName"]');
+    if (nameInput && !nameInput.value.trim()) {
+      const group = getTeamSwapGroups()[Number(nameInput.dataset.groupIndex)];
+      if (group) nameInput.value = group.name;
+      showToast("Enter a sub package name first", { duration: 2500, type: "warning" });
+      return;
+    }
     const select = event.target.closest('[data-field="teamSwapGroupSlot"]');
     if (!select) {
       renderTeamSettings();

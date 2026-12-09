@@ -5740,6 +5740,13 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   padding: 24px;
   background: #475569;
 }
+.script-packet-layout-measurement {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
 .print-preview-content--packet > div {
   display: flex;
   flex-direction: column;
@@ -5913,6 +5920,15 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   border-top: .5pt solid #aaa;
   color: #555;
   font-size: 5.5pt;
+}
+.print-preview-content--packet .script-packet-expanded-page {
+  display: block;
+  height: auto;
+  overflow: visible;
+}
+.print-preview-content--packet .script-packet-expanded-page .script-packet-diagram-image {
+  height: calc(var(--script-packet-page-height) * .42);
+  flex: none;
 }
 /* Approximate print-script script-table styling inside the preview so
    the popup matches what will print (rules in print.css are @media print). */

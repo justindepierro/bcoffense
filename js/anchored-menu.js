@@ -103,6 +103,7 @@
     const trigger = wrap.querySelector("[data-action='toggleParentOpen']");
     const menu = _getMenu(wrap);
     if (!trigger || !menu) return;
+    const scrollTop = menu.scrollTop;
 
     _applyAriaSemantics(wrap);
     _portalMenu(wrap, menu);
@@ -166,6 +167,7 @@
 
     menu.style.left = Math.round(left) + "px";
     menu.style.top = Math.round(top) + "px";
+    menu.scrollTop = scrollTop;
 
     // #189 — start watching for trigger leaving viewport
     _watchTriggerVisibility(wrap);
@@ -202,10 +204,21 @@
   }
 
   // ── Reposition open menus on layout changes ───────────────────────
-  function repositionOpenAnchoredMenus() {
+  function repositionOpenAnchoredMenus(event) {
+    const scrollTarget = event.type === "scroll" ? event.target : null;
     document
       .querySelectorAll(".tool-menu-wrap[data-anchored].open, .more-tools-wrap[data-anchored].open")
-      .forEach(positionAnchoredMenu);
+      .forEach((wrap) => {
+        const menu = _getMenu(wrap);
+        // Scrolling menu content does not move its anchor. Measuring the menu
+        // again here can shift the scroll position and clip the focused action.
+        if (scrollTarget instanceof Node && menu?.contains(scrollTarget)) return;
+        positionAnchoredMenu(wrap);
+        const focused = document.activeElement;
+        if (event.type === "resize" && menu?.contains(focused)) {
+          focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+      });
   }
 
   // ── #192-193 — Keyboard navigation for open menus ────────────────

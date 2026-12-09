@@ -228,6 +228,71 @@ test.describe("Header and toolbar contract", () => {
     await expect(more).toBeFocused();
   });
 
+  test("short header overflow keeps its last action visible after keyboard and wheel scroll", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local short desktop shell.");
+    await login(page, { role: "admin" });
+    await dismissFirstUse(page);
+    await page.setViewportSize({ width: 590, height: 450 });
+
+    const trigger = page.locator("#headerOverflowToggle");
+    const menu = page.locator(".header-overflow-menu");
+    const last = menu.getByRole("menuitem", { name: "Log Out", exact: true });
+    const waitForMenuScroll = () => page.evaluate(() => new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(resolve));
+    }));
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(await menu.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
+    await page.keyboard.press("End");
+    await expect(last).toBeFocused();
+    await waitForMenuScroll();
+    await expect(last).toBeInViewport({ ratio: 1 });
+
+    await page.setViewportSize({ width: 590, height: 310 });
+    await waitForMenuScroll();
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport({ ratio: 1 });
+
+    await page.keyboard.press("Home");
+    await menu.hover();
+    await page.mouse.wheel(0, 600);
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await waitForMenuScroll();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+
+  test("compact pointer widths route secondary header controls through More actions", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local pointer desktop shell.");
+    await login(page, { role: "admin" });
+    await dismissFirstUse(page);
+    await page.locator(".app-header [data-action='showUpload']:visible").click();
+    await page.locator("#darkModeTestToggle").click();
+    await page.locator("#backToAppBtn").click();
+
+    const trigger = page.locator("#headerOverflowToggle");
+    const search = page.locator("#commandPaletteBtn");
+    for (const width of [720, 640]) {
+      await page.setViewportSize({ width, height: 450 });
+      await expect(trigger).toBeVisible();
+      await expect(search).toBeHidden();
+      await expect(page.locator("#authLogoutBtn")).toBeHidden();
+      expect(await page.evaluate(() => document.body.scrollWidth)).toBe(width);
+      await trigger.press("Enter");
+      await expect(page.locator(".header-overflow-menu").getByRole("menuitem", { name: "Search", exact: true })).toBeVisible();
+      await page.keyboard.press("End");
+      await expect(page.locator("#headerOverflowLogout")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+    }
+
+    await page.setViewportSize({ width: 769, height: 800 });
+    await expect(trigger).toBeHidden();
+    await expect(search).toBeVisible();
+  });
+
   test("desktop Print Studio closes on Escape and returns focus to Print", async ({ page }, testInfo) => {
     test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local desktop shell.");
     await login(page, { role: "admin" });

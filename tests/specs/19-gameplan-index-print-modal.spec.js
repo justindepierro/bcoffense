@@ -1,6 +1,79 @@
 // @ts-check
 const { test, expect } = require("@playwright/test");
-const { login, dismissFirstUse } = require("./helpers");
+const { login, dismissFirstUse, goToTab } = require("./helpers");
+
+test("desktop Game Plan print keeps filtered calls and starts each bucket on its own page", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local Chromium PDF renderer.");
+  await page.addInitScript(() => { window.print = () => {}; });
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "gameplan");
+  await page.evaluate(() => {
+    _gpUpdateBoard((board) => {
+      board.sheetTitle = "Desktop print fixture";
+      board.customBoxes = [
+        { id: "opening", label: "Opening calls" },
+        { id: "red-zone", label: "Red zone calls" },
+        { id: "finish", label: "Finish calls" },
+      ];
+      board.boxOrder = ["red-zone", "opening", "finish"];
+      board.assignments = {
+        opening: [{ id: "qa-open", personnel: "11", formation: "Bunch", play: "Opening Sweep" }],
+        "red-zone": [
+          { id: "qa-other-personnel", personnel: "12", play: "Exclude This Personnel" },
+          { id: "qa-long", personnel: "11", formation: "Trips", play: `Counter ${"with protection and an extended motion adjustment ".repeat(6)}FINALLONGTAG` },
+        ],
+        finish: [{ id: "qa-finish", personnel: "11", play: "Finishing Power" }],
+      };
+    });
+    setupPrintPageStyle("@page { size: tabloid portrait; }");
+    renderGamePlan();
+  });
+
+  const options = page.getByRole("dialog", { name: "Print Game Plan Board" });
+  const frame = page.locator("iframe.isolated-print-frame");
+  const getPaper = async (bucketPerPage) => {
+    await page.locator("#gameplan .page-actions-open-btn").click();
+    await page.locator("#pageActionsSheet").getByRole("button", { name: /^Print/ }).click();
+    await options.getByLabel("Paper", { exact: true }).selectOption("legal");
+    await options.getByLabel("Orientation", { exact: true }).selectOption("landscape");
+    await options.getByLabel("Columns", { exact: true }).selectOption("3");
+    await options.getByLabel("Personnel", { exact: true }).selectOption("11");
+    await options.getByLabel("One bucket per page").setChecked(bucketPerPage);
+    await options.getByRole("button", { name: "Print", exact: true }).click();
+    await expect(frame).toHaveCount(1);
+    const source = await frame.getAttribute("srcdoc");
+    if (!source) throw new Error("Missing the Game Plan print document");
+    const paper = await page.context().newPage();
+    await paper.setContent(source);
+    await paper.emulateMedia({ media: "print" });
+    return paper;
+  };
+
+  for (const bucketPerPage of [true, false]) {
+    const paper = await getPaper(bucketPerPage);
+    try {
+      const board = paper.locator(".gp-print-root");
+      await expect(board.locator(".gp-print-box-label")).toHaveText(["Red zone calls", "Opening calls", "Finish calls"]);
+      await expect(board.locator(".gp-print-play")).toHaveCount(3);
+      await expect(board).not.toContainText("Exclude This Personnel");
+      const call = board.locator(".gp-print-play").first();
+      await expect(call).toContainText("FINALLONGTAG");
+      await expect(call).toHaveCSS("white-space", "normal");
+      expect(await call.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await expect(paper.locator(".app-header, .skip-link")).toHaveCount(0);
+      await expect(board.locator(".gp-print-column-table td")).toHaveCount(bucketPerPage ? 0 : 3);
+      const pdf = (await paper.pdf({ preferCSSPageSize: true })).toString("latin1");
+      expect(pdf).toMatch(/\/MediaBox\s*\[0 0 1008 612\]/);
+      expect(pdf.match(/\/Type\s*\/Page\b/g)).toHaveLength(bucketPerPage ? 3 : 1);
+    } finally {
+      await paper.close();
+    }
+    await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+    await expect(frame).toHaveCount(0);
+  }
+  expect(await page.locator("#appPrintStyle").textContent()).toBe("@page { size: tabloid portrait; }");
+});
 
 async function openWithReturnTrigger(page, triggerId, openExpression) {
   await page.evaluate(({ id, expression }) => {

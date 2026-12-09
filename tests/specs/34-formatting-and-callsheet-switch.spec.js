@@ -281,6 +281,83 @@ test("desktop Script Packet preserves period formatting and wristband choices th
   await expect(packetTrigger).toBeFocused();
 });
 
+test("desktop 8-up Script Packet expands an overflowing call with its diagram", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Exercises desktop preview and isolated print geometry.");
+  await page.addInitScript(() => { window.print = () => { window.__packetPrintRequested = true; }; });
+  await goToTab(page, "script");
+  await page.evaluate(async () => {
+    const longCall = "Repeat the final blocking check before motion. ".repeat(26) + "FINAL DIAGRAM ALERT";
+    script = [
+      { id: "expanded-packet-period", isSeparator: true, label: "Install" },
+      ...Array.from({ length: 10 }, (_, index) => ({
+        id: `expanded-packet-rep-${index}`,
+        mediaId: `expanded-packet-diagram-${index}`,
+        formation: "Trips",
+        personnel: "11",
+        type: "Run",
+        defFront: "Bear",
+        defCoverage: "2 High",
+        preferredDown: "2nd",
+        constraint1: "Trap",
+        notes: "Check the edge defender",
+        play: `Packet ${index + 1} ${index === 1 ? longCall : "Power"}`,
+      })),
+    ];
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#164074";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    await playImages.set("expanded-packet-diagram-1", await new Promise((resolve) => canvas.toBlob(resolve)));
+    renderScript();
+  });
+
+  await page.locator("#script .page-actions-open-btn").click();
+  await page.locator("#pageActionsSheet").getByRole("button", { name: "Workspace Tools" }).click();
+  const tools = page.locator("#scriptToolsDrawer");
+  await tools.getByText("Print & Present", { exact: true }).click();
+  await tools.getByRole("button", { name: "Print Packet", exact: true }).click();
+  const setup = page.getByRole("dialog", { name: "Diagram packet" });
+  const density = setup.getByRole("button", { name: /8-up/ });
+  await density.click();
+  await setup.getByLabel("Defensive look and reps").check();
+  await setup.getByLabel("Game-plan coaching details").check();
+  await setup.getByLabel("Play notes").check();
+  await expect(density).toHaveAttribute("aria-pressed", "true");
+  await expect(setup).toContainText("One play needs its own page to fit the full call and diagram.");
+  await setup.getByRole("button", { name: "Build Preview" }).click();
+
+  async function verifyExpandedPacket(packet) {
+    const pages = packet.locator(".script-packet-diagram-page");
+    await expect(pages).toHaveCount(3);
+    expect(await pages.evaluateAll((sections) => sections.map((section) => section.querySelectorAll(".script-packet-diagram-card").length))).toEqual([1, 1, 8]);
+    const calls = await packet.locator(".script-packet-diagram-call").allTextContents();
+    expect(calls.map((call) => Number(call.match(/Packet (\d+)/)[1]))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    const page = pages.nth(1);
+    await expect(page).toHaveClass(/script-packet-expanded-page/);
+    await expect(page).toContainText("Expanded diagram 2/3");
+    await expect(page).toContainText("FINAL DIAGRAM ALERT");
+    await expect(page).toContainText("Check the edge defender");
+    const card = page.locator(".script-packet-diagram-card");
+    await expect.poll(() => card.locator("img").evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+    const geometry = await card.evaluate((element) => ({
+      fits: element.scrollHeight <= element.clientHeight + 1,
+      imageHeight: element.querySelector("img").getBoundingClientRect().height,
+    }));
+    expect(geometry.fits).toBe(true);
+    expect(geometry.imageHeight).toBeGreaterThan(200);
+  }
+
+  await verifyExpandedPacket(page.locator("#ppContent"));
+  await page.locator("#ppPrintBtn").click();
+  const frame = page.locator("iframe.isolated-print-frame");
+  await expect.poll(() => frame.evaluate((element) => element.contentWindow.__packetPrintRequested)).toBe(true);
+  await page.emulateMedia({ media: "print" });
+  await verifyExpandedPacket(frame.contentFrame().locator(".script-packet-print-root"));
+  await page.emulateMedia({ media: "screen" });
+  await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+  await expect(frame).toHaveCount(0);
+});
+
 test("desktop Script Packet setup and preview keep keyboard focus above Workspace Tools", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "chromium-desktop", "Exercises the desktop Workspace Tools keyboard path.");
   await goToTab(page, "script");

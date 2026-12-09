@@ -923,6 +923,39 @@
     font-size: 5.5pt;
   }
 
+  /* Keep unusually long calls in normal page flow with a visible diagram. */
+  body.script-packet-printing .script-packet-expanded-page {
+    display: block !important;
+    height: auto;
+    overflow: visible;
+  }
+
+  body.script-packet-printing .script-packet-expanded-page .script-packet-diagram-grid,
+  body.script-packet-printing .script-packet-expanded-page .script-packet-diagram-card {
+    display: block !important;
+    overflow: visible;
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  body.script-packet-printing .script-packet-expanded-page .script-packet-diagram-image {
+    height: calc(var(--script-packet-page-height) * .42);
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  body.script-packet-printing .script-packet-expanded-page .script-packet-diagram-detail {
+    display: block !important;
+    overflow: visible;
+  }
+
+  body.script-packet-printing .script-packet-expanded-page .script-packet-diagram-detail span {
+    display: inline;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   body[data-print-mode="callsheet"] > *,
   body[data-print-mode="gameplan"] > * {
     visibility: hidden;

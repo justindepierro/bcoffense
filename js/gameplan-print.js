@@ -38,6 +38,7 @@ let _gpPrintOptions = {
   sortMode2: "",       // secondary tier (ignored when sortMode is perBox)
   sortMode3: "",       // tertiary tier (ignored when sortMode is perBox)
 };
+let _gpPrintPending = false;
 
 // Smart preset: portrait, 2-col, no bucket splits, single-line plays.
 function _gpApplySmartPrintDefaults() {
@@ -197,6 +198,7 @@ function _gpPrintAssignedSigs(board, boxes = null) {
 }
 
 async function openGamePlanPrintModal() {
+  if (_gpPrintPending) return false;
   const board = _gpEnsureBoard();
   if (
     board.printPreset === "sevenOnSeven" &&
@@ -396,7 +398,8 @@ async function openGamePlanPrintModal() {
     };
     syncTierVis();
     primarySel.addEventListener("change", syncTierVis);
-    overlay.querySelector("#gpPrintConfirm").addEventListener("click", () => {
+    overlay.querySelector("#gpPrintConfirm").addEventListener("click", async () => {
+      if (closed || _gpPrintPending) return;
       const onePage = overlay.querySelector("#gpPrintOnePage").checked;
       _gpPrintOptions = {
         preset: "custom",
@@ -428,12 +431,36 @@ async function openGamePlanPrintModal() {
         useCurrentFilters: overlay.querySelector("#gpPrintCurrentFilters").checked,
       };
       close(true);
-      _gpRenderPrintViewAndPrint();
+      _gpPrintPending = true;
+      try {
+        if (await _gpRenderPrintViewAndPrint()) return;
+      } catch (error) {
+        console.error("Game Plan print preparation failed", error);
+        showToast("Could not prepare the Game Plan print job.", { type: "error" });
+      }
+      _gpPrintPending = false;
     });
     overlay.addEventListener("click", (e) => {
       if (e.target === overlay) close(false);
     });
   });
+}
+
+function _gpRenderPrintGrid(boxes, board, options) {
+  const markup = boxes.map((box) => _gpRenderPrintBox(box, board));
+  if (options.onePage || options.bucketPerPage) {
+    return `<div class="gp-print-grid">${markup.join("")}</div>`;
+  }
+
+  // Use a table so the chosen columns also survive WebKit's native printing.
+  const columns = "<col>".repeat(options.columns);
+  let rows = "";
+  for (let index = 0; index < markup.length; index += options.columns) {
+    const cells = markup.slice(index, index + options.columns)
+      .map((bucket) => `<td>${bucket}</td>`).join("");
+    rows += `<tr>${cells}</tr>`;
+  }
+  return `<table class="gp-print-grid gp-print-column-table" role="presentation"><colgroup>${columns}</colgroup><tbody>${rows}</tbody></table>`;
 }
 
 async function _gpRenderPrintViewAndPrint() {
@@ -473,10 +500,9 @@ async function _gpRenderPrintViewAndPrint() {
         cancelText: "Review board",
       },
     );
-    if (!proceed) return;
+    if (!proceed) return false;
   }
 
-  const boxesHtml = allBoxes.map((b) => _gpRenderPrintBox(b, board)).join("");
   const totalAssigned = _gpPrintAssignedSigs(board, allBoxes).size;
   const sheetTitle = board.sheetTitle || "Game Plan";
   const headerHtml = `
@@ -497,13 +523,7 @@ async function _gpRenderPrintViewAndPrint() {
       </div>
     </div>`;
 
-  // Build the print container; written into a hidden host that print CSS unhides
-  let host = document.getElementById("gpPrintRoot");
-  if (!host) {
-    host = document.createElement("div");
-    host.id = "gpPrintRoot";
-    document.body.appendChild(host);
-  }
+  const host = document.createElement("div");
   const rootClasses = [
     "gp-print-root",
     `gp-print-${o.paperSize}`,
@@ -538,27 +558,17 @@ async function _gpRenderPrintViewAndPrint() {
       <span>${new Date().toLocaleDateString()}</span>
     </div>` : "";
   const appendixHtml = o.imageAppendix ? _gpRenderPrintImageAppendix(allBoxes, board) : "";
-  host.innerHTML = headerHtml + `<div class="gp-print-grid">${boxesHtml}</div>` + appendixHtml + footerHtml;
-  document.body.classList.add("gp-printing");
-  // Set @page size hint via style tag (one-shot)
-  let pageStyle = document.getElementById("gpPrintPageStyle");
-  if (!pageStyle) {
-    pageStyle = document.createElement("style");
-    pageStyle.id = "gpPrintPageStyle";
-    document.head.appendChild(pageStyle);
-  }
+  host.innerHTML = headerHtml + _gpRenderPrintGrid(allBoxes, board, o) + appendixHtml + footerHtml;
   const pageNumRule = o.showPageNumbers
     ? `@page { @bottom-right { content: counter(page) " / " counter(pages); font-family: ${"'Inter', sans-serif"}; font-size: 8pt; color: #555; } }`
     : "";
   const pageMargin = o.onePage ? "0.28in 0.3in" : "0.45in 0.4in 0.5in";
-  pageStyle.textContent = `@page { size: ${o.paperSize} ${o.orientation}; margin: ${pageMargin}; } ${pageNumRule}`;
-  // Print, then clean up
-  setTimeout(() => {
-    window.print();
-    setTimeout(() => {
-      document.body.classList.remove("gp-printing");
-    }, 500);
-  }, 100);
+  return printIsolatedArtifact(host, {
+    bodyClass: "gp-printing",
+    title: buildPrintStudioFilename("Game Plan", sheetTitle),
+    pageStyle: `@page { size: ${o.paperSize} ${o.orientation}; margin: ${pageMargin}; } ${pageNumRule}`,
+    onAfterPrint: () => { _gpPrintPending = false; },
+  });
 }
 
 function _gpRenderPrintBox(box, board) {

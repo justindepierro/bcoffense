@@ -5360,6 +5360,31 @@ body[data-auth-role="player"] .script-builder {
   color: var(--color-text-secondary);
   font-size: var(--font-size-3xs);
 }
+.script-packet-expanded-page .script-packet-diagram-grid {
+  display: block;
+}
+.script-packet-expanded-page .script-packet-diagram-detail span {
+  display: block;
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.script-packet-live-preview .script-packet-expanded-page {
+  display: block;
+  aspect-ratio: auto;
+  overflow: visible;
+}
+.script-packet-live-preview .script-packet-expanded-page .script-packet-diagram-grid {
+  display: block;
+}
+.script-packet-live-preview .script-packet-expanded-page .script-packet-diagram-image {
+  aspect-ratio: 2;
+  flex: none;
+}
+.script-packet-live-preview .script-packet-expanded-page .script-packet-diagram-detail span {
+  overflow: visible;
+  white-space: normal;
+}
 .full-day-item-meta {
   font-size: var(--font-size-xs);
   color: var(--color-text-light);
