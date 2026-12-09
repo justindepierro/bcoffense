@@ -10,6 +10,7 @@ let tendenciesCurrentOpponent = null; // index into array
 let tendenciesCurrentPlay = null; // play being built in wizard
 let tendenciesWizardStep = 0;
 let tendenciesEditIndex = -1; // -1 = new play, >=0 = editing existing
+let tendenciesChartSource = null;
 let tendenciesRapidMode = false; // rapid chart = all fields on one page
 let tendenciesAutosaveTimer = null;
 
@@ -19,6 +20,7 @@ let tdSearchText = "";
 let tdSortColumn = null;
 let tdSortDirection = "asc";
 let tdShowFilters = false;
+let tdShowColumns = false;
 
 // Bulk select
 let tdSelectedPlays = new Set();
@@ -556,9 +558,13 @@ function _tdConfirmWrite(write, failureMessage) {
   return false;
 }
 
-function _tdSaveOpponentPlays(opponent, plays, failureMessage) {
+function _tdPersistOpponentPlays(opponent, plays, failureMessage) {
   const nextOpponents = tendenciesOpponents.map((entry) => entry === opponent ? { ...entry, plays } : entry);
-  if (!_tdConfirmWrite(() => saveTendencies(nextOpponents), failureMessage)) return false;
+  return _tdConfirmWrite(() => saveTendencies(nextOpponents), failureMessage);
+}
+
+function _tdSaveOpponentPlays(opponent, plays, failureMessage) {
+  if (!_tdPersistOpponentPlays(opponent, plays, failureMessage)) return false;
   const previousPlays = opponent.plays;
   opponent.plays = plays;
   try {
@@ -689,29 +695,20 @@ function saveTendenciesState(plays) {
 }
 
 function undoTendencies() {
-  if (tendenciesCurrentOpponent === null) return;
-  const opp = tendenciesOpponents[tendenciesCurrentOpponent];
-  if (!opp) return;
-  const prev = historyManager.undo("tendencies", opp.plays);
-  if (prev) {
-    opp.plays = prev;
-    saveTendencies();
-    renderOpponentDetail();
-    showToast("↩️ Undo");
-  }
+  if (_tdRestoreHistory("undo", historyManager.tendencies.past.at(-1))) showToast("↩️ Undo");
 }
 
 function redoTendencies() {
-  if (tendenciesCurrentOpponent === null) return;
+  if (_tdRestoreHistory("redo", historyManager.tendencies.future.at(-1))) showToast("↪️ Redo");
+}
+
+function _tdRestoreHistory(action, plays) {
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
-  if (!opp) return;
-  const next = historyManager.redo("tendencies", opp.plays);
-  if (next) {
-    opp.plays = next;
-    saveTendencies();
-    renderOpponentDetail();
-    showToast("↪️ Redo");
-  }
+  if (!opp || !plays) return false;
+  if (!_tdPersistOpponentPlays(opp, plays, "The film log could not be saved. Try the action again.")) return false;
+  opp.plays = historyManager[action]("tendencies", opp.plays);
+  renderOpponentDetail();
+  return true;
 }
 
 // ============ Initialization ============
@@ -738,6 +735,12 @@ function handleTendenciesKeydown(e) {
   // Only handle when tendencies tab is active
   const panel = document.getElementById("tendencies");
   if (!panel || !panel.classList.contains("active")) return;
+  if (!e.defaultPrevented && e.key === "Escape" && tdShowFilters && panel.querySelector(".td-filter-panel")
+      && !document.querySelector(".custom-modal-overlay.visible")) {
+    e.preventDefault();
+    toggleTdFilters();
+    return;
+  }
   // Don't handle if typing in an input
   const tag = document.activeElement?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
@@ -750,30 +753,31 @@ function handleTendenciesKeydown(e) {
   if (isDetail) {
     const opp = tendenciesOpponents[tendenciesCurrentOpponent];
     if (!opp) return;
-    const filtered = getFilteredPlays();
+    const rows = panel.querySelectorAll("#tendenciesPlayLog tr[data-orig]");
 
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
-        tdSelectedRow = Math.min(tdSelectedRow + 1, filtered.length - 1);
+        tdSelectedRow = Math.min(tdSelectedRow + 1, rows.length - 1);
         highlightSelectedRow();
         break;
       case "ArrowUp":
         e.preventDefault();
-        tdSelectedRow = Math.max(tdSelectedRow - 1, 0);
+        tdSelectedRow = rows.length ? Math.max(tdSelectedRow - 1, 0) : -1;
         highlightSelectedRow();
         break;
       case "Enter":
-        if (tdSelectedRow >= 0 && tdSelectedRow < filtered.length) {
+        if (e.target.closest("button, a[href], [role='button']")) break;
+        if (rows[tdSelectedRow]) {
           e.preventDefault();
-          editTendenciesPlay(filtered[tdSelectedRow]._origIndex);
+          editTendenciesPlay(Number(rows[tdSelectedRow].dataset.orig));
         }
         break;
       case "Delete":
       case "Backspace":
-        if (tdSelectedRow >= 0 && tdSelectedRow < filtered.length) {
+        if (rows[tdSelectedRow]) {
           e.preventDefault();
-          deleteTendenciesPlay(filtered[tdSelectedRow]._origIndex);
+          deleteTendenciesPlay(Number(rows[tdSelectedRow].dataset.orig));
         }
         break;
       case "n":
@@ -829,7 +833,7 @@ function handleTendenciesKeydown(e) {
 }
 
 function highlightSelectedRow() {
-  document.querySelectorAll(".td-table tbody tr").forEach((tr, i) => {
+  document.querySelectorAll("#tendenciesPlayLog tr[data-orig]").forEach((tr, i) => {
     tr.classList.toggle("td-row-selected", i === tdSelectedRow);
     if (i === tdSelectedRow) scrollElementWithinPanel(tr, { block: "nearest" });
   });
@@ -845,20 +849,17 @@ function getFilteredPlays() {
   let plays = opp.plays.map((p, i) => ({ ...p, _origIndex: i }));
 
   // Apply search
-  if (tdSearchText) {
-    const search = tdSearchText.toLowerCase();
-    plays = plays.filter((p) => {
-      return Object.keys(KEY_TO_CSV).some((k) => {
-        const val = p[k];
-        return val && val.toLowerCase().includes(search);
-      });
-    });
+  const search = tdSearchText.trim().toLowerCase();
+  if (search) {
+    plays = plays.filter((p) => Object.keys(KEY_TO_CSV).some(
+      (k) => String(p[k] ?? "").toLowerCase().includes(search),
+    ));
   }
 
   // Apply filters
   Object.entries(tdFilters).forEach(([key, values]) => {
     if (values && values.length > 0) {
-      plays = plays.filter((p) => values.includes(p[key]));
+      plays = plays.filter((p) => values.includes(String(p[key] ?? "")));
     }
   });
 
@@ -866,18 +867,13 @@ function getFilteredPlays() {
   if (tdSortColumn) {
     const sortKey =
       TD_COLUMNS.find((c) => c.key === tdSortColumn)?.sortKey || tdSortColumn;
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
     plays.sort((a, b) => {
-      let va = a[sortKey] || "";
-      let vb = b[sortKey] || "";
-      // Try numeric sort first
-      const na = parseFloat(va),
-        nb = parseFloat(vb);
-      if (!isNaN(na) && !isNaN(nb)) {
-        return tdSortDirection === "asc" ? na - nb : nb - na;
+      let order = collator.compare(String(a[sortKey] ?? ""), String(b[sortKey] ?? ""));
+      if (order === 0 && tdSortColumn === "_downDist") {
+        order = collator.compare(String(a.distance ?? ""), String(b.distance ?? ""));
       }
-      return tdSortDirection === "asc"
-        ? va.localeCompare(vb)
-        : vb.localeCompare(va);
+      return tdSortDirection === "asc" ? order : -order;
     });
   }
 
@@ -889,13 +885,17 @@ function activeFilterCount() {
   Object.values(tdFilters).forEach((v) => {
     if (v && v.length > 0) count++;
   });
-  if (tdSearchText) count++;
+  if (tdSearchText.trim()) count++;
   return count;
 }
 
 function toggleTdFilters() {
   tdShowFilters = !tdShowFilters;
   renderOpponentDetail();
+  const selector = tdShowFilters && document.body.classList.contains("is-phone-screen")
+    ? "#tdFilterPanel .td-filter-close"
+    : "#tdFiltersButton";
+  document.querySelector(selector)?.focus({ preventScroll: true });
 }
 
 const debouncedRenderPlayLog = debounce(renderPlayLog, 150);
@@ -922,12 +922,14 @@ function toggleTdFilter(key, value) {
 }
 
 function clearTdFilters() {
+  const search = document.getElementById("tdSearchInput");
   tdFilters = {};
-  tdSearchText = "";
-  tdSelectedRow = -1;
-  tdSortColumn = null;
-  tdSortDirection = "asc";
-  renderOpponentDetail();
+  if (search) search.value = "";
+  setTdSearch("");
+  const focusTarget = tdShowFilters && document.body.classList.contains("is-phone-screen")
+    ? document.querySelector("#tdFilterPanel .td-filter-close")
+    : search;
+  focusTarget?.focus({ preventScroll: true });
 }
 
 function sortTdColumn(colKey) {
@@ -964,13 +966,15 @@ function toggleTdColumn(colKey) {
 function enterBulkMode() {
   tdBulkMode = true;
   tdSelectedPlays.clear();
-  renderPlayLog();
+  renderOpponentDetail();
+  document.querySelector('#tendenciesContent [data-action="exitBulkMode"]')?.focus({ preventScroll: true });
 }
 
 function exitBulkMode() {
   tdBulkMode = false;
   tdSelectedPlays.clear();
-  renderPlayLog();
+  renderOpponentDetail();
+  document.querySelector('#tendenciesContent [data-action="enterBulkMode"]')?.focus({ preventScroll: true });
 }
 
 function tdToggleBulkSelect(origIndex) {
@@ -980,24 +984,46 @@ function tdToggleBulkSelect(origIndex) {
   } else {
     tdSelectedPlays.add(idx);
   }
-  renderPlayLog();
+  syncTdBulkSelection();
 }
 
 function selectAllVisible() {
   const filtered = getFilteredPlays();
   filtered.forEach((p) => tdSelectedPlays.add(p._origIndex));
-  renderPlayLog();
+  syncTdBulkSelection();
 }
 
 function deselectAllBulk() {
   tdSelectedPlays.clear();
-  renderPlayLog();
+  syncTdBulkSelection();
+}
+
+function _tdBulkSelection() {
+  const opponent = tendenciesOpponents[tendenciesCurrentOpponent];
+  if (!opponent) return null;
+  const indices = [...tdSelectedPlays].filter((index) => opponent.plays[index]);
+  return indices.length ? { opponent, indices, plays: JSON.stringify(opponent.plays) } : null;
+}
+
+function _tdSaveBulkChange(selection, plays, failureMessage) {
+  if (selection.opponent !== tendenciesOpponents[tendenciesCurrentOpponent]
+      || selection.plays !== JSON.stringify(selection.opponent.plays)
+      || selection.indices.length !== tdSelectedPlays.size
+      || selection.indices.some((index) => !tdSelectedPlays.has(index))) {
+    exitBulkMode();
+    showToast("The selected plays changed. Review the Film Log and try again.", { type: "warning" });
+    return false;
+  }
+  return _tdSaveOpponentPlays(selection.opponent, plays, failureMessage);
 }
 
 async function bulkDeletePlays() {
-  if (tdSelectedPlays.size === 0) return;
+  const selection = _tdBulkSelection();
+  if (!selection) return;
+  const indices = new Set(selection.indices);
+  const nextPlays = selection.opponent.plays.filter((_, index) => !indices.has(index));
   const ok = await showConfirm(
-    `Delete ${tdSelectedPlays.size} selected play(s)? This cannot be undone.`,
+    `Delete ${indices.size} selected play${indices.size === 1 ? "" : "s"}?`,
     {
       title: "Bulk Delete",
       icon: "🗑️",
@@ -1005,54 +1031,38 @@ async function bulkDeletePlays() {
       danger: true,
     },
   );
-  if (!ok) return;
-  const opp = tendenciesOpponents[tendenciesCurrentOpponent];
-  if (!opp) return;
-  saveTendenciesState();
-  // Delete in reverse order to preserve indices
-  const indices = [...tdSelectedPlays].sort((a, b) => b - a);
-  indices.forEach((i) => opp.plays.splice(i, 1));
-  saveTendencies();
-  tdSelectedPlays.clear();
-  tdBulkMode = false;
-  renderOpponentDetail();
-  showToast(`🗑️ Deleted ${indices.length} play(s)`);
+  if (!ok || !_tdSaveBulkChange(selection, nextPlays, "Selected plays could not be deleted. Try again.")) return;
+  exitBulkMode();
+  showToast(`Deleted ${indices.size} play${indices.size === 1 ? "" : "s"}`);
 }
 
 async function bulkEditField() {
-  if (tdSelectedPlays.size === 0) return;
-  // Pick which field to edit
-  const fieldOptions = TD_FILTER_FIELDS.map((f) => f.label);
+  const selection = _tdBulkSelection();
+  if (!selection) return;
+  const fieldOptions = TD_FILTER_FIELDS.map((f) => ({ value: f.key, label: f.label }));
   const fieldChoice = await showListPicker(
     "Which field to bulk edit?",
     fieldOptions,
     { title: "Bulk Edit Field", icon: "✏️" },
   );
   if (!fieldChoice) return;
-  const fieldDef = TD_FILTER_FIELDS.find((f) => f.label === fieldChoice);
+  const fieldDef = TD_FILTER_FIELDS.find((f) => f.key === fieldChoice);
   if (!fieldDef) return;
 
-  // Pick the value
   const valueOptions = TENDENCIES_OPTIONS[fieldDef.options] || [];
-  const value = await showListPicker(
-    `Set ${fieldDef.label} to:`,
-    valueOptions,
-    { title: "Bulk Edit", icon: "✏️" },
+  const prompt = `Set ${fieldDef.label} to:`;
+  const options = { title: "Bulk Edit", iconName: "pencil" };
+  const value = valueOptions.length
+    ? await showListPicker(prompt, valueOptions.map((entry) => ({ value: entry, label: entry })), options)
+    : await showPrompt(prompt, "", options);
+  if (value === null) return;
+  const indices = new Set(selection.indices);
+  const nextPlays = selection.opponent.plays.map((play, index) =>
+    indices.has(index) ? { ...play, [fieldDef.key]: value.trim() } : play,
   );
-  if (!value) return;
-
-  const opp = tendenciesOpponents[tendenciesCurrentOpponent];
-  if (!opp) return;
-  saveTendenciesState();
-  tdSelectedPlays.forEach((i) => {
-    if (opp.plays[i]) opp.plays[i][fieldDef.key] = value;
-  });
-  saveTendencies();
-  const count = tdSelectedPlays.size;
-  tdSelectedPlays.clear();
-  tdBulkMode = false;
-  renderOpponentDetail();
-  showToast(`✏️ Updated ${fieldDef.label} on ${count} play(s)`);
+  if (!_tdSaveBulkChange(selection, nextPlays, "Selected plays could not be updated. Try again.")) return;
+  exitBulkMode();
+  showToast(`Updated ${fieldDef.label} on ${indices.size} play${indices.size === 1 ? "" : "s"}`);
 }
 
 // ============ Drag & Drop Reorder ============
@@ -1110,43 +1120,89 @@ function tdDragEnd(e) {
 
 // ============ Opponent CRUD ============
 
+function _tdFocusControl(selector) {
+  const controls = document.getElementById("tendenciesContent")?.querySelectorAll(selector);
+  const visible = controls && Array.from(controls).find((control) => control.getClientRects().length);
+  if (visible) focusLayerElement(visible);
+}
+
+function _tdFindOpponentIndex(opponents, original, originalIndex) {
+  if (original.id) return opponents.findIndex((opponent) => opponent.id === original.id);
+  if (JSON.stringify(opponents[originalIndex]) === JSON.stringify(original)) return originalIndex;
+  const index = opponents.findIndex((opponent) => opponent.name === original.name);
+  return opponents.some((opponent, position) => position !== index && opponent.name === original.name)
+    ? -1
+    : index;
+}
+
+function _tdCommitOpponentList(previous, next, failureMessage, activeIndex) {
+  if (!_tdConfirmWrite(() => saveTendencies(next), failureMessage)) return false;
+  if (activeIndex !== undefined && !_tdConfirmWrite(
+    () => setGameWeek(activeIndex),
+    "The active opponent could not be updated. Try again.",
+  )) {
+    _tdConfirmWrite(() => saveTendencies(previous), "The opponent list could not be restored. Reload Scout to review the saved list.");
+    return false;
+  }
+  tendenciesOpponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, next);
+  return true;
+}
+
+function _tdOpponentReportChanged(opponents, index) {
+  tendenciesOpponents = opponents;
+  renderTendenciesHome();
+  _tdFocusControl(index >= 0
+    ? `.td-opponent-card[data-idx="${index}"] .td-opponent-menu-btn`
+    : '[data-action="addTendenciesOpponent"]');
+  showToast("The opponent report changed. Review the current report and try again.", { type: "warning" });
+}
+
 async function addTendenciesOpponent() {
   const name = await showPrompt("Enter opponent name:", "", {
     title: "New Opponent",
     icon: "🏈",
   });
   if (!name || !name.trim()) return;
-  tendenciesOpponents.push({ id: createPlayId("opp"), name: name.trim(), plays: [] });
-  saveTendencies();
+  const previous = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
+  const next = [...previous, { id: createPlayId("opp"), name: name.trim(), plays: [] }];
+  if (!_tdCommitOpponentList(previous, next, "The opponent could not be added. Try again.")) return;
   renderTendenciesHome();
+  _tdFocusControl('[data-action="addTendenciesOpponent"]');
 }
 
 async function renameTendenciesOpponent(idx) {
-  const opp = tendenciesOpponents[idx];
-  if (!opp) return;
-  const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
-  const activeOpponent =
-    gw && typeof resolveGameWeekOpponent === "function"
-      ? resolveGameWeekOpponent(tendenciesOpponents, gw).opponent
-      : null;
-  const name = await showPrompt("Rename opponent:", opp.name, {
+  const original = tendenciesOpponents[idx];
+  if (!original) return;
+  const originalName = original.name;
+  const name = await showPrompt("Rename opponent:", originalName, {
     title: "Rename",
     icon: "✏️",
   });
-  if (!name || !name.trim()) return;
-  opp.name = name.trim();
-  saveTendencies();
-  if (activeOpponent === opp && typeof setGameWeek === "function") {
-    setGameWeek(idx, gw.weekLabel || "");
+  const nextName = name?.trim();
+  if (!nextName || nextName === originalName) return;
+
+  const previous = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
+  const index = _tdFindOpponentIndex(previous, original, idx);
+  const opponent = previous[index];
+  if (!opponent || opponent.name !== originalName) {
+    _tdOpponentReportChanged(previous, index);
+    return;
   }
+  const next = previous.slice();
+  next[index] = { ...opponent, name: nextName };
+  const activeIndex = resolveGameWeekOpponent(previous).index;
+  const updateIndex = activeIndex === index ? index : undefined;
+  if (!_tdCommitOpponentList(previous, next, "The opponent could not be renamed. Try again.", updateIndex)) return;
   renderTendenciesHome();
+  _tdFocusControl(`.td-opponent-card[data-idx="${index}"] .td-opponent-menu-btn`);
 }
 
 async function deleteTendenciesOpponent(idx) {
-  const opp = tendenciesOpponents[idx];
-  if (!opp) return;
+  const original = tendenciesOpponents[idx];
+  if (!original) return;
+  const snapshot = JSON.stringify(original);
   const ok = await showConfirm(
-    `Delete "${opp.name}" and all ${opp.plays.length} play(s)? This cannot be undone.`,
+    `Delete "${escapeHtml(original.name)}" and all ${original.plays.length} play(s)? This cannot be undone.`,
     {
       title: "Delete Opponent",
       icon: "🗑️",
@@ -1155,31 +1211,31 @@ async function deleteTendenciesOpponent(idx) {
     },
   );
   if (!ok) return;
-  const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
-  const activeOpponent =
-    gw && typeof resolveGameWeekOpponent === "function"
-      ? resolveGameWeekOpponent(tendenciesOpponents, gw).opponent
-      : null;
-  tendenciesOpponents.splice(idx, 1);
-  if (tendenciesCurrentOpponent === idx) {
-    tendenciesCurrentOpponent = null;
-  } else if (
-    tendenciesCurrentOpponent !== null &&
-    tendenciesCurrentOpponent > idx
-  ) {
-    tendenciesCurrentOpponent--;
+
+  const previous = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
+  const index = _tdFindOpponentIndex(previous, original, idx);
+  if (JSON.stringify(previous[index]) !== snapshot) {
+    _tdOpponentReportChanged(previous, index);
+    return;
   }
-  saveTendencies();
-  if (activeOpponent && typeof setGameWeek === "function") {
-    const nextActiveIndex = tendenciesOpponents.indexOf(activeOpponent);
-    setGameWeek(nextActiveIndex >= 0 ? nextActiveIndex : null, gw.weekLabel || "");
-  }
+  const next = previous.filter((_, position) => position !== index);
+  const { opponent: activeOpponent } = resolveGameWeekOpponent(previous);
+  const nextActiveIndex = next.indexOf(activeOpponent);
+  const updateIndex = activeOpponent && getGameWeek().opponentIndex !== nextActiveIndex
+    ? (nextActiveIndex >= 0 ? nextActiveIndex : null)
+    : undefined;
+  if (!_tdCommitOpponentList(previous, next, "The opponent could not be deleted. Try again.", updateIndex)) return;
   renderTendenciesHome();
+  _tdFocusControl(next.length
+    ? `.td-opponent-card[data-idx="${Math.min(index, next.length - 1)}"] .td-opponent-card-main`
+    : '[data-action="addTendenciesOpponent"]');
 }
 
 // ============ Opponent Detail View ============
 
 function selectTendenciesOpponent(idx) {
+  const opp = tendenciesOpponents[idx];
+  if (!opp) return;
   tendenciesCurrentOpponent = idx;
   tendenciesEditIndex = -1;
   tdFilters = {};
@@ -1192,15 +1248,16 @@ function selectTendenciesOpponent(idx) {
   tdShowStats = false;
   tdGroupByGame = false;
   tdShowFilters = false;
+  tdShowColumns = false;
   historyManager.clear("tendencies");
   // Default to Overview when there are charted plays; Film Log when empty.
-  const opp = tendenciesOpponents[idx];
   tdShowScoutOverview = opp && opp.plays && opp.plays.length > 0;
   if (tdShowScoutOverview) {
     renderScoutOverview();
   } else {
     renderOpponentDetail();
   }
+  _tdFocusControl(".td-detail-header h2");
 }
 
 
@@ -1210,8 +1267,11 @@ function selectTendenciesOpponent(idx) {
 // ============ Stats Dashboard ============
 
 function toggleTdStats() {
+  const trigger = document.activeElement?.dataset.action;
   tdShowStats = !tdShowStats;
   renderOpponentDetail();
+  if (trigger === "toggleTdStats") _tdFocusControl('[data-action="toggleTdStats"]');
+  else if (trigger === "toggleParentOpen") _tdFocusControl('.td-toolbar [aria-label="More film log tools"]');
 }
 
 
@@ -1260,18 +1320,24 @@ function hidePlayTooltip() {
 function toggleColumnPanel() {
   const panel = document.getElementById("tdColumnPanel");
   if (!panel) return;
-  panel.classList.toggle("hidden");
+  tdShowColumns = !tdShowColumns;
+  panel.hidden = !tdShowColumns;
+  document.querySelectorAll('[data-action="toggleColumnPanel"]').forEach((button) => {
+    button.setAttribute("aria-expanded", String(tdShowColumns));
+  });
 }
 
 // ============ Navigation ============
 
 function tendenciesGoHome() {
+  const index = tendenciesCurrentOpponent;
   tendenciesCurrentOpponent = null;
   tendenciesCurrentPlay = null;
   tendenciesWizardStep = 0;
   tendenciesEditIndex = -1;
   tdSelectedRow = -1;
   renderTendenciesHome();
+  if (index !== null) _tdFocusControl(`.td-opponent-card[data-idx="${index}"] .td-opponent-card-main`);
 }
 
 // ============ Play CRUD ============
@@ -1283,12 +1349,14 @@ function createEmptyPlay() {
 }
 
 function startNewPlay() {
+  const opp = tendenciesOpponents[tendenciesCurrentOpponent];
+  if (!opp) return;
   tendenciesEditIndex = -1;
-  tendenciesCurrentPlay = createEmptyPlay();
+  tendenciesCurrentPlay = { ...createEmptyPlay(), _id: createPlayId("scout") };
+  tendenciesChartSource = { opponent: opp };
 
   // Carry forward game-level info from last play
-  const opp = tendenciesOpponents[tendenciesCurrentOpponent];
-  if (opp && opp.plays.length > 0) {
+  if (opp.plays.length > 0) {
     const last = opp.plays[opp.plays.length - 1];
     tendenciesCurrentPlay.week = last.week || "";
     tendenciesCurrentPlay.game = last.game || "";
@@ -1305,9 +1373,11 @@ function startNewPlay() {
 
 function editTendenciesPlay(idx) {
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
-  if (!opp || !opp.plays[idx]) return;
+  const play = opp?.plays[idx];
+  if (!play) return;
   tendenciesEditIndex = idx;
-  tendenciesCurrentPlay = { ...opp.plays[idx] };
+  tendenciesCurrentPlay = { ...play };
+  tendenciesChartSource = { opponent: opp, play, snapshot: JSON.stringify(play) };
   tendenciesWizardStep = 0;
   if (tendenciesRapidMode) {
     renderRapidChart();
@@ -1318,18 +1388,20 @@ function editTendenciesPlay(idx) {
 
 function duplicateTendenciesPlay(idx) {
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
-  if (!opp || !opp.plays[idx]) return;
-  saveTendenciesState();
-  const copy = { ...opp.plays[idx] };
-  opp.plays.splice(idx + 1, 0, copy);
-  saveTendencies();
+  const play = opp?.plays[idx];
+  if (!play) return;
+  const next = opp.plays.slice();
+  next.splice(idx + 1, 0, { ...play, _id: createPlayId("scout") });
+  if (!_tdSaveOpponentPlays(opp, next, "The play could not be duplicated. Try again.")) return;
   renderOpponentDetail();
   showToast("⧉ Play duplicated");
 }
 
 async function deleteTendenciesPlay(idx) {
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
-  if (!opp) return;
+  const play = opp?.plays[idx];
+  if (!play) return;
+  const snapshot = JSON.stringify(play);
   const ok = await showConfirm(`Delete play #${idx + 1}?`, {
     title: "Delete Play",
     icon: "🗑️",
@@ -1337,10 +1409,16 @@ async function deleteTendenciesPlay(idx) {
     danger: true,
   });
   if (!ok) return;
-  saveTendenciesState();
-  opp.plays.splice(idx, 1);
-  saveTendencies();
+  if (tendenciesOpponents[tendenciesCurrentOpponent] !== opp || opp.plays[idx] !== play || JSON.stringify(play) !== snapshot) {
+    showToast("The film log changed. Review the play and try again.", { type: "warning" });
+    if (tendenciesOpponents[tendenciesCurrentOpponent] === opp) renderOpponentDetail();
+    return;
+  }
+  const next = opp.plays.slice();
+  next.splice(idx, 1);
+  if (!_tdSaveOpponentPlays(opp, next, "The play could not be deleted. Try again.")) return;
   renderOpponentDetail();
+  focusChartingAction("deleteTendenciesPlay", idx);
 }
 
 // ============ Rapid Chart Mode ============
@@ -1357,23 +1435,24 @@ function toggleRapidMode() {
 // ── Keyboard shortcuts for wizard (number keys, Enter, Backspace) ──
 let _wizardKeyActive = false;
 function _wizardKeyHandler(e) {
-  // Don't intercept when typing in inputs/textareas
-  if (e.target.matches("input, textarea, select")) return;
+  const chart = document.querySelector("#tendencies.active .td-wizard");
+  if (!chart || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey ||
+    e.target.closest("input, textarea, select, [contenteditable], [role='dialog']")) return;
 
   // Number keys 1-9 → click corresponding button
   if (e.key >= "1" && e.key <= "9") {
-    const allBtns = document.querySelectorAll(".td-option-btn");
-    const idx = parseInt(e.key, 10) - 1;
-    if (allBtns[idx]) {
-      allBtns[idx].click();
+    const field = e.target.closest(".td-field-group") || chart.querySelector(".td-option-grid");
+    const option = field?.querySelector(`.td-option-btn[data-key-hint="${e.key}"]`);
+    if (option) {
+      option.click();
       e.preventDefault();
     }
     return;
   }
   // Enter → advance to next step / save
-  if (e.key === "Enter") {
+  if (e.key === "Enter" && !e.target.closest("button, a[href], [role='button']")) {
     e.preventDefault();
-    const saveBtn = document.querySelector(".td-save-btn");
+    const saveBtn = chart.querySelector(".td-save-btn");
     if (saveBtn) {
       saveBtn.click();
     } else {
@@ -1407,16 +1486,15 @@ function setWizardField(key, value, btnEl) {
   } else {
     tendenciesCurrentPlay[key] = value;
   }
-  if (tendenciesRapidMode) renderRapidChart();
-  else renderWizard();
+  const focus = document.activeElement === btnEl ? `[data-val="${CSS.escape(value)}"]` : "";
+  syncChartOptionField(key, focus);
 }
 
 function setWizardFieldFromInput(key) {
   const input = document.getElementById("custom_" + key);
   if (!input || !tendenciesCurrentPlay) return;
   tendenciesCurrentPlay[key] = input.value.trim();
-  if (tendenciesRapidMode) renderRapidChart();
-  else renderWizard();
+  syncChartOptionField(key, document.activeElement === input ? ".td-custom-input" : '[data-action="setWizardFieldFromInput"]');
 }
 
 function setWizardFieldDirect(key, value) {
@@ -1428,20 +1506,7 @@ function setWizardFieldDirect(key, value) {
 function clearWizardField(key) {
   if (!tendenciesCurrentPlay) return;
   tendenciesCurrentPlay[key] = "";
-  if (tendenciesRapidMode) renderRapidChart();
-  else renderWizard();
-}
-
-function clearButtonSelection(key) {
-  const grid = document
-    .querySelector(`#custom_${key}`)
-    ?.closest(".td-field-group")
-    ?.querySelector(".td-option-grid");
-  if (grid) {
-    grid
-      .querySelectorAll(".td-option-btn.selected")
-      .forEach((b) => b.classList.remove("selected"));
-  }
+  syncChartOptionField(key, ".td-custom-input");
 }
 
 function goToWizardStep(idx) {
@@ -1466,24 +1531,18 @@ function wizardPrev() {
 }
 
 function skipStep() {
-  const step = TENDENCIES_STEPS[tendenciesWizardStep];
-  step.fields.forEach((f) => {
-    if (tendenciesCurrentPlay) tendenciesCurrentPlay[f.key] = "";
-  });
-  if (tendenciesWizardStep < TENDENCIES_STEPS.length - 1) {
-    tendenciesWizardStep++;
-    renderWizard();
-  } else {
-    saveWizardPlay();
-  }
+  wizardNext();
 }
 
 function cancelWizard() {
+  const index = tendenciesEditIndex;
   _disableWizardKeys();
   tendenciesCurrentPlay = null;
   tendenciesEditIndex = -1;
+  tendenciesChartSource = null;
   clearTendenciesDraft();
   renderOpponentDetail();
+  focusChartingAction("editTendenciesPlay", index);
 }
 
 async function saveWizardPlay() {
@@ -1491,9 +1550,16 @@ async function saveWizardPlay() {
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
   if (!opp) return;
 
+  const source = tendenciesChartSource;
+  const index = source?.play ? opp.plays.indexOf(source.play) : tendenciesEditIndex;
+  if (source && (source.opponent !== opp ||
+    (source.play && (index < 0 || JSON.stringify(source.play) !== source.snapshot)))) {
+    showToast("The film log changed. Your chart is still open.", { type: "warning", persistent: true });
+    return false;
+  }
   const nextPlays = opp.plays.slice();
-  if (tendenciesEditIndex >= 0) {
-    nextPlays[tendenciesEditIndex] = { ...tendenciesCurrentPlay };
+  if (index >= 0) {
+    nextPlays[index] = { ...tendenciesCurrentPlay };
   } else {
     nextPlays.push({ ...tendenciesCurrentPlay });
   }
@@ -1501,6 +1567,7 @@ async function saveWizardPlay() {
   if (!_tdSaveOpponentPlays(opp, nextPlays, "The play could not be saved. Your chart is still open. Keep this tab open and try Save again.")) return false;
   tendenciesCurrentPlay = null;
   tendenciesEditIndex = -1;
+  tendenciesChartSource = null;
   _disableWizardKeys();
   try {
     clearTendenciesDraft();
@@ -1520,6 +1587,7 @@ async function saveWizardPlay() {
     startNewPlay();
   } else {
     renderOpponentDetail();
+    if (typeof focusChartingAction === "function") focusChartingAction("editTendenciesPlay", index);
   }
   return true;
 }
@@ -1545,15 +1613,20 @@ async function saveWizardPlay() {
 
 /** Clear the search text and re-render */
 function clearTdSearch() {
-  tdSearchText = "";
-  renderOpponentDetail();
+  const search = document.getElementById("tdSearchInput");
+  if (search) search.value = "";
+  setTdSearch("");
+  search?.focus({ preventScroll: true });
 }
 
-/** Select-all checkbox toggle (called with no args from data-onchange) */
-function tdSelectAllToggle() {
-  const cb = document.querySelector(".td-table thead input[type='checkbox']");
-  if (cb && cb.checked) selectAllVisible();
-  else deselectAllBulk();
+function tdSelectAllToggle(event) {
+  const checkbox = event.target;
+  checkbox.closest("table").querySelectorAll("tr[data-orig]").forEach((row) => {
+    const index = Number(row.dataset.orig);
+    if (checkbox.checked) tdSelectedPlays.add(index);
+    else tdSelectedPlays.delete(index);
+  });
+  syncTdBulkSelection();
 }
 
 // ============ Container-Scoped Delegation ============
@@ -1604,16 +1677,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // ── Keydown delegation for wizard inputs ──
   container.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter") return;
+    if (e.key !== "Enter" || e.isComposing) return;
     // Custom input → set the field value
     const customInput = e.target.closest(".td-custom-input");
     if (customInput && customInput.dataset.wizardKey) {
+      e.preventDefault();
       setWizardFieldFromInput(customInput.dataset.wizardKey);
       return;
     }
     // Text input → advance wizard
     const textInput = e.target.closest(".td-text-input");
-    if (textInput) {
+    if (textInput && !tendenciesRapidMode) {
+      e.preventDefault();
       wizardNext();
       return;
     }
@@ -1633,13 +1708,25 @@ function isActiveGameWeekOpponent(opponentIndex) {
  * Set the given opponent as the active game week opponent from within the tendencies tab
  */
 function setAsActiveOpponent(opponentIndex) {
-  if (typeof setGameWeek !== "function") return;
-  const opp = tendenciesOpponents[opponentIndex];
-  if (!opp) return;
-  const gw = typeof getGameWeek === "function" ? getGameWeek() : {};
-  setGameWeek(opponentIndex, gw.weekLabel || "");
-  showToast(`🏈 ${opp.name} set as active opponent`);
-  renderOpponentDetail(); // Re-render to update button state
+  const original = tendenciesOpponents[opponentIndex];
+  if (!original) return;
+  const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
+  const index = _tdFindOpponentIndex(opponents, original, opponentIndex);
+  if (index === -1) {
+    tendenciesCurrentOpponent = null;
+    _tdOpponentReportChanged(opponents, index);
+    return;
+  }
+  if (!_tdConfirmWrite(() => setGameWeek(index), "The active opponent could not be updated. Try again.")) return;
+  const fromMenu = document.activeElement?.dataset.action === "toggleParentOpen";
+  tendenciesOpponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, opponents);
+  tendenciesCurrentOpponent = index;
+  if (tdShowScoutOverview) renderScoutOverview();
+  else renderOpponentDetail();
+  _tdFocusControl(fromMenu
+    ? ".td-tablet-header-actions .td-tablet-more-trigger"
+    : '[data-action="setAsActiveOpponent"]');
+  showToast(`🏈 ${tendenciesOpponents[index].name} set as active opponent`);
 }
 
 // ── Moved from utils.js ──────────────────────────
@@ -1859,7 +1946,9 @@ function scorePlayForSituation(play, category, intel) {
 
 function toggleGroupByGame() {
   tdGroupByGame = !tdGroupByGame;
+  tdSelectedRow = -1;
   renderOpponentDetail();
+  document.querySelector('#tendenciesContent button[data-action="toggleGroupByGame"]')?.focus({ preventScroll: true });
 }
 
 // Returns a display label for a play's game source.
@@ -1891,20 +1980,30 @@ async function archiveTendenciesReport() {
     return;
   }
   const gw = getGameWeek();
-  const defaultLabel = gw.weekLabel || new Date().toLocaleDateString();
+  const defaultLabel = (gw.opponentName === opp.name && gw.weekLabel) || new Date().toLocaleDateString();
+  const playState = JSON.stringify(opp.plays);
   const label = await showPrompt(
     "Label for this scout report archive:",
     defaultLabel,
     { title: "Archive Scout Report", placeholder: "Week 8 vs Opponent" },
   );
   if (label === null) return;
+  if (!label.trim()) {
+    showToast("Enter a label for the archived report.", { type: "warning" });
+    return;
+  }
+  if (tendenciesOpponents[tendenciesCurrentOpponent] !== opp || JSON.stringify(opp.plays) !== playState) {
+    showToast("The film log changed. Review the current plays before archiving.", { type: "warning" });
+    return;
+  }
 
   const archives = storageManager.get(STORAGE_KEYS.TENDENCIES_REPORTS, []);
   archives.unshift({
+    opponentId: opp.id || null,
     opponentName: opp.name,
     label: label.trim(),
     archivedAt: new Date().toISOString(),
-    plays: JSON.parse(JSON.stringify(opp.plays)),
+    plays: JSON.parse(playState),
   });
   if (archives.length > 30) archives.splice(30);
   if (!_tdConfirmWrite(() => storageManager.set(STORAGE_KEYS.TENDENCIES_REPORTS, archives), "The scout report could not be archived. Its plays remain in Scouting.")) return false;
@@ -1919,20 +2018,22 @@ async function showTendenciesReportArchive() {
   const archives = storageManager.get(STORAGE_KEYS.TENDENCIES_REPORTS, []);
   if (tendenciesCurrentOpponent === null) return;
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
-  const oppArchives = opp
-    ? archives.filter((a) => a.opponentName === opp.name)
-    : archives;
+  if (!opp) return;
+  const oppArchives = archives.filter((archive) =>
+    archive.opponentId ? archive.opponentId === opp.id : archive.opponentName === opp.name,
+  );
+  const playState = JSON.stringify(opp.plays);
 
   if (oppArchives.length === 0) {
     await showModal("No archived reports for this opponent.", { title: "Scout Report Archives", icon: "📦" });
     return;
   }
 
-  const items = oppArchives.map((entry, i) => {
+  const items = oppArchives.map((entry) => {
     const date = entry.archivedAt ? new Date(entry.archivedAt).toLocaleDateString() : "";
     return {
       value: String(archives.indexOf(entry)),
-      label: `${escapeHtml(entry.label)} — ${entry.plays.length} plays${date ? " (" + date + ")" : ""}`,
+      label: `${entry.label} — ${entry.plays.length} plays${date ? " (" + date + ")" : ""}`,
     };
   });
 
@@ -1951,8 +2052,12 @@ async function showTendenciesReportArchive() {
   );
   if (!ok) return;
 
-  if (tendenciesOpponents[tendenciesCurrentOpponent] !== opp) {
-    showToast("The active scouting opponent changed. Select the report again.", { type: "warning" });
+  const storedOpponent = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []).find((row) =>
+    opp.id ? row.id === opp.id : row.name === opp.name,
+  );
+  if (tendenciesOpponents[tendenciesCurrentOpponent] !== opp ||
+      JSON.stringify(opp.plays) !== playState || JSON.stringify(storedOpponent?.plays) !== playState) {
+    showToast("The film log changed. Review the current plays before restoring.", { type: "warning" });
     return false;
   }
   if (!_tdSaveOpponentPlays(opp, safeDeepClone(entry.plays), "The scout report could not be restored. Your current plays are unchanged.")) return false;
@@ -1968,6 +2073,7 @@ async function showTendenciesReportArchive() {
 function toggleScoutPresentation() {
   let overlay = document.getElementById("scoutPresentOverlay");
   if (overlay) {
+    closeLayer(overlay);
     overlay.remove();
     return;
   }
@@ -1975,20 +2081,27 @@ function toggleScoutPresentation() {
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
   if (!opp) return;
 
-  const statsHtml = typeof renderStatsDashboard === "function"
-    ? renderStatsDashboard(opp)
-    : "<p>No stats available.</p>";
+  const statsHtml = renderStatsDashboard(opp);
 
   overlay = document.createElement("div");
   overlay.id = "scoutPresentOverlay";
   overlay.className = "scout-present-overlay";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "scoutPresentTitle");
   overlay.innerHTML = `
     <div class="scout-present-header">
-      <span class="scout-present-title">${escapeHtml(opp.name)} — Scout Overview</span>
-      <button class="btn btn-sm" data-action="toggleScoutPresentation">✕ Exit</button>
+      <h2 id="scoutPresentTitle" class="scout-present-title">${escapeHtml(opp.name)} — Scout Overview</h2>
+      <button type="button" class="btn btn-sm" data-action="toggleScoutPresentation">✕ Exit</button>
     </div>
     <div class="scout-present-body">${statsHtml}</div>`;
   document.body.appendChild(overlay);
+  openLayer(overlay, {
+    id: overlay.id,
+    initialFocus: overlay.querySelector("button"),
+    scrollElement: overlay.querySelector(".scout-present-body"),
+    onEscape: toggleScoutPresentation,
+  });
 }
 
 // NOTE: sendScoutRecsToGamePlan() lives in tendencies-render.js (the modern
@@ -2014,9 +2127,20 @@ const BUILTIN_CHARTING_TEMPLATES = [
  */
 function renderChartingTemplateBar() {
   const btns = BUILTIN_CHARTING_TEMPLATES.map((tpl) =>
-    `<button class="btn btn-sm td-chart-tpl-btn" data-action="applyChartingTemplate" data-arg="${escapeHtml(tpl.id)}" title="${escapeHtml(tpl.front)} / ${escapeHtml(tpl.coverage)}">${escapeHtml(tpl.label)}</button>`,
+    `<button type="button" class="btn btn-sm td-chart-tpl-btn" data-action="applyChartingTemplate" data-arg="${escapeAttr(tpl.id)}" aria-pressed="${_chartingTemplateMatches(tpl)}">${escapeHtml(tpl.label)}</button>`,
   ).join("");
-  return `<div class="td-chart-tpl-bar"><span class="td-chart-tpl-label">Quick:</span>${btns}</div>`;
+  return `<div class="td-chart-tpl-bar" role="group" aria-label="Charting templates"><span class="td-chart-tpl-label">Templates</span>${btns}</div>`;
+}
+
+function _chartingTemplateMatches(template) {
+  return tendenciesCurrentPlay?.defFront === template.front && tendenciesCurrentPlay?.defCoverage === template.coverage;
+}
+
+function syncChartingTemplates() {
+  for (const button of document.querySelectorAll("#tendenciesContent .td-chart-tpl-btn")) {
+    const template = BUILTIN_CHARTING_TEMPLATES.find(({ id }) => id === button.dataset.arg);
+    button.setAttribute("aria-pressed", String(template && _chartingTemplateMatches(template)));
+  }
 }
 
 /**
@@ -2027,18 +2151,8 @@ function applyChartingTemplate(id) {
   const tpl = BUILTIN_CHARTING_TEMPLATES.find((t) => t.id === id);
   if (!tpl || !tendenciesCurrentPlay) return;
 
-  const frontEl = document.querySelector(`[data-td-field="defFront"]`);
-  const covEl = document.querySelector(`[data-td-field="defCoverage"]`);
-
-  if (frontEl) {
-    frontEl.value = tpl.front;
-    frontEl.dispatchEvent(new Event("change"));
-  }
-  if (covEl) {
-    covEl.value = tpl.coverage;
-    covEl.dispatchEvent(new Event("change"));
-  }
-
   tendenciesCurrentPlay.defFront = tpl.front;
   tendenciesCurrentPlay.defCoverage = tpl.coverage;
+  syncChartOptionField("defFront");
+  syncChartOptionField("defCoverage");
 }

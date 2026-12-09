@@ -117,10 +117,10 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 
 ## 68–73 · Opponent Scout and Utilities
 
-- [ ] **68. Scout opponents.** Create, rename, activate, and remove. Navigate Overview, Film Log, and Stats with empty and populated data.
-- [ ] **69. Film charting.** Complete wizard and rapid entry. Test Back, Next, Skip, edit, duplicate, delete, Undo, Redo, and templates.
-- [ ] **70. Film Log.** Combine search and filters, change columns, sort, group by game, select visible, and bulk edit. Verify known rows and totals.
-- [ ] **71. Scout reports and handoffs.** Check recommendations sent to Game Plan, Script, Call Sheet, and Playbook. Verify archive, presentation, print, and CSV/JSON round trips.
+- [x] **68. Scout opponents.** Create, rename, activate, and remove. Navigate Overview, Film Log, and Stats with empty and populated data.
+- [x] **69. Film charting.** Complete wizard and rapid entry. Test Back, Next, Skip, edit, duplicate, delete, Undo, Redo, and templates.
+- [x] **70. Film Log.** Combine search and filters, change columns, sort, group by game, select visible, and bulk edit. Verify known rows and totals.
+- [x] **71. Scout reports and handoffs.** Check recommendations sent to Game Plan, Script, Call Sheet, and Playbook. Verify archive, presentation, print, and CSV/JSON round trips.
 - [ ] **72. Installation and Identity.** Exercise search, categories, installed state, bulk install, reorder, readiness, templates, Identity cards, Vision, and print.
 - [ ] **73. Offense Builder.** Search plays, concepts, and formations. Check type and Rated Only filters, detail, ratings, recommendations, reload, and CSV.
 
@@ -226,6 +226,11 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2134` | 66 · Dashboard and schedule sign-off | Chromium and desktop WebKit at 1440×900 verified search and empty results, opponent selection and clearing, the Stay option and opponent reordering, and consistent week labels and notes through reload. Add and Remove offered Cancel, and activation kept focus and matched the opponent and week despite differences in capitalization. The date and location followed the active row. A pending removal preserved a replacement schedule. See the [Dashboard spec](tests/specs/64-desktop-dashboard-schedule.spec.js) and `.gate-artifacts/desktop-audit/batch-twelve-dashboard/`. |
 | `v2134` | 67 · Game Week tasks partial | Chromium and desktop WebKit at 1440×900 verified Start New Week, Resume, Duplicate, Archive, Restore, cancel paths, and stable opponent selection after the Scout list reordered. The context bar and notes survived reload. Game Plan and Scouting opened the intended opponent’s work. The Script, Wristband, and Call Sheet links opened their current shared drafts. See the [Game Week spec](tests/specs/63-desktop-gameweek-tasks.spec.js) and `.gate-artifacts/desktop-audit/batch-twelve-gameweek-tasks/`. |
 | `v2134` | 06, 100 · Twelfth fix batch retest | Quick smoke, globals, and contracts passed. All 14 focused desktop cases passed in Chromium and desktop WebKit. The active opponent badge was inspected in light and dark themes. The landscape iPad Dashboard check covered the current snapshot buttons at 1024px and 1366px, and the desktop Scout check verified that the Active badge follows Dashboard selection. See `.gate-artifacts/desktop-audit/batch-twelve-chromium/`, `batch-twelve-webkit/`, and `batch-twelve-ipad-final/`. |
+| `v2135` | 68 · Scout opponents sign-off | Chromium and desktop WebKit at 1440×900 verified create, rename, activation, removal, cancellation, and navigation between empty and populated Overview, Film Log, and Stats. Report counts matched the fixture. Renaming after an opponent reorder retained the active opponent through reload, a failed Game Week write rolled back the rename, and a stale removal preserved newer charting. Card menus retained keyboard focus and closed on Escape, outside click, or when the anchor scrolled away. See the [opponents spec](tests/specs/65-desktop-scout-opponents.spec.js) and `.gate-artifacts/desktop-audit/batch-thirteen-scout-opponents/`. |
+| `v2135` | 69 · Film charting sign-off | Chromium and desktop WebKit at 1440×900 verified wizard Back, Next, Skip, direct steps and keyboard field selection, rapid entry with templates, editing, duplicating, deleting, Undo, Redo, and reload. A delayed deletion preserved newer chart rows. The iPad retest in both orientations verified that Save stays visible, opens the confirmation, and persists the chart. See the [charting spec](tests/specs/66-desktop-scout-charting.spec.js) and `.gate-artifacts/desktop-audit/batch-thirteen-scout-charting/`. |
+| `v2135` | 70 · Film Log sign-off | Chromium and desktop WebKit at 1440×900 verified padded search on legacy numeric data, combined filters and counts, empty reset, keyboard disclosures, column alignment and reload, and numeric sort in both directions. Group selection and Select Visible chose the expected calls. Bulk edit covered cancel, predefined and custom values, and a stale delete followed by retry. See the [film log spec](tests/specs/67-desktop-scout-film-log.spec.js) and `.gate-artifacts/desktop-audit/batch-thirteen-scout-film-log/`. |
+| `v2135` | 71 · Scout reports and handoffs sign-off | Chromium and desktop WebKit at 1440×900 verified CSV and JSON downloads and imports with punctuation and multiline notes, archive restore and stale confirmation, Present keyboard focus, and the full and summary print documents. Chromium PDFs used Letter landscape and portrait respectively. Playbook opened the exact recommended calls. Game Plan accepted single, selected-box, and auto-routed sends and rejected a changed board. Script retained the entered period and minutes, and the Call Sheet link opened the page with the appended scout note. See the [reports spec](tests/specs/68-desktop-scout-reports.spec.js) and `.gate-artifacts/desktop-audit/batch-thirteen-scout-reports/`. |
+| `v2135` | 06, 100 · Thirteenth fix batch retest | Quick smoke, globals, and contracts passed. All 20 focused cases passed in each desktop engine. Existing desktop Playbook and Game Plan print checks passed, and Scout charting passed in both iPad orientations and WebKit iPhone. See `.gate-artifacts/desktop-audit/batch-thirteen-chromium-final/`, `batch-thirteen-webkit-final/`, and `batch-thirteen-shared-print/`. |
 
 ### First fix batch
 
@@ -338,11 +343,19 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 66 | Search keeps the active opponent visible in the selector. The week label and notes stay in sync with the header and summary. Schedule actions name the game, keep keyboard focus, and reject stale removals. The active badge uses the theme’s readable success colors. |
 | 67 | Resume remembers the last work tab for each opponent. Scouting opens the selected report. Start, Duplicate, and Restore resolve the selected opponent after a reorder. |
 
+### Thirteenth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 68 | Keep the active report and focus when activating, renaming, or returning to Scout home. Opponent removals check the current report. Scout cards keep their action menus available through WebKit layout changes. |
+| 69 | Enter activates the focused wizard control. Step buttons and field choices keep keyboard focus. Rapid Chart templates update the visible choices, Save stays reachable while scrolling, and a delayed delete rejects a changed film log. |
+| 70 | Search keeps a stable width so Filters stays under the pointer. The filter and column controls update immediately. Sortable headings announce direction, and grouped selection and bulk actions follow the visible calls. |
+| 71 | CSV preserves quoted opponent names and multiline notes. Report archives follow opponent identity, and Present supports Escape and focus return. Print isolates the report and wraps notes. Recommended calls open accurately in Playbook and transfer to the reviewed Game Plan. Cancelling a practice period keeps Script intact, and Scout notes open on their Call Sheet page. |
+
 ### Open desktop findings
 
 | Point | Severity | Reproduction and evidence |
 | --- | --- | --- |
 | 67 | Archived week work | Archive a week, change the open Script, Wristband, or Call Sheet, then restore the week. The archive restores its context and notes. Those module links open the shared current drafts, so the archived week’s versions remain unavailable through Dashboard. |
-| 69 | iPad rapid chart check | In the supplemental WebKit iPad run, Quick Chart opened in both orientations. Clicking Save Play left the chart open and the test timed out waiting for Play Saved. The desktop Film Charting audit remains open. See `.gate-artifacts/desktop-audit/batch-twelve-ipad-scout-retake/`. |
 | 97 | Native paper defaults | Selecting Legal landscape in Game Plan opens Safari’s native dialog at Letter portrait on this Mac. Selecting Legal landscape in the native dialog produces the requested PDF. Chromium uses the app’s chosen dimensions directly. |
 | 97 | Native Cancel and duplex | Native print cancellation and physical 4×6 duplex feed alignment still need verification. The exported front and back faces already share stock and artwork dimensions. |

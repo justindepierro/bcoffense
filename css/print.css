@@ -1431,26 +1431,7 @@
 }
 
 @media print {
-  /* Tendencies print mode */
-  body[data-print-mode="tendencies"] > * {
-    visibility: hidden;
-  }
-  body[data-print-mode="tendencies"] .tendencies-print {
-    display: block !important;
-    visibility: visible !important;
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    z-index: var(--z-modal-top);
-    background: var(--color-white);
-  }
-  body[data-print-mode="tendencies"] .tendencies-print,
-  body[data-print-mode="tendencies"] .tendencies-print * {
-    visibility: visible !important;
-  }
   .tendencies-print {
-    padding: 0.3in;
     font-family: var(--font-sans, -apple-system, sans-serif);
     font-size: 11px;
     color: #000;
@@ -1485,6 +1466,7 @@
   }
   .td-print-table th {
     background: var(--color-bg-light, #f5f5f5);
+    color: var(--color-text);
     padding: 4px 6px;
     text-align: left;
     font-size: 9px;
@@ -1503,11 +1485,10 @@
     print-color-adjust: exact !important;
   }
   .td-print-notes {
-    max-width: 120px;
+    width: 28%;
     font-size: 9px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   /* Always hide print preview overlay during actual print */

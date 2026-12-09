@@ -107,6 +107,8 @@
 .td-opponent-card {
   display: flex;
   align-items: stretch;
+  /* Keep menu triggers measurable when WebKit revisits the opponent list. */
+  content-visibility: visible;
   background: var(--color-bg-light);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-lg);
@@ -176,8 +178,8 @@
   line-height: 1.6;
 }
 .td-opp-badge--active {
-  background: var(--color-success-light, #d1fae5);
-  color: var(--color-success);
+  background: var(--color-status-ok-bg);
+  color: var(--color-status-ok-text);
 }
 .td-opp-meta {
   display: flex;
@@ -205,6 +207,7 @@
   overflow: hidden;
 }
 .td-opp-completeness-fill {
+  display: block;
   height: 100%;
   border-radius: var(--radius-pill);
   transition: width 0.3s ease;
@@ -536,10 +539,6 @@
   display: none;
 }
 
-.td-column-panel {
-  display: none;
-}
-
 .td-meta-inline {
   color: var(--color-text-muted);
   font-size: var(--font-size-2xs);
@@ -632,9 +631,8 @@
   color: var(--color-text-placeholder);
   font-size: var(--font-size-xs);
 }
-.td-play-actions {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(32px, max-content));
+.td-play-action-group {
+  display: flex;
   gap: 2px;
   justify-content: end;
   min-width: 0;
@@ -650,9 +648,6 @@
   gap: var(--space-xs);
   justify-content: end;
   min-width: 0;
-}
-.td-filter-close {
-  display: none;
 }
 .td-filter-backdrop {
   display: none;
@@ -716,6 +711,9 @@
   align-items: center;
   padding: 6px 10px;
   cursor: pointer;
+  background: transparent;
+  color: var(--color-text);
+  border: 0;
   border-radius: var(--radius-md);
   transition:
     opacity var(--transition-fast),
@@ -992,14 +990,11 @@
   border-radius: var(--radius-md);
   font-size: var(--font-size-sm);
   width: 200px;
-  transition:
-    border-color var(--transition-fast),
-    width 0.2s;
+  transition: border-color var(--transition-fast);
 }
 .td-search-input:focus {
   outline: none;
   border-color: var(--color-primary);
-  width: 260px;
 }
 
 /* Filter badge */
@@ -1113,6 +1108,19 @@
   user-select: none;
   transition: background 0.12s;
 }
+.td-sort-button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
 @media (hover: hover) {
   .td-sortable-th:hover {
     background: var(--color-bg-lighter);
@@ -1170,6 +1178,7 @@
 .td-bulk-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   background: var(--color-warning-light);
   border: 1px solid var(--color-warning);
@@ -1255,13 +1264,12 @@
   margin-bottom: 5px;
 }
 .td-dist-label {
-  width: 80px;
+  width: clamp(64px, 29%, 128px);
+  min-width: 0;
   font-size: var(--font-size-sm);
   font-weight: 500;
   text-align: right;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .td-dist-bar-bg {
   flex: 1;
@@ -1399,6 +1407,30 @@
   flex: 1;
   overflow-y: auto;
   padding-bottom: 20px;
+}
+.td-rapid-nav {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-panel-sticky);
+  justify-content: flex-end;
+  background: var(--color-surface);
+  padding: var(--space-sm) 0;
+}
+body[data-scroll-owner="document"] .td-rapid {
+  padding-bottom: calc(var(--tap-min) + 2 * var(--space-sm));
+}
+body[data-scroll-owner="document"] .td-rapid-nav {
+  position: fixed;
+  inset-inline: 0;
+  bottom: var(--safe-area-bottom);
+  justify-content: center;
+  margin: 0;
+}
+@media (max-width: 560px) {
+  body[data-scroll-owner="document"] .td-rapid-nav {
+    bottom: calc(var(--phone-primary-nav-height) + var(--safe-area-bottom));
+    padding-inline: var(--space-lg);
+  }
 }
 .td-rapid-section {
   margin-bottom: 24px;
@@ -1667,8 +1699,10 @@
   flex-shrink: 0;
 }
 .scout-present-title {
+  margin: 0;
   font-size: var(--font-size-lg);
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 .scout-present-body {
   flex: 1;
@@ -1701,6 +1735,10 @@
 }
 .td-chart-tpl-btn:hover {
   background: var(--color-bg-hover-row);
+}
+.td-chart-tpl-btn[aria-pressed="true"] {
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
 }
 
 /* ── #91 Phone-native charting ───────────────────────────────── */
@@ -1907,9 +1945,15 @@
     overflow: visible;
   }
 
-  body:not(.is-mobile-screen):not([data-auth-role="player"]) .coach-grid-tendencies-workspace .td-toolbar-left,
-  body:not(.is-mobile-screen):not([data-auth-role="player"]) .coach-grid-tendencies-workspace .td-toolbar-right {
+  body:not(.is-mobile-screen):not([data-auth-role="player"]) .coach-grid-tendencies-workspace .td-toolbar-left {
     grid-template-columns: repeat(auto-fit, minmax(70px, max-content));
+    gap: var(--coach-grid-gap);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"]) .coach-grid-tendencies-workspace .td-toolbar-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: var(--coach-grid-gap);
   }
 
@@ -1918,10 +1962,6 @@
     min-height: var(--coach-grid-compact-control-height);
     padding: 3px 26px 3px 8px;
     border-radius: var(--coach-grid-radius);
-  }
-
-  body:not(.is-mobile-screen):not([data-auth-role="player"]) .coach-grid-tendencies-workspace .td-search-input:focus {
-    width: 220px;
   }
 
   body:not(.is-mobile-screen):not([data-auth-role="player"]) .coach-grid-tendencies-workspace .td-play-count {
@@ -1943,8 +1983,20 @@
   }
 
   body:not(.is-mobile-screen):not([data-auth-role="player"]) .coach-grid-tendencies-workspace .td-filter-panel {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--coach-grid-gap);
     margin-bottom: var(--coach-grid-gap);
     padding: 8px 10px;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"]) .coach-grid-tendencies-workspace .td-filter-panel-header {
+    grid-column: 1 / -1;
+    margin-bottom: 0;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"]) .coach-grid-tendencies-workspace .td-filter-panel-header-actions {
+    display: flex;
   }
 
   body:not(.is-mobile-screen):not([data-auth-role="player"]) .coach-grid-tendencies-workspace .td-filter-chip {

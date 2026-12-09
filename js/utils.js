@@ -255,10 +255,10 @@ function printIsolatedArtifact(contentEl, options = {}) {
         return;
       }
 
-      // Let linked app styles settle before opening the native dialog. Two
-      // frames are enough to apply print CSS without a visible wait for coaches.
-      frameWindow.requestAnimationFrame(() => {
-        frameWindow.requestAnimationFrame(() => {
+      // Use the visible app's frames because WebKit can suspend animation
+      // frames inside the offscreen print document.
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
           frameWindow.addEventListener("afterprint", finish, { once: true });
           try {
             frameWindow.focus();

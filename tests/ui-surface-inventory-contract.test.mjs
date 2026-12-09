@@ -134,6 +134,7 @@ const UI_SURFACES = Object.freeze({
   smartScriptModal: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
   stagedRestoreOverlay: { owner: "js/staged-restore.js", pattern: "blocking-layer", scrollOwner: "layer" },
   tdColumnPanel: { owner: "js/tendencies-render.js", pattern: "nonblocking-drawer", scrollOwner: "panel" },
+  tdFilterPanel: { owner: "js/tendencies-render.js", pattern: "nonblocking-drawer", scrollOwner: "panel" },
   teamAnnouncementOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
   teamCalendarSubscriptionOverlay: { owner: "js/team-calendar.js", pattern: "blocking-layer", scrollOwner: "layer" },
   teamStreamComposerOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },

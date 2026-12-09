@@ -110,22 +110,31 @@ test.describe("Opponent Scout (#11 #12 #13 #100)", () => {
     if (await closeBtn.count() > 0) await closeBtn.click();
   });
 
-  test("#100 Handoff: chart a play and verify it appears in film log", async ({ page }) => {
+  test("#100 Handoff: chart a play and verify it appears in film log", async ({ page }, testInfo) => {
     await addOpponent(page, TEST_OPP);
     await page.locator(".td-opponent-card", { hasText: TEST_OPP })
       .locator("[data-action='selectTendenciesOpponent']").click();
     await expect(page.locator("#tendenciesContent")).toContainText(`${TEST_OPP} — Film Log`);
 
     // Switch to all-fields rapid entry, then start charting
-    await page.locator("#tendenciesContent [data-action='toggleRapidMode']:visible").first().click();
+    const more = page.getByRole("button", { name: "More film log tools", exact: true });
+    if (await more.isVisible()) {
+      await more.click();
+      await page.getByRole("menu", { name: "More film log tools" }).getByRole("menuitem", { name: /Quick chart/ }).click();
+    } else {
+      await page.locator("#tendenciesContent [data-action='toggleRapidMode']:visible").first().click();
+    }
     await page.locator("#tendenciesContent [data-action='startNewPlay']:visible").first().click();
 
     // The rapid chart form should appear
     await expect(page.locator(".td-rapid")).toBeVisible();
 
     // Save the play, then decline to chart another
-    await page.locator("[data-action='saveWizardPlay']:visible").first().click();
-    await page.locator(".custom-modal-overlay.visible .custom-modal-cancel").click();
+    const save = page.getByRole("button", { name: /Save Play/ });
+    await expect(save).toBeInViewport();
+    if (testInfo.project.use.hasTouch) await save.tap();
+    else await save.click();
+    await page.getByRole("dialog", { name: /Play Saved/ }).getByRole("button", { name: "Done", exact: true }).click();
 
     // Film log should now contain at least one row
     await expect(page.locator("#tendenciesContent .td-table tbody tr").first()).toBeVisible();

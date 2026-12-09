@@ -119,11 +119,11 @@ function renderTendenciesHome() {
         </span>
         <span class="td-opponent-card-chevron" aria-hidden="true">›</span>
       </button>
-      <div class="td-opponent-card-menu tool-menu-wrap" data-anchored>
-        <button type="button" class="td-opponent-menu-btn" data-action="toggleParentOpen" aria-haspopup="true" aria-expanded="false" aria-label="More actions for ${safeName}">
+      <div class="td-opponent-card-menu tool-menu-wrap" data-anchored data-menu-initial-focus>
+        <button type="button" class="td-opponent-menu-btn" data-action="toggleParentOpen" aria-haspopup="menu" aria-expanded="false" aria-label="More actions for ${safeName}">
           <span aria-hidden="true">⋯</span>
         </button>
-        <div class="tool-menu" data-action="removeParentOpen">
+        <div class="tool-menu" data-action="removeParentOpen" aria-label="Actions for ${safeName}">
           <button type="button" data-action="renameTendenciesOpponent" data-idx="${i}">✏️ Rename</button>
           <button type="button" data-action="exportSingleOpponentCSV" data-idx="${i}">📄 Export CSV</button>
           <button type="button" class="tool-menu-danger" data-action="deleteTendenciesOpponent" data-idx="${i}">🗑️ Delete</button>
@@ -233,6 +233,7 @@ function renderScoutOverview() {
   if (!container || tendenciesCurrentOpponent === null) return;
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
   if (!opp) return;
+  tdShowScoutOverview = true;
 
   const totalPlays = opp.plays.length;
   const isActive = isActiveGameWeekOpponent(tendenciesCurrentOpponent);
@@ -386,13 +387,13 @@ function renderScoutOverview() {
           <button class="btn btn-secondary" data-action="tendenciesGoHome">← Back</button>
           <button class="btn btn-secondary td-tablet-landscape-only" data-action="showTdFilmLog">📋 Film Log</button>
         </div>
-        <h2>${escapeHtml(opp.name)}</h2>
+        <h2 tabindex="-1">${escapeHtml(opp.name)}</h2>
         <div class="td-detail-actions td-detail-actions--desktop action-grid">
           <button class="btn btn-primary" data-action="startNewPlay">＋ Chart Play</button>
           <button class="btn btn-secondary" data-action="showTdFilmLog">📋 Film Log</button>
           <button class="btn btn-secondary" data-action="exportSingleOpponentCSV" data-idx="${tendenciesCurrentOpponent}">📄 CSV</button>
           <button class="btn btn-secondary" data-action="printTendencies">🖨️ Print</button>
-          <button class="btn ${isActive ? "btn-success" : "btn-secondary"}" data-action="setAsActiveOpponent" data-idx="${tendenciesCurrentOpponent}"
+          <button class="btn ${isActive ? "btn-success" : "btn-secondary"}" data-action="setAsActiveOpponent" data-idx="${tendenciesCurrentOpponent}" aria-pressed="${isActive}"
             title="${isActive ? "Active opponent for this week" : "Set as this week's opponent"}">
             ${isActive ? "✅ Active" : "🏈 Set Active"}
           </button>
@@ -518,6 +519,7 @@ function renderScoutOverview() {
 function showTdFilmLog() {
   tdShowScoutOverview = false;
   renderOpponentDetail();
+  _tdFocusControl(".td-detail-header h2");
 }
 
 // The desktop Undo/Redo buttons keep their established ids for the shared
@@ -548,6 +550,7 @@ function syncTendenciesHistoryControls() {
 function showTdOverview() {
   tdShowScoutOverview = true;
   renderScoutOverview();
+  _tdFocusControl(".td-detail-header h2");
 }
 
 function openGamePlanFromScout() {
@@ -578,8 +581,10 @@ function renderOpponentDetail() {
   if (!container || tendenciesCurrentOpponent === null) return;
   const opp = tendenciesOpponents[tendenciesCurrentOpponent];
   if (!opp) return;
+  tdShowScoutOverview = false;
 
   const totalPlays = opp.plays.length;
+  const isActive = isActiveGameWeekOpponent(tendenciesCurrentOpponent);
   const filtered = getFilteredPlays();
   const activeFilters = activeFilterCount();
   const runPlays = opp.plays.filter(
@@ -602,12 +607,12 @@ function renderOpponentDetail() {
       <div class="td-detail-header app-command-toolbar coach-grid-command-strip">
         <div class="td-detail-nav">
           <button class="btn btn-secondary" data-action="tendenciesGoHome">← Back</button>
-          ${totalPlays > 0 ? `<button class="btn btn-secondary" data-action="showTdOverview">⬅ Overview</button>` : ""}
+          <button class="btn btn-secondary" data-action="showTdOverview">⬅ Overview</button>
         </div>
-        <h2>📋 ${escapeHtml(opp.name)} — Film Log</h2>
+        <h2 tabindex="-1">📋 ${escapeHtml(opp.name)} — Film Log</h2>
         <div class="td-detail-actions td-detail-actions--desktop">
-          <button class="btn" id="tendenciesUndoBtn" data-action="undoTendencies" disabled title="Nothing to undo">↩️</button>
-          <button class="btn" id="tendenciesRedoBtn" data-action="redoTendencies" disabled title="Nothing to redo">↪️</button>
+          <button class="btn" id="tendenciesUndoBtn" data-action="undoTendencies" disabled aria-label="Undo" title="Nothing to undo">↩️</button>
+          <button class="btn" id="tendenciesRedoBtn" data-action="redoTendencies" disabled aria-label="Redo" title="Nothing to redo">↪️</button>
           <button class="btn btn-primary td-new-play-btn" data-action="startNewPlay">＋ New Play</button>
           <button class="btn btn-secondary" data-action="exportSingleOpponentCSV" data-idx="${tendenciesCurrentOpponent}">📄 CSV</button>
           <button class="btn btn-secondary" data-action="printTendencies">🖨️ Print</button>
@@ -616,7 +621,7 @@ function renderOpponentDetail() {
           <button class="btn btn-secondary" data-action="showTendenciesReportArchive" title="View and restore archived scout reports">📂 Reports</button>
           <button class="btn btn-secondary" data-action="toggleScoutPresentation" title="Present stats dashboard fullscreen">📊 Present</button>
           <button class="btn btn-secondary" data-action="sendScoutRecsToGamePlan" title="Send scout recommendations to Game Plan boxes">🏈 → GP</button>
-          <button class="btn ${isActiveGameWeekOpponent(tendenciesCurrentOpponent) ? "btn-success" : "btn-danger"}" data-action="setAsActiveOpponent" data-idx="${tendenciesCurrentOpponent}" title="Set this team as this week's opponent for scouting integration">${isActiveGameWeekOpponent(tendenciesCurrentOpponent) ? "✅ Active Opponent" : "🏈 Set Active"}</button>
+          <button class="btn ${isActive ? "btn-success" : "btn-secondary"}" data-action="setAsActiveOpponent" data-idx="${tendenciesCurrentOpponent}" aria-pressed="${isActive}" title="${isActive ? "Active opponent for this week" : "Set as this week's opponent"}">${isActive ? "✅ Active Opponent" : "🏈 Set Active"}</button>
         </div>
         <div class="td-tablet-landscape-only td-tablet-header-actions">
           <button class="btn btn-primary td-new-play-btn" data-action="startNewPlay">＋ New Play</button>
@@ -635,7 +640,7 @@ function renderOpponentDetail() {
               <button type="button" data-action="toggleScoutPresentation">📊 Present</button>
               <button type="button" data-action="sendScoutRecsToGamePlan">🏈 Send to Game Plan</button>
               <button type="button" data-action="setAsActiveOpponent" data-idx="${tendenciesCurrentOpponent}">
-                ${isActiveGameWeekOpponent(tendenciesCurrentOpponent) ? "✅ Active opponent" : "🏈 Set active opponent"}
+                ${isActive ? "✅ Active opponent" : "🏈 Set active opponent"}
               </button>
             </div>
           </div>
@@ -668,15 +673,16 @@ function renderOpponentDetail() {
         <div class="td-toolbar-left toolbar-primary">
           <div class="td-search-box">
             <input type="text" class="td-search-input" id="tdSearchInput" placeholder="🔍 Search plays…"
-                   value="${escapeHtml(tdSearchText)}" data-oninput="setTdSearch" data-pass="value">
-            <button class="search-clear-btn${tdSearchText ? "" : " hidden"}" data-action="clearTdSearch">✕</button>
+                   aria-label="Search plays" value="${escapeAttr(tdSearchText)}" data-oninput="setTdSearch" data-pass="value">
+            <button class="search-clear-btn${tdSearchText ? "" : " hidden"}" data-action="clearTdSearch" aria-label="Clear play search">✕</button>
           </div>
-          <button class="btn btn-sm ${tdShowFilters ? "btn-primary" : ""}" data-action="toggleTdFilters">
-            🔽 Filters${activeFilters > 0 ? ` <span class="td-filter-badge">${activeFilters}</span>` : ""}
+          <button class="btn btn-sm ${tdShowFilters ? "btn-primary" : ""}" id="tdFiltersButton"
+                  data-action="toggleTdFilters" aria-expanded="${tdShowFilters}" aria-controls="tdFilterPanel">
+            🔽 Filters <span class="td-filter-badge" ${activeFilters ? "" : "hidden"}>${activeFilters}</span>
           </button>
           <div class="td-toolbar-desktop-utilities">
-            <button class="btn btn-sm ${tdShowStats ? "btn-primary" : ""}" data-action="toggleTdStats">📊 Stats</button>
-            <button class="btn btn-sm ${tdGroupByGame ? "btn-primary" : ""}" data-action="toggleGroupByGame" title="Group plays by game">📅 By Game</button>
+            <button class="btn btn-sm ${tdShowStats ? "btn-primary" : ""}" data-action="toggleTdStats" aria-pressed="${tdShowStats}">📊 Stats</button>
+            <button class="btn btn-sm ${tdGroupByGame ? "btn-primary" : ""}" data-action="toggleGroupByGame" aria-pressed="${tdGroupByGame}" title="Group plays by game">📅 By Game</button>
             ${!tdBulkMode
         ? '<button class="btn btn-sm" data-action="enterBulkMode">☑️ Select</button>'
         : '<button class="btn btn-sm btn-primary" data-action="exitBulkMode">✕ Exit Select</button>'
@@ -686,24 +692,24 @@ function renderOpponentDetail() {
             <button type="button" class="btn btn-sm btn-secondary td-tablet-more-trigger" data-action="toggleParentOpen"
               aria-haspopup="true" aria-expanded="false" aria-label="More film log tools">⋯ More</button>
             <div class="tool-menu td-tablet-landscape-menu" data-action="removeParentOpen" aria-label="More film log tools">
-              <button type="button" class="${tdShowStats ? "td-menu-active" : ""}" data-action="toggleTdStats">📊 Stats</button>
-              <button type="button" class="${tdGroupByGame ? "td-menu-active" : ""}" data-action="toggleGroupByGame">📅 Group by game</button>
+              <button type="button" class="${tdShowStats ? "td-menu-active" : ""}" data-action="toggleTdStats" aria-pressed="${tdShowStats}">📊 Stats</button>
+              <button type="button" class="${tdGroupByGame ? "td-menu-active" : ""}" data-action="toggleGroupByGame" aria-pressed="${tdGroupByGame}">📅 Group by game</button>
               ${!tdBulkMode
         ? '<button type="button" data-action="enterBulkMode">☑️ Select plays</button>'
         : '<button type="button" class="td-menu-active" data-action="exitBulkMode">✕ Exit select mode</button>'
       }
               <span class="tool-divider" aria-hidden="true"></span>
-              <button type="button" data-action="toggleColumnPanel">👁️ Columns</button>
+              <button type="button" data-action="toggleColumnPanel" aria-expanded="${tdShowColumns}" aria-controls="tdColumnPanel">👁️ Columns</button>
               <button type="button" class="${tendenciesRapidMode ? "td-menu-active" : ""}" data-action="toggleRapidMode">⚡ ${tendenciesRapidMode ? "Exit quick chart" : "Quick chart"}</button>
             </div>
           </div>
         </div>
         <div class="td-toolbar-right toolbar-overflow">
           <div class="td-toolbar-desktop-utilities">
-            <button class="btn btn-sm" data-action="toggleColumnPanel" title="Column visibility">👁️ Columns</button>
+            <button class="btn btn-sm" data-action="toggleColumnPanel" title="Column visibility" aria-expanded="${tdShowColumns}" aria-controls="tdColumnPanel">👁️ Columns</button>
             <button class="btn btn-sm ${tendenciesRapidMode ? "btn-primary" : ""}" data-action="toggleRapidMode" title="${tendenciesRapidMode ? 'Return to standard film log view' : 'Switch to all-fields rapid entry'}">⚡ ${tendenciesRapidMode ? "Exit Quick" : "Quick Chart"}</button>
           </div>
-          <span class="td-play-count">${filtered.length === totalPlays ? `${totalPlays} plays` : `${filtered.length} of ${totalPlays}`}</span>
+          <span class="td-play-count" role="status">${filtered.length === totalPlays ? `${totalPlays} plays` : `${filtered.length} of ${totalPlays}`}</span>
         </div>
       </div>
 
@@ -711,16 +717,16 @@ function renderOpponentDetail() {
       ${tdShowFilters ? renderFilterPanel(opp) : ""}
 
       <!-- Column visibility -->
-      <div id="tdColumnPanel" class="td-column-panel">${renderColumnToggle()}</div>
+      <div id="tdColumnPanel" class="td-column-panel" role="group" aria-label="Film Log columns" ${tdShowColumns ? "" : "hidden"}>${renderColumnToggle()}</div>
 
       <!-- Stats dashboard -->
       ${tdShowStats ? renderStatsDashboard(opp) : ""}
 
       <!-- Bulk action bar -->
-      ${tdBulkMode && tdSelectedPlays.size > 0
+      ${tdBulkMode
       ? `
         <div class="td-bulk-bar">
-          <span class="td-bulk-count">${tdSelectedPlays.size} selected</span>
+          <span class="td-bulk-count" role="status"></span>
           <button class="btn btn-sm" data-action="selectAllVisible">Select All Visible</button>
           <button class="btn btn-sm" data-action="deselectAllBulk">Deselect All</button>
           <button class="btn btn-sm" data-action="bulkEditField">✏️ Bulk Edit Field</button>
@@ -737,14 +743,23 @@ function renderOpponentDetail() {
     </div>
   `;
 
+  syncTdBulkSelection();
   syncTendenciesHistoryControls();
 }
 
 function renderPlayLog() {
   const el = document.getElementById("tendenciesPlayLog");
   if (!el) return;
+  const focused = document.activeElement;
+  const sortKey = el.contains(focused) && focused.classList.contains("td-sort-button") ? focused.dataset.arg : null;
+  const group = sortKey ? focused.closest("table").dataset.game : null;
   const filtered = getFilteredPlays();
   el.innerHTML = renderPlayLogTable(filtered);
+  if (sortKey) {
+    const nextButton = [...el.querySelectorAll(".td-sort-button")]
+      .find((button) => button.dataset.arg === sortKey && button.closest("table").dataset.game === group);
+    nextButton?.focus({ preventScroll: true });
+  }
 
   // Long-press context menu on mobile
   el.querySelectorAll("tr[data-orig]").forEach((tr) => {
@@ -764,9 +779,48 @@ function renderPlayLog() {
         : `${filtered.length} of ${opp.plays.length}`;
   }
 
-  // Update bulk bar count
-  const bulkCount = document.querySelector(".td-bulk-count");
-  if (bulkCount) bulkCount.textContent = `${tdSelectedPlays.size} selected`;
+  const filterCount = activeFilterCount();
+  const filterBadge = document.querySelector("#tdFiltersButton .td-filter-badge");
+  if (filterBadge) {
+    filterBadge.hidden = !filterCount;
+    filterBadge.textContent = filterCount;
+  }
+  const clear = document.querySelector("#tdFilterPanel [data-action='clearTdFilters']");
+  if (clear) clear.hidden = !filterCount;
+  document.querySelectorAll("#tdFilterPanel .td-filter-chip").forEach((button) => {
+    const active = Boolean(tdFilters[button.dataset.key]?.includes(button.dataset.val));
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  syncTdBulkSelection();
+}
+
+function syncTdBulkSelection() {
+  if (!tdBulkMode) return;
+  const tables = document.querySelectorAll("#tendenciesPlayLog table");
+  let visibleSelected = 0;
+  tables.forEach((table) => {
+    const rows = table.querySelectorAll("tr[data-orig]");
+    let selected = 0;
+    rows.forEach((row) => {
+      const checked = tdSelectedPlays.has(Number(row.dataset.orig));
+      row.classList.toggle("td-row-bulk-selected", checked);
+      row.querySelector('input[data-onchange="tdToggleBulkSelect"]').checked = checked;
+      if (checked) selected++;
+    });
+    const checkbox = table.querySelector("thead input[type='checkbox']");
+    checkbox.checked = selected === rows.length;
+    checkbox.indeterminate = selected > 0 && selected < rows.length;
+    visibleSelected += selected;
+  });
+  const bar = document.querySelector("#tendenciesContent .td-bulk-bar");
+  if (!bar) return;
+  const selected = tdSelectedPlays.size;
+  const hidden = selected - visibleSelected;
+  bar.querySelector(".td-bulk-count").textContent = `${selected} selected${hidden > 0 ? ` (${hidden} hidden)` : ""}`;
+  bar.querySelectorAll("button").forEach((button) => {
+    button.disabled = button.dataset.action === "selectAllVisible" ? tables.length === 0 : selected === 0;
+  });
 }
 
 function renderPlayLogTable(filtered) {
@@ -779,20 +833,27 @@ function renderPlayLogTable(filtered) {
   }
 
   const visibleCols = TD_COLUMNS.filter((c) =>
-    (tdVisibleColumns || TD_DEFAULT_VISIBLE).includes(c.key),
+    (tdVisibleColumns || TD_DEFAULT_VISIBLE).includes(c.key) && (!tdBulkMode || c.key !== "_actions"),
   );
 
   const headerCells = visibleCols
     .map((c) => {
-      if (!c.sortable) return `<th>${c.label}</th>`;
+      if (!c.sortable) return `<th scope="col">${c.label}</th>`;
       const isActive = tdSortColumn === c.key;
-      const arrow = isActive ? (tdSortDirection === "asc" ? " ▲" : " ▼") : "";
-      return `<th class="td-sortable-th ${isActive ? "td-sorted" : ""}" data-action="sortTdColumn" data-arg="${c.key}">${c.label}${arrow}</th>`;
+      const arrow = tdSortDirection === "asc" ? "▲" : "▼";
+      const sort = tdSortDirection === "asc" ? "ascending" : "descending";
+      return `<th scope="col" class="td-sortable-th ${isActive ? "td-sorted" : ""}" ${isActive ? `aria-sort="${sort}"` : ""}>
+        <button type="button" class="td-sort-button" data-action="sortTdColumn" data-arg="${c.key}">${c.label}${isActive ? ` <span aria-hidden="true">${arrow}</span>` : ""}</button>
+      </th>`;
     })
     .join("");
 
-  const colCount = visibleCols.length + (tdBulkMode ? 1 : 0);
+  function selectionHeader(label) {
+    return tdBulkMode ? `<th scope="col"><input type="checkbox" data-onchange="tdSelectAllToggle" data-pass="event"
+      aria-label="${escapeAttr(label)}" title="${escapeAttr(label)}"></th>` : "";
+  }
 
+  let displayIndex = 0;
   function buildRows(plays) {
     return plays.map((play, i) => {
       const isSelected = tdSelectedPlays.has(play._origIndex);
@@ -804,11 +865,11 @@ function renderPlayLogTable(filtered) {
         }
         return raw;
       }).join("");
-      return `<tr class="${isSelected ? "td-row-bulk-selected" : ""} ${i === tdSelectedRow ? "td-row-selected" : ""}"
+      return `<tr class="${isSelected ? "td-row-bulk-selected" : ""} ${displayIndex++ === tdSelectedRow ? "td-row-selected" : ""}"
                 draggable="${!tdBulkMode}"
                 data-orig="${play._origIndex}"
                 data-drag="tdPlayRow">
-              ${tdBulkMode ? `<td><input type="checkbox" ${isSelected ? "checked" : ""} data-onchange="tdToggleBulkSelect" data-arg="${play._origIndex}"></td>` : ""}${cells}
+              ${tdBulkMode ? `<td><input type="checkbox" ${isSelected ? "checked" : ""} data-onchange="tdToggleBulkSelect" data-arg="${play._origIndex}" aria-label="Select play ${play._origIndex + 1}"></td>` : ""}${cells}
             </tr>`;
     }).join("");
   }
@@ -829,8 +890,8 @@ function renderPlayLogTable(filtered) {
           <span class="td-game-group-count">${groupPlays.length} play${groupPlays.length !== 1 ? "s" : ""}</span>
         </div>
         <div class="td-table-container">
-          <table class="td-table">
-            <thead><tr>${tdBulkMode ? '<th><input type="checkbox" data-onchange="tdSelectAllToggle" title="Select all"></th>' : ""}${headerCells}</tr></thead>
+          <table class="td-table" data-game="${escapeAttr(label)}">
+            <thead><tr>${selectionHeader(`Select plays for ${label}`)}${headerCells}</tr></thead>
             <tbody>${buildRows(groupPlays)}</tbody>
           </table>
         </div>
@@ -843,7 +904,7 @@ function renderPlayLogTable(filtered) {
 
   return `<div class="td-table-container">
     <table class="td-table">
-      <thead><tr>${tdBulkMode ? '<th><input type="checkbox" data-onchange="tdSelectAllToggle" title="Select all"></th>' : ""}${headerCells}</tr></thead>
+      <thead><tr>${selectionHeader("Select all visible plays")}${headerCells}</tr></thead>
       <tbody>${rows}</tbody>
     </table>
   </div>`;
@@ -854,9 +915,9 @@ function renderCellValue(col, play, idx) {
     case "_num":
       return `<td class="td-play-num">${play._origIndex + 1}</td>`;
     case "_downDist":
-      return `<td>${play.down || "—"}${play.distance ? " & " + play.distance : ""}</td>`;
+      return `<td>${escapeHtml(String(play.down || "—"))}${play.distance ? " &amp; " + escapeHtml(String(play.distance)) : ""}</td>`;
     case "_fieldPos":
-      return `<td>${(play.fieldPosition || "") + " " + (play.yardLine || "")}</td>`;
+      return `<td>${escapeHtml(`${play.fieldPosition ?? ""} ${play.yardLine ?? ""}`.trim())}</td>`;
     case "defFront":
       return `<td><span class="td-tag td-tag-front">${escapeHtml(play.defFront || "—")}</span></td>`;
     case "defCoverage":
@@ -870,17 +931,17 @@ function renderCellValue(col, play, idx) {
     case "notes":
       return `<td class="td-notes-cell" title="${escapeHtml(play.notes || "")}">${play.notes ? "📝 " + (play.notes.length > 20 ? escapeHtml(play.notes.substring(0, 20)) + "…" : escapeHtml(play.notes)) : ""}</td>`;
     case "_actions":
-      return `<td class="td-play-actions">
+      return `<td class="td-play-actions"><div class="td-play-action-group">
         ${tdBulkMode
           ? ""
           : `
-          <button class="btn btn-sm td-play-action-btn" data-action="editTendenciesPlay" data-idx="${play._origIndex}" title="Edit">✏️</button>
-          <button class="btn btn-sm td-play-action-btn" data-action="duplicateTendenciesPlay" data-idx="${play._origIndex}" title="Duplicate">⧉</button>
-          <button class="btn btn-sm btn-danger td-play-action-btn" data-action="deleteTendenciesPlay" data-idx="${play._origIndex}" title="Delete">✕</button>
-          <button class="btn btn-sm td-play-menu-btn" data-action="openTendenciesPlayMenu" data-arg="${play._origIndex}" aria-label="Play actions" title="Actions">⋯</button>
+          <button class="btn btn-sm td-play-action-btn" data-action="editTendenciesPlay" data-idx="${play._origIndex}" aria-label="Edit play ${play._origIndex + 1}" title="Edit">✏️</button>
+          <button class="btn btn-sm td-play-action-btn" data-action="duplicateTendenciesPlay" data-idx="${play._origIndex}" aria-label="Duplicate play ${play._origIndex + 1}" title="Duplicate">⧉</button>
+          <button class="btn btn-sm btn-danger td-play-action-btn" data-action="deleteTendenciesPlay" data-idx="${play._origIndex}" aria-label="Delete play ${play._origIndex + 1}" title="Delete">✕</button>
+          <button class="btn btn-sm td-play-menu-btn" data-action="openTendenciesPlayMenu" data-arg="${play._origIndex}" aria-label="Actions for play ${play._origIndex + 1}" title="Actions">⋯</button>
         `
         }
-      </td>`;
+      </div></td>`;
     default:
       return `<td>${escapeHtml(play[col.key] || "—")}</td>`;
   }
@@ -891,7 +952,8 @@ function renderFilterPanel(opp) {
     const presetOpts = TENDENCIES_OPTIONS[f.options] || [];
     const dataVals = new Set();
     opp.plays.forEach((p) => {
-      if (p[f.key]) dataVals.add(p[f.key]);
+      const value = String(p[f.key] ?? "");
+      if (value) dataVals.add(value);
     });
     const allVals = [...new Set([...presetOpts, ...dataVals])];
     if (allVals.length === 0) return "";
@@ -899,11 +961,11 @@ function renderFilterPanel(opp) {
     const activeVals = tdFilters[f.key] || [];
     const chips = allVals
       .map((v) => {
-        const count = opp.plays.filter((p) => p[f.key] === v).length;
+        const count = opp.plays.filter((p) => String(p[f.key] ?? "") === v).length;
         if (count === 0) return "";
         const active = activeVals.includes(v);
-        return `<button class="td-filter-chip ${active ? "active" : ""}"
-                data-action="toggleTdFilter" data-key="${f.key}" data-val="${escapeHtml(v)}">${escapeHtml(v)} <span class="td-chip-count">${count}</span></button>`;
+        return `<button class="td-filter-chip ${active ? "active" : ""}" aria-pressed="${active}"
+                data-action="toggleTdFilter" data-key="${f.key}" data-val="${escapeAttr(v)}">${escapeHtml(v)} <span class="td-chip-count">${count}</span></button>`;
       })
       .filter(Boolean)
       .join("");
@@ -918,11 +980,11 @@ function renderFilterPanel(opp) {
     .join("");
 
   return `<div class="td-filter-backdrop" data-action="toggleTdFilters" aria-hidden="true"></div>
-  <div class="td-filter-panel" role="group" aria-label="Play filters">
+  <div class="td-filter-panel" id="tdFilterPanel" role="group" aria-label="Play filters">
     <div class="td-filter-panel-header">
       <span>🔽 Filters</span>
       <div class="td-filter-panel-header-actions">
-        ${activeFilterCount() > 0 ? `<button class="btn btn-sm" data-action="clearTdFilters">Clear All</button>` : ""}
+        <button class="btn btn-sm" data-action="clearTdFilters" ${activeFilterCount() ? "" : "hidden"}>Clear All</button>
         <button class="btn btn-sm td-filter-close" data-action="toggleTdFilters" aria-label="Close filters" title="Close">✕</button>
       </div>
     </div>
@@ -949,34 +1011,34 @@ function openTendenciesPlayMenu(idx, el) {
 
 function renderStatsDashboard(opp) {
   if (!opp || opp.plays.length === 0) {
-    return '<div class="td-stats-dashboard"><p class="td-stats-empty">Chart some plays to see stats!</p></div>';
+    return '<section class="td-stats-dashboard" aria-label="Scout statistics"><p class="td-stats-empty">Chart some plays to see stats!</p></section>';
   }
 
   const plays = opp.plays;
   const total = plays.length;
 
   // Front distribution
-  const frontDist = {};
+  const frontDist = Object.create(null);
   plays.forEach((p) => {
     if (p.defFront) frontDist[p.defFront] = (frontDist[p.defFront] || 0) + 1;
   });
 
   // Coverage distribution
-  const covDist = {};
+  const covDist = Object.create(null);
   plays.forEach((p) => {
     if (p.defCoverage)
       covDist[p.defCoverage] = (covDist[p.defCoverage] || 0) + 1;
   });
 
   // Blitz distribution
-  const blitzDist = {};
+  const blitzDist = Object.create(null);
   plays.forEach((p) => {
     if (p.defBlitz && p.defBlitz !== "None")
       blitzDist[p.defBlitz] = (blitzDist[p.defBlitz] || 0) + 1;
   });
 
   // Down tendencies
-  const downStats = {};
+  const downStats = Object.create(null);
   plays.forEach((p) => {
     if (!p.down) return;
     if (!downStats[p.down])
@@ -990,11 +1052,11 @@ function renderStatsDashboard(opp) {
   });
 
   // Situation tendencies
-  const sitStats = {};
+  const sitStats = Object.create(null);
   plays.forEach((p) => {
     if (!p.situation) return;
     if (!sitStats[p.situation])
-      sitStats[p.situation] = { total: 0, fronts: {}, coverages: {} };
+      sitStats[p.situation] = { total: 0, fronts: Object.create(null), coverages: Object.create(null) };
     sitStats[p.situation].total++;
     if (p.defFront)
       sitStats[p.situation].fronts[p.defFront] =
@@ -1005,11 +1067,11 @@ function renderStatsDashboard(opp) {
   });
 
   // Formation tendencies
-  const formStats = {};
+  const formStats = Object.create(null);
   plays.forEach((p) => {
     if (!p.offenseFormation) return;
     if (!formStats[p.offenseFormation])
-      formStats[p.offenseFormation] = { total: 0, fronts: {}, coverages: {} };
+      formStats[p.offenseFormation] = { total: 0, fronts: Object.create(null), coverages: Object.create(null) };
     formStats[p.offenseFormation].total++;
     if (p.defFront)
       formStats[p.offenseFormation].fronts[p.defFront] =
@@ -1026,7 +1088,7 @@ function renderStatsDashboard(opp) {
       .map(([k, v]) => {
         const pct = Math.round((v / total) * 100);
         return `<div class="td-dist-row">
-        <span class="td-dist-label">${k}</span>
+        <span class="td-dist-label">${escapeHtml(k)}</span>
         <div class="td-dist-bar-bg"><div class="td-dist-bar-fill ${color}" style="--bar-width:${pct}%"></div></div>
         <span class="td-dist-val">${v} <small>(${pct}%)</small></span>
       </div>`;
@@ -1039,12 +1101,12 @@ function renderStatsDashboard(opp) {
       Object.entries(dist)
         .sort((a, b) => b[1] - a[1])
         .slice(0, n)
-        .map(([k, v]) => `${k} (${v})`)
+        .map(([k, v]) => `${escapeHtml(k)} (${v})`)
         .join(", ") || "—"
     );
   }
 
-  return `<div class="td-stats-dashboard">
+  return `<section class="td-stats-dashboard" aria-label="Scout statistics">
     <div class="td-stats-grid">
       <div class="td-stats-card">
         <h4>🛡️ Def Front Distribution</h4>
@@ -1068,7 +1130,7 @@ function renderStatsDashboard(opp) {
       .map(
         ([d, s]) => `
               <tr>
-                <td><strong>${d}</strong></td>
+                <td><strong>${escapeHtml(d)}</strong></td>
                 <td>${s.total}</td>
                 <td>${s.total > 0 ? Math.round((s.run / s.total) * 100) : 0}%</td>
                 <td>${s.total > 0 ? Math.round((s.pass / s.total) * 100) : 0}%</td>
@@ -1090,7 +1152,7 @@ function renderStatsDashboard(opp) {
       .map(
         ([sit, s]) => `
               <tr>
-                <td><strong>${sit}</strong></td>
+                <td><strong>${escapeHtml(sit)}</strong></td>
                 <td>${s.total}</td>
                 <td>${topN(s.fronts, 1)}</td>
                 <td>${topN(s.coverages, 1)}</td>
@@ -1112,7 +1174,7 @@ function renderStatsDashboard(opp) {
       .map(
         ([form, s]) => `
               <tr>
-                <td><strong>${form}</strong></td>
+                <td><strong>${escapeHtml(form)}</strong></td>
                 <td>${s.total}</td>
                 <td>${topN(s.fronts, 1)}</td>
                 <td>${topN(s.coverages, 1)}</td>
@@ -1124,7 +1186,7 @@ function renderStatsDashboard(opp) {
         </table>
       </div>
     </div>
-  </div>`;
+  </section>`;
 }
 
 function renderColumnToggle() {
@@ -1151,7 +1213,7 @@ function renderRapidChart() {
 
   const fieldsHtml = TENDENCIES_STEPS.map((step) => {
     const fields = step.fields
-      .map((field) => renderFieldHtml(field, "rapid"))
+      .map((field) => renderFieldHtml(field))
       .join("");
     return `<div class="td-rapid-section">
       <h3 class="td-rapid-section-title">${step.title}</h3>
@@ -1163,18 +1225,18 @@ function renderRapidChart() {
     <div class="td-rapid">
       <div class="td-wizard-top">
         <button class="btn btn-secondary" data-action="cancelWizard">✕ Cancel</button>
-        <h3>⚡ ${isEditing ? "Edit" : "Rapid Chart"} — All Fields</h3>
+        <h3 class="td-chart-heading" tabindex="-1">⚡ ${isEditing ? "Edit" : "Rapid Chart"} — All Fields</h3>
         <div></div>
       </div>
       ${typeof renderChartingTemplateBar === "function" ? renderChartingTemplateBar() : ""}
       <div class="td-rapid-body">${fieldsHtml}</div>
-      <div class="td-wizard-nav">
-        <div></div>
+      <div class="td-wizard-nav td-rapid-nav">
         <button class="btn btn-primary td-nav-btn td-save-btn" data-action="saveWizardPlay">💾 Save Play</button>
       </div>
     </div>
   `;
 
+  _tdFocusChartHeading(container.querySelector(".td-chart-heading"));
   scheduleTendenciesAutosave();
 }
 
@@ -1190,17 +1252,17 @@ function renderWizard() {
 
   const stepDots = TENDENCIES_STEPS.map(
     (s, i) => `
-    <div class="td-step-dot ${i === tendenciesWizardStep ? "active" : ""} ${i < tendenciesWizardStep ? "completed" : ""}"
-         data-action="goToWizardStep" data-idx="${i}" title="${s.title}"
+    <button type="button" class="td-step-dot ${i === tendenciesWizardStep ? "active" : ""} ${i < tendenciesWizardStep ? "completed" : ""}"
+         data-action="goToWizardStep" data-idx="${i}"
          ${i === tendenciesWizardStep ? 'aria-current="step"' : ""}>
-      <span class="td-step-icon">${s.icon}</span>
+      <span class="td-step-icon" aria-hidden="true">${s.icon}</span>
       <span class="td-step-label">${s.title.replace(/^[^\s]+\s/, "")}</span>
-    </div>
+    </button>
   `,
-  ).join('<div class="td-step-connector"></div>');
+  ).join('<span class="td-step-connector" aria-hidden="true"></span>');
 
   const fieldsHtml = step.fields
-    .map((field) => renderFieldHtml(field, "wizard"))
+    .map((field) => renderFieldHtml(field))
     .join("");
 
   container.innerHTML = `
@@ -1209,15 +1271,15 @@ function renderWizard() {
         <button class="btn btn-secondary" data-action="cancelWizard">✕ Cancel</button>
         <h3>${isEditing ? "Edit" : "New"} Play — Step ${tendenciesWizardStep + 1} of ${totalSteps}</h3>
         <div class="td-wizard-skip">
-          <button class="btn btn-sm" data-action="skipStep">Skip →</button>
+          ${isLast ? "" : '<button type="button" class="btn btn-sm" data-action="skipStep">Skip →</button>'}
         </div>
       </div>
-      <div class="td-step-indicator" role="list" aria-label="Wizard steps">${stepDots}</div>
+      <div class="td-step-indicator" role="group" aria-label="Wizard steps">${stepDots}</div>
       <div aria-live="polite" aria-atomic="true" class="sr-only" id="tdWizardLive">
         Step ${tendenciesWizardStep + 1} of ${totalSteps}: ${step.title}
       </div>
       <div class="td-wizard-body">
-        <h2 class="td-step-title">${step.title}</h2>
+        <h2 class="td-step-title" tabindex="-1">${step.title}</h2>
         <div class="td-fields">${fieldsHtml}</div>
       </div>
       <div class="td-wizard-nav">
@@ -1230,18 +1292,47 @@ function renderWizard() {
     </div>
   `;
 
+  _tdFocusChartHeading(container.querySelector(".td-step-title"));
   scheduleTendenciesAutosave();
 }
 
-function renderFieldHtml(field, mode) {
+function _tdFocusChartHeading(heading) {
+  focusLayerElement(heading);
+  const top = heading?.closest(".td-rapid, .td-wizard")?.querySelector(".td-wizard-top");
+  scrollElementWithinPanel(top, { block: "start", behavior: "instant" });
+}
+
+function focusChartingAction(action, index) {
+  const container = document.getElementById("tendenciesContent");
+  if (!container) return;
+  const visible = (selector) => [...container.querySelectorAll(selector)].filter((button) => button.getClientRects().length > 0);
+  if (index >= 0) {
+    const remaining = visible(`[data-action="${action}"]`);
+    const sameRow = remaining.find((button) => Number(button.dataset.idx) === index);
+    if (focusLayerElement(sameRow || remaining.at(-1))) return;
+  }
+  focusLayerElement(visible('[data-action="startNewPlay"]')[0]);
+}
+
+function syncChartOptionField(key, focusSelector) {
+  const selector = `#tendenciesContent [data-chart-key="${CSS.escape(key)}"]`;
+  const group = document.querySelector(selector);
+  const field = TENDENCIES_STEPS.flatMap(({ fields }) => fields).find((entry) => entry.key === key);
+  if (!group || !field) return;
+  group.outerHTML = renderFieldHtml(field);
+  if (focusSelector) focusLayerElement(document.querySelector(selector)?.querySelector(focusSelector));
+  if (key === "defFront" || key === "defCoverage") syncChartingTemplates();
+}
+
+function renderFieldHtml(field) {
   const currentValue = tendenciesCurrentPlay[field.key] || "";
 
   if (field.type === "textarea") {
     return `
       <div class="td-field-group">
-        <label class="td-field-label">${field.label}</label>
+        <label class="td-field-label" for="text_${field.key}">${field.label}</label>
         <textarea class="td-textarea" id="text_${field.key}" placeholder="${field.placeholder || ""}"
-                  data-oninput="setWizardFieldDirect" data-key="${field.key}" data-pass="value">${currentValue}</textarea>
+                  data-oninput="setWizardFieldDirect" data-key="${field.key}" data-pass="value">${escapeHtml(currentValue)}</textarea>
       </div>
     `;
   }
@@ -1251,8 +1342,8 @@ function renderFieldHtml(field, mode) {
     const buttons = opts
       .map(
         (opt, btnIdx) => `
-      <button class="td-option-btn ${currentValue === opt ? "selected" : ""}"
-              ${btnIdx < 9 ? 'data-key-hint="' + (btnIdx + 1) + '"' : ""}
+      <button type="button" class="td-option-btn ${currentValue === opt ? "selected" : ""}" aria-pressed="${currentValue === opt}"
+              ${!tendenciesRapidMode && btnIdx < 9 ? 'data-key-hint="' + (btnIdx + 1) + '"' : ""}
               data-action="setWizardField" data-key="${field.key}" data-val="${escapeHtml(opt)}">
         ${escapeHtml(opt)}
       </button>
@@ -1260,16 +1351,16 @@ function renderFieldHtml(field, mode) {
       )
       .join("");
     return `
-      <div class="td-field-group">
-        <label class="td-field-label">${field.label}${currentValue ? ` <span class="td-current-val">= ${currentValue}</span>` : ""}</label>
-        <div class="td-option-grid">${buttons}</div>
+      <div class="td-field-group" data-chart-key="${field.key}">
+        <span class="td-field-label">${field.label}${currentValue ? ` <span class="td-current-val">= ${escapeHtml(currentValue)}</span>` : ""}</span>
+        <div class="td-option-grid" role="group" aria-label="${escapeAttr(field.label)}">${buttons}</div>
         <div class="td-field-custom">
           <input type="text" class="td-custom-input" id="custom_${field.key}"
-                 placeholder="Or type custom…" value="${currentValue && !opts.includes(currentValue) ? currentValue : ""}"
-                 data-oninput="clearButtonSelection" data-arg="${field.key}"
+                 aria-label="Custom ${escapeAttr(field.label)}"
+                 placeholder="Or type custom…" value="${currentValue && !opts.includes(currentValue) ? escapeAttr(currentValue) : ""}"
                  data-wizard-key="${field.key}">
-          <button class="btn btn-sm" data-action="setWizardFieldFromInput" data-arg="${field.key}">Set</button>
-          ${currentValue ? `<button class="btn btn-sm td-clear-btn" data-action="clearWizardField" data-arg="${field.key}">✕</button>` : ""}
+          <button type="button" class="btn btn-sm" data-action="setWizardFieldFromInput" data-arg="${field.key}" aria-label="Set ${escapeAttr(field.label)}">Set</button>
+          ${currentValue ? `<button type="button" class="btn btn-sm td-clear-btn" data-action="clearWizardField" data-arg="${field.key}" aria-label="Clear ${escapeAttr(field.label)}">✕</button>` : ""}
         </div>
       </div>
     `;
@@ -1278,9 +1369,9 @@ function renderFieldHtml(field, mode) {
   // text input
   return `
     <div class="td-field-group">
-      <label class="td-field-label">${field.label}</label>
+      <label class="td-field-label" for="text_${field.key}">${field.label}</label>
       <input type="text" class="td-text-input" id="text_${field.key}"
-             placeholder="${field.placeholder || ""}" value="${currentValue}"
+             placeholder="${field.placeholder || ""}" value="${escapeAttr(currentValue)}"
              data-oninput="setWizardFieldDirect" data-key="${field.key}" data-pass="value">
     </div>
   `;
@@ -1288,149 +1379,119 @@ function renderFieldHtml(field, mode) {
 
 // ── Scout Recommendations: global action functions (#79-82) ─────────────────
 
-// Navigate to Playbook with top scout terms pre-loaded in the search field.
 function filterPlaybookForScout() {
-  const terms = [_tdScoutRecTerms.coverage, _tdScoutRecTerms.front]
-    .filter(Boolean)
-    .join(" ");
-  if (typeof showTab === "function") showTab("playbook");
-  requestAnimationFrame(() => {
-    const input = document.getElementById("searchPlay");
-    if (input && terms) {
-      input.value = terms;
-      if (typeof filterPlays === "function") filterPlays();
-    }
-  });
+  const opp = tendenciesOpponents[tendenciesCurrentOpponent];
+  if (!opp) return;
+  _tdScoutRecs = _computeScoutRecs(queryTendencies(opp, {}), opp.plays.length);
+  if (!_tdScoutRecs.length) return;
+  showTab("playbook");
+  if (currentActiveTab !== "playbook") return;
+  clearAllFilters();
+  const filter = document.getElementById("pbScoutFilter");
+  if (filter) {
+    filter.checked = true;
+    filterPlays();
+  }
 }
 
-// Send a single recommended play (plays[] index via data-arg) to the game plan.
-async function sendOneRecToGamePlan(arg) {
-  const idx = parseInt(arg, 10);
-  if (isNaN(idx) || !Array.isArray(plays) || !plays[idx]) {
-    showToast("Play not found.", { type: "warning" });
-    return;
-  }
-  const play = plays[idx];
-  if (typeof _gpEnsureBoard !== "function") {
-    showToast("Game Plan not available.", { type: "warning" });
-    return;
-  }
+function _tdScoutGamePlanReview() {
+  const opponent = tendenciesOpponents[tendenciesCurrentOpponent];
+  if (!opponent) return null;
   const board = _gpEnsureBoard();
-  const items = typeof _gpGetBoardBoxes === "function"
-    ? _gpGetBoardBoxes(board, { includeHolding: true }).map((b) => ({ value: b.id, label: b.label }))
-    : [];
-  let boxId;
-  if (items.length > 0) {
-    const choice = await showListPicker("Send to which game plan box?", items, {
-      title: "📋 Send to Game Plan",
-      icon: "📋",
-    });
-    if (!choice) return;
-    boxId = choice;
-  } else {
-    boxId = typeof _gpAutoDestinationForPlay === "function"
-      ? _gpAutoDestinationForPlay(play, board)
-      : "Pass";
+  const key = _gpActiveOpponentKey();
+  return {
+    opponent,
+    source: JSON.stringify(opponent.plays),
+    key,
+    destination: key === "__unassigned__" ? "the unassigned Game Plan" : `the Game Plan for ${key}`,
+    board: JSON.stringify(board),
+    items: _gpGetBoardBoxes(board).map(({ id, label }) => ({ value: id, label })),
+  };
+}
+
+function _tdApplyScoutGamePlanReview(review, calls, boxId) {
+  if (currentActiveTab !== "tendencies" ||
+      tendenciesOpponents[tendenciesCurrentOpponent] !== review.opponent ||
+      JSON.stringify(review.opponent.plays) !== review.source ||
+      review.key !== _gpActiveOpponentKey() || review.board !== JSON.stringify(_gpEnsureBoard()) ||
+      !calls.every((play) => plays.includes(play))) {
+    showToast("The Scout report, Playbook, or Game Plan changed. Review the current transfer and try again.", { type: "warning" });
+    return 0;
   }
+
+  const all = _gpLoadBoards();
+  const board = JSON.parse(review.board);
   let added = 0;
-  if (typeof _gpUpdateBoard === "function") {
-    _gpUpdateBoard((b) => {
-      if (!Array.isArray(b.assignments[boxId])) b.assignments[boxId] = [];
-      const sig = _gpPlaySignature(play);
-      const existing = new Set(b.assignments[boxId].map((p) => _gpPlaySignature(p)));
-      if (!existing.has(sig)) { b.assignments[boxId].push({ ...play }); added++; }
-    });
+  for (const play of calls) {
+    const id = boxId || _gpAutoDestinationForPlay(play, board);
+    const entries = board.assignments[id] ||= [];
+    if (entries.some((entry) => gamePlanTransferCallsMatch(entry, play))) continue;
+    entries.push({ ...play });
+    added++;
   }
-  if (typeof requestRenderGamePlan === "function") requestRenderGamePlan();
-  if (added) {
-    showToast(`Sent to ${boxId} in Game Plan.`, {
-      duration: 3000, type: "success",
-      actionLabel: "→ Game Plan", action: () => showTab("gameplan"),
-    });
-  } else {
-    showToast("Play already in that box.", { type: "warning" });
+  if (!added) {
+    showToast("These calls are already in the selected Game Plan boxes.", { type: "info" });
+    return 0;
   }
-}
-
-// Send all current scout recommendations to the game plan.
-async function sendScoutRecsToGamePlan() {
-  if (!Array.isArray(_tdScoutRecs) || _tdScoutRecs.length === 0) {
-    showToast("No recommendations — chart plays first to generate intel.", { type: "warning" });
-    return;
+  all[review.key] = board;
+  if (!_gpSaveBoards(all)) {
+    showToast("The Game Plan transfer could not be saved. Try again.", { type: "error" });
+    return 0;
   }
-  if (typeof _gpEnsureBoard !== "function") {
-    showToast("Game Plan not available.", { type: "warning" });
-    return;
-  }
-  const board = _gpEnsureBoard();
-  const items = typeof _gpGetBoardBoxes === "function"
-    ? _gpGetBoardBoxes(board, { includeHolding: true }).map((b) => ({ value: b.id, label: b.label }))
-    : [];
-
-  const routeChoice = items.length > 0
-    ? await showChoice(
-      `<p>Send <strong>${_tdScoutRecs.length}</strong> recommended play${_tdScoutRecs.length === 1 ? "" : "s"} to the game plan?</p>`,
-      {
-        title: "📋 Send Scout Recs to Game Plan",
-        icon: "📋",
-        option1: "Auto-route by play type",
-        option2: "Pick a box",
-      },
-    )
-    : "option1";
-  if (!routeChoice) return;
-
-  let added = 0, skipped = 0;
-
-  if (routeChoice === "option1") {
-    if (typeof _gpUpdateBoard === "function") {
-      _gpUpdateBoard((b) => {
-        _tdScoutRecs.forEach(({ play }) => {
-          const boxId = typeof _gpAutoDestinationForPlay === "function"
-            ? _gpAutoDestinationForPlay(play, b)
-            : "Pass";
-          if (!Array.isArray(b.assignments[boxId])) b.assignments[boxId] = [];
-          const sig = _gpPlaySignature(play);
-          const existing = new Set(b.assignments[boxId].map((p) => _gpPlaySignature(p)));
-          if (!existing.has(sig)) { b.assignments[boxId].push({ ...play }); added++; }
-          else skipped++;
-        });
-      });
-    }
-  } else {
-    const choice = await showListPicker("Choose a game plan box:", items, {
-      title: "📋 Send to Box", icon: "📋",
-    });
-    if (!choice) return;
-    if (typeof _gpUpdateBoard === "function") {
-      _gpUpdateBoard((b) => {
-        if (!Array.isArray(b.assignments[choice])) b.assignments[choice] = [];
-        const existing = new Set(b.assignments[choice].map((p) => _gpPlaySignature(p)));
-        _tdScoutRecs.forEach(({ play }) => {
-          const sig = _gpPlaySignature(play);
-          if (!existing.has(sig)) { b.assignments[choice].push({ ...play }); added++; existing.add(sig); }
-          else skipped++;
-        });
-      });
-    }
-  }
-
-  if (typeof requestRenderGamePlan === "function") requestRenderGamePlan();
-  const msg = added > 0
-    ? `Sent ${added} play${added === 1 ? "" : "s"} to Game Plan${skipped ? ` (${skipped} already there)` : ""}.`
-    : `No plays added — ${skipped} already in Game Plan.`;
-  showToast(msg, {
-    duration: 4000, type: added > 0 ? "success" : "warning",
-    ...(added > 0 ? { actionLabel: "→ Game Plan", action: () => showTab("gameplan") } : {}),
+  requestRenderGamePlan();
+  const duplicates = calls.length - added;
+  showToast(`Sent ${added} play${added === 1 ? "" : "s"} to ${review.destination}${duplicates ? ` (${duplicates} already there)` : ""}.`, {
+    duration: 4000,
+    type: "success",
+    actionLabel: "→ Game Plan",
+    action: () => showTab("gameplan"),
   });
-  if (added > 0 && typeof showTab === "function") showTab("gameplan");
+  return added;
 }
 
+async function sendOneRecToGamePlan(arg) {
+  const review = _tdScoutGamePlanReview();
+  const rec = _tdScoutRecs.find(({ idx }) => idx === Number(arg));
+  if (!review || !rec) {
+    showToast("That recommendation is no longer available. Review the Scout overview.", { type: "warning" });
+    return;
+  }
+  const id = await showListPicker(`Choose a box in <strong>${escapeHtml(review.destination)}</strong>.`, review.items, {
+    title: "Send to Game Plan", iconName: "clipboard-list",
+  });
+  if (id) _tdApplyScoutGamePlanReview(review, [rec.play], id);
+}
+
+async function sendScoutRecsToGamePlan() {
+  const review = _tdScoutGamePlanReview();
+  if (!review) return;
+  const opp = review.opponent;
+  const recommendations = _computeScoutRecs(queryTendencies(opp, {}), opp.plays.length);
+  if (!recommendations.length) {
+    showToast("No recommendations match this opponent’s charted tendencies.", { type: "info" });
+    return;
+  }
+  const choice = await showChoice(
+    `<p>Send <strong>${recommendations.length}</strong> recommended play${recommendations.length === 1 ? "" : "s"} to <strong>${escapeHtml(review.destination)}</strong>?</p>`,
+    { title: "Send Scout Recs to Game Plan", iconName: "clipboard-list", option1: "Auto-route by play type", option2: "Pick a box" },
+  );
+  if (!choice) return;
+  let id = null;
+  if (choice === "option2") {
+    id = await showListPicker("Choose a game plan box:", review.items, { title: "Send to Box", iconName: "clipboard-list" });
+    if (!id) return;
+  }
+
+  if (_tdApplyScoutGamePlanReview(review, recommendations.map(({ play }) => play), id)) showTab("gameplan");
+}
 
 // ── #84: Create Practice Period from Tendency ─────────────────────────────
 async function createPracticeFromTendency() {
   const opp = tendenciesCurrentOpponent !== null ? tendenciesOpponents[tendenciesCurrentOpponent] : null;
   if (!opp) { showToast("No opponent selected", { type: "warning" }); return; }
+  if (_storageArtifactHeldForReview("script", true)) return;
+  const revision = scriptEditorRevision;
+  const scope = blockedArtifactReviewAuthGeneration;
   const intel = typeof queryTendencies === "function" ? queryTendencies(opp, {}) : {};
   const topFront = intel.topFront?.[0]?.term || "";
   const topCov = intel.topCoverage?.[0]?.term || "";
@@ -1442,8 +1503,18 @@ async function createPracticeFromTendency() {
   });
   if (!name || !name.trim()) return;
   const minutesStr = await showPrompt("Minutes:", "10", { title: "Period Length", icon: "⏱️", placeholder: "10" });
-  const minutes = parseInt(minutesStr, 10) || 10;
-  if (!Array.isArray(script)) { showToast("Script not ready", { type: "error" }); return; }
+  if (minutesStr === null || _storageArtifactHeldForReview("script", true)) return;
+  const minutes = Number(minutesStr);
+  if (!Number.isSafeInteger(minutes) || minutes <= 0) {
+    showToast("Enter a positive number of minutes.", { type: "warning" });
+    return;
+  }
+  if (scope !== blockedArtifactReviewAuthGeneration || revision !== scriptEditorRevision ||
+      tendenciesOpponents[tendenciesCurrentOpponent] !== opp || currentActiveTab !== "tendencies") {
+    showToast("The Scout report or Script changed. Review it before creating a period.", { type: "warning" });
+    return;
+  }
+  saveScriptState();
   script.push({
     isSeparator: true,
     label: name.trim(),
@@ -1451,8 +1522,7 @@ async function createPracticeFromTendency() {
     color: (typeof getActiveColorPreset === "function" && getActiveColorPreset()?.primary) || "#3b82f6",
     id: Date.now() + Math.random(),
   });
-  if (typeof markScriptDirty === "function") markScriptDirty();
-  if (typeof requestRenderScript === "function") requestRenderScript();
+  requestRenderScript();
   showToast(`Period "${name.trim()}" added to Script`, {
     duration: 3500, type: "success",
     actionLabel: "→ Script", action: () => typeof showTab === "function" && showTab("script"),
@@ -1463,30 +1533,57 @@ async function createPracticeFromTendency() {
 async function addScoutNoteToCallSheet() {
   const opp = tendenciesCurrentOpponent !== null ? tendenciesOpponents[tendenciesCurrentOpponent] : null;
   if (!opp || !opp.plays.length) { showToast("No scout data to add", { type: "warning" }); return; }
-  if (typeof CALLSHEET_CATEGORIES === "undefined" || !CALLSHEET_CATEGORIES.length) {
-    showToast("Open Call Sheet first to load categories", { type: "warning" }); return;
-  }
+  const destination = _csPrepareTransfer();
+  if (!destination) return;
+  const filmState = JSON.stringify(opp.plays);
+  const notesState = JSON.stringify(csNotes);
   const intel = typeof queryTendencies === "function" ? queryTendencies(opp, {}) : {};
   const noteLines = [`Scout: ${opp.name} (${opp.plays.length} plays)`];
   if (intel.topFront?.[0]) noteLines.push(`Front: ${intel.topFront[0].term} ${intel.topFront[0].pct}%`);
   if (intel.topCoverage?.[0]) noteLines.push(`Cov: ${intel.topCoverage[0].term} ${intel.topCoverage[0].pct}%`);
   if (intel.blitzRate > 0) noteLines.push(`Blitz: ${intel.blitzRate}%`);
   const noteText = noteLines.join(" | ");
-  const items = CALLSHEET_CATEGORIES
+  const items = getCallSheetTransferCategories()
     .filter((cat) => !cat.manual)
     .map((cat) => ({
       label: typeof getCategoryDisplayName === "function" ? getCategoryDisplayName(cat) : cat.name,
       value: cat.id,
     }));
+  if (!items.length) {
+    showToast("There are no visible Call Sheet categories for this note.", { type: "warning" });
+    return;
+  }
   const catId = await showListPicker("Add scout note to which category?", items, {
     title: "Scout → Call Sheet Note", icon: "📝",
   });
   if (!catId) return;
-  const csNotes = storageManager.get(STORAGE_KEYS.CALLSHEET_NOTES, {});
-  csNotes[catId] = csNotes[catId] ? `${csNotes[catId]}\n${noteText}` : noteText;
-  storageManager.set(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+  if (!_csTransferIsCurrent(destination) || JSON.stringify(csNotes) !== notesState ||
+      tendenciesOpponents[tendenciesCurrentOpponent] !== opp || JSON.stringify(opp.plays) !== filmState) {
+    showToast("The Scout report or Call Sheet changed. Review it before adding the note.", { type: "warning" });
+    return;
+  }
+  const existing = csNotes[catId] || "";
+  if (existing.split("\n").includes(noteText)) {
+    showToast("This Scout note is already in the selected category.", { type: "info" });
+    return;
+  }
+  csNotes[catId] = existing ? `${existing}\n${noteText}` : noteText;
+  const saved = _csWriteWorkingRecord(STORAGE_KEYS.CALLSHEET_NOTES, csNotes);
+  scheduleRenderCallSheet();
+  if (!saved) return;
   showToast("Scout note added to call sheet", {
     type: "success", duration: 3000,
-    actionLabel: "→ Call Sheet", action: () => typeof showTab === "function" && showTab("callsheet"),
+    actionLabel: "→ Call Sheet",
+    action: () => {
+      showTab("callsheet");
+      if (currentActiveTab !== "callsheet") return;
+      const page = ["front", "back", "personnel"].find((face) =>
+        getCallSheetCategoriesForPage(face).some((category) => category.id === catId),
+      );
+      if (!page) return;
+      if (callSheetSettings.currentPage !== page) switchCallSheetPage(page);
+      const category = document.querySelector(`#callsheet [data-category="${CSS.escape(catId)}"]`);
+      scrollElementWithinPanel(category, { block: "start", behavior: "auto" });
+    },
   });
 }

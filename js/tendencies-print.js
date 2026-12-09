@@ -26,8 +26,8 @@ function printTendencies() {
       (p) => p.defBlitz && p.defBlitz !== "None",
     ).length;
 
-    const frontDist = {},
-      covDist = {};
+    const frontDist = Object.create(null);
+    const covDist = Object.create(null);
     opp.plays.forEach((p) => {
       if (p.defFront) frontDist[p.defFront] = (frontDist[p.defFront] || 0) + 1;
       if (p.defCoverage)
@@ -74,34 +74,16 @@ function printTendencies() {
         <span>Pass: <strong>${passP}</strong> (${total > 0 ? Math.round((passP / total) * 100) : 0}%)</span>
         <span>Blitz: <strong>${blitzP}</strong> (${total > 0 ? Math.round((blitzP / total) * 100) : 0}%)</span>
       </div>
-      <div class="td-print-dist"><strong>Top Fronts:</strong> ${topFronts}</div>
-      <div class="td-print-dist"><strong>Top Coverages:</strong> ${topCovs}</div>
+      <div class="td-print-dist"><strong>Top Fronts:</strong> ${escapeHtml(topFronts)}</div>
+      <div class="td-print-dist"><strong>Top Coverages:</strong> ${escapeHtml(topCovs)}</div>
       <table class="td-print-table">
         <thead><tr><th>#</th><th>Qtr</th><th>D&amp;D</th><th>Hash</th><th>FP</th><th>Sit</th><th>Form</th><th>Type</th><th>Front</th><th>Cov</th><th>Blitz</th><th>Stunt</th><th>Notes</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>`;
 
-    container.classList.remove("hidden");
-    document.body.dataset.printMode = "tendencies";
-
-    setupPrintPageStyle(
-      "@media print { @page { size: letter landscape; margin: 0.3in; } }",
-    );
-
-    setTimeout(() => {
-      try {
-        const restoreTitle = setPrintTitle("Tendencies", opp.name);
-        window.print();
-        restoreTitle();
-      } finally {
-        container.classList.add("hidden");
-        delete document.body.dataset.printMode;
-      }
-    }, 100);
+    printScoutDocument(container, "Tendencies", opp.name, "landscape");
   } catch (err) {
     console.error("printTendencies error:", err);
-    document.getElementById("tendenciesPrint")?.classList?.add("hidden");
-    delete document.body.dataset.printMode;
     showToast("❌ Error printing tendencies.", {
       duration: 4000,
       type: "error",
@@ -109,12 +91,19 @@ function printTendencies() {
   }
 }
 
+function printScoutDocument(container, kind, opponentName, orientation) {
+  const opener = document.activeElement;
+  printIsolatedArtifact(container, {
+    title: buildPrintStudioFilename(kind, opponentName),
+    pageStyle: `@media print { @page { size: letter ${orientation}; margin: 0.3in; } }`,
+    onAfterPrint: () => opener?.focus({ preventScroll: true }),
+  });
+}
+
 function playToCSVRow(opponentName, play) {
   const values = TENDENCIES_CSV_HEADERS.map((header) => {
-    if (header === "Opponent") return opponentName;
-    const key = Object.entries(KEY_TO_CSV).find(([, v]) => v === header)?.[0];
-    const val = key ? play[key] || "" : "";
-    if (val.includes(",") || val.includes('"') || val.includes("\n")) {
+    const val = String((header === "Opponent" ? opponentName : play[CSV_TO_KEY[header]]) ?? "");
+    if (/[,"\r\n]/.test(val)) {
       return '"' + val.replace(/"/g, '""') + '"';
     }
     return val;
@@ -175,7 +164,8 @@ function importTendenciesJSON() {
         const data = safeJSONParse(ev.target.result, null);
         if (!data || !Array.isArray(data)) throw new Error("Invalid format");
         data.forEach((opp) => {
-          if (!opp.name || !Array.isArray(opp.plays))
+          if (typeof opp?.name !== "string" || !opp.name.trim() || !Array.isArray(opp.plays) ||
+              opp.plays.some((play) => !play || typeof play !== "object" || Array.isArray(play)))
             throw new Error("Invalid opponent structure");
         });
         const mode = await showConfirm(
@@ -183,21 +173,7 @@ function importTendenciesJSON() {
           { title: "Import", icon: "📥", confirmText: "Import" },
         );
         if (!mode) return;
-        const nextOpponents = safeDeepClone(tendenciesOpponents);
-        data.forEach((imported) => {
-          const existing = nextOpponents.find(
-            (o) => o.name.toLowerCase() === imported.name.toLowerCase(),
-          );
-          if (existing) {
-            existing.plays.push(...imported.plays);
-          } else {
-            nextOpponents.push(imported);
-          }
-        });
-        if (!_tdConfirmWrite(() => saveTendencies(nextOpponents), "The imported scouting data could not be saved. Keep the original file and try again.")) return;
-        tendenciesOpponents = nextOpponents;
-        renderTendenciesHome();
-        showToast("📥 Import complete!");
+        mergeScoutImport(data, "📥 Import complete!");
       } catch (err) {
         await showModal("Error importing file: " + err.message, {
           title: "Import Error",
@@ -220,66 +196,38 @@ function importTendenciesCSV() {
     const reader = new FileReader();
     reader.onload = async (ev) => {
       try {
-        const text = ev.target.result;
-        const lines = text.trim().split("\n");
-        if (lines.length < 2)
+        const [headers, ...rows] = parseScoutCSV(ev.target.result);
+        if (rows.length === 0)
           throw new Error(
             "CSV must have a header row and at least one data row",
           );
 
-        const headers = parseCSVLine(lines[0]);
         const oppIdx = headers.findIndex(
           (h) => h.toLowerCase().trim() === "opponent",
         );
 
-        const plays = [];
-        for (let i = 1; i < lines.length; i++) {
-          const values = parseCSVLine(lines[i]);
-          if (values.length === 0) continue;
+        const fieldKeys = headers.map((header) => Object.hasOwn(CSV_TO_KEY, header.trim()) ? CSV_TO_KEY[header.trim()] : "");
+        if (!fieldKeys.some(Boolean)) throw new Error("No scouting columns were recognized");
+        const grouped = new Map();
+        for (const values of rows) {
           const play = createEmptyPlay();
-          headers.forEach((header, j) => {
-            const trimH = header.trim();
-            const key = CSV_TO_KEY[trimH];
+          fieldKeys.forEach((key, j) => {
             if (key && values[j] !== undefined) {
-              play[key] = values[j].trim();
+              play[key] = key === "notes" ? values[j] : values[j].trim();
             }
           });
-          const oppName =
-            oppIdx >= 0 ? (values[oppIdx] || "").trim() : "Imported";
-          plays.push({ oppName, play });
+          const name = values[oppIdx]?.trim() || "Imported";
+          const groupKey = name.toLowerCase();
+          if (!grouped.has(groupKey)) grouped.set(groupKey, { name, plays: [] });
+          grouped.get(groupKey).plays.push(play);
         }
-
-        if (plays.length === 0) throw new Error("No valid rows found");
-
-        const grouped = {};
-        plays.forEach(({ oppName, play }) => {
-          if (!grouped[oppName]) grouped[oppName] = [];
-          grouped[oppName].push(play);
-        });
-
-        const oppCount = Object.keys(grouped).length;
         const ok = await showConfirm(
-          `Import ${plays.length} play(s) across ${oppCount} opponent(s)?\n\nThis will merge with existing data.`,
+          `Import ${rows.length} play(s) across ${grouped.size} opponent(s)?\n\nThis will merge with existing data.`,
           { title: "CSV Import", icon: "📥", confirmText: "Import" },
         );
         if (!ok) return;
 
-        const nextOpponents = safeDeepClone(tendenciesOpponents);
-        Object.entries(grouped).forEach(([name, oppPlays]) => {
-          const existing = nextOpponents.find(
-            (o) => o.name.toLowerCase() === name.toLowerCase(),
-          );
-          if (existing) {
-            existing.plays.push(...oppPlays);
-          } else {
-            nextOpponents.push({ name, plays: oppPlays });
-          }
-        });
-
-        if (!_tdConfirmWrite(() => saveTendencies(nextOpponents), "The imported scouting data could not be saved. Keep the original file and try again.")) return;
-        tendenciesOpponents = nextOpponents;
-        renderTendenciesHome();
-        showToast(`📥 Imported ${plays.length} plays`);
+        mergeScoutImport(grouped.values(), `📥 Imported ${rows.length} plays`);
       } catch (err) {
         await showModal("Error importing CSV: " + err.message, {
           title: "Import Error",
@@ -292,36 +240,60 @@ function importTendenciesCSV() {
   input.click();
 }
 
-function parseCSVLine(line) {
-  const values = [];
-  let current = "";
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inQuotes) {
-      if (ch === '"') {
-        if (i + 1 < line.length && line[i + 1] === '"') {
-          current += '"';
-          i++;
-        } else {
-          inQuotes = false;
-        }
-      } else {
-        current += ch;
-      }
+function mergeScoutImport(importedOpponents, message) {
+  const nextOpponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
+  for (const imported of importedOpponents) {
+    const name = imported.name.trim();
+    const existing = nextOpponents.find((opponent) => opponent.name.trim().toLowerCase() === name.toLowerCase());
+    if (existing) {
+      existing.plays.push(...imported.plays);
     } else {
-      if (ch === '"') {
-        inQuotes = true;
-      } else if (ch === ",") {
-        values.push(current);
-        current = "";
-      } else {
-        current += ch;
-      }
+      const id = imported.id && !nextOpponents.some((opponent) => opponent.id === imported.id)
+        ? imported.id
+        : createPlayId("opp");
+      nextOpponents.push({ ...imported, name, id });
     }
   }
-  values.push(current);
-  return values;
+  if (!_tdConfirmWrite(() => saveTendencies(nextOpponents), "The imported scouting data could not be saved. Keep the original file and try again.")) return;
+  tendenciesOpponents = nextOpponents;
+  renderTendenciesHome();
+  showToast(message);
+}
+
+function parseScoutCSV(text) {
+  const rows = [];
+  const input = text.replace(/^\uFEFF/, "");
+  let row = [];
+  let current = "";
+  let inQuotes = false;
+  const finishRow = () => {
+    row.push(current);
+    if (row.some((value) => value.trim())) rows.push(row);
+    row = [];
+    current = "";
+  };
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === '"') {
+      if (inQuotes && input[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes && ch === ",") {
+      row.push(current);
+      current = "";
+    } else if (!inQuotes && (ch === "\r" || ch === "\n")) {
+      if (ch === "\r" && input[i + 1] === "\n") i++;
+      finishRow();
+    } else {
+      current += ch;
+    }
+  }
+  if (inQuotes) throw new Error("A quoted field is missing its closing quote");
+  finishRow();
+  return rows;
 }
 
 function downloadFile(content, filename, mimeType) {
@@ -364,7 +336,7 @@ function printScoutSummary() {
 
     // Distribution helpers
     const dist = (field) => {
-      const map = {};
+      const map = Object.create(null);
       plays.forEach((p) => { if (p[field]) map[p[field]] = (map[p[field]] || 0) + 1; });
       return Object.entries(map).sort((a, b) => b[1] - a[1]);
     };
@@ -389,7 +361,7 @@ function printScoutSummary() {
     const formDist = dist("offenseFormation");
 
     const gw = getGameWeek();
-    const weekLabel = gw.weekLabel ? ` — ${escapeHtml(gw.weekLabel)}` : "";
+    const weekLabel = gw.opponentName === opp.name && gw.weekLabel ? ` — ${escapeHtml(gw.weekLabel)}` : "";
 
     const container = document.getElementById("tendenciesPrint");
     const content = document.getElementById("tendenciesPrintContent");
@@ -449,23 +421,9 @@ function printScoutSummary() {
         </div>
       </div>`;
 
-    document.body.dataset.printMode = "scout-summary";
-    container.classList.remove("hidden");
-
-    setTimeout(() => {
-      try {
-        const restoreTitle = setPrintTitle("Scout Summary", opp.name);
-        window.print();
-        restoreTitle();
-      } finally {
-        container.classList.add("hidden");
-        delete document.body.dataset.printMode;
-      }
-    }, 100);
+    printScoutDocument(container, "Scout Summary", opp.name, "portrait");
   } catch (err) {
     console.error("printScoutSummary error:", err);
-    document.getElementById("tendenciesPrint")?.classList?.add("hidden");
-    delete document.body.dataset.printMode;
     showToast("❌ Error printing scout summary.", { duration: 4000, type: "error" });
   }
 }
