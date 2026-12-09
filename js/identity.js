@@ -19,8 +19,7 @@ function _idList(items) {
   );
 }
 
-// Cards collapse into an accordion on phone (review/quick-edit mode); on
-// desktop/tablet the collapse class has no visual effect (see identity.css).
+// Start with cards collapsed on phones.
 let _idCollapseCards = false;
 
 function _idCard(title, bodyHtml, opts = {}) {
@@ -39,7 +38,7 @@ function _idCard(title, bodyHtml, opts = {}) {
   `;
 }
 
-// Toggle a single Identity card open/closed (phone accordion).
+// Toggle a single Identity card.
 function toggleIdentityCard(el) {
   const card = el && el.closest ? el.closest(".id-card") : null;
   if (!card) return;
@@ -58,8 +57,7 @@ function renderIdentity() {
   const v = VISION_2026;
   const visionOn =
     typeof isVisionMode === "function" && isVisionMode();
-  // Collapse cards by default only on phone so the long reference page is
-  // scannable; desktop/tablet always render expanded.
+  // Start collapsed on phones to keep the reference page easy to scan.
   _idCollapseCards = document.body.classList.contains("is-phone-screen");
 
   const pictures = Object.values(v.pictures || {});

@@ -181,6 +181,69 @@ async function assertAppChromeTopLayer(page) {
 }
 
 test.describe("Header and toolbar contract", () => {
+  test("signed-out legal dialogs accept pointer and keyboard interaction", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the signed-out local desktop shell.");
+    await page.goto("/");
+    const login = page.locator("#authLoginOverlay");
+    const aboutTrigger = login.getByRole("button", { name: "About BCOffense", exact: true });
+    const termsTrigger = login.getByRole("button", { name: "Terms of Use", exact: true });
+    const about = page.getByRole("dialog", { name: "About BCOffense", exact: true });
+    const terms = page.getByRole("dialog", { name: "Terms of Use", exact: true });
+
+    await aboutTrigger.click();
+    await expect(about.getByRole("button", { name: "Close About BCOffense" })).toBeFocused();
+    const readTerms = about.getByRole("button", { name: "Read Terms of Use" });
+    await page.keyboard.press("Shift+Tab");
+    await expect(readTerms).toBeFocused();
+    await readTerms.click();
+    await expect(about).toBeHidden();
+    await expect(terms.getByRole("button", { name: "Close Terms of Use" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(terms).toBeHidden();
+    await expect(aboutTrigger).toBeFocused();
+
+    await termsTrigger.click();
+    await terms.getByRole("button", { name: "Close Terms of Use" }).click();
+    await expect(terms).toBeHidden();
+    await expect(termsTrigger).toBeFocused();
+    await termsTrigger.click();
+    await page.locator("#bcOffenseTermsOverlay").click({ position: { x: 5, y: 5 } });
+    await expect(terms).toBeHidden();
+    await expect(termsTrigger).toBeFocused();
+    await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+  });
+
+  test("signed-in legal dialogs return focus to the compact header overflow", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local compact-header fixture.");
+    await page.setViewportSize({ width: 620, height: 800 });
+    await login(page, { role: "coach" });
+    await dismissFirstUse(page);
+    const more = page.locator("#headerOverflowToggle");
+    await more.click();
+    await page.locator(".header-overflow-menu").getByRole("menuitem", { name: "About BCOffense" }).click();
+    const about = page.getByRole("dialog", { name: "About BCOffense", exact: true });
+    await expect(about.getByRole("button", { name: "Close About BCOffense" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(about).toBeHidden();
+    await expect(more).toBeFocused();
+  });
+
+  test("desktop Print Studio closes on Escape and returns focus to Print", async ({ page }, testInfo) => {
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local desktop shell.");
+    await login(page, { role: "admin" });
+    await dismissFirstUse(page);
+    const trigger = page.locator(".app-header-actions > [data-action='openPrintStudio']");
+    const dialog = page.getByRole("dialog", { name: "Print and Export Studio" });
+
+    await trigger.click();
+    await expect(dialog.getByRole("button", { name: "Close print studio" })).toBeFocused();
+    await dialog.getByRole("combobox", { name: "Print density preset" }).selectOption("compact");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(page.locator("body")).not.toHaveClass(/app-layer-locked/);
+  });
+
   for (const role of ["admin", "coach"]) {
     test(`narrow phone ${role} header keeps the title and season readable`, async ({ page }, testInfo) => {
       test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["phone-narrow", "webkit-iphone"].includes(testInfo.project.name),

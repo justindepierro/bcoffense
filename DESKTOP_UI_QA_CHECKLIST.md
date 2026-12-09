@@ -1,0 +1,192 @@
+# BCOffense Desktop UI QA Checklist
+
+This checklist covers 100 audit points from sign-in through the desktop workbenches, player study, settings, and print. A checked item means all applicable variants have evidence. Record partial coverage in the audit log and leave the item open.
+
+## Test approach
+
+- Start in local Chromium at 1280×800 with signed-out, admin, full coach, managed coach, and player sessions as applicable. Run layout passes at 1440×900, 1920×1080, and around the relevant narrow and short desktop breakpoints. Cover light and dark themes, 125% and 200% zoom, and critical flows in desktop Safari and Firefox. Record which engine and browser actually ran.
+- Seed fresh, typical, and dense workspaces with long calls, duplicate names, personnel variants, missing media, saved drafts, and published player content. Use disposable local data and route fixtures for remote writes, notifications, publish, season transitions, and restore.
+- Reconcile source entry points and the rendered UI, including actions that appear only in a submenu, on a selected row, or after a deferred feature loads. Give each distinct user-facing trigger and role/state variant a record. Sample equivalent repeated rows across list positions and exercise every distinct action or data argument that changes behavior.
+- Record the point, route, control, role, setup, browser/viewport/theme, expected result, actual result, and evidence. Use **Pass**, **Fail**, **Blocked**, or **N/A** at the control level. Document why an entry is blocked or inapplicable. Confirm each observed change against the expected data, including reload where relevant.
+- Inspect screenshots for geometry, typography, and styling. Verify interactions through the normal UI with actual pointer or keyboard input. A dialog opening, a toast, or a handler resolving covers only that portion of the action.
+
+The [surface inventory](UI_SURFACE_INVENTORY.md) defines layer and scroll ownership. The [Coach Grid theme](COACH_GRID_THEME.md) defines the visual baseline. The [Playwright config](tests/playwright.config.js) and [screenshot spec](tests/specs/05-screenshots.spec.js) show the starting browser and screenshot coverage.
+
+## Which tests to run
+
+| Change | During the edit |
+| --- | --- |
+| Checklist wording or other Markdown-only edits | Check the Markdown, links, numbering, and diff. |
+| One local visual or interaction fix | Reproduce and retest the exact case. Run the affected desktop spec or a narrow `--grep` selection. Run `npm run check:quick` for the batch. |
+| Shared menu, modal, layout, or formatter | Add targeted checks on representative consumers, roles, and relevant desktop widths. Add Safari/WebKit for engine-sensitive behavior and a focused touch check when the shared path or breakpoint can affect it. |
+| Shared persistence, permissions, publish, or recovery | Run the affected contract and browser specs. Exercise reload and the relevant error, retry, or role path with isolated fixtures. |
+| Release candidate | Run the repository’s full release gate for the exact commit being shipped. |
+
+Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser run. See the [repo workflow](AGENTS.md#workflow) and the [release gate](scripts/release-quality-gate.sh).
+
+## 01–07 · Audit setup
+
+- [ ] **01. Pin the build.** Record the commit, browser version, viewport, zoom, theme, role, and fixture for each run.
+- [ ] **02. Seed representative workspaces.** Prepare fresh, typical, and dense local datasets. Verify fixture counts and expected values before using them for assertions.
+- [ ] **03. Run the desktop matrix.** Cover the viewport, theme, zoom, and browser combinations in the test approach. Record engine or environment gaps.
+- [ ] **04. Inventory reachable controls.** Reconcile the named surface registry, source handlers, and rendered UI. Include toolbar and row actions, menus, headers, links, pickers, shortcuts, and drag handles.
+- [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
+- [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
+- [ ] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
+
+## 08–15 · Sign-in, header, and navigation
+
+- [ ] **08. Sign-in.** Exercise mouse submit and Enter, password reveal, invalid credentials, loading, and retry. Verify the correct workspace opens.
+- [ ] **09. Account lifecycle.** Verify invite, set or reset password, account security, expired session, logout, and return through a supported deep link.
+- [ ] **10. Role-specific UI.** Compare admin, full coach, managed coach with and without grants, and player. Check direct routes and alternate entry points against the same permissions.
+- [ ] **11. Navigation.** Open every primary tab and Utilities destination. Check selected state, keyboard movement, saved tab, and focus across tab changes.
+- [ ] **12. Header and overflow.** Exercise Search, Print, Players, Vision, Refresh, Theme, Settings, Help, Account Security, and Log Out wherever each is offered.
+- [ ] **13. Command palette.** Open by shortcut and button, search for plays and commands, check empty results, select with arrows and Enter, and dismiss with Escape.
+- [ ] **14. Help and shared panels.** Verify context help, shortcuts, About, Terms, quick tools, and Page Actions. Check Back, close, and focus when switching surfaces.
+- [ ] **15. Startup and refresh.** Follow clean startup, warm reload, no Playbook, slow loading, and refresh with unsaved work. Compare the status and actual destination.
+
+## 16–24 · Shared visuals and controls
+
+- [ ] **16. Visual hierarchy.** Inspect alignment, density, spacing, icon consistency, and action emphasis against the Coach Grid reference.
+- [ ] **17. Text and color.** Check long calls, names, notes, contrast, placeholders, and status labels in both themes. Important meaning remains legible when color is hard to distinguish.
+- [ ] **18. Scroll ownership.** Scroll libraries, tables, boards, and drawers independently. Sticky bars stay positioned and row jumps leave the app tabs visible.
+- [ ] **19. Dropdowns and context menus.** Open near viewport edges and after scroll. Verify anchoring, clipping, selected value, keyboard behavior, outside click, and Escape.
+- [ ] **20. Modals and drawers.** Verify title, initial focus, Tab and Shift+Tab, actionable footer, and closing. Exercise nested layers, long content, focus return, and scroll restoration.
+- [ ] **21. Button states.** Verify hover, focus, pressed, selected, disabled, and pending states. Check accessible names and single application when activated rapidly.
+- [ ] **22. Filters and sorts.** Exercise each option, representative combinations, counts, no results, clearing, direction, and reload behavior against known rows.
+- [ ] **23. Forms and feedback.** Check validation, Cancel, unsaved-change prompts, success, error, and retry. Verify that messages match the underlying result.
+- [ ] **24. Keyboard and resize.** Complete representative tasks by keyboard. Resize and zoom with a menu or layer open and verify focused items and primary actions remain reachable.
+
+## 25–34 · Playbook
+
+- [ ] **25. Search.** Verify play name, field and tag queries, shortcut focus, clear, highlights, pagination, and recovery from no results.
+- [ ] **26. Filters.** Combine formation, base play, personnel, motion, protection, tempo, media, Game Plan, JV, Scout, and week filters. Verify rows and active indicators.
+- [ ] **27. Columns and sorting.** Toggle columns, sort from headers, apply two-key sorts, and verify saved options and horizontal alignment.
+- [ ] **28. Selection and row actions.** Exercise row menus, visible-row selection, and bulk actions. Verify the target of open, edit, duplicate, delete, copy, and send.
+- [ ] **29. Play editor.** Create and edit, use Save and Add Another and Previous/Next, then close with dirty values. Verify the intended play after reload.
+- [ ] **30. Fields and variants.** Exercise roster and responsibility pickers, personnel overrides, Opposite/Same As, inherited fields, and reset.
+- [ ] **31. Collections.** Save, load, rename, share, and remove a collection. Verify membership and order with active filters and after reload.
+- [ ] **32. Reports.** Open Data Health, Balance, Situations, Touches, Constraints, and Identity. Compare counts, drill-downs, and empty states with fixtures.
+- [ ] **33. Cleanup.** Check field, category, relationship, media, and responsibility cleanup. Compare preview scope and count, cancel, then apply to known records.
+- [ ] **34. CSV and handoffs.** Exercise valid and invalid import, preview/rejected rows, and CSV round trip. Verify exact filtered sets sent to Script and Call Sheet.
+
+## 35–43 · Practice Script
+
+- [ ] **35. Workbench.** Edit name and date, switch Grid/Timeline, and open Scripts, Packet, and Workspace Tools. Verify the working script stays in context.
+- [ ] **36. Available plays.** Use search, advanced filters, selection, Add Selected, and Add All. Verify counts, target period, and filter behavior after insertion.
+- [ ] **37. Periods.** Create, rename, duplicate, reorder, jump to, and delete periods. Insert a template and verify rows and settings move with the period.
+- [ ] **38. Rep editing.** Edit calls, defense, assignments, notes, and readiness where offered. Verify the intended row through navigation, filters, and reload.
+- [ ] **39. Row and bulk operations.** Exercise selection, drag, sort, duplicate, move, delete, Undo, and Redo. Verify period boundaries and row order.
+- [ ] **40. Formatting.** Check fields, density, shift and motion styles, wristband numbers, and per-period protection. Compare rows, presentation, and print.
+- [ ] **41. Saves and templates.** Save current, duplicate, load, rename, archive, restore, and manage templates. Verify artifact identity and retry after failure.
+- [ ] **42. Media and practice delivery.** Open diagrams, clips, and discussion. Enter and exit presentation. Verify player publishing and homework entry points.
+- [ ] **43. Handoffs.** Send a script or selected period to Game Plan, Call Sheet, Wristband, and Bulletin Board where offered. Verify membership, order, identity, and formatting.
+
+## 44–51 · Wristband
+
+- [ ] **44. Format and card navigation.** Start Classic and Player formats, switch between them, change columns or zoom where offered, and verify active card and preview.
+- [ ] **45. Card management.** Add, rename, duplicate, reorder, and remove cards. Verify numbering and cell contents after save and reload.
+- [ ] **46. Library and fill.** Test search, filters, favorites, recent plays, Auto-Fill, Smart Fill, and duplicate prevention with empty, partial, and full cards.
+- [ ] **47. Cell editor.** Open by mouse, keyboard, and context menu. Add, replace, clear, and select related plays or variants. Verify exact cell and cancel behavior.
+- [ ] **48. Cell and bulk operations.** Check selection, copy/paste, swap, merge, move, find/replace, Undo, and Redo. Confirm ordering and which settings follow cells.
+- [ ] **49. Formatters.** Verify fields, component order, uppercase, no-vowels options, Under markers, write-ins, shift and motion styles, and line-call-only. Compare cell overrides with card-wide settings.
+- [ ] **50. Appearance.** Verify font adjustment, number style, header and card colors, column colors, logo, and reset on filled and empty previews.
+- [ ] **51. Saves and source links.** Test templates, Save As, load, create from Script or Game Plan, reconcile, and send to Call Sheet. Compare membership and linked numbers.
+
+## 52–59 · Call Sheet
+
+- [ ] **52. Views and scopes.** Switch Full Sheet Front, Back, Personnel, and Index Card faces. Change orientation with pending edits and verify draft continuity.
+- [ ] **53. Play picker.** Search, combine and clear filters, choose a variant, and add to a category. Verify duplicates and stale targets get clear feedback.
+- [ ] **54. Categories.** Add, rename, color, collapse, reorder, and delete. Verify targets, notes, dividers, spacers, and paired hashes.
+- [ ] **55. Layout and row actions.** Test Smart Layout, manual reorder, reset, category sort, row menus, and history where offered. Compare each face’s order and membership.
+- [ ] **56. Display and formatting.** Exercise display presets, full-call styling, widths or wrapping, and row overrides. Verify changing personnel and display preserves pending notes.
+- [ ] **57. Save safety.** Load a template or saved sheet, update the current sheet, create a copy, and switch drafts. Verify destination, source contents, and recovery on failure.
+- [ ] **58. Index Card editor.** Edit both 4×6 faces, inspect fit, compare source and local notes, and save, reopen, or remove a card from the library.
+- [ ] **59. Sideline tools.** Exercise Game Plan drawer, Load Wristband, Scouting Intel, Stats, Not on Sheet, Constraints, and Sideline View against a known plan.
+
+## 60–67 · Game Plan and Dashboard
+
+- [ ] **60. Library.** Test search, formation and advanced filters, matchup chips, visible selection, clear, counts, and adding selected plays to the chosen box.
+- [ ] **61. Board structure.** Add, rename, hide, collapse, reorder, clear, and remove boxes. Verify notes, targets, and matching rules after reload.
+- [ ] **62. Play chips.** Move by drag and menu. Exercise remove, flags, variants, and single-box or all-box sort. Verify order, counts, and destination.
+- [ ] **63. Smart tools and analysis.** Exercise Smart Builder, suggested fill, scenarios, health, touches, coverage, matchup analysis, and constraints against known data.
+- [ ] **64. Plans.** Test Save, Save As, load, compare, rename, delete, snapshots, and templates. Verify the active board and copies after reload.
+- [ ] **65. Handoffs.** Preview and send to Script, Call Sheet, Index Cards, or Wristband. Check destination, box order, selected membership, and duplicates.
+- [ ] **66. Dashboard and schedule.** Search and select an opponent, add or remove games, activate a game, and edit week notes. Check opponent, week, and summary agree.
+- [ ] **67. Game Week tasks.** Start, resume, duplicate, archive, and restore a week. Confirm artifact links open the selected week’s work.
+
+## 68–73 · Opponent Scout and Utilities
+
+- [ ] **68. Scout opponents.** Create, rename, activate, and remove. Navigate Overview, Film Log, and Stats with empty and populated data.
+- [ ] **69. Film charting.** Complete wizard and rapid entry. Test Back, Next, Skip, edit, duplicate, delete, Undo, Redo, and templates.
+- [ ] **70. Film Log.** Combine search and filters, change columns, sort, group by game, select visible, and bulk edit. Verify known rows and totals.
+- [ ] **71. Scout reports and handoffs.** Check recommendations sent to Game Plan, Script, Call Sheet, and Playbook. Verify archive, presentation, print, and CSV/JSON round trips.
+- [ ] **72. Installation and Identity.** Exercise search, categories, installed state, bulk install, reorder, readiness, templates, Identity cards, Vision, and print.
+- [ ] **73. Offense Builder.** Search plays, concepts, and formations. Check type and Rated Only filters, detail, ratings, recommendations, reload, and CSV.
+
+## 74–84 · Media, player study, and team communication
+
+- [ ] **74. Signals.** Browse categories and components, review coverage, upload and preview a clip, edit details, play it, and verify replacement or removal.
+- [ ] **75. Play media.** Open diagrams, clips, and tutorials from supported routes. Check first load, playback, missing media, failure and retry, and return to the originating item.
+- [ ] **76. Presentation.** Exercise previous/next, shortcuts, fullscreen, overlays, drawing tools, and exit. Verify the same play or practice context remains selected.
+- [ ] **77. Player workspace.** Verify Home, published practice, Playbook filters, Signals, refresh, Ready, and unavailable or unpublished content.
+- [ ] **78. Quiz and homework.** Exercise source and mode, feedback, resume, submission, Week and Season leaderboards, online verification, private homework, and coach setup and repair.
+- [ ] **79. Bulletin Board browsing.** Test feed filters, search, exact reply results, saved posts, pinning, refresh, and copied links through sign-in.
+- [ ] **80. Bulletin Board formatting.** Use bold, italic, lists, links, and mentions. Add or remove attachments and compare composer, preview, published post, and reopened editor.
+- [ ] **81. Post lifecycle.** Exercise audience, drafts, publish, schedule, reschedule, conflict, withdraw, restore, and reminders with test accounts.
+- [ ] **82. Replies and participation.** Exercise nested replies, reactions, moderation, RSVP, acknowledgment, polls, and play-review progress in staff and player roles.
+- [ ] **83. Calendar.** Test month navigation, Today, date picker, agenda expansion, event create/edit/cancel, subscriptions, refresh, and retry.
+- [ ] **84. Notifications and questions.** Open Notifications, My Questions, coach Inbox, and discussion. Verify unread counts, filters, exact links, replies, resolve, privacy, and offline pending actions.
+
+## 85–92 · Settings, accounts, and recovery
+
+- [ ] **85. Identity and portal.** Edit team identity, welcome, logo, accent, MOTD, and announcements. Compare previews, saved values, and the player view.
+- [ ] **86. Roster.** Add, edit, remove, paste, import, and filter. Verify account linking, missing positions, and homework tags.
+- [ ] **87. Personnel and depth.** Manage packages, sub packages, assignment labels, starters, and depth order. Reopen workbench pickers and check the changes.
+- [ ] **88. Player Accounts and Coach Access.** Invite, copy or resend, link, enable or disable, and change grants. Verify resulting access from the recipient account.
+- [ ] **89. Backup and restore.** Inspect a downloaded backup. Try invalid input, preview, cancel, apply in a disposable workspace, and verify rollback and recovered contents.
+- [ ] **90. Recovery Center and seasons.** Review blocked drafts and held media, reopen a season plan, and preview archived plays, diagrams, and videos. Verify season and import scope.
+- [ ] **91. Sync and release.** Verify queued, saving, offline, conflict, retry, and complete states. Confirm the exact release and missing-media feedback in a second player session.
+- [ ] **92. Second tab and updates.** Exercise second-tab admission and writer handoff, offline reopen, and service-worker update with a pending draft.
+
+## 93–100 · Print, end-to-end verification, and sign-off
+
+- [ ] **93. Print Studio.** Open each artifact route. Verify branding, density, columns, Apply Presets, Copy Name, and empty-data guidance.
+- [ ] **94. Playbook print.** Verify the separate drawer, filtered scope, fields, sort, long calls, and actual output.
+- [ ] **95. Practice packet.** Inspect a generated packet for period order, page breaks, header/footer, wristband numbers, and per-period formatting.
+- [ ] **96. Wristband output.** Inspect actual print or PDF for Classic and Player formats. Verify stock dimensions, copy count, card order, legibility, and preview agreement.
+- [ ] **97. Call Sheet and Game Plan output.** Inspect paper sizes, orientation, margins, columns, wrapping, board print, 4×6 faces, duplex alignment where offered, and the return from print or cancel.
+- [ ] **98. Downloads and clipboard.** Open available CSV, JSON, PDF, and text exports. Verify filenames, quoting, special characters, content, selected scope, and row counts.
+- [ ] **99. Full coaching workflow.** Take a known play from Playbook through Script, Wristband, Game Plan, Call Sheet, print, and player release. Track play identity, personnel, call text, order, and wristband numbers.
+- [ ] **100. Reconcile and retest.** Account for each inventory entry. Retest fixes in the original environment and attach before/after evidence. Add coverage for reproduced regressions where existing tests would miss them.
+
+## Audit log
+
+Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wrong-target edits, permissions, and blocked coaching workflows before visual polish. An open defect needs the shortest reproduction, expected result, actual result, severity, and screenshot or trace. A release gate pass and a completed audit measure different things.
+
+| Build | Point or scope | Result and evidence |
+| --- | --- | --- |
+| `3ee46439` | 04, 06 · Static baseline | Surface inventory contract passed for 123 named surfaces and nine workbench toolbars. Static UI audit reported zero strict findings. `npm run check:quick` passed all three jobs. |
+| `3ee46439` | 02, 03, 18 · Dense desktop baseline | Chromium visited 128 role/viewport/tab combinations with 500 seeded plays. No failed tab switches, blank panels, document horizontal overflow, or captured page errors. The report contains 97 warnings for surfaces with controls below the runner’s touch target threshold. Report in `.gate-artifacts/desktop-audit/stress/`. |
+| `3ee46439` | 10–12, 18–21 · Shell baseline | 23 passed and 7 phone-specific checks skipped in Chromium desktop across the [tab](tests/specs/01-tabs.spec.js) and [header and toolbar](tests/specs/06-headers-toolbars.spec.js) specs. |
+| `3ee46439` | 60, 66, 68–73, 79–83 · Selected feature checks | Seven targeted Chromium tests passed and four skipped for fixture prerequisites. Direct pointer checks confirmed Game Plan filter and add to Holding, plus Offense Builder rating, filter, and persistence. |
+| `v2123` | 04, 07, 93 · Desktop snapshots and Print Studio | Captured 21 screenshots across Chromium 149 and desktop WebKit 26.5, with 1,237 rendered control occurrences in the initial inventory. Chromium checked five artifact cards, empty-data guidance, preset changes, the actual copied filename, and close behavior. WebKit checked card rendering and Escape. Screenshots and control list in `.gate-artifacts/desktop-audit/inventory/`. |
+| `v2123` | 06, 100 · First fix batch retest | All three quick-check jobs and six focused Chromium tests passed. The browser report is in `.gate-artifacts/desktop-audit/batch-one/`. |
+
+### First fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 08, 14, 20 | About and Terms open above sign-in and accept pointer and keyboard input. Verified nested navigation, Escape, close button, backdrop, and focus return, including the signed-in compact header. |
+| 16, 36 | Desktop Script Library reopens with advanced filters collapsed and retains active criteria. Expanded filters use two compact columns. Verified desktop at 1440×900 and 1181×640, plus iPad WebKit portrait and landscape. |
+| 20, 72 | Identity cards collapse visibly when their expanded state changes. Smart Installation Report receives and retains focus, supports keyboard Print, and closes on Escape. Verified desktop and narrow Identity layouts and the report’s keyboard path. |
+| 20, 93 | Print Studio closes on Escape and restores focus to Print. Verified Chromium desktop and desktop WebKit. |
+
+### Open findings
+
+| Point | Reproduction and expected outcome |
+| --- | --- |
+| 19–20 | In desktop Playbook, open Filters or Data and press Escape. The layer closes, then focus lands on Columns. Focus should return to the control that opened the dismissed surface. |
+| 20, 24 | From Playbook search, Tab through the page. Focus can land on the Close button inside the closed Call Sheet Display & Format drawer. A closed drawer should stay out of the keyboard sequence. |
+| 19, 60 | In Game Plan, open Filter → Play Types. Clicking Library search leaves the disclosure open. After selecting Run, pressing Escape clears the filter and restores all results. Dismissal should preserve the applied filter. |
+| 66, 68 | Visit Scout, then select an opponent on Dashboard and return to Scout. The Game Week bar updates immediately, while the opponent card lacks the Active badge until reload. Both screens should reflect the same selection. |

@@ -430,12 +430,11 @@ function openPrintStudio() {
     </section>`;
   document.body.appendChild(overlay);
   renderPrintStudio();
-  if (typeof trapFocus === "function") trapFocus(overlay);
   if (typeof openLayer === "function")
     openLayer(overlay, {
       id: "print-studio",
       exclusive: false,
-      trapFocus: false,
+      onEscape: closePrintStudio,
     });
   requestAnimationFrame(() => overlay.classList.add("visible"));
 }

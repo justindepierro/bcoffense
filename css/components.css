@@ -785,7 +785,7 @@ body.app-layer-locked {
 .about-bcoffense-modal {
   max-width: 620px;
 }
-.about-bcoffense-overlay {
+.modal-overlay.about-bcoffense-overlay {
   /* The legal links are available before authentication, so their dialog must
      sit above the signed-out access gate rather than behind it. */
   z-index: calc(var(--z-skip-link) + 1);

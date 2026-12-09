@@ -374,11 +374,23 @@ function showModal(message, opts = {}) {
       </div>
     `;
     document.body.appendChild(overlay);
-    _openCustomModalLayer(overlay, `custom-modal-${mid}`);
-    requestAnimationFrame(() => overlay.classList.add("visible"));
-
     const okBtn = overlay.querySelector(`#modalOkBtn${mid}`);
-    okBtn.focus();
+    requestAnimationFrame(() => {
+      // The hidden overlay cannot receive focus before it becomes visible.
+      overlay.classList.add("visible");
+      const id = `custom-modal-${mid}`;
+      if (typeof openLayer === "function") {
+        openLayer(overlay, {
+          id,
+          exclusive: false,
+          initialFocus: okBtn,
+          onEscape: close,
+        });
+      } else {
+        _openCustomModalLayer(overlay, id);
+        okBtn.focus({ preventScroll: true });
+      }
+    });
 
     function close() {
       _closeCustomModalLayer(overlay);
@@ -398,7 +410,7 @@ function showModal(message, opts = {}) {
       if (e.target === overlay) close();
     });
     overlay.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" || e.key === "Enter") {
+      if (e.key === "Escape") {
         e.preventDefault();
         close();
       }

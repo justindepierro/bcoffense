@@ -281,3 +281,58 @@ test.describe("Installation and Identity staff tablet landscape", () => {
     await assertNoHorizontalOverflow(page);
   });
 });
+
+test("Identity cards keep visible content in sync with their expanded state", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Uses desktop and narrow window sizes.");
+
+  await login(page, { role: "coach", username: "coach" });
+  await dismissFirstUse(page);
+
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 480, height: 800 }]) {
+    await page.setViewportSize(viewport);
+    await goToTab(page, "playbook");
+    await goToTab(page, "identity");
+
+    const card = page.locator("#identity .id-card").filter({ hasText: "Identity Statement" });
+    const trigger = card.getByRole("button", { name: "Identity Statement" });
+    const content = card.locator(".id-card-body");
+    if (await trigger.getAttribute("aria-expanded") === "false") await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(content).toBeVisible();
+
+    await trigger.click();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(content).toBeHidden();
+
+    await trigger.press("Enter");
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await expect(content).toBeVisible();
+  }
+});
+
+test("Smart Installation Report keeps keyboard focus and lets Print work before Escape closes it", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium-desktop", "Uses the desktop Smart Report button.");
+
+  await login(page, { role: "coach", username: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "installation");
+  await page.evaluate(() => {
+    window.print = () => document.body.setAttribute("data-test-report-printed", "true");
+  });
+
+  const trigger = page.locator("#installation").getByRole("button", { name: /Smart Report/ });
+  await trigger.click();
+  const report = page.getByRole("dialog", { name: /Smart Installation Report/ });
+  const okButton = report.getByRole("button", { name: "OK" });
+  const printButton = report.getByRole("button", { name: /Print Report/ });
+  await expect(okButton).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(printButton).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("body")).toHaveAttribute("data-test-report-printed", "true");
+  await expect(report).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(report).toBeHidden();
+  await expect(trigger).toBeFocused();
+});

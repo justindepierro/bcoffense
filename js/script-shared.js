@@ -187,7 +187,13 @@ function maybeAutoCollapseScriptPlayRail() {
 }
 
 function toggleScriptPlayRail() {
+  const openingLibrary = scriptPlayRailCollapsed;
   scriptPlayRailCollapsed = !scriptPlayRailCollapsed;
+  if (openingLibrary && !document.body.classList.contains("is-mobile-screen")) {
+    // Reopen the desktop library at the results while keeping active filters.
+    filtersCollapsed = true;
+    applyScriptFiltersCollapsedState();
+  }
   applyScriptPlayRailState();
   saveScriptDisplayOptions();
 }
@@ -196,22 +202,9 @@ function toggleScriptPlayRail() {
 // rail; deeper workspace controls live behind the shared Actions hub.
 function setScriptSidebarTab(tab) {
   const rail = document.getElementById("scriptPlayRail");
-  if (!rail) return;
-  if (String(tab) !== "library") return;
-  if (!scriptPlayRailCollapsed) {
-    scriptPlayRailCollapsed = true;
-    applyScriptPlayRailState();
-    saveScriptDisplayOptions();
-    return;
-  }
-  rail.dataset.sidebarTab = "library";
-  if (scriptPlayRailCollapsed) {
-    scriptPlayRailCollapsed = false;
-    applyScriptPlayRailState();
-    saveScriptDisplayOptions();
-  } else {
-    _syncScriptSidebarTabUi();
-  }
+  if (!rail || String(tab) !== "library") return;
+  if (scriptPlayRailCollapsed) rail.dataset.sidebarTab = "library";
+  toggleScriptPlayRail();
 }
 
 function _syncScriptSidebarTabUi() {

@@ -924,17 +924,30 @@
     syncAccountSecurityUi();
   }
 
+  function closeLegalDialog(id) {
+    const overlay = document.getElementById(id);
+    if (!overlay) return;
+    closeLayer(overlay);
+    overlay.remove();
+  }
+
   function closeAboutBCOffense() {
-    document.getElementById("aboutBCOffenseOverlay")?.remove();
+    closeLegalDialog("aboutBCOffenseOverlay");
   }
 
   function closeBCOffenseTerms() {
-    document.getElementById("bcOffenseTermsOverlay")?.remove();
+    closeLegalDialog("bcOffenseTermsOverlay");
+  }
+
+  function openLegalDialog(overlay, onEscape) {
+    closeAboutBCOffense();
+    closeBCOffenseTerms();
+    overlay.classList.add("visible");
+    document.body.appendChild(overlay);
+    openLayer(overlay, { exclusive: false, onEscape });
   }
 
   function openBCOffenseTerms() {
-    closeAboutBCOffense();
-    closeBCOffenseTerms();
     const overlay = document.createElement("div");
     overlay.id = "bcOffenseTermsOverlay";
     overlay.className = "modal-overlay about-bcoffense-overlay";
@@ -967,13 +980,10 @@
         <footer class="about-bcoffense-footer">© 2026 Justin DePierro. All rights reserved.</footer>
       </section>
     `;
-    document.body.appendChild(overlay);
-    requestAnimationFrame(() => overlay.classList.add("visible"));
-    overlay.querySelector("[data-action='closeBCOffenseTerms']")?.focus();
+    openLegalDialog(overlay, closeBCOffenseTerms);
   }
 
   function openAboutBCOffense() {
-    closeAboutBCOffense();
     const overlay = document.createElement("div");
     overlay.id = "aboutBCOffenseOverlay";
     overlay.className = "modal-overlay about-bcoffense-overlay";
@@ -1008,9 +1018,7 @@
         <footer class="about-bcoffense-footer">© 2026 Justin DePierro. All rights reserved.</footer>
       </section>
     `;
-    document.body.appendChild(overlay);
-    requestAnimationFrame(() => overlay.classList.add("visible"));
-    overlay.querySelector("[data-action='closeAboutBCOffense']")?.focus();
+    openLegalDialog(overlay, closeAboutBCOffense);
   }
 
   function traceAuthBlocked(reason, el, extra = {}) {
@@ -1794,6 +1802,8 @@
     }
 
     if (!currentAuthUser) {
+      // These static legal dialogs are also available from the sign-in form.
+      if (e.type === "click" && e.target.closest("#aboutBCOffenseOverlay, #bcOffenseTermsOverlay")) return;
       traceAuthBlocked("no-auth-user", e.target);
       e.preventDefault();
       e.stopImmediatePropagation();
