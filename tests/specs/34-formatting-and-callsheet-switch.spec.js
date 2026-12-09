@@ -1,7 +1,14 @@
 const { test, expect } = require("@playwright/test");
 const { login, dismissFirstUse, goToTab } = require("./helpers");
 
-test.beforeEach(async ({ page }) => {
+const localDesktopWebKitTag = "@local-desktop-webkit";
+
+test.beforeEach(async ({ page }, testInfo) => {
+  if (testInfo.tags.includes(localDesktopWebKitTag)) {
+    test.skip(testInfo.project.name !== "chromium-desktop" || process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local desktop WebKit regression.");
+    // These checks sign in inside the separate desktop WebKit browser.
+    return;
+  }
   await login(page, { role: "coach", username: "coach" });
   await dismissFirstUse(page);
 });
@@ -110,8 +117,7 @@ test("wristband line calls remain proportional in print and preview", async ({ p
   await checkWristbandLineCallPrintSize(page);
 });
 
-test("desktop WebKit wristband line calls remain proportional in print", async ({ playwright }, testInfo) => {
-  test.skip(testInfo.project.name !== "chromium-desktop" || process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local desktop WebKit regression.");
+test("desktop WebKit wristband line calls remain proportional in print", { tag: localDesktopWebKitTag }, async ({ playwright }) => {
   const browser = await playwright.webkit.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 1179, height: 780 } });
@@ -1074,8 +1080,7 @@ test("Index Card line-call size stays proportional in preview and print", async 
   expect(printed.line / printed.call).toBeCloseTo(0.82, 2);
 });
 
-test("desktop WebKit preserves wrapped print indentation and line-call proportions", async ({ playwright }, testInfo) => {
-  test.skip(testInfo.project.name !== "chromium-desktop" || process.env.BCOFFENSE_E2E_LOCAL !== "1", "Local desktop WebKit regression.");
+test("desktop WebKit preserves wrapped print indentation and line-call proportions", { tag: localDesktopWebKitTag }, async ({ playwright }) => {
   const browser = await playwright.webkit.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 785, height: 1055 } });
