@@ -200,13 +200,19 @@ test.describe("pending workspace sync ledger", () => {
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => document.body.classList.contains("app-ready"));
       await goToTab(page, "callsheet");
-      expect(await pending()).toMatchObject({ intentId: held.intentId, reviewRequired: true });
+      expect(await page.evaluate(() => flushCloudAutoPush())).toBe(false);
+      const reloadedHold = await pending();
+      expect(reloadedHold).toMatchObject({ intentId: held.intentId, reviewRequired: true });
       expect(await page.evaluate(() => callSheet["1st-down"].left)).toEqual([]);
 
       await page.evaluate(() => {
         openCallSheetPlayPicker("1st-down", "left");
         addCallSheetPlayFromPicker(plays.find((play) => play.id === "counter"));
       });
+      // The row appears before its IndexedDB journal update commits. Advance the
+      // retry clock only once the corrected generation can be reviewed.
+      await expect.poll(async () => (await pending())?.generation).toBeGreaterThan(reloadedHold.generation);
+      await expect.poll(() => page.evaluate(() => hasUnsavedCallSheetWrites())).toBe(false);
       await page.clock.fastForward(61_000);
       await expect.poll(pending).toBeNull();
       expect(attempts).toHaveLength(2);

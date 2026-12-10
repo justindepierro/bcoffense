@@ -2546,13 +2546,16 @@
     window.workspaceScope.enter({ teamId: context.teamId, seasonId: current.seasonId });
   }
 
-  async function createNewSeason() {
-    return openSeasonSetupPlan(null, true);
+  async function createNewSeason(trigger) {
+    return openSeasonSetupPlan(trigger, true);
   }
 
   let seasonPlanOpen = false;
   async function openSeasonSetupPlan(event, create = false) {
     const input = event?.target;
+    const previousFocus = document.activeElement;
+    const trigger = event instanceof HTMLElement ? event : input?.type === "file"
+      ? document.querySelector('[data-target="pbSeasonPlanFile"]') : previousFocus;
     const file = input?.files?.[0];
     if (input?.type === "file") {
       input.value = "";
@@ -2636,6 +2639,11 @@
       seasonPlanOpen = false;
       buttons.forEach((button) => { button.disabled = false; });
       status.textContent = blockedMessage;
+      const active = document.activeElement;
+      if (!controller.signal.aborted && trigger?.isConnected && (active === document.body || active === previousFocus ||
+          active?.closest(".custom-modal-overlay:not(.visible)"))) {
+        focusLayerElement(trigger);
+      }
     }
   }
 
@@ -4673,7 +4681,7 @@
     return applyCloudBackupImmediately(remote, opts);
   }
 
-  async function pullCloudBackup() {
+  async function pullCloudBackup(trigger) {
     try {
       setCloudSyncBusy(true);
       updateCloudSyncModalStatus("Fetching team workspace...", "info");
@@ -4693,12 +4701,20 @@
         return result;
       }
       const remote = await fetchCloudBackup();
-      await restoreCloudBackup(remote);
+      updateCloudSyncModalStatus("Cloud workspace is available for recovery.", "info");
+      await restoreCloudBackup(remote, {
+        returnFocus: trigger,
+        navigate: trigger?.closest("#cloudSyncOverlay") ? false : undefined,
+      });
     } catch (err) {
       updateCloudSyncModalStatus(err.message, "error");
       showToast(err.message, { type: "error", duration: 6000 });
     } finally {
       setCloudSyncBusy(false);
+      const activeLayer = typeof getActiveLayerState === "function" ? getActiveLayerState() : null;
+      if (trigger?.isConnected && activeLayer?.element.contains(trigger)) {
+        trigger.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -5344,8 +5360,11 @@
       }
       if (result.publishActivity) recordPublishActivity(result.publishActivity);
       _cloudCompleteJob(cloudJobKey, { label: "Team update published" });
-      if (!needsFollowUpPublish && typeof window.completePlayerPublishJobs === "function") {
-        window.completePlayerPublishJobs({ label: playerRelease.label });
+      if (!needsFollowUpPublish) {
+        if (typeof window.completePlayerPublishJobs === "function") {
+          window.completePlayerPublishJobs({ label: playerRelease.label });
+        }
+        if (typeof refreshSavedScriptPublishReceipts === "function") refreshSavedScriptPublishReceipts();
       }
       return true;
     } catch (err) {
@@ -5985,7 +6004,7 @@
     sessionStorage.removeItem(CLOUD_SYNC_AUTO_PULL_SESSION_KEY);
   }
 
-  function openCloudSyncModal() {
+  function openCloudSyncModal(trigger) {
     if (!userCanOpenRecoveryTools()) {
       if (typeof showToast === "function") {
         showToast("Recovery tools are admin-only.", { type: "warning", duration: 3000 });
@@ -5993,7 +6012,10 @@
       return;
     }
     const existing = document.getElementById("cloudSyncOverlay");
-    if (existing) existing.remove();
+    if (existing) return;
+    const menu = trigger?.closest?.(".tool-menu");
+    const wrap = menu?._anchoredWrap || menu?.closest(".tool-menu-wrap");
+    const returnFocus = wrap?.querySelector('[data-action="toggleParentOpen"]') || trigger;
 
     const settings = getCloudSyncSettings();
     const canPush = userCanPushCloudBackup();
@@ -6001,7 +6023,7 @@
     const latestPublish = getLatestPublishActivity();
     const overlay = document.createElement("div");
     overlay.id = "cloudSyncOverlay";
-    overlay.className = "custom-modal-overlay cloud-sync-overlay";
+    overlay.className = "custom-modal-overlay cloud-sync-overlay visible";
     overlay.setAttribute("data-action", "closeCloudSyncModalOverlay");
     overlay.innerHTML = `
       <div class="custom-modal custom-modal-wide cloud-sync-modal" role="dialog" aria-modal="true" aria-labelledby="cloudSyncTitle">
@@ -6034,18 +6056,20 @@
       </div>
     `;
     document.body.appendChild(overlay);
-    trapFocus(overlay);
-    requestAnimationFrame(() => overlay.classList.add("visible"));
-    overlay.querySelector("[data-cloud-sync-action]")?.focus();
+    openLayer(overlay, {
+      exclusive: false,
+      initialFocus: '[data-action="closeCloudSyncModal"]',
+      returnFocus,
+      scrollElement: overlay.querySelector(".cloud-sync-body"),
+      onEscape: closeCloudSyncModal,
+    });
   }
 
   function closeCloudSyncModal() {
     const overlay = document.getElementById("cloudSyncOverlay");
     if (!overlay) return;
-    overlay.classList.remove("visible");
-    overlay.style.pointerEvents = "none";
-    overlay.setAttribute("aria-hidden", "true");
-    setTimeout(() => overlay.remove(), 200);
+    closeLayer(overlay);
+    overlay.remove();
   }
 
   document.addEventListener("DOMContentLoaded", () => {

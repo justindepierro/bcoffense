@@ -8,6 +8,7 @@
   const workspaceSyncJobs = new Map();
   let workspaceSyncClearTimer = 0;
   let workspaceSyncStatusSequence = 0;
+  let workspaceSyncDetails = null;
   // The bottom dock deliberately clears settled work after a short beat so it
   // does not become another permanent floating control. The staff header has
   // a different job: it is the quiet, durable answer to “where is my work?”
@@ -473,6 +474,7 @@
   // Explains every failed sync job in plain language. Offers the job's own
   // fix (for example "Review local work") when one exists, otherwise Retry.
   async function openWorkspaceSyncDetails() {
+    if (workspaceSyncDetails) return;
     const failed = [...workspaceSyncJobs.values()].filter((job) => job.state === "error");
     const channelError = Object.entries(WORKSPACE_SYNC_STATES).find(([, item]) => item.state === "error");
     const summary = getWorkspaceSyncSummary();
@@ -481,20 +483,25 @@
       : [channelError?.[1]?.label || summary.label || "Something needs attention."];
     lines.push("Your edits are saved on this device. Nothing has been lost.");
     const action = summary.action || "";
-    const canRetry = Boolean(summary.canRetry);
-    if (!action && !canRetry) {
-      await showModal(lines.join("\n\n"), { title: "Team sync status", icon: "🛟" });
-      return;
+    const choices = [{ label: "Close", value: "cancel" }];
+    if (action || summary.canRetry) {
+      choices.unshift({ label: action ? summary.actionLabel || "Review" : "Retry now", value: "proceed" });
     }
-    const confirmed = await showConfirm(lines.join("\n\n"), {
-      title: "Team sync status",
-      icon: "🛟",
-      confirmText: action ? summary.actionLabel || "Review" : "Retry now",
-      cancelText: "Close",
-    });
-    if (!confirmed) return;
-    if (action && typeof window[action] === "function") window[action]();
-    else retryWorkspaceSyncWork();
+    const controller = new AbortController();
+    workspaceSyncDetails = controller;
+    try {
+      const choice = await showChoice(lines.join("\n\n"), {
+        title: "Team sync status",
+        icon: "🛟",
+        choices,
+        signal: controller.signal,
+      });
+      if (choice !== "proceed" || controller.signal.aborted) return;
+      if (action && typeof window[action] === "function") window[action]();
+      else retryWorkspaceSyncWork();
+    } finally {
+      if (workspaceSyncDetails === controller) workspaceSyncDetails = null;
+    }
   }
 
   function getWorkspaceSyncConnectivity() {
@@ -890,6 +897,8 @@
   // person's live header/dock. Clearing it at a secure account boundary keeps
   // Team A's retry/error from blocking or misleading Team B on a shared iPad.
   function resetWorkspaceSyncForAuthContext() {
+    workspaceSyncDetails?.abort();
+    workspaceSyncDetails = null;
     if (workspaceSyncClearTimer) {
       clearTimeout(workspaceSyncClearTimer);
       workspaceSyncClearTimer = 0;
@@ -1005,14 +1014,4 @@
   window.runWorkspaceSyncJob = runWorkspaceSyncJob;
   window.retryWorkspaceSyncWork = retryWorkspaceSyncWork;
   window.openWorkspaceSyncDetails = openWorkspaceSyncDetails;
-
-  // The chip is a span (the header owns its layout), so give it the keyboard
-  // behavior of the button it becomes while something needs attention.
-  document.addEventListener("keydown", (event) => {
-    const target = event.target;
-    if ((event.key !== "Enter" && event.key !== " ") || target?.id !== "saveStatus" ||
-        target.dataset.action !== "openWorkspaceSyncDetails") return;
-    event.preventDefault();
-    openWorkspaceSyncDetails();
-  });
 })();

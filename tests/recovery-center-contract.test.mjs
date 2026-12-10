@@ -24,7 +24,7 @@ function getFunctionBody(source, name) {
   assert.fail(`${name} should have a complete function body.`);
 }
 
-assert.match(session, /function openRecoveryCenter\(\)/, "Recovery Center must be explicitly available.");
+assert.match(getFunctionBody(session, "openRecoveryCenter"), /openLayer\(overlay,/, "Recovery Center must register as a dialog layer.");
 assert.match(session, /Review Legacy Recovery/, "Recovery Center must identify legacy drafts clearly.");
 assert.match(session, /cannot overwrite the current workspace/, "Recovery Center must explain that drafts are quarantined.");
 assert.match(session, /discardLegacyRecoveryCandidate/, "Recovery Center must support targeted discard.");

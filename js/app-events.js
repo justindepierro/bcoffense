@@ -98,6 +98,14 @@ document.addEventListener("keydown", (event) => {
  * data-arg / data-target) instead of inline JS.
  * ────────────────────────────────────────────────────────────────── */
 const _ELEMENT_FNS = new Set([
+  "chooseBackupFile",
+  "exportBackup",
+  "openStagedRestoreHistory",
+  "pullCloudBackup",
+  "openCloudSyncModal",
+  "openRecoveryCenter",
+  "openSeasonSetupPlan",
+  "createNewSeason",
   "openPlayerLeaderboardDetail",
   "toggleFilterSection",
   "toggleCollapsiblePanel",

@@ -833,8 +833,8 @@ function _buildPlayEditorLineupSection(play) {
     <div class="team-package-grid ${slots.length === 5 ? "team-package-grid--five" : "team-package-grid--six"}">
       ${slots.map((slot) => `
         <label class="team-package-slot">
-          <span class="team-package-slot-label">${slot.label}</span>
-          <select data-player-slot="${slot.key}" aria-label="${escapeHtml(play?.play || "Play")} ${slot.label} template">
+          <span class="team-package-slot-label">${escapeHtml(slot.label)}</span>
+          <select data-player-slot="${slot.key}" aria-label="${escapeAttr(play?.play || "Play")} ${escapeAttr(slot.label)} template">
             ${buildTeamPlayerOptionMarkup(directAssignments[slot.key] || "")}
           </select>
         </label>

@@ -519,6 +519,8 @@ function renderCoachPublishStatus() {
   `;
 }
 
+const SAVED_SCRIPT_PLAYER_BADGE = '<span class="saved-card-badge saved-card-badge-player">Player Login</span>';
+
 function renderSavedScriptPublishMeta(savedScript) {
   const publishedAt = savedScript.playerPublishedAt || "";
   const unpublishedAt = savedScript.playerUnpublishedAt || "";
@@ -541,6 +543,21 @@ function renderSavedScriptPublishMeta(savedScript) {
     </div>`;
   }
   return "";
+}
+
+function refreshSavedScriptPublishReceipts() {
+  const pending = document.querySelectorAll("#savedScriptsList .saved-card-publish-meta[role='status']");
+  if (!pending.length) return;
+  const scripts = new Map(getActiveSavedScripts({ repair: false }).map((script) => [String(script.id), script]));
+  for (const receipt of pending) {
+    const card = receipt.closest("[data-saved-script-id]");
+    const savedScript = scripts.get(card?.dataset.savedScriptId);
+    if (!savedScript || isPlayerScriptPublishPending(savedScript)) continue;
+    receipt.outerHTML = renderSavedScriptPublishMeta(savedScript);
+    if (savedScript.playerVisible) {
+      card.querySelector(".saved-card-title-row")?.insertAdjacentHTML("beforeend", SAVED_SCRIPT_PLAYER_BADGE);
+    }
+  }
 }
 
 function getPlayerPublishedScripts() {
@@ -953,12 +970,12 @@ function loadSavedScriptsList() {
         (document.getElementById("scriptDate")?.value || "") === (savedScript.date || "");
 
       return `
-            <div class="saved-script-card">
+            <div class="saved-script-card" data-saved-script-id="${escapeAttr(savedScript.id)}">
                 <div class="saved-card-main">
 	                  <div class="saved-card-title-row">
 	                    <div class="saved-card-title">${escapeHtml(savedScript.name)}</div>
 	                    ${isCurrent ? '<span class="saved-card-badge">Current</span>' : ""}
-                      ${savedScript.playerVisible && !isPlayerScriptPublishPending(savedScript) ? '<span class="saved-card-badge saved-card-badge-player">Player Login</span>' : ""}
+	                      ${savedScript.playerVisible && !isPlayerScriptPublishPending(savedScript) ? SAVED_SCRIPT_PLAYER_BADGE : ""}
 	                  </div>
 	                  <div class="saved-card-meta">
 	                    <span>📅 ${stats.dateStr}</span>

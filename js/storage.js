@@ -3239,7 +3239,7 @@ const storageManager = {
     return validateBackupPayload(backup);
   },
 
-  async confirmBackupRestore(backup, warning = "") {
+  async confirmBackupRestore(backup, warning = "", { danger = false, returnFocus } = {}) {
     const validation = this.validateBackup(backup);
     if (!validation.valid) throw new Error(validation.errors.join(" "));
     const warningText = validation.warnings.length
@@ -3253,6 +3253,8 @@ const storageManager = {
       title: "Restore Backup",
       icon: "📥",
       confirmText: "Restore",
+      danger,
+      returnFocus,
     });
   },
 
@@ -4045,6 +4047,7 @@ async function _reloadAppFromStorageInternal(opts = {}) {
   });
 
   await runReloadStep("refresh-derived-state", () => {
+    if (typeof renderTeamNameSubtitle === "function") renderTeamNameSubtitle();
     if (typeof populateFilters === "function") {
       populateFilters();
     }

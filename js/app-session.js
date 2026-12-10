@@ -80,11 +80,11 @@ function getLegacyRecoveryCandidates() {
   }).filter(Boolean);
 }
 
-function closeRecoveryCenter() {
+function closeRecoveryCenter(options) {
   const overlay = document.getElementById("recoveryCenterOverlay");
   if (!overlay) return;
-  overlay.classList.remove("visible");
-  setTimeout(() => overlay.remove(), 160);
+  closeLayer(overlay, options);
+  overlay.remove();
 }
 
 function discardLegacyRecoveryCandidate(key) {
@@ -102,12 +102,14 @@ function discardAllLegacyRecoveryCandidates() {
   if (typeof showToast === "function") showToast("Legacy recovery drafts discarded.", { type: "success" });
 }
 
-function openRecoveryCenter() {
-  closeRecoveryCenter();
+function openRecoveryCenter(trigger) {
+  const active = getActiveLayerState();
+  const returnFocus = active?.id === "recoveryCenterOverlay" ? active.returnFocus : trigger;
+  closeRecoveryCenter({ returnFocus: false });
   const candidates = getLegacyRecoveryCandidates();
   const overlay = document.createElement("div");
   overlay.id = "recoveryCenterOverlay";
-  overlay.className = "custom-modal-overlay";
+  overlay.className = "custom-modal-overlay visible";
   overlay.setAttribute("data-action", "closeRecoveryCenterOverlay");
   const candidateMarkup = candidates.length
     ? candidates.map((candidate) => `
@@ -133,9 +135,13 @@ function openRecoveryCenter() {
       </div>
     </div>`;
   document.body.appendChild(overlay);
-  if (typeof trapFocus === "function") trapFocus(overlay);
-  requestAnimationFrame(() => overlay.classList.add("visible"));
-  overlay.querySelector("button")?.focus();
+  openLayer(overlay, {
+    exclusive: false,
+    initialFocus: '[data-action="closeRecoveryCenter"]',
+    returnFocus,
+    scrollElement: overlay.querySelector(".cloud-sync-body"),
+    onEscape: () => closeRecoveryCenter(),
+  });
 }
 
 function runDraftRestoreCheckForTab(tabName) {

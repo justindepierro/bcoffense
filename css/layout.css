@@ -2331,7 +2331,7 @@ body.app-ready:not(.is-mobile-screen) #script.panel {
   align-items: stretch;
 }
 
-.team-slot-player-row--depth {
+.team-slot-player-row--depth[draggable="true"] {
   cursor: grab;
 }
 
@@ -2356,6 +2356,11 @@ body.app-ready:not(.is-mobile-screen) #script.panel {
   font-size: var(--font-size-xs);
   font-weight: 700;
   cursor: grab;
+}
+
+.team-slot-drag-handle:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 .team-slot-player-row .team-slot-player-select {

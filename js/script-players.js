@@ -172,6 +172,7 @@ function rerenderScriptPreservingScroll(anchorIndex) {
   const newGridHtml = buildScriptPlayerAssignmentGrid(play, anchorIndex, playLabel, opts);
   const existingGrid = row.querySelector(".script-player-grid");
   if (existingGrid && newGridHtml) {
+    const active = existingGrid.contains(document.activeElement) ? document.activeElement : null;
     const assignmentDetailsWasOpen = existingGrid.querySelector(
       ".script-player-assignment-details",
     )?.open;
@@ -187,6 +188,12 @@ function rerenderScriptPreservingScroll(anchorIndex) {
       );
       if (assignmentDetailsWasOpen && replacementDetails) replacementDetails.open = true;
       existingGrid.replaceWith(replacement);
+      if (active) {
+        const field = active.dataset.field || (active.dataset.slot ? "playerAssignment" : "");
+        const slot = active.dataset.slot ? `[data-slot="${CSS.escape(active.dataset.slot)}"]` : "";
+        const control = field && replacement.querySelector(`[data-field="${CSS.escape(field)}"]${slot}`);
+        (control || replacementDetails?.querySelector("summary"))?.focus({ preventScroll: true });
+      }
       return;
     }
   }
@@ -349,10 +356,10 @@ function buildScriptPlayerAssignmentGrid(play, index, playLabel, opts = {}, rend
         ${slots.map((slot) => `
           <div class="script-player-slot ${isScriptPlayerSlotPromoted(play, slot.key) ? "script-player-slot--promoted" : ""}">
             <div class="script-player-slot-head">
-              <span class="script-player-slot-label">${slot.label}</span>
+              <span class="script-player-slot-label">${escapeHtml(slot.label)}</span>
               ${isScriptPlayerSlotPromoted(play, slot.key) ? '<span class="script-player-slot-role">Promoted</span>' : ""}
             </div>
-            <select class="script-player-slot-select" data-field="playerAssignment" data-slot="${slot.key}" data-idx="${index}" aria-label="${escapeHtml(playLabel)} ${slot.label} player">
+            <select class="script-player-slot-select" data-field="playerAssignment" data-slot="${slot.key}" data-idx="${index}" aria-label="${escapeAttr(playLabel)} ${escapeAttr(slot.label)} player">
               ${getPlayerOptionMarkup(assignments[slot.key] || "")}
             </select>
             ${(() => {
@@ -370,7 +377,7 @@ function buildScriptPlayerAssignmentGrid(play, index, playLabel, opts = {}, rend
                 ${currentStarterMarkup}
                 <div class="script-player-depth-list">
                   ${backupIds.map((playerId, depthIndex) => `
-                    <button type="button" class="script-player-depth-chip" data-action="promoteScriptDepthPlayer" data-idx="${index}" data-slot="${slot.key}" data-player-id="${escapeAttr(playerId)}" aria-label="Promote ${escapeHtml(getTeamPlayerSelectionDisplay(playerId))} to ${slot.label} starter on ${escapeHtml(playLabel)}">
+                    <button type="button" class="script-player-depth-chip" data-action="promoteScriptDepthPlayer" data-idx="${index}" data-slot="${slot.key}" data-player-id="${escapeAttr(playerId)}" aria-label="Promote ${escapeAttr(getTeamPlayerSelectionDisplay(playerId))} to ${escapeAttr(slot.label)} starter on ${escapeAttr(playLabel)}">
                       <span class="script-player-depth-chip-role">S${depthIndex + 1}</span>
                       <span class="script-player-depth-chip-name">${escapeHtml(getPlayerDisplay(playerId))}</span>
                     </button>

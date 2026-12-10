@@ -151,7 +151,9 @@ function captureTeamSettingsViewState() {
     ? {
       id: activeEl.id || "",
       field: activeEl.dataset.field || "",
+      action: activeEl.matches(".team-slot-sub-add") ? activeEl.dataset.action : "",
       playerId: activeEl.dataset.playerId || "",
+      depthKind: activeEl.dataset.depthKind || "",
       packageIndex: activeEl.dataset.packageIndex || "",
       groupIndex: activeEl.dataset.groupIndex || "",
       itemIndex: activeEl.dataset.itemIndex || "",
@@ -179,7 +181,9 @@ function findTeamSettingsFocusTarget(focus) {
 
   const selectors = [];
   if (focus.field) selectors.push(`[data-field="${escapeAttr(focus.field)}"]`);
+  if (focus.action) selectors.push(`[data-action="${escapeAttr(focus.action)}"]`);
   if (focus.playerId) selectors.push(`[data-player-id="${escapeAttr(focus.playerId)}"]`);
+  if (focus.depthKind) selectors.push(`[data-depth-kind="${escapeAttr(focus.depthKind)}"]`);
   if (focus.packageIndex) selectors.push(`[data-package-index="${escapeAttr(focus.packageIndex)}"]`);
   if (focus.groupIndex) selectors.push(`[data-group-index="${escapeAttr(focus.groupIndex)}"]`);
   if (focus.itemIndex) selectors.push(`[data-item-index="${escapeAttr(focus.itemIndex)}"]`);
@@ -191,7 +195,9 @@ function findTeamSettingsFocusTarget(focus) {
 
 function restoreTeamSettingsViewState(state) {
   if (!state) return;
+  const activeAfterRender = document.activeElement;
   requestAnimationFrame(() => {
+    if (document.activeElement !== activeAfterRender) return;
     if (typeof state.scrollY === "number") window.scrollTo(0, state.scrollY);
     const target = findTeamSettingsFocusTarget(state.focus);
     if (!target) return;
@@ -527,15 +533,16 @@ function importTeamRosterFromText(rawText) {
     .filter((player) => player.name);
 }
 
-function syncTeamSettingsDependents() {
-  renderTeamSettings();
+function syncTeamSettingsDependents(focus) {
+  renderTeamSettings(focus);
   if (typeof renderScript === "function") {
     renderScript();
   }
 }
 
-function renderTeamSettings() {
+function renderTeamSettings(focus) {
   teamSettingsViewState = captureTeamSettingsViewState();
+  if (focus && teamSettingsViewState) teamSettingsViewState.focus = focus;
   const rosterContainer = document.getElementById("teamRosterList");
   const packageContainer = document.getElementById("teamPersonnelPackages");
   const swapContainer = document.getElementById("teamSwapGroups");
@@ -612,7 +619,7 @@ function renderTeamSettings() {
   ) => `
     <div class="team-package-grid ${slots.length === 5 ? "team-package-grid--five" : "team-package-grid--six"}">
       ${slots.map((slot) => `
-        <label class="team-package-slot ${options.editableLabels ? "team-package-slot--editable" : ""}">
+        <div class="team-package-slot ${options.editableLabels ? "team-package-slot--editable" : ""}">
           <span class="team-package-slot-eyebrow">${slot.defaultLabel}</span>
           ${options.editableLabels
       ? `<input
@@ -625,16 +632,18 @@ function renderTeamSettings() {
                 maxlength="4"
                 aria-label="${escapeHtml(label)} ${slot.defaultLabel} label"
               />`
-      : `<span class="team-package-slot-label">${slot.label}</span>`}
+      : `<span class="team-package-slot-label">${escapeHtml(slot.label)}</span>`}
           ${(() => {
       const playerIds = options.depthChart
         ? getTeamDepthChartForSlot(assignments, slot.key)
         : [assignments[slot.key] || ""].filter(Boolean);
       const selectIds = playerIds.length ? playerIds : [""];
+      const depthKind = options.depthKind || "package";
+      const canReorder = playerIds.length > 1;
       const selectsMarkup = selectIds.map((playerId, depthIndex) => `
-            <div class="team-slot-player-row ${options.depthChart ? "team-slot-player-row--depth" : ""}" ${options.depthChart ? `draggable="true" data-depth-kind="${options.depthKind || "package"}" data-item-index="${itemIndex}" data-slot="${slot.key}" data-depth-index="${depthIndex}"` : ""}>
-              ${options.depthChart ? `<button type="button" class="team-slot-drag-handle" aria-label="Reorder ${escapeHtml(slot.label)} ${depthIndex === 0 ? "starter" : `sub ${depthIndex}`}" title="Drag to reorder">::</button>` : ""}
-              <select class="team-slot-player-select" data-field="${fieldName}" data-item-index="${itemIndex}" data-slot="${slot.key}" data-depth-index="${depthIndex}" aria-label="${escapeHtml(label)} ${slot.label}${depthIndex === 0 ? " starter" : ` sub ${depthIndex}`} ">
+            <div class="team-slot-player-row ${options.depthChart ? "team-slot-player-row--depth" : ""}" ${options.depthChart ? `draggable="${canReorder}" data-depth-kind="${depthKind}" data-item-index="${itemIndex}" data-slot="${slot.key}" data-depth-index="${depthIndex}"` : ""}>
+              ${options.depthChart ? `<button type="button" class="team-slot-drag-handle" data-field="teamDepthReorder" data-depth-kind="${depthKind}" data-item-index="${itemIndex}" data-slot="${slot.key}" data-depth-index="${depthIndex}" aria-label="Reorder ${escapeAttr(slot.label)} ${depthIndex === 0 ? "starter" : `sub ${depthIndex}`}" aria-keyshortcuts="ArrowUp ArrowDown" title="Drag or use the arrow keys to reorder"${canReorder ? "" : " disabled"}>::</button>` : ""}
+              <select class="team-slot-player-select" data-field="${fieldName}" data-item-index="${itemIndex}" data-slot="${slot.key}" data-depth-index="${depthIndex}" aria-label="${escapeAttr(label)} ${escapeAttr(slot.label)}${depthIndex === 0 ? " starter" : ` sub ${depthIndex}`}">
                 ${buildTeamPlayerOptionMarkup(playerId)}
               </select>
               ${options.depthChart && depthIndex > 0
@@ -643,11 +652,11 @@ function renderTeamSettings() {
             </div>
           `).join("");
       const addSubButton = options.depthChart
-        ? `<button type="button" class="btn btn-xs team-slot-sub-add" data-action="${options.addSubAction || "addTeamPackageSub"}" data-item-index="${itemIndex}" data-slot="${slot.key}">Add sub</button>`
+        ? `<button type="button" class="btn btn-xs team-slot-sub-add" data-action="${options.addSubAction || "addTeamPackageSub"}" data-item-index="${itemIndex}" data-slot="${slot.key}" aria-label="Add ${escapeAttr(slot.label)} sub"${playerIds.length ? "" : ' disabled title="Assign a starter first"'}>Add sub</button>`
         : "";
       return `${selectsMarkup}<span class="team-slot-selection">${escapeHtml(formatTeamDepthChartDisplay(playerIds))}</span>${addSubButton}`;
     })()}
-        </label>
+        </div>
       `).join("")}
     </div>
   `;
@@ -763,6 +772,12 @@ function saveTeamDepthChartCollection(kind, collection) {
   return saveTeamPersonnelPackages(collection);
 }
 
+function saveTeamDepthChart(kind, collection, itemIndex, depthChart) {
+  collection[itemIndex].depthChart = depthChart;
+  collection[itemIndex].assignments = getPrimaryAssignmentsFromDepthChart(depthChart);
+  return saveTeamDepthChartCollection(kind, collection) !== false;
+}
+
 function updateTeamDepthChartSlot(kind, itemIndex, slotKey, depthIndex, playerId) {
   if (!slotKey || !Number.isInteger(itemIndex)) return false;
   const collection = getTeamDepthChartCollection(kind);
@@ -773,6 +788,10 @@ function updateTeamDepthChartSlot(kind, itemIndex, slotKey, depthIndex, playerId
     collection[itemIndex].assignments,
   );
   const slotDepth = getTeamDepthChartForSlot(depthChart, slotKey);
+  if (playerId && slotDepth.some((value, index) => value === playerId && index !== depthIndex)) {
+    showToast("This player is already assigned here. Reorder the depth chart to change their place.", { type: "warning" });
+    return false;
+  }
   if (playerId) slotDepth[depthIndex] = playerId;
   else slotDepth.splice(depthIndex, 1);
 
@@ -782,10 +801,7 @@ function updateTeamDepthChartSlot(kind, itemIndex, slotKey, depthIndex, playerId
   if (cleanedDepth.length) depthChart[slotKey] = cleanedDepth;
   else delete depthChart[slotKey];
 
-  collection[itemIndex].depthChart = depthChart;
-  collection[itemIndex].assignments = getPrimaryAssignmentsFromDepthChart(depthChart);
-  saveTeamDepthChartCollection(kind, collection);
-  return true;
+  return saveTeamDepthChart(kind, collection, itemIndex, depthChart);
 }
 
 function addTeamDepthChartSub(kind, itemIndex, slotKey) {
@@ -798,6 +814,7 @@ function addTeamDepthChartSub(kind, itemIndex, slotKey) {
     collection[itemIndex].assignments,
   );
   const slotDepth = getTeamDepthChartForSlot(depthChart, slotKey);
+  if (!slotDepth.length) return false;
   const fallbackPlayer = getTeamRoster().find(
     (player) => !slotDepth.includes(player.id),
   );
@@ -808,10 +825,7 @@ function addTeamDepthChartSub(kind, itemIndex, slotKey) {
 
   slotDepth.push(fallbackPlayer.id);
   depthChart[slotKey] = slotDepth;
-  collection[itemIndex].depthChart = depthChart;
-  collection[itemIndex].assignments = getPrimaryAssignmentsFromDepthChart(depthChart);
-  saveTeamDepthChartCollection(kind, collection);
-  return true;
+  return saveTeamDepthChart(kind, collection, itemIndex, depthChart);
 }
 
 function removeTeamDepthChartSub(kind, itemIndex, slotKey, depthIndex) {
@@ -828,10 +842,7 @@ function removeTeamDepthChartSub(kind, itemIndex, slotKey, depthIndex) {
   if (slotDepth.length) depthChart[slotKey] = slotDepth;
   else delete depthChart[slotKey];
 
-  collection[itemIndex].depthChart = depthChart;
-  collection[itemIndex].assignments = getPrimaryAssignmentsFromDepthChart(depthChart);
-  saveTeamDepthChartCollection(kind, collection);
-  return true;
+  return saveTeamDepthChart(kind, collection, itemIndex, depthChart);
 }
 
 function reorderTeamDepthChartEntry(kind, itemIndex, slotKey, fromIndex, toIndex) {
@@ -856,11 +867,7 @@ function reorderTeamDepthChartEntry(kind, itemIndex, slotKey, fromIndex, toIndex
   const [movedPlayer] = slotDepth.splice(fromIndex, 1);
   slotDepth.splice(toIndex, 0, movedPlayer);
   depthChart[slotKey] = slotDepth;
-  collection[itemIndex].depthChart = depthChart;
-  collection[itemIndex].assignments = getPrimaryAssignmentsFromDepthChart(depthChart);
-
-  saveTeamDepthChartCollection(kind, collection);
-  return true;
+  return saveTeamDepthChart(kind, collection, itemIndex, depthChart);
 }
 
 function addTeamPlayer() {
@@ -948,7 +955,7 @@ function addTeamPersonnelPackage() {
     return;
   }
   packages.push({ personnel, assignments: {} });
-  saveTeamPersonnelPackages(packages);
+  if (saveTeamPersonnelPackages(packages) === false) return;
   setTeamPackageRowExpanded("personnel", personnel.toLowerCase(), true);
   if (input) input.value = "";
   syncTeamSettingsDependents();
@@ -1028,7 +1035,7 @@ function addTeamSwapGroup() {
 
   const groups = getTeamSwapGroups();
   groups.push(group);
-  saveTeamSwapGroups(groups);
+  if (saveTeamSwapGroups(groups) === false) return;
   setTeamPackageRowExpanded("sub-package", group.id, true);
   if (nameEl) nameEl.value = "";
   if (personnelEl) personnelEl.value = "";
@@ -1076,10 +1083,11 @@ function removeTeamPersonnelPackage(packageIndex) {
     });
     return;
   }
-  setTeamPackageRowExpanded("personnel", String(packages[packageIndex].personnel || "").trim().toLowerCase(), false);
+  const removedKey = packages[packageIndex].personnel.toLowerCase();
   packages.splice(packageIndex, 1);
-  saveTeamPersonnelPackages(packages);
-  syncTeamSettingsDependents();
+  if (saveTeamPersonnelPackages(packages) === false) return;
+  setTeamPackageRowExpanded("personnel", removedKey, false);
+  syncTeamSettingsDependents({ id: "teamPackagePersonnelInput" });
   showToast("Personnel package removed");
 }
 
@@ -1087,18 +1095,42 @@ function removeTeamSwapGroup(groupIndex) {
   if (!Number.isInteger(groupIndex)) return;
   const groups = getTeamSwapGroups();
   if (!groups[groupIndex]) return;
-  setTeamPackageRowExpanded("sub-package", groups[groupIndex].id, false);
+  const deletedId = groups[groupIndex].id;
   groups.splice(groupIndex, 1);
-  saveTeamSwapGroups(groups);
-  syncTeamSettingsDependents();
+  if (saveTeamSwapGroups(groups) === false) return;
+  setTeamPackageRowExpanded("sub-package", deletedId, false);
+  syncTeamSettingsDependents({ id: "teamSwapGroupNameInput" });
   showToast("Sub package removed");
 }
 
 function bindTeamDepthChartDragHandlers(container) {
   if (!container) return;
 
+  const matchesDrag = (row) => row && teamDepthDragState &&
+    row.dataset.depthKind === teamDepthDragState.kind &&
+    Number(row.dataset.itemIndex) === teamDepthDragState.itemIndex &&
+    row.dataset.slot === teamDepthDragState.slotKey;
+  const move = ({ kind, itemIndex, slotKey, fromIndex }, toIndex) => {
+    if (reorderTeamDepthChartEntry(kind, itemIndex, slotKey, fromIndex, toIndex)) {
+      syncTeamSettingsDependents({
+        field: "teamDepthReorder", depthKind: kind, itemIndex: String(itemIndex),
+        slot: slotKey, depthIndex: String(toIndex),
+      });
+    }
+  };
+
+  container.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const offset = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+    const handle = event.target.closest('[data-field="teamDepthReorder"]');
+    if (!offset || !handle || handle.disabled) return;
+    event.preventDefault();
+    const { depthKind: kind, itemIndex, slot: slotKey, depthIndex } = handle.dataset;
+    move({ kind, itemIndex: Number(itemIndex), slotKey, fromIndex: Number(depthIndex) }, Number(depthIndex) + offset);
+  });
+
   container.addEventListener("dragstart", (event) => {
-    const row = event.target.closest(".team-slot-player-row--depth");
+    const row = event.target.closest('.team-slot-player-row--depth[draggable="true"]');
     if (!row) return;
     teamDepthDragState = {
       kind: row.dataset.depthKind,
@@ -1115,14 +1147,7 @@ function bindTeamDepthChartDragHandlers(container) {
 
   container.addEventListener("dragover", (event) => {
     const row = event.target.closest(".team-slot-player-row--depth");
-    if (!row || !teamDepthDragState) return;
-    if (
-      row.dataset.depthKind !== teamDepthDragState.kind ||
-      parseInt(row.dataset.itemIndex, 10) !== teamDepthDragState.itemIndex ||
-      row.dataset.slot !== teamDepthDragState.slotKey
-    ) {
-      return;
-    }
+    if (!matchesDrag(row)) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
     row.classList.add("is-drop-target");
@@ -1135,22 +1160,10 @@ function bindTeamDepthChartDragHandlers(container) {
 
   container.addEventListener("drop", (event) => {
     const row = event.target.closest(".team-slot-player-row--depth");
-    if (!row || !teamDepthDragState) return;
+    if (!matchesDrag(row)) return;
     event.preventDefault();
     row.classList.remove("is-drop-target");
-    const toIndex = parseInt(row.dataset.depthIndex, 10);
-    if (
-      reorderTeamDepthChartEntry(
-        teamDepthDragState.kind,
-        teamDepthDragState.itemIndex,
-        teamDepthDragState.slotKey,
-        teamDepthDragState.fromIndex,
-        toIndex,
-      )
-    ) {
-      renderTeamSettings();
-      if (typeof renderScript === "function") renderScript();
-    }
+    move(teamDepthDragState, Number(row.dataset.depthIndex));
     teamDepthDragState = null;
   });
 
@@ -1276,8 +1289,12 @@ function initTeamSettings() {
     if (!packages[packageIndex]) return;
     const slotKey = input.dataset.slot;
     if (!slotKey) return;
+    const previous = packages[packageIndex].labels[slotKey];
     packages[packageIndex].labels = { ...packages[packageIndex].labels, [slotKey]: input.value };
-    saveTeamPersonnelPackages(packages);
+    if (saveTeamPersonnelPackages(packages) === false) {
+      input.value = previous;
+      return;
+    }
     refreshTeamSettingsSelectionUI();
     if (typeof renderScript === "function") renderScript();
   });
@@ -1302,7 +1319,7 @@ function initTeamSettings() {
     const depthIndex = parseInt(select.dataset.depthIndex || "0", 10);
     if (updateTeamDepthChartSlot("package", packageIndex, slotKey, depthIndex, select.value)) {
       syncTeamSettingsDependents();
-    }
+    } else renderTeamSettings();
   });
 
   packageContainer.addEventListener("click", (event) => {
@@ -1311,7 +1328,7 @@ function initTeamSettings() {
       const packageIndex = parseInt(addButton.dataset.itemIndex, 10);
       const slotKey = addButton.dataset.slot;
       if (addTeamDepthChartSub("package", packageIndex, slotKey)) {
-        renderTeamSettings();
+        syncTeamSettingsDependents();
       }
       return;
     }
@@ -1322,7 +1339,7 @@ function initTeamSettings() {
     const slotKey = removeButton.dataset.slot;
     const depthIndex = parseInt(removeButton.dataset.depthIndex || "0", 10);
     if (removeTeamDepthChartSub("package", packageIndex, slotKey, depthIndex)) {
-      renderTeamSettings();
+      syncTeamSettingsDependents({ action: "addTeamPackageSub", itemIndex: String(packageIndex), slot: slotKey });
     }
   });
 
@@ -1333,15 +1350,21 @@ function initTeamSettings() {
     if (!Number.isInteger(groupIndex)) return;
     const groups = getTeamSwapGroups();
     if (!groups[groupIndex]) return;
+    const previous = groups[groupIndex];
+    const next = { ...previous };
     if (input.dataset.field === "teamSwapGroupName") {
       const name = input.value.trim();
       if (!name) return;
-      groups[groupIndex].name = name;
+      next.name = name;
     }
     if (input.dataset.field === "teamSwapGroupPersonnel") {
-      groups[groupIndex].personnel = input.value;
+      next.personnel = input.value;
     }
-    saveTeamSwapGroups(groups);
+    groups[groupIndex] = next;
+    if (saveTeamSwapGroups(groups) === false) {
+      input.value = input.dataset.field === "teamSwapGroupName" ? previous.name : previous.personnel;
+      return;
+    }
     refreshTeamSettingsSelectionUI();
     if (typeof renderScript === "function") renderScript();
   });
@@ -1364,7 +1387,7 @@ function initTeamSettings() {
     const depthIndex = parseInt(select.dataset.depthIndex || "0", 10);
     if (updateTeamDepthChartSlot("swap", groupIndex, slotKey, depthIndex, select.value)) {
       syncTeamSettingsDependents();
-    }
+    } else renderTeamSettings();
   });
 
   swapContainer.addEventListener("click", (event) => {
@@ -1373,8 +1396,7 @@ function initTeamSettings() {
       const groupIndex = parseInt(addButton.dataset.itemIndex, 10);
       const slotKey = addButton.dataset.slot;
       if (addTeamDepthChartSub("swap", groupIndex, slotKey)) {
-        renderTeamSettings();
-        if (typeof renderScript === "function") renderScript();
+        syncTeamSettingsDependents();
       }
       return;
     }
@@ -1385,8 +1407,7 @@ function initTeamSettings() {
     const slotKey = removeButton.dataset.slot;
     const depthIndex = parseInt(removeButton.dataset.depthIndex || "0", 10);
     if (removeTeamDepthChartSub("swap", groupIndex, slotKey, depthIndex)) {
-      renderTeamSettings();
-      if (typeof renderScript === "function") renderScript();
+      syncTeamSettingsDependents({ action: "addTeamSwapGroupSub", itemIndex: String(groupIndex), slot: slotKey });
     }
   });
 
@@ -1669,8 +1690,8 @@ function saveTeamPersonnelPackages(packages) {
     : [];
   const saved = storageManager.set(STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES, normalized);
   _teamInvalidateReadCache(STORAGE_KEYS.TEAM_PERSONNEL_PACKAGES);
+  updateTeamSettingsAutosaveStatus(saved);
   if (!saved) return false;
-  updateTeamSettingsAutosaveStatus();
   return normalized;
 }
 
@@ -1689,9 +1710,10 @@ function saveTeamSwapGroups(groups) {
       .map((group) => normalizeTeamSwapGroup(group))
       .filter((group) => group.name)
     : [];
-  storageManager.set(STORAGE_KEYS.TEAM_SWAP_GROUPS, normalized);
+  const saved = storageManager.set(STORAGE_KEYS.TEAM_SWAP_GROUPS, normalized);
   _teamInvalidateReadCache(STORAGE_KEYS.TEAM_SWAP_GROUPS);
-  updateTeamSettingsAutosaveStatus();
+  updateTeamSettingsAutosaveStatus(saved);
+  if (!saved) return false;
   return normalized;
 }
 

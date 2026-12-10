@@ -545,6 +545,14 @@ window.workspaceTabCoordinator
 
 ```js
 const _ELEMENT_FNS = new Set([
+  "chooseBackupFile",
+  "exportBackup",
+  "openStagedRestoreHistory",
+  "pullCloudBackup",
+  "openCloudSyncModal",
+  "openRecoveryCenter",
+  "openSeasonSetupPlan",
+  "createNewSeason",
   "openPlayerLeaderboardDetail",
   "toggleFilterSection",
   "toggleCollapsiblePanel",

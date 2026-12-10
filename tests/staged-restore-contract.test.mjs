@@ -217,7 +217,7 @@ const staged = vm.runInContext(`
   let activeRestore;
   ${section(stagedSource, "  function assertLocalWorkspaceTeam(", "  function requestResult(")}
   ${section(stagedSource, "  async function confirm()", "  async function rollback()")}
-  ${section(stagedSource, "  async function rollback()", "  async function openHistory()")}
+  ${section(stagedSource, "  async function rollback()", "  async function openHistory(")}
   ({
     confirm, rollback,
     setState(value) { activeRestore = value; },

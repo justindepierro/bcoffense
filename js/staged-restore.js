@@ -287,6 +287,7 @@
     if (activeRestore?.applying) return;
     const overlay = document.getElementById("stagedRestoreOverlay");
     if (overlay) {
+      if (typeof closeLayer === "function") closeLayer(overlay);
       overlay.classList.remove("visible");
       overlay.style.pointerEvents = "none";
       overlay.setAttribute("aria-hidden", "true");
@@ -295,6 +296,41 @@
     const resolver = activeRestore?.resolve;
     activeRestore = null;
     if (typeof resolver === "function") resolver(resolveValue);
+  }
+
+  function syncRestoreLayer(overlay, options = {}) {
+    const initialFocus = overlay.querySelector('[data-action="closeStagedRestoreModal"]:not([disabled])') ||
+      overlay.querySelector(".custom-modal-title");
+    if (typeof openLayer === "function") {
+      openLayer(overlay, {
+        exclusive: false,
+        safeArea: true,
+        scrollElement: overlay.querySelector(".custom-modal-body"),
+        initialFocus,
+        onEscape: () => closeModal(false),
+        ...options,
+      });
+    } else {
+      initialFocus?.focus({ preventScroll: true });
+    }
+  }
+
+  function mountModal(returnFocus) {
+    document.getElementById("stagedRestoreOverlay")?.remove();
+    const overlay = document.createElement("div");
+    overlay.id = "stagedRestoreOverlay";
+    overlay.className = "custom-modal-overlay";
+    overlay.dataset.action = "closeStagedRestoreModalOverlay";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", activeRestore.historyMode ? "Undo device recovery" : "Review team workspace recovery");
+    document.body.appendChild(overlay);
+    renderModal();
+    requestAnimationFrame(() => {
+      if (!overlay.isConnected || overlay.getAttribute("aria-hidden") === "true") return;
+      overlay.classList.add("visible");
+      syncRestoreLayer(overlay, { returnFocus });
+    });
   }
 
   function renderModal() {
@@ -327,7 +363,7 @@
         <p>Your team workspace was replaced only with server-approved team data. Local drafts, device preferences, upload queues, browser media caches, and player-private progress were not included.</p>`;
       actions = `
         <button type="button" class="btn btn-secondary custom-modal-btn" data-action="rollbackStagedRestore" ${applying ? "disabled" : ""}>Undo This Restore</button>
-        <button type="button" class="btn btn-primary custom-modal-btn" data-action="closeStagedRestoreModal">Done</button>`;
+        <button type="button" class="btn btn-primary custom-modal-btn" data-action="closeStagedRestoreModal" ${applying ? "disabled" : ""}>Done</button>`;
     } else if (result === "rolled-back") {
       body = `<div class="staged-restore-result staged-restore-result-ok"><strong>Restore undone.</strong><span>${snapshot?.purpose === "before-portable-import" && Array.isArray(snapshot.restoreKeys) ? "The imported team fields were restored to their pre-import state." : "This device is back to its pre-recovery team workspace."} A snapshot of the workspace before undo is available in recovery history.</span></div>`;
       actions = `<button type="button" class="btn btn-primary custom-modal-btn" data-action="closeStagedRestoreModal">Done</button>`;
@@ -341,7 +377,7 @@
           : "Undoing restores the canonical team workspace captured on this device before the recovery, including overwriting later team changes."} First, the current team workspace is saved as another local snapshot. This does not include drafts or media and does not change the server workspace.</p>`;
       actions = `
         <button type="button" class="btn btn-secondary custom-modal-btn" data-action="rollbackStagedRestore" ${applying || (snapshot?.purpose === "before-portable-import" && Array.isArray(snapshot.restoreKeys) && !snapshot.restoreKeys.length) ? "disabled" : ""}>Undo This Restore</button>
-        <button type="button" class="btn custom-modal-btn custom-modal-cancel" data-action="closeStagedRestoreModal">Close</button>`;
+        <button type="button" class="btn custom-modal-btn custom-modal-cancel" data-action="closeStagedRestoreModal" ${applying ? "disabled" : ""}>Close</button>`;
     } else {
       body = `
         <div class="staged-restore-flow">
@@ -361,10 +397,14 @@
 
     overlay.innerHTML = `
       <div class="custom-modal staged-restore-modal" role="document">
-        <div class="custom-modal-header"><span class="custom-modal-icon">🛟</span><h2 class="custom-modal-title">${historyMode ? "Undo Device Recovery" : "Review Team Workspace Recovery"}</h2></div>
+        <div class="custom-modal-header"><span class="custom-modal-icon">🛟</span><h2 class="custom-modal-title" tabindex="-1">${historyMode ? "Undo Device Recovery" : "Review Team Workspace Recovery"}</h2></div>
         <div class="custom-modal-body">${body}${error ? `<p class="staged-restore-error">${escapeHtml(error)}</p>` : ""}</div>
         <div class="custom-modal-actions">${actions}</div>
       </div>`;
+    if (overlay.classList.contains("visible") &&
+        (typeof getActiveLayerState !== "function" || getActiveLayerState()?.element === overlay)) {
+      syncRestoreLayer(overlay);
+    }
   }
 
   function open(remote, opts = {}) {
@@ -373,6 +413,7 @@
       return Promise.resolve(false);
     }
     if (activeRestore) closeModal(false);
+    const returnFocus = opts.returnFocus || document.activeElement;
     return new Promise(async (resolve) => {
       try {
         const scope = getScope();
@@ -385,6 +426,7 @@
         const local = await captureLocalWorkspace();
         if (getScope() !== scope || getSessionIdentity() !== sessionIdentity) throw new Error("The team session changed. Reopen recovery for the current team.");
         assertLocalWorkspaceTeam(scope);
+        if (activeRestore) return resolve(false);
         activeRestore = {
           resolve,
           remote: { ...remote, backup: incoming },
@@ -400,20 +442,8 @@
           error: "",
           historyMode: false,
         };
-        const existing = document.getElementById("stagedRestoreOverlay");
-        existing?.remove();
-        const overlay = document.createElement("div");
-        overlay.id = "stagedRestoreOverlay";
-        overlay.className = "custom-modal-overlay";
-        overlay.dataset.action = "closeStagedRestoreModalOverlay";
-        overlay.setAttribute("role", "dialog");
-        overlay.setAttribute("aria-modal", "true");
-        overlay.setAttribute("aria-label", "Review team workspace recovery");
-        document.body.appendChild(overlay);
-        renderModal();
-        requestAnimationFrame(() => overlay.classList.add("visible"));
+        mountModal(returnFocus);
       } catch (err) {
-        activeRestore = null;
         showToast(err.message || "Could not prepare the recovery preview.", { type: "error", duration: 6000 });
         resolve(false);
       }
@@ -556,6 +586,7 @@
           staged: false,
           reload: false,
           notify: false,
+          navigate: state.opts?.navigate,
           localRollback: true,
           ...(restoreKeys ? { restoreOnlyKeys: restoreKeys } : {}),
           expectedLocalWorkspace: checked,
@@ -589,7 +620,7 @@
     }
   }
 
-  async function openHistory() {
+  async function openHistory(returnFocus = document.activeElement) {
     if (activeRestore) return;
     try {
       const scope = getScope();
@@ -604,6 +635,7 @@
         return;
       }
       let snapshot = snapshots[0];
+      if (activeRestore) return;
       if (snapshots.length > 1) {
         const selectedId = await showListPicker(
           "Choose a local snapshot to restore. The current workspace will be saved first.",
@@ -612,7 +644,7 @@
             sublabel: `Available until ${formatDate(record.expiresAt)}`,
             value: record.id,
           })),
-          { title: "Device recovery history" },
+          { title: "Device recovery history", returnFocus },
         );
         if (getScope() !== scope || getSessionIdentity() !== sessionIdentity) {
           throw new Error("The team session changed. Reopen recovery for the current team.");
@@ -627,10 +659,11 @@
         assertLocalWorkspaceTeam(scope);
         if (!snapshot) throw new Error("This recovery snapshot is no longer available on this device.");
       }
+      if (activeRestore) return;
       activeRestore = {
         resolve: null,
         remote: null,
-        opts: {},
+        opts: { navigate: returnFocus?.closest("#cloudSyncOverlay") ? false : undefined },
         incoming: snapshot.workspace,
         local: snapshot.workspace,
         changes: [],
@@ -641,17 +674,7 @@
         error: "",
         historyMode: true,
       };
-      document.getElementById("stagedRestoreOverlay")?.remove();
-      const overlay = document.createElement("div");
-      overlay.id = "stagedRestoreOverlay";
-      overlay.className = "custom-modal-overlay";
-      overlay.dataset.action = "closeStagedRestoreModalOverlay";
-      overlay.setAttribute("role", "dialog");
-      overlay.setAttribute("aria-modal", "true");
-      overlay.setAttribute("aria-label", "Undo device recovery");
-      document.body.appendChild(overlay);
-      renderModal();
-      requestAnimationFrame(() => overlay.classList.add("visible"));
+      mountModal(returnFocus);
     } catch (err) {
       showToast(err.message || "Could not open recovery history.", { type: "error", duration: 6000 });
     }

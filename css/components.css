@@ -3774,6 +3774,11 @@ kbd {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-sm);
 }
+@media (min-width: 641px) {
+  .cloud-sync-overlay .cloud-sync-flow-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .cloud-sync-flow-card {
   display: grid;
   gap: 3px;

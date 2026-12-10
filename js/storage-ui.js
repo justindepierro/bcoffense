@@ -11,9 +11,28 @@ function createStorageProgressReporter(label) {
   };
 }
 
-async function exportCompleteBackup() {
+function getBackupControlReturnFocus(trigger) {
+  if (!trigger) return document.activeElement;
+  if (trigger.closest("#pbActionSheet")) return document.getElementById("pbActionSheetToggle");
+  return trigger.closest(".tool-menu-wrap")?.querySelector("[data-action='toggleParentOpen']") || trigger;
+}
+
+const _backupFileReturnFocus = new WeakMap();
+
+function chooseBackupFile(inputId, trigger) {
+  if (getCurrentAuthUser()?.role !== "admin") return;
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const returnFocus = getBackupControlReturnFocus(trigger);
+  _backupFileReturnFocus.set(input, returnFocus);
+  returnFocus?.focus({ preventScroll: true });
+  input.click();
+}
+
+async function exportCompleteBackup(trigger) {
   const user = getCurrentAuthUser();
   if (user?.role !== "admin") return false;
+  const returnFocus = getBackupControlReturnFocus(trigger);
   let backup;
   let itemCount;
   let imageCount;
@@ -46,6 +65,7 @@ async function exportCompleteBackup() {
     showModal("The workspace backup could not be verified. Check this device and try again.", {
       title: "Backup Export Stopped",
       icon: "❌",
+      returnFocus,
     });
     return false;
   }
@@ -68,7 +88,7 @@ async function exportCompleteBackup() {
   const backupSize = storageManager.formatBytes(blob.size);
   showModal(
     `Workspace backup exported.\n\nBackup size: ${backupSize}\nWorkspace records: ${itemCount}${imageWarning || `\nLocal diagrams: ${imageCount}`}\nCloud video, accounts, drafts, and pending uploads are outside this export.`,
-    { title: "Workspace Backup Exported", icon: "✅" },
+    { title: "Workspace Backup Exported", icon: "✅", returnFocus },
   );
   return true;
 }
@@ -76,9 +96,12 @@ async function exportCompleteBackup() {
 let _storageBackupImportInProgress = false;
 
 async function importCompleteBackup(event) {
-  const file = event.target.files[0];
+  const input = event.target;
+  const file = input.files[0];
+  const returnFocus = _backupFileReturnFocus.get(input) || document.activeElement;
+  _backupFileReturnFocus.delete(input);
   if (!file) return;
-  event.target.value = "";
+  input.value = "";
   if (_storageBackupImportInProgress) {
     showToast("A backup import is already in progress.", { type: "warning" });
     return;
@@ -156,7 +179,8 @@ async function importCompleteBackup(event) {
       const baseline = await storageManager.captureRestoreBaseline(portableBackup);
       assertContext();
       const confirmed = await storageManager.confirmBackupRestore(portableBackup,
-        `Save your work and close other app tabs before continuing. This import cannot detect unsaved work in other tabs. A local team-workspace recovery snapshot will be saved before importing; it excludes diagrams, drafts, queues, and device settings and is not a complete backup. Existing diagrams will be kept; only missing diagrams will be imported. The backup's season and cloud sync identity cannot be verified. Existing cloud sync settings are kept, but the device's season and revision markers will be cleared. Review the restored work before publishing.${excludedFields.length ? `\n\nDevice-specific fields in this file will not be imported: ${excludedFields.join(", ")}. Keep the original backup file for review.` : ""}`);
+        `Save your work and close other app tabs before continuing. This import cannot detect unsaved work in other tabs. A local team-workspace recovery snapshot will be saved before importing; it excludes diagrams, drafts, queues, and device settings and is not a complete backup. Existing diagrams will be kept; only missing diagrams will be imported. The backup's season and cloud sync identity cannot be verified. Existing cloud sync settings are kept, but the device's season and revision markers will be cleared. Review the restored work before publishing.${excludedFields.length ? `\n\nDevice-specific fields in this file will not be imported: ${excludedFields.join(", ")}. Keep the original backup file for review.` : ""}`,
+        { danger: true, returnFocus });
       assertReady();
       if (!confirmed) return null;
       if (typeof window.workspaceSync?.withTeamWorkspaceWriteLock !== "function") {
@@ -231,6 +255,7 @@ async function importCompleteBackup(event) {
     await showModal(successMessage, {
       title: "Restored",
       icon: "✅",
+      returnFocus,
     });
   } catch (err) {
     console.error("Backup import failed:", err);
@@ -240,6 +265,7 @@ async function importCompleteBackup(event) {
     await showModal(`${restored ? "The workspace was restored, but follow-up processing failed: " : "Backup import stopped: "}${message}${identityInvalidationAttempted && !restored ? "\n\nThe device's season and revision identity may have changed; review its sync status." : ""}${recoverySnapshotSaved ? "\n\nA local team-workspace snapshot is available in Recovery Tools. It does not include diagrams, drafts, queues, or device settings." : ""}`, {
       title: "Import Error",
       icon: "❌",
+      returnFocus,
     });
   } finally {
     _storageBackupImportInProgress = false;

@@ -315,6 +315,7 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
 
   const ADMIN_ONLY_ACTIONS = new Set([
     "showUpload",
+    "chooseBackupFile",
     "exportBackup",
     "importBackup",
     "exportCompleteBackup",
@@ -336,6 +337,7 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
   // even if an old menu clone or a stale cached node is still present.
   const PLAYER_DATA_MANAGEMENT_ACTIONS = new Set([
     "exportPlaybookCSV",
+    "chooseBackupFile",
     "exportBackup",
     "importBackup",
     "exportCompleteBackup",

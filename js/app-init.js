@@ -244,8 +244,8 @@ async function _preloadQuizSuite() {
   }
 }
 
-function exportBackup() {
-  exportCompleteBackup();
+function exportBackup(trigger) {
+  return exportCompleteBackup(trigger);
 }
 
 function importBackup(event) {

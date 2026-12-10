@@ -355,7 +355,7 @@ function communicationIcon(name) {
 
 function showModal(message, opts = {}) {
   return new Promise((resolve) => {
-    const previouslyFocused = document.activeElement;
+    const previouslyFocused = opts.returnFocus || document.activeElement;
     const title = opts.title || "Notice";
     const icon = communicationIcon(opts.iconName) ||
       (opts.icon ? escapeHtml(opts.icon) : communicationIcon("message-circle"));
@@ -385,6 +385,7 @@ function showModal(message, opts = {}) {
           id,
           exclusive: false,
           initialFocus: okBtn,
+          returnFocus: previouslyFocused,
           onEscape: close,
         });
       } else {
@@ -394,13 +395,14 @@ function showModal(message, opts = {}) {
     });
 
     function close() {
-      _closeCustomModalLayer(overlay);
+      const managedReturn = opts.returnFocus && typeof closeLayer === "function" && closeLayer(overlay);
+      if (!managedReturn) _closeCustomModalLayer(overlay);
       overlay.classList.remove("visible");
       overlay.style.pointerEvents = "none";
       overlay.setAttribute("aria-hidden", "true");
       setTimeout(() => {
         overlay.remove();
-        if (previouslyFocused && previouslyFocused.focus)
+        if (!managedReturn && previouslyFocused?.isConnected)
           previouslyFocused.focus();
       }, 200);
       resolve();
@@ -778,17 +780,20 @@ function showChoice(message, opts = {}) {
     }
     document.body.appendChild(overlay);
     _openCustomModalLayer(overlay, `custom-modal-${mid}`);
-    requestAnimationFrame(() => overlay.classList.add("visible"));
 
     const firstBtn = overlay.querySelector("[data-choice-value]");
     const firstInput = opts.form?.querySelector("input:not(:disabled)");
-    (firstInput || firstBtn)?.focus();
+    const openingFrame = requestAnimationFrame(() => {
+      overlay.classList.add("visible");
+      (firstInput || firstBtn)?.focus();
+    });
 
     let closed = false;
     const abort = () => close(null);
     function close(val) {
       if (closed) return;
       closed = true;
+      cancelAnimationFrame(openingFrame);
       opts.signal?.removeEventListener("abort", abort);
       _closeCustomModalLayer(overlay);
       overlay.classList.remove("visible");
@@ -833,7 +838,7 @@ function showChoice(message, opts = {}) {
  */
 function showListPicker(message, items, opts = {}) {
   return new Promise((resolve) => {
-    const previouslyFocused = document.activeElement;
+    const previouslyFocused = opts.returnFocus || document.activeElement;
     let closed = false;
     const title = opts.title || "Select";
     const icon = communicationIcon(opts.iconName) ||
@@ -884,12 +889,25 @@ function showListPicker(message, items, opts = {}) {
       </div>
     `;
     document.body.appendChild(overlay);
-    _openCustomModalLayer(overlay, `custom-modal-${mid}`);
     const cancelButton = overlay.querySelector("#modalCancelBtn");
+    const id = `custom-modal-${mid}`;
+    const initialFocus = overlay.querySelector(".custom-modal-list-item") || cancelButton;
+    if (opts.returnFocus && typeof openLayer === "function") {
+      openLayer(overlay, {
+        id,
+        exclusive: false,
+        initialFocus,
+        returnFocus: previouslyFocused,
+        onEscape: () => close(null),
+        scrollElement: overlay.querySelector(".custom-modal-list"),
+      });
+    } else {
+      _openCustomModalLayer(overlay, id);
+    }
     requestAnimationFrame(() => {
       if (closed) return;
       overlay.classList.add("visible");
-      (overlay.querySelector(".custom-modal-list-item") || cancelButton).focus({ preventScroll: true });
+      initialFocus.focus({ preventScroll: true });
     });
 
     function close(val) {
