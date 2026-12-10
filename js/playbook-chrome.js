@@ -347,7 +347,7 @@ function hideKeyboardShortcuts() {
 }
 
 // ── #110: Bulk Add Filtered Plays to Week Destination ────────────────────
-async function bulkAddFilteredToWeek() {
+async function bulkAddFilteredToWeek(trigger = document.activeElement) {
   const count = Array.isArray(filteredPlays) ? filteredPlays.length : 0;
   if (!count) { showToast("No plays in current filter to add", { type: "warning" }); return; }
   const selected = filteredPlays.slice();
@@ -368,6 +368,7 @@ async function bulkAddFilteredToWeek() {
   const dest = await showListPicker(`Send ${count} filtered plays to:`, destinations, {
     title: "Add All Filtered to Week",
     iconName: "plus",
+    returnFocus: trigger,
   });
   if (!dest) return;
   if (!selectionIsCurrent()) {
@@ -384,7 +385,7 @@ async function bulkAddFilteredToWeek() {
     ensureFirstPeriod();
     const scriptSnapshot = JSON.stringify(script);
     const scriptRefs = script.slice();
-    const targetIndex = await pickTargetPeriodForAdd(count);
+    const targetIndex = await pickTargetPeriodForAdd(count, trigger);
     if (targetIndex === null) return;
     if (!selectionIsCurrent() || JSON.stringify(script) !== scriptSnapshot ||
         script.length !== scriptRefs.length || script.some((item, index) => item !== scriptRefs[index]) ||
@@ -408,7 +409,7 @@ async function bulkAddFilteredToWeek() {
     if (typeof showTab === "function") showTab("gameplan");
     showToast(`Select boxes in Game Plan to assign these ${count} plays`, { duration: 4000 });
   } else if (dest === "callsheet") {
-    await sendFilteredToCallSheet();
+    await sendFilteredToCallSheet(trigger);
   } else if (dest === "wristband") {
     if (typeof showTab === "function") showTab("wristband");
     showToast(`Use Library search to find and add these ${count} plays`, { duration: 3500 });

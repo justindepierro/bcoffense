@@ -1610,11 +1610,12 @@ function updateScriptArtifactStatus() {
       ? `● Unsaved · ${libraryLabel} · ${countLabel}`
       : `● Unsaved · ${libraryLabel}`;
     el.className = "script-save-status dirty";
-  } else {
-    const destination = activeScriptSaveId
-      ? `Saved to Script Library${activeScriptSaveTitle ? `: ${activeScriptSaveTitle}` : ""}`
-      : "Recovery draft saved locally";
+  } else if (activeScriptSaveId) {
+    const destination = `Saved to Script Library${activeScriptSaveTitle ? `: ${activeScriptSaveTitle}` : ""}`;
     el.textContent = countLabel ? `✓ ${destination} · ${countLabel}` : `✓ ${destination}`;
     el.className = "script-save-status clean";
+  } else {
+    el.textContent = countLabel ? `No saved script open · ${countLabel}` : "No saved script open";
+    el.className = "script-save-status";
   }
 }

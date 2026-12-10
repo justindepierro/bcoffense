@@ -43,6 +43,10 @@ function _sigCanManage() {
   return typeof canEditUser === "function" ? Boolean(canEditUser()) : false;
 }
 
+function _sigCanUpload() {
+  return _sigCanManage() && isActionAllowedForRole("openSignalUploadModal");
+}
+
 function _sigRecordsKey() {
   return STORAGE_KEYS.SIGNALS || "signals";
 }
@@ -842,7 +846,7 @@ function _sigRenderDetailSkeleton(summary, record) {
   const manage = _sigCanManage();
   const component = summary ? _sigComponentByType(summary.componentType) : null;
   const requiresVideo = summary ? _sigSummaryRequiresVideo(summary) : true;
-  const upload = manage && requiresVideo
+  const upload = _sigCanUpload() && requiresVideo
     ? `
       <div class="signals-upload-row">
         <input id="signalClipFile" type="file" accept="video/mp4,video/quicktime,video/*" class="hidden"
@@ -1198,7 +1202,7 @@ function _sigRenderUploadReviewModal() {
 }
 
 async function openSignalUploadReviewModal(file, returnFocus) {
-  if (!_sigCanManage() || !file || !_sigSelected) return;
+  if (!_sigCanUpload() || !file || !_sigSelected) return;
   const summary = _sigFindSummary(_sigSelected.componentType, _sigSelected.compareKey);
   if (!summary) return;
   if (!String(file.type || "").toLowerCase().startsWith("video/")) {
@@ -1272,7 +1276,7 @@ function resetSignalUploadReview() {
 
 async function confirmSignalReviewedUpload() {
   const state = _sigPendingUpload;
-  if (!_sigCanManage() || !state?.prepared || !state.summary || state.stage !== "ready") return;
+  if (!_sigCanUpload() || !state?.prepared || !state.summary || state.stage !== "ready") return;
   const summary = state.summary;
   const publishNewSignal = !summary.record;
   state.stage = "uploading";
@@ -1342,7 +1346,7 @@ async function confirmSignalReviewedUpload() {
 }
 
 function openSignalUploadModal(arg, trigger) {
-  if (!_sigCanManage()) return;
+  if (!_sigCanUpload()) return;
   const summary = _sigSummaryFromArg(arg);
   if (!summary) return;
   _sigSelected = { componentType: summary.componentType, compareKey: summary.compareKey };
@@ -1503,7 +1507,7 @@ function openSignalComponent(arg, trigger) {
   const summary = _sigSummaryFromArg(arg);
   if (!summary || !_sigVisibleForRole(summary)) return;
   _sigSelected = { componentType: summary.componentType, compareKey: summary.compareKey };
-  if (_sigCanManage() && _sigSummaryRequiresVideo(summary)) {
+  if (_sigCanUpload() && _sigSummaryRequiresVideo(summary)) {
     openSignalUploadModal(arg, trigger);
     return;
   }
@@ -1540,7 +1544,7 @@ function _sigProbeDuration(file) {
 }
 
 async function uploadSelectedSignalClip(event) {
-  if (!_sigCanManage()) return;
+  if (!_sigCanUpload()) return;
   const file = event?.target?.files?.[0];
   if (event?.target) event.target.value = "";
   if (!file || !_sigSelected) return;

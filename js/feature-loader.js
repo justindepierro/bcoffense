@@ -129,8 +129,10 @@ async function openDeferredMediaInventory() {
 }
 
 async function openDeferredPrintStudio(trigger) {
+  if (!isActionAllowedForRole("openPrintStudio")) return null;
   try {
     await loadDeferredFeature("print-studio", deferredFeatureSrc("js/print-studio.js"));
+    if (!isActionAllowedForRole("openPrintStudio")) return null;
     if (typeof window.openPrintStudio !== "function" || window.openPrintStudio === openDeferredPrintStudio) {
       throw new Error("Print Studio did not finish starting.");
     }

@@ -1,0 +1,276 @@
+const { expect, test } = require("@playwright/test");
+const { dismissFirstUse, goToTab, login } = require("./helpers");
+
+test.use({ serviceWorkers: "block", viewport: { width: 1440, height: 900 }, actionTimeout: 8000 });
+
+const teamId = "team-e2e";
+const publicPlay = { id: "role-ui-public", play: "Audit Counter", type: "Run", formation: "Trips", personnel: "11" };
+const coachPlay = { id: "role-ui-staff", play: "Audit Specialty", type: "Run", formation: "Trips", personnel: "11", hiddenFromPlayers: true };
+const palette = (page) => page.getByRole("dialog", { name: "Search app and commands" });
+const query = (page) => palette(page).getByRole("searchbox");
+const command = (page, name) => palette(page).locator(".command-palette-result-title").getByText(name, { exact: true });
+const printHeader = (page) => page.locator('.app-header-actions > [data-action="openPrintStudio"]');
+const playersHeader = (page) => page.locator('.app-header-actions > [data-action="openPlayersAdmin"]');
+const boardCreate = (page) => page.locator("#teamStreamCreate").getByRole("button", { name: "Create", exact: true });
+const studyTabs = ["dashboard", "bulletinboard", "playbook", "signals", "script", "quiz"];
+
+test.beforeEach(async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name),
+    "Uses disposable local role fixtures.");
+  await page.route(/https:\/\/fonts\.(?:googleapis|gstatic)\.com\//, (route) =>
+    route.fulfill({ body: "", contentType: "text/css" }));
+});
+
+async function openPalette(page, trigger) {
+  if (trigger) await trigger.press("Enter");
+  else await page.keyboard.press("Control+k");
+  await expect(query(page)).toBeFocused();
+}
+
+async function expectCommand(page, name, visible) {
+  await query(page).fill(name);
+  await expect(command(page, name)).toHaveCount(visible ? 1 : 0, { timeout: 3000 });
+}
+
+async function expectTab(page, tab) {
+  await expect(page.locator(`#${tab}.panel.active`)).toBeVisible();
+  await expect(page.locator(`#tab-${tab}`)).toHaveAttribute("aria-selected", "true");
+}
+
+async function openStudySession(page, role, permissions, tab) {
+  const managedCoach = role === "coach";
+  const user = { username: role, role, label: managedCoach ? "Managed coach" : "Player",
+    teamId, d1UserId: `role-ui-${role}`, ...(managedCoach ? { managedCoach, permissions } : {}) };
+  await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user } }));
+  await page.route("**/api/notifications/count", (route) => route.fulfill({ json: { ok: true, unread: 0 } }));
+  await page.route(/\/api\/team-stream(?:\?|$)/, (route) => {
+    expect(route.request().method()).toBe("GET");
+    const catalog = new URL(route.request().url()).searchParams.has("catalog");
+    return route.fulfill({ json: { ok: true, seasonId: "role-ui-season",
+      ...(catalog
+        ? { releaseRevision: "a".repeat(64), plays: [], practices: [] }
+        : { posts: [], canPublish: permissions.includes("feature:publish_team") }),
+    } });
+  });
+  if (role === "player") {
+    await page.route("**/player/release", (route) => route.fulfill({ json: { ok: true, release: {
+      schema: "bcoffense.player-release/v1",
+      release: { teamId, revision: "role-ui-r1", updatedAt: "2026-12-09T12:00:00Z" },
+      team: { name: "Role UI practice" }, playbook: [publicPlay], scripts: [], signals: [],
+      media: { diagrams: [], diagramMediaIds: [], clipSigs: [] },
+    } } }));
+  }
+  await page.goto(tab ? `/?tab=${tab}` : "/");
+  await expect(page.locator("body")).toHaveClass(/\bapp-ready\b/);
+  await expect(page.locator("#startupLoader")).toBeHidden();
+  await expect(page.locator("body")).toHaveAttribute("data-auth-role", role);
+  if (managedCoach) await expect(page.locator("body")).toHaveAttribute("data-auth-managed-coach", "true");
+  await dismissFirstUse(page);
+}
+
+for (const role of ["admin", "coach"]) {
+  test(`${role} keeps its workspace shortcuts and appropriate header commands`, async ({ page }, testInfo) => {
+    await login(page, { role, username: role });
+    await dismissFirstUse(page);
+    await page.goto("/?tab=callsheet");
+    await expect(page.locator("#startupLoader")).toBeHidden();
+    await expectTab(page, "callsheet");
+    await expect(printHeader(page)).toBeVisible();
+    await expect(playersHeader(page)).toBeVisible();
+    const searchHeader = page.locator("#commandPaletteBtn");
+    await openPalette(page, searchHeader);
+    await expectCommand(page, "Recovery Tools", role === "admin");
+    await expectCommand(page, "Import, Export, and Settings", role === "admin");
+    await expectCommand(page, "Print and Export Studio", true);
+    await page.screenshot({ path: testInfo.outputPath(`${role}-print-command.png`), animations: "disabled", scale: "css" });
+    await query(page).press("Enter");
+    const studio = page.getByRole("dialog", { name: "Print and Export Studio" });
+    await expect(studio).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(searchHeader).toBeFocused();
+    await printHeader(page).press("Enter");
+    await expect(studio).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(printHeader(page)).toBeFocused();
+  });
+}
+
+test("Managed coach without study grants keeps Board and omits unavailable commands", async ({ page }) => {
+  await openStudySession(page, "coach", [], "playbook");
+  await expectTab(page, "bulletinboard");
+  await expect(page.locator("#tab-playbook")).toBeHidden();
+  await expect(printHeader(page)).toBeHidden();
+  await expect(playersHeader(page)).toBeHidden();
+  await expect(boardCreate(page)).toBeHidden();
+  await openPalette(page);
+  await expect(page.locator("#commandPaletteMeta")).toHaveText("Type to search app commands");
+  for (const name of ["Print and Export Studio", "Wristband Quick Search", "Focus Playbook Search", "Call Sheet: Load", "Playbook Data Health"]) {
+    await expectCommand(page, name, false);
+  }
+  await expectCommand(page, "Bulletin Board", true);
+  await query(page).press("Enter");
+  await expectTab(page, "bulletinboard");
+});
+
+test("Managed study grants expose only permitted visible play and study commands", async ({ page }, testInfo) => {
+  await openStudySession(page, "coach", ["tab:dashboard", "tab:playbook", "tab:signals", "tab:script", "tab:quiz", "feature:manage_players"], "playbook");
+  await expectTab(page, "playbook");
+  await page.evaluate(async ({ publicPlay, coachPlay }) => {
+    plays = [publicPlay, coachPlay];
+    await storageManager.setPlaybook(plays, { skipCloudAutoPush: true });
+    invalidateFilterCache();
+    populateFilters();
+    filterPlays();
+  }, { publicPlay, coachPlay });
+  await expect(page.locator("#playbookTable")).toContainText("Audit Counter");
+  await expect(page.locator("#playbookTable")).not.toContainText("Audit Specialty");
+  for (const tab of studyTabs) await expect(page.locator(`#tab-${tab}`)).toBeVisible();
+  await expect(page.locator("#tab-wristband")).toBeHidden();
+  await expect(printHeader(page)).toBeHidden();
+  await expect(playersHeader(page)).toBeVisible();
+
+  await openPalette(page);
+  await query(page).fill("Audit Counter");
+  await expect(command(page, "Open Audit Counter")).toBeVisible();
+  await query(page).fill("Audit Specialty");
+  await expect(command(page, "Open Audit Specialty")).toHaveCount(0, { timeout: 3000 });
+  await expectCommand(page, "Practice Script: Save", false);
+  await expectCommand(page, "Playbook Data Health", false);
+  await expectCommand(page, "Signals", true);
+  await expectCommand(page, "Quiz", true);
+  await page.screenshot({ path: testInfo.outputPath("managed-quiz-command.png"), animations: "disabled", scale: "css" });
+  await query(page).press("Enter");
+  await expectTab(page, "quiz");
+  await expect(page.locator(".quiz-page--player")).toBeVisible();
+  await playersHeader(page).press("Enter");
+  await expect(page.getByRole("dialog", { name: /Player Accounts/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(playersHeader(page)).toBeFocused();
+});
+
+test("Player can search accessible study content without staff commands", async ({ page }) => {
+  await openStudySession(page, "player", []);
+  await expectTab(page, "dashboard");
+  await goToTab(page, "playbook");
+  await expectTab(page, "playbook");
+  await expect(page.locator("#playbookTable")).toContainText("Audit Counter");
+  await expect(printHeader(page)).toBeHidden();
+  await expect(playersHeader(page)).toBeHidden();
+  await expect(page.locator("#tab-callsheet")).toBeHidden();
+  await openPalette(page);
+  await query(page).fill("Audit Counter");
+  await expect(command(page, "Open Audit Counter")).toBeVisible();
+  for (const name of ["Print and Export Studio", "Wristband Quick Search", "Script Day Templates", "Playbook Data Health"]) {
+    await expectCommand(page, name, false);
+  }
+  await expectCommand(page, "Signals", true);
+  await query(page).press("Enter");
+  await expectTab(page, "signals");
+});
+
+for (const canReply of [false, true]) {
+  test(`Managed Questions grant ${canReply ? "with Comments opens reply and the separate Board Create grant" : "opens read-only Inbox"}`, async ({ page }, testInfo) => {
+    const grants = ["tab:dashboard", "feature:questions",
+      ...(canReply ? ["feature:comments", "feature:publish_team"] : [])];
+    const question = {
+      id: "role-ui-question", body: "When do we use the counter?", postType: "question",
+      playId: publicPlay.id, playSignature: publicPlay.play, state: "open", authorName: "Fixture player",
+      createdAt: 1796817600, replyCount: 0,
+    };
+    await page.route(/\/api\/questions(?:\?|$)/, (route) => {
+      expect(route.request().method()).toBe("GET");
+      return route.fulfill({ json: { ok: true, questions: [question], summary: { open: 1, needsResponse: 1 } } });
+    });
+    await openStudySession(page, "coach", grants);
+    await goToTab(page, "dashboard");
+    await expect(page.locator("#coachDailyPrep")).toBeHidden();
+    await expect(page.locator("#coachDailyPublishing")).toBeHidden();
+    const opener = page.getByRole("button", { name: "Open inbox" });
+    await opener.press("Enter");
+    const inbox = page.getByRole("dialog", { name: "Player Inbox" });
+    const item = inbox.locator('[data-q-id="role-ui-question"]');
+    await expect(item).toContainText(question.body);
+    const reply = item.getByRole("button", { name: "Reply", exact: true });
+    if (canReply) {
+      await reply.press("Enter");
+      await expect(item.getByRole("textbox")).toBeFocused();
+    } else {
+      await expect(reply).toHaveCount(0);
+      await expect(item.getByRole("button", { name: "Resolve" })).toHaveCount(0);
+    }
+    await page.keyboard.press("Escape");
+    await expect(inbox).toBeHidden();
+    await expect(opener).toBeFocused();
+    await goToTab(page, "bulletinboard");
+    await expectTab(page, "bulletinboard");
+    await expect(page.locator("#quickToolsFab")).toBeHidden();
+    if (!canReply) {
+      await expect(boardCreate(page)).toBeHidden();
+      return;
+    }
+    await boardCreate(page).press("Enter");
+    await page.getByRole("menuitem", { name: "New team post" }).press("Enter");
+    const composer = page.locator("#teamStreamComposerOverlay");
+    await expect(composer).toBeVisible();
+    await expect(composer.getByRole("textbox", { name: "Message" })).toBeEditable();
+    await page.screenshot({ path: testInfo.outputPath("managed-board-composer.png"), animations: "disabled", scale: "css" });
+    await page.keyboard.press("Escape");
+    await expect(composer).toBeHidden();
+    await expect(boardCreate(page)).toBeFocused();
+  });
+}
+
+for (const [label, mediaGrants] of [
+  ["Media only", ["feature:media_upload"]],
+  ["Edit only", ["feature:edit_workspace"]],
+  ["Edit and Media", ["feature:edit_workspace", "feature:media_upload"]],
+]) {
+  test(`Managed Signals with ${label} follows the upload grant pairing`, async ({ page }, testInfo) => {
+    const grants = ["tab:playbook", "tab:signals", ...mediaGrants];
+    const compareKey = "auditjet";
+    const clipKey = "signals/motion/" + compareKey;
+    const clip = { id: "role-signal-clip", label: "Audit Jet", url: "/role-audit-signal.mp4", duration: 2, size: 130 };
+    await page.route((url) => url.pathname === "/clips/manifest", (route) => {
+      expect(route.request().method()).toBe("GET");
+      return route.fulfill({ json: { ok: true, clips: [clip] } });
+    });
+    await page.route((url) => url.pathname === "/clips/sigs", (route) =>
+      route.fulfill({ json: { ok: true, sigs: [clipKey] } }));
+    await page.route("**/role-audit-signal.mp4", (route) => route.fulfill({ contentType: "video/mp4", body: "" }));
+    await openStudySession(page, "coach", grants, "playbook");
+    await page.evaluate(({ publicPlay, compareKey, clipKey }) => {
+      plays = [{ ...publicPlay, motion: "Audit Jet" }];
+      storageManager.set(STORAGE_KEYS.SIGNALS, [{ id: "motion:" + compareKey, componentType: "motion",
+        componentValue: "Audit Jet", compareKey, clipKey, visibility: "published", clipCount: 1 }],
+        { skipCloudAutoPush: true });
+      _sigRecordsCache = null;
+    }, { publicPlay, compareKey, clipKey });
+    await goToTab(page, "signals");
+    const signals = page.locator("#signalsApp");
+    const chip = signals.locator(".signals-chip", { hasText: "Audit Jet" });
+    await expect(chip).toBeVisible();
+    await chip.press("Enter");
+    const chooser = page.getByRole("dialog", { name: "Audit Jet", exact: true });
+    if (mediaGrants.length < 2) {
+      await expect(signals.getByRole("heading", { name: "Audit Jet", exact: true })).toBeVisible();
+      await expect(chooser).toBeHidden();
+      await expect(page.getByRole("button", { name: "Upload Clip", exact: true })).toHaveCount(0);
+      await expect(chip).toBeFocused();
+      if (mediaGrants.includes("feature:edit_workspace")) {
+        await expect(signals.getByRole("button", { name: "Save Details", exact: true })).toBeVisible();
+      }
+      return;
+    }
+    await expect(chooser).toBeVisible();
+    await expect(chooser.getByRole("button", { name: "Close signal upload" })).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath("managed-signals-chooser.png"), scale: "css" });
+    const fileChooser = page.waitForEvent("filechooser");
+    await chooser.getByRole("button", { name: "Upload Clip", exact: true }).press("Enter");
+    const dialogEvent = await fileChooser;
+    await dialogEvent.setFiles([]);
+    await expect(chooser).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(chooser).toBeHidden();
+    await expect(chip).toBeFocused();
+  });
+}

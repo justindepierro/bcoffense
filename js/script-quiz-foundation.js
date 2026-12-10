@@ -2284,6 +2284,10 @@ function renderQuizPage() {
   const playerWorkspace = _isPlayerQuizWorkspace();
   page.classList.toggle("quiz-page--player", playerWorkspace);
   page.classList.toggle("quiz-page--coach", !playerWorkspace);
+  if (renderManagedQuizHomework()) {
+    const homework = getPlayerQuizHomeworkState();
+    if (!homework.loaded && !homework.loading) void refreshQuizAssignments({ quiet: true });
+  }
 
   if (playerWorkspace) {
     const playerPage = document.getElementById("playerQuizPage");

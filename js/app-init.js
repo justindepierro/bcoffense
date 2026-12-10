@@ -3,14 +3,12 @@ async function initApp() {
   // Prefer the canonical workspace before first paint, but an unavailable
   // network must never leave a coach trapped on the startup screen.
   const STAFF_WORKSPACE_STARTUP_TIMEOUT_MS = 14 * 1000;
+  const setStartupPhase = (message, detail = "") => {
+    if (typeof setStartupLoadingMessage === "function") setStartupLoadingMessage(message);
+    if (typeof setStartupLoadingDetail === "function") setStartupLoadingDetail(detail);
+  };
   const waitForAuthStartup = () => {
     if (typeof whenAuthReady !== "function") return Promise.resolve();
-    if (typeof setStartupLoadingMessage === "function") {
-      setStartupLoadingMessage("Checking secure session...");
-    }
-    if (typeof setStartupLoadingDetail === "function") {
-      setStartupLoadingDetail("Verifying this device's secure access.");
-    }
     // auth.js already owns a short, abortable request deadline. Do not race it
     // with another startup timeout: proceeding without an identity can choose
     // the wrong workspace path and leave a private staff session empty.
@@ -21,9 +19,7 @@ async function initApp() {
     if (user?.role !== "player" || typeof waitForPlayerStartupBootstrap !== "function") {
       return Promise.resolve(null);
     }
-    if (typeof setStartupLoadingMessage === "function") {
-      setStartupLoadingMessage("Checking latest coach update...");
-    }
+    setStartupPhase("Checking latest coach update...");
     return Promise.race([
       waitForPlayerStartupBootstrap({ timeoutMs: 2600 }),
       new Promise((resolve) => setTimeout(() => resolve({ status: "deferred" }), 2800)),
@@ -35,12 +31,7 @@ async function initApp() {
     if (!canReadTeamWorkspace || typeof autoPullLatestCloudBackup !== "function") {
       return Promise.resolve(false);
     }
-    if (typeof setStartupLoadingMessage === "function") {
-      setStartupLoadingMessage("Loading team workspace...");
-    }
-    if (typeof setStartupLoadingDetail === "function") {
-      setStartupLoadingDetail("Getting the latest plays, scripts, media, game plans, and assignments.");
-    }
+    setStartupPhase("Loading team workspace...", "Getting the latest plays, scripts, media, game plans, and assignments.");
     // Every staff login completes its canonical read before first render.
     // A deliberate initial wait is calmer and safer than opening a stale or
     // empty workspace, then visibly reloading it underneath the coach.
@@ -68,9 +59,7 @@ async function initApp() {
   try {
     if (typeof appDiagnostics !== "undefined") appDiagnostics.mark("startup:init");
     runOptionalInit("Bulletin Board link", initRequestedBulletinBoardItem);
-    if (typeof setStartupLoadingMessage === "function") {
-      setStartupLoadingMessage("Checking secure session...");
-    }
+    setStartupPhase("Checking secure session...", "Verifying this device's secure access.");
     // Resolve identity before hydrating IndexedDB. A player device may still
     // contain an old pre-release coach workspace; it is never safe to render
     // that data while we wait for the server-issued player release.
@@ -85,9 +74,7 @@ async function initApp() {
     }
     const needsPlayerRelease = authUser?.role === "player" &&
       !(storageManager?.hasPlayerReleaseCacheForTeam?.(authUser.teamId));
-    if (typeof setStartupLoadingMessage === "function") {
-      setStartupLoadingMessage(needsPlayerRelease ? "Checking latest coach update..." : "Checking saved data...");
-    }
+    setStartupPhase(needsPlayerRelease ? "Checking latest coach update..." : "Checking saved data...");
     const runStartupMigrations = () =>
       trackStartupStorageWrite(() => runMigrations());
     if (typeof appDiagnostics !== "undefined") {
@@ -153,9 +140,7 @@ async function initApp() {
     const readableEmptySeason = Array.isArray(storedPlaybook) && !storedPlaybook.length &&
       _bootstrapHasScopedSeason();
     if (hasUsableStoredPlaybook(storedPlaybook) || confirmedEmptySeason || readableEmptySeason) {
-      if (typeof setStartupLoadingMessage === "function") {
-        setStartupLoadingMessage("Restoring playbook...");
-      }
+      setStartupPhase("Restoring playbook...");
       if (typeof appDiagnostics !== "undefined") {
         await appDiagnostics.measure("startup:restore-session", () =>
           restoreStoredPlaybookSession(storedPlaybook, hydrationContext),
@@ -163,16 +148,14 @@ async function initApp() {
       } else {
         await restoreStoredPlaybookSession(storedPlaybook, hydrationContext);
       }
-    } else if (typeof setStartupLoadingMessage === "function") {
-      setStartupLoadingMessage("Preparing upload workspace...");
+    } else {
+      setStartupPhase("Preparing workspace...");
       if (typeof ensureMobileStartupSurface === "function") {
         ensureMobileStartupSurface();
       }
     }
 
-    if (typeof setStartupLoadingMessage === "function") {
-      setStartupLoadingMessage("Finishing setup...");
-    }
+    setStartupPhase("Finishing setup...");
     initUploadDropZone();
     initScriptDropZone();
     initDefaultScriptDate();
@@ -200,8 +183,14 @@ async function initApp() {
     await waitForAuthStartup();
     await waitForPlayerBootstrapStartup();
     if (window.workspaceScope?.navigating) {
-      setStartupLoadingMessage("Opening the current season...");
+      setStartupPhase("Opening the current season...");
     } else {
+      // The empty player shell can select Home while the first release loads.
+      // Apply an explicit shortcut after bootstrap through the role-aware router.
+      const requestedPlayerTab = window.getCurrentAuthUser?.()?.role === "player" && getRequestedStartupTab();
+      if (requestedPlayerTab && currentActiveTab !== requestedPlayerTab) {
+        applyPendingRestoredStartupTab(requestedPlayerTab);
+      }
       if (typeof appDiagnostics !== "undefined") {
         appDiagnostics.mark(startupFailed ? "startup:failed" : "startup:ready");
       }

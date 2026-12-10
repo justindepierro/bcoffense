@@ -41,6 +41,7 @@ const _CSV_HEADERS = [
   "DeadVs",
   "Opponent",
   "Notes",
+  "PlayerNotes",
 ];
 
 const _CSV_KEYS = [
@@ -86,6 +87,7 @@ const _CSV_KEYS = [
   "deadVs",
   "opponent",
   "notes",
+  "playerNotes",
 ];
 
 function _csvEscape(val) {
@@ -94,7 +96,8 @@ function _csvEscape(val) {
     s.includes(",") ||
     s.includes('"') ||
     s.includes("\n") ||
-    s.includes("\r")
+    s.includes("\r") ||
+    s !== s.trim()
   ) {
     return '"' + s.replace(/"/g, '""') + '"';
   }
@@ -107,8 +110,7 @@ function exportPlaybookCSV() {
     return;
   }
 
-  // Opposite / same-as links ride along as two extra columns, only when the
-  // playbook has any, so a playbook without relations exports unchanged.
+  // Optional relation columns follow the standard play fields.
   const relationColumns = getPlayRelationCsvColumns(plays);
   const withRelations = relationColumns.size > 0;
   const rows = [(withRelations ? [..._CSV_HEADERS, "Opposite", "SameAs"] : _CSV_HEADERS).join(",")];

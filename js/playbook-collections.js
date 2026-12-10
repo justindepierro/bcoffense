@@ -403,7 +403,7 @@ function _pbCollectionTransferIsCurrent(snapshot, filtered = false) {
   }
 }
 
-async function sendFilteredToScript() {
+async function sendFilteredToScript(trigger = document.activeElement) {
   if (filteredPlays.length === 0) {
     showToast("No plays to send — adjust your filters", { type: "warning" });
     return;
@@ -414,7 +414,7 @@ async function sendFilteredToScript() {
   const scriptState = JSON.stringify(script);
   const ok = await showConfirm(
     `Add ${transfer.selected.length} filtered plays to the practice script?`,
-    { title: "Send to Script", icon: "📋", confirmText: "Add All" },
+    { title: "Send to Script", icon: "📋", confirmText: "Add All", returnFocus: trigger },
   );
   if (!ok) return;
 
@@ -427,7 +427,7 @@ async function sendFilteredToScript() {
   const periodScriptRef = script;
   const periodScriptState = JSON.stringify(script);
   const periodRefs = script.slice();
-  const targetSeparatorIndex = await pickTargetPeriodForAdd(transfer.selected.length);
+  const targetSeparatorIndex = await pickTargetPeriodForAdd(transfer.selected.length, trigger);
   if (targetSeparatorIndex === null) return;
   if (!_pbCollectionTransferIsCurrent(transfer, true) || script !== periodScriptRef ||
       JSON.stringify(script) !== periodScriptState || script.length !== periodRefs.length ||
@@ -456,7 +456,7 @@ async function sendFilteredToScript() {
   });
 }
 
-async function sendFilteredToCallSheet() {
+async function sendFilteredToCallSheet(trigger = document.activeElement) {
   if (filteredPlays.length === 0) {
     showToast("No plays to send — adjust your filters", { type: "warning" });
     return;
@@ -467,7 +467,7 @@ async function sendFilteredToCallSheet() {
   const transfer = _pbCollectionTransferSnapshot(filteredPlays);
   const ok = await showConfirm(
     `Auto-place ${transfer.selected.length} filtered plays onto the call sheet based on their preferred fields?\n\nExisting call sheet plays will NOT be removed.`,
-    { title: "Send to Call Sheet", icon: "📊", confirmText: "Place Plays" },
+    { title: "Send to Call Sheet", icon: "📊", confirmText: "Place Plays", returnFocus: trigger },
   );
   if (!ok) return;
   if (!_pbCollectionTransferIsCurrent(transfer, true) || !_csTransferIsCurrent(sheetTransfer)) {
@@ -476,7 +476,12 @@ async function sendFilteredToCallSheet() {
   }
 
   const placed = _addPlaysToCallSheet(transfer.selected);
-  if (placed !== null) showToast(`Placed ${placed} entries on call sheet`, { type: "success" });
+  if (placed === null) return;
+  if (placed === 0) {
+    showToast("No new entries to place on the Call Sheet", { type: "info" });
+    return;
+  }
+  showToast(`Placed ${placed} entries on call sheet`, { type: "success" });
 }
 
 function _addPlaysToScript(playList) {
@@ -497,55 +502,36 @@ function _addPlaysToCallSheet(playList) {
     return null;
   }
 
-  const existing = {};
-  const playKey = (play) =>
-    `${(play.formation || "").toLowerCase()}|${(play.play || "").toLowerCase()}|${(play.personnel || "").toLowerCase()}`;
-
-  if (typeof CALLSHEET_CATEGORIES !== "undefined") {
-    CALLSHEET_CATEGORIES.forEach((cat) => {
-      if (!callSheet[cat.id]) callSheet[cat.id] = { left: [], right: [] };
-      existing[cat.id] = new Set();
-      callSheet[cat.id].left.forEach((play) => existing[cat.id].add(playKey(play)));
-      callSheet[cat.id].right.forEach((play) => existing[cat.id].add(playKey(play)));
-    });
-  }
-
   let totalPlaced = 0;
 
-  playList.forEach((play) => {
+  for (const play of playList) {
     const categories = findMatchingCategories(play);
-    if (categories.length === 0) return;
+    if (categories.length === 0) continue;
 
-    const wbNum =
+    const wristbandNumber =
       typeof getWristbandNumberForPlay === "function"
         ? getWristbandNumberForPlay(play)
         : null;
-    const playWithNum = { ...play, wristbandNumber: wbNum };
-    const key = playKey(play);
+    const hash = (play.preferredHash || "").toLowerCase().trim();
+    for (const catId of categories) {
+      const category = callSheet[catId] ||= { left: [], right: [] };
+      const matches = (placed) => gamePlanTransferCallsMatch(placed, play);
+      if (category.left.some(matches) || category.right.some(matches)) continue;
 
-    categories.forEach((catId) => {
-      if (!existing[catId]) existing[catId] = new Set();
-      if (existing[catId].has(key)) return;
-      existing[catId].add(key);
-
-      const hash = (play.preferredHash || "").toLowerCase().trim();
+      let side;
       if (hash === "left" || hash === "l") {
-        callSheet[catId].left.push(playWithNum);
+        side = "left";
       } else if (hash === "right" || hash === "r") {
-        callSheet[catId].right.push(playWithNum);
+        side = "right";
       } else {
-        const leftLen = callSheet[catId].left.length;
-        const rightLen = callSheet[catId].right.length;
-        if (leftLen <= rightLen) {
-          callSheet[catId].left.push(playWithNum);
-        } else {
-          callSheet[catId].right.push(playWithNum);
-        }
+        side = category.left.length <= category.right.length ? "left" : "right";
       }
+      category[side].push(copyPlayForCallSheet(play, { wristbandNumber }));
       totalPlaced++;
-    });
-  });
+    }
+  }
 
+  if (totalPlaced === 0) return 0;
   if (typeof scheduleRenderCallSheet === "function") {
     scheduleRenderCallSheet();
   } else if (typeof renderCallSheet === "function") {

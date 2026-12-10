@@ -2314,10 +2314,19 @@ function renderMobileCoachNotesCard(gw, opponents, archive) {
 function renderCoachDailyHome(gameWeek, opponent, archive) {
   const home = document.getElementById("coachDailyHome");
   if (!home) return;
-  home.hidden = typeof getCurrentAuthUser !== "function" || !getCurrentAuthUser();
+  const user = getCurrentAuthUser();
+  const managed = user?.role === "coach" && user.managedCoach === true;
+  home.hidden = !user || user.role === "player" || (managed && !canAccessCoachInbox(user));
   if (home.hidden) return;
+  const prep = home.querySelector("#coachDailyPrep");
+  const publishing = home.querySelector("#coachDailyPublishing");
+  prep.hidden = managed;
+  if (managed) {
+    publishing.hidden = true;
+    return;
+  }
   const opponentName = opponent?.name || gameWeek.opponentName || "";
-  home.querySelector("#coachDailyPrep h3").textContent = archive ? "Archived prep" : "Current prep";
+  prep.querySelector("h3").textContent = archive ? "Archived prep" : "Current prep";
   home.querySelector("#coachDailyPrepOpponent").textContent = opponentName || "No opponent selected";
   home.querySelector("#coachDailyPrepWeek").textContent = gameWeek.weekLabel || "Game week";
   const prepButton = home.querySelector("#coachDailyPrepButton");
@@ -2331,7 +2340,6 @@ function renderCoachDailyHome(gameWeek, opponent, archive) {
     prepButton.innerHTML = `${communicationIcon(canOpenPlan ? "target" : "search")} ${prepLabel}`;
   }
 
-  const publishing = home.querySelector("#coachDailyPublishing");
   publishing.hidden = Boolean(archive) || typeof canPublishTeamStream !== "function" || !canPublishTeamStream() ||
     (typeof canAccessTab === "function" && !canAccessTab("script"));
   if (publishing.hidden) return;

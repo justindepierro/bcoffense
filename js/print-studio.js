@@ -394,6 +394,7 @@ function renderPrintStudio({ brandingOnly = false } = {}) {
 }
 
 function openPrintStudio(trigger) {
+  if (!isActionAllowedForRole("openPrintStudio")) return null;
   const utilityMenu = trigger?.closest(".tabs-utilities-menu");
   const returnFocus = utilityMenu?.parentElement.querySelector("#utilitiesMenuBtn") || trigger;
   document.getElementById("printStudioOverlay")?.remove();

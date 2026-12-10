@@ -2443,7 +2443,8 @@ function checkPlayerPortalContracts() {
     !/id="playerDashboardHome"/.test(html) ||
     !/id="commandPaletteBtn"[^>]*data-auth-player-hide="true"/.test(html) ||
     !/class="backup-section"[^>]*data-auth-player-hide="true"/.test(html) ||
-    !/id="quickTools"[^>]*data-auth-player-hide="true"/.test(html) ||
+    !/id="quickToolsMenu"[^>]*data-auth-player-hide="true"/.test(html) ||
+    !/id="quickToolsFab"[^>]*data-auth-player-hide="true"/.test(html) ||
     !/class="script-header-panel[^"]*"[^>]*data-auth-player-hide="true"/.test(html) ||
     !/class="period-buttons"[^>]*data-auth-player-hide="true"/.test(html) ||
     !/viewport-fit=cover/.test(html) ||

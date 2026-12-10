@@ -471,11 +471,8 @@ function initUploadDropZone() {
   uploadBox.addEventListener("drop", (e) => {
     e.preventDefault();
     uploadBox.classList.remove("dragover");
-    const file = e.dataTransfer.files[0];
-    if (file && file.name.endsWith(".csv")) {
-      document.getElementById("csvFile").files = e.dataTransfer.files;
-      handleFileUpload({ target: { files: [file] } });
-    }
+    if (typeof isActionAllowedForRole === "function" && !isActionAllowedForRole("handleFileUpload")) return;
+    handleFileUpload({ target: e.dataTransfer });
   });
 }
 

@@ -73,12 +73,30 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
     autoLinkExactPlayerAccounts: "feature:manage_players",
     openQuizAssignmentManager: "feature:quiz_assignments",
     openQuizAssignmentForSource: "feature:quiz_assignments",
+    openQuizAssignmentDetails: "feature:quiz_assignments",
     assignQuizHomework: "feature:quiz_assignments",
     saveQuizAssignmentDraft: "feature:quiz_assignments",
     createQuizAssignment: "feature:quiz_assignments",
     editQuizAssignmentDraft: "feature:quiz_assignments",
+    duplicateQuizAssignment: "feature:quiz_assignments",
+    followUpQuizAssignment: "feature:quiz_assignments",
     resendQuizAssignment: "feature:quiz_assignments",
     archiveQuizAssignment: "feature:quiz_assignments",
+    setQuizAssignmentField: "feature:quiz_assignments",
+    setQuizAssignmentSearch: "feature:quiz_assignments",
+    setQuizAssignmentSource: "feature:quiz_assignments",
+    setQuizAssignmentSourceId: "feature:quiz_assignments",
+    clearQuizAssignmentFrozenSource: "feature:quiz_assignments",
+    toggleQuizAssignmentPlay: "feature:quiz_assignments",
+    toggleQuizAssignmentRecipient: "feature:quiz_assignments",
+    toggleAllQuizAssignmentPlayers: "feature:quiz_assignments",
+    toggleQuizAssignmentRecipientGroup: "feature:quiz_assignments",
+    toggleQuizAssignmentQuestionType: "feature:quiz_assignments",
+    useQuizAssignmentReadyQuestionTypes: "feature:quiz_assignments",
+    addQuizAssignmentCustomQuestion: "feature:quiz_assignments",
+    removeQuizAssignmentCustomQuestion: "feature:quiz_assignments",
+    setQuizAssignmentCustomQuestionField: "feature:quiz_assignments",
+    applyQuizAssignmentTemplate: "feature:quiz_assignments",
     openSignalUploadModal: "feature:media_upload",
     openPlayDiagramHealthEdit: "feature:media_upload",
     openPublishMediaModal: "feature:media_upload",
@@ -315,6 +333,7 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
 
   const ADMIN_ONLY_ACTIONS = new Set([
     "showUpload",
+    "openCoachAccessManager",
     "chooseBackupFile",
     "exportBackup",
     "importBackup",
@@ -330,6 +349,28 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
     "testCloudSyncConnection",
     "syncPlayImagesToCloud",
     "handleFileUpload",
+  ]);
+
+  // These surfaces belong to the full coaching workspace. A grant for one
+  // study tab or specialized coach tool does not expose its staff workbench.
+  const STAFF_WORKSPACE_ONLY_ACTIONS = new Set([
+    "openPageActions",
+    "openPrintStudio",
+    "toggleVisionMode",
+    "openPlaybookDataHealth",
+    "openPlaybookBalanceReport",
+    "openPlaybookSituationCoverage",
+    "openPlaybookTouchReport",
+    "openPlaybookConstraintMap",
+    "openPlaybookIdentityAlignment",
+    "openWbQuickSearch",
+    "openWristbandTemplatesMenu",
+    "openGamePlanPrintModal",
+    "openScriptTemplatesMenu",
+    "openTemplatesModal",
+    "openGamePlanTemplatesMenu",
+    "resetCurrentGamePlan",
+    "openInstallationTemplatesMenu",
   ]);
 
   // Player devices consume a signed, read-only release. They never own the
@@ -1114,6 +1155,9 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
     }
     if (currentAuthUser.role === "player" && PLAYER_DATA_MANAGEMENT_ACTIONS.has(action)) return false;
     if (ADMIN_ONLY_ACTIONS.has(action)) return isAdminUser();
+    if (STAFF_WORKSPACE_ONLY_ACTIONS.has(action)) {
+      return isAdminUser() || (currentAuthUser.role === "coach" && !isManagedCoachUser());
+    }
     if (isManagedCoachUser()) {
       const requiredPermission = MANAGED_COACH_ACTION_PERMISSIONS[action];
       if (requiredPermission) return hasManagedCoachPermission(requiredPermission);
@@ -1134,6 +1178,11 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
     if (canEditUser()) return true;
     if (el.closest("#authLoginOverlay")) return true;
     if (el.dataset.authAllowInput === "true") return true;
+    if (isManagedCoachUser() && el.closest("#quizAssignmentOverlay")) {
+      const handlers = [el.dataset.oninput, el.dataset.onchange].filter(Boolean);
+      return handlers.length > 0 && hasManagedCoachPermission("feature:quiz_assignments") && handlers.every((handler) =>
+        MANAGED_COACH_ACTION_PERMISSIONS[handler] === "feature:quiz_assignments");
+    }
     if (el.closest(".pb-chip-group")) return true;
     if (el.type === "hidden") return true;
     if (el.type === "file") return false;

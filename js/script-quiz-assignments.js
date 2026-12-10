@@ -10,6 +10,11 @@ const QUIZ_ASSIGNMENT_QUESTION_TYPES = [
   ["call", "What is the call?"],
   ["play_from_rule", "Which play owns this rule?"],
 ];
+const QUIZ_ASSIGNMENT_SOURCE_CHOICES = [
+  ["playbook", "Selected Playbook plays"],
+  ["script", "Saved practice script"],
+  ["gameplan", "Game Plan"],
+];
 
 function _quizAssignmentRequest(path, options = {}) {
   return fetch(path, { credentials: "same-origin", cache: "no-store", ...options, headers: { Accept: "application/json", "X-BC-Auth-Mode": "json", ...(options.headers || {}) } })
@@ -65,6 +70,7 @@ async function refreshQuizAssignments(options = {}) {
         renderPlayerQuizHomeworkCenter();
       }
       if (_isQuizAssignmentStaffClient() && document.getElementById("coachQuizSetupPage")?.offsetParent != null && typeof renderCoachQuizSetupPage === "function") renderCoachQuizSetupPage();
+      renderManagedQuizHomework();
       if (state.draft && document.getElementById("quizAssignmentOverlay")?.classList.contains("hidden") === false) _renderQuizAssignmentModal();
     });
   state.request = request;
@@ -140,7 +146,7 @@ function renderPlayerQuizHomeworkCenter() {
 }
 
 function renderCoachQuizAssignmentsPanel() {
-  const { assignments, error } = getPlayerQuizHomeworkState();
+  const { assignments, error, loaded } = getPlayerQuizHomeworkState();
   const published = assignments.filter((assignment) => assignment.status === "published");
   const verified = published.filter((assignment) => assignment.verificationMode === "verified");
   const recipients = verified.flatMap((assignment) => assignment.recipients || []);
@@ -166,13 +172,50 @@ function renderCoachQuizAssignmentsPanel() {
     </div><div class="coach-quiz-homework__actions"><button type="button" class="btn btn-outline btn-sm" data-action="refreshQuizAssignments">Refresh</button>
     <button type="button" class="btn btn-primary" data-action="openQuizAssignmentManager">+ Build homework</button></div></div>
     ${error ? `<p role="status">${escapeHtml(error)}</p>` : ""}
-    <div class="coach-quiz-homework__grid">${cards || (error ? "" : '<div class="coach-quiz-empty">No homework yet.</div>')}</div></section>`;
+    <div class="coach-quiz-homework__grid">${cards || (error ? "" : `<div class="coach-quiz-empty" role="status">${loaded ? "No homework yet." : "Checking homework…"}</div>`)}</div></section>`;
 }
 
 function _quizAssignmentPlayKey(play, index = 0) { const signature = typeof playSignature === "function" ? playSignature(play) : ""; return String(play?._id || play?.id || signature || `${play?.personnel || ""}|${play?.formation || ""}|${play?.play || ""}|${index}`); }
 function _quizAssignmentCall(play) { return typeof _quizPlainCall === "function" ? _quizPlainCall(play) : [play?.personnel, play?.formation, play?.play].filter(Boolean).join(" ") || "Unnamed play"; }
-function _assignmentCandidatePlays() { return (Array.isArray(plays) ? plays : []).filter((play) => play && !play.isSeparator && !play.playerHidden); }
-function _newQuizAssignmentDraft() { return { assignmentId: "", status: "draft", title: "", instructions: "", requiredScore: 0, dueAt: "", quizMode: "quick", positionKey: "", recipientIds: new Set(), playKeys: new Set(), search: "", sourceKind: "playbook", sourceId: "", questionTypes: new Set(["call"]), customQuestions: [], selectedGroup: "", frozenItems: null, frozenSourceLabel: "", lastSavedAt: 0 }; }
+function _canManageQuizHomework() {
+  return _isQuizAssignmentStaffClient() && isActionAllowedForRole("openQuizAssignmentManager");
+}
+
+function renderManagedQuizHomework() {
+  const host = document.getElementById("managedQuizHomework");
+  if (!host) return false;
+  host.hidden = getCurrentAuthUser()?.managedCoach !== true || !canAccessTab("quiz") || !_canManageQuizHomework();
+  if (host.hidden) {
+    host.replaceChildren();
+    return false;
+  }
+  const active = host.contains(document.activeElement) ? document.activeElement : null;
+  const action = active?.dataset.action;
+  const arg = active?.dataset.arg;
+  host.innerHTML = renderCoachQuizAssignmentsPanel();
+  if (action) {
+    const replacement = [...host.querySelectorAll("[data-action]")].find((button) =>
+      button.dataset.action === action && button.dataset.arg === arg);
+    focusLayerElement(replacement);
+  }
+  return true;
+}
+
+function _quizAssignmentSourceChoices() {
+  if (getCurrentAuthUser()?.managedCoach !== true) return QUIZ_ASSIGNMENT_SOURCE_CHOICES;
+  return QUIZ_ASSIGNMENT_SOURCE_CHOICES.filter(([tab]) => canAccessTab(tab));
+}
+
+function _assignmentCandidatePlays() {
+  if (!_quizAssignmentSourceChoices().some(([kind]) => kind === "playbook")) return [];
+  const managed = getCurrentAuthUser()?.managedCoach === true;
+  return (Array.isArray(plays) ? plays : []).filter((play) =>
+    _isQuizAssignmentSourcePlay(play) && (!managed || !isPlayHiddenFromPlayers(play)));
+}
+function _newQuizAssignmentDraft() {
+  const sourceKind = _quizAssignmentSourceChoices()[0]?.[0] || "";
+  return { assignmentId: "", status: "draft", title: "", instructions: "", requiredScore: 0, dueAt: "", quizMode: "quick", positionKey: "", recipientIds: new Set(), playKeys: new Set(), search: "", sourceKind, sourceId: "", questionTypes: new Set(sourceKind ? ["call"] : []), customQuestions: [], selectedGroup: "", frozenItems: null, frozenSourceLabel: "", lastSavedAt: 0 };
+}
 function _quizAssignmentHasDraftContent(draft = _quizAssignmentState.draft) { return Boolean(draft && (String(draft.title || "").trim() || String(draft.instructions || "").trim() || draft.playKeys?.size || draft.frozenItems?.length || draft.customQuestions?.length || draft.recipientIds?.size)); }
 function _quizAssignmentLocalDate(dueAt) {
   if (!dueAt) return "";
@@ -197,7 +240,12 @@ function _scheduleQuizAssignmentDraftSave() { const draft = _quizAssignmentState
 function _getQuizAssignmentTemplates() { const raw = typeof storageManager !== "undefined" ? storageManager.get(STORAGE_KEYS.QUIZ_ASSIGNMENT_TEMPLATES, []) : []; return (Array.isArray(raw) ? raw : []).filter((template) => template && template.id && template.name).slice(0, 30); }
 function _quizAssignmentTemplatePayload(draft) { return { id: `quiz-template-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name: "", title: String(draft.title || "").slice(0, 120), instructions: String(draft.instructions || "").slice(0, 800), requiredScore: Number(draft.requiredScore || 0), quizMode: String(draft.quizMode || "quick"), positionKey: String(draft.positionKey || ""), questionTypes: [...(draft.questionTypes || [])], customQuestions: (draft.customQuestions || []).map((question) => ({ prompt: String(question.prompt || ""), options: [...(question.options || [])], correctIndex: Number(question.correctIndex || 0) })), updatedAt: Date.now() }; }
 function _applyQuizAssignmentTemplate(draft, template) { if (!draft || !template) return; draft.title = String(template.title || ""); draft.instructions = String(template.instructions || ""); draft.requiredScore = Number(template.requiredScore || 0); draft.quizMode = String(template.quizMode || "quick"); draft.positionKey = String(template.positionKey || ""); draft.questionTypes = new Set(Array.isArray(template.questionTypes) ? template.questionTypes : []); draft.customQuestions = (Array.isArray(template.customQuestions) ? template.customQuestions : []).map((question, index) => ({ prompt: String(question.prompt || ""), options: Array.isArray(question.options) ? [...question.options] : ["", "", "", ""], correctIndex: Number(question.correctIndex || 0), id: `template-${Date.now()}-${index}` })); }
-function _quizAssignmentSources(kind) { if (kind === "script") return typeof _getCoachQuizScriptSources === "function" ? _getCoachQuizScriptSources() : []; if (kind === "gameplan") return typeof _getCoachQuizGamePlanSources === "function" ? _getCoachQuizGamePlanSources() : []; return []; }
+function _quizAssignmentSources(kind) {
+  if (!_quizAssignmentSourceChoices().some(([choice]) => choice === kind)) return [];
+  if (kind === "script") return _getCoachQuizScriptSources();
+  if (kind === "gameplan") return _getCoachQuizGamePlanSources();
+  return [];
+}
 function _quizAssignmentSource(draft) { return _quizAssignmentSources(draft.sourceKind).find((source) => String(source.id) === String(draft.sourceId)) || null; }
 function _isQuizAssignmentSourcePlay(play) {
   return Boolean(play && !play.isSeparator && !play.playerHidden);
@@ -425,17 +473,20 @@ function _renderQuizAssignmentModal() {
     const selected = String(draft.sourceId) === String(entry.id) ? " selected" : "";
     return `<option value="${escapeAttr(entry.id)}"${selected}>${escapeHtml(entry.title)} · ${count} ${count === 1 ? "play" : "plays"}</option>`;
   }).join("");
-  const sourceTabs = `<div class="quiz-assignment-source-tabs">${[["playbook", "Selected Playbook plays"], ["script", "Saved practice script"], ["gameplan", "Game Plan"]].map(([kind, label]) => `<button type="button" class="quiz-assignment-source-tab${draft.sourceKind === kind ? " is-selected" : ""}" data-action="setQuizAssignmentSource" data-arg="${kind}">${label}</button>`).join("")}</div>`;
+  const sourceChoices = _quizAssignmentSourceChoices();
+  const sourceTabs = sourceChoices.length ? `<div class="quiz-assignment-source-tabs">${sourceChoices.map(([kind, label]) => `<button type="button" class="quiz-assignment-source-tab${draft.sourceKind === kind ? " is-selected" : ""}" data-action="setQuizAssignmentSource" data-arg="${kind}">${label}</button>`).join("")}</div>` : "";
   let sourcePicker = "";
   if (draft.sourceKind === "playbook") {
     sourcePicker = `<div class="quiz-assignment-section-head quiz-assignment-section-head--compact"><span>Select the exact plays below. Your selection is frozen into this assignment.</span><input id="quizAssignmentPlaySearch" type="search" value="${escapeAttr(draft.search)}" placeholder="Find plays" aria-label="Find plays" data-oninput="setQuizAssignmentSearch" data-pass="value" /></div><div class="quiz-assignment-play-list">${_renderQuizAssignmentPlayOptions(draft)}</div>`;
-  } else {
+  } else if (sourceChoices.length) {
     sourcePicker = `<label class="quiz-assignment-source-select">${draft.sourceKind === "script" ? "Saved script" : "Game Plan"}<select data-onchange="setQuizAssignmentSourceId" data-pass="value"><option value="">Choose a source</option>${sourceOptions}</select></label>`;
     if (source) {
       const playCount = `${sourceItems.length} ${sourceItems.length === 1 ? "play" : "plays"}`;
       const periods = source.periodCount ? ` · ${source.periodCount} ${source.periodCount === 1 ? "period" : "periods"}` : "";
       sourcePicker += `<div class="quiz-assignment-source-summary"><strong>${escapeHtml(source.title)}</strong><span>${escapeHtml(playCount + periods)}</span></div>`;
     }
+  } else {
+    sourcePicker = '<p class="quiz-assignment-hint">Add coach-written questions when no study source is available.</p>';
   }
   const sourceHealth = getQuizAssignmentSourceHealth(draft);
   const sourceSection = Array.isArray(draft.frozenItems)
@@ -464,10 +515,10 @@ function _renderQuizAssignmentModal() {
 }
 
 async function openQuizAssignmentManager(seed = null) {
-  if (!_isQuizAssignmentStaffClient()) return;
+  if (!_canManageQuizHomework()) return;
   const owner = _quizAssignmentOwner();
   const refreshed = await refreshQuizAssignments({ quiet: false });
-  if (owner !== _quizAssignmentOwner()) return;
+  if (owner !== _quizAssignmentOwner() || !_canManageQuizHomework()) return;
   if (!refreshed && !_quizAssignmentState.loaded) return;
   _quizAssignmentState.draft = seed || _newQuizAssignmentDraft();
   let overlay = document.getElementById("quizAssignmentOverlay");
@@ -480,7 +531,8 @@ async function openQuizAssignmentManager(seed = null) {
   overlay.classList.remove("hidden");
   const focusAction = seed?.assignmentId ? "editQuizAssignmentDraft" : seed?.sourceId ? "openQuizAssignmentForSource" : "openQuizAssignmentManager";
   const focusArg = seed?.assignmentId || (seed?.sourceId ? `${seed.sourceKind}|${encodeURIComponent(seed.sourceId)}` : "");
-  overlay.dataset.returnFocus = `#coachQuizSetupPage [data-action="${focusAction}"]${focusArg ? `[data-arg="${CSS.escape(focusArg)}"]` : ""}`;
+  const hostId = getCurrentAuthUser()?.managedCoach === true ? "managedQuizHomework" : "coachQuizSetupPage";
+  overlay.dataset.returnFocus = `#${hostId} [data-action="${focusAction}"]${focusArg ? `[data-arg="${CSS.escape(focusArg)}"]` : ""}`;
   _renderQuizAssignmentModal();
   if (typeof openLayer === "function") {
     openLayer(overlay, {
@@ -519,8 +571,19 @@ function setQuizAssignmentSearch(value) {
   const list = document.querySelector("#quizAssignmentOverlay .quiz-assignment-play-list");
   if (list) list.innerHTML = _renderQuizAssignmentPlayOptions(draft);
 }
-function setQuizAssignmentSource(kind) { const draft = _quizAssignmentState.draft; if (!draft) return; draft.frozenItems = null; draft.frozenSourceLabel = ""; draft.sourceKind = ["playbook", "script", "gameplan"].includes(kind) ? kind : "playbook"; draft.sourceId = ""; _scheduleQuizAssignmentDraftSave(); _renderQuizAssignmentModal(); }
-function clearQuizAssignmentFrozenSource() { const draft = _quizAssignmentState.draft; if (!draft) return; draft.frozenItems = null; draft.frozenSourceLabel = ""; draft.sourceKind = "playbook"; _scheduleQuizAssignmentDraftSave(); _renderQuizAssignmentModal(); }
+function setQuizAssignmentSource(kind) {
+  const draft = _quizAssignmentState.draft;
+  if (!draft || (kind && !_quizAssignmentSourceChoices().some(([source]) => source === kind))) return;
+  draft.frozenItems = null;
+  draft.frozenSourceLabel = "";
+  draft.sourceKind = kind;
+  draft.sourceId = "";
+  _scheduleQuizAssignmentDraftSave();
+  _renderQuizAssignmentModal();
+}
+function clearQuizAssignmentFrozenSource() {
+  setQuizAssignmentSource(_quizAssignmentSourceChoices()[0]?.[0] || "");
+}
 function setQuizAssignmentSourceId(value) { if (_quizAssignmentState.draft) { _quizAssignmentState.draft.sourceId = value; _scheduleQuizAssignmentDraftSave(); _renderQuizAssignmentModal(); } }
 function toggleQuizAssignmentRecipient(id) { const set = _quizAssignmentState.draft?.recipientIds; if (!set) return; set.has(id) ? set.delete(id) : set.add(id); _scheduleQuizAssignmentDraftSave(); _renderQuizAssignmentModal(); }
 function toggleAllQuizAssignmentPlayers() { const draft = _quizAssignmentState.draft; if (!draft) return; const ids = _quizAssignmentState.players.map((player) => player.id); if (draft.recipientIds.size === ids.length) draft.recipientIds.clear(); else ids.forEach((id) => draft.recipientIds.add(id)); _scheduleQuizAssignmentDraftSave(); _renderQuizAssignmentModal(); }

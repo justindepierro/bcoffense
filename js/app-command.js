@@ -24,6 +24,7 @@ let _commandPaletteItems = [];
 let _commandPaletteActiveIndex = 0;
 let _commandPaletteReturnFocus = null;
 let _commandPaletteHideTimer = null;
+let _commandPaletteOwner = null;
 
 function _commandEscape(text) {
   if (typeof escapeHtml === "function") return escapeHtml(text);
@@ -47,6 +48,20 @@ function _canShowCommandTab(tabName) {
   return typeof canAccessTab !== "function" || canAccessTab(tabName);
 }
 
+function _canShowCommandAction(action, tabName) {
+  return (!tabName || _canShowCommandTab(tabName)) &&
+    (typeof isActionAllowedForRole !== "function" || isActionAllowedForRole(action));
+}
+
+function _runCommandTabAction(tabName, action, run) {
+  if (!_canShowCommandAction(action, tabName)) return;
+  const user = getCurrentAuthUser();
+  showTab(tabName);
+  requestAnimationFrame(() => {
+    if (getCurrentAuthUser() === user && currentActiveTab === tabName && _canShowCommandAction(action, tabName)) run();
+  });
+}
+
 function _canUseMutatingCommand() {
   if (typeof isMobileCoachLockActive === "function" && isMobileCoachLockActive()) {
     return false;
@@ -55,13 +70,16 @@ function _canUseMutatingCommand() {
 }
 
 function _buildCommandBaseItems() {
+  const study = _isPlayerPlaybookViewer();
   const tabs = [
-    ["playbook", "Playbook", "Browse, filter, edit, and organize imported plays"],
-    ["script", "Practice Script", "Build periods, reps, scout looks, and print scripts"],
+    ["playbook", "Playbook", study ? "Browse and study published plays" : "Browse, filter, edit, and organize imported plays"],
+    ["script", study ? "Practice" : "Practice Script", study ? "Study published practices" : "Build periods, reps, scout looks, and print scripts"],
+    ["signals", "Signals", "Browse signal clips and components"],
     ["wristband", "Wristband", "Build, fill, search, and print wristband cards"],
     ["gameplan", "Game Plan", "Plan openers, must-haves, answers, and weekly calls"],
     ["callsheet", "Call Sheet", "Organize calls by situation and game-day category"],
-    ["dashboard", "Dashboard", "Review game week status, notes, and scouting links"],
+    ["dashboard", study ? "Home" : "Dashboard", study ? "View the latest team updates" : "Review game week status, notes, and scouting links"],
+    ["quiz", "Quiz", study ? "Practice play recognition and view results" : "Set up and review practice quizzes"],
     ["bulletinboard", "Bulletin Board", "Read team posts and review shared plays"],
     ["tendencies", "Opponent Scout", "Chart opponents and review defensive tendencies"],
     ["identity", "Identity", "Review offensive identity and team direction"],
@@ -80,27 +98,26 @@ function _buildCommandBaseItems() {
       run: () => showTab(tabName),
     }));
 
-  items.push(
-    {
+  if (_canShowCommandTab("playbook")) {
+    items.push({
       kind: "Action",
       title: "Focus Playbook Search",
       subtitle: "Jump to the playbook search box",
       keywords: "find search play plays playbook filter",
       priority: 6,
-      run: () => {
-        showTab("playbook");
-        requestAnimationFrame(() => document.getElementById("searchPlay")?.focus());
-      },
-    },
-    {
-      kind: "Action",
-      title: "Toggle Dark Mode",
-      subtitle: "Switch the app color theme",
-      keywords: "dark light theme mode",
-      priority: 30,
-      run: () => toggleDarkMode(),
-    },
-    {
+      run: () => _runCommandTabAction("playbook", "openCommandPalette", () => document.getElementById("searchPlay")?.focus()),
+    });
+  }
+  items.push({
+    kind: "Action",
+    title: "Toggle Dark Mode",
+    subtitle: "Switch the app color theme",
+    keywords: "dark light theme mode",
+    priority: 30,
+    run: () => toggleDarkMode(),
+  });
+  if (_canShowCommandAction("toggleVisionMode")) {
+    items.push({
       kind: "Action",
       title: "Toggle Vision Mode",
       subtitle: "Turn the 2026 visual framework on or off",
@@ -109,8 +126,8 @@ function _buildCommandBaseItems() {
       run: () => {
         if (typeof toggleVisionMode === "function") toggleVisionMode();
       },
-    },
-  );
+    });
+  }
 
   if (
     typeof showUpload === "function" &&
@@ -142,133 +159,106 @@ function _buildCommandBaseItems() {
     });
   }
 
-  if (typeof openPlaybookDataHealth === "function") {
+  if (_canShowCommandAction("openPlaybookDataHealth", "playbook") && typeof openPlaybookDataHealth === "function") {
     items.push({
       kind: "Action",
       title: "Playbook Data Health",
       subtitle: "Review duplicate plays, missing fields, vocabulary, categories, and CSV cleanup",
       keywords: "data health duplicate duplicates missing fields vocabulary casing spelling category coverage unused overloaded csv import cleanup playbook quality template",
       priority: 34,
-      run: () => {
-        showTab("playbook");
-        requestAnimationFrame(() => openPlaybookDataHealth());
-      },
+      run: () => _runCommandTabAction("playbook", "openPlaybookDataHealth", openPlaybookDataHealth),
     });
   }
 
-  if (typeof openPlaybookBalanceReport === "function") {
+  if (_canShowCommandAction("openPlaybookBalanceReport", "playbook") && typeof openPlaybookBalanceReport === "function") {
     items.push({
       kind: "Action",
       title: "Playbook Balance",
       subtitle: "Review personnel, formation, concept, and play-type balance",
       keywords: "playbook intelligence balance personnel formation concept base play type tendency",
       priority: 34.5,
-      run: () => {
-        showTab("playbook");
-        requestAnimationFrame(() => openPlaybookBalanceReport());
-      },
+      run: () => _runCommandTabAction("playbook", "openPlaybookBalanceReport", openPlaybookBalanceReport),
     });
   }
 
-  if (typeof openPlaybookSituationCoverage === "function") {
+  if (_canShowCommandAction("openPlaybookSituationCoverage", "playbook") && typeof openPlaybookSituationCoverage === "function") {
     items.push({
       kind: "Action",
       title: "Playbook Situation Coverage",
       subtitle: "Review down, distance, field zone, and tempo coverage",
       keywords: "playbook intelligence situation coverage down distance field zone tempo tendency",
       priority: 34.6,
-      run: () => {
-        showTab("playbook");
-        requestAnimationFrame(() => openPlaybookSituationCoverage());
-      },
+      run: () => _runCommandTabAction("playbook", "openPlaybookSituationCoverage", openPlaybookSituationCoverage),
     });
   }
 
-  if (typeof openPlaybookTouchReport === "function") {
+  if (_canShowCommandAction("openPlaybookTouchReport", "playbook") && typeof openPlaybookTouchReport === "function") {
     items.push({
       kind: "Action",
       title: "Playbook Player Touches",
       subtitle: "Review weighted player touch and opportunity distribution",
       keywords: "playbook intelligence player touch touches opportunity opportunities key player kp1 kp2 kp3 distribution",
       priority: 34.7,
-      run: () => {
-        showTab("playbook");
-        requestAnimationFrame(() => openPlaybookTouchReport());
-      },
+      run: () => _runCommandTabAction("playbook", "openPlaybookTouchReport", openPlaybookTouchReport),
     });
   }
 
-  if (typeof openPlaybookConstraintMap === "function") {
+  if (_canShowCommandAction("openPlaybookConstraintMap", "playbook") && typeof openPlaybookConstraintMap === "function") {
     items.push({
       kind: "Action",
       title: "Playbook Complements",
       subtitle: "Review concept constraint and complement coverage",
       keywords: "playbook intelligence constraints complements constraint complement map concept answers base play",
       priority: 34.8,
-      run: () => {
-        showTab("playbook");
-        requestAnimationFrame(() => openPlaybookConstraintMap());
-      },
+      run: () => _runCommandTabAction("playbook", "openPlaybookConstraintMap", openPlaybookConstraintMap),
     });
   }
 
-  if (typeof openPlaybookIdentityAlignment === "function") {
+  if (_canShowCommandAction("openPlaybookIdentityAlignment", "playbook") && typeof openPlaybookIdentityAlignment === "function") {
     items.push({
       kind: "Action",
       title: "Playbook Identity Alignment",
       subtitle: "Score the playbook view against the offensive identity",
       keywords: "playbook intelligence identity alignment score vision pictures wide zone pullers downhill anti front staples constraints install",
       priority: 34.9,
-      run: () => {
-        showTab("playbook");
-        requestAnimationFrame(() => openPlaybookIdentityAlignment());
-      },
+      run: () => _runCommandTabAction("playbook", "openPlaybookIdentityAlignment", openPlaybookIdentityAlignment),
     });
   }
 
-  if (typeof openWbQuickSearch === "function") {
+  if (_canShowCommandAction("openWbQuickSearch", "wristband") && typeof openWbQuickSearch === "function") {
     items.push({
       kind: "Action",
       title: "Wristband Quick Search",
       subtitle: "Open the wristband play finder",
       keywords: "wristband quick search find play",
       priority: 35,
-      run: () => {
-        showTab("wristband");
-        requestAnimationFrame(() => openWbQuickSearch());
-      },
+      run: () => _runCommandTabAction("wristband", "openWbQuickSearch", openWbQuickSearch),
     });
   }
 
-  if (typeof openWristbandTemplatesMenu === "function") {
+  if (_canShowCommandAction("openWristbandTemplatesMenu", "wristband") && typeof openWristbandTemplatesMenu === "function") {
     items.push({
       kind: "Action",
       title: "Wristband Templates",
       subtitle: "Load or delete reusable position and group card templates",
       keywords: "wristband template templates position group card cards structure plays",
       priority: 36.5,
-      run: () => {
-        showTab("wristband");
-        requestAnimationFrame(() => openWristbandTemplatesMenu());
-      },
+      run: () => _runCommandTabAction("wristband", "openWristbandTemplatesMenu", openWristbandTemplatesMenu),
     });
   }
 
-  if (typeof openGamePlanPrintModal === "function") {
+  if (_canShowCommandAction("openGamePlanPrintModal", "gameplan") && typeof openGamePlanPrintModal === "function") {
     items.push({
       kind: "Action",
       title: "Print Game Plan Board",
       subtitle: "Open the board-only game plan print controls",
       keywords: "game plan board print export",
       priority: 36,
-      run: () => {
-        showTab("gameplan");
-        requestAnimationFrame(() => openGamePlanPrintModal());
-      },
+      run: () => _runCommandTabAction("gameplan", "openGamePlanPrintModal", openGamePlanPrintModal),
     });
   }
 
-  if (typeof openPrintStudio === "function") {
+  if (_canShowCommandAction("openPrintStudio") && typeof openPrintStudio === "function") {
     items.push({
       kind: "Action",
       title: "Print and Export Studio",
@@ -279,49 +269,40 @@ function _buildCommandBaseItems() {
     });
   }
 
-  if (typeof openScriptTemplatesMenu === "function") {
+  if (_canShowCommandAction("openScriptTemplatesMenu", "script") && typeof openScriptTemplatesMenu === "function") {
     items.push({
       kind: "Action",
       title: "Script Day Templates",
       subtitle: "Load reusable full-script period and play templates",
       keywords: "script practice day week template templates period structure plays install",
       priority: 39,
-      run: () => {
-        showTab("script");
-        requestAnimationFrame(() => openScriptTemplatesMenu());
-      },
+      run: () => _runCommandTabAction("script", "openScriptTemplatesMenu", openScriptTemplatesMenu),
     });
   }
 
-  if (typeof openTemplatesModal === "function") {
+  if (_canShowCommandAction("openTemplatesModal", "callsheet") && typeof openTemplatesModal === "function") {
     items.push({
       kind: "Action",
       title: "Call Sheet Templates",
       subtitle: "Save or load full sheets and reusable call sheet structures",
       keywords: "call sheet callsheet template templates structure layout saved buckets categories",
       priority: 40,
-      run: () => {
-        showTab("callsheet");
-        requestAnimationFrame(() => openTemplatesModal("manage"));
-      },
+      run: () => _runCommandTabAction("callsheet", "openTemplatesModal", () => openTemplatesModal("manage")),
     });
   }
 
-  if (typeof openGamePlanTemplatesMenu === "function") {
+  if (_canShowCommandAction("openGamePlanTemplatesMenu", "gameplan") && typeof openGamePlanTemplatesMenu === "function") {
     items.push({
       kind: "Action",
       title: "Game Plan Templates",
       subtitle: "Load or delete reusable game plan board templates",
       keywords: "game plan template templates weekly board saved starter",
       priority: 38,
-      run: () => {
-        showTab("gameplan");
-        requestAnimationFrame(() => openGamePlanTemplatesMenu());
-      },
+      run: () => _runCommandTabAction("gameplan", "openGamePlanTemplatesMenu", openGamePlanTemplatesMenu),
     });
   }
 
-  if (typeof resetCurrentGamePlan === "function") {
+  if (_canShowCommandAction("resetCurrentGamePlan", "gameplan") && typeof resetCurrentGamePlan === "function") {
     items.push({
       kind: "Action",
       title: "Reset Current Game Plan",
@@ -332,21 +313,18 @@ function _buildCommandBaseItems() {
     });
   }
 
-  if (typeof openInstallationTemplatesMenu === "function") {
+  if (_canShowCommandAction("openInstallationTemplatesMenu", "installation") && typeof openInstallationTemplatesMenu === "function") {
     items.push({
       kind: "Action",
       title: "Installation Templates",
       subtitle: "Apply, replace, or delete reusable installation progress templates",
       keywords: "installation install template templates teaching progress week merge replace",
       priority: 41,
-      run: () => {
-        showTab("installation");
-        requestAnimationFrame(() => openInstallationTemplatesMenu());
-      },
+      run: () => _runCommandTabAction("installation", "openInstallationTemplatesMenu", openInstallationTemplatesMenu),
     });
   }
 
-  if (typeof getPageActionsCommandItems === "function") {
+  if (_canShowCommandAction("openPageActions") && typeof getPageActionsCommandItems === "function") {
     getPageActionsCommandItems().forEach((item) => items.push(item));
   }
 
@@ -357,21 +335,21 @@ function _getCommandPlayTitle(play) {
   return play?.play || play?.basePlay || play?.formation || "Unnamed play";
 }
 
-function _getCommandPlaySubtitle(play) {
+function _getCommandPlaySubtitle(play, study) {
   return [
     play?.type,
     play?.personnel ? `${play.personnel} pers` : "",
     play?.formation,
     play?.basePlay,
-    play?.preferredSituation,
-    play?.preferredDown ? `D${play.preferredDown}` : "",
-    play?.preferredDistance,
+    !study && play?.preferredSituation,
+    !study && play?.preferredDown ? `D${play.preferredDown}` : "",
+    !study && play?.preferredDistance,
   ]
     .filter(Boolean)
     .join(" · ");
 }
 
-function _getCommandPlaySearchText(play) {
+function _getCommandPlaySearchText(play, study) {
   return [
     play?.type,
     play?.personnel,
@@ -388,25 +366,27 @@ function _getCommandPlaySearchText(play) {
     play?.playTag2,
     play?.basePlay,
     play?.oneWord,
-    play?.preferredSituation,
-    play?.preferredDown,
-    play?.preferredDistance,
-    play?.preferredHash,
-    play?.preferredFieldPosition,
-    play?.tempo,
-    play?.practiceFront,
-    play?.practiceDefense,
-    play?.practiceCoverage,
-    play?.practiceBlitz,
-    play?.practiceStunt,
-    play?.keyPlayer1,
-    play?.keyPlayer2,
-    play?.keyPlayer3,
-    play?.constraint1,
-    play?.constraint2,
-    play?.constraint3,
-    play?.opponent,
-    play?.notes,
+    ...(!study ? [
+      play?.preferredSituation,
+      play?.preferredDown,
+      play?.preferredDistance,
+      play?.preferredHash,
+      play?.preferredFieldPosition,
+      play?.tempo,
+      play?.practiceFront,
+      play?.practiceDefense,
+      play?.practiceCoverage,
+      play?.practiceBlitz,
+      play?.practiceStunt,
+      play?.keyPlayer1,
+      play?.keyPlayer2,
+      play?.keyPlayer3,
+      play?.constraint1,
+      play?.constraint2,
+      play?.constraint3,
+      play?.opponent,
+      play?.notes,
+    ] : []),
   ]
     .filter(Boolean)
     .join(" ");
@@ -583,16 +563,22 @@ function _buildCommandPlayActionItems(match, index) {
   return actionItems;
 }
 
-function _buildCommandPlayItems(query, tokens) {
-  if (!Array.isArray(plays) || !plays.length || query.length < 2) return [];
+function _getCommandSearchablePlays() {
+  if (!_canShowCommandTab("playbook") || !Array.isArray(plays)) return [];
+  return _isPlayerPlaybookViewer() ? plays.filter((play) => !isPlayHiddenFromPlayers(play)) : plays;
+}
+
+function _buildCommandPlayItems(query, tokens, searchablePlays) {
+  if (!searchablePlays.length || query.length < 2) return [];
   const playTokens = tokens.filter((token) => !COMMAND_PLAY_ACTION_TOKENS.has(token));
   if (!playTokens.length) return [];
 
   const matches = [];
-  for (const play of plays) {
+  const study = _isPlayerPlaybookViewer();
+  for (const play of searchablePlays) {
     const title = _getCommandPlayTitle(play);
-    const subtitle = _getCommandPlaySubtitle(play);
-    const haystack = _normalizeCommandText(`${title} ${subtitle} ${_getCommandPlaySearchText(play)}`);
+    const subtitle = _getCommandPlaySubtitle(play, study);
+    const haystack = _normalizeCommandText(`${title} ${subtitle} ${_getCommandPlaySearchText(play, study)}`);
     if (!playTokens.every((token) => haystack.includes(token))) continue;
 
     let score = 70;
@@ -620,7 +606,7 @@ function _buildCommandPlayItems(query, tokens) {
     .slice(0, COMMAND_PALETTE_LIMIT);
 }
 
-function _buildCommandPaletteItems(rawQuery) {
+function _buildCommandPaletteItems(rawQuery, searchablePlays) {
   const query = _normalizeCommandText(rawQuery);
   const tokens = query.split(/\s+/).filter(Boolean);
   const baseItems = _buildCommandBaseItems().filter(
@@ -638,7 +624,7 @@ function _buildCommandPaletteItems(rawQuery) {
     .filter((entry) => entry.score !== null)
     .sort((a, b) => a.score - b.score)
     .map((entry) => entry.item);
-  const playItems = _buildCommandPlayItems(query, tokens);
+  const playItems = _buildCommandPlayItems(query, tokens, searchablePlays);
 
   return [...matchedBase, ...playItems]
     .sort((a, b) => (a.priority || 100) - (b.priority || 100))
@@ -651,16 +637,19 @@ function _renderCommandPaletteResults() {
   const meta = document.getElementById("commandPaletteMeta");
   if (!input || !results || !meta) return;
 
-  _commandPaletteItems = _buildCommandPaletteItems(input.value);
+  const searchablePlays = _getCommandSearchablePlays();
+  _commandPaletteItems = _buildCommandPaletteItems(input.value, searchablePlays);
   _commandPaletteActiveIndex = Math.min(
     _commandPaletteActiveIndex,
     Math.max(_commandPaletteItems.length - 1, 0),
   );
 
-  const playCount = Array.isArray(plays) ? plays.length : 0;
+  const playCount = searchablePlays.length;
   meta.textContent = input.value.trim()
     ? `${_commandPaletteItems.length} result${_commandPaletteItems.length === 1 ? "" : "s"}`
-    : `Type to search ${playCount} play${playCount === 1 ? "" : "s"} and app commands`;
+    : playCount
+      ? `Type to search ${playCount} play${playCount === 1 ? "" : "s"} and app commands`
+      : "Type to search app commands";
 
   if (!_commandPaletteItems.length) {
     results.innerHTML = '<div class="command-palette-empty">No matching plays or commands.</div>';
@@ -700,6 +689,10 @@ function _setCommandPaletteActiveIndex(nextIndex) {
 }
 
 function _runCommandPaletteItem(index = _commandPaletteActiveIndex) {
+  if (!_commandPaletteOwner || getCurrentAuthUser() !== _commandPaletteOwner) {
+    closeCommandPalette({ restoreFocus: false });
+    return;
+  }
   const item = _commandPaletteItems[index];
   if (!item || typeof item.run !== "function") return;
   const returnFocus = _commandPaletteReturnFocus;
@@ -708,6 +701,7 @@ function _runCommandPaletteItem(index = _commandPaletteActiveIndex) {
 }
 
 function _openCommandPlay(play) {
+  if (!_getCommandSearchablePlays().includes(play)) return;
   showTab("playbook");
   requestAnimationFrame(() => {
     const search = document.getElementById("searchPlay");
@@ -744,6 +738,7 @@ function isCommandPaletteOpen() {
 }
 
 function openCommandPalette(seed = "", returnFocus = document.activeElement) {
+  if (!_canShowCommandAction("openCommandPalette")) return;
   const overlay = document.getElementById("commandPaletteOverlay");
   const input = document.getElementById("commandPaletteInput");
   if (!overlay || !input) return;
@@ -752,12 +747,14 @@ function openCommandPalette(seed = "", returnFocus = document.activeElement) {
     clearTimeout(_commandPaletteHideTimer);
     _commandPaletteHideTimer = null;
   }
+  _commandPaletteOwner = getCurrentAuthUser();
   _commandPaletteReturnFocus = returnFocus instanceof HTMLElement ? returnFocus : null;
   overlay.hidden = false;
   input.value = typeof seed === "string" ? seed : "";
   _commandPaletteActiveIndex = 0;
   _renderCommandPaletteResults();
   requestAnimationFrame(() => {
+    if (!_commandPaletteOwner || getCurrentAuthUser() !== _commandPaletteOwner || overlay.hidden) return;
     overlay.classList.add("visible");
     input.focus();
     input.select();
@@ -791,6 +788,7 @@ function closeCommandPalette(options = {}) {
   }
   _commandPaletteItems = [];
   _commandPaletteActiveIndex = 0;
+  _commandPaletteOwner = null;
   _commandPaletteHideTimer = setTimeout(() => {
     overlay.hidden = true;
     _commandPaletteHideTimer = null;
@@ -845,4 +843,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!button) return;
     _runCommandPaletteItem(parseInt(button.dataset.commandIndex, 10));
   });
+});
+
+window.addEventListener("bc-auth-context-changed", () => {
+  if (_commandPaletteOwner && getCurrentAuthUser() !== _commandPaletteOwner) {
+    closeCommandPalette({ restoreFocus: false });
+  }
 });

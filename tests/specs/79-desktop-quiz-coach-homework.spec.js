@@ -17,12 +17,16 @@ const draftId = "quiz-desktop-homework-draft";
 
 function setupPage(page) { return page.locator("#coachQuizSetupPage"); }
 
-async function openFixture(page, role, assignmentFixture, player = recipient) {
+async function openFixture(page, role, assignmentFixture, player = recipient, managedPermissions = null) {
   const isPlayer = role === "player";
   const username = isPlayer ? player.email : "desktop-coach@example.test";
-  const d1UserId = isPlayer ? player.id : "homework-audit-coach";
+  const d1UserId = isPlayer ? player.id : managedPermissions ? "homework-audit-managed" : "homework-audit-coach";
+  const managesHomework = !isPlayer && (!managedPermissions || managedPermissions.includes("feature:quiz_assignments"));
   await page.route("**/auth/me", (route) => route.fulfill({ json: {
-    authenticated: true, user: { teamId, username, role, d1UserId, label: isPlayer ? player.name : "Audit Coach" },
+    authenticated: true, user: {
+      teamId, username, role, d1UserId, label: isPlayer ? player.name : "Audit Coach",
+      ...(managedPermissions ? { managedCoach: true, permissions: managedPermissions } : {}),
+    },
   } }));
   await page.route("**/player/release", (route) => route.fulfill({ json: {
     ok: true, release: {
@@ -37,7 +41,7 @@ async function openFixture(page, role, assignmentFixture, player = recipient) {
     const request = route.request();
     if (request.method() === "GET") {
       const assignment = state.assignment;
-      if (!isPlayer) return route.fulfill({ json: { ok: true, role: "coach", players: [recipient, teammate], assignments: assignment ? [assignment] : [] } });
+      if (managesHomework) return route.fulfill({ json: { ok: true, role: "coach", players: [recipient, teammate], assignments: assignment ? [assignment] : [] } });
       const canRead = assignment?.status === "published" && assignment.recipients.some(({ userId }) => userId === d1UserId);
       const playerAssignment = canRead ? {
         id: assignment.id, title: assignment.title, instructions: assignment.instructions,
@@ -46,7 +50,7 @@ async function openFixture(page, role, assignmentFixture, player = recipient) {
       } : null;
       return route.fulfill({ json: { ok: true, role: "player", assignments: playerAssignment ? [playerAssignment] : [] } });
     }
-    expect(isPlayer).toBe(false);
+    expect(managesHomework).toBe(true);
     const payload = request.postDataJSON();
     state.writes.push(payload);
     if (payload.action === "preview") {
@@ -68,6 +72,77 @@ async function openFixture(page, role, assignmentFixture, player = recipient) {
   await expect(page.locator(`body.app-ready[data-auth-role="${role}"]`)).toBeAttached();
   await dismissFirstUse(page);
 }
+
+test("a managed Homework grant permits a draft inside Quiz with authorized study sources", async ({ page }, info) => {
+  const state = { writes: [] };
+  await openFixture(page, "coach", state, recipient, ["tab:quiz", "tab:playbook", "feature:quiz_assignments"]);
+  await expect(page.locator("body")).toHaveAttribute("data-auth-managed-coach", "true");
+  await page.evaluate((published) => { plays = published; }, [power, counter, trap]);
+  await goToTab(page, "quiz");
+  const homework = page.locator("#managedQuizHomework");
+  const build = homework.getByRole("button", { name: /Build homework/ });
+  await expect(homework.getByRole("heading", { name: "Private homework" })).toBeVisible();
+  await expect(setupPage(page)).toBeHidden();
+  await build.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Assign quiz homework" });
+  await expect(dialog.getByRole("button", { name: "Close", exact: true }).first()).toBeFocused();
+  await expect(dialog.getByRole("button", { name: "Selected Playbook plays", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Saved practice script", exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Game Plan", exact: true })).toHaveCount(0);
+  const playOptions = dialog.locator(".quiz-assignment-play-list");
+  await playOptions.getByRole("button", { name: /CQ Audit Power/ }).press("Enter");
+  await playOptions.getByRole("button", { name: /CQ Audit Counter/ }).press("Enter");
+  await dialog.getByRole("button", { name: /Avery Audit/ }).press("Enter");
+  await dialog.getByPlaceholder("e.g. Red zone homework").fill(assignmentTitle);
+  await dialog.getByRole("button", { name: "Save draft", exact: true }).press("Enter");
+  await expect(dialog.locator("#quizAssignmentReadyCount")).toContainText("Draft saved · 1 player · 2 source plays");
+  const draft = state.writes.findLast(({ action }) => action === "save-draft");
+  expect(draft).toMatchObject({ title: assignmentTitle, recipientIds: [recipient.id], sourceKind: "playbook",
+    items: [{ play: { id: power.id } }, { play: { id: counter.id } }] });
+  expect(state.writes.some(({ action }) => action === "publish")).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(build).toBeFocused();
+  await expect(homework.getByText(assignmentTitle, { exact: true })).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: info.outputPath("managed-quiz-homework.png"), animations: "disabled", scale: "css" });
+});
+
+test("managed Quiz access alone keeps the private Homework controls out of the study workspace", async ({ page }) => {
+  const state = { writes: [] };
+  await openFixture(page, "coach", state, recipient, ["tab:quiz", "tab:playbook"]);
+  await goToTab(page, "quiz");
+  await expect(page.locator("#playerQuizHubOverlay")).toBeVisible();
+  await expect(page.locator("#managedQuizHomework")).toBeHidden();
+  await expect(page.getByRole("button", { name: /Build homework/ })).toHaveCount(0);
+  expect(state.writes).toEqual([]);
+});
+
+test("managed Homework with no source tabs can still use a coach-written question", async ({ page }) => {
+  const state = { writes: [] };
+  await openFixture(page, "coach", state, recipient, ["tab:quiz", "feature:quiz_assignments"]);
+  await goToTab(page, "quiz");
+  await page.locator("#managedQuizHomework").getByRole("button", { name: /Build homework/ }).press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Assign quiz homework" });
+  await expect(dialog).toContainText("Add coach-written questions when no study source is available.");
+  await expect(dialog.locator(".quiz-assignment-source-tab")).toHaveCount(0);
+  await dialog.getByRole("button", { name: /Custom question/ }).press("Enter");
+  await dialog.getByPlaceholder("Question", { exact: true }).fill("Which landmark should the runner use?");
+  for (const [index, label] of ["Inside hip", "Outside hip", "Far hash", "Near sideline"].entries()) {
+    await dialog.getByPlaceholder(`Answer option ${index + 1}`, { exact: true }).fill(label);
+  }
+  await dialog.getByRole("radio", { name: "Correct answer" }).first().check();
+  await dialog.getByRole("button", { name: /Avery Audit/ }).press("Enter");
+  await dialog.getByPlaceholder("e.g. Red zone homework").fill("Audit custom homework");
+  await expect(dialog.getByRole("button", { name: "Review and send" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "Save draft", exact: true }).press("Enter");
+  await expect(dialog.locator("#quizAssignmentReadyCount")).toHaveText("Draft saved · 1 player · 0 source plays · 1 custom question");
+  expect(state.writes.findLast(({ action }) => action === "save-draft")).toMatchObject({
+    title: "Audit custom homework", items: [], recipientIds: [recipient.id], customQuestions: [
+      { prompt: "Which landmark should the runner use?", correctIndex: 0 },
+    ],
+  });
+});
 
 async function seedCoachSources(page) {
   await page.evaluate(async (calls) => {

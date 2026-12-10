@@ -159,6 +159,8 @@ const transferContext = vm.createContext({
   },
   renderScriptSoon() {},
   findMatchingCategories: () => ["category"],
+  gamePlanTransferCallsMatch: (a, b) => a.id === b.id,
+  copyPlayForCallSheet: (play, fields) => ({ ...play, ...fields }),
   _csPrepareTransfer: () => sheetPending ? null : JSON.stringify(transferContext.callSheet),
   _csTransferIsCurrent: (snapshot) => !sheetPending && snapshot === JSON.stringify(transferContext.callSheet),
   _csTransferChanged: () => transferMessages.push({ message: "Call Sheet changed" }),

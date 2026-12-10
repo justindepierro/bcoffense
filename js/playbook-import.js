@@ -1166,118 +1166,118 @@ const _CSV_POS_KEYS = [
   "playerNotes",
 ];
 
-function parseCSV(text) {
-  const lines = text.trim().split("\n");
-  if (lines.length < 2) return [];
+function* _pbCsvRecords(text) {
+  const input = text.replace(/^\uFEFF/, "");
+  let values = [];
+  let field = "";
+  let state = "unquoted";
+  let reason = "";
+  let line = 1;
+  let recordLine = 1;
 
-  function parseLine(line) {
-    const vals = [];
-    let cur = "";
-    let inQ = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') {
-        inQ = !inQ;
-      } else if (ch === "," && !inQ) {
-        vals.push(cur.trim());
-        cur = "";
+  function finishField() {
+    values.push(state === "unquoted" ? field.trim() : field);
+    field = "";
+    state = "unquoted";
+  }
+
+  for (let index = 0; index < input.length; index++) {
+    const char = input[index];
+    const next = input[index + 1];
+    if (state === "quoted") {
+      if (char === '"' && next === '"') {
+        field += '"';
+        index++;
+      } else if (char === '"') {
+        state = "closed";
       } else {
-        cur += ch;
+        field += char;
+        if (char === "\n" || (char === "\r" && next !== "\n")) line++;
       }
+      continue;
     }
-    vals.push(cur.trim());
-    return vals;
+
+    if (char === ",") {
+      finishField();
+    } else if (char === "\r" || char === "\n") {
+      finishField();
+      if (reason || values.length > 1 || values[0]) yield { values, line: recordLine, reason };
+      if (char === "\r" && next === "\n") index++;
+      recordLine = ++line;
+      values = [];
+      reason = "";
+    } else if (state === "closed") {
+      if (char.trim()) reason ||= "Unexpected content after a closing quote";
+    } else if (char === '"' && !field.trim()) {
+      field = "";
+      state = "quoted";
+    } else {
+      if (char === '"') reason ||= "Unexpected quote in an unquoted field";
+      field += char;
+    }
   }
+  if (state === "quoted") reason ||= "Unclosed quoted field";
+  finishField();
+  if (reason || values.length > 1 || values[0]) yield { values, line: recordLine, reason };
+}
 
-  const firstRow = parseLine(lines[0]);
-  const norm = firstRow.map((header) =>
-    header.toLowerCase().replace(/[^a-z0-9]/g, ""),
-  );
-  const hits = norm.filter((header) => _CSV_COLUMN_MAP[header]);
-  const useHeaders = hits.length >= 3;
-
-  let headerMap = null;
-  let startLine = 1;
-
-  if (useHeaders) {
-    headerMap = {};
-    norm.forEach((header, index) => {
-      if (_CSV_COLUMN_MAP[header]) headerMap[index] = _CSV_COLUMN_MAP[header];
-    });
-  } else if (firstRow.length >= 10) {
-    startLine = 0;
-  }
-
-  const result = [];
+function parseCSV(text) {
+  const records = _pbCsvRecords(text);
+  const firstRecord = records.next().value;
+  const headers = firstRecord?.values || [];
+  const headerFields = headers.map((name) => {
+    const key = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+    return Object.hasOwn(_CSV_COLUMN_MAP, key) ? _CSV_COLUMN_MAP[key] : "";
+  });
+  const recognized = headerFields.filter(Boolean);
+  const useHeaders = !firstRecord?.reason && (recognized.length >= 3 ||
+    (headers.length < 10 && recognized.includes("play")));
+  const plays = [];
   const skippedRows = [];
   const presentFields = [];
 
-  for (let lineIndex = startLine; lineIndex < lines.length; lineIndex++) {
-    const line = lines[lineIndex];
-    if (!line.trim()) continue;
-    const values = parseLine(line);
-    if (values.length < 3) {
-      skippedRows.push({ line: lineIndex + 1, reason: "Too few columns" });
-      continue;
+  function readPlay({ values, line, reason }) {
+    const requiredColumns = useHeaders ? Math.min(headers.length, 3) : 10;
+    if (reason || values.length < requiredColumns) {
+      skippedRows.push({ line, reason: reason || `Too few columns (${values.length})` });
+      return;
     }
 
     const play = {};
-    if (headerMap) {
-      _CSV_POS_KEYS.forEach((key) => {
-        play[key] = "";
-      });
-      Object.entries(headerMap).forEach(([index, key]) => {
-        play[key] = values[index] || "";
-      });
-    } else {
-      if (values.length < 10) {
-        skippedRows.push({
-          line: lineIndex + 1,
-          reason: "Too few columns (" + values.length + ")",
-        });
-        continue;
-      }
-      _CSV_POS_KEYS.forEach((key, index) => {
-        play[key] = values[index] || "";
-      });
+    const positions = useHeaders ? headerFields : _CSV_POS_KEYS;
+    const loadedFields = new Set();
+    _CSV_POS_KEYS.forEach((key) => { play[key] = ""; });
+    for (let column = 0; column < positions.length && column < values.length; column++) {
+      const key = positions[column];
+      if (!key) continue;
+      play[key] = values[column];
+      loadedFields.add(key);
     }
 
-    if (!play.formation && !play.play && !play.type) {
-      skippedRows.push({
-        line: lineIndex + 1,
-        reason: "Missing formation, play, and type",
-      });
-      continue;
+    if (![play.formation, play.play, play.type].some((value) => value.trim())) {
+      skippedRows.push({ line, reason: "Missing formation, play, and type" });
+      return;
     }
-    result.push(play);
-    presentFields.push(headerMap
-      ? [...new Set(Object.values(headerMap))]
-      : _CSV_POS_KEYS.slice(0, values.length));
+    plays.push(play);
+    presentFields.push([...loadedFields]);
   }
 
+  if (firstRecord && !useHeaders) readPlay(firstRecord);
+  for (const record of records) readPlay(record);
   if (skippedRows.length > 0) {
     console.warn(`parseCSV: skipped ${skippedRows.length} invalid row(s)`);
   }
 
-  // #94: Build field-mapping summary for import preview
-  const fieldMapping = {
-    recognized: [],
-    unrecognized: [],
-    usedHeaders: useHeaders,
-    presentFields,
+  return {
+    plays,
+    skipped: skippedRows,
+    fieldMapping: {
+      recognized: useHeaders ? recognized : [],
+      unrecognized: useHeaders ? headers.filter((name, index) => name.trim() && !headerFields[index]) : [],
+      usedHeaders: useHeaders,
+      presentFields,
+    },
   };
-  if (useHeaders) {
-    norm.forEach((h) => {
-      if (h === "") return;
-      if (_CSV_COLUMN_MAP[h]) {
-        fieldMapping.recognized.push(_CSV_COLUMN_MAP[h]);
-      } else {
-        fieldMapping.unrecognized.push(h);
-      }
-    });
-  }
-
-  return { plays: result, skipped: skippedRows, fieldMapping };
 }
 
 const _MERGE_FIELDS = [
@@ -1417,8 +1417,8 @@ function _smartMerge(existing, incoming, presentFields = null) {
       ? _MERGE_FIELDS.filter((field) => presentFields[pair.ni].includes(field))
       : _MERGE_FIELDS;
     for (const field of fields) {
-      const oldValue = (oldPlay[field] || "").trim();
-      const newValue = (newPlay[field] || "").trim();
+      const oldValue = String(oldPlay[field] ?? "");
+      const newValue = String(newPlay[field] ?? "");
       if (oldValue !== newValue) {
         changes.push({ field, from: oldValue, to: newValue });
       }
@@ -1714,47 +1714,72 @@ async function _pbCommitCsvImport(candidate, baseJson, expectedJson, session, op
   }
 }
 
+let _pbCsvImportInProgress = false;
+
+function _pbCsvRejectedRowsHtml(rows) {
+  if (!rows.length) return "";
+  const details = rows.slice(0, 5)
+    .map(({ line, reason }) => `Row ${line}: ${escapeHtml(reason)}`)
+    .join("<br>");
+  const remaining = rows.length > 5 ? `<br>And ${rows.length - 5} more` : "";
+  return `<br><br><strong>${rows.length} row${rows.length === 1 ? "" : "s"} skipped</strong><br>${details}${remaining}`;
+}
+
 function handleFileUpload(event) {
+  const input = event.target;
+  const file = input?.files?.[0];
+  if (!file) return;
+  if (input instanceof HTMLInputElement) input.value = "";
+  if (!/\.csv$/i.test(file.name)) {
+    showToast("Choose a .csv file to import Playbook data.", { type: "warning" });
+    return;
+  }
+  if (_pbCsvImportInProgress) {
+    showToast("Finish the current CSV import before choosing another file.", { type: "warning" });
+    return;
+  }
+
+  _pbCsvImportInProgress = true;
+  let loadingOverlay;
+  function finishImport() {
+    loadingOverlay?.remove();
+    _pbCsvImportInProgress = false;
+  }
+
   try {
-    const file = event.target.files[0];
-    if (!file) return;
     const baseJson = JSON.stringify(plays);
     const session = _pbPlaybookWriteSession();
 
-    showLoadingOverlay("Importing playbook…");
+    loadingOverlay = showLoadingOverlay("Reading Playbook CSV…");
     const reader = new FileReader();
     reader.onload = async function (loadEvent) {
       let playbookSaved = false;
       try {
-        const text = loadEvent.target.result;
-        const csvResult = parseCSV(text);
-        const parsed = csvResult.plays || csvResult;
-        const skippedRows = csvResult.skipped || [];
-        const fieldMapping = csvResult.fieldMapping || { recognized: [], unrecognized: [], usedHeaders: false };
+        const { plays: parsed, skipped: skippedRows, fieldMapping } = parseCSV(loadEvent.target.result);
+        const rejectedRows = _pbCsvRejectedRowsHtml(skippedRows);
+        if (parsed.length === 0) {
+          loadingOverlay.remove();
+          await showModal(`Check the CSV format and try again.${rejectedRows}`, {
+            title: "No Valid Plays Found",
+            icon: "⚠️",
+          });
+          return;
+        }
+
         if (typeof ensurePlaybookPlayIds === "function") ensurePlaybookPlayIds(parsed);
         const relationResult = applyCsvPlayRelations(parsed);
         const relationNote = relationResult.linked || relationResult.unresolved
           ? `<br><small style="color:var(--color-text-muted)">⇄ Linked ${relationResult.linked} opposite / same-as relation${relationResult.linked === 1 ? "" : "s"}${relationResult.unresolved ? `; ${relationResult.unresolved} reference${relationResult.unresolved === 1 ? "" : "s"} matched no single play and ${relationResult.unresolved === 1 ? "was" : "were"} skipped` : ""}.</small>`
           : "";
 
-        if (parsed.length === 0) {
-          hideLoadingOverlay();
-          showToast(
-            "❌ No valid plays found in file. Check the CSV format.",
-            4000,
-          );
-          return;
+        const callCounts = new Map();
+        for (const play of parsed) {
+          const key = _mFullKey(play);
+          callCounts.set(key, (callCounts.get(key) || 0) + 1);
         }
-
-        // #95: Detect duplicates within the imported CSV
-        const _keyMap = {};
-        parsed.forEach((p) => {
-          const k = _mFullKey ? _mFullKey(p) : `${p.formation}|${p.play}`;
-          _keyMap[k] = (_keyMap[k] || 0) + 1;
-        });
-        const internalDupCount = Object.values(_keyMap).filter((v) => v > 1).length;
-        const dupNote = internalDupCount > 0
-          ? ` <span style="color:var(--color-warning)">⚠️ ${internalDupCount} duplicate play${internalDupCount > 1 ? "s" : ""} detected within this CSV.</span>`
+        const duplicateGroups = [...callCounts.values()].filter((count) => count > 1).length;
+        const dupNote = duplicateGroups
+          ? ` <span style="color:var(--color-warning)">⚠️ ${duplicateGroups} duplicate call group${duplicateGroups === 1 ? "" : "s"} in the CSV.</span>`
           : "";
 
         // #94: Field mapping preview
@@ -1772,23 +1797,22 @@ function handleFileUpload(event) {
           )
           .join("<br>");
 
-        const hasExisting = plays.length > 0;
+        const existingCount = plays.length;
         const stored = await storageManager.getPlaybook({ requireReliableRead: true });
         if (JSON.stringify(plays) !== baseJson || _pbPlaybookWriteSession() !== session ||
             (stored === null ? baseJson !== "[]" : JSON.stringify(stored) !== baseJson)) {
           throw _pbCsvImportConflict();
         }
         const expectedJson = stored === null ? "null" : baseJson;
+        loadingOverlay.remove();
+        const found = `Found <strong>${parsed.length}</strong> play${parsed.length === 1 ? "" : "s"}`;
+        const sampleNote = `<br><br><em>Sample:</em><br>${sample}${parsed.length > 3 ? "<br>…" : ""}`;
 
-        if (hasExisting) {
-          const skipNote =
-            skippedRows.length > 0
-              ? ` <strong>(${skippedRows.length} row${skippedRows.length === 1 ? "" : "s"} skipped)</strong>`
-              : "";
+        if (existingCount) {
           const choiceMsg =
-            `Found <strong>${parsed.length}</strong> play${parsed.length === 1 ? "" : "s"} in new CSV.${skipNote}${dupNote}${mappingNote}${relationNote}<br>` +
-            `Current playbook has <strong>${plays.length}</strong> plays.<br><br>` +
-            `<em>Sample:</em><br>${sample}${parsed.length > 3 ? "<br>…" : ""}<br><br>` +
+            `${found} in the CSV.${dupNote}${mappingNote}${relationNote}<br>` +
+            `The current Playbook has <strong>${existingCount}</strong> play${existingCount === 1 ? "" : "s"}.` +
+            `${sampleNote}${rejectedRows}<br><br>` +
             `<strong>🔄 Smart Merge</strong> — Matches plays by name, updates changed fields, adds new plays. ` +
             `Only columns included in the CSV are updated; blank cells clear those fields. Keeps your wristband, script, and call sheet references in sync.<br><br>` +
             `<strong>🔁 Full Replace</strong> — Replaces entire playbook. Saved wristbands, scripts, and call sheets keep their old play data.`;
@@ -1802,12 +1826,10 @@ function handleFileUpload(event) {
               { label: "Cancel", value: "cancel" },
             ],
           });
-          if (choice === "cancel" || !choice) {
-            hideLoadingOverlay();
-            return;
-          }
+          if (choice === "cancel" || !choice) return;
 
           if (choice === "merge") {
+            loadingOverlay = showLoadingOverlay("Saving Playbook…");
             const preMerge = JSON.parse(baseJson);
             const { merged, report } = _smartMerge(preMerge, parsed, fieldMapping.presentFields);
             if (typeof ensurePlaybookPlayIds === "function") ensurePlaybookPlayIds(merged);
@@ -1834,7 +1856,7 @@ function handleFileUpload(event) {
               document.getElementById("mainApp").classList.remove("hidden");
             }
             initAllModules();
-            hideLoadingOverlay();
+            loadingOverlay.remove();
 
             if (referenceError) {
               showToast("Playbook saved, but some linked scripts, wristbands, or call sheets could not be updated. Review them before continuing.", {
@@ -1848,28 +1870,11 @@ function handleFileUpload(event) {
               icon: "✅",
             });
 
-            if (skippedRows.length > 0) {
-              const skipMsg = skippedRows
-                .slice(0, 5)
-                .map((skipped) => `Row ${skipped.line}: ${escapeHtml(skipped.reason)}`)
-                .join("<br>");
-              const extra =
-                skippedRows.length > 5
-                  ? "<br>…and " + (skippedRows.length - 5) + " more"
-                  : "";
-              showModal(
-                skippedRows.length +
-                " row(s) were skipped:<br><br>" +
-                skipMsg +
-                extra,
-                { title: "⚠️ Import Warnings", icon: "⚠️" },
-              );
-            }
             return;
           }
 
           const replaceOk = await showConfirm(
-            `This will <strong>replace all ${plays.length} existing plays</strong> with ${parsed.length} new plays from the CSV.<br><br>` +
+            `This will replace <strong>${existingCount} existing play${existingCount === 1 ? "" : "s"}</strong> with ${parsed.length} new play${parsed.length === 1 ? "" : "s"} from the CSV.<br><br>` +
             `Saved wristbands, scripts, and call sheets will keep their old play data.<br><br>Continue?`,
             {
               title: "⚠️ Full Replace",
@@ -1878,23 +1883,18 @@ function handleFileUpload(event) {
               danger: true,
             },
           );
-          if (!replaceOk) {
-            hideLoadingOverlay();
-            return;
-          }
+          if (!replaceOk) return;
         } else {
-          const msg = `Found <strong>${parsed.length}</strong> play${parsed.length === 1 ? "" : "s"}.${skippedRows.length > 0 ? " <strong>(" + skippedRows.length + " row" + (skippedRows.length === 1 ? "" : "s") + " skipped)</strong>" : ""}${dupNote}${mappingNote}${relationNote}<br><br><em>Sample:</em><br>${sample}${parsed.length > 3 ? "<br>…" : ""}<br><br>Import these plays?`;
+          const msg = `${found}.${dupNote}${mappingNote}${relationNote}${sampleNote}${rejectedRows}`;
           const ok = await showConfirm(msg, {
             title: "Confirm CSV Import",
             icon: "📋",
-            confirmText: `Import ${parsed.length} Plays`,
+            confirmText: `Import ${parsed.length} Play${parsed.length === 1 ? "" : "s"}`,
           });
-          if (!ok) {
-            hideLoadingOverlay();
-            return;
-          }
+          if (!ok) return;
         }
 
+        loadingOverlay = showLoadingOverlay("Saving Playbook…");
         await _pbCommitCsvImport(parsed, baseJson, expectedJson, session);
         playbookSaved = true;
         plays = parsed;
@@ -1910,30 +1910,11 @@ function handleFileUpload(event) {
           document.getElementById("mainApp").classList.remove("hidden");
         }
         initAllModules();
-        if (!hasExisting && typeof applyPendingRestoredStartupTab === "function") {
+        if (!existingCount && typeof applyPendingRestoredStartupTab === "function") {
           applyPendingRestoredStartupTab();
         }
-        hideLoadingOverlay();
-
-        if (skippedRows.length > 0) {
-          const skipMsg = skippedRows
-            .slice(0, 5)
-            .map((skipped) => `Row ${skipped.line}: ${escapeHtml(skipped.reason)}`)
-            .join("<br>");
-          const extra =
-            skippedRows.length > 5
-              ? "<br>…and " + (skippedRows.length - 5) + " more"
-              : "";
-          showModal(
-            skippedRows.length +
-            " row(s) were skipped:<br><br>" +
-            skipMsg +
-            extra,
-            { title: "⚠️ Import Warnings", icon: "⚠️" },
-          );
-        }
       } catch (err) {
-        hideLoadingOverlay();
+        loadingOverlay.remove();
         console.error("handleFileUpload reader.onload error:", err);
         const message = err?.code === "BC_PLAYBOOK_WRITE_CONFLICT"
           ? "The playbook or team session changed during import. Nothing was imported; review the current workspace and choose the CSV again."
@@ -1946,10 +1927,12 @@ function handleFileUpload(event) {
           duration: 10000,
           type: "error",
         });
+      } finally {
+        finishImport();
       }
     };
-    reader.onerror = function () {
-      hideLoadingOverlay();
+    reader.onerror = reader.onabort = function () {
+      finishImport();
       console.error("Could not read the playbook CSV:", reader.error);
       showToast("Could not read the CSV. Choose the file and try again.", {
         duration: 4000, type: "error",
@@ -1957,7 +1940,7 @@ function handleFileUpload(event) {
     };
     reader.readAsText(file);
   } catch (err) {
-    hideLoadingOverlay();
+    finishImport();
     console.error("handleFileUpload error:", err);
     showToast("❌ Error uploading file.", { duration: 4000, type: "error" });
   }
@@ -2076,7 +2059,7 @@ function showCSVTemplateModal() {
             <h4>🏈 Offensive Playbook</h4>
             <button class="btn btn-sm btn-primary" data-action="downloadCSVTemplate" data-arg="offense">⬇ Download Template</button>
           </div>
-          <p class="csv-tpl-note">39 columns — used by Playbook, Script, Wristband, Call Sheet & Installation.</p>
+          <p class="csv-tpl-note">${offenseHeaders.length} columns — used by Playbook, Script, Wristband, Call Sheet & Installation.</p>
           ${buildTable(offenseHeaders)}
         </div>
         <div class="csv-tpl-section">
@@ -2164,6 +2147,7 @@ function downloadCSVTemplate(type) {
         "DeadVs",
         "Opponent",
         "Notes",
+        "PlayerNotes",
       ];
       filename = "offensive_playbook_template.csv";
     } else {

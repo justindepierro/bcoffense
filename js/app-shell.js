@@ -165,7 +165,7 @@ function setStartupLoadingMessage(message) {
 
 function setStartupLoadingDetail(message) {
   const el = document.getElementById("startupLoaderDetail");
-  if (el && message) el.textContent = message;
+  if (el && typeof message === "string") el.textContent = message;
 }
 
 function finishStartupLoading(opts = {}) {
@@ -180,6 +180,7 @@ function finishStartupLoading(opts = {}) {
     if (!loader) return;
     if (opts.error) {
       setStartupLoadingMessage("Startup hit an error. Showing the app anyway.");
+      setStartupLoadingDetail("");
     }
     if (window.appStartup && typeof window.appStartup.markFirstPaintReleased === "function") {
       window.appStartup.markFirstPaintReleased({ error: Boolean(opts.error) });
@@ -1127,15 +1128,34 @@ function ipadRailGo(tab) {
   closeIpadRailMore();
 }
 
-// The installed app has no address bar, so this is the one-tap "restart":
-// startup re-pulls the latest team workspace (playbook, scripts, media).
-function refreshAppData() {
+// Explicit refresh restarts the app and asks startup to check the team head.
+let refreshAppDataPending = false;
+
+async function refreshAppData(trigger = document.activeElement) {
+  if (refreshAppDataPending) return;
+  refreshAppDataPending = true;
+  const user = window.getCurrentAuthUser?.();
   try {
-    if (typeof showToast === "function") {
-      showToast("Refreshing latest data…", { duration: 1400 });
+    if (typeof hasUnsavedWorkspaceEditorWork === "function" && hasUnsavedWorkspaceEditorWork()) {
+      const confirmed = await showConfirm("Save your work before refreshing if you want to keep your unsaved edits.", {
+        title: "Refresh data?",
+        iconName: "refresh",
+        confirmText: "Refresh anyway",
+        cancelText: "Keep editing",
+        danger: true,
+        returnFocus: trigger ? _getActionFocusTrigger(trigger) : undefined,
+      });
+      if (!confirmed) return;
     }
-  } catch (_) { /* benign: the toast is cosmetic; the reload below is what matters */ }
-  setTimeout(() => location.reload(), 150);
+    if (window.getCurrentAuthUser?.() !== user || window.workspaceScope?.navigating) return;
+    showToast("Refreshing latest data…", { duration: 1400 });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (window.getCurrentAuthUser?.() !== user || window.workspaceScope?.navigating) return;
+    if (user && user.role !== "player") window.resetCloudSyncAutoPull?.();
+    location.reload();
+  } finally {
+    refreshAppDataPending = false;
+  }
 }
 
 queueMobileShellStateSync();
@@ -1286,11 +1306,13 @@ document.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
 
   if (mod && e.key.toLowerCase() === "k") {
-    if (e.defaultPrevented) return;
+    if (e.defaultPrevented || !isActionAllowedForRole("openCommandPalette")) return;
     e.preventDefault();
     if (
       e.shiftKey &&
       currentActiveTab === "wristband" &&
+      canAccessTab("wristband") &&
+      isActionAllowedForRole("openWbQuickSearch") &&
       typeof openWbQuickSearch === "function"
     ) {
       openWbQuickSearch();
@@ -3109,7 +3131,7 @@ async function waitForPlayerStartupBootstrap(opts = {}) {
   const bootstrap = refreshPlayerTeamApp({ quiet: true, startup: true });
   const result = await Promise.race([bootstrap, timeout]);
   if (timedOut) {
-    setStartupLoadingMessage("Opening dashboard...");
+    setStartupLoadingMessage("Opening the player workspace...");
   }
   return result;
 }

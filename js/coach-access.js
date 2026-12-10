@@ -27,7 +27,7 @@ const COACH_ACCESS_GROUPS = [
     ["feature:print", "Print and export", "Print Studio is reserved for the staff workspace."],
     ["feature:quiz_assignments", "Quiz assignments", "Build and assign player homework."],
     ["feature:manage_players", "Player accounts", "Invite players and manage roster links."],
-    ["feature:media_upload", "Diagrams and clips", "Attach and replace media."],
+    ["feature:media_upload", "Diagrams and clips", "Attach and replace media. Also requires Edit workspace."],
     ["feature:publish_team", "Publish team updates", "Send new player-ready releases."],
     ["feature:edit_workspace", "Edit workspace", "Make changes in the coaching tools available to this account."],
   ]],
