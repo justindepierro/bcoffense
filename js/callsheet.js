@@ -2172,16 +2172,44 @@ function updateCSSourceBar() {
   try {
     const board = _gpEnsureBoard();
     gpBoardName = String(board?.sheetTitle || "").trim();
-    const seen = new Set();
+    const placed = Object.values(callSheet || {})
+      .flatMap((bucket) => [bucket?.left, bucket?.right].filter(Array.isArray).flat())
+      .filter((play) => play && !play._blank && !play._divider);
+    // Stable identities match directly. Legacy rows keep the transfer's call comparison.
+    const identityKey = (play) => {
+      const sourceId = getStablePlaySourceId(play);
+      if (!sourceId) return "";
+      return JSON.stringify([sourceId, _gpAssignmentVariantId(play), play.seasonMediaIsolated === true]);
+    };
+    const createIndex = (initialCalls = []) => {
+      const calls = [];
+      const legacy = [];
+      const identities = new Set();
+      const add = (play) => {
+        calls.push(play);
+        const key = identityKey(play);
+        if (key) identities.add(key);
+        else legacy.push(play);
+      };
+      initialCalls.forEach(add);
+      return {
+        add,
+        has(play) {
+          const key = identityKey(play);
+          if (key && identities.has(key)) return true;
+          return (key ? legacy : calls).some((other) => gamePlanTransferCallsMatch(other, play));
+        },
+      };
+    };
+    const placedIndex = createIndex(placed);
+    const draftedIndex = createIndex();
     Object.entries(board.assignments || {}).forEach(([boxId, boxPlays]) => {
       if (boxId === GP_HOLDING_ID) return;
-      (boxPlays || []).forEach((p) => {
-        const k = csPlayKey(p);
-        if (!seen.has(k)) {
-          seen.add(k);
-          gpTotal++;
-          if (onSheet.has(k)) gpOnCS++;
-        }
+      (boxPlays || []).forEach((play) => {
+        if (!play || draftedIndex.has(play)) return;
+        draftedIndex.add(play);
+        gpTotal++;
+        if (placedIndex.has(play)) gpOnCS++;
       });
     });
   } catch (_) { /* benign: Game Plan board unavailable */ }

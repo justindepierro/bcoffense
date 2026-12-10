@@ -861,6 +861,7 @@ function checkConflictContracts() {
 function checkPlayCompareKeyContracts() {
   const utils = read("js/utils.js");
   const callSheet = read("js/callsheet.js");
+  const callSheetFilters = read("js/callsheet-filters.js");
   const playbookAnalytics = read("js/playbook-analytics.js");
   const playbookSanitize = read("js/playbook-sanitize.js");
   const playbookCss = read("css/playbook.css");
@@ -912,7 +913,8 @@ function checkPlayCompareKeyContracts() {
     !/ccore:\$\{getPlayCompareKey\(play, "core"\)\}/.test(playbookFilters) ||
     !/const compareName = getPlayCompareKey\(play, "name"\);[\s\S]*keys\.push\(`cname:\$\{compareName\}`\)/.test(scriptStorage) ||
     !/getPlayCompareKey\(play, SCRIPT_WRISTBAND_IDENTITY_FIELDS\)/.test(scriptIntegrations) ||
-    !/getPlayCompareKey\(play, "core"\)/.test(gameplan)
+    !/getWristbandNumberForPlay\(play, matches\)/.test(extractFunctionSource(gameplan, "_gpWristbandNumberFor") || "") ||
+    !/playsMatch\(play, wristbandPlay\)/.test(extractFunctionSource(callSheetFilters, "getWristbandNumberForPlay") || "")
   ) {
     fail("canonical compare keys are not wired through duplicate/matching surfaces");
   }

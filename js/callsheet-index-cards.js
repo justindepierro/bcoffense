@@ -1070,6 +1070,8 @@ async function openCallSheetIndexCardPrintModal() {
     showToast("Create an Index Card before printing.", { type: "warning" });
     return;
   }
+  // A fading setup dialog must release its field IDs before reopening.
+  document.querySelector('.cs-index-print-modal-overlay[data-layer-open="false"]')?.remove();
   const stored = getCallSheetIndexCardPrintOptions();
   const overlay = document.createElement("div");
   overlay.className = "custom-modal-overlay cs-index-print-modal-overlay";

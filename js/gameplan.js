@@ -879,7 +879,7 @@ async function loadGamePlanWristband() {
     showToast("Could not load wristband data.", { type: "error" });
     return;
   }
-  const wristbandPlays = _gpBuildWristbandPlays(wb);
+  const wristbandPlays = buildCallSheetWristbandPlays(wb);
   let syncedPassPlays = 0;
   _gpUpdateBoard((b) => {
     b.loadedWristband = { id: wb.id ?? null, name: wb.title || "Untitled", plays: wristbandPlays };
@@ -893,30 +893,6 @@ async function loadGamePlanWristband() {
   requestRenderGamePlan();
 }
 
-function _gpBuildWristbandPlays(wb) {
-  const plays = [];
-  const cellsPerCard = getWristbandRecordCellCount(wb);
-  const columns = getWristbandRecordColumns(wb);
-  const indexes = getWristbandCellIndexesInNumberOrder(cellsPerCard, columns);
-  (wb.cards || []).forEach((card, cardIdx) => {
-    const cellData = card?.data || card;
-    if (!Array.isArray(cellData)) return;
-    const absorbed = wb.wristbandType === "player" ? null : getWristbandAbsorbedSet(card?.merges, columns);
-    indexes.forEach((cellIdx) => {
-      const play = cellData[cellIdx];
-      if (play && (play.formation || play.play) && !absorbed?.has(cellIdx)) {
-        const wristbandNumber = getWristbandRecordCellNumber(wb, cardIdx, cellIdx, cellsPerCard);
-        plays.push(
-          typeof copyPlayWithSourceIdentity === "function"
-            ? copyPlayWithSourceIdentity(play, { wristbandNumber })
-            : { ...play, wristbandNumber },
-        );
-      }
-    });
-  });
-  return plays;
-}
-
 // Refresh the wristband snapshot without rewriting existing box assignments.
 function _gpRefreshLoadedWristband({ savedId, localOnly = false } = {}) {
   const all = _gpLoadBoards();
@@ -926,7 +902,7 @@ function _gpRefreshLoadedWristband({ savedId, localOnly = false } = {}) {
   const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
   const record = Array.isArray(saved) && saved.find((item) => String(item?.id) === String(loaded.id));
   if (!Array.isArray(record?.cards)) return false;
-  const plays = _gpBuildWristbandPlays(record);
+  const plays = buildCallSheetWristbandPlays(record);
   const name = record.title || loaded.name;
   if (name === loaded.name && JSON.stringify(plays) === JSON.stringify(loaded.plays)) return false;
   board.loadedWristband = { ...loaded, name, plays };
@@ -952,32 +928,8 @@ function clearGamePlanWristband() {
 }
 
 function _gpWristbandNumberFor(play, board = null) {
-  const sourceBoard = board || _gpEnsureBoard();
-  const lw = sourceBoard.loadedWristband;
-  if (!lw || !Array.isArray(lw.plays) || lw.plays.length === 0) return null;
-  const list = lw.plays;
-  if (typeof getPlayCompareKey === "function") {
-    const coreKey = getPlayCompareKey(play, "core");
-    const nameKey = getPlayCompareKey(play, "name");
-    let match = list.find((wp) => coreKey && getPlayCompareKey(wp, "core") === coreKey);
-    if (!match) {
-      match = list.find((wp) => nameKey && getPlayCompareKey(wp, "name") === nameKey);
-    }
-    if (match) return match.wristbandNumber;
-  }
-  let m = list.find((wp) =>
-    wp.formation === play.formation && wp.play === play.play && wp.personnel === play.personnel,
-  );
-  if (!m) m = list.find((wp) => wp.formation === play.formation && wp.play === play.play);
-  if (!m) {
-    const f = (play.formation || "").toLowerCase().trim();
-    const p = (play.play || "").toLowerCase().trim();
-    m = list.find((wp) =>
-      (wp.formation || "").toLowerCase().trim() === f &&
-      (wp.play || "").toLowerCase().trim() === p,
-    );
-  }
-  return m ? m.wristbandNumber : null;
+  const matches = (board || _gpEnsureBoard()).loadedWristband?.plays;
+  return Array.isArray(matches) && matches.length ? getWristbandNumberForPlay(play, matches) : null;
 }
 
 /* -------------------------------------------------------------------------
@@ -1601,6 +1553,9 @@ function refreshGamePlanFromPlaybook() {
         getPlayPersonnelVariant(fresh, requestedVariantId)
       ) {
         preserved.personnelVariantId = requestedVariantId;
+      }
+      if (snap.wristbandNumber != null && (requestedVariantId === "base" || preserved.personnelVariantId)) {
+        preserved.wristbandNumber = snap.wristbandNumber;
       }
       arr[i] = typeof copyPlayWithSourceIdentity === "function"
         ? copyPlayWithSourceIdentity(fresh, preserved)

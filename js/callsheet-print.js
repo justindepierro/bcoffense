@@ -134,6 +134,9 @@ function _csPrintLayoutWarning(printJob) {
 }
 
 async function openCallSheetPrintModal() {
+  // A quick reopen can occur before the previous dialog's fade ends. Remove
+  // its fields before reusing their IDs so the new controls keep their labels.
+  document.querySelector('.cs-print-modal-overlay[data-layer-open="false"]')?.remove();
   const o = getCallSheetPrintOptions();
   return new Promise((resolve) => {
     const overlay = document.createElement("div");

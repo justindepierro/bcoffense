@@ -832,9 +832,11 @@ async function openGamePlanPersonnelVariant(combined) {
     const nextList = nextBoard.assignments?.[ref.boxId] || [];
     const nextIndex = _gpFindBoxPlayIndex(nextList, ref.sig, ref.rawIdx);
     if (nextIndex < 0) return;
-    delete nextList[nextIndex].gamePlanPersonnelOverride;
-    if (selected === "base") delete nextList[nextIndex].personnelVariantId;
-    else nextList[nextIndex].personnelVariantId = selected;
+    const play = nextList[nextIndex];
+    delete play.gamePlanPersonnelOverride;
+    if (selected !== _gpAssignmentVariantId(play)) delete play.wristbandNumber;
+    if (selected === "base") delete play.personnelVariantId;
+    else play.personnelVariantId = selected;
   });
   requestRenderGamePlan();
   const choice = options.find((option) => option.id === selected);

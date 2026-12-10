@@ -157,7 +157,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **96. Wristband output.** Inspect actual print or PDF for Classic and Player formats. Verify stock dimensions, copy count, card order, legibility, and preview agreement.
 - [ ] **97. Call Sheet and Game Plan output.** Inspect paper sizes, orientation, margins, columns, wrapping, board print, 4×6 faces, duplex alignment where offered, and the return from print or cancel.
 - [x] **98. Downloads and clipboard.** Open available CSV, JSON, PDF, and text exports. Verify filenames, quoting, special characters, content, selected scope, and row counts.
-- [ ] **99. Full coaching workflow.** Take a known play from Playbook through Script, Wristband, Game Plan, Call Sheet, print, and player release. Track play identity, personnel, call text, order, and wristband numbers.
+- [x] **99. Full coaching workflow.** Take a known play from Playbook through Script, Wristband, Game Plan, Call Sheet, print, and player release. Track play identity, personnel, call text, order, and wristband numbers.
 - [ ] **100. Reconcile and retest.** Account for each inventory entry. Retest fixes in the original environment and attach before/after evidence. Add coverage for reproduced regressions where existing tests would miss them.
 
 ## Audit log
@@ -258,6 +258,9 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2141` | 93 · Print Studio sign-off | Chromium and desktop WebKit at 1440×900 verified all five artifact routes, their downstream print controls, Script Packet and CSV, Game Plan Full Packet, and active-opponent Scouting. Team branding changed filenames in place, and Copy Name worked with clipboard access and with the selection fallback. Compact and Comfortable values reached the appropriate tools, including a first-use preset retry and a 7-on-7 board. Empty cards gave actionable guidance and disabled unavailable outputs. See the [Print Studio spec](tests/specs/90-desktop-print-studio.spec.js) and `.gate-artifacts/desktop-audit/batch-nineteen-print-studio/`. |
 | `v2141` | 98 · Downloads and clipboard sign-off | Chromium and desktop WebKit verified actual Playbook, Script, Wristband, and Call Sheet download filenames, quoting, special characters, row order and counts, and full-library or selected-period scope as labeled. Opponent Scout CSV and JSON, Offense Builder CSV, and backup JSON also passed. Clipboard verification used native Chromium access and a write fixture in WebKit, with denied-access cases in both. Existing PDF evidence covers page output and print-specific options. See the [downloads spec](tests/specs/91-desktop-downloads-clipboard.spec.js) and `.gate-artifacts/desktop-audit/batch-nineteen-downloads/`. |
 | `v2141` | 06, 100 · Nineteenth fix batch retest | Quick smoke, globals, and contracts passed. Targeted Chromium and desktop WebKit checks covered both staff tabs, offline reopen, updates, Print Studio, and file exports. Wristband print setup passed in both iPad orientations. Five applicable Script Workspace Tools checks passed in desktop Chromium and iPad landscape. |
+| `v2142` | 97 · Desktop print retest | Chromium produced PDFs for the Call Sheet Legal landscape three-column wrapped job, Front → Back → Personnel order, Game Plan Tabloid, and both 4×6 Index Card builders. All eight 4×6 faces measured 288×432 points with matching artwork bounds. Desktop Chromium and WebKit verified preview, in-app Cancel, focus after a redraw, print cleanup, and the manual front-only and backs workflow. Native Safari Cancel and physical 4×6 duplex registration remain open. See the [print output spec](tests/specs/94-desktop-board-print-output.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-print-output/`. |
+| `v2142` | 99 · Full coaching workflow sign-off | Chromium and desktop WebKit at 1440×900 followed two plays from the Playbook through Script, the saved Classic Wristband, Game Plan, and Call Sheet. The approved 21-personnel call kept its permanent play and media IDs, formation, line call, and #12 behind #11 in the Call Sheet and its print job. A separate player login opened that exact published practice in order. The loopback fixture used the production release projection, which excluded coach-only metadata. Independent cases covered a second saved card, variant changes, legacy card records, and merged cells. See the [coaching workflow spec](tests/specs/95-desktop-coaching-workflow.spec.js), [Script handoff spec](tests/specs/92-desktop-script-wristband-handoff.spec.js), [numbered board spec](tests/specs/93-desktop-numbered-board-handoff.spec.js), and `.gate-artifacts/desktop-audit/batch-twenty-coaching-workflow/`. |
+| `v2142` | 06, 100 · Twentieth fix batch retest | Quick smoke, globals, and contracts passed. Chromium and desktop WebKit covered the full coaching workflow, numbered handoffs, and desktop print checks. The existing Game Plan print layer also passed on simulated iPad landscape. |
 
 ### First fix batch
 
@@ -432,10 +435,17 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 98 | Script More Tools stays above its parent dialog. Script Text and Copy Period output plain call text, and the picker follows the chosen period after reordering. Script and Call Sheet CSV quote fields containing carriage returns. Playbook Copy Play Name reports clipboard failures. |
 | 100 | Script Workspace Tools makes Close focusable as the dialog animates in. The iPad landscape retest verified that Close receives focus and Escape returns focus to the Actions trigger. See the [workspace tools spec](tests/specs/36-script-workspace-tools-modal.spec.js) and `.gate-artifacts/desktop-audit/batch-nineteen-app-update/workspace-tools-final/`. |
 
+### Twentieth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 97 | Call Sheet and Game Plan print settings keep accessible field names when reopened during the closing animation. Game Plan restores focus even if a board refresh replaced the original Actions button. |
+| 99 | Script hands the approved call to Wristband. Game Plan keeps the numbered card order and selected personnel, skips absorbed cells, and carries the applicable number to the Call Sheet. A separately linked Call Sheet wristband takes precedence. The Call Sheet source bar counts the exact placed Game Plan variant. |
+
 ### Open desktop findings
 
 | Point | Severity | Reproduction and evidence |
 | --- | --- | --- |
 | 67 | Archived week work | Archive a week, change the open Script, Wristband, or Call Sheet, then restore the week. The archive restores its context and notes. Those module links open the shared current drafts, so the archived week’s versions remain unavailable through Dashboard. |
 | 97 | Native paper defaults | Selecting Legal landscape in Game Plan opens Safari’s native dialog at Letter portrait on this Mac. Selecting Legal landscape in the native dialog produces the requested PDF. Chromium uses the app’s chosen dimensions directly. |
-| 97 | Native Cancel and duplex | Native print cancellation and physical 4×6 duplex feed alignment still need verification. The exported front and back faces already share stock and artwork dimensions. |
+| 97 | Native Cancel and duplex | Native Safari print cancellation and physical 4×6 duplex feed alignment still need verification. The desktop cases passed the app’s Cancel, the manual front and back jobs, and cleanup after a simulated system print return. The exported front and back faces share stock and artwork dimensions. |

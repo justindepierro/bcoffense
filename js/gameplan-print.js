@@ -198,8 +198,15 @@ function _gpPrintAssignedSigs(board, boxes = null) {
   return set;
 }
 
+function _gpCurrentPrintOpener(trigger) {
+  if (trigger?.isConnected) return trigger;
+  return trigger?.id ? document.getElementById(trigger.id) : null;
+}
+
 async function openGamePlanPrintModal() {
   if (_gpPrintPending) return false;
+  // Do not let a closing dialog's IDs shadow the new dialog's form labels.
+  document.querySelector('.gp-print-modal-overlay[data-layer-open="false"]')?.remove();
   const board = _gpEnsureBoard();
   if (
     board.printPreset === "sevenOnSeven" &&
@@ -219,9 +226,9 @@ async function openGamePlanPrintModal() {
     );
   }
   return new Promise((resolve) => {
-    const returnFocus = document.activeElement instanceof HTMLElement
+    const returnFocus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
       ? document.activeElement
-      : null;
+      : document.querySelector("#gameplan.active #gpBoardActions");
     const overlay = document.createElement("div");
     overlay.id = "gpPrintModalOverlay";
     overlay.className = "custom-modal-overlay gp-print-modal-overlay";
@@ -349,10 +356,8 @@ async function openGamePlanPrintModal() {
     const close = (ok) => {
       if (closed) return;
       closed = true;
-      if (typeof closeLayer === "function") closeLayer("gp-print-modal");
-      else if (returnFocus?.isConnected) {
-        try { returnFocus.focus({ preventScroll: true }); } catch (_error) { returnFocus.focus(); }
-      }
+      const closedLayer = typeof closeLayer === "function" && closeLayer("gp-print-modal");
+      if (!closedLayer || !returnFocus?.isConnected) focusLayerElement(_gpCurrentPrintOpener(returnFocus));
       overlay.classList.remove("visible");
       setTimeout(() => overlay.remove(), 200);
       resolve(ok);
@@ -600,7 +605,7 @@ async function _gpRenderPrintViewAndPrint(returnFocus) {
         title: "Game Plan needs more room",
         confirmText: "Print readable pages",
         cancelText: "Back to settings",
-        returnFocus,
+        returnFocus: _gpCurrentPrintOpener(returnFocus),
       },
     );
     if (!printReadable) return false;
@@ -621,7 +626,7 @@ async function _gpRenderPrintViewAndPrint(returnFocus) {
     pageStyle: `@page { size: ${getPrintPageSize(o.paperSize, o.orientation)}; margin: ${pageMargin}; } ${pageNumRule}`,
     onAfterPrint: () => {
       _gpPrintPending = false;
-      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+      focusLayerElement(_gpCurrentPrintOpener(returnFocus));
     },
   });
 }

@@ -1,0 +1,294 @@
+const { test, expect } = require("@playwright/test");
+const { login, dismissFirstUse, goToTab } = require("./helpers");
+
+test.use({ serviceWorkers: "block", viewport: { width: 1440, height: 900 }, actionTimeout: 6500 });
+
+const frontTag = "FRONTCALLEND";
+const backTag = "BACKCALLEND";
+const indexFaces = ["AlphaFront", "AlphaBack", "BetaFront", "BetaBack"];
+
+test.beforeEach(async ({ page, browserName }) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium", "webkit"].includes(browserName),
+    "Uses an isolated local coach workspace.");
+  test.skip(!["chromium-desktop", "desktop-webkit"].includes(test.info().project.name), "Desktop output check.");
+  await page.route(/https:\/\/fonts\.(?:googleapis|gstatic)\.com\//, (route) =>
+    route.fulfill({ status: 200, body: "", contentType: "text/css" }));
+  await login(page, { role: "coach", username: "coach" });
+  await dismissFirstUse(page);
+  await page.evaluate(() => {
+    window.boardAuditPrintJobs = [];
+    window.print = () => {
+      const printDocument = document.documentElement.cloneNode(true);
+      printDocument.querySelectorAll("script, link[rel='manifest']").forEach((element) => element.remove());
+      const base = document.createElement("base");
+      base.href = location.origin;
+      printDocument.querySelector("head").prepend(base);
+      window.boardAuditPrintJobs.push(`<!doctype html>${printDocument.outerHTML}`);
+    };
+    new MutationObserver((entries) => {
+      for (const entry of entries) {
+        for (const frame of entry.addedNodes) {
+          if (!frame.matches?.("iframe.isolated-print-frame")) continue;
+          frame.addEventListener("load", () => {
+            frame.contentWindow.print = () => { frame.dataset.auditOpened = "true"; };
+          }, { once: true });
+        }
+      }
+    }).observe(document.body, { childList: true });
+  });
+});
+
+function actions(page, tab) {
+  return page.locator(`#${tab} .page-actions-open-btn:visible`).first();
+}
+
+async function openAction(page, tab, name) {
+  await actions(page, tab).press("Enter");
+  await page.locator("#pageActionsSheet").getByRole("button", { name, exact: true }).press("Enter", { timeout: 5000 });
+}
+
+async function seedCallSheet(page) {
+  await goToTab(page, "callsheet");
+  await page.evaluate(({ frontTag, backTag }) => {
+    const front = { id: "board-audit-front", type: "Pass", formation: "Trips", personnel: "11",
+      play: `Counter with late protection, jet motion, a switch release, and a final option ${frontTag}` };
+    const back = { id: "board-audit-back", type: "Run", formation: "Ace", personnel: "12",
+      play: `Sweep with a handoff change and right edge alert ${backTag}` };
+    const bottom = { id: "board-audit-extra", type: "Pass", personnel: "11", play: "Extra Install" };
+    callSheet["2nd-medium"].left = [front];
+    callSheet.openers.right = [back];
+    callSheet["3rd-medium"].left = [bottom];
+    const bucket = (id, label, categoryId, hash) => ({ id, label, categoryId, hash, printColumn: "left" });
+    callSheetSettings.indexCards = [
+      { ..._csNewCard("Alpha"), front: [bucket("alpha-front", "Alpha call", "2nd-medium", "left")],
+        back: [bucket("alpha-back", "Alpha alert", "openers", "right")] },
+      { ..._csNewCard("Beta"), front: [bucket("beta-front", "Beta call", "3rd-medium", "left")],
+        back: [bucket("beta-back", "Beta alert", "2nd-medium", "left")] },
+    ];
+    _csIndexCardId = callSheetSettings.indexCards[0].id;
+    renderCallSheet();
+  }, { frontTag, backTag });
+}
+
+async function expectJobCount(page, count) {
+  await expect.poll(() => page.evaluate(() => window.boardAuditPrintJobs.length)).toBe(count);
+}
+
+async function paperDocument(page, source) {
+  const paper = await page.context().newPage();
+  await paper.setContent(source, { waitUntil: "load" });
+  await paper.emulateMedia({ media: "print" });
+  return paper;
+}
+
+async function savePdf(paper, testInfo, filename, mediaBox, pageCount) {
+  if (testInfo.project.name !== "chromium-desktop") return;
+  const bytes = await paper.pdf({ path: testInfo.outputPath(filename), preferCSSPageSize: true, printBackground: true });
+  const raw = bytes.toString("latin1");
+  expect(raw.match(/\/MediaBox\s*\[[^\]]+\]/g)).toEqual(Array(pageCount).fill(mediaBox));
+  expect(raw.match(/\/Type\s*\/Page\b/g)).toHaveLength(pageCount);
+}
+
+test("Call Sheet options and preview agree with the printed job and return focus", async ({ page }, testInfo) => {
+  await seedCallSheet(page);
+  const screenTitle = await page.title();
+  const setup = page.getByRole("dialog", { name: "Print Call Sheet" });
+  const preview = page.getByRole("dialog", { name: "Call Sheet Print Preview" });
+
+  await openAction(page, "callsheet", "Print");
+  await expect(setup.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(setup).toBeHidden();
+  await expect(actions(page, "callsheet")).toBeFocused();
+  await expectJobCount(page, 0);
+
+  await openAction(page, "callsheet", "Print");
+  for (const [label, value] of [
+    ["Paper", "legal"], ["Orientation", "landscape"], ["Pages", "all"],
+    ["Columns", "3"], ["Margin", "wide"], ["Call layout", "wrap"],
+  ]) {
+    const field = setup.getByRole("combobox", { name: label, exact: true });
+    await expect(field).toBeVisible({ timeout: 5000 });
+    await field.selectOption(value);
+  }
+  await setup.getByRole("button", { name: "Preview", exact: true }).press("Enter");
+  await expect(preview.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await expect(preview.locator(".cs-print-preview-meta")).toContainText("Front + Back + Personnel, in order");
+  await expect(preview.locator(".cs-print-page")).toHaveCount(3);
+  await expect(preview.locator('[data-cs-print-page="front"]')).toContainText(frontTag);
+  await expect(preview.locator('[data-cs-print-page="back"]')).toContainText(backTag);
+  await page.screenshot({ path: testInfo.outputPath("call-sheet-print-preview.png"), scale: "css" });
+  await preview.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await expect(preview).toBeHidden();
+  await expect(actions(page, "callsheet")).toBeFocused();
+  await expectJobCount(page, 0);
+
+  await openAction(page, "callsheet", "Print");
+  await expect(setup.getByLabel("Margin", { exact: true })).toHaveValue("wide");
+  await expect(setup.getByLabel("Call layout", { exact: true })).toHaveValue("wrap");
+  await setup.getByRole("button", { name: "Preview", exact: true }).press("Enter");
+  await preview.getByRole("button", { name: "Print this job" }).press("Enter");
+  await expectJobCount(page, 1);
+  await expect(page.locator("body")).toHaveAttribute("data-print-mode", "callsheet");
+  expect(await page.locator("#appPrintStyle").textContent()).toContain("@page { size: legal landscape; margin: 0.28in; }");
+  const paper = await paperDocument(page, await page.evaluate(() => window.boardAuditPrintJobs[0]));
+  try {
+    const layouts = paper.locator("#callSheetPrintContent .cs-print-page");
+    expect(await layouts.evaluateAll((pages) => pages.map((item) => item.dataset.csPrintPage))).toEqual(["front", "back", "personnel"]);
+    await expect(layouts.first().locator(".print-column")).toHaveCount(3);
+    const longCall = layouts.first().locator(".print-play").filter({ hasText: frontTag });
+    await expect(longCall).toHaveCSS("white-space", "normal");
+    expect(await longCall.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await expect(layouts.last()).toContainText("Personnel Call Sheet");
+    await savePdf(paper, testInfo, "call-sheet-legal-landscape-wide.pdf", "/MediaBox [0 0 1008 612]", 3);
+  } finally {
+    await paper.close();
+  }
+
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect(page.locator("#callSheetPrint")).toBeHidden();
+  await expect(page.locator("body")).not.toHaveAttribute("data-print-mode", "callsheet");
+  await expect(page).toHaveTitle(screenTitle);
+  await expect(actions(page, "callsheet")).toBeFocused();
+});
+
+test("Call Sheet 4×6 faces pair in one job and manual duplex waits for the backs", async ({ page }, testInfo) => {
+  await seedCallSheet(page);
+  await page.locator("#callsheetIndexCardsBtn").press("Enter");
+  const launch = page.locator('#callsheet [data-action="openCallSheetIndexCardPrintModal"]');
+  const setup = page.getByRole("dialog", { name: "Print Index Cards" });
+  const preview = page.getByRole("dialog", { name: "Index Card Print Preview" });
+  await launch.press("Enter");
+  await expect(setup.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(setup).toBeHidden();
+  await expect(launch).toBeFocused();
+  await expectJobCount(page, 0);
+
+  await launch.press("Enter");
+  await setup.getByLabel("Cards", { exact: true }).selectOption("all");
+  await setup.getByLabel("Sides", { exact: true }).selectOption("both");
+  await setup.getByLabel("Print method", { exact: true }).selectOption("printer");
+  await expect(setup.locator("#csIndexPrintHint")).toContainText("Flip on long edge");
+  await setup.getByRole("button", { name: "Preview", exact: true }).press("Enter");
+  await expect(preview.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await expect(preview.locator(".cs-index-card-head")).toHaveText(indexFaces);
+  await preview.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await expect(preview).toBeHidden();
+  await expect(launch).toBeFocused();
+  await expectJobCount(page, 0);
+
+  await launch.press("Enter");
+  await setup.getByRole("button", { name: "Print", exact: true }).press("Enter");
+  await expectJobCount(page, 1);
+  const paper = await paperDocument(page, await page.evaluate(() => window.boardAuditPrintJobs[0]));
+  try {
+    const faces = paper.locator("#csIndexCardPrintRoot .cs-index-print-page");
+    await expect(faces.locator(".cs-index-card-head")).toHaveText(indexFaces);
+    expect(await faces.evaluateAll((pages) => pages.map((item) => item.dataset.cardSide))).toEqual(["front", "back", "front", "back"]);
+    await expect(faces.nth(0)).toContainText(frontTag);
+    await expect(faces.nth(1)).toContainText(backTag);
+    await savePdf(paper, testInfo, "call-sheet-index-duplex.pdf", "/MediaBox [0 0 288 432]", 4);
+  } finally {
+    await paper.close();
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect(page.locator("body")).not.toHaveClass(/cs-index-printing/);
+  await expect(launch).toBeFocused();
+
+  await launch.press("Enter");
+  await setup.getByLabel("Print method", { exact: true }).selectOption("manual");
+  await setup.getByRole("button", { name: "Print", exact: true }).press("Enter");
+  await expectJobCount(page, 2);
+  const titles = page.locator("#csIndexCardPrintRoot .cs-index-card-head");
+  await expect(titles).toHaveText(["AlphaFront", "BetaFront"]);
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  const prompt = page.getByRole("dialog", { name: "Front print dialog closed" });
+  const done = prompt.getByRole("button", { name: "Done for now" });
+  await expect(done).toBeFocused();
+  await done.press("Enter");
+  await expect(prompt).toBeHidden();
+  await expect(launch).toBeFocused();
+  await expectJobCount(page, 2);
+
+  await launch.press("Enter");
+  await setup.getByRole("button", { name: "Print", exact: true }).press("Enter");
+  await expectJobCount(page, 3);
+  await expect(titles).toHaveText(["AlphaFront", "BetaFront"]);
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await prompt.getByRole("button", { name: "Print backs" }).press("Enter");
+  await expectJobCount(page, 4);
+  await expect(titles).toHaveText(["AlphaBack", "BetaBack"]);
+  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await expect(prompt).toBeHidden();
+  await expect(page.locator("body")).not.toHaveClass(/cs-index-printing/);
+  await expect(launch).toBeFocused();
+});
+
+test("Game Plan print and Index Card builder clean up and restore the correct control", async ({ page }, testInfo) => {
+  await goToTab(page, "gameplan");
+  await page.evaluate(() => {
+    _gpUpdateBoard((board) => {
+      board.sheetTitle = "Board print audit";
+      board.customBoxes = [{ id: "openers", label: "Openers" }, { id: "alerts", label: "Alerts" }];
+      board.boxOrder = ["alerts", "openers"];
+      board.assignments = {
+        openers: [{ id: "gp-board-open", play: "Board opener", formation: "Bunch", personnel: "11" }],
+        alerts: [{ id: "gp-board-alert", play: "Board alert", formation: "Ace", personnel: "12" }],
+      };
+      board.indexCards = ["Alpha", "Beta"].map((name) => ({
+        ..._gpNewIndexCard(name),
+        front: [{ id: "front", label: "Opening", sourceBoxId: "openers" }],
+        back: [{ id: "back", label: "Adjustments", sourceBoxId: "alerts" }],
+      }));
+    });
+    renderGamePlan();
+  });
+  const setup = page.getByRole("dialog", { name: "Print Game Plan Board" });
+  const frame = page.locator("iframe.isolated-print-frame");
+  await openAction(page, "gameplan", /^Print Board only$/);
+  await expect(setup.getByRole("button", { name: "Close Game Plan print options" })).toBeFocused();
+  await page.evaluate(() => renderGamePlan());
+  await page.keyboard.press("Escape");
+  await expect(setup).toBeHidden();
+  await expect(frame).toHaveCount(0);
+  await expect(actions(page, "gameplan")).toBeFocused();
+
+  await openAction(page, "gameplan", /^Print Board only$/);
+  await setup.getByLabel("Paper", { exact: true }).selectOption("tabloid");
+  await setup.getByLabel("Orientation", { exact: true }).selectOption("portrait");
+  await setup.getByLabel("Columns", { exact: true }).selectOption("4");
+  await setup.getByRole("button", { name: "Print", exact: true }).press("Enter");
+  await expect(frame).toHaveAttribute("data-audit-opened", "true");
+  let paper = await paperDocument(page, await frame.getAttribute("srcdoc"));
+  try {
+    await expect(paper.locator(".gp-print-box-label")).toHaveText(["Alerts", "Openers"]);
+    await expect(paper.locator(".gp-print-column-table col")).toHaveCount(4);
+    await savePdf(paper, testInfo, "game-plan-board-tabloid.pdf", "/MediaBox [0 0 792 1224]", 1);
+  } finally {
+    await paper.close();
+  }
+  await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+  await expect(frame).toHaveCount(0);
+  await expect(actions(page, "gameplan")).toBeFocused();
+
+  await openAction(page, "gameplan", /^Index Cards 4×6 front \/ back$/);
+  const builder = page.getByRole("dialog", { name: "4×6 Game Day Index Cards" });
+  const print = builder.getByRole("button", { name: /Print front/ });
+  await print.press("Enter");
+  await expect(frame).toHaveAttribute("data-audit-opened", "true");
+  paper = await paperDocument(page, await frame.getAttribute("srcdoc"));
+  try {
+    await expect(paper.locator(".gp-index-card-head")).toHaveText(indexFaces);
+    await expect(paper.locator(".gp-index-bucket header")).toHaveText(["Opening", "Adjustments", "Opening", "Adjustments"]);
+    await savePdf(paper, testInfo, "game-plan-index-cards.pdf", "/MediaBox [0 0 288 432]", 4);
+  } finally {
+    await paper.close();
+  }
+  await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+  await expect(frame).toHaveCount(0);
+  await expect(print).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(builder).toBeHidden();
+  await expect(actions(page, "gameplan")).toBeFocused();
+});

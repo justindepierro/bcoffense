@@ -291,10 +291,13 @@ async function sendScriptToWristband() {
     showToast("Add plays to the Script first.", { type: "warning" });
     return;
   }
-  const uniquePlays = _uniqueScriptIntegrationPlays(
-    source.plays,
-    _scriptIntegrationCallIdentity,
-  );
+  // Wristband cells store the effective call. The Script-only selection
+  // would otherwise leave the base personnel and call in the saved card.
+  const wristbandPlays = source.plays.map((play) => {
+    const variantId = getScriptPersonnelVariantId(play);
+    return variantId === "base" ? play : getEffectivePlayVariant(play, variantId);
+  });
+  const uniquePlays = _uniqueScriptIntegrationPlays(wristbandPlays, _scriptIntegrationCallIdentity);
   const repeatedCount = source.plays.length - uniquePlays.length;
   const mode = await showChoice(
     `<p>Send <strong>${uniquePlays.length}</strong> unique ${source.selected ? "selected " : ""}Script play${uniquePlays.length === 1 ? "" : "s"} to the Wristband?</p>

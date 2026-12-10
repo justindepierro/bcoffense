@@ -713,16 +713,19 @@ async function reconcileWristbandWithSource() {
   }, 8000);
 }
 
-// ─── #155: Send wristband plays to Call Sheet ───────────────────────────────
-async function sendWristbandToCallSheet() {
-  const getRecord = () => ({
+function getLiveWristbandTransferRecord() {
+  return {
     cards: wristbandCards,
     cellStyles: cellCustomizations,
     wristbandType: wbPlayerCardMode ? "player" : "classic",
     wristbandColumns: getWristbandColumnCount(),
     numberStyle: wbNumberStyle,
-  });
-  const record = getRecord();
+  };
+}
+
+// ─── #155: Send wristband plays to Call Sheet ───────────────────────────────
+async function sendWristbandToCallSheet() {
+  const record = getLiveWristbandTransferRecord();
   const cards = record.cards.flatMap((card, cardIndex) => {
     const entries = buildCallSheetWristbandPlays(record, { cardIndex })
       .map((play) => ({ play, wristbandNumber: play.wristbandNumber }));
@@ -736,7 +739,7 @@ async function sendWristbandToCallSheet() {
   }
   const sheetTransfer = _csPrepareTransfer();
   if (!sheetTransfer) return;
-  const readWristbandState = () => JSON.stringify([getRecord(), currentCardIndex]);
+  const readWristbandState = () => JSON.stringify([getLiveWristbandTransferRecord(), currentCardIndex]);
   const wristbandState = readWristbandState();
   const boardState = JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()]);
   const allEntries = cards.flatMap(({ entries }) => entries);
