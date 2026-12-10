@@ -63,7 +63,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **26. Filters.** Combine formation, base play, personnel, motion, protection, tempo, media, Game Plan, JV, Scout, and week filters. Verify rows and active indicators.
 - [x] **27. Columns and sorting.** Toggle columns, sort from headers, apply two-key sorts, and verify saved options and horizontal alignment.
 - [ ] **28. Selection and row actions.** Exercise row menus, visible-row selection, and bulk actions. Verify the target of open, edit, duplicate, delete, copy, and send.
-- [ ] **29. Play editor.** Create and edit, use Save and Add Another and Previous/Next, then close with dirty values. Verify the intended play after reload.
+- [x] **29. Play editor.** Create and edit, use Save and Add Another and Previous/Next, then close with dirty values. Verify the intended play after reload.
 - [ ] **30. Fields and variants.** Exercise roster and responsibility pickers, personnel overrides, Opposite/Same As, inherited fields, and reset.
 - [ ] **31. Collections.** Save, load, rename, share, and remove a collection. Verify membership and order with active filters and after reload.
 - [ ] **32. Reports.** Open Data Health, Balance, Situations, Touches, Constraints, and Identity. Compare counts, drill-downs, and empty states with fixtures.
@@ -75,7 +75,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [ ] **35. Workbench.** Edit name and date, switch Grid/Timeline, and open Scripts, Packet, and Workspace Tools. Verify the working script stays in context.
 - [ ] **36. Available plays.** Use search, advanced filters, selection, Add Selected, and Add All. Verify counts, target period, and filter behavior after insertion.
 - [ ] **37. Periods.** Create, rename, duplicate, reorder, jump to, and delete periods. Insert a template and verify rows and settings move with the period.
-- [ ] **38. Rep editing.** Edit calls, defense, assignments, notes, and readiness where offered. Verify the intended row through navigation, filters, and reload.
+- [x] **38. Rep editing.** Edit calls, defense, assignments, notes, and readiness where offered. Verify the intended row through navigation, filters, and reload.
 - [ ] **39. Row and bulk operations.** Exercise selection, drag, sort, duplicate, move, delete, Undo, and Redo. Verify period boundaries and row order.
 - [x] **40. Formatting.** Check fields, density, shift and motion styles, wristband numbers, and per-period protection. Compare rows, presentation, and print.
 - [ ] **41. Saves and templates.** Save current, duplicate, load, rename, archive, restore, and manage templates. Verify artifact identity and retry after failure.
@@ -87,9 +87,9 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [ ] **44. Format and card navigation.** Start Classic and Player formats, switch between them, change columns or zoom where offered, and verify active card and preview.
 - [x] **45. Card management.** Add, rename, duplicate, reorder, and remove cards. Verify numbering and cell contents after save and reload.
 - [ ] **46. Library and fill.** Test search, filters, favorites, recent plays, Auto-Fill, Smart Fill, and duplicate prevention with empty, partial, and full cards.
-- [ ] **47. Cell editor.** Open by mouse, keyboard, and context menu. Add, replace, clear, and select related plays or variants. Verify exact cell and cancel behavior.
+- [x] **47. Cell editor.** Open by mouse, keyboard, and context menu. Add, replace, clear, and select related plays or variants. Verify exact cell and cancel behavior.
 - [ ] **48. Cell and bulk operations.** Check selection, copy/paste, swap, merge, move, find/replace, Undo, and Redo. Confirm ordering and which settings follow cells.
-- [ ] **49. Formatters.** Verify fields, component order, uppercase, no-vowels options, Under markers, write-ins, shift and motion styles, and line-call-only. Compare cell overrides with card-wide settings.
+- [x] **49. Formatters.** Verify fields, component order, uppercase, no-vowels options, Under markers, write-ins, shift and motion styles, and line-call-only. Compare cell overrides with card-wide settings.
 - [ ] **50. Appearance.** Verify font adjustment, number style, header and card colors, column colors, logo, and reset on filled and empty previews.
 - [ ] **51. Saves and source links.** Test templates, Save As, load, create from Script or Game Plan, reconcile, and send to Call Sheet. Compare membership and linked numbers.
 
@@ -154,7 +154,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **93. Print Studio.** Open each artifact route. Verify branding, density, columns, Apply Presets, Copy Name, and empty-data guidance.
 - [x] **94. Playbook print.** Verify the separate drawer, filtered scope, fields, sort, long calls, and actual output.
 - [x] **95. Practice packet.** Inspect a generated packet for period order, page breaks, header/footer, wristband numbers, and per-period formatting.
-- [x] **96. Wristband output.** Inspect actual print or PDF for Classic and Player formats. Verify stock dimensions, copy count, card order, legibility, and preview agreement.
+- [ ] **96. Wristband output.** Inspect actual print or PDF for Classic and Player formats. Verify stock dimensions, copy count, card order, legibility, and preview agreement.
 - [ ] **97. Call Sheet and Game Plan output.** Inspect paper sizes, orientation, margins, columns, wrapping, board print, 4×6 faces, duplex alignment where offered, and the return from print or cancel.
 - [x] **98. Downloads and clipboard.** Open available CSV, JSON, PDF, and text exports. Verify filenames, quoting, special characters, content, selected scope, and row counts.
 - [x] **99. Full coaching workflow.** Take a known play from Playbook through Script, Wristband, Game Plan, Call Sheet, print, and player release. Track play identity, personnel, call text, order, and wristband numbers.
@@ -267,6 +267,11 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2144` | 40 · Script formatting sign-off | Chromium and desktop WebKit verified Coach, Compact and Print Match, density changes, personnel markers, shift and motion styles, abbreviations, lineup visibility, period colors, linked Wristband numbers, and per-period protection. Saved rows, ordinary print preview, and the isolated print document retained the chosen call formatting after reload. Script Presentation kept protection scoped to its period and retained saved wording in Minimum, Player and Coaches presentation modes. See the [formatting spec](tests/specs/100-desktop-script-formatting.spec.js), [presentation spec](tests/specs/99-desktop-script-presentation-format.spec.js), and `.gate-artifacts/desktop-audit/batch-twenty-two-script-formatting/` and `batch-twenty-two-script-presentation-format/`. |
 | `v2144` | 45 · Wristband card management sign-off | Chromium and desktop WebKit verified Add, rename, description, duplicate, reorder, remove, and Cancel through the card controls. The same logical card stayed selected when moved. Merges, colors, cell edits, and the expected numbers survived history and a saved-library reload. Switching to a Player layout and back retained hidden Classic slots and formatting. The separate cross-card cell drop still moved just its call. See the [Wristband card spec](tests/specs/98-desktop-wristband-cards.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-two-wristband-cards/`. |
 | `v2144` | 06, 100 · Twenty-second fix batch retest | Focused desktop runs covered staff and player presentation, Script Packet, Playbook filters and Scout routing, and Wristband remapping. The five Chromium coaching workflow regressions also passed across Script, Wristband, Game Plan, Call Sheet, and player release. See `.gate-artifacts/desktop-audit/batch-twenty-two-cross-workbench/`. |
+| `v2145` | 29 · Play editor sign-off | Chromium and desktop WebKit verified toolbar and floating Add, Save & Add Another, pencil edits, Previous and Next in the filtered order, and dirty Cancel and Discard. The short desktop case kept the header and footer reachable while the dialog body scrolled and verified the saved plays and multiline fields after reload. Tests waited for the transient sign-in toast to clear before checking the footer. See the [Playbook editor spec](tests/specs/103-desktop-playbook-editor.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-three-playbook-editor/`. |
+| `v2145` | 38 · Script rep editing sign-off | Chromium and desktop WebKit checked shift, motion, hash, defensive fields, notes, reps, and lineup changes across the library filter, tab navigation, and named save and reload. A queued note followed its original row during reorder and left the neighboring row untouched. The admin grading fixture verified keyboard readiness, Escape and focus return, and logging the correct play and notes from Rep History after reload. See the [Script rep editing spec](tests/specs/105-desktop-script-rep-editing.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-three-script-reps/`. |
+| `v2145` | 47 · Wristband cell editor sign-off | Chromium and desktop WebKit verified pointer, keyboard, and context-menu entry, Apply, Cancel and Escape, add, replace, clear, and Opposite, Same as and Can. Personnel options refreshed for the next selected call. Player rules and the chosen personnel survived save and reload. A handed-off alternate stayed intact through a format-only edit and switched to Primary only after an explicit choice and Apply. The exact cell regained focus. See the [cell editor spec](tests/specs/102-desktop-wristband-cell-editor.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-three-wristband-cell-editor/`. |
+| `v2145` | 49 · Wristband formatters sign-off | Chromium and desktop WebKit checked uppercase, shortening, Under markers, shifts, motions, local component order, approved personnel badges, Line Call Only, and standalone write-ins. A reordered 21-personnel call kept its saved formation and line call. Classic and Player options survived a named reload and appeared in the preview and print document. Long calls fit on 6×4 card stock in the tested merged cells with the font set to −1.5 pt. See the [formatter spec](tests/specs/104-desktop-wristband-formatters.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-three-wristband-formatters/`. |
+| `v2145` | 06, 100 · Twenty-third fix batch retest | Both desktop engines passed the three cross-workbench regressions for personnel choices, Script display and print, and the full coaching workflow through player release. Quick checks and the targeted editor cases also passed. See `.gate-artifacts/desktop-audit/batch-twenty-three-cross-workbench/`. |
 
 ### First fix batch
 
@@ -463,9 +468,20 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 40 | The peach marker replaces Under in the displayed call. Period protection and saved Script-only wording stay consistent in Script Presentation. The main Script stays visible behind one print preview. Escape, Cancel, and the isolated print return restore focus to the launch control. |
 | 45 | Card Actions exposes rename, description, and whole-card reorder. Duplication keeps card layout and cell formatting. Deleting or reordering a card keeps retained cell edits attached to their original calls. |
 
+### Twenty-third fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 29 | New Play has the correct accessible name. Editor navigation uses the filtered row order, and Save and Discard return focus to the original play if it is still visible. |
+| 38 | Rep inputs normalize to positive whole numbers, and pending inline edits follow their original row when the Script redraws or reorders. Rep History opens Log Rep for the selected play, and closing the grading dialog restores keyboard focus. |
+| 47 | The editor stages add, replacement, and personnel choices until Apply. Cancel leaves the cell as it was. Related-play pickers return focus to their own button, and the footer stays reachable while the editor scrolls. |
+| 49 | Component ordering preserves the saved call and its approved personnel. Player preview and print include cell write-ins and additional personnel even in Line Call Only. |
+| 96 | The output preview reports how many call cells are clipped on the displayed card. The warning clears when the calls fit. Standard stock fit remains open. |
+
 ### Open desktop findings
 
 | Point | Severity | Reproduction and evidence |
 | --- | --- | --- |
+| 96 | Classic standard stock | A two-column Classic Wristband at 4.5 × 2.6 in and Default text size can clip a long call and its line call. The output preview warns about the visible card. The same calls fit on 6×4 stock with merged cells and smaller text in the tested print document. Standard-stock legibility for long calls remains open. See the [formatter spec](tests/specs/104-desktop-wristband-formatters.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-three-wristband-formatters/`. |
 | 97 | Native paper defaults | Selecting Legal landscape in Game Plan opens Safari’s native dialog at Letter portrait on this Mac. Selecting Legal landscape in the native dialog produces the requested PDF. Chromium uses the app’s chosen dimensions directly. |
 | 97 | Native Cancel and duplex | Native Safari print cancellation and physical 4×6 duplex feed alignment still need verification. The desktop cases passed the app’s Cancel, the manual front and back jobs, and cleanup after a simulated system print return. The exported front and back faces share stock and artwork dimensions. |

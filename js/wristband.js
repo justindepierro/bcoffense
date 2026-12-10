@@ -598,7 +598,7 @@ function getPlayerAssignmentText(play, custom, basePosition) {
     return String(overrides[basePosition] ?? "");
   }
   const sourcePosition = getPlayerRuleSource(custom, basePosition);
-  return String(play?.[sourcePosition] || "");
+  return String(getWristbandEffectiveCellPlay(play, custom)?.[sourcePosition] || "");
 }
 
 function hasPlayerAssignmentCustomization(custom, basePosition) {
@@ -806,13 +806,7 @@ function applyWbWordRules(tokenId, value, custom) {
 // personnel variants show their own words.
 function getWristbandCellWordSources(play, custom = {}) {
   if (!play) return [];
-  let source = typeof findPlaybookSourceForPlay === "function"
-    ? findPlaybookSourceForPlay(play) || play
-    : play;
-  const variantId = String(custom?.personnelVariantId || "base").trim() || "base";
-  if (variantId !== "base" && typeof getEffectivePlayVariant === "function") {
-    source = getEffectivePlayVariant(source, variantId) || source;
-  }
+  const source = getWristbandEffectiveCellPlay(play, custom);
   return WB_CELL_TOKEN_IDS
     .filter((id) => WB_WORD_RULE_TOKEN_FIELDS[id])
     .map((id) => ({
@@ -824,17 +818,8 @@ function getWristbandCellWordSources(play, custom = {}) {
 }
 
 function buildWristbandCellTokens(play, custom = {}, opts = {}) {
-  // Saved wristbands intentionally retain a play snapshot for offline safety,
-  // but variant choices must always come from the current canonical Playbook
-  // record. Otherwise a variant added after the card was built is invisible.
-  const sourcePlay = typeof findPlaybookSourceForPlay === "function"
-    ? findPlaybookSourceForPlay(play) || play
-    : play;
-  play = sourcePlay;
-  const selectedVariantId = String(custom?.personnelVariantId || "base").trim() || "base";
-  if (selectedVariantId !== "base" && typeof getEffectivePlayVariant === "function") {
-    play = getEffectivePlayVariant(play, selectedVariantId) || play;
-  }
+  const sourcePlay = getWristbandCanonicalPlaySource(play);
+  play = getWristbandEffectiveCellPlay(play, custom, sourcePlay);
   const {
     showEmoji = false,
     useSquares = false,
@@ -875,11 +860,12 @@ function buildWristbandCellTokens(play, custom = {}, opts = {}) {
   const cadencePreText = markerText && markerPlacement !== "suffix" ? markerText : "";
   const cadencePostText = markerText && markerPlacement !== "prefix" ? markerText : "";
 
+  const extraPersonnelValues = getWristbandExtraPersonnelLabels(custom, play, sourcePlay);
   // Personnel emoji (only in emoji mode for the play's own personnel)
   let personnelHtml = "";
   if (showEmoji && play?.personnel) {
     personnelHtml = getPersonnelEmoji(play.personnel, useSquares);
-  } else if (!showEmoji && play?.personnel && custom?.extraPersonnel) {
+  } else if (!showEmoji && play?.personnel && extraPersonnelValues.length) {
     // In text-only mode, surface the play's personnel when an extra
     // personnel was set so the two render together.
     personnelHtml = escapeHtml(String(play.personnel).trim());
@@ -887,19 +873,6 @@ function buildWristbandCellTokens(play, custom = {}, opts = {}) {
 
   // Extra personnel
   let extraPersonnelHtml = "";
-  const approvedDisplayIds = Array.isArray(custom?.personnelDisplayVariantIds)
-    ? custom.personnelDisplayVariantIds
-    : [];
-  const approvedDisplayValues = typeof getPlayPersonnelOptions === "function"
-    ? approvedDisplayIds
-      .map((id) => getPlayPersonnelVariant(sourcePlay, id))
-      .filter(Boolean)
-      .map((option) => option.personnel)
-      .filter((personnel) => personnel && personnel !== play?.personnel)
-    : [];
-  const extraPersonnelValues = [
-    ...new Set([...approvedDisplayValues, ...getCustomExtraPersonnelValues(custom)]),
-  ];
   if (extraPersonnelValues.length) {
     extraPersonnelHtml = extraPersonnelValues
       .map((tag) => {
@@ -980,6 +953,15 @@ function getWristbandCanonicalPlaySource(play) {
     : play;
 }
 
+function getWristbandEffectiveCellPlay(play, custom, sourcePlay = null) {
+  // A saved cell may already carry an approved variant from a coach's Script.
+  // Only an explicit cell variant overrides that saved call.
+  const variantId = String(custom?.personnelVariantId || "").trim();
+  if (!variantId || variantId === "base" || typeof getEffectivePlayVariant !== "function") return play;
+  const effective = getEffectivePlayVariant(sourcePlay || getWristbandCanonicalPlaySource(play), variantId);
+  return effective?.personnelVariantId === variantId ? effective : play;
+}
+
 function normalizeWbComponentOrder(order) {
   if (!Array.isArray(order)) return null;
   const seen = new Set();
@@ -1050,9 +1032,20 @@ function getCustomExtraPersonnelValues(custom = {}) {
   return [...new Set(source.map((value) => String(value || "").trim()).filter(Boolean))];
 }
 
+function getWristbandExtraPersonnelLabels(custom, play, sourcePlay = null) {
+  const legacy = getCustomExtraPersonnelValues(custom);
+  const approvedIds = custom?.personnelDisplayVariantIds;
+  if (!Array.isArray(approvedIds) || !approvedIds.length || typeof getPlayPersonnelVariant !== "function") return legacy;
+  const source = sourcePlay || getWristbandCanonicalPlaySource(play);
+  const approved = approvedIds
+    .map((id) => getPlayPersonnelVariant(source, id)?.personnel)
+    .filter((personnel) => personnel && personnel !== play?.personnel);
+  return [...new Set([...approved, ...legacy])];
+}
+
 /** Get custom extra personnel prefix for a wristband cell */
 function getCustomPersonnelPrefix(custom, opts, play) {
-  const tags = getCustomExtraPersonnelValues(custom);
+  const tags = getWristbandExtraPersonnelLabels(custom, play);
   if (!tags.length) return "";
   if (opts.showEmoji) {
     // Emoji mode: composeWristbandCellDisplay slots this right after the
@@ -1300,6 +1293,7 @@ function getLineCallOnlyDisplay(play, opts, custom = null) {
   if (opts.showEmoji && play.personnel) {
     prefix += `${getPersonnelEmoji(play.personnel, opts.useSquares)} `;
   }
+  prefix += getCustomPersonnelPrefix(custom, opts, play);
   const hasUnder =
     (play.under && play.under.trim() !== "") ||
     (play.formTag1 && play.formTag1.toLowerCase() === "under") ||
@@ -1330,16 +1324,12 @@ function renderWristbandCellCall(play, custom = {}, opts = {}) {
   // "Remove vowels in this cell" behaves exactly like the global display
   // option, but only for this cell.
   if (custom?.noVowelsAll === true && !opts.noVowels) opts = { ...opts, noVowels: true };
-  const variantId = String(custom.personnelVariantId || "base").trim() || "base";
-  if (variantId !== "base" && typeof getEffectivePlayVariant === "function") {
-    const effective = getEffectivePlayVariant(getWristbandCanonicalPlaySource(play), variantId);
-    if (effective?.personnelVariantId === variantId) play = effective;
+  if (!opts.lineCallOnly && Array.isArray(custom.componentOrder) && custom.componentOrder.length > 0) {
+    return composeWristbandCellHtml(play, custom, opts);
   }
+  play = getWristbandEffectiveCellPlay(play, custom);
   if (opts.lineCallOnly) {
     return getLineCallOnlyDisplay(play, opts, custom);
-  }
-  if (Array.isArray(custom.componentOrder) && custom.componentOrder.length > 0) {
-    return composeWristbandCellHtml(play, custom, opts);
   }
   const prefix =
     getCadencePrefix(custom, opts) +

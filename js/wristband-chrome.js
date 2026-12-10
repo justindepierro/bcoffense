@@ -325,6 +325,7 @@ function renderPlayerCardGrid() {
     const play = card.data[i];
     const playNum = getWristbandCellNumber(currentCardIndex, i, WB_ROWS);
     const custom = cellCustomizations[`${currentCardIndex}-${i}`] || {};
+    const writeIn = renderWristbandCellWriteIn(custom, { forceStandalone: !play, displayOptions: opts });
     const ruleSource = getPlayerRuleSource(custom, wbPlayerCardPos);
     const respText = blankPlayerRules
       ? ""
@@ -351,13 +352,13 @@ function renderPlayerCardGrid() {
         draggable="true" role="gridcell" tabindex="0"
         aria-label="${escapeHtml(getWristbandCellAriaLabel(play, playNum))}"
         data-drag="wbCell" data-cell-idx="${i}" data-card="${currentCardIndex}">
-        <span class="cell-play"><span class="cell-drag-handle">☰</span><span class="cell-play-text">${cellInner}</span></span>
+        <span class="cell-play"><span class="cell-drag-handle">☰</span><span class="cell-play-text">${cellInner}</span></span>${writeIn}
       </div>`;
     } else {
       html += `<div class="wristband-cell" role="gridcell" tabindex="0"
         style="${custom.borderColor ? `border:2px solid ${custom.borderColor};` : ""}"
         aria-label="${escapeHtml(getWristbandCellAriaLabel(null, playNum))}"
-        data-drag="wbCell" data-cell-idx="${i}" data-card="${currentCardIndex}"></div>`;
+        data-drag="wbCell" data-cell-idx="${i}" data-card="${currentCardIndex}">${writeIn}</div>`;
     }
 
     if (blankPlayerRules) {

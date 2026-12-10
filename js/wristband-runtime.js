@@ -301,15 +301,9 @@ document.addEventListener("DOMContentLoaded", () => {
       if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const play = wristbandCards[cardIdx]?.data[cellIdx];
         if (!play) {
-          e.stopPropagation();
           openCellPopup(cardIdx, cellIdx, e);
-          setTimeout(() => {
-            const searchInput = document.getElementById("cellPlaySearch");
-            if (searchInput) {
-              searchInput.value = e.key;
-              searchInput.dispatchEvent(new Event("input", { bubbles: true }));
-            }
-          }, 60);
+          document.getElementById("cellPlaySearch").value = e.key;
+          filterCellPlays();
         }
       }
     });

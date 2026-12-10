@@ -516,14 +516,19 @@ async function wristbandAddRelatedPlay(kind, cardIdx, cellIdx) {
   return related;
 }
 
-// Touch devices have no hover, so the open cell editor offers the same two
-// actions. The editor stays open; the relation picker layers above it.
-function wbRelateFromPopup(kind) {
+// The relation picker stays above the editor and returns to its own opener.
+async function wbRelateFromPopup(kind) {
   const { cardIdx, cellIdx } = currentEditingCell;
   if (cardIdx === null || cellIdx === null) return null;
-  if (kind === "can") return _wbAttachCan(cardIdx, cellIdx);
-  if (kind !== "opposite" && kind !== "sameAs") return null;
-  return wristbandAddRelatedPlay(kind, cardIdx, cellIdx);
+  if (kind !== "can" && kind !== "opposite" && kind !== "sameAs") return null;
+  focusLayerElement(document.querySelector(`#cellPopupOverlay [data-action="wbRelateFromPopup"][data-arg="${kind}"]`));
+  if (kind !== "can") return wristbandAddRelatedPlay(kind, cardIdx, cellIdx);
+
+  const can = await _wbAttachCan(cardIdx, cellIdx);
+  if (can && currentEditingCell.cardIdx === cardIdx && currentEditingCell.cellIdx === cellIdx) {
+    syncWbCellPopupMergeButton(cardIdx, cellIdx, wristbandCards[cardIdx]?.data[cellIdx]);
+  }
+  return can;
 }
 
 function wbRelateOpposite(arg) {

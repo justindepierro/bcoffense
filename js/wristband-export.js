@@ -378,6 +378,7 @@ function _buildPlayerPrintCard(card, cardIdx, posKey, opts, printOpts = {}) {
     const play = card.data[i];
     const playNum = getWristbandCellNumber(cardIdx, i, WB_ROWS);
     const custom = cellCustomizations[`${cardIdx}-${i}`] || {};
+    const writeIn = renderWristbandCellWriteIn(custom, { forceStandalone: !play, displayOptions: opts });
     const respText = blankRules ? "" : getPlayerAssignmentText(play, custom, posKey);
 
     const isHuddle = highlightHuddle && play && play.tempo && play.tempo.toLowerCase() === "huddle";
@@ -395,9 +396,9 @@ function _buildPlayerPrintCard(card, cardIdx, posKey, opts, printOpts = {}) {
       cellStyle += custom.borderColor ? `border:2px solid ${custom.borderColor};` : "";
       cellStyle += custom.textColor ? `color:${custom.textColor};` : "";
       const cellInner = renderWristbandCellCall(play, custom, opts);
-      cells += `<div class="wristband-cell filled" style="${cellStyle}"><span class="cell-play">${cellInner}</span></div>`;
+      cells += `<div class="wristband-cell filled" style="${cellStyle}"><span class="cell-play">${cellInner} ${writeIn}</span></div>`;
     } else {
-      cells += `<div class="wristband-cell" style="${custom.borderColor ? `border:2px solid ${custom.borderColor};` : ""}"></div>`;
+      cells += `<div class="wristband-cell" style="${custom.borderColor ? `border:2px solid ${custom.borderColor};` : ""}">${writeIn ? `<span class="cell-play">${writeIn}</span>` : ""}</div>`;
     }
 
     cells += blankRules
@@ -584,12 +585,12 @@ function openWristbandPrintPreview(requestedMode = "classic") {
     );
   }
 
-  renderWristbandPrintPreview();
   const overlay = setWristbandOverlayVisibility(
     "wbPrintPreviewOverlay",
     true,
     { visibilityClass: "show", openClass: true },
   );
+  renderWristbandPrintPreview();
   if (overlay) {
     openLayer(overlay, {
       exclusive: false,
@@ -706,6 +707,19 @@ function _getWristbandPrintWarnings(cardIndexes, positionKeys, isPlayer, blankRu
   return warnings;
 }
 
+function _countWbClippedPreviewCells(canvas) {
+  const range = document.createRange();
+  return Array.from(canvas.querySelectorAll(".cell-play")).filter((call) => {
+    if (!call.clientWidth) return false;
+    const cellBounds = call.closest(".wristband-cell").getBoundingClientRect();
+    const callBounds = call.getBoundingClientRect();
+    const left = Math.max(callBounds.left, cellBounds.left);
+    const right = Math.min(callBounds.right, cellBounds.right);
+    range.selectNodeContents(call);
+    return Array.from(range.getClientRects()).some((rect) => rect.left < left - 1 || rect.right > right + 1);
+  }).length;
+}
+
 function renderWristbandPrintPreview() {
   const layoutSelect = document.getElementById("wbPrintLayoutMode");
   if (!layoutSelect) return;
@@ -778,12 +792,6 @@ function renderWristbandPrintPreview() {
   warnings.push(
     ..._getWristbandPrintWarnings(cardIndexes, positionKeys, isPlayer, blankRules),
   );
-  const warningContainer = document.getElementById("wbPrintPreviewWarnings");
-  if (warningContainer) {
-    warningContainer.innerHTML = warnings.length
-      ? warnings.map((warning) => `<div>${escapeHtml(warning)}</div>`).join("")
-      : "<div class=\"wb-print-ready\">Ready to print at Actual Size / 100%.</div>";
-  }
 
   const canvas = document.getElementById("wbPrintPreviewCanvas");
   if (canvas) {
@@ -803,7 +811,20 @@ function renderWristbandPrintPreview() {
         canvas.innerHTML = _buildClassicWristbandPrintCard(previewCard, previewCardIdx, opts);
         canvas.firstElementChild?.classList.add("wb-print-preview-classic-card");
       }
+      const clippedCalls = _countWbClippedPreviewCells(canvas);
+      if (clippedCalls > 0) {
+        warnings.push(clippedCalls === 1
+          ? "One call cell is clipped on the previewed card."
+          : `${clippedCalls} call cells are clipped on the previewed card.`);
+      }
     }
+  }
+
+  const warningContainer = document.getElementById("wbPrintPreviewWarnings");
+  if (warningContainer) {
+    warningContainer.innerHTML = warnings.length
+      ? warnings.map((warning) => `<div>${escapeHtml(warning)}</div>`).join("")
+      : "<div class=\"wb-print-ready\">Ready to print at Actual Size / 100%.</div>";
   }
 
   const executeButton = document.getElementById("wbExecutePrintBtn");

@@ -34,22 +34,31 @@ function initScriptEvents() {
   const scriptEl = document.getElementById("scriptPlays");
   if (scriptEl) {
     const SCRIPT_FIELD_DEBOUNCE_MS = 120;
-    const scriptInputTimers = new Map();
-    const queueScriptFieldUpdate = (idx, field, fn) => {
-      const key = `${idx}:${field}`;
-      clearTimeout(scriptInputTimers.get(key));
-      scriptInputTimers.set(
-        key,
+    const scriptInputTimers = new WeakMap();
+    const scriptInputItems = new WeakMap();
+    const queueScriptFieldUpdate = (item, field, fn) => {
+      let pending = scriptInputTimers.get(item);
+      if (!pending) {
+        pending = new Map();
+        scriptInputTimers.set(item, pending);
+      }
+      clearTimeout(pending.get(field));
+      pending.set(
+        field,
         setTimeout(() => {
-          scriptInputTimers.delete(key);
-          fn();
+          pending.delete(field);
+          // A reorder can move a row while the input debounce is pending.
+          // Only the original row object can receive that edit.
+          const currentIdx = script.indexOf(item);
+          if (currentIdx >= 0) fn(currentIdx);
         }, SCRIPT_FIELD_DEBOUNCE_MS),
       );
     };
-    const flushScriptFieldUpdate = (idx, field) => {
-      const key = `${idx}:${field}`;
-      clearTimeout(scriptInputTimers.get(key));
-      scriptInputTimers.delete(key);
+    const flushScriptFieldUpdate = (item, field) => {
+      const pending = scriptInputTimers.get(item);
+      if (!pending) return;
+      clearTimeout(pending.get(field));
+      pending.delete(field);
     };
 
     const scriptChangeFieldHandlers = {
@@ -199,9 +208,10 @@ function initScriptEvents() {
       const el = e.target;
       const field = el.dataset.field;
       if (!field) return;
-      const idx = parseInt(el.dataset.idx, 10);
-      if (Number.isNaN(idx)) return;
-      flushScriptFieldUpdate(idx, field);
+      const item = scriptInputItems.get(el) || script[parseInt(el.dataset.idx, 10)];
+      const idx = item ? script.indexOf(item) : -1;
+      if (idx < 0) return;
+      flushScriptFieldUpdate(item, field);
       const handler = scriptChangeFieldHandlers[field];
       if (!handler) return;
       handler({ idx, el });
@@ -225,8 +235,17 @@ function initScriptEvents() {
       }
 
       const handler = scriptLiveFieldHandlers[field];
-      if (!handler) return;
-      queueScriptFieldUpdate(idx, field, () => handler({ idx, el }));
+      const item = script[idx];
+      if (!handler || !item) return;
+      // Chromium can dispatch the final change while replacing an input.
+      // That event still belongs to the row where the typing began.
+      scriptInputItems.set(el, item);
+      queueScriptFieldUpdate(item, field, (currentIdx) => {
+        handler({ idx: currentIdx, el });
+        if (el.isConnected) return;
+        const replacement = scriptEl.querySelector(`[data-field="${field}"][data-idx="${currentIdx}"]`);
+        if (replacement) replacement.value = el.value;
+      });
     });
 
     scriptEl.addEventListener("dragstart", (e) => {

@@ -7,7 +7,7 @@ let pendingPlaySelection = null;
 let pendingMarkers = [];
 let pendingMarkerPlacement = "prefix";
 let pendingExtraPersonnel = [];
-let pendingPersonnelVariantId = "base";
+let pendingPersonnelVariantId = "";
 let pendingPersonnelDisplayVariantIds = [];
 let pendingPreShift = [];
 let pendingFormationTags = [];
@@ -246,7 +246,7 @@ function resetWristbandCellPopupPendingState() {
   pendingMarkers = [];
   pendingMarkerPlacement = "prefix";
   pendingExtraPersonnel = [];
-  pendingPersonnelVariantId = "base";
+  pendingPersonnelVariantId = "";
   pendingPersonnelDisplayVariantIds = [];
   pendingPreShift = [];
   pendingFormationTags = [];
@@ -272,7 +272,7 @@ function setWristbandCellPopupPendingState(currentPlay, existing = {}) {
     getWristbandDisplayOptions(),
   );
   pendingExtraPersonnel = getCustomExtraPersonnelValues(existing);
-  pendingPersonnelVariantId = String(existing.personnelVariantId || "base").trim() || "base";
+  pendingPersonnelVariantId = String(existing.personnelVariantId || "").trim();
   pendingPersonnelDisplayVariantIds = Array.isArray(existing.personnelDisplayVariantIds)
     ? [...new Set(existing.personnelDisplayVariantIds.map((id) => String(id || "").trim()).filter(Boolean))]
     : [];
@@ -346,7 +346,9 @@ function toggleWbComponentNoVowels(id, event) {
 function refreshWbCellPopupPreview() {
   const preview = document.getElementById("cellPopupPlayName");
   if (!preview || !pendingPlaySelection) return;
-  preview.innerHTML = `<strong>Current Play:</strong> ${renderWristbandCellCall(
+  const { cardIdx, cellIdx } = currentEditingCell;
+  const label = pendingPlaySelection === wristbandCards[cardIdx]?.data[cellIdx] ? "Current Play" : "Selected Play";
+  preview.innerHTML = `<strong>${label}:</strong> ${renderWristbandCellCall(
     pendingPlaySelection,
     getWristbandPendingCellCustomization(),
     getWristbandDisplayOptions(),
@@ -453,14 +455,46 @@ function setWbPendingTextColor(color, { manual = true } = {}) {
   refreshWbCellPopupPreview();
 }
 
-function syncCellPopupForSelection(cardIdx, cellIdx, play, custom = {}) {
-  const hasPlay = play !== null;
+function syncCellPopupForSelection(cardIdx, cellIdx, play) {
+  const hasPlay = Boolean(play);
+  const selectionPending = play !== (wristbandCards[cardIdx]?.data[cellIdx] || null);
   const displayNum = getWristbandCellNumber(cardIdx, cellIdx);
 
+  syncWbCellPopupMergeButton(cardIdx, cellIdx, play, selectionPending);
+
+  document.getElementById("cellPopupTitle").textContent = hasPlay
+    ? `📝 Edit Cell #${displayNum}`
+    : `➕ Add Play to Cell #${displayNum}`;
+
+  const playInfo = document.getElementById("cellPopupPlayInfo");
+  playInfo.classList.toggle("hidden", !hasPlay);
+  playInfo.inert = !hasPlay;
+  playInfo.querySelectorAll("button:not([data-action='showPlaySelector'])").forEach((button) => {
+    button.disabled = selectionPending;
+  });
+  const selector = document.getElementById("cellPopupPlaySelector");
+  selector.classList.toggle("hidden", hasPlay);
+  selector.inert = hasPlay;
+  const customization = document.getElementById("cellPopupColors");
+  customization.classList.toggle("hidden", !hasPlay);
+  customization.inert = !hasPlay;
+  const copyButton = document.getElementById("cellPopupCopyBtn");
+  if (copyButton) copyButton.disabled = !hasPlay;
+  const pasteButton = document.getElementById("cellPopupPasteBtn");
+  if (pasteButton) pasteButton.disabled = !copiedCell;
+
+  renderWbPersonnelVariantControls(play);
+  refreshWbCellPopupPreview();
+  renderWbComponentVowelControls();
+  renderWbWordControls();
+}
+
+function syncWbCellPopupMergeButton(cardIdx, cellIdx, play, selectionPending = false) {
   const mergeBtn = document.getElementById("cellPopupMergeBtn");
   if (mergeBtn) {
     const isAnchor = getWristbandCardAnchorSet(cardIdx).has(cellIdx);
     mergeBtn.classList.toggle("hidden", wbPlayerCardMode);
+    mergeBtn.disabled = selectionPending;
     const hasCan = Boolean(play?.canPlayId);
     mergeBtn.textContent = isAnchor
       ? "Unmerge cells"
@@ -468,25 +502,6 @@ function syncCellPopupForSelection(cardIdx, cellIdx, play, custom = {}) {
         ? "Merge Can into next cell"
         : "Merge with next cell";
   }
-
-  document.getElementById("cellPopupTitle").textContent = hasPlay
-    ? `📝 Edit Cell #${displayNum}`
-    : `➕ Add Play to Cell #${displayNum}`;
-
-  document.getElementById("cellPopupPlayInfo").classList.toggle("hidden", !hasPlay);
-  document.getElementById("cellPopupPlaySelector").classList.toggle("hidden", hasPlay);
-  document.getElementById("cellPopupColors").classList.toggle("hidden", !hasPlay);
-  const copyButton = document.getElementById("cellPopupCopyBtn");
-  if (copyButton) copyButton.disabled = !hasPlay;
-  const pasteButton = document.getElementById("cellPopupPasteBtn");
-  if (pasteButton) pasteButton.disabled = !copiedCell;
-
-  if (hasPlay) {
-    document.getElementById("cellPopupPlayName").innerHTML =
-      `<strong>Current Play:</strong> ${renderWristbandCellCall(play, custom, getWristbandDisplayOptions())}`;
-  }
-  renderWbComponentVowelControls();
-  renderWbWordControls();
 }
 
 async function toggleCellPopupMerge() {
@@ -520,7 +535,8 @@ function openCellPopup(cardIdx, cellIdx, event) {
   const emptyOverlay = document.querySelector(".wb-grid-empty-state.visible");
   if (emptyOverlay) emptyOverlay.classList.remove("visible");
 
-  currentEditingCell = { cardIdx, cellIdx };
+  const emptyPrompt = !event ? emptyOverlay?.querySelector('[data-action="openFirstEmptyWristbandCell"]') : null;
+  currentEditingCell = { cardIdx, cellIdx, emptyPrompt };
 
   const overlay = document.getElementById("cellPopupOverlay");
   lastCellPopupOpenedAt = Date.now();
@@ -534,22 +550,12 @@ function openCellPopup(cardIdx, cellIdx, event) {
     }, true);
     overlay._cellPopupOpenGuardAdded = true;
   }
-  if (!overlay._focusTrapAdded) {
-    trapFocus(overlay);
-    overlay.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        closeCellPopup();
-      }
-    });
-    overlay._focusTrapAdded = true;
-  }
   initCellPopupKeyNav();
-  const currentPlay = cardData[cellIdx];
+  const currentPlay = cardData[cellIdx] || null;
   const key = `${cardIdx}-${cellIdx}`;
   const existing = cellCustomizations[key] || {};
   setWristbandCellPopupPendingState(currentPlay, existing);
-  syncCellPopupForSelection(cardIdx, cellIdx, currentPlay, existing);
+  syncCellPopupForSelection(cardIdx, cellIdx, currentPlay);
 
   if (currentPlay === null) {
     document.getElementById("cellPlaySearch").value = "";
@@ -569,7 +575,6 @@ function openCellPopup(cardIdx, cellIdx, event) {
   document.getElementById("cellFormationTagInput").value = "";
   document.getElementById("cellBackTagInput").value = "";
   populateWbPersonnelDatalist();
-  renderWbPersonnelVariantControls(currentPlay);
   populateWbPreShiftDatalist();
   populateWbFormationTagDatalist();
   populateWbBackTagDatalist();
@@ -583,19 +588,24 @@ function openCellPopup(cardIdx, cellIdx, event) {
   renderPendingBackTagList();
 
   setWristbandOverlayVisibility(overlay, true);
-  if (typeof openLayer === "function") {
-    openLayer(overlay, { id: "wb-cell-popup", exclusive: false, trapFocus: false });
-  }
-
-  if (!currentPlay) {
-    setTimeout(() => document.getElementById("cellPlaySearch")?.focus(), 50);
-  }
+  openLayer(overlay, {
+    id: "wb-cell-popup",
+    exclusive: false,
+    scrollElement: overlay.querySelector(".cell-popup"),
+    returnFocus: false,
+    initialFocus: currentPlay ? "[data-action='showPlaySelector']" : "#cellPlaySearch",
+    onEscape: () => closeCellPopup(),
+  });
 }
 
 function showPlaySelector() {
-  document.getElementById("cellPopupPlaySelector").classList.remove("hidden");
-  document.getElementById("cellPlaySearch").value = "";
+  const selector = document.getElementById("cellPopupPlaySelector");
+  selector.classList.remove("hidden");
+  selector.inert = false;
+  const search = document.getElementById("cellPlaySearch");
+  search.value = "";
   populateCellPlayList();
+  focusLayerElement(search);
 }
 
 function populateCellPlayList() {
@@ -635,17 +645,16 @@ function selectPlayForCell(playIndex) {
   if (cardIdx === null || cellIdx === null) return;
 
   const play = plays[playIndex];
-  mutateWristbandState(() => {
-    wristbandCards[cardIdx].data[cellIdx] = play;
-  });
+  if (!play) return;
+  if (!samePlayRef(pendingPlaySelection, play)) {
+    pendingPersonnelVariantId = "";
+    pendingPersonnelDisplayVariantIds = [];
+    pendingWordRules = [];
+  }
   pendingPlaySelection = play;
-  pendingWordRules = [];
-  syncCellPopupForSelection(
-    cardIdx,
-    cellIdx,
-    play,
-    getWristbandPendingCellCustomization(),
-  );
+  syncCellPopupForSelection(cardIdx, cellIdx, play);
+  const nextControl = document.getElementById("cellPersonnelVariant") || document.getElementById("cellPopupApplyBtn");
+  nextControl.focus();
 }
 
 function removeCellPlayFromPopup() {
@@ -663,7 +672,7 @@ function removeCellPlayFromPopup() {
 
 function copyWbCellFromPopup() {
   const { cardIdx, cellIdx } = currentEditingCell;
-  if (cardIdx === null || cellIdx === null || !wristbandCards[cardIdx]?.data[cellIdx]) return;
+  if (cardIdx === null || cellIdx === null || !pendingPlaySelection) return;
   applyCellStyle();
   copyWbCell(cardIdx, cellIdx);
 }
@@ -677,10 +686,16 @@ function pasteWbCellFromPopup() {
 
 function closeCellPopup(event) {
   if (event && event.target !== event.currentTarget) return;
+  const { cardIdx, cellIdx, emptyPrompt } = currentEditingCell;
   setWristbandOverlayVisibility("cellPopupOverlay", false);
-  if (typeof closeLayer === "function") closeLayer("wb-cell-popup");
+  closeLayer("wb-cell-popup");
   currentEditingCell = { cardIdx: null, cellIdx: null };
   resetWristbandCellPopupPendingState();
+  if (cardIdx === currentCardIndex) {
+    syncWristbandGridEmptyState(wristbandCards[cardIdx]?.data, getActiveWristbandCellCount());
+    if (emptyPrompt?.closest(".wb-grid-empty-state.visible") && focusLayerElement(emptyPrompt)) return;
+  }
+  focusLayerElement(document.querySelector(`#wristbandGrid [data-card="${cardIdx}"][data-cell-idx="${cellIdx}"]`));
 }
 
 function updateSwatchSelection(containerId, selectedColor) {
@@ -726,6 +741,9 @@ function renderWbPersonnelVariantControls(play) {
     return;
   }
   mount.hidden = false;
+  const validIds = new Set(options.map((option) => option.id));
+  if (!validIds.has(pendingPersonnelVariantId)) pendingPersonnelVariantId = "";
+  pendingPersonnelDisplayVariantIds = pendingPersonnelDisplayVariantIds.filter((id) => validIds.has(id));
   if (options.length <= 1) {
     const currentPersonnel = String(sourcePlay?.personnel || "Primary personnel").trim();
     mount.innerHTML = `
@@ -734,30 +752,58 @@ function renderWbPersonnelVariantControls(play) {
       <p class="cell-personnel-variant-empty">No alternate approved personnel is attached to this play yet. Add one in Playbook → Edit Play → Personnel Variants; it will appear here without rewriting this wristband cell.</p>`;
     return;
   }
-  const validIds = new Set(options.map((option) => option.id));
-  if (!validIds.has(pendingPersonnelVariantId)) pendingPersonnelVariantId = "base";
-  pendingPersonnelDisplayVariantIds = pendingPersonnelDisplayVariantIds.filter((id) => validIds.has(id));
+  const savedId = String(play.personnelVariantId || "base");
+  const selectedId = pendingPersonnelVariantId || (validIds.has(savedId) ? savedId : "base");
   mount.innerHTML = `
     <span class="cell-personnel-variant-kicker">Approved Personnel</span>
     <label for="cellPersonnelVariant">Use for this cell:</label>
     <select id="cellPersonnelVariant" class="cell-popup-input" aria-label="Active personnel variant">
-      ${options.map((option) => `<option value="${escapeHtml(option.id)}"${option.id === pendingPersonnelVariantId ? " selected" : ""}>${escapeHtml(option.personnel)}${option.isBase ? " · Primary" : ""}</option>`).join("")}
+      ${options.map((option) => `<option value="${escapeHtml(option.id)}"${option.id === selectedId ? " selected" : ""}>${escapeHtml(option.personnel)}${option.isBase ? " · Primary" : ""}</option>`).join("")}
     </select>
-    <div class="cell-personnel-variant-display">
-      <span>Also display on this cell:</span>
-      ${options.filter((option) => option.id !== pendingPersonnelVariantId).map((option) => `<label><input type="checkbox" data-wb-display-variant="${escapeHtml(option.id)}"${pendingPersonnelDisplayVariantIds.includes(option.id) ? " checked" : ""} /> ${escapeHtml(option.personnel)}</label>`).join("")}
-    </div>`;
+    <div class="cell-personnel-variant-display"></div>`;
   mount.querySelector("#cellPersonnelVariant")?.addEventListener("change", (event) => {
-    pendingPersonnelVariantId = String(event.target.value || "base");
-    pendingPersonnelDisplayVariantIds = pendingPersonnelDisplayVariantIds.filter((id) => id !== pendingPersonnelVariantId);
-    renderWbPersonnelVariantControls(sourcePlay);
+    const variantId = event.target.value;
+    if (variantId === "base") {
+      stageWbCellPrimaryPersonnel(sourcePlay);
+      pendingPersonnelVariantId = "";
+    } else {
+      pendingPersonnelVariantId = variantId;
+    }
+    pendingPersonnelDisplayVariantIds = pendingPersonnelDisplayVariantIds.filter((id) => id !== variantId);
+    renderWbPersonnelDisplayVariants(mount, options, variantId);
+    refreshWbCellPopupPreview();
+    renderWbWordControls();
   });
-  mount.querySelectorAll("[data-wb-display-variant]").forEach((input) => {
+  renderWbPersonnelDisplayVariants(mount, options, selectedId);
+}
+
+function stageWbCellPrimaryPersonnel(sourcePlay) {
+  const savedVariantId = pendingPlaySelection.personnelVariantId;
+  if (!savedVariantId || savedVariantId === "base" || sourcePlay === pendingPlaySelection) return;
+
+  // Restore the approved play fields while preserving the Wristband cell's source and metadata.
+  const primaryPlay = { ...pendingPlaySelection };
+  for (const field of ["personnel", ...PLAY_PERSONNEL_VARIANT_OVERRIDE_FIELDS, ...PLAY_PERSONNEL_VARIANT_RULE_FIELDS]) {
+    if (Object.hasOwn(sourcePlay, field)) primaryPlay[field] = sourcePlay[field];
+    else delete primaryPlay[field];
+  }
+  delete primaryPlay.personnelVariantId;
+  delete primaryPlay.personnelVariantIsBase;
+  pendingPlaySelection = primaryPlay;
+}
+
+function renderWbPersonnelDisplayVariants(mount, options, selectedId) {
+  const display = mount.querySelector(".cell-personnel-variant-display");
+  display.innerHTML = `
+    <span>Also display on this cell:</span>
+    ${options.filter((option) => option.id !== selectedId).map((option) => `<label><input type="checkbox" data-wb-display-variant="${escapeHtml(option.id)}"${pendingPersonnelDisplayVariantIds.includes(option.id) ? " checked" : ""} /> ${escapeHtml(option.personnel)}</label>`).join("")}`;
+  display.querySelectorAll("[data-wb-display-variant]").forEach((input) => {
     input.addEventListener("change", () => {
       const id = String(input.dataset.wbDisplayVariant || "");
       if (!id) return;
       if (input.checked) pendingPersonnelDisplayVariantIds = [...new Set([...pendingPersonnelDisplayVariantIds, id])];
       else pendingPersonnelDisplayVariantIds = pendingPersonnelDisplayVariantIds.filter((value) => value !== id);
+      refreshWbCellPopupPreview();
     });
   });
 }
@@ -967,6 +1013,7 @@ function applyCellStyle() {
     .filter(Boolean);
 
   mutateWristbandState(() => {
+    wristbandCards[cardIdx].data[cellIdx] = pendingPlaySelection;
     setWristbandCellCustomization(key, {
       bgColor: pendingBgColor,
       borderColor: pendingBorderColor,
@@ -1142,6 +1189,7 @@ function initCellPopupKeyNav() {
   overlay._arrowNavAdded = true;
 
   overlay.addEventListener("keydown", (e) => {
+    if (e.target.id !== "cellPlaySearch") return;
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter")
       return;
     const list = document.getElementById("cellPlayList");

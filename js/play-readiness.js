@@ -42,6 +42,7 @@ const _PR_LEGACY_TYPE_MAP = {
 };
 
 let playReadinessHistoryContext = null;
+let openScriptReadinessPlay = null;
 
 function isCoachGradingTestEnabled() {
   if (typeof isAdminUser !== "function" || !isAdminUser()) return false;
@@ -483,7 +484,7 @@ function renderPlayReadinessCompactBadgeFromSummary(summary, opts = {}) {
   const compact = getPlayReadinessCompactSummary(summary);
   const variant = opts.variant ? ` play-readiness-badge--${escapeHtml(opts.variant)}` : "";
   const toggleAttrs = opts.scriptIdx !== undefined
-    ? ` data-action="toggleScriptReadinessPanel" data-arg="${opts.scriptIdx}" role="button" tabindex="0"`
+    ? ` data-action="toggleScriptReadinessPanel" data-arg="${opts.scriptIdx}" role="button" tabindex="0" aria-expanded="${Boolean(opts.expanded)}"`
     : opts.playbookIdx !== undefined
       ? ` data-action="openPlayReadinessPlaybookLogModal" data-arg="${opts.playbookIdx}" role="button" tabindex="0" title="Log a rep for this play"`
       : "";
@@ -932,9 +933,26 @@ function getPlayReadinessDefaultRepCount(play) {
   return Math.max(1, parseInt(play?.reps, 10) || 1);
 }
 
-function closePlayReadinessModal() {
+function closePlayReadinessModal(options = {}) {
   playReadinessHistoryContext = null;
-  document.getElementById("playReadinessModalOverlay")?.remove();
+  const overlay = document.getElementById("playReadinessModalOverlay");
+  if (!overlay) return;
+  closeLayer(overlay, options);
+  overlay.remove();
+}
+
+function openPlayReadinessLayer(overlay, initialFocus, trigger) {
+  const current = getActiveLayerState();
+  const returnFocus = current?.element.id === overlay.id ? current.returnFocus : trigger || document.activeElement;
+  closePlayReadinessModal({ returnFocus: false });
+  document.body.appendChild(overlay);
+  openLayer(overlay, {
+    exclusive: false,
+    scrollElement: overlay.querySelector(".modal-content"),
+    initialFocus,
+    returnFocus,
+    onEscape: () => closePlayReadinessModal(),
+  });
 }
 
 // ── Single "Log a Rep" modal (items 7-10) ────────────────────────────────
@@ -950,16 +968,15 @@ function openPlayReadinessLogModalForPlay(play, context = {}) {
     `<option value="${escapeHtml(tier)}" ${tier === summary.installStatus ? "selected" : ""}>${escapeHtml(_PR_TIER_DISPLAY[tier] || tier)}</option>`
   ).join("");
 
-  closePlayReadinessModal();
   const overlay = document.createElement("div");
   overlay.id = "playReadinessModalOverlay";
   overlay.className = "modal-overlay show play-readiness-modal-overlay";
   overlay.dataset.action = "closePlayReadinessModalOverlay";
   overlay.innerHTML = `
     <div class="modal-content play-readiness-modal pr-log-modal" role="dialog" aria-modal="true" aria-labelledby="prLogTitle">
-      <div class="modal-header">
-        <h3 id="prLogTitle">Log a Rep</h3>
-        <button type="button" class="modal-close-btn" data-action="closePlayReadinessModal" aria-label="Close">x</button>
+      <div class="modal-header-row">
+        <h3 id="prLogTitle" class="modal-title">Log a Rep</h3>
+        <button type="button" class="modal-close-btn" data-action="closePlayReadinessModal" aria-label="Close">${communicationIcon("x")}</button>
       </div>
       <form id="prLogForm" class="play-readiness-form">
         <p class="play-readiness-modal-sub">${escapeHtml(playLabel)}</p>
@@ -1010,9 +1027,6 @@ function openPlayReadinessLogModalForPlay(play, context = {}) {
         </div>
       </form>
     </div>`;
-  document.body.appendChild(overlay);
-  wireScriptOverlayDismiss(overlay);
-
   // Wire score buttons inside the modal to update the hidden input + active state
   overlay.querySelectorAll(".pr-log-score-grid .play-readiness-score-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1028,7 +1042,7 @@ function openPlayReadinessLogModalForPlay(play, context = {}) {
     event.preventDefault();
     _savePlayReadinessLog(play, event.currentTarget, context);
   });
-  overlay.querySelector("select[name='type']")?.focus();
+  openPlayReadinessLayer(overlay, "select[name='type']", context.trigger);
 }
 
 function _savePlayReadinessLog(play, form, context = {}) {
@@ -1051,19 +1065,29 @@ function _savePlayReadinessLog(play, form, context = {}) {
       createdAt: new Date().toISOString(),
     });
   });
+  const launch = getActiveLayerState()?.returnFocus;
   closePlayReadinessModal();
   refreshPlayReadinessSurfaces(context.source);
+  const action = launch?.dataset.action;
+  if (action && launch.closest("#scriptPlays")) {
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body || currentActiveTab !== "script") return;
+      const index = script.indexOf(play);
+      if (index < 0) return;
+      focusLayerElement(document.querySelector(`#scriptPlays .script-item[data-idx="${index}"] [data-action="${CSS.escape(action)}"]`));
+    });
+  }
   showToast(`Logged ${score}/5 (${escapeHtml(repType.label)})`, { type: "success", duration: 2000 });
 }
 
 // Public entry points
-function openPlayReadinessLogModal(index) {
+function openPlayReadinessLogModal(index, trigger) {
   const keyArg = String(index || "");
   if (keyArg && playReadinessHistoryContext?.key === keyArg && playReadinessHistoryContext.play) {
-    openPlayReadinessLogModalForPlay(playReadinessHistoryContext.play, { source: "history" });
+    openPlayReadinessLogModalForPlay(playReadinessHistoryContext.play, { source: "history", trigger });
     return;
   }
-  openPlayReadinessLogModalForPlay(getPlayReadinessScriptPlay(index), { source: "script", index });
+  openPlayReadinessLogModalForPlay(getPlayReadinessScriptPlay(index), { source: "script", index, trigger });
 }
 
 function openPlayReadinessPlaybookLogModal(index) {
@@ -1235,12 +1259,10 @@ async function deletePlayReadinessReport(element) {
   showToast("Rep deleted.", { type: "success", duration: 1600 });
 }
 
-function showPlayReadinessHistoryForPlay(play) {
+function showPlayReadinessHistoryForPlay(play, trigger) {
   if (!play || !isPlayReadinessCoachRole()) return;
   const summary = getPlayReadinessSummary(play);
   const compact = getPlayReadinessCompactSummary(summary);
-  playReadinessHistoryContext = { key: summary.key, play };
-
   const avgText = summary.scoredRepCount ? summary.avgScore.toFixed(1) : "-";
   const lastText = summary.lastLog
     ? `${summary.lastLogScore}/5${compact.daysText ? ` \u00b7 ${compact.daysText}` : ""}`
@@ -1278,16 +1300,15 @@ function showPlayReadinessHistoryForPlay(play) {
     </div>`;
   }).join("") || `<div class="play-readiness-empty">No reps logged yet. Score a rep in the script or playbook panel.</div>`;
 
-  closePlayReadinessModal();
   const overlay = document.createElement("div");
   overlay.id = "playReadinessModalOverlay";
   overlay.className = "modal-overlay show play-readiness-modal-overlay";
   overlay.dataset.action = "closePlayReadinessModalOverlay";
   overlay.innerHTML = `
     <div class="modal-content play-readiness-modal play-readiness-history-modal" role="dialog" aria-modal="true" aria-labelledby="playReadinessHistoryTitle">
-      <div class="modal-header">
-        <h3 id="playReadinessHistoryTitle">Rep History</h3>
-        <button type="button" class="modal-close-btn" data-action="closePlayReadinessModal" aria-label="Close">x</button>
+      <div class="modal-header-row">
+        <h3 id="playReadinessHistoryTitle" class="modal-title">Rep History</h3>
+        <button type="button" class="modal-close-btn" data-action="closePlayReadinessModal" aria-label="Close">${communicationIcon("x")}</button>
       </div>
       <p class="play-readiness-modal-sub">${escapeHtml(getPlayReadinessPlayLabel(play))}</p>
       <div class="play-readiness-history-hero">
@@ -1314,16 +1335,15 @@ function showPlayReadinessHistoryForPlay(play) {
       </div>
       <div class="modal-actions">
         <button type="button" class="btn" data-action="closePlayReadinessModal">Close</button>
-        <button type="button" class="btn btn-primary" data-action="openPlayReadinessLogModal" data-arg="${summary.key}">+ Log Rep</button>
+        <button type="button" class="btn btn-primary" data-action="openPlayReadinessLogModal" data-arg="${escapeAttr(summary.key)}">+ Log Rep</button>
       </div>
     </div>`;
-  document.body.appendChild(overlay);
-  wireScriptOverlayDismiss(overlay);
-  overlay.querySelector(".modal-close-btn")?.focus();
+  openPlayReadinessLayer(overlay, ".modal-close-btn", trigger);
+  playReadinessHistoryContext = { key: summary.key, play };
 }
 
-function showPlayReadinessHistory(index) {
-  showPlayReadinessHistoryForPlay(getPlayReadinessScriptPlay(index));
+function showPlayReadinessHistory(index, trigger) {
+  showPlayReadinessHistoryForPlay(getPlayReadinessScriptPlay(index), trigger);
 }
 
 function showPlayReadinessPlaybookHistory(index) {
@@ -1338,23 +1358,28 @@ function showPlayReadinessPresentationHistory() {
 
 function toggleScriptReadinessPanel(idx) {
   const idxNum = parseInt(idx, 10);
-  const item = document.querySelector(`.script-item[data-idx="${idxNum}"]`);
-  if (!item) return;
+  const item = document.querySelector(`#scriptPlays .script-item[data-idx="${idxNum}"]`);
+  const play = getPlayReadinessScriptPlay(idxNum);
+  if (!item || !play) return;
   const wasOpen = item.classList.contains("script-item--readiness-open");
-  // Close all open panels first
-  document.querySelectorAll(".script-item--readiness-open").forEach((el) =>
-    el.classList.remove("script-item--readiness-open")
-  );
-  if (!wasOpen) {
-    item.classList.add("script-item--readiness-open");
-    item.querySelector(".play-readiness-score-btn")?.focus();
+  closeAllScriptReadinessPanels();
+  const badge = item.querySelector(".play-readiness-badge--script");
+  if (wasOpen) {
+    focusLayerElement(badge);
+    return;
   }
+  openScriptReadinessPlay = play;
+  item.classList.add("script-item--readiness-open");
+  badge?.setAttribute("aria-expanded", "true");
+  focusLayerElement(item.querySelector(".play-readiness-score-btn"));
 }
 
 function closeAllScriptReadinessPanels() {
-  document.querySelectorAll(".script-item--readiness-open").forEach((el) =>
-    el.classList.remove("script-item--readiness-open")
-  );
+  openScriptReadinessPlay = null;
+  document.querySelectorAll("#scriptPlays .script-item--readiness-open").forEach((item) => {
+    item.classList.remove("script-item--readiness-open");
+    item.querySelector(".play-readiness-badge--script")?.setAttribute("aria-expanded", "false");
+  });
 }
 
 function openPlayEditorFromScript(scriptIdx) {

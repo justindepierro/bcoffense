@@ -58,6 +58,15 @@ test("the phone editor lists three-column slots in numeric order and previews th
   expect(values).toEqual(Array.from({ length: 60 }, (_, index) => `B${index + 11}`));
   await expect(page.locator("#wristbandGrid [data-cell-idx='3'] .wb-phone-editor-num")).toHaveText("B12");
 
+  const firstCall = page.locator("#wristbandGrid [data-cell-idx='0']");
+  await firstCall.tap();
+  const editor = page.getByRole("dialog", { name: /Edit Cell #B11/ });
+  await editor.getByRole("button", { name: /Change Play/ }).tap();
+  await expect(editor.locator("#cellPlaySearch")).toBeFocused();
+  await editor.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await expect(editor).toBeHidden();
+  await expect(firstCall).toContainText("Call B");
+
   await page.evaluate(() => openWristbandPrintPreview("classic"));
   const printGrid = page.locator("#wbPrintPreviewCanvas .wristband-grid");
   const printNumbers = printGrid.locator(".num-cell");

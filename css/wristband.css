@@ -1659,6 +1659,23 @@ body.app-ready:not(.is-mobile-screen)
   cursor: pointer;
   font-size: var(--font-size-sm);
 }
+@media (hover: hover) and (pointer: fine) {
+  #cellPopupOverlay .cell-popup {
+    --wb-cell-popup-gutter: 20px;
+    padding: var(--wb-cell-popup-gutter);
+    scroll-padding-bottom: 80px;
+  }
+  #cellPopupOverlay .cell-popup-buttons {
+    position: sticky;
+    bottom: calc(-1 * var(--wb-cell-popup-gutter));
+    z-index: 1;
+    margin-inline: calc(-1 * var(--wb-cell-popup-gutter));
+    margin-bottom: calc(-1 * var(--wb-cell-popup-gutter));
+    padding: 12px var(--wb-cell-popup-gutter) 14px;
+    border-top: 1px solid var(--color-border-light);
+    background: var(--color-white);
+  }
+}
 .cell-popup-hint {
   color: var(--color-text-muted);
   font-size: var(--font-size-xs);

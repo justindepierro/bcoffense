@@ -2274,7 +2274,8 @@ function checkPlayReadinessContracts() {
     !/async function deletePlayReadinessReport\(element\)/.test(readiness) ||
     !/play-readiness-report-score-controls/.test(readiness) ||
     !/function openPlayReadinessPresentationActionModal\(\)/.test(readiness) ||
-    !/function showPlayReadinessHistory\(index\)/.test(readiness)
+    !/function showPlayReadinessHistory\(index, trigger\)/.test(readiness) ||
+    !/function openPlayReadinessLayer\([\s\S]*?openLayer\(overlay, \{[\s\S]*?onEscape:/.test(readiness)
   ) {
     fail("play readiness coach workflow is incomplete");
   }

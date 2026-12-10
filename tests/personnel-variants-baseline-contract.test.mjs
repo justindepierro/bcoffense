@@ -152,8 +152,8 @@ assert.match(scriptAdd, /copy\.scriptPersonnelVariantId = personnelVariantId/,
   "Script records retain a stable approved personnel variant reference");
 assert.match(scriptAdd, /createScriptPlayFromGamePlan\(play, options = \{\}\)[\s\S]*?personnelVariantId: String\(play\?\.personnelVariantId/,
   "Game Plan to Script carries the selected personnel variant into the Script-specific selection field");
-assert.match(wristband, /getEffectivePlayVariant\(play, selectedVariantId\)/,
-  "Wristband cells resolve an approved active personnel selection without cloning the source play");
+assert.match(wristband, /function getWristbandEffectiveCellPlay\([\s\S]*?getEffectivePlayVariant\(sourcePlay \|\| getWristbandCanonicalPlaySource\(play\), variantId\)[\s\S]*?effective\?\.personnelVariantId === variantId \? effective : play/,
+  "Wristband cells resolve an approved selection from the canonical source and retain the saved call otherwise");
 assert.match(wristband, /findPlaybookSourceForPlay\(play\) \|\| play/,
   "Wristband cells resolve newly added variants from the canonical Playbook source, not a stale saved-card snapshot");
 assert.match(wristband, /personnelDisplayVariantIds/,

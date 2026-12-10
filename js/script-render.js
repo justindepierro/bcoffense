@@ -664,12 +664,14 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
         readinessSummary,
       })
       : "";
+  const readinessOpen = Boolean(readinessMarkup && openScriptReadinessPlay === play);
   const readinessBadge =
     typeof renderPlayReadinessCompactBadgeFromSummary === "function" && readinessSummary
       ? renderPlayReadinessCompactBadgeFromSummary(readinessSummary, {
         variant: "script",
         detail: true,
         scriptIdx: index,
+        expanded: readinessOpen,
       })
       : "";
   if (profile) profile.readinessMarkupMs += performance.now() - readinessStartedAt;
@@ -689,6 +691,7 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
     isSelected ? "bulk-selected" : "",
     opts.layoutMode === "compact" ? "script-item--compact" : "script-item--detail",
     opts.printStyle ? "script-item--printlike" : "",
+    readinessOpen ? "script-item--readiness-open" : "",
   ].filter(Boolean).join(" ");
 
   let wbBadge = "";
@@ -1472,12 +1475,14 @@ function requestRenderScript() {
 
 function updateReps(index, reps) {
   if (!script[index] || script[index].isSeparator) return;
+  const parsedReps = Math.trunc(Number(reps));
+  const nextReps = Number.isSafeInteger(parsedReps) ? Math.max(1, parsedReps) : 1;
+  updateScriptRowFieldValue(index, "reps", nextReps);
   if (bulkSelectedIndices.length > 1 && bulkSelectedIndices.includes(index)) {
-    applyBulkEdit("reps", parseInt(reps, 10) || 1);
+    applyBulkEdit("reps", nextReps);
     return;
   }
-  const nextReps = parseInt(reps, 10) || 1;
-  if ((script[index].reps || 1) === nextReps) return;
+  if ((script[index].reps ?? 1) === nextReps) return;
   saveScriptState();
   script[index].reps = nextReps;
   updateScriptPreviewReps(index, script[index].reps);

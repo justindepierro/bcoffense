@@ -9,6 +9,7 @@ let _playEditorBaseSnapshot = null;
 let _playEditorBaseSession = null;
 let _playEditorFormSnapshot = null;
 let _playEditorOpponent = "";
+let _playEditorRowOrigin = null;
 
 /** Responsibility position columns, derived from the Team Settings roster positions. */
 const RESP_POSITIONS = TEAM_ROSTER_POSITION_OPTIONS.map((option) => ({
@@ -854,6 +855,7 @@ function _buildPlayEditorLineupSection(play) {
 
 function openPlayEditor(filteredIdx, options = {}) {
   if (_playEditorSaving || _playEditorWaitForMedia()) return;
+  if (options instanceof HTMLElement) options = { returnFocus: options };
   const play = filteredPlays[filteredIdx];
   if (!play) return;
   const masterIndex = _resolvePlayEditorMasterIndex(play);
@@ -866,10 +868,13 @@ function openPlayEditor(filteredIdx, options = {}) {
   _pendingPlayEditorRelations = null;
   _editingPersonnelVariantId = "base";
   _resetPlayEditorNavigation();
-  _editingFilteredIdx = filteredIdx;
+  _editingFilteredIdx = Number(filteredIdx);
   _editingMasterIdx = masterIndex;
   _playEditorBaseSnapshot = JSON.stringify(plays);
   _playEditorBaseSession = _pbPlaybookWriteSession();
+  const trigger = options.returnFocus;
+  const list = trigger?.closest?.("#playbookTable, #pbCards");
+  if (list) _playEditorRowOrigin = { list, play: plays[masterIndex] };
   _populateEditorForm(plays[masterIndex], false, options);
 }
 
@@ -883,7 +888,7 @@ async function _playEditorCheckFirstSeason() {
   return false;
 }
 
-async function addNewPlay() {
+async function addNewPlay(trigger) {
   if (_playEditorSaving || _playEditorWaitForMedia()) return;
   if (plays.length === 0 && !_bootstrapIsConfirmedEmptySeason()) {
     showToast("Import a playbook CSV first", { duration: 3000, type: "error" });
@@ -905,7 +910,10 @@ async function addNewPlay() {
       blank[field.key] = "";
     }),
   );
-  _populateEditorForm(blank, true);
+  const returnFocus = trigger?.closest?.("#pbActionSheet")
+    ? document.getElementById("pbActionSheetToggle")
+    : trigger;
+  _populateEditorForm(blank, true, { returnFocus });
 }
 
 function _populateEditorForm(play, isNew, options = {}) {
@@ -1157,6 +1165,7 @@ function _populateEditorForm(play, isNew, options = {}) {
       exclusive: options.nestedLayer !== true,
       fitVisualViewport: true,
       compactForKeyboard: document.body.classList.contains("is-mobile-screen"),
+      returnFocus: options.returnFocus,
       initialFocus: phoneEditor ? title : undefined,
       onEscape: () => requestClosePlayEditor(),
     });
@@ -1627,11 +1636,30 @@ async function _deletePlayFromEditor() {
   return true;
 }
 
+function _restorePlayEditorRowFocus(origin, overlay) {
+  const closingFocus = document.activeElement;
+  requestAnimationFrame(() => {
+    if (currentActiveTab !== "playbook" || hasBlockingAppLayer()) return;
+    const active = document.activeElement;
+    if (active !== closingFocus && active !== document.body && !overlay.contains(active)) return;
+
+    // Saving can rebuild the rows and move the original play to a new index.
+    const index = filteredPlays.indexOf(plays[_resolvePlayEditorMasterIndex(origin.play)]);
+    const replacement = origin.list.querySelector(`[data-action="openPlayEditor"][data-idx="${index}"]`);
+    if (focusLayerElement(replacement)) {
+      scrollElementWithinPanel(replacement, { block: "nearest", behavior: "auto" });
+    } else {
+      focusLayerElement(document.getElementById("searchPlay"));
+    }
+  });
+}
+
 function closePlayEditor(options = {}) {
   if (_playEditorSaving || _playEditorWaitForMedia()) return;
   closePlayRuleInheritance({ returnFocus: false });
   const overlay = document.getElementById("playEditorOverlay");
   const wasOpen = overlay?.classList.contains("visible");
+  const rowOrigin = _playEditorRowOrigin;
   if (overlay) {
     if (typeof closeLayer === "function") closeLayer("playEditorOverlay", options);
     overlay.classList.remove("visible");
@@ -1644,12 +1672,14 @@ function closePlayEditor(options = {}) {
   _playEditorBaseSession = null;
   _playEditorFormSnapshot = null;
   _playEditorOpponent = "";
+  _playEditorRowOrigin = null;
   _editingPersonnelVariantId = "base";
   _pendingPlayEditorPersonnelVariants = null;
   _pendingPlayEditorRelations = null;
   _resetPlayEditorNavigation();
   _resetPendingPlayEditorMedia();
   if (wasOpen) document.dispatchEvent(new CustomEvent("play-editor-closed"));
+  if (wasOpen && rowOrigin && options.returnFocus !== false) _restorePlayEditorRowFocus(rowOrigin, overlay);
 }
 
 function _playEditorHasUnsavedChanges() {
