@@ -23,6 +23,15 @@ function sendMedia(route, bytes, contentType) {
   return route.fulfill({ status: 206, body: bytes.subarray(start, end + 1), contentType, headers });
 }
 
+async function routeTutorialMedia(page, routeRoot) {
+  await page.route(`**${routeRoot}/tutorial.m3u8`, (route) => route.fulfill({
+    contentType: "application/vnd.apple.mpegurl",
+    body: "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1.5,\nvideo.m4s\n#EXT-X-ENDLIST\n",
+  }));
+  await page.route(`**${routeRoot}/init.mp4`, (route) => sendMedia(route, hlsInit, "video/mp4"));
+  await page.route(`**${routeRoot}/video.m4s`, (route) => sendMedia(route, hlsSegment, "video/mp4"));
+}
+
 async function prepareMedia(page, options = {}) {
   const checks = { diagramFile: 0, diagramIds: [], clipIds: [], tutorialIds: [], clips: 0, tutorials: 0, tokens: [], staleTutorials: 0 };
   const diagramManifest = (sig) => ({
@@ -95,12 +104,7 @@ async function prepareMedia(page, options = {}) {
       playback: { hls: `${origin}/__audit-media/tutorial.m3u8` },
     } });
   });
-  await page.route("**/__audit-media/tutorial.m3u8", (route) => route.fulfill({
-    contentType: "application/vnd.apple.mpegurl",
-    body: "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:1.5,\nvideo.m4s\n#EXT-X-ENDLIST\n",
-  }));
-  await page.route("**/__audit-media/init.mp4", (route) => sendMedia(route, hlsInit, "video/mp4"));
-  await page.route("**/__audit-media/video.m4s", (route) => sendMedia(route, hlsSegment, "video/mp4"));
+  await routeTutorialMedia(page, "/__audit-media");
 
   const role = options.role || "coach";
   await login(page, { role, username: role });
@@ -131,4 +135,4 @@ async function verifyPlayback(video) {
   await expect.poll(() => video.evaluate((element) => element.currentTime)).toBeGreaterThan(0.05);
 }
 
-module.exports = { prepareMedia, verifyPlayback };
+module.exports = { prepareMedia, routeTutorialMedia, verifyPlayback };

@@ -1,5 +1,6 @@
 const { test, expect } = require("@playwright/test");
 const { login, dismissFirstUse, goToTab, assertNoHorizontalOverflow } = require("./helpers");
+const { routeTutorialMedia } = require("./play-media-fixtures");
 
 const RELEASED_PLAYS = [
   { mediaId: "stream-buck-sweep", formation: "Trips", play: "Buck Sweep", type: "Run" },
@@ -3161,31 +3162,12 @@ test("attaches inline tutorials to a post and reply and recovers from expiry and
   let expiredMediaRequests = 0;
   let post;
 
-  // A same-origin media fixture exercises native inline controls without a live Stream account.
-  const wav = Buffer.alloc(44 + 2 * 8000);
-  wav.write("RIFF", 0);
-  wav.writeUInt32LE(wav.length - 8, 4);
-  wav.write("WAVEfmt ", 8);
-  wav.writeUInt32LE(16, 16);
-  wav.writeUInt16LE(1, 20);
-  wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(8000, 24);
-  wav.writeUInt32LE(16000, 28);
-  wav.writeUInt16LE(2, 32);
-  wav.writeUInt16LE(16, 34);
-  wav.write("data", 36);
-  wav.writeUInt32LE(wav.length - 44, 40);
-  await page.addInitScript(() => {
-    const supports = HTMLMediaElement.prototype.canPlayType;
-    HTMLMediaElement.prototype.canPlayType = function (mime) {
-      return mime === "application/vnd.apple.mpegurl" ? "maybe" : supports.call(this, mime);
-    };
-  });
-  await page.route("**/board-tutorial-expired.wav", (route) => {
+  await routeTutorialMedia(page, "/__board-tutorial/post");
+  await routeTutorialMedia(page, "/__board-tutorial/reply");
+  await page.route("**/__board-tutorial/expired.m3u8", (route) => {
     expiredMediaRequests += 1;
     return route.fulfill({ status: 403, body: "Playback token expired" });
   });
-  await page.route("**/board-tutorial-fixture.wav", (route) => route.fulfill({ contentType: "audio/wav", body: wav }));
   await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: {
     username: "coach", role: "coach", label: "Fixture coach", teamId: "team-e2e", d1UserId: SESSION_USER.coach,
   } } }));
@@ -3209,7 +3191,8 @@ test("attaches inline tutorials to a post and reply and recovers from expiry and
     if (query.has("tutorial")) {
       playRequests.push({ post: query.get("post"), uid: query.get("tutorial"), message: query.get("message") });
       const expired = playRequests.length === 1;
-      const asset = expired ? "/board-tutorial-expired.wav" : "/board-tutorial-fixture.wav";
+      const attachment = query.has("message") ? "reply" : "post";
+      const asset = expired ? "/__board-tutorial/expired.m3u8" : `/__board-tutorial/${attachment}/tutorial.m3u8`;
       return route.fulfill({ json: { ok: true, expiresAt: Math.floor(Date.now() / 1000) + (expired ? -1 : 900),
         playback: { hls: new URL(asset, request.url()).href } } });
     }
