@@ -32,6 +32,171 @@ function getLibrary(page) {
   return page.getByRole("region", { name: "Game Plan play library" });
 }
 
+const auditCalls = [
+  {
+    id: "gp-filter-alpha", play: "Audit Alpha", type: "Drop", personnel: "11", formation: " Trips ",
+    basePlay: " Trail ", tempo: " Fast ", preferredDown: 3, preferredDistance: " long ",
+    preferredSituation: " Third Down ", preferredFieldPosition: " Green ", preferredHash: "r",
+    formTag1: "Nasty", formTag2: "Stack", under: "Under", back: "Dot", shift: "Rock",
+    motion: "Orbit", protection: "Slide", lineCall: "Heavy Bob", playTag1: "Alert",
+    playTag2: "Boundary", oneWord: "Falcon", practiceFront: "Bear", practiceDefense: "Odd",
+    practiceCoverage: "Cover 1", practiceBlitz: "Mike", practiceStunt: "Twist",
+    keyPlayer2: "H", keyPlayerName3: "Elliot", constraint2: "Keep", hitChart3: "Seam",
+    deadVs: "Cloud safety", notes: "Read the crease", opponent: "Previous Opponent",
+    goodVsMan: true, goodVsBear: true,
+    personnelVariants: [{ id: "gp-alpha-heavy", personnel: "22", overrides: { formation: "Wing" } }],
+  },
+  {
+    id: "gp-filter-bravo", play: "Audit Bravo", type: "Pass", personnel: "12", formation: "Trips",
+    basePlay: "Sail", tempo: "Huddle", preferredDown: "2", preferredDistance: "Short",
+    preferredSituation: "Two Minute", preferredFieldPosition: "Goal Line", preferredHash: "L",
+    goodVsMan: true, goodVsOkie: true,
+  },
+  {
+    id: "gp-filter-charlie", play: "Audit Charlie", type: "Run", personnel: "10", formation: "Wing",
+    basePlay: "Power", tempo: "Huddle", preferredDown: "1", preferredDistance: "Medium",
+    preferredSituation: "First Down", preferredFieldPosition: "Red Zone", preferredHash: "center",
+    goodVsBear: true,
+  },
+  {
+    id: "gp-filter-delta", play: "Audit Delta", type: "Play Pass", personnel: "20", formation: "Doubles",
+    basePlay: "Boot", tempo: "Fast", preferredDown: "4", preferredDistance: "Long",
+    preferredSituation: "Fourth Down", preferredFieldPosition: "Backed Up", preferredHash: "Right",
+    goodVsOkie: true,
+  },
+];
+
+async function seedFilterAudit(page, allDrafted = false) {
+  await page.evaluate(async ({ calls, allDrafted }) => {
+    plays = calls;
+    if (!await storageManager.setPlaybook(plays)) throw Error("Could not seed the filter fixture.");
+    invalidatePlaybookRuntimeIndex();
+    storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, [
+      { id: "gp-filter-opponent", name: "Audit Bears", plays: [] },
+    ]);
+    if (!setGameWeek(0, "Audit Week")) throw Error("Could not set the fixture opponent.");
+    if (togglePlayGamePlanTag(plays[1], "Audit Bears") !== true) throw Error("Could not tag the fixture call.");
+    const board = _gpCreateEmptyBoard();
+    board.assignments.Pass = allDrafted ? [plays[3], plays[1], plays[0], plays[2]] : [plays[0], plays[1]];
+    _gpSaveBoards({ [_gpActiveOpponentKey()]: board });
+    requestRenderGamePlan();
+  }, { calls: auditCalls, allDrafted });
+  await expect(getLibrary(page).locator(".gp-library-count")).toHaveText("4 of 4");
+}
+
+test("Game Plan tests each rendered advanced filter against exact calls from legacy and current rows", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  await seedFilterAudit(page);
+  const library = getLibrary(page);
+  const filters = library.getByRole("region", { name: "Play filters" });
+  const rows = library.locator(".gp-play-row");
+  const count = library.locator(".gp-library-count");
+  const all = auditCalls.map(({ play }) => play);
+  const show = async (matches, label) => {
+    await expect(count, label).toHaveText(`${matches.length} of 4`);
+    await expect(rows, label).toHaveText(matches.map((name) => new RegExp(name, "i")));
+  };
+  await library.getByRole("button", { name: "Filter", exact: true }).press("Enter");
+  await filters.getByRole("button", { name: "Advanced", exact: true }).press("Enter");
+  const alpha = [all[0]];
+  const selectCases = {
+    basePlay: { Trail: alpha, Sail: [all[1]], Power: [all[2]], Boot: [all[3]] },
+    tempo: { Fast: [all[0], all[3]], Huddle: [all[1], all[2]] },
+    preferredDown: { 1: [all[2]], 2: [all[1]], 3: alpha, 4: [all[3]] },
+    preferredDistance: { Short: [all[1]], Medium: [all[2]], Long: [all[0], all[3]] },
+    preferredSituation: { "Third Down": alpha, "Two Minute": [all[1]], "First Down": [all[2]], "Fourth Down": [all[3]] },
+    preferredFieldPosition: { Green: alpha, "Goal Line": [all[1]], "Red Zone": [all[2]], "Backed Up": [all[3]] },
+    preferredHash: { Left: [all[1]], Middle: [all[2]], Right: [all[0], all[3]] },
+    formTag1: { Nasty: alpha }, formTag2: { Stack: alpha }, under: { Under: alpha },
+    back: { Dot: alpha }, shift: { Rock: alpha }, motion: { Orbit: alpha },
+    protection: { Slide: alpha }, lineCall: { "Heavy Bob": alpha },
+    playTag1: { Alert: alpha }, playTag2: { Boundary: alpha }, oneWord: { Falcon: alpha },
+    keyPlayer: { H: alpha }, keyPlayerName: { Elliot: alpha },
+    constraint: { Keep: alpha }, hitChart: { Seam: alpha },
+    practiceFront: { Bear: alpha }, practiceDefense: { Odd: alpha }, practiceCoverage: { "Cover 1": alpha },
+    practiceBlitz: { Mike: alpha }, practiceStunt: { Twist: alpha }, opponent: { "Previous Opponent": alpha },
+  };
+  await expect(filters.locator(".gp-toolbar-advanced select")).toHaveCount(Object.keys(selectCases).length);
+  for (const [field, outcomes] of Object.entries(selectCases)) {
+    const select = filters.locator(`select[data-arg="${field}"]`);
+    const choices = await select.locator("option").evaluateAll((items) => items.map((item) => item.value).filter(Boolean).sort());
+    expect(choices, field).toEqual(Object.keys(outcomes).sort());
+    for (const [choice, matches] of Object.entries(outcomes)) {
+      await select.selectOption({ value: choice });
+      await show(matches, `${field} = ${choice}`);
+    }
+    await select.selectOption("");
+    await show(all, `Clear ${field}`);
+  }
+
+  for (const [field, search] of Object.entries({ playName: " alpha ", deadVs: "CLOUD", notes: "Crease" })) {
+    const input = filters.locator(`input[data-arg="${field}"]`);
+    await input.fill(search);
+    await show(alpha);
+    await input.fill("");
+    await show(all);
+  }
+
+  const chooseFormation = filters.getByLabel("Formation", { exact: true });
+  await expect(chooseFormation.locator("option")).toHaveText(["All Formations", "Doubles", "Trips", "Wing"]);
+  await chooseFormation.selectOption("Trips");
+  await show([all[0], all[1]]);
+  const type = filters.locator("#gpMultiFilter-type");
+  await type.press("Enter");
+  await expect(filters.locator(".gp-multi-filter-options input")).toHaveCount(3);
+  await filters.getByRole("checkbox", { name: "Pass", exact: true }).check();
+  await show([all[0], all[1]]);
+  await page.keyboard.press("Escape");
+  const personnel = filters.locator("#gpMultiFilter-personnel");
+  await personnel.press("Enter");
+  await filters.getByRole("checkbox", { name: "22", exact: true }).check({ timeout: 8000 });
+  await show(alpha);
+  await filters.getByRole("checkbox", { name: "12", exact: true }).check();
+  await show([all[0], all[1]]);
+  await page.keyboard.press("Escape");
+
+  await filters.getByRole("checkbox", { name: "Only tagged for Audit Bears" }).check();
+  await show([all[1]]);
+  await filters.getByRole("checkbox", { name: "Filter bucket plays" }).check();
+  await expect(page.locator('[data-box-drop="Pass"] .gp-box-play-call')).toHaveText([/Audit Bravo/i]);
+  await filters.getByRole("checkbox", { name: "Hide already drafted" }).check();
+  await show([]);
+  await expect(library.getByText("No plays match the current filters.")).toBeVisible();
+  await expect(page.locator('[data-box-drop="Pass"] .gp-box-play-call')).toHaveText([/Audit Bravo/i]);
+  await filters.getByRole("checkbox", { name: "Hide already drafted" }).uncheck();
+  await show([all[1]]);
+  await page.screenshot({ path: testInfo.outputPath("game-plan-combined-filter.png"), animations: "disabled", scale: "css" });
+  await filters.getByRole("button", { name: "Reset", exact: true }).press("Enter");
+  await show(all);
+  await expect(page.locator('[data-box-drop="Pass"] .gp-box-play-call')).toHaveText([/Audit Alpha/i, /Audit Bravo/i]);
+});
+
+test("Game Plan applies every bucket sort to known plays and restores the chosen order after reload", async ({ page }, testInfo) => {
+  await seedFilterAudit(page, true);
+  const sort = page.locator('select.gp-box-sort[data-arg="Pass"]');
+  const calls = page.locator('[data-box-drop="Pass"] .gp-box-play-call');
+  const order = {
+    manual: "DBAC", type: "ABDC", formation: "DBAC", personnel: "CABD", basePlay: "DCBA",
+    hash: "BCDA", down: "CBAD", distance: "BCDA", situation: "CDAB", field: "DBAC", play: "ABCD",
+  };
+  const expectOrder = (mode) => expect(calls).toHaveText([...order[mode]].map((letter) =>
+    new RegExp(auditCalls[letter.charCodeAt(0) - 65].play, "i")));
+  await expect(sort.locator("option")).toHaveCount(Object.keys(order).length);
+  for (const mode of Object.keys(order)) {
+    await sort.selectOption(mode);
+    await expectOrder(mode);
+  }
+  await sort.selectOption("distance");
+  await expectOrder("distance");
+  await page.reload();
+  await expect(getLibrary(page).locator(".gp-library-count")).toHaveText("4 of 4");
+  await expect(sort).toHaveValue("distance");
+  await expectOrder("distance");
+  await page.screenshot({ path: testInfo.outputPath("game-plan-bucket-sort-reload.png"), animations: "disabled", scale: "css" });
+  await sort.selectOption("manual");
+  await expectOrder("manual");
+});
+
 test("Game Plan library combines filters and preserves advanced typing and keyboard focus", async ({ page }, testInfo) => {
   const library = getLibrary(page);
   const count = library.locator(".gp-library-count");
@@ -121,6 +286,9 @@ test("Game Plan library adds only the chosen selection and uses current board la
   await expect(picker).toContainText("Add 1 selected play to which box?");
   await expect(picker.getByRole("button", { name: "Dropback Calls" })).toBeVisible();
   await expect(picker.getByRole("button", { name: "Movement" })).toHaveCount(0);
+  const originalAdd = await addSelected.elementHandle();
+  await page.evaluate(() => requestRenderGamePlan());
+  await expect.poll(() => originalAdd.evaluate((element) => element.isConnected)).toBe(false);
   await page.screenshot({ path: testInfo.outputPath("selected-destination.png"), animations: "disabled", scale: "css" });
   await picker.getByRole("button", { name: "Cancel" }).click();
   await expect(picker).toBeHidden();

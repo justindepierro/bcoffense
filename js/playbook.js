@@ -11,6 +11,7 @@ let selectedRowIndex = -1;
 let activeTypeChips = new Set();
 let activePersonnelChips = new Set();
 let activePictureChips = new Set();
+const _pbTypeFacets = new Map();
 
 // ── More-filters collapsed state ──
 let moreFiltersOpen = false;
@@ -65,15 +66,17 @@ function _sortCmp(a, b, dir) {
  * Apply current sort (primary + secondary) to filteredPlays
  */
 function applyCurrentSort() {
-  if (!currentSortColumn) return;
+  const column = currentSortColumn || secondarySortColumn;
+  if (!column) return;
+  const direction = currentSortColumn ? currentSortDirection : secondarySortDirection;
   const selectedPlay = filteredPlays[selectedRowIndex];
   filteredPlays.sort((a, b) => {
     const cmp1 = _sortCmp(
-      _sortVal(a, currentSortColumn),
-      _sortVal(b, currentSortColumn),
-      currentSortDirection,
+      _sortVal(a, column),
+      _sortVal(b, column),
+      direction,
     );
-    if (cmp1 !== 0 || !secondarySortColumn) return cmp1;
+    if (cmp1 !== 0 || !currentSortColumn || !secondarySortColumn) return cmp1;
     return _sortCmp(
       _sortVal(a, secondarySortColumn),
       _sortVal(b, secondarySortColumn),
@@ -81,6 +84,17 @@ function applyCurrentSort() {
     );
   });
   selectedRowIndex = selectedPlay ? filteredPlays.indexOf(selectedPlay) : -1;
+}
+
+function refreshPlaybookSort() {
+  _syncSortUI();
+  if (!currentSortColumn && !secondarySortColumn) {
+    filterPlays();
+    return;
+  }
+  applyCurrentSort();
+  requestRenderPlaybook();
+  savePlaybookState();
 }
 
 /**
@@ -93,10 +107,7 @@ function sortPlaybook(column) {
     currentSortColumn = column;
     currentSortDirection = "asc";
   }
-  _syncSortUI();
-  applyCurrentSort();
-  requestRenderPlaybook();
-  savePlaybookState();
+  refreshPlaybookSort();
 }
 
 /**
@@ -107,10 +118,7 @@ function applyAdvancedSort() {
   const secondary = document.getElementById("pbSortSecondary");
   currentSortColumn = primary ? primary.value || null : null;
   secondarySortColumn = secondary ? secondary.value || null : null;
-  _syncSortUI();
-  applyCurrentSort();
-  requestRenderPlaybook();
-  savePlaybookState();
+  refreshPlaybookSort();
 }
 
 /**
@@ -123,10 +131,7 @@ function toggleSortDir(which) {
     secondarySortDirection =
       secondarySortDirection === "asc" ? "desc" : "asc";
   }
-  _syncSortUI();
-  applyCurrentSort();
-  requestRenderPlaybook();
-  savePlaybookState();
+  refreshPlaybookSort();
 }
 
 /**
@@ -142,13 +147,11 @@ function _syncSortUI() {
   if (primaryDir) {
     primaryDir.innerHTML =
       currentSortDirection === "asc" ? "&#9650;" : "&#9660;";
-    primaryDir.classList.toggle("desc", currentSortDirection === "desc");
     primaryDir.setAttribute("aria-label", `Sort primary field: ${currentSortDirection === "asc" ? "ascending" : "descending"}`);
   }
   if (secondaryDir) {
     secondaryDir.innerHTML =
       secondarySortDirection === "asc" ? "&#9650;" : "&#9660;";
-    secondaryDir.classList.toggle("desc", secondarySortDirection === "desc");
     secondaryDir.setAttribute("aria-label", `Sort secondary field: ${secondarySortDirection === "asc" ? "ascending" : "descending"}`);
   }
   document
@@ -158,17 +161,19 @@ function _syncSortUI() {
       const icon = th.querySelector(".sort-icon");
       if (icon) icon.classList.remove("asc", "desc");
     });
-  if (currentSortColumn) {
+  const sortedColumn = currentSortColumn || secondarySortColumn;
+  const sortedDirection = currentSortColumn ? currentSortDirection : secondarySortDirection;
+  if (sortedColumn) {
     const th = document.querySelector(
-      `#playbookTable th[data-arg="${currentSortColumn}"]`,
+      `#playbookTable th[data-arg="${CSS.escape(sortedColumn)}"]`,
     );
     if (th) {
       th.setAttribute(
         "aria-sort",
-        currentSortDirection === "asc" ? "ascending" : "descending",
+        sortedDirection === "asc" ? "ascending" : "descending",
       );
       const icon = th.querySelector(".sort-icon");
-      if (icon) icon.classList.add(currentSortDirection);
+      if (icon) icon.classList.add(sortedDirection);
     }
   }
 }
@@ -257,10 +262,7 @@ function pbLoadSortPreset() {
   currentSortDirection = preset.primaryDir || "asc";
   secondarySortColumn = preset.secondary || null;
   secondarySortDirection = preset.secondaryDir || "asc";
-  _syncSortUI();
-  applyCurrentSort();
-  requestRenderPlaybook();
-  savePlaybookState();
+  refreshPlaybookSort();
   showToast(`Loaded "${dropdown.value}"`);
 }
 
@@ -310,9 +312,60 @@ async function pbDeleteSortPreset() {
  * Build the toggle chips for Type and Personnel from loaded plays
  */
 function buildFilterChips() {
-  _buildChipGroup("pbChipsType", "type", activeTypeChips);
+  _buildPlaybookTypeChips();
   _buildChipGroup("pbChipsPersonnel", "personnel", activePersonnelChips, plays.flatMap(getPlayFilterVariants));
   _buildPictureChips();
+}
+
+function _pbTypeFacetKey(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function _buildPlaybookTypeChips() {
+  _pbTypeFacets.clear();
+  if (_isPlayerPlaybookViewer()) {
+    _buildChipGroup("pbChipsType", "type", activeTypeChips);
+    return;
+  }
+  const container = document.getElementById("pbChipsType");
+  if (!container) return;
+
+  // Store exact type values so Stats and older saved collections can still
+  // select a single spelling within a grouped staff Type chip.
+  for (const { type } of plays) {
+    const key = _pbTypeFacetKey(type);
+    if (!key) continue;
+    const label = String(type).trim();
+    if (!_pbTypeFacets.has(key)) _pbTypeFacets.set(key, { key, label, values: new Set() });
+    const facet = _pbTypeFacets.get(key);
+    if (facet.label === key) facet.label = label;
+    facet.values.add(type);
+  }
+  container.innerHTML = [..._pbTypeFacets.values()]
+    .sort((left, right) => left.label.localeCompare(right.label))
+    .map(({ key, label }) =>
+      `<button type="button" class="pb-chip" aria-pressed="false" data-value="${escapeAttr(key)}">${escapeHtml(label)}</button>`,
+    ).join("");
+  _syncPlaybookTypeChips();
+}
+
+function _syncPlaybookTypeChips() {
+  if (!_pbTypeFacets.size) return;
+  const activeKeys = new Set(Array.from(activeTypeChips, _pbTypeFacetKey));
+  document.querySelectorAll("#pbChipsType .pb-chip").forEach((chip) => {
+    const facet = _pbTypeFacets.get(chip.dataset.value);
+    if (!facet) return;
+    const complete = [...facet.values].every((value) => activeTypeChips.has(value));
+    const active = activeKeys.has(facet.key);
+    chip.classList.toggle("active", active);
+    chip.setAttribute("aria-pressed", complete ? "true" : active ? "mixed" : "false");
+  });
+}
+
+function _clearPlaybookTypeFacet(key) {
+  for (const selected of activeTypeChips) {
+    if (_pbTypeFacetKey(selected) === key) activeTypeChips.delete(selected);
+  }
 }
 
 // Build the Vision Mode "Picture" chip row from VISION_2026.pictures.
@@ -365,6 +418,14 @@ function _onChipClick(e) {
   const group = chip.closest(".pb-chip-group");
   if (!group) return;
   const value = chip.dataset.value;
+  const typeFacet = group.id === "pbChipsType" && _pbTypeFacets.get(value);
+  if (typeFacet) {
+    const clear = [...typeFacet.values].every((type) => activeTypeChips.has(type));
+    _clearPlaybookTypeFacet(typeFacet.key);
+    if (!clear) typeFacet.values.forEach((type) => activeTypeChips.add(type));
+    filterPlays();
+    return;
+  }
   let set;
   if (group.id === "pbChipsType") set = activeTypeChips;
   else if (group.id === "pbChipsPersonnel") set = activePersonnelChips;

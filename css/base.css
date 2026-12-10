@@ -99,13 +99,13 @@
   --color-type-screen-bg: var(--color-info-light);
   --color-type-screen-fg: var(--color-info);
   --color-type-quick-bg: var(--color-warning-light);
-  --color-type-quick-fg: var(--color-warning);
+  --color-type-quick-fg: #905000;
   --color-type-pa-bg: var(--color-danger-light);
   --color-type-pa-fg: var(--color-danger);
   --color-type-movement-bg: var(--color-accent-light);
-  --color-type-movement-fg: var(--color-accent);
+  --color-type-movement-fg: #705b36;
   --color-type-runoption-bg: var(--color-success-light);
-  --color-type-runoption-fg: var(--color-success);
+  --color-type-runoption-fg: var(--color-type-run-fg);
   --color-type-drop-bg: #dcf2ec;
   --color-type-drop-fg: #0f6b5e;
 
@@ -172,7 +172,7 @@
   --color-text-muted: #4a5568;
   --color-text-secondary: #64748b;
   --color-text-light: #6b7a8d;
-  --color-text-placeholder: #9ca3af;
+  --color-text-placeholder: #59677b;
   --color-text-inverse: #ffffff;
   --color-white: #fff;
 
@@ -411,6 +411,11 @@ textarea:focus {
   outline: none;
 }
 
+:where(input, textarea)::placeholder {
+  color: var(--color-text-placeholder);
+  opacity: 1;
+}
+
 /* ============ Skip Link (Accessibility) ============ */
 .skip-link {
   position: absolute;
@@ -466,7 +471,7 @@ textarea:focus {
   --color-text-muted: #c6cfde;
   --color-text-secondary: #aebbd0;
   --color-text-light: #93a2ba;
-  --color-text-placeholder: #77859c;
+  --color-text-placeholder: #93a2ba;
   --color-text-inverse: #ffffff;
   --color-border: #46516a;
   --color-border-light: #38435a;
@@ -479,6 +484,12 @@ textarea:focus {
   --color-info-light: #22384f;
   --color-purple-light: #34254c;
   --color-purple: #9b72d0;
+  --color-type-run-fg: var(--color-status-ok-text);
+  --color-type-rpo-fg: #bf9aeb;
+  --color-type-screen-fg: var(--color-status-info-text);
+  --color-type-quick-fg: var(--color-status-warn-text);
+  --color-type-pa-fg: var(--color-status-error-text);
+  --color-type-movement-fg: var(--color-accent);
   --color-type-drop-bg: #173d37;
   --color-type-drop-fg: #6fd6bf;
   --color-status-ok-border: #2d5e3e;

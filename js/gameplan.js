@@ -188,6 +188,13 @@ const GP_DEBOUNCED_FILTER_FIELDS = new Set([
 ]);
 
 const GP_EXACT_FILTER_FIELDS = {
+  formation: ["formation"],
+  basePlay: ["basePlay"],
+  tempo: ["tempo"],
+  preferredDown: ["preferredDown"],
+  preferredDistance: ["preferredDistance"],
+  preferredSituation: ["preferredSituation"],
+  preferredFieldPosition: ["preferredFieldPosition"],
   formTag1: ["formTag1"],
   formTag2: ["formTag2"],
   under: ["under"],
@@ -1215,7 +1222,7 @@ function _gpFilteredLibrary(board) {
 }
 
 function _gpFilterNorm(value) {
-  return String(value || "").trim().toLowerCase();
+  return String(value ?? "").trim().toLowerCase();
 }
 
 function _gpFilterValueList(value) {
@@ -1240,6 +1247,11 @@ function _gpFilterMatchesAny(value, filterValue) {
   const selected = _gpFilterValueList(filterValue);
   if (selected.length === 0) return true;
   return selected.some((target) => _gpFilterValueMatches(value, target));
+}
+
+function _gpCanonicalFilterType(value) {
+  const type = String(value ?? "").trim();
+  return GP_TYPE_ALIASES[type] || type;
 }
 
 // Game Plan filters discover every approved personnel package without changing
@@ -1306,18 +1318,10 @@ function _gpPlayMatchesCurrentFilters(p, board, options = {}) {
   const gw = typeof getGameWeek === "function" ? getGameWeek() : null;
   const opponent = gw && gw.opponentName ? gw.opponentName : null;
 
-  const canonicalType = GP_TYPE_ALIASES[p.type] || p.type;
-  const canonicalTypeFilters = _gpFilterValueList(_gpFilters.type)
-    .map((type) => GP_TYPE_ALIASES[type] || type);
+  const canonicalType = _gpCanonicalFilterType(p.type);
+  const canonicalTypeFilters = _gpFilterValueList(_gpFilters.type).map(_gpCanonicalFilterType);
   if (!_gpFilterMatchesAny(canonicalType, canonicalTypeFilters)) return false;
-  if (_gpFilters.formation && p.formation !== _gpFilters.formation) return false;
   if (!_gpPersonnelFilterMatches(p, _gpFilters.personnel)) return false;
-  if (_gpFilters.basePlay && p.basePlay !== _gpFilters.basePlay) return false;
-  if (_gpFilters.tempo && p.tempo !== _gpFilters.tempo) return false;
-  if (_gpFilters.preferredDown && p.preferredDown !== _gpFilters.preferredDown) return false;
-  if (_gpFilters.preferredDistance && p.preferredDistance !== _gpFilters.preferredDistance) return false;
-  if (_gpFilters.preferredSituation && p.preferredSituation !== _gpFilters.preferredSituation) return false;
-  if (_gpFilters.preferredFieldPosition && p.preferredFieldPosition !== _gpFilters.preferredFieldPosition) return false;
   if (_gpFilters.preferredHash) {
     if (_gpNormalizeHashFilterValue(p.preferredHash) !== _gpFilters.preferredHash) return false;
   }

@@ -269,16 +269,19 @@ function toggleGamePlanMatchupFilter(field) {
    Click-to-assign (selected plays → chosen box)
    ------------------------------------------------------------------------- */
 
-async function assignSelectedToGamePlanBox() {
+async function assignSelectedToGamePlanBox(trigger = document.activeElement) {
   if (_gpSelected.size === 0) {
     showToast("Check one or more plays in the library first.", { type: "warning" });
     return;
   }
   const sigs = Array.from(_gpSelected);
-  return _gpChooseLibraryDestination(sigs, "Add to Box", `Add ${sigs.length} selected play${sigs.length === 1 ? "" : "s"} to which box?`);
+  return _gpChooseLibraryDestination(
+    sigs, "Add to Box", `Add ${sigs.length} selected play${sigs.length === 1 ? "" : "s"} to which box?`,
+    _gpEnsureBoard(), trigger,
+  );
 }
 
-async function _gpChooseLibraryDestination(sigs, title, message, board = _gpEnsureBoard()) {
+async function _gpChooseLibraryDestination(sigs, title, message, board, trigger) {
   const opponentKey = _gpActiveOpponentKey();
   const boardSnapshot = JSON.stringify(board);
   const sources = sigs.map(_gpFindPlayBySig);
@@ -290,8 +293,10 @@ async function _gpChooseLibraryDestination(sigs, title, message, board = _gpEnsu
   const choice = await showListPicker(
     message,
     _gpGetBoardBoxes(board).map((box) => ({ value: box.id, label: box.label })),
-    { title, icon: "➕" },
+    { title, icon: "➕", returnFocus: trigger },
   );
+  // Updates such as media readiness can rebuild the library while the picker is open.
+  if (trigger?.id && !trigger.isConnected) focusLayerElement(document.getElementById(trigger.id));
   if (!choice) return;
   if (_gpShowBulkSheet) {
     document.querySelector("#gpBulkSheetOverlay .gp-bulk-close")?.focus({ preventScroll: true });
@@ -555,7 +560,7 @@ function gpInvertVisibleSelection() {
   requestRenderGamePlan();
 }
 
-async function gpAddAllVisibleToBox() {
+async function gpAddAllVisibleToBox(trigger = document.activeElement) {
   const board = _gpEnsureBoard();
   const filtered = _gpFilteredLibrary(board);
   if (filtered.length === 0) {
@@ -567,6 +572,7 @@ async function gpAddAllVisibleToBox() {
     "Add Visible to Box",
     `Add all ${filtered.length} visible play${filtered.length === 1 ? "" : "s"} to which box?`,
     board,
+    trigger,
   );
 }
 

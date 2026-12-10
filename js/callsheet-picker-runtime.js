@@ -121,6 +121,10 @@ function openCallSheetPlayPicker(categoryId, hash) {
   setTimeout(() => document.getElementById("callSheetPlaySearch")?.focus(), 0);
 }
 
+function getCallSheetPickerSource() {
+  return document.querySelector('input[name="callSheetSource"]:checked')?.value || "playbook";
+}
+
 function populateCallSheetPickerFilters() {
   const sets = {
     personnel: new Set(),
@@ -129,26 +133,30 @@ function populateCallSheetPickerFilters() {
     tempo: new Set(),
     type: new Set(),
   };
-  for (const play of plays) {
-    if (play.personnel) sets.personnel.add(play.personnel);
-    if (play.formation) sets.formation.add(play.formation);
-    if (play.back) sets.back.add(play.back);
-    if (play.tempo) sets.tempo.add(play.tempo);
-    if (play.type) sets.type.add(play.type);
+  const source = getCallSheetPickerSource() === "wristband" ? callSheetSettings.loadedWristbandPlays || [] : plays;
+  const fields = Object.entries(sets);
+  for (const play of source) {
+    for (const [key, values] of fields) {
+      const value = String(play?.[key] ?? "").trim();
+      if (value) values.add(value);
+    }
   }
 
   function fillDropdown(selectId, values, allLabel) {
     const select = document.getElementById(selectId);
     if (!select) return;
+    const active = select.value;
+    if (active) values.add(active);
     const sorted = [...values].sort();
     select.innerHTML =
       `<option value="">${allLabel}</option>` +
       sorted
         .map(
           (value) =>
-            `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`,
+            `<option value="${escapeAttr(value)}">${escapeHtml(value)}</option>`,
         )
         .join("");
+    select.value = active;
   }
 
   fillDropdown("callSheetPickerPersonnel", sets.personnel, "All Personnel");
@@ -171,10 +179,13 @@ function populateCallSheetPickerFilters() {
   }
 }
 
+function updateCallSheetPickerSource() {
+  populateCallSheetPickerFilters();
+  populateCallSheetPlayList();
+}
+
 function updatePickerSourceUI() {
-  const source =
-    document.querySelector('input[name="callSheetSource"]:checked')?.value ||
-    "playbook";
+  const source = getCallSheetPickerSource();
   const infoSpan = document.getElementById("pickerWristbandInfo");
 
   if (!infoSpan) return;
@@ -223,7 +234,7 @@ function clearCsPickerFilters() {
     const el = document.getElementById(id);
     if (el) el.checked = false;
   });
-  populateCallSheetPlayList();
+  updateCallSheetPickerSource();
 }
 
 // Persist last picker filter state within the session
@@ -253,7 +264,11 @@ function _csPickerRestoreFilters() {
   ];
   ids.forEach(([id, val]) => {
     const el = document.getElementById(id);
-    if (el && val) el.value = val;
+    if (!el || !val) return;
+    if (id !== "callSheetPickerSort" && !Array.from(el.options).some((option) => option.value === val)) {
+      el.add(new Option(val, val));
+    }
+    el.value = val;
   });
 }
 
@@ -310,9 +325,7 @@ function populateCallSheetPlayList() {
   const backFilter = document.getElementById("callSheetPickerBack")?.value || "";
   const tempoFilter = document.getElementById("callSheetPickerTempo")?.value || "";
   const sortBy = document.getElementById("callSheetPickerSort")?.value || "";
-  const source =
-    document.querySelector('input[name="callSheetSource"]:checked')?.value ||
-    "playbook";
+  const source = getCallSheetPickerSource();
 
   let sourceList;
   if (source === "wristband") {
@@ -383,11 +396,10 @@ function populateCallSheetPlayList() {
     });
   }
 
-  if (personnelFilter) filtered = filtered.filter((play) => play.personnel === personnelFilter);
-  if (formationFilter) filtered = filtered.filter((play) => play.formation === formationFilter);
-  if (playTypeFilter) filtered = filtered.filter((play) => (play.type || "") === playTypeFilter);
-  if (backFilter) filtered = filtered.filter((play) => (play.back || "") === backFilter);
-  if (tempoFilter) filtered = filtered.filter((play) => (play.tempo || "") === tempoFilter);
+  const exactFilters = { personnel: personnelFilter, formation: formationFilter, type: playTypeFilter, back: backFilter, tempo: tempoFilter };
+  for (const [field, value] of Object.entries(exactFilters)) {
+    if (value) filtered = filtered.filter((play) => String(play[field] ?? "").trim() === value);
+  }
 
   if (gamePlanOnly && refreshContext.gamePlanMembership) {
     filtered = filtered.filter((play) => _csPickerIsInGamePlan(play, refreshContext.gamePlanMembership));
@@ -1165,6 +1177,7 @@ document.addEventListener("DOMContentLoaded", () => {
 let _csWristbandRefreshTimer = null;
 function refreshLoadedWristbandNumbersIfChanged() {
   if (!refreshCallSheetWristbandPlays()) return false;
+  if (document.querySelector('#callSheetPickerOverlay[aria-hidden="false"]')) updateCallSheetPickerSource();
   if (!applyCallSheetWristbandNumbers()) return false;
   renderCallSheet();
   _csUndoInProgress = true;

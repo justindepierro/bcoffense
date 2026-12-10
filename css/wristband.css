@@ -1288,6 +1288,10 @@ body.app-ready:not(.is-mobile-screen)
   width: 100%;
   height: 100%;
 }
+[data-theme="dark"] #wristbandGrid {
+  --wb-classic-row-stripe: var(--color-bg-lighter);
+  --wb-classic-number-ink: var(--color-text);
+}
 /* Related-play buttons: appear beside a filled cell on hover or keyboard focus. */
 .wristband-cell .wb-cell-relate {
   position: absolute;
@@ -1843,6 +1847,10 @@ body.app-ready:not(.is-mobile-screen)
 .card-tab.active .card-count,
 .card-tab.active .card-tab-desc {
   color: var(--color-white-alpha-80);
+}
+[data-theme="dark"] #cardTabs .card-tab.active,
+[data-theme="dark"] #cardTabs .card-tab.active :is(.card-count, .card-tab-desc) {
+  color: var(--color-primary-dark);
 }
 .add-card-btn {
   flex: 0 0 auto;

@@ -137,8 +137,9 @@ function matchesWristbandPlayFilters(play, filterState, opts = {}) {
 function findWristbandPlayFilterMatch(play, filterState, opts = {}) {
   if (!play) return undefined;
   const candidates = typeof getPlayFilterVariants === "function" ? getPlayFilterVariants(play) : [play];
+  const type = String(filterState.type || "").toLowerCase();
   return candidates.find((candidate) => {
-    if (filterState.type && candidate.type !== filterState.type) return false;
+    if (type && String(candidate.type || "").trim().toLowerCase() !== type) return false;
     if (filterState.selectedTempos.length > 0 && !filterState.selectedTempos.includes(candidate.tempo)) return false;
     if (filterState.selectedPersonnel.length > 0 && !filterState.selectedPersonnel.includes(candidate.personnel)) return false;
     if (!filterState.search) return true;

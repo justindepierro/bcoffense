@@ -5209,6 +5209,18 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
   }
 }
 
+@media screen and (min-width: 1101px) and (max-width: 1180px) {
+  body:not(.is-mobile-screen):not([data-auth-role="player"]) #callsheet:not(.callsheet-index-mode, .cs-sideline-mode) .cs-toolbar {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"]) #callsheet:not(.callsheet-index-mode, .cs-sideline-mode) .cs-toolbar-right {
+    justify-content: flex-end;
+    width: auto;
+    margin-left: auto;
+  }
+}
+
 .cs-display-btn {
   color: var(--color-primary);
   border-color: var(--color-primary-light, var(--color-border));

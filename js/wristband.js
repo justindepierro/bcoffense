@@ -1319,7 +1319,7 @@ function _wbColumnRowShade(color, row) {
   return shadeColor(color, isColorDark(color) ? 18 : -12);
 }
 
-function getCellBgColor(custom, isHuddle, isCandy, row, cardColor, columnColor = "") {
+function getCellBgColor(custom, isHuddle, isCandy, row, cardColor, columnColor = "", alternateRowColor = "#f4f4f4") {
   if (custom?.bgColor) {
     return row % 2 === 1 ? shadeColor(custom.bgColor, 18) : custom.bgColor;
   }
@@ -1329,7 +1329,7 @@ function getCellBgColor(custom, isHuddle, isCandy, row, cardColor, columnColor =
   if (cardColor && cardColor !== "transparent") {
     return row % 2 === 1 ? shadeColor(cardColor, 18) : cardColor;
   }
-  return row % 2 === 1 ? "#f4f4f4" : "";
+  return row % 2 === 1 ? alternateRowColor : "";
 }
 
 /** Build line-call-only display: optional visual cues + the line call, without the full play call. */

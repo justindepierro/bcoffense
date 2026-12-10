@@ -15,15 +15,16 @@ const GP_MEDIA_MANIFEST_RETRY_MS = 30000;
 
 function _gpUniqueFilterValues(fields) {
   const sourceFields = Array.isArray(fields) ? fields : [fields];
-  const values = new Set();
+  const values = new Map();
   if (typeof plays === "undefined" || !Array.isArray(plays)) return [];
   plays.forEach((play) => {
     sourceFields.forEach((field) => {
-      const value = String(play?.[field] || "").trim();
-      if (value) values.add(value);
+      const value = String(play?.[field] ?? "").trim();
+      const key = _gpFilterNorm(value);
+      if (key && !values.has(key)) values.set(key, value);
     });
   });
-  return [...values].sort((left, right) =>
+  return [...values.values()].sort((left, right) =>
     left.localeCompare(right, undefined, { numeric: true }),
   );
 }
@@ -37,8 +38,8 @@ function _gpRenderAdvancedSelect(field, label, opts = {}) {
   return `
     <select id="gpFilter-${escapeAttr(field)}" aria-label="${escapeAttr(title)}"
       data-onchange="updateGamePlanFilter" data-arg="${escapeHtml(field)}" data-pass="value" title="${escapeHtml(title)}">
-      <option value="">${escapeHtml(label)}</option>
-      ${values.map((value) => `<option value="${escapeHtml(value)}" ${value === current ? "selected" : ""}>${escapeHtml(value)}</option>`).join("")}
+      <option value="">Any ${escapeHtml(label)}</option>
+      ${values.map((value) => `<option value="${escapeHtml(value)}" ${current && _gpFilterValueMatches(value, current) ? "selected" : ""}>${escapeHtml(value)}</option>`).join("")}
     </select>`;
 }
 
@@ -227,8 +228,8 @@ function renderGamePlan() {
     </div>`;
 
   // Build filter dropdown options from playbook
-  const types = [...new Set(plays.map((p) => p.type).filter(Boolean))].sort();
-  const formations = [...new Set(plays.map((p) => p.formation).filter(Boolean))].sort();
+  const types = [...new Set(_gpUniqueFilterValues("type").map(_gpCanonicalFilterType))].sort();
+  const formations = _gpUniqueFilterValues("formation");
   const personnel = [...new Set(plays.flatMap((play) => (
     typeof _gpPersonnelChoicesForPlay === "function"
       ? _gpPersonnelChoicesForPlay(play)
@@ -300,7 +301,7 @@ function renderGamePlan() {
       ${_gpRenderMultiFilterDropdown("type", "Play Types", types)}
       <select id="gpFilterFormation" aria-label="Formation" data-onchange="updateGamePlanFilter" data-arg="formation" data-pass="value">
         <option value="">All Formations</option>
-        ${formations.map((f) => `<option value="${escapeHtml(f)}" ${f === _gpFilters.formation ? "selected" : ""}>${escapeHtml(f)}</option>`).join("")}
+        ${formations.map((f) => `<option value="${escapeHtml(f)}" ${_gpFilters.formation && _gpFilterValueMatches(f, _gpFilters.formation) ? "selected" : ""}>${escapeHtml(f)}</option>`).join("")}
       </select>
       ${_gpRenderMultiFilterDropdown("personnel", "Personnel Groups", personnel)}
       <button id="gpAdvancedFiltersToggle" type="button" class="btn btn-sm btn-secondary" data-action="toggleGamePlanAdvancedFilters"
@@ -1093,7 +1094,7 @@ function _gpSortedBoxList(list, mode) {
     return "9";
   };
   const distRank = (d) => {
-    const s = String(d || "").toLowerCase();
+    const s = _gpFilterNorm(d);
     if (s.startsWith("short")) return "1";
     if (s.startsWith("med")) return "2";
     if (s.startsWith("long")) return "3";
@@ -1117,8 +1118,8 @@ function _gpSortedBoxList(list, mode) {
   const display = new Map(list.map((play) => [play, _gpBoxDisplayPlay(play)]));
   return list.slice().sort((a, b) => {
     for (const m of tiers) {
-      const av = getField(display.get(a), m);
-      const bv = getField(display.get(b), m);
+      const av = String(getField(display.get(a), m)).trim();
+      const bv = String(getField(display.get(b), m)).trim();
       const cmp = av.localeCompare(bv, undefined, { numeric: true });
       if (cmp !== 0) return cmp;
     }

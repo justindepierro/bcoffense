@@ -75,6 +75,65 @@ test("Scout search and filters update visible rows, counts, and selected chips",
   await expect(filter).toBeFocused();
 });
 
+test("Scout exposes every charted filter group with exact chip counts and matching rows", async ({ page }, testInfo) => {
+  test.setTimeout(70_000);
+  const options = {
+    week: { 1: ["1", "3"], 2: ["2", "4"] },
+    game: { North: ["1", "3"], South: ["2", "4"] },
+    quarter: { 1: ["1"], 2: ["2"], 3: ["3"], 4: ["4"] },
+    down: { 1: ["1", "3"], 2: ["2"], 3: ["4"] },
+    hash: { L: ["1", "3"], M: ["2"], R: ["4"] },
+    situation: { Base: ["1", "2"], "Two Minute": ["3", "4"] },
+    offensePlayType: { Pass: ["1", "3", "4"], Run: ["2"] },
+    offenseFormation: { Trips: ["1", "3"], Wing: ["2", "4"] },
+    defFront: { Even: ["1"], Bear: ["2", "3", "4"] },
+    defCoverage: { "Cover 1": ["2", "3"], "Cover 3": ["1", "4"] },
+    defBlitz: { None: ["1", "4"], Mike: ["2", "3"] },
+    defStunt: { None: ["1", "2"], Twist: ["3", "4"] },
+    scoreState: { Tied: ["1", "2"], Ahead: ["3"], Behind: ["4"] },
+    driveResult: { Punt: ["1", "4"], Touchdown: ["2", "3"] },
+  };
+  const details = [
+    { hash: "L", situation: "Base", defBlitz: "None", defStunt: "None", scoreState: "Tied", driveResult: "Punt" },
+    { hash: "M", situation: "Base", defBlitz: "Mike", defStunt: "None", scoreState: "Tied", driveResult: "Touchdown" },
+    { hash: "L", situation: "Two Minute", defBlitz: "Mike", defStunt: "Twist", scoreState: "Ahead", driveResult: "Touchdown" },
+    { hash: "R", situation: "Two Minute", defBlitz: "None", defStunt: "Twist", scoreState: "Behind", driveResult: "Punt" },
+  ];
+  await page.evaluate(({ opponent, calls }) => {
+    storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, [{ id: "audit-film-log", name: opponent, plays: calls }]);
+    loadTendencies();
+    renderTendenciesHome();
+  }, { opponent, calls: charted.map((call, index) => ({ ...call, ...details[index] })) });
+  await openFilmLog(page);
+  await scout(page).locator('#tdFiltersButton').press("Enter");
+  const panel = scout(page).getByRole("group", { name: "Play filters" });
+  await expect(panel.locator(".td-filter-section")).toHaveCount(Object.keys(options).length);
+  const chip = (field, value) => panel.locator(`[data-key="${field}"][data-val="${value}"]`);
+  for (const [field, choices] of Object.entries(options)) {
+    await expect(panel.locator(`[data-key="${field}"]`), field).toHaveCount(Object.keys(choices).length);
+    for (const [value, expected] of Object.entries(choices)) {
+      const option = chip(field, value);
+      await expect(option.getByText(String(expected.length), { exact: true })).toBeVisible();
+      await option.click();
+      await expect(option).toHaveAttribute("aria-pressed", "true");
+      await expect(numbers(log(page)), `${field} = ${value}`).toHaveText(expected);
+      await expect(count(page)).toHaveText(expected.length === 4 ? "4 plays" : `${expected.length} of 4`);
+      await option.click();
+      await expect(option).toHaveAttribute("aria-pressed", "false");
+      await expect(numbers(log(page))).toHaveText(["1", "2", "3", "4"]);
+    }
+  }
+  await chip("hash", "L").click();
+  await chip("defBlitz", "Mike").click();
+  await expect(numbers(log(page))).toHaveText("3");
+  await chip("driveResult", "Punt").click();
+  await expect(count(page)).toHaveText("0 of 4");
+  await page.screenshot({ path: testInfo.outputPath("scout-filter-empty-intersection.png"), animations: "disabled", scale: "css" });
+  await panel.getByRole("button", { name: "Clear All" }).click();
+  await expect(numbers(log(page))).toHaveText(["1", "2", "3", "4"]);
+  await expect(panel.locator(".td-filter-chip[aria-pressed='true']")).toHaveCount(0);
+});
+
 test("Scout columns align after toggles and reload and table headers sort by keyboard", async ({ page }, testInfo) => {
   const columns = scout(page).getByRole("button", { name: /Columns/ });
   const columnPanel = scout(page).locator("#tdColumnPanel");

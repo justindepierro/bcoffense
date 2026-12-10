@@ -860,8 +860,14 @@ function updateActiveFilterBar() {
 
   const parts = [];
 
+  _syncPlaybookTypeChips();
+  const visibleTypes = new Set();
   activeTypeChips.forEach((value) => {
-    parts.push({ label: value, layer: "type", value });
+    const facet = _pbTypeFacets.get(_pbTypeFacetKey(value));
+    const key = facet?.key || value;
+    if (visibleTypes.has(key)) return;
+    visibleTypes.add(key);
+    parts.push({ label: facet?.label || value, layer: "type", value: key });
   });
   activePersonnelChips.forEach((value) => {
     parts.push({ label: `Personnel: ${value}`, layer: "personnel", value });
@@ -991,7 +997,12 @@ function updateActiveFilterBar() {
 
 function removeFilter(layer, value) {
   if (layer === "type") {
-    activeTypeChips.delete(value);
+    const facet = _pbTypeFacets.get(_pbTypeFacetKey(value));
+    if (facet) {
+      _clearPlaybookTypeFacet(facet.key);
+    } else {
+      activeTypeChips.delete(value);
+    }
     _setPbChipActive("pbChipsType", value, false);
   } else if (layer === "personnel") {
     activePersonnelChips.delete(value);

@@ -185,6 +185,64 @@ test("picker duplicates retain their category badges with approved personnel var
   await expect(badges).toHaveText(["×2", "×2"]);
 });
 
+test("the Call Sheet picker offers the linked Wristband's effective personnel and formation", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name), "Uses a disposable desktop picker.");
+  await page.evaluate(async () => {
+    plays = [
+      {
+        id: "picker-link-alpha", play: "Picker Alpha", formation: "Trips", personnel: "11", type: "Run", back: "Dot", tempo: "Fast",
+        personnelVariants: [{ id: "picker-heavy", personnel: "22", overrides: { formation: "Heavy Bunch" } }],
+      },
+      { id: "picker-link-bravo", play: "Picker Bravo", formation: "Wing", personnel: "12", type: "Pass", back: "Gun", tempo: "Huddle" },
+    ];
+    if (!await storageManager.setPlaybook(plays)) throw Error("Could not save the fixture.");
+    invalidatePlaybookRuntimeIndex();
+    if (!storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, [{
+      id: "picker-effective-wristband", title: "Picker effective lineup", wristbandType: "classic", wristbandColumns: 2,
+      cards: [{ name: "Opening calls", data: plays }],
+      cellStyles: { "0-0": { personnelVariantId: "picker-heavy" } },
+    }])) throw Error("Could not save the linked card fixture.");
+  });
+  await page.locator("#callsheet .cs-load-wristband-btn").click();
+  const loader = page.locator("#loadWristbandModal");
+  await loader.getByRole("combobox", { name: "Saved wristband" }).selectOption({ label: "Picker effective lineup" });
+  await loader.getByRole("button", { name: "Link numbers", exact: true }).click();
+  await expect(loader).toBeHidden();
+
+  const addPlay = page.locator('#callSheetGrid [data-action="openCallSheetPlayPicker"][data-cat="2nd-medium"][data-hash="left"]');
+  const picker = page.getByRole("dialog", { name: "Add Play to Call Sheet" });
+  const personnel = picker.locator("#callSheetPickerPersonnel");
+  const formation = picker.locator("#callSheetPickerFormation");
+  const matches = picker.locator("#csPickerMatchCount");
+  const rows = picker.locator('[data-action="csPickerAddPlay"]');
+  await addPlay.click();
+  await expect(personnel.locator("option")).toHaveText(["All Personnel", "11", "12"]);
+  await personnel.selectOption("11");
+  await expect(matches).toHaveText("1 of 2 plays");
+  await expect(rows).toContainText("Trips Picker Alpha");
+  await picker.getByRole("radio", { name: /From Loaded Wristband/ }).check();
+  await expect(personnel.locator("option")).toHaveText(["All Personnel", "11", "12", "22"]);
+  await expect(personnel).toHaveValue("11");
+  await expect(matches).toHaveText("0 of 2 plays");
+  await personnel.selectOption("22");
+  await expect(matches).toHaveText("1 of 2 plays");
+  await expect(formation.locator("option")).toHaveText(["All Formations", "Heavy Bunch", "Wing"]);
+  await formation.selectOption("Heavy Bunch");
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText("Heavy Bunch Picker Alpha");
+  await expect(rows.locator(".wristband-badge")).toHaveText("#11");
+  await page.screenshot({ path: testInfo.outputPath("linked-wristband-effective-picker-filters.png"), animations: "disabled", scale: "css" });
+  await picker.getByRole("button", { name: "Clear Filters", exact: false }).click();
+  await expect(matches).toHaveText("2 plays");
+  await expect(personnel.locator("option")).toHaveText(["All Personnel", "12", "22"]);
+  await picker.locator("#callSheetPickerSort").selectOption("personnel");
+  await expect(rows.locator(".cs-picker-play-text strong")).toHaveText(["Picker Bravo", "Picker Alpha"]);
+  await picker.getByRole("button", { name: "Cancel" }).click();
+  await addPlay.click();
+  await expect(picker.locator("#callSheetPickerSort")).toHaveValue("personnel");
+  await expect(rows.locator(".cs-picker-play-text strong")).toHaveText(["Picker Bravo", "Picker Alpha"]);
+});
+
 test("the Call Sheet picker keeps Not On Sheet counts scoped to the chosen source", async ({ page }) => {
   await page.evaluate(() => {
     plays = [

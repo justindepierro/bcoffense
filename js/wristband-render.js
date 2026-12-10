@@ -481,6 +481,8 @@ function renderWristbandGrid() {
   grid.style.gridTemplateRows = `repeat(${WB_ROWS}, 1fr)`;
   grid.classList.toggle("wb-columns-3", columns === 3);
   cardEl?.classList.toggle("wb-card-columns-3", columns === 3);
+  const alternateRow = "var(--wb-classic-row-stripe, #f4f4f4)";
+  const defaultNumberInk = `var(--wb-classic-number-ink, ${UI_COLORS.textDark})`;
 
   for (let row = 0; row < WB_ROWS; row += 1) {
     for (let column = 0; column < columns; column += 1) {
@@ -493,16 +495,16 @@ function renderWristbandGrid() {
         highlightHuddle && play && play.tempo && play.tempo.toLowerCase() === "huddle";
       const isCandy =
         highlightCandy && play && play.tempo && play.tempo.toLowerCase() === "candy";
-      const bg = getCellBgColor(custom, isHuddle, isCandy, row, cardColor, columnColors[column]);
+      const bg = getCellBgColor(custom, isHuddle, isCandy, row, cardColor, columnColors[column], alternateRow);
       let style = bg ? `background:${bg};` : "";
       style += custom.borderColor ? `border:2px solid ${custom.borderColor};` : "";
       style += custom.textColor ? `color:${custom.textColor};` : "";
       // The anchor's play track also covers the absorbed column's number and play tracks.
       if (anchorCells.has(index)) style += "grid-column: span 3;";
       const numBg = bg || (wristbandHeaderColor === "transparent" ? "transparent" : wristbandHeaderColor);
-      const numFg = bg
+      const numFg = bg && bg !== alternateRow
         ? (isColorDark(bg) ? "white" : UI_COLORS.textDark)
-        : (wristbandHeaderColor === "transparent" ? UI_COLORS.textDark : "white");
+        : (bg || wristbandHeaderColor === "transparent" ? defaultNumberInk : "white");
 
       html += `<div class="wristband-cell num-cell" role="rowheader" style="background: ${numBg}; color: ${numFg};">${num}</div>`;
 

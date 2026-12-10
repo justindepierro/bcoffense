@@ -368,16 +368,16 @@ table.sortable th {
   white-space: nowrap;
 }
 .pb-wf-script {
-  background: var(--color-success-light, #d1fae5);
-  color: var(--color-success);
+  background: var(--color-status-ok-bg);
+  color: var(--color-status-ok-text);
 }
 .pb-wf-sheet {
-  background: var(--color-info-light, #dbeafe);
-  color: var(--color-info);
+  background: var(--color-status-info-bg);
+  color: var(--color-status-info-text);
 }
 .pb-wf-scout {
-  background: var(--color-warning-light, #fef3c7);
-  color: var(--color-warning);
+  background: var(--color-status-warn-bg);
+  color: var(--color-status-warn-text);
 }
 
 #playbookTable tbody tr.selected {
@@ -2720,10 +2720,10 @@ body.shell-phone .pb-action-sheet {
   border-bottom: 1px solid var(--color-border-light);
 }
 .pb-sort-group {
-  display: flex;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
   align-items: center;
   gap: 5px;
-  flex-wrap: wrap;
 }
 .pb-sort-label {
   font-size: var(--font-size-xs);
@@ -2733,9 +2733,6 @@ body.shell-phone .pb-action-sheet {
   color: var(--color-text-muted);
   white-space: nowrap;
 }
-.pb-sort-label.pb-then {
-  margin-left: 4px;
-}
 .pb-sort-group select {
   padding: 5px 8px;
   border: 1px solid var(--color-border);
@@ -2743,8 +2740,7 @@ body.shell-phone .pb-action-sheet {
   font-size: var(--font-size-sm);
   font-family: inherit;
   background: var(--color-white);
-  flex: 1 1 100px;
-  min-width: 80px;
+  min-width: 0;
   max-width: 100%;
 }
 .pb-sort-group select:focus {
@@ -2765,8 +2761,7 @@ body.shell-phone .pb-action-sheet {
   color: var(--color-text-muted);
   transition:
     background var(--transition-fast),
-    color var(--transition-fast),
-    transform var(--transition-fast);
+    color var(--transition-fast);
 }
 .pb-sort-dir:focus-visible {
   outline: 2px solid var(--color-primary);
@@ -2777,10 +2772,6 @@ body.shell-phone .pb-action-sheet {
     background: var(--color-bg-hover-row);
     color: var(--color-primary);
   }
-}
-
-.pb-sort-dir.desc {
-  transform: rotate(180deg);
 }
 
 /* Sort preset row */
@@ -4819,10 +4810,6 @@ body.shell-tablet #playbook .pb-card-actions {
 
   .pb-sort-group {
     gap: 6px;
-  }
-
-  .pb-sort-label {
-    width: 100%;
   }
 
   .pb-action-btn,
@@ -8614,6 +8601,17 @@ body.shell-tablet #playbook .pb-card-actions {
   body:not(.is-mobile-screen):not([data-auth-role="player"]) #playbookTable .pb-row-actions > button {
     border-radius: var(--coach-grid-radius);
     box-shadow: var(--coach-grid-shadow);
+  }
+}
+
+@media screen and (min-width: 1101px) {
+  body:not(.is-mobile-screen):not([data-auth-study-portal="true"]) #playbook .pb-top-row {
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-study-portal="true"]) #playbook .pb-utility-group {
+    grid-column: auto;
+    order: 0;
   }
 }
 
