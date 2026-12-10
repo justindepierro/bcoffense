@@ -1147,10 +1147,13 @@ function checkScriptPeriodColorContract() {
 
 function checkScriptCallMarkerOrderContract() {
   const shared = read("js/script-shared.js");
+  const utils = read("js/utils.js");
 
   if (
     !/function getScriptCallLeadMarkers\(play, options = \{\}\)/.test(shared) ||
-    !/const sourceCallOptions = \{ \.\.\.options, showEmoji: false, underEmoji: false \}/.test(shared) ||
+    !/const sourceCallOptions = \{ \.\.\.options, includeLeadMarkers: false \}/.test(shared) ||
+    !/if \(includeLeadMarkers && showEmoji && play\.personnel\)/.test(utils) ||
+    !/if \(includeLeadMarkers && underEmoji && hasUnder\)/.test(utils) ||
     !/return \[leadMarkers, prefix, callHtml, suffix\]\.filter\(Boolean\)\.join\(" "\)/.test(shared)
   ) {
     fail("script call overrides no longer keep personnel markers ahead of prefixes");
@@ -5559,9 +5562,9 @@ function checkScriptPrintIsolationContract() {
       componentCss,
     ) ||
     !/function printIsolatedArtifact\(contentEl, options = \{\}\)/.test(utils) ||
-    !/body class="print-script print-isolated-artifact"/.test(utils) ||
+    !/body class="print-script print-isolated-artifact(?: |")/.test(utils) ||
     !/frameWindow\.print\(\)/.test(utils) ||
-    !/printIsolatedArtifact\(previewEl, \{/.test(scriptExport)
+    !/function showScriptTablePrintPreview\([\s\S]*?printIsolatedArtifact\(preview, \{/.test(scriptExport)
   ) {
     fail("script print is not isolated from workspace chrome, scroll gutters, and the live app shell");
   }

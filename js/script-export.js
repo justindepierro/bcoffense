@@ -867,7 +867,33 @@ function exportScriptAsText() {
   showToast("✅ Script exported as text file", { type: "success" });
 }
 
-function printPeriod(separatorIndex) {
+function showScriptTablePrintPreview(documentName, options) {
+  const preview = document.getElementById("previewContainer");
+  const cleanup = () => {
+    preview.classList.add("hidden");
+    document.body.classList.remove("print-script");
+  };
+  const print = () => {
+    const restoreTitle = setPrintTitle("Practice Script", documentName);
+    const finish = () => {
+      restoreTitle();
+      cleanup();
+      if (document.activeElement === document.body) focusLayerElement(options.returnFocus);
+    };
+    if (printIsolatedArtifact(preview, { title: document.title, onAfterPrint: finish })) return;
+    preview.classList.remove("hidden");
+    document.getElementById("wristbandPrint").classList.add("hidden");
+    document.body.classList.add("print-script");
+    try {
+      window.print();
+    } finally {
+      finish();
+    }
+  };
+  showPrintPreview(preview, print, cleanup, options);
+}
+
+function printPeriod(separatorIndex, trigger = document.activeElement) {
   separatorIndex = parseInt(separatorIndex, 10);
   const separator = script[separatorIndex];
   if (Number.isNaN(separatorIndex) || !separator?.isSeparator) return;
@@ -905,45 +931,14 @@ function printPeriod(separatorIndex) {
       buildScriptPrintBodyMarkup(periodItems, displayOpts),
     );
 
-    document.getElementById("previewContainer").classList.remove("hidden");
-    document.getElementById("wristbandPrint").classList.add("hidden");
-    document.body.classList.add("print-script");
-
     const _periodColorCSS = _applyScriptColorPreset(document.getElementById("previewContainer"));
     setupPrintPageStyle(
       "@media print { @page { size: letter; margin: 0.25in; } }" + _periodColorCSS,
     );
 
-    setTimeout(() => {
-      const previewEl = document.getElementById("previewContainer");
-      const cleanupScript = () => {
-        previewEl.classList.add("hidden");
-        document.body.classList.remove("print-script");
-      };
-      const printNow = () => {
-        const restoreTitle = setPrintTitle("Practice Script", `${name} ${periodLabel}`);
-        const finishPrint = () => {
-          restoreTitle();
-          cleanupScript();
-        };
-        if (typeof printIsolatedArtifact === "function" && printIsolatedArtifact(previewEl, {
-          title: document.title,
-          onAfterPrint: finishPrint,
-        })) {
-          return;
-        }
-        try {
-          window.print();
-        } finally {
-          finishPrint();
-        }
-      };
-      if (typeof showPrintPreview === "function") {
-        showPrintPreview(previewEl, printNow, cleanupScript);
-      } else {
-        printNow();
-      }
-    }, 100);
+    showScriptTablePrintPreview(`${name} ${periodLabel}`, {
+      name: `${periodLabel} Print Preview`, returnFocus: trigger,
+    });
   } catch (err) {
     console.error("printPeriod error:", err);
     document.getElementById("previewContainer")?.classList?.add("hidden");
@@ -955,7 +950,9 @@ function printPeriod(separatorIndex) {
   }
 }
 
-function generatePDF() {
+function generatePDF(triggerOrOptions) {
+  const returnFocus = triggerOrOptions instanceof HTMLElement ? triggerOrOptions
+    : triggerOrOptions?.returnFocus || document.activeElement;
   try {
     const name = document.getElementById("scriptName").value;
     const date = document.getElementById("scriptDate").value;
@@ -999,63 +996,12 @@ function generatePDF() {
       buildScriptPrintBodyMarkup(script, displayOpts),
     );
 
-    document.getElementById("previewContainer").classList.remove("hidden");
-    document.getElementById("wristbandPrint").classList.add("hidden");
-    document.body.classList.add("print-script");
-
     const _pdfColorCSS = _applyScriptColorPreset(document.getElementById("previewContainer"));
     setupPrintPageStyle(
       "@media print { @page { size: letter; margin: 0.25in; } }" + _pdfColorCSS,
     );
 
-    setTimeout(() => {
-      const previewEl = document.getElementById("previewContainer");
-      const cleanupScript = () => {
-        previewEl.classList.add("hidden");
-        document.body.classList.remove("print-script");
-      };
-      if (typeof showPrintPreview === "function") {
-        showPrintPreview(
-          previewEl,
-          () => {
-            const restoreTitle = setPrintTitle("Practice Script", name || "");
-            const finishPrint = () => {
-              restoreTitle();
-              cleanupScript();
-            };
-            if (typeof printIsolatedArtifact === "function" && printIsolatedArtifact(previewEl, {
-              title: document.title,
-              onAfterPrint: finishPrint,
-            })) {
-              return;
-            }
-            try {
-              window.print();
-            } finally {
-              finishPrint();
-            }
-          },
-          cleanupScript,
-        );
-      } else {
-        const restoreTitle = setPrintTitle("Practice Script", name || "");
-        const finishPrint = () => {
-          restoreTitle();
-          cleanupScript();
-        };
-        if (typeof printIsolatedArtifact === "function" && printIsolatedArtifact(previewEl, {
-          title: document.title,
-          onAfterPrint: finishPrint,
-        })) {
-          return;
-        }
-        try {
-          window.print();
-        } finally {
-          finishPrint();
-        }
-      }
-    }, 100);
+    showScriptTablePrintPreview(name || "", { returnFocus });
   } catch (err) {
     console.error("generatePDF error:", err);
     document.getElementById("previewContainer")?.classList?.add("hidden");
@@ -2206,30 +2152,12 @@ async function _renderScriptPacketAndPrint(selectedScripts) {
     };
 
     if (typeof showPrintPreview === "function") {
-      const layerId = "scriptPacketPrintPreview";
       showPrintPreview(
         host,
-        () => {
-          closeLayer(layerId);
-          printNow();
-        },
-        () => {
-          closeLayer(layerId);
-          cleanupPacket();
-        },
+        printNow,
+        cleanupPacket,
+        { name: "Practice Script Packet Print Preview", returnFocus },
       );
-      const preview = document.getElementById("ppContent").closest(".print-preview-overlay");
-      preview.setAttribute("role", "dialog");
-      preview.setAttribute("aria-modal", "true");
-      preview.setAttribute("aria-label", "Practice Script Packet Print Preview");
-      openLayer(preview, {
-        id: layerId,
-        exclusive: false,
-        initialFocus: "#ppPrintBtn",
-        scrollElement: preview.querySelector(".print-preview-content"),
-        returnFocus,
-        onEscape: () => preview.querySelector("#ppCancelBtn").click(),
-      });
     } else {
       printNow();
     }

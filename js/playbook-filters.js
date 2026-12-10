@@ -13,11 +13,24 @@ const PB_PICTURE_FILTER_LABELS = {
   antiFront: "Anti-front",
 };
 
+const PB_WORKFLOW_FILTERS = [
+  { id: "pbGamePlanFilter", label: "Game Plan", icon: "target" },
+  { id: "pbJvFilter", label: "JV Only" },
+  { id: "pbScoutFilter", label: "Scout Recs", icon: "search" },
+  { id: "pbInWeekFilter", label: "In Week", icon: "calendar" },
+  { id: "pbUnusedFilter", label: "Unused", icon: "file" },
+];
+
+function _setPbFilterChipState(chip, active) {
+  chip.classList.toggle("active", active);
+  chip.setAttribute("aria-pressed", String(active));
+}
+
 function _setPbChipActive(containerId, value, active) {
   const container = document.getElementById(containerId);
   if (!container) return;
   container.querySelectorAll(".pb-chip").forEach((chip) => {
-    if (chip.dataset.value === value) chip.classList.toggle("active", active);
+    if (chip.dataset.value === value) _setPbFilterChipState(chip, active);
   });
 }
 
@@ -237,9 +250,6 @@ function togglePlaybookMediaFilter(value) {
   if (key === "noDiagram") playbookMediaFilters.delete("hasDiagram");
   if (playbookMediaFilters.has(key)) playbookMediaFilters.delete(key);
   else playbookMediaFilters.add(key);
-  document.querySelectorAll("[data-pb-media-filter]").forEach((button) => {
-    button.classList.toggle("active", playbookMediaFilters.has(button.dataset.pbMediaFilter));
-  });
   currentPage = 0;
   filterPlays();
 }
@@ -300,6 +310,34 @@ function _isPlayerPlaybookViewer() {
     typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
   return currentUser?.role === "player" ||
     (currentUser?.role === "coach" && currentUser?.managedCoach === true);
+}
+
+function _getPlaybookJvMatcher() {
+  const flagged = typeof getGamePlanFlaggedPlays === "function" ? getGamePlanFlaggedPlays("jv") : [];
+  if (!flagged.length) return () => false;
+
+  // A board can store a materialized personnel version whose fields differ
+  // from its Playbook row. Older board entries still match by signature.
+  const sourceIds = new Set();
+  const isolatedIds = new Set();
+  const signatures = new Set();
+  const legacySignatures = new Set();
+  flagged.forEach((play) => {
+    const sourceId = getStablePlaySourceId(play);
+    if (play.seasonMediaIsolated === true) {
+      if (sourceId) isolatedIds.add(sourceId);
+      return;
+    }
+    const signature = _gpPlaySignature(play);
+    signatures.add(signature);
+    if (sourceId) sourceIds.add(sourceId);
+    else legacySignatures.add(signature);
+  });
+  return (play, signature) => {
+    const sourceId = getStablePlaySourceId(play);
+    if (play.seasonMediaIsolated === true) return isolatedIds.has(sourceId);
+    return sourceId ? sourceIds.has(sourceId) || legacySignatures.has(signature) : signatures.has(signature);
+  };
 }
 
 function filterPlays(options = {}) {
@@ -366,9 +404,7 @@ function filterPlays(options = {}) {
   const taggedForOpponent = gamePlanOnly && typeof getGamePlanTags === "function"
     ? new Set((getGamePlanTags()[gamePlanKey] || []))
     : new Set();
-  const jvFlagged = jvOnly && typeof _gpFlaggedSigs === "function"
-    ? _gpFlaggedSigs("jv")
-    : null;
+  const matchesJv = jvOnly ? _getPlaybookJvMatcher() : null;
   _updateGamePlanFilterBar();
 
   filteredPlays = plays.filter((play) => {
@@ -392,9 +428,9 @@ function filterPlays(options = {}) {
       if (!onBoard && !taggedForOpponent.has(tagSig)) return false;
     }
     if (jvOnly) {
-      if (!jvFlagged || typeof _gpPlaySignature !== "function") return false;
+      if (typeof _gpPlaySignature !== "function") return false;
       const gpSig = meta ? meta.gpSig : _gpPlaySignature(play);
-      if (!jvFlagged.has(gpSig)) return false;
+      if (!matchesJv(play, gpSig)) return false;
     }
     if (scoutOnly) {
       const recs = typeof _tdScoutRecs !== "undefined" && Array.isArray(_tdScoutRecs) ? _tdScoutRecs : [];
@@ -494,14 +530,10 @@ function clearFilters() {
   playbookMediaFilters.clear();
   document
     .querySelectorAll(".pb-chip.active")
-    .forEach((chip) => chip.classList.remove("active"));
+    .forEach((chip) => _setPbFilterChipState(chip, false));
 
-  const gpFilter = document.getElementById("pbGamePlanFilter");
-  if (gpFilter) gpFilter.checked = false;
-  const jvFilter = document.getElementById("pbJvFilter");
-  if (jvFilter) jvFilter.checked = false;
   playerPlaybookStudyFilters.clear();
-  ["pbScoutFilter", "pbInWeekFilter", "pbUnusedFilter"].forEach((id) => {
+  PB_WORKFLOW_FILTERS.forEach(({ id }) => {
     const el = document.getElementById(id);
     if (el) el.checked = false;
   });
@@ -533,7 +565,6 @@ function clearFilters() {
   storageManager.remove(STORAGE_KEYS.PLAYBOOK_STATE);
 
   filterPlays();
-  updateActiveFilterBar();
 }
 
 function clearAllFilters() {
@@ -544,7 +575,7 @@ function clearTypeFilters() {
   activeTypeChips.clear();
   document
     .querySelectorAll("#pbChipsType .pb-chip.active")
-    .forEach((chip) => chip.classList.remove("active"));
+    .forEach((chip) => _setPbFilterChipState(chip, false));
   if (typeof invalidateStatsBarCache === "function") invalidateStatsBarCache();
   filterPlays();
 }
@@ -807,6 +838,11 @@ function initPlaybookSearch() {
   input.addEventListener("input", () => {
     debouncedFilterPlays();
   });
+  document.addEventListener("bc:tabchange", ({ detail }) => {
+    if (detail?.tabName !== "playbook") return;
+    const hasWorkflowFilter = PB_WORKFLOW_FILTERS.some(({ id }) => document.getElementById(id)?.checked);
+    if (hasWorkflowFilter) filterPlays({ persistViewState: false });
+  });
 
   input.dataset.searchBound = "true";
 }
@@ -816,6 +852,11 @@ function updateActiveFilterBar() {
   const pills = document.getElementById("pbActivePills");
   const clearBtn = document.getElementById("pbClearAll");
   if (!bar || !pills) return;
+  const focused = document.activeElement;
+  const focusedPill = pills.contains(focused) && focused.matches('[data-action="removeFilter"]') ? focused : null;
+  const focusedIndex = focusedPill
+    ? Array.from(pills.querySelectorAll('[data-action="removeFilter"]')).indexOf(focusedPill)
+    : -1;
 
   const parts = [];
 
@@ -860,12 +901,7 @@ function updateActiveFilterBar() {
   }
 
   // Workflow filters (#112-114)
-  const workflowFilters = [
-    { id: "pbScoutFilter", label: "Scout Recs", icon: "search" },
-    { id: "pbInWeekFilter", label: "In Week", icon: "calendar" },
-    { id: "pbUnusedFilter", label: "Unused", icon: "file" },
-  ];
-  workflowFilters.forEach(({ id, label, icon }) => {
+  PB_WORKFLOW_FILTERS.forEach(({ id, label, icon }) => {
     if (document.getElementById(id)?.checked) {
       parts.push({ label, icon, layer: id, value: "1" });
     }
@@ -891,19 +927,14 @@ function updateActiveFilterBar() {
   playbookMediaFilters.forEach((value) => {
     parts.push({ label: value, ...mediaFilterLabels[value], layer: "media", value });
   });
+  document.querySelectorAll("[data-pb-media-filter]").forEach((chip) => {
+    _setPbFilterChipState(chip, playbookMediaFilters.has(chip.dataset.pbMediaFilter));
+  });
   // Show/hide bulk add button based on whether any plays are filtered
   const bulkBtn = document.getElementById("pbBulkAddBtn");
   if (bulkBtn) bulkBtn.style.display = filteredPlays.length < plays.length ? "" : "none";
 
-  if (parts.length === 0) {
-    if (clearBtn) clearBtn.hidden = true;
-    pills.innerHTML = "";
-    const countBadge = document.getElementById("pbFilterCount");
-    if (countBadge) countBadge.hidden = true;
-    return;
-  }
-
-  if (clearBtn) clearBtn.hidden = false;
+  if (clearBtn) clearBtn.hidden = parts.length === 0;
   pills.innerHTML = parts
     .map(
       (part) =>
@@ -924,7 +955,7 @@ function updateActiveFilterBar() {
   const countBadge = document.getElementById("pbFilterCount");
   if (countBadge) {
     countBadge.textContent = parts.length;
-    countBadge.hidden = false;
+    countBadge.hidden = parts.length === 0;
   }
 
   // Update "More Filters" toggle badge to show count of hidden active filters
@@ -932,6 +963,7 @@ function updateActiveFilterBar() {
   const moreCount = moreFilterIds.filter((id) => document.getElementById(id)?.value).length;
   const moreToggle = document.getElementById("pbMoreToggle");
   if (moreToggle) {
+    moreToggle.setAttribute("aria-expanded", String(moreFiltersOpen));
     let moreBadge = moreToggle.querySelector(".pb-more-count");
     if (!moreBadge) {
       moreBadge = document.createElement("span");
@@ -940,6 +972,20 @@ function updateActiveFilterBar() {
     }
     moreBadge.textContent = moreCount;
     moreBadge.hidden = moreCount === 0;
+  }
+
+  if (focusedPill || (focused === clearBtn && clearBtn?.hidden)) {
+    const buttons = Array.from(pills.querySelectorAll('[data-action="removeFilter"]'));
+    const same = focusedPill && buttons.find((button) => button.dataset.layer === focusedPill.dataset.layer &&
+      button.dataset.filterValue === focusedPill.dataset.filterValue);
+    const target = same || buttons[Math.min(focusedIndex, buttons.length - 1)] ||
+      (focusedPill && document.getElementById(focusedPill.dataset.layer));
+    if (focusLayerElement(target)) {
+      scrollElementWithinPanel(target, { block: "nearest", behavior: "auto" });
+    } else {
+      const close = document.querySelector("#pbFilterDrawer .pb-filter-drawer-close");
+      if (!focusLayerElement(close)) focusLayerElement(document.getElementById("pbFilterToggleBtn"));
+    }
   }
 }
 
@@ -960,12 +1006,10 @@ function removeFilter(layer, value) {
     playerPlaybookStudyFilters.delete(value);
   } else if (layer === "media") {
     playbookMediaFilters.delete(value);
-    document.querySelectorAll("[data-pb-media-filter]").forEach((button) => {
-      button.classList.toggle("active", playbookMediaFilters.has(button.dataset.pbMediaFilter));
-    });
   } else {
     const el = document.getElementById(layer);
-    if (el) el.value = "";
+    if (el?.type === "checkbox") el.checked = false;
+    else if (el) el.value = "";
   }
   filterPlays();
 }

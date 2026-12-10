@@ -175,7 +175,7 @@ function renderPlaybook() {
     const activeTags = activeOpponent && typeof getGamePlanTags === "function"
       ? new Set((getGamePlanTags()[activeOpponent] || []))
       : null;
-    const jvFlagged = typeof _gpFlaggedSigs === "function" ? _gpFlaggedSigs("jv") : new Set();
+    const matchesJv = _getPlaybookJvMatcher();
     const wbFlagged = typeof _gpFlaggedSigs === "function" ? _gpFlaggedSigs("wb") : new Set();
     const _relationSummaries = typeof buildPlayRelationSummaries === "function"
       ? buildPlayRelationSummaries(plays)
@@ -331,7 +331,7 @@ function renderPlaybook() {
         const wbClass = onWristband ? " on-wristband" : "";
         const gpClass = gpActive ? " in-gameplan" : "";
         const hiddenClass = item.playerHidden ? " is-hidden-from-players" : "";
-        const isJvFlagged = jvFlagged.has(gpSig);
+        const isJvFlagged = matchesJv(play, gpSig);
         const isWbFlagged = wbFlagged.has(gpSig);
         const jvBadge = isJvFlagged
           ? '<span class="pb-jv-badge" title="Marked JV in Game Plan">JV</span>'
@@ -421,7 +421,7 @@ function renderPlaybook() {
         const gpCardActive = item.gpActive;
         const gpClass = gpCardActive ? " in-gameplan" : "";
         const hiddenClass = item.playerHidden ? " is-hidden-from-players" : "";
-        const cardJv = jvFlagged.has(gpSig)
+        const cardJv = matchesJv(play, gpSig)
           ? '<span class="pb-jv-badge" title="Marked JV in Game Plan">JV</span>'
           : "";
         const cardWbFlag = wbFlagged.has(gpSig)

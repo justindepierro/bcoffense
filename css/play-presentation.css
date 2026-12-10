@@ -661,6 +661,11 @@ body.play-presentation-mobile.is-portrait-screen .pp-body > .pp-readiness-score-
   white-space: nowrap;
 }
 
+.pp-script-wording-call {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .pp-player-overview {
   display: flex;
   align-items: center;

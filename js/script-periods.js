@@ -273,7 +273,7 @@ function updatePeriodNotes(index, notes, live = false) {
   if (typeof refreshScriptTimeline === "function") refreshScriptTimeline();
 }
 
-function togglePeriodProtection(idx) {
+function togglePeriodProtection(idx, trigger) {
   const separatorIndex = parseInt(idx, 10);
   const separator = script[separatorIndex];
   if (!separator || !separator.isSeparator) return;
@@ -282,6 +282,14 @@ function togglePeriodProtection(idx) {
   separator.hideProtection = !separator.hideProtection;
   markScriptDirty();
   requestRenderScript();
+  if (trigger) {
+    requestAnimationFrame(() => {
+      if (trigger.isConnected || document.activeElement !== document.body) return;
+      const periodId = CSS.escape(String(separator.id));
+      const periodMenu = document.querySelector(`#scriptPlays [data-period-id="${periodId}"] .period-header-more > summary`);
+      focusLayerElement(periodMenu);
+    });
+  }
 
   const label = separator.label || "Period";
   const stateLabel = separator.hideProtection ? "hidden" : "shown";

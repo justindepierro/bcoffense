@@ -902,7 +902,7 @@ function getScriptFullCall(play, options = {}) {
   // Keep the source formatter from inserting its own emoji before the
   // script-only prefix. The Script owns that order: personnel marker, prefix,
   // source/custom call, then suffix.
-  const sourceCallOptions = { ...options, showEmoji: false, underEmoji: false };
+  const sourceCallOptions = { ...options, includeLeadMarkers: false };
   const oneWordCall = String(displayPlay.oneWord || "").trim();
   if (callOverrides.call) {
     const customCall = `<span class="script-custom-call-text">${escapeHtml(formatPlayCallText(callOverrides.call, sourceCallOptions))}</span>`;

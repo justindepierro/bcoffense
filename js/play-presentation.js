@@ -8,6 +8,12 @@ const PLAY_PRESENTATION_SWIPE_MIN_DISTANCE = 44;
 const PLAY_PRESENTATION_SWIPE_MAX_MS = 900;
 const PLAY_PRESENTATION_ROTATE_OVERFLOW = 24;
 const PLAY_PRESENTATION_RESUME_KEY = "bc.play-presentation-resume/v1";
+const PLAY_PRESENTATION_CALL_OPTIONS = Object.freeze({
+  showEmoji: true,
+  showLineCall: true,
+  boldShifts: true,
+  italicMotions: true,
+});
 
 let playPresentationState = {
   source: "playbook",
@@ -417,7 +423,7 @@ function getPlayPresentationDetailPanelMarkup(item) {
       })
       : "";
   const { callRows, situationRows, defenseRows, coachingRows } =
-    getPlayPresentationDetailRowGroups(play);
+    getPlayPresentationDetailRowGroups(item);
   const assignmentMarkup = getPlayPresentationPositions()
     .filter((position) => String(play[position.key] || "").trim())
     .map(
@@ -606,7 +612,7 @@ function updatePlayPresentationClipsButton() {
 function openPlayPresentationClips(trigger) {
   const item = playPresentationState.items[playPresentationState.index];
   if (!item || typeof window.openPlayClipViewer !== "function") return;
-  window.openPlayClipViewer(item.play, getPlayPresentationPlayLabel(item.play), trigger);
+  window.openPlayClipViewer(item.play, getPlayPresentationSlideLabel(item), trigger);
 }
 
 // Show the 🎥 header button only when the current play has a ready tutorial.
@@ -634,7 +640,7 @@ function openPlayPresentationTutorials(uidOrTrigger, trigger) {
   const uid = typeof uidOrTrigger === "string" ? uidOrTrigger : "";
   window.openPlayTutorialViewer(
     item.play,
-    getPlayPresentationPlayLabel(item.play),
+    getPlayPresentationSlideLabel(item),
     { uid, returnFocus: uid ? trigger : uidOrTrigger },
   );
 }
@@ -1296,8 +1302,8 @@ function clearPlayPresentationTele() {
 }
 
 function getPlayPresentationTeleExportFilename() {
-  const play = playPresentationState.items[playPresentationState.index]?.play;
-  const label = getPlayPresentationPlayLabel(play || {});
+  const item = playPresentationState.items[playPresentationState.index];
+  const label = getPlayPresentationSlideLabel(item);
   const safeLabel = String(label || "play")
     .replace(/[^a-z0-9]+/gi, "-")
     .replace(/^-+|-+$/g, "")
@@ -1496,18 +1502,30 @@ function getPlayPresentationPlayLabel(play) {
 // It stays pinned above the portrait scroll surface, so a player can always
 // identify the play without returning to the body content.
 function getPlayPresentationHeaderTitle(item) {
-  const displayPlay = getPlayPresentationDisplayPlay(item?.play);
   // Script rows can add formation tags, shift/motion, custom call text, and
   // other per-practice overrides. Reuse that same text contract in the pinned
   // player header instead of reducing the call to formation/protection/play.
-  if (
-    playPresentationState.source === "script" &&
-    typeof getScriptPlaySummaryText === "function"
-  ) {
+  if (playPresentationState.source === "script") {
+    if (item?.callOptions?.hideProtection) {
+      return getScriptFullCallText(item.play, item.callOptions).trim() || "Untitled Play";
+    }
     const scriptTitle = String(getScriptPlaySummaryText(item?.play) || "").trim();
     if (scriptTitle) return scriptTitle;
   }
-  return getPlayPresentationPlayLabel(displayPlay);
+  return getPlayPresentationPlayLabel(getPlayPresentationDisplayPlay(item?.play));
+}
+
+function getPlayPresentationSlideLabel(item) {
+  return playPresentationState.source === "script"
+    ? getPlayPresentationHeaderTitle(item)
+    : getPlayPresentationPlayLabel(item?.play);
+}
+
+function getPlayPresentationCallMarkup(item) {
+  if (playPresentationState.source === "script") {
+    return getScriptFullCall(item.play, { ...PLAY_PRESENTATION_CALL_OPTIONS, ...item.callOptions });
+  }
+  return getFullCall(getPlayPresentationDisplayPlay(item.play), PLAY_PRESENTATION_CALL_OPTIONS);
 }
 
 // The pinned Swipe header needs to answer both questions a player has while
@@ -1552,12 +1570,14 @@ function getPlayPresentationItemsFromPlaybook() {
 function getPlayPresentationItemsFromScript() {
   const items = [];
   let periodLabel = "Practice Script";
+  let callOptions = {};
   let playNumber = 0;
 
   (Array.isArray(script) ? script : []).forEach((entry, scriptIndex) => {
     if (!entry) return;
     if (entry.isSeparator) {
       periodLabel = entry.label || "Period";
+      callOptions = getPeriodCallDisplayOptions(entry);
       return;
     }
     playNumber += 1;
@@ -1566,6 +1586,7 @@ function getPlayPresentationItemsFromScript() {
       sourceIndex: scriptIndex,
       context: periodLabel,
       number: playNumber,
+      callOptions,
     });
   });
   return items;
@@ -2257,10 +2278,10 @@ function cleanupPlayPresentationDiagramRenderer() {
   playPresentationDiagramSizeKey = "";
 }
 
-function loadPlayPresentationImage(imageUrl, play) {
+function loadPlayPresentationImage(imageUrl, label) {
   return new Promise((resolve, reject) => {
     const image = new Image();
-    image.alt = `${getPlayPresentationPlayLabel(play)} diagram`;
+    image.alt = label;
     image.decoding = "async";
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error("Play diagram could not be decoded"));
@@ -2515,15 +2536,12 @@ function isCurrentPlayPresentationDiagram(play) {
   return Boolean(currentItem?.play && currentItem.play === play);
 }
 
-function installPlayPresentationDiagramRenderer(frame, image, play, token) {
+function installPlayPresentationDiagramRenderer(frame, image, token) {
   cleanupPlayPresentationDiagramRenderer();
   const canvas = document.createElement("canvas");
   canvas.className = "pp-diagram-image pp-diagram-canvas";
   canvas.setAttribute("role", "img");
-  canvas.setAttribute(
-    "aria-label",
-    `${getPlayPresentationPlayLabel(play)} diagram`,
-  );
+  canvas.setAttribute("aria-label", image.alt);
   const contentBounds = getPlayPresentationContentBounds(image);
   frame.replaceChildren(canvas);
   updatePlayPresentationDiagramStatus("ready", "Diagram ready");
@@ -2566,14 +2584,16 @@ function installPlayPresentationDiagramRenderer(frame, image, play, token) {
   }
 }
 
-async function loadPlayPresentationDiagram(play, token, options = {}) {
+async function loadPlayPresentationDiagram(item, token, options = {}) {
   const frame = document.getElementById("playPresentationDiagram");
   if (!frame) return;
+  const { play } = item;
+  const label = `${getPlayPresentationSlideLabel(item)} diagram`;
   cleanupPlayPresentationDiagramRenderer();
   updatePlayPresentationDiagramStatus("checking", "Diagram checking");
   const retry = () => {
     if (isCurrentPlayPresentationDiagram(play)) {
-      loadPlayPresentationDiagram(play, playPresentationState.imageToken, { fresh: true });
+      loadPlayPresentationDiagram(item, playPresentationState.imageToken, { fresh: true });
     }
   };
   if (!window.playImages) {
@@ -2611,15 +2631,10 @@ async function loadPlayPresentationDiagram(play, token, options = {}) {
       updatePlayPresentationDiagramStatus(copy.pill, copy.label);
       return;
     }
-    const image = await loadPlayPresentationImage(readiness.url, play);
+    const image = await loadPlayPresentationImage(readiness.url, label);
     if (!isCurrentPlayPresentationDiagram(play)) return;
     try {
-      installPlayPresentationDiagramRenderer(
-        currentFrame,
-        image,
-        play,
-        playPresentationState.imageToken,
-      );
+      installPlayPresentationDiagramRenderer(currentFrame, image, playPresentationState.imageToken);
     } catch (renderError) {
       console.warn("smart diagram rendering failed:", renderError);
       image.className = "pp-diagram-image";
@@ -2659,17 +2674,11 @@ function getPlayPresentationPlayerStatusMarkup({ assignment, selected, responsib
 
 function getPlayPresentationMinimumMarkup(item) {
   const play = item.play;
-  const displayPlay = getPlayPresentationDisplayPlay(play);
   return `
     <div class="pp-layout pp-layout-minimum">
       <section class="pp-minimum-top">
         <div class="pp-eyebrow">${escapeHtml(item.context || "")}</div>
-        <div class="pp-call pp-minimum-call">${getFullCall(displayPlay, {
-    showEmoji: true,
-    showLineCall: true,
-    boldShifts: true,
-    italicMotions: true,
-  })}</div>
+        <div class="pp-call pp-minimum-call">${getPlayPresentationCallMarkup(item)}</div>
         ${play.oneWord
       ? `<div class="pp-minimum-one-word"><span>One Word</span>${escapeHtml(play.oneWord)}</div>`
       : '<div class="pp-minimum-one-word is-empty" aria-hidden="true"></div>'
@@ -2813,12 +2822,7 @@ function getPlayPresentationPlayerMarkup(item) {
       responsibilityNotes,
       playerNotes,
     })}
-        <div class="pp-player-call">${getFullCall(displayPlay, {
-    showEmoji: true,
-    showLineCall: true,
-    boldShifts: true,
-    italicMotions: true,
-  })}</div>
+        <div class="pp-player-call">${getPlayPresentationCallMarkup(item)}</div>
         <section class="pp-player-navigation" aria-label="Practice navigation">
           <div class="pp-player-progress-copy">
             <span>Practice progress</span>
@@ -2955,8 +2959,12 @@ function getPlayPresentationCoachNotesMarkup(play) {
   `;
 }
 
-function getPlayPresentationDetailRowGroups(play) {
+function getPlayPresentationDetailRowGroups(item) {
+  const { play, callOptions } = item;
   const displayPlay = getPlayPresentationDisplayPlay(play);
+  const playCall = playPresentationState.source === "script" && hasScriptCallTextOverrides(play)
+    ? [getScriptFullCallText(play, callOptions)]
+    : [displayPlay.play, [displayPlay.playTag1, displayPlay.playTag2].filter(Boolean).join(", "), displayPlay.basePlay];
   return {
     callRows: [
       {
@@ -2976,15 +2984,11 @@ function getPlayPresentationDetailRowGroups(play) {
       },
       {
         label: "Protection",
-        values: [displayPlay.protection, displayPlay.lineCall],
+        values: [callOptions?.hideProtection ? "" : displayPlay.protection, displayPlay.lineCall],
       },
       {
         label: "Play Call",
-        values: [
-          displayPlay.play,
-          [displayPlay.playTag1, displayPlay.playTag2].filter(Boolean).join(", "),
-          displayPlay.basePlay,
-        ],
+        values: playCall,
       },
     ],
     situationRows: [
@@ -3049,7 +3053,6 @@ function getPlayPresentationDetailRowGroups(play) {
 
 function getPlayPresentationCoachMarkup(item) {
   const play = item.play;
-  const displayPlay = getPlayPresentationDisplayPlay(play);
   const responsibilityMarkup = getPlayPresentationPositions()
     .filter((position) => String(play[position.key] || "").trim())
     .map(
@@ -3062,7 +3065,7 @@ function getPlayPresentationCoachMarkup(item) {
     )
     .join("");
   const { callRows, situationRows, defenseRows, coachingRows } =
-    getPlayPresentationDetailRowGroups(play);
+    getPlayPresentationDetailRowGroups(item);
   const coachSections = [
     playPresentationOptions.showPersonnel
       ? getPlayPresentationCoachSection(
@@ -3117,12 +3120,7 @@ function getPlayPresentationCoachMarkup(item) {
   return `
     <div class="pp-layout pp-layout-coaches">
       <section class="pp-coach-visual">
-        <div class="pp-coach-call">${getFullCall(displayPlay, {
-    showEmoji: true,
-    showLineCall: true,
-    boldShifts: true,
-    italicMotions: true,
-  })}</div>
+        <div class="pp-coach-call">${getPlayPresentationCallMarkup(item)}</div>
         ${getPlayPresentationDiagramMarkup(play)}
       </section>
       <section class="pp-coach-info">
@@ -3207,6 +3205,17 @@ function renderPlayPresentation() {
   markup += getPlayPresentationScoreRailMarkup(item.play);
 
   setInnerHTML(body, markup);
+  if (playPresentationState.source === "script") {
+    const headline = body.querySelector(".pp-minimum-call, .pp-player-call, .pp-coach-call");
+    const { prefix, call, suffix, prefixColor, suffixColor } = getScriptCallTextOverrides(item.play);
+    if (headline && !isPlayerPresentationRole() && (prefix || call || suffix)) {
+      headline.classList.add("pp-script-wording-call");
+    }
+    // The shared sanitizer removes inline styles. Reapply only the colors
+    // validated by the Script wording palette.
+    headline?.querySelector(".script-call-prefix")?.style.setProperty("color", prefixColor);
+    headline?.querySelector(".script-call-suffix")?.style.setProperty("color", suffixColor);
+  }
   if (playPresentationState.mode === "player") {
     hydratePlayPresentationPlayerControls();
     if (focusedPosition) {
@@ -3216,7 +3225,7 @@ function renderPlayPresentation() {
     }
   }
   const token = ++playPresentationState.imageToken;
-  loadPlayPresentationDiagram(item.play, token);
+  loadPlayPresentationDiagram(item, token);
 
   updatePlayPresentationClipsButton();
   updatePlayPresentationTutorialsButton();
@@ -3224,7 +3233,7 @@ function renderPlayPresentation() {
 
   const announcer = document.getElementById("liveAnnouncer");
   if (announcer) {
-    announcer.textContent = `Showing ${getPlayPresentationPlayLabel(item.play)}, slide ${playPresentationState.index + 1} of ${playPresentationState.items.length}`;
+    announcer.textContent = `Showing ${getPlayPresentationSlideLabel(item)}, slide ${playPresentationState.index + 1} of ${playPresentationState.items.length}`;
   }
   requestAnimationFrame(updatePlayPresentationRotateHint);
   requestAnimationFrame(syncPlayPresentationHeaderOffset);
@@ -3600,8 +3609,7 @@ function closePlayPresentationSetupOverlay() {
 
 function getPlayPresentationItemLabel(item, index) {
   const number = item?.number ? `${item.number}. ` : `${index + 1}. `;
-  const label = getPlayPresentationPlayLabel(item?.play);
-  return `${number}${label}`;
+  return `${number}${getPlayPresentationSlideLabel(item)}`;
 }
 
 function renderPlayPresentationSetup() {

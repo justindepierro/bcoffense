@@ -34,7 +34,7 @@ const PAGE_ACTIONS_CONFIG = {
     verbs: [
       { icon: "folder-open", label: "Load", keepOpen: true, run: openScriptLoadView },
       { icon: "hash", label: "Wristband Numbers", sublabel: "Show numbers on this script", run: () => _paCall("openScriptWristbandNumbersModal") },
-      { icon: "printer", label: "Print", run: () => _paCall("generatePDF") },
+      { icon: "printer", label: "Print", handoffFocus: true, run: (options) => _paCall("generatePDF", options) },
       { icon: "settings", label: "Display", sublabel: _paScriptDisplayStatus, run: () => _paCall("toggleScriptDisplayPanel") },
     ],
     extras: [

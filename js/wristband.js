@@ -1640,7 +1640,6 @@ function buildWristbandCellCustomization(custom = {}) {
 
 function normalizeWristbandCellCustomizations(source, cards = wristbandCards) {
   if (!source || typeof source !== "object" || Array.isArray(source)) return {};
-  const cellCount = getActiveWristbandCellCount();
   const normalized = {};
   Object.entries(source).forEach(([key, custom]) => {
     const match = /^(\d+)-(\d+)$/.exec(String(key));
@@ -1648,7 +1647,10 @@ function normalizeWristbandCellCustomizations(source, cards = wristbandCards) {
     const cardIdx = Number(match[1]);
     const cellIdx = Number(match[2]);
     if (!Number.isInteger(cardIdx) || !Number.isInteger(cellIdx)) return;
-    if (!Array.isArray(cards?.[cardIdx]?.data) || cellIdx < 0 || cellIdx >= cellCount) return;
+    // Player and two-column views can hide retained Classic slots. Keep a
+    // style as long as its stored cell still exists on the card.
+    const data = cards?.[cardIdx]?.data;
+    if (!Array.isArray(data) || cellIdx >= data.length) return;
     const next = buildWristbandCellCustomization(custom);
     if (next) normalized[getWristbandCellCustomizationKey(cardIdx, cellIdx)] = next;
   });

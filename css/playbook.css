@@ -880,6 +880,10 @@ body.is-mobile-screen .pb-signal-badge {
   height: 0;
   pointer-events: none;
 }
+.pb-gp-toggle-chip:has(input:focus-visible) {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
 .pb-gp-toggle-chip:has(input:checked) {
   background: var(--color-primary);
   border-color: var(--color-primary);

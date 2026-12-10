@@ -60,7 +60,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 ## 25–34 · Playbook
 
 - [x] **25. Search.** Verify play name, field and tag queries, shortcut focus, clear, highlights, pagination, and recovery from no results.
-- [ ] **26. Filters.** Combine formation, base play, personnel, motion, protection, tempo, media, Game Plan, JV, Scout, and week filters. Verify rows and active indicators.
+- [x] **26. Filters.** Combine formation, base play, personnel, motion, protection, tempo, media, Game Plan, JV, Scout, and week filters. Verify rows and active indicators.
 - [x] **27. Columns and sorting.** Toggle columns, sort from headers, apply two-key sorts, and verify saved options and horizontal alignment.
 - [ ] **28. Selection and row actions.** Exercise row menus, visible-row selection, and bulk actions. Verify the target of open, edit, duplicate, delete, copy, and send.
 - [ ] **29. Play editor.** Create and edit, use Save and Add Another and Previous/Next, then close with dirty values. Verify the intended play after reload.
@@ -77,7 +77,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [ ] **37. Periods.** Create, rename, duplicate, reorder, jump to, and delete periods. Insert a template and verify rows and settings move with the period.
 - [ ] **38. Rep editing.** Edit calls, defense, assignments, notes, and readiness where offered. Verify the intended row through navigation, filters, and reload.
 - [ ] **39. Row and bulk operations.** Exercise selection, drag, sort, duplicate, move, delete, Undo, and Redo. Verify period boundaries and row order.
-- [ ] **40. Formatting.** Check fields, density, shift and motion styles, wristband numbers, and per-period protection. Compare rows, presentation, and print.
+- [x] **40. Formatting.** Check fields, density, shift and motion styles, wristband numbers, and per-period protection. Compare rows, presentation, and print.
 - [ ] **41. Saves and templates.** Save current, duplicate, load, rename, archive, restore, and manage templates. Verify artifact identity and retry after failure.
 - [ ] **42. Media and practice delivery.** Open diagrams, clips, and discussion. Enter and exit presentation. Verify player publishing and homework entry points.
 - [ ] **43. Handoffs.** Send a script or selected period to Game Plan, Call Sheet, Wristband, and Bulletin Board where offered. Verify membership, order, identity, and formatting.
@@ -85,7 +85,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 ## 44–51 · Wristband
 
 - [ ] **44. Format and card navigation.** Start Classic and Player formats, switch between them, change columns or zoom where offered, and verify active card and preview.
-- [ ] **45. Card management.** Add, rename, duplicate, reorder, and remove cards. Verify numbering and cell contents after save and reload.
+- [x] **45. Card management.** Add, rename, duplicate, reorder, and remove cards. Verify numbering and cell contents after save and reload.
 - [ ] **46. Library and fill.** Test search, filters, favorites, recent plays, Auto-Fill, Smart Fill, and duplicate prevention with empty, partial, and full cards.
 - [ ] **47. Cell editor.** Open by mouse, keyboard, and context menu. Add, replace, clear, and select related plays or variants. Verify exact cell and cancel behavior.
 - [ ] **48. Cell and bulk operations.** Check selection, copy/paste, swap, merge, move, find/replace, Undo, and Redo. Confirm ordering and which settings follow cells.
@@ -263,6 +263,10 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2142` | 06, 100 · Twentieth fix batch retest | Quick smoke, globals, and contracts passed. Chromium and desktop WebKit covered the full coaching workflow, numbered handoffs, and desktop print checks. The existing Game Plan print layer also passed on simulated iPad landscape. |
 | `v2143` | 14 · Help and shared panels sign-off | Desktop Chromium and WebKit verified context Help, physical question-mark shortcuts, signed-out and compact signed-in About and Terms, Quick Tools, Script Display, and Script and Game Plan Page Actions. A short desktop kept Help keyboard-scrollable and Page Actions usable. A wheel-driven Playbook test verified Back to Top scrolls the workbench. Related Print Studio focus and nine iPad header and workspace checks passed. See the [Help and shared panels spec](tests/specs/97-desktop-help-panels.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-one-help-panels/`. |
 | `v2143` | 67 · Game Week archive sign-off | Chromium and desktop WebKit at 1440×900 verified Start, Resume, Duplicate, Archive, Restore, and Cancel. After a same-opponent rematch and reload, the four archived artifact links opened the original calls, period and category labels, Wristband numbers, and notes. The archived week kept its original schedule date after an edit. Scouting resolved the original opponent after reordering. Show current work returned to the live rematch. Legacy archives display missing-copy guidance. Private copies stayed out of portable backups and team publishing. See the [Game Week tasks spec](tests/specs/63-desktop-gameweek-tasks.spec.js), [archive spec](tests/specs/96-desktop-archived-week.spec.js), and `.gate-artifacts/desktop-audit/batch-twenty-one-archived-week/`. |
+| `v2144` | 26 · Playbook filters sign-off | Chromium and desktop WebKit combined formation, base play, personnel, motion, protection, tempo, media, and workflow filters and verified row membership. Filters requiring multiple call fields matched a single approved variant. JV followed the stable play ID and reflected an edit made in Game Plan on return. Media chip state, removable indicators, short-desktop scroll and keyboard focus, and the saved Game Plan/JV settings passed, alongside Player Playbook and Scout handoff checks. See the [Playbook filters spec](tests/specs/101-desktop-playbook-filters.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-two-playbook-filters/`. |
+| `v2144` | 40 · Script formatting sign-off | Chromium and desktop WebKit verified Coach, Compact and Print Match, density changes, personnel markers, shift and motion styles, abbreviations, lineup visibility, period colors, linked Wristband numbers, and per-period protection. Saved rows, ordinary print preview, and the isolated print document retained the chosen call formatting after reload. Script Presentation kept protection scoped to its period and retained saved wording in Minimum, Player and Coaches presentation modes. See the [formatting spec](tests/specs/100-desktop-script-formatting.spec.js), [presentation spec](tests/specs/99-desktop-script-presentation-format.spec.js), and `.gate-artifacts/desktop-audit/batch-twenty-two-script-formatting/` and `batch-twenty-two-script-presentation-format/`. |
+| `v2144` | 45 · Wristband card management sign-off | Chromium and desktop WebKit verified Add, rename, description, duplicate, reorder, remove, and Cancel through the card controls. The same logical card stayed selected when moved. Merges, colors, cell edits, and the expected numbers survived history and a saved-library reload. Switching to a Player layout and back retained hidden Classic slots and formatting. The separate cross-card cell drop still moved just its call. See the [Wristband card spec](tests/specs/98-desktop-wristband-cards.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-two-wristband-cards/`. |
+| `v2144` | 06, 100 · Twenty-second fix batch retest | Focused desktop runs covered staff and player presentation, Script Packet, Playbook filters and Scout routing, and Wristband remapping. The five Chromium coaching workflow regressions also passed across Script, Wristband, Game Plan, Call Sheet, and player release. See `.gate-artifacts/desktop-audit/batch-twenty-two-cross-workbench/`. |
 
 ### First fix batch
 
@@ -450,6 +454,14 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | --- | --- |
 | 14 | Quick Tools sends keyboard focus into the tray and brings it back when the tool closes. Back to Top follows the active workbench scroll. Help topics scroll by keyboard, the question-mark shortcut opens the active workbench’s reference, and Page Actions Back returns to the original action. About and Terms restore focus after closing or switching dialogs. |
 | 67 | Dashboard reviews read-only Script, Wristband, Game Plan, and Call Sheet copies from the selected week. Copies stay in the browser where they were created. The active assignment and newer drafts remain in place. |
+
+### Twenty-second fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 26 | Personnel includes approved variants. Media chips and workflow switches expose their active state, pill removal clears the linked switch, and More Filters counts update when the last filter clears. JV follows the play through approved variants and refreshes after edits in Game Plan. |
+| 40 | The peach marker replaces Under in the displayed call. Period protection and saved Script-only wording stay consistent in Script Presentation. The main Script stays visible behind one print preview. Escape, Cancel, and the isolated print return restore focus to the launch control. |
+| 45 | Card Actions exposes rename, description, and whole-card reorder. Duplication keeps card layout and cell formatting. Deleting or reordering a card keeps retained cell edits attached to their original calls. |
 
 ### Open desktop findings
 

@@ -311,7 +311,7 @@ async function pbDeleteSortPreset() {
  */
 function buildFilterChips() {
   _buildChipGroup("pbChipsType", "type", activeTypeChips);
-  _buildChipGroup("pbChipsPersonnel", "personnel", activePersonnelChips);
+  _buildChipGroup("pbChipsPersonnel", "personnel", activePersonnelChips, plays.flatMap(getPlayFilterVariants));
   _buildPictureChips();
 }
 
@@ -336,22 +336,22 @@ function _buildPictureChips() {
   row.hidden = false;
   container.innerHTML = Object.keys(labels)
     .map((key) => {
-      const active = activePictureChips.has(key) ? " active" : "";
-      return `<button class="pb-chip${active}" data-value="${escapeHtml(key)}">${escapeHtml(labels[key])}</button>`;
+      const active = activePictureChips.has(key);
+      return `<button type="button" class="pb-chip${active ? " active" : ""}" aria-pressed="${active}" data-value="${escapeHtml(key)}">${escapeHtml(labels[key])}</button>`;
     })
     .join("");
 }
 
-function _buildChipGroup(containerId, field, activeSet) {
+function _buildChipGroup(containerId, field, activeSet, sourcePlays = plays) {
   const container = document.getElementById(containerId);
   if (!container) return;
-  const values = [...new Set(plays.map((play) => play[field]))]
+  const values = [...new Set(sourcePlays.map((play) => play[field]))]
     .filter(Boolean)
     .sort();
   container.innerHTML = values
     .map((value) => {
-      const active = activeSet.has(value) ? " active" : "";
-      return `<button class="pb-chip${active}" data-value="${escapeHtml(value)}">${escapeHtml(value)}</button>`;
+      const active = activeSet.has(value);
+      return `<button type="button" class="pb-chip${active ? " active" : ""}" aria-pressed="${active}" data-value="${escapeHtml(value)}">${escapeHtml(value)}</button>`;
     })
     .join("");
 }
@@ -370,13 +370,10 @@ function _onChipClick(e) {
   else if (group.id === "pbChipsPersonnel") set = activePersonnelChips;
   else if (group.id === "pbChipsPicture") set = activePictureChips;
   else return;
-  if (set.has(value)) {
-    set.delete(value);
-    chip.classList.remove("active");
-  } else {
-    set.add(value);
-    chip.classList.add("active");
-  }
+  const active = !set.has(value);
+  if (active) set.add(value);
+  else set.delete(value);
+  _setPbFilterChipState(chip, active);
   filterPlays();
 }
 
@@ -397,6 +394,7 @@ function toggleMoreFilters() {
   const arrow = document.getElementById("pbMoreArrow");
   if (panel) panel.classList.toggle("open", moreFiltersOpen);
   if (arrow) arrow.classList.toggle("open", moreFiltersOpen);
+  document.getElementById("pbMoreToggle")?.setAttribute("aria-expanded", String(moreFiltersOpen));
 }
 
 // ── Populate Filters ──

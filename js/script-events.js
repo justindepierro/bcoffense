@@ -133,7 +133,7 @@ function initScriptEvents() {
           savePeriodAsTemplate(idx);
           break;
         case "togglePeriodProtection":
-          togglePeriodProtection(idx);
+          togglePeriodProtection(idx, el);
           break;
         case "showPeriodPersonnel":
           setPeriodPersonnelVisibility(idx, true);

@@ -1728,7 +1728,8 @@ body.app-ready:not(.is-mobile-screen)
   color: var(--color-text-secondary);
   font-weight: normal;
 }
-.card-tab.active .card-count {
+.card-tab.active .card-count,
+.card-tab.active .card-tab-desc {
   color: var(--color-white-alpha-80);
 }
 .add-card-btn {

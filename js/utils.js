@@ -134,14 +134,15 @@ function showUndoToast(message, undoCallback, duration) {
  * @param {HTMLElement} contentEl - The content to preview
  * @param {Function} onPrint - Called when user clicks Print
  * @param {Function} [onCancel] - Called when user cancels (close/escape/backdrop)
+ * @param {Object} [options] - Dialog label and element to refocus on close
  */
-function showPrintPreview(contentEl, onPrint, onCancel) {
-  document.querySelectorAll(".print-preview-overlay").forEach((existingOverlay) => {
-    existingOverlay.remove();
-  });
-
+function showPrintPreview(contentEl, onPrint, onCancel, options = {}) {
   const overlay = document.createElement("div");
+  overlay.id = "scriptPrintPreviewOverlay";
   overlay.className = "print-preview-overlay";
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-label", options.name || "Practice Script Print Preview");
   overlay.innerHTML =
     '<div class="print-preview-frame">' +
     '<div class="print-preview-toolbar">' +
@@ -152,10 +153,9 @@ function showPrintPreview(contentEl, onPrint, onCancel) {
     "</div>" +
     '<div class="print-preview-content"><div id="ppContent"></div></div>' +
     "</div>";
-  document.body.appendChild(overlay);
-
   const previewClone = contentEl.cloneNode(true);
   if (previewClone.id) previewClone.removeAttribute("id");
+  previewClone.classList.remove("hidden");
   previewClone.querySelectorAll("[id]").forEach((element) => {
     element.removeAttribute("id");
   });
@@ -164,21 +164,32 @@ function showPrintPreview(contentEl, onPrint, onCancel) {
     overlay.querySelector(".print-preview-content")?.classList.add("print-preview-content--packet");
   }
 
-  document.getElementById("ppContent").appendChild(previewClone);
-  const cancel = () => {
+  overlay.querySelector("#ppContent").appendChild(previewClone);
+  const close = () => {
+    closeLayer(overlay);
     overlay.remove();
-    if (onCancel) onCancel();
   };
-  document.getElementById("ppPrintBtn").addEventListener("click", () => {
-    overlay.remove();
+  const cancel = () => {
+    close();
+    onCancel?.();
+  };
+  const printButton = overlay.querySelector("#ppPrintBtn");
+  printButton.addEventListener("click", () => {
+    close();
     onPrint();
   });
-  document.getElementById("ppCancelBtn").addEventListener("click", cancel);
+  overlay.querySelector("#ppCancelBtn").addEventListener("click", cancel);
   overlay.addEventListener("click", (e) => {
     if (e.target === overlay) cancel();
   });
-  overlay.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") cancel();
+  document.querySelector("#scriptPrintPreviewOverlay #ppCancelBtn")?.click();
+  document.body.appendChild(overlay);
+  openLayer(overlay, {
+    exclusive: false,
+    initialFocus: printButton,
+    scrollElement: overlay.querySelector(".print-preview-content"),
+    returnFocus: options.returnFocus,
+    onEscape: cancel,
   });
 }
 
@@ -1536,6 +1547,7 @@ function getFullCall(play, options = {}) {
     showEmoji = false,
     useSquares = false,
     underEmoji = false,
+    includeLeadMarkers = true,
     boldShifts = false,
     redShifts = false,
     italicMotions = false,
@@ -1610,10 +1622,10 @@ function getFullCall(play, options = {}) {
 
   // Add emoji prefix
   let prefix = "";
-  if (showEmoji && play.personnel) {
+  if (includeLeadMarkers && showEmoji && play.personnel) {
     prefix += `${getPersonnelEmoji(play.personnel, useSquares)} `;
   }
-  if (underEmoji && hasUnder) {
+  if (includeLeadMarkers && underEmoji && hasUnder) {
     prefix += "🍑 ";
   }
 

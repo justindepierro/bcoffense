@@ -135,6 +135,8 @@ const _ELEMENT_FNS = new Set([
   "continueToModule",
   "resumeCurrentWeek",
   "showGameWeekArchive",
+  "generatePDF",
+  "printPeriod",
   "openTendenciesPlayMenu",
   "openSignalComponent",
   "moveInstallItemUp",

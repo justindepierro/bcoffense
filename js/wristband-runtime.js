@@ -1,23 +1,47 @@
-function _showWbActionContextMenu(e, menuItems) {
+function showWristbandCardActions(event, index, opener) {
+  const card = wristbandCards[index];
+  if (!card) return;
   const menu = document.createElement("div");
   menu.className = "cs-context-menu";
+  menu.setAttribute("role", "group");
+  menu.setAttribute("aria-label", "Wristband card actions");
+  const items = [
+    { icon: "pencil", label: "Rename Card", action: (cardIndex) => renameCard(cardIndex) },
+    { icon: "file-pencil", label: "Edit Description", action: (cardIndex) => editCardDescription(cardIndex) },
+    { icon: "arrows-sort", label: "Reorder Cards", disabled: wristbandCards.length < 2,
+      action: () => reorderWristbandCards(opener, card) },
+  ];
 
-  menuItems.forEach((item) => {
+  items.forEach((item) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = item.danger
-      ? "cs-ctx-item cs-ctx-clear"
-      : "cs-ctx-item";
-    button.textContent = item.label;
+    button.className = "cs-ctx-item";
+    button.innerHTML = `${communicationIcon(item.icon)} <span>${escapeHtml(item.label)}</span>`;
     button.disabled = Boolean(item.disabled);
-    button.addEventListener("click", async () => {
+    button.addEventListener("click", () => {
       menu.remove();
-      await item.action();
+      restoreWristbandCardActionFocus(opener, card);
+      const cardIndex = wristbandCards.indexOf(card);
+      if (cardIndex >= 0) item.action(cardIndex);
     });
     menu.appendChild(button);
   });
 
-  showContextMenu(e, menu);
+  showContextMenu(event, menu, ".cs-context-menu", {
+    initialFocus: "button",
+    onEscape: () => restoreWristbandCardActionFocus(opener, card),
+  });
+}
+
+function openWristbandCardActions() {
+  const opener = document.getElementById("wbCardActions");
+  if (!opener) return;
+  const bounds = opener.getBoundingClientRect();
+  showWristbandCardActions({
+    clientX: bounds.left,
+    clientY: bounds.bottom,
+    preventDefault() {},
+  }, currentCardIndex, opener);
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -131,15 +155,7 @@ document.addEventListener("DOMContentLoaded", () => {
     cardTabsEl.addEventListener("contextmenu", (e) => {
       const tab = e.target.closest(".card-tab");
       if (!tab || tab.dataset.idx === undefined) return;
-      e.preventDefault();
-      const idx = parseInt(tab.dataset.idx, 10);
-      _showWbActionContextMenu(e, [
-        { label: "✏️ Rename Card", action: () => renameCard(idx) },
-        {
-          label: "📝 Edit Description",
-          action: () => editCardDescription(idx),
-        },
-      ]);
+      showWristbandCardActions(e, Number(tab.dataset.idx), tab);
     });
   }
 
