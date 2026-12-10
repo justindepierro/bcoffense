@@ -1277,6 +1277,7 @@ window
 
 // ── Global keyboard shortcuts: Undo/Redo (Ctrl/Cmd+Z, Ctrl/Cmd+Y / Shift+Z) ──
 document.addEventListener("keydown", (e) => {
+  if (document.body.classList.contains("play-presentation-open")) return;
   const inInput =
     e.target.tagName === "INPUT" ||
     e.target.tagName === "TEXTAREA" ||

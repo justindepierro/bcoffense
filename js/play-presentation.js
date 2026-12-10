@@ -282,7 +282,7 @@ function startPlayPresentationAutoAdvance() {
       stopPlayPresentationAutoAdvance();
       return;
     }
-    movePlayPresentation(1);
+    showPlayPresentationSlide(playPresentationState.index + 1);
   }, seconds * 1000);
 }
 
@@ -820,6 +820,7 @@ function applyPlayPresentationZoomTransform() {
   if (frame) {
     frame.classList.toggle("pp-diagram-zoomed", z.scale > 1.001);
   }
+  redrawPlayPresentationTele();
   updatePlayPresentationZoomControls();
 }
 
@@ -969,9 +970,14 @@ function attachPlayPresentationPan(frame) {
 // Apple Pencil; the canvas captures pointers so drawing never navigates plays.
 function getPlayPresentationTeleNormPoint(canvas, event) {
   const rect = canvas.getBoundingClientRect();
+  const { scale, x, y } = playPresentationZoom;
+  const width = Math.max(1, rect.width);
+  const height = Math.max(1, rect.height);
+  const pointerX = Math.max(0, Math.min(width, event.clientX - rect.left));
+  const pointerY = Math.max(0, Math.min(height, event.clientY - rect.top));
   return {
-    x: rect.width ? Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)) : 0,
-    y: rect.height ? Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) : 0,
+    x: 0.5 + ((pointerX - x) / width - 0.5) / scale,
+    y: 0.5 + ((pointerY - y) / height - 0.5) / scale,
   };
 }
 
@@ -1041,6 +1047,12 @@ function redrawPlayPresentationTele() {
   if (!ctx || !canvas) return;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const { scale, x, y } = playPresentationZoom;
+  // Replay marks in diagram coordinates while the pointer canvas stays fixed.
+  ctx.setTransform(scale, 0, 0, scale,
+    canvas.width * ((1 - scale) / 2 + x / Math.max(1, canvas.clientWidth)),
+    canvas.height * ((1 - scale) / 2 + y / Math.max(1, canvas.clientHeight)),
+  );
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   const strokes = playPresentationTeleActive
@@ -1101,12 +1113,13 @@ function resizePlayPresentationTeleCanvas() {
   const canvas = playPresentationTeleCanvas;
   const frame = document.getElementById("playPresentationDiagram");
   if (!canvas || !frame) return;
-  const rect = frame.getBoundingClientRect();
+  const width = Math.max(1, frame.clientWidth);
+  const height = Math.max(1, frame.clientHeight);
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.max(1, Math.round(rect.width * dpr));
-  canvas.height = Math.max(1, Math.round(rect.height * dpr));
-  canvas.style.width = `${rect.width}px`;
-  canvas.style.height = `${rect.height}px`;
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
   redrawPlayPresentationTele();
 }
 
@@ -1118,7 +1131,7 @@ function attachPlayPresentationTelePointer(canvas) {
     playPresentationTeleActive = {
       tool: playPresentationTeleTool,
       color: playPresentationTeleColor,
-      width: playPresentationTeleWidth,
+      width: playPresentationTeleWidth / playPresentationZoom.scale,
       pointerId: event.pointerId,
       points: [getPlayPresentationTeleNormPoint(canvas, event)],
     };
@@ -1307,12 +1320,20 @@ function exportPlayPresentationTeleJpg() {
     output.height = Math.max(1, diagram.height);
     const context = output.getContext("2d");
     if (!context) throw new Error("Canvas export is unavailable.");
-    // The diagram and telestrator have independent device-pixel ratios. Draw
-    // each into one output canvas so the exported JPG exactly matches the
-    // visible diagram without exporting any of the presentation controls.
+    // Map the zoomed diagram into the visible bounds of the ink canvas.
+    const diagramRect = diagram.getBoundingClientRect();
+    const markupRect = markup.getBoundingClientRect();
+    const sx = output.width / markupRect.width;
+    const sy = output.height / markupRect.height;
+    const filename = getPlayPresentationTeleExportFilename();
     context.fillStyle = "#ffffff";
     context.fillRect(0, 0, output.width, output.height);
-    context.drawImage(diagram, 0, 0, output.width, output.height);
+    context.drawImage(diagram,
+      (diagramRect.left - markupRect.left) * sx,
+      (diagramRect.top - markupRect.top) * sy,
+      diagramRect.width * sx,
+      diagramRect.height * sy,
+    );
     context.drawImage(markup, 0, 0, output.width, output.height);
     output.toBlob((blob) => {
       if (!blob) {
@@ -1322,7 +1343,7 @@ function exportPlayPresentationTeleJpg() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = getPlayPresentationTeleExportFilename();
+      link.download = filename;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -1550,7 +1571,7 @@ function getPlayPresentationItemsFromScript() {
   return items;
 }
 
-function openSelectedPlaybookPresentation() {
+function openSelectedPlaybookPresentation(trigger = document.activeElement) {
   const items = getPlayPresentationItemsFromPlaybook();
   if (items.length === 0) {
     tracePlayPresentationAction(
@@ -1568,7 +1589,7 @@ function openSelectedPlaybookPresentation() {
     0,
     items.findIndex((item) => item.sourceIndex === selectedRowIndex),
   );
-  return openPlayPresentation(items, startIndex, "playbook");
+  return openPlayPresentation(items, startIndex, "playbook", { trigger });
 }
 
 function openPlaybookPresentation(filteredIndex, trigger = document.activeElement) {
@@ -1814,9 +1835,10 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
   }
 
   const requestedReturn = options?.returnContext || null;
+  const requestedFocus = requestedReturn?.focus || options?.trigger;
   playPresentationState.returnFocus =
-    requestedReturn?.focus instanceof HTMLElement || typeof requestedReturn?.focus === "function"
-      ? requestedReturn.focus
+    requestedFocus instanceof HTMLElement || typeof requestedFocus === "function"
+      ? requestedFocus
       : document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
@@ -2075,6 +2097,16 @@ function togglePlayPresentationPositionLock() {
   renderPlayPresentation();
 }
 
+function showPlayPresentationSlide(index) {
+  if (index === playPresentationState.index) return;
+  playPresentationState.index = index;
+  resetPlayPresentationZoom();
+  resetPlayPresentationTeleBoard();
+  renderPlayPresentation();
+  if (playPresentationDetailOpen) renderPlayPresentationDetailPanel();
+  if (typeof syncPresentationDiscussion === "function") syncPresentationDiscussion();
+}
+
 function movePlayPresentation(direction) {
   const delta = parseInt(direction, 10);
   if (!Number.isInteger(delta) || delta === 0) return false;
@@ -2084,22 +2116,14 @@ function movePlayPresentation(direction) {
     // A script is one bounded study packet. Reaching its final play must never
     // fall through to another launcher, script, or page-level navigation.
     // Restart the same immutable presentation list from its first play.
-    playPresentationState.index = 0;
-    resetPlayPresentationZoom();
-    resetPlayPresentationTeleBoard();
-    renderPlayPresentation();
-    if (playPresentationDetailOpen) renderPlayPresentationDetailPanel();
-    if (typeof syncPresentationDiscussion === "function") syncPresentationDiscussion();
+    showPlayPresentationSlide(0);
+    restartPlayPresentationAutoAdvanceIfRunning();
     tracePlayPresentationAction("script restarted", { action: "movePlayPresentation" });
     return true;
   }
   if (nextIndex < 0 || nextIndex >= itemCount) return false;
-  playPresentationState.index = nextIndex;
-  resetPlayPresentationZoom();
-  resetPlayPresentationTeleBoard();
-  renderPlayPresentation();
-  if (playPresentationDetailOpen) renderPlayPresentationDetailPanel();
-  if (typeof syncPresentationDiscussion === "function") syncPresentationDiscussion();
+  showPlayPresentationSlide(nextIndex);
+  restartPlayPresentationAutoAdvanceIfRunning();
   return true;
 }
 
@@ -3119,6 +3143,9 @@ function renderPlayPresentation() {
   const body = document.getElementById("playPresentationBody");
   if (!item || !body) return;
 
+  const focusedPosition = body.querySelector("#playPresentationPositionPicker button:focus")?.dataset.arg;
+  const lockHadFocus = Boolean(body.querySelector(".pp-position-lock-btn:focus"));
+
   // Ensure viewport state is synchronized before render
   syncPlayPresentationMobileLandscape();
 
@@ -3182,6 +3209,11 @@ function renderPlayPresentation() {
   setInnerHTML(body, markup);
   if (playPresentationState.mode === "player") {
     hydratePlayPresentationPlayerControls();
+    if (focusedPosition) {
+      body.querySelector(`#playPresentationPositionPicker [data-arg="${focusedPosition}"]`)?.focus({ preventScroll: true });
+    } else if (lockHadFocus) {
+      body.querySelector(".pp-position-lock-btn")?.focus({ preventScroll: true });
+    }
   }
   const token = ++playPresentationState.imageToken;
   loadPlayPresentationDiagram(item.play, token);
@@ -3332,7 +3364,7 @@ document.addEventListener("fullscreenchange", () => {
   if (overlay?.classList.contains("is-open")) {
     // WebKit can consume Escape to leave fullscreen before dispatching keydown.
     const layer = typeof getActiveLayerState === "function" ? getActiveLayerState() : null;
-    if (leftNativeFullscreen && ["play-clip-viewer", "play-tutorial-viewer"].includes(layer?.id)) {
+    if (leftNativeFullscreen && ["play-clip-viewer", "play-tutorial-viewer", "play-presentation-setup"].includes(layer?.id)) {
       layer.onEscape?.();
     } else if (leftNativeFullscreen && !document.fullscreenElement && playPresentationState.source === "team-stream") {
       closePlayPresentation();
@@ -3521,16 +3553,16 @@ function maybeShowPlayPresentationIpadHelp() {
 }
 
 // ---- Presentation setup sheet ----------------------------------------------
-function togglePlayPresentationSetup() {
+function togglePlayPresentationSetup(trigger) {
   const panel = document.getElementById("playPresentationSetup");
   if (panel?.classList.contains("is-open")) {
     closePlayPresentationSetup();
   } else {
-    openPlayPresentationSetup();
+    openPlayPresentationSetup(trigger);
   }
 }
 
-function openPlayPresentationSetup() {
+function openPlayPresentationSetup(trigger) {
   const panel = document.getElementById("playPresentationSetup");
   if (!panel) return;
   renderPlayPresentationSetup();
@@ -3541,7 +3573,7 @@ function openPlayPresentationSetup() {
       id: "play-presentation-setup",
       exclusive: false,
       trapFocus: true,
-      returnFocus: true,
+      returnFocus: trigger || true,
       blocking: true,
       safeArea: true,
       scrollElement: "playPresentationSetupBody",
@@ -3575,6 +3607,7 @@ function getPlayPresentationItemLabel(item, index) {
 function renderPlayPresentationSetup() {
   const body = document.getElementById("playPresentationSetupBody");
   if (!body) return;
+  const focused = body.contains(document.activeElement) ? document.activeElement : null;
   const opts = playPresentationOptions;
   const isTeamStream = playPresentationState.source === "team-stream";
   const sourceLabel = isTeamStream ? "Bulletin Board" : playPresentationState.source === "script" ? "Practice Script" : "Playbook";
@@ -3661,6 +3694,10 @@ function renderPlayPresentationSetup() {
     </div>
   `,
   );
+  if (focused?.matches("button[data-action][data-arg]")) {
+    const { action, arg } = focused.dataset;
+    body.querySelector(`button[data-action="${action}"][data-arg="${arg}"]`)?.focus({ preventScroll: true });
+  }
 }
 
 function setPlayPresentationOrder(value) {
@@ -3683,8 +3720,7 @@ function setPlayPresentationStartPlay(value) {
   const index = parseInt(value, 10);
   if (!Number.isInteger(index)) return;
   if (index < 0 || index >= playPresentationState.items.length) return;
-  playPresentationState.index = index;
-  renderPlayPresentation();
+  showPlayPresentationSlide(index);
   restartPlayPresentationAutoAdvanceIfRunning();
 }
 

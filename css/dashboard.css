@@ -268,7 +268,7 @@
   color: var(--color-text);
 }
 
-.player-home-refresh__btn:disabled {
+.player-home-refresh__btn[aria-disabled="true"] {
   cursor: wait;
   opacity: 0.75;
 }
@@ -3954,6 +3954,15 @@ body.is-phone-screen:not([data-auth-role="player"]) #dashboard .dash-week-input:
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--color-text);
+}
+
+/* The desktop Dashboard scrolls beneath the app chrome in its own panel. */
+body:not(.is-mobile-screen)[data-auth-role="player"] #dashboard .player-sticky-bar {
+  top: 0;
+}
+
+body:not(.is-mobile-screen)[data-auth-role="player"] #dashboard:has(.player-sticky-bar) {
+  scroll-padding-top: 84px;
 }
 
 /* The Home banner appears after the hero scrolls away. Keep it out of the

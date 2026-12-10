@@ -94,7 +94,7 @@ function initScriptEvents() {
       switch (action) {
         case "openScriptPresentation":
           traceAppAction("script row open presentation", el, { idx });
-          openScriptPresentation(idx);
+          openScriptPresentation(idx, { trigger: el });
           break;
         case "openScriptMoveMenu":
           openScriptMoveMenu(e, idx);
@@ -190,7 +190,9 @@ function initScriptEvents() {
       if (!card) return;
       const idx = parseInt(card.dataset.idx, 10);
       if (Number.isNaN(idx)) return;
-      if (typeof openScriptPresentation === "function") openScriptPresentation(idx);
+      if (typeof openScriptPresentation === "function") {
+        openScriptPresentation(idx, { trigger: card.querySelector(".script-present-btn") });
+      }
     });
 
     scriptEl.addEventListener("change", (e) => {

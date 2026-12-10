@@ -291,7 +291,7 @@ function _dashRenderPlayerRefreshAction(featuredScript, loadedScript) {
     </div>
     <div class="${actionClass}">
       ${installAction}
-      <button type="button" class="player-home-refresh__btn" data-action="refreshPlayerTeamApp" ${busy ? "disabled" : ""}>
+      <button type="button" class="player-home-refresh__btn" data-action="refreshPlayerTeamApp"${busy ? ' aria-disabled="true"' : ""}>
         ${escapeHtml(busy ? "Checking..." : needsRetry ? "Retry" : "Check now")}
       </button>
     </div>
@@ -1520,11 +1520,20 @@ function _dashSetPlayerHomeSlot(slot, markup) {
     detail.open = open.has(detail.dataset.homeDetails);
   }
   if (active) {
-    const next = [...slot.querySelectorAll("summary, [data-action]")].find((element) =>
-      element.tagName === active.tagName && element.dataset.action === active.dataset.action &&
-      element.dataset.arg === active.dataset.arg && element.closest("details")?.dataset.homeDetails === activeDetails &&
-      element.closest("[data-daily-task]")?.dataset.dailyTask === activeTask && element.getClientRects().length);
-    next?.focus({ preventScroll: true });
+    const focusKey = active.dataset.homeFocus;
+    const next = focusKey
+      ? slot.querySelector(`[data-home-focus="${CSS.escape(focusKey)}"]`)
+      : [...slot.querySelectorAll("summary, [data-action]")].find((element) =>
+        element.tagName === active.tagName && element.dataset.action === active.dataset.action &&
+        element.dataset.arg === active.dataset.arg && element.closest("details")?.dataset.homeDetails === activeDetails &&
+        element.closest("[data-daily-task]")?.dataset.dailyTask === activeTask && element.getClientRects().length);
+    const fallback = active.matches(".player-home-refresh__btn")
+      ? slot.closest("#playerDashboardHome")?.querySelector('[data-daily-task="practice"] > button')
+      : null;
+    (next || fallback)?.focus({ preventScroll: true });
+    if (focusKey === "practice-review" && !document.body.classList.contains("is-mobile-screen")) {
+      next?.scrollIntoView({ block: "nearest" });
+    }
   }
   return true;
 }
@@ -1765,14 +1774,14 @@ function renderPlayerDashboardHome() {
     ${homeworkMarkup ? `<details class="player-home-details" data-home-details="homework"><summary><strong>More homework</strong></summary>${homeworkMarkup}</details>` : ""}
     ${featuredScript ? `<div class="player-ready-section">
       ${_isReady
-        ? `<div class="player-ready-confirmed" role="status">
+        ? `<div class="player-ready-confirmed" role="status" tabindex="-1" data-home-focus="practice-review">
             <span class="player-ready-icon">&#10003;</span>
             <div>
               <strong>Reviewed on this device</strong>
               <span>${escapeHtml(_getTimeAgo(_readyData.timestamp))}</span>
             </div>
           </div>`
-        : `<button type="button" class="player-ready-btn"
+        : `<button type="button" class="player-ready-btn" data-home-focus="practice-review"
             data-action="setPlayerReady" data-arg="${featuredScriptId}">
             <span>Mark practice reviewed</span>
             <small>Saved on this device</small>

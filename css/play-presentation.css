@@ -1561,13 +1561,11 @@ body.play-presentation-mobile.is-portrait-screen .pp-body > .pp-readiness-score-
   background: var(--color-overlay-md);
 }
 
-/* M-042 — In-landscape projector install prompt (top-center, clear of the
-   bottom zoom/telestrator controls). Stays visible until dismissed so the
-   chrome-free install path is discoverable. */
+/* Keep the projector install prompt below the measured presentation header. */
 .pp-projector-prompt {
   position: absolute;
   left: 50%;
-  top: calc(var(--space-md) + env(safe-area-inset-top, 0px));
+  top: calc(var(--pp-header-offset, 62px) + var(--space-sm));
   transform: translateX(-50%);
   z-index: var(--z-toast);
   display: flex;
@@ -2178,8 +2176,9 @@ body.play-presentation-mobile .pp-disc-drawer .disc-composer-actions .btn {
   display: none;
 }
 
-/* Auto-hide the header after idle (Clean View only); a tap reveals it. */
-.play-presentation-overlay[data-pp-hud-hidden="1"] .pp-header {
+/* Reveal the controls on keyboard focus as well as pointer activity. */
+.play-presentation-overlay[data-pp-hud-hidden="1"]:not(:has(:focus-visible))
+  :is(.pp-header, .pp-zoom-controls, .pp-telestrator-bar) {
   opacity: 0;
   pointer-events: none;
 }
@@ -2240,12 +2239,6 @@ body.play-presentation-mobile .pp-disc-drawer .disc-composer-actions .btn {
   outline-offset: 2px;
 }
 
-/* Hide zoom controls alongside the HUD in Clean View auto-hide. */
-.play-presentation-overlay[data-pp-hud-hidden="1"] .pp-zoom-controls {
-  opacity: 0;
-  pointer-events: none;
-}
-
 body.play-presentation-mobile.is-portrait-screen.is-phone-screen
   .play-presentation-overlay[data-pp-mode="player"]
   .pp-zoom-controls {
@@ -2295,11 +2288,6 @@ body.play-presentation-mobile.is-portrait-screen.is-phone-screen
 
 .pp-telestrator-bar[hidden] {
   display: none;
-}
-
-.play-presentation-overlay[data-pp-hud-hidden="1"] .pp-telestrator-bar {
-  opacity: 0;
-  pointer-events: none;
 }
 
 .pp-tele-group {

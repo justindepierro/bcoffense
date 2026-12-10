@@ -149,7 +149,11 @@ function _sigReconcileAuthContext() {
   return JSON.stringify([_sigAuthGeneration, user?.teamId, user?.role, user?.d1UserId, user?.username, user?.loginAt, user?.expiresAt]);
 }
 
-window.addEventListener("bc-auth-context-changed", () => { _sigAuthGeneration += 1; });
+window.addEventListener("bc-auth-context-changed", () => {
+  _sigAuthGeneration += 1;
+  _sigRecordsCache = null;
+  _sigSelected = null;
+});
 
 function _sigRequireLegacyReconcileOrigin(expected) {
   const origin = window.mediaUploadOutbox.captureOriginEvidence();
@@ -556,16 +560,6 @@ function _sigVisibleForRole(summary) {
   return Boolean(record && record.visibility === "published" && Number(record.clipCount || 0) > 0);
 }
 
-function _sigAllVisibleSummaries() {
-  const all = [];
-  _sigSummaries().forEach((items) => {
-    items.forEach((item) => {
-      if (_sigVisibleForRole(item)) all.push(item);
-    });
-  });
-  return all;
-}
-
 function _sigHasPublishedClip(summary) {
   const record = summary?.record;
   return Boolean(record && record.visibility === "published" && Number(record.clipCount || 0) > 0);
@@ -911,19 +905,28 @@ function _sigRenderDetailSkeleton(summary, record) {
   `;
 }
 
-async function _sigRenderRemoteClips(summary, record, token) {
+async function _sigRenderRemoteClips(summary, record, token, retryButton = null) {
   if (summary && !_sigSummaryRequiresVideo(summary)) return;
   const listEl = document.getElementById("signalClipList");
   if (!listEl || !summary || token !== _sigLastRenderToken) return;
   const sig = _sigClipKey(summary.componentType, summary.compareKey);
+  const display = (markup, focusSelector) => {
+    const keepFocus = retryButton && document.activeElement === retryButton;
+    listEl.innerHTML = markup;
+    listEl.removeAttribute("aria-busy");
+    if (keepFocus) focusLayerElement(listEl.querySelector(focusSelector));
+  };
   let clips = [];
   try {
     clips =
       window.playClips && typeof window.playClips.listForSig === "function"
         ? _sigNormalizeClipList(await window.playClips.listForSig(sig))
         : [];
-  } catch (err) {
-    listEl.innerHTML = `<div class="signals-clip-empty">Clip list unavailable.</div>`;
+  } catch (_err) {
+    if (token !== _sigLastRenderToken) return;
+    display(`<div class="signals-clip-empty" role="status">Clip list unavailable.</div>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="retrySignalClipList">Retry clip list</button>`,
+      '[data-action="retrySignalClipList"]');
     return;
   }
   if (token !== _sigLastRenderToken) return;
@@ -940,12 +943,13 @@ async function _sigRenderRemoteClips(summary, record, token) {
     }
   }
   if (!clips.length) {
-    listEl.innerHTML = `<div class="signals-clip-empty">${_sigCanManage() ? "No clip attached yet." : "No published clip available."}</div>`;
+    display(`<div class="signals-clip-empty" role="status" tabindex="-1">${_sigCanManage() ? "No clip attached yet." : "No published clip available."}</div>`,
+      ".signals-clip-empty");
     return;
   }
   const manage = _sigCanManage();
   _sigClipModalCache = new Map();
-  listEl.innerHTML = clips.map((clip, index) => {
+  display(clips.map((clip, index) => {
     const meta = [
       clip.duration ? `${clip.duration}s` : "",
       clip.size ? `${(clip.size / (1024 * 1024)).toFixed(1)} MB` : "",
@@ -969,8 +973,20 @@ async function _sigRenderRemoteClips(summary, record, token) {
         </div>
       </article>
     `;
-  }).join("");
+  }).join(""), ".signals-clip-open");
   _sigConfigureLoopVideos(listEl);
+}
+
+function retrySignalClipList() {
+  const list = document.getElementById("signalClipList");
+  const retry = list?.querySelector('[data-action="retrySignalClipList"]');
+  if (!retry || list.getAttribute("aria-busy") === "true" || !_sigSelected) return;
+  const summary = _sigFindSummary(_sigSelected.componentType, _sigSelected.compareKey);
+  if (!summary || !_sigVisibleForRole(summary)) return;
+  list.setAttribute("aria-busy", "true");
+  retry.setAttribute("aria-disabled", "true");
+  focusLayerElement(retry);
+  _sigRenderRemoteClips(summary, summary.record, _sigLastRenderToken, retry);
 }
 
 function openSignalClipModal(cacheKey) {
@@ -993,6 +1009,9 @@ function _sigOpenClipModalItem(item, returnFocus) {
   overlay.id = "signalClipModalOverlay";
   overlay.className = "signals-clip-modal-overlay";
   overlay.dataset.action = "closeSignalClipModalOverlay";
+  if (summary.componentType && summary.compareKey) {
+    overlay.dataset.signalComponent = _sigRecordId(summary.componentType, summary.compareKey);
+  }
   overlay.innerHTML = `
     <div class="signals-clip-modal" role="dialog" aria-modal="true" aria-labelledby="signalClipModalTitle">
       <header class="signals-clip-modal__head">
@@ -1410,19 +1429,20 @@ function renderSignals() {
   const root = document.getElementById("signalsApp");
   if (!root) return;
   const summariesByComponent = _sigSummaries();
-  const visibleSummaries = _sigAllVisibleSummaries();
+  const visibleSummaries = [...summariesByComponent.values()].flat().filter(_sigVisibleForRole);
   const gamePlanSignalStatus = _sigGamePlanMissingSignalMap();
-  if (_sigSelected && !_sigFindSummary(_sigSelected.componentType, _sigSelected.compareKey)) {
-    _sigSelected = null;
-  }
-  if (!_sigSelected && visibleSummaries.length) {
-    const firstMotion = visibleSummaries.find((item) => item.category === "MOTIONS");
-    const first = firstMotion || visibleSummaries[0];
-    _sigSelected = { componentType: first.componentType, compareKey: first.compareKey };
-  }
-  const selectedSummary = _sigSelected
-    ? _sigFindSummary(_sigSelected.componentType, _sigSelected.compareKey)
+  const selectedSummary = visibleSummaries.find((summary) =>
+    summary.componentType === _sigSelected?.componentType && summary.compareKey === _sigSelected?.compareKey)
+    || visibleSummaries.find((summary) => summary.category === "MOTIONS")
+    || visibleSummaries[0];
+  _sigSelected = selectedSummary
+    ? { componentType: selectedSummary.componentType, compareKey: selectedSummary.compareKey }
     : null;
+  const openedClip = document.getElementById("signalClipModalOverlay")?.dataset.signalComponent;
+  if (openedClip && !_sigCanManage() && !visibleSummaries.some((summary) =>
+    _sigRecordId(summary.componentType, summary.compareKey) === openedClip)) {
+    closeSignalClipModal();
+  }
   const selectedRecord = selectedSummary?.record || null;
   _sigLastRenderToken += 1;
   const token = _sigLastRenderToken;
@@ -1475,12 +1495,13 @@ function renderSignals() {
 
 function initSignals() {
   _sigBindCoverageExceptionShortcut();
+  if (window.getCurrentAuthUser?.()?.role === "player") _sigRecordsCache = null;
   renderSignals();
 }
 
 function openSignalComponent(arg, trigger) {
   const summary = _sigSummaryFromArg(arg);
-  if (!summary) return;
+  if (!summary || !_sigVisibleForRole(summary)) return;
   _sigSelected = { componentType: summary.componentType, compareKey: summary.compareKey };
   if (_sigCanManage() && _sigSummaryRequiresVideo(summary)) {
     openSignalUploadModal(arg, trigger);

@@ -637,6 +637,9 @@ function renderPlayerScriptLauncher() {
   const section = document.getElementById("playerScriptLauncherSection");
   const list = document.getElementById("playerScriptLauncherList");
   if (!section || !list) return;
+  const archive = list.querySelector(".player-practice-archive");
+  const archiveWasOpen = archive?.open;
+  const hadArchiveFocus = archive?.querySelector(":scope > summary") === document.activeElement;
 
   const isStudyPortal = _isScriptStudyPortalUser();
   if (!isStudyPortal) {
@@ -762,7 +765,7 @@ function renderPlayerScriptLauncher() {
       ${renderScriptCard(featuredScript, { featured: true })}
     </section>`}
     ${archivedScripts.length ? `
-      <details class="player-practice-archive">
+      <details class="player-practice-archive"${archiveWasOpen ? " open" : ""}>
         <summary>
           <span>
             <strong>Previous practices</strong>
@@ -776,6 +779,7 @@ function renderPlayerScriptLauncher() {
       </details>
     ` : ""}
   `;
+  if (hadArchiveFocus) focusLayerElement(list.querySelector(".player-practice-archive > summary"));
 }
 
 // Player practice is a stable landing surface, never the coach Script

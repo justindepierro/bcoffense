@@ -93,6 +93,7 @@ function getPlayerPracticeReviewVersion(practice) {
 }
 
 function setPlayerReady(scriptId) {
+  if (getCurrentAuthUser()?.role !== "player") return;
   const scripts = typeof getPlayerPublishedScripts === "function" ? getPlayerPublishedScripts() : [];
   const target = scripts.find((s) => String(s.id) === String(scriptId));
   if (!target) return;

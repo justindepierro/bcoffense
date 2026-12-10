@@ -598,19 +598,36 @@ test.describe("Header and toolbar contract", () => {
   });
 
   test("Playbook row actions are visible and keyboard-operable before hover", async ({ page }, testInfo) => {
-    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires a local desktop table.");
+    test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name), "Requires a local desktop table.");
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.route("**/auth/me", (route) => route.fulfill({ json: {
       authenticated: true,
       user: { username: "admin", role: "admin", label: "Fixture Admin", teamId: "icon-fixture", d1UserId: "icon-admin" },
     } }));
+    await page.route("**/clips/sigs", (route) => route.fulfill({
+      json: { ok: true, sigs: ["play:icon-fixture-buck-sweep"] },
+    }));
+    await page.route("**/videos/manifest", (route) => route.fulfill({
+      json: { ok: true, mediaIds: ["play:icon-fixture-buck-sweep"] },
+    }));
+    await page.route("**/images/manifest?*", (route) => {
+      const available = new URL(route.request().url()).searchParams.get("sig") === "play:icon-fixture-buck-sweep";
+      return route.fulfill({ json: { ok: true, published: available, available, version: "icon-fixture" } });
+    });
     await login(page, { role: "admin", username: "admin" });
     await dismissFirstUse(page);
     await goToTab(page, "playbook");
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const buckSweep = filteredPlays.find((play) => play.play === "Buck Sweep");
       buckSweep.mediaId = "play:icon-fixture-buck-sweep";
+      filteredPlays.find((play) => play.play === "Four Verts").playerHidden = true;
       storageManager.set(STORAGE_KEYS.DEFENSIVE_TENDENCIES, [{ id: "icon-opponent", name: "Riverside", plays: [] }]);
       setGameWeek(0, "Week 3");
+      await Promise.all([
+        playClips.loadIndex(true),
+        playVideos.loadIndex(true),
+        playImages.checkRemoteForPlay(buckSweep, { fresh: true }),
+      ]);
       renderPlaybook();
     });
 
@@ -638,6 +655,75 @@ test.describe("Header and toolbar contract", () => {
       await expect.poll(() => icon.evaluate((element) => element.getBBox().width)).toBeGreaterThan(0);
     }
 
+    const readPaint = (control) => control.evaluate((element) => {
+      const { color, backgroundColor } = getComputedStyle(element);
+      const sample = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      function rgb(cssColor) {
+        sample.clearRect(0, 0, 1, 1);
+        sample.fillStyle = cssColor;
+        sample.fillRect(0, 0, 1, 1);
+        return Array.from(sample.getImageData(0, 0, 1, 1).data).slice(0, 3);
+      }
+      function luminance(channels) {
+        return channels.reduce((total, channel, index) => {
+          const value = channel / 255;
+          const linear = value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+          return total + [0.2126, 0.7152, 0.0722][index] * linear;
+        }, 0);
+      }
+      const ink = rgb(color);
+      const foreground = luminance(ink);
+      const background = luminance(rgb(backgroundColor));
+      return { ink, backgroundColor, contrast: (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05) };
+    });
+
+    const diagram = row.getByRole("button", { name: "Preview play diagram" });
+    const clip = row.getByRole("button", { name: "Watch video clips" });
+    const tutorial = row.getByRole("button", { name: "Watch tutorial video" });
+    const hiddenRow = page.locator("#playbookTable tbody tr").filter({ hasText: "Four Verts" }).first();
+    const hidden = hiddenRow.getByRole("button", { name: /^Show Four Verts/ });
+    await row.getByRole("button", { name: "Add to game plan" }).click();
+    const planned = row.getByRole("button", { name: "Remove from game plan" });
+    await expect(planned).toBeVisible();
+    for (const theme of ["light", "dark"]) {
+      if (theme === "dark") {
+        await page.locator(".app-header [data-action='showUpload']:visible").click();
+        await page.locator("#darkModeTestToggle").click();
+        await page.locator("#backToAppBtn").click();
+        if (!(await page.locator("html[data-theme='dark']").count())) {
+          await page.locator("#headerThemeToggleBtn").click();
+        }
+        await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+        await goToTab(page, "playbook");
+      }
+
+      await page.mouse.move(5, 5);
+      for (const button of [present, edit, add, hidden, diagram, clip, tutorial]) {
+        await expect(button).toBeVisible();
+        expect((await readPaint(button)).contrast).toBeGreaterThanOrEqual(4.5);
+      }
+      const study = await readPaint(present);
+      const week = await readPaint(add);
+      expect(study.ink[2]).toBeGreaterThan(study.ink[0]);
+      expect(week.ink[0]).toBeGreaterThan(week.ink[2]);
+      expect((await readPaint(diagram)).ink).toEqual(study.ink);
+      expect((await readPaint(tutorial)).ink).toEqual(study.ink);
+      expect((await readPaint(clip)).ink).toEqual(week.ink);
+      expect((await readPaint(planned)).ink).toEqual(week.ink);
+      expect((await readPaint(edit)).ink).not.toEqual(study.ink);
+      await page.screenshot({ path: testInfo.outputPath(`playbook-icons-${theme}.png`), animations: "disabled", scale: "css" });
+      await present.hover();
+      const hover = await readPaint(present);
+      expect(hover.backgroundColor).not.toEqual(study.backgroundColor);
+      expect(hover.contrast).toBeGreaterThanOrEqual(4.5);
+      await diagram.focus();
+      await page.keyboard.press(testInfo.project.name === "desktop-webkit" ? "Alt+Tab" : "Tab");
+      await expect(clip).toBeFocused();
+      await expect(clip).toHaveCSS("outline-style", "solid");
+    }
+
+    await planned.click();
+    await expect(row.getByRole("button", { name: "Add to game plan" })).toBeVisible();
     await present.press("Enter");
     await expect(page.locator("#playPresentationOverlay")).toBeVisible();
     await page.locator("#playPresentationClose").click();

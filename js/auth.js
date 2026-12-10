@@ -1096,6 +1096,7 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
       return canAccessTab("bulletinboard");
     }
     if (action === "reviewTeamStreamMessage") return canModerateDiscussions();
+    if (action === "setPlayerReady") return currentAuthUser.role === "player";
     if (["openTeamAnnouncementComposer", "sendTeamAnnouncement", "loadMoreTeamAnnouncements", "retryTeamAnnouncementHistory"].includes(action)) {
       return typeof canPublishTeamAnnouncement === "function" && canPublishTeamAnnouncement();
     }

@@ -468,6 +468,7 @@ function filterPlays(options = {}) {
   requestRenderPlaybook();
   if (options?.persistViewState !== false) savePlaybookState();
   updateActiveFilterBar();
+  _refreshPlayerPlaybookFilterOverlay();
   const clearBtn = document.getElementById("clearPbSearch");
   if (clearBtn) clearBtn.classList.toggle("hidden", !search);
 }
@@ -537,7 +538,6 @@ function clearFilters() {
 
 function clearAllFilters() {
   clearFilters();
-  _refreshPlayerPlaybookFilterOverlay();
 }
 
 function clearTypeFilters() {
@@ -619,6 +619,10 @@ function _decodePlayerPlaybookFilterArg(arg) {
 }
 
 function openPlayerPlaybookFilters(focusKey = "", options = {}) {
+  const trigger = focusKey instanceof HTMLElement ? focusKey
+    : options instanceof HTMLElement ? options
+    : options.returnFocus || document.activeElement;
+  if (focusKey instanceof HTMLElement) focusKey = "";
   closePlayerPlaybookFilters({ returnFocus: false, immediate: true });
   if (typeof ensurePlaybookImageBadgesReady === "function") {
     ensurePlaybookImageBadgesReady();
@@ -632,9 +636,14 @@ function openPlayerPlaybookFilters(focusKey = "", options = {}) {
     ]
     : groups;
   const overlay = document.createElement("div");
+  const filterTrigger = '#playerPlaybookSummary [data-action="openPlayerPlaybookFilters"]';
+  const triggerSelector = trigger?.id
+    ? `#${CSS.escape(trigger.id)}`
+    : filterTrigger + (focusKey ? `[data-arg="${CSS.escape(focusKey)}"]` : ":not([data-arg])");
   overlay.id = "playerPlaybookFilterOverlay";
   overlay.className = "pb-player-filter-overlay";
   overlay.dataset.action = "closePlayerPlaybookFiltersOverlay";
+  overlay.dataset.returnFocus = triggerSelector;
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-labelledby", "playerPlaybookFilterTitle");
@@ -649,10 +658,8 @@ function openPlayerPlaybookFilters(focusKey = "", options = {}) {
             const value = typeof option === "object" ? option.value : option;
             const label = typeof option === "object" ? option.label : option;
             const arg = _playerPlaybookFilterArg(group.key, value);
-            const activeClass = _isPlayerPlaybookFilterActive(group, value)
-              ? " is-active"
-              : "";
-            return `<button type="button" class="pb-player-filter-option${activeClass}" data-action="applyPlayerPlaybookFilter" data-arg="${escapeHtml(arg)}">${escapeHtml(label)}</button>`;
+            const active = _isPlayerPlaybookFilterActive(group, value);
+            return `<button type="button" class="pb-player-filter-option${active ? " is-active" : ""}" aria-pressed="${active}" data-action="applyPlayerPlaybookFilter" data-arg="${escapeHtml(arg)}">${escapeHtml(label)}</button>`;
           })
           .join("")
         : '<span class="pb-player-filter-empty">No options yet</span>';
@@ -677,7 +684,7 @@ function openPlayerPlaybookFilters(focusKey = "", options = {}) {
       </div>
       <footer class="pb-player-filter-footer">
         <button type="button" class="btn btn-secondary" data-action="clearAllFilters">Clear Filters</button>
-        <button type="button" class="btn btn-primary" id="playerPlaybookFilterApply" data-action="presentPlayerFilteredPlays">Show ${filteredPlays.length} play${filteredPlays.length === 1 ? "" : "s"}</button>
+        <button type="button" class="btn btn-primary" id="playerPlaybookFilterApply" data-action="presentPlayerFilteredPlays"${filteredPlays.length === 0 ? " disabled" : ""}>Show ${filteredPlays.length} play${filteredPlays.length === 1 ? "" : "s"}</button>
       </footer>
     </section>`;
 
@@ -688,13 +695,14 @@ function openPlayerPlaybookFilters(focusKey = "", options = {}) {
       scrollElement: overlay.querySelector(".pb-player-filter-body"),
       blocking: true,
       initialFocus: ".pb-player-filter-close",
-      returnFocus: options.returnFocus,
+      returnFocus: trigger,
       onEscape: () => closePlayerPlaybookFilters(),
     });
   } else if (typeof trapFocus === "function") {
     trapFocus(overlay);
   }
   requestAnimationFrame(() => {
+    if (!overlay.isConnected || overlay.hasAttribute("inert")) return;
     overlay.classList.add("visible");
     overlay.querySelector(".pb-player-filter-close")?.focus();
   });
@@ -722,6 +730,9 @@ function closePlayerPlaybookFilters(options = {}) {
   if (typeof closeLayer === "function") {
     closeLayer(overlay, { returnFocus: options.returnFocus !== false });
   }
+  if (options.returnFocus !== false && (overlay.contains(document.activeElement) || document.activeElement === document.body)) {
+    focusLayerElement(document.querySelector(overlay.dataset.returnFocus));
+  }
   if (options.immediate) {
     overlay.remove();
     return;
@@ -740,7 +751,10 @@ function _refreshPlayerPlaybookFilterOverlay() {
     button.setAttribute("aria-pressed", active ? "true" : "false");
   });
   const apply = overlay.querySelector("#playerPlaybookFilterApply");
-  if (apply) apply.textContent = `Show ${filteredPlays.length} play${filteredPlays.length === 1 ? "" : "s"}`;
+  if (apply) {
+    apply.textContent = `Show ${filteredPlays.length} play${filteredPlays.length === 1 ? "" : "s"}`;
+    apply.disabled = filteredPlays.length === 0;
+  }
 }
 
 function presentPlayerFilteredPlays() {
@@ -784,7 +798,6 @@ function applyPlayerPlaybookFilter(arg) {
 
   currentPage = 0;
   filterPlays();
-  _refreshPlayerPlaybookFilterOverlay();
 }
 
 function initPlaybookSearch() {

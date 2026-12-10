@@ -1182,7 +1182,7 @@ function checkCoachControlDismissalContract() {
     !/\.page-actions-overlay \{[\s\S]*overflow:\s*hidden/.test(components) ||
     !/\.page-actions-body \{[\s\S]*overflow-y:\s*auto[\s\S]*scrollbar-gutter:\s*stable/.test(components) ||
     !/openLayer\(overlay, \{[\s\S]*id: "player-playbook-filters"[\s\S]*scrollElement: overlay\.querySelector\("\.pb-player-filter-body"\)/.test(playbookFilters) ||
-    !/closeLayer\(overlay, \{ returnFocus: options\.returnFocus !== false \}\)/.test(playbookFilters) ||
+    !/function closePlayerPlaybookFilters\(options = \{\}\)[\s\S]*?closeLayer\(overlay, \{ returnFocus: options\.returnFocus !== false \}\)[\s\S]*?focusLayerElement\(document\.querySelector\(overlay\.dataset\.returnFocus\)\)/.test(playbookFilters) ||
     !/\.pb-player-filter-overlay \{[\s\S]*pointer-events:\s*none[\s\S]*overflow:\s*hidden/.test(playbookCss) ||
     !/\.pb-player-filter-body \{[\s\S]*min-height:\s*0[\s\S]*overflow-y:\s*auto[\s\S]*scrollbar-gutter:\s*stable/.test(playbookCss)
   ) {

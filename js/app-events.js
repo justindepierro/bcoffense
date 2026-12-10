@@ -109,11 +109,14 @@ const _ELEMENT_FNS = new Set([
   "quickPlayReadinessPresentationScore",
   "openPlaybookClipViewer",
   "openPlaybookPresentation",
+  "openPlayerPlaybookFilters",
+  "openSelectedPlaybookPresentation",
   "openPlaybookTutorialViewer",
   "openScriptClipViewer",
   "openScriptTutorialViewer",
   "openPlayPresentationClips",
   "openPlayPresentationTutorials",
+  "togglePlayPresentationSetup",
   "updatePlayReadinessReportScore",
   "deletePlayReadinessReport",
   "moveSortCriteria",
@@ -585,7 +588,7 @@ document.addEventListener("click", (e) => {
     case "openScriptPresentation": {
       const idx = parseInt(el.dataset.idx, 10);
       traceAppAction("dispatch openScriptPresentation", el, { idx });
-      openScriptPresentation(Number.isNaN(idx) ? undefined : idx);
+      openScriptPresentation(Number.isNaN(idx) ? undefined : idx, { trigger: el });
       return;
     }
     case "renameSavedScript":

@@ -257,7 +257,7 @@ assert.doesNotMatch(appShell, /_initPlayerSwipeNav|PLAYER_TABS = \["dashboard", 
 assert.match(playPresentation, /function handlePlayPresentationTouchStart\(event\)/, "Swipe View retains its dedicated play-navigation touch handler");
 assert.match(playPresentation, /PLAY_PRESENTATION_SWIPE_MIN_DISTANCE/, "only Swipe View owns horizontal swipe thresholds");
 assert.match(playPresentation, /function getPlayPresentationHeaderTitle\(item\)/, "Swipe View owns a plain-text pinned play title for portrait study");
-assert.match(playPresentation, /nextIndex >= itemCount[\s\S]*playPresentationState\.source === "script"[\s\S]*playPresentationState\.index = 0/, "finishing a script restarts that same packet instead of escaping into another source");
+assert.match(playPresentation, /nextIndex >= itemCount[\s\S]*playPresentationState\.source === "script"[\s\S]*showPlayPresentationSlide\(0\)/, "finishing a script restarts that same packet instead of escaping into another source");
 assert.match(playPresentation, /let playPresentationTeleHistory = \[\][\s\S]*?let playPresentationTeleHistoryIndex = 0/, "Swipe View keeps a session-local telestrator history cursor");
 assert.match(playPresentation, /function redoPlayPresentationTele\(\)[\s\S]*?playPresentationTeleHistoryIndex \+= 1[\s\S]*?rebuildPlayPresentationTeleFromHistory\(\)/, "telestrator redo restores the next reversible action");
 assert.match(playPresentation, /function clearPlayPresentationTele\(\)[\s\S]*?commitPlayPresentationTeleAction\(\{ type: "clear" \}\)/, "Clear Board is recorded as an undoable telestrator action");
@@ -271,7 +271,7 @@ assert.match(indexHtml, /id="playPresentationTeleRedo" data-action="redoPlayPres
 assert.match(indexHtml, /id="playPresentationTeleClear" data-action="clearPlayPresentationTele"[\s\S]*?>Clear</, "presentation markup exposes an explicit Clear Board control");
 assert.match(indexHtml, /id="playPresentationTeleExport" data-action="exportPlayPresentationTeleJpg"[\s\S]*?>⬇ JPG</, "presentation markup exposes a local JPG export control");
 assert.match(playPresentation, /function exportPlayPresentationTeleJpg\(\)[\s\S]*?context\.drawImage\(diagram[\s\S]*?context\.drawImage\(markup[\s\S]*?output\.toBlob\(/, "telestrator JPG export composites the rendered diagram and markup locally");
-assert.match(playPresentation, /link\.download = getPlayPresentationTeleExportFilename\(\)/, "telestrator JPG export supplies a safe play-specific download name");
+assert.match(playPresentation, /const filename = getPlayPresentationTeleExportFilename\(\);[\s\S]*?output\.toBlob\([\s\S]*?link\.download = filename/, "telestrator JPG export retains the play name when encoding completes after navigation");
 assert.match(indexHtml, /id="playPresentationTeleStatus" aria-live="polite"/, "telestrator announces destructive and recovery actions to assistive technology");
 
 const gamePlanIndexCards = await source("js/gameplan-index-cards.js");

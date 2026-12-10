@@ -1146,7 +1146,11 @@ function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, curre
   const tertiaryAction = hasFilters
     ? '<button type="button" class="btn btn-secondary" data-action="clearAllFilters">Clear Filters</button>'
     : "";
+  const gamePlanOnly = _isPlayerSummaryQuickFilterActive("gamePlan", "current");
+  const diagramsOnly = _isPlayerSummaryQuickFilterActive("study", "diagram");
+  const notesOnly = _isPlayerSummaryQuickFilterActive("study", "notes");
 
+  const focusedAction = section.contains(document.activeElement) ? document.activeElement : null;
   section.hidden = false;
   section.innerHTML = `
     <div class="pb-player-summary__main">
@@ -1168,9 +1172,9 @@ function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, curre
     </div>
     <div class="pb-player-summary__filters" aria-label="Suggested player filters">
       <span class="pb-player-summary__filter-label">Quick filters</span>
-      <button type="button" class="pb-player-summary__filter-pill${_isPlayerSummaryQuickFilterActive("gamePlan", "current") ? " is-active" : ""}" data-action="applyPlayerPlaybookFilter" data-arg="gamePlan:current">Game Plan</button>
-      <button type="button" class="pb-player-summary__filter-pill pb-player-summary__filter-pill--media${_isPlayerSummaryQuickFilterActive("study", "diagram") ? " is-active" : ""}" data-action="applyPlayerPlaybookFilter" data-arg="study:diagram">Diagrams</button>
-      <button type="button" class="pb-player-summary__filter-pill pb-player-summary__filter-pill--notes${_isPlayerSummaryQuickFilterActive("study", "notes") ? " is-active" : ""}" data-action="applyPlayerPlaybookFilter" data-arg="study:notes">Coach Notes</button>
+      <button type="button" class="pb-player-summary__filter-pill${gamePlanOnly ? " is-active" : ""}" aria-pressed="${gamePlanOnly}" data-action="applyPlayerPlaybookFilter" data-arg="gamePlan:current">Game Plan</button>
+      <button type="button" class="pb-player-summary__filter-pill pb-player-summary__filter-pill--media${diagramsOnly ? " is-active" : ""}" aria-pressed="${diagramsOnly}" data-action="applyPlayerPlaybookFilter" data-arg="study:diagram">Diagrams</button>
+      <button type="button" class="pb-player-summary__filter-pill pb-player-summary__filter-pill--notes${notesOnly ? " is-active" : ""}" aria-pressed="${notesOnly}" data-action="applyPlayerPlaybookFilter" data-arg="study:notes">Coach Notes</button>
       <button type="button" class="pb-player-summary__filter-pill" data-action="openPlayerPlaybookFilters" data-arg="personnel">Personnel</button>
       <button type="button" class="pb-player-summary__filter-pill" data-action="openPlayerPlaybookFilters" data-arg="formation">Formation</button>
       <button type="button" class="pb-player-summary__filter-pill" data-action="openPlayerPlaybookFilters" data-arg="basePlay">Base Play</button>
@@ -1179,6 +1183,11 @@ function renderPlayerPlaybookSummary({ searchTerm = "", filteredCount = 0, curre
       <button type="button" class="pb-player-summary__filter-pill" data-action="openPlayerPlaybookFilters" data-arg="tempo">Tempo</button>
     </div>
   `;
+  if (focusedAction?.dataset.action) {
+    const replacement = Array.from(section.querySelectorAll("button[data-action]")).find((button) =>
+      button.dataset.action === focusedAction.dataset.action && button.dataset.arg === focusedAction.dataset.arg);
+    focusLayerElement(replacement || section.querySelector('button[data-action="openPlayerPlaybookFilters"]'));
+  }
 }
 
 function _isPlayerSummaryQuickFilterActive(key, value) {
