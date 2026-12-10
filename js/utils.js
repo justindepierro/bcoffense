@@ -735,13 +735,13 @@ function showPrompt(message, defaultValue = "", opts = {}) {
  * Show a choice modal — confirm with custom labels for two choices
  * Like confirm but with descriptive button labels instead of OK/Cancel
  * @param {string} message
- * @param {object} opts - { title, icon, option1, option2 }
+ * @param {object} opts - { title, icon, option1, option2, returnFocus }
  * @returns {Promise<string|null>} "option1", "option2", or null if dismissed
  */
 function showChoice(message, opts = {}) {
   return new Promise((resolve) => {
     if (opts.signal?.aborted) return resolve(null);
-    const previouslyFocused = document.activeElement;
+    const previouslyFocused = opts.returnFocus || document.activeElement;
     const title = opts.title || "Choose";
     const icon = opts.icon ? escapeHtml(opts.icon) : communicationIcon("arrows-exchange");
 
@@ -794,10 +794,21 @@ function showChoice(message, opts = {}) {
       overlay.querySelector(".custom-modal").classList.add("custom-modal-wide");
     }
     document.body.appendChild(overlay);
-    _openCustomModalLayer(overlay, `custom-modal-${mid}`);
-
     const firstBtn = overlay.querySelector("[data-choice-value]");
     const firstInput = opts.form?.querySelector("input:not(:disabled)");
+    const id = `custom-modal-${mid}`;
+    const managed = Boolean(opts.returnFocus && typeof openLayer === "function");
+    if (managed) {
+      openLayer(overlay, {
+        id,
+        exclusive: false,
+        initialFocus: firstInput || firstBtn,
+        returnFocus: previouslyFocused,
+        onEscape: () => close(null),
+      });
+    } else {
+      _openCustomModalLayer(overlay, id);
+    }
     const openingFrame = requestAnimationFrame(() => {
       overlay.classList.add("visible");
       (firstInput || firstBtn)?.focus();
@@ -810,11 +821,16 @@ function showChoice(message, opts = {}) {
       closed = true;
       cancelAnimationFrame(openingFrame);
       opts.signal?.removeEventListener("abort", abort);
-      _closeCustomModalLayer(overlay);
+      if (managed) closeLayer(overlay);
+      else _closeCustomModalLayer(overlay);
       overlay.classList.remove("visible");
+      if (managed) {
+        overlay.style.pointerEvents = "none";
+        overlay.setAttribute("aria-hidden", "true");
+      }
       function finishClose() {
         overlay.remove();
-        if (document.activeElement === document.body && previouslyFocused?.isConnected)
+        if (!managed && document.activeElement === document.body && previouslyFocused?.isConnected)
           previouslyFocused.focus();
       }
       if (opts.signal?.aborted) finishClose();

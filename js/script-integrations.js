@@ -85,6 +85,10 @@ function _getScriptIntegrationSource() {
   };
 }
 
+function _scriptBoardHandoffPlay(play) {
+  return { ...play, personnelVariantId: getScriptPersonnelVariantId(play) };
+}
+
 function _uniqueScriptIntegrationPlays(sourcePlays, keyForPlay) {
   const seen = new Set();
   const unique = [];
@@ -97,11 +101,11 @@ function _uniqueScriptIntegrationPlays(sourcePlays, keyForPlay) {
   return unique;
 }
 
-async function sendScriptToGamePlan() {
+async function sendScriptToGamePlan(trigger = document.activeElement) {
   if (
     typeof _gpEnsureBoard !== "function" ||
     typeof _gpUpdateBoard !== "function" ||
-    typeof _gpPlaySignature !== "function"
+    typeof gamePlanTransferCallsMatch !== "function"
   ) {
     showToast("Game Plan is not ready yet.", { type: "error" });
     return;
@@ -112,6 +116,17 @@ async function sendScriptToGamePlan() {
     return;
   }
 
+  const scriptRef = script;
+  const scriptState = JSON.stringify([script, getScriptRowIndices()]);
+  const session = _pbPlaybookWriteSession();
+  const opponent = _gpActiveOpponentKey();
+  const readBoardState = () => JSON.stringify(_gpLoadBoards()[opponent] || null);
+  let boardState = readBoardState();
+  const transferIsCurrent = () => session === _pbPlaybookWriteSession() && scriptRef === script &&
+    scriptState === JSON.stringify([script, getScriptRowIndices()]) && opponent === _gpActiveOpponentKey() &&
+    boardState === readBoardState();
+  const reportChanged = () => showToast("The Script or Game Plan changed. Review it before sending plays.", { type: "warning" });
+
   const routeChoice = await showChoice(
     `<p>Send <strong>${source.plays.length}</strong> ${source.selected ? "selected " : ""}Script play${source.plays.length === 1 ? "" : "s"} to the Game Plan?</p>`,
     {
@@ -119,41 +134,35 @@ async function sendScriptToGamePlan() {
       icon: "🎯",
       option1: "Auto-route by rules/type",
       option2: "Pick one box",
+      returnFocus: trigger,
     },
   );
   if (!routeChoice) return;
+  if (!transferIsCurrent()) return reportChanged();
 
   const board = _gpEnsureBoard();
-  const allBoxItems = _gpGetBoardBoxes(board, { includeHolding: true })
-    .map((box) => ({
-      value: box.id,
-      label: box.label,
-    }));
+  boardState = readBoardState();
   let selectedBoxId = null;
   if (routeChoice === "option2") {
+    const allBoxItems = _gpGetBoardBoxes(board, { includeHolding: true })
+      .map((box) => ({ value: box.id, label: box.label }));
     selectedBoxId = await showListPicker("Choose a Game Plan box:", allBoxItems, {
       title: "Send Script to Box",
       icon: "🎯",
+      returnFocus: trigger,
     });
     if (!selectedBoxId) return;
+    if (!transferIsCurrent()) return reportChanged();
   }
 
-  const uniqueSource = _uniqueScriptIntegrationPlays(
-    source.plays,
-    _scriptIntegrationCallIdentity,
-  );
-  const assigned = new Set(
-    Object.values(board.assignments || {})
-      .flat()
-      .filter(Boolean)
-      .map(_scriptIntegrationCallIdentity),
-  );
+  const uniqueSource = _gpUniqueWristbandCalls(source.plays.map(_scriptBoardHandoffPlay));
+  const assigned = Object.values(board.assignments || {}).flat().filter(Boolean);
   const eligibleSource = uniqueSource.filter(
     (play) => _gpPlayAllowedOnBoard(play, board),
   );
   const restricted = uniqueSource.length - eligibleSource.length;
   const candidates = eligibleSource.filter(
-    (play) => !assigned.has(_scriptIntegrationCallIdentity(play)),
+    (play) => !assigned.some((existing) => gamePlanTransferCallsMatch(existing, play)),
   );
   const skipped = source.plays.length - candidates.length;
   if (!candidates.length) {
@@ -190,44 +199,23 @@ async function sendScriptToGamePlan() {
       title: "Send Script to Game Plan",
       icon: "🎯",
       confirmText: "Send",
+      returnFocus: trigger,
     },
   );
   if (!confirmed) return;
+  if (!transferIsCurrent()) return reportChanged();
 
-  let added = 0;
-  _gpUpdateBoard((latestBoard) => {
-    const existing = new Set(
-      Object.values(latestBoard.assignments || {})
-        .flat()
-        .filter(Boolean)
-        .map(_scriptIntegrationCallIdentity),
-    );
+  const saved = _gpUpdateBoard((latestBoard) => {
     Object.entries(byBox).forEach(([boxId, boxPlays]) => {
-      if (!Array.isArray(latestBoard.assignments[boxId])) {
-        latestBoard.assignments[boxId] = [];
-      }
-      boxPlays.forEach((play) => {
-        const signature = _scriptIntegrationCallIdentity(play);
-        if (
-          existing.has(signature) ||
-          !_gpPlayAllowedOnBoard(play, latestBoard)
-        ) {
-          return;
-        }
-        latestBoard.assignments[boxId].push(
-          typeof copyPlayWithSourceIdentity === "function"
-            ? copyPlayWithSourceIdentity(play)
-            : { ...play },
-        );
-        existing.add(signature);
-        added += 1;
-      });
+      const assignments = latestBoard.assignments[boxId] ||= [];
+      assignments.push(...boxPlays.map((play) => copyPlayWithSourceIdentity(play)));
     });
   });
+  if (!saved) return;
 
   if (typeof requestRenderGamePlan === "function") requestRenderGamePlan();
   showToast(
-    `Sent ${added} Script play${added === 1 ? "" : "s"} to the Game Plan${skipped ? ` (${skipped} skipped)` : ""}.`,
+    `Sent ${candidates.length} Script play${candidates.length === 1 ? "" : "s"} to the Game Plan${skipped ? ` (${skipped} skipped)` : ""}.`,
     { type: "success", duration: 4000, actionLabel: "→ Game Plan", action: () => showTab("gameplan") },
   );
   if (typeof showTab === "function") showTab("gameplan");
@@ -259,7 +247,7 @@ function _scriptWristbandCardName(baseName, cardNumber, cardCount) {
     : cleanName;
 }
 
-async function _confirmScriptWristbandTrim(playCount, capacity) {
+async function _confirmScriptWristbandTrim(playCount, capacity, returnFocus) {
   if (playCount <= capacity) return true;
   return showConfirm(
     `The Script has ${playCount} unique plays, but this option has room for ${capacity}. Continue with the first ${capacity}?`,
@@ -268,11 +256,12 @@ async function _confirmScriptWristbandTrim(playCount, capacity) {
       icon: "🃏",
       confirmText: "Continue",
       cancelText: "Cancel",
+      returnFocus,
     },
   );
 }
 
-async function sendScriptToWristband() {
+async function sendScriptToWristband(trigger = document.activeElement) {
   if (
     typeof wristbandCards === "undefined" ||
     !Array.isArray(wristbandCards) ||
@@ -281,19 +270,26 @@ async function sendScriptToWristband() {
     showToast("Wristband is not ready yet.", { type: "error" });
     return;
   }
+  if (_storageArtifactHeldForReview("wristband", true)) return;
   const source = _getScriptIntegrationSource();
   if (!source.plays.length) {
     showToast("Add plays to the Script first.", { type: "warning" });
     return;
   }
-  // Wristband cells store the effective call. The Script-only selection
-  // would otherwise leave the base personnel and call in the saved card.
-  const wristbandPlays = source.plays.map((play) => {
-    const variantId = getScriptPersonnelVariantId(play);
-    return variantId === "base" ? play : getEffectivePlayVariant(play, variantId);
-  });
+  const wristbandPlays = source.plays.map(getScriptDisplayPlay);
   const uniquePlays = _uniqueScriptIntegrationPlays(wristbandPlays, _scriptIntegrationCallIdentity);
   const repeatedCount = source.plays.length - uniquePlays.length;
+  const user = getCurrentAuthUser();
+  const sourceState = JSON.stringify(source);
+  const wristbandState = _gpWristbandTransferFingerprint();
+  const checkTransferContext = () => {
+    if (user !== getCurrentAuthUser() || sourceState !== JSON.stringify(_getScriptIntegrationSource()) ||
+        wristbandState !== _gpWristbandTransferFingerprint()) {
+      showToast("The Practice Script or Wristband changed. Review the transfer again.", { type: "warning" });
+      return false;
+    }
+    return !_storageArtifactHeldForReview("wristband", true);
+  };
   const mode = await showChoice(
     `<p>Send <strong>${uniquePlays.length}</strong> unique ${source.selected ? "selected " : ""}Script play${uniquePlays.length === 1 ? "" : "s"} to the Wristband?</p>
      ${repeatedCount ? `<p>${repeatedCount} repeated Script call${repeatedCount === 1 ? "" : "s"} will be skipped.</p>` : ""}`,
@@ -302,9 +298,10 @@ async function sendScriptToWristband() {
       icon: "🃏",
       option1: "Build new card(s)",
       option2: "Fill empty cells",
+      returnFocus: trigger,
     },
   );
-  if (!mode) return;
+  if (!mode || !checkTransferContext()) return;
 
   const cellsPerCard = getActiveWristbandCellCount();
   const cellOrder = getWristbandCellIndexesInNumberOrder(cellsPerCard);
@@ -317,9 +314,8 @@ async function sendScriptToWristband() {
     const reusableStarter =
       wristbandCards.length === 1 &&
       !(wristbandCards[0]?.data || []).some(Boolean);
-    const starterAbsorbed = reusableStarter ? getWristbandCardAbsorbedSet(0) : null;
     const starterSlots = reusableStarter
-      ? cellOrder.filter((idx) => !starterAbsorbed.has(idx))
+      ? _gpWristbandDestinationSlots(0)
       : [];
     const capacity = Math.max(0, maxCards - wristbandCards.length) * cellsPerCard + starterSlots.length;
     if (capacity === 0) {
@@ -332,8 +328,9 @@ async function sendScriptToWristband() {
     const shouldContinue = await _confirmScriptWristbandTrim(
       uniquePlays.length,
       capacity,
+      trigger,
     );
-    if (!shouldContinue) return;
+    if (!shouldContinue || !checkTransferContext()) return;
     const playsToAdd = uniquePlays.slice(0, capacity);
     const cardCount = (reusableStarter ? 1 : 0) +
       Math.ceil(Math.max(0, playsToAdd.length - starterSlots.length) / cellsPerCard);
@@ -374,7 +371,7 @@ async function sendScriptToWristband() {
     );
     const emptyCells = wristbandCards.length
       ? cardOrder.reduce(
-        (total, cardIndex) => total + getWristbandEmptyCellIndexes(cardIndex).length,
+          (total, cardIndex) => total + _gpWristbandDestinationSlots(cardIndex).length,
         0,
       )
       : cellsPerCard;
@@ -387,8 +384,9 @@ async function sendScriptToWristband() {
     const shouldContinue = await _confirmScriptWristbandTrim(
       uniquePlays.length,
       emptyCells,
+      trigger,
     );
-    if (!shouldContinue) return;
+    if (!shouldContinue || !checkTransferContext()) return;
     const playsToAdd = uniquePlays.slice(0, emptyCells);
 
     mutateWristbandState(() => {
@@ -406,7 +404,7 @@ async function sendScriptToWristband() {
       let playIndex = 0;
       for (const cardIndex of orderedCardIndices) {
         const cardData = wristbandCards[cardIndex].data;
-        for (const cellIndex of getWristbandEmptyCellIndexes(cardIndex)) {
+        for (const cellIndex of _gpWristbandDestinationSlots(cardIndex)) {
           if (playIndex >= playsToAdd.length) break;
           cardData[cellIndex] = safeDeepClone(playsToAdd[playIndex]);
           playIndex += 1;
@@ -440,7 +438,7 @@ async function sendScriptToWristband() {
 }
 
 // ─── #141: Send Script Plays to Call Sheet ────────────────────────────────────
-async function sendScriptToCallSheet() {
+async function sendScriptToCallSheet(trigger = document.activeElement) {
   if (typeof callSheet === "undefined" || typeof CALLSHEET_CATEGORIES === "undefined") {
     showToast("Open Call Sheet tab first to initialize it", { type: "warning" });
     return;
@@ -461,7 +459,10 @@ async function sendScriptToCallSheet() {
   const scriptRef = script;
   const sourceState = JSON.stringify([script, getScriptRowIndices()]);
   const boardState = JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()]);
-  const fanOut = source.plays.map((play) => ({ play, targets: _gpComputeCallSheetTargets(play, play.type || "") }));
+  const fanOut = source.plays.map((scriptPlay) => {
+    const play = _scriptBoardHandoffPlay(scriptPlay);
+    return { play, targets: _gpComputeCallSheetTargets(play, play.type || "") };
+  });
   const byCat = {};
   fanOut.forEach(({ targets }) => targets.forEach((id) => { byCat[id] = (byCat[id] || 0) + 1; }));
   const filledCatIds = Object.keys(byCat);
@@ -484,7 +485,7 @@ async function sendScriptToCallSheet() {
   const choice = await showChoice(
     `<p>Send <strong>${label}</strong> into <strong>${filledCatIds.length}</strong> call sheet categor${filledCatIds.length !== 1 ? "ies" : "y"}?</p>
      <details style="font-size:var(--font-size-sm);"><summary style="cursor:pointer;color:var(--color-text-muted);">Show breakdown</summary><ul style="margin:var(--space-xs) 0 0 var(--space-md);">${summaryItems}</ul></details>`,
-    { title: "Send Script to Call Sheet", icon: "📄", option1: "Append to existing", option2: "Replace categories" }
+    { title: "Send Script to Call Sheet", icon: "📄", option1: "Append to existing", option2: "Replace categories", returnFocus: trigger }
   );
   if (!choice) return;
   if (!_csTransferIsCurrent(sheetTransfer) || script !== scriptRef ||
@@ -510,6 +511,7 @@ async function sendScriptToCallSheet() {
 
   const saved = saveCallSheet();
   if (typeof renderCallSheet === "function") renderCallSheet();
+  if (pushed > 0 && typeof showTab === "function") showTab("callsheet");
 
   const expected = _csTransferSnapshot();
   if (saved && !hasUnsavedCallSheetWrites()) showUndoToast(
@@ -517,7 +519,6 @@ async function sendScriptToCallSheet() {
     () => _csUndoTransfer(csPreSnapshot, expected, "Script → Call Sheet undone"),
     8000
   );
-  if (pushed > 0 && typeof showTab === "function") showTab("callsheet");
 }
 
 function sendScriptToIndexCallSheet() {
@@ -530,8 +531,9 @@ function sendScriptToIndexCallSheet() {
     showToast("Index Card builder is unavailable", { type: "warning" });
     return;
   }
+  if (!_csPrepareTransfer()) return;
   const scriptName = document.getElementById("scriptName")?.value.trim() || "Practice Script";
-  createSmartCallSheetIndexCard(source.plays, {
+  createSmartCallSheetIndexCard(source.plays.map(_scriptBoardHandoffPlay), {
     name: source.selected ? `${scriptName} Selected Calls` : `${scriptName} Call Card`,
   });
 }

@@ -265,7 +265,7 @@ function openPlaybookCategoryCleanup() {
       <div class="custom-modal-header">
         <span class="custom-modal-icon">🧹</span>
         <h3 class="custom-modal-title" id="catCleanupTitle">Cleanup by Call Sheet Category</h3>
-        <button class="modal-close" aria-label="Close" data-action="closePlaybookCategoryCleanup">×</button>
+        <button type="button" class="btn btn-icon modal-close ml-auto" aria-label="Close" data-action="closePlaybookCategoryCleanup">×</button>
       </div>
       <div class="custom-modal-body cat-cleanup-body">
         <!-- Row 1: Category + Scope -->

@@ -108,12 +108,9 @@ function hydrateWristbandState(source, opts = {}) {
   currentCardIndex = Number.isInteger(source?.currentCardIndex)
     ? Math.max(0, Math.min(source.currentCardIndex, wristbandCards.length - 1))
     : 0;
-  activeWristbandSaveId =
-    source?.activeSaveId ?? source?.id ?? null;
-  activeWristbandTitle =
-    source?.activeTitle || source?.title || "Untitled Wristband";
-  activeWristbandSavedAt =
-    source?.activeSavedAt || source?.savedAt || "";
+  activeWristbandSaveId = opts.asNew ? null : source?.activeSaveId ?? source?.id ?? null;
+  activeWristbandTitle = (!opts.asNew && (source?.activeTitle || source?.title)) || "Untitled Wristband";
+  activeWristbandSavedAt = (!opts.asNew && (source?.activeSavedAt || source?.savedAt)) || "";
 
   applyWristbandDisplaySettings(source?.displaySettings);
   syncWristbandHeaderColorPicker();
@@ -422,9 +419,10 @@ async function confirmEmptyWristbandSave() {
   });
 }
 
-async function saveWristband() {
+async function saveWristband({ returnFocus } = {}) {
   if (_storageArtifactHeldForReview("wristband", true)) return false;
   try {
+    if (returnFocus) focusLayerElement(returnFocus);
     if (!(await confirmEmptyWristbandSave())) return false;
     if (_storageArtifactHeldForReview("wristband", true)) return false;
 
@@ -433,7 +431,7 @@ async function saveWristband() {
       (record) => String(record.id) === String(activeWristbandSaveId),
     );
     if (!active) {
-      return await saveWristbandAs({ skipEmptyCheck: true });
+      return await saveWristbandAs({ skipEmptyCheck: true, returnFocus });
     }
 
     Object.assign(
@@ -459,25 +457,27 @@ async function saveWristband() {
 async function saveWristbandAs(opts = {}) {
   if (_storageArtifactHeldForReview("wristband", true)) return false;
   try {
+    if (opts.returnFocus) focusLayerElement(opts.returnFocus);
     if (!opts.skipEmptyCheck && !(await confirmEmptyWristbandSave())) return false;
     if (_storageArtifactHeldForReview("wristband", true)) return false;
-    const name = await showPrompt(
+    const enteredName = await showPrompt(
       "Name for this wristband set:",
       activeWristbandSaveId
         ? `${activeWristbandTitle} Copy`
         : `Wristband Set ${new Date().toLocaleDateString()}`,
       { title: "Save Wristband As", icon: "💾" },
     );
+    let name = enteredName?.trim();
     if (!name) return false;
     if (_storageArtifactHeldForReview("wristband", true)) return false;
-    const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
+    let saved = getSavedWristbandRecords();
 
     const existing = saved.find(
-      (s) => s.title.toLowerCase() === name.toLowerCase(),
+      (s) => String(s.title || "").trim().toLowerCase() === name.toLowerCase(),
     );
     if (existing) {
       const choice = await showChoice(
-        `A wristband named "${existing.title}" already exists.`,
+        `A wristband named "${escapeHtml(existing.title)}" already exists.`,
         {
           title: "Duplicate Name",
           icon: "⚠️",
@@ -486,21 +486,23 @@ async function saveWristbandAs(opts = {}) {
         },
       );
       if (_storageArtifactHeldForReview("wristband", true)) return false;
+      saved = getSavedWristbandRecords();
       if (choice === "option1") {
+        const target = getSavedWristbandAfterReview(saved, existing);
+        if (!target) return false;
         Object.assign(
-          existing,
-          buildWristbandSaveRecord(name, { id: existing.id }),
+          target,
+          buildWristbandSaveRecord(name, { id: target.id }),
         );
         if (!storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved)) {
           throw new Error("Local storage did not confirm the wristband save.");
         }
-        finalizeWristbandSave(existing);
+        finalizeWristbandSave(target);
         showToast(`✅ "${name}" updated!`);
         return true;
       }
-      if (choice !== "option2") {
-        return false;
-      }
+      if (choice !== "option2") return false;
+      name = getUniqueWristbandCopyTitle(name, saved);
     }
 
     const record = buildWristbandSaveRecord(name);
@@ -564,14 +566,32 @@ function _cloneWristbandTemplateCards(includePlays) {
     Array.isArray(wristbandCards) && wristbandCards.length
       ? wristbandCards
       : [{ name: "Card 1", data: _emptyWristbandCardData() }];
-  return safeDeepClone(cards).map((card, index) => ({
-    ...card,
-    name: card?.name || `Card ${index + 1}`,
-    data:
-      includePlays && Array.isArray(card?.data)
-        ? safeDeepClone(card.data)
-        : _emptyWristbandCardData(),
-  }));
+  return _copyWristbandTemplateCards(cards, includePlays);
+}
+
+function _copyWristbandTemplateCards(cards, includePlays) {
+  return safeDeepClone(cards).map((card, index) => {
+    const { _source, ...copy } = card || {};
+    const data = Array.isArray(copy.data) ? copy.data : _emptyWristbandCardData();
+    const plays = data.map((play) => {
+      if (!includePlays || !play) return null;
+      const { _gpSource, _scriptSource, ...fields } = play;
+      return fields;
+    });
+    return { ...copy, name: copy.name || `Card ${index + 1}`, data: plays };
+  });
+}
+
+function _copyWristbandTemplateStyles(source, includePlays) {
+  if (includePlays) return safeDeepClone(source);
+  return Object.fromEntries(Object.entries(source).map(([key, style]) => [
+    key,
+    { bgColor: style?.bgColor, borderColor: style?.borderColor, textColor: style?.textColor },
+  ]));
+}
+
+function _countStoredWristbandTemplatePlays(cards) {
+  return cards.reduce((total, card) => total + (Array.isArray(card?.data) ? card.data.filter(Boolean).length : 0), 0);
 }
 
 function normalizeWristbandTemplateRecord(record, index = 0) {
@@ -579,40 +599,35 @@ function normalizeWristbandTemplateRecord(record, index = 0) {
   const normalizedType = source.wristbandType === "player" ? "player" : "classic";
   const cards =
     Array.isArray(source.cards) && source.cards.length
-      ? safeDeepClone(source.cards)
+      ? source.cards
       : Array.isArray(source.data)
-        ? [{ name: "Card 1", data: safeDeepClone(source.data) }]
+        ? [{ name: "Card 1", data: source.data }]
         : [{ name: "Card 1", data: _emptyWristbandCardData() }];
-  const countedPlays = _countWristbandRecordPlays({
-    cards,
-    wristbandType: normalizedType,
-  });
+  const countedPlays = _countStoredWristbandTemplatePlays(cards);
   const includePlays =
     source.includePlays !== undefined
       ? Boolean(source.includePlays)
       : countedPlays > 0;
 
   return {
-    id: source.id ?? `wbt-${Date.now()}-${index}`,
+    id: source.id ?? `wbt-legacy-${index}`,
     name: String(
       source.name || source.title || `Wristband Template ${index + 1}`,
     ),
     group: _normalizeWristbandTemplateGroup(source.group || source.positionGroup),
     savedAt: source.savedAt || "",
     wristbandType: normalizedType,
-    wristbandColumns: getWristbandRecordColumns({ ...source, cards, wristbandType: normalizedType }),
+    wristbandColumns: getWristbandRecordClassicColumns({ ...source, cards }),
     numberStyle: normalizeWristbandNumberStyle(source.numberStyle),
     fontAdjust: normalizeWristbandFontAdjust(source.fontAdjust),
     includePlays,
     cardCount: Number(source.cardCount || cards.length) || cards.length,
-    playCount: includePlays
-      ? Number(source.playCount || countedPlays) || countedPlays
-      : 0,
+    playCount: includePlays ? countedPlays : 0,
     headerColor: source.headerColor || "transparent",
-    cards,
+    cards: _copyWristbandTemplateCards(cards, includePlays),
     cellStyles:
       source.cellStyles && typeof source.cellStyles === "object"
-        ? safeDeepClone(source.cellStyles)
+        ? _copyWristbandTemplateStyles(source.cellStyles, includePlays)
         : {},
     favorites: Array.isArray(source.favorites) ? safeDeepClone(source.favorites) : [],
     displaySettings:
@@ -632,33 +647,8 @@ function getWristbandTemplates() {
     : stored && typeof stored === "object"
       ? Object.values(stored)
       : [];
-  const templates = rawTemplates.map((record, index) =>
+  return rawTemplates.map((record, index) =>
     normalizeWristbandTemplateRecord(record, index),
-  );
-  const needsRepair =
-    !Array.isArray(stored) ||
-    rawTemplates.some(
-      (record) =>
-        !record ||
-        typeof record !== "object" ||
-        !record.id ||
-        !record.name ||
-        !Array.isArray(record.cards) ||
-        record.group === undefined ||
-        record.wristbandType === undefined,
-    );
-
-  if (needsRepair) {
-    storageManager.set(WRISTBAND_TEMPLATES_KEY, templates);
-  }
-
-  return templates;
-}
-
-function _saveWristbandTemplates(templates) {
-  storageManager.set(
-    WRISTBAND_TEMPLATES_KEY,
-    Array.isArray(templates) ? templates : [],
   );
 }
 
@@ -676,12 +666,10 @@ function _buildWristbandTemplate(name, group, includePlays) {
     fontAdjust: normalizeWristbandFontAdjust(wbFontAdjust),
     includePlays: Boolean(includePlays),
     cardCount: cards.length,
-    playCount: includePlays
-      ? _countWristbandRecordPlays({ cards, wristbandType: templateType })
-      : 0,
+    playCount: includePlays ? _countStoredWristbandTemplatePlays(cards) : 0,
     headerColor: wristbandHeaderColor,
     cards,
-    cellStyles: safeDeepClone(cellCustomizations),
+    cellStyles: _copyWristbandTemplateStyles(cellCustomizations, includePlays),
     displaySettings: getWristbandDisplayOptions(),
     currentCardIndex,
   };
@@ -697,22 +685,21 @@ function _wristbandTemplateMeta(template) {
     })
     : "Unknown date";
   const playText = template.includePlays
-    ? `${template.playCount || _countWristbandRecordPlays(template)} plays`
+    ? `${template.playCount} play${template.playCount === 1 ? "" : "s"}`
     : "structure only";
+  const cards = template.cardCount || template.cards?.length || 1;
 
   return {
     savedTime,
     playText,
-    cardText: `${template.cardCount || template.cards?.length || 1} card(s)`,
+    cardText: `${cards} card${cards === 1 ? "" : "s"}`,
   };
 }
 
-async function saveWristbandTemplate() {
+async function saveWristbandTemplate({ returnFocus } = {}) {
   try {
-    const totalPlays = _countWristbandRecordPlays({
-      cards: wristbandCards,
-      wristbandType: wristbandType || "classic",
-    });
+    if (returnFocus) focusLayerElement(returnFocus);
+    const totalPlays = _countStoredWristbandTemplatePlays(wristbandCards);
     const defaultName = wristbandCards[currentCardIndex]?.name
       ? `${wristbandCards[currentCardIndex].name} Template`
       : "Wristband Template";
@@ -735,21 +722,22 @@ async function saveWristbandTemplate() {
     if (group === null) return;
 
     let includePlays = false;
-    if (totalPlays > 0) {
+    const hasWriteIns = Object.values(cellCustomizations).some((style) => String(style?.customWriteIn || "").trim());
+    if (totalPlays > 0 || hasWriteIns) {
       const choice = await showChoice(
         "Save only the card structure, or include the filled plays too?",
         {
           title: "Template Contents",
           icon: "📁",
           option1: "Structure only",
-          option2: `Include ${totalPlays} plays`,
+          option2: totalPlays > 0 ? `Include ${totalPlays} play${totalPlays === 1 ? "" : "s"}` : "Include write-ins",
         },
       );
       if (!choice) return;
       includePlays = choice === "option2";
     }
 
-    const templates = getWristbandTemplates();
+    let templates = getWristbandTemplates();
     const nextTemplate = _buildWristbandTemplate(name, group, includePlays);
     const existingIdx = templates.findIndex(
       (template) =>
@@ -759,26 +747,35 @@ async function saveWristbandTemplate() {
     );
 
     if (existingIdx >= 0) {
+      const previous = templates[existingIdx];
       const ok = await showConfirm(
-        `Replace existing <strong>${escapeHtml(templates[existingIdx].group)}</strong> template <strong>${escapeHtml(templates[existingIdx].name)}</strong>?`,
+        `Replace existing <strong>${escapeHtml(previous.group)}</strong> template <strong>${escapeHtml(previous.name)}</strong>?`,
         {
           title: "Replace Template",
           icon: "📁",
           confirmText: "Replace",
           danger: true,
+          returnFocus,
         },
       );
       if (!ok) return;
-      nextTemplate.id = templates[existingIdx].id || nextTemplate.id;
-      templates.splice(existingIdx, 1, nextTemplate);
+      templates = getWristbandTemplates();
+      const index = templates.findIndex((template) => String(template.id) === String(previous.id));
+      if (index < 0 || JSON.stringify(templates[index]) !== JSON.stringify(previous)) {
+        showToast("This Wristband template changed. Reopen Templates and try again.", { type: "warning" });
+        return false;
+      }
+      nextTemplate.id = previous.id;
+      templates[index] = nextTemplate;
     } else {
       templates.unshift(nextTemplate);
     }
 
-    _saveWristbandTemplates(templates);
+    if (!writeWristbandLibraryRecords(WRISTBAND_TEMPLATES_KEY, templates, "wristband template save")) return false;
     showToast(`Saved ${nextTemplate.group} template "${nextTemplate.name}"`, {
       type: "success",
     });
+    return true;
   } catch (err) {
     console.error("saveWristbandTemplate error:", err);
     showToast("❌ Error saving wristband template.", {
@@ -788,7 +785,8 @@ async function saveWristbandTemplate() {
   }
 }
 
-async function openWristbandTemplatesMenu() {
+async function openWristbandTemplatesMenu({ returnFocus } = {}) {
+  if (returnFocus) focusLayerElement(returnFocus);
   const templates = getWristbandTemplates();
   if (templates.length === 0) {
     showToast("No wristband templates yet. Use Template to save one.", {
@@ -811,7 +809,7 @@ async function openWristbandTemplatesMenu() {
         badge: template.includePlays ? "Plays" : "Structure",
       };
     }),
-    { title: "📁 Wristband Templates", icon: "📁" },
+    { title: "📁 Wristband Templates", icon: "📁", returnFocus },
   );
   if (!choice) return;
 
@@ -822,19 +820,19 @@ async function openWristbandTemplatesMenu() {
     option2: "Delete",
   });
   if (!action) return;
-  if (action === "option1") await _loadWristbandTemplate(choice);
-  else if (action === "option2") await _deleteWristbandTemplate(choice);
+  if (action === "option1") await _loadWristbandTemplate(choice, returnFocus);
+  else if (action === "option2") await _deleteWristbandTemplate(choice, returnFocus);
 }
 
-async function _loadWristbandTemplate(templateId) {
+async function _loadWristbandTemplate(templateId, returnFocus) {
   const templates = getWristbandTemplates();
   const template = templates.find(
     (item) => String(item.id) === String(templateId),
   );
   if (!template) return;
-  const playCount = template.playCount || _countWristbandRecordPlays(template);
+  const playCount = template.playCount;
   const playCopy = template.includePlays
-    ? ` This also loads ${playCount} saved play${playCount === 1 ? "" : "s"}.`
+    ? (playCount ? ` This also loads ${playCount} saved play${playCount === 1 ? "" : "s"}.` : " This also loads saved write-ins.")
     : " Cells will start empty.";
   const ok = await showConfirm(
     `Load <strong>${escapeHtml(template.name)}</strong> for <strong>${escapeHtml(template.group)}</strong>? This replaces the current wristband workspace.${playCopy}`,
@@ -843,23 +841,38 @@ async function _loadWristbandTemplate(templateId) {
       icon: "📁",
       confirmText: "Load",
       danger: true,
+      returnFocus,
     },
   );
   if (!ok) return;
+  const current = getWristbandTemplates().find((item) => String(item.id) === String(templateId));
+  if (!current || JSON.stringify(current) !== JSON.stringify(template)) {
+    showToast("This Wristband template changed. Reopen Templates and try again.", { type: "warning" });
+    return false;
+  }
+  if (!flushPendingWristbandAutosaveBeforeWorkspaceChange()) {
+    showToast("Could not save the current wristband locally. Keep it open and try again before loading a template.", {
+      duration: 5000,
+      type: "error",
+    });
+    return false;
+  }
 
-  saveWristbandState();
-  hydrateWristbandState(template, { markDirty: true, preserveFavorites: true });
   resetActiveWristbandIdentity();
+  saveWristbandState();
+  hydrateWristbandState(current, { asNew: true, markDirty: true, preserveFavorites: true });
   if (template.wristbandType === "player") {
     startPlayerWristband();
   } else {
     startClassicWristband();
   }
   scheduleWristbandAutosave();
+  focusWristbandCardTab();
   showToast(`Loaded template "${template.name}"`, { type: "success" });
+  return true;
 }
 
-async function _deleteWristbandTemplate(templateId) {
+async function _deleteWristbandTemplate(templateId, returnFocus) {
   const templates = getWristbandTemplates();
   const template = templates.find(
     (item) => String(item.id) === String(templateId),
@@ -872,21 +885,64 @@ async function _deleteWristbandTemplate(templateId) {
       icon: "🗑️",
       confirmText: "Delete",
       danger: true,
+      returnFocus,
     },
   );
   if (!ok) return;
 
-  _saveWristbandTemplates(
-    templates.filter((item) => String(item.id) !== String(templateId)),
-  );
+  const latest = getWristbandTemplates();
+  const current = latest.find((item) => String(item.id) === String(templateId));
+  if (!current || JSON.stringify(current) !== JSON.stringify(template)) {
+    showToast("This Wristband template changed. Reopen Templates and try again.", { type: "warning" });
+    return false;
+  }
+  if (!writeWristbandLibraryRecords(
+    WRISTBAND_TEMPLATES_KEY, latest.filter((item) => item !== current), "wristband template deletion",
+  )) return false;
   showToast("Template deleted", { type: "success" });
+  return true;
 }
 
 function loadSavedWristbandsList() {
   renderSavedWristbandManager();
 }
 
-function openSavedWristbandManager() {
+function getSavedWristbandRecords() {
+  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
+  return Array.isArray(saved) ? saved : [];
+}
+
+function findSavedWristbandRecord(records, id) {
+  return records.find((record) => record?.id != null && String(record.id) === String(id));
+}
+
+function getSavedWristbandAfterReview(records, reviewed) {
+  const current = findSavedWristbandRecord(records, reviewed.id);
+  if (current && JSON.stringify(current) === JSON.stringify(reviewed)) return current;
+  showToast("This saved wristband changed while you were reviewing it. Check the library and try again.", { type: "warning" });
+  return null;
+}
+
+function getUniqueWristbandCopyTitle(title, records) {
+  const used = new Set(records.map((record) => String(record?.title || "").trim().toLowerCase()));
+  const base = `${title || "Wristband"} Copy`;
+  let candidate = base;
+  let suffix = 2;
+  while (used.has(candidate.toLowerCase())) candidate = `${base} ${suffix++}`;
+  return candidate;
+}
+
+function writeWristbandLibraryRecords(key, records, action) {
+  try {
+    if (storageManager.set(key, records)) return true;
+  } catch (error) {
+    console.warn(`Could not ${action}.`, error);
+  }
+  showToast(`Could not confirm the ${action}. Check the library before retrying.`, { type: "error", duration: 5000 });
+  return false;
+}
+
+function openSavedWristbandManager({ returnFocus } = {}) {
   renderSavedWristbandManager();
   const overlay = setWristbandOverlayVisibility(
     "wbSavedManagerOverlay",
@@ -894,8 +950,12 @@ function openSavedWristbandManager() {
     { visibilityClass: "show", openClass: true },
   );
   if (!overlay) return;
-  trapFocus(overlay);
-  setTimeout(() => document.getElementById("wbSavedManagerSearch")?.focus(), 0);
+  openLayer(overlay, {
+    initialFocus: document.getElementById("wbSavedManagerSearch"),
+    returnFocus,
+    scrollElement: document.getElementById("savedWristbandsList"),
+    onEscape: closeSavedWristbandManager,
+  });
 }
 
 function closeSavedWristbandManager() {
@@ -904,12 +964,23 @@ function closeSavedWristbandManager() {
     false,
     { visibilityClass: "show", openClass: true },
   );
+  closeLayer("wbSavedManagerOverlay");
+}
+
+function restoreSavedWristbandManagerFocus(trigger) {
+  if (!trigger) return;
+  const search = document.getElementById("wbSavedManagerSearch");
+  const replacement = document.querySelector(
+    `#savedWristbandsList [data-action="${CSS.escape(trigger.dataset.action)}"][data-idx="${CSS.escape(trigger.dataset.idx)}"]`,
+  );
+  focusLayerElement(replacement || search);
 }
 
 function renderSavedWristbandManager() {
-  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
+  const saved = getSavedWristbandRecords();
   const container = document.getElementById("savedWristbandsList");
   if (!container) return;
+  const focused = container.contains(document.activeElement) ? document.activeElement : null;
 
   const search = (
     document.getElementById("wbSavedManagerSearch")?.value || ""
@@ -921,7 +992,7 @@ function renderSavedWristbandManager() {
   const favoriteCount = (wb) =>
     Array.isArray(wb.favorites) ? normalizeWbLibraryReferences(wb.favorites).length : 0;
   const filtered = saved
-    .filter((record) => !search || String(record.title || "").toLowerCase().includes(search))
+    .filter((record) => record?.id != null && (!search || String(record.title || "").toLowerCase().includes(search)))
     .sort((left, right) => {
       if (sortMode === "name") {
         return String(left.title || "").localeCompare(String(right.title || ""));
@@ -935,11 +1006,15 @@ function renderSavedWristbandManager() {
         ? "No saved wristbands yet."
         : "No saved wristbands match that search."
       }</div>`;
+    restoreSavedWristbandManagerFocus(focused);
     return;
   }
 
   container.innerHTML = filtered
     .map((s) => {
+      const id = escapeAttr(s.id);
+      const cards = cardCount(s);
+      const plays = totalPlays(s);
       const isActive = String(activeWristbandSaveId) === String(s.id);
       const savedTime = s.savedAt
         ? new Date(s.savedAt).toLocaleDateString("en-US", {
@@ -957,36 +1032,38 @@ function renderSavedWristbandManager() {
             </div>
             <div class="saved-card-meta">
               <span>${s.wristbandType === "player" ? "🃏 Player" : "📋 Classic"}</span>
-              <span>🃏 ${cardCount(s)} card(s)</span>
-              <span>📝 ${totalPlays(s)} plays</span>
+              <span>🃏 ${cards} card${cards === 1 ? "" : "s"}</span>
+              <span>📝 ${plays} play${plays === 1 ? "" : "s"}</span>
               ${favoriteCount(s) > 0 ? `<span>⭐ ${favoriteCount(s)} pinned</span>` : ""}
               ${savedTime ? `<span>💾 ${savedTime}</span>` : ""}
             </div>
           </div>
           <div class="saved-card-actions">
-            <button class="saved-load-btn" data-action="loadWristband" data-idx="${s.id}" title="Load this wristband">Load</button>
-            <button class="saved-load-btn" data-action="duplicateSavedWristband" data-arg="${s.id}" title="Duplicate">Copy</button>
-            <button class="saved-rename-btn" data-action="renameSavedWristband" data-idx="${s.id}" title="Rename">✏️</button>
-            <button class="saved-overwrite-btn" data-action="overwriteSavedWristband" data-idx="${s.id}" title="Overwrite with current wristband">⬆️</button>
-            <button class="saved-del-btn" data-action="deleteSavedWristband" data-idx="${s.id}" title="Delete">✕</button>
+            <button class="saved-load-btn" data-action="loadWristband" data-idx="${id}" title="Load this wristband">Load</button>
+            <button class="saved-load-btn" data-action="duplicateSavedWristband" data-idx="${id}" title="Duplicate">Copy</button>
+            <button class="saved-rename-btn" data-action="renameSavedWristband" data-idx="${id}" aria-label="Rename" title="Rename">✏️</button>
+            <button class="saved-overwrite-btn" data-action="overwriteSavedWristband" data-idx="${id}" aria-label="Overwrite with current wristband" title="Overwrite with current wristband">⬆️</button>
+            <button class="saved-del-btn" data-action="deleteSavedWristband" data-idx="${id}" aria-label="Delete" title="Delete">✕</button>
           </div>
         </div>
       `;
     })
     .join("");
+  restoreSavedWristbandManagerFocus(focused);
 }
 
-function duplicateSavedWristband(id) {
-  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
-  const source = saved.find((record) => String(record.id) === String(id));
+function duplicateSavedWristband(id, trigger) {
+  const saved = getSavedWristbandRecords();
+  const source = findSavedWristbandRecord(saved, id);
   if (!source) return;
   const copy = safeDeepClone(source);
   copy.id = Date.now();
-  copy.title = `${source.title} Copy`;
+  copy.title = getUniqueWristbandCopyTitle(source.title, saved);
   copy.savedAt = new Date().toISOString();
   saved.push(copy);
-  storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved);
+  if (!writeWristbandLibraryRecords(STORAGE_KEYS.SAVED_WRISTBANDS, saved, "wristband copy")) return false;
   refreshWristbandSavedReferences();
+  restoreSavedWristbandManagerFocus(trigger);
   showToast(`"${copy.title}" created`, { type: "success" });
 }
 
@@ -996,16 +1073,16 @@ function refreshWristbandSavedReferences() {
   populateWristbandHighlightDropdown();
 }
 
-async function loadWristband(id) {
+async function loadWristband(id, trigger) {
   try {
+    if (trigger) focusLayerElement(trigger);
     if (typeof traceWristbandAction === "function") {
       traceWristbandAction("load saved start", {
         action: "loadWristband",
         id,
       });
     }
-    const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
-    let wb = saved.find((s) => s.id === id);
+    let wb = findSavedWristbandRecord(getSavedWristbandRecords(), id);
     if (!wb) {
       if (typeof traceWristbandAction === "function") {
         traceWristbandAction("load saved missing", {
@@ -1036,11 +1113,11 @@ async function loadWristband(id) {
 
     // The target was read before the flush. Re-read it so loading the already
     // open wristband cannot hydrate an old object over the edit just saved.
-    const refreshedSaved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
-    const refreshed = Array.isArray(refreshedSaved)
-      ? refreshedSaved.find((record) => record.id === id)
-      : null;
-    if (refreshed) wb = refreshed;
+    wb = findSavedWristbandRecord(getSavedWristbandRecords(), id);
+    if (!wb) {
+      showToast("This saved wristband is no longer in the library.", { type: "warning" });
+      return false;
+    }
 
     hydrateWristbandState(wb, { discardDraft: true });
     historyManager.clear("wristband");
@@ -1055,6 +1132,7 @@ async function loadWristband(id) {
 
     showToast(`Loaded "${wb.title}"`);
     closeSavedWristbandManager();
+    if (trigger) focusWristbandCardTab();
     if (typeof traceWristbandAction === "function") {
       traceWristbandAction("load saved complete", {
         action: "loadWristband",
@@ -1077,28 +1155,30 @@ async function loadWristband(id) {
   }
 }
 
-async function deleteSavedWristband(id) {
-  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
-  const target = saved.find((s) => s.id === id);
+async function deleteSavedWristband(id, trigger) {
+  const target = findSavedWristbandRecord(getSavedWristbandRecords(), id);
   if (!target) return;
-  const ok = await showConfirm(`Delete "${target.title}"?`, {
+  const ok = await showConfirm(`Delete "${escapeHtml(target.title)}"?`, {
     title: "Delete Wristband",
     icon: "🗑️",
     confirmText: "Delete",
     danger: true,
+    returnFocus: trigger,
   });
   if (!ok) return;
 
-  const filtered = saved.filter((s) => s.id !== id);
-  storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, filtered);
-  refreshWristbandSavedReferences();
+  const saved = getSavedWristbandRecords();
+  const current = getSavedWristbandAfterReview(saved, target);
+  if (!current) return false;
+  const filtered = saved.filter((record) => record !== current);
+  if (!writeWristbandLibraryRecords(STORAGE_KEYS.SAVED_WRISTBANDS, filtered, "wristband deletion")) return false;
   showToast(`"${target.title}" deleted`);
   if (String(activeWristbandSaveId) === String(id)) {
     resetActiveWristbandIdentity();
     markWristbandDirty();
   }
 
-  if (scriptWristband && scriptWristband.id === id) {
+  if (scriptWristband && String(scriptWristband.id) === String(id)) {
     scriptWristband = null;
     const wbSelect = document.getElementById("scriptWristbandSelect");
     const wbInfo = document.getElementById("scriptWristbandInfo");
@@ -1106,42 +1186,50 @@ async function deleteSavedWristband(id) {
     if (wbInfo) wbInfo.textContent = "";
     renderScript();
   }
+  refreshWristbandSavedReferences();
+  restoreSavedWristbandManagerFocus(trigger);
 }
 
-async function renameSavedWristband(id) {
-  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
-  const wb = saved.find((s) => s.id === id);
-  if (!wb) return;
-  const newName = await showPrompt("Rename wristband:", wb.title, {
+async function renameSavedWristband(id, trigger) {
+  const target = findSavedWristbandRecord(getSavedWristbandRecords(), id);
+  if (!target) return;
+  if (trigger) focusLayerElement(trigger);
+  const newName = await showPrompt("Rename wristband:", target.title, {
     title: "Rename",
     icon: "✏️",
   });
   if (newName && newName.trim()) {
+    const saved = getSavedWristbandRecords();
+    const wb = getSavedWristbandAfterReview(saved, target);
+    if (!wb) return false;
     wb.title = newName.trim();
     wb.savedAt = new Date().toISOString();
-    storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved);
+    if (!writeWristbandLibraryRecords(STORAGE_KEYS.SAVED_WRISTBANDS, saved, "wristband rename")) return false;
     if (String(activeWristbandSaveId) === String(id)) {
       activeWristbandTitle = wb.title;
       activeWristbandSavedAt = wb.savedAt;
     }
     refreshWristbandSavedReferences();
+    restoreSavedWristbandManagerFocus(trigger);
     updateWristbandSaveChrome();
     showToast(`Renamed to "${wb.title}"`);
   }
 }
 
-async function overwriteSavedWristband(id) {
+async function overwriteSavedWristband(id, trigger) {
   if (_storageArtifactHeldForReview("wristband", true)) return false;
-  const saved = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
-  const wb = saved.find((s) => s.id === id);
-  if (!wb) return;
+  const target = findSavedWristbandRecord(getSavedWristbandRecords(), id);
+  if (!target) return;
   const ok = await showConfirm(
-    `Overwrite "${wb.title}" with the current wristband?`,
-    { title: "Overwrite", icon: "⚠️", confirmText: "Overwrite", danger: true },
+    `Overwrite "${escapeHtml(target.title)}" with the current wristband?`,
+    { title: "Overwrite", icon: "⚠️", confirmText: "Overwrite", danger: true, returnFocus: trigger },
   );
   if (!ok) return;
   if (_storageArtifactHeldForReview("wristband", true)) return false;
 
+  const saved = getSavedWristbandRecords();
+  const wb = getSavedWristbandAfterReview(saved, target);
+  if (!wb) return false;
   Object.assign(wb, buildWristbandSaveRecord(wb.title, { id: wb.id }));
   if (!storageManager.set(STORAGE_KEYS.SAVED_WRISTBANDS, saved)) {
     markWristbandDirty();
@@ -1149,5 +1237,7 @@ async function overwriteSavedWristband(id) {
     return false;
   }
   finalizeWristbandSave(wb);
+  restoreSavedWristbandManagerFocus(trigger);
   showToast(`"${wb.title}" updated!`);
+  return true;
 }

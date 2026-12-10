@@ -4156,6 +4156,7 @@ function boardDailyFixture() {
   let pinnedPostId = null;
   let pinRevision = 0;
   const writes = [];
+  const presentationReads = [];
 
   async function install(page, role) {
     const canPublish = role !== "player";
@@ -4205,6 +4206,13 @@ function boardDailyFixture() {
       expect(request.headers()["x-bc-expected-team"]).toBe("team-e2e");
       if (params.has("catalog")) return route.fulfill({ json: { ok: true, seasonId, releaseRevision, plays: RELEASED_CARDS, practices: [PRACTICE] } });
       const pinnedPost = posts.find((post) => post.id === pinnedPostId) || null;
+      if (params.has("presentation") && params.get("practice") === PRACTICE.id) {
+        const post = posts.find((item) => item.id === params.get("post"));
+        if (post?.mentions.some((mention) => mention.kind === "practice" && mention.id === PRACTICE.id)) {
+          presentationReads.push({ role, postId: post.id, practiceId: PRACTICE.id });
+          return route.fulfill({ json: { ok: true, title: PRACTICE.label, startIndex: 0, plays: RELEASED_PLAYS.slice(3) } });
+        }
+      }
       if (params.has("post")) {
         const post = posts.find((item) => item.id === params.get("post"));
         return post ? route.fulfill({ json: { ok: true, seasonId, post, canPublish, pinnedPostId, pinRevision,
@@ -4222,7 +4230,7 @@ function boardDailyFixture() {
     pinRevision = 0;
   }
 
-  return { install, first, second, nextSeason, rollSeason, writes };
+  return { install, first, second, nextSeason, rollSeason, writes, presentationReads };
 }
 
 test("reviews released collection and practice shares before adding them to an existing draft", async ({ page }) => {
@@ -4326,6 +4334,65 @@ test("reviews released collection and practice shares before adding them to an e
   expect(fixture.writes[4]).toMatchObject({ body: { playIds: [RELEASED_CARDS[2].id, RELEASED_CARDS[1].id],
     mentions: [expect.objectContaining({ kind: "practice", id: PRACTICE.id })] } });
   await assertNoHorizontalOverflow(page);
+});
+
+test("a saved Script card shares the exact practice link a player opens on the Bulletin Board", async ({ page, browser, baseURL }, info) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(info.project.name),
+    "Uses a disposable desktop workspace.");
+  test.setTimeout(60_000);
+  const fixture = boardDailyFixture();
+  await fixture.install(page, "coach");
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await page.evaluate(({ practice, calls }) => {
+    storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [
+      { id: practice.id, name: practice.label, date: practice.date, plays: calls, playerVisible: true },
+      { id: "other-audit-practice", name: "Other released practice", date: practice.date, plays: calls.slice(0, 1), playerVisible: true },
+    ], { skipCloudAutoPush: true });
+  }, { practice: PRACTICE, calls: RELEASED_PLAYS.slice(3) });
+  await goToTab(page, "script");
+  await page.locator("#script .script-workbench-primary-actions").getByRole("button", { name: "Actions" }).press("Enter");
+  await page.getByRole("button", { name: /^Workspace Tools/ }).press("Enter");
+  const share = page.locator("#savedScriptsList").getByRole("button", { name: `Share ${PRACTICE.label} to Bulletin Board`, exact: true });
+  const composer = page.getByRole("dialog", { name: "New team post" });
+  await share.press("Enter");
+  const preview = composer.locator("#teamStreamComposerShare");
+  await expect(preview).toContainText(PRACTICE.label);
+  await expect(preview.getByRole("button", { name: "Add practice link", exact: true })).toBeEnabled();
+  await composer.getByRole("button", { name: "Close team post composer" }).press("Enter");
+  await expect(share).toBeFocused();
+  expect(fixture.writes).toEqual([{ role: "coach", body: expect.objectContaining({ action: "preview-share", practiceId: PRACTICE.id }) }]);
+
+  await share.press("Enter");
+  await preview.getByRole("button", { name: "Add practice link", exact: true }).press("Enter");
+  await expect(composer.getByRole("textbox", { name: "Message" })).toHaveValue(`@${PRACTICE.label}`);
+  await composer.getByRole("button", { name: "Post to Bulletin Board", exact: true }).press("Enter");
+  await expect.poll(() => fixture.writes.at(-1)?.body.mentions).toEqual([
+    expect.objectContaining({ kind: "practice", id: PRACTICE.id }),
+  ]);
+  const postId = fixture.writes.at(-1).body.id;
+  const audience = await browser.newContext({ baseURL, viewport: page.viewportSize(), serviceWorkers: "block" });
+  try {
+    const player = await audience.newPage();
+    await fixture.install(player, "player");
+    await login(player, { role: "player" });
+    await dismissFirstUse(player);
+    await goToTab(player, "bulletinboard");
+    const post = player.locator(`#bulletinboard [data-team-stream-post="${postId}"]`);
+    const practiceLink = post.getByRole("button", { name: `@${PRACTICE.label}`, exact: true });
+    await practiceLink.press("Enter");
+    const presentation = player.locator("#playPresentationOverlay");
+    await expect(presentation.locator("#playPresentationTitle")).toContainText(RELEASED_PLAYS[3].play);
+    await player.keyboard.press("ArrowRight");
+    await expect(presentation.locator("#playPresentationTitle")).toContainText(RELEASED_PLAYS[4].play);
+    await presentation.locator("#playPresentationClose").press("Enter");
+    await expect(practiceLink).toBeFocused();
+    expect(fixture.presentationReads).toEqual([{ role: "player", postId, practiceId: PRACTICE.id }]);
+    await assertNoHorizontalOverflow(player);
+    await player.screenshot({ path: info.outputPath("received-practice-link.png"), animations: "disabled", scale: "css" });
+  } finally {
+    await audience.close();
+  }
 });
 
 test("pins one current post across Home and Board, with staff and player boundaries", async ({ page: coach, browser, baseURL }, testInfo) => {

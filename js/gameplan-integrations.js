@@ -644,7 +644,7 @@ async function pushGamePlanToScript() {
   if (pushed > 0 && typeof showTab === "function") showTab("script");
 }
 
-function _gpGetWristbandTransferSources(board) {
+function _gpGetWristbandTransferSources(board, { includeEmptyBoxes = false } = {}) {
   const boxes = _gpGetBoardBoxes(board, { includeHidden: true }).map(({ id, label }) => ({
     id,
     label,
@@ -653,7 +653,7 @@ function _gpGetWristbandTransferSources(board) {
   const groups = [
     { value: "all", label: "All drafted plays", plays: boxes.filter(({ id }) => id !== GP_HOLDING_ID).flatMap(({ plays }) => plays) },
     { value: "marked", label: "Marked for Wristband", plays: boxes.flatMap(({ plays }) => plays.filter((play) => _gpHasFlag(play, "wb"))) },
-    ...boxes.filter(({ plays }) => plays.length).map(({ id, label, plays }) => ({ value: `box:${id}`, label, plays })),
+    ...boxes.filter(({ plays }) => includeEmptyBoxes || plays.length).map(({ id, label, plays }) => ({ value: `box:${id}`, label, plays })),
   ];
   return groups;
 }
@@ -678,7 +678,7 @@ function _gpReadWristbandTransferSource(link = null) {
   const opponentKey = link ? link.opponent || "__unassigned__" : _gpActiveOpponentKey();
   const board = opponentKey === _gpActiveOpponentKey() ? _gpEnsureBoard() : _gpLoadBoards()[opponentKey];
   if (!board) return null;
-  const group = _gpGetWristbandTransferSources(board).find(({ value }) => value === (link?.scope || "all"));
+  const group = _gpGetWristbandTransferSources(board, { includeEmptyBoxes: true }).find(({ value }) => value === (link?.scope || "all"));
   if (!group) return null;
   const opponent = opponentKey === "__unassigned__" ? "" : opponentKey;
   const title = opponent ? `Game Plan vs ${opponent}` : "Game Plan";
@@ -830,7 +830,7 @@ async function pushGamePlanToWristband(options = {}) {
     }
     const plan = updatePreview();
     if (!plan.plays.length || plan.missing) return false;
-    const source = { type: "gameplan", opponent, scope: getSource().value, ts: Date.now() };
+    const source = { type: "gameplan", opponent, scope: getSource().value, groupId: createPlayId("wb-source"), ts: Date.now() };
     const baseName = nameControl.value.trim() || defaultName;
     const copies = plan.plays.map((play) =>
       copyPlayWithSourceIdentity(_gpStripFlags(_gpExternalPlayCopy(play)), { _gpSource: true }));

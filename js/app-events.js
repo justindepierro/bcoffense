@@ -157,6 +157,9 @@ const _ELEMENT_FNS = new Set([
   "openCallSheetCellMenu",
   "openCallSheetIndexPlayMenu",
   "openGamePlanPlayActionMenu",
+  "sendScriptToGamePlan",
+  "sendScriptToCallSheet",
+  "sendScriptToWristband",
   "openPlayersAdmin",
   "openPrintStudio",
   "toggleHelpPanel",
@@ -772,17 +775,26 @@ document.addEventListener("click", (e) => {
     case "selectPlayForCell":
       selectPlayForCell(parseInt(el.dataset.idx, 10));
       return;
+    case "openSavedWristbandManager":
+      openSavedWristbandManager({ returnFocus: el });
+      return;
+    case "openWristbandTemplatesMenu":
+      openWristbandTemplatesMenu({ returnFocus: el });
+      return;
     case "loadWristband":
-      loadWristband(parseInt(el.dataset.idx, 10));
+      loadWristband(el.dataset.idx, el);
+      return;
+    case "duplicateSavedWristband":
+      duplicateSavedWristband(el.dataset.idx, el);
       return;
     case "renameSavedWristband":
-      renameSavedWristband(parseInt(el.dataset.idx, 10));
+      renameSavedWristband(el.dataset.idx, el);
       return;
     case "overwriteSavedWristband":
-      overwriteSavedWristband(parseInt(el.dataset.idx, 10));
+      overwriteSavedWristband(el.dataset.idx, el);
       return;
     case "deleteSavedWristband":
-      deleteSavedWristband(parseInt(el.dataset.idx, 10));
+      deleteSavedWristband(el.dataset.idx, el);
       return;
     case "toggleWbFavorite":
       toggleWbFavorite(parseInt(el.dataset.idx, 10));

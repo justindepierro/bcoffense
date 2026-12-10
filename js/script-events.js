@@ -169,7 +169,7 @@ function initScriptEvents() {
           applyPreferredForPeriod(idx);
           break;
         case "pushPeriodToCallSheet":
-          pushPeriodToCallSheet(idx);
+          pushPeriodToCallSheet(idx, el);
           break;
         case "promoteScriptDepthPlayer":
           promoteScriptDepthPlayer(idx, el.dataset.slot, el.dataset.playerId);

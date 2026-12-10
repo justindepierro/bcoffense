@@ -717,7 +717,7 @@ async function openPlaybookSanitizeFiltered() {
     });
   } else {
     _captureSanitizeFilteredSnapshot();
-    showToast(`Cleaning up ${filteredPlays.length} filtered plays`, {
+    showToast(`Cleaning up ${filteredPlays.length} filtered ${filteredPlays.length === 1 ? "play" : "plays"}`, {
       duration: 2000,
       type: "info",
     });
@@ -1844,19 +1844,8 @@ function _focusNextSanitizeInput(currentEl) {
 async function openPlayEditorFromSanitize(masterIdxStr) {
   if (!await _sanitizeFlushBeforeAction()) return;
   const masterIdx = parseInt(masterIdxStr, 10);
-  if (!Number.isFinite(masterIdx) || !plays[masterIdx]) return;
   const play = plays[masterIdx];
-  // openPlayEditor expects an index into filteredPlays. Make sure the play is
-  // present there; if not, temporarily expand filteredPlays so the editor can
-  // open without disrupting the user's playbook view.
-  let filteredIdx = filteredPlays.indexOf(play);
-  if (filteredIdx < 0) {
-    const selectedPlay = filteredPlays[selectedRowIndex];
-    filteredPlays = [...plays];
-    selectedRowIndex = selectedPlay ? filteredPlays.indexOf(selectedPlay) : -1;
-    filteredIdx = filteredPlays.indexOf(play);
-  }
-  if (filteredIdx < 0 || typeof openPlayEditor !== "function") return;
+  if (!play || typeof openPlayEditorForPlay !== "function") return;
 
   const sanitizeOverlay = document.getElementById("playbookSanitizeOverlay");
   const sanitizeWasVisible = sanitizeOverlay && sanitizeOverlay.classList.contains("visible");
@@ -1865,7 +1854,7 @@ async function openPlayEditorFromSanitize(masterIdxStr) {
   );
   if (sanitizeWasVisible) sanitizeOverlay.classList.remove("visible");
 
-  openPlayEditor(filteredIdx, { nestedLayer: Boolean(sanitizeWasVisible) });
+  openPlayEditorForPlay(play, { nestedLayer: Boolean(sanitizeWasVisible) });
   const editorOverlay = document.getElementById("playEditorOverlay");
   if (sanitizeWasVisible && !editorOverlay?.classList.contains("visible")) {
     sanitizeOverlay.classList.add("visible");

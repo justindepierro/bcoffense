@@ -67,7 +67,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **30. Fields and variants.** Exercise roster and responsibility pickers, personnel overrides, Opposite/Same As, inherited fields, and reset.
 - [x] **31. Collections.** Save, load, rename, share, and remove a collection. Verify membership and order with active filters and after reload.
 - [x] **32. Reports.** Open Data Health, Balance, Situations, Touches, Constraints, and Identity. Compare counts, drill-downs, and empty states with fixtures.
-- [ ] **33. Cleanup.** Check field, category, relationship, media, and responsibility cleanup. Compare preview scope and count, cancel, then apply to known records.
+- [x] **33. Cleanup.** Check field, category, relationship, media, and responsibility cleanup. Compare preview scope and count, cancel, then apply to known records.
 - [ ] **34. CSV and handoffs.** Exercise valid and invalid import, preview/rejected rows, and CSV round trip. Verify exact filtered sets sent to Script and Call Sheet.
 
 ## 35–43 · Practice Script
@@ -80,7 +80,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **40. Formatting.** Check fields, density, shift and motion styles, wristband numbers, and per-period protection. Compare rows, presentation, and print.
 - [x] **41. Saves and templates.** Save current, duplicate, load, rename, archive, restore, and manage templates. Verify artifact identity and retry after failure.
 - [x] **42. Media and practice delivery.** Open diagrams, clips, and discussion. Enter and exit presentation. Verify player publishing and homework entry points.
-- [ ] **43. Handoffs.** Send a script or selected period to Game Plan, Call Sheet, Wristband, and Bulletin Board where offered. Verify membership, order, identity, and formatting.
+- [x] **43. Handoffs.** Send a script or selected period to Game Plan, Call Sheet, Wristband, and Bulletin Board where offered. Verify membership, order, identity, and formatting.
 
 ## 44–51 · Wristband
 
@@ -91,7 +91,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **48. Cell and bulk operations.** Check selection, copy/paste, swap, merge, move, find/replace, Undo, and Redo. Confirm ordering and which settings follow cells.
 - [x] **49. Formatters.** Verify fields, component order, uppercase, no-vowels options, Under markers, write-ins, shift and motion styles, and line-call-only. Compare cell overrides with card-wide settings.
 - [x] **50. Appearance.** Verify font adjustment, number style, header and card colors, column colors, logo, and reset on filled and empty previews.
-- [ ] **51. Saves and source links.** Test templates, Save As, load, create from Script or Game Plan, reconcile, and send to Call Sheet. Compare membership and linked numbers.
+- [x] **51. Saves and source links.** Test templates, Save As, load, create from Script or Game Plan, reconcile, and send to Call Sheet. Compare membership and linked numbers.
 
 ## 52–59 · Call Sheet
 
@@ -291,6 +291,10 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2149` | 42 · Script media and practice delivery sign-off | Chromium and desktop WebKit verified direct Script discussion, the current period on repeated plays, diagram retry, nested clip and tutorial playback, and focus return to a rebuilt row. Saved-practice homework excludes trashed sources and coach-hidden plays, preserves original periods and row positions, and returns focus to the source card. Simulated release and notification endpoints verified publish retry, withdrawal of one practice, continued access to another, and the withdrawal confirmation. The existing Private Homework send and submission test passed in isolated WebKit after a timeout during the concurrent run. See the [Script media](tests/specs/120-desktop-script-media.spec.js), [homework](tests/specs/79-desktop-quiz-coach-homework.spec.js), and [release](tests/specs/87-desktop-sync-release.spec.js) specs and `.gate-artifacts/desktop-audit/batch-twenty-seven-script-media/` and `.gate-artifacts/desktop-audit/batch-twenty-seven-script-delivery/`. |
 | `v2149` | 46 · Wristband library and fill sign-off | Chromium and desktop WebKit verified combined library filters, empty and partial cards, full-card capacity, exact Auto-Fill and Smart Fill counts, overflow Undo, and manual duplicate handling. Pinned and Recent followed play identity after deleting an earlier Playbook row and reloading. Legacy numeric preferences resolved on startup and a protected reload, with persistence after the workspace lock was released. Quick Search trimmed line-call queries, labeled matching alternate personnel, and returned keyboard focus. The cell editor remains the place to select a personnel variant for a specific cell. See the [library spec](tests/specs/118-desktop-wristband-library.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-seven-wristband-library/`. |
 | `v2149` | 06, 100 · Twenty-seventh fix batch retest | Both desktop engines passed seven cross-workbench checks covering presenter navigation, Classic and Player Wristband output, and the full coaching workflow through player release. See `.gate-artifacts/desktop-audit/batch-twenty-seven-cross-workbench/`. |
+| `v2150` | 33 · Playbook Cleanup sign-off | Chromium and desktop WebKit tested all six staff Data menu routes with known records, including filtered and empty scopes, nested field editing, responsibility inheritance, category updates, reciprocal relationships, and diagram preview and attachment. Tests cancelled previews, checked exact persisted changes, simulated a failed save, and recorded which media writes reached the fixture. The Category and Responsibilities Close targets were checked for initial focus and size. See the [Cleanup spec](tests/specs/121-desktop-playbook-cleanup.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-eight-playbook-cleanup/`. |
+| `v2150` | 43 · Direct Script handoffs sign-off | Chromium and desktop WebKit verified whole-Script and selected-period routes. Game Plan, Call Sheet, and Index Card retained the original and approved personnel calls. Tests verified hashes, order, saved Sheet continuity, rejection of stale opponent changes, and category replacement Undo. Fill empty cells placed only the selected period into Wristband and skipped a reserved write-in. A separate player fixture followed the exact practice link posted from a saved Script card, moved through both released calls in order, and returned to the link. See the [direct handoff](tests/specs/122-desktop-script-handoffs.spec.js), [Wristband source](tests/specs/124-desktop-wristband-source-links.spec.js), and [Bulletin Board](tests/specs/41-team-stream.spec.js) specs and `.gate-artifacts/desktop-audit/batch-twenty-eight-script-handoffs/` and `.gate-artifacts/desktop-audit/batch-twenty-eight-wristband-sources/`. |
+| `v2150` | 51 · Wristband saves and source links sign-off | Chromium and desktop WebKit verified exact saved IDs, keyboard and pointer actions, Save As cancellation and copy, reload, failed writes and retry, template structure and content, and the hidden Classic width in Player. A card from a named Script retained its approved call and linked to the original practice after opening a different Script and reloading. Game Plan reconciliation retained its original opponent and bucket across two linked overflow cards, preserved an unrelated card and write-in, and supported Undo. Existing numbered Call Sheet handoff and coaching workflow regressions passed. See the [saved and template](tests/specs/123-desktop-wristband-saves.spec.js), [source link](tests/specs/124-desktop-wristband-source-links.spec.js), and [numbered board handoff](tests/specs/93-desktop-numbered-board-handoff.spec.js) specs and `.gate-artifacts/desktop-audit/batch-twenty-eight-wristband-saves/` and `.gate-artifacts/desktop-audit/batch-twenty-eight-wristband-sources/`. |
+| `v2150` | 06, 100 · Twenty-eighth fix batch retest | Both desktop engines passed the three numbered-board handoff checks and the coaching workflow from an approved Script call through Wristband, Game Plan, Call Sheet, print, and player release. See the [coaching workflow spec](tests/specs/95-desktop-coaching-workflow.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-eight-wristband-sources/`. |
 
 ### First fix batch
 
@@ -531,6 +535,14 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 32 | Report scope follows the active Playbook filters. Situations counts distinct downs, distances, and field zones for each play. Touches uses the same Vision roles in the totals and detail. Data Health cards wrap on narrow desktops, and opening the exact play leaves the filtered table in place. |
 | 42 | Script discussion keeps the current play and period and restores keyboard focus when it closes. Presenter Lock discussion remains legible in light mode. Saved-practice homework uses the eligible calls in their original order and keeps the period names. The Player login checkbox keeps focus after a failed save and a successful retry, and the withdrawal message reflects the confirmed player release. |
 | 46 | Auto-Fill respects the current library results and removes its added cards in one Undo. Pinned and Recent use stable play identities. Manual Add and Smart Fill use the same duplicate key as the On Card indicator. Quick Search matches line calls and returns focus after selection or dismissal. |
+
+### Twenty-eighth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 33 | Opening an excluded play from Cleanup preserves the Playbook filter. Responsibilities keeps an empty filtered scope, finds the last blank play, and preserves the selected scope and draft after a failed write. Category and Responsibilities have consistent Close targets. |
+| 43 | Direct Script handoffs carry the selected approved personnel. Index Card loads the saved Sheet before adding rows. Game Plan uses the reviewed opponent, Call Sheet Replace offers a working Undo, and Wristband fill respects reserved write-ins. |
+| 51 | Saved Wristband actions address the exact record and report failed writes. Templates preserve the chosen contents and flush a pending named save before switching. Named Script cards keep their linked practice, and a Game Plan transfer reconciles together across its linked cards. |
 
 ### Open desktop findings
 

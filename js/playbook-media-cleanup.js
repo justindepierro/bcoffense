@@ -321,7 +321,7 @@ function renderPlaybookMediaCleanup() {
   const visible = _pbMediaVisiblePlays(state);
   state.overlay.querySelector("#pbMediaCoverageSection").hidden = !state.showCoverage;
   const coverageToggle = state.overlay.querySelector("#pbMediaCoverageToggle");
-  coverageToggle.textContent = state.showCoverage ? "Hide play coverage" : `Show play coverage (${visible.length} plays)`;
+  coverageToggle.textContent = state.showCoverage ? "Hide play coverage" : `Show play coverage (${visible.length} ${visible.length === 1 ? "play" : "plays"})`;
   coverageToggle.setAttribute("aria-expanded", String(state.showCoverage));
   state.overlay.querySelector("#pbMediaStatus").textContent = state.busy
     ? `${state.progress || "Checking availability…"} Keep this tab open.` : state.notice;
@@ -559,7 +559,7 @@ async function applyPlaybookMediaBatch() {
   }
   const batch = approved.slice(0, _pbMediaBatchSize);
   const reviewedTargets = new Map(batch.map((entry) => [entry, entry.playId]));
-  if (!await showConfirm(`Attach ${batch.length} reviewed images? Existing diagrams will be skipped.`, { title: "Attach batch" })) return;
+  if (!await showConfirm(`Attach ${batch.length} reviewed ${batch.length === 1 ? "image" : "images"}? Existing diagrams will be skipped.`, { title: "Attach batch" })) return;
   _pbMediaSetFeedback(state, "");
   state.busy = true;
   renderPlaybookMediaCleanup();

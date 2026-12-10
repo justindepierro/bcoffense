@@ -196,7 +196,7 @@ function _rcRender() {
         _rcInheritOpen
           ? `<div class="rc-inherit-panel">
               <input type="search" id="rcInheritSearch" value="${escapeHtml(_rcInheritQuery)}" placeholder="Search call, formation, tag…" autocomplete="off">
-              <p class="rc-inherit-hint">Copies only positions the source play has text for. Replaces existing text in those positions after you confirm. Nothing is saved until you press Save.</p>
+              <p class="rc-inherit-hint">Copies the source play’s filled positions into your draft. The draft saves when you select Save, move to another play, or change scope. You can discard it when closing.</p>
               <div id="rcInheritResults" class="rc-inherit-results"></div>
             </div>`
           : ""
@@ -317,11 +317,16 @@ function rcNext() {
 
 function rcNextUnfilled() {
   const total = _rcQueue.length;
+  if (!total) return;
   for (let step = 1; step < total; step++) {
     const i = (_rcIndex + step) % total;
     if (!_rcFilledCount(_rcQueue[i])) return _rcGoTo(i);
   }
-  showToast("Every play in this scope has responsibilities.", { type: "success" });
+  if (_rcFilledCount(_rcCollectDraft())) {
+    showToast("Every play in this scope has responsibilities.", { type: "success" });
+  } else {
+    showToast("This is the only unfilled play in this scope.", { type: "info" });
+  }
   return undefined;
 }
 
@@ -371,7 +376,11 @@ function _rcInheritSource(play) {
 
 async function setPlaybookResponsibilitiesCleanupScope(value) {
   if (_rcSaving) return;
-  if (_rcIsDirty() && !(await _rcSaveCurrent())) return;
+  if (_rcIsDirty() && !(await _rcSaveCurrent())) {
+    const scope = document.getElementById("rcScope");
+    if (scope) scope.value = _rcScope;
+    return;
+  }
   _rcScope = value === "all" ? "all" : "filtered";
   _rcQueue = _rcScopeQueue();
   _rcIndex = 0;
@@ -388,7 +397,7 @@ function openPlaybookResponsibilitiesCleanup() {
     return;
   }
   _rcFilteredSnapshot = Array.isArray(filteredPlays) ? [...filteredPlays] : [];
-  _rcScope = _rcFilteredSnapshot.length ? "filtered" : "all";
+  _rcScope = "filtered";
   _rcQueue = _rcScopeQueue();
   _rcIndex = 0;
   _rcInheritOpen = false;
@@ -407,11 +416,11 @@ function openPlaybookResponsibilitiesCleanup() {
         <label class="rc-scope">
           <span class="sr-only">Scope</span>
           <select id="rcScope">
-            <option value="filtered" ${_rcScope === "filtered" ? "selected" : ""} ${_rcFilteredSnapshot.length ? "" : "disabled"}>Filtered plays</option>
-            <option value="all" ${_rcScope === "all" ? "selected" : ""}>All plays</option>
+            <option value="filtered">Filtered plays</option>
+            <option value="all">All plays</option>
           </select>
         </label>
-        <button class="modal-close" aria-label="Close" data-action="closePlaybookResponsibilitiesCleanup">×</button>
+        <button type="button" class="btn btn-icon modal-close ml-auto" aria-label="Close" data-action="closePlaybookResponsibilitiesCleanup">×</button>
       </div>
       <div class="custom-modal-body rc-body" id="rcBody"></div>
     </div>`;

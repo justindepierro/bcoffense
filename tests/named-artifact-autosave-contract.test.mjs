@@ -135,7 +135,9 @@ function createExplicitSaveHarness(type, records, activeId, promptName = "Friday
   };
   const names = isScript
     ? ["saveScript", "getUniqueSavedScriptCopyName", "duplicateCurrentScript", "overwriteSavedScript", "newScript"]
-    : ["saveWristband", "saveWristbandAs", "overwriteSavedWristband", "confirmWristbandHandoffPersistence"];
+    : ["saveWristband", "saveWristbandAs", "overwriteSavedWristband", "confirmWristbandHandoffPersistence",
+      "getSavedWristbandRecords", "findSavedWristbandRecord", "getSavedWristbandAfterReview",
+      "getUniqueWristbandCopyTitle", "restoreSavedWristbandManagerFocus"];
   const source = isScript ? scriptStorage : wristbandStorage;
   const dependencies = isScript ? [scriptDocumentKey, scriptTitleConflict, scriptTitleConflictMessage] : [];
   vm.runInNewContext([...dependencies, ...names.map((name) => getFunctionBody(source, name))].join("\n"), sandbox);

@@ -205,7 +205,7 @@ async function autoFillDefenseFromTendencies() {
   );
 }
 
-async function pushPeriodToCallSheet(separatorIndex) {
+async function pushPeriodToCallSheet(separatorIndex, trigger) {
   if (!script[separatorIndex]?.isSeparator) {
     showToast("That period is no longer available.", { type: "warning" });
     return;
@@ -228,7 +228,7 @@ async function pushPeriodToCallSheet(separatorIndex) {
 
   const ok = await showConfirm(
     `Push ${periodPlays.length} play(s) from <b>${escapeHtml(periodLabel)}</b> to matching call sheet categories?\n\nPlays will be placed using their preferred metadata (down, distance, situation, hash). Plays already on the sheet will be skipped.`,
-    { title: "📋 Push to Call Sheet", icon: "📋", confirmText: "Push" },
+    { title: "📋 Push to Call Sheet", icon: "📋", confirmText: "Push", returnFocus: trigger },
   );
   if (!ok) return;
   if (!_csTransferIsCurrent(sheetTransfer) || script !== scriptRef || JSON.stringify(script) !== scriptState) {
@@ -241,9 +241,10 @@ async function pushPeriodToCallSheet(separatorIndex) {
   let noMatch = 0;
 
   periodPlays.forEach((play) => {
+    const handoffPlay = _scriptBoardHandoffPlay(_scriptIntegrationPlaySnapshot(play));
     const matches =
       typeof findMatchingCategories === "function"
-        ? findMatchingCategories(play)
+        ? findMatchingCategories(handoffPlay)
         : [];
     if (matches.length === 0) {
       noMatch++;
@@ -255,7 +256,7 @@ async function pushPeriodToCallSheet(separatorIndex) {
 
       const data = callSheet[catId];
       const alreadyThere = [...(data.left || []), ...(data.right || [])].some(
-        (existing) => samePlayRef(existing, play),
+        (existing) => gamePlanTransferCallsMatch(existing, handoffPlay),
       );
       if (alreadyThere) {
         skipped++;
@@ -266,9 +267,9 @@ async function pushPeriodToCallSheet(separatorIndex) {
       const side = hash === "R" || hash === "RIGHT" ? "right" : "left";
 
       const csPlay = typeof copyPlayForCallSheet === "function"
-        ? copyPlayForCallSheet(play)
+        ? copyPlayForCallSheet(handoffPlay)
         : {
-          ...play,
+          ...handoffPlay,
           playType: play.type,
           wristbandNumber: null,
           highlighted: false,
