@@ -275,7 +275,7 @@ function _buildCommandBaseItems() {
       subtitle: "Preview, check, name, print, and export all game-week materials",
       keywords: "print export studio preview script call sheet wristband game plan scouting report pdf csv filename",
       priority: 37,
-      run: () => openPrintStudio(),
+      run: (returnFocus) => openPrintStudio(returnFocus),
     });
   }
 
@@ -702,8 +702,9 @@ function _setCommandPaletteActiveIndex(nextIndex) {
 function _runCommandPaletteItem(index = _commandPaletteActiveIndex) {
   const item = _commandPaletteItems[index];
   if (!item || typeof item.run !== "function") return;
+  const returnFocus = _commandPaletteReturnFocus;
   closeCommandPalette({ restoreFocus: false });
-  item.run();
+  item.run(returnFocus);
 }
 
 function _openCommandPlay(play) {

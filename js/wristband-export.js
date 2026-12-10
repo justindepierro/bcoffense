@@ -590,10 +590,18 @@ function openWristbandPrintPreview(requestedMode = "classic") {
     true,
     { visibilityClass: "show", openClass: true },
   );
-  if (overlay) trapFocus(overlay);
+  if (overlay) {
+    openLayer(overlay, {
+      exclusive: false,
+      safeArea: false,
+      scrollElement: overlay.querySelector(".wb-print-preview-modal"),
+      onEscape: closeWristbandPrintPreview,
+    });
+  }
 }
 
 function closeWristbandPrintPreview() {
+  closeLayer("wbPrintPreviewOverlay");
   setWristbandOverlayVisibility(
     "wbPrintPreviewOverlay",
     false,

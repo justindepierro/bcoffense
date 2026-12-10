@@ -664,19 +664,22 @@ function completeArtifactSaveLifecycle(type, opts = {}) {
   return artifact;
 }
 
+function hasUnsavedWorkspaceEditorWork() {
+  return Boolean(
+    scriptDirty || wristbandDirty || window.workspaceTabCoordinator?.hasBlockedWorkspaceWrites() ||
+    (typeof hasUnsavedCallSheetWrites === "function" && hasUnsavedCallSheetWrites()) ||
+    (typeof hasUnsavedCallSheetNoteDraft === "function" && hasUnsavedCallSheetNoteDraft()) ||
+    (typeof hasUnsavedCallSheetTargetDraft === "function" && hasUnsavedCallSheetTargetDraft()) ||
+    (typeof hasUnsavedPortalMotd === "function" && hasUnsavedPortalMotd()) ||
+    (typeof hasUnsavedPlaybookCleanup === "function" && hasUnsavedPlaybookCleanup()) ||
+    (document.getElementById("playEditorOverlay")?.classList.contains("visible") &&
+      typeof _playEditorHasUnsavedChanges === "function" && _playEditorHasUnsavedChanges())
+  );
+}
+
 window.addEventListener("beforeunload", (e) => {
-  const workspaceSyncPending =
-    typeof window.hasWorkspaceSyncWork === "function" &&
-    window.hasWorkspaceSyncWork();
-  const cleanupPending =
-    typeof hasUnsavedPlaybookCleanup === "function" && hasUnsavedPlaybookCleanup();
-  const blockedWorkspaceWrites = window.workspaceTabCoordinator.hasBlockedWorkspaceWrites();
-  const callSheetPending = typeof hasUnsavedCallSheetWrites === "function" && hasUnsavedCallSheetWrites();
-  const callSheetNoteDraft = typeof hasUnsavedCallSheetNoteDraft === "function" && hasUnsavedCallSheetNoteDraft();
-  const callSheetTargetDraft = typeof hasUnsavedCallSheetTargetDraft === "function" && hasUnsavedCallSheetTargetDraft();
-  const announcementPending = typeof hasUnsavedPortalMotd === "function" && hasUnsavedPortalMotd();
-  if (scriptDirty || wristbandDirty || workspaceSyncPending || callSheetPending || callSheetNoteDraft ||
-      callSheetTargetDraft || announcementPending || cleanupPending || blockedWorkspaceWrites) {
+  const workspaceSyncPending = typeof window.hasWorkspaceSyncWork === "function" && window.hasWorkspaceSyncWork();
+  if (workspaceSyncPending || hasUnsavedWorkspaceEditorWork()) {
     e.preventDefault();
     e.returnValue = "";
   }

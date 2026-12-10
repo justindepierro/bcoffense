@@ -50,13 +50,7 @@ function exportCallSheetCSV() {
     return;
   }
 
-  const esc = (v) => {
-    const s = String(v ?? "");
-    return s.includes(",") || s.includes('"') || s.includes("\n")
-      ? '"' + s.replace(/"/g, '""') + '"'
-      : s;
-  };
-
+  const esc = _csvEscape;
   const headers = [
     "Category",
     "Side",

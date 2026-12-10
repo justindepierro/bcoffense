@@ -2399,7 +2399,7 @@ function quickToolHelp() {
 
 function quickToolPrint() {
   closeQuickToolsMenu();
-  if (typeof openPrintStudio === "function") openPrintStudio();
+  if (typeof openPrintStudio === "function") openPrintStudio(document.getElementById("quickToolsFab"));
 }
 
 function quickToolScriptDisplay() {

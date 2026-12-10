@@ -354,7 +354,7 @@ function togglePeriodPersonnelVisibility(separatorIndex) {
   setPeriodPersonnelVisibility(separatorIndex, state.mode !== "shown");
 }
 
-function copyPeriodAsText(idx) {
+async function copyPeriodAsText(idx) {
   const sepIdx = parseInt(idx, 10);
   const separator = script[sepIdx];
   if (!separator || !separator.isSeparator) return;
@@ -369,21 +369,22 @@ function copyPeriodAsText(idx) {
   const callOptions = getPeriodCallDisplayOptions(separator);
   const lines = [header, "─".repeat(header.length)];
   periodPlays.forEach((play, index) => {
-    const call = getScriptFullCall(play, callOptions);
+    const call = getScriptFullCallText(play, callOptions);
     const meta = [play.type, play.hash, play.tempo].filter(Boolean).join(" | ");
     lines.push(`${index + 1}. ${call}${meta ? "  [" + meta + "]" : ""}`);
   });
 
-  navigator.clipboard
-    .writeText(lines.join("\n"))
-    .then(() => showToast(`📋 ${periodPlays.length} plays copied`))
-    .catch(() => showToast("❌ Clipboard not available", { type: "error" }));
+  try {
+    await navigator.clipboard.writeText(lines.join("\n"));
+    showToast(`📋 ${periodPlays.length} plays copied`);
+  } catch {
+    showToast("❌ Clipboard not available", { type: "error" });
+  }
 }
 
 async function copyPeriodToClipboard() {
-  const separators = script
-    .map((play, index) => ({ ...play, idx: index }))
-    .filter((play) => play.isSeparator);
+  const separators = script.filter((play) => play.isSeparator);
+  const returnFocus = document.querySelector("#scriptToolsDrawer.open .more-tools-btn");
 
   if (separators.length === 0) {
     await showModal("No periods in script.", {
@@ -400,15 +401,18 @@ async function copyPeriodToClipboard() {
   const pickedIdx = await showListPicker("Select period to copy:", items, {
     title: "Copy Period",
     icon: "📋",
+    returnFocus,
   });
   if (pickedIdx === null) return;
 
-  if (pickedIdx < 0 || pickedIdx >= separators.length) {
-    await showModal("Invalid selection.", { title: "Error", icon: "⚠️" });
+  const chosen = separators[pickedIdx];
+  const currentIndex = chosen?.id == null ? script.indexOf(chosen) : findPeriodIndexById(chosen.id);
+  if (currentIndex < 0) {
+    showToast("The selected period is no longer in the script.", { type: "warning" });
     return;
   }
 
-  copyPeriodAsText(separators[pickedIdx].idx);
+  await copyPeriodAsText(currentIndex);
 }
 
 function getPeriodPlays(separatorIndex) {

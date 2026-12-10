@@ -62,8 +62,11 @@ function selectPlaybookRow(index) {
   if (typeof closePlaybookReadinessPanel === "function") closePlaybookReadinessPanel();
 }
 
-function copyPlayName(playName) {
-  navigator.clipboard.writeText(playName).then(() => {
+async function copyPlayName(playName) {
+  try {
+    await navigator.clipboard.writeText(playName);
     showToast(`Copied: ${playName}`);
-  });
+  } catch {
+    showToast("Clipboard unavailable. Select the play name to copy it manually.", { type: "error" });
+  }
 }

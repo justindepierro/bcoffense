@@ -147,16 +147,16 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **89. Backup and restore.** Inspect a downloaded backup. Try invalid input, preview, cancel, apply in a disposable workspace, and verify rollback and recovered contents.
 - [x] **90. Recovery Center and seasons.** Review blocked drafts and held media, reopen a season plan, and preview archived plays, diagrams, and videos. Verify season and import scope.
 - [x] **91. Sync and release.** Verify queued, saving, offline, conflict, retry, and complete states. Confirm the exact release and missing-media feedback in a second player session.
-- [ ] **92. Second tab and updates.** Exercise second-tab admission and writer handoff, offline reopen, and service-worker update with a pending draft.
+- [x] **92. Second tab and updates.** Exercise second-tab admission and writer handoff, offline reopen, and service-worker update with a pending draft.
 
 ## 93–100 · Print, end-to-end verification, and sign-off
 
-- [ ] **93. Print Studio.** Open each artifact route. Verify branding, density, columns, Apply Presets, Copy Name, and empty-data guidance.
+- [x] **93. Print Studio.** Open each artifact route. Verify branding, density, columns, Apply Presets, Copy Name, and empty-data guidance.
 - [x] **94. Playbook print.** Verify the separate drawer, filtered scope, fields, sort, long calls, and actual output.
 - [x] **95. Practice packet.** Inspect a generated packet for period order, page breaks, header/footer, wristband numbers, and per-period formatting.
 - [x] **96. Wristband output.** Inspect actual print or PDF for Classic and Player formats. Verify stock dimensions, copy count, card order, legibility, and preview agreement.
 - [ ] **97. Call Sheet and Game Plan output.** Inspect paper sizes, orientation, margins, columns, wrapping, board print, 4×6 faces, duplex alignment where offered, and the return from print or cancel.
-- [ ] **98. Downloads and clipboard.** Open available CSV, JSON, PDF, and text exports. Verify filenames, quoting, special characters, content, selected scope, and row counts.
+- [x] **98. Downloads and clipboard.** Open available CSV, JSON, PDF, and text exports. Verify filenames, quoting, special characters, content, selected scope, and row counts.
 - [ ] **99. Full coaching workflow.** Take a known play from Playbook through Script, Wristband, Game Plan, Call Sheet, print, and player release. Track play identity, personnel, call text, order, and wristband numbers.
 - [ ] **100. Reconcile and retest.** Account for each inventory entry. Retest fixes in the original environment and attach before/after evidence. Add coverage for reproduced regressions where existing tests would miss them.
 
@@ -254,6 +254,10 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2140` | 90 · Recovery Center and seasons sign-off | Chromium and desktop WebKit at 1440×900 verified Escape and focus return through nested Recovery Center dialogs, a quarantined draft, and a blocked editor copy downloaded without altering saved practices. A season plan downloaded, reopened with the original selections, and rejected a mismatched revision. Archive review confirmed the selected season and team, displayed literal notes, decoded a diagram and played a video, and reported duplicate and missing-identity counts without importing plays. A held diagram download matched the original bytes and kept the queued device copy. Chromium used IndexedDB for that copy and WebKit used a fixture outbox record. See the [recovery and seasons spec](tests/specs/86-desktop-recovery-seasons.spec.js) and `.gate-artifacts/desktop-audit/batch-eighteen-recovery-seasons/`. |
 | `v2140` | 91 · Sync and release sign-off | Chromium and desktop WebKit at 1440×900 verified queued, saving, offline, hold, Retry, and confirmed states. The saved practice receipt updated in place after a matching canonical response. A second player session opened the exact practice, showed the available diagram, and reported the specific missing diagram. A destructive Call Sheet change stayed local through reload, and a simulated account change canceled a pending sync confirmation. The corrected Call Sheet publish case passed three isolated iPad landscape runs. See the [sync spec](tests/specs/87-desktop-sync-release.spec.js) and `.gate-artifacts/desktop-audit/batch-eighteen-sync-release/`. |
 | `v2140` | 06, 100 · Eighteenth fix batch retest | Quick smoke, globals, and contracts passed. Focused desktop coverage exercised the four signed-off areas in Chromium and desktop WebKit. The existing season creation, archive import, and player release tests passed in Chromium and iPad WebKit. |
+| `v2141` | 92 · Second tab and updates sign-off | Chromium and desktop WebKit at 1440×900 verified real simultaneous staff tabs, conflict review, native reload cancellation with the draft preserved, and a successful write after reload. The actual worker reopened saved Playbook and Script data from `/` and `/index.html` during a local outage. A real waiting replacement preserved an unsaved practice, remained available after its previous timeout, and retried successfully after a canceled leave-page prompt. The peer-triggered worker activation case ran in WebKit. See the [two-tab and offline spec](tests/specs/88-desktop-tab-offline.spec.js), [app update spec](tests/specs/89-desktop-app-update.spec.js), and `.gate-artifacts/desktop-audit/batch-nineteen-tab-offline/` and `batch-nineteen-app-update/`. |
+| `v2141` | 93 · Print Studio sign-off | Chromium and desktop WebKit at 1440×900 verified all five artifact routes, their downstream print controls, Script Packet and CSV, Game Plan Full Packet, and active-opponent Scouting. Team branding changed filenames in place, and Copy Name worked with clipboard access and with the selection fallback. Compact and Comfortable values reached the appropriate tools, including a first-use preset retry and a 7-on-7 board. Empty cards gave actionable guidance and disabled unavailable outputs. See the [Print Studio spec](tests/specs/90-desktop-print-studio.spec.js) and `.gate-artifacts/desktop-audit/batch-nineteen-print-studio/`. |
+| `v2141` | 98 · Downloads and clipboard sign-off | Chromium and desktop WebKit verified actual Playbook, Script, Wristband, and Call Sheet download filenames, quoting, special characters, row order and counts, and full-library or selected-period scope as labeled. Opponent Scout CSV and JSON, Offense Builder CSV, and backup JSON also passed. Clipboard verification used native Chromium access and a write fixture in WebKit, with denied-access cases in both. Existing PDF evidence covers page output and print-specific options. See the [downloads spec](tests/specs/91-desktop-downloads-clipboard.spec.js) and `.gate-artifacts/desktop-audit/batch-nineteen-downloads/`. |
+| `v2141` | 06, 100 · Nineteenth fix batch retest | Quick smoke, globals, and contracts passed. Targeted Chromium and desktop WebKit checks covered both staff tabs, offline reopen, updates, Print Studio, and file exports. Wristband print setup passed in both iPad orientations. Five applicable Script Workspace Tools checks passed in desktop Chromium and iPad landscape. |
 
 ### First fix batch
 
@@ -418,6 +422,16 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 90 | Save & Recovery arranges four choices in a two-column desktop grid. The parent and legacy review dialogs handle Escape and return focus. The season planner returns focus after download or dismissal, including when a saved file opened the plan. |
 | 91 | Enter opens a single Team sync status dialog. Account changes cancel a confirmation in progress. The saved practice replaces its pending indicator with the confirmed player receipt while preserving the focused control. |
 
+### Nineteenth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 92 | Native reload and app updates share the editor draft guard. Update and Reload stay available while work is unsaved, and canceling a browser leave-page prompt keeps the Reload action. |
+| 93 | Print Studio keeps focus through branding edits, applies presets to Call Sheet and Game Plan on first use, and respects choices on a 7-on-7 board. All five cards fit together at 1440×900, and a spacer-only Call Sheet shows empty guidance. |
+| 96 | Wristband Print Preview now handles Escape and returns focus to its launch control in Print Studio or Wristband Actions. The Print Size metric in Studio uses the full row. |
+| 98 | Script More Tools stays above its parent dialog. Script Text and Copy Period output plain call text, and the picker follows the chosen period after reordering. Script and Call Sheet CSV quote fields containing carriage returns. Playbook Copy Play Name reports clipboard failures. |
+| 100 | Script Workspace Tools makes Close focusable as the dialog animates in. The iPad landscape retest verified that Close receives focus and Escape returns focus to the Actions trigger. See the [workspace tools spec](tests/specs/36-script-workspace-tools-modal.spec.js) and `.gate-artifacts/desktop-audit/batch-nineteen-app-update/workspace-tools-final/`. |
+
 ### Open desktop findings
 
 | Point | Severity | Reproduction and evidence |
@@ -425,4 +439,3 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 67 | Archived week work | Archive a week, change the open Script, Wristband, or Call Sheet, then restore the week. The archive restores its context and notes. Those module links open the shared current drafts, so the archived week’s versions remain unavailable through Dashboard. |
 | 97 | Native paper defaults | Selecting Legal landscape in Game Plan opens Safari’s native dialog at Letter portrait on this Mac. Selecting Legal landscape in the native dialog produces the requested PDF. Chromium uses the app’s chosen dimensions directly. |
 | 97 | Native Cancel and duplex | Native print cancellation and physical 4×6 duplex feed alignment still need verification. The exported front and back faces already share stock and artwork dimensions. |
-| 100 | iPad regression retest | The Script Workspace Tools dialog opens from the tablet landscape Actions sheet but does not initially focus Close. The same failure reproduced on the `v2139` release and during the `v2140` audit. See the [workspace tools spec](tests/specs/36-script-workspace-tools-modal.spec.js) and `.gate-artifacts/desktop-audit/batch-eighteen-sync-release/`. |

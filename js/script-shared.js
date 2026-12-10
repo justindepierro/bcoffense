@@ -244,6 +244,8 @@ function setScriptToolsDrawerOpen(isOpen, { returnFocus = true } = {}) {
       }
     });
   } else {
+    const menu = drawer.querySelector(".more-tools-wrap.open");
+    if (menu) closeAnchoredMenu(menu, { returnFocus: false });
     closeLayer("scriptToolsWorkspaceModal", { returnFocus });
   }
 }
@@ -253,6 +255,13 @@ function openScriptToolsDrawer() {
 }
 
 function closeScriptToolsDrawer(options) {
+  if (options?.key === "Escape") {
+    const menu = document.querySelector("#scriptToolsDrawer .more-tools-wrap.open");
+    if (menu) {
+      closeAnchoredMenu(menu);
+      return;
+    }
+  }
   setScriptToolsDrawerOpen(false, options);
 }
 
@@ -921,6 +930,12 @@ function getScriptFullCall(play, options = {}) {
     callOverrides,
     { ...options, leadMarkers },
   );
+}
+
+function getScriptFullCallText(play, options = {}) {
+  const template = document.createElement("template");
+  template.innerHTML = getScriptFullCall(play, options);
+  return template.content.textContent || "";
 }
 
 function getScriptCallLeadMarkers(play, options = {}) {

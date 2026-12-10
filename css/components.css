@@ -6385,6 +6385,10 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
   overflow-wrap: anywhere;
 }
 
+.print-studio-metric:nth-child(4):last-child {
+  grid-column: 1 / -1;
+}
+
 .print-studio-checks {
   display: grid;
   gap: 5px;
@@ -6495,6 +6499,12 @@ body[data-active-tab="script"] .quick-tools .script-display-fab {
     padding: 6px;
     border-color: var(--coach-grid-divider);
     background: var(--coach-grid-surface);
+  }
+}
+
+@media (min-width: 1360px) {
+  .print-studio {
+    width: min(1300px, 100%);
   }
 }
 

@@ -93,13 +93,12 @@ function _psCallSheetStats() {
 
   categories.forEach((cat) => {
     const bucket = callSheet?.[cat.id];
-    const count =
-      (Array.isArray(bucket?.left) ? bucket.left.length : 0) +
-      (Array.isArray(bucket?.right) ? bucket.right.length : 0);
-    if (count > 0) {
+    const rows = [bucket?.left, bucket?.right].filter(Array.isArray).flat();
+    const calls = rows.filter((row) => row && !row._blank && !row._divider).length;
+    if (rows.length > 0) {
       filledCategories += 1;
-      playCount += count;
-      maxBucket = Math.max(maxBucket, count);
+      playCount += calls;
+      maxBucket = Math.max(maxBucket, rows.length);
     }
   });
 
@@ -362,7 +361,7 @@ function _psRenderCard(artifact, profile) {
     </section>`;
 }
 
-function renderPrintStudio() {
+function renderPrintStudio({ brandingOnly = false } = {}) {
   const body = document.getElementById("printStudioBody");
   if (!body) return;
 
@@ -375,41 +374,28 @@ function renderPrintStudio() {
       .join(" | ") || "Game week not set",
   };
 
-  body.innerHTML = `
-    <div class="print-studio-controls">
-      <label>
-        <span>Team branding</span>
-        <input type="text" id="printStudioTeamName" value="${escapeHtml(profile.team)}" data-onchange="updatePrintStudioSetting" data-key="teamName" data-pass="value" aria-label="Team name for print branding">
-      </label>
-      <label>
-        <span>Density</span>
-        <select id="printStudioDensity" data-onchange="updatePrintStudioSetting" data-key="density" data-pass="value" aria-label="Print density preset">
-          <option value="comfortable" ${settings.density === "comfortable" ? "selected" : ""}>Comfortable</option>
-          <option value="staff" ${settings.density === "staff" ? "selected" : ""}>Staff standard</option>
-          <option value="compact" ${settings.density === "compact" ? "selected" : ""}>Compact</option>
-        </select>
-      </label>
-      <label>
-        <span>Columns</span>
-        <select id="printStudioColumns" data-onchange="updatePrintStudioSetting" data-key="columns" data-pass="value" aria-label="Print column preset">
-          <option value="auto" ${settings.columns === "auto" ? "selected" : ""}>Smart</option>
-          <option value="2" ${settings.columns === "2" ? "selected" : ""}>2 columns</option>
-          <option value="3" ${settings.columns === "3" ? "selected" : ""}>3 columns</option>
-          <option value="4" ${settings.columns === "4" ? "selected" : ""}>4 columns</option>
-        </select>
-      </label>
-      <button class="btn btn-primary" data-action="applyPrintStudioPresets">Apply Presets</button>
-    </div>
-    <div class="print-studio-context">
-      <span>${escapeHtml(profile.context)}</span>
-      <span>Names use team, opponent, week, material, and date.</span>
-    </div>
-    <div class="print-studio-grid">
-      ${_psArtifacts().map((artifact) => _psRenderCard(artifact, profile)).join("")}
-    </div>`;
+  body.querySelector("#printStudioTeamName").value = profile.team;
+  body.querySelector("#printStudioDensity").value = settings.density;
+  body.querySelector("#printStudioColumns").value = settings.columns;
+  body.querySelector("#printStudioGameContext").textContent = profile.context;
+  const artifacts = _psArtifacts();
+  const grid = body.querySelector(".print-studio-grid");
+  if (!brandingOnly) {
+    grid.innerHTML = artifacts.map((artifact) => _psRenderCard(artifact, profile)).join("");
+    return;
+  }
+
+  artifacts.forEach((artifact, index) => {
+    const card = grid.children[index];
+    card.querySelector(".print-studio-preview-brand strong").textContent = profile.team;
+    card.querySelector(".print-studio-preview-brand span").textContent = profile.context;
+    card.querySelector(".print-studio-filename").textContent = artifact.stats.filename;
+  });
 }
 
 function openPrintStudio(trigger) {
+  const utilityMenu = trigger?.closest(".tabs-utilities-menu");
+  const returnFocus = utilityMenu?.parentElement.querySelector("#utilitiesMenuBtn") || trigger;
   document.getElementById("printStudioOverlay")?.remove();
   const overlay = document.createElement("div");
   overlay.id = "printStudioOverlay";
@@ -426,7 +412,38 @@ function openPrintStudio(trigger) {
         </div>
         <button class="print-studio-close" data-action="closePrintStudio" aria-label="Close print studio">x</button>
       </div>
-      <div id="printStudioBody" class="print-studio-body"></div>
+      <div id="printStudioBody" class="print-studio-body">
+        <div class="print-studio-controls">
+          <label>
+            <span>Team branding</span>
+            <input type="text" id="printStudioTeamName" data-onchange="updatePrintStudioSetting" data-key="teamName" data-pass="value" aria-label="Team name for print branding">
+          </label>
+          <label>
+            <span>Density</span>
+            <select id="printStudioDensity" data-onchange="updatePrintStudioSetting" data-key="density" data-pass="value" aria-label="Print density preset">
+              <option value="comfortable">Comfortable</option>
+              <option value="staff">Staff standard</option>
+              <option value="compact">Compact</option>
+            </select>
+          </label>
+          <label>
+            <span>Columns</span>
+            <select id="printStudioColumns" data-onchange="updatePrintStudioSetting" data-key="columns" data-pass="value" aria-label="Print column preset">
+              <option value="auto">Smart</option>
+              <option value="2">2 columns</option>
+              <option value="3">3 columns</option>
+              <option value="4">4 columns</option>
+            </select>
+          </label>
+          <button class="btn btn-primary" data-action="applyPrintStudioPresets">Apply Presets</button>
+        </div>
+        <p id="printStudioPresetError" class="print-studio-check print-studio-check--error" role="alert" hidden></p>
+        <div class="print-studio-context">
+          <span id="printStudioGameContext"></span>
+          <span>Names use team, opponent, week, material, and date.</span>
+        </div>
+        <div class="print-studio-grid"></div>
+      </div>
     </section>`;
   document.body.appendChild(overlay);
   renderPrintStudio();
@@ -434,8 +451,9 @@ function openPrintStudio(trigger) {
     openLayer(overlay, {
       id: "print-studio",
       exclusive: false,
+      scrollElement: "printStudioBody",
       onEscape: closePrintStudio,
-      returnFocus: trigger,
+      returnFocus,
     });
   requestAnimationFrame(() => overlay.classList.add("visible"));
 }
@@ -451,12 +469,12 @@ function closePrintStudio() {
 function updatePrintStudioSetting(key, value) {
   if (key === "teamName") {
     if (typeof setTeamName === "function") setTeamName(value || "");
-    renderPrintStudio();
+    // Input change fires before a click on a card action finishes.
+    renderPrintStudio({ brandingOnly: true });
     return;
   }
   if (key === "density" || key === "columns") {
     setPrintStudioSettings({ [key]: value });
-    renderPrintStudio();
   }
 }
 
@@ -468,14 +486,29 @@ function _psColumnCount(kind, settings) {
   return 2;
 }
 
-function applyPrintStudioPresets() {
+async function applyPrintStudioPresets() {
   const settings = getPrintStudioSettings();
+  const errorMessage = document.getElementById("printStudioPresetError");
+  if (typeof _gpPrintOptions === "undefined") {
+    try {
+      await loadDeferredFeature("gameplan-print", deferredFeatureSrc("js/gameplan-print.js"));
+    } catch (error) {
+      console.error("Print Studio Game Plan settings failed to load:", error);
+      if (errorMessage) {
+        errorMessage.textContent = "Game Plan print settings could not load. Check your connection and retry Apply Presets.";
+        errorMessage.hidden = false;
+      }
+      return;
+    }
+  }
+  if (errorMessage) errorMessage.hidden = true;
   const scriptPreset = settings.density === "compact" ? "compact" : "print-match";
   if (typeof applyScriptDisplayPreset === "function") {
     applyScriptDisplayPreset(scriptPreset);
   }
   if (typeof setCallSheetPrintOptions === "function") {
     setCallSheetPrintOptions({
+      ...getCallSheetPrintOptions(),
       columns: _psColumnCount("callsheet", settings),
       margin: settings.density === "compact" ? "tight" : "normal",
       orientation: settings.density === "compact" ? "landscape" : "portrait",
@@ -486,6 +519,7 @@ function applyPrintStudioPresets() {
   if (typeof _gpPrintOptions !== "undefined") {
     _gpPrintOptions = {
       ..._gpPrintOptions,
+      preset: "custom",
       columns: _psColumnCount("gameplan", settings),
       showNotes: settings.density !== "compact",
       showDetail: settings.density === "comfortable",
@@ -536,11 +570,9 @@ function runPrintStudioAction(action) {
       return;
     case "script-text":
       exportScriptAsText();
-      renderPrintStudio();
       return;
     case "script-csv":
       exportScriptCSV();
-      renderPrintStudio();
       return;
     case "callsheet-print":
       _psCloseAndRun(() => printCallSheet());

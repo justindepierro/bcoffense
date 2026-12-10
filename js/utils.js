@@ -439,6 +439,7 @@ function vibrateHaptic(pattern) {
  *     duration: 2000,
  *     type: 'success'|'error'|'warning'|'info',
  *     persistent: false, // modal warnings/errors default to dismissible notices
+ *     dismissOnAction: true,
  *     actionLabel: 'Reload',
  *     action: 'reloadPage'
  *   }
@@ -449,6 +450,7 @@ function showToast(message, durationOrOpts = 2000) {
   let actionLabel = "";
   let action = "";
   let persistent = false;
+  let dismissOnAction = true;
   let dismissWithLayer = "";
 
   if (typeof durationOrOpts === "object") {
@@ -459,6 +461,7 @@ function showToast(message, durationOrOpts = 2000) {
       ? durationOrOpts.action
       : String(durationOrOpts.action || "");
     persistent = durationOrOpts.persistent === true;
+    dismissOnAction = durationOrOpts.dismissOnAction !== false;
     if (!persistent && durationOrOpts.persistent !== false &&
         (type === "warning" || type === "error") &&
         document.body.classList.contains("app-layer-locked")) {
@@ -491,10 +494,10 @@ function showToast(message, durationOrOpts = 2000) {
     actionButton.type = "button";
     actionButton.className = "btn btn-sm btn-ghost-current btn-inline-offset-sm";
     if (typeof action === "function") {
-      // Callback form — not delegated; call directly and dismiss the toast.
+      // A navigation can be canceled by the browser's leave-page prompt.
       actionButton.addEventListener("click", () => {
         action();
-        toast.remove();
+        if (dismissOnAction) toast.remove();
       });
     } else {
       actionButton.dataset.action = action;
@@ -543,6 +546,7 @@ function showToast(message, durationOrOpts = 2000) {
       setTimeout(() => toast.remove(), 300);
     }, duration);
   }
+  return toast;
 }
 
 /**

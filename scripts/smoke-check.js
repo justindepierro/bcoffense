@@ -4521,8 +4521,8 @@ function checkWorkspaceSyncContracts() {
   }
 
   if (
-    !/const workspaceSyncPending =[\s\S]*window\.hasWorkspaceSyncWork/.test(appSession) ||
-    !/scriptDirty \|\| wristbandDirty \|\| workspaceSyncPending/.test(appSession)
+    !/function hasUnsavedWorkspaceEditorWork\(\) \{[\s\S]*scriptDirty \|\| wristbandDirty/.test(appSession) ||
+    !/window\.addEventListener\("beforeunload",[\s\S]*const workspaceSyncPending =[\s\S]*window\.hasWorkspaceSyncWork[\s\S]*if \(workspaceSyncPending \|\| hasUnsavedWorkspaceEditorWork\(\)\)/.test(appSession)
   ) {
     fail("beforeunload does not protect pending workspace sync work");
   }

@@ -764,38 +764,30 @@ function exportScriptCSV() {
       return;
     }
     playOrder++;
-    const esc = (value) => {
-      const stringValue = String(value ?? "");
-      return stringValue.includes(",") ||
-        stringValue.includes('"') ||
-        stringValue.includes("\n")
-        ? '"' + stringValue.replace(/"/g, '""') + '"'
-        : stringValue;
-    };
     rows.push([
-      esc(currentPeriod),
+      currentPeriod,
       playOrder,
-      esc(item.formation),
-      esc(item.protection),
-      esc(item.play),
-      esc(item.type),
-      esc(item.back),
-      esc(item.motion),
-      esc(item.tempo),
-      esc(item.personnel),
+      item.formation,
+      item.protection,
+      item.play,
+      item.type,
+      item.back,
+      item.motion,
+      item.tempo,
+      item.personnel,
       item.reps ?? 1,
-      esc(item.hash),
-      esc(item.preferredSituation),
-      esc(item.preferredDown),
-      esc(item.preferredDistance),
-      esc(item.preferredFieldPosition),
-      esc(item.defFront),
-      esc(item.defCoverage),
-      esc(item.defStunt),
-      esc(item.defBlitz),
-      esc(getScriptVisiblePlayerSummary(item, getScriptDisplayOptions())),
-      esc(item.notes),
-    ]);
+      item.hash,
+      item.preferredSituation,
+      item.preferredDown,
+      item.preferredDistance,
+      item.preferredFieldPosition,
+      item.defFront,
+      item.defCoverage,
+      item.defStunt,
+      item.defBlitz,
+      getScriptVisiblePlayerSummary(item, getScriptDisplayOptions()),
+      item.notes,
+    ].map(_csvEscape));
   });
 
   const csv =
@@ -820,7 +812,7 @@ function exportScriptCSV() {
 }
 
 function exportScriptAsText() {
-  if (script.length === 0) {
+  if (!script.some((item) => !item.isSeparator)) {
     showToast("No plays in script to export.");
     return;
   }
@@ -846,7 +838,7 @@ function exportScriptAsText() {
       lines.push("-".repeat(30));
     } else {
       playOrder++;
-      const call = getScriptFullCall(item, currentPeriodCallOptions);
+      const call = getScriptFullCallText(item, currentPeriodCallOptions);
       const type = item.type ? ` [${item.type}]` : "";
       const notes = item.notes ? ` — ${item.notes}` : "";
       const reps = (item.reps || 1) > 1 ? ` ×${item.reps}` : "";
