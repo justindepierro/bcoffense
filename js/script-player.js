@@ -946,6 +946,9 @@ function loadSavedScriptsList() {
   const container = document.getElementById("savedScriptsList");
   const section = document.getElementById("savedScriptsSection");
   if (!container || !section) return;
+  const focused = document.activeElement;
+  const focusedVisibilityId = container.contains(focused) &&
+    focused.matches('[data-onchange="togglePlayerScriptAccess"]') ? focused.dataset.arg : "";
 
   if (savedScripts.length === 0 && deletedScripts.length === 0) {
     section.classList.add("hidden");
@@ -994,7 +997,7 @@ function loadSavedScriptsList() {
                       <label class="saved-player-toggle" data-auth-edit-only="true"
                         title="Show this script on player logins">
                         <input type="checkbox" data-onchange="togglePlayerScriptAccess"
-                          data-arg="${savedScript.id}" data-pass="event" ${savedScript.playerVisible ? "checked" : ""} />
+                          data-arg="${escapeAttr(savedScript.id)}" data-pass="event" ${savedScript.playerVisible ? "checked" : ""} />
                         <span>Player login</span>
                       </label>
 	                    <button class="saved-load-btn" data-action="loadScript" data-sid="${savedScript.id}" title="Load this script">Load</button>
@@ -1021,6 +1024,11 @@ function loadSavedScriptsList() {
   loadFullDayScriptList();
   renderPlayerScriptLauncher();
   renderPlayerLoadedScriptBar();
+  if (focusedVisibilityId) {
+    focusLayerElement(container.querySelector(
+      `[data-onchange="togglePlayerScriptAccess"][data-arg="${CSS.escape(focusedVisibilityId)}"]`,
+    ));
+  }
 }
 
 function openSavedScriptsWorkspace(opts = {}) {
@@ -1392,7 +1400,7 @@ function openPlayerCurrentScriptPresentation(id = "") {
 async function togglePlayerScriptAccess(id, event) {
   const savedScripts = getSavedScripts();
   const savedScript = savedScripts.find(
-    (candidate) => String(candidate.id) === String(id),
+    (candidate) => String(candidate.id) === String(id) && !isSavedScriptDeleted(candidate),
   );
   if (!savedScript) return false;
 
@@ -1407,7 +1415,9 @@ async function togglePlayerScriptAccess(id, event) {
     if (visible) savedScript.playerPublishedAt = new Date().toISOString();
     else savedScript.playerUnpublishedAt = new Date().toISOString();
     if (storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts) === false) {
-      showToast("Could not save the player access change on this device.", { type: "error" });
+      showToast("Could not save the player access change on this device.", {
+        type: "error", duration: 6000, persistent: false,
+      });
       loadSavedScriptsList();
       return false;
     }
@@ -1426,7 +1436,7 @@ async function togglePlayerScriptAccess(id, event) {
       savedScript.playerVisible
         ? `"${savedScript.name}" is saved here. Player access will update automatically when Team Sync reconnects.`
         : `"${savedScript.name}" is saved here. The player removal will update automatically when Team Sync reconnects.`,
-      { type: "warning", duration: 6000 },
+      { type: "warning", duration: 6000, persistent: false },
     );
     return false;
   }

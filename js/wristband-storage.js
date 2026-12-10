@@ -98,7 +98,7 @@ function hydrateWristbandState(source, opts = {}) {
     source?.cellStyles,
     wristbandCards,
   );
-  wbFavorites = normalizeWbFavorites(
+  wbFavorites = normalizeWbLibraryReferences(
     opts.preserveFavorites
       ? storageManager.get(STORAGE_KEYS.WRISTBAND_FAVORITES, [])
       : source?.favorites ||
@@ -919,7 +919,7 @@ function renderSavedWristbandManager() {
   const totalPlays = (wb) => _countWristbandRecordPlays(wb);
   const cardCount = (wb) => (wb.cards ? wb.cards.length : 1);
   const favoriteCount = (wb) =>
-    Array.isArray(wb.favorites) ? normalizeWbFavorites(wb.favorites).length : 0;
+    Array.isArray(wb.favorites) ? normalizeWbLibraryReferences(wb.favorites).length : 0;
   const filtered = saved
     .filter((record) => !search || String(record.title || "").toLowerCase().includes(search))
     .sort((left, right) => {

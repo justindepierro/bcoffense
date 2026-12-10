@@ -1647,6 +1647,20 @@ function openPlaybookPresentation(filteredIndex, trigger = document.activeElemen
   return openPlayPresentation(items, startIndex, "playbook", { returnContext: { focus: returnFocus } });
 }
 
+function getScriptPresentationRowReturnFocus(item, trigger) {
+  const grid = trigger?.closest?.("#scriptPlays");
+  if (!grid || !item?.play || !trigger.dataset.action) return null;
+  const indexAttribute = trigger.hasAttribute("data-arg") ? "data-arg" : "data-idx";
+  const action = CSS.escape(trigger.dataset.action);
+  const candidates = (index) => [...grid.querySelectorAll(`[data-action="${action}"][${indexAttribute}="${index}"]`)];
+  const position = candidates(item.sourceIndex).indexOf(trigger);
+  if (position < 0) return null;
+  return () => {
+    const control = trigger.isConnected ? trigger : candidates(script.indexOf(item.play))[position];
+    return control?.getClientRects().length ? control : control?.closest("details")?.querySelector("summary");
+  };
+}
+
 function openScriptPresentation(scriptIndex, options = {}) {
   const targetIndex = parseInt(scriptIndex, 10);
   const items = getPlayPresentationItemsFromScript();
@@ -1669,11 +1683,12 @@ function openScriptPresentation(scriptIndex, options = {}) {
     ? items.findIndex((item) => item.sourceIndex === targetIndex)
     : -1;
   const selectedIndex = items.findIndex((item) => bulkSelectedRows.has(script[item.sourceIndex]));
+  const returnFocus = options.returnContext?.focus || getScriptPresentationRowReturnFocus(items[requestedIndex], options.trigger);
   return openPlayPresentation(
     items,
     requestedIndex >= 0 ? requestedIndex : Math.max(0, selectedIndex),
     "script",
-    options,
+    returnFocus ? { ...options, returnContext: { ...options.returnContext, focus: returnFocus } } : options,
   );
 }
 
@@ -2002,7 +2017,7 @@ function closePlayPresentation(opts = {}) {
   setPlayPresentationTelestrator(false);
   resetPlayPresentationTeleBoard();
   setPlayPresentationDetailPanel(false);
-  if (typeof closePresentationDiscussion === "function") closePresentationDiscussion();
+  if (typeof closePresentationDiscussion === "function") closePresentationDiscussion({ returnFocus: false });
   playPresentationState.imageToken += 1;
   cleanupPlayPresentationDiagramRenderer();
   cleanupPlayPresentationMobileLandscape();

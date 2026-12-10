@@ -16,7 +16,7 @@ function computeTouchAnalysis(playsArr) {
     };
   }
 
-  const roleMap = CALLSHEET_CONSTRAINTS.roleMap;
+  const roleMap = _activeRoleMap();
   const weights = CALLSHEET_CONSTRAINTS.touchWeights || [3, 2, 1];
 
   // Accumulators
@@ -252,7 +252,7 @@ function renderTouchAnalysis(analysis, opts) {
         </span>
         <span class="ta-player-pct">${p.pct.toFixed(0)}%</span>
         <span class="ta-player-pts">${Number.isInteger(p.weightedPts) ? p.weightedPts : p.weightedPts.toFixed(1)} pts</span>
-        <span class="ta-player-flat">${p.flatCount} plays</span>
+        <span class="ta-player-flat">${p.flatCount} ${p.flatCount === 1 ? "play" : "plays"}</span>
         <span class="ta-expand-arrow" aria-hidden="true">›</span>
       </button>
       <div class="ta-detail hidden" id="${id}">

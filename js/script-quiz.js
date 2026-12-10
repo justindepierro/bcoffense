@@ -1,13 +1,20 @@
-function _buildQuizPlays(shuffled) {
+function _quizItemsFromScriptRows(rows, useRecordedPeriod = false) {
   const items = [];
   let currentPeriod = "";
-  script.forEach((item, scriptIndex) => {
+  rows.forEach((item, scriptIndex) => {
+    if (!item) return;
     if (item.isSeparator) {
       currentPeriod = item.label || "";
     } else {
-      items.push({ play: item, period: currentPeriod, scriptIndex });
+      const period = currentPeriod || (useRecordedPeriod ? item.period || "" : "");
+      items.push({ play: item, period, scriptIndex });
     }
   });
+  return items;
+}
+
+function _buildQuizPlays(shuffled) {
+  const items = _quizItemsFromScriptRows(script);
   if (shuffled) {
     for (let i = items.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));

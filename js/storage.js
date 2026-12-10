@@ -3938,6 +3938,7 @@ async function _reloadAppFromStorageInternal(opts = {}) {
   await runReloadStep("playbook-state", async () => {
     if (Array.isArray(storedPlaybook)) {
       plays = await normalizeHydratedPlaybook(storedPlaybook, hydrationContext);
+      if (typeof reloadWbLibraryReferences === "function") reloadWbLibraryReferences();
       if (typeof invalidateFilterCache === "function") {
         invalidateFilterCache();
       } else if (typeof invalidatePlaybookRuntimeIndex === "function") {

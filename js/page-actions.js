@@ -114,8 +114,8 @@ const PAGE_ACTIONS_CONFIG = {
       { icon: "arrows-sort", label: "Sort & Organize", handoffFocus: true, run: (opts) => openWbSortPanel(opts) },
     ],
     extras: [
-      { icon: "bolt", label: "Auto-Fill", run: () => _paCall("autoFillWristband") },
-      { icon: "brain", label: "Smart Fill", run: () => _paCall("smartFillBySituation") },
+      { icon: "bolt", label: "Auto-Fill", handoffFocus: true, run: (opts) => autoFillWristband(opts) },
+      { icon: "brain", label: "Smart Fill", handoffFocus: true, run: (opts) => smartFillBySituation(opts) },
       { icon: "checks", label: "Select Cells", run: () => _paCall("toggleWbSelectionMode") },
       { icon: "search", label: "Find/Replace", handoffFocus: true, run: (opts) => openWbFindReplaceModal(opts) },
       { icon: "refresh", label: "Switch Format", sublabel: "Classic ↔ Player", run: () => _paCall("switchWristbandFormat") },

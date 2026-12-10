@@ -252,6 +252,85 @@ test("Staff retries an unconfirmed practice release and a second player sees the
   }
 });
 
+test("Withdrawing one published practice keeps checkbox focus and leaves the other release available", async ({ page, browser, baseURL }, testInfo) => {
+  const state = fixture();
+  const retainedTitle = "Retained Audit Practice";
+  const retainedId = "sync-audit-retained";
+  const [target] = JSON.parse(state.workspace.savedScripts);
+  target.playerVisible = true;
+  state.workspace.savedScripts = JSON.stringify([target, {
+    id: retainedId, name: retainedTitle, date: "2026-01-01", savedAt: "2026-01-01T18:00:00Z", playerVisible: true,
+    plays: [{ ...counter, id: "sync-audit-retained-rep", playbookId: counter.id, reps: 3 }],
+  }]);
+  await installRoutes(page, state, admin);
+  await openShell(page, "admin");
+  await goToTab(page, "script");
+  await page.locator("#script .script-workbench-primary-actions").getByRole("button", { name: "Actions" }).press("Enter");
+  await page.getByRole("button", { name: /^Workspace Tools/ }).press("Enter");
+
+  const audience = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+  try {
+    const playerPage = await audience.newPage();
+    await installRoutes(playerPage, state, player);
+    await openShell(playerPage, "player");
+    await goToTab(playerPage, "script");
+    const practiceList = playerPage.locator("#playerScriptLauncherList");
+    await expect(practiceList).toContainText(publishName);
+    await expect(practiceList).toContainText(retainedTitle);
+
+    await page.bringToFront();
+    const checkbox = page.locator(`.saved-script-card[data-saved-script-id="${target.id}"]`)
+      .getByRole("checkbox", { name: "Player login" });
+    const retained = page.locator(`.saved-script-card[data-saved-script-id="${retainedId}"]`)
+      .getByRole("checkbox", { name: "Player login" });
+    await expect(checkbox).toBeChecked();
+    await expect(retained).toBeChecked();
+    await page.evaluate((id) => {
+      const write = storageManager.set;
+      storageManager.set = function (key, value, options) {
+        if (key === STORAGE_KEYS.SAVED_SCRIPTS && value.some((record) => record.id === id && !record.playerVisible)) {
+          storageManager.set = write;
+          return false;
+        }
+        return write.call(this, key, value, options);
+      };
+    }, target.id);
+    await checkbox.press("Space");
+    await expect(page.locator(".toast.show")).toContainText("Could not save the player access change");
+    await expect(checkbox).toBeChecked();
+    await expect(checkbox).toBeFocused();
+    expect(state.writes).toHaveLength(0);
+    expect(releasedScripts(state).map(({ id }) => id)).toEqual([target.id, retainedId]);
+
+    await checkbox.press("Space");
+    await expect.poll(() => releasedScripts(state).map(({ id }) => id)).toEqual([retainedId]);
+    await expect(saveStatus(page)).toHaveText("Player ready");
+    await expect(checkbox).not.toBeChecked();
+    await expect(checkbox).toBeFocused();
+    await expect(retained).toBeChecked();
+    await expect(page.locator(".toast.show")).toContainText(`Removed "${publishName}" from player logins.`);
+    await expect.poll(() => state.alerts).toContainEqual(expect.objectContaining({
+      type: "team_update",
+      title: "Practice withdrawn",
+      body: `${publishName} removed from player logins.`,
+      deepLink: "dashboard",
+      tag: `script-withdrawn-${target.id}`,
+    }));
+    await page.screenshot({ path: testInfo.outputPath("practice-withdrawn-while-retaining-other.png"), animations: "disabled", scale: "css" });
+
+    await playerPage.bringToFront();
+    await openShell(playerPage, "player");
+    await goToTab(playerPage, "script");
+    await expect(practiceList).toContainText(retainedTitle);
+    await expect(practiceList).not.toContainText(publishName);
+    const openRetained = practiceList.locator(`[data-action="openPlayerCurrentScriptPresentation"][data-arg="${retainedId}"]`);
+    await openRetained.press("Enter");
+    await expect(presentation(playerPage).locator("#playPresentationTitle")).toContainText(counter.play);
+  } finally {
+    await audience.close();
+  }
+});
+
 test("A local Call Sheet edit queues, trips an offline cue, and holds a destructive conflict for review", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1180, height: 680 });
   const state = fixture();

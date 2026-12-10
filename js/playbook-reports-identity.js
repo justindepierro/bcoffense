@@ -210,7 +210,7 @@ function _pbConstraintRenderGaps(analysis) {
     .join("");
 }
 
-function openPlaybookConstraintMap() {
+function openPlaybookConstraintMap(options = {}) {
   if (!Array.isArray(plays) || plays.length === 0) {
     showToast("Import a playbook CSV first", { duration: 2500, type: "error" });
     return;
@@ -299,6 +299,7 @@ function openPlaybookConstraintMap() {
     scrollElement: overlay.querySelector(".pb-balance-body") || overlay,
     initialFocus: closeButton || overlay,
     onEscape: () => closePlaybookConstraintMap(),
+    returnFocus: options.returnFocus,
   });
 }
 
@@ -309,9 +310,7 @@ function closePlaybookConstraintMap(options = {}) {
 }
 
 function clearPlaybookConstraintFilters() {
-  if (typeof clearFilters === "function") clearFilters();
-  closePlaybookConstraintMap({ returnFocus: false });
-  requestAnimationFrame(() => openPlaybookConstraintMap());
+  _pbReopenReportAfterClearing(closePlaybookConstraintMap, openPlaybookConstraintMap);
 }
 
 function _pbIdentityVisionTargets() {
@@ -683,7 +682,7 @@ function _pbIdentityRenderStaples(analysis) {
     .join("");
 }
 
-function openPlaybookIdentityAlignment() {
+function openPlaybookIdentityAlignment(options = {}) {
   if (!Array.isArray(plays) || plays.length === 0) {
     showToast("Import a playbook CSV first", { duration: 2500, type: "error" });
     return;
@@ -778,6 +777,7 @@ function openPlaybookIdentityAlignment() {
     scrollElement: overlay.querySelector(".pb-balance-body") || overlay,
     initialFocus: closeButton || overlay,
     onEscape: () => closePlaybookIdentityAlignment(),
+    returnFocus: options.returnFocus,
   });
 }
 
@@ -788,7 +788,5 @@ function closePlaybookIdentityAlignment(options = {}) {
 }
 
 function clearPlaybookIdentityFilters() {
-  if (typeof clearFilters === "function") clearFilters();
-  closePlaybookIdentityAlignment({ returnFocus: false });
-  requestAnimationFrame(() => openPlaybookIdentityAlignment());
+  _pbReopenReportAfterClearing(closePlaybookIdentityAlignment, openPlaybookIdentityAlignment);
 }

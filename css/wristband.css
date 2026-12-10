@@ -2630,8 +2630,9 @@ body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="pl
   z-index: var(--z-modal);
   justify-content: center;
   align-items: flex-start;
-  padding: clamp(var(--space-md), 12vh, var(--space-3xl)) var(--space-md)
-    var(--space-md);
+}
+.wb-quicksearch-overlay.app-layer-safe-area {
+  padding-top: max(clamp(var(--space-md), 12vh, calc(var(--space-xl) * 2)), env(safe-area-inset-top));
 }
 .wb-quicksearch-overlay.visible {
   display: flex;
@@ -2642,16 +2643,22 @@ body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="pl
   box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
-  max-height: calc((var(--app-vh, 1vh) * 100) - (var(--space-xl) * 2));
+  max-height: 100%;
   width: 90%;
   max-width: 520px;
   overflow: hidden;
+}
+.wb-quicksearch-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding-right: var(--space-sm);
+  border-bottom: 1px solid var(--color-border-light);
 }
 .wb-quicksearch-input {
   width: 100%;
   padding: 16px 20px;
   border: none;
-  border-bottom: 1px solid var(--color-border-light);
   font-size: var(--font-size-lg);
   outline: none;
   box-sizing: border-box;
@@ -2667,7 +2674,7 @@ body.shell-tablet.is-mobile-screen.is-staff-mobile-shell:not([data-auth-role="pl
   border-bottom: 1px solid var(--color-border-light);
   font-size: var(--font-size-sm);
 }
-.wb-quicksearch-item.highlighted {
+.wb-quicksearch-item[aria-selected="true"] {
   background: var(--color-bg-blue-tint);
 }
 @media (hover: hover) {

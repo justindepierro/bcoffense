@@ -160,6 +160,62 @@ test("Coach Quiz Setup tabs and source actions keep keyboard focus while repairi
   await assertNoHorizontalOverflow(page);
 });
 
+test("Assign homework from a saved practice keeps exact calls, periods, and source focus", async ({ page }, testInfo) => {
+  const state = { writes: [] };
+  const scriptTitle = "Audit Tuesday Practice";
+  const scriptId = "audit-homework:practice|tuesday";
+  const trashedTitle = "Audit Trashed Practice";
+  await openFixture(page, "admin", state);
+  await seedCoachSources(page);
+  await page.evaluate(({ scriptTitle, scriptId, trashedTitle, power, counter, hidden, trap }) => {
+    const saved = getSavedScripts({ repair: false });
+    saved.push({
+      id: scriptId, name: scriptTitle, date: "2026-12-08", savedAt: "2026-12-08T19:00:00Z", playerVisible: true,
+      plays: [
+        { id: "audit-period-team", isSeparator: true, label: "Team Install" },
+        { ...power, id: "audit-homework-power-row", playbookId: power.id, reps: 3 },
+        { ...hidden, id: "audit-homework-hidden-row" },
+        { id: "audit-period-group", isSeparator: true, label: "Group Review" },
+        { ...counter, id: "audit-homework-counter-row", playbookId: counter.id, reps: 1 },
+      ],
+    }, {
+      id: "audit-homework-trash", name: trashedTitle, date: "2026-12-07", deletedAt: "2026-12-08T19:00:00Z", plays: [trap],
+    });
+    storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, saved, { skipCloudAutoPush: true });
+  }, { scriptTitle, scriptId, trashedTitle, power, counter, hidden, trap });
+  await goToTab(page, "quiz");
+
+  const setup = setupPage(page);
+  const card = setup.locator(".coach-quiz-source-card").filter({ has: page.getByRole("heading", { name: scriptTitle, exact: true }) });
+  const assign = card.getByRole("button", { name: "Assign homework", exact: true });
+  await expect(setup.locator(".coach-quiz-source-card").filter({ hasText: trashedTitle })).toHaveCount(0);
+  await assign.press("Enter");
+  const builder = page.getByRole("dialog", { name: "Assign quiz homework" });
+  await expect(builder.getByRole("button", { name: "Close", exact: true }).first()).toBeFocused();
+  const scriptSource = builder.getByRole("combobox", { name: "Saved script", exact: true });
+  await expect(scriptSource).toHaveValue(scriptId);
+  await expect(scriptSource.getByRole("option", { name: `${scriptTitle} · 2 plays` })).toHaveCount(1);
+  await expect(builder.getByLabel("Title", { exact: true })).toHaveValue(`${scriptTitle} homework`);
+  await expect(builder.locator(".quiz-assignment-source-summary")).toContainText("2 plays · 2 periods");
+  await builder.getByRole("button", { name: /Avery Audit/ }).press("Enter");
+  await builder.getByRole("button", { name: "Save draft" }).press("Enter");
+  await expect(builder.locator("#quizAssignmentReadyCount")).toHaveText("Draft saved · 1 player · 2 source plays");
+  const draft = state.writes.findLast((payload) => payload.action === "save-draft");
+  expect(draft).toMatchObject({
+    title: `${scriptTitle} homework`, sourceKind: "script", sourceId: scriptId, recipientIds: [recipient.id],
+    items: [
+      { play: { id: "audit-homework-power-row", play: power.play }, period: "Team Install", scriptIndex: 1, sourceBox: scriptTitle },
+      { play: { id: "audit-homework-counter-row", play: counter.play }, period: "Group Review", scriptIndex: 4, sourceBox: scriptTitle },
+    ],
+  });
+  expect(state.writes.some(({ action }) => action === "publish")).toBe(false);
+  await page.screenshot({ path: testInfo.outputPath("saved-practice-homework-draft.png"), scale: "css", animations: "disabled" });
+  await page.keyboard.press("Escape");
+  await expect(builder).toBeHidden();
+  await expect(assign).toBeFocused();
+  await assertNoHorizontalOverflow(page);
+});
+
 test("Private Homework keeps search and exact recipients through draft, preview, send and submission", async ({ page, browser, baseURL }, testInfo) => {
   const state = { writes: [], completed: false };
   await openFixture(page, "admin", state);

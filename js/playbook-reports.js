@@ -18,7 +18,7 @@ function _pbDiscardReportOverlay(overlayId, layerId) {
 }
 
 function _pbOpenReportLayer(overlay, options) {
-  const { layerId, scrollElement, initialFocus, onEscape } = options;
+  const { layerId, scrollElement, initialFocus, onEscape, returnFocus } = options;
   if (typeof openLayer === "function") {
     openLayer(overlay, {
       id: layerId,
@@ -27,6 +27,7 @@ function _pbOpenReportLayer(overlay, options) {
       safeArea: true,
       initialFocus,
       onEscape,
+      returnFocus,
     });
     return;
   }
@@ -42,8 +43,14 @@ function _pbCloseReportLayer(overlay, layerId, options = {}) {
   setTimeout(() => overlay.remove(), 180);
 }
 
+function _pbReopenReportAfterClearing(close, open) {
+  const returnFocus = getActiveLayerState()?.returnFocus;
+  clearFilters();
+  close({ returnFocus: false });
+  requestAnimationFrame(() => open({ returnFocus }));
+}
+
 function _pbBalanceHasActiveFilters() {
-  const checkedIds = ["pbGamePlanFilter", "pbJvFilter"];
   const selectIds = [
     "filterFormation",
     "filterBasePlay",
@@ -55,8 +62,10 @@ function _pbBalanceHasActiveFilters() {
   return (
     (typeof activeTypeChips !== "undefined" && activeTypeChips.size > 0) ||
     (typeof activePersonnelChips !== "undefined" && activePersonnelChips.size > 0) ||
-    (typeof activePictureChips !== "undefined" && activePictureChips.size > 0) ||
-    checkedIds.some((id) => document.getElementById(id)?.checked) ||
+    (typeof activePictureChips !== "undefined" && activePictureChips.size > 0 && isVisionMode()) ||
+    playbookMediaFilters.size > 0 ||
+    playerPlaybookStudyFilters.size > 0 ||
+    PB_WORKFLOW_FILTERS.some(({ id }) => document.getElementById(id)?.checked) ||
     selectIds.some((id) => document.getElementById(id)?.value) ||
     Boolean(document.getElementById("searchPlay")?.value?.trim())
   );
@@ -148,6 +157,9 @@ function _pbBalanceTopLabel(section) {
 }
 
 function _pbBalanceSignals(analysis) {
+  if (analysis.total === 0) {
+    return ["No plays in this scope. Clear filters to review playbook balance."];
+  }
   const signals = [];
   analysis.dimensions.forEach((section) => {
     const topPct = section.top ? _pbBalancePct(section.top.count, analysis.total) : 0;
@@ -217,7 +229,7 @@ function _pbBalanceRenderSection(section, total) {
   `;
 }
 
-function openPlaybookBalanceReport() {
+function openPlaybookBalanceReport(options = {}) {
   if (!Array.isArray(plays) || plays.length === 0) {
     showToast("Import a playbook CSV first", { duration: 2500, type: "error" });
     return;
@@ -285,6 +297,7 @@ function openPlaybookBalanceReport() {
     scrollElement: overlay.querySelector(".pb-balance-body") || overlay,
     initialFocus: closeButton || overlay,
     onEscape: () => closePlaybookBalanceReport(),
+    returnFocus: options.returnFocus,
   });
 }
 
@@ -295,9 +308,7 @@ function closePlaybookBalanceReport(options = {}) {
 }
 
 function clearPlaybookBalanceFilters() {
-  if (typeof clearFilters === "function") clearFilters();
-  closePlaybookBalanceReport({ returnFocus: false });
-  requestAnimationFrame(() => openPlaybookBalanceReport());
+  _pbReopenReportAfterClearing(closePlaybookBalanceReport, openPlaybookBalanceReport);
 }
 
 const PB_SITUATION_DOWNS = ["1", "2", "3", "4"];
@@ -340,16 +351,22 @@ function _pbSituationNormalizeField(value) {
   const raw = _pbSituationClean(value);
   const lower = raw.toLowerCase().replace(/[\s_-]+/g, " ");
   if (!raw) return "No Field Zone";
+  if (lower === "fringe") return "Green";
   if (lower === "lo rz" || lower === "low rz" || lower === "low red zone") return "Lo-RZ";
-  if (lower === "hi rz" || lower === "high rz" || lower === "high red zone") return "Hi-RZ";
+  if (lower === "hi rz" || lower === "high rz" || lower === "high red zone" || lower === "red zone") return "Hi-RZ";
   if (lower === "goal line" || lower === "goalline") return "Goal Line";
-  if (lower === "backed up" || lower === "backedup") return "Backed Up";
+  if (lower === "backed up" || lower === "backedup" || lower === "own territory") return "Backed Up";
   const known = PB_SITUATION_FIELD_ZONES.find((zone) => zone.toLowerCase() === lower);
   return known || raw;
 }
 
 function _pbSituationNormalizeTempo(value) {
   return _pbSituationClean(value) || "No Tempo";
+}
+
+function _pbSituationValues(value, normalize) {
+  const values = _pbSituationClean(value).split(/[,|;\/]+/).map((item) => item.trim()).filter(Boolean);
+  return [...new Set((values.length ? values : [""]).map(normalize))];
 }
 
 function _pbSituationFieldFilled(label) {
@@ -391,22 +408,26 @@ function _pbSituationAnalyze(source) {
   const fillCounts = { down: 0, distance: 0, field: 0, tempo: 0 };
 
   source.forEach((play) => {
-    const down = _pbSituationNormalizeDown(play.preferredDown);
-    const distance = _pbSituationNormalizeDistance(play.preferredDistance);
-    const field = _pbSituationNormalizeField(play.preferredFieldPosition);
+    const downs = _pbSituationValues(play.preferredDown, _pbSituationNormalizeDown);
+    const distances = _pbSituationValues(play.preferredDistance, _pbSituationNormalizeDistance);
+    const fields = _pbSituationValues(play.preferredFieldPosition, _pbSituationNormalizeField);
     const tempo = _pbSituationNormalizeTempo(play.tempo);
 
-    if (_pbSituationFieldFilled(down)) fillCounts.down += 1;
-    if (_pbSituationFieldFilled(distance)) fillCounts.distance += 1;
-    if (_pbSituationFieldFilled(field)) fillCounts.field += 1;
+    if (downs.some(_pbSituationFieldFilled)) fillCounts.down += 1;
+    if (distances.some(_pbSituationFieldFilled)) fillCounts.distance += 1;
+    if (fields.some(_pbSituationFieldFilled)) fillCounts.field += 1;
     if (_pbSituationFieldFilled(tempo)) fillCounts.tempo += 1;
 
-    _pbSituationAddCount(downMap, down, play);
-    _pbSituationAddCount(distanceMap, distance, play);
-    _pbSituationAddCount(fieldMap, field, play);
+    downs.forEach((down) => {
+      _pbSituationAddCount(downMap, down, play);
+      distances.forEach((distance) => _pbSituationAddCount(ddMap, `${down}|${distance}`, play));
+    });
+    distances.forEach((distance) => _pbSituationAddCount(distanceMap, distance, play));
+    fields.forEach((field) => {
+      _pbSituationAddCount(fieldMap, field, play);
+      downs.forEach((down) => _pbSituationAddCount(fieldDownMap, `${field}|${down}`, play));
+    });
     _pbSituationAddCount(tempoMap, tempo, play);
-    _pbSituationAddCount(ddMap, `${down}|${distance}`, play);
-    _pbSituationAddCount(fieldDownMap, `${field}|${down}`, play);
   });
 
   const downRows = _pbSituationRowsFromMap(downMap, [...PB_SITUATION_DOWNS, "No Down"]);
@@ -579,7 +600,7 @@ function _pbSituationRenderTempo(analysis) {
   `;
 }
 
-function openPlaybookSituationCoverage() {
+function openPlaybookSituationCoverage(options = {}) {
   if (!Array.isArray(plays) || plays.length === 0) {
     showToast("Import a playbook CSV first", { duration: 2500, type: "error" });
     return;
@@ -645,6 +666,7 @@ function openPlaybookSituationCoverage() {
     scrollElement: overlay.querySelector(".pb-balance-body") || overlay,
     initialFocus: closeButton || overlay,
     onEscape: () => closePlaybookSituationCoverage(),
+    returnFocus: options.returnFocus,
   });
 }
 
@@ -655,9 +677,7 @@ function closePlaybookSituationCoverage(options = {}) {
 }
 
 function clearPlaybookSituationFilters() {
-  if (typeof clearFilters === "function") clearFilters();
-  closePlaybookSituationCoverage({ returnFocus: false });
-  requestAnimationFrame(() => openPlaybookSituationCoverage());
+  _pbReopenReportAfterClearing(closePlaybookSituationCoverage, openPlaybookSituationCoverage);
 }
 
 function _pbTouchSlotName(slotIndex) {
@@ -790,7 +810,7 @@ function _pbTouchRenderAnalysis(report) {
   return _pbTouchRenderTable(report);
 }
 
-function openPlaybookTouchReport() {
+function openPlaybookTouchReport(options = {}) {
   if (!Array.isArray(plays) || plays.length === 0) {
     showToast("Import a playbook CSV first", { duration: 2500, type: "error" });
     return;
@@ -868,6 +888,7 @@ function openPlaybookTouchReport() {
     scrollElement: overlay.querySelector(".pb-balance-body") || overlay,
     initialFocus: closeButton || overlay,
     onEscape: () => closePlaybookTouchReport(),
+    returnFocus: options.returnFocus,
   });
 }
 
@@ -878,9 +899,7 @@ function closePlaybookTouchReport(options = {}) {
 }
 
 function clearPlaybookTouchFilters() {
-  if (typeof clearFilters === "function") clearFilters();
-  closePlaybookTouchReport({ returnFocus: false });
-  requestAnimationFrame(() => openPlaybookTouchReport());
+  _pbReopenReportAfterClearing(closePlaybookTouchReport, openPlaybookTouchReport);
 }
 
 

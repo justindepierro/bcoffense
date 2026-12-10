@@ -6053,9 +6053,12 @@ body.shell-tablet #playbook .pb-card-actions {
 
 .pb-health-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
   max-height: min(calc(var(--app-vh, 1vh) * 72), 780px);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
 
@@ -6150,7 +6153,7 @@ body.shell-tablet #playbook .pb-card-actions {
 
 .pb-health-summary {
   display: grid;
-  grid-template-columns: minmax(120px, 1.1fr) repeat(7, minmax(120px, 1fr));
+  grid-template-columns: minmax(0, 1.1fr) repeat(7, minmax(0, 1fr));
   gap: var(--space-sm);
 }
 
@@ -6957,6 +6960,12 @@ body.shell-tablet #playbook .pb-card-actions {
   display: grid;
   gap: 2px;
   min-width: 0;
+}
+
+@media (max-width: 1040px) {
+  .pb-health-summary {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 760px) {

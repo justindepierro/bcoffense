@@ -175,7 +175,7 @@ function padWristbandCardData(data, length = getWristbandCardDataLength()) {
 let wbSelectedTempos = [];
 let wbSelectedPersonnel = [];
 let wbFiltersCollapsed = true;
-let wbFavorites = normalizeWbFavorites(
+let wbFavorites = normalizeWbLibraryReferences(
   storageManager.get(STORAGE_KEYS.WRISTBAND_FAVORITES, []),
 );
 const WB_LIBRARY_PAGE_SIZE = 60;
@@ -183,7 +183,7 @@ const WB_RECENT_PLAY_LIMIT = 40;
 let wbLibraryLimit = WB_LIBRARY_PAGE_SIZE;
 let wbLibraryQuickFilter = "all";
 let wbPreventDuplicates = true;
-let wbRecentPlayIndexes = normalizeWbFavorites(
+let wbRecentPlayKeys = normalizeWbLibraryReferences(
   storageManager.get(STORAGE_KEYS.WRISTBAND_RECENT_PLAYS, []),
 ).slice(0, WB_RECENT_PLAY_LIMIT);
 let wbMobileView = "builder";
@@ -233,28 +233,73 @@ const WB_CELL_MARKER_OPTIONS = [
 
 const WB_MARKER_PLACEMENTS = new Set(["prefix", "suffix", "both"]);
 
-function normalizeWbFavorites(favorites) {
-  return Array.from(
-    new Set(
-      (Array.isArray(favorites) ? favorites : [])
-        .map((value) => parseInt(value, 10))
-        .filter((value) => Number.isInteger(value) && value >= 0),
-    ),
-  );
+function getWbLibraryPlayKey(play) {
+  return play ? `play:${playRefKey(play)}` : "";
+}
+
+function normalizeWbLibraryReferences(references) {
+  return [...new Set((Array.isArray(references) ? references : []).map((reference) => {
+    if (typeof reference === "string" && /^play:.+/.test(reference)) return reference;
+    // Older records stored a zero-based position in the canonical Playbook.
+    if (!/^[0-9]+$/.test(String(reference))) return "";
+    const index = Number(reference);
+    return Number.isSafeInteger(index) ? index : "";
+  }).filter((reference) => reference !== ""))];
+}
+
+function migrateWbLibraryReferences() {
+  if (!plays.length) return;
+  const resolve = (references, storageKey) => {
+    if (!references.some(Number.isInteger)) return references;
+    const keys = [...new Set(references.map((reference) =>
+      Number.isInteger(reference) ? getWbLibraryPlayKey(plays[reference]) : reference,
+    ).filter(Boolean))];
+    persistWbLibraryMigration(storageKey, references, keys);
+    return keys;
+  };
+  wbFavorites = resolve(wbFavorites, STORAGE_KEYS.WRISTBAND_FAVORITES);
+  wbRecentPlayKeys = resolve(wbRecentPlayKeys, STORAGE_KEYS.WRISTBAND_RECENT_PLAYS);
+}
+
+function persistWbLibraryMigration(storageKey, legacy, keys) {
+  const owner = getCurrentAuthUser();
+  const expected = JSON.stringify(legacy);
+  const attempt = (retryWhenReady) => {
+    if (window.workspaceScope?.navigating || getCurrentAuthUser() !== owner) return;
+    // Check writer readiness without marking a protected restore as conflicted.
+    window.workspaceTabCoordinator.trackWorkspaceWriter(() => {
+      const current = normalizeWbLibraryReferences(storageManager.get(storageKey, []));
+      if (JSON.stringify(current) === expected) {
+        storageManager.set(storageKey, keys, { skipCloudAutoPush: true });
+      }
+    }).catch((error) => {
+      if (error?.code === "BC_TAB_LOCK_BUSY" && retryWhenReady) {
+        document.addEventListener("workspace-tab-write-ready", () => attempt(false), { once: true });
+      } else if (error?.code !== "BC_TAB_LOCK_BUSY" && error?.code !== "BC_TAB_LOCK_LOST") {
+        console.warn("Could not migrate Wristband Library preferences.", error);
+      }
+    });
+  };
+  attempt(true);
+}
+
+function reloadWbLibraryReferences() {
+  if (typeof canAccessTab === "function" && !canAccessTab("wristband")) return;
+  wbFavorites = normalizeWbLibraryReferences(storageManager.get(STORAGE_KEYS.WRISTBAND_FAVORITES, []));
+  wbRecentPlayKeys = normalizeWbLibraryReferences(storageManager.get(STORAGE_KEYS.WRISTBAND_RECENT_PLAYS, []))
+    .slice(0, WB_RECENT_PLAY_LIMIT);
+  migrateWbLibraryReferences();
 }
 
 function resetWristbandLibraryLimit() {
   wbLibraryLimit = WB_LIBRARY_PAGE_SIZE;
 }
 
-function recordRecentWristbandPlay(playIndex) {
-  const parsedIndex = parseInt(playIndex, 10);
-  if (!Number.isInteger(parsedIndex) || parsedIndex < 0) return;
-  wbRecentPlayIndexes = [
-    parsedIndex,
-    ...wbRecentPlayIndexes.filter((index) => index !== parsedIndex),
-  ].slice(0, WB_RECENT_PLAY_LIMIT);
-  storageManager.set(STORAGE_KEYS.WRISTBAND_RECENT_PLAYS, wbRecentPlayIndexes);
+function recordRecentWristbandPlays(placedPlays) {
+  migrateWbLibraryReferences();
+  const latest = placedPlays.map(getWbLibraryPlayKey).reverse();
+  wbRecentPlayKeys = [...new Set([...latest, ...wbRecentPlayKeys])].slice(0, WB_RECENT_PLAY_LIMIT);
+  storageManager.set(STORAGE_KEYS.WRISTBAND_RECENT_PLAYS, wbRecentPlayKeys);
 }
 
 function resetActiveWristbandIdentity() {

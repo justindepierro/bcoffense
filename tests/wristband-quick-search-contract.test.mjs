@@ -8,7 +8,7 @@ const renderSource = source.slice(source.indexOf("function renderQuickSearchResu
 
 assert.match(
   source,
-  /const results = document\.getElementById\("wbQuickSearchResults"\);[\s\S]*?results\.addEventListener\("click",[\s\S]*?event\.target\.closest\("\.wb-quicksearch-item\[data-play-idx\]"\)[\s\S]*?addPlayToNextEmpty\(playIdx\)[\s\S]*?closeWbQuickSearch\(\)/,
+  /const results = overlay\.querySelector\("#wbQuickSearchResults"\);[\s\S]*?results\.addEventListener\("click",[\s\S]*?event\.target\.closest\("\.wb-quicksearch-item\[data-play-idx\]"\)[\s\S]*?closeWbQuickSearch\(\);[\s\S]*?addPlayToNextEmpty\(Number\(item\.dataset\.playIdx\)\)/,
   "quick-search results use one stable delegated click handler",
 );
 assert.doesNotMatch(

@@ -199,7 +199,28 @@ function _quizAssignmentTemplatePayload(draft) { return { id: `quiz-template-${D
 function _applyQuizAssignmentTemplate(draft, template) { if (!draft || !template) return; draft.title = String(template.title || ""); draft.instructions = String(template.instructions || ""); draft.requiredScore = Number(template.requiredScore || 0); draft.quizMode = String(template.quizMode || "quick"); draft.positionKey = String(template.positionKey || ""); draft.questionTypes = new Set(Array.isArray(template.questionTypes) ? template.questionTypes : []); draft.customQuestions = (Array.isArray(template.customQuestions) ? template.customQuestions : []).map((question, index) => ({ prompt: String(question.prompt || ""), options: Array.isArray(question.options) ? [...question.options] : ["", "", "", ""], correctIndex: Number(question.correctIndex || 0), id: `template-${Date.now()}-${index}` })); }
 function _quizAssignmentSources(kind) { if (kind === "script") return typeof _getCoachQuizScriptSources === "function" ? _getCoachQuizScriptSources() : []; if (kind === "gameplan") return typeof _getCoachQuizGamePlanSources === "function" ? _getCoachQuizGamePlanSources() : []; return []; }
 function _quizAssignmentSource(draft) { return _quizAssignmentSources(draft.sourceKind).find((source) => String(source.id) === String(draft.sourceId)) || null; }
-function _quizAssignmentSourceItems(draft) { if (Array.isArray(draft?.frozenItems)) return draft.frozenItems; if (draft.sourceKind === "playbook") { const all = _assignmentCandidatePlays(); return all.filter((play, index) => draft.playKeys.has(_quizAssignmentPlayKey(play, index))).map((play, index) => ({ play, scriptIndex: index })); } const source = _quizAssignmentSource(draft); return (source?.plays || []).filter((play) => play && !play.isSeparator && !play.playerHidden).map((play, index) => ({ play, period: play.period || "", scriptIndex: index, sourceBox: source?.title || "" })); }
+function _isQuizAssignmentSourcePlay(play) {
+  return Boolean(play && !play.isSeparator && !play.playerHidden);
+}
+
+function _quizAssignmentSourceItems(draft) {
+  if (Array.isArray(draft?.frozenItems)) return draft.frozenItems;
+  if (draft.sourceKind === "playbook") {
+    return _assignmentCandidatePlays()
+      .filter((play, index) => draft.playKeys.has(_quizAssignmentPlayKey(play, index)))
+      .map((play, index) => ({ play, scriptIndex: index }));
+  }
+  const source = _quizAssignmentSource(draft);
+  if (!source) return [];
+  if (draft.sourceKind === "script") {
+    return _quizItemsFromScriptRows(source.plays || [], true)
+      .filter(({ play }) => _isQuizAssignmentSourcePlay(play))
+      .map((item) => ({ ...item, sourceBox: source.title }));
+  }
+  return (source.plays || [])
+    .filter(_isQuizAssignmentSourcePlay)
+    .map((play, index) => ({ play, period: play.period || "", scriptIndex: index, sourceBox: source.title || "" }));
+}
 function _normalizeQuizAssignmentIdentity(value = "") { return String(value || "").toLowerCase().replace(/[^a-z0-9]/g, ""); }
 function _quizAssignmentRosterLinks() { const roster = typeof getTeamRoster === "function" ? getTeamRoster() : []; const remote = _quizAssignmentState.players || []; return remote.map((user) => { const email = String(user.email || "").toLowerCase(); const emailName = email.split("@")[0]; const rosterPlayerId = String(user.rosterPlayerId || "").trim(); const local = (rosterPlayerId ? roster.find((entry) => String(entry.id || "").trim() === rosterPlayerId) : null) || roster.find((entry) => { const account = String(entry.accountUsername || "").toLowerCase(); return (account && (account === email || account === emailName)) || _normalizeQuizAssignmentIdentity(entry.name) === _normalizeQuizAssignmentIdentity(user.name); }); return { ...user, position: String(user.position || local?.primaryPosition || local?.position || "").trim(), tags: Array.isArray(local?.tags) ? local.tags : [], roster: local || null }; }); }
 function _quizAssignmentGroups() { const linked = _quizAssignmentRosterLinks(); const groups = new Map(); linked.forEach((player) => { const position = String(player.position || "").trim(); if (position) groups.set(`position:${position}`, { key: `position:${position}`, label: position, ids: [...(groups.get(`position:${position}`)?.ids || []), player.id] }); (player.tags || []).forEach((tag) => { const clean = String(tag || "").trim(); if (!clean) return; const key = `tag:${clean.toLowerCase()}`; groups.set(key, { key, label: `#${clean.replace(/^#/, "")}`, ids: [...(groups.get(key)?.ids || []), player.id] }); }); }); return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label)); }
@@ -399,14 +420,22 @@ function _renderQuizAssignmentModal() {
   const previousScrollTop = _quizAssignmentModalScrollTop();
   const focused = overlay.contains(document.activeElement) ? document.activeElement : null;
   const positions = typeof _getQuizPositions === "function" ? _getQuizPositions() : []; const source = _quizAssignmentSource(draft); const sourceItems = _quizAssignmentSourceItems(draft); const rosterPlayers = _quizAssignmentRosterLinks(); const groups = _quizAssignmentGroups(); const templates = _getQuizAssignmentTemplates();
-  const sourceOptions = draft.sourceKind === "playbook" ? "" : _quizAssignmentSources(draft.sourceKind).map((entry) => `<option value="${escapeAttr(entry.id)}"${String(draft.sourceId) === String(entry.id) ? " selected" : ""}>${escapeHtml(entry.title)} · ${entry.plays?.length || 0} plays</option>`).join("");
+  const sourceOptions = _quizAssignmentSources(draft.sourceKind).map((entry) => {
+    const count = (entry.plays || []).filter(_isQuizAssignmentSourcePlay).length;
+    const selected = String(draft.sourceId) === String(entry.id) ? " selected" : "";
+    return `<option value="${escapeAttr(entry.id)}"${selected}>${escapeHtml(entry.title)} · ${count} ${count === 1 ? "play" : "plays"}</option>`;
+  }).join("");
   const sourceTabs = `<div class="quiz-assignment-source-tabs">${[["playbook", "Selected Playbook plays"], ["script", "Saved practice script"], ["gameplan", "Game Plan"]].map(([kind, label]) => `<button type="button" class="quiz-assignment-source-tab${draft.sourceKind === kind ? " is-selected" : ""}" data-action="setQuizAssignmentSource" data-arg="${kind}">${label}</button>`).join("")}</div>`;
   let sourcePicker = "";
   if (draft.sourceKind === "playbook") {
     sourcePicker = `<div class="quiz-assignment-section-head quiz-assignment-section-head--compact"><span>Select the exact plays below. Your selection is frozen into this assignment.</span><input id="quizAssignmentPlaySearch" type="search" value="${escapeAttr(draft.search)}" placeholder="Find plays" aria-label="Find plays" data-oninput="setQuizAssignmentSearch" data-pass="value" /></div><div class="quiz-assignment-play-list">${_renderQuizAssignmentPlayOptions(draft)}</div>`;
   } else {
     sourcePicker = `<label class="quiz-assignment-source-select">${draft.sourceKind === "script" ? "Saved script" : "Game Plan"}<select data-onchange="setQuizAssignmentSourceId" data-pass="value"><option value="">Choose a source</option>${sourceOptions}</select></label>`;
-    if (source) sourcePicker += `<div class="quiz-assignment-source-summary"><strong>${escapeHtml(source.title)}</strong><span>${escapeHtml(`${source.plays?.length || 0} plays${source.periodCount ? ` · ${source.periodCount} periods` : ""}`)}</span></div>`;
+    if (source) {
+      const playCount = `${sourceItems.length} ${sourceItems.length === 1 ? "play" : "plays"}`;
+      const periods = source.periodCount ? ` · ${source.periodCount} ${source.periodCount === 1 ? "period" : "periods"}` : "";
+      sourcePicker += `<div class="quiz-assignment-source-summary"><strong>${escapeHtml(source.title)}</strong><span>${escapeHtml(playCount + periods)}</span></div>`;
+    }
   }
   const sourceHealth = getQuizAssignmentSourceHealth(draft);
   const sourceSection = Array.isArray(draft.frozenItems)

@@ -2556,7 +2556,7 @@ function _getCoachQuizGamePlanSources() {
 }
 
 function _getCoachQuizScriptSources() {
-  return (typeof getSavedScripts === "function" ? getSavedScripts({ repair: false }) : [])
+  return (typeof getActiveSavedScripts === "function" ? getActiveSavedScripts({ repair: false }) : [])
     .map((savedScript) => {
       const stats = typeof getSavedScriptStats === "function" ? getSavedScriptStats(savedScript) : {};
       return {

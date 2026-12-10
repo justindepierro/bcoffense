@@ -1093,7 +1093,16 @@ function _isStaffNotificationUser() {
 function _notificationPayloadForPublish(kind, details = {}) {
   const label = String(details.label || details.name || "").trim();
   const scriptId = String(details.id || "").trim();
-  const isPublishedScript = kind === "scripts" && details.visibility !== "unpublished" && scriptId;
+  if (kind === "scripts" && details.visibility === "unpublished") {
+    return {
+      type: "team_update",
+      title: "Practice withdrawn",
+      body: label ? `${label}.` : "A practice was removed from player logins.",
+      deepLink: "dashboard",
+      tag: scriptId ? `script-withdrawn-${scriptId}` : "team-practice-update",
+    };
+  }
+  const isPublishedScript = kind === "scripts" && scriptId;
   if (isPublishedScript) {
     return {
       type: "script_published",

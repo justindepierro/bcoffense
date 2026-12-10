@@ -3302,7 +3302,7 @@ function checkWristbandWorkspaceContracts() {
   }
   if (
     !/const favoriteSet = new Set\(wbFavorites\)/.test(library) ||
-    !/\.map\(\(play, index\) => \(\{ play, index \}\)\)/.test(library) ||
+    !/\.map\(\(play, index\) => \(\{ play, index, key: getWbLibraryPlayKey\(play\) \}\)\)/.test(library) ||
     !/data-action="addPlayToNextEmpty"/.test(library) ||
     !/function getWristbandPlayUsageMap\(/.test(library) ||
     !/function loadMoreWristbandPlays\(/.test(library) ||

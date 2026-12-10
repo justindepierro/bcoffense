@@ -66,7 +66,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **29. Play editor.** Create and edit, use Save and Add Another and Previous/Next, then close with dirty values. Verify the intended play after reload.
 - [x] **30. Fields and variants.** Exercise roster and responsibility pickers, personnel overrides, Opposite/Same As, inherited fields, and reset.
 - [x] **31. Collections.** Save, load, rename, share, and remove a collection. Verify membership and order with active filters and after reload.
-- [ ] **32. Reports.** Open Data Health, Balance, Situations, Touches, Constraints, and Identity. Compare counts, drill-downs, and empty states with fixtures.
+- [x] **32. Reports.** Open Data Health, Balance, Situations, Touches, Constraints, and Identity. Compare counts, drill-downs, and empty states with fixtures.
 - [ ] **33. Cleanup.** Check field, category, relationship, media, and responsibility cleanup. Compare preview scope and count, cancel, then apply to known records.
 - [ ] **34. CSV and handoffs.** Exercise valid and invalid import, preview/rejected rows, and CSV round trip. Verify exact filtered sets sent to Script and Call Sheet.
 
@@ -79,14 +79,14 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **39. Row and bulk operations.** Exercise selection, drag, sort, duplicate, move, delete, Undo, and Redo. Verify period boundaries and row order.
 - [x] **40. Formatting.** Check fields, density, shift and motion styles, wristband numbers, and per-period protection. Compare rows, presentation, and print.
 - [x] **41. Saves and templates.** Save current, duplicate, load, rename, archive, restore, and manage templates. Verify artifact identity and retry after failure.
-- [ ] **42. Media and practice delivery.** Open diagrams, clips, and discussion. Enter and exit presentation. Verify player publishing and homework entry points.
+- [x] **42. Media and practice delivery.** Open diagrams, clips, and discussion. Enter and exit presentation. Verify player publishing and homework entry points.
 - [ ] **43. Handoffs.** Send a script or selected period to Game Plan, Call Sheet, Wristband, and Bulletin Board where offered. Verify membership, order, identity, and formatting.
 
 ## 44–51 · Wristband
 
 - [x] **44. Format and card navigation.** Start Classic and Player formats, switch between them, change columns or zoom where offered, and verify active card and preview.
 - [x] **45. Card management.** Add, rename, duplicate, reorder, and remove cards. Verify numbering and cell contents after save and reload.
-- [ ] **46. Library and fill.** Test search, filters, favorites, recent plays, Auto-Fill, Smart Fill, and duplicate prevention with empty, partial, and full cards.
+- [x] **46. Library and fill.** Test search, filters, favorites, recent plays, Auto-Fill, Smart Fill, and duplicate prevention with empty, partial, and full cards.
 - [x] **47. Cell editor.** Open by mouse, keyboard, and context menu. Add, replace, clear, and select related plays or variants. Verify exact cell and cancel behavior.
 - [x] **48. Cell and bulk operations.** Check selection, copy/paste, swap, merge, move, find/replace, Undo, and Redo. Confirm ordering and which settings follow cells.
 - [x] **49. Formatters.** Verify fields, component order, uppercase, no-vowels options, Under markers, write-ins, shift and motion styles, and line-call-only. Compare cell overrides with card-wide settings.
@@ -287,6 +287,10 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2148` | 41 · Script saves and templates sign-off | Chromium and desktop WebKit verified named save and retry, source and copy identity, rename and duplicate-title rejection, local Trash and version recovery, and named reload. Structure-only and full Day Templates opened as separate unsaved drafts, preserved the original practice, and could be cancelled or deleted from the picker. Tests rejected local writes for save, copy, trash, and restore before retrying from the same workflow. See the [Script saves spec](tests/specs/117-desktop-script-saves.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-six-script-saves/`. |
 | `v2148` | 50 · Wristband appearance sign-off | Chromium and desktop WebKit exercised Colors from both launchers, including filled and empty cards. Header and card swatches, Classic columns, number style, and font size persisted through save and reload and reset from their own controls. Player hid Classic-only column settings and switching back retained the tints. The Logo Card accepted PNGs, fit and centered them, and kept newer artwork or a removal after a delayed Smart Center job. The intercepted print document used the selected copy count and Standard card dimensions. See the [appearance spec](tests/specs/115-desktop-wristband-appearance.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-six-wristband-appearance/`. |
 | `v2148` | 06, 100 · Twenty-sixth fix batch retest | Both desktop engines passed eight cross-workbench checks covering formatted Wristband output, Game Plan handoffs, and the full coaching workflow through player release. See `.gate-artifacts/desktop-audit/batch-twenty-six-cross-workbench/`. |
+| `v2149` | 32 · Playbook reports sign-off | Chromium and desktop WebKit verified Data Health, Balance, Situations, Touches, Complements and Constraints, and Identity against six known calls and an empty Playbook. The five scoped reports followed the active filters, and Clear rebuilt each report and kept its Analytics return target. Data Health’s excluded-call editor kept the table filter, and the report fit at 1440 and 1000 px. Tests compared situation matrix counts, Vision Touches detail, complementary gaps, and identity examples. Four existing iPad report checks passed. See the [reports spec](tests/specs/119-desktop-playbook-reports.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-seven-playbook-reports/`. |
+| `v2149` | 42 · Script media and practice delivery sign-off | Chromium and desktop WebKit verified direct Script discussion, the current period on repeated plays, diagram retry, nested clip and tutorial playback, and focus return to a rebuilt row. Saved-practice homework excludes trashed sources and coach-hidden plays, preserves original periods and row positions, and returns focus to the source card. Simulated release and notification endpoints verified publish retry, withdrawal of one practice, continued access to another, and the withdrawal confirmation. The existing Private Homework send and submission test passed in isolated WebKit after a timeout during the concurrent run. See the [Script media](tests/specs/120-desktop-script-media.spec.js), [homework](tests/specs/79-desktop-quiz-coach-homework.spec.js), and [release](tests/specs/87-desktop-sync-release.spec.js) specs and `.gate-artifacts/desktop-audit/batch-twenty-seven-script-media/` and `.gate-artifacts/desktop-audit/batch-twenty-seven-script-delivery/`. |
+| `v2149` | 46 · Wristband library and fill sign-off | Chromium and desktop WebKit verified combined library filters, empty and partial cards, full-card capacity, exact Auto-Fill and Smart Fill counts, overflow Undo, and manual duplicate handling. Pinned and Recent followed play identity after deleting an earlier Playbook row and reloading. Legacy numeric preferences resolved on startup and a protected reload, with persistence after the workspace lock was released. Quick Search trimmed line-call queries, labeled matching alternate personnel, and returned keyboard focus. The cell editor remains the place to select a personnel variant for a specific cell. See the [library spec](tests/specs/118-desktop-wristband-library.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-seven-wristband-library/`. |
+| `v2149` | 06, 100 · Twenty-seventh fix batch retest | Both desktop engines passed seven cross-workbench checks covering presenter navigation, Classic and Player Wristband output, and the full coaching workflow through player release. See `.gate-artifacts/desktop-audit/batch-twenty-seven-cross-workbench/`. |
 
 ### First fix batch
 
@@ -519,6 +523,14 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 39 | Checked Script rows follow their identity through sort and move. Undo and Redo restore selection when row IDs are unique and clear ambiguous legacy selections. Drag uses the visible target’s actual period and row. Backspace in an editable field leaves bulk deletion inactive. |
 | 41 | Loading a Day Template detaches the previous practice’s autosave and opens a separate draft. Same-day title collisions leave both saved records intact. Load hides trashed scripts, and local recovery reports a failed write while keeping the restore control available for retry. |
 | 50 | Colors restores the active swatch from the saved color and returns focus after close. Classic column tints remain available when switching back from Player. A superseded Logo Smart Center result leaves the current artwork or removal intact. |
+
+### Twenty-seventh fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 32 | Report scope follows the active Playbook filters. Situations counts distinct downs, distances, and field zones for each play. Touches uses the same Vision roles in the totals and detail. Data Health cards wrap on narrow desktops, and opening the exact play leaves the filtered table in place. |
+| 42 | Script discussion keeps the current play and period and restores keyboard focus when it closes. Presenter Lock discussion remains legible in light mode. Saved-practice homework uses the eligible calls in their original order and keeps the period names. The Player login checkbox keeps focus after a failed save and a successful retry, and the withdrawal message reflects the confirmed player release. |
+| 46 | Auto-Fill respects the current library results and removes its added cards in one Undo. Pinned and Recent use stable play identities. Manual Add and Smart Fill use the same duplicate key as the On Card indicator. Quick Search matches line calls and returns focus after selection or dismissal. |
 
 ### Open desktop findings
 

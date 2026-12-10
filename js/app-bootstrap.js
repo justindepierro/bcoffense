@@ -429,6 +429,7 @@ if (typeof window !== "undefined") {
 
 async function restoreStoredPlaybookSession(storedPlaybook, hydrationContext) {
   plays = await normalizeHydratedPlaybook(storedPlaybook, hydrationContext);
+  if (typeof reloadWbLibraryReferences === "function") reloadWbLibraryReferences();
   // Backfill stable IDs on existing opponents (#34)
   if (typeof ensureOpponentIds === "function") {
     const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);

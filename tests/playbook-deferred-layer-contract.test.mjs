@@ -48,7 +48,7 @@ for (const [openFn, closeFn, overlayId, layerId] of [
   assert.match(
     identityReports,
     new RegExp(
-      `function ${openFn}\\(\\)[\\s\\S]*?_pbDiscardReportOverlay\\("${overlayId}", "${layerId}"\\)[\\s\\S]*?const closeButton = overlay\\.querySelector\\("\\.modal-close"\\);[\\s\\S]*?_pbOpenReportLayer\\(overlay, \\{[\\s\\S]*?layerId: "${layerId}",[\\s\\S]*?scrollElement: overlay\\.querySelector\\("\\.pb-balance-body"\\) \\|\\| overlay,[\\s\\S]*?initialFocus: closeButton \\|\\| overlay,[\\s\\S]*?onEscape: \\(\\) => ${closeFn}\\(\\),`,
+      `function ${openFn}\\(options = \\{\\}\\)[\\s\\S]*?_pbDiscardReportOverlay\\("${overlayId}", "${layerId}"\\)[\\s\\S]*?const closeButton = overlay\\.querySelector\\("\\.modal-close"\\);[\\s\\S]*?_pbOpenReportLayer\\(overlay, \\{[\\s\\S]*?layerId: "${layerId}",[\\s\\S]*?scrollElement: overlay\\.querySelector\\("\\.pb-balance-body"\\) \\|\\| overlay,[\\s\\S]*?initialFocus: closeButton \\|\\| overlay,[\\s\\S]*?onEscape: \\(\\) => ${closeFn}\\(\\),[\\s\\S]*?returnFocus: options\\.returnFocus,`,
     ),
     `${openFn} opens a named report layer with its body as the only scroll owner`,
   );
@@ -63,13 +63,13 @@ for (const [openFn, closeFn, overlayId, layerId] of [
 
 assert.match(
   identityReports,
-  /function clearPlaybookConstraintFilters\(\) \{[\s\S]*?closePlaybookConstraintMap\(\{ returnFocus: false \}\)[\s\S]*?requestAnimationFrame\(\(\) => openPlaybookConstraintMap\(\)\);/,
-  "Constraint Map suppresses a transient focus return when it immediately rebuilds after clearing filters",
+  /function clearPlaybookConstraintFilters\(\) \{\s*_pbReopenReportAfterClearing\(closePlaybookConstraintMap, openPlaybookConstraintMap\);/,
+  "Constraint Map retains the launcher through the shared filter reset and report rebuild",
 );
 assert.match(
   identityReports,
-  /function clearPlaybookIdentityFilters\(\) \{[\s\S]*?closePlaybookIdentityAlignment\(\{ returnFocus: false \}\)[\s\S]*?requestAnimationFrame\(\(\) => openPlaybookIdentityAlignment\(\)\);/,
-  "Identity Alignment suppresses a transient focus return when it immediately rebuilds after clearing filters",
+  /function clearPlaybookIdentityFilters\(\) \{\s*_pbReopenReportAfterClearing\(closePlaybookIdentityAlignment, openPlaybookIdentityAlignment\);/,
+  "Identity Alignment retains the launcher through the shared filter reset and report rebuild",
 );
 
 assert.match(

@@ -432,7 +432,8 @@ async function _discEnsureUserId() {
 let _discEditState = null;       // { postId, original }
 let _discLastPlayId = null;      // for retryDiscussion()
 let _discLastPlaySig = null;
-let _discScriptContext = null;   // { periodName, playIndex } — set by openScriptDiscussion
+let _ppDiscussionRequest = 0;
+let _ppDiscussionTrigger = null;
 let _discScopeSequence = 0;
 // Discussion can be open in more than one surface at once. Keep the latest
 // server snapshot in memory for an instant reopen, but always revalidate it.
@@ -557,17 +558,6 @@ function _discResolveScope(el, playId = "") {
  * Look up the current player's primary position from the local team roster.
  * Returns a string like "QB" or null if not found / not a player.
  */
-/**
- * Return the period label for a script play index (walks backwards to find the separator).
- */
-function _discGetScriptPeriodForIdx(idx) {
-  if (typeof script === "undefined" || !Array.isArray(script)) return null;
-  for (let i = idx - 1; i >= 0; i--) {
-    if (script[i]?.isSeparator) return script[i].label || "Period";
-  }
-  return null;
-}
-
 function _discGetPlayerPosition() {
   const user = _discAuthUser();
   if (!user || (user.role !== "player")) return null;
@@ -729,7 +719,7 @@ function _discRenderBody(container, data, playId, playSig, targetPostId = "") {
     `<div class="disc-posts" data-disc-posts role="feed" aria-label="Discussion thread" tabindex="-1">` +
       `<button type="button" class="btn btn-xs disc-load-more" data-action="loadMoreDiscussion" data-play-id="${escapeAttr(playId)}" hidden>Earlier messages</button></div>` +
     `<div class="disc-compose-area" data-disc-compose-area${targetPostId ? " hidden" : ""}>` +
-      (_discAuthUser() ? _discComposerHtml(playId, playSig) : "") +
+      (_discAuthUser() ? _discComposerHtml(playId, playSig, null, container.dataset.discPeriodName) : "") +
       `<p class="disc-locked" data-disc-locked hidden>${communicationIcon("lock")} This discussion is closed to posting.</p>${monitoringNotice}</div>` +
     (isStaff ? `<div class="disc-thread-controls" data-disc-thread-controls hidden><button class="btn btn-xs disc-lock-btn" data-action="toggleDiscThreadLock"></button></div>` : "");
   _discWireTextDraft(_discRootComposer(container), playId);
@@ -822,6 +812,13 @@ function _discMergePost(bodyEl, list, post, isReply = false) {
   return node;
 }
 
+function _discSetThreadLockButton(button, playId, locked) {
+  const label = locked ? "Unlock discussion" : "Lock discussion";
+  button.innerHTML = `${communicationIcon(locked ? "lock-open" : "lock")} ${label}`;
+  button.setAttribute("aria-label", label);
+  button.dataset.arg = `${playId}::${locked ? "0" : "1"}`;
+}
+
 function _discMergeThread(bodyEl, data) {
   const view = bodyEl._discView;
   const list = _discPostsRoot(bodyEl);
@@ -848,9 +845,7 @@ function _discMergeThread(bodyEl, data) {
   const controls = bodyEl.querySelector("[data-disc-thread-controls]");
   if (controls) {
     controls.hidden = !data.thread;
-    const lock = controls.querySelector("button");
-    lock.dataset.arg = `${bodyEl.dataset.discPlayId}::${data.thread?.locked ? "0" : "1"}`;
-    lock.innerHTML = data.thread?.locked ? `${communicationIcon("lock-open")} Unlock discussion` : `${communicationIcon("lock")} Lock discussion`;
+    _discSetThreadLockButton(controls.querySelector("button"), bodyEl.dataset.discPlayId, data.thread?.locked);
   }
   const blocked = data.thread?.enabled === false || (data.thread?.locked && !_discIsStaff());
   bodyEl.dataset.discPostingLocked = blocked ? "true" : "false";
@@ -1176,22 +1171,26 @@ function _discPhoneKeyboardSend() {
   return window.matchMedia("(max-width: 600px) and (pointer: coarse)").matches;
 }
 
-function _discComposerHtml(playId, playSig, parentPostId = null) {
-  const isReply = !!parentPostId;
-  const placeholder = isReply ? "Write a reply…" : "Write a message…";
-  const composerToken = isReply ? `reply-${parentPostId}` : "root";
-  const phoneKeyboard = _discPhoneKeyboardSend();
-  const isStaff = _discIsStaff();
-  const playerPos = !isReply && !isStaff ? _discGetPlayerPosition() : null;
+function _discComposerContextHtml(periodName) {
+  const playerPos = _discGetPlayerPosition();
   const gw = (typeof getGameWeek === "function") ? getGameWeek() : null;
-  const opponentCtx = (!isReply && gw?.opponentName) ? ` · vs ${escapeHtml(gw.opponentName)}` : "";
-  const periodCtx = (!isReply && _discScriptContext?.periodName) ? ` · ${escapeHtml(_discScriptContext.periodName)}` : "";
-  const posCtx = (!isReply && (playerPos || opponentCtx || periodCtx))
+  const opponentCtx = gw?.opponentName ? ` · vs ${escapeHtml(gw.opponentName)}` : "";
+  const periodCtx = periodName ? ` · ${escapeHtml(periodName)}` : "";
+  return playerPos || opponentCtx || periodCtx
     ? `<p class="disc-position-ctx" aria-label="Question context">` +
     (playerPos ? `Asking as: <strong>${escapeHtml(playerPos)}</strong>` : "Asking") +
     periodCtx + opponentCtx +
     `</p>`
     : "";
+}
+
+function _discComposerHtml(playId, playSig, parentPostId = null, periodName) {
+  const isReply = !!parentPostId;
+  const placeholder = isReply ? "Write a reply…" : "Write a message…";
+  const composerToken = isReply ? `reply-${parentPostId}` : "root";
+  const phoneKeyboard = _discPhoneKeyboardSend();
+  const isStaff = _discIsStaff();
+  const posCtx = !isReply ? _discComposerContextHtml(periodName) : "";
   // Clarification reply type for staff (lets coaches add context without marking question answered)
   const clarifySelect = isReply && isStaff
     ? `<select class="disc-type-select disc-type-select--reply" aria-label="Reply type">` +
@@ -2614,10 +2613,7 @@ async function toggleDiscThreadLock(arg, el) {
     // Update the lock button
     const scopeRoot = _discResolveScope(el, playId);
     const btn = scopeRoot?.querySelector("[data-action='toggleDiscThreadLock']") || null;
-    if (btn) {
-      btn.innerHTML = isNowLocked ? `${communicationIcon("lock-open")} Unlock discussion` : `${communicationIcon("lock")} Lock discussion`;
-      btn.dataset.arg = `${playId}::${isNowLocked ? "0" : "1"}`;
-    }
+    if (btn) _discSetThreadLockButton(btn, playId, isNowLocked);
 
     // Toggle composer visibility
     const composerEl = _discRootComposer(scopeRoot);
@@ -2635,7 +2631,7 @@ async function toggleDiscThreadLock(arg, el) {
       if (!composerEl && scopeRoot) {
         const playSig = _discScopePlaySignature(scopeRoot, _discLastPlaySig);
         const tmp = document.createElement("div");
-        tmp.innerHTML = _discComposerHtml(playId, playSig);
+        tmp.innerHTML = _discComposerHtml(playId, playSig, null, scopeRoot.dataset.discPeriodName);
         const newComposer = tmp.firstElementChild;
         const lockCtrlEl = scopeRoot.querySelector(".disc-thread-controls");
         if (lockCtrlEl) {
@@ -2693,18 +2689,17 @@ async function loadScriptDiscussionCounts() {
  * Open the swipe presentation at idx and immediately open the discussion drawer.
  * Used by data-action="openScriptDiscussion".
  */
-async function openScriptDiscussion(idxStr, options = {}) {
+async function openScriptDiscussion(idxStr, triggerOrOptions = {}) {
   const idx = parseInt(idxStr, 10);
   if (!Number.isInteger(idx)) return;
-  const periodName = _discGetScriptPeriodForIdx(idx);
-  _discScriptContext = periodName ? { periodName, playIndex: idx } : null;
-  if (typeof openScriptPresentation === "function" && openScriptPresentation(idx)) {
+  const options = triggerOrOptions instanceof HTMLElement ? { trigger: triggerOrOptions } : triggerOrOptions;
+  if (typeof openScriptPresentation === "function" && openScriptPresentation(idx, { trigger: options.trigger })) {
     return openPresentationDiscussion(options);
   }
 }
 
-function scriptAskCoachQuestion(idxStr) {
-  return openScriptDiscussion(idxStr, { composeQuestion: true });
+function scriptAskCoachQuestion(idxStr, trigger) {
+  return openScriptDiscussion(idxStr, { trigger, composeQuestion: true });
 }
 
 function askCoachAboutPlay(idxStr) {
@@ -2713,20 +2708,31 @@ function askCoachAboutPlay(idxStr) {
   const play = (typeof filteredPlays !== "undefined" ? filteredPlays?.[idx] : null) ||
     (typeof plays !== "undefined" ? plays?.[idx] : null);
   if (!play) return;
-  _discScriptContext = null;
   return openPlayWorkflowPanel(idx, { play, showDiscussion: true, composeQuestion: true });
 }
 
 // ── Presentation (Swipe View) Discussion Drawer ───────────────────────────────
 
-/**
- * Get the play currently displayed in the presentation overlay.
- * Returns null if the presentation isn't open or no play is loaded.
- */
-function _ppCurrentPlay() {
+function _ppCurrentDiscussionItem() {
   if (typeof playPresentationState === "undefined") return null;
-  const item = playPresentationState.items?.[playPresentationState.index];
+  return playPresentationState.items?.[playPresentationState.index] || null;
+}
+
+/** Get the play currently displayed in the presentation overlay. */
+function _ppCurrentPlay() {
+  const item = _ppCurrentDiscussionItem();
   return item?.play || item || null;
+}
+
+function _discSetPresentationPeriod(body, periodName) {
+  if (body.dataset.discPeriodName === periodName) return;
+  body.dataset.discPeriodName = periodName;
+  // Two reps can share a thread and sit in different periods. Update just
+  // the context label so moving between them keeps the draft and attachments.
+  const composer = _discRootComposer(body);
+  if (!composer) return;
+  composer.querySelector('[aria-label="Question context"]')?.remove();
+  composer.insertAdjacentHTML("afterbegin", _discComposerContextHtml(periodName));
 }
 
 /**
@@ -2734,14 +2740,24 @@ function _ppCurrentPlay() {
  * Called by the Discussion button and by syncPresentationDiscussion() on navigation.
  */
 async function openPresentationDiscussion(options = {}) {
-  const play = _ppCurrentPlay();
+  const presenter = document.getElementById("playPresentationOverlay");
   const drawer = document.getElementById("ppDiscDrawer");
   const btn = document.getElementById("playPresentationDiscBtn");
-  if (!drawer) return;
+  if (!drawer || !presenter?.classList.contains("is-open") || options.isCurrent?.() === false) return;
+
+  const item = _ppCurrentDiscussionItem();
+  const play = item?.play || item;
+  const request = ++_ppDiscussionRequest;
+  const wasHidden = drawer.hidden;
 
   drawer.hidden = false;
   drawer.setAttribute("aria-hidden", "false");
   if (btn) btn.setAttribute("aria-pressed", "true");
+  if (wasHidden) {
+    _ppDiscussionTrigger = options.trigger instanceof HTMLElement && presenter.contains(options.trigger)
+      ? options.trigger : btn;
+    focusLayerElement(drawer.querySelector('[data-action="closePresentationDiscussion"]'));
+  }
 
   // Title
   const titleEl = document.getElementById("ppDiscDrawerTitle");
@@ -2750,8 +2766,8 @@ async function openPresentationDiscussion(options = {}) {
     titleEl.innerHTML = `${communicationIcon("message-circle")} ${escapeHtml(label || "Discussion")}`;
   }
 
-  if (!play) {
-    const body = document.getElementById("ppDiscDrawerBody");
+  const body = document.getElementById("ppDiscDrawerBody");
+  if (!play || !body) {
     if (body) setInnerHTML(body, `<p class="disc-empty">No play selected.</p>`);
     return;
   }
@@ -2759,24 +2775,27 @@ async function openPresentationDiscussion(options = {}) {
   const playId = getPlayThreadId(play);
   const playSig = [play.formation, play.play].filter(Boolean).join(" ");
 
-  const body = document.getElementById("ppDiscDrawerBody");
+  const periodName = playPresentationState.source === "script" ? item.context || "" : "";
+  _discSetPresentationPeriod(body, periodName);
+  const isCurrent = () => request === _ppDiscussionRequest && !drawer.hidden &&
+    _ppCurrentDiscussionItem() === item && options.isCurrent?.() !== false;
 
   await _discEnsureUserId();
 
   // Re-use the same cache-aware, abortable load path as the workflow panel.
-  const currentPlay = _ppCurrentPlay();
-  if (body && !drawer.hidden && currentPlay && getPlayThreadId(currentPlay) === playId && options.isCurrent?.() !== false) {
-    const data = await _discLoadBody(playId, playSig, body, options);
-    if (btn && data?.thread) {
-      if (data.thread.total > 0) btn.dataset.count = data.thread.total;
-      else delete btn.dataset.count;
-    }
+  if (!isCurrent()) return;
+  const data = await _discLoadBody(playId, playSig, body, { ...options, isCurrent });
+  if (btn && data?.thread && isCurrent()) {
+    if (data.thread.total > 0) btn.dataset.count = data.thread.total;
+    else delete btn.dataset.count;
   }
 }
 
-function closePresentationDiscussion() {
+function closePresentationDiscussion(options = {}) {
   const drawer = document.getElementById("ppDiscDrawer");
-  if (drawer) {
+  const wasOpen = drawer && !drawer.hidden;
+  _ppDiscussionRequest += 1;
+  if (wasOpen) {
     const body = document.getElementById("ppDiscDrawerBody");
     if (body) {
       _discLoadControllers.get(body)?.abort();
@@ -2787,12 +2806,18 @@ function closePresentationDiscussion() {
   }
   const btn = document.getElementById("playPresentationDiscBtn");
   if (btn) btn.setAttribute("aria-pressed", "false");
+  if (wasOpen && options.returnFocus !== false) {
+    if (!focusLayerElement(_ppDiscussionTrigger) && !focusLayerElement(btn)) {
+      focusLayerElement(document.getElementById("playPresentationClose"));
+    }
+  }
+  _ppDiscussionTrigger = null;
 }
 
-function togglePresentationDiscussion() {
+function togglePresentationDiscussion(trigger) {
   const drawer = document.getElementById("ppDiscDrawer");
   if (!drawer || drawer.hidden) {
-    openPresentationDiscussion();
+    openPresentationDiscussion({ trigger });
   } else {
     closePresentationDiscussion();
   }
@@ -2812,8 +2837,8 @@ function retryPresentationDiscussion() {
   openPresentationDiscussion();
 }
 
-function askPresentationQuestion() {
-  return openPresentationDiscussion({ composeQuestion: true });
+function askPresentationQuestion(trigger) {
+  return openPresentationDiscussion({ trigger, composeQuestion: true });
 }
 
 // ── Char count + keyboard shortcut ───────────────────────────────────────────

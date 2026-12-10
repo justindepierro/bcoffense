@@ -131,14 +131,21 @@ function syncWristbandFilterUi(filterState = getWristbandFilterState()) {
 }
 
 function matchesWristbandPlayFilters(play, filterState, opts = {}) {
-  if (!play) return false;
+  return !!findWristbandPlayFilterMatch(play, filterState, opts);
+}
+
+function findWristbandPlayFilterMatch(play, filterState, opts = {}) {
+  if (!play) return undefined;
   const candidates = typeof getPlayFilterVariants === "function" ? getPlayFilterVariants(play) : [play];
-  return candidates.some((candidate) => {
+  return candidates.find((candidate) => {
     if (filterState.type && candidate.type !== filterState.type) return false;
     if (filterState.selectedTempos.length > 0 && !filterState.selectedTempos.includes(candidate.tempo)) return false;
     if (filterState.selectedPersonnel.length > 0 && !filterState.selectedPersonnel.includes(candidate.personnel)) return false;
     if (!filterState.search) return true;
     if (opts.searchMode === "fullCall") return getFullCall(candidate).toLowerCase().includes(filterState.search);
+    if (opts.searchMode === "quickCall" &&
+      [candidate.formation, candidate.protection, candidate.play, candidate.type, candidate.personnel]
+        .filter(Boolean).join(" ").toLowerCase().includes(filterState.search)) return true;
     return [candidate.play, candidate.formation, candidate.protection, candidate.personnel, candidate.type,
       candidate.oneWord, candidate.basePlay, candidate.lineCall, candidate.playTag1, candidate.playTag2]
       .filter(Boolean)
@@ -168,6 +175,17 @@ function getWristbandPlayUsageMap() {
     });
   });
   return usage;
+}
+
+function getWristbandFillCandidates(candidates) {
+  if (!wbPreventDuplicates) return candidates;
+  const used = new Set(getWristbandPlayUsageMap().keys());
+  return candidates.filter((play) => {
+    const key = playRefKey(play);
+    if (used.has(key)) return false;
+    used.add(key);
+    return true;
+  });
 }
 
 function setWbLibraryQuickFilter(filterName) {
@@ -296,19 +314,19 @@ function setWristbandMobileView(viewName) {
 // the order the library shows them (pinned first). Select-all uses the full
 // list, not just the rows currently loaded on screen.
 function getWristbandLibraryMatches(filterState = getWristbandFilterState()) {
+  migrateWbLibraryReferences();
   const favoriteSet = new Set(wbFavorites);
-  const recentSet = new Set(wbRecentPlayIndexes);
   const recentOrder = new Map(
-    wbRecentPlayIndexes.map((playIndex, order) => [playIndex, order]),
+    wbRecentPlayKeys.map((key, order) => [key, order]),
   );
   const usageMap = getWristbandPlayUsageMap();
 
   const filtered = plays
-    .map((play, index) => ({ play, index }))
-    .filter(({ play, index }) => {
+    .map((play, index) => ({ play, index, key: getWbLibraryPlayKey(play) }))
+    .filter(({ play, key }) => {
       if (!matchesWristbandPlayFilters(play, filterState)) return false;
-      if (wbLibraryQuickFilter === "pinned") return favoriteSet.has(index);
-      if (wbLibraryQuickFilter === "recent") return recentSet.has(index);
+      if (wbLibraryQuickFilter === "pinned") return favoriteSet.has(key);
+      if (wbLibraryQuickFilter === "recent") return recentOrder.has(key);
       if (wbLibraryQuickFilter === "not-on-card") {
         return !usageMap.has(playRefKey(play));
       }
@@ -318,12 +336,11 @@ function getWristbandLibraryMatches(filterState = getWristbandFilterState()) {
   filtered.sort((left, right) => {
     if (wbLibraryQuickFilter === "recent") {
       return (
-        (recentOrder.get(left.index) ?? Number.MAX_SAFE_INTEGER) -
-        (recentOrder.get(right.index) ?? Number.MAX_SAFE_INTEGER)
+        recentOrder.get(left.key) - recentOrder.get(right.key)
       );
     }
-    const leftFav = favoriteSet.has(left.index);
-    const rightFav = favoriteSet.has(right.index);
+    const leftFav = favoriteSet.has(left.key);
+    const rightFav = favoriteSet.has(right.key);
     if (leftFav && !rightFav) return -1;
     if (!leftFav && rightFav) return 1;
     return left.index - right.index;
@@ -334,17 +351,17 @@ function getWristbandLibraryMatches(filterState = getWristbandFilterState()) {
 function renderWristbandPlays() {
   const filterState = getWristbandFilterState();
   syncWristbandFilterUi(filterState);
+  const filtered = getWristbandLibraryMatches(filterState);
   const favoriteSet = new Set(wbFavorites);
   const usageMap = getWristbandPlayUsageMap();
   const displayOptions = getWristbandDisplayOptions();
-  const filtered = getWristbandLibraryMatches(filterState);
 
   const container = document.getElementById("wbAvailablePlays");
   if (!container) return;
   const visible = filtered.slice(0, wbLibraryLimit);
   container.innerHTML = visible
-    .map(({ play, index }) => {
-      const isFav = favoriteSet.has(index);
+    .map(({ play, index, key }) => {
+      const isFav = favoriteSet.has(key);
       const onCardCount = usageMap.get(playRefKey(play)) || 0;
       const duplicateBlocked = wbPreventDuplicates && onCardCount > 0;
       const emoji =
@@ -417,7 +434,7 @@ function _addPlayToNextEmpty(playIndex) {
 
   saveWristbandState();
   setCurrentCardData(emptyIdx, play);
-  recordRecentWristbandPlay(playIndex);
+  recordRecentWristbandPlays([play]);
   renderCardTabs();
   renderWristbandGrid();
   renderWristbandPlays();
@@ -427,13 +444,14 @@ function _addPlayToNextEmpty(playIndex) {
 function addPlayToNextEmpty(playIndex, opts = {}) {
   const play = plays[playIndex];
   if (!play) return;
-  const isDuplicate = getWristbandPlayUsageMap().has(playSignature(play));
+  const key = playRefKey(play);
+  const isDuplicate = getWristbandPlayUsageMap().has(key);
   if (wbPreventDuplicates && isDuplicate && !opts.forceDuplicate) {
     showToast("This play is already on a wristband card.", {
       type: "warning",
       duration: 5000,
       actionLabel: "Add anyway",
-      action: () => _addPlayToNextEmpty(playIndex),
+      action: () => _addPlayToNextEmpty(plays.findIndex((candidate) => playRefKey(candidate) === key)),
     });
     return;
   }
@@ -677,7 +695,7 @@ async function addSelectedWbLibraryPlays() {
       cardsTouched.push(next.name);
     }
     overflow = chosen.length - cursor;
-    chosen.slice(0, cursor).forEach(({ index }) => recordRecentWristbandPlay(index));
+    recordRecentWristbandPlays(chosen.slice(0, cursor).map(({ play }) => play));
   }, { renderPlays: true });
   renderCardTabs();
   renderWristbandGrid();

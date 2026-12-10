@@ -460,7 +460,7 @@ function renderPlaybookDataHealth() {
     <section class="pb-health-section">
       <div class="pb-health-section-head">
         <h4>Missing Critical Fields</h4>
-        <span>${analysis.missingRows.length} plays</span>
+        <span>${analysis.missingRows.length} ${analysis.missingRows.length === 1 ? "play" : "plays"}</span>
       </div>
       ${_pbHealthRenderMissing(analysis)}
     </section>
@@ -530,30 +530,18 @@ function closePlaybookDataHealth(options = {}) {
 function openPlaybookHealthEdit(masterIdx) {
   masterIdx = parseInt(masterIdx, 10);
   if (!Array.isArray(plays) || !plays[masterIdx]) return;
+  const play = plays[masterIdx];
+  const returnFocus = getActiveLayerState()?.returnFocus;
   closePlaybookDataHealth({ returnFocus: false });
   if (typeof showTab === "function") showTab("playbook");
-
-  const play = plays[masterIdx];
-  let filteredIdx = Array.isArray(filteredPlays) ? filteredPlays.indexOf(play) : -1;
-  if (filteredIdx < 0) {
-    const selectedPlay = Array.isArray(filteredPlays) ? filteredPlays[selectedRowIndex] : null;
-    filteredPlays = [...plays];
-    selectedRowIndex = selectedPlay ? filteredPlays.indexOf(selectedPlay) : -1;
-    filteredIdx = masterIdx;
-    if (typeof PLAYS_PER_PAGE !== "undefined") {
-      currentPage = Math.floor(masterIdx / PLAYS_PER_PAGE);
-    }
-    if (typeof requestRenderPlaybook === "function") requestRenderPlaybook();
-  }
-
   requestAnimationFrame(() => {
-    if (typeof openPlayEditor === "function") openPlayEditor(filteredIdx);
+    openPlayEditorForPlay(play, { returnFocus });
   });
 }
 
 function openPlaybookSanitizeField(fieldKey) {
   if (!_sanitizeFieldDef(fieldKey)) return;
-  closePlaybookDataHealth({ returnFocus: false });
+  closePlaybookDataHealth();
   openPlaybookSanitize({ fieldKey });
 }
 
@@ -567,7 +555,7 @@ function openPlaybookSanitizeIssue(encodedPayload) {
   const fieldKey = payload?.fieldKey;
   const values = Array.isArray(payload?.values) ? payload.values : [];
   if (!_sanitizeFieldDef(fieldKey) || !values.length) return;
-  closePlaybookDataHealth({ returnFocus: false });
+  closePlaybookDataHealth();
   if (typeof openPlaybookSanitizeFocused === "function") {
     openPlaybookSanitizeFocused(fieldKey, values);
   } else {
@@ -576,6 +564,6 @@ function openPlaybookSanitizeIssue(encodedPayload) {
 }
 
 function openPlaybookHealthCleanup() {
-  closePlaybookDataHealth({ returnFocus: false });
+  closePlaybookDataHealth();
   openPlaybookSanitize();
 }

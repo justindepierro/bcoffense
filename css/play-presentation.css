@@ -1937,14 +1937,6 @@ body.play-presentation-mobile.is-portrait-screen .pp-body > .pp-readiness-score-
   color: var(--color-text-inverse);
 }
 
-/* Thread controls in dark drawer */
-.pp-disc-drawer .disc-lock-btn {
-  color: rgb(255 255 255 / 50%);
-}
-.pp-disc-drawer .disc-lock-btn:hover {
-  color: var(--color-warning);
-}
-
 /* More menu in dark drawer context */
 .pp-disc-drawer .disc-more-menu {
   background: #1e2a38;

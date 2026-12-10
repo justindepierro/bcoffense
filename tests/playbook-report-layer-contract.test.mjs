@@ -58,7 +58,7 @@ for (const [openFn, closeFn, overlayId, layerId, scrollSelector] of [
   assert.match(
     reports,
     new RegExp(
-      `function ${openFn}\\(\\)[\\s\\S]*?_pbDiscardReportOverlay\\("${overlayId}", "${layerId}"\\)[\\s\\S]*?const closeButton = overlay\\.querySelector\\("\\.modal-close"\\);[\\s\\S]*?_pbOpenReportLayer\\(overlay, \\{[\\s\\S]*?layerId: "${layerId}",[\\s\\S]*?scrollElement: overlay\\.querySelector\\("${scrollSelector}"\\) \\|\\| overlay,[\\s\\S]*?initialFocus: closeButton \\|\\| overlay,[\\s\\S]*?onEscape: \\(\\) => ${closeFn}\\(\\),`,
+      `function ${openFn}\\(options = \\{\\}\\)[\\s\\S]*?_pbDiscardReportOverlay\\("${overlayId}", "${layerId}"\\)[\\s\\S]*?const closeButton = overlay\\.querySelector\\("\\.modal-close"\\);[\\s\\S]*?_pbOpenReportLayer\\(overlay, \\{[\\s\\S]*?layerId: "${layerId}",[\\s\\S]*?scrollElement: overlay\\.querySelector\\("${scrollSelector}"\\) \\|\\| overlay,[\\s\\S]*?initialFocus: closeButton \\|\\| overlay,[\\s\\S]*?onEscape: \\(\\) => ${closeFn}\\(\\),[\\s\\S]*?returnFocus: options\\.returnFocus,`,
     ),
     `${openFn} opens a named blocking layer with its report body as the scroll owner`,
   );
@@ -70,6 +70,12 @@ for (const [openFn, closeFn, overlayId, layerId, scrollSelector] of [
     `${closeFn} returns focus by default through the shared report closer`,
   );
 }
+
+assert.match(
+  reports,
+  /function _pbReopenReportAfterClearing\(close, open\) \{\s*const returnFocus = getActiveLayerState\(\)\?\.returnFocus;[\s\S]*?close\(\{ returnFocus: false \}\);\s*requestAnimationFrame\(\(\) => open\(\{ returnFocus \}\)\);/,
+  "clearing filters carries the original launcher into the rebuilt report",
+);
 
 assert.match(
   healthRender,
