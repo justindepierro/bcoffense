@@ -26,13 +26,13 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 
 ## 01–07 · Audit setup
 
-- [ ] **01. Pin the build.** Record the commit, browser version, viewport, zoom, theme, role, and fixture for each run.
-- [ ] **02. Seed representative workspaces.** Prepare fresh, typical, and dense local datasets. Verify fixture counts and expected values before using them for assertions.
+- [x] **01. Pin the build.** Record the commit, browser version, viewport, zoom, theme, role, and fixture for each run.
+- [x] **02. Seed representative workspaces.** Prepare fresh, typical, and dense local datasets. Verify fixture counts and expected values before using them for assertions.
 - [ ] **03. Run the desktop matrix.** Cover the viewport, theme, zoom, and browser combinations in the test approach. Record engine or environment gaps.
 - [ ] **04. Inventory reachable controls.** Reconcile the named surface registry, source handlers, and rendered UI. Include toolbar and row actions, menus, headers, links, pickers, shortcuts, and drag handles.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
-- [ ] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
+- [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
 
 ## 08–15 · Sign-in, header, and navigation
 
@@ -154,11 +154,24 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **93. Print Studio.** Open each artifact route. Verify branding, density, columns, Apply Presets, Copy Name, and empty-data guidance.
 - [x] **94. Playbook print.** Verify the separate drawer, filtered scope, fields, sort, long calls, and actual output.
 - [x] **95. Practice packet.** Inspect a generated packet for period order, page breaks, header/footer, wristband numbers, and per-period formatting.
-- [ ] **96. Wristband output.** Inspect actual print or PDF for Classic and Player formats. Verify stock dimensions, copy count, card order, legibility, and preview agreement.
+- [x] **96. Wristband output.** Inspect actual print or PDF for Classic and Player formats. Verify stock dimensions, copy count, card order, legibility, and preview agreement.
 - [ ] **97. Call Sheet and Game Plan output.** Inspect paper sizes, orientation, margins, columns, wrapping, board print, 4×6 faces, duplex alignment where offered, and the return from print or cancel.
 - [x] **98. Downloads and clipboard.** Open available CSV, JSON, PDF, and text exports. Verify filenames, quoting, special characters, content, selected scope, and row counts.
 - [x] **99. Full coaching workflow.** Take a known play from Playbook through Script, Wristband, Game Plan, Call Sheet, print, and player release. Track play identity, personnel, call text, order, and wristband numbers.
 - [ ] **100. Reconcile and retest.** Account for each inventory entry. Retest fixes in the original environment and attach before/after evidence. Add coverage for reproduced regressions where existing tests would miss them.
+
+## Pinned visual baseline
+
+The captures below use the exported v2152 commit `0a9334c787442879d2366a2ee1ac79a9738604de`, Playwright 1.61.1, Chromium 149.0.7827.55, and desktop WebKit 26.5. Zoom was 100%. All 18 selected cases passed and 28 screenshots were visually reviewed. The run manifest, browser versions, full-size captures, and contact sheets are in `.gate-artifacts/desktop-audit/batch-thirty-one-visual-baseline/`. Continue recording the same fields when adding to the baseline.
+
+| Route and state | Session and viewport | Fixture and capture |
+| --- | --- | --- |
+| Playbook empty | Admin, 1440 × 900, Light | Empty revision with zero writes. `empty-desktop-playbook.png` in the [startup spec](tests/specs/126-desktop-startup-refresh.spec.js). |
+| Settings import error | Admin, 1440 × 900, Light | Seeded plays and a CSV containing two invalid rows. `invalid-csv-review.png` in the [CSV spec](tests/specs/125-desktop-playbook-csv.spec.js). |
+| Script selected rows and Move menu | Admin, 1440 × 900, Light | Script with two checked reps moved between periods. `selection-move-menu.png` and `selected-reps-after-period-move.png` in the [row operations spec](tests/specs/114-desktop-script-row-operations.spec.js). |
+| Script and Index Card Library nested dialogs | Admin, 1181 × 630, Light | Unsaved Script, duplicate card name, and 25-card library with keyboard focus returned to the last row. Three captures in the [nested dialogs spec](tests/specs/132-desktop-nested-dialogs.spec.js). |
+| Wristband, Call Sheet preview, and released player study | Admin and player, 1440 × 900, Light | Two exact calls, including an approved 21-personnel variant, follow the numbered Wristband and player release. Three `workflow-*.png` captures in the [coaching workflow spec](tests/specs/95-desktop-coaching-workflow.spec.js). |
+| Call Sheet Index Card fit warning | Admin, 1180 × 900 and 1440 × 900, Light and Dark | Long tab title, highlighted calls, and intentionally overfull stock. Four captures in the [Index Card visuals spec](tests/specs/129-desktop-index-card-visuals.spec.js). |
 
 ## Audit log
 
@@ -304,6 +317,12 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2152` | 20 · Modals and drawers sign-off | At 1181 × 630, Chromium and desktop WebKit verified titles, initial focus, Tab and Shift+Tab wrapping, Cancel and Escape closing only the top layer, and focus return in Script Workspace Tools and Index Card Library. A failed Script save and a changed draft kept the current practice open. The 25-card library scrolled independently, kept its Close footer visible, and restored the scroll position and originating row after a nested Cancel. Existing full workflows also cover the managed modal behavior in the [Wristband cell editor](tests/specs/102-desktop-wristband-cell-editor.spec.js), [Backup and Restore](tests/specs/85-desktop-backup-restore.spec.js), and [presentation setup](tests/specs/73-desktop-presentation-navigation.spec.js). See the [nested dialogs spec](tests/specs/132-desktop-nested-dialogs.spec.js) and `.gate-artifacts/desktop-audit/batch-thirty-nested-dialogs/`. |
 | `v2152` | 21–23 · Wristband controls, sort, and preset writes | Chromium and desktop WebKit verified keyboard focus through two criteria, visible personnel variant order across cards, preserved write-ins and cell styling, and rapid Apply producing one Undo. Preset Save stayed disabled during its prompt. Cancelled overwrite preserved the prior preset, custom order and criteria survived reload, and simulated write failures kept save and delete available for retry without reporting success. Cell palettes announced selection and respected Apply and Cancel. Shared Playbook Print reorder still worked in both iPad orientations. See the [sort spec](tests/specs/131-desktop-wristband-sort.spec.js), the [cell editor spec](tests/specs/102-desktop-wristband-cell-editor.spec.js), and `.gate-artifacts/desktop-audit/batch-thirty-wristband-sort/`. |
 | `v2152` | 06, 100 · Thirtieth fix batch retest | Smoke, globals, and contracts passed. Chromium and desktop WebKit each passed 20 browser checks across Help and Quick Tools, the Wristband cell editor and print preview, and the coaching workflow through player release. See `.gate-artifacts/desktop-audit/batch-thirty-cross-workbench/` and `.gate-artifacts/desktop-audit/batch-thirty-quick.log`. |
+| `v2152` | 01–02, 07 · Pinned build, fixtures, and visual baseline sign-off | A snapshot of the deployed commit records exact engines, viewports, roles, themes, zoom, and fixture states in the [baseline index](#pinned-visual-baseline). Eighteen cases passed. The dense fixture preflight verified five empty stores before seeding, then 500 calls, 25 saved practices, 20 Wristbands, 10 Game Plan boards, and 180 quiz results after reload. It matched the first and last call fields, Script and Wristband source IDs, and the first Wristband number. The typical workflow verified the exact two calls through player release. The dense Playbook and Script scan recorded zero failures and two touch-target warning groups. See `.gate-artifacts/desktop-audit/batch-thirty-one-dense/fixture-preflight.json`. |
+| `v2152` | 03 · Wide and compact desktop retest | Six Chromium and desktop WebKit combinations passed at 1920 × 1080, 1280 × 800, and 1181 × 630. All 13 staff tab destinations opened through visible navigation at 1920 × 1080 without horizontal document overflow. Both themes preserved the exact Playbook search result, Clear, filter drawer focus, and Escape return. The five core workbenches also opened at both smaller sizes. The cached Playwright Firefox engine still failed to start in headless and headed mode before any app navigation. See `.gate-artifacts/desktop-audit/batch-thirty-one-visual-baseline/matrix-final/` and its parent’s Firefox startup logs. |
+| `v2152` | 04–05, 100 · Inventory gap review | The surface contract covers 127 named surfaces and nine toolbars, and the static audit returned zero strict findings. The historical DOM inventory records 1,237 rendered occurrences and contains 70 of the 473 current literal action names in the app shell. Remaining samples include coach grant variants, Settings recovery and CSV, Playbook Columns and Analytics, Script archive and Clear, and Call Sheet Index print. The WebKit Print Studio row records its launcher only. Call Sheet picker variants need the category and hash arguments in the evidence. See the [static audit](scripts/static-ui-audit.sh) and `.gate-artifacts/desktop-audit/inventory/visible-controls.json`. |
+| `v2153` | 17 · Header and sync status contrast | At 1180 × 900 and 1440 × 900, actual Index Card saves and theme controls exposed the header’s “Saved here” contrast issue. After the fix, the lowest measured Dark mode ratio for that label rose from 1.12:1 to 5.34:1 across the two engines. Pending, offline, error, and Review states passed 4.5:1 at their measured backgrounds and header gradient stops. The existing publish retry and Call Sheet offline conflict workflows passed in both desktop engines. See the [status contrast spec](tests/specs/133-desktop-sync-status-contrast.spec.js) and `.gate-artifacts/desktop-audit/batch-thirty-one-sync-status/`. |
+| `v2153` | 96 · Wristband output sign-off | Classic two-column Standard stock now wraps a call when the measured row can fit the exact text. Chromium and desktop WebKit verified all 40 calls and slots B11–B50 at the default 6.2 pt with the original 4.5 × 2.6 in stock, matching preview and print layout. The rendered Chromium Letter PDF retained both cards and the complete B11 text on two lines. The overflow warning still identifies an unfit call on a checked card. The existing Classic wide/direct and Player Standard/Flag jobs cover order, stock, and copies. See the [Wristband output spec](tests/specs/108-desktop-wristband-print.spec.js) and `.gate-artifacts/desktop-audit/batch-thirty-one-wristband-print/`. |
+| `v2153` | 06, 100 · Thirty-first fix batch retest | Smoke, globals, and contracts passed. Chromium and desktop WebKit each passed the Index Card visuals checks and the full coaching workflow through player release. The queued status stayed beside Bulletin Board Create on both tested 320 px phone layouts. See `.gate-artifacts/desktop-audit/batch-thirty-one-cross-workbench/` and `.gate-artifacts/desktop-audit/batch-thirty-one-quick.log`. |
 
 ### First fix batch
 
@@ -571,12 +590,18 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 21 | All three Wristband cell palettes expose the active swatch as pressed. Light Green is keyboard-operable, and reopening the editor shows the last applied selection after Cancel. |
 | 21–23 | Wristband Sort keeps focus on changed controls, uses the actual personnel shown on the card, and records one undo for a rapid Apply. Preset controls reflect a pending prompt or an unavailable delete, and failed writes show errors and allow retry. |
 
+### Thirty-first fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 01–02, 07 | Pinned the build and browser versions, verified fresh and dense fixture records, and indexed screenshots of empty, populated, selected, error, and nested states. |
+| 17 | Shared header save states and the sync dock use theme-aware text and backgrounds. Ready, pending, offline, and error labels remain distinct. Verified the visible states and recovery controls in Light and Dark. |
+| 96 | Preview and print allocate extra height to a long call on a two-column Classic Standard card when the rows can fit it. The test fixture keeps all 40 numbers and calls on the same stock at Default size. A call that cannot fit still raises a warning. |
+
 ### Open desktop findings
 
 | Point | Severity | Reproduction and evidence |
 | --- | --- | --- |
-| 17 | Dark status label | The shared header’s “Saved here” text appears faint in the Dark mode Index Card captures. Measure contrast across save states in the shared header audit. See `.gate-artifacts/desktop-audit/batch-thirty-desktop-visuals/`. |
 | 48 | Bulk toolbar visibility | At 1440×900, a full 60-slot Wristband grid can put part of the bulk toolbar below the initial panel viewport. Clear Selected and the other tested operations remained reachable by scrolling. See the [Wristband operations spec](tests/specs/106-desktop-wristband-operations.spec.js) screenshots. |
-| 96 | Classic standard stock | A fully occupied 40-call Classic card at 4.5 × 2.6 in can clip a long call even at −2 pt. The preview identifies the affected checked card. Clearing the adjacent slot and merging that row fit the fixture at Default size on the same stock, with 39 calls. Legibility for long calls at full capacity remains open. See the [Wristband output spec](tests/specs/108-desktop-wristband-print.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-four-wristband-print/`. |
 | 97 | Native paper defaults | Selecting Legal landscape in Game Plan opens Safari’s native dialog at Letter portrait on this Mac. Selecting Legal landscape in the native dialog produces the requested PDF. Chromium uses the app’s chosen dimensions directly. |
 | 97 | Native Cancel and duplex | Native Safari print cancellation and physical 4×6 duplex feed alignment still need verification. The desktop cases passed the app’s Cancel, the manual front and back jobs, and cleanup after a simulated system print return. The exported front and back faces share stock and artwork dimensions. |

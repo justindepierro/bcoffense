@@ -993,7 +993,7 @@ function checkWristbandTypography() {
   const printCss = read("css/print.css");
   const responsiveCss = read("css/responsive.css");
   const cellPlay = css.match(
-    /\.wristband-cell \.cell-play\s*\{([\s\S]*?)\n\}/,
+    /^\.wristband-cell \.cell-play\s*\{([\s\S]*?)\n\}/m,
   )?.[1] || "";
   if (!/font-weight:\s*500/.test(cellPlay)) {
     fail("wristband play calls still use blanket bold typography");

@@ -161,12 +161,13 @@ test("Classic component formatting and local order keep the saved personnel call
   await openAction(page, /^Print$/);
   await expect(preview(page)).toBeVisible();
   const warning = preview(page).locator("#wbPrintPreviewWarnings");
-  await expect(warning).toContainText("2 call cells are clipped on the previewed card.");
-  await page.screenshot({ path: testInfo.outputPath("classic-standard-fit-warning.png"), animations: "disabled", scale: "css" });
+  await expect(warning).not.toContainText("clipped");
+  await expect(preview(page).locator("#wbPrintPreviewCanvas .wb-print-wrap-call")).toHaveText([original, reordered]);
+  await page.screenshot({ path: testInfo.outputPath("classic-standard-wrapped-calls.png"), animations: "disabled", scale: "css" });
   await preview(page).getByRole("button", { name: "Cancel", exact: true }).press("Enter");
   await expect(preview(page)).toBeHidden();
 
-  // These long calls occupy the two empty adjacent slots on the printed card.
+  // Merged calls also keep their formatting on direct index-card stock.
   for (const index of [0, 2]) {
     await cell(page, index).press("Enter");
     await popup(page).getByRole("button", { name: "Merge with next cell", exact: true }).press("Enter");

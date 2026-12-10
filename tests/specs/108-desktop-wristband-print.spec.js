@@ -74,13 +74,19 @@ async function capturePrint(page, testInfo, { name, mode, size, dimensions, page
         const ink = Array.from(range.getClientRects());
         return {
           text: call.textContent.replace(/\s+/g, " ").trim(),
+          x: cell.x,
+          y: cell.y,
+          height: cell.height,
           width: right - left,
           overflow: Math.max(0, ...ink.map((tick) => Math.max(left - tick.left, tick.right - right))),
+          overflowY: Math.max(0, ...ink.map((tick) => Math.max(cell.top - tick.top, tick.bottom - cell.bottom))),
           font: getComputedStyle(call).fontSize,
+          wrapped: call.classList.contains("wb-print-wrap-call"),
         };
       });
       return {
         x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height,
+        rowRules: card.querySelector(".wristband-grid")?.style.getPropertyValue("--wb-print-classic-rows"),
         numbers: Array.from(card.querySelectorAll(".num-cell"), (cell) => cell.textContent.trim()),
         rules: Array.from(card.querySelectorAll(".pc-print-assignment"), (rule) => rule.textContent.trim()),
         calls,
@@ -144,7 +150,7 @@ test.beforeEach(async ({ context, page, baseURL }, testInfo) => {
   await expect(settings).toBeHidden();
 });
 
-test("Standard stock reports the actual space needed for the long later-card call", async ({ page }, testInfo) => {
+test("Full Classic Standard stock wraps a long call at Default text size without taking a slot", async ({ page }, testInfo) => {
   await page.evaluate(() => {
     const data = wristbandCards[1].data;
     for (let index = 0; index < data.length; index++) {
@@ -154,56 +160,60 @@ test("Standard stock reports the actual space needed for the long later-card cal
   });
   await openPrint(page, "classic-sheet", "standard");
   await expect(canvas(page)).toContainText("OPENING COUNTER");
-  await expect(warnings(page)).toContainText("One call cell is clipped on another selected card.");
-  await expect(previewCard(page).locator("option")).toHaveText(["Opening", "Later (1 clipped)"]);
-  await page.screenshot({ path: testInfo.outputPath("standard-first-preview-later-warning.png"), animations: "disabled", scale: "css" });
+  await expect(warnings(page)).not.toContainText("clipped");
+  await expect(previewCard(page).locator("option")).toHaveText(["Opening", "Later"]);
+  await expect(canvas(page).locator(".wb-print-wrap-call")).toHaveCount(0);
 
   await previewCard(page).selectOption("1");
   await expect(canvas(page)).toContainText("STEADY [HEAVY BOB]");
-  await expect(warnings(page)).toContainText("One call cell is clipped on the previewed card.");
+  await expect(warnings(page)).not.toContainText("clipped");
+  await expect(canvas(page).locator(".wb-print-wrap-call")).toHaveCount(1);
+  const previewCalls = await canvas(page).locator(".wristband-cell.filled .cell-play").evaluateAll(
+    (cells) => cells.map((cell) => cell.textContent.replace(/\s+/g, " ").trim()),
+  );
+  const previewNumbers = await canvas(page).locator(".num-cell").allTextContents();
+  const previewRowRules = await canvas(page).locator(".wristband-grid").evaluate(
+    (grid) => grid.style.getPropertyValue("--wb-print-classic-rows"),
+  );
   await expect(cardChoice(page, "Opening")).toBeChecked();
   await expect(cardChoice(page, "Later")).toBeChecked();
   await page.screenshot({ path: testInfo.outputPath("standard-later-preview.png"), animations: "disabled", scale: "css" });
   const defaults = await capturePrint(page, testInfo, { name: "standard-default", mode: "wristband", size: "standard", dimensions: [432, 249.6], pages: 1 });
   expectCardOrder(defaults, [["A11", "B11"]]);
-  expect(defaults[0][1].calls).toHaveLength(40);
+  const later = defaults[0][1];
+  expect(later.calls).toHaveLength(40);
   expect(defaults[0][0].calls[0].text).toContain("OPENING COUNTER");
   expect(defaults[0][0].calls[0].overflow).toBeLessThan(1);
-  expect(defaults[0][1].calls[0].text).toContain("STEADY [HEAVY BOB]");
-  expect(defaults[0][1].calls[0].overflow).toBeGreaterThan(1);
+  expect(later.calls[0].text).toBe("🍑 2WNG TGHT SLIDE ORBIT DIAMOND COUNTER FIVE STEADY [HEAVY BOB]");
+  expect(later.calls.map((call) => call.text)).toEqual(previewCalls);
+  expect(later.numbers).toEqual(previewNumbers);
+  expect(later.numbers).toEqual(Array.from({ length: 40 }, (_, index) => `B${index + 11}`));
+  expect(later.calls.filter((call) => call.wrapped)).toHaveLength(1);
+  expect(later.calls[0].wrapped).toBe(true);
+  expect(later.calls[0].height).toBeGreaterThan(later.calls[2].height);
+  expect(parseFloat(later.calls[0].font)).toBeCloseTo(6.2 * 96 / 72, 2);
+  expect(Math.max(...later.calls.map((call) => Math.max(call.overflow, call.overflowY)))).toBeLessThan(1);
+  expect(later.rowRules).toBe(previewRowRules);
+});
 
+test("Standard preview keeps explicit warnings for a call that still cannot fit", async ({ page }, testInfo) => {
+  const unbrokenCall = "W".repeat(90);
+  await page.evaluate((name) => {
+    wristbandCards[1].data[1] = { id: "print-audit-unfit", type: "Run", play: name };
+    refreshWristbandCardView();
+  }, unbrokenCall);
   await openPrint(page, "classic-sheet", "standard");
-  await previewCard(page).selectOption("1");
+  await expect(warnings(page)).toContainText("One call cell is clipped on another selected card.");
+  await expect(previewCard(page).locator("option")).toHaveText(["Opening", "Later (1 clipped)"]);
   await cardChoice(page, "Later").uncheck();
   await expect(previewCard(page)).toBeHidden();
-  await expect(canvas(page)).toContainText("OPENING COUNTER");
   await expect(warnings(page)).not.toContainText("clipped");
   await cardChoice(page, "Later").check();
-  await expect(previewCard(page)).toHaveValue("0");
   await previewCard(page).selectOption("1");
-  await preview(page).locator("#wbPrintFontAdjustSelect").selectOption("-2");
-  await expect(previewCard(page)).toHaveValue("1");
   await expect(warnings(page)).toContainText("One call cell is clipped on the previewed card.");
-  const smaller = await capturePrint(page, testInfo, { name: "standard-minus-two", mode: "wristband", size: "standard", dimensions: [432, 249.6], pages: 1 });
-  expect(smaller[0][1].calls[0].overflow).toBeLessThan(defaults[0][1].calls[0].overflow);
-  expect(smaller[0][1].calls[0].overflow).toBeGreaterThan(1);
-  expect(smaller[0][1].calls[0].text).toBe(defaults[0][1].calls[0].text);
-  expect(smaller[0][1].numbers).toEqual(defaults[0][1].numbers);
-
-  await page.getByRole("tab", { name: /^Later/ }).click();
-  await page.locator('#wristbandGrid [data-cell-idx="1"]').press("Enter");
-  await page.locator("#cellPopupOverlay").getByRole("button", { name: /Remove Play/ }).press("Enter");
-  await page.locator('#wristbandGrid [data-cell-idx="0"]').press("Enter");
-  await page.locator("#cellPopupOverlay").getByRole("button", { name: "Merge with next cell", exact: true }).press("Enter");
-  await openPrint(page, "classic-sheet", "standard");
-  await previewCard(page).selectOption("1");
-  await preview(page).locator("#wbPrintFontAdjustSelect").selectOption("0");
-  await expect(warnings(page)).not.toContainText("clipped");
-  await page.screenshot({ path: testInfo.outputPath("standard-merged-preview.png"), animations: "disabled", scale: "css" });
-  const merged = await capturePrint(page, testInfo, { name: "standard-merged-default", mode: "wristband", size: "standard", dimensions: [432, 249.6], pages: 1 });
-  expect(merged[0][1].calls[0].overflow).toBeLessThan(1);
-  expect(merged[0][1].calls[0].text).toBe(defaults[0][1].calls[0].text);
-  expect(merged[0][1].numbers[0]).toBe("B11");
+  await expect(canvas(page)).toContainText(unbrokenCall);
+  await expect(canvas(page).locator(".wb-print-wrap-call")).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath("standard-unfit-preview-warning.png"), animations: "disabled", scale: "css" });
 });
 
 test("Preview card selection keeps Classic and Player stock dimensions, order and copies", async ({ page }, testInfo) => {

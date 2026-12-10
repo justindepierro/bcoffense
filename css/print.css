@@ -182,6 +182,18 @@
     text-overflow: ellipsis !important;
     font-weight: 500 !important;
   }
+
+  .wristband-print .wb-print-classic-standard .wristband-cell {
+    border: 0 !important;
+  }
+
+  .wristband-print .wb-print-classic-standard .cell-play {
+    overflow: visible !important;
+  }
+
+  .wristband-print .wb-print-classic-standard .wb-print-wrap-call {
+    white-space: normal !important;
+  }
   body[data-wb-print-size="flag"] .wristband-print-sheet {
     gap: 0.18in !important;
   }

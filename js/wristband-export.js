@@ -127,7 +127,7 @@ function printWristband() {
   openWristbandPrintPreview(wbPlayerCardMode ? "player-all" : "classic");
 }
 
-function _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache = new Map()) {
+function _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache, profileId) {
   const { highlightHuddle, highlightCandy } = opts;
   const columns = getWristbandColumnCount();
   const cellsPerCard = getActiveWristbandCellCount();
@@ -135,7 +135,8 @@ function _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache 
   const anchorCells = getWristbandCardAnchorSet(cardIdx);
   const cardColor = card.cardColor || "";
   const columnColors = normalizeWbColumnColors(card.columnColors);
-  let html = `<div class="wristband-card"><div class="wristband-grid${columns === 3 ? " wb-columns-3" : ""}" style="grid-template-rows: repeat(${WB_ROWS}, 1fr);">`;
+  const standard = profileId === "standard" && columns === 2;
+  let html = `<div class="wristband-card${standard ? " wb-print-classic-standard" : ""}"><div class="wristband-grid${columns === 3 ? " wb-columns-3" : ""}" style="grid-template-rows: var(--wb-print-classic-rows, repeat(${WB_ROWS}, 1fr));">`;
 
   const getPrintDisplay = (play, custom) => {
     let variants = printDisplayCache.get(play);
@@ -172,7 +173,7 @@ function _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache 
       const cellInner = play
         ? `${getPrintDisplay(play, custom)}${renderWristbandCellWriteIn(custom, { displayOptions: opts })}`
         : renderWristbandCellWriteIn(custom, { forceStandalone: true, displayOptions: opts });
-      html += `<div class="wristband-cell${play ? " filled" : ""}" style="${style}"><span class="cell-play">${cellInner}</span></div>`;
+      html += `<div class="wristband-cell${play ? " filled" : ""}" data-print-row="${row}" style="${style}"><span class="cell-play">${cellInner}</span></div>`;
     }
   }
 
@@ -198,9 +199,9 @@ function _executeClassicWristbandPrint(cardIndexes, layoutMode = "sheet", profil
     const container = document.getElementById("wristbandPrintCards");
     const opts = getWristbandDisplayOptions();
     const printDisplayCache = new Map();
-    const cardHtml = selectedCards.map(({ card, cardIdx }) =>
-      _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache),
-    );
+    const cardHtml = _fitWbClassicPrintJob(selectedCards.map(({ card, cardIdx }) =>
+      _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache, profile.id),
+    ), profile.id);
 
     if (layoutMode === "one-per-page") {
       container.innerHTML = cardHtml
@@ -712,17 +713,104 @@ function _getWristbandPrintWarnings(cardIndexes, positionKeys, isPlayer, blankRu
   return warnings;
 }
 
-function _countWbClippedPreviewCells(canvas) {
+function _getWbPrintCallRects(call, range) {
+  range.selectNodeContents(call);
+  return Array.from(range.getClientRects());
+}
+
+function _wbPrintCallClipped(call, range, checkHeight = false) {
+  if (!call.clientWidth) return false;
+  const cellBounds = call.closest(".wristband-cell").getBoundingClientRect();
+  const callBounds = call.getBoundingClientRect();
+  const left = Math.max(callBounds.left, cellBounds.left);
+  const right = Math.min(callBounds.right, cellBounds.right);
+  return _getWbPrintCallRects(call, range).some((rect) =>
+    rect.left < left - 1 || rect.right > right + 1 ||
+    (checkHeight && (rect.top < cellBounds.top - 1 || rect.bottom > cellBounds.bottom + 1)),
+  );
+}
+
+function _countWbClippedPreviewCells(card) {
   const range = document.createRange();
-  return Array.from(canvas.querySelectorAll(".cell-play")).filter((call) => {
-    if (!call.clientWidth) return false;
-    const cellBounds = call.closest(".wristband-cell").getBoundingClientRect();
-    const callBounds = call.getBoundingClientRect();
-    const left = Math.max(callBounds.left, cellBounds.left);
-    const right = Math.min(callBounds.right, cellBounds.right);
-    range.selectNodeContents(call);
-    return Array.from(range.getClientRects()).some((rect) => rect.left < left - 1 || rect.right > right + 1);
-  }).length;
+  const checkHeight = card.classList.contains("wb-print-classic-standard");
+  return Array.from(card.querySelectorAll(".cell-play")).filter((call) =>
+    _wbPrintCallClipped(call, range, checkHeight),
+  ).length;
+}
+
+function _getWbPrintRowMinimum(calls, range) {
+  return Math.max(0, ...calls.map((call) => {
+    const cell = call.parentElement;
+    const cellStyle = getComputedStyle(cell);
+    const edges = parseFloat(cellStyle.borderTopWidth) + parseFloat(cellStyle.borderBottomWidth);
+    const box = call.getBoundingClientRect();
+    const ink = _getWbPrintCallRects(call, range);
+    const overhang = Math.max(0, ...ink.map((rect) => Math.max(box.top - rect.top, rect.bottom - box.bottom)));
+    const height = Math.max(parseFloat(cellStyle.lineHeight), box.height + 2 * overhang) + edges;
+    return Math.ceil(height * 10) / 10;
+  }));
+}
+
+function _fitWbClassicStandardCard(card) {
+  if (!card.classList.contains("wb-print-classic-standard")) return;
+  const grid = card.querySelector(".wristband-grid");
+  const range = document.createRange();
+  const rows = Array.from({ length: WB_ROWS }, () => []);
+  for (const cell of grid.querySelectorAll("[data-print-row]")) {
+    rows[Number(cell.dataset.printRow)].push(cell.firstElementChild);
+  }
+  card.classList.add("wb-print-classic-measuring");
+  try {
+    const overflowing = rows.map((calls) => calls.filter((call) => _wbPrintCallClipped(call, range)));
+    if (!overflowing.some((calls) => calls.length)) return;
+
+    const minimums = rows.map((calls) => _getWbPrintRowMinimum(calls, range));
+    let available = grid.getBoundingClientRect().height - minimums.reduce((sum, height) => sum + height, 0);
+    for (const calls of overflowing) {
+      for (const call of calls) call.classList.add("wb-print-wrap-call");
+    }
+
+    // Spend spare height on rows that can fit their exact text without
+    // shrinking call lettering or removing the adjacent numbered slot.
+    overflowing.forEach((calls, row) => {
+      if (!calls.length) return;
+      const fittingCalls = calls.filter((call) => !_wbPrintCallClipped(call, range));
+      for (const call of calls) {
+        if (!fittingCalls.includes(call)) call.classList.remove("wb-print-wrap-call");
+      }
+      if (!fittingCalls.length) return;
+      const minimum = _getWbPrintRowMinimum(rows[row], range);
+      const extra = Math.max(0, minimum - minimums[row]);
+      if (extra <= available) {
+        available -= extra;
+        minimums[row] = minimum;
+      } else {
+        for (const call of fittingCalls) call.classList.remove("wb-print-wrap-call");
+      }
+    });
+    if (grid.querySelector(".wb-print-wrap-call")) {
+      grid.style.setProperty("--wb-print-classic-rows", minimums.map((height) => `minmax(${height}px, 1fr)`).join(" "));
+    }
+  } finally {
+    card.classList.remove("wb-print-classic-measuring");
+  }
+}
+
+function _fitWbClassicPrintJob(cardHtml, profileId) {
+  if (profileId !== "standard" || getWristbandColumnCount() !== 2) return cardHtml;
+  const measurement = document.createElement("div");
+  measurement.className = "wb-print-preview-measurement";
+  measurement.setAttribute("aria-hidden", "true");
+  measurement.innerHTML = cardHtml.join("");
+  document.body.appendChild(measurement);
+  try {
+    return Array.from(measurement.children, (card) => {
+      _fitWbClassicStandardCard(card);
+      return card.outerHTML;
+    });
+  } finally {
+    measurement.remove();
+  }
 }
 
 function _getWbPreviewCardIndex(cardIndexes) {
@@ -738,7 +826,7 @@ function _getWbPreviewCardIndex(cardIndexes) {
   return index;
 }
 
-function _renderWbPrintPreviewCards(canvas, cardIndexes, isPlayer, positionKey, blankRules) {
+function _renderWbPrintPreviewCards(canvas, cardIndexes, isPlayer, positionKey, blankRules, profileId) {
   const previewIndex = _getWbPreviewCardIndex(cardIndexes);
   const opts = getWristbandDisplayOptions();
   const printDisplayCache = new Map();
@@ -750,13 +838,16 @@ function _renderWbPrintPreviewCards(canvas, cardIndexes, isPlayer, positionKey, 
     const target = cardIdx === previewIndex ? canvas : measurement;
     target.insertAdjacentHTML("beforeend", isPlayer
       ? _buildPlayerPrintCard(card, cardIdx, positionKey, opts, { blankRules })
-      : _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache));
+      : _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache, profileId));
     const element = target.lastElementChild;
     if (!isPlayer) element.classList.add("wb-print-preview-classic-card");
     return { cardIdx, element };
   });
   canvas.appendChild(measurement);
-  const counts = new Map(cards.map(({ cardIdx, element }) => [cardIdx, _countWbClippedPreviewCells(element)]));
+  const counts = new Map(cards.map(({ cardIdx, element }) => {
+    _fitWbClassicStandardCard(element);
+    return [cardIdx, _countWbClippedPreviewCells(element)];
+  }));
   measurement.remove();
 
   const select = document.getElementById("wbPrintPreviewCard");
@@ -865,7 +956,7 @@ function renderWristbandPrintPreview() {
     const previewPositionKey = positionKeys.includes(wbPlayerCardPos)
       ? wbPlayerCardPos
       : positionKeys[0] || wbPlayerCardPos || "respQ";
-    warnings.push(..._renderWbPrintPreviewCards(canvas, cardIndexes, isPlayer, previewPositionKey, blankRules));
+    warnings.push(..._renderWbPrintPreviewCards(canvas, cardIndexes, isPlayer, previewPositionKey, blankRules, printProfile.id));
   }
 
   const warningContainer = document.getElementById("wbPrintPreviewWarnings");

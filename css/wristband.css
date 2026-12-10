@@ -915,6 +915,62 @@ body.app-ready:not(.is-mobile-screen)
   gap: 0.01in;
 }
 
+.wristband-card.wb-print-classic-standard {
+  width: 4.5in;
+  height: 2.6in;
+  max-width: none;
+  border: 0.5pt solid var(--color-border-med);
+}
+
+.wb-print-classic-standard .wristband-grid {
+  grid-template-columns: repeat(2, 0.24in minmax(0, 1fr));
+}
+
+.wb-print-classic-standard .wristband-cell {
+  min-width: 0;
+  min-height: 0;
+  /* Paint the rule without adding rounded-up border widths to the row height. */
+  border: 0 !important;
+  box-shadow: inset 0 0 0 0.25pt var(--wristband-print-grid, var(--color-border-med));
+  padding: 0 0.025in;
+  font-size: calc(6.2pt + var(--wb-font-adjust, 0pt));
+  line-height: 1;
+}
+
+.wb-print-classic-standard .wristband-cell.num-cell {
+  padding: 0;
+}
+
+.wb-print-classic-standard .wristband-cell .cell-play {
+  min-width: 0;
+  max-width: 100%;
+  max-height: none;
+  display: flex;
+  gap: 0.01in;
+  font-size: calc(6.2pt + var(--wb-font-adjust, 0pt));
+  line-height: 1;
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.wb-print-classic-standard .line-call {
+  font-size: 0.82em;
+}
+
+.wb-print-classic-standard .line-call-only {
+  font-size: 1em;
+}
+
+.wb-print-classic-standard .wristband-cell .wb-print-wrap-call {
+  display: block;
+  width: 100%;
+  white-space: normal;
+}
+
+.wb-print-preview-canvas .wristband-card.wb-print-classic-measuring {
+  transform: none;
+}
+
 .wb-print-preview-canvas[data-wb-print-size="indexCard"] .wb-print-preview-classic-card .wristband-cell,
 .wb-print-preview-canvas[data-wb-print-size="indexCard"] .wb-print-preview-classic-card .cell-play,
 .wb-print-preview-canvas[data-wb-print-size="indexCardDirect"] .wb-print-preview-classic-card .wristband-cell,
@@ -3557,8 +3613,12 @@ body[data-print-mode="playerCards"] > *:not(.player-card-print) {
 
   .wb-print-preview-classic-card .wristband-grid {
     grid-template-columns: repeat(var(--wb-print-preview-columns, 2), var(--wb-num-col) minmax(0, 1fr)) !important;
-    grid-template-rows: repeat(var(--wb-print-preview-rows), minmax(0, 1fr)) !important;
+    grid-template-rows: var(--wb-print-classic-rows, repeat(var(--wb-print-preview-rows), minmax(0, 1fr))) !important;
     height: 100% !important;
+  }
+
+  .wb-print-preview-classic-card.wb-print-classic-standard .wristband-grid {
+    --wb-num-col: 0.24in;
   }
 
   .wb-print-preview-classic-card .wb-columns-3 {

@@ -2,8 +2,9 @@
 
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
+import assert from "node:assert/strict";
 import { createReadStream, existsSync, mkdirSync, statSync } from "node:fs";
-import { access, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,6 +12,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const root = path.resolve(__dirname, "..");
 const require = createRequire(import.meta.url);
+const FIXTURE_TIME = Date.UTC(2026, 11, 10, 12);
 
 const MIME_TYPES = new Map([
   [".html", "text/html; charset=utf-8"],
@@ -441,7 +443,7 @@ function generatePlays(count) {
     const id = `stress-play-${String(index + 1).padStart(5, "0")}`;
     return {
       id,
-      createdAt: Date.now() - index * 1000,
+      createdAt: FIXTURE_TIME - index * 1000,
       type,
       personnel: personnels[index % personnels.length],
       formation,
@@ -536,7 +538,7 @@ function generateSavedScripts(plays, count, playsPerScript) {
       playerVisible: scriptIndex < Math.max(3, Math.ceil(count / 5)),
       plays: entries,
       workspace: null,
-      savedAt: new Date(Date.now() - scriptIndex * 3600000).toISOString(),
+      savedAt: new Date(FIXTURE_TIME - scriptIndex * 3600000).toISOString(),
     };
   });
 }
@@ -557,7 +559,7 @@ function generateWristbands(plays, count) {
       id: `stress-wristband-${wristbandIndex + 1}`,
       title: `Stress Wristband ${wristbandIndex + 1}`,
       cards,
-      savedAt: new Date(Date.now() - wristbandIndex * 7200000).toISOString(),
+      savedAt: new Date(FIXTURE_TIME - wristbandIndex * 7200000).toISOString(),
     };
   });
 }
@@ -636,7 +638,7 @@ function generateQuizResults(roster, count) {
       correct: 6 + (index % 5),
       totalQuestions: 10,
       source: index % 2 ? "script" : "gameplan",
-      createdAt: new Date(Date.now() - index * 1800000).toISOString(),
+      createdAt: new Date(FIXTURE_TIME - index * 1800000).toISOString(),
     };
   });
 }
@@ -708,25 +710,35 @@ async function seedApp(page, data) {
   }, data);
 }
 
-async function inspectStorage(page) {
-  return page.evaluate(async () => {
+async function inspectStorage(page, { sampleIds = [], playFields = [] } = {}) {
+  return page.evaluate(async ({ sampleIds, playFields }) => {
     const info =
       typeof storageManager !== "undefined" && storageManager.getStorageInfo
         ? storageManager.getStorageInfo()
         : null;
-    const playbook =
-      typeof storageManager !== "undefined" && storageManager.getPlaybook
-        ? await storageManager.getPlaybook()
-        : [];
+    const playbook = await storageManager.getPlaybook({ requireReliableRead: true }) ?? [];
+    const savedScripts = storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, []);
+    const savedWristbands = storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []);
+    const firstScriptPlay = savedScripts[0]?.plays?.find((play) => !play.isSeparator);
+    const firstWristbandPlay = savedWristbands[0]?.cards?.[0]?.data?.[0];
     return {
       storageInfo: info,
-      playbookCount: Array.isArray(playbook) ? playbook.length : 0,
-      savedScripts: storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, []).length,
-      savedWristbands: storageManager.get(STORAGE_KEYS.SAVED_WRISTBANDS, []).length,
+      playbookCount: playbook.length,
+      savedScripts: savedScripts.length,
+      savedWristbands: savedWristbands.length,
       quizResults: storageManager.get(STORAGE_KEYS.PLAYER_QUIZ_RESULTS, []).length,
       gamePlanBoards: Object.keys(storageManager.get(STORAGE_KEYS.GAME_PLAN_BOARDS, {}) || {}).length,
+      values: {
+        plays: sampleIds.map((id) => {
+          const play = playbook.find((row) => row.id === id);
+          return play ? Object.fromEntries(playFields.map((field) => [field, play[field]])) : null;
+        }),
+        firstScriptSourceId: firstScriptPlay?.sourcePlayId ?? null,
+        firstWristbandSourceId: firstWristbandPlay?.sourcePlayId ?? null,
+        firstWristbandNumber: firstWristbandPlay?.wristbandNumber ?? null,
+      },
     };
-  });
+  }, { sampleIds, playFields });
 }
 
 async function auditRoleViewport(page, role, viewport, tabs, opts) {
@@ -1053,6 +1065,7 @@ function buildMarkdown(report) {
     "",
     `Generated: ${report.generatedAt}`,
     `Dataset: ${report.dataset.plays} plays, ${report.dataset.savedScripts} saved scripts, ${report.dataset.savedWristbands} wristbands, ${report.dataset.gamePlanBoards} game plan boards, ${report.dataset.quizResults} quiz results.`,
+    "[Fixture preflight with expected and stored values](fixture-preflight.json)",
     "",
     `Result: ${failures.length} failure(s), ${warnings.length} warning(s).`,
     "",
@@ -1120,7 +1133,8 @@ async function main() {
   const playwright = await findPlaywright();
   const served = await serveStatic(args.port);
   const browser = await playwright.chromium.launch({ headless: !args.headed });
-  const context = await browser.newContext({ serviceWorkers: "block" });
+  const { width, height } = args.viewports[0];
+  const context = await browser.newContext({ serviceWorkers: "block", viewport: { width, height } });
   const page = await context.newPage();
   const authStatusUrl = new URL("/auth/me", served.url).href;
   await page.addInitScript(() => {
@@ -1167,10 +1181,52 @@ async function main() {
     page.setDefaultTimeout(20000);
     await page.goto(served.url, { waitUntil: "domcontentloaded" });
     await loginAs(page, "admin");
+    const expectedCounts = {
+      playbookCount: data.plays.length,
+      savedScripts: data.savedScripts.length,
+      savedWristbands: data.savedWristbands.length,
+      gamePlanBoards: Object.keys(data.gamePlanBoards).length,
+      quizResults: data.quizResults.length,
+    };
+    const countKeys = Object.keys(expectedCounts);
+    const observedCounts = (records) => Object.fromEntries(countKeys.map((key) => [key, records[key]]));
+    const freshExpected = Object.fromEntries(countKeys.map((key) => [key, 0]));
+    const snapshotMarker = path.join(root, ".gate-snapshot-commit");
+    const preflight = {
+      snapshotCommit: existsSync(snapshotMarker) ? (await readFile(snapshotMarker, "utf8")).trim() : null,
+      serviceWorkerCache: (await readFile(path.join(root, "sw.js"), "utf8")).match(/const CACHE_NAME = "([^"]+)"/)?.[1] ?? null,
+      engine: "Chromium",
+      browserVersion: browser.version(),
+      viewport: { width, height },
+      role: "admin",
+      fixtureTime: new Date(FIXTURE_TIME).toISOString(),
+      fresh: { expected: freshExpected, observed: observedCounts(await inspectStorage(page)) },
+    };
+    const preflightPath = path.join(args.outputDir, "fixture-preflight.json");
+    const savePreflight = () => writeFile(preflightPath, `${JSON.stringify(preflight, null, 2)}\n`);
+    await savePreflight();
+    assert.deepEqual(preflight.fresh.observed, freshExpected, "The fresh workspace contains unexpected fixture data.");
+
     const seedStorageInfo = await seedApp(page, data);
     await page.reload({ waitUntil: "domcontentloaded" });
     await loginAs(page, "admin");
-    const storage = await inspectStorage(page);
+    const samples = [...new Set([data.plays[0], data.plays.at(-1)].filter(Boolean))];
+    const playFields = ["id", "play", "formation", "personnel", "preferredHash", "notes"];
+    const storage = await inspectStorage(page, { sampleIds: samples.map((play) => play.id), playFields });
+    const firstScriptPlay = data.savedScripts[0]?.plays.find((play) => !play.isSeparator);
+    const firstWristbandPlay = data.savedWristbands[0]?.cards[0]?.data[0];
+    const expectedValues = {
+      plays: samples.map((play) => Object.fromEntries(playFields.map((field) => [field, play[field]]))),
+      firstScriptSourceId: firstScriptPlay?.sourcePlayId ?? null,
+      firstWristbandSourceId: firstWristbandPlay?.sourcePlayId ?? null,
+      firstWristbandNumber: firstWristbandPlay?.wristbandNumber ?? null,
+    };
+    preflight.dense = {
+      expected: { counts: expectedCounts, values: expectedValues },
+      observed: { counts: observedCounts(storage), values: storage.values },
+    };
+    await savePreflight();
+    assert.deepEqual(preflight.dense.observed, preflight.dense.expected, "Reloaded dense fixture does not match its seed.");
     storage.seedStorageInfo = seedStorageInfo;
 
     const scriptPerformance = [];
