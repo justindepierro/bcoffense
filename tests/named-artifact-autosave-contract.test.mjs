@@ -29,6 +29,9 @@ function getFunctionBody(source, name) {
 
 const scriptTarget = getFunctionBody(scriptStorage, "getActiveSavedScriptForAutosave");
 const scriptAutosave = getFunctionBody(scriptStorage, "autosaveActiveSavedScript");
+const scriptDocumentKey = getFunctionBody(scriptPlayer, "getSavedScriptDocumentKey");
+const scriptTitleConflict = getFunctionBody(scriptStorage, "hasSavedScriptTitleConflict");
+const scriptTitleConflictMessage = scriptStorage.match(/^const SCRIPT_TITLE_CONFLICT_MESSAGE = .+;$/m)[0];
 const scriptScheduler = getFunctionBody(scriptStorage, "scheduleScriptAutosave");
 const wristbandTarget = getFunctionBody(wristbandStorage, "getActiveSavedWristbandForAutosave");
 const wristbandAutosave = getFunctionBody(wristbandStorage, "autosaveActiveSavedWristband");
@@ -70,6 +73,7 @@ function createExplicitSaveHarness(type, records, activeId, promptName = "Friday
     console: { error() {} },
     STORAGE_KEYS: { SAVED_SCRIPTS: "scripts", SAVED_WRISTBANDS: "wristbands" },
     activeScriptSaveId: isScript ? activeId : null,
+    scriptIsTemplateDraft: false,
     scriptEditorRevision: 0,
     activeWristbandSaveId: isScript ? null : activeId,
     activeWristbandTitle: "Friday",
@@ -95,7 +99,6 @@ function createExplicitSaveHarness(type, records, activeId, promptName = "Friday
       },
     },
     getSavedScripts: () => clone(state.records),
-    getSavedScriptDocumentKey: (record) => `${record.name}:${record.date}`,
     markSavedScriptUpdated() {},
     isSavedScriptPlayerVisible: (record) => Boolean(record.playerVisible),
     recordPlayerPublishStatus: async () => { state.published += 1; },
@@ -112,6 +115,7 @@ function createExplicitSaveHarness(type, records, activeId, promptName = "Friday
       state.dirty = false;
       sandbox.scriptEditorRevision += 1;
       sandbox.activeScriptSaveId = record.id;
+      sandbox.scriptIsTemplateDraft = false;
     },
     confirmEmptyWristbandSave: async () => true,
     showPrompt: async () => state.promptName,
@@ -133,7 +137,8 @@ function createExplicitSaveHarness(type, records, activeId, promptName = "Friday
     ? ["saveScript", "getUniqueSavedScriptCopyName", "duplicateCurrentScript", "overwriteSavedScript", "newScript"]
     : ["saveWristband", "saveWristbandAs", "overwriteSavedWristband", "confirmWristbandHandoffPersistence"];
   const source = isScript ? scriptStorage : wristbandStorage;
-  vm.runInNewContext(names.map((name) => getFunctionBody(source, name)).join("\n"), sandbox);
+  const dependencies = isScript ? [scriptDocumentKey, scriptTitleConflict, scriptTitleConflictMessage] : [];
+  vm.runInNewContext([...dependencies, ...names.map((name) => getFunctionBody(source, name))].join("\n"), sandbox);
   return { sandbox, state };
 }
 
@@ -369,6 +374,8 @@ function runScriptAutosave({ records, activeId, editorName = "August 17 Script",
     "var activeScriptSaveId = seedActiveId;",
     "var activeScriptSaveTitle = '';",
     "var activeScriptSavedAt = '';",
+    scriptDocumentKey,
+    scriptTitleConflict,
     scriptTarget,
     scriptAutosave,
     `var autosaveResult = autosaveActiveSavedScript(${expectedId === null ? "" : JSON.stringify({ expectedId })});`,
@@ -533,6 +540,13 @@ for (const [label, options] of [
   ["deleted saved script", { records: [{ id: "deleted", name: "Deleted", deletedAt: "2026-08-17T00:00:00.000Z" }], activeId: "deleted" }],
   ["blank saved script title", { records: [{ id: "blank", name: "" }], activeId: "blank" }],
   ["blank editor title", { records: [{ id: "editor-blank", name: "Original" }], activeId: "editor-blank", editorName: "" }],
+  ["same-day title already used by another script", {
+    records: [
+      { id: "current", name: "Original", date: "2026-08-17" },
+      { id: "other", name: " August 17 SCRIPT ", date: "2026-08-17" },
+    ],
+    activeId: "current",
+  }],
 ]) {
   const result = runScriptAutosave(options);
   assert.equal(result.result, false, `${label} cannot be silently saved`);

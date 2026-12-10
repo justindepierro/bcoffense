@@ -234,14 +234,23 @@ function handleDragStart(event, playIndex) {
   event.dataTransfer.setData("source", "available");
 }
 
+let draggedScriptRow = null;
+
 function handleScriptDragStart(event, scriptIndex) {
+  const play = script[scriptIndex];
+  if (!play || play.isSeparator) {
+    event.preventDefault();
+    return;
+  }
+  draggedScriptRow = play;
   event.target.classList.add("dragging");
-  event.dataTransfer.setData("scriptIndex", scriptIndex);
+  event.dataTransfer.effectAllowed = "move";
   event.dataTransfer.setData("source", "script");
-  announceScriptA11y(`Dragging ${getScriptPlaySummaryText(script[scriptIndex])}`);
+  announceScriptA11y(`Dragging ${getScriptPlaySummaryText(play)}`);
 }
 
 function handleDragEnd(event) {
+  draggedScriptRow = null;
   event.target.classList.remove("dragging");
 }
 
@@ -269,32 +278,39 @@ function handleDrop(event) {
 
   if (source !== "script") return;
 
-  const fromIndex = parseInt(event.dataTransfer.getData("scriptIndex"), 10);
-  if (isNaN(fromIndex)) return;
+  const moved = draggedScriptRow;
+  const fromIndex = script.indexOf(moved);
+  draggedScriptRow = null;
+  // A render can detach the source before dragend reaches the Script grid.
+  event.currentTarget.querySelector(".script-item.dragging")?.classList.remove("dragging");
+  if (fromIndex < 0) return;
 
-  const items = document.querySelectorAll(".script-item");
+  const itemSelector = '[data-drag="scriptStart"], [data-period-index]';
+  const directlyHit = event.target.closest(itemSelector);
+  const anchor = event.currentTarget.contains(directlyHit) ? directlyHit
+    : [...event.currentTarget.querySelectorAll(itemSelector)].find((item) => {
+      const bounds = item.getBoundingClientRect();
+      return bounds.height > 0 && event.clientY < bounds.top + bounds.height / 2;
+    });
+
   let toIndex = script.length;
-
-  items.forEach((item, index) => {
-    const rect = item.getBoundingClientRect();
-    if (event.clientY < rect.top + rect.height / 2 && toIndex === script.length) {
-      toIndex = index;
-    }
-  });
+  if (anchor) {
+    const index = Number(anchor.dataset.idx ?? anchor.dataset.periodIndex);
+    if (!Number.isInteger(index) || !script[index]) return;
+    const bounds = anchor.getBoundingClientRect();
+    toIndex = index + (event.clientY >= bounds.top + bounds.height / 2 ? 1 : 0);
+  }
+  // The first period owns the first play slot in a period-based script.
+  if (script[0]?.isSeparator) toIndex = Math.max(1, toIndex);
 
   if (fromIndex === toIndex || fromIndex === toIndex - 1) return;
 
-  // Clear .dragging class BEFORE renderScript wipes the source row --
-  // dragend will not bubble after the source is detached, so we need to
-  // tidy here while it is still in the DOM.
-  document.querySelectorAll(".script-item.dragging").forEach((el) => el.classList.remove("dragging"));
-
   saveScriptState();
-  const moved = script.splice(fromIndex, 1)[0];
+  script.splice(fromIndex, 1);
   if (toIndex > fromIndex) toIndex--;
   script.splice(toIndex, 0, moved);
   renderScriptSoon();
-  const movedTo = script.indexOf(moved) + 1;
+  const movedTo = script.slice(0, toIndex + 1).filter((item) => !item.isSeparator).length;
   announceScriptA11y(`Moved ${getScriptPlaySummaryText(moved)} to position ${movedTo}`);
 }
 
@@ -799,10 +815,12 @@ async function mergeFromScript() {
   showToast(`Merged ${playsToAdd.length} plays from "${sourceScript.name}"`);
 }
 
-async function removeFromScript(index) {
+async function removeFromScript(index, focusSelector) {
   const item = script[index];
+  if (!item) return;
+  let focusRow = null;
 
-  if (item && item.isSeparator) {
+  if (item.isSeparator) {
     const plays = getPeriodPlays(index);
     const message = plays.length > 0
       ? `Delete "${item.label || "Period"}" and its ${plays.length} play(s)?`
@@ -815,6 +833,8 @@ async function removeFromScript(index) {
     });
     if (!ok) return;
 
+    index = script.indexOf(item);
+    if (index < 0) return;
     saveScriptState();
     let endIndex = index + 1;
     while (endIndex < script.length && !script[endIndex].isSeparator) {
@@ -822,26 +842,31 @@ async function removeFromScript(index) {
     }
     script.splice(index, endIndex - index);
   } else {
+    const next = script[index + 1];
+    const previous = script[index - 1];
+    focusRow = next && !next.isSeparator ? next : previous && !previous.isSeparator ? previous : null;
     saveScriptState();
     script.splice(index, 1);
   }
 
   renderScriptSoon();
+  if (focusSelector) requestAnimationFrame(() => focusScriptRowControl(focusRow, focusSelector));
 }
 
-function duplicatePlay(index) {
+function duplicatePlay(index, focusSelector) {
   const play = script[index];
   if (!play || play.isSeparator) return;
 
   saveScriptState();
   const copy = {
-    ...play,
+    ...safeDeepClone(play),
     id: Date.now() + Math.random(),
   };
   delete copy.oppositeId;
   delete copy.sameAsIds;
   script.splice(index + 1, 0, copy);
   renderScriptSoon();
+  if (focusSelector) requestAnimationFrame(() => focusScriptRowControl(play, focusSelector));
 }
 
 function findOwningPeriodIndex(scriptIndex) {
@@ -888,7 +913,7 @@ function movePlayToPeriodIndex(index, targetSeparatorIndex) {
   return true;
 }
 
-function movePlay(index, direction) {
+function movePlay(index, direction, focusSelector) {
   const play = script[index];
   if (!play || play.isSeparator) return;
 
@@ -915,6 +940,7 @@ function movePlay(index, direction) {
   script.splice(index, 1);
   script.splice(targetIndex, 0, play);
   renderScriptSoon();
+  if (focusSelector) requestAnimationFrame(() => focusScriptRowControl(play, focusSelector));
 }
 
 async function movePlayToPeriod(index) {
@@ -922,27 +948,29 @@ async function movePlayToPeriod(index) {
   if (!play || play.isSeparator) return;
 
   const currentSeparatorIndex = findOwningPeriodIndex(index);
-  const periodChoices = getScriptPeriodChoices(currentSeparatorIndex);
+  const periodChoices = getScriptPeriodChoices(currentSeparatorIndex).map((choice) => ({
+    ...choice,
+    value: script[choice.value],
+  }));
   if (!periodChoices.length) {
     setScriptToolbarStatus("Need another period before moving this play", "error");
     return;
   }
 
-  const selectedPeriod = await showListPicker(
+  const target = await showListPicker(
     "Choose the period that should receive this play.",
     periodChoices,
     { title: "↔ Move Play To Period", icon: "↔" },
   );
 
-  if (selectedPeriod === null) return;
-  if (!movePlayToPeriodIndex(index, selectedPeriod)) {
+  if (!target) return;
+  if (!movePlayToPeriodIndex(script.indexOf(play), script.indexOf(target))) {
     setScriptToolbarStatus("Could not move play to that period", "error");
     return;
   }
 
-  const periodLabel = script[selectedPeriod]?.label || "selected period";
   setScriptToolbarStatus(
-    `Moved play to ${periodLabel}`,
+    `Moved play to ${target.label || "selected period"}`,
     "success",
     AUTOSAVE_DEBOUNCE_MS,
   );

@@ -1,9 +1,6 @@
-function setHeaderColor(color, btn) {
+function setHeaderColor(color) {
   wristbandHeaderColor = color;
-  document
-    .querySelectorAll(".color-picker:not(#cardColorPicker) .color-btn")
-    .forEach((button) => button.classList.remove("active"));
-  if (btn) btn.classList.add("active");
+  syncWristbandHeaderColorPicker();
   markWristbandDirty();
   scheduleWristbandAutosave();
   renderWristbandGrid();
@@ -15,18 +12,12 @@ function applyWristbandColorScheme(presetId) {
     ? TEAM_COLOR_PRESETS.find(function (p) { return p.id === presetId; })
     : null;
   setHeaderColor(preset ? preset.primary : "transparent");
-  // Sync the scheme select to reflect the active preset
-  const sel = document.getElementById("wbColorSchemeSelect");
-  if (sel) sel.value = presetId || "";
 }
 
-function setCardColor(color, btn) {
+function setCardColor(color) {
   if (!wristbandCards[currentCardIndex]) return;
   wristbandCards[currentCardIndex].cardColor = color === "transparent" ? "" : color;
-  document
-    .querySelectorAll("#cardColorPicker .card-color-btn")
-    .forEach((button) => button.classList.remove("active"));
-  btn.classList.add("active");
+  updateCardColorPicker();
   markWristbandDirty();
   scheduleWristbandAutosave();
   renderWristbandGrid();
@@ -42,6 +33,7 @@ function updateCardColorPicker() {
       ? isTransparentBtn
       : btnColor === cardColor;
     button.classList.toggle("active", isMatch);
+    button.setAttribute("aria-pressed", String(isMatch));
   });
 }
 
@@ -116,7 +108,7 @@ function setWristbandFontAdjust(value) {
   renderWristbandGrid();
   // The print preview shows a copy of the card, so rebuild it with the new size.
   const previewOverlay = document.getElementById("wbPrintPreviewOverlay");
-  if (previewOverlay && !previewOverlay.classList.contains("hidden")
+  if (previewOverlay?.classList.contains("show")
     && typeof renderWristbandPrintPreview === "function") {
     renderWristbandPrintPreview();
   }
@@ -125,6 +117,7 @@ function setWristbandFontAdjust(value) {
 function updateWristbandColumnColorPicker() {
   const picker = document.getElementById("wbColumnColors");
   if (!picker) return;
+  picker.hidden = wbPlayerCardMode;
   const columns = getWristbandColumnCount();
   const colors = normalizeWbColumnColors(wristbandCards[currentCardIndex]?.columnColors);
   picker.querySelectorAll(".wb-column-color-input").forEach((input) => {

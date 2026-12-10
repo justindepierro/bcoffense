@@ -124,10 +124,10 @@ function initScriptEvents() {
           movePlayToPeriod(idx);
           break;
         case "removeFromScript":
-          removeFromScript(idx);
+          removeFromScript(idx, el.closest(".script-row-actions") ? ".script-row-actions > summary" : undefined);
           break;
         case "duplicatePlay":
-          duplicatePlay(idx);
+          duplicatePlay(idx, ".script-row-actions > summary");
           break;
         case "togglePeriodCollapse":
           togglePeriodCollapse(el.dataset.periodId);
@@ -154,7 +154,7 @@ function initScriptEvents() {
           selectPeriodPlays(idx);
           break;
         case "openPeriodReorderModal":
-          openPeriodReorderModal(idx);
+          openPeriodReorderModal(idx, el);
           break;
         case "sortPeriod":
           sortPeriod(idx);
@@ -224,8 +224,7 @@ function initScriptEvents() {
       const idx = parseInt(el.dataset.idx, 10);
       if (Number.isNaN(idx)) return;
 
-      const isBulkContext =
-        bulkSelectedIndices.length > 1 && bulkSelectedIndices.includes(idx);
+      const isBulkContext = isScriptBulkEditRow(idx);
 
       if (
         isBulkContext &&

@@ -2,6 +2,15 @@
 
 const PB_COLLECTIONS_LAYER_ID = "pb-collections-panel";
 
+function _pbCollectionNameTaken(collections, name, exceptIndex = -1) {
+  const key = name.toLowerCase();
+  const taken = collections.some((collection, index) =>
+    index !== exceptIndex && String(collection?.name || "").trim().toLowerCase() === key,
+  );
+  if (taken) showToast("A collection with that name already exists. Choose a different name.", { type: "warning" });
+  return taken;
+}
+
 async function savePlayCollection() {
   try {
     if (filteredPlays.length === 0) {
@@ -14,7 +23,7 @@ async function savePlayCollection() {
     const session = _pbPlaybookWriteSession();
     const selection = JSON.stringify(filteredPlays);
     const filters = JSON.stringify(_captureFilterState());
-    const name = await showPrompt(
+    const name = (await showPrompt(
       `Save ${filteredPlays.length} filtered plays as a collection:`,
       "",
       {
@@ -23,8 +32,8 @@ async function savePlayCollection() {
         placeholder: "e.g. Red Zone Passes, 3rd Down Package",
         confirmText: "Save",
       },
-    );
-    if (!name || !name.trim()) return;
+    ))?.trim();
+    if (!name) return;
     if (_pbPlaybookWriteSession() !== session || JSON.stringify(filteredPlays) !== selection ||
         JSON.stringify(_captureFilterState()) !== filters) {
       showToast("The playbook selection or session changed. Review it before saving the collection.", { type: "warning", duration: 7000 });
@@ -32,6 +41,7 @@ async function savePlayCollection() {
     }
 
     const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [], { throwOnError: true });
+    if (_pbCollectionNameTaken(collections, name)) return;
     const filterState = _captureFilterState();
     const playKeys = filteredPlays.map((play) => ({
       sourceId: getStablePlaySourceId(play),
@@ -42,7 +52,7 @@ async function savePlayCollection() {
     }));
 
     collections.push({
-      name: name.trim(),
+      name,
       playKeys,
       filterState,
       count: filteredPlays.length,
@@ -55,7 +65,7 @@ async function savePlayCollection() {
     }
     updateCollectionsBadge();
     renderCollectionsPanel();
-    showToast(`Saved "${name.trim()}" (${filteredPlays.length} plays)`, {
+    showToast(`Saved "${name}" (${filteredPlays.length} plays)`, {
       type: "success",
     });
   } catch (err) {
@@ -111,6 +121,7 @@ function loadCollection(index) {
   const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, []);
   const coll = collections[index];
   if (!coll) return;
+  currentPage = 0;
 
   if (coll.filterState) {
     const state = coll.filterState;
@@ -175,6 +186,64 @@ function _loadCollectionByKeys(coll) {
   updateActiveFilterBar();
 }
 
+function toggleCollectionSavedPlays(index, trigger) {
+  const details = trigger.closest(".pb-coll-card")?.querySelector(".pb-coll-details");
+  if (!details) return;
+  if (details.hidden) {
+    const collection = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [])[index];
+    if (!collection) return;
+    const available = _resolveCollectionPlays(collection, { savedOrder: true });
+    const unavailable = (collection.playKeys?.length || 0) - available.length;
+    const items = available.map((play) => {
+      const personnel = play.personnel ? ` <span class="pb-coll-personnel">(${escapeHtml(play.personnel)})</span>` : "";
+      return `<li>${getFullCall(play)}${personnel}</li>`;
+    }).join("");
+    const list = items ? `<ol>${items}</ol>` : "<p>No saved plays are available in this Playbook.</p>";
+    const missing = unavailable > 0
+      ? `<p>${unavailable} saved ${unavailable === 1 ? "play is" : "plays are"} unavailable.</p>` : "";
+    details.innerHTML = list + missing;
+  }
+  details.hidden = !details.hidden;
+  trigger.setAttribute("aria-expanded", String(!details.hidden));
+}
+
+async function renamePlayCollection(index, trigger) {
+  try {
+    const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [], { throwOnError: true });
+    const collection = collections[index];
+    if (!collection) return;
+    const before = JSON.stringify(collections);
+    const session = _pbPlaybookWriteSession();
+    focusLayerElement(trigger);
+    const name = (await showPrompt("Enter a new name for this collection.", collection.name, {
+      title: "Rename Collection",
+      confirmText: "Save",
+    }))?.trim();
+    if (!name || name === collection.name) return;
+    if (_pbPlaybookWriteSession() !== session ||
+        JSON.stringify(storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [], { throwOnError: true })) !== before) {
+      showToast("Collections or the session changed. Review the list before renaming.", { type: "warning", duration: 7000 });
+      renderCollectionsPanel();
+      return;
+    }
+    if (_pbCollectionNameTaken(collections, name, index)) return;
+    collection.name = name;
+    if (!storageManager.set(STORAGE_KEYS.PLAY_COLLECTIONS, collections)) {
+      showToast("Could not confirm the collection was renamed. Please review the list.", { type: "error", duration: 7000 });
+      return;
+    }
+    const restoreFocus = document.activeElement === trigger;
+    renderCollectionsPanel();
+    if (restoreFocus) {
+      focusLayerElement(document.querySelector(`#pbCollectionsList [data-action="renamePlayCollection"][data-idx="${index}"]`));
+    }
+    showToast(`Renamed collection to "${name}"`, { type: "success" });
+  } catch (err) {
+    console.error("renamePlayCollection error:", err);
+    showToast("Could not rename the collection. Please review the list.", { type: "error", duration: 7000 });
+  }
+}
+
 async function deleteCollection(index, trigger) {
   try {
     const collections = storageManager.get(STORAGE_KEYS.PLAY_COLLECTIONS, [], { throwOnError: true });
@@ -182,7 +251,7 @@ async function deleteCollection(index, trigger) {
     if (!coll) return;
     const before = JSON.stringify(collections);
     const session = _pbPlaybookWriteSession();
-    const ok = await showConfirm(`Delete collection "${coll.name}"?`, {
+    const ok = await showConfirm(`Delete collection "${escapeHtml(coll.name)}"?`, {
       title: "Delete Collection",
       icon: "🗑️",
       confirmText: "Delete",
@@ -215,7 +284,7 @@ async function sendCollectionToScript(index) {
   const coll = collections[index];
   if (!coll) return;
 
-  const matchedPlays = _resolveCollectionPlays(coll);
+  const matchedPlays = _resolveCollectionPlays(coll, { savedOrder: true });
   if (matchedPlays.length === 0) {
     showToast("No matching plays found in current playbook", {
       type: "warning",
@@ -227,7 +296,7 @@ async function sendCollectionToScript(index) {
   const scriptRef = script;
   const scriptState = JSON.stringify(script);
   const ok = await showConfirm(
-    `Add ${matchedPlays.length} plays from "${coll.name}" to the practice script?`,
+    `Add ${matchedPlays.length} plays from "${escapeHtml(coll.name)}" to the practice script?`,
     { title: "Send to Script", icon: "📋", confirmText: "Add All" },
   );
   if (!ok) return;
@@ -248,7 +317,7 @@ async function sendCollectionToCallSheet(index) {
   const coll = collections[index];
   if (!coll) return;
 
-  const matchedPlays = _resolveCollectionPlays(coll);
+  const matchedPlays = _resolveCollectionPlays(coll, { savedOrder: true });
   if (matchedPlays.length === 0) {
     showToast("No matching plays found in current playbook", {
       type: "warning",
@@ -260,7 +329,7 @@ async function sendCollectionToCallSheet(index) {
   if (!sheetTransfer) return;
   const transfer = _pbCollectionTransferSnapshot(matchedPlays, index, coll);
   const ok = await showConfirm(
-    `Auto-place ${matchedPlays.length} plays from "${coll.name}" onto the call sheet based on their preferred fields?\n\nExisting call sheet plays will NOT be removed.`,
+    `Auto-place ${matchedPlays.length} plays from "${escapeHtml(coll.name)}" onto the call sheet based on their preferred fields?\n\nExisting call sheet plays will NOT be removed.`,
     { title: "Send to Call Sheet", icon: "📊", confirmText: "Place Plays" },
   );
   if (!ok) return;
@@ -283,7 +352,11 @@ function _resolveCollectionPlays(coll, { savedOrder = false } = {}) {
   };
   if (!savedOrder) return plays.filter((play) => keys.some((key) => matches(key, play)));
 
-  const bySource = new Map(plays.map((play) => [getStablePlaySourceId(play), play]));
+  const bySource = new Map();
+  for (const play of plays) {
+    const id = getStablePlaySourceId(play);
+    if (id) bySource.set(id, bySource.has(id) ? null : play);
+  }
   return [...new Set(keys.map((key) => {
     if (key.sourceId) return bySource.get(key.sourceId);
     const candidates = plays.filter((play) => matches(key, play));
@@ -548,8 +621,9 @@ function renderCollectionsPanel() {
   list.innerHTML = collections
     .map((coll, idx) => {
       const date = coll.created ? new Date(coll.created).toLocaleDateString() : "";
+      const label = escapeAttr(coll.name);
       const share = typeof canPublishTeamStream === "function" && canPublishTeamStream()
-        ? `<button type="button" class="pb-coll-btn" data-action="shareCollectionToBulletin" data-arg="${idx}" title="Share to Bulletin Board" aria-label="Share ${escapeAttr(coll.name)} to Bulletin Board">Share</button>` : "";
+        ? `<button type="button" class="pb-coll-btn" data-action="shareCollectionToBulletin" data-arg="${idx}" title="Share to Bulletin Board" aria-label="Share ${label} to Bulletin Board">Share</button>` : "";
       return `
         <div class="pb-coll-card">
           <div class="pb-coll-info">
@@ -557,12 +631,15 @@ function renderCollectionsPanel() {
             <div class="pb-coll-meta">${coll.count} plays${date ? " &middot; " + date : ""}</div>
           </div>
           <div class="pb-coll-actions">
-            <button class="pb-coll-btn" data-action="loadCollection" data-idx="${idx}" title="Load filters" aria-label="Load collection ${escapeHtml(coll.name)}">Load</button>
-            <button class="pb-coll-btn" data-action="sendCollectionToScript" data-idx="${idx}" title="Send to script" aria-label="Send ${escapeHtml(coll.name)} to script">&#128203; Script</button>
-            <button class="pb-coll-btn" data-action="sendCollectionToCallSheet" data-idx="${idx}" title="Send to call sheet" aria-label="Send ${escapeHtml(coll.name)} to call sheet">&#128202; Sheet</button>
+            <button type="button" class="pb-coll-btn" data-action="loadCollection" data-idx="${idx}" aria-label="Load collection ${label}${coll.filterState ? " filters" : " into Playbook"}">${coll.filterState ? "Load filters" : "Load"}</button>
+            <button type="button" class="pb-coll-btn" data-action="toggleCollectionSavedPlays" data-idx="${idx}" aria-label="Saved plays for ${label}" aria-controls="pbCollectionPlays${idx}" aria-expanded="false">Saved plays</button>
+            <button type="button" class="pb-coll-btn" data-action="sendCollectionToScript" data-idx="${idx}" title="Send to script" aria-label="Send ${label} to script">&#128203; Script</button>
+            <button type="button" class="pb-coll-btn" data-action="sendCollectionToCallSheet" data-idx="${idx}" title="Send to call sheet" aria-label="Send ${label} to call sheet">&#128202; Sheet</button>
             ${share}
-            <button class="pb-coll-btn danger" data-action="deleteCollection" data-idx="${idx}" title="Delete" aria-label="Delete collection ${escapeHtml(coll.name)}">&times;</button>
+            <button type="button" class="pb-coll-btn" data-action="renamePlayCollection" data-idx="${idx}" aria-label="Rename collection ${label}">Rename</button>
+            <button type="button" class="pb-coll-btn danger" data-action="deleteCollection" data-idx="${idx}" title="Delete" aria-label="Delete collection ${label}">&times;</button>
           </div>
+          <div class="pb-coll-details" id="pbCollectionPlays${idx}" hidden></div>
         </div>`;
     })
     .join("");

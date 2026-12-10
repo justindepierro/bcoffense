@@ -1177,21 +1177,27 @@ async function _createWbSmartCenteredLogoDataUrl(dataUrl) {
 }
 
 
+let wbLogoImageRevision = 0;
+
 async function _refreshWbLogoSmartDataUrl(opts = {}) {
   const settings = _getWbLogoCardSettings();
   const sourceDataUrl = settings.originalDataUrl || settings.dataUrl;
   if (!settings.smartCenter || !sourceDataUrl) return false;
   if (!opts.force && settings.smartDataUrl) return true;
+  const revision = wbLogoImageRevision;
+  const isCurrentImage = () => {
+    const latest = _getWbLogoCardSettings();
+    return revision === wbLogoImageRevision && latest.smartCenter &&
+      (latest.originalDataUrl || latest.dataUrl) === sourceDataUrl;
+  };
   try {
     const smartDataUrl = await _createWbSmartCenteredLogoDataUrl(sourceDataUrl);
-    const saved = _saveWbLogoCardSettings({
-      smartDataUrl,
-      dataUrl: sourceDataUrl,
-      originalDataUrl: sourceDataUrl,
-    });
+    if (!isCurrentImage()) return false;
+    const saved = _saveWbLogoCardSettings({ smartDataUrl });
     if (saved) renderWbLogoCardModal();
     return saved;
   } catch (err) {
+    if (!isCurrentImage()) return false;
     console.warn("Could not smart-center logo:", err);
     if (opts.showToast) {
       showToast("Could not auto-center that logo. Printing the original image.", {
@@ -1207,14 +1213,16 @@ async function handleWbLogoCardUpload(event) {
   const input = event?.target;
   const file = input?.files?.[0];
   if (!file) return;
+  input.value = "";
   if (!file.type || !file.type.startsWith("image/")) {
     showToast("Choose a PNG, JPG, or other image file.", { type: "warning" });
-    input.value = "";
     return;
   }
 
+  const revision = ++wbLogoImageRevision;
   try {
     const dataUrl = await _prepareWbLogoDataUrl(file);
+    if (revision !== wbLogoImageRevision) return;
     const saved = _saveWbLogoCardSettings({
       dataUrl,
       originalDataUrl: dataUrl,
@@ -1228,12 +1236,11 @@ async function handleWbLogoCardUpload(event) {
     }
     renderWbLogoCardModal();
     await _refreshWbLogoSmartDataUrl({ force: true, showToast: true });
-    showToast("Logo saved for wristband printing.", { type: "success" });
+    if (revision === wbLogoImageRevision) showToast("Logo saved for wristband printing.", { type: "success" });
   } catch (err) {
+    if (revision !== wbLogoImageRevision) return;
     console.error("handleWbLogoCardUpload error:", err);
     showToast("Could not load that logo image.", { type: "error" });
-  } finally {
-    input.value = "";
   }
 }
 
@@ -1241,13 +1248,17 @@ async function handleWbLogoCardUpload(event) {
 async function clearWbLogoCard() {
   const settings = _getWbLogoCardSettings();
   if (!settings.dataUrl) return;
+  const revision = wbLogoImageRevision;
   const ok = await showConfirm("Remove the saved logo card image?", {
     title: "Remove Logo Card",
     icon: "🖼️",
     confirmText: "Remove",
     danger: true,
+    returnFocus: document.getElementById("wbLogoCardRemoveBtn"),
   });
-  if (!ok) return;
+  if (!ok || revision !== wbLogoImageRevision || _getWbLogoCardSettings().dataUrl !== settings.dataUrl) return;
+  wbLogoImageRevision++;
   storageManager.remove(STORAGE_KEYS.WRISTBAND_LOGO_CARD);
   renderWbLogoCardModal();
+  focusLayerElement(document.querySelector('#wbLogoCardOverlay [data-target="wbLogoCardFileInput"]'));
 }

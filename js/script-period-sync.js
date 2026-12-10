@@ -28,17 +28,10 @@ function applyPreferredMetadataToPlay(play) {
 }
 
 async function applyPreferredFields() {
-  let indicesToUpdate = [];
-
-  if (bulkSelectedIndices.length > 0) {
-    indicesToUpdate = bulkSelectedIndices.filter(
-      (index) => !script[index]?.isSeparator,
-    );
-  } else {
-    indicesToUpdate = script
+  const selected = getScriptRowIndices();
+  const indicesToUpdate = selected.length ? selected : script
       .map((play, index) => (play.isSeparator ? -1 : index))
       .filter((index) => index >= 0);
-  }
 
   if (indicesToUpdate.length === 0) {
     showToast("No plays to update");
@@ -46,7 +39,7 @@ async function applyPreferredFields() {
   }
 
   const selectionText =
-    bulkSelectedIndices.length > 0
+    selected.length > 0
       ? `${indicesToUpdate.length} selected play(s)`
       : `all ${indicesToUpdate.length} play(s)`;
 
@@ -150,16 +143,10 @@ async function autoFillDefenseFromTendencies() {
     return;
   }
 
-  let indicesToUpdate = [];
-  if (bulkSelectedIndices.length > 0) {
-    indicesToUpdate = bulkSelectedIndices.filter(
-      (index) => !script[index]?.isSeparator,
-    );
-  } else {
-    indicesToUpdate = script
+  const selected = getScriptRowIndices();
+  const indicesToUpdate = selected.length ? selected : script
       .map((play, index) => (play.isSeparator ? -1 : index))
       .filter((index) => index >= 0);
-  }
 
   if (indicesToUpdate.length === 0) {
     showToast("No plays to update");
@@ -167,7 +154,7 @@ async function autoFillDefenseFromTendencies() {
   }
 
   const selectionText =
-    bulkSelectedIndices.length > 0
+    selected.length > 0
       ? `${indicesToUpdate.length} selected play(s)`
       : `all ${indicesToUpdate.length} play(s)`;
 

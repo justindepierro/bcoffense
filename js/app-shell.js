@@ -1420,7 +1420,8 @@ document.addEventListener("keydown", (e) => {
 
   if (!mod) return;
 
-  if (e.key === "z" && !e.shiftKey) {
+  const historyKey = currentActiveTab === "script" ? e.key.toLowerCase() : e.key;
+  if (historyKey === "z" && !e.shiftKey) {
     if (currentActiveTab === "script" && typeof undoScript === "function") {
       e.preventDefault();
       undoScript();
@@ -1440,7 +1441,7 @@ document.addEventListener("keydown", (e) => {
     return;
   }
 
-  if (e.key === "y" || (e.key === "z" && e.shiftKey)) {
+  if (historyKey === "y" || (historyKey === "z" && e.shiftKey)) {
     if (currentActiveTab === "script" && typeof redoScript === "function") {
       e.preventDefault();
       redoScript();

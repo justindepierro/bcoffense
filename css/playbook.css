@@ -3274,8 +3274,8 @@ body.shell-tablet .pb-drawer-close {
 }
 .pb-coll-card {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  gap: var(--space-sm);
   padding: 8px 12px;
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-lg);
@@ -3292,16 +3292,13 @@ body.shell-tablet .pb-drawer-close {
 }
 
 .pb-coll-info {
-  flex: 1;
   min-width: 0;
 }
 .pb-coll-name {
   font-weight: 600;
   font-size: var(--font-size-sm);
   color: var(--color-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .pb-coll-meta {
   font-size: var(--font-size-xs);
@@ -3310,8 +3307,28 @@ body.shell-tablet .pb-drawer-close {
 }
 .pb-coll-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
-  flex-shrink: 0;
+}
+.pb-coll-details {
+  padding-top: var(--space-xs);
+  border-top: 1px solid var(--color-border-light);
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-sm);
+}
+.pb-coll-details ol {
+  margin: 0;
+  padding-inline-start: var(--space-lg);
+}
+.pb-coll-details li + li {
+  margin-top: var(--space-xs);
+}
+.pb-coll-details p,
+.pb-coll-personnel {
+  color: var(--color-text-muted);
+}
+.pb-coll-details p {
+  margin: var(--space-xs) 0 0;
 }
 .pb-coll-btn {
   padding: 4px 10px;
@@ -8816,16 +8833,6 @@ body.shell-tablet.is-mobile-screen.is-player-mobile-shell[data-auth-role="player
     min-height: 0;
     max-height: 100%;
     overflow: hidden;
-  }
-
-  body.is-phone-screen #pbCollectionsPanel .pb-coll-card {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  body.is-phone-screen #pbCollectionsPanel .pb-coll-name {
-    white-space: normal;
-    overflow-wrap: anywhere;
   }
 
   body.is-phone-screen #pbCollectionsPanel .pb-coll-actions {

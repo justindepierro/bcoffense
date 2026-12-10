@@ -229,7 +229,10 @@ function _applyPbFilterDrawerState({ returnFocus = true } = {}) {
   _syncPbFilterDrawerLayer(drawer, _pbFilterDrawerOpen, { returnFocus });
   if (_pbFilterDrawerOpen) {
     requestAnimationFrame(() => {
-      if (_pbFilterDrawerOpen) drawer.querySelector(".pb-filter-drawer-close")?.focus();
+      const activeLayer = getActiveLayerState();
+      if (_pbFilterDrawerOpen && (!activeLayer || activeLayer.element === drawer)) {
+        drawer.querySelector(".pb-filter-drawer-close")?.focus();
+      }
     });
   } else if (returnFocus && document.activeElement && drawer.contains(document.activeElement)) {
     btn?.focus();

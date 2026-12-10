@@ -45,15 +45,18 @@ function applyWristbandDisplaySettings(displaySettings) {
 }
 
 function syncWristbandHeaderColorPicker() {
-  document.querySelectorAll(".color-btn").forEach((button) => {
-    const isTransparentBtn = button.classList.contains("color-btn-transparent");
-    const isMatch =
-      wristbandHeaderColor === "transparent"
-        ? isTransparentBtn
-        : button.style.background === wristbandHeaderColor ||
-        button.style.backgroundColor === wristbandHeaderColor;
+  const color = String(wristbandHeaderColor).toLowerCase();
+  document.querySelectorAll('[data-action="setHeaderColor"]').forEach((button) => {
+    const isMatch = button.dataset.arg.toLowerCase() === color;
     button.classList.toggle("active", isMatch);
+    button.setAttribute("aria-pressed", String(isMatch));
   });
+  const scheme = document.getElementById("wbColorSchemeSelect");
+  if (!scheme) return;
+  const preset = getActiveColorPreset();
+  scheme.value = (preset?.primary.toLowerCase() === color
+    ? preset.id
+    : TEAM_COLOR_PRESETS.find((choice) => choice.primary.toLowerCase() === color)?.id) || "";
 }
 
 function hydrateWristbandState(source, opts = {}) {

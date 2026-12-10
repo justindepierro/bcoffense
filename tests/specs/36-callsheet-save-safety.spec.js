@@ -351,7 +351,7 @@ for (const route of ["script", "period", "gameplan", "box", "filtered", "collect
       filteredPlays = [play];
       storageManager.set(STORAGE_KEYS.PLAY_COLLECTIONS, [{ name: "Test", playKeys: [{ formation: "Trips", play: "New call" }] }]);
       script = [{ isSeparator: true, label: "Period" }, play];
-      bulkSelectedIndices = [];
+      bulkSelectedRows.clear();
       _gpUpdateBoard((board) => { board.assignments.Run = [play]; });
       const oldChoice = window.showChoice;
       const oldConfirm = window.showConfirm;
@@ -402,7 +402,7 @@ for (const route of ["script", "period", "gameplan", "box", "filtered", "collect
       plays = [play];
       filteredPlays = [play];
       script = [{ isSeparator: true, label: "Period" }, play];
-      bulkSelectedIndices = [];
+      bulkSelectedRows.clear();
       storageManager.set(STORAGE_KEYS.PLAY_COLLECTIONS, [{ name: "Test", playKeys: [{ formation: "Trips", play: "New call" }] }]);
       _gpUpdateBoard((board) => { board.assignments.Run = [play]; });
       const oldSet = storageManager.set;
@@ -444,7 +444,7 @@ for (const route of ["script", "period", "gameplan", "box"]) {
       const result = await page.evaluate(async ({ kind, change }) => {
         const play = { id: "handoff-play", formation: "Trips", play: "Old source", type: "Run", preferredDown: "1" };
         script = [{ isSeparator: true, label: "Period" }, play];
-        bulkSelectedIndices = [];
+        bulkSelectedRows.clear();
         _gpUpdateBoard((board) => { board.assignments.Run = [play]; });
         const alter = () => {
           if (change === "account") window.dispatchEvent(new Event("bc-auth-context-changed"));
@@ -586,7 +586,7 @@ for (const route of ["script", "period", "gameplan", "box"]) {
     const result = await page.evaluate(async (kind) => {
       const play = { id: "handoff-play", formation: "Trips", play: "Old source", type: "Run", preferredDown: "1" };
       script = [{ isSeparator: true, label: "Period" }, play];
-      bulkSelectedIndices = [];
+      bulkSelectedRows.clear();
       _gpUpdateBoard((board) => { board.assignments.Run = [play]; });
       const changeSheet = () => {
         callSheet["1st-down"].left = [{ play: "Newer call" }];
@@ -622,7 +622,7 @@ for (const route of ["script", "gameplan"]) {
       callSheet["must-haves"].left = [{ play: "Existing call" }];
       saveCallSheet();
       script = [{ isSeparator: true, label: "Period" }, play];
-      bulkSelectedIndices = [];
+      bulkSelectedRows.clear();
       _gpUpdateBoard((board) => { board.assignments.Run = [play]; });
       const original = window.showChoice;
       window.showChoice = async () => "option1";
@@ -642,7 +642,7 @@ for (const route of ["script", "gameplan"]) {
     await page.evaluate(async (kind) => {
       const play = { id: "handoff-play", formation: "Trips", play: "Sent call", type: "Run", preferredDown: "1" };
       script = [{ isSeparator: true, label: "Period" }, play];
-      bulkSelectedIndices = [];
+      bulkSelectedRows.clear();
       _gpUpdateBoard((board) => { board.assignments.Run = [play]; });
       const original = window.showChoice;
       window.showChoice = async () => "option1";

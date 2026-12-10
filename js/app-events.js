@@ -592,7 +592,7 @@ document.addEventListener("click", (e) => {
       return;
     }
     case "loadScript":
-      loadScript(parseInt(el.dataset.sid, 10));
+      loadScript(el.dataset.sid);
       return;
     case "loadPublishedPlayerScript":
       traceAppAction("dispatch loadPublishedPlayerScript", el);
@@ -616,19 +616,19 @@ document.addEventListener("click", (e) => {
       return;
     }
     case "renameSavedScript":
-      renameSavedScript(parseInt(el.dataset.sid, 10));
+      renameSavedScript(el.dataset.sid, el);
       return;
     case "overwriteSavedScript":
       overwriteSavedScript(parseInt(el.dataset.sid, 10));
       return;
     case "duplicateSavedScript":
-      duplicateSavedScript(parseInt(el.dataset.sid, 10));
+      duplicateSavedScript(el.dataset.sid);
       return;
     case "deleteSavedScript":
-      deleteSavedScript(parseInt(el.dataset.sid, 10));
+      deleteSavedScript(el.dataset.sid, el);
       return;
     case "openSavedScriptsArchive":
-      openSavedScriptsArchive(el.dataset.sid || "");
+      openSavedScriptsArchive(el.dataset.sid || "", el);
       return;
     case "closeSavedScriptsArchive":
       closeSavedScriptsArchive();
@@ -659,6 +659,12 @@ document.addEventListener("click", (e) => {
       return;
     case "loadCollection":
       loadCollection(parseInt(el.dataset.idx, 10));
+      return;
+    case "toggleCollectionSavedPlays":
+      toggleCollectionSavedPlays(parseInt(el.dataset.idx, 10), el);
+      return;
+    case "renamePlayCollection":
+      renamePlayCollection(parseInt(el.dataset.idx, 10), el);
       return;
     case "sendCollectionToScript":
       sendCollectionToScript(parseInt(el.dataset.idx, 10));
@@ -1102,6 +1108,8 @@ function _showScriptPlayContextMenu(e, idx) {
     return;
   }
   const play = script[idx];
+  const { lowerBound, upperBound } = getPlayMoveBounds(idx);
+  const rowMenuSelector = ".script-move-menu-btn";
   const hasCustomTags =
     getSharedCustomTagEntries(play.scriptFormationTags).length > 0 ||
     getSharedCustomTagEntries(play.scriptBackTags).length > 0;
@@ -1110,16 +1118,16 @@ function _showScriptPlayContextMenu(e, idx) {
       label: "▶ Present Play",
       action: () => openScriptPresentation(idx),
     },
-    { label: "📋 Duplicate Play", action: () => duplicatePlay(idx) },
+    { label: "📋 Duplicate Play", action: () => duplicatePlay(script.indexOf(play), rowMenuSelector) },
     {
       label: "⬆️ Move Up",
-      action: () => movePlay(idx, -1),
-      disabled: idx === 0,
+      action: () => movePlay(script.indexOf(play), -1, rowMenuSelector),
+      disabled: idx === lowerBound,
     },
     {
       label: "⬇️ Move Down",
-      action: () => movePlay(idx, 1),
-      disabled: idx === script.length - 1,
+      action: () => movePlay(script.indexOf(play), 1, rowMenuSelector),
+      disabled: idx === upperBound,
     },
     { separator: true },
     {
@@ -1183,7 +1191,7 @@ function _showScriptPlayContextMenu(e, idx) {
         if (typeof jumpToPlayInPlaybook === "function") jumpToPlayInPlaybook(idx);
       },
     },
-    { label: "🗑️ Remove", action: () => removeFromScript(idx), danger: true },
+    { label: "🗑️ Remove", action: () => removeFromScript(script.indexOf(play), rowMenuSelector), danger: true },
   ];
 
   const menu = document.createElement("div");
@@ -1209,7 +1217,10 @@ function _showScriptPlayContextMenu(e, idx) {
     menu.appendChild(button);
   });
 
-  showContextMenu(e, menu);
+  showContextMenu(e, menu, ".cs-context-menu", {
+    initialFocus: "button:not(:disabled)",
+    onEscape: () => focusScriptRowControl(play, rowMenuSelector),
+  });
 }
 
 function _showPlaybookRowContextMenu(e, filteredIdx, trigger) {

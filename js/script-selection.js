@@ -1,59 +1,60 @@
-let bulkSelectedIndices = [];
+const bulkSelectedRows = new Set();
 let scriptKeyboardShortcutsInitialized = false;
 
+function getScriptRowIndices(rows = bulkSelectedRows) {
+  const indices = [];
+  if (!rows.size) return indices;
+  script.forEach((item, index) => {
+    if (!item.isSeparator && rows.has(item)) indices.push(index);
+  });
+  return indices;
+}
+
+function isScriptBulkEditRow(index) {
+  return bulkSelectedRows.size > 1 && bulkSelectedRows.has(script[index]);
+}
+
 function toggleBulkSelect(index) {
-  const selectedIndex = bulkSelectedIndices.indexOf(index);
   const play = script[index];
+  if (!play || play.isSeparator) return;
   const playLabel = getScriptPlaySummaryText(play);
-  if (selectedIndex > -1) {
-    bulkSelectedIndices.splice(selectedIndex, 1);
+  if (bulkSelectedRows.delete(play)) {
     announceScriptA11y(`${playLabel} deselected`);
   } else {
-    bulkSelectedIndices.push(index);
+    bulkSelectedRows.add(play);
     announceScriptA11y(`${playLabel} selected`);
   }
   updateBulkSelectUI();
 }
 
 function selectAllScriptItems() {
-  const selectAll = document.getElementById("bulkSelectAll");
-  if (selectAll && selectAll.checked) {
-    bulkSelectedIndices = script
-      .map((play, index) => (play.isSeparator ? -1 : index))
-      .filter((index) => index >= 0);
-    announceScriptA11y(`Selected all ${bulkSelectedIndices.length} plays`);
-  } else {
-    bulkSelectedIndices = [];
-    announceScriptA11y("Cleared script selection");
-  }
+  setAllScriptRowsSelected(document.getElementById("bulkSelectAll")?.checked);
+}
+
+function setAllScriptRowsSelected(checked) {
+  bulkSelectedRows.clear();
+  if (checked) script.forEach((item) => { if (!item.isSeparator) bulkSelectedRows.add(item); });
   updateBulkSelectUI();
+  announceScriptA11y(checked ? `Selected all ${bulkSelectedRows.size} plays` : "Cleared script selection");
 }
 
 function selectPeriodPlays(separatorIndex) {
-  const periodPlayIndices = [];
+  const periodPlays = [];
   for (let index = separatorIndex + 1; index < script.length; index++) {
     if (script[index].isSeparator) break;
-    periodPlayIndices.push(index);
+    periodPlays.push(script[index]);
   }
-  if (periodPlayIndices.length === 0) return;
+  if (!periodPlays.length) return;
 
-  const allSelected = periodPlayIndices.every((index) =>
-    bulkSelectedIndices.includes(index),
-  );
+  const allSelected = periodPlays.every((play) => bulkSelectedRows.has(play));
 
   if (allSelected) {
-    bulkSelectedIndices = bulkSelectedIndices.filter(
-      (index) => !periodPlayIndices.includes(index),
-    );
+    periodPlays.forEach((play) => bulkSelectedRows.delete(play));
     announceScriptA11y(`Cleared selection for ${script[separatorIndex].label || "period"}`);
   } else {
-    periodPlayIndices.forEach((index) => {
-      if (!bulkSelectedIndices.includes(index)) {
-        bulkSelectedIndices.push(index);
-      }
-    });
+    periodPlays.forEach((play) => bulkSelectedRows.add(play));
     announceScriptA11y(
-      `Selected ${periodPlayIndices.length} plays in ${script[separatorIndex].label || "period"}`,
+      `Selected ${periodPlays.length} plays in ${script[separatorIndex].label || "period"}`,
     );
   }
 
@@ -61,25 +62,25 @@ function selectPeriodPlays(separatorIndex) {
 }
 
 function updateBulkSelectUI() {
+  const currentRows = new Set(script.filter((item) => !item.isSeparator));
+  for (const item of bulkSelectedRows) {
+    if (!currentRows.has(item)) bulkSelectedRows.delete(item);
+  }
   document.querySelectorAll(".bulk-select-cb").forEach((checkbox) => {
     const index = parseInt(checkbox.dataset.index, 10);
-    const isSelected = bulkSelectedIndices.includes(index);
+    const isSelected = bulkSelectedRows.has(script[index]);
     checkbox.checked = isSelected;
     checkbox.closest(".script-item")?.classList.toggle("bulk-selected", isSelected);
   });
 
   const selectAll = document.getElementById("bulkSelectAll");
-  let playCount = 0;
-  script.forEach((play) => {
-    if (!play.isSeparator) playCount += 1;
-  });
+  const playCount = currentRows.size;
+  const count = bulkSelectedRows.size;
   if (selectAll) {
-    selectAll.checked = bulkSelectedIndices.length === playCount && playCount > 0;
-    selectAll.indeterminate =
-      bulkSelectedIndices.length > 0 && bulkSelectedIndices.length < playCount;
+    selectAll.checked = count === playCount && playCount > 0;
+    selectAll.indeterminate = count > 0 && count < playCount;
   }
 
-  const count = bulkSelectedIndices.length;
   const indicator = document.getElementById("bulkEditIndicator");
   if (indicator) {
     if (count > 0) {
@@ -93,14 +94,11 @@ function updateBulkSelectUI() {
 }
 
 function applyBulkEdit(field, value) {
-  if (bulkSelectedIndices.length <= 1) return false;
+  const indices = getScriptRowIndices();
+  if (indices.length <= 1) return false;
 
   saveScriptState();
-  bulkSelectedIndices.forEach((index) => {
-    if (script[index] && !script[index].isSeparator) {
-      script[index][field] = value;
-    }
-  });
+  indices.forEach((index) => { script[index][field] = value; });
 
   clearBulkSelection();
   requestRenderScript();
@@ -108,9 +106,7 @@ function applyBulkEdit(field, value) {
 }
 
 function clearBulkSelection() {
-  bulkSelectedIndices = [];
-  const selectAll = document.getElementById("bulkSelectAll");
-  if (selectAll) selectAll.checked = false;
+  bulkSelectedRows.clear();
   updateBulkSelectUI();
   announceScriptA11y("Selection cleared");
 }
@@ -122,7 +118,7 @@ function getScriptReorderDisplayLabel(play, orderIndex) {
   return `${prefix} ${summary}${meta ? ` — ${meta}` : ""}`;
 }
 
-function openPlayReorderModal(startIndex, endIndex, title, successMessage) {
+function openPlayReorderModal(startIndex, endIndex, title, successMessage, { returnFocus, afterRender } = {}) {
   const sliceStart = Math.max(0, startIndex);
   const sliceEnd = Math.min(script.length, endIndex);
   const playsToReorder = script
@@ -143,23 +139,30 @@ function openPlayReorderModal(startIndex, endIndex, title, successMessage) {
     title,
     note: "Drag plays into the exact order you want, then apply the new sequence.",
     saveLabel: "✅ Apply Order",
+    returnFocus,
     onSave(order) {
-      saveScriptState();
+      const currentStart = script.indexOf(playsToReorder[0]);
+      if (currentStart < 0 || playsToReorder.some((play, index) => script[currentStart + index] !== play)) {
+        setScriptToolbarStatus("The plays changed. Reopen Reorder to review their latest order.", "error");
+        return;
+      }
       const reorderedPlays = order
         .map((label) => {
           const originalIndex = parseInt(label, 10) - 1;
           return reorderEntries[originalIndex]?.play;
         })
         .filter(Boolean);
-
-      script.splice(sliceStart, playsToReorder.length, ...reorderedPlays);
+      if (reorderedPlays.every((play, index) => play === playsToReorder[index])) return;
+      saveScriptState();
+      script.splice(currentStart, playsToReorder.length, ...reorderedPlays);
       requestRenderScript();
+      if (afterRender) requestAnimationFrame(afterRender);
       setScriptToolbarStatus(successMessage, "success", AUTOSAVE_DEBOUNCE_MS);
     },
   });
 }
 
-function openPeriodReorderModal(separatorIndex) {
+function openPeriodReorderModal(separatorIndex, trigger) {
   const sepIdx = parseInt(separatorIndex, 10);
   const separator = script[sepIdx];
   if (!separator || !separator.isSeparator) return;
@@ -168,11 +171,16 @@ function openPeriodReorderModal(separatorIndex) {
   while (endIndex < script.length && !script[endIndex].isSeparator) endIndex++;
 
   const periodLabel = separator.label || "Period";
+  const afterRender = trigger?.closest(".period-tools-menu") ? () => {
+    const periodId = getPeriodSelectorId(separator.id);
+    document.querySelector(`#scriptPlays [data-separator-id="${periodId}"] .period-tools-menu > summary`)?.focus({ preventScroll: true });
+  } : undefined;
   openPlayReorderModal(
     sepIdx + 1,
     endIndex,
     `Reorder ${periodLabel}`,
     `${periodLabel} reordered`,
+    { returnFocus: trigger, afterRender },
   );
 }
 
@@ -225,20 +233,37 @@ async function openScriptReorderModal() {
 function undoScript() {
   endScriptEditHistoryWindow();
   const previousState = historyManager.undo("script", script);
-  if (!previousState) return;
-
-  script = previousState;
-  markScriptDirty();
-  scheduleScriptAutosave();
-  requestRenderScript();
+  if (previousState) applyScriptHistoryState(previousState);
 }
 
 function redoScript() {
   endScriptEditHistoryWindow();
   const futureState = historyManager.redo("script", script);
-  if (!futureState) return;
+  if (futureState) applyScriptHistoryState(futureState);
+}
 
-  script = futureState;
+function getUniqueScriptRowsById(rows) {
+  const byId = new Map();
+  for (const item of rows) {
+    if (item.isSeparator || item.id == null || item.id === "") continue;
+    byId.set(item.id, byId.has(item.id) ? null : item);
+  }
+  return byId;
+}
+
+function applyScriptHistoryState(state) {
+  if (bulkSelectedRows.size) {
+    const currentById = getUniqueScriptRowsById(script);
+    const restoredById = getUniqueScriptRowsById(state);
+    const selected = [...bulkSelectedRows];
+    bulkSelectedRows.clear();
+    for (const row of selected) {
+      if (currentById.get(row.id) !== row) continue;
+      const restored = restoredById.get(row.id);
+      if (restored) bulkSelectedRows.add(restored);
+    }
+  }
+  script = state;
   markScriptDirty();
   scheduleScriptAutosave();
   requestRenderScript();
@@ -252,7 +277,7 @@ function initScriptKeyboard() {
 
   function isTypingTarget(target) {
     return (
-      target instanceof HTMLInputElement ||
+      (target instanceof HTMLInputElement && !["checkbox", "radio"].includes(target.type)) ||
       target instanceof HTMLTextAreaElement ||
       target instanceof HTMLSelectElement ||
       target?.isContentEditable
@@ -310,16 +335,12 @@ function initScriptKeyboard() {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
       if (targetIsTyping) return;
       event.preventDefault();
-      bulkSelectedIndices = script
-        .map((play, index) => (play.isSeparator ? -1 : index))
-        .filter((index) => index >= 0);
-      updateBulkSelectUI();
-      showToast(`Selected ${bulkSelectedIndices.length} play${bulkSelectedIndices.length === 1 ? "" : "s"}`);
-      announceScriptA11y(`Selected all ${bulkSelectedIndices.length} plays`);
+      setAllScriptRowsSelected(true);
+      showToast(`Selected ${getScriptMoveSelectionCountLabel(bulkSelectedRows.size)}`);
       return;
     }
 
-    if (event.key === "Escape" && bulkSelectedIndices.length > 0) {
+    if (event.key === "Escape" && bulkSelectedRows.size > 0) {
       event.preventDefault();
       clearBulkSelection();
       showToast("Selection cleared");
@@ -328,24 +349,26 @@ function initScriptKeyboard() {
     }
 
     if (event.key === "Delete" || event.key === "Backspace") {
-      if (bulkSelectedIndices.length > 0) {
+      if (!targetIsTyping && bulkSelectedRows.size > 0) {
+        const selectedRows = new Set(bulkSelectedRows);
         event.preventDefault();
-        showConfirm(`Delete ${bulkSelectedIndices.length} selected plays?`, {
+        showConfirm(`Delete ${selectedRows.size} selected play${selectedRows.size === 1 ? "" : "s"}?`, {
           title: "Delete Plays",
           icon: "🗑️",
           confirmText: "Delete",
           danger: true,
         }).then((ok) => {
-          if (ok) {
-            saveScriptState();
-            bulkSelectedIndices
-              .sort((a, b) => b - a)
-              .forEach((index) => {
-                script.splice(index, 1);
-              });
-            bulkSelectedIndices = [];
-            requestRenderScript();
+          if (!ok) return;
+          const indices = getScriptRowIndices(selectedRows);
+          if (indices.length !== selectedRows.size) {
+            setScriptToolbarStatus("The selected plays changed. Review the script before deleting.", "error");
+            return;
           }
+          saveScriptState();
+          for (const index of indices.reverse()) script.splice(index, 1);
+          selectedRows.forEach((row) => bulkSelectedRows.delete(row));
+          requestRenderScript();
+          container.focus({ preventScroll: true });
         });
       }
     }
@@ -381,16 +404,12 @@ function initScriptKeyboard() {
 
     if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === "a") {
       event.preventDefault();
-      bulkSelectedIndices = script
-        .map((play, index) => (play.isSeparator ? -1 : index))
-        .filter((index) => index >= 0);
-      updateBulkSelectUI();
-      showToast(`Selected ${bulkSelectedIndices.length} play${bulkSelectedIndices.length === 1 ? "" : "s"}`);
-      announceScriptA11y(`Selected all ${bulkSelectedIndices.length} plays`);
+      setAllScriptRowsSelected(true);
+      showToast(`Selected ${getScriptMoveSelectionCountLabel(bulkSelectedRows.size)}`);
       return;
     }
 
-    if (event.key === "Escape" && bulkSelectedIndices.length > 0) {
+    if (event.key === "Escape" && bulkSelectedRows.size > 0) {
       event.preventDefault();
       clearBulkSelection();
       showToast("Selection cleared");
@@ -425,24 +444,23 @@ function initScriptKeyboard() {
   });
 }
 /**
- * Compute the indices to act on for a row's "↕ Move" menu.
- * If the row is part of a multi-select bulk selection, return all
- * non-separator selected indices; otherwise return just the row index.
+ * Capture the rows named by the menu before another render can reorder them.
  */
-function getScriptMoveSelection(index) {
-  if (
-    bulkSelectedIndices.length > 1 &&
-    bulkSelectedIndices.includes(index)
-  ) {
-    return [...new Set(bulkSelectedIndices)]
-      .filter((idx) => script[idx] && !script[idx].isSeparator)
-      .sort((a, b) => a - b);
-  }
-  return script[index] && !script[index].isSeparator ? [index] : [];
+function getScriptMoveSelection(play) {
+  return new Set(bulkSelectedRows.has(play)
+    ? script.filter((item) => bulkSelectedRows.has(item))
+    : [play]);
 }
 
-function getScriptMoveSelectionCountLabel(indices) {
-  return `${indices.length} play${indices.length === 1 ? "" : "s"}`;
+function getScriptMoveSelectionCountLabel(count) {
+  return `${count} play${count === 1 ? "" : "s"}`;
+}
+
+function focusScriptRowControl(play, selector) {
+  const container = document.getElementById("scriptPlays");
+  const index = script.indexOf(play);
+  const control = index < 0 ? null : container?.querySelector(`[data-drag="scriptStart"][data-idx="${index}"] ${selector}`);
+  (control || container)?.focus({ preventScroll: true });
 }
 
 function getScriptMoveSelectionPeriodIndex(indices) {
@@ -564,33 +582,36 @@ function moveScriptSelectionToPeriodIndex(indices, targetSeparatorIndex) {
   return true;
 }
 
-async function moveScriptSelectionToPeriod(index) {
-  const indices = getScriptMoveSelection(index);
-  if (!indices.length) return;
-
+async function moveScriptSelectionToPeriod(rows, openingPlay, trigger) {
+  const indices = getScriptRowIndices(rows);
+  if (indices.length !== rows.size) return;
   const currentPeriodIndex = getScriptMoveSelectionPeriodIndex(indices);
-  const periodChoices = getScriptPeriodChoices(currentPeriodIndex);
+  const periodChoices = getScriptPeriodChoices(currentPeriodIndex).map((choice) => ({
+    ...choice,
+    value: script[choice.value],
+  }));
   if (!periodChoices.length) {
     setScriptToolbarStatus("Need another period before moving this selection", "error");
     return;
   }
 
-  const selectionLabel = getScriptMoveSelectionCountLabel(indices);
-  const selectedPeriod = await showListPicker(
+  const selectionLabel = getScriptMoveSelectionCountLabel(rows.size);
+  const target = await showListPicker(
     `Choose the period that should receive ${selectionLabel}.`,
     periodChoices,
-    { title: "↔ Move Selection To Period", icon: "↔" },
+    { title: "↔ Move Selection To Period", icon: "↔", returnFocus: trigger },
   );
 
-  if (selectedPeriod === null) return;
-  if (!moveScriptSelectionToPeriodIndex(indices, selectedPeriod)) {
+  if (!target) return;
+  const currentIndices = getScriptRowIndices(rows);
+  if (currentIndices.length !== rows.size || !moveScriptSelectionToPeriodIndex(currentIndices, script.indexOf(target))) {
     setScriptToolbarStatus("Could not move that selection to the chosen period", "error");
     return;
   }
 
-  const periodLabel = script[selectedPeriod]?.label || "selected period";
+  requestAnimationFrame(() => focusScriptRowControl(openingPlay, ".script-move-menu-btn"));
   setScriptToolbarStatus(
-    `Moved ${selectionLabel} to ${periodLabel}`,
+    `Moved ${selectionLabel} to ${target.label || "selected period"}`,
     "success",
     AUTOSAVE_DEBOUNCE_MS,
   );
@@ -600,82 +621,49 @@ function openScriptMoveMenu(event, index) {
   const play = script[index];
   if (!play || play.isSeparator) return;
 
-  const indices = getScriptMoveSelection(index);
-  if (!indices.length) return;
-
-  const selectionLabel = getScriptMoveSelectionCountLabel(indices);
+  const trigger = event.target.closest(".script-move-menu-btn");
+  const rows = getScriptMoveSelection(play);
+  const indices = getScriptRowIndices(rows);
+  const selectionLabel = getScriptMoveSelectionCountLabel(rows.size);
   const sharedPeriodIndex = getScriptMoveSelectionPeriodIndex(indices);
-  const canReorderWithinPeriod = sharedPeriodIndex >= 0;
+  const { lowerBound, upperBound } = getPlayMoveBounds(indices[0]);
+  const atTop = indices.every((idx, offset) => idx === lowerBound + offset);
+  const atBottom = indices.every((idx, offset) => idx === upperBound - indices.length + offset + 1);
+  const moves = [
+    { icon: "⤒", title: "to top", direction: "top", unavailable: atTop },
+    { icon: "▲", title: "up", direction: -1, unavailable: indices[0] === lowerBound },
+    { icon: "▼", title: "down", direction: 1, unavailable: indices.at(-1) === upperBound },
+    { icon: "⤓", title: "to bottom", direction: "bottom", unavailable: atBottom },
+  ];
   const menuItems = [
     {
       label: `↔ Move ${selectionLabel} to another period`,
-      action: () => moveScriptSelectionToPeriod(index),
+      action: () => moveScriptSelectionToPeriod(rows, play, trigger),
+      disabled: !getScriptPeriodChoices(sharedPeriodIndex).length,
     },
     { separator: true },
-    {
-      label: `⤒ Move ${selectionLabel} to top`,
+    ...moves.map(({ icon, title, direction, unavailable }) => ({
+      label: `${icon} Move ${selectionLabel} ${title}`,
       action: () => {
-        if (!moveScriptSelectionWithinPeriod(indices, "top")) {
-          setScriptToolbarStatus("Could not move that selection to the top", "error");
+        const current = getScriptRowIndices(rows);
+        if (current.length !== rows.size || !moveScriptSelectionWithinPeriod(current, direction)) {
+          setScriptToolbarStatus(`Could not move that selection ${title}`, "error");
           return;
         }
         setScriptToolbarStatus(
-          `Moved ${selectionLabel} to top`,
+          `Moved ${selectionLabel} ${title}`,
           "success",
           AUTOSAVE_DEBOUNCE_MS,
         );
       },
-      disabled: !canReorderWithinPeriod,
-    },
-    {
-      label: `▲ Move ${selectionLabel} up`,
-      action: () => {
-        if (!moveScriptSelectionWithinPeriod(indices, -1)) {
-          setScriptToolbarStatus("Could not move that selection up", "error");
-          return;
-        }
-        setScriptToolbarStatus(
-          `Moved ${selectionLabel} up`,
-          "success",
-          AUTOSAVE_DEBOUNCE_MS,
-        );
-      },
-      disabled: !canReorderWithinPeriod,
-    },
-    {
-      label: `▼ Move ${selectionLabel} down`,
-      action: () => {
-        if (!moveScriptSelectionWithinPeriod(indices, 1)) {
-          setScriptToolbarStatus("Could not move that selection down", "error");
-          return;
-        }
-        setScriptToolbarStatus(
-          `Moved ${selectionLabel} down`,
-          "success",
-          AUTOSAVE_DEBOUNCE_MS,
-        );
-      },
-      disabled: !canReorderWithinPeriod,
-    },
-    {
-      label: `⤓ Move ${selectionLabel} to bottom`,
-      action: () => {
-        if (!moveScriptSelectionWithinPeriod(indices, "bottom")) {
-          setScriptToolbarStatus("Could not move that selection to the bottom", "error");
-          return;
-        }
-        setScriptToolbarStatus(
-          `Moved ${selectionLabel} to bottom`,
-          "success",
-          AUTOSAVE_DEBOUNCE_MS,
-        );
-      },
-      disabled: !canReorderWithinPeriod,
-    },
+      disabled: sharedPeriodIndex < 0 || unavailable,
+    })),
   ];
 
   const menu = document.createElement("div");
   menu.className = "cs-context-menu script-move-menu";
+  menu.setAttribute("role", "dialog");
+  menu.setAttribute("aria-label", "Move options");
   menuItems.forEach((item) => {
     if (item.separator) {
       const divider = document.createElement("div");
@@ -689,14 +677,25 @@ function openScriptMoveMenu(event, index) {
     button.className = item.danger ? "cs-ctx-item cs-ctx-clear" : "cs-ctx-item";
     button.textContent = item.label;
     button.disabled = Boolean(item.disabled);
-    button.addEventListener("click", async () => {
+    button.addEventListener("click", () => {
       menu.remove();
-      await item.action();
+      focusScriptRowControl(play, ".script-move-menu-btn");
+      item.action();
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) focusScriptRowControl(play, ".script-move-menu-btn");
+      });
     });
     menu.appendChild(button);
   });
 
-  showContextMenu(event, menu);
+  const anchor = trigger?.getBoundingClientRect();
+  const position = anchor && event.detail === 0
+    ? { clientX: anchor.left, clientY: anchor.bottom, preventDefault: () => event.preventDefault() }
+    : event;
+  showContextMenu(position, menu, ".cs-context-menu", {
+    initialFocus: "button:not(:disabled)",
+    onEscape: () => focusScriptRowControl(play, ".script-move-menu-btn"),
+  });
 }
 
 /**

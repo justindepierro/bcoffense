@@ -142,6 +142,7 @@ const transferContext = vm.createContext({
   getStablePlaySourceId: (play) => play.id || "",
   showPrompt: async () => "Filtered",
   showConfirm: async () => transferConfirm(),
+  escapeHtml: (value) => value,
   showToast: (message, options) => transferMessages.push({ message, options }),
   buildFilterChips() {},
   filterPlays() {},

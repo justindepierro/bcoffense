@@ -75,12 +75,7 @@ function _scriptIntegrationPlaySnapshot(scriptPlay) {
 }
 
 function _getScriptIntegrationSource() {
-  const selectedIndices =
-    typeof bulkSelectedIndices !== "undefined" && Array.isArray(bulkSelectedIndices)
-      ? [...new Set(bulkSelectedIndices)]
-        .filter((index) => Number.isInteger(index) && script[index] && !script[index].isSeparator)
-        .sort((a, b) => a - b)
-      : [];
+  const selectedIndices = getScriptRowIndices();
   const sourcePlays = selectedIndices.length
     ? selectedIndices.map((index) => script[index])
     : script.filter((item) => item && !item.isSeparator);
@@ -464,7 +459,7 @@ async function sendScriptToCallSheet() {
   const sheetTransfer = _csPrepareTransfer();
   if (!sheetTransfer) return;
   const scriptRef = script;
-  const sourceState = JSON.stringify([script, bulkSelectedIndices]);
+  const sourceState = JSON.stringify([script, getScriptRowIndices()]);
   const boardState = JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()]);
   const fanOut = source.plays.map((play) => ({ play, targets: _gpComputeCallSheetTargets(play, play.type || "") }));
   const byCat = {};
@@ -493,7 +488,7 @@ async function sendScriptToCallSheet() {
   );
   if (!choice) return;
   if (!_csTransferIsCurrent(sheetTransfer) || script !== scriptRef ||
-      sourceState !== JSON.stringify([script, bulkSelectedIndices]) ||
+      sourceState !== JSON.stringify([script, getScriptRowIndices()]) ||
       boardState !== JSON.stringify([_gpActiveOpponentKey(), _gpEnsureBoard()])) {
     _csTransferChanged();
     return;

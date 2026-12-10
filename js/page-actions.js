@@ -109,9 +109,9 @@ const PAGE_ACTIONS_CONFIG = {
       { icon: "folder-open", label: "Load", run: () => _paCall("openSavedWristbandManager") },
       { icon: "device-floppy", label: "Save", run: () => _paCall("saveWristband") },
       { icon: "printer", label: "Print", run: () => _paCall("printWristband") },
-      { icon: "palette", label: "Appearance", sublabel: _paWristbandDisplayStatus, run: () => openWristbandAppearance() },
-      { icon: "settings", label: "Display Options", run: () => openWbDisplayPanel() },
-      { icon: "arrows-sort", label: "Sort & Organize", run: () => openWbSortPanel() },
+      { icon: "palette", label: "Appearance", sublabel: _paWristbandDisplayStatus, handoffFocus: true, run: (opts) => openWbColorsModal(opts) },
+      { icon: "settings", label: "Display Options", handoffFocus: true, run: (opts) => openWbDisplayPanel(opts) },
+      { icon: "arrows-sort", label: "Sort & Organize", handoffFocus: true, run: (opts) => openWbSortPanel(opts) },
     ],
     extras: [
       { icon: "bolt", label: "Auto-Fill", run: () => _paCall("autoFillWristband") },
@@ -128,7 +128,7 @@ const PAGE_ACTIONS_CONFIG = {
       { icon: "device-floppy", label: "Save As", run: () => _paCall("saveWristbandAs") },
       { icon: "file", label: "Send to Call Sheet", sublabel: "All cards or one card", run: () => _paCall("sendWristbandToCallSheet") },
       { icon: "target", label: "Send to Game Plan", run: () => _paCall("sendWristbandToGamePlan") },
-      { icon: "photo", label: "Logo Card", run: () => _paCall("openWbLogoCardModal") },
+      { icon: "photo", label: "Logo Card", handoffFocus: true, run: (opts) => openWbLogoCardModal(opts) },
       { icon: "chart-bar", label: "Export CSV", run: () => _paCall("exportWristbandCSV") },
       { icon: "trash", label: "Clear", run: () => _paCall("clearWristband") },
       { icon: "help-circle", label: "Help", run: () => _paCall("showWbShortcutHelp") },
@@ -632,7 +632,7 @@ function openScriptLoadView() {
   if (titleEl) titleEl.textContent = "Load practice script";
 
   const scripts =
-    typeof getSavedScripts === "function" ? getSavedScripts({ repair: false }) : [];
+    typeof getActiveSavedScripts === "function" ? getActiveSavedScripts({ repair: false }) : [];
   const canShare = typeof canPublishTeamStream === "function" && canPublishTeamStream();
 
   let html =
@@ -690,7 +690,7 @@ function loadScriptFromActions(id) {
   setTimeout(() => {
     if (typeof loadScript !== "function") return;
     const scripts =
-      typeof getSavedScripts === "function" ? getSavedScripts() : [];
+      typeof getActiveSavedScripts === "function" ? getActiveSavedScripts() : [];
     const match = scripts.find((s) => String(s.id) === String(id));
     loadScript(match ? match.id : id);
   }, 60);
@@ -746,8 +746,14 @@ function _wbOpenSettingsModal(title, node, opts = {}) {
   overlay.hidden = false;
   overlay.removeAttribute("inert");
   overlay.setAttribute("aria-hidden", "false");
-  requestAnimationFrame(() => overlay.classList.add("visible"));
-  if (typeof trapFocus === "function") trapFocus(overlay);
+  overlay.classList.add("visible");
+  openLayer(overlay, {
+    exclusive: false,
+    scrollElement: bodyEl,
+    initialFocus: overlay.querySelector(".wb-settings-modal-close"),
+    returnFocus: opts.returnFocus,
+    onEscape: closeWbSettingsModal,
+  });
 }
 
 function closeWbSettingsModal() {
@@ -756,43 +762,30 @@ function closeWbSettingsModal() {
   overlay.classList.remove("visible");
   overlay.setAttribute("aria-hidden", "true");
   overlay.setAttribute("inert", "");
-  setTimeout(() => {
-    _wbRestoreSettingsModalContent();
-    overlay.hidden = true;
-  }, 160);
+  overlay.hidden = true;
+  _wbRestoreSettingsModalContent();
+  closeLayer(overlay);
 }
 
-function openWbColorsModal() {
+function openWbColorsModal({ returnFocus } = {}) {
   const panel = document.querySelector("#wbColorsMenuWrap .wb-appearance-popover");
-  _wbOpenSettingsModal("Colors", panel);
-}
-
-// ── Wristband “Appearance” → open the appearance modal ────────────────────────
-function openWristbandAppearance() {
-  closePageActions();
-  setTimeout(() => {
-    openWbColorsModal();
-  }, 80);
+  syncWristbandHeaderColorPicker();
+  updateCardColorPicker();
+  _wbOpenSettingsModal("Colors", panel, {
+    returnFocus: returnFocus || document.querySelector('#wbColorsMenuWrap [data-action="openWbColorsModal"]'),
+  });
 }
 
 // ── Wristband “Display Options” → modal ───────────────────────────────────────
-function openWbDisplayPanel() {
-  closePageActions();
-  setTimeout(() => {
-    const panel = document.querySelector(".display-options-panel.wb-display-panel");
-    if (!panel) return;
-    _wbOpenSettingsModal("Display Options", panel, { expandContent: true });
-  }, 80);
+function openWbDisplayPanel({ returnFocus } = {}) {
+  const panel = document.querySelector(".display-options-panel.wb-display-panel");
+  _wbOpenSettingsModal("Display Options", panel, { expandContent: true, returnFocus });
 }
 
 // ── Wristband “Sort & Organize” → modal ──────────────────────────────────────
-function openWbSortPanel() {
-  closePageActions();
-  setTimeout(() => {
-    const panel = document.querySelector(".wb-sort-panel");
-    if (!panel) return;
-    _wbOpenSettingsModal("Sort & Organize", panel, { expandContent: true });
-  }, 80);
+function openWbSortPanel({ returnFocus } = {}) {
+  const panel = document.querySelector(".wb-sort-panel");
+  _wbOpenSettingsModal("Sort & Organize", panel, { expandContent: true, returnFocus });
 }
 
 // ── Display state readers (Phase 3: show current display state on the tile) ──

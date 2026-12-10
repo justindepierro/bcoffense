@@ -635,11 +635,11 @@ function renderScriptPlayRow(play, index, playNumber, renderContext, profile = n
     getCachedPlayerSummary,
     scriptPlayerRenderCache,
     defenseDatalistState,
-    selectedIndexSet,
+    selectedRows,
     playbookSigSet,
   } = renderContext;
   const fullCall = getCachedFullCall(play, Boolean(callOptions?.hideProtection));
-  const isSelected = selectedIndexSet.has(index);
+  const isSelected = selectedRows.has(play);
   const hashOptions = getCachedHashOptions(play);
   const playLabel = getCachedSummaryText(play);
   const shouldRenderAssignmentGrid = !opts.hidePersonnel && !play.scriptHidePersonnel;
@@ -913,13 +913,12 @@ function createScriptRenderContext(opts, showPrintPreview) {
   const defenseDatalistState = buildScriptDefenseDatalistState(script);
   const periodStatsBySeparatorIndex = buildPeriodStatsMap(script);
   const renderSummary = buildScriptRenderSummary(script);
-  const selectedIndexSet = new Set(bulkSelectedIndices);
   const playbookSigSet = plays.length ? new Set(plays.map(playSignature)) : new Set();
 
   return {
     opts,
     showPrintPreview,
-    selectedIndexSet,
+    selectedRows: bulkSelectedRows,
     playbookSigSet,
     scriptPlayerRenderCache,
     defenseDatalistState,
@@ -1479,7 +1478,7 @@ function updateReps(index, reps) {
   const parsedReps = Math.trunc(Number(reps));
   const nextReps = Number.isSafeInteger(parsedReps) ? Math.max(1, parsedReps) : 1;
   updateScriptRowFieldValue(index, "reps", nextReps);
-  if (bulkSelectedIndices.length > 1 && bulkSelectedIndices.includes(index)) {
+  if (isScriptBulkEditRow(index)) {
     applyBulkEdit("reps", nextReps);
     return;
   }
@@ -1496,7 +1495,7 @@ function updateReps(index, reps) {
 
 function updateNotes(index, notes) {
   if (!script[index] || script[index].isSeparator) return;
-  if (bulkSelectedIndices.length > 1 && bulkSelectedIndices.includes(index)) {
+  if (isScriptBulkEditRow(index)) {
     applyBulkEdit("notes", notes);
     return;
   }
@@ -1537,7 +1536,7 @@ function updateScriptCallDisplay(index) {
 function updateScriptCallField(index, field, value) {
   if (!script[index] || script[index].isSeparator) return;
   if (!["shift", "motion"].includes(field)) return;
-  if (bulkSelectedIndices.length > 1 && bulkSelectedIndices.includes(index)) {
+  if (isScriptBulkEditRow(index)) {
     applyBulkEdit(field, value);
     return;
   }
@@ -1549,7 +1548,7 @@ function updateScriptCallField(index, field, value) {
 
 function updateHash(index, value) {
   if (!script[index] || script[index].isSeparator) return;
-  if (bulkSelectedIndices.length > 1 && bulkSelectedIndices.includes(index)) {
+  if (isScriptBulkEditRow(index)) {
     applyBulkEdit("hash", value);
     return;
   }
@@ -1561,7 +1560,7 @@ function updateHash(index, value) {
 
 function updateDefField(index, field, value) {
   if (!script[index] || script[index].isSeparator) return;
-  if (bulkSelectedIndices.length > 1 && bulkSelectedIndices.includes(index)) {
+  if (isScriptBulkEditRow(index)) {
     applyBulkEdit(field, value);
     return;
   }

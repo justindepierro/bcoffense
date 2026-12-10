@@ -965,9 +965,7 @@ function loadSavedScriptsList() {
     .map((savedScript) => {
       const stats = getSavedScriptStats(savedScript);
       const restoresWorkspace = Boolean(savedScript.workspace);
-      const isCurrent =
-        (document.getElementById("scriptName")?.value || "") === savedScript.name &&
-        (document.getElementById("scriptDate")?.value || "") === (savedScript.date || "");
+      const isCurrent = String(activeScriptSaveId) === String(savedScript.id);
 
       return `
             <div class="saved-script-card" data-saved-script-id="${escapeAttr(savedScript.id)}">
@@ -1002,9 +1000,9 @@ function loadSavedScriptsList() {
 	                    <button class="saved-load-btn" data-action="loadScript" data-sid="${savedScript.id}" title="Load this script">Load</button>
                       ${_renderSavedPracticeShareButton(savedScript, "saved-load-btn")}
 	                    <button class="saved-copy-btn" data-action="duplicateSavedScript" data-sid="${savedScript.id}" title="Create a separate draft copy">Copy</button>
-	                    <button class="saved-rename-btn" data-action="openSavedScriptsArchive" data-sid="${savedScript.id}" title="View version history">🛟</button>
-	                    <button class="saved-rename-btn" data-action="renameSavedScript" data-sid="${savedScript.id}" title="Rename script">✏️</button>
-	                    <button class="saved-del-btn" data-action="deleteSavedScript" data-sid="${savedScript.id}" title="Delete script">✕</button>
+	                    <button class="saved-rename-btn" data-action="openSavedScriptsArchive" data-sid="${escapeAttr(savedScript.id)}" title="View version history" aria-label="View version history">🛟</button>
+	                    <button class="saved-rename-btn" data-action="renameSavedScript" data-sid="${escapeAttr(savedScript.id)}" title="Rename script" aria-label="Rename script">✏️</button>
+	                    <button class="saved-del-btn" data-action="deleteSavedScript" data-sid="${escapeAttr(savedScript.id)}" title="Delete script" aria-label="Delete script">✕</button>
 	                </div>
             </div>
         `;
@@ -1076,9 +1074,11 @@ function loadSavedScriptRecord(scriptData, opts = {}) {
         String(candidate?.id) === String(scriptData.id) && !isSavedScriptDeleted(candidate))
       : null;
     if (refreshed) scriptData = refreshed;
+    resetActiveScriptIdentity();
     document.getElementById("scriptName").value = scriptData.name;
     document.getElementById("scriptDate").value = scriptData.date;
     script = safeDeepClone(scriptData.plays);
+    bulkSelectedRows.clear();
     activeScriptSaveId = scriptData.id ?? null;
     activeScriptSaveTitle = scriptData.name || "Practice Script";
     activeScriptSavedAt = scriptData.savedAt || "";
@@ -1103,8 +1103,7 @@ function loadSavedScriptRecord(scriptData, opts = {}) {
     historyManager.clear("script");
     renderScript();
     renderAvailablePlays();
-    renderPlayerScriptLauncher();
-    renderPlayerLoadedScriptBar();
+    loadSavedScriptsList();
     markScriptClean();
     discardDraftData(STORAGE_KEYS.SCRIPT_DRAFT);
     if (!opts.skipToast) {
@@ -1124,7 +1123,7 @@ function loadSavedScriptRecord(scriptData, opts = {}) {
 async function loadScript(id) {
   try {
     const savedScripts = getSavedScripts();
-    const scriptData = savedScripts.find((savedScript) => savedScript.id === id && !isSavedScriptDeleted(savedScript));
+    const scriptData = savedScripts.find((savedScript) => String(savedScript.id) === String(id) && !isSavedScriptDeleted(savedScript));
     if (!scriptData) return;
     if (
       typeof confirmUnnamedScriptBeforeLibraryLoad === "function" &&
@@ -1145,6 +1144,10 @@ async function duplicateSavedScript(id) {
     typeof confirmUnnamedScriptBeforeLibraryLoad === "function" &&
     !(await confirmUnnamedScriptBeforeLibraryLoad())
   ) {
+    return null;
+  }
+  if (!flushPendingScriptAutosaveBeforeWorkspaceChange()) {
+    showToast("Could not save the current script locally. Keep it open and try again before copying.", { type: "error" });
     return null;
   }
   const savedScripts = getSavedScripts();
@@ -1169,9 +1172,8 @@ async function duplicateSavedScript(id) {
     versions: [],
   };
   savedScripts.push(copy);
-  storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts);
+  if (!persistScriptLibraryChange(savedScripts, "Could not confirm the script copy. Try again.")) return null;
   loadSavedScriptRecord(copy, { toastMessage: `Opened draft copy "${name}"` });
-  loadSavedScriptsList();
   showToast(`📄 Created a separate draft: "${name}".`);
   return copy;
 }

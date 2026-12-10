@@ -20,12 +20,14 @@ const SCRIPT_ACTIVE_SAVE_AUTOSAVE_DEBOUNCE_MS = 800;
 // trailing debounce defer the next durable local checkpoint forever.
 const SCRIPT_ACTIVE_SAVE_AUTOSAVE_MAX_HOLD_MS = 3500;
 let scriptAutosaveQueuedAt = 0;
+let scriptIsTemplateDraft = false;
 
 function resetActiveScriptIdentity() {
   cancelScriptAutosave();
   activeScriptSaveId = null;
   activeScriptSaveTitle = "";
   activeScriptSavedAt = "";
+  scriptIsTemplateDraft = false;
 }
 
 function cancelScriptAutosave() {
@@ -67,6 +69,7 @@ function finalizeScriptSave(record) {
     activeScriptSaveId = record.id;
     activeScriptSaveTitle = record.name || "Practice Script";
     activeScriptSavedAt = record.savedAt || new Date().toISOString();
+    scriptIsTemplateDraft = false;
   }
   if (typeof completeArtifactSaveLifecycle === "function") completeArtifactSaveLifecycle("script", { discardDraftKey: STORAGE_KEYS.SCRIPT_DRAFT });
   else {
@@ -113,12 +116,14 @@ function markSavedScriptUpdated(record, reason = "update") {
   return record.updatedAt;
 }
 
-function closeSavedScriptsArchive() {
+function closeSavedScriptsArchive({ returnFocus = true, immediate = false } = {}) {
   const overlay = document.getElementById("savedScriptsArchiveOverlay");
   if (!overlay) return;
-  if (typeof closeLayer === "function") closeLayer(overlay, { returnFocus: false });
+  if (typeof closeLayer === "function") closeLayer(overlay, { returnFocus });
   overlay.classList.remove("visible");
-  setTimeout(() => overlay.remove(), 180);
+  overlay.setAttribute("aria-hidden", "true");
+  if (immediate) overlay.remove();
+  else setTimeout(() => overlay.remove(), 180);
 }
 
 function closeCloudSavedScriptRecovery() {
@@ -227,14 +232,39 @@ async function restoreCloudSavedScript(sourceRevision, scriptId) {
   }
 }
 
+function persistScriptLibraryChange(records, failureMessage) {
+  try {
+    if (storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, records)) return true;
+  } catch (error) {
+    console.error("Script Library write failed:", error);
+  }
+  showToast(failureMessage, { type: "error", duration: 5000, persistent: false });
+  return false;
+}
+
+function getSavedScriptCardAction(id, action) {
+  const selector = `.saved-script-card[data-saved-script-id="${CSS.escape(String(id))}"]`;
+  return document.querySelector(`${selector} [data-action="${action}"]`);
+}
+
+const SCRIPT_TITLE_CONFLICT_MESSAGE = "Another script already has this title and date. Choose a different title.";
+
+function hasSavedScriptTitleConflict(records, target, name, date) {
+  const key = getSavedScriptDocumentKey({ name, date });
+  return records.some((record) => record !== target && !record.deletedAt && getSavedScriptDocumentKey(record) === key);
+}
+
 function restoreDeletedSavedScript(id) {
   const savedScripts = getSavedScripts();
   const record = savedScripts.find((item) => String(item?.id) === String(id));
   if (!record || !record.deletedAt) return;
   markSavedScriptUpdated(record, "restore");
+  if (hasSavedScriptTitleConflict(savedScripts, record, record.name, record.date)) {
+    record.name = getUniqueSavedScriptCopyName(record.name, savedScripts, "Restored");
+  }
   record.deletedAt = "";
   record.deletedBy = "";
-  storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts);
+  if (!persistScriptLibraryChange(savedScripts, "Could not confirm the script restore. Try again.")) return;
   loadSavedScriptsList();
   closeSavedScriptsArchive();
   showToast(`Restored "${record.name}" to Script Library.`);
@@ -248,20 +278,24 @@ function restoreSavedScriptVersion(id, versionId) {
 
   const restored = safeDeepClone(version.record);
   restored.id = Date.now();
-  restored.name = `${restored.name || record.name} — restored copy`;
+  restored.name = getUniqueSavedScriptCopyName(restored.name || record.name, savedScripts, "restored copy");
   restored.savedAt = new Date().toISOString();
   restored.updatedAt = restored.savedAt;
   restored.deletedAt = "";
   restored.deletedBy = "";
+  restored.playerVisible = false;
+  restored.playerPublishedAt = "";
+  restored.playerUnpublishedAt = "";
   restored.versions = [];
   savedScripts.push(restored);
-  storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts);
+  if (!persistScriptLibraryChange(savedScripts, "Could not confirm the restored copy. Try again.")) return;
   loadSavedScriptsList();
-  closeSavedScriptsArchive();
+  closeSavedScriptsArchive({ returnFocus: false });
+  focusLayerElement(getSavedScriptCardAction(id, "openSavedScriptsArchive") || document.getElementById("savedScriptsArchiveBtn"));
   showToast(`Created restored copy: "${restored.name}".`);
 }
 
-function openSavedScriptsArchive(id = "") {
+function openSavedScriptsArchive(id = "", trigger = document.activeElement) {
   const records = getSavedScripts({ repair: false });
   const selected = id === "" || id === undefined || id === null
     ? null
@@ -283,20 +317,24 @@ function openSavedScriptsArchive(id = "") {
     ? "No earlier local versions yet. Future saves are kept here automatically."
     : "Trash is empty. Deleted scripts remain recoverable here instead of being erased.";
 
-  closeSavedScriptsArchive();
+  closeSavedScriptsArchive({ returnFocus: false, immediate: true });
   const overlay = document.createElement("div");
   overlay.id = "savedScriptsArchiveOverlay";
   overlay.className = "custom-modal-overlay";
   overlay.innerHTML = `<div class="custom-modal custom-modal-wide" role="dialog" aria-modal="true" aria-labelledby="savedScriptsArchiveTitle"><div class="custom-modal-header"><span class="custom-modal-icon">🛟</span><h3 class="custom-modal-title" id="savedScriptsArchiveTitle">${escapeHtml(title)}</h3></div><div class="custom-modal-body"><p>${selected ? "Restore an earlier version as a new copy, so the current script stays safe." : "Restore deleted scripts without replacing the rest of your workspace."}</p><div class="custom-modal-list">${selected ? (versionRows || `<p>${escapeHtml(empty)}</p>`) : (trashRows || `<p>${escapeHtml(empty)}</p>`)}</div></div><div class="custom-modal-actions">${selected ? "" : '<button class="btn" data-action="openCloudSavedScriptRecovery">☁️ Cloud history</button>'}<button class="btn custom-modal-btn" data-action="closeSavedScriptsArchive">Done</button></div></div>`;
   document.body.appendChild(overlay);
-  if (typeof openLayer === "function") openLayer(overlay, { id: "savedScriptsArchiveOverlay", trapFocus: true });
-  requestAnimationFrame(() => overlay.classList.add("visible"));
-  overlay.querySelector("button")?.focus();
+  overlay.classList.add("visible");
+  openLayer(overlay, {
+    id: "savedScriptsArchiveOverlay",
+    blocking: true,
+    exclusive: false,
+    scrollElement: overlay.querySelector(".custom-modal-body"),
+    initialFocus: overlay.querySelector('[data-action="closeSavedScriptsArchive"]'),
+    returnFocus: trigger,
+    onEscape: () => closeSavedScriptsArchive(),
+  });
   overlay.addEventListener("click", (event) => {
     if (event.target === overlay) closeSavedScriptsArchive();
-  });
-  overlay.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeSavedScriptsArchive();
   });
 }
 
@@ -604,12 +642,14 @@ function autosaveActiveSavedScript(opts = {}) {
   if (!name) return false;
 
   const { savedScripts, active } = destination;
+  const date = document.getElementById("scriptDate")?.value || "";
+  if (hasSavedScriptTitleConflict(savedScripts, active, name, date)) return false;
   // Do not churn the bounded version archive while a coach is typing. Version
   // snapshots remain intentional recovery boundaries (explicit save, rename,
   // delete, and restore); routine autosave only advances this record's clock.
   const savedAt = new Date().toISOString();
   active.name = name;
-  active.date = document.getElementById("scriptDate")?.value || "";
+  active.date = date;
   active.plays = safeDeepClone(script);
   active.workspace = getScriptWorkspaceState();
   active.savedAt = savedAt;
@@ -657,7 +697,7 @@ function resetScriptForNewDraft() {
   endScriptEditHistoryWindow();
   historyManager.clear("script");
   script = [];
-  bulkSelectedIndices = [];
+  bulkSelectedRows.clear();
   selectedAvailablePlays.clear();
   collapsedPeriods = new Set();
   lastScriptTargetPeriodId = null;
@@ -778,7 +818,8 @@ async function saveScript() {
   if (_storageArtifactHeldForReview("script", true)) return false;
   let savedEditorRevision = null;
   try {
-    const name = document.getElementById("scriptName").value;
+    const nameInput = document.getElementById("scriptName");
+    let name = nameInput.value;
     const date = document.getElementById("scriptDate").value;
 
     if (!name) {
@@ -790,6 +831,10 @@ async function saveScript() {
     const active = savedScripts.find(
       (s) => String(s.id) === String(activeScriptSaveId) && !s.deletedAt,
     );
+    if (active && hasSavedScriptTitleConflict(savedScripts, active, name, date)) {
+      showToast(SCRIPT_TITLE_CONFLICT_MESSAGE, { type: "warning" });
+      return false;
+    }
     const sameDocumentMatches = !active && typeof getSavedScriptDocumentKey === "function"
       ? savedScripts.filter((candidate) =>
         !candidate.deletedAt &&
@@ -799,11 +844,14 @@ async function saveScript() {
     // A display name is migration evidence, never a record identity. An old
     // draft without its saved ID may reconnect to one unambiguous record, but
     // it must never overwrite whichever duplicate happens to be first.
-    if (!active && sameDocumentMatches.length > 1) {
+    if (!active && !scriptIsTemplateDraft && sameDocumentMatches.length > 1) {
       showToast("⚠️ More than one saved script has this name and date. Open the intended script from Library before saving.", { type: "warning", duration: 5000 });
       return false;
     }
-    const existing = active || sameDocumentMatches[0] || null;
+    if (!active && scriptIsTemplateDraft && sameDocumentMatches.length) {
+      name = getUniqueSavedScriptCopyName(name, savedScripts);
+    }
+    const existing = active || (!scriptIsTemplateDraft ? sameDocumentMatches[0] : null);
     if (existing) {
       markSavedScriptUpdated(existing, "save");
       existing.name = name;
@@ -820,8 +868,8 @@ async function saveScript() {
       if (!storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts)) {
         throw new Error("Local storage did not confirm the script save.");
       }
-      loadSavedScriptsList();
       finalizeScriptSave(existing);
+      loadSavedScriptsList();
       savedEditorRevision = scriptEditorRevision;
       if (playerVisible && typeof recordPlayerPublishStatus === "function") {
         await recordPlayerPublishStatus("scripts", {
@@ -856,8 +904,9 @@ async function saveScript() {
     if (!storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts)) {
       throw new Error("Local storage did not confirm the script save.");
     }
-    loadSavedScriptsList();
+    nameInput.value = name;
     finalizeScriptSave(scriptData);
+    loadSavedScriptsList();
     showToast(`✅ "${name}" saved!`);
     return true;
   } catch (err) {
@@ -875,15 +924,15 @@ async function saveScript() {
   }
 }
 
-function getUniqueSavedScriptCopyName(baseName, savedScripts = []) {
+function getUniqueSavedScriptCopyName(baseName, savedScripts = [], suffix = "Copy") {
   const base = String(baseName || "Practice Script").trim() || "Practice Script";
   const names = new Set(savedScripts
     .filter((record) => !record?.deletedAt)
     .map((record) => String(record?.name || "").trim().toLocaleLowerCase()));
-  let copyName = `${base} — Copy`;
+  let copyName = `${base} — ${suffix}`;
   let copyNumber = 2;
   while (names.has(copyName.toLocaleLowerCase())) {
-    copyName = `${base} — Copy ${copyNumber}`;
+    copyName = `${base} — ${suffix} ${copyNumber}`;
     copyNumber += 1;
   }
   return copyName;
@@ -921,23 +970,30 @@ async function duplicateCurrentScript() {
   }
   const nameInput = document.getElementById("scriptName");
   if (nameInput) nameInput.value = name;
-  loadSavedScriptsList();
   finalizeScriptSave(copy);
+  loadSavedScriptsList();
   showToast(`📄 Saved a separate draft: "${name}".`);
   return copy;
 }
 
 
-async function deleteSavedScript(id) {
-  const savedScripts = getSavedScripts();
-  const target = savedScripts.find((savedScript) => savedScript.id === id);
-  if (!target) return;
-  const ok = await showConfirm(`Move "${target.name}" to Trash? You can restore it later.`, {
+async function deleteSavedScript(id, trigger) {
+  const initial = getActiveSavedScripts({ repair: false }).find((record) => String(record.id) === String(id));
+  if (!initial) return;
+  const ok = await showConfirm(`Move "${escapeHtml(initial.name)}" to Trash? You can restore it later.`, {
     title: "Move Script to Trash",
     icon: "🗑️",
     confirmText: "Move to Trash",
+    returnFocus: trigger,
   });
   if (!ok) return;
+  const savedScripts = getSavedScripts({ repair: false });
+  const target = savedScripts.find((record) => String(record.id) === String(id) && !record.deletedAt);
+  if (!target || JSON.stringify(target) !== JSON.stringify(initial)) {
+    showToast("This script changed while confirmation was open. Review it and try again.", { type: "warning" });
+    return;
+  }
+  const wasPlayerVisible = isSavedScriptPlayerVisible(target);
   markSavedScriptUpdated(target, "delete");
   target.deletedAt = new Date().toISOString();
   target.deletedBy = typeof getCurrentAuthUser === "function"
@@ -945,8 +1001,14 @@ async function deleteSavedScript(id) {
     : "Coach";
   target.playerVisible = false;
   target.playerUnpublishedAt = target.deletedAt;
-  storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts);
-  if (typeof recordPlayerPublishStatus === "function") {
+  if (!persistScriptLibraryChange(savedScripts, "Could not confirm moving the script to Trash. Try again.")) return;
+  if (String(activeScriptSaveId) === String(id)) {
+    resetActiveScriptIdentity();
+    markScriptDirty();
+  }
+  loadSavedScriptsList();
+  focusLayerElement(document.getElementById("savedScriptsArchiveBtn"));
+  if (wasPlayerVisible && typeof recordPlayerPublishStatus === "function") {
     await recordPlayerPublishStatus("scripts", {
       updatedAt: target.playerUnpublishedAt,
       label: `${target.name || "Practice script"} removed from player logins`,
@@ -954,36 +1016,44 @@ async function deleteSavedScript(id) {
       visibility: "unpublished",
     }, { awaitCompletion: true });
   }
-  if (String(activeScriptSaveId) === String(id)) {
-    resetActiveScriptIdentity();
-    markScriptDirty();
-  }
-  loadSavedScriptsList();
   showToast(`"${target.name}" moved to Trash. It can be restored anytime.`);
 }
 
-async function renameSavedScript(id) {
-  const savedScripts = getSavedScripts();
-  const savedScript = savedScripts.find((candidate) => candidate.id === id);
-  if (!savedScript) return;
-  const newName = await showPrompt("Rename script:", savedScript.name, {
+async function renameSavedScript(id, trigger) {
+  const initial = getActiveSavedScripts({ repair: false }).find((record) => String(record.id) === String(id));
+  if (!initial) return;
+  focusLayerElement(trigger);
+  const response = await showPrompt("Rename script:", initial.name, {
     title: "Rename",
     icon: "✏️",
   });
-  if (newName && newName.trim()) {
-    markSavedScriptUpdated(savedScript, "rename");
-    savedScript.name = newName.trim();
-    savedScript.savedAt = new Date().toISOString();
-    storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, savedScripts);
-    if (String(activeScriptSaveId) === String(id)) {
-      activeScriptSaveTitle = savedScript.name;
-      activeScriptSavedAt = savedScript.savedAt;
-      if (typeof updateScriptArtifactStatus === "function") updateScriptArtifactStatus();
-    }
-    if (typeof recordArtifactModified === "function") recordArtifactModified("script");
-    loadSavedScriptsList();
-    showToast(`Renamed to "${savedScript.name}"`);
+  const newName = response?.trim();
+  if (!newName || newName === initial.name) return;
+  const savedScripts = getSavedScripts({ repair: false });
+  const target = savedScripts.find((record) => String(record.id) === String(id) && !record.deletedAt);
+  if (!target || target.name !== initial.name) {
+    showToast("This script changed while the rename dialog was open. Review it and try again.", { type: "warning" });
+    return;
   }
+  if (hasSavedScriptTitleConflict(savedScripts, target, newName, target.date)) {
+    showToast(SCRIPT_TITLE_CONFLICT_MESSAGE, { type: "warning" });
+    return;
+  }
+
+  markSavedScriptUpdated(target, "rename");
+  target.name = newName;
+  target.savedAt = new Date().toISOString();
+  if (!persistScriptLibraryChange(savedScripts, "Could not confirm the script rename. Try again.")) return;
+  if (String(activeScriptSaveId) === String(id)) {
+    document.getElementById("scriptName").value = target.name;
+    activeScriptSaveTitle = target.name;
+    activeScriptSavedAt = target.savedAt;
+    updateScriptArtifactStatus();
+  }
+  if (typeof recordArtifactModified === "function") recordArtifactModified("script");
+  loadSavedScriptsList();
+  focusLayerElement(getSavedScriptCardAction(id, "renameSavedScript"));
+  showToast(`Renamed to "${target.name}"`);
 }
 
 async function overwriteSavedScript(id) {
@@ -1110,10 +1180,7 @@ function getScriptTemplates() {
 }
 
 function _saveScriptTemplates(templates) {
-  storageManager.set(
-    STORAGE_KEYS.SCRIPT_TEMPLATES,
-    Array.isArray(templates) ? templates : [],
-  );
+  return storageManager.set(STORAGE_KEYS.SCRIPT_TEMPLATES, templates);
 }
 
 function _cloneScriptTemplateRows(includePlays) {
@@ -1211,7 +1278,10 @@ async function saveScriptTemplate() {
     templates.unshift(nextTemplate);
   }
 
-  _saveScriptTemplates(templates);
+  if (!_saveScriptTemplates(templates)) {
+    showToast("Could not confirm the template save. Try again.", { type: "error" });
+    return;
+  }
   showToast(`Saved template "${nextTemplate.name}"`, { type: "success" });
 }
 
@@ -1253,6 +1323,7 @@ async function _loadScriptTemplate(templateId) {
   const templates = getScriptTemplates();
   const template = templates.find((item) => String(item.id) === String(templateId));
   if (!template) return;
+  const editorRevision = scriptEditorRevision;
   const ok = await showConfirm(
     `Load <strong>${escapeHtml(template.name)}</strong> as a new script draft? This replaces the current script workspace.`,
     {
@@ -1263,15 +1334,27 @@ async function _loadScriptTemplate(templateId) {
     },
   );
   if (!ok) return;
+  const latestTemplate = getScriptTemplates().find((item) => String(item.id) === String(templateId));
+  if (scriptEditorRevision !== editorRevision || JSON.stringify(latestTemplate) !== JSON.stringify(template)) {
+    showToast("The script or template changed while confirmation was open. Review it and try again.", { type: "warning" });
+    return;
+  }
+  if (!flushPendingScriptAutosaveBeforeWorkspaceChange()) {
+    showToast("Could not save the current script locally. Keep it open and try again before loading a template.", { type: "error" });
+    return;
+  }
 
-  saveScriptState();
+  endScriptEditHistoryWindow();
+  historyManager.clear("script");
+  resetActiveScriptIdentity();
+  scriptIsTemplateDraft = true;
   const scriptNameEl = document.getElementById("scriptName");
   const scriptDateEl = document.getElementById("scriptDate");
   if (scriptNameEl) scriptNameEl.value = template.name;
   if (scriptDateEl) scriptDateEl.value = new Date().toISOString().split("T")[0];
 
   script = _cloneTemplateRowsForLoad(template);
-  bulkSelectedIndices = [];
+  bulkSelectedRows.clear();
   selectedAvailablePlays.clear();
   collapsedPeriods = new Set();
   lastScriptTargetPeriodId = null;
@@ -1289,7 +1372,6 @@ async function _loadScriptTemplate(templateId) {
   renderScript();
   renderAvailablePlays();
   markScriptDirty();
-  scheduleScriptAutosave();
   showToast(`Loaded template "${template.name}"`, { type: "success" });
 }
 
@@ -1317,7 +1399,16 @@ async function _deleteScriptTemplate(templateId) {
     },
   );
   if (!ok) return;
-  _saveScriptTemplates(templates.filter((item) => String(item.id) !== String(templateId)));
+  const latest = getScriptTemplates();
+  const target = latest.find((item) => String(item.id) === String(templateId));
+  if (JSON.stringify(target) !== JSON.stringify(template)) {
+    showToast("This template changed while confirmation was open. Review it and try again.", { type: "warning" });
+    return;
+  }
+  if (!_saveScriptTemplates(latest.filter((item) => item !== target))) {
+    showToast("Could not confirm the template removal. Try again.", { type: "error" });
+    return;
+  }
   showToast("Template deleted", { type: "success" });
 }
 

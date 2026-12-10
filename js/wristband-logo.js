@@ -168,13 +168,13 @@ function renderWbLogoCardModal() {
   const smartToggle = document.getElementById("wbLogoSmartCenter");
   if (smartToggle) smartToggle.checked = settings.smartCenter;
   const hasLogo = Boolean(_getWbLogoDisplayDataUrl(settings));
-  ["wbLogoPrintOneBtn", "wbLogoPrintThreeBtn"].forEach((id) => {
+  ["wbLogoPrintOneBtn", "wbLogoPrintThreeBtn", "wbLogoCardRemoveBtn"].forEach((id) => {
     const btn = document.getElementById(id);
     if (btn) btn.disabled = !hasLogo;
   });
 }
 
-function openWbLogoCardModal() {
+function openWbLogoCardModal({ returnFocus } = {}) {
   renderWbLogoCardModal();
   _refreshWbLogoSmartDataUrl().catch((err) => {
     console.warn("openWbLogoCardModal smart-center refresh failed:", err);
@@ -184,7 +184,15 @@ function openWbLogoCardModal() {
     true,
     { visibilityClass: "show", openClass: true },
   );
-  if (overlay) trapFocus(overlay);
+  if (overlay) {
+    openLayer(overlay, {
+      exclusive: false,
+      scrollElement: overlay.querySelector(".modal-content"),
+      initialFocus: overlay.querySelector('[data-target="wbLogoCardFileInput"]'),
+      returnFocus: returnFocus || document.querySelector('#pcModeBar [data-action="openWbLogoCardModal"]'),
+      onEscape: closeWbLogoCardModal,
+    });
+  }
 }
 
 function closeWbLogoCardModal() {
@@ -193,6 +201,7 @@ function closeWbLogoCardModal() {
     false,
     { visibilityClass: "show", openClass: true },
   );
+  closeLayer("wbLogoCardOverlay");
 }
 
 function setWbLogoCardFit(value) {

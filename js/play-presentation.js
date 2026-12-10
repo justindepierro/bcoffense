@@ -1668,9 +1668,7 @@ function openScriptPresentation(scriptIndex, options = {}) {
   const requestedIndex = Number.isInteger(targetIndex)
     ? items.findIndex((item) => item.sourceIndex === targetIndex)
     : -1;
-  const selectedIndex = Array.isArray(bulkSelectedIndices)
-    ? items.findIndex((item) => bulkSelectedIndices.includes(item.sourceIndex))
-    : -1;
+  const selectedIndex = items.findIndex((item) => bulkSelectedRows.has(script[item.sourceIndex]));
   return openPlayPresentation(
     items,
     requestedIndex >= 0 ? requestedIndex : Math.max(0, selectedIndex),
