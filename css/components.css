@@ -2769,6 +2769,7 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
   aspect-ratio: 9 / 16;
 }
 
+.pc-viewer-message,
 .ptv-message {
   display: flex;
   flex-direction: column;
@@ -2780,6 +2781,15 @@ body.is-short-screen .auth-login-overlay--mobile .auth-login-player-shortcut,
   border-radius: var(--radius-md);
   background: var(--color-bg-light);
   text-align: center;
+}
+
+.pc-viewer-message {
+  min-height: 180px;
+  color: var(--color-text-muted);
+}
+
+.pc-viewer-message p {
+  margin: 0;
 }
 
 .ptv-message-text {

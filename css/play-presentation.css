@@ -568,6 +568,11 @@ body.play-presentation-mobile.is-portrait-screen .pp-body > .pp-readiness-score-
   box-sizing: border-box;
 }
 
+.pp-diagram-empty:has(.pp-diagram-retry) {
+  align-content: center;
+  gap: var(--space-md);
+}
+
 .pp-call-panel {
   display: flex;
   flex-direction: column;

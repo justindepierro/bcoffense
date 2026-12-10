@@ -46,7 +46,9 @@ function getInstallationData() {
  */
 function saveInstallationData(data) {
   _installDataCache = null; // invalidate cache
-  storageManager.set(STORAGE_KEYS.INSTALLATION, data);
+  const saved = storageManager.set(STORAGE_KEYS.INSTALLATION, data);
+  if (!saved) showToast("Installation changes could not be saved.", { type: "error" });
+  return saved;
 }
 
 const INSTALLATION_TEMPLATES_KEY = STORAGE_KEYS.INSTALLATION_TEMPLATES;
@@ -140,10 +142,12 @@ function getInstallationTemplates() {
 }
 
 function _saveInstallationTemplates(templates) {
-  storageManager.set(
+  const saved = storageManager.set(
     INSTALLATION_TEMPLATES_KEY,
     Array.isArray(templates) ? templates : [],
   );
+  if (!saved) showToast("Installation templates could not be saved.", { type: "error" });
+  return saved;
 }
 
 function _buildInstallationTemplate(name) {
@@ -205,7 +209,7 @@ async function saveInstallationTemplate() {
     );
     if (!name || !name.trim()) return;
 
-    const templates = getInstallationTemplates();
+    let templates = getInstallationTemplates();
     const nextTemplate = _buildInstallationTemplate(name);
     const existingIdx = templates.findIndex(
       (template) =>
@@ -214,8 +218,9 @@ async function saveInstallationTemplate() {
     );
 
     if (existingIdx >= 0) {
+      const existing = templates[existingIdx];
       const ok = await showConfirm(
-        `Replace existing template <strong>${escapeHtml(templates[existingIdx].name)}</strong>?`,
+        `Replace existing template <strong>${escapeHtml(existing.name)}</strong>?`,
         {
           title: "Replace Template",
           icon: "📦",
@@ -224,13 +229,19 @@ async function saveInstallationTemplate() {
         },
       );
       if (!ok) return;
-      nextTemplate.id = templates[existingIdx].id || nextTemplate.id;
-      templates.splice(existingIdx, 1, nextTemplate);
+      templates = getInstallationTemplates();
+      const currentIdx = templates.findIndex((template) => template.id === existing.id);
+      if (JSON.stringify(templates[currentIdx]) !== JSON.stringify(existing)) {
+        showToast("The installation template changed. Review it before replacing.", { type: "warning" });
+        return;
+      }
+      nextTemplate.id = existing.id;
+      templates.splice(currentIdx, 1, nextTemplate);
     } else {
       templates.unshift(nextTemplate);
     }
 
-    _saveInstallationTemplates(templates);
+    if (!_saveInstallationTemplates(templates)) return;
     showToast(`Saved installation template "${nextTemplate.name}"`, {
       type: "success",
     });
@@ -338,6 +349,7 @@ async function _loadInstallationTemplate(templateId, mode = "merge") {
   if (!template) return;
 
   const isReplace = mode === "replace";
+  const before = JSON.stringify(storageManager.get(STORAGE_KEYS.INSTALLATION));
   const actionText = isReplace ? "replace the current tracker" : "apply to the current tracker";
   const ok = await showConfirm(
     `Load <strong>${escapeHtml(template.name)}</strong> and ${actionText}?`,
@@ -349,15 +361,24 @@ async function _loadInstallationTemplate(templateId, mode = "merge") {
     },
   );
   if (!ok) return;
+  const latest = getInstallationTemplates().find((item) => String(item.id) === String(templateId));
+  if (JSON.stringify(latest) !== JSON.stringify(template) ||
+      (isReplace && JSON.stringify(storageManager.get(STORAGE_KEYS.INSTALLATION)) !== before)) {
+    showToast("The tracker or template changed. Review it before loading.", { type: "warning" });
+    return;
+  }
 
+  _installDataCache = null;
   const nextData = isReplace
     ? normalizeInstallationDataRecord(template)
     : _mergeInstallationTemplateData(template);
-  saveInstallationData(nextData);
+  if (!saveInstallationData(nextData)) return;
   if (isReplace) {
     installSmartBasePlays = Boolean(template.smartBasePlays);
   }
   _refreshInstallationTemplateViews();
+  const reopen = document.querySelector('#installation [data-action="openInstallationTemplatesMenu"]:not([role="menuitem"])');
+  if (reopen?.getClientRects().length) focusLayerElement(reopen);
   showToast(
     `${isReplace ? "Loaded" : "Applied"} installation template "${template.name}"`,
     { type: "success" },
@@ -381,9 +402,12 @@ async function _deleteInstallationTemplate(templateId) {
   );
   if (!ok) return;
 
-  _saveInstallationTemplates(
-    templates.filter((item) => String(item.id) !== String(templateId)),
-  );
+  const latest = getInstallationTemplates();
+  if (JSON.stringify(latest.find((item) => String(item.id) === String(templateId))) !== JSON.stringify(template)) {
+    showToast("The installation template changed. Review it before deleting.", { type: "warning" });
+    return;
+  }
+  if (!_saveInstallationTemplates(latest.filter((item) => String(item.id) !== String(templateId)))) return;
   showToast("Template deleted", { type: "success" });
 }
 
@@ -461,7 +485,7 @@ function toggleComponentInstalled(categoryId, value) {
 function setAllCategoryInstalled(categoryId, installed, allValues) {
   const data = getInstallationData();
   data.installed[categoryId] = installed ? [...allValues] : [];
-  saveInstallationData(data);
+  return saveInstallationData(data);
 }
 
 // ============ Star Rating System ============
@@ -521,16 +545,18 @@ const debouncedRenderInstallation = debounce(renderInstallation, 150);
 function installAll(categoryId) {
   const components = extractComponentsFromPlaybook();
   const allValues = components[categoryId] || [];
-  setAllCategoryInstalled(categoryId, true, allValues);
+  const saved = setAllCategoryInstalled(categoryId, true, allValues);
   renderInstallation();
+  if (!saved) return;
   showToast(
     `✅ All ${INSTALL_CATEGORIES.find((c) => c.id === categoryId)?.label || ""} marked as installed`,
   );
 }
 
 function uninstallAll(categoryId) {
-  setAllCategoryInstalled(categoryId, false, []);
+  const saved = setAllCategoryInstalled(categoryId, false, []);
   renderInstallation();
+  if (!saved) return;
   showToast(
     `Cleared all ${INSTALL_CATEGORIES.find((c) => c.id === categoryId)?.label || ""}`,
   );
@@ -548,26 +574,27 @@ function installDragStart(event, categoryId, value) {
 
 function installDragDrop(event, categoryId, targetValue) {
   event.preventDefault();
-  if (!installDragItem || installDragItem.categoryId !== categoryId) return;
+  const source = installDragItem;
+  endInstallDrag();
+  if (!source || source.categoryId !== categoryId) return;
 
   const data = getInstallationData();
-  if (!data.order[categoryId]) {
-    // Initialize order from current components
-    const components = extractComponentsFromPlaybook();
-    data.order[categoryId] = [...(components[categoryId] || [])];
-  }
-
-  const order = data.order[categoryId];
-  const fromIdx = order.indexOf(installDragItem.value);
+  const installed = data.installed[categoryId] || [];
+  if (installed.includes(source.value) !== installed.includes(targetValue)) return;
+  const order = getInstallDisplayOrder(categoryId);
+  const fromIdx = order.indexOf(source.value);
   const toIdx = order.indexOf(targetValue);
 
   if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
     order.splice(fromIdx, 1);
-    order.splice(toIdx, 0, installDragItem.value);
+    order.splice(toIdx, 0, source.value);
+    data.order[categoryId] = order;
     saveInstallationData(data);
     renderInstallation();
   }
+}
 
+function endInstallDrag() {
   installDragItem = null;
   document
     .querySelectorAll(".install-dragging")
@@ -582,11 +609,7 @@ function installDragDrop(event, categoryId, targetValue) {
  * Shared by the checklist render and the Move Up/Down buttons so the
  * phone controls reorder exactly what the user sees.
  */
-function getInstallDisplayOrder(categoryId) {
-  const cat = INSTALL_CATEGORIES.find((c) => c.id === categoryId);
-  if (!cat) return [];
-  const components = extractComponentsFromPlaybook();
-  const data = getInstallationData();
+function getInstallDisplayOrder(categoryId, components = extractComponentsFromPlaybook(), data = getInstallationData()) {
   const allItems = components[categoryId] || [];
   const installedArr = data.installed[categoryId] || [];
   const order = data.order[categoryId] || [];
@@ -605,6 +628,11 @@ function getInstallDisplayOrder(categoryId) {
   });
 }
 
+function getInstallSearchMatches(values) {
+  const query = installSearchTerm.trim().toLowerCase();
+  return query ? values.filter((value) => value.toLowerCase().includes(query)) : values;
+}
+
 /**
  * Move an install item one slot up (delta -1) or down (delta +1) within its
  * install-state group. Persists the full visible order so the move sticks.
@@ -612,10 +640,12 @@ function getInstallDisplayOrder(categoryId) {
 function moveInstallItem(categoryId, value, delta) {
   if (!categoryId || value == null) return;
   const display = getInstallDisplayOrder(categoryId);
+  const visible = getInstallSearchMatches(display);
   const idx = display.indexOf(value);
-  if (idx < 0) return;
-  const target = idx + delta;
-  if (target < 0 || target >= display.length) return;
+  const visibleIndex = visible.indexOf(value);
+  if (visibleIndex < 0) return;
+  const target = display.indexOf(visible[visibleIndex + delta]);
+  if (target < 0) return;
 
   const data = getInstallationData();
   const installedArr = data.installed[categoryId] || [];
@@ -721,7 +751,9 @@ function installToggleItem(event) {
 /** Toggle sir section collapsed state */
 function toggleSirCollapse(el) {
   const section = el ? el.closest(".sir-section") || el.parentElement : null;
-  if (section) section.classList.toggle("sir-section-collapsed");
+  if (!section) return;
+  const collapsed = section.classList.toggle("sir-section-collapsed");
+  el.setAttribute("aria-expanded", String(!collapsed));
 }
 
 // ============ Container-Scoped Delegation ============
@@ -743,4 +775,5 @@ document.addEventListener("DOMContentLoaded", () => {
     const el = e.target.closest("[data-drag='installItem']");
     if (el) installDragDrop(e, el.dataset.cat, el.dataset.val);
   });
+  container.addEventListener("dragend", endInstallDrag);
 });

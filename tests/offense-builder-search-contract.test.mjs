@@ -9,13 +9,13 @@ const shell = await readFile(new URL("js/app-shell.js", `file://${root}/`), "utf
 
 assert.match(
   source,
-  /const OB_SEARCH_DEBOUNCE_MS = 120;[\s\S]*?const debouncedObSearchRender = debounce\([\s\S]*?obSearchTerm = String\(value \|\| ""\);[\s\S]*?obRenderPlayList\(\)/,
+  /const OB_SEARCH_DEBOUNCE_MS = 120;[\s\S]*?const debouncedObSearchRender = debounce\(obRenderPlayList, OB_SEARCH_DEBOUNCE_MS\);/,
   "Offense Builder owns one bounded text-search render path",
 );
 assert.match(
   source,
-  /searchInput\.addEventListener\("input", function \(\) \{[\s\S]*?debouncedObSearchRender\(this\.value\);/,
-  "typing uses the debounced render path",
+  /searchInput\.addEventListener\("input", function \(\) \{\s*obSearchTerm = this\.value;\s*debouncedObSearchRender\(\);/,
+  "typing stores the current value before scheduling the debounced render",
 );
 assert.match(
   source,

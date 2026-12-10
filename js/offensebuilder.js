@@ -8,15 +8,15 @@ const OB_STORAGE_KEY = STORAGE_KEYS.OB_PLAY_RATINGS;
 
 function obLoadRatings() {
   try {
-    return storageManager.get(OB_STORAGE_KEY, {});
+    return Object.assign(Object.create(null), storageManager.get(OB_STORAGE_KEY, {}));
   } catch (err) {
     console.error("obLoadRatings error:", err);
-    return {};
+    return Object.create(null);
   }
 }
 
 function obSaveRatings(ratings) {
-  storageManager.set(OB_STORAGE_KEY, ratings);
+  return storageManager.set(OB_STORAGE_KEY, ratings);
 }
 
 // ── Play Map ───────────────────────────────────────────────────────
@@ -138,23 +138,29 @@ function obBuildConceptMap() {
 }
 
 // ── Gap Analysis ───────────────────────────────────────────────────
+function obRatedPlayNames(playMap, ratings) {
+  return Array.from(playMap.keys()).filter((name) => ratings[name] >= 1);
+}
+
+function obIsRunType(type) {
+  return ["run", "option", "run option", "rpo"].includes(type.toLowerCase());
+}
+
+function obIsPassType(type) {
+  return CS_PASSING_PLAY_TYPES.includes(getCanonicalCallSheetPlayType(type));
+}
+
 function obAnalyzeGaps(playMap, conceptMap, ratings) {
   const recs = [];
   if (!playMap || !conceptMap) return recs;
 
-  const ratedPlayNames = new Set(
-    Object.entries(ratings)
-      .filter(([, r]) => r >= 1)
-      .map(([n]) => n),
-  );
-  if (ratedPlayNames.size === 0) return recs;
+  const ratedPlayNames = obRatedPlayNames(playMap, ratings);
+  if (ratedPlayNames.length === 0) return recs;
 
   // Collect base concepts that have at least one rated play
   const activeConcepts = new Set();
-  playMap.forEach((entry, playName) => {
-    if (ratedPlayNames.has(playName)) {
-      entry.basePlays.forEach((bp) => activeConcepts.add(bp));
-    }
+  ratedPlayNames.forEach((name) => {
+    playMap.get(name).basePlays.forEach((base) => activeConcepts.add(base));
   });
 
   // Constraint coverage
@@ -251,23 +257,9 @@ function obAnalyzeGaps(playMap, conceptMap, ratings) {
   let runCount = 0;
   let passCount = 0;
   ratedPlayNames.forEach((playName) => {
-    let entry = playMap.get(playName);
-    if (!entry) return;
-    entry.types.forEach((t) => {
-      const tl = t.toLowerCase();
-      if (["run", "option", "rpo"].includes(tl)) runCount++;
-      if (
-        [
-          "drop",
-          "play action",
-          "play pass",
-          "quick",
-          "screen",
-          "movement",
-        ].includes(tl)
-      )
-        passCount++;
-    });
+    const types = Array.from(playMap.get(playName).types);
+    if (types.some(obIsRunType)) runCount++;
+    if (types.some(obIsPassType)) passCount++;
   });
   const total = runCount + passCount;
   if (total > 0) {
@@ -302,10 +294,7 @@ let obSearchTerm = "";
 let obFilterType = ""; // "" | "run" | "pass"
 let obShowRatedOnly = false;
 const OB_SEARCH_DEBOUNCE_MS = 120;
-const debouncedObSearchRender = debounce((value) => {
-  obSearchTerm = String(value || "");
-  obRenderPlayList();
-}, OB_SEARCH_DEBOUNCE_MS);
+const debouncedObSearchRender = debounce(obRenderPlayList, OB_SEARCH_DEBOUNCE_MS);
 
 // Cached maps (rebuilt on init)
 let _obPlayMap = null;
@@ -322,8 +311,8 @@ function obGetFilteredPlays() {
   const ratings = obLoadRatings();
   let entries = Array.from(_obPlayMap.values());
 
-  if (obSearchTerm) {
-    const q = obSearchTerm.toLowerCase();
+  const q = obSearchTerm.trim().toLowerCase();
+  if (q) {
     entries = entries.filter(
       (e) =>
         e.name.toLowerCase().includes(q) ||
@@ -335,20 +324,11 @@ function obGetFilteredPlays() {
 
   if (obFilterType === "run") {
     entries = entries.filter((e) =>
-      Array.from(e.types).some((t) => ["Run", "Option", "RPO"].includes(t)),
+      Array.from(e.types).some(obIsRunType),
     );
   } else if (obFilterType === "pass") {
     entries = entries.filter((e) =>
-      Array.from(e.types).some((t) =>
-        [
-          "Pass",
-          "Play Action",
-          "Quick",
-          "Screen",
-          "RPO",
-          "Movement",
-        ].includes(t),
-      ),
+      Array.from(e.types).some((type) => obIsPassType(type) || type.toLowerCase() === "rpo"),
     );
   }
 
@@ -396,7 +376,7 @@ function renderOffenseBuilder() {
     if (!_obPlayMap) _obRebuildMaps();
     const ratings = obLoadRatings();
     const totalPlays = _obPlayMap.size;
-    const ratedCount = Object.values(ratings).filter((r) => r >= 1).length;
+    const ratedCount = obRatedPlayNames(_obPlayMap, ratings).length;
     const recs = obAnalyzeGaps(_obPlayMap, _obConceptMap, ratings);
     const criticalRecs = recs.filter((r) => r.severity === "critical");
 
@@ -420,10 +400,10 @@ function renderOffenseBuilder() {
       "</div>" +
       "</div>" +
       '<div class="ob-toolbar">' +
-      '<input type="text" class="ob-search" id="obSearchInput" placeholder="Search plays, concepts, formations..." value="' +
+      '<input type="search" class="ob-search" id="obSearchInput" aria-label="Search offense plays, concepts, and formations" placeholder="Search plays, concepts, formations..." value="' +
       obEscapeAttr(obSearchTerm) +
       '">' +
-      '<select class="ob-filter-select" id="obFilterType">' +
+      '<select class="ob-filter-select" id="obFilterType" aria-label="Play type">' +
       '<option value=""' +
       (obFilterType === "" ? " selected" : "") +
       ">All Types</option>" +
@@ -440,7 +420,7 @@ function renderOffenseBuilder() {
       ">" +
       "<span>Rated only</span>" +
       "</label>" +
-      '<button class="btn btn-sm" data-action="exportOffenseBuilderCSV" title="Export CSV">📄 Export</button>' +
+      '<button class="btn btn-sm" data-action="exportOffenseBuilderCSV" title="Export all plays as CSV">📄 Export</button>' +
       "</div>" +
       '<div class="ob-body">' +
       '<aside class="ob-source-rail" aria-label="Play library">' +
@@ -458,7 +438,8 @@ function renderOffenseBuilder() {
 
     if (searchInput) {
       searchInput.addEventListener("input", function () {
-        debouncedObSearchRender(this.value);
+        obSearchTerm = this.value;
+        debouncedObSearchRender();
       });
     }
     if (filterSelect) {
@@ -639,24 +620,47 @@ function obRenderStarPicker(playName, current) {
 }
 
 function obSelectPlay(playName) {
-  if (!playName) return;
+  if (!_obPlayMap?.has(playName)) return;
+  const list = document.getElementById("obPlayList");
+  const previousCard = list?.querySelector(".ob-card-active");
+  previousCard?.classList.remove("ob-card-active");
+  previousCard?.querySelector(".ob-card-select")?.removeAttribute("aria-current");
   obActivePlayName = playName;
-  obRenderPlayList();
+  const card = list?.querySelector(`.ob-card[data-play="${CSS.escape(playName)}"]`);
+  card?.classList.add("ob-card-active");
+  card?.querySelector(".ob-card-select")?.setAttribute("aria-current", "true");
   obRenderSidebar();
+  document.getElementById("obSidebar")?.scrollTo(0, 0);
 }
 
 function obSetRating(playName, stars) {
   try {
+    const focused = document.activeElement?.closest(".ob-star, .ob-star-clear");
+    const group = focused?.closest("[data-star-target]");
+    const ratingPane = group?.dataset.starTarget === playName
+      ? group.closest("#obPlayList, #obSidebar")
+      : null;
     const ratings = obLoadRatings();
     if (stars <= 0) {
       delete ratings[playName];
     } else {
       ratings[playName] = stars;
     }
-    obSaveRatings(ratings);
+    if (!obSaveRatings(ratings)) {
+      showToast("❌ Error saving rating.", { duration: 3000, type: "error" });
+      return;
+    }
     _obUpdateHeaderStats();
     obRenderPlayList();
     obRenderSidebar();
+    if (ratingPane) {
+      const picker = ratingPane.querySelector(`[data-star-target="${CSS.escape(playName)}"]`);
+      const selector = focused.dataset.value
+        ? `[data-value="${focused.dataset.value}"]`
+        : ".ob-star";
+      const target = picker?.querySelector(selector) || document.getElementById("obShowRated");
+      if (focusLayerElement(target)) scrollElementWithinPanel(target, { behavior: "instant" });
+    }
   } catch (err) {
     console.error("obSetRating error:", err);
     showToast("❌ Error saving rating.", { duration: 3000, type: "error" });
@@ -665,9 +669,7 @@ function obSetRating(playName, stars) {
 
 function _obUpdateHeaderStats() {
   const ratings = obLoadRatings();
-  const ratedCount = Object.values(ratings).filter(function (r) {
-    return r >= 1;
-  }).length;
+  const ratedCount = obRatedPlayNames(_obPlayMap, ratings).length;
   const recs = obAnalyzeGaps(_obPlayMap, _obConceptMap, ratings);
   const criticalRecs = recs.filter(function (r) {
     return r.severity === "critical";
@@ -992,7 +994,7 @@ function _obBuildDetailHtml() {
   return (
     '<div class="ob-detail" id="obDetailPanel">' +
     '<div class="ob-detail-title">' +
-    "<h3>" +
+    '<h3 tabindex="-1">' +
     escapeHtml(entry.name) +
     "</h3>" +
     '<div class="ob-detail-stars" data-star-target="' +
@@ -1083,6 +1085,7 @@ function _obAttachDetailHandlers() {
           })
         ) {
           obSelectPlay(playName);
+          focusLayerElement(document.querySelector("#obDetailPanel h3"));
           return;
         }
       }
@@ -1094,6 +1097,7 @@ function _obAttachDetailHandlers() {
   for (let j = 0; j < relatedChips.length; j++) {
     relatedChips[j].addEventListener("click", function () {
       obSelectPlay(this.dataset.relatedPlay);
+      focusLayerElement(document.querySelector("#obDetailPanel h3"));
     });
   }
 
@@ -1129,7 +1133,7 @@ function _obBuildRecommendationsHtml(recs) {
 
   const severityOrder = { critical: 0, warn: 1, info: 2 };
   const sorted = recs.slice().sort(function (a, b) {
-    return (severityOrder[a.severity] || 9) - (severityOrder[b.severity] || 9);
+    return (severityOrder[a.severity] ?? 9) - (severityOrder[b.severity] ?? 9);
   });
   const icons = { critical: "\u{1F534}", warn: "\u{1F7E1}", info: "\u{1F535}" };
 

@@ -359,9 +359,9 @@ function checkPageStyleContracts() {
   }
 
   if (
-    !/#identity \.id-hero\s*\{[\s\S]*display:\s*grid[\s\S]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*minmax\(180px,\s*max-content\)[\s\S]*overflow:\s*clip/.test(identityCss) ||
-    !/#identity \.id-hero-actions\s*\{[\s\S]*display:\s*grid[\s\S]*grid-template-columns:\s*repeat\(2,\s*minmax\(88px,\s*max-content\)\)/.test(identityCss) ||
-    !/#identity \.id-hero-actions \.btn\s*\{[\s\S]*white-space:\s*normal[\s\S]*overflow-wrap:\s*anywhere/.test(identityCss)
+    !/:is\(#identity,\s*\.identity-printing\)\s+\.id-hero\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*minmax\(180px,\s*max-content\)[^}]*overflow:\s*clip/.test(identityCss) ||
+    !/:is\(#identity,\s*\.identity-printing\)\s+\.id-hero-actions\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(88px,\s*max-content\)\)/.test(identityCss) ||
+    !/:is\(#identity,\s*\.identity-printing\)\s+\.id-hero-actions \.btn\s*\{[^}]*white-space:\s*normal[^}]*overflow-wrap:\s*anywhere/.test(identityCss)
   ) {
     fail("Identity command cleanup is missing overflow-safe rules");
   }
@@ -1731,7 +1731,7 @@ function checkPlayPresentationContracts() {
     !/data-action="openScriptPresentation"/.test(scriptRender) ||
     !/case "openScriptPresentation"/.test(appEvents) ||
     !/function _getPlaybookActionIndex\(el\)/.test(appEvents) ||
-    !/openPlaybookPresentation\(_getPlaybookActionIndex\(presentBtn\)\)/.test(appEvents)
+    !/openPlaybookPresentation\(_getPlaybookActionIndex\(presentBtn\),\s*presentBtn\)/.test(appEvents)
   ) {
     fail("playbook or script presentation row actions are not delegated correctly");
   }
@@ -2569,7 +2569,7 @@ function checkPlayerPortalContracts() {
     !/function _isTouchPreviewDevice\(\)/.test(playImages) ||
     !/\(hover: none\), \(pointer: coarse\)/.test(playImages) ||
     !/function _openDiagramForTouch\(el\)/.test(playImages) ||
-    !/window\.openPlaybookPresentation\(idx\)/.test(playImages) ||
+    !/window\.openPlaybookPresentation\(idx,\s*el\)/.test(playImages) ||
     !/class="pb-edit-btn" data-action="openPlayEditor"/.test(playbookRender) ||
     !/pb-card-actions--staff/.test(playbookRender) ||
     !/body\.shell-tablet #playbookTable \.pb-row-actions > button,[\s\S]*min-width:\s*44px/.test(playbookCss) ||
@@ -4967,7 +4967,7 @@ function checkPlayerDiagramReadinessContracts() {
     !/Offline\. This diagram will appear/.test(presentation) ||
     !/status === "unavailable"[\s\S]*?isPlayerStudyView[\s\S]*?Diagram unavailable[\s\S]*?cloud file needs to be restored by a coach/.test(presentation) ||
     !/status === "load-error"[\s\S]*?Diagram could not be loaded right now[\s\S]*?label: "Diagram issue"/.test(presentation) ||
-    !/ensureDisplayReadinessForPlay\(play\)/.test(presentation) ||
+    !/ensureDisplayReadinessForPlay\(play,\s*options\)/.test(presentation) ||
     !/updatePlayPresentationDiagramStatus\(copy\.pill, copy\.label\)/.test(presentation)
   ) {
     fail("play presentation diagram readiness states are incomplete or stale");
@@ -5693,11 +5693,11 @@ function checkSignalPlayIntegrationContracts() {
   const clipBatchManifest = read("functions/clips/batch-manifest.js");
 
   if (
-    !/function _sigOpenClipModalItem\(item\)[\s\S]*openLayer\(overlay, \{[\s\S]*id: "signalClipModalOverlay"[\s\S]*scrollElement: "signalClipModalOverlay"[\s\S]*blocking: true/.test(signals) ||
-    !/function closeSignalClipModal\(\)[\s\S]*closeLayer\(overlay\)/.test(signals) ||
-    !/function openSignalUploadModal\(arg\)[\s\S]*openLayer\(overlay, \{[\s\S]*id: "signalUploadModalOverlay"[\s\S]*scrollElement: "signalUploadModalOverlay"[\s\S]*blocking: true/.test(signals) ||
-    !/function closeSignalUploadModal\(\)[\s\S]*closeLayer\(overlay\)/.test(signals) ||
-    !/function _sigRenderUploadReviewModal\(\)[\s\S]*openLayer\(overlay, \{[\s\S]*id: "signalUploadReviewModalOverlay"[\s\S]*scrollElement: "signalUploadReviewModalOverlay"[\s\S]*blocking: true/.test(signals) ||
+    !/function _sigOpenClipModalItem\(item, returnFocus\)[\s\S]*?openLayer\(overlay, \{[^}]*id: "signalClipModalOverlay"[^}]*scrollElement: "signalClipModalOverlay"[^}]*blocking: true[^}]*returnFocus[^}]*onEscape: closeSignalClipModal/.test(signals) ||
+    !/function closeSignalClipModal\(\)[\s\S]*?closeLayer\(overlay\)/.test(signals) ||
+    !/function openSignalUploadModal\(arg, trigger\)[\s\S]*?openLayer\(overlay, \{[^}]*id: "signalUploadModalOverlay"[^}]*scrollElement: "signalUploadModalOverlay"[^}]*blocking: true[^}]*onEscape: closeSignalUploadModal/.test(signals) ||
+    !/function closeSignalUploadModal\(options = \{\}\)[\s\S]*?closeLayer\(overlay, \{ returnFocus: false \}\)[\s\S]*?focusLayerElement\(_sigFindComponentTrigger/.test(signals) ||
+    !/function _sigRenderUploadReviewModal\(\)[\s\S]*?openLayer\(overlay, \{[^}]*id: "signalUploadReviewModalOverlay"[^}]*scrollElement: "signalUploadReviewModalOverlay"[^}]*blocking: true[^}]*returnFocus: state\.returnFocus[^}]*onEscape: closeSignalUploadReviewModal/.test(signals) ||
     !/function closeSignalUploadReviewModal\(\)[\s\S]*closeLayer\(overlay\)/.test(signals)
   ) {
     fail("signal modal layer contract is incomplete");

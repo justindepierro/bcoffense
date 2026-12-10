@@ -238,6 +238,8 @@ function renderInstallation() {
     _installDataCache = null; // refresh from storage on each render
     const container = document.getElementById("installationContent");
     if (!container) return;
+    const focused = container.contains(document.activeElement) ? document.activeElement : null;
+    const checklistScroll = focused?.closest(".install-checklist")?.scrollTop;
 
     const components = extractComponentsFromPlaybook();
     const data = getInstallationData();
@@ -279,8 +281,8 @@ function renderInstallation() {
         : 0;
 
     // If no active category, default to first
-    if (!installActiveCategory && categorySummaries.length > 0) {
-      installActiveCategory = categorySummaries[0].id;
+    if (!categorySummaries.some((category) => category.id === installActiveCategory)) {
+      installActiveCategory = categorySummaries[0]?.id || null;
     }
 
     // Calculate playbook readiness
@@ -332,18 +334,18 @@ function renderInstallation() {
 
       <!-- Playbook Readiness Summary -->
       <div class="install-readiness">
-        <div class="install-readiness-item install-readiness-max install-readiness-clickable" data-action="showReadinessModal" data-arg="ready">
-          <div class="install-readiness-val">${fullyInstalled}</div>
-          <div class="install-readiness-label">★ Game Ready</div>
-        </div>
-        <div class="install-readiness-item install-readiness-partial install-readiness-clickable" data-action="showReadinessModal" data-arg="partial">
-          <div class="install-readiness-val">${partiallyInstalled}</div>
-          <div class="install-readiness-label">◐ Partial</div>
-        </div>
-        <div class="install-readiness-item install-readiness-none install-readiness-clickable" data-action="showReadinessModal" data-arg="none">
-          <div class="install-readiness-val">${notInstalled}</div>
-          <div class="install-readiness-label">○ Not Ready</div>
-        </div>
+        <button type="button" class="install-readiness-item install-readiness-max install-readiness-clickable" data-action="showReadinessModal" data-arg="ready">
+          <span class="install-readiness-val">${fullyInstalled}</span>
+          <span class="install-readiness-label">★ Game Ready</span>
+        </button>
+        <button type="button" class="install-readiness-item install-readiness-partial install-readiness-clickable" data-action="showReadinessModal" data-arg="partial">
+          <span class="install-readiness-val">${partiallyInstalled}</span>
+          <span class="install-readiness-label">◐ Partial</span>
+        </button>
+        <button type="button" class="install-readiness-item install-readiness-none install-readiness-clickable" data-action="showReadinessModal" data-arg="none">
+          <span class="install-readiness-val">${notInstalled}</span>
+          <span class="install-readiness-label">○ Not Ready</span>
+        </button>
         <div class="install-readiness-item">
           <div class="install-readiness-val">${plays.length}</div>
           <div class="install-readiness-label">Total Plays</div>
@@ -355,7 +357,8 @@ function renderInstallation() {
         ${categorySummaries
         .map(
           (cat) => `
-          <button class="install-cat-card ${installActiveCategory === cat.id ? "install-cat-active" : ""}"
+          <button type="button" class="install-cat-card ${installActiveCategory === cat.id ? "install-cat-active" : ""}"
+                  aria-pressed="${installActiveCategory === cat.id}"
                   data-action="selectInstallCategory" data-arg="${cat.id}">
             <div class="install-cat-icon">${cat.icon}</div>
             <div class="install-cat-info">
@@ -377,12 +380,32 @@ function renderInstallation() {
   `;
 
     container.innerHTML = html;
+    if (checklistScroll !== undefined) {
+      const checklist = container.querySelector(".install-checklist");
+      if (checklist) checklist.scrollTop = checklistScroll;
+    }
+    if (focused) restoreInstallControlFocus(container, focused);
   } catch (err) {
     console.error("renderInstallation error:", err);
     showToast("❌ Error rendering installation.", {
       duration: 3000,
       type: "error",
     });
+  }
+}
+
+function restoreInstallControlFocus(container, previous) {
+  const control = previous.classList.contains("install-search")
+    ? [...container.querySelectorAll(".install-search")].find((el) => el.getClientRects().length)
+    : [...container.querySelectorAll("button[data-action], input[data-onchange]")].find((el) =>
+      el.getClientRects().length && el.dataset.action === previous.dataset.action &&
+      el.dataset.onchange === previous.dataset.onchange && el.dataset.arg === previous.dataset.arg &&
+      el.dataset.cat === previous.dataset.cat && el.dataset.val === previous.dataset.val,
+    );
+  if (!control) return;
+  focusLayerElement(control);
+  if (control.classList.contains("install-search")) {
+    control.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
   }
 }
 
@@ -397,8 +420,8 @@ function renderInstallCategoryDetail(components, data) {
   let allItems;
   let installed;
   let installedCount;
-  let playCounts = {};
-  let groupInstalledMap = {};
+  const playCounts = Object.create(null);
+  const groupInstalledMap = Object.create(null);
 
   if (isSmartPlayMode) {
     // Build base-concept groups from the plays array
@@ -420,8 +443,6 @@ function renderInstallCategoryDetail(components, data) {
     const installedRaw = (data.installed[cat.id] || []).map((v) => v.trim());
     const installedSet = new Set(installedRaw.filter(Boolean));
 
-    playCounts = {};
-    groupInstalledMap = {};
     baseInfo.forEach((info, base) => {
       playCounts[base] = info.count;
       const allInstalled = Array.from(info.rawSet).every((raw) =>
@@ -457,42 +478,18 @@ function renderInstallCategoryDetail(components, data) {
     });
   }
 
-  // Filter by search
-  const filtered = installSearchTerm
-    ? allItems.filter((v) =>
-      v.toLowerCase().includes(installSearchTerm.toLowerCase()),
-    )
-    : allItems;
-
-  // Sort: installed first, then custom order, then alphabetical
-  const order = !isSmartPlayMode ? data.order[cat.id] || [] : [];
-  const orderIndex = (v) => {
-    const i = order.indexOf(v);
-    return i === -1 ? Infinity : i;
-  };
-  const sorted = [...filtered].sort((a, b) => {
-    if (isSmartPlayMode) {
-      const aInstalled = groupInstalledMap[a] ? 0 : 1;
-      const bInstalled = groupInstalledMap[b] ? 0 : 1;
-      if (aInstalled !== bInstalled) return aInstalled - bInstalled;
-      return a.toLowerCase().localeCompare(b.toLowerCase());
-    }
-    const aInstalled = installed.includes(a) ? 0 : 1;
-    const bInstalled = installed.includes(b) ? 0 : 1;
-    if (aInstalled !== bInstalled) return aInstalled - bInstalled;
-    const ao = orderIndex(a);
-    const bo = orderIndex(b);
-    if (ao !== bo) return ao - bo;
-    return a.toLowerCase().localeCompare(b.toLowerCase());
-  });
+  const sorted = getInstallSearchMatches(isSmartPlayMode
+    ? [...allItems].sort((a, b) => Number(groupInstalledMap[b]) - Number(groupInstalledMap[a]) ||
+        a.toLowerCase().localeCompare(b.toLowerCase()))
+    : getInstallDisplayOrder(cat.id, components, data));
 
   return `
     <div class="install-detail">
       <div class="install-detail-header">
         <h3 id="installCategoryTitle" tabindex="-1">${cat.icon} ${cat.label} <span class="install-detail-count">${installedCount}/${allItems.length}</span></h3>
         <div class="install-detail-actions install-detail-actions--desktop">
-          <input type="text" class="install-search" placeholder="Search ${cat.label.toLowerCase()}..."
-                 value="${installSearchTerm}" data-oninput="installSearch" data-pass="value">
+          <input type="text" class="install-search" placeholder="Search ${cat.label.toLowerCase()}..." aria-label="Search ${cat.label.toLowerCase()}"
+                 value="${escapeAttr(installSearchTerm)}" data-oninput="installSearch" data-pass="value">
           ${cat.id === "play"
       ? `<label class="install-smart-toggle" title="Group play variations by base concept">
                   <input type="checkbox" ${installSmartBasePlays ? "checked" : ""}
@@ -505,8 +502,8 @@ function renderInstallCategoryDetail(components, data) {
           <button class="btn btn-sm btn-danger" data-action="uninstallAll" data-arg="${cat.id}" title="Clear all">✕ Clear</button>
         </div>
         <div class="install-tablet-landscape-only install-tablet-detail-actions" aria-label="${cat.label} checklist tools">
-          <input type="text" class="install-search" placeholder="Search ${cat.label.toLowerCase()}..."
-                 value="${installSearchTerm}" data-oninput="installSearch" data-pass="value">
+          <input type="text" class="install-search" placeholder="Search ${cat.label.toLowerCase()}..." aria-label="Search ${cat.label.toLowerCase()}"
+                 value="${escapeAttr(installSearchTerm)}" data-oninput="installSearch" data-pass="value">
           ${cat.id === "play"
       ? `<label class="install-smart-toggle" title="Group play variations by base concept">
                   <input type="checkbox" ${installSmartBasePlays ? "checked" : ""}
@@ -532,24 +529,26 @@ function renderInstallCategoryDetail(components, data) {
           ? !!groupInstalledMap[value]
           : installed.includes(value);
         const count = playCounts[value] || 0;
+        const canMove = (offset) => sorted[idx + offset] !== undefined && installed.includes(sorted[idx + offset]) === isInstalled;
         return `
-            <label class="install-item ${isInstalled ? "install-item-done" : ""}"
-                   draggable="true"
-                   data-drag="installItem" data-cat="${cat.id}" data-val="${escapeAttr(value)}">
-              <input type="checkbox" ${isInstalled ? "checked" : ""}
-                data-onchange="installToggleItem" data-pass="event" data-cat="${cat.id}" data-val="${escapeAttr(value)}">
-              <span class="install-item-check">${isInstalled ? "✅" : "⬜"}</span>
-              <span class="install-item-name">${value}</span>
-              <span class="install-item-count" title="${count} play${count !== 1 ? "s" : ""} use this">${count} play${count !== 1 ? "s" : ""}</span>
+            <div class="install-item ${isInstalled ? "install-item-done" : ""}"
+                 ${isSmartPlayMode ? "" : 'draggable="true" data-drag="installItem"'}
+                 data-cat="${cat.id}" data-val="${escapeAttr(value)}">
+              <label class="install-item-toggle">
+                <input class="sr-only" type="checkbox" aria-label="${escapeAttr(value)}" ${isInstalled ? "checked" : ""}
+                  data-onchange="installToggleItem" data-pass="event" data-cat="${cat.id}" data-val="${escapeAttr(value)}">
+                <span class="install-item-check" aria-hidden="true">${isInstalled ? "✅" : "⬜"}</span>
+                <span class="install-item-name" title="${escapeAttr(value)}">${escapeHtml(value)}</span>
+                <span class="install-item-count" title="${count} play${count !== 1 ? "s" : ""} use this">${count} play${count !== 1 ? "s" : ""}</span>
+              </label>
               ${isSmartPlayMode
             ? ""
             : `<span class="install-item-move">
-              <button type="button" class="install-item-move-btn" data-action="moveInstallItemUp" data-cat="${cat.id}" data-val="${escapeAttr(value)}" aria-label="Move ${escapeAttr(value)} up" title="Move up">↑</button>
-              <button type="button" class="install-item-move-btn" data-action="moveInstallItemDown" data-cat="${cat.id}" data-val="${escapeAttr(value)}" aria-label="Move ${escapeAttr(value)} down" title="Move down">↓</button>
-            </span>`
+              <button type="button" class="install-item-move-btn" data-action="moveInstallItemUp" data-cat="${cat.id}" data-val="${escapeAttr(value)}" aria-label="Move ${escapeAttr(value)} up" title="Move up" aria-disabled="${!canMove(-1)}">↑</button>
+              <button type="button" class="install-item-move-btn" data-action="moveInstallItemDown" data-cat="${cat.id}" data-val="${escapeAttr(value)}" aria-label="Move ${escapeAttr(value)} down" title="Move down" aria-disabled="${!canMove(1)}">↓</button>
+            </span><span class="install-item-drag" title="Drag to reorder">⠿</span>`
           }
-              <span class="install-item-drag" title="Drag to reorder">⠿</span>
-            </label>`;
+            </div>`;
       })
       .join("")}
         ${sorted.length === 0 ? `<div class="install-empty-cat">No ${cat.label.toLowerCase()} found${installSearchTerm ? " matching search" : ""}</div>` : ""}
@@ -567,9 +566,9 @@ function showReadinessModal(type) {
     if (!plays || plays.length === 0) return;
 
     const titles = {
-      ready: { title: "★ Game Ready Plays", icon: "★" },
-      partial: { title: "◐ Partially Installed", icon: "◐" },
-      none: { title: "○ Not Ready", icon: "○" },
+      ready: { title: "Game Ready Plays", icon: "★" },
+      partial: { title: "Partially Installed", icon: "◐" },
+      none: { title: "Not Ready", icon: "○" },
     };
 
     // Collect plays matching this readiness level
@@ -611,11 +610,11 @@ function showReadinessModal(type) {
 
       html += `<div class="readiness-modal-play ${level}">`;
       html += `  <div class="readiness-modal-play-header">`;
-      html += `    <div class="readiness-modal-play-name">${playName}</div>`;
+      html += `    <div class="readiness-modal-play-name">${escapeHtml(playName)}</div>`;
       html += `    <div class="readiness-modal-play-stars">${renderStarRating(rating.stars, rating.maxStars, "sm")}</div>`;
       html += `  </div>`;
       if (subtitle) {
-        html += `<div class="readiness-modal-play-sub">${subtitle}</div>`;
+        html += `<div class="readiness-modal-play-sub">${escapeHtml(subtitle)}</div>`;
       }
 
       // For partial and not-ready, show missing components
@@ -624,7 +623,7 @@ function showReadinessModal(type) {
         if (missing.length > 0) {
           html += `<div class="readiness-modal-missing">`;
           missing.forEach((d) => {
-            html += `<div class="readiness-modal-missing-row">❌ <span class="readiness-modal-cat">${d.icon} ${d.category}:</span> <span class="readiness-modal-val">${d.value}</span></div>`;
+            html += `<div class="readiness-modal-missing-row">❌ <span class="readiness-modal-cat">${d.icon} ${d.category}:</span> <span class="readiness-modal-val">${escapeHtml(d.value)}</span></div>`;
           });
           html += `</div>`;
         }

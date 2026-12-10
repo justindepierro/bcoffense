@@ -626,6 +626,7 @@
 .signals-detail-panel,
 .signals-detail-empty {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
   padding: var(--space-lg);
 }
@@ -670,6 +671,10 @@
   align-items: center;
 }
 
+.signals-upload-row--cue {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .signals-clip-list {
   display: grid;
   gap: var(--space-sm);
@@ -705,6 +710,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.signals-clip-actions {
+  display: grid;
+  gap: var(--space-xs);
 }
 
 .signals-clip-meta span {

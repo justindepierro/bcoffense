@@ -121,13 +121,13 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **69. Film charting.** Complete wizard and rapid entry. Test Back, Next, Skip, edit, duplicate, delete, Undo, Redo, and templates.
 - [x] **70. Film Log.** Combine search and filters, change columns, sort, group by game, select visible, and bulk edit. Verify known rows and totals.
 - [x] **71. Scout reports and handoffs.** Check recommendations sent to Game Plan, Script, Call Sheet, and Playbook. Verify archive, presentation, print, and CSV/JSON round trips.
-- [ ] **72. Installation and Identity.** Exercise search, categories, installed state, bulk install, reorder, readiness, templates, Identity cards, Vision, and print.
-- [ ] **73. Offense Builder.** Search plays, concepts, and formations. Check type and Rated Only filters, detail, ratings, recommendations, reload, and CSV.
+- [x] **72. Installation and Identity.** Exercise search, categories, installed state, bulk install, reorder, readiness, templates, Identity cards, Vision, and print.
+- [x] **73. Offense Builder.** Search plays, concepts, and formations. Check type and Rated Only filters, detail, ratings, recommendations, reload, and CSV.
 
 ## 74–84 · Media, player study, and team communication
 
-- [ ] **74. Signals.** Browse categories and components, review coverage, upload and preview a clip, edit details, play it, and verify replacement or removal.
-- [ ] **75. Play media.** Open diagrams, clips, and tutorials from supported routes. Check first load, playback, missing media, failure and retry, and return to the originating item.
+- [x] **74. Signals.** Browse categories and components, review coverage, upload and preview a clip, edit details, play it, and verify replacement or removal.
+- [x] **75. Play media.** Open diagrams, clips, and tutorials from supported routes. Check first load, playback, missing media, failure and retry, and return to the originating item.
 - [ ] **76. Presentation.** Exercise previous/next, shortcuts, fullscreen, overlays, drawing tools, and exit. Verify the same play or practice context remains selected.
 - [ ] **77. Player workspace.** Verify Home, published practice, Playbook filters, Signals, refresh, Ready, and unavailable or unpublished content.
 - [ ] **78. Quiz and homework.** Exercise source and mode, feedback, resume, submission, Week and Season leaderboards, online verification, private homework, and coach setup and repair.
@@ -231,6 +231,11 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2135` | 70 · Film Log sign-off | Chromium and desktop WebKit at 1440×900 verified padded search on legacy numeric data, combined filters and counts, empty reset, keyboard disclosures, column alignment and reload, and numeric sort in both directions. Group selection and Select Visible chose the expected calls. Bulk edit covered cancel, predefined and custom values, and a stale delete followed by retry. See the [film log spec](tests/specs/67-desktop-scout-film-log.spec.js) and `.gate-artifacts/desktop-audit/batch-thirteen-scout-film-log/`. |
 | `v2135` | 71 · Scout reports and handoffs sign-off | Chromium and desktop WebKit at 1440×900 verified CSV and JSON downloads and imports with punctuation and multiline notes, archive restore and stale confirmation, Present keyboard focus, and the full and summary print documents. Chromium PDFs used Letter landscape and portrait respectively. Playbook opened the exact recommended calls. Game Plan accepted single, selected-box, and auto-routed sends and rejected a changed board. Script retained the entered period and minutes, and the Call Sheet link opened the page with the appended scout note. See the [reports spec](tests/specs/68-desktop-scout-reports.spec.js) and `.gate-artifacts/desktop-audit/batch-thirteen-scout-reports/`. |
 | `v2135` | 06, 100 · Thirteenth fix batch retest | Quick smoke, globals, and contracts passed. All 20 focused cases passed in each desktop engine. Existing desktop Playbook and Game Plan print checks passed, and Scout charting passed in both iPad orientations and WebKit iPhone. See `.gate-artifacts/desktop-audit/batch-thirteen-chromium-final/`, `batch-thirteen-webkit-final/`, and `batch-thirteen-shared-print/`. |
+| `v2136` | 72 · Installation and Identity sign-off | Chromium and desktop WebKit at 1440×900 verified trimmed and quoted search, Smart groups and counts, keyboard installed states, bulk All and Clear, drag and keyboard reorder after reload, readiness lists, and Smart Report roster. Template merge, replace, cancel, delete, and stale confirmation passed. Identity cards retained collapse state while toggling Vision. Both print entry points produced isolated Letter documents and returned focus. Existing iPad layout and desktop print checks passed. See the [Installation and Identity spec](tests/specs/69-desktop-installation-identity.spec.js) and `.gate-artifacts/desktop-audit/batch-fourteen-installation-identity/`. |
+| `v2136` | 73 · Offense Builder sign-off | Chromium and desktop WebKit verified play, concept, and formation search, immediate Escape, all call-type filters, Rated Only, linked detail, ratings after write failure and reload, ordered recommendations, and exact unfiltered CSV. The desktop panes scroll independently at 1180×680. The iPad rail passed in both orientations. See the [Offense Builder spec](tests/specs/70-desktop-offense-builder.spec.js) and `.gate-artifacts/desktop-audit/batch-fourteen-offense-builder/`. |
+| `v2136` | 74 · Signals sign-off | Chromium and desktop WebKit at 1440×900 verified all categories, component coverage, reversible Game Plan exceptions, keyboard dismissal and focus return, real muted clip playback, upload review and retry, details editing, replacement, and Cancel or Delete. Local fixtures supplied the clip and mocked upload and encoding. The cue panel kept long notes and Save Details in view. Existing iPad and iPhone layout checks passed. See the [Signals spec](tests/specs/71-desktop-signals.spec.js) and `.gate-artifacts/desktop-audit/batch-fourteen-signals/`. |
+| `v2136` | 75 · Play media sign-off | Chromium and desktop WebKit at 1440×900 verified Playbook and Script entry points, the Play Editor’s selected tutorial, diagram preview, missing media, and focus return from nested fullscreen viewers. Local media fixtures produced actual H.264 clip and HLS tutorial playback after manifest, file, and token retries. A tutorial request that finished after dismissal could not start playback. See the [play media spec](tests/specs/72-desktop-play-media.spec.js) and `.gate-artifacts/desktop-audit/batch-fourteen-play-media/`. |
+| `v2136` | 06, 100 · Fourteenth fix batch retest | Quick smoke, globals, and contracts passed. All 18 focused cases passed in each desktop engine. Existing iPad and iPhone layout checks and Chromium media smoke passed. See `.gate-artifacts/desktop-audit/batch-fourteen-chromium-final/` and `batch-fourteen-webkit-final/`. |
 
 ### First fix batch
 
@@ -351,6 +356,15 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 69 | Enter activates the focused wizard control. Step buttons and field choices keep keyboard focus. Rapid Chart templates update the visible choices, Save stays reachable while scrolling, and a delayed delete rejects a changed film log. |
 | 70 | Search keeps a stable width so Filters stays under the pointer. The filter and column controls update immediately. Sortable headings announce direction, and grouped selection and bulk actions follow the visible calls. |
 | 71 | CSV preserves quoted opponent names and multiline notes. Report archives follow opponent identity, and Present supports Escape and focus return. Print isolates the report and wraps notes. Recommended calls open accurately in Playbook and transfer to the reviewed Game Plan. Cancelling a practice period keeps Script intact, and Scout notes open on their Call Sheet page. |
+
+### Fourteenth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 72 | Installation keeps focus during search and editing, and readiness and reorder work by keyboard. Templates protect newer progress. Identity keeps collapsed cards when Vision changes. Both print actions use isolated documents. |
+| 73 | Escape clears a pending search. Filters and recommendations recognize canonical call types, ratings retain keyboard focus and count current plays, and the theory and Playbook panes fit short desktop windows. |
+| 74 | Game Plan signal exceptions can be toggled back. Upload, review, and Watch support Escape and restore focus. Replacing or removing clips preserves the component’s saved details, and long notes wrap beside the related controls. |
+| 75 | Diagrams, clips, and tutorials offer recovery when a request fails. Clip and tutorial keyboard controls stay inside their viewer in fullscreen. Escape restores the originating control, and a dismissed tutorial stays closed when a late request returns. |
 
 ### Open desktop findings
 

@@ -2,13 +2,13 @@
    IDENTITY TAB — 2026 offensive framework reference
    ============================================================ */
 
-#identity .id-shell {
+:is(#identity, .identity-printing) .id-shell {
   padding: var(--space-md) var(--space-lg);
   max-width: 1200px;
   margin: 0 auto;
 }
 
-#identity .id-hero {
+:is(#identity, .identity-printing) .id-hero {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(180px, max-content);
   align-items: flex-end;
@@ -19,29 +19,29 @@
   overflow: clip;
 }
 
-#identity .id-eyebrow {
+:is(#identity, .identity-printing) .id-eyebrow {
   display: inline-block;
   font-size: var(--font-size-xs2);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: var(--color-accent);
+  color: var(--color-text-secondary);
   margin-bottom: 4px;
 }
 
-#identity .id-title {
+:is(#identity, .identity-printing) .id-title {
   font-size: var(--font-size-3xl);
   margin: 0 0 4px 0;
   font-weight: 800;
 }
 
-#identity .id-subtitle {
+:is(#identity, .identity-printing) .id-subtitle {
   margin: 0;
   color: var(--color-text-muted);
   font-size: var(--font-size-sm);
 }
 
-#identity .id-hero-actions {
+:is(#identity, .identity-printing) .id-hero-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(88px, max-content));
   gap: var(--space-sm);
@@ -49,20 +49,20 @@
   min-width: 0;
 }
 
-#identity .id-hero-actions .btn {
+:is(#identity, .identity-printing) .id-hero-actions .btn {
   min-width: 0;
   justify-content: center;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
-#identity .id-grid {
+:is(#identity, .identity-printing) .id-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: var(--space-md);
 }
 
-#identity .id-card {
+:is(#identity, .identity-printing) .id-card {
   background: var(--color-bg-light);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-lg);
@@ -70,11 +70,11 @@
   box-shadow: var(--shadow-xs);
 }
 
-#identity .id-card-wide {
+:is(#identity, .identity-printing) .id-card-wide {
   grid-column: 1 / -1;
 }
 
-#identity .id-card-title {
+:is(#identity, .identity-printing) .id-card-title {
   display: flex;
   align-items: center;
   min-height: 44px;
@@ -95,29 +95,29 @@
   gap: var(--space-sm);
 }
 
-#identity .id-card-chevron {
+:is(#identity, .identity-printing) .id-card-chevron {
   display: inline-block;
   color: var(--color-accent);
   transition: transform var(--transition-fast);
 }
 
-#identity .id-card-collapsed .id-card-chevron {
+:is(#identity, .identity-printing) .id-card-collapsed .id-card-chevron {
   transform: rotate(-90deg);
 }
 
 @media screen {
-  #identity .id-card-collapsed .id-card-body {
+  :is(#identity, .identity-printing) .id-card-collapsed .id-card-body {
     display: none;
   }
 }
 
-#identity .id-card-body {
+:is(#identity, .identity-printing) .id-card-body {
   font-size: var(--font-size-sm);
   color: var(--color-text);
   line-height: 1.5;
 }
 
-#identity .id-statement {
+:is(#identity, .identity-printing) .id-statement {
   font-size: var(--font-size-md);
   font-weight: 500;
   font-style: italic;
@@ -126,83 +126,83 @@
   border-left: 3px solid var(--color-accent);
 }
 
-#identity .id-list {
+:is(#identity, .identity-printing) .id-list {
   margin: 4px 0 var(--space-sm);
   padding-left: 20px;
 }
 
-#identity .id-list li {
+:is(#identity, .identity-printing) .id-list li {
   margin-bottom: 3px;
 }
 
-#identity .id-note {
+:is(#identity, .identity-printing) .id-note {
   margin: var(--space-sm) 0 4px 0;
   font-size: var(--font-size-sm);
 }
 
-#identity .id-note-muted {
+:is(#identity, .identity-printing) .id-note-muted {
   color: var(--color-text-muted);
   font-style: italic;
 }
 
-#identity .id-pictures {
+:is(#identity, .identity-printing) .id-pictures {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   gap: var(--space-md);
 }
 
-#identity .id-picture {
+:is(#identity, .identity-printing) .id-picture {
   background: var(--color-bg-lighter);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-md);
   padding: var(--space-sm) var(--space-md);
 }
 
-#identity .id-picture h4 {
+:is(#identity, .identity-printing) .id-picture h4 {
   margin: 0 0 var(--space-xs) 0;
   font-size: var(--font-size-md);
-  color: var(--color-accent);
+  color: var(--color-primary);
   font-weight: 700;
 }
 
-#identity .id-table {
+:is(#identity, .identity-printing) .id-table {
   width: 100%;
   border-collapse: collapse;
   font-size: var(--font-size-sm);
   margin: 4px 0;
 }
 
-#identity .id-table th,
-#identity .id-table td {
+:is(#identity, .identity-printing) .id-table th,
+:is(#identity, .identity-printing) .id-table td {
   text-align: left;
   padding: 6px 10px;
   border-bottom: 1px solid var(--color-border-light);
 }
 
-#identity .id-table th {
+:is(#identity, .identity-printing) .id-table th {
   background: var(--color-bg-lighter);
   font-weight: 600;
   color: var(--color-text-secondary);
 }
 
 /* Vision-on accent */
-#identity .id-vision-on .id-card-title {
-  color: var(--color-accent);
+:is(#identity, .identity-printing) .id-vision-on .id-card-title {
+  color: var(--color-text);
 }
 
-#identity .id-empty {
+:is(#identity, .identity-printing) .id-empty {
   text-align: center;
   padding: var(--space-xl);
   color: var(--color-text-muted);
 }
 
-#identity .id-install {
+:is(#identity, .identity-printing) .id-install {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: var(--space-md);
 }
 
-#identity .id-install-day {
+:is(#identity, .identity-printing) .id-install-day {
   background: var(--color-bg-lighter);
   border: 1px solid var(--color-border-light);
   border-left: 3px solid var(--color-accent);
@@ -210,10 +210,10 @@
   padding: var(--space-sm) var(--space-md);
 }
 
-#identity .id-install-day h4 {
+:is(#identity, .identity-printing) .id-install-day h4 {
   margin: 0 0 var(--space-xs) 0;
   font-size: var(--font-size-md);
-  color: var(--color-accent);
+  color: var(--color-primary);
   font-weight: 700;
 }
 
@@ -343,21 +343,16 @@
   }
 }
 
-/* Print — only when explicitly printing identity */
 @media print {
-  body[data-print-mode="identity"] > *:not(#identity) {
+  .identity-printing .id-hero-actions,
+  .identity-printing .id-card-chevron {
     display: none !important;
   }
-  body[data-print-mode="identity"] #identity {
-    display: block !important;
-  }
-  body[data-print-mode="identity"] #identity .id-hero-actions,
-  body[data-print-mode="identity"] #identity .id-card-chevron {
-    display: none !important;
-  }
-  body[data-print-mode="identity"] #identity .id-card {
+  .identity-printing .id-card {
     break-inside: avoid;
-    page-break-inside: avoid;
+  }
+  .identity-printing .id-card-title {
+    print-color-adjust: exact;
   }
 }
 

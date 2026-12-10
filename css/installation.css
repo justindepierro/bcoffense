@@ -111,6 +111,8 @@
 }
 .install-readiness-item {
   background: var(--color-white);
+  color: var(--color-text);
+  border: 0;
   border-radius: var(--radius-lg);
   padding: 14px 16px;
   text-align: center;
@@ -127,6 +129,7 @@
   border-top-color: var(--color-danger);
 }
 .install-readiness-val {
+  display: block;
   font-size: var(--font-size-3xl);
   font-weight: 700;
   line-height: 1;
@@ -142,6 +145,7 @@
   color: var(--color-danger);
 }
 .install-readiness-label {
+  display: block;
   font-size: var(--font-size-xs);
   color: var(--color-text-light);
   font-weight: 600;
@@ -391,8 +395,18 @@ body.shell-phone #installCategoryTitle {
   }
 }
 
-.install-item input[type="checkbox"] {
-  display: none;
+.install-item-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: inherit;
+  min-width: 0;
+  cursor: pointer;
+}
+.install-item-toggle:focus-within {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
 .install-item-done {
   background: var(--color-success-light);
@@ -445,9 +459,9 @@ body.shell-phone #installCategoryTitle {
   }
 }
 
-/* Drag-free reorder buttons — phone only (drag handle stays on desktop) */
+/* Reorder is also available from the keyboard. */
 .install-item-move {
-  display: none;
+  display: inline-flex;
   flex-shrink: 0;
   gap: 4px;
 }
@@ -466,6 +480,10 @@ body.shell-phone #installCategoryTitle {
   color: var(--color-text);
   cursor: pointer;
   touch-action: manipulation;
+}
+.install-item-move-btn[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .install-dragging {
@@ -792,6 +810,12 @@ body.shell-phone #installCategoryTitle {
 }
 /* Collapsible sections */
 .sir-section-toggle {
+  width: 100%;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  text-align: start;
   cursor: pointer;
   user-select: none;
 }
@@ -1448,6 +1472,13 @@ body.shell-phone #installCategoryTitle {
   body:not(.is-mobile-screen):not([data-auth-role="player"]) #installation .install-header-right,
   body:not(.is-mobile-screen):not([data-auth-role="player"]) #installation .install-header-actions {
     gap: var(--coach-grid-gap);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"]) #installation .install-header-actions--desktop,
+  body:not(.is-mobile-screen):not([data-auth-role="player"]) #installation .install-detail-actions--desktop {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: end;
   }
 
   body:not(.is-mobile-screen):not([data-auth-role="player"]) #installation .install-header-actions .btn {

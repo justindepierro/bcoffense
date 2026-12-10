@@ -107,12 +107,20 @@ const _ELEMENT_FNS = new Set([
   "quickPlayReadinessScriptScore",
   "quickPlayReadinessPlaybookScore",
   "quickPlayReadinessPresentationScore",
+  "openPlaybookClipViewer",
+  "openPlaybookPresentation",
+  "openPlaybookTutorialViewer",
+  "openScriptClipViewer",
+  "openScriptTutorialViewer",
+  "openPlayPresentationClips",
+  "openPlayPresentationTutorials",
   "updatePlayReadinessReportScore",
   "deletePlayReadinessReport",
   "moveSortCriteria",
   "removeScheduleGame",
   "setScheduleActive",
   "openTendenciesPlayMenu",
+  "openSignalComponent",
   "moveInstallItemUp",
   "moveInstallItemDown",
   "toggleIdentityCard",
@@ -860,7 +868,7 @@ document.addEventListener("DOMContentLoaded", () => {
       );
       if (presentBtn) {
         e.stopPropagation();
-        openPlaybookPresentation(_getPlaybookActionIndex(presentBtn));
+        openPlaybookPresentation(_getPlaybookActionIndex(presentBtn), presentBtn);
         return;
       }
       const gpBtn = e.target.closest("[data-action='togglePlaybookGamePlan']");
@@ -873,7 +881,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (clipBtn) {
         e.stopPropagation();
         if (typeof openPlaybookClipViewer === "function") {
-          openPlaybookClipViewer(clipBtn.dataset.arg);
+          openPlaybookClipViewer(clipBtn.dataset.arg, clipBtn);
         }
         return;
       }

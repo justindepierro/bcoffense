@@ -2513,7 +2513,7 @@
     return readiness.url || null;
   }
 
-  async function ensureDisplayReadinessForPlay(play) {
+  async function ensureDisplayReadinessForPlay(play, options = {}) {
     const mediaId = _remoteIdentityKey(play);
     if (!mediaId) {
       return {
@@ -2527,7 +2527,7 @@
     let remote = null;
     let remoteFile = null;
     if (_remoteAvailable()) {
-      remote = await checkRemoteForPlay(play);
+      remote = await checkRemoteForPlay(play, options);
       if (remote.published && remote.available !== false) {
         remoteFile = await _fetchRemoteForPlayResult(play);
         if (remoteFile.url) {
@@ -2578,7 +2578,7 @@
       };
     }
 
-    if (!remote) remote = await checkRemoteForPlay(play);
+    if (!remote) remote = await checkRemoteForPlay(play, options);
     if (remote.status === "unauthorized") {
       return {
         status: "auth-required",
@@ -2595,7 +2595,7 @@
         message: "Offline - diagram saved locally only if already loaded on this device.",
       };
     }
-    if (!remote.published) {
+    if (!remote.published && remote.status !== "error") {
       return {
         status: "unpublished",
         source: "remote",
@@ -4071,10 +4071,10 @@
     }
 
     function _hide() {
+      activeEl = null;
       if (!popover) return;
       popover.style.display = "none";
       popover.innerHTML = "";
-      activeEl = null;
     }
 
     function _position(el) {
@@ -4107,7 +4107,7 @@
       const item = el?.closest?.("[data-idx]");
       const idx = item?.dataset?.idx || item?.getAttribute?.("data-idx");
       if (idx != null && typeof window.openPlaybookPresentation === "function") {
-        window.openPlaybookPresentation(idx);
+        window.openPlaybookPresentation(idx, el);
         return true;
       }
       return false;

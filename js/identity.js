@@ -19,11 +19,10 @@ function _idList(items) {
   );
 }
 
-// Start with cards collapsed on phones.
-let _idCollapseCards = false;
+const _idCardStates = new Map();
 
 function _idCard(title, bodyHtml, opts = {}) {
-  const collapsed = _idCollapseCards;
+  const collapsed = _idCardStates.get(title) ?? document.body.classList.contains("is-phone-screen");
   const cls = ["id-card", opts.cls || "", collapsed ? "id-card-collapsed" : ""]
     .filter(Boolean)
     .join(" ");
@@ -43,12 +42,15 @@ function toggleIdentityCard(el) {
   const card = el && el.closest ? el.closest(".id-card") : null;
   if (!card) return;
   const collapsed = card.classList.toggle("id-card-collapsed");
+  _idCardStates.set(el.querySelector(".id-card-title-text")?.textContent, collapsed);
   el.setAttribute("aria-expanded", collapsed ? "false" : "true");
 }
 
 function renderIdentity() {
   const root = document.getElementById("identity");
   if (!root) return;
+  const returnToVision = root.contains(document.activeElement) &&
+    document.activeElement.dataset.action === "toggleVisionMode";
   if (typeof VISION_2026 === "undefined") {
     root.innerHTML =
       "<div class='id-empty'>Vision config not loaded.</div>";
@@ -57,9 +59,6 @@ function renderIdentity() {
   const v = VISION_2026;
   const visionOn =
     typeof isVisionMode === "function" && isVisionMode();
-  // Start collapsed on phones to keep the reference page easy to scan.
-  _idCollapseCards = document.body.classList.contains("is-phone-screen");
-
   const pictures = Object.values(v.pictures || {});
   const picturesHtml = pictures
     .map(
@@ -241,7 +240,7 @@ function renderIdentity() {
         <div class="id-hero-actions">
           <button class="btn btn-sm btn-outline" data-action="printIdentity">🖨️ Print</button>
           <button class="btn btn-sm ${visionOn ? "btn-success" : "btn-primary"
-    }" data-action="toggleVisionMode">
+    }" data-action="toggleVisionMode" aria-pressed="${visionOn}">
             ${visionOn ? "🎯 Vision ON" : "🧭 Turn Vision On"}
           </button>
         </div>
@@ -269,27 +268,18 @@ function renderIdentity() {
       </div>
     </div>
   `;
+  if (returnToVision) focusLayerElement(root.querySelector('[data-action="toggleVisionMode"]'));
 }
 
 function printIdentity() {
-  // Render fresh, then print. Browser print picks up @media print rules.
-  renderIdentity();
-  document.body.dataset.printMode = "identity";
-  let cleaned = false;
-  const cleanup = () => {
-    if (cleaned) return;
-    cleaned = true;
-    delete document.body.dataset.printMode;
-    window.removeEventListener("afterprint", cleanup);
-  };
-  window.addEventListener("afterprint", cleanup);
-  setTimeout(cleanup, 60000);
-  try {
-    window.print();
-  } catch (e) {
-    cleanup();
-    throw e;
-  }
+  const content = document.querySelector("#identity .id-shell");
+  const opener = document.activeElement;
+  printIsolatedArtifact(content, {
+    title: buildPrintStudioFilename("Offensive Identity"),
+    bodyClass: "identity-printing",
+    pageStyle: "@media print { @page { size: letter portrait; margin: 0.35in; } }",
+    onAfterPrint: () => focusLayerElement(opener),
+  });
 }
 
 document.addEventListener("visionmodechange", () => {

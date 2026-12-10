@@ -2465,7 +2465,7 @@ function _wirePlayEditorTutorials(play, isNew) {
       btn.addEventListener("click", () => {
         const uid = btn.getAttribute("data-tutorial-watch");
         if (typeof window.openPlayTutorialViewer === "function") {
-          window.openPlayTutorialViewer(play, "", { uid });
+          window.openPlayTutorialViewer(play, "", { uid, returnFocus: btn });
         }
       });
     });

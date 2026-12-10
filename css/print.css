@@ -1400,25 +1400,8 @@
 }
 
 @media print {
-  body[data-print-mode="install"] > * {
-    visibility: hidden;
-  }
-  body[data-print-mode="install"] .install-report-print {
-    display: block !important;
-    visibility: visible !important;
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    z-index: var(--z-modal-top);
-    background: var(--color-white);
-  }
-  body[data-print-mode="install"] .install-report-print,
-  body[data-print-mode="install"] .install-report-print * {
-    visibility: visible !important;
-  }
-  .install-report-print .sirp {
-    padding: 0.3in;
+  body.print-isolated-artifact .install-report-print {
+    display: block;
   }
   /* Make stat colors print */
   .install-report-print .sirp-stat,

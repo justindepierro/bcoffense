@@ -362,7 +362,7 @@ function _sigFormatMegabytes(bytes) {
 }
 
 function _sigUpsertRecord(summary, patch = {}) {
-  const records = _sigLoadRecords();
+  const records = _sigLoadRecords(true).slice();
   const id = _sigRecordId(summary.componentType, summary.compareKey);
   const now = new Date().toISOString();
   const index = records.findIndex((record) => record.id === id);
@@ -377,7 +377,7 @@ function _sigUpsertRecord(summary, patch = {}) {
     componentValue: summary.displayValue,
     compareKey: summary.compareKey,
     clipKey: _sigClipKey(summary.componentType, summary.compareKey),
-    visibility: "published",
+    visibility: existing?.visibility || "published",
     createdBy: existing?.createdBy || user?.username || user?.role || "",
     createdAt: existing?.createdAt || now,
     updatedAt: now,
@@ -441,7 +441,12 @@ function _sigSetCoverageException(summary, mode) {
     updatedAt: new Date().toISOString(),
     updatedBy: user?.username || user?.role || "",
   };
-  _sigUpsertRecord(summary, { coverageStatus: status });
+  try {
+    _sigUpsertRecord(summary, { coverageStatus: status });
+  } catch (error) {
+    showToast(error.message, { type: "error", duration: 3500 });
+    return;
+  }
   const label = hasException ? _sigCoverageLabel(status) : "Signal coverage exception cleared";
   showToast(label, { type: hasException ? "success" : "info", duration: 2200 });
   renderSignals();
@@ -449,7 +454,7 @@ function _sigSetCoverageException(summary, mode) {
 
 function _sigHandleCoverageExceptionShortcut(event) {
   if (!_sigCanManage()) return;
-  const chip = event.target?.closest?.(".signals-chip.needs-gameplan-signal");
+  const chip = event.target?.closest?.(".signals-chip.needs-gameplan-signal, .signals-chip.has-signal-exception");
   if (!chip) return;
   const modifierPressed = event.shiftKey || event.ctrlKey || event.metaKey;
   if (!modifierPressed) return;
@@ -467,15 +472,17 @@ function _sigHandleCoverageExceptionShortcut(event) {
   // Ctrl-click. Treat that physical gesture as one toggle, never two.
   const key = `${chip.dataset.arg}|${mode}`;
   const now = Date.now();
-  if (_sigLastCoverageShortcut.key === key && now - _sigLastCoverageShortcut.at < 450) {
+  if (_sigLastCoverageShortcut.key === key && _sigLastCoverageShortcut.type !== event.type &&
+      now - _sigLastCoverageShortcut.at < 450) {
     event.preventDefault();
     event.stopPropagation();
     return;
   }
-  _sigLastCoverageShortcut = { key, at: now };
+  _sigLastCoverageShortcut = { key, type: event.type, at: now };
   event.preventDefault();
   event.stopPropagation();
   _sigSetCoverageException(summary, mode);
+  focusLayerElement(_sigFindComponentTrigger(chip.dataset.arg));
 }
 
 let _sigCoverageShortcutBound = false;
@@ -485,12 +492,6 @@ function _sigBindCoverageExceptionShortcut() {
   _sigCoverageShortcutBound = true;
   document.addEventListener("click", _sigHandleCoverageExceptionShortcut, true);
   document.addEventListener("contextmenu", _sigHandleCoverageExceptionShortcut, true);
-}
-
-function _sigDeleteRecordIfEmpty(recordId, clipsLength) {
-  if (clipsLength > 0) return;
-  const records = _sigLoadRecords().filter((record) => record.id !== recordId);
-  _sigSaveRecords(records);
 }
 
 function _sigSummaries() {
@@ -797,6 +798,7 @@ function _sigRenderCategory(category, summariesByComponent, gamePlanSignalStatus
           : "";
         return `
           <button type="button" class="signals-chip${selected ? " is-selected" : ""}${hasClip ? " has-clip" : ""}${gamePlanGap ? " needs-gameplan-signal" : ""}${coverageStatus ? " has-signal-exception" : ""}"
+            aria-pressed="${Boolean(selected)}"
             data-action="openSignalComponent"
             data-arg="${escapeAttr(`${summary.componentType}|${summary.compareKey}`)}"
             title="${escapeAttr(variantTitle + gamePlanTitle + coverageTitle)}">
@@ -891,11 +893,11 @@ function _sigRenderDetailSkeleton(summary, record) {
     <div class="signals-detail-panel">
       <div class="signals-detail-head">
         <span class="signals-detail-kicker">${escapeHtml(summary.category)} / ${escapeHtml(summary.componentLabel)}</span>
-        <h2>${escapeHtml(summary.displayValue)}</h2>
+        <h2 tabindex="-1">${escapeHtml(summary.displayValue)}</h2>
         <div class="signals-detail-meta">
           <span>${summary.count} play${summary.count === 1 ? "" : "s"}</span>
           <span>${summary.variantCount} variant${summary.variantCount === 1 ? "" : "s"}</span>
-          <span>${record?.visibility === "draft" ? "Draft" : "Published"}</span>
+          ${record?.visibility === "draft" ? "<span>Draft</span>" : record?.clipCount ? "<span>Published</span>" : ""}
         </div>
       </div>
       ${upload}
@@ -926,10 +928,16 @@ async function _sigRenderRemoteClips(summary, record, token) {
   }
   if (token !== _sigLastRenderToken) return;
   if (record && record.clipCount !== clips.length && _sigCanManage()) {
-    _sigUpsertRecord(summary, {
-      clipCount: clips.length,
-      durationMs: clips[0]?.duration ? Number(clips[0].duration) * 1000 : record.durationMs,
-    });
+    try {
+      _sigUpsertRecord(summary, {
+        clipCount: clips.length,
+        durationMs: clips[0]?.duration ? Number(clips[0].duration) * 1000 : 0,
+      });
+      renderSignals();
+      return;
+    } catch (error) {
+      showToast(error.message, { type: "error", duration: 3500 });
+    }
   }
   if (!clips.length) {
     listEl.innerHTML = `<div class="signals-clip-empty">${_sigCanManage() ? "No clip attached yet." : "No published clip available."}</div>`;
@@ -955,8 +963,10 @@ async function _sigRenderRemoteClips(summary, record, token) {
           <strong>${escapeHtml(clip.label || summary.displayValue)}</strong>
           <span>${escapeHtml(meta || "Signal clip")}</span>
         </div>
-        <button type="button" class="signals-clip-open" data-action="openSignalClipModal" data-arg="${escapeAttr(cacheKey)}">Watch</button>
-        ${manage ? `<button type="button" class="btn btn-sm btn-danger" data-action="deleteSignalClip" data-arg="${escapeAttr(clip.id)}">Delete</button>` : ""}
+        <div class="signals-clip-actions">
+          <button type="button" class="signals-clip-open" data-action="openSignalClipModal" data-arg="${escapeAttr(cacheKey)}">Watch</button>
+          ${manage ? `<button type="button" class="btn btn-sm btn-danger" data-action="deleteSignalClip" data-arg="${escapeAttr(clip.id)}">Delete</button>` : ""}
+        </div>
       </article>
     `;
   }).join("");
@@ -969,10 +979,11 @@ function openSignalClipModal(cacheKey) {
     if (typeof showToast === "function") showToast("Signal clip unavailable.", { type: "warning" });
     return;
   }
-  _sigOpenClipModalItem(item);
+  const opener = document.querySelector(`.signals-clip-open[data-arg="${CSS.escape(cacheKey)}"]`);
+  _sigOpenClipModalItem(item, opener);
 }
 
-function _sigOpenClipModalItem(item) {
+function _sigOpenClipModalItem(item, returnFocus) {
   closeSignalClipModal();
   const clip = item.clip;
   const summary = item.summary || {};
@@ -1000,6 +1011,9 @@ function _sigOpenClipModalItem(item) {
       id: "signalClipModalOverlay",
       scrollElement: "signalClipModalOverlay",
       blocking: true,
+      exclusive: false,
+      returnFocus,
+      onEscape: closeSignalClipModal,
     });
   } else if (typeof trapFocus === "function") {
     trapFocus(overlay);
@@ -1007,7 +1021,7 @@ function _sigOpenClipModalItem(item) {
   _sigConfigureLoopVideos(overlay);
 }
 
-async function _sigOpenFirstClipForSummary(summary) {
+async function _sigOpenFirstClipForSummary(summary, returnFocus) {
   if (!_sigCanOpenSummaryClip(summary)) return false;
   const sig = _sigClipKey(summary.componentType, summary.compareKey);
   let clips = [];
@@ -1020,7 +1034,7 @@ async function _sigOpenFirstClipForSummary(summary) {
     return false;
   }
   const clip = clips.find((item) => item?.url);
-  if (!clip) return false;
+  if (!clip || (returnFocus && !returnFocus.isConnected)) return false;
   const meta = [
     clip.duration ? `${clip.duration}s` : "",
     clip.size ? `${(clip.size / (1024 * 1024)).toFixed(1)} MB` : "",
@@ -1029,7 +1043,7 @@ async function _sigOpenFirstClipForSummary(summary) {
     clip,
     summary,
     meta: meta || "Signal clip",
-  });
+  }, returnFocus);
   return true;
 }
 
@@ -1046,11 +1060,20 @@ function _sigSummaryFromArg(arg) {
   return _sigFindSummary(componentType, compareKey);
 }
 
-function closeSignalUploadModal() {
+function _sigFindComponentTrigger(arg, origin = "chip") {
+  const selector = origin === "coverage" ? ".signals-coverage-missing" : ".signals-chip";
+  return document.querySelector(`#signalsApp ${selector}[data-arg="${CSS.escape(arg)}"]`);
+}
+
+function closeSignalUploadModal(options = {}) {
   const overlay = document.getElementById("signalUploadModalOverlay");
   if (!overlay) return;
-  if (typeof closeLayer === "function") closeLayer(overlay);
+  if (typeof closeLayer === "function") closeLayer(overlay, { returnFocus: false });
   overlay.remove();
+  if (options.returnFocus !== false) {
+    focusLayerElement(_sigFindComponentTrigger(overlay.dataset.component, overlay.dataset.origin) ||
+      _sigFindComponentTrigger(overlay.dataset.component));
+  }
 }
 
 function _sigClearPendingUpload() {
@@ -1081,16 +1104,17 @@ function _sigRenderUploadReviewModal() {
   overlay.className = "signals-upload-modal-overlay signals-upload-review-overlay";
   overlay.dataset.action = "closeSignalUploadReviewModalOverlay";
   const summary = state.summary;
-  const durationText = state.duration
-    ? `${state.duration.toFixed(1)}s selected`
-    : "Selected clip";
-  const sizeText = state.file?.size ? _sigFormatMegabytes(state.file.size) : "";
   const willTrim = state.duration && state.duration > SIGNAL_MAX_DURATION_SEC;
   const stage = state.stage || "source";
   const isProcessing = stage === "processing";
   const isUploading = stage === "uploading";
   const isReady = stage === "ready";
-  const activeUrl = isReady || isUploading ? state.preparedUrl : state.sourceUrl;
+  const showingPrepared = isReady || isUploading;
+  const activeUrl = showingPrepared ? state.preparedUrl : state.sourceUrl;
+  const duration = showingPrepared ? state.preparedDuration : state.duration;
+  const durationText = duration ? `${duration.toFixed(1)}s ${showingPrepared ? "final" : "selected"}` : "Selected clip";
+  const size = showingPrepared ? state.prepared?.uploadFile?.size : state.file?.size;
+  const sizeText = size ? _sigFormatMegabytes(size) : "";
   const usedOriginalFallback = state.prepared?.processingMode === "original-fallback";
   const headline = isReady
     ? usedOriginalFallback ? "Ready to upload" : "Optimized preview ready"
@@ -1140,15 +1164,21 @@ function _sigRenderUploadReviewModal() {
         id: "signalUploadReviewModalOverlay",
         scrollElement: "signalUploadReviewModalOverlay",
         blocking: true,
+        exclusive: false,
+        returnFocus: state.returnFocus,
+        onEscape: closeSignalUploadReviewModal,
       });
     } else if (typeof trapFocus === "function") {
       trapFocus(overlay);
     }
+  } else {
+    focusLayerElement(overlay.querySelector(".signals-upload-review-actions .btn-primary:not(:disabled)") ||
+      overlay.querySelector(".signals-clip-modal__close"));
   }
   _sigConfigureLoopVideos(overlay);
 }
 
-async function openSignalUploadReviewModal(file) {
+async function openSignalUploadReviewModal(file, returnFocus) {
   if (!_sigCanManage() || !file || !_sigSelected) return;
   const summary = _sigFindSummary(_sigSelected.componentType, _sigSelected.compareKey);
   if (!summary) return;
@@ -1163,24 +1193,26 @@ async function openSignalUploadReviewModal(file) {
     );
     return;
   }
-  closeSignalUploadModal();
   closeSignalUploadReviewModal();
   const sourceUrl = URL.createObjectURL(file);
   const originEvidence = window.mediaUploadOutbox?.captureOriginEvidence?.() || null;
-  _sigPendingUpload = {
+  const state = {
     file,
     sourceUrl,
     summary,
     originEvidence,
-    duration: await _sigProbeDuration(file),
+    returnFocus,
     stage: "source",
   };
+  _sigPendingUpload = state;
   _sigRenderUploadReviewModal();
+  state.duration = await _sigProbeDuration(file);
+  if (_sigPendingUpload === state && state.stage === "source") _sigRenderUploadReviewModal();
 }
 
 async function processSignalUploadReview() {
   const state = _sigPendingUpload;
-  if (!state?.file || !state.summary) return;
+  if (!state?.file || !state.summary || state.stage !== "source") return;
   try {
     state.stage = "processing";
     _sigRenderUploadReviewModal();
@@ -1213,7 +1245,7 @@ async function processSignalUploadReview() {
 function resetSignalUploadReview() {
   const summary = _sigPendingUpload?.summary;
   closeSignalUploadReviewModal();
-  if (summary) {
+  if (summary && !document.getElementById("signalUploadModalOverlay")) {
     _sigSelected = { componentType: summary.componentType, compareKey: summary.compareKey };
     openSignalUploadModal(`${summary.componentType}|${summary.compareKey}`);
   }
@@ -1221,8 +1253,11 @@ function resetSignalUploadReview() {
 
 async function confirmSignalReviewedUpload() {
   const state = _sigPendingUpload;
-  if (!_sigCanManage() || !state?.prepared || !state.summary) return;
+  if (!_sigCanManage() || !state?.prepared || !state.summary || state.stage !== "ready") return;
   const summary = state.summary;
+  const publishNewSignal = !summary.record;
+  state.stage = "uploading";
+  _sigRenderUploadReviewModal();
   try {
     await window.workspaceTabCoordinator.trackWorkspaceWriter(async (assertReady) => {
       const sig = _sigClipKey(summary.componentType, summary.compareKey);
@@ -1233,8 +1268,6 @@ async function confirmSignalReviewedUpload() {
         }
         if (!summary.record) _sigUpsertRecord(summary, { clipCount: 0, visibility: "draft" });
       }
-      state.stage = "uploading";
-      _sigRenderUploadReviewModal();
       const result = await window.playClips.uploadPreparedWithRetryForSig(sig, state.prepared, label, {
         publishType: "signals",
         replaceExisting: true,
@@ -1243,11 +1276,11 @@ async function confirmSignalReviewedUpload() {
           signal: {
             componentType: summary.componentType,
             compareKey: summary.compareKey,
+            publishNewSignal,
           },
         },
       });
       assertReady();
-      _sigSelected = { componentType: summary.componentType, compareKey: summary.compareKey };
       if (result.queued) {
         if (result.ok === false) {
           const status = result.retryable ? "publishing is paused" : "will not upload automatically";
@@ -1255,15 +1288,14 @@ async function confirmSignalReviewedUpload() {
         } else {
           showToast("Signal clip is safely saved on this phone and will upload automatically when the connection is ready.", { type: "info", duration: 4200 });
         }
-        closeSignalUploadReviewModal();
+        if (_sigPendingUpload === state) closeSignalUploadReviewModal();
         renderSignals();
         return;
       }
       _sigUpsertRecord(summary, {
         clipCount: 1,
         durationMs: Number(result.clip?.duration || state.preparedDuration || 0) * 1000,
-        visibility: "published",
-        notes: summary.record?.notes || "",
+        ...(publishNewSignal ? { visibility: "published" } : {}),
       });
       if (typeof recordPlayerPublishStatus === "function") {
         recordPlayerPublishStatus("signals", {
@@ -1271,9 +1303,15 @@ async function confirmSignalReviewedUpload() {
         });
       }
       showToast("Signal clip uploaded", { type: "success", duration: 2200 });
-      closeSignalUploadReviewModal();
-      renderSignals();
-      openSignalUploadModal(`${summary.componentType}|${summary.compareKey}`);
+      if (_sigPendingUpload === state) {
+        const upload = document.getElementById("signalUploadModalOverlay");
+        const arg = `${summary.componentType}|${summary.compareKey}`;
+        const opener = _sigFindComponentTrigger(arg, upload?.dataset.origin);
+        closeSignalUploadReviewModal();
+        openSignalUploadModal(arg, opener);
+      } else {
+        renderSignals();
+      }
     });
   } catch (err) {
     if (_sigPendingUpload === state) {
@@ -1284,7 +1322,7 @@ async function confirmSignalReviewedUpload() {
   }
 }
 
-function openSignalUploadModal(arg) {
+function openSignalUploadModal(arg, trigger) {
   if (!_sigCanManage()) return;
   const summary = _sigSummaryFromArg(arg);
   if (!summary) return;
@@ -1300,7 +1338,7 @@ function openSignalUploadModal(arg) {
     }
     return;
   }
-  closeSignalUploadModal();
+  closeSignalUploadModal({ returnFocus: false });
   const record = _sigRecordsMap().get(_sigRecordId(summary.componentType, summary.compareKey)) || summary.record || null;
   const clipCount = Number(record?.clipCount || 0);
   const argValue = `${summary.componentType}|${summary.compareKey}`;
@@ -1311,6 +1349,8 @@ function openSignalUploadModal(arg) {
   overlay.id = "signalUploadModalOverlay";
   overlay.className = "signals-upload-modal-overlay";
   overlay.dataset.action = "closeSignalUploadModalOverlay";
+  overlay.dataset.component = argValue;
+  overlay.dataset.origin = trigger?.classList.contains("signals-coverage-missing") ? "coverage" : "chip";
   overlay.innerHTML = `
     <div class="signals-upload-modal" role="dialog" aria-modal="true" aria-labelledby="signalUploadModalTitle">
       <header class="signals-upload-modal__head">
@@ -1340,6 +1380,7 @@ function openSignalUploadModal(arg) {
       id: "signalUploadModalOverlay",
       scrollElement: "signalUploadModalOverlay",
       blocking: true,
+      onEscape: closeSignalUploadModal,
     });
   } else if (typeof trapFocus === "function") {
     trapFocus(overlay);
@@ -1349,16 +1390,17 @@ function openSignalUploadModal(arg) {
 function openSignalComponentDetails(arg) {
   const summary = _sigSummaryFromArg(arg);
   if (!summary) return;
-  closeSignalUploadModal();
+  closeSignalUploadModal({ returnFocus: false });
   _sigSelected = { componentType: summary.componentType, compareKey: summary.compareKey };
   renderSignals();
+  focusLayerElement(document.querySelector("#signalsApp .signals-detail-head h2"));
 }
 
 async function watchSignalUploadModalClip(arg) {
   const summary = _sigSummaryFromArg(arg);
   if (!summary) return;
-  closeSignalUploadModal();
-  const opened = await _sigOpenFirstClipForSummary(summary);
+  const opener = document.querySelector('#signalUploadModalOverlay [data-action="watchSignalUploadModalClip"]');
+  const opened = await _sigOpenFirstClipForSummary(summary, opener);
   if (!opened && typeof showToast === "function") {
     showToast("No signal clip is ready yet.", { type: "warning", duration: 2200 });
   }
@@ -1436,16 +1478,16 @@ function initSignals() {
   renderSignals();
 }
 
-function openSignalComponent(arg) {
+function openSignalComponent(arg, trigger) {
   const summary = _sigSummaryFromArg(arg);
   if (!summary) return;
   _sigSelected = { componentType: summary.componentType, compareKey: summary.compareKey };
   if (_sigCanManage() && _sigSummaryRequiresVideo(summary)) {
-    openSignalUploadModal(arg);
+    openSignalUploadModal(arg, trigger);
     return;
   }
   if (_sigShouldOpenClipDirectly() && _sigCanOpenSummaryClip(summary)) {
-    _sigOpenFirstClipForSummary(summary)
+    _sigOpenFirstClipForSummary(summary, trigger)
       .then((opened) => {
         if (!opened) renderSignals();
       })
@@ -1453,6 +1495,7 @@ function openSignalComponent(arg) {
     return;
   }
   renderSignals();
+  focusLayerElement(_sigFindComponentTrigger(arg));
 }
 
 function _sigProbeDuration(file) {
@@ -1482,17 +1525,24 @@ async function uploadSelectedSignalClip(event) {
   if (!file || !_sigSelected) return;
   const summary = _sigFindSummary(_sigSelected.componentType, _sigSelected.compareKey);
   if (!summary) return;
-  openSignalUploadReviewModal(file);
+  const inputId = event?.target?.id;
+  const opener = document.querySelector(`[data-action="triggerClick"][data-target="${CSS.escape(inputId || "")}"]`);
+  openSignalUploadReviewModal(file, opener);
 }
 
 function saveSignalDetails() {
   if (!_sigCanManage() || !_sigSelected) return;
   const summary = _sigFindSummary(_sigSelected.componentType, _sigSelected.compareKey);
   if (!summary) return;
-  _sigUpsertRecord(summary, {
-    visibility: document.getElementById("signalVisibility")?.value || "published",
-    notes: document.getElementById("signalNotes")?.value || "",
-  });
+  try {
+    _sigUpsertRecord(summary, {
+      visibility: document.getElementById("signalVisibility")?.value || "published",
+      notes: document.getElementById("signalNotes")?.value || "",
+    });
+  } catch (error) {
+    showToast(error.message, { type: "error", duration: 3500 });
+    return;
+  }
   if (typeof recordPlayerPublishStatus === "function") {
     recordPlayerPublishStatus("signals", {
       label: `Signal details updated: ${summary.displayValue}`,
@@ -1500,6 +1550,7 @@ function saveSignalDetails() {
   }
   showToast("Signal details saved", { type: "success", duration: 1800 });
   renderSignals();
+  focusLayerElement(document.querySelector('#signalsApp [data-action="saveSignalDetails"]'));
 }
 
 async function deleteSignalClip(clipId) {
@@ -1519,14 +1570,14 @@ async function deleteSignalClip(clipId) {
       const sig = _sigClipKey(summary.componentType, summary.compareKey);
       const data = await window.playClips.removeForSig(sig, clipId, { publishType: "signals" });
       assertReady();
-      const remaining = Array.isArray(data.clips) ? data.clips.length : 0;
-      if (remaining) {
-        _sigUpsertRecord(summary, { clipCount: remaining });
-      } else {
-        _sigDeleteRecordIfEmpty(_sigRecordId(summary.componentType, summary.compareKey), remaining);
-      }
+      const remaining = _sigNormalizeClipList(data);
+      _sigUpsertRecord(summary, {
+        clipCount: remaining.length,
+        durationMs: Number(remaining[0]?.duration || 0) * 1000,
+      });
       showToast("Signal clip deleted", { type: "success", duration: 1800 });
       renderSignals();
+      focusLayerElement(document.querySelector('#signalsApp [data-target="signalClipFile"]'));
     });
   } catch (err) {
     showToast(err?.message || "Could not delete signal clip.", { type: "error", duration: 3500 });
@@ -2088,8 +2139,7 @@ window.addEventListener("play-clip-uploaded", (event) => {
   _sigUpsertRecord(summary, {
     clipCount: 1,
     durationMs: Number(detail.clip?.duration || 0) * 1000,
-    visibility: "published",
-    notes: summary.record?.notes || "",
+    ...(signal.publishNewSignal !== false ? { visibility: "published" } : {}),
   });
   if (typeof recordPlayerPublishStatus === "function") {
     recordPlayerPublishStatus("signals", { label: `Signal uploaded: ${summary.displayValue}` });

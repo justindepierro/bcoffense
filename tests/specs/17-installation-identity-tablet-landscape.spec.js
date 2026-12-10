@@ -317,7 +317,16 @@ test("Smart Installation Report keeps keyboard focus and lets Print work before 
   await dismissFirstUse(page);
   await goToTab(page, "installation");
   await page.evaluate(() => {
-    window.print = () => document.body.setAttribute("data-test-report-printed", "true");
+    new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        for (const frame of mutation.addedNodes) {
+          if (!frame.matches?.("iframe.isolated-print-frame")) continue;
+          frame.addEventListener("load", () => {
+            frame.contentWindow.print = () => { frame.dataset.testReportPrinted = "true"; };
+          }, { once: true });
+        }
+      }
+    }).observe(document.body, { childList: true });
   });
 
   const trigger = page.locator("#installation").getByRole("button", { name: /Smart Report/ });
@@ -329,7 +338,10 @@ test("Smart Installation Report keeps keyboard focus and lets Print work before 
   await page.keyboard.press("Tab");
   await expect(printButton).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.locator("body")).toHaveAttribute("data-test-report-printed", "true");
+  const printFrame = page.locator("iframe.isolated-print-frame");
+  await expect(printFrame).toHaveAttribute("data-test-report-printed", "true");
+  await printFrame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+  await expect(printFrame).toHaveCount(0);
   await expect(report).toBeVisible();
 
   await page.keyboard.press("Escape");

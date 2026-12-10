@@ -520,9 +520,11 @@
       credentials: "same-origin",
       headers: { Accept: "application/json" },
     });
-    if (!response.ok) return [];
+    if (response.status === 404) return [];
+    if (!response.ok) throw new Error(`Clip list request failed (${response.status}).`);
     const data = await response.json().catch(() => null);
-    return data && Array.isArray(data.clips) ? data.clips : [];
+    if (!Array.isArray(data?.clips)) throw new Error("The clip list response was incomplete.");
+    return data.clips;
   }
 
   async function readManifest(sig, opts = {}) {
@@ -1375,6 +1377,7 @@
     overlay.setAttribute("role", "dialog");
     overlay.setAttribute("aria-modal", "true");
     overlay.setAttribute("aria-label", "Video clip viewer");
+    overlay.hidden = true;
 
     const panel = document.createElement("div");
     panel.className = "pc-viewer";
@@ -1395,6 +1398,16 @@
     const video = document.createElement("video");
     video.className = "pc-viewer-video";
     configureLoopPreviewVideo(video);
+    const message = document.createElement("div");
+    message.className = "pc-viewer-message";
+    message.hidden = true;
+    const status = document.createElement("p");
+    status.setAttribute("role", "status");
+    const retryButton = document.createElement("button");
+    retryButton.type = "button";
+    retryButton.className = "btn btn-sm btn-secondary";
+    retryButton.textContent = "Try Again";
+    message.append(status, retryButton);
 
     const controls = document.createElement("div");
     controls.className = "pc-viewer-controls";
@@ -1422,17 +1435,37 @@
 
     panel.appendChild(head);
     panel.appendChild(video);
+    panel.appendChild(message);
     panel.appendChild(controls);
     panel.appendChild(caption);
     overlay.appendChild(panel);
     document.body.appendChild(overlay);
 
-    const state = { clips: [], index: 0 };
+    const state = { clips: [], index: 0, request: 0 };
+
+    const clearVideo = () => {
+      video.hidden = true;
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    };
+
+    const showMessage = (text, retry) => {
+      if (document.activeElement === retryButton) focusLayerElement(closeBtn);
+      clearVideo();
+      status.textContent = text;
+      retryButton.hidden = !retry;
+      retryButton.onclick = retry || null;
+      message.hidden = false;
+    };
 
     const show = (i) => {
       if (!state.clips.length) return;
       state.index = Math.max(0, Math.min(i, state.clips.length - 1));
       const clip = state.clips[state.index];
+      if (document.activeElement === retryButton) focusLayerElement(closeBtn);
+      message.hidden = true;
+      video.hidden = false;
       video.pause();
       video.src = clip.url || fileUrl(state.play, clip.id);
       video.load();
@@ -1453,24 +1486,29 @@
     };
 
     const close = () => {
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
+      state.request++;
+      clearVideo();
       overlay.classList.remove("visible");
-      document.removeEventListener("keydown", onKey, true);
+      overlay.hidden = true;
+      closeLayer(overlay);
     };
 
     const onKey = (e) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        close();
-      } else if (e.key === "ArrowRight" && !nextBtn.disabled) {
+      if (e.target.closest?.("select, video") || controls.hidden) return;
+      if (e.key === "ArrowRight" && !nextBtn.disabled) {
+        e.preventDefault();
         show(state.index + 1);
       } else if (e.key === "ArrowLeft" && !prevBtn.disabled) {
+        e.preventDefault();
         show(state.index - 1);
       }
     };
 
+    video.addEventListener("error", () => {
+      if (!overlay.hidden && !video.hidden && video.getAttribute("src")) {
+        showMessage("This clip could not be played. Check the connection and try again.", () => show(state.index));
+      }
+    });
     closeBtn.addEventListener("click", close);
     overlay.addEventListener("click", (e) => {
       if (e.target === overlay) close();
@@ -1478,45 +1516,66 @@
     prevBtn.addEventListener("click", () => show(state.index - 1));
     nextBtn.addEventListener("click", () => show(state.index + 1));
     select.addEventListener("change", () => show(Number(select.value) || 0));
+    overlay.addEventListener("keydown", onKey);
 
     return {
       overlay,
       title,
       select,
       controls,
+      caption,
       state,
       show,
-      open() {
+      showMessage,
+      open(returnFocus) {
+        const host = document.fullscreenElement || document.body;
+        if (overlay.parentElement !== host) host.appendChild(overlay);
+        overlay.hidden = false;
         overlay.classList.add("visible");
-        document.addEventListener("keydown", onKey, true);
+        openLayer(overlay, {
+          id: "play-clip-viewer",
+          exclusive: false,
+          initialFocus: closeBtn,
+          returnFocus,
+          scrollElement: panel,
+          onEscape: close,
+        });
       },
     };
   }
 
-  async function openPlayClipViewer(play, label) {
+  async function openPlayClipViewer(play, label, returnFocus = document.activeElement) {
     if (!play) return;
-    let clips = [];
-    try {
-      clips = await list(play);
-    } catch (_err) {
-      clips = [];
-    }
-    if (!Array.isArray(clips) || !clips.length) {
-      if (typeof showToast === "function") {
-        showToast("No video clips for this play yet.", { type: "info" });
-      }
-      return;
-    }
     if (!_viewer) _viewer = buildClipViewer();
     const v = _viewer;
+    const request = ++v.state.request;
     v.state.play = play;
-    v.state.clips = clips;
+    v.state.clips = [];
     v.title.textContent =
       label ||
       [play.formation, play.protection, play.play].filter(Boolean).join(" ") ||
       "Video clips";
-    const multi = clips.length > 1;
-    v.controls.style.display = multi ? "" : "none";
+    v.controls.hidden = true;
+    v.caption.textContent = "";
+    v.open(returnFocus);
+    v.showMessage("Checking video clips…");
+    let clips;
+    try {
+      clips = await list(play);
+    } catch (_err) {
+      if (request !== v.state.request) return;
+      v.showMessage("Video clips could not be loaded. Check the connection and try again.", () =>
+        openPlayClipViewer(play, label, returnFocus),
+      );
+      return;
+    }
+    if (request !== v.state.request) return;
+    if (!clips.length) {
+      v.showMessage("No video clips for this play yet.");
+      return;
+    }
+    v.state.clips = clips;
+    v.controls.hidden = clips.length <= 1;
     v.select.innerHTML = "";
     clips.forEach((clip, i) => {
       const opt = document.createElement("option");
@@ -1524,7 +1583,6 @@
       opt.textContent = clip.label || `Clip ${i + 1}`;
       v.select.appendChild(opt);
     });
-    v.open();
     v.show(0);
   }
 
@@ -1534,7 +1592,7 @@
     return source[n] || null;
   }
 
-  function openPlaybookClipViewer(idx) {
+  function openPlaybookClipViewer(idx, trigger) {
     const source =
       typeof filteredPlays !== "undefined" && Array.isArray(filteredPlays)
         ? filteredPlays
@@ -1542,13 +1600,13 @@
           ? plays
           : [];
     const play = _resolvePlayFromList(source, idx);
-    if (play) openPlayClipViewer(play);
+    if (play) return openPlayClipViewer(play, "", trigger);
   }
 
-  function openScriptClipViewer(idx) {
+  function openScriptClipViewer(idx, trigger) {
     const source = typeof script !== "undefined" && Array.isArray(script) ? script : [];
     const play = _resolvePlayFromList(source, idx);
-    if (play) openPlayClipViewer(play);
+    if (play) return openPlayClipViewer(play, "", trigger);
   }
 
   window.openPlayClipViewer = openPlayClipViewer;

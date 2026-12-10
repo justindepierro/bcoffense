@@ -603,10 +603,10 @@ function updatePlayPresentationClipsButton() {
   btn.hidden = !hasClips;
 }
 
-function openPlayPresentationClips() {
+function openPlayPresentationClips(trigger) {
   const item = playPresentationState.items[playPresentationState.index];
   if (!item || typeof window.openPlayClipViewer !== "function") return;
-  window.openPlayClipViewer(item.play, getPlayPresentationPlayLabel(item.play));
+  window.openPlayClipViewer(item.play, getPlayPresentationPlayLabel(item.play), trigger);
 }
 
 // Show the 🎥 header button only when the current play has a ready tutorial.
@@ -628,13 +628,14 @@ function updatePlayPresentationTutorialsButton() {
 
 // Opens the deferred tutorial viewer for the current play. `uid` (from a
 // detail-panel row) preselects one video; the header button passes none.
-function openPlayPresentationTutorials(uid) {
+function openPlayPresentationTutorials(uidOrTrigger, trigger) {
   const item = playPresentationState.items[playPresentationState.index];
   if (!item || typeof window.openPlayTutorialViewer !== "function") return;
+  const uid = typeof uidOrTrigger === "string" ? uidOrTrigger : "";
   window.openPlayTutorialViewer(
     item.play,
     getPlayPresentationPlayLabel(item.play),
-    uid ? { uid } : {},
+    { uid, returnFocus: uid ? trigger : uidOrTrigger },
   );
 }
 
@@ -1570,7 +1571,7 @@ function openSelectedPlaybookPresentation() {
   return openPlayPresentation(items, startIndex, "playbook");
 }
 
-function openPlaybookPresentation(filteredIndex) {
+function openPlaybookPresentation(filteredIndex, trigger = document.activeElement) {
   const targetIndex = parseInt(filteredIndex, 10);
   const items = getPlayPresentationItemsFromPlaybook();
   const startIndex = items.findIndex((item) => item.sourceIndex === targetIndex);
@@ -1587,7 +1588,19 @@ function openPlaybookPresentation(filteredIndex) {
     return false;
   }
   selectPlaybookRow(targetIndex);
-  return openPlayPresentation(items, startIndex, "playbook");
+  const play = items[startIndex].play;
+  const returnFocus = () => {
+    if (trigger?.isConnected && trigger.getClientRects().length) return trigger;
+    if (currentActiveTab !== "playbook") return null;
+    // Diagram readiness can replace the source row while the presenter is open.
+    const index = filteredPlays.findIndex((candidate) => samePlayRef(candidate, play));
+    if (index < 0) return null;
+    const selector = trigger?.hasAttribute("data-img-play-idx")
+      ? `[data-img-play-idx="${index}"]`
+      : `[data-action="openPlaybookPresentation"][data-arg="${index}"]`;
+    return [...document.querySelectorAll(`#playbook ${selector}`)].find((button) => button.getClientRects().length);
+  };
+  return openPlayPresentation(items, startIndex, "playbook", { returnContext: { focus: returnFocus } });
 }
 
 function openScriptPresentation(scriptIndex, options = {}) {
@@ -1802,7 +1815,7 @@ function openPlayPresentation(items, startIndex, source, options = {}) {
 
   const requestedReturn = options?.returnContext || null;
   playPresentationState.returnFocus =
-    requestedReturn?.focus instanceof HTMLElement
+    requestedReturn?.focus instanceof HTMLElement || typeof requestedReturn?.focus === "function"
       ? requestedReturn.focus
       : document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -1973,10 +1986,16 @@ function closePlayPresentation(opts = {}) {
       requestAnimationFrame(() => window.scrollTo({ top: returnContext.scrollY, behavior: "auto" }));
     }
   }
-  if (playPresentationState.returnFocus?.isConnected) {
-    playPresentationState.returnFocus.focus({ preventScroll: playPresentationState.source === "team-stream" });
-  }
+  const returnFocus = playPresentationState.returnFocus;
   playPresentationState.returnFocus = null;
+  const source = playPresentationState.source;
+  const restoreFocus = () => {
+    if (overlay.classList.contains("is-open")) return;
+    const focusTarget = typeof returnFocus === "function" ? returnFocus() : returnFocus;
+    if (focusTarget?.isConnected) focusTarget.focus({ preventScroll: source === "team-stream" });
+  };
+  if (fullscreenExit) fullscreenExit.then(restoreFocus);
+  else restoreFocus();
   document.dispatchEvent(new CustomEvent("play-presentation-closed", {
     detail: { source: playPresentationState.source, preserveDestination: opts.preserveDestination === true, fullscreenExit },
   }));
@@ -2116,11 +2135,27 @@ function getPlayPresentationScoreRailMarkup(play) {
   return renderPlayReadinessPresentationScoreRail(play);
 }
 
-function setPlayPresentationDiagramMessage(frame, message) {
+function setPlayPresentationDiagramMessage(frame, message, retry) {
   if (!frame) return;
   const emptyState = document.createElement("div");
   emptyState.className = "pp-diagram-empty";
-  emptyState.textContent = message;
+  const text = document.createElement("span");
+  text.setAttribute("role", "status");
+  text.textContent = message;
+  emptyState.appendChild(text);
+  if (retry) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-secondary pp-diagram-retry";
+    button.textContent = "Retry diagram";
+    button.addEventListener("click", () => {
+      button.disabled = true;
+      frame.tabIndex = -1;
+      frame.focus({ preventScroll: true });
+      retry();
+    });
+    emptyState.appendChild(button);
+  }
   frame.replaceChildren(emptyState);
 }
 
@@ -2507,11 +2542,16 @@ function installPlayPresentationDiagramRenderer(frame, image, play, token) {
   }
 }
 
-async function loadPlayPresentationDiagram(play, token) {
+async function loadPlayPresentationDiagram(play, token, options = {}) {
   const frame = document.getElementById("playPresentationDiagram");
   if (!frame) return;
   cleanupPlayPresentationDiagramRenderer();
   updatePlayPresentationDiagramStatus("checking", "Diagram checking");
+  const retry = () => {
+    if (isCurrentPlayPresentationDiagram(play)) {
+      loadPlayPresentationDiagram(play, playPresentationState.imageToken, { fresh: true });
+    }
+  };
   if (!window.playImages) {
     const copy = getPlayPresentationDiagramStatusCopy("missing");
     setPlayPresentationDiagramMessage(frame, copy.message);
@@ -2522,7 +2562,7 @@ async function loadPlayPresentationDiagram(play, token) {
   try {
     const readiness =
       window.playImages && typeof window.playImages.ensureDisplayReadinessForPlay === "function"
-        ? await window.playImages.ensureDisplayReadinessForPlay(play)
+        ? await window.playImages.ensureDisplayReadinessForPlay(play, options)
         : {
           status: "ready",
           url: typeof window.ensurePlayImageUrl === "function"
@@ -2542,7 +2582,8 @@ async function loadPlayPresentationDiagram(play, token) {
       const diagnosticLine = diagnosticUser && diagnosticUser.role !== "player"
         ? `\nDiagnostic: status=${readiness?.status || "none"}, key=${typeof getPlayMediaId === "function" ? getPlayMediaId(play) || "(none)" : "?"}${readiness?.message ? `, ${readiness.message}` : ""}`
         : "";
-      setPlayPresentationDiagramMessage(currentFrame, copy.message + diagnosticLine);
+      const canRetry = readiness?.status === "load-error" || readiness?.status === "offline";
+      setPlayPresentationDiagramMessage(currentFrame, copy.message + diagnosticLine, canRetry ? retry : null);
       updatePlayPresentationDiagramStatus(copy.pill, copy.label);
       return;
     }
@@ -2569,6 +2610,7 @@ async function loadPlayPresentationDiagram(play, token) {
     setPlayPresentationDiagramMessage(
       currentFrame,
       copy.message,
+      retry,
     );
     updatePlayPresentationDiagramStatus(copy.pill, copy.label);
   }
@@ -3208,6 +3250,7 @@ function handlePlayPresentationTouchEnd(event) {
 function handlePlayPresentationKeydown(event) {
   const overlay = document.getElementById("playPresentationOverlay");
   if (!overlay?.classList.contains("is-open")) return;
+  if (typeof getActiveLayerState === "function" && getActiveLayerState()?.element !== overlay) return;
 
   // Do not turn ordinary cursor movement or a typed mode number inside a
   // discussion composer into presenter navigation.
@@ -3287,7 +3330,11 @@ document.addEventListener("fullscreenchange", () => {
   playPresentationWasNativeFullscreen = nativeFullscreen;
   queuePlayPresentationViewportSync();
   if (overlay?.classList.contains("is-open")) {
-    if (leftNativeFullscreen && !document.fullscreenElement && playPresentationState.source === "team-stream") {
+    // WebKit can consume Escape to leave fullscreen before dispatching keydown.
+    const layer = typeof getActiveLayerState === "function" ? getActiveLayerState() : null;
+    if (leftNativeFullscreen && ["play-clip-viewer", "play-tutorial-viewer"].includes(layer?.id)) {
+      layer.onEscape?.();
+    } else if (leftNativeFullscreen && !document.fullscreenElement && playPresentationState.source === "team-stream") {
       closePlayPresentation();
       return;
     }

@@ -508,10 +508,10 @@ function showSmartInstallReport() {
   if (report.gameReadySummary.plays.length > 0) {
     html += `
       <div class="sir-section sir-section-collapsed" id="sirGameReadySection">
-        <div class="sir-section-title sir-section-toggle" data-action="toggleSirCollapse">
+        <button type="button" class="sir-section-title sir-section-toggle" data-action="toggleSirCollapse" aria-expanded="false">
           ✅ Game Ready Roster <span class="sir-section-hint">${report.gameReadySummary.count} play${report.gameReadySummary.count !== 1 ? "s" : ""} fully installed</span>
-          <span class="sir-collapse-icon">▶</span>
-        </div>
+          <span class="sir-collapse-icon" aria-hidden="true">▶</span>
+        </button>
         <div class="sir-collapsible">
           <div class="sir-list">`;
 
@@ -540,8 +540,8 @@ function showSmartInstallReport() {
   html += `</div>`; // close .sir-container
 
   showModal(html, {
-    title: "🧠 Smart Installation Report",
-    confirmText: "Close",
+    title: "Smart Installation Report",
+    icon: "🧠",
   });
 }
 
@@ -779,27 +779,14 @@ function printSmartInstallReport() {
     </div>`;
 
     content.innerHTML = html;
-    container.classList.remove("hidden");
-    document.body.dataset.printMode = "install";
-
-    setupPrintPageStyle(
-      "@media print { @page { size: letter portrait; margin: 0.3in; } }",
-    );
-
-    setTimeout(() => {
-      try {
-        const restoreTitle = setPrintTitle("Install-Report");
-        window.print();
-        restoreTitle();
-      } finally {
-        container.classList.add("hidden");
-        delete document.body.dataset.printMode;
-      }
-    }, 150);
+    const opener = document.activeElement;
+    printIsolatedArtifact(container, {
+      title: buildPrintStudioFilename("Install-Report"),
+      pageStyle: "@media print { @page { size: letter portrait; margin: 0.3in; } }",
+      onAfterPrint: () => focusLayerElement(opener),
+    });
   } catch (err) {
     console.error("printSmartInstallReport error:", err);
-    document.getElementById("installReportPrint")?.classList?.add("hidden");
-    delete document.body.dataset.printMode;
     showToast("❌ Error printing install report.", {
       duration: 4000,
       type: "error",

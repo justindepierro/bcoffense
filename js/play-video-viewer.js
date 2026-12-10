@@ -45,6 +45,7 @@ function _ptvBuildViewer() {
   overlay.setAttribute("role", "dialog");
   overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-label", "Tutorial video viewer");
+  overlay.hidden = true;
 
   const panel = document.createElement("div");
   panel.className = "ptv-viewer";
@@ -76,6 +77,7 @@ function _ptvBuildViewer() {
   message.hidden = true;
   const messageText = document.createElement("p");
   messageText.className = "ptv-message-text";
+  messageText.setAttribute("role", "status");
   const retryBtn = document.createElement("button");
   retryBtn.type = "button";
   retryBtn.className = "btn btn-sm btn-secondary ptv-retry";
@@ -144,10 +146,11 @@ function _ptvBuildViewer() {
   // "processing". Each state keeps its own copy so a player can tell "not
   // published yet" apart from "you are offline" and "this failed to load".
   const showMessage = (kind, text, { retry = null } = {}) => {
-    detachEngine();
+    if (document.activeElement === retryBtn && typeof focusLayerElement === "function") focusLayerElement(closeBtn);
     video.hidden = true;
-    controls.hidden = true;
-    caption.textContent = "";
+    detachEngine();
+    controls.hidden = state.videos.length <= 1;
+    if (!state.videos.length) caption.textContent = "";
     message.hidden = false;
     message.dataset.kind = kind;
     messageText.textContent = text;
@@ -185,7 +188,6 @@ function _ptvBuildViewer() {
     const seq = ++state.loadSeq;
     state.recoveredMediaError = false;
     state.retriedNetworkError = false;
-    detachEngine();
     showMessage("checking", "Loading tutorial video\u2026");
     applyOrientation(row.orientation === "portrait");
     updateCaption(row);
@@ -208,6 +210,7 @@ function _ptvBuildViewer() {
     video.poster = urls.thumbnail || "";
 
     try {
+      if (!urls.hls) throw new Error("The tutorial playback link is unavailable.");
       if (_ptvSupportsNativeHls(video)) {
         video.src = urls.hls;
       } else {
@@ -315,18 +318,24 @@ function _ptvBuildViewer() {
 
   const close = () => {
     state.loadSeq += 1;
+    video.hidden = true;
     detachEngine();
     overlay.classList.remove("visible");
-    document.removeEventListener("keydown", onKeyNav, true);
+    overlay.hidden = true;
+    if (typeof closeLayer === "function") closeLayer(overlay);
   };
 
   const onKeyNav = (e) => {
-    if (e.key === "Escape") {
-      e.stopPropagation();
+    if (e.key === "Escape" && typeof openLayer !== "function") {
       close();
-    } else if (e.key === "ArrowRight" && !nextBtn.disabled && !controls.hidden) {
+      return;
+    }
+    if (e.target.closest?.("select, video") || controls.hidden) return;
+    if (e.key === "ArrowRight" && !nextBtn.disabled) {
+      e.preventDefault();
       showIndex(state.index + 1);
-    } else if (e.key === "ArrowLeft" && !prevBtn.disabled && !controls.hidden) {
+    } else if (e.key === "ArrowLeft" && !prevBtn.disabled) {
+      e.preventDefault();
       showIndex(state.index - 1);
     }
   };
@@ -338,6 +347,7 @@ function _ptvBuildViewer() {
   prevBtn.addEventListener("click", () => showIndex(state.index - 1));
   nextBtn.addEventListener("click", () => showIndex(state.index + 1));
   select.addEventListener("change", () => showIndex(Number(select.value) || 0));
+  overlay.addEventListener("keydown", onKeyNav);
 
   return {
     overlay,
@@ -350,9 +360,23 @@ function _ptvBuildViewer() {
     showMessage,
     showIndex,
     loadCurrent,
-    open() {
+    open(returnFocus) {
+      const host = document.fullscreenElement || document.body;
+      if (overlay.parentElement !== host) host.appendChild(overlay);
+      overlay.hidden = false;
       overlay.classList.add("visible");
-      document.addEventListener("keydown", onKeyNav, true);
+      if (typeof openLayer === "function") {
+        openLayer(overlay, {
+          id: "play-tutorial-viewer",
+          exclusive: false,
+          initialFocus: closeBtn,
+          returnFocus,
+          scrollElement: panel,
+          onEscape: close,
+        });
+      } else {
+        closeBtn.focus();
+      }
     },
     close,
   };
@@ -381,6 +405,7 @@ async function openPlayTutorialViewer(play, label, opts = {}) {
   if (!play || typeof window.playVideos === "undefined") return;
   if (!_ptvViewer) _ptvViewer = _ptvBuildViewer();
   const v = _ptvViewer;
+  const seq = ++v.state.loadSeq;
   v.title.textContent =
     label ||
     [play.formation, play.protection, play.play].filter(Boolean).join(" ") ||
@@ -388,7 +413,7 @@ async function openPlayTutorialViewer(play, label, opts = {}) {
   v.state.play = play;
   v.state.videos = [];
   v.controls.hidden = true;
-  v.open();
+  v.open(opts.returnFocus);
   v.showMessage("checking", "Checking tutorial videos\u2026");
 
   if (navigator.onLine === false) {
@@ -404,11 +429,13 @@ async function openPlayTutorialViewer(play, label, opts = {}) {
   try {
     rows = await window.playVideos.list(play);
   } catch (err) {
+    if (seq !== v.state.loadSeq) return;
     v.showMessage(..._ptvDescribePlaybackError(err), {
       retry: () => openPlayTutorialViewer(play, label, opts),
     });
     return;
   }
+  if (seq !== v.state.loadSeq) return;
 
   const ready = (Array.isArray(rows) ? rows : []).filter((row) => row.status === "ready");
   if (!ready.length) {
@@ -450,7 +477,7 @@ function _ptvResolvePlayFromList(source, idx) {
   return source[n] || null;
 }
 
-function openPlaybookTutorialViewer(idx) {
+function openPlaybookTutorialViewer(idx, trigger) {
   const source =
     typeof filteredPlays !== "undefined" && Array.isArray(filteredPlays)
       ? filteredPlays
@@ -458,11 +485,11 @@ function openPlaybookTutorialViewer(idx) {
         ? plays
         : [];
   const play = _ptvResolvePlayFromList(source, idx);
-  if (play) openPlayTutorialViewer(play);
+  if (play) return openPlayTutorialViewer(play, "", { returnFocus: trigger });
 }
 
-function openScriptTutorialViewer(idx) {
+function openScriptTutorialViewer(idx, trigger) {
   const source = typeof script !== "undefined" && Array.isArray(script) ? script : [];
   const play = _ptvResolvePlayFromList(source, idx);
-  if (play) openPlayTutorialViewer(play);
+  if (play) return openPlayTutorialViewer(play, "", { returnFocus: trigger });
 }

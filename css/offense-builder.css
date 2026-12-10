@@ -112,7 +112,7 @@
 /* Body layout */
 .ob-body {
   display: grid;
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: minmax(245px, 340px) minmax(0, 1fr);
   gap: var(--space-md);
 }
 .ob-source-rail {
@@ -122,6 +122,31 @@
 }
 .ob-source-rail-heading {
   display: none;
+}
+@media screen and (min-width: 901px) {
+  body:not(.is-mobile-screen) #offensebuilder.panel.active {
+    overflow: hidden;
+  }
+
+  body:not(.is-mobile-screen) #offensebuilder :is(#offenseBuilderContent, .ob-container) {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    width: 100%;
+  }
+
+  body:not(.is-mobile-screen) #offensebuilder :is(.ob-body, .ob-play-list) {
+    flex: 1 1 auto;
+  }
+
+  body:not(.is-mobile-screen) #offensebuilder :is(.ob-body, .ob-source-rail, .ob-play-list, .ob-sidebar) {
+    min-height: 0;
+  }
+
+  body:not(.is-mobile-screen) #offensebuilder :is(.ob-play-list, .ob-sidebar) {
+    max-height: none;
+  }
 }
 @media (max-width: 900px) {
   .ob-body {
@@ -288,6 +313,7 @@
   display: block;
   font-weight: 600;
   font-size: var(--font-size-md);
+  overflow-wrap: anywhere;
 }
 .ob-card-meta {
   display: flex;
@@ -401,13 +427,16 @@
 }
 .ob-detail-title {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: var(--space-xs);
   margin-bottom: var(--space-sm);
 }
 .ob-detail-title h3 {
   margin: 0;
   font-size: var(--font-size-xl);
+  overflow-wrap: anywhere;
 }
 .ob-detail-stars {
   display: flex;
@@ -465,12 +494,12 @@ button.ob-constraint-chip:focus-visible,
   outline-offset: 2px;
 }
 .ob-constraint-found {
-  background: var(--color-success-light);
-  color: var(--color-success-hover);
+  background: var(--color-status-ok-bg);
+  color: var(--color-status-ok-text);
 }
 .ob-constraint-missing {
-  background: var(--color-danger-light);
-  color: var(--color-danger-hover);
+  background: var(--color-status-error-bg);
+  color: var(--color-status-error-text);
   cursor: default;
 }
 
@@ -489,6 +518,7 @@ button.ob-constraint-chip:focus-visible,
 /* Key player rows */
 .ob-kp-list {
   flex-direction: column;
+  align-items: flex-start;
   gap: 4px;
 }
 .ob-kp-row {
