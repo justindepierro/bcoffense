@@ -322,7 +322,10 @@ test("Smart Installation Report keeps keyboard focus and lets Print work before 
         for (const frame of mutation.addedNodes) {
           if (!frame.matches?.("iframe.isolated-print-frame")) continue;
           frame.addEventListener("load", () => {
-            frame.contentWindow.print = () => { frame.dataset.testReportPrinted = "true"; };
+            frame.contentWindow.print = () => {
+              frame.contentWindow.dispatchEvent(new Event("beforeprint"));
+              frame.dataset.testReportPrinted = "true";
+            };
           }, { once: true });
         }
       }

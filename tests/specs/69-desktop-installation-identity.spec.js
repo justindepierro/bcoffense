@@ -218,7 +218,10 @@ test("Identity and Installation send complete documents to print and return focu
         for (const frame of mutation.addedNodes) {
           if (!frame.matches?.("iframe.isolated-print-frame")) continue;
           frame.addEventListener("load", () => {
-            frame.contentWindow.print = () => { frame.dataset.testPrintInvoked = "true"; };
+            frame.contentWindow.print = () => {
+              frame.contentWindow.dispatchEvent(new Event("beforeprint"));
+              frame.dataset.testPrintInvoked = "true";
+            };
           }, { once: true });
         }
       }

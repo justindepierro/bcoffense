@@ -4,7 +4,7 @@ const { login, dismissFirstUse, goToTab } = require("./helpers");
 
 test("desktop Game Plan print keeps filtered calls and starts each bucket on its own page", async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local Chromium PDF renderer.");
-  await page.addInitScript(() => { window.print = () => {}; });
+  await page.addInitScript(() => { window.print = () => { window.dispatchEvent(new Event("beforeprint")); }; });
   await login(page, { role: "coach" });
   await dismissFirstUse(page);
   await goToTab(page, "gameplan");
@@ -83,7 +83,7 @@ test("desktop Game Plan print keeps filtered calls and starts each bucket on its
 
 test("desktop Game Plan fit wraps sparse calls and offers readable pages for a dense board", async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local Chromium PDF renderer.");
-  await page.addInitScript(() => { window.print = () => {}; });
+  await page.addInitScript(() => { window.print = () => { window.dispatchEvent(new Event("beforeprint")); }; });
   await login(page, { role: "coach" });
   await dismissFirstUse(page);
   await goToTab(page, "gameplan");
@@ -178,7 +178,7 @@ test("desktop Game Plan fit wraps sparse calls and offers readable pages for a d
 
 test("desktop Game Plan Index Cards print both faces in order and return to the builder", async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || testInfo.project.name !== "chromium-desktop", "Requires the local Chromium PDF renderer.");
-  await page.addInitScript(() => { window.print = () => {}; });
+  await page.addInitScript(() => { window.print = () => { window.dispatchEvent(new Event("beforeprint")); }; });
   await login(page, { role: "coach" });
   await dismissFirstUse(page);
   await goToTab(page, "gameplan");

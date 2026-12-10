@@ -39,7 +39,7 @@ test("wristband component formatting applies independently on screen and in prin
   await expect(second).not.toContainText("Shft");
 
   const printed = await page.evaluate(() => {
-    window.print = () => {};
+    window.print = () => { window.dispatchEvent(new Event("beforeprint")); };
     _executeClassicWristbandPrint([0], "one-per-page");
     return Array.from(document.querySelectorAll("#wristbandPrintCards .wristband-cell.filled .cell-play"))
       .slice(0, 2).map((cell) => cell.textContent);
@@ -218,7 +218,7 @@ test("script print uses each period's protection and display formatting", async 
 
 test("desktop Script Packet preserves period formatting and wristband choices through print", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "chromium-desktop", "Exercises the desktop Packet controls and print artifact.");
-  await page.addInitScript(() => { window.print = () => { window.__packetPrintRequested = true; }; });
+  await page.addInitScript(() => { window.print = () => { window.dispatchEvent(new Event("beforeprint")); window.__packetPrintRequested = true; }; });
   await goToTab(page, "script");
   await page.evaluate((longCall) => {
     script = [
@@ -289,7 +289,7 @@ test("desktop Script Packet preserves period formatting and wristband choices th
 
 test("desktop 8-up Script Packet expands an overflowing call with its diagram", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "chromium-desktop", "Exercises desktop preview and isolated print geometry.");
-  await page.addInitScript(() => { window.print = () => { window.__packetPrintRequested = true; }; });
+  await page.addInitScript(() => { window.print = () => { window.dispatchEvent(new Event("beforeprint")); window.__packetPrintRequested = true; }; });
   await goToTab(page, "script");
   await page.evaluate(async () => {
     const longCall = "Repeat the final blocking check before motion. ".repeat(26) + "FINAL DIAGRAM ALERT";
@@ -1221,7 +1221,7 @@ test("an undetected front print completion warns instead of prompting for backs"
       }
       return originalTimeout(callback, delay, ...args);
     };
-    window.print = () => { window.__testIndexPrintOpened = true; };
+    window.print = () => { window.dispatchEvent(new Event("beforeprint")); window.__testIndexPrintOpened = true; };
     try {
       _csIndexStartManualDuplex({ cards: "all", sides: "both", copies: 1, delivery: "manual" });
     } finally {

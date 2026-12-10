@@ -126,9 +126,13 @@ function closeSavedScriptsArchive({ returnFocus = true, immediate = false } = {}
   else setTimeout(() => overlay.remove(), 180);
 }
 
+let cloudSavedScriptSearch = null;
+let cloudSavedScriptRestorePending = false;
+
 function closeCloudSavedScriptRecovery({ returnFocus = true, immediate = false } = {}) {
   const overlay = document.getElementById("cloudSavedScriptRecoveryOverlay");
   if (!overlay) return;
+  cloudSavedScriptSearch?.abort();
   if (typeof closeLayer === "function") closeLayer(overlay, { returnFocus });
   overlay.classList.remove("visible");
   overlay.setAttribute("aria-hidden", "true");
@@ -159,6 +163,12 @@ function renderCloudSavedScriptRecoveryResults(results = [], query = "", message
   }).join("");
 }
 
+function setCloudSavedScriptRecoveryPending(overlay, pending) {
+  overlay.querySelectorAll('input[type="search"], [data-action="searchCloudSavedScripts"], [data-action="restoreCloudSavedScript"]')
+    .forEach((control) => { control.disabled = pending; });
+  overlay.querySelector("#cloudSavedScriptRecoveryResults").setAttribute("aria-busy", String(pending));
+}
+
 function openCloudSavedScriptRecovery(trigger = document.activeElement) {
   if (!isAdminUser()) return;
   closeCloudSavedScriptRecovery({ returnFocus: false, immediate: true });
@@ -169,12 +179,16 @@ function openCloudSavedScriptRecovery(trigger = document.activeElement) {
   document.body.appendChild(overlay);
   overlay.classList.add("visible");
   const input = overlay.querySelector("#cloudSavedScriptRecoveryQuery");
+  if (cloudSavedScriptRestorePending) {
+    renderCloudSavedScriptRecoveryResults([], "", "Restoring a saved script…");
+    setCloudSavedScriptRecoveryPending(overlay, true);
+  }
   openLayer(overlay, {
     id: "cloudSavedScriptRecoveryOverlay",
     blocking: true,
     exclusive: false,
     scrollElement: overlay.querySelector(".custom-modal-body"),
-    initialFocus: input,
+    initialFocus: cloudSavedScriptRestorePending ? '[data-action="closeCloudSavedScriptRecovery"]' : input,
     returnFocus: trigger,
     onEscape: () => closeCloudSavedScriptRecovery(),
   });
@@ -190,33 +204,50 @@ function openCloudSavedScriptRecovery(trigger = document.activeElement) {
 }
 
 async function searchCloudSavedScripts() {
+  if (cloudSavedScriptRestorePending) return;
+  cloudSavedScriptSearch?.abort();
   const input = document.getElementById("cloudSavedScriptRecoveryQuery");
+  if (!input) return;
   const query = String(input?.value || "").trim();
   if (query.length < 2) {
     renderCloudSavedScriptRecoveryResults([], query, "Enter at least two characters to search cloud history.");
     input?.focus();
     return;
   }
+  const search = new AbortController();
+  cloudSavedScriptSearch = search;
   renderCloudSavedScriptRecoveryResults([], query, "Searching immutable cloud history…");
   try {
     const response = await fetch(`/admin/script-recovery?query=${encodeURIComponent(query)}`, {
       credentials: "same-origin",
       headers: { Accept: "application/json" },
+      signal: search.signal,
     });
     const result = await response.json().catch(() => ({}));
+    if (search.signal.aborted) return;
     if (!response.ok || !result?.ok) throw new Error(result?.error || "Cloud history could not be searched.");
     renderCloudSavedScriptRecoveryResults(result.candidates || [], query);
   } catch (err) {
+    if (search.signal.aborted) return;
     renderCloudSavedScriptRecoveryResults([], query, err?.message || "Cloud history could not be searched.");
+  } finally {
+    if (cloudSavedScriptSearch === search) cloudSavedScriptSearch = null;
   }
 }
 
 async function restoreCloudSavedScript(sourceRevision, scriptId) {
-  const button = document.querySelector(`[data-action="restoreCloudSavedScript"][data-source-revision="${CSS.escape(String(sourceRevision || ""))}"][data-sid="${CSS.escape(String(scriptId || ""))}"]`);
-  if (button) {
-    button.disabled = true;
-    button.textContent = "Restoring…";
-  }
+  if (cloudSavedScriptRestorePending || !isAdminUser()) return;
+  const user = getCurrentAuthUser();
+  const overlay = document.getElementById("cloudSavedScriptRecoveryOverlay");
+  if (!overlay?.classList.contains("visible")) return;
+  const button = overlay.querySelector(`[data-action="restoreCloudSavedScript"][data-source-revision="${CSS.escape(String(sourceRevision || ""))}"][data-sid="${CSS.escape(String(scriptId || ""))}"]`);
+  if (!button || button.disabled) return;
+
+  cloudSavedScriptRestorePending = true;
+  cloudSavedScriptSearch?.abort();
+  setCloudSavedScriptRecoveryPending(overlay, true);
+  button.textContent = "Restoring…";
+  let failed = false;
   try {
     const response = await fetch("/admin/script-recovery", {
       method: "POST",
@@ -225,19 +256,33 @@ async function restoreCloudSavedScript(sourceRevision, scriptId) {
       body: JSON.stringify({ sourceRevision, scriptId }),
     });
     const result = await response.json().catch(() => ({}));
+    if (getCurrentAuthUser() !== user) return;
     if (!response.ok || !result?.ok) throw new Error(result?.error || "The script could not be restored.");
     const name = result?.script?.name || "Saved script";
-    closeCloudSavedScriptRecovery();
+    if (overlay.classList.contains("visible")) closeCloudSavedScriptRecovery();
     showToast(`${name} restored to the team cloud library. Refresh this page to load it here.`, {
       type: "success",
       duration: 6500,
     });
   } catch (err) {
-    if (button) {
-      button.disabled = false;
-      button.textContent = "Restore";
-    }
+    if (getCurrentAuthUser() !== user) return;
+    failed = true;
     showToast(err?.message || "The script could not be restored.", { type: "error", duration: 6000 });
+  } finally {
+    cloudSavedScriptRestorePending = false;
+    const openOverlay = document.getElementById("cloudSavedScriptRecoveryOverlay");
+    if (openOverlay?.classList.contains("visible")) {
+      setCloudSavedScriptRecoveryPending(openOverlay, false);
+      if (openOverlay !== overlay) {
+        renderCloudSavedScriptRecoveryResults();
+      } else {
+        button.textContent = "Restore";
+        if (failed && getActiveLayerState()?.element === overlay &&
+            (document.activeElement === document.body || document.activeElement === button)) {
+          button.focus({ preventScroll: true });
+        }
+      }
+    }
   }
 }
 

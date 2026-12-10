@@ -24,13 +24,18 @@ test.beforeEach(async ({ page, browserName }) => {
       base.href = location.origin;
       printDocument.querySelector("head").prepend(base);
       window.boardAuditPrintJobs.push(`<!doctype html>${printDocument.outerHTML}`);
+      if (!window.boardAuditRefusePrint) window.dispatchEvent(new Event("beforeprint"));
     };
     new MutationObserver((entries) => {
       for (const entry of entries) {
         for (const frame of entry.addedNodes) {
           if (!frame.matches?.("iframe.isolated-print-frame")) continue;
           frame.addEventListener("load", () => {
-            frame.contentWindow.print = () => { frame.dataset.auditOpened = "true"; };
+            frame.contentWindow.print = () => {
+              if (window.boardAuditRefusePrint) window.boardAuditRefusedFrame = true;
+              else frame.contentWindow.dispatchEvent(new Event("beforeprint"));
+              frame.dataset.auditOpened = "true";
+            };
           }, { once: true });
         }
       }
@@ -225,6 +230,32 @@ test("Call Sheet 4×6 faces pair in one job and manual duplex waits for the back
   await expect(launch).toBeFocused();
 });
 
+test("a refused native prompt cleans up Call Sheet and Index Card print without prompting for backs", async ({ page }) => {
+  await seedCallSheet(page);
+  const screenTitle = await page.title();
+  await page.evaluate(() => { window.boardAuditRefusePrint = true; });
+  await openAction(page, "callsheet", "Print");
+  await page.getByRole("dialog", { name: "Print Call Sheet" }).getByRole("button", { name: "Print", exact: true }).press("Enter");
+  await expectJobCount(page, 1);
+  await expect(page.locator("#callSheetPrint")).toBeHidden();
+  await expect(page).toHaveTitle(screenTitle);
+  await expect(actions(page, "callsheet")).toBeFocused();
+
+  await page.locator("#callsheetIndexCardsBtn").press("Enter");
+  const launch = page.locator('#callsheet [data-action="openCallSheetIndexCardPrintModal"]');
+  await launch.press("Enter");
+  const setup = page.getByRole("dialog", { name: "Print Index Cards" });
+  await setup.getByLabel("Print method", { exact: true }).selectOption("manual");
+  await setup.getByRole("button", { name: "Print", exact: true }).press("Enter");
+  await expectJobCount(page, 2);
+  await expect(page.locator("body")).not.toHaveClass(/cs-index-printing/);
+  await expect(page.getByRole("dialog", { name: "Front print dialog closed" })).toBeHidden();
+  await expect(page).toHaveTitle(screenTitle);
+  await expect(launch).toBeFocused();
+  await launch.press("Enter");
+  await expect(setup.getByRole("button", { name: "Cancel" })).toBeFocused();
+});
+
 test("Empty Call Sheet Index print controls enable after creating a card", async ({ page }) => {
   await goToTab(page, "callsheet");
   const panel = page.locator("#callsheet");
@@ -348,6 +379,15 @@ test("Game Plan print and Index Card builder clean up and restore the correct co
   await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
   await expect(frame).toHaveCount(0);
   await expect(actions(page, "gameplan")).toBeFocused();
+
+  await page.evaluate(() => { window.boardAuditRefusePrint = true; });
+  await openAction(page, "gameplan", /^Print Board only$/);
+  await setup.getByRole("button", { name: "Print", exact: true }).press("Enter");
+  await page.waitForFunction(() => window.boardAuditRefusedFrame);
+  await expect(setup).toBeHidden();
+  await expect(frame).toHaveCount(0);
+  await expect(actions(page, "gameplan")).toBeFocused();
+  await page.evaluate(() => { window.boardAuditRefusePrint = false; });
 
   await openAction(page, "gameplan", /^Index Cards 4×6 front \/ back$/);
   const builder = page.getByRole("dialog", { name: "4×6 Game Day Index Cards" });

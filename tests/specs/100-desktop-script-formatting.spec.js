@@ -28,7 +28,7 @@ async function openPeriodMenu(page, period) {
 test.beforeEach(async ({ page }, info) => {
   test.skip(!["chromium-desktop", "desktop-webkit"].includes(info.project.name), "Desktop Script workbench only.");
   await page.route(/https:\/\/fonts\.(?:googleapis|gstatic)\.com\//, (route) => route.abort());
-  await page.addInitScript(() => { window.print = () => { window.__scriptPrintRequested = true; }; });
+  await page.addInitScript(() => { window.print = () => { window.dispatchEvent(new Event("beforeprint")); window.__scriptPrintRequested = true; }; });
   await login(page, { role: "coach", username: "coach" });
   await dismissFirstUse(page);
   await goToTab(page, "script");

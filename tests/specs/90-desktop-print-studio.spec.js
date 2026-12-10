@@ -361,7 +361,10 @@ test("Studio launches populated Script, Wristband and Scout output and exports t
         for (const frame of record.addedNodes) {
           if (!frame.matches?.("iframe.isolated-print-frame")) continue;
           frame.addEventListener("load", () => {
-            frame.contentWindow.print = () => { frame.dataset.auditPrintInvoked = "true"; };
+            frame.contentWindow.print = () => {
+              frame.contentWindow.dispatchEvent(new Event("beforeprint"));
+              frame.dataset.auditPrintInvoked = "true";
+            };
           }, { once: true });
         }
       }
@@ -371,8 +374,9 @@ test("Studio launches populated Script, Wristband and Scout output and exports t
   await goToTab(page, "script");
   const actions = page.locator("#script .script-workbench-primary-actions").getByRole("button", { name: "Actions" });
   await actions.press("Enter");
-  await page.getByRole("button", { name: /^Workspace Tools/ }).press("Enter");
-  const tools = page.locator("#scriptToolsDrawer");
+  await page.locator("#pageActionsSheet").getByRole("button", { name: "Workspace Tools", exact: true }).press("Enter");
+  const tools = page.locator("#scriptToolsDrawer.open");
+  await expect(tools).toBeVisible();
   const launcher = tools.getByRole("button", { name: "Print Studio", exact: true });
   const integrations = tools.locator('details[data-script-tools-section="integrations"]');
   if (!(await integrations.evaluate((details) => details.open))) await integrations.locator("summary").click();

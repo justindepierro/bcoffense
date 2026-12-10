@@ -1244,7 +1244,9 @@ function _runCallSheetIndexCardsPrint(options = {}, onComplete = null) {
   // Let the isolated 4×6 root receive two paint frames before print opens.
   // This is especially important in Chromium after a modal has just closed.
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    try { window.print(); } catch (error) {
+    try {
+      if (!requestBrowserPrint()) cleanup(false);
+    } catch (error) {
       cleanup(false);
       console.error("Index Card print could not open:", error);
       showToast("Could not open the print dialog. Your Index Card is still saved.", { type: "error" });

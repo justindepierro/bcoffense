@@ -218,7 +218,10 @@ test("Scout full report and summary print in their own documents with complete d
         for (const frame of mutation.addedNodes) {
           if (!frame.matches?.("iframe.isolated-print-frame")) continue;
           frame.addEventListener("load", () => {
-            frame.contentWindow.print = () => { frame.dataset.testPrintInvoked = "true"; };
+            frame.contentWindow.print = () => {
+              frame.contentWindow.dispatchEvent(new Event("beforeprint"));
+              frame.dataset.testPrintInvoked = "true";
+            };
           }, { once: true });
         }
       }

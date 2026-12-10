@@ -416,9 +416,11 @@ function _csRunPrint(opts) {
     setTimeout(() => {
       let cleaned = false;
       let restoreTitle = null;
+      let cleanupTimer;
       const cleanup = () => {
         if (cleaned) return;
         cleaned = true;
+        clearTimeout(cleanupTimer);
         try {
           if (restoreTitle) restoreTitle();
         } catch (_) { /* benign: title already restored */ }
@@ -431,8 +433,8 @@ function _csRunPrint(opts) {
         restoreTitle = setPrintTitle("Call Sheet", pageLabel);
         window.addEventListener("afterprint", cleanup);
         // Safety net for browsers that never fire afterprint.
-        setTimeout(cleanup, 60000);
-        window.print();
+        cleanupTimer = setTimeout(cleanup, 60000);
+        if (!requestBrowserPrint()) cleanup();
       } catch (e) {
         cleanup();
         console.error("printCallSheet error:", e);

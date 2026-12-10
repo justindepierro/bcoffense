@@ -193,6 +193,21 @@ function showPrintPreview(contentEl, onPrint, onCancel, options = {}) {
   });
 }
 
+function requestBrowserPrint(printWindow = window) {
+  const awaitingLoad = printWindow.document.readyState !== "complete";
+  let started = false;
+  const beforePrint = () => { started = true; };
+  printWindow.addEventListener("beforeprint", beforePrint, { once: true });
+  try {
+    printWindow.print();
+    // Safari can refuse a repeated print request before dispatching either
+    // print event. A loading document may still start the job once loaded.
+    return started || awaitingLoad;
+  } finally {
+    printWindow.removeEventListener("beforeprint", beforePrint);
+  }
+}
+
 /**
  * Print a self-contained copy of an artifact instead of the live application
  * shell. Desktop workspace panels intentionally use fixed heights, scroll
@@ -208,8 +223,8 @@ function showPrintPreview(contentEl, onPrint, onCancel, options = {}) {
  * @param {string} [options.title] - Filename/title for the native print dialog.
  * @param {string} [options.bodyClass] - Additional print-mode class for artifact-specific print CSS.
  * @param {string} [options.pageStyle] - Page rules scoped to this print job.
- * @param {Function} [options.onAfterPrint] - Called once printing is finished.
- * @returns {boolean} True when an isolated print job was started.
+ * @param {Function} [options.onAfterPrint] - Called once the print request settles.
+ * @returns {boolean} True when an isolated print job was queued.
  */
 function printIsolatedArtifact(contentEl, options = {}) {
   if (!(contentEl instanceof HTMLElement)) return false;
@@ -273,7 +288,7 @@ function printIsolatedArtifact(contentEl, options = {}) {
           frameWindow.addEventListener("afterprint", finish, { once: true });
           try {
             frameWindow.focus();
-            frameWindow.print();
+            if (!requestBrowserPrint(frameWindow)) finish();
           } catch (error) {
             console.error("isolated print failed", error);
             finish();

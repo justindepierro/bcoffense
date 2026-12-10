@@ -1024,7 +1024,7 @@ function _getCurrentScriptPacketRecord() {
 }
 
 function _getScriptPacketRecords() {
-  const savedScripts = getSavedScripts({ repair: false });
+  const savedScripts = getActiveSavedScripts({ repair: false });
   return [
     _getCurrentScriptPacketRecord(),
     ...savedScripts.map((savedScript) => ({
@@ -1576,7 +1576,10 @@ async function _saveScriptPacketSampleImage(selectedScripts, options) {
   showToast("Saved the packet page image.", { type: "success" });
 }
 
-function openScriptPacketPrintModal(selectedScripts = _getSelectedScriptPacketRecords()) {
+function openScriptPacketPrintModal(
+  selectedScripts = _getSelectedScriptPacketRecords(),
+  packetTitle = _scriptPacketPrintOptions.packetTitle,
+) {
   if (!selectedScripts.length) return Promise.resolve(false);
   const o = _scriptPacketPrintOptions;
   const returnFocus = document.activeElement;
@@ -1596,7 +1599,7 @@ function openScriptPacketPrintModal(selectedScripts = _getSelectedScriptPacketRe
           <div class="script-packet-print-form">
             <div class="script-packet-print-row script-packet-print-row--wide">
               <label for="scriptPacketTitleInput">Packet title</label>
-              <input id="scriptPacketTitleInput" type="text" maxlength="120" value="${escapeAttr(o.packetTitle || "Practice Script Diagram Packet")}" />
+              <input id="scriptPacketTitleInput" type="text" maxlength="120" value="${escapeAttr(packetTitle || "Practice Script Diagram Packet")}" />
             </div>
             <fieldset class="script-packet-layout-picker">
               <legend>Choose a diagram layout</legend>
@@ -2180,7 +2183,8 @@ async function printScriptPacket() {
     });
     return;
   }
-  const confirmed = await openScriptPacketPrintModal(selectedScripts);
+  const packetTitle = document.getElementById("scriptPacketTitle")?.value.trim() || "Practice Script Packet";
+  const confirmed = await openScriptPacketPrintModal(selectedScripts, packetTitle);
   if (!confirmed) return;
   return _renderScriptPacketAndPrint(selectedScripts);
 }

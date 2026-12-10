@@ -104,7 +104,7 @@ test("desktop Playbook print applies all options and paginates the complete list
     "Requires local Chromium PDF output.",
   );
   await page.addInitScript(() => {
-    window.print = () => {};
+    window.print = () => { window.dispatchEvent(new Event("beforeprint")); };
   });
   await login(page, { role: "coach", username: "coach" });
   await dismissFirstUse(page);

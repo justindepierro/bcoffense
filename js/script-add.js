@@ -667,12 +667,14 @@ async function loadGamePlanBoxIntoScript(boxId) {
 }
 
 async function compareScripts() {
-  const savedScripts = getSavedScripts({ repair: false });
+  const savedScripts = getActiveSavedScripts({ repair: false });
+  const returnFocus = document.querySelector("#scriptToolsDrawer.open .more-tools-btn");
 
   if (savedScripts.length < 2) {
     await showModal("Need at least 2 saved scripts to compare.", {
       title: "Compare Scripts",
       icon: "📊",
+      returnFocus,
     });
     return;
   }
@@ -686,13 +688,14 @@ async function compareScripts() {
   const idx1 = await showListPicker("Select first script:", items, {
     title: "Compare Scripts",
     icon: "📊",
+    returnFocus,
   });
   if (idx1 === null) return;
 
   const idx2 = await showListPicker(
     "Select second script:",
     items.filter((item) => item.value !== idx1),
-    { title: "Compare Scripts", icon: "📊" },
+    { title: "Compare Scripts", icon: "📊", returnFocus },
   );
   if (idx2 === null) return;
 
@@ -742,16 +745,18 @@ async function compareScripts() {
     }
   }
 
-  await showModal(report, { title: "📊 Script Comparison", icon: "📊" });
+  await showModal(escapeHtml(report), { title: "📊 Script Comparison", icon: "📊", returnFocus });
 }
 
 async function mergeFromScript() {
-  const savedScripts = getSavedScripts({ repair: false });
+  const savedScripts = getActiveSavedScripts({ repair: false });
+  const returnFocus = document.querySelector("#scriptToolsDrawer.open .more-tools-btn");
 
   if (savedScripts.length === 0) {
     await showModal("No saved scripts to merge from.", {
       title: "Merge",
       icon: "🔀",
+      returnFocus,
     });
     return;
   }
@@ -764,11 +769,12 @@ async function mergeFromScript() {
   const idx = await showListPicker("Select script to merge plays FROM:", items, {
     title: "Merge From Script",
     icon: "🔀",
+    returnFocus,
   });
   if (idx === null) return;
 
   if (idx < 0 || idx >= savedScripts.length) {
-    await showModal("Invalid selection.", { title: "Error", icon: "⚠️" });
+    await showModal("Invalid selection.", { title: "Error", icon: "⚠️", returnFocus });
     return;
   }
 
@@ -776,34 +782,37 @@ async function mergeFromScript() {
   const sourcePlays = sourceScript.plays.filter((play) => !play.isSeparator);
 
   const mergeChoice = await showChoice(
-    `Merge options for "${sourceScript.name}" (${sourcePlays.length} plays):`,
+    `Merge options for "${escapeHtml(sourceScript.name)}" (${sourcePlays.length} plays):`,
     {
       title: "Merge Options",
       icon: "🔀",
       option1: `Merge ALL (${sourcePlays.length})`,
       option2: "Only unique plays",
+      returnFocus,
     },
   );
   if (!mergeChoice) return;
 
-  saveScriptState();
-
-  let playsToAdd = [];
-  if (mergeChoice === "option1") {
-    playsToAdd = sourcePlays;
-  } else if (mergeChoice === "option2") {
-    const currentSet = new Set(
+  let playsToAdd = sourcePlays;
+  if (mergeChoice === "option2") {
+    const seenCalls = new Set(
       script
         .filter((play) => !play.isSeparator)
         .map((play) => `${play.formation}|${play.play}`),
     );
-    playsToAdd = sourcePlays.filter(
-      (play) => !currentSet.has(`${play.formation}|${play.play}`),
-    );
-  } else {
+    playsToAdd = sourcePlays.filter((play) => {
+      const key = `${play.formation}|${play.play}`;
+      if (seenCalls.has(key)) return false;
+      seenCalls.add(key);
+      return true;
+    });
+  }
+  if (!playsToAdd.length) {
+    showToast("No new plays to merge.", { type: "info" });
     return;
   }
 
+  saveScriptState();
   playsToAdd.forEach((play) => {
     script.push({
       ...play,
