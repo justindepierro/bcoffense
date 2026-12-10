@@ -237,20 +237,22 @@ function setWristbandZoom(level, opts = {}) {
     button.setAttribute("aria-pressed", active ? "true" : "false");
   });
 
-  if (wbZoomLevel === "fit") {
+  const isFit = wbZoomLevel === "fit";
+  const scale = wbZoomLevel === "75" ? 0.75 : 1;
+  const desktopZoom = matchMedia("(hover: hover) and (pointer: fine)").matches && CSS.supports("zoom", "0.75");
+  viewport.classList.toggle("wb-zoomed", !isFit);
+  viewport.style.setProperty("--wb-preview-scale", scale);
+
+  if (isFit || desktopZoom) {
     card.style.removeProperty("transform");
     card.style.removeProperty("transform-origin");
     viewport.style.removeProperty("height");
-    viewport.classList.remove("wb-zoomed");
-    return;
+  } else {
+    card.style.transform = `scale(${scale})`;
+    card.style.transformOrigin = "top left";
+    viewport.style.height = `${Math.ceil(card.offsetHeight * scale) + 20}px`;
   }
-
-  const scale = wbZoomLevel === "75" ? 0.75 : 1;
-  card.style.transform = `scale(${scale})`;
-  card.style.transformOrigin = "top left";
-  viewport.style.height = `${Math.ceil(card.offsetHeight * scale) + 20}px`;
-  viewport.classList.add("wb-zoomed");
-  if (!opts.silent) {
+  if (!isFit && !opts.silent) {
     showToast(`Preview zoom set to ${wbZoomLevel}%`, { type: "info" });
   }
 }
@@ -262,19 +264,76 @@ function shouldRenderWristbandPhoneEditor() {
   );
 }
 
-function toggleWristbandFullscreen() {
-  const preview = document.querySelector(".wristband-preview");
+function setWristbandFullscreenMode(preview, mode) {
+  if (mode) preview.dataset.wbFullscreenMode = mode;
+  else delete preview.dataset.wbFullscreenMode;
+  const expanded = mode === "native" || mode === "fallback";
+  preview.classList.toggle("wb-preview-fullscreen", expanded);
+  const button = preview.querySelector('[data-action="toggleWristbandFullscreen"]');
+  if (!button) return;
+  const wasExpanded = button.getAttribute("aria-pressed") === "true";
+  const label = expanded ? "Exit card builder full screen" : "Open card builder full screen";
+  button.classList.toggle("active", expanded);
+  button.setAttribute("aria-pressed", String(expanded));
+  button.setAttribute("aria-label", label);
+  button.title = label;
+  if (expanded !== wasExpanded && document.body.dataset.activeTab === "wristband") focusLayerElement(button);
+}
+
+async function toggleWristbandFullscreen() {
+  const preview = document.querySelector("#wristband .wristband-preview");
   if (!preview) return;
-  if (document.fullscreenElement) {
-    document.exitFullscreen?.();
+  const mode = preview.dataset.wbFullscreenMode;
+  if (mode === "pending") return;
+  if (mode === "native") {
+    await document.exitFullscreen().catch(() => {});
     return;
   }
-  if (preview.requestFullscreen) {
-    preview.requestFullscreen();
-  } else {
-    preview.classList.toggle("wb-preview-fullscreen");
+  if (mode === "fallback") {
+    setWristbandFullscreenMode(preview, "");
+    return;
+  }
+  // Fullscreen on the document keeps cell editing and other app dialogs in the same surface.
+  const root = document.documentElement;
+  if (document.fullscreenEnabled && root.requestFullscreen) {
+    setWristbandFullscreenMode(preview, "pending");
+    try {
+      await root.requestFullscreen();
+      if (preview.dataset.wbFullscreenMode === "pending") setWristbandFullscreenMode(preview, "native");
+      else if (document.fullscreenElement === root) await document.exitFullscreen();
+      return;
+    } catch (_error) {
+      // The builder can still fill the app viewport when native fullscreen is blocked.
+    }
+  }
+  if (document.body.dataset.activeTab === "wristband") {
+    setWristbandFullscreenMode(preview, "fallback");
   }
 }
+
+document.addEventListener("fullscreenchange", () => {
+  if (document.fullscreenElement === document.documentElement) return;
+  const preview = document.querySelector('#wristband [data-wb-fullscreen-mode="native"]');
+  if (preview) setWristbandFullscreenMode(preview, "");
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented || getActiveLayerState()) return;
+  const preview = document.querySelector('#wristband [data-wb-fullscreen-mode="fallback"]');
+  if (!preview) return;
+  event.preventDefault();
+  setWristbandFullscreenMode(preview, "");
+});
+
+document.addEventListener("bc:tabchange", (event) => {
+  if (event.detail?.tabName === "wristband") return;
+  const preview = document.querySelector("#wristband [data-wb-fullscreen-mode]");
+  if (!preview) return;
+  if (preview.dataset.wbFullscreenMode === "native" && document.fullscreenElement === document.documentElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+  setWristbandFullscreenMode(preview, "");
+});
 
 function finalizeWristbandGridRender(grid, cardData, cellsPerCard) {
   if (typeof traceWristbandAction === "function") {

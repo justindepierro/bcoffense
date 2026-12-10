@@ -53,7 +53,7 @@ function ensureFirstPeriod() {
   });
 }
 
-function addSeparator() {
+function addSeparator(trigger) {
   const defaultColor = (typeof getActiveColorPreset === "function" && getActiveColorPreset()?.primary) || UI_COLORS.periodDefault;
   const overlay = document.createElement("div");
   overlay.className = "period-create-overlay";
@@ -62,11 +62,11 @@ function addSeparator() {
       <h4 id="newPeriodModalTitle">➕ New Period</h4>
       <div class="period-create-fields">
         <div class="pcf-row">
-          <label>Period Name</label>
-          <input type="text" id="newPeriodName" value="" placeholder="e.g., Indy, Team Run, 7-on-7" autofocus />
+          <label for="newPeriodName">Period Name</label>
+          <input type="text" id="newPeriodName" value="" placeholder="e.g., Indy, Team Run, 7-on-7" />
         </div>
         <div class="pcf-row">
-          <label>Time (minutes)</label>
+          <label for="newPeriodMinutes">Time (minutes)</label>
           <input type="number" id="newPeriodMinutes" value="10" min="0" max="60" />
         </div>
         <div class="pcf-row">
@@ -109,7 +109,14 @@ function addSeparator() {
     swatch.addEventListener("click", () => setCreateColor(swatch.dataset.periodColor));
   });
   overlay.querySelector(".script-period-custom-color input")?.addEventListener("input", (event) => setCreateColor(event.target.value));
-  setTimeout(() => document.getElementById("newPeriodName")?.focus(), 50);
+  openLayer(overlay, {
+    id: "script-period-create",
+    exclusive: false,
+    initialFocus: overlay.querySelector("#newPeriodName"),
+    returnFocus: trigger,
+    scrollElement: overlay.querySelector(".period-create-modal"),
+    onEscape: () => closePeriod(overlay),
+  });
 }
 
 function confirmAddPeriod() {
@@ -141,7 +148,8 @@ function confirmAddPeriod() {
   requestRenderScript();
   showToast(`Added period "${name}"`);
   announceScriptA11y(`Added period ${name}`);
-  document.querySelector(".period-create-overlay")?.remove();
+  renderScriptPeriodManager();
+  closePeriod(nameInput.closest(".period-create-overlay"));
 }
 
 function togglePeriodCollapse(periodId) {
@@ -557,7 +565,7 @@ function _getScriptPeriodManagerEntries() {
     .filter(Boolean);
 }
 
-function openScriptPeriodManager() {
+function openScriptPeriodManager(trigger) {
   const existing = document.getElementById("scriptPeriodManagerModal");
   if (existing) closeScriptPeriodManager({ returnFocus: false });
 
@@ -585,9 +593,11 @@ function openScriptPeriodManager() {
     const closeButton = overlay.querySelector(".script-period-manager-close");
     openLayer(overlay, {
       id: "scriptPeriodManagerModal",
+      exclusive: false,
       scrollElement: overlay.querySelector(".script-period-manager-list") || overlay,
       blocking: true,
       initialFocus: closeButton || overlay,
+      returnFocus: trigger,
       onEscape: () => closeScriptPeriodManager(),
     });
   }
@@ -603,9 +613,8 @@ function closeScriptPeriodManager(eventOrOptions = {}) {
   overlay?.remove();
 }
 
-function openScriptPeriodCreatorFromManager() {
-  closeScriptPeriodManager();
-  addSeparator();
+function openScriptPeriodCreatorFromManager(trigger) {
+  addSeparator(trigger);
 }
 
 function renderScriptPeriodManager() {
@@ -618,7 +627,7 @@ function renderScriptPeriodManager() {
   }
 
   list.innerHTML = periods.map((period, index) => `
-    <article class="script-period-manager-item">
+    <article class="script-period-manager-item" data-manager-period-id="${escapeAttr(period.id)}">
       <div class="script-period-manager-order" aria-label="Period ${index + 1}">${index + 1}</div>
       <div class="script-period-manager-main">
         <strong>${escapeHtml(period.label)}</strong>
@@ -635,6 +644,14 @@ function renderScriptPeriodManager() {
   `).join("");
 }
 
+function focusScriptPeriodManagerAction(periodId, action, direction) {
+  const overlay = document.getElementById("scriptPeriodManagerModal");
+  const row = overlay?.querySelector(`[data-manager-period-id="${getPeriodSelectorId(periodId)}"]`);
+  const buttons = Array.from(row?.querySelectorAll(`button[data-action="${action}"]:not(:disabled)`) || []);
+  const preferred = direction && buttons.find((button) => button.dataset.arg === `${periodId}:${direction}`);
+  (preferred || buttons[0] || overlay?.querySelector(".script-period-manager-footer-action"))?.focus();
+}
+
 function moveScriptPeriodFromManager(value) {
   const [periodId, direction] = String(value || "").split(":");
   const periods = _getScriptPeriodManagerEntries();
@@ -643,7 +660,10 @@ function moveScriptPeriodFromManager(value) {
   if (sourceIndex < 0 || targetIndex < 0 || targetIndex >= periods.length) return;
   const target = periods[targetIndex];
   const moved = reorderPeriodById(periodId, target.id, direction === "up" ? "before" : "after");
-  if (moved) renderScriptPeriodManager();
+  if (moved) {
+    renderScriptPeriodManager();
+    focusScriptPeriodManagerAction(periodId, "moveScriptPeriodFromManager", direction);
+  }
 }
 
 function reorderScriptPeriodFromManager(periodId) {
@@ -658,13 +678,22 @@ function duplicateScriptPeriodFromManager(periodId) {
   if (!entry) return;
   duplicatePeriod(entry.index);
   renderScriptPeriodManager();
+  focusScriptPeriodManagerAction(periodId, "duplicateScriptPeriodFromManager");
 }
 
 async function deleteScriptPeriodFromManager(periodId) {
-  const entry = _getScriptPeriodManagerEntries().find((period) => period.id === String(periodId));
+  const periods = _getScriptPeriodManagerEntries();
+  const position = periods.findIndex((period) => period.id === String(periodId));
+  const entry = periods[position];
   if (!entry) return;
   await removeFromScript(entry.index);
+  if (findPeriodIndexById(periodId) >= 0) {
+    focusScriptPeriodManagerAction(periodId, "deleteScriptPeriodFromManager");
+    return;
+  }
   renderScriptPeriodManager();
+  const next = periods[position + 1] || periods[position - 1];
+  focusScriptPeriodManagerAction(next?.id, "deleteScriptPeriodFromManager");
 }
 
 function handlePeriodDragStart(event, periodId) {
@@ -790,6 +819,7 @@ async function savePeriodAsTemplate(separatorIndex) {
     name,
     minutes: separator.minutes || 0,
     notes: separator.notes || "",
+    color: separator.color,
     hideProtection: Boolean(separator.hideProtection),
     plays: plays.map((play) => ({ ...play, id: null })),
   };
@@ -930,7 +960,7 @@ function buildTemplatePreviewMarkup(template) {
   `;
 }
 
-function updatePeriodTemplateModalContent() {
+function updatePeriodTemplateModalContent(focusSelector) {
   const overlay = document.querySelector(".period-create-overlay.template-picker-overlay");
   if (!overlay) return;
 
@@ -976,40 +1006,50 @@ function updatePeriodTemplateModalContent() {
           <button class="btn btn-primary" data-action="insertSelectedTemplate" ${activeTemplate ? "" : "disabled"}>Insert Selected</button>
         `;
   }
+  if (focusSelector) overlay.querySelector(focusSelector)?.focus({ preventScroll: true });
 }
 
-function renderPeriodTemplateModal() {
-  let overlay = document.querySelector(".period-create-overlay.template-picker-overlay");
-  if (!overlay) {
-    overlay = document.createElement("div");
-    overlay.className = "period-create-overlay template-picker-overlay";
-    wireScriptOverlayDismiss(overlay);
-    overlay.innerHTML = `
-      <div class="period-create-modal template-picker-modal" role="dialog" aria-modal="true" aria-labelledby="periodTemplateModalTitle">
-        <h4 id="periodTemplateModalTitle"></h4>
-        <div class="template-picker-toolbar">
-          <input
-            id="templateSearchInput"
-            type="text"
-            class="template-search-input"
-            placeholder="Search templates or plays"
-            data-oninput="filterPeriodTemplates"
-            data-pass="value"
-            aria-label="Search period templates"
-          >
-          <span id="templatePickerCount" class="template-picker-count" role="status" aria-live="polite"></span>
-        </div>
-        <div class="template-picker-layout">
-          <div id="templatePickerList" class="template-picker-list" role="listbox" aria-label="Saved period templates"></div>
-          <div id="templatePreviewPane" class="template-preview-pane"></div>
-        </div>
-        <div id="templatePickerActions" class="period-create-actions template-picker-actions"></div>
-      </div>
-    `;
-    document.body.appendChild(overlay);
+function renderPeriodTemplateModal(trigger) {
+  if (document.querySelector(".period-create-overlay.template-picker-overlay")) {
+    updatePeriodTemplateModalContent('[data-action="returnToTemplateInsert"]');
+    return;
   }
+  const overlay = document.createElement("div");
+  overlay.className = "period-create-overlay template-picker-overlay";
+  wireScriptOverlayDismiss(overlay);
+  overlay.innerHTML = `
+    <div class="period-create-modal template-picker-modal" role="dialog" aria-modal="true" aria-labelledby="periodTemplateModalTitle">
+      <h4 id="periodTemplateModalTitle"></h4>
+      <div class="template-picker-toolbar">
+        <input
+          id="templateSearchInput"
+          type="text"
+          class="template-search-input"
+          placeholder="Search templates or plays"
+          data-oninput="filterPeriodTemplates"
+          data-pass="value"
+          aria-label="Search period templates"
+        >
+        <span id="templatePickerCount" class="template-picker-count" role="status" aria-live="polite"></span>
+      </div>
+      <div class="template-picker-layout">
+        <div id="templatePickerList" class="template-picker-list" role="group" aria-label="Saved period templates"></div>
+        <div id="templatePreviewPane" class="template-preview-pane"></div>
+      </div>
+      <div id="templatePickerActions" class="period-create-actions template-picker-actions"></div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
 
   updatePeriodTemplateModalContent();
+  openLayer(overlay, {
+    id: "script-period-template-picker",
+    exclusive: false,
+    initialFocus: overlay.querySelector("#templateSearchInput"),
+    returnFocus: trigger,
+    scrollElement: overlay.querySelector(".period-create-modal"),
+    onEscape: () => closePeriod(overlay),
+  });
 }
 
 function filterPeriodTemplates(value) {
@@ -1021,19 +1061,19 @@ function previewPeriodTemplate(idx) {
   const parsedIndex = parseInt(idx, 10);
   if (Number.isNaN(parsedIndex) || !periodTemplates[parsedIndex]) return;
   selectedPeriodTemplateIndex = parsedIndex;
-  updatePeriodTemplateModalContent();
+  updatePeriodTemplateModalContent(`[data-action="previewPeriodTemplate"][data-arg="${parsedIndex}"]`);
   announceScriptA11y(`Previewing template ${periodTemplates[parsedIndex].name}`);
 }
 
 function returnToTemplateInsert() {
   templateModalMode = "insert";
-  updatePeriodTemplateModalContent();
+  updatePeriodTemplateModalContent('[data-action="manageTemplates"]');
 }
 
 function insertSelectedTemplate() {
   if (selectedPeriodTemplateIndex < 0 || !periodTemplates[selectedPeriodTemplateIndex]) return;
   doInsertTemplate(selectedPeriodTemplateIndex);
-  document.querySelector(".period-create-overlay.template-picker-overlay")?.remove();
+  closePeriod(document.querySelector(".period-create-overlay.template-picker-overlay"));
 }
 
 async function deleteSelectedTemplate() {
@@ -1041,7 +1081,7 @@ async function deleteSelectedTemplate() {
   await doDeleteTemplate(selectedPeriodTemplateIndex);
 }
 
-function insertPeriodFromTemplate() {
+function insertPeriodFromTemplate(trigger) {
   if (periodTemplates.length === 0) {
     showToast("No templates saved yet — use 💾 on a period header first");
     return;
@@ -1050,12 +1090,13 @@ function insertPeriodFromTemplate() {
   templateModalMode = "insert";
   templateModalSearchTerm = "";
   selectedPeriodTemplateIndex = 0;
-  renderPeriodTemplateModal();
+  renderPeriodTemplateModal(trigger);
 }
 
 function doInsertTemplate(idx) {
   if (idx < 0 || idx >= periodTemplates.length) return;
   const template = periodTemplates[idx];
+  const color = String(template.color || "").trim();
   saveScriptState();
 
   const newSeparator = {
@@ -1063,6 +1104,7 @@ function doInsertTemplate(idx) {
     label: template.name,
     minutes: template.minutes,
     notes: template.notes || "",
+    color: /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color) ? color : UI_COLORS.periodDefault,
     hideProtection: Boolean(template.hideProtection),
     id: Date.now() + Math.random(),
   };
@@ -1106,14 +1148,15 @@ async function doDeleteTemplate(idx) {
   refreshPeriodTemplateQuickPick();
   selectedPeriodTemplateIndex = Math.min(idx, periodTemplates.length - 1);
   if (periodTemplates.length > 0) {
-    updatePeriodTemplateModalContent();
+    updatePeriodTemplateModalContent('[data-action="returnToTemplateInsert"]');
   } else {
-    document.querySelector(".period-create-overlay.template-picker-overlay")?.remove();
+    closePeriod(document.querySelector(".period-create-overlay.template-picker-overlay"));
   }
   showToast(`Deleted template "${name}"`);
 }
 
-// Alias needed because the delegated Overlay-close check strips the suffix
-function closePeriod() {
-  document.querySelector(".period-create-overlay")?.remove();
+function closePeriod(overlay) {
+  if (!overlay) return;
+  closeLayer(overlay);
+  overlay.remove();
 }

@@ -181,13 +181,6 @@ function renderScriptTimelineBalance(period) {
     </span>`;
 }
 
-function renderScriptTimelineActions(period) {
-  const label = period.label || "Period";
-  // Timeline cards navigate. Their editing actions live with the actual
-  // period, avoiding a second dense command strip for every period.
-  return `<span class="script-timeline-actions" aria-label="${escapeHtml(label)} timeline status">Manage in period</span>`;
-}
-
 function renderScriptTimeline(renderContext) {
   const timelineEl = document.getElementById("scriptTimeline");
   if (!timelineEl) return;
@@ -243,7 +236,6 @@ function renderScriptTimeline(renderContext) {
             </button>
             <span class="script-timeline-load" aria-label="${loadPct}% of ${hasTimedPlan ? "practice time" : "practice reps"}"><span></span></span>
           </span>
-          ${renderScriptTimelineActions(period)}
         </article>`;
       })
       .join("")}

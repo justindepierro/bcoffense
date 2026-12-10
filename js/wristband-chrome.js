@@ -174,7 +174,7 @@ function startPlayerWristband(opts = {}) {
   );
   if (hiddenPlayCount > 0 && !opts.suppressHiddenWarning) {
     showToast(
-      `${hiddenPlayCount} play${hiddenPlayCount === 1 ? "" : "s"} in cells 21-${WB_ROWS * normalizeWristbandColumns(wbClassicColumns)} will be hidden in Player mode but remain saved.`,
+      `${hiddenPlayCount} play${hiddenPlayCount === 1 ? "" : "s"} will be hidden in Player format and remain saved.`,
       { type: "warning", duration: 6000 },
     );
   }
@@ -212,7 +212,7 @@ async function switchWristbandFormat() {
 
   if (switchingToPlayer && hiddenPlayCount > 0) {
     const ok = await showConfirm(
-      `<p>Player format displays the first <strong>${WB_ROWS}</strong> cells on each card.</p><p><strong>${hiddenPlayCount}</strong> play${hiddenPlayCount === 1 ? "" : "s"} in cells 21–${WB_ROWS * normalizeWristbandColumns(wbClassicColumns)} will remain safely saved and reappear when you switch back to Classic.</p>`,
+      `<p>Player format shows the first <strong>${WB_ROWS}</strong> slots on each card, reading each Classic row from left to right.</p><p><strong>${hiddenPlayCount}</strong> play${hiddenPlayCount === 1 ? "" : "s"} outside those slots will remain safely saved and reappear when you switch back to Classic.</p>`,
       {
         title: "Switch to Player Format?",
         icon: "🃏",

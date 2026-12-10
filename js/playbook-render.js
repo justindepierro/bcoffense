@@ -1013,10 +1013,10 @@ async function addPlayToWeek(idx) {
   const playSnapshot = JSON.stringify(play);
   const playLabel = play.play || play.formation || "this play";
   const destinations = [
-    { label: "Game Plan", value: "gameplan" },
     { label: "Practice Script", value: "script" },
-    { label: "Wristband", value: "wristband" },
-    { label: "Call Sheet", value: "callsheet" },
+    { label: "Open Game Plan", value: "gameplan" },
+    { label: "Open Wristband", value: "wristband" },
+    { label: "Open Call Sheet", value: "callsheet" },
   ];
   const dest = await showListPicker(`Add "${escapeHtml(playLabel)}" to:`, destinations, {
     title: "Add to Week",
@@ -1285,38 +1285,39 @@ function initPlaybookKeyboard() {
       const rows = document.querySelectorAll("#playbookTable tbody tr");
       if (rows.length === 0) return;
 
+      const selectedIndex = getVisiblePlaybookSelectedIndex();
       switch (e.key) {
         case "ArrowDown":
           e.preventDefault();
           selectAndRevealIndex(
-            selectedRowIndex >= 0
-              ? selectedRowIndex + 1
+            selectedIndex >= 0
+              ? selectedIndex + 1
               : currentPage * PLAYS_PER_PAGE,
           );
           break;
         case "ArrowUp":
           e.preventDefault();
           selectAndRevealIndex(
-            selectedRowIndex >= 0
-              ? selectedRowIndex - 1
+            selectedIndex >= 0
+              ? selectedIndex - 1
               : currentPage * PLAYS_PER_PAGE,
           );
           break;
         case "Enter":
           e.preventDefault();
-          if (selectedRowIndex >= 0) {
+          if (selectedIndex >= 0) {
             if (typeof isAdminUser === "function" && !isAdminUser()) {
-              openPlaybookPresentation(selectedRowIndex);
+              openPlaybookPresentation(selectedIndex);
             } else {
-              addPlayFromPlaybook(selectedRowIndex);
+              addPlayFromPlaybook(selectedIndex);
             }
           }
           break;
         case "c":
           if (e.metaKey || e.ctrlKey) {
-            if (selectedRowIndex >= 0 && filteredPlays[selectedRowIndex]) {
+            if (selectedIndex >= 0) {
               e.preventDefault();
-              copyPlayName(filteredPlays[selectedRowIndex].play);
+              copyPlayName(filteredPlays[selectedIndex].play);
             }
           }
           break;

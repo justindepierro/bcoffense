@@ -62,7 +62,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **25. Search.** Verify play name, field and tag queries, shortcut focus, clear, highlights, pagination, and recovery from no results.
 - [x] **26. Filters.** Combine formation, base play, personnel, motion, protection, tempo, media, Game Plan, JV, Scout, and week filters. Verify rows and active indicators.
 - [x] **27. Columns and sorting.** Toggle columns, sort from headers, apply two-key sorts, and verify saved options and horizontal alignment.
-- [ ] **28. Selection and row actions.** Exercise row menus, visible-row selection, and bulk actions. Verify the target of open, edit, duplicate, delete, copy, and send.
+- [x] **28. Selection and row actions.** Exercise row menus, visible-row selection, and bulk actions. Verify the target of Present, Edit, Save & Add Same As, Delete, Copy, and Send.
 - [x] **29. Play editor.** Create and edit, use Save and Add Another and Previous/Next, then close with dirty values. Verify the intended play after reload.
 - [x] **30. Fields and variants.** Exercise roster and responsibility pickers, personnel overrides, Opposite/Same As, inherited fields, and reset.
 - [ ] **31. Collections.** Save, load, rename, share, and remove a collection. Verify membership and order with active filters and after reload.
@@ -73,8 +73,8 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 ## 35–43 · Practice Script
 
 - [x] **35. Workbench.** Edit name and date, switch among Coach Grid, Expanded, Run View, and Field View, jump from the timeline, and open saved scripts, Print Packet, and Workspace Tools. Verify the working script stays in context.
-- [ ] **36. Available plays.** Use search, advanced filters, selection, Add Selected, and Add All. Verify counts, target period, and filter behavior after insertion.
-- [ ] **37. Periods.** Create, rename, duplicate, reorder, jump to, and delete periods. Insert a template and verify rows and settings move with the period.
+- [x] **36. Available plays.** Use search, advanced filters, selection, Add Selected, and Add Filtered. Verify counts, target period, and filter behavior after insertion.
+- [x] **37. Periods.** Create, rename, duplicate, reorder, jump to, and delete periods. Insert a template and verify rows and settings move with the period.
 - [x] **38. Rep editing.** Edit calls, defense, assignments, notes, and readiness where offered. Verify the intended row through navigation, filters, and reload.
 - [ ] **39. Row and bulk operations.** Exercise selection, drag, sort, duplicate, move, delete, Undo, and Redo. Verify period boundaries and row order.
 - [x] **40. Formatting.** Check fields, density, shift and motion styles, wristband numbers, and per-period protection. Compare rows, presentation, and print.
@@ -84,7 +84,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 
 ## 44–51 · Wristband
 
-- [ ] **44. Format and card navigation.** Start Classic and Player formats, switch between them, change columns or zoom where offered, and verify active card and preview.
+- [x] **44. Format and card navigation.** Start Classic and Player formats, switch between them, change columns or zoom where offered, and verify active card and preview.
 - [x] **45. Card management.** Add, rename, duplicate, reorder, and remove cards. Verify numbering and cell contents after save and reload.
 - [ ] **46. Library and fill.** Test search, filters, favorites, recent plays, Auto-Fill, Smart Fill, and duplicate prevention with empty, partial, and full cards.
 - [x] **47. Cell editor.** Open by mouse, keyboard, and context menu. Add, replace, clear, and select related plays or variants. Verify exact cell and cancel behavior.
@@ -277,6 +277,11 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2146` | 48 · Wristband operations sign-off | Chromium and desktop WebKit verified literal Find & Replace across cards, including punctuation and approved personnel, with exact confirmation counts. They also checked swap and drop targets, merge and unmerge, copied Can links, cross-card batch move and clear, and cell ordering and formatting through Undo, Redo, and reload. See the [Wristband operations spec](tests/specs/106-desktop-wristband-operations.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-four-wristband-operations/`. |
 | `v2146` | 96 · Wristband output partial | The preview selector shows each checked card and flags clipping across the checked set. A fully occupied later Classic card clipped the long fixture on Standard stock at both Default and −2 pt in Chromium PDF and desktop WebKit print layout. Clearing the adjacent slot and merging fit the complete call on Standard at Default. Printed order, card sizes, copies, and Player position assignments passed the tested jobs. See the [Wristband output spec](tests/specs/108-desktop-wristband-print.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-four-wristband-print/`. |
 | `v2146` | 06, 100 · Twenty-fourth fix batch retest | The Chromium coaching workflow and both Wristband formatter regressions passed, alongside scoped Playbook, Script, and Wristband regressions in Chromium and desktop WebKit. See `.gate-artifacts/desktop-audit/batch-twenty-four-cross-workbench/`. |
+| `v2147` | 28 · Playbook selection and row actions sign-off | Chromium and desktop WebKit opened the real row menu by right-click and Shift+F10, verified Arrow and Escape, and checked the exact play for Present, Edit, Copy, Script, and Game Plan actions. Pagination kept Present and Copy on the visible page. Confirmed bulk placement hit only the filtered calls in the selected Script period and Call Sheet category. Save & Add Same As kept a separate play record. Delete, cancellation, and reload preserved the intended row membership. See the [row actions spec](tests/specs/110-desktop-playbook-row-actions.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-five-playbook-row-actions/`. |
+| `v2147` | 36 · Script Play Library sign-off | Chromium and desktop WebKit combined search, type, and formation for 53 results on two pages. Select page acted on one page and counted its checked rows. Hidden selections survived filter changes. Add Selected and Add Filtered placed the intended calls in different periods and preserved filters. The row picker kept the approved variant and immediately updated the corresponding On badge. Both engines verified cancelled adds, immediate submission of a pending search, and rejection of a changed target period. See the [Script Play Library spec](tests/specs/113-desktop-script-library.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-five-script-library/`. |
+| `v2147` | 37 · Script periods sign-off | Chromium and desktop WebKit created, renamed, duplicated, moved, jumped to, and deleted periods through the desktop tools. Keyboard focus survived organizer updates, cancellations, and the template preview. A saved period template retained its calls, reps, notes, protection setting, and color on insertion and after reopening the practice. The More controls and timeline were checked with a narrow desktop viewport and the Play Library open. See the [periods spec](tests/specs/112-desktop-script-periods.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-five-script-periods/`. |
+| `v2147` | 44 · Wristband format and card navigation sign-off | Chromium and desktop WebKit started and switched Classic and Player formats, preserved the active card, hidden calls, and visible numbers, and verified the filled- and empty-active print defaults. Player preview followed the active position while it was selected for printing. Both engines measured Fit, 75%, and 100% during resize and verified native fullscreen, cell editing in fullscreen, and rejection and unavailable-API fallback with focus return. The tablet editor regression passed. See the [format and navigation spec](tests/specs/111-desktop-wristband-format-navigation.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-five-wristband-format-navigation/`. |
+| `v2147` | 06, 100 · Twenty-fifth fix batch retest | Both desktop engines passed eight cross-workbench cases for Game Plan handoffs, the full coaching workflow, and Classic and Player print output. Existing Script workbench and Play Library tests also passed. See `.gate-artifacts/desktop-audit/batch-twenty-five-cross-workbench/`. |
 
 ### First fix batch
 
@@ -491,6 +496,15 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 35 | Choosing Field View moves keyboard focus from the hidden dropdown to Field. Build and Field expose their pressed state. Field View displays larger calls, rep counts, and full period headers on dense scripts. Timeline jumps reveal the intended period header in the rep list, including offscreen headers in WebKit. |
 | 48 | Find & Replace shows the exact count, handles punctuation literally, and retains approved personnel formatting on locally renamed calls. It traps focus above the grid. Drag feedback highlights the target cell and clears after drop. Merging uses the current Can link and drops any absorbed cell from the batch selection. |
 | 96 | The print preview provides a selector for the checked cards and identifies clipped calls on cards outside the current preview. Changing the previewed card leaves the complete print selection and order intact. |
+
+### Twenty-fifth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 28 | The Playbook row menu renders actionable items and restores focus. Pagination clears any hidden active row. The bulk destination picker sends directly to Script and Call Sheet, and labels the Game Plan and Wristband destinations as workspace links for manual placement. |
+| 36 | Select page and the selection status show their exact scope. Search redraws preserve the focused row control. Period choices open from the keyboard and return focus after Escape or cancellation. The On badge follows the exact approved variant and updates when the practice changes. |
+| 37 | The period organizer restores focus after reordering, duplicating, and deleting. New Period and template dialogs return to their launch control. Templates keep the original color. The More controls fit in short and wide desktop layouts, and timeline cards keep the jump control and period counts visible. With the Play Library open at 1181 × 640, Build, Field, and Present All each have a clear click target. |
+| 44 | Fit follows the available space. Fixed zoom retains the card scale and scrolls inside the preview. Native fullscreen and its in-app fallback keep the builder usable and restore focus on exit. Print Preview starts with the active card and position when selected, and explains the fallback for an empty active card. |
 
 ### Open desktop findings
 

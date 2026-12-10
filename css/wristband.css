@@ -482,6 +482,21 @@ body.app-ready:not(.is-mobile-screen)
   background: var(--color-bg-lighter);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  @supports (zoom: 0.75) {
+    #wbCardViewport.wb-zoomed #wristbandCard {
+      width: 7in;
+      height: 4.2in;
+      max-width: none;
+      zoom: var(--wb-preview-scale, 1);
+    }
+
+    #wbCardViewport.wb-zoomed #wristbandCard.wb-card-columns-3 {
+      width: 10in;
+    }
+  }
+}
+
 .wb-settings-dock[hidden] {
   display: none !important;
 }
@@ -610,8 +625,16 @@ body.app-ready:not(.is-mobile-screen)
   min-height: 40px;
 }
 
-.wristband-preview:fullscreen,
+#wristband:has(.wb-preview-fullscreen) {
+  /* The panel itself stacks below the shell while its fade animation is retained. */
+  position: relative;
+  z-index: calc(var(--z-header) + 1);
+}
+
 .wristband-preview.wb-preview-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-panel-float);
   padding: var(--space-lg);
   overflow: auto;
   background: var(--color-bg-body);

@@ -5569,7 +5569,6 @@ body[data-auth-role="player"] #script.script-player-practice-landing .player-scr
 
 @media screen {
   body[data-auth-role="player"] #script .script-section-head,
-  body[data-auth-role="player"] #script .script-timeline-actions,
   body[data-auth-role="player"] #script .player-script-launcher:has(.player-practice-archive):not(:has(.player-practice-current)) .player-script-launcher-header {
     display: none !important;
   }
@@ -6239,10 +6238,6 @@ body.shell-tablet.is-mobile-screen:not([data-auth-role="player"])
     min-height: 0;
     padding: 9px;
     scroll-snap-align: start;
-  }
-
-  .script-timeline-actions {
-    grid-template-columns: repeat(4, minmax(38px, 1fr));
   }
 
   .script-timeline-action {
@@ -8444,7 +8439,7 @@ body:not(.is-mobile-screen) #script .script-section-head .btn-add-period {
   position: relative;
   display: grid;
   grid-template-columns: 4px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) 24px;
+  grid-template-rows: minmax(0, 1fr);
   align-content: stretch;
   gap: 3px 6px;
   min-width: 0;
@@ -8488,15 +8483,6 @@ body:not(.is-mobile-screen) #script .script-section-head .btn-add-period {
   grid-template-columns: minmax(0, 1fr) 56px;
   align-items: center;
   gap: 6px;
-}
-
-#script .script-timeline-actions {
-  grid-column: 2 / -1;
-  grid-row: 2;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
-  width: 100%;
 }
 
 #script .script-timeline-action {

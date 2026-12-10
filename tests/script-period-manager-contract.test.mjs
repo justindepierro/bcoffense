@@ -9,7 +9,7 @@ const [periods, index, actions] = await Promise.all([
   readFile(new URL("js/page-actions.js", `file://${root}/`), "utf8"),
 ]);
 
-assert.match(periods, /function openScriptPeriodManager\(\)/, "period organizer has a dedicated modal");
+assert.match(periods, /function openScriptPeriodManager\(trigger\)[\s\S]*?returnFocus: trigger/, "period organizer returns focus to its launching control");
 assert.match(periods, /function moveScriptPeriodFromManager\(value\)/, "period organizer can move whole periods");
 assert.match(periods, /function reorderScriptPeriodFromManager\(periodId\)/, "period organizer links to a period play-order modal");
 assert.match(periods, /async function deleteScriptPeriodFromManager\(periodId\)/, "period organizer supports confirmed period deletion");

@@ -1,7 +1,10 @@
 function _renderPagination(totalPages, totalFiltered) {
   let pager = document.getElementById("pbPagination");
+  const active = document.activeElement;
+  const focusedAction = pager?.contains(active) ? active.dataset.action : "";
   if (totalFiltered <= PLAYS_PER_PAGE) {
     if (pager) pager.remove();
+    if (focusedAction) focusLayerElement(document.getElementById("playbookContainer"));
     return;
   }
   if (!pager) {
@@ -16,11 +19,16 @@ function _renderPagination(totalPages, totalFiltered) {
     <span class="pb-page-info">Page ${currentPage + 1} of ${totalPages}</span>
     <button class="btn btn-sm" data-action="pbPageNext" ${currentPage >= totalPages - 1 ? "disabled" : ""}>Next ▶</button>
   `;
+  if (focusedAction) {
+    const enabled = pager.querySelectorAll("button:not([disabled])");
+    focusLayerElement([...enabled].find((button) => button.dataset.action === focusedAction) || enabled[0]);
+  }
 }
 
 function pbPagePrev() {
   if (currentPage > 0) {
     currentPage--;
+    selectedRowIndex = -1;
     requestRenderPlaybook();
   }
 }
@@ -29,8 +37,15 @@ function pbPageNext() {
   const totalPages = Math.ceil(filteredPlays.length / PLAYS_PER_PAGE);
   if (currentPage < totalPages - 1) {
     currentPage++;
+    selectedRowIndex = -1;
     requestRenderPlaybook();
   }
+}
+
+function getVisiblePlaybookSelectedIndex() {
+  const start = currentPage * PLAYS_PER_PAGE;
+  const end = Math.min(start + PLAYS_PER_PAGE, filteredPlays.length);
+  return selectedRowIndex >= start && selectedRowIndex < end ? selectedRowIndex : -1;
 }
 
 function selectPlaybookRow(index) {

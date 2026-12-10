@@ -1606,9 +1606,11 @@ function openSelectedPlaybookPresentation(trigger = document.activeElement) {
     showToast("No filtered plays are available to present.", { type: "warning" });
     return false;
   }
+  const selectedIndex = getVisiblePlaybookSelectedIndex();
+  const targetIndex = selectedIndex >= 0 ? selectedIndex : currentPage * PLAYS_PER_PAGE;
   const startIndex = Math.max(
     0,
-    items.findIndex((item) => item.sourceIndex === selectedRowIndex),
+    items.findIndex((item) => item.sourceIndex === targetIndex),
   );
   return openPlayPresentation(items, startIndex, "playbook", { trigger });
 }

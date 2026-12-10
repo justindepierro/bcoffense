@@ -21,15 +21,17 @@ function isAvailablePlaySelected({ playIdx, personnelVariantId }) {
   return selectedAvailablePlays.get(playIdx)?.personnelVariantId === personnelVariantId;
 }
 
-function updateAvailableActionsUI(filteredCount = 0, pageCount = 0) {
+function updateAvailableActionsUI(filteredCount, pageEntries) {
   const addFilteredBtn = document.getElementById("addAllFilteredBtn");
   const addSelectedBtn = document.getElementById("addSelectedBtn");
   const statusEl = document.getElementById("availableSelectionStatus");
   const selectedCount = selectedAvailablePlays.size;
+  const selectedOnPage = pageEntries.filter(isAvailablePlaySelected).length;
 
   if (addFilteredBtn) {
-    addFilteredBtn.textContent = `➕ Add Filtered (${filteredCount})`;
-    addFilteredBtn.title = `Add all ${filteredCount} filtered plays to script`;
+    const filteredPlaysLabel = filteredCount === 1 ? "the filtered play" : `all ${filteredCount} filtered plays`;
+    addFilteredBtn.querySelector("span").textContent = `Add Filtered (${filteredCount})`;
+    addFilteredBtn.title = `Add ${filteredPlaysLabel} to script`;
     addFilteredBtn.disabled = filteredCount === 0;
   }
 
@@ -46,8 +48,48 @@ function updateAvailableActionsUI(filteredCount = 0, pageCount = 0) {
     const search = document.getElementById("scriptSearchPlay")?.value.trim() || "";
     statusEl.textContent =
       selectedCount > 0
-        ? `${selectedCount} selected overall • ${pageCount} on this page`
-        : `${filteredCount} ${search ? "ranked matches" : "filtered"} • ${pageCount} on this page`;
+        ? `${selectedCount} selected overall • ${selectedOnPage} on this page`
+        : `${filteredCount} ${search ? "ranked matches" : "filtered"} • ${pageEntries.length} on this page`;
+  }
+
+  const selectAll = document.getElementById("selectAllAvailable");
+  if (selectAll) {
+    selectAll.disabled = pageEntries.length === 0;
+    selectAll.checked = selectedOnPage > 0 && selectedOnPage === pageEntries.length;
+    selectAll.indeterminate = selectedOnPage > 0 && !selectAll.checked;
+  }
+}
+
+function getAvailableLegacyCallKey(play, variantId) {
+  return JSON.stringify([play.formation || "", play.protection || "", play.play || "", variantId]);
+}
+
+function syncAvailableScriptPresence() {
+  const rows = document.querySelectorAll("#availablePlays .script-library-row");
+  if (!rows.length) return;
+
+  const linkedCalls = new Set();
+  const legacyCalls = new Set();
+  for (const item of script) {
+    if (item.isSeparator) continue;
+    const variantId = getScriptPersonnelVariantId(item);
+    if (item.playbookId || item.sourcePlayId || item.originalPlayId || item.seasonMediaIsolated) {
+      linkedCalls.add(JSON.stringify([getStablePlaySourceId(item), variantId]));
+    } else {
+      // Older scripts can have a generated row ID without a Playbook link.
+      legacyCalls.add(getAvailableLegacyCallKey(item, variantId));
+    }
+  }
+
+  for (const row of rows) {
+    const play = plays[Number(row.dataset.idx)];
+    const variantId = row.dataset.personnelVariantId;
+    const onScript = Boolean(play && (
+      linkedCalls.has(JSON.stringify([getStablePlaySourceId(play), variantId])) ||
+      legacyCalls.has(getAvailableLegacyCallKey(play, variantId))
+    ));
+    row.classList.toggle("in-script", onScript);
+    row.querySelector(".in-script-badge").hidden = !onScript;
   }
 }
 
@@ -567,6 +609,11 @@ function renderAvailablePlays() {
   }
 
   const container = document.getElementById("availablePlays");
+  const focused = document.activeElement;
+  const focusedRow = container.contains(focused) ? focused.closest(".script-library-row") : null;
+  const focusedEntry = focusedRow && currentFilteredPlayEntries.find((entry) =>
+    entry.playIdx === Number(focusedRow.dataset.idx) && entry.personnelVariantId === focusedRow.dataset.personnelVariantId,
+  );
   currentFilteredPlayEntries = filteredEntries;
 
   const totalAvail = filteredEntries.length;
@@ -575,14 +622,7 @@ function renderAvailablePlays() {
   if (scriptAvailPage < 0) scriptAvailPage = 0;
   const availStart = scriptAvailPage * AVAIL_PER_PAGE;
   const pageEntries = filteredEntries.slice(availStart, availStart + AVAIL_PER_PAGE);
-  updateAvailableActionsUI(totalAvail, pageEntries.length);
-  const selectAllCb = document.getElementById("selectAllAvailable");
-  if (selectAllCb) {
-    const selectedOnPage = pageEntries.filter(isAvailablePlaySelected).length;
-    selectAllCb.disabled = pageEntries.length === 0;
-    selectAllCb.checked = selectedOnPage > 0 && selectedOnPage === pageEntries.length;
-    selectAllCb.indeterminate = selectedOnPage > 0 && !selectAllCb.checked;
-  }
+  updateAvailableActionsUI(totalAvail, pageEntries);
 
   if (pageEntries.length === 0) {
     const activeFilters =
@@ -605,12 +645,6 @@ function renderAvailablePlays() {
     return;
   }
 
-  const inScriptSet = new Set(
-    script
-      .filter((item) => !item.isSeparator)
-      .map((item) => `${item.formation}||${item.protection}||${item.play}`),
-  );
-
   container.innerHTML = pageEntries
     .map((entry) => {
       const { play, playIdx } = entry;
@@ -620,14 +654,10 @@ function renderAvailablePlays() {
         : play;
       const isVariant = variantId !== "base";
       const isSelected = isAvailablePlaySelected(entry);
-      const alreadyIn = inScriptSet.has(
-        `${play.formation}||${play.protection}||${play.play}`,
-      );
       const typeSlug = availTypeSlug(displayPlay.type);
       const callName =
         [displayPlay.formation, displayPlay.protection, displayPlay.play]
           .filter(Boolean)
-          .map((p) => escapeHtml(p))
           .join(" ") || "—";
       const typeChip = displayPlay.type
         ? `<span class="play-type-chip">${escapeHtml(displayPlay.type)}</span>`
@@ -636,17 +666,17 @@ function renderAvailablePlays() {
         .map((m) => `<span class="play-meta-tag play-meta-tag--${m.c}">${m.t}</span>`)
         .join("");
       return `
-            <div class="play-item script-library-row app-library-row play-item--${typeSlug} ${isSelected ? "selected" : ""} ${alreadyIn ? "in-script" : ""} ${isVariant ? "is-personnel-variant" : ""}" draggable="true" data-drag="availStart" data-idx="${playIdx}" data-personnel-variant-id="${escapeAttr(variantId)}">
+            <div class="play-item script-library-row app-library-row play-item--${typeSlug} ${isSelected ? "selected" : ""} ${isVariant ? "is-personnel-variant" : ""}" draggable="true" data-drag="availStart" data-idx="${playIdx}" data-personnel-variant-id="${escapeAttr(variantId)}">
                 <div class="play-item-controls">
-                  <input type="checkbox" class="available-play-cb" data-index="${playIdx}" ${isSelected ? "checked" : ""} data-field="availableSelect" data-idx="${playIdx}" />
-                  <button type="button" class="available-add-menu-btn" data-action="openAvailableAddMenu" data-idx="${playIdx}" title="Add to script" aria-label="Add ${callName} to script">+</button>
+                  <input type="checkbox" class="available-play-cb" data-index="${playIdx}" ${isSelected ? "checked" : ""} data-field="availableSelect" data-idx="${playIdx}" aria-label="Select ${escapeAttr(callName)}" />
+                  <button type="button" class="available-add-menu-btn" data-action="openAvailableAddMenu" data-idx="${playIdx}" title="Add to script" aria-label="Add ${escapeAttr(callName)} to script" aria-haspopup="dialog">+</button>
                 </div>
                 <div class="play-info">
                     <div class="play-name-row">
-                      <span class="play-name">${callName}</span>
+                      <span class="play-name">${escapeHtml(callName)}</span>
                       ${isVariant ? '<span class="script-library-variant-marker" title="Approved personnel variant" aria-label="Approved personnel variant">*</span>' : ""}
                       ${typeChip}
-                      ${alreadyIn ? '<span class="in-script-badge" title="Already on script">✓ On</span>' : ""}
+                      <span class="in-script-badge" title="Already on script" hidden>✓ On</span>
                     </div>
                     ${metaChips ? `<div class="play-meta-row">${metaChips}</div>` : ""}
                 </div>
@@ -654,6 +684,14 @@ function renderAvailablePlays() {
         `;
     })
     .join("");
+  syncAvailableScriptPresence();
+  if (focusedEntry && isCurrentAvailablePlayEntry(focusedEntry)) {
+    const replacement = container.querySelector(`.script-library-row[data-idx="${focusedEntry.playIdx}"]`);
+    if (replacement?.dataset.personnelVariantId === focusedEntry.personnelVariantId) {
+      const control = focused.matches(".available-play-cb") ? ".available-play-cb" : ".available-add-menu-btn";
+      focusLayerElement(replacement.querySelector(control));
+    }
+  }
 
   document.getElementById("availablePlayCount").textContent = totalAvail;
 
@@ -667,11 +705,16 @@ function renderAvailablePlays() {
       pagerEl.className = "avail-pager";
       container.insertAdjacentElement("afterend", pagerEl);
     }
+    const focusedAction = pagerEl.contains(document.activeElement) ? document.activeElement.dataset.action : "";
     pagerEl.innerHTML = `
-      <button class="btn btn-sm" data-action="availPagePrev" ${scriptAvailPage === 0 ? "disabled" : ""}>◀</button>
+      <button class="btn btn-sm" data-action="availPagePrev" aria-label="Previous page" ${scriptAvailPage === 0 ? "disabled" : ""}>◀</button>
       <span>${availStart + 1}–${Math.min(availStart + AVAIL_PER_PAGE, totalAvail)} of ${totalAvail}</span>
-      <button class="btn btn-sm" data-action="availPageNext" ${scriptAvailPage >= totalAvailPages - 1 ? "disabled" : ""}>▶</button>
+      <button class="btn btn-sm" data-action="availPageNext" aria-label="Next page" ${scriptAvailPage >= totalAvailPages - 1 ? "disabled" : ""}>▶</button>
     `;
+    if (focusedAction) {
+      const availableButtons = [...pagerEl.querySelectorAll("button:not(:disabled)")];
+      focusLayerElement(availableButtons.find((button) => button.dataset.action === focusedAction) || availableButtons[0]);
+    }
   }
 }
 

@@ -19,38 +19,26 @@ const displayOptions = await readFile(new URL("js/script-display-options.js", `f
 assert.match(displayOptions, /coachGridLibraryVersion\s*=\s*2/, "existing desktop layouts migrate once to the play-first library default");
 assert.match(displayOptions, /needsCoachGridLibraryDefault\s*\?\s*true/, "the migrated default starts with advanced filters collapsed");
 
-const playFirstStart = css.indexOf("/* Desktop Script library: get coaches to live plays first.");
-const playFirstEnd = css.indexOf("/* The Script header used a five-column desktop grid", playFirstStart);
-assert.ok(playFirstStart >= 0 && playFirstEnd > playFirstStart, "Script defines a dedicated play-first desktop library block");
-const playFirst = css.slice(playFirstStart, playFirstEnd);
-assert.match(playFirst, /\.script-library-search-hint\s*\{\s*display:\s*none/, "desktop library removes the explanatory paragraph from the result runway");
-assert.match(playFirst, /\.available-plays-container\s*\{[\s\S]*?flex:\s*1 1 auto[\s\S]*?overflow-y:\s*auto/, "available plays own the remaining rail height");
-
-const toolbarStart = css.indexOf("/* The Script header used a five-column desktop grid");
-assert.ok(toolbarStart >= 0, "Script defines a dedicated desktop command-row repair");
-const toolbar = css.slice(toolbarStart);
-assert.match(toolbar, /\.script-toolbar\s*\{[\s\S]*?order:\s*10[\s\S]*?flex:\s*1 0 100%/, "search and sort move to a full-width desktop command row");
-assert.match(toolbar, /grid-template-columns:\s*max-content minmax\(280px, 1fr\) minmax\(240px, 1fr\)/, "desktop command row reserves explicit sort and search space");
+assert.match(css, /body:not\(\.is-mobile-screen\):not\(\[data-auth-role="player"\]\) #script \.script-sidebar-panel\s*\{[^}]*overflow-y:\s*auto/, "the desktop library sidebar owns vertical scrolling");
+assert.match(css, /#script \.available-plays-container\s*\{[^}]*overflow:\s*visible/, "library results flow within the desktop sidebar");
+assert.match(css, /#script \.script-section-head \.script-toolbar\s*\{[^}]*grid-column:\s*1\s*\/\s*-1[^}]*grid-row:\s*2/, "narrow desktop gives search and sort a full-width command row");
+assert.match(css, /#script \.script-toolbar\s*\{[^}]*grid-column:\s*5[^}]*grid-row:\s*1[^}]*grid-template-columns:\s*max-content minmax\(210px, 1fr\) minmax\(170px, 0.8fr\)/, "wide desktop reserves search and sort space in the command strip");
 
 const shared = await readFile(new URL("js/script-shared.js", `file://${root}/`), "utf8");
 assert.match(shared, /function toggleScriptPlayRail\(\)[\s\S]*?const openingLibrary = scriptPlayRailCollapsed;[\s\S]*?filtersCollapsed = true;[\s\S]*?applyScriptFiltersCollapsedState\(\)/, "every reopened library returns to the results-first collapsed-filter state");
 
 const timeline = await readFile(new URL("js/script-timeline.js", `file://${root}/`), "utf8");
-assert.match(timeline, /function renderScriptTimelineActions\(period\)[\s\S]*?Manage in period/, "timeline cards are navigation summaries rather than a duplicate period command strip");
+assert.match(timeline, /class="script-timeline-jump" data-action="jumpToPeriod"/, "timeline cards have a direct period jump action");
+assert.doesNotMatch(timeline, /Manage in period|class="script-timeline-actions"/, "timeline cards omit the redundant management status");
 
 const render = await readFile(new URL("js/script-render.js", `file://${root}/`), "utf8");
 assert.match(render, /function renderPeriodHeaderMoreMenu[\s\S]*?data-action="duplicatePeriod"[\s\S]*?data-action="printPeriod"/, "period utilities are available from one explicit More menu");
 assert.match(render, /function renderScriptPlayControls[\s\S]*?data-action="openScriptPresentation"[\s\S]*?<details class="script-row-actions">[\s\S]*?data-action="removeFromScript"/, "row study remains direct while secondary row utilities use progressive disclosure");
-assert.match(render, /scriptStatsSummaryText[\s\S]*?statsDetails\.open = false/, "desktop Script statistics collapse to a concise live summary after render");
 
 const index = await readFile(new URL("index.html", `file://${root}/`), "utf8");
-assert.match(index, /<details id="scriptStatsDetails" class="script-stats-details" open>/, "Script totals have an explicit detail disclosure");
-assert.match(index, /<details class="script-command-more">[\s\S]*?id="scriptSortField"[\s\S]*?id="jumpToPeriod"/, "secondary Script commands stay available from one Tools disclosure");
+assert.match(index, /class="script-stats-bar"[\s\S]*?id="statPlays"[\s\S]*?id="statReps"[\s\S]*?id="statTime"/, "Script totals are visible in the compact stats bar");
+assert.match(index, /class="script-toolbar [^"]*"[\s\S]*?id="scriptSortField"[\s\S]*?id="scriptSearchBox"/, "sort and search are direct toolbar controls");
+assert.match(index, /id="scriptToolsDrawer" role="dialog" aria-modal="true"/, "secondary Script tools have a dedicated dialog");
+assert.match(css, /\.script-tools-drawer\s*\{[^}]*position:\s*fixed/, "Workspace Tools overlays the practice workspace");
 
-const finalHierarchyStart = css.lastIndexOf("/* Script command hierarchy:");
-assert.ok(finalHierarchyStart >= 0, "Script declares final command-hierarchy rules");
-const finalHierarchy = css.slice(finalHierarchyStart);
-assert.match(finalHierarchy, /\.script-command-more-panel[\s\S]*?position:\s*absolute/, "desktop secondary command tools overlay instead of taking permanent workbench space");
-assert.match(finalHierarchy, /\.script-stats-details\[open\] \.script-stats-bar[\s\S]*?position:\s*absolute/, "expanded statistics overlay instead of adding a permanent toolbar row");
-
-console.log("script library desktop density contract: 19 assertions passed");
+console.log("script library desktop density contract passed");

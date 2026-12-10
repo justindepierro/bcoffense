@@ -8391,6 +8391,21 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
     overflow: visible;
   }
 
+  /* The Library narrows the worksheet independently of the window width. */
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script:not(.script-rail-collapsed)
+    .script-list > .script-section-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script:not(.script-rail-collapsed)
+    .script-section-head .script-toolbar {
+    flex: 1 0 100%;
+  }
+
   body:not(.is-mobile-screen):not([data-auth-role="player"])
     #script
     .script-container {
@@ -8699,6 +8714,19 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
     min-height: 28px;
     padding: 0;
     border-radius: var(--coach-grid-radius);
+  }
+
+  body:not(.is-mobile-screen):not([data-auth-role="player"])
+    #script
+    .period-header
+    .period-header-more-panel
+    :is(.ph-period-setting, .remove) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: auto;
+    padding-inline: 8px;
+    white-space: nowrap;
   }
 
   body:not(.is-mobile-screen):not([data-auth-role="player"])
@@ -9139,7 +9167,6 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
 }
 
 #script .script-timeline-card {
-  grid-template-rows: minmax(0, 1fr) 21px;
   min-height: 56px;
   height: 56px;
   padding: 3px 5px;
@@ -9148,10 +9175,6 @@ body.shell-tablet.is-staff-mobile-shell.is-landscape-screen
 #script .script-timeline-card-main {
   grid-template-columns: minmax(0, 1fr) 48px;
   gap: 5px;
-}
-
-#script .script-timeline-actions {
-  gap: 3px;
 }
 
 #script .script-timeline-action {

@@ -544,10 +544,13 @@ function openWristbandPrintPreview(requestedMode = "classic") {
     cardLegend.textContent = isPlayer && hasScriptPages ? "Script Pages" : "Cards";
   }
   if (cardHelp) {
-    cardHelp.textContent =
-      isPlayer && hasScriptPages
-        ? "Defaults to the active script page group. Use Default, All, or Clear to change the print target."
-        : "Defaults to the current card. Select more cards only when you want a multi-card print.";
+    if (isPlayer && hasScriptPages) {
+      cardHelp.textContent = "Defaults to the active script page group when available. Use Default, All, or Clear to change the print target.";
+    } else if (defaultCardIndexes.has(currentCardIndex)) {
+      cardHelp.textContent = "Defaults to the current card. Select more cards for a multi-card print.";
+    } else {
+      cardHelp.textContent = "The current card is empty in this format. Defaults to the first card with plays.";
+    }
   }
 
   const cardChoices = document.getElementById("wbPrintCardChoices");
@@ -693,7 +696,7 @@ function _getWristbandPrintWarnings(cardIndexes, positionKeys, isPlayer, blankRu
       }
     });
     if (isPlayer && card.data.slice(WB_ROWS).some(Boolean)) {
-      warnings.push(`${card.name || `Card ${cardIdx + 1}`} has plays beyond cell 20 that player mode will not print.`);
+      warnings.push(`${card.name || `Card ${cardIdx + 1}`} has saved calls hidden in Player format.`);
     }
   });
   const duplicateCount = Array.from(signatures.values()).filter((count) => count > 1).length;
@@ -859,7 +862,9 @@ function renderWristbandPrintPreview() {
     canvas.style.setProperty("--wristband-print-height", printProfile.height);
     canvas.style.setProperty("--wb-print-preview-rows", String(WB_ROWS));
     canvas.dataset.wbPrintSize = printProfile.id;
-    const previewPositionKey = positionKeys[0] || wbPlayerCardPos || "respQ";
+    const previewPositionKey = positionKeys.includes(wbPlayerCardPos)
+      ? wbPlayerCardPos
+      : positionKeys[0] || wbPlayerCardPos || "respQ";
     warnings.push(..._renderWbPrintPreviewCards(canvas, cardIndexes, isPlayer, previewPositionKey, blankRules));
   }
 

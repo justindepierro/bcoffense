@@ -113,6 +113,10 @@ const _ELEMENT_FNS = new Set([
   "setCardColor",
   "csPickerAddPlay",
   "toggleSirCollapse",
+  "addSeparator",
+  "insertPeriodFromTemplate",
+  "openScriptPeriodManager",
+  "openScriptPeriodCreatorFromManager",
   "quickPlayReadinessScriptScore",
   "quickPlayReadinessPlaybookScore",
   "quickPlayReadinessPresentationScore",
@@ -482,7 +486,7 @@ document.addEventListener("click", (e) => {
     includeHitDiagnostics: window.BC_ACTION_TRACE === true,
   });
 
-  if (action.endsWith("Overlay")) {
+  if (action.endsWith("Overlay") && action !== "closePeriodOverlay") {
     if (e.target !== el) return;
     const fn = window[action.slice(0, -7)];
     if (typeof fn === "function") fn();
@@ -555,14 +559,12 @@ document.addEventListener("click", (e) => {
       return;
     }
     case "closePeriodOverlay": {
-      const ov = el.closest(".period-create-overlay");
-      if (ov) ov.remove();
+      closePeriod(el.closest(".period-create-overlay"));
       return;
     }
     case "doInsertTemplate": {
       doInsertTemplate(parseInt(el.dataset.idx, 10));
-      const ov = el.closest(".period-create-overlay");
-      if (ov) ov.remove();
+      closePeriod(el.closest(".period-create-overlay"));
       return;
     }
     case "doDeleteTemplate":
@@ -1007,8 +1009,20 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!row) return;
       const filteredIdx = parseInt(row.dataset.idx, 10);
       if (isNaN(filteredIdx)) return;
+      _showPlaybookRowContextMenu(e, filteredIdx, e.target.closest("button[data-action]"));
+    });
+    pbBody.closest("#playbookContainer")?.addEventListener("keydown", (e) => {
+      if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+      const row = e.target.closest("tr[data-idx]") || pbBody.querySelector("tr.selected");
+      if (!row) return;
+      const trigger = row.contains(e.target) ? e.target : row.querySelector(".pb-present-btn");
+      const bounds = (trigger || row).getBoundingClientRect();
       e.preventDefault();
-      _showPlaybookRowContextMenu(e, filteredIdx);
+      _showPlaybookRowContextMenu({
+        clientX: bounds.left,
+        clientY: bounds.bottom,
+        preventDefault() {},
+      }, Number(row.dataset.idx), trigger);
     });
     if (typeof addLongPress === "function") {
       addLongPress(pbBody, (ev) => {
@@ -1198,37 +1212,52 @@ function _showScriptPlayContextMenu(e, idx) {
   showContextMenu(e, menu);
 }
 
-function _showPlaybookRowContextMenu(e, filteredIdx) {
+function _showPlaybookRowContextMenu(e, filteredIdx, trigger) {
   const play = filteredPlays[filteredIdx];
   if (!play) return;
   const session = _pbPlaybookWriteSession();
+  const opponent = getGameWeek().opponentName;
   const resolveIndex = (list) => {
     const index = _pbPlaybookWriteSession() === session ? list.indexOf(play) : -1;
     if (index < 0) showToast("The play or session changed. Refresh the playbook and try again.", { type: "warning", duration: 7000 });
     return index;
   };
+  const restoreFocus = () => {
+    const index = filteredPlays.indexOf(play);
+    const row = document.querySelector(`#playbookTable tr[data-idx="${index}"]`);
+    const action = trigger?.dataset.action;
+    const replacement = action && row?.querySelector(`[data-action="${CSS.escape(action)}"]`);
+    const target = row?.contains(trigger) ? trigger : replacement || row?.querySelector(".pb-present-btn");
+    const focusTarget = target || document.getElementById("playbookContainer");
+    focusLayerElement(focusTarget);
+    return focusTarget;
+  };
   const canEditPlaybook = typeof isAdminUser !== "function" || isAdminUser();
-  const menu = [
+  const items = [
     {
-      label: "▶ Present Play",
-      action: () => {
+      label: "Present Play",
+      icon: "player-play",
+      action: (opener) => {
         const index = resolveIndex(filteredPlays);
-        if (index >= 0) openPlaybookPresentation(index);
+        if (index >= 0) openPlaybookPresentation(index, opener);
       },
     },
-    { label: "📋 Copy Play Name", action: () => copyPlayName(play.play) },
+    { label: "Copy Play Name", icon: "copy", action: () => {
+      if (resolveIndex(filteredPlays) >= 0) return copyPlayName(play.play);
+    } },
   ];
 
   if (canEditPlaybook && typeof openPlayEditor === "function") {
-    menu.unshift({ label: "✏️ Edit Play", action: () => {
+    items.unshift({ label: "Edit Play", icon: "pencil", action: (opener) => {
       const index = resolveIndex(filteredPlays);
-      if (index >= 0) openPlayEditor(index);
+      if (index >= 0) openPlayEditor(index, { returnFocus: opener });
     } });
   }
 
   if (canEditPlaybook && typeof addToScript === "function") {
-    menu.push({
-      label: "📝 Add to Script",
+    items.push({
+      label: "Add to Script",
+      icon: "clipboard-list",
       action: async () => {
         const index = resolveIndex(plays);
         if (index >= 0 && await addToScript(index)) showToast("Added to script");
@@ -1236,15 +1265,60 @@ function _showPlaybookRowContextMenu(e, filteredIdx) {
     });
   }
   if (canEditPlaybook && typeof togglePlaybookGamePlan === "function") {
-    menu.push({
-      label: play.opponent ? "⭐ Remove from Game Plan" : "⭐ Add to Game Plan",
+    items.push({
+      label: isPlayTaggedForOpponent(play, opponent) ? "Remove from Game Plan" : "Add to Game Plan",
+      icon: "target",
       action: () => {
+        if (getGameWeek().opponentName !== opponent) {
+          showToast("The game week changed. Reopen the row actions for the current opponent.", { type: "warning" });
+          return;
+        }
         const index = resolveIndex(filteredPlays);
-        if (index >= 0) togglePlaybookGamePlan(index);
+        if (index >= 0) {
+          togglePlaybookGamePlan(index);
+          restoreFocus();
+        }
       },
     });
   }
-  showContextMenu(e, menu);
+
+  const menu = document.createElement("div");
+  menu.className = "cs-context-menu pb-row-context-menu";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", `Actions for ${play.play || "this play"}`);
+  const buttons = items.map((item) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cs-ctx-item";
+    button.setAttribute("role", "menuitem");
+    button.tabIndex = -1;
+    button.innerHTML = `${communicationIcon(item.icon)} <span>${escapeHtml(item.label)}</span>`;
+    button.addEventListener("click", () => {
+      menu.remove();
+      return item.action(restoreFocus());
+    });
+    menu.appendChild(button);
+    return button;
+  });
+  menu.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") {
+      menu.remove();
+      restoreFocus();
+      return;
+    }
+    const index = buttons.indexOf(document.activeElement);
+    const last = buttons.length - 1;
+    const next = {
+      ArrowDown: index === last ? 0 : index + 1,
+      ArrowUp: index <= 0 ? last : index - 1,
+      Home: 0,
+      End: last,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    buttons[next].focus({ preventScroll: true });
+  });
+  showContextMenu(e, menu, ".cs-context-menu", { initialFocus: () => buttons[0], onEscape: restoreFocus });
 }
 
 function _showTdPlayContextMenu(e, origIdx) {

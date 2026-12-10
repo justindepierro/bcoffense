@@ -370,7 +370,7 @@ test("cancelling bulk period selection does not add plays or report success", as
 test("row menu resolves the selected play after list changes and does not claim cancelled additions", async ({ page }) => {
   const result = await page.evaluate(async () => {
     let menu;
-    showContextMenu = (_event, items) => { menu = items; };
+    showContextMenu = (_event, element) => { menu = element; document.body.appendChild(menu); };
     isAdminUser = () => true;
     openPlayEditor = (index) => { window.openedMenuPlay = filteredPlays[index].play; };
     addToScript = async () => false;
@@ -379,8 +379,10 @@ test("row menu resolves the selected play after list changes and does not claim 
     _showPlaybookRowContextMenu({}, 0);
     filteredPlays.reverse();
     plays.reverse();
-    menu.find((item) => item.label.includes("Edit Play")).action();
-    await menu.find((item) => item.label.includes("Add to Script")).action();
+    [...menu.querySelectorAll("button")].find((item) => item.textContent.includes("Edit Play")).click();
+    _showPlaybookRowContextMenu({}, 1);
+    [...menu.querySelectorAll("button")].find((item) => item.textContent.includes("Add to Script")).click();
+    await Promise.resolve();
     return { opened: window.openedMenuPlay, messages };
   });
   expect(result).toEqual({ opened: "Alpha", messages: [] });

@@ -358,9 +358,9 @@ async function bulkAddFilteredToWeek() {
     filteredPlays.every((play, index) => play === selected[index]);
   const destinations = [
     { label: `Practice Script (${count} plays)`, value: "script" },
-    { label: `Game Plan (${count} plays)`, value: "gameplan" },
     { label: `Call Sheet (${count} plays)`, value: "callsheet" },
-    { label: `Wristband (${count} plays)`, value: "wristband" },
+    { label: "Open Game Plan", value: "gameplan" },
+    { label: "Open Wristband", value: "wristband" },
   ];
   const dest = await showListPicker(`Send ${count} filtered plays to:`, destinations, {
     title: "Add All Filtered to Week",
@@ -405,8 +405,7 @@ async function bulkAddFilteredToWeek() {
     if (typeof showTab === "function") showTab("gameplan");
     showToast(`Select boxes in Game Plan to assign these ${count} plays`, { duration: 4000 });
   } else if (dest === "callsheet") {
-    if (typeof showTab === "function") showTab("callsheet");
-    showToast(`Use the call sheet picker to place these ${count} plays`, { duration: 3500 });
+    await sendFilteredToCallSheet();
   } else if (dest === "wristband") {
     if (typeof showTab === "function") showTab("wristband");
     showToast(`Use Library search to find and add these ${count} plays`, { duration: 3500 });

@@ -1394,6 +1394,7 @@ function renderScript() {
     }
 
     updateBulkSelectUI();
+    syncAvailableScriptPresence();
     if (profile) {
       profile.bulkUiMs = performance.now() - stageStart;
       stageStart = performance.now();

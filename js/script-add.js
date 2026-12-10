@@ -148,7 +148,7 @@ function getScriptPeriodChoices(excludeSeparatorIndex = null) {
       }
       return {
         label: item.label || `Period ${index + 1}`,
-        sublabel: `${playCount} plays`,
+        sublabel: `${playCount} ${playCount === 1 ? "play" : "plays"}`,
         value: index,
       };
     });
@@ -301,6 +301,9 @@ function handleDrop(event) {
 function openAvailableAddMenu(event, playIndex) {
   const entries = getAvailableAddSelection(playIndex);
   if (!entries.length) return;
+  const triggerSelector = `#availablePlays [data-action="openAvailableAddMenu"][data-idx="${playIndex}"]`;
+  const trigger = document.querySelector(triggerSelector);
+  const returnFocus = () => focusLayerElement(document.querySelector(triggerSelector));
 
   const hadPeriod = script.some((item) => item?.isSeparator);
   ensureFirstPeriod();
@@ -313,15 +316,21 @@ function openAvailableAddMenu(event, playIndex) {
   const preferredTarget = getPreferredTargetPeriodIndex();
   const menu = document.createElement("div");
   menu.className = "cs-context-menu available-add-menu";
+  menu.setAttribute("role", "dialog");
+  menu.setAttribute("aria-label", "Choose a period");
 
   periodChoices.forEach((choice) => {
+    const target = script[choice.value];
     const button = document.createElement("button");
     button.type = "button";
     button.className = "cs-ctx-item";
     button.textContent = `${choice.value === preferredTarget ? "⭐ " : ""}Add ${selectionLabel} to ${choice.label} (${choice.sublabel})`;
     button.addEventListener("click", () => {
       menu.remove();
-      const insertedIndices = addAvailableSelectionToScript(entries, choice.value);
+      const insertedIndices = script[choice.value] === target
+        ? addAvailableSelectionToScript(entries, choice.value)
+        : [];
+      returnFocus();
       if (!insertedIndices.length) {
         setScriptToolbarStatus("Could not add plays to that period", "error");
         return;
@@ -335,10 +344,14 @@ function openAvailableAddMenu(event, playIndex) {
     menu.appendChild(button);
   });
 
-  showContextMenu(event, menu);
+  const anchor = trigger?.getBoundingClientRect();
+  const position = anchor && event.detail === 0
+    ? { clientX: anchor.left, clientY: anchor.bottom, preventDefault: () => event.preventDefault() }
+    : event;
+  showContextMenu(position, menu, ".cs-context-menu", { initialFocus: "button", onEscape: returnFocus });
 }
 
-async function pickTargetPeriodForAdd(playCount) {
+async function pickTargetPeriodForAdd(playCount, returnFocus) {
   ensureFirstPeriod();
   const periodChoices = getScriptPeriodChoices().map((choice) => {
     const separator = script[choice.value];
@@ -348,6 +361,7 @@ async function pickTargetPeriodForAdd(playCount) {
       : "No time set";
     return {
       ...choice,
+      separator,
       eyebrow: isLastUsed ? "Last used" : "Period destination",
       meta: minutes,
       badge: choice.sublabel,
@@ -369,12 +383,17 @@ async function pickTargetPeriodForAdd(playCount) {
       title: "➕ Add To Period",
       icon: "➕",
       modalClass: "custom-modal-add-period",
+      returnFocus,
     },
   );
 
-  if (selectedPeriod !== null) {
-    lastScriptTargetPeriodId = script[selectedPeriod]?.id || null;
+  if (selectedPeriod === null) return null;
+  const selected = periodChoices.find((choice) => choice.value === selectedPeriod);
+  if (!selected || script[selectedPeriod] !== selected.separator) {
+    showToast("The script changed while choosing a period. Review the period list and try again.", { type: "warning" });
+    return null;
   }
+  lastScriptTargetPeriodId = selected.separator.id || null;
 
   return selectedPeriod;
 }
@@ -449,21 +468,24 @@ async function addToScript(playIndex, targetSeparatorIndex = null) {
 }
 
 async function addAllFilteredToScript() {
+  // The search field renders on a debounce. Confirm the filters in the controls now.
+  renderAvailablePlays();
   const entries = currentFilteredPlayEntries;
   if (entries.length === 0) {
     showToast("No plays to add — adjust your filters");
     return;
   }
 
+  const returnFocus = document.getElementById("addAllFilteredBtn");
   const ok = await showConfirm(
-    `Add all ${entries.length} filtered plays to the script?`,
-    { title: "Add All Plays", icon: "➕", confirmText: "Add All" },
+    `Add ${entries.length === 1 ? "1 filtered play" : `all ${entries.length} filtered plays`} to the script?`,
+    { title: "Add All Plays", icon: "➕", confirmText: "Add All", returnFocus },
   );
   if (!ok) {
     return;
   }
 
-  const targetSeparatorIndex = await pickTargetPeriodForAdd(entries.length);
+  const targetSeparatorIndex = await pickTargetPeriodForAdd(entries.length, returnFocus);
   if (targetSeparatorIndex === null) return;
   const filteredPlays = createScriptPlaysFromAvailableEntries(entries);
   if (!filteredPlays.length) {
@@ -489,21 +511,21 @@ async function addSelectedToScript() {
     return;
   }
 
-  const targetSeparatorIndex = await pickTargetPeriodForAdd(entries.length);
+  const trigger = document.getElementById("addSelectedBtn");
+  const targetSeparatorIndex = await pickTargetPeriodForAdd(entries.length, trigger);
   if (targetSeparatorIndex === null) return;
-  const selectedPlays = createScriptPlaysFromAvailableEntries(entries);
-  if (!selectedPlays.length) {
+  const restoreFocus = trigger === document.activeElement;
+  const insertedIndices = addAvailableSelectionToScript(entries, targetSeparatorIndex);
+  if (!insertedIndices.length) {
     showToast("The play library changed. Review the selected plays before adding.", { type: "warning" });
     return;
   }
-
-  saveScriptState();
-  insertPlaysIntoPeriod(targetSeparatorIndex, selectedPlays);
+  if (restoreFocus && trigger.disabled) {
+    const addFiltered = document.getElementById("addAllFilteredBtn");
+    focusLayerElement(addFiltered.disabled ? document.getElementById("scriptSearchPlay") : addFiltered);
+  }
 
   const addedCount = entries.length;
-  selectedAvailablePlays.clear();
-  renderAvailablePlays();
-  renderScriptSoon();
   setScriptToolbarStatus(
     `Added ${addedCount} play${addedCount === 1 ? "" : "s"} to ${script[targetSeparatorIndex]?.label || "selected period"}`,
     "success",
