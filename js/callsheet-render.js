@@ -823,8 +823,10 @@ function renderCallSheet() {
   const usePhoneCards = shouldRenderCallSheetPhoneCards();
   const panel = document.getElementById("callsheet");
   panel?.classList.toggle("callsheet-index-mode", isIndexCards);
+  const hasIndexCards = Boolean(callSheetSettings.indexCards?.length);
   document.querySelectorAll(".cs-index-toolbar-only").forEach((button) => {
     button.hidden = !isIndexCards;
+    if (button.hasAttribute("data-index-card-required")) button.disabled = !hasIndexCards;
   });
   const indexToolbarContext = document.getElementById("csIndexToolbarContext");
   if (indexToolbarContext) {

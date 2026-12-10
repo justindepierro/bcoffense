@@ -12,8 +12,8 @@ assert.match(
 );
 assert.match(
   indexCards,
-  /function previewCurrentCallSheetIndexCard\(\)[\s\S]*?openCallSheetIndexCardPrintPreview\(\{ cards: "current", sides: "both", copies: 1 \}\)/,
-  "quick Preview creates a paired duplex job rather than a one-side-only job",
+  /function previewCurrentCallSheetIndexCard\(trigger = document\.activeElement\)[\s\S]*?openCallSheetIndexCardPrintPreview\(\{ cards: "current", sides: "both", copies: 1 \}, trigger\)/,
+  "quick Preview creates a paired duplex job and preserves its launch trigger",
 );
 assert.match(indexCards, /Flip on long edge/, "the print dialog guidance uses portrait long-edge duplex binding");
 assert.match(indexCards, /Manual 4 × 6 two-pass \(recommended\)/, "compact cards offer an explicit manual two-pass option instead of assuming printer duplex support");

@@ -64,7 +64,9 @@ function _rcUpdateStatus() {
   const saveBtn = overlay.querySelector("#rcSaveBtn");
   if (saveBtn) saveBtn.disabled = !dirty || _rcSaving;
   const status = overlay.querySelector("#rcStatus");
-  if (status) status.textContent = dirty ? "Unsaved changes" : "All changes saved";
+  if (status) {
+    status.textContent = _rcSaving ? "Saving responsibilities…" : dirty ? "Unsaved changes" : "All changes saved";
+  }
   const filled = overlay.querySelector("#rcFilled");
   if (filled) {
     const draft = _rcCollectDraft();
@@ -209,7 +211,7 @@ function _rcRender() {
         <button type="button" class="btn btn-sm" data-action="rcNext" ${isLast ? "disabled" : ""}>Next →</button>
       </div>
       <div class="rc-save">
-        <span id="rcStatus" class="rc-status" aria-live="polite"></span>
+        <span id="rcStatus" class="rc-status" role="status" tabindex="-1"></span>
         <button type="button" class="btn btn-sm btn-primary" id="rcSaveBtn" data-action="rcSaveDraft">Save</button>
       </div>
     </div>`;
@@ -265,18 +267,6 @@ async function _rcSaveCurrent() {
     else delete target[pos.key];
   }
 
-  const overlay = document.getElementById(RC_OVERLAY_ID);
-  const wasInert = overlay?.inert;
-  _rcSaving = true;
-  if (overlay) overlay.inert = true;
-  let result;
-  try {
-    result = await _pbCommitGuardedPlaybook(prep.candidate, prep.expectedJson, prep.session, prep.baseRefs);
-  } finally {
-    if (overlay) overlay.inert = wasInert;
-    _rcSaving = false;
-  }
-
   const messages = {
     conflict: "The playbook changed in another tab. Responsibilities were not saved; review the workspace before trying again.",
     "post-save-failed": "Responsibilities were saved on this device, but follow-up processing failed. Keep this device and review the workspace.",
@@ -284,20 +274,40 @@ async function _rcSaveCurrent() {
     failed: "Could not confirm responsibilities were saved. Please try again.",
     "local-changed": "Responsibilities were saved, but other playbook changes happened during the save. Keep this device and review the workspace.",
   };
-  if (result !== "applied") {
-    showToast(messages[result] || "Responsibilities were not saved.", {
-      type: "error",
-      duration: 10000,
-      persistent: result === "uncertain",
+
+  const overlay = document.getElementById(RC_OVERLAY_ID);
+  const enabledControls = overlay?.querySelectorAll("button:enabled, input:enabled, select:enabled, textarea:enabled") || [];
+  const status = overlay?.querySelector("#rcStatus");
+  const priorFocus = document.activeElement;
+  _rcSaving = true;
+  _rcUpdateStatus();
+  if (overlay?.contains(priorFocus)) focusLayerElement(status);
+  enabledControls.forEach((control) => { control.disabled = true; });
+
+  try {
+    const result = await _pbCommitGuardedPlaybook(prep.candidate, prep.expectedJson, prep.session, prep.baseRefs);
+    if (result !== "applied") {
+      showToast(messages[result] || "Responsibilities were not saved.", {
+        type: "error",
+        duration: 10000,
+        persistent: result === "uncertain",
+      });
+      return false;
+    }
+    _rcBaseline = _rcRuleText(play);
+    if (typeof invalidateFilterCache === "function") invalidateFilterCache();
+    _rcHasPendingPlaybookRender = true;
+    return true;
+  } finally {
+    _rcSaving = false;
+    enabledControls.forEach((control) => {
+      if (control.dataset.authDisabled !== "true") control.disabled = false;
     });
     _rcUpdateStatus();
-    return false;
+    if (document.activeElement === status && isLayerFocusCandidate(priorFocus, overlay, { allowProgrammatic: true })) {
+      focusLayerElement(priorFocus);
+    }
   }
-  _rcBaseline = _rcRuleText(play);
-  if (typeof invalidateFilterCache === "function") invalidateFilterCache();
-  _rcHasPendingPlaybookRender = true;
-  _rcUpdateStatus();
-  return true;
 }
 
 async function _rcGoTo(nextIndex) {

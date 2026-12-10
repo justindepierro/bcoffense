@@ -60,7 +60,7 @@ function saveScriptDisplayOptions() {
   // existing saved display settings return to the normal editing grid once.
   opts.previewRowsVersion = 2;
   opts.lastSortField = document.getElementById("scriptSortField")?.value || "";
-  storageManager.set(STORAGE_KEYS.SCRIPT_DISPLAY_OPTIONS, opts);
+  return storageManager.set(STORAGE_KEYS.SCRIPT_DISPLAY_OPTIONS, opts);
 }
 
 function restoreScriptDisplayOptions() {
@@ -180,7 +180,7 @@ function clearAllScriptOptions() {
   requestRenderScript();
 }
 
-function applyScriptDisplayPreset(presetName = "coach") {
+function applyScriptDisplayPreset(presetName = "coach", { notify = true } = {}) {
   const presetMap = {
     coach: {
       layoutMode: "detail",
@@ -217,9 +217,18 @@ function applyScriptDisplayPreset(presetName = "coach") {
 
   applyScriptLayoutMode(preset.layoutMode);
 
-  saveScriptDisplayOptions();
+  let saved = false;
+  try {
+    saved = saveScriptDisplayOptions();
+  } catch (error) {
+    console.error("Script display preset could not be saved:", error);
+  }
   requestRenderScript();
-  showToast(`Script preset: ${presetName}`);
+  if (notify) {
+    if (saved) showToast(`Script preset: ${presetName}`);
+    else showToast("Script preset is active for this session. The preset could not be saved.", { type: "warning" });
+  }
+  return saved;
 }
 
 function setScriptDisplayPanelTriggerState(isOpen) {

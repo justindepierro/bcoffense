@@ -950,7 +950,7 @@ function loadSavedScriptsList() {
   const focusedVisibilityId = container.contains(focused) &&
     focused.matches('[data-onchange="togglePlayerScriptAccess"]') ? focused.dataset.arg : "";
 
-  if (savedScripts.length === 0 && deletedScripts.length === 0) {
+  if (savedScripts.length === 0 && deletedScripts.length === 0 && !isAdminUser()) {
     section.classList.add("hidden");
     renderCoachPublishStatus();
     loadFullDayScriptList();
@@ -1010,7 +1010,7 @@ function loadSavedScriptsList() {
             </div>
         `;
     })
-    .join("");
+    .join("") || "<p>No locally saved scripts yet.</p>";
 
   const archiveButton = document.getElementById("savedScriptsArchiveBtn");
   if (archiveButton) {

@@ -1065,7 +1065,7 @@ function _csIndexPrintSummary(options = {}) {
   return { pageCount, title: `${cardLabel} · ${sideLabel}`, detail: `${pageCount} 4×6 page${pageCount === 1 ? "" : "s"} · ${job.copies} cop${job.copies === 1 ? "y" : "ies"}` };
 }
 
-async function openCallSheetIndexCardPrintModal() {
+async function openCallSheetIndexCardPrintModal(trigger = document.activeElement) {
   if (!_csCards().length) {
     showToast("Create an Index Card before printing.", { type: "warning" });
     return;
@@ -1100,14 +1100,20 @@ async function openCallSheetIndexCardPrintModal() {
   overlay.querySelector("#csIndexPrintDelivery").value = stored.delivery;
   overlay.querySelector("#csIndexPrintCopies").value = String(stored.copies);
   const update = () => {
-    const summary = _csIndexPrintSummary(read());
+    const options = read();
+    const summary = _csIndexPrintSummary(options);
     const target = overlay.querySelector("#csIndexPrintSummary");
-    const manual = read().delivery === "manual" && read().sides === "both";
+    const bothSides = options.sides === "both";
+    const manual = options.delivery === "manual" && bothSides;
+    overlay.querySelector("#csIndexPrintDelivery").disabled = !bothSides;
     const hint = overlay.querySelector("#csIndexPrintHint");
-    if (hint) hint.innerHTML = manual
-      ? "Index Cards are locked to <strong>portrait 4 × 6 in</strong>. This prints every front first, then pauses so you can reinsert the cards and print every back."
-      : "Index Cards are locked to <strong>portrait 4 × 6 in</strong>. Use one printer duplex job only when your printer supports duplexing this media size; choose <strong>Flip on long edge</strong> in that printer dialog.";
-    if (target) target.innerHTML = `<strong>${escapeHtml(summary.title)}</strong><span>${escapeHtml(summary.detail)}</span>${manual ? "<small>Two separate print passes: fronts, then backs after reinserting the cards.</small>" : read().sides === "both" ? "<small>Pages are ordered Front → Back for each card.</small>" : ""}`;
+    if (hint) {
+      const guidance = !bothSides ? " Print one side per card." : manual
+        ? " This prints every front first, then pauses so you can reinsert the cards and print every back."
+        : " Use one printer duplex job only when your printer supports duplexing this media size; choose <strong>Flip on long edge</strong> in that printer dialog.";
+      hint.innerHTML = `Index Cards are locked to <strong>portrait 4 × 6 in</strong>.${guidance}`;
+    }
+    if (target) target.innerHTML = `<strong>${escapeHtml(summary.title)}</strong><span>${escapeHtml(summary.detail)}</span>${manual ? "<small>Two separate print passes: fronts, then backs after reinserting the cards.</small>" : bothSides ? "<small>Pages are ordered Front → Back for each card.</small>" : ""}`;
   };
   const close = () => {
     if (typeof closeLayer === "function") closeLayer("cs-index-print-modal");
@@ -1121,6 +1127,7 @@ async function openCallSheetIndexCardPrintModal() {
       blocking: true,
       exclusive: false,
       initialFocus: overlay.querySelector('[data-index-print="cancel"]') || overlay.querySelector(".custom-modal") || overlay,
+      returnFocus: trigger,
       onEscape: close,
     });
   } else if (typeof trapFocus === "function") {
@@ -1136,7 +1143,7 @@ async function openCallSheetIndexCardPrintModal() {
   overlay.querySelector('[data-index-print="preview"]').addEventListener("click", () => {
     const job = setCallSheetIndexCardPrintOptions(read());
     close();
-    openCallSheetIndexCardPrintPreview(job);
+    openCallSheetIndexCardPrintPreview(job, trigger);
   });
   overlay.querySelector('[data-index-print="print"]').addEventListener("click", () => {
     const job = setCallSheetIndexCardPrintOptions(read());
@@ -1149,7 +1156,7 @@ async function openCallSheetIndexCardPrintModal() {
   update();
 }
 
-function openCallSheetIndexCardPrintPreview(options = {}) {
+function openCallSheetIndexCardPrintPreview(options = {}, trigger = document.activeElement) {
   const job = normalizeCallSheetIndexCardPrintOptions(options);
   const summary = _csIndexPrintSummary(job);
   const overlay = document.createElement("div");
@@ -1174,6 +1181,7 @@ function openCallSheetIndexCardPrintPreview(options = {}) {
       blocking: true,
       exclusive: false,
       initialFocus: overlay.querySelector('[data-index-preview="back"]') || overlay.querySelector(".custom-modal") || overlay,
+      returnFocus: trigger,
       onEscape: close,
     });
   } else if (typeof trapFocus === "function") {
@@ -1194,7 +1202,7 @@ function openCallSheetIndexCardPrintPreview(options = {}) {
   overlay.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); close(); } });
 }
 
-function previewCurrentCallSheetIndexCard() {
+function previewCurrentCallSheetIndexCard(trigger = document.activeElement) {
   const card = _csActiveCard();
   if (!card) {
     showToast("Create an Index Card before previewing.", { type: "warning" });
@@ -1204,7 +1212,7 @@ function previewCurrentCallSheetIndexCard() {
   // Always pair Front then Back here so that route remains a real duplex job,
   // rather than silently printing only whichever editing side is visible.
   // Coaches can still select one side explicitly in Print options.
-  openCallSheetIndexCardPrintPreview({ cards: "current", sides: "both", copies: 1 });
+  openCallSheetIndexCardPrintPreview({ cards: "current", sides: "both", copies: 1 }, trigger);
 }
 
 function _runCallSheetIndexCardsPrint(options = {}, onComplete = null) {

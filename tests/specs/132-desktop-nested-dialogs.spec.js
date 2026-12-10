@@ -102,6 +102,18 @@ test("New Script keeps the dirty practice and Workspace Tools through Cancel and
     const saved = getSavedScripts({ repair: false }).find((record) => record.name === practice);
     return saved?.plays.find((play) => play.play === call)?.reps;
   }, { practice, call })).toBe(4);
+  await expect(page.locator("#scriptPlays .full-call")).toHaveCount(0);
+
+  await tools.getByRole("button", { name: "Close script tools", exact: true }).press("Enter");
+  const discardedName = "Disposable unfinished practice";
+  await practiceTitle.fill(discardedName);
+  await actions.press("Enter");
+  await page.getByRole("button", { name: "Workspace Tools", exact: true }).press("Enter");
+  await newScript.press("Enter");
+  await choice.getByRole("button", { name: /New Without Saving/ }).press("Enter");
+  await expect(newScript).toBeFocused();
+  await expect(practiceTitle).toHaveValue("Practice Script");
+  expect(await page.evaluate(() => getSavedScripts({ repair: false }).map((record) => record.name))).toEqual([practice]);
 });
 
 test("Index Card duplicate-name choice returns to the Library and saves only the selected copy", async ({ page }, info) => {

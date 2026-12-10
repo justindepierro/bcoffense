@@ -1,5 +1,6 @@
-const { test, expect } = require("@playwright/test");
+const { test: base, expect } = require("@playwright/test");
 const { assertNoHorizontalOverflow, dismissFirstUse, goToTab, login } = require("./helpers");
+const test = base.extend({ scriptAuditRole: ["admin", { option: true }] });
 
 test.use({ serviceWorkers: "block", viewport: { width: 1440, height: 800 } });
 test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses disposable Script Library records.");
@@ -69,10 +70,10 @@ async function failNextLibraryWrite(page) {
   });
 }
 
-test.beforeEach(async ({ page }, info) => {
+test.beforeEach(async ({ page, scriptAuditRole }, info) => {
   test.skip(!["chromium-desktop", "desktop-webkit"].includes(info.project.name), "Desktop Script Library only.");
   await page.route(/https:\/\/fonts\.(?:googleapis|gstatic)\.com\//, (route) => route.abort());
-  await login(page, { role: "admin", username: "admin" });
+  await login(page, { role: scriptAuditRole, username: scriptAuditRole });
   await dismissFirstUse(page);
   await goToTab(page, "script");
   await page.evaluate(() => {
@@ -221,6 +222,69 @@ test("Trash excludes deleted scripts from Load and restores a failed write safel
   expect(records[0]).toEqual(source);
   expect(records[1]).toMatchObject({ name: `${sourceTitle} — restored copy`, calls: source.calls, playerVisible: false });
   expect(records[1].id).not.toBe(source.id);
+});
+
+test("Admin can open Cloud Script History from an empty library and return to local Recovery", async ({ page }, info) => {
+  const matches = [];
+  await page.route("**/admin/script-recovery?**", (route) => {
+    const query = new URL(route.request().url()).searchParams.get("query");
+    matches.push(query);
+    return route.fulfill({ json: { ok: true, candidates: [{
+      scriptId: "local-history-copy", sourceRevision: "a".repeat(64),
+      name: "December Archive Install", date: "2026-12-01", savedAt: "2026-12-01T12:00:00Z",
+      playCount: 2, alreadyInLibrary: true,
+    }] } });
+  });
+  const drawer = await openTools(page);
+  const recovery = drawer.getByRole("button", { name: /Recovery/, exact: false });
+  await expect(recovery).toBeVisible();
+  await recovery.press("Enter");
+  const trash = page.getByRole("dialog", { name: "Script Trash & Recovery", exact: true });
+  await expect(trash).toContainText("Trash is empty");
+  const cloud = trash.getByRole("button", { name: /Cloud history/ });
+  await cloud.click();
+  const history = page.getByRole("dialog", { name: "Cloud Script History", exact: true });
+  const query = history.getByRole("searchbox", { name: "Search script title or date" });
+  await expect(query).toBeFocused();
+  await query.fill("D");
+  await query.press("Enter");
+  await expect(history).toContainText("Enter at least two characters");
+  expect(matches).toEqual([]);
+  await query.fill("December");
+  await query.press("Enter");
+  await expect(history).toContainText("December Archive Install");
+  await expect(history).toContainText("Already restored");
+  await expect(history.getByRole("button", { name: "Restore", exact: true })).toHaveCount(0);
+  expect(matches).toEqual(["December"]);
+  await page.screenshot({ path: info.outputPath("script-cloud-history.png"), animations: "disabled", scale: "css" });
+  await page.keyboard.press("Escape");
+  await expect(history).toBeHidden();
+  await expect(cloud).toBeFocused();
+  await trash.getByRole("button", { name: "Done" }).press("Enter");
+  await expect(recovery).toBeFocused();
+  expect(await savedPractices(page)).toEqual([]);
+  await expect(name(page)).toHaveValue(sourceTitle);
+  await expect(calls(page)).toHaveCount(2);
+});
+
+test.describe("Coach local archive", () => {
+  test.use({ scriptAuditRole: "coach" });
+
+  test("Coach keeps the local version and Trash controls without the admin Cloud History route", async ({ page }) => {
+    await saveCurrent(page);
+    await expect(toast(page)).toContainText(`"${sourceTitle}" saved`);
+    const drawer = await openTools(page);
+    const historyButton = card(page, sourceTitle).getByRole("button", { name: "View version history" });
+    await historyButton.press("Enter");
+    const history = page.getByRole("dialog", { name: `History: ${sourceTitle}` });
+    await expect(history).toContainText("No earlier local versions yet");
+    await page.keyboard.press("Escape");
+    await expect(historyButton).toBeFocused();
+    await drawer.getByRole("button", { name: /Recovery/ }).press("Enter");
+    const trash = page.getByRole("dialog", { name: "Script Trash & Recovery", exact: true });
+    await expect(trash).toContainText("Trash is empty");
+    await expect(trash.getByRole("button", { name: /Cloud history/ })).toHaveCount(0);
+  });
 });
 
 test("a Day Template loads as an unsaved draft and cannot overwrite the saved practice", async ({ page }, info) => {

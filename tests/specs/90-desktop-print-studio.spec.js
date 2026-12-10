@@ -212,6 +212,105 @@ test("Studio applies Smart and explicit columns to the actual print dialogs", as
   await expect(headerPrint(page)).toBeFocused();
 });
 
+test("Studio reports refused settings and runs one Apply while print options load", async ({ page }, testInfo) => {
+  await seedWorkspace(page);
+  await openStudio(page);
+  const dialog = studio(page);
+  const density = dialog.getByLabel("Print density preset");
+  const columns = dialog.getByLabel("Print column preset");
+  const apply = dialog.locator('[data-action="applyPrintStudioPresets"]');
+  const feedback = dialog.getByRole("alert");
+  await page.evaluate(() => {
+    const write = storageManager.set.bind(storageManager);
+    document.body.dataset.auditRejectedPrintKey = STORAGE_KEYS.PRINT_STUDIO_SETTINGS;
+    document.body.dataset.auditScriptPresetWrites = "0";
+    storageManager.set = (key, value, options) => {
+      if (key === STORAGE_KEYS.SCRIPT_DISPLAY_OPTIONS) {
+        document.body.dataset.auditScriptPresetWrites = String(Number(document.body.dataset.auditScriptPresetWrites) + 1);
+      }
+      if (key === document.body.dataset.auditRejectedPrintKey) return false;
+      return write(key, value, options);
+    };
+  });
+  await density.focus();
+  await density.selectOption("compact");
+  await expect(feedback).toContainText("Could not save the print density.");
+  await expect(density).toHaveValue("staff");
+  await expect(density).toBeFocused();
+  await page.evaluate(() => { delete document.body.dataset.auditRejectedPrintKey; });
+  await density.selectOption("compact");
+  await columns.selectOption("2");
+  await expect(feedback).toBeHidden();
+
+  let releasePrintScript;
+  const printScriptGate = new Promise((resolve) => { releasePrintScript = resolve; });
+  const deferredPrintScript = /\/js\/gameplan-print\.js(?:\?|$)/;
+  await page.route(deferredPrintScript, async (route) => {
+    await printScriptGate;
+    await route.continue();
+  });
+  await apply.press("Enter");
+  try {
+    await expect(apply).toHaveText("Applying Presets…");
+    await expect(apply).toHaveAttribute("aria-busy", "true");
+    await expect(apply).toBeDisabled();
+    await expect(apply).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("body")).toHaveAttribute("data-audit-script-preset-writes", "0");
+    await page.screenshot({ path: testInfo.outputPath("print-studio-preset-applying.png"), animations: "disabled", scale: "css" });
+  } finally {
+    releasePrintScript();
+  }
+  await expect(apply).toBeEnabled();
+  await expect(apply).toBeFocused();
+  await expect(page.locator("body")).toHaveAttribute("data-audit-script-preset-writes", "1");
+  await expect(page.locator(".toast")).toContainText("Print Studio presets applied.");
+  await expect(metric(card(page, "Call Sheet"), "Columns")).toHaveText("2");
+
+  await columns.selectOption("3");
+  await page.evaluate(() => { document.body.dataset.auditRejectedPrintKey = STORAGE_KEYS.CALLSHEET_PRINT_OPTIONS; });
+  await apply.press("Enter");
+  await expect(feedback).toHaveText("Could not save the Call Sheet print preset. Retry Apply Presets.");
+  await expect(apply).toBeEnabled();
+  await expect(apply).toBeFocused();
+  await page.evaluate(() => { delete document.body.dataset.auditRejectedPrintKey; });
+  await apply.press("Enter");
+  await expect(feedback).toBeHidden();
+  await expect.poll(() => page.evaluate(() => storageManager.get(STORAGE_KEYS.CALLSHEET_PRINT_OPTIONS)?.columns)).toBe(3);
+});
+
+test("Closing Studio during Apply leaves the workbench settings unchanged", async ({ page }) => {
+  await seedWorkspace(page);
+  await openStudio(page);
+  await studio(page).getByLabel("Print density preset").selectOption("compact");
+  const initialSettings = await page.evaluate(() => ({
+    script: getScriptDisplayOptions(),
+    sheet: getCallSheetPrintOptions(),
+  }));
+  let releasePrintScript;
+  const printScriptGate = new Promise((resolve) => { releasePrintScript = resolve; });
+  await page.route(/\/js\/gameplan-print\.js(?:\?|$)/, async (route) => {
+    await printScriptGate;
+    await route.continue();
+  });
+  const apply = studio(page).locator('[data-action="applyPrintStudioPresets"]');
+  await apply.press("Enter");
+  try {
+    await expect(apply).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(studio(page)).toBeHidden();
+    await expect(headerPrint(page)).toBeFocused();
+  } finally {
+    releasePrintScript();
+  }
+  await expect.poll(() => page.evaluate(() => typeof _gpPrintOptions)).toBe("object");
+  expect(await page.evaluate(() => ({
+    script: getScriptDisplayOptions(),
+    sheet: getCallSheetPrintOptions(),
+  }))).toEqual(initialSettings);
+  await expect(page.getByText("Print Studio presets applied.", { exact: true })).toHaveCount(0);
+});
+
 test("Studio shows empty guidance and opens every artifact through its real workspace route", async ({ page }, testInfo) => {
   await seedWorkspace(page, { empty: true });
   await openStudio(page);

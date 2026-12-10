@@ -225,6 +225,83 @@ test("Call Sheet 4×6 faces pair in one job and manual duplex waits for the back
   await expect(launch).toBeFocused();
 });
 
+test("Empty Call Sheet Index print controls enable after creating a card", async ({ page }) => {
+  await goToTab(page, "callsheet");
+  const panel = page.locator("#callsheet");
+  const indexMode = panel.getByRole("button", { name: "Index Cards", exact: true });
+  const preview = panel.getByRole("button", { name: "Preview", exact: true });
+  const print = panel.getByRole("button", { name: "Print", exact: true });
+  await expect(preview).toBeHidden();
+  await indexMode.press("Enter");
+  await expect(indexMode).toHaveAttribute("aria-pressed", "true");
+  const create = panel.getByRole("button", { name: /Create first card/ });
+  await expect(create).toBeVisible();
+  await expect(preview).toBeDisabled();
+  await expect(print).toBeDisabled();
+  await openAction(page, "callsheet", "Print");
+  await expect(page.locator(".toast")).toContainText("Create an Index Card before printing");
+  await expect(page.getByRole("dialog", { name: "Print Index Cards" })).toBeHidden();
+  await expect(actions(page, "callsheet")).toBeFocused();
+  await create.press("Enter");
+  const prompt = page.getByRole("dialog", { name: "New index card", exact: true });
+  await prompt.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(create).toBeFocused();
+  await expect(preview).toBeDisabled();
+  await create.press("Enter");
+  await prompt.getByRole("textbox").fill("First disposable index card");
+  await prompt.getByRole("button", { name: "OK", exact: true }).press("Enter");
+  await expect(panel.getByRole("textbox", { name: "Index Card title" })).toHaveValue("First disposable index card");
+  await expect(preview).toBeEnabled();
+  await expect(print).toBeEnabled();
+  await expectJobCount(page, 0);
+});
+
+test("Index toolbar and Actions print routes keep the right faces, Cancel, and opener", async ({ page }, info) => {
+  await seedCallSheet(page);
+  const panel = page.locator("#callsheet");
+  const indexMode = panel.getByRole("button", { name: "Index Cards", exact: true });
+  await indexMode.press("Enter");
+  const cards = panel.getByRole("group", { name: "Index cards", exact: true });
+  const beta = cards.getByRole("button", { name: "Beta", exact: true });
+  await beta.press("Enter");
+  await expect(beta).toHaveAttribute("aria-pressed", "true");
+  const side = panel.getByRole("group", { name: "Card side", exact: true });
+  await side.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await expect(side.getByRole("button", { name: "Back", exact: true })).toHaveAttribute("aria-pressed", "true");
+
+  const setup = page.getByRole("dialog", { name: "Print Index Cards" });
+  const preview = page.getByRole("dialog", { name: "Index Card Print Preview" });
+  const toolbarPreview = panel.getByRole("button", { name: "Preview", exact: true });
+  const toolbarPrint = panel.getByRole("button", { name: "Print", exact: true });
+  await toolbarPreview.click();
+  await expect(preview.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await expect(preview.locator(".cs-index-card-head")).toHaveText(["BetaFront", "BetaBack"]);
+  await expect(preview.getByRole("button", { name: "Print this job" })).toBeEnabled();
+  await page.screenshot({ path: info.outputPath("index-toolbar-preview-both-faces.png"), animations: "disabled", scale: "css" });
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await expect(toolbarPreview).toBeFocused();
+
+  await toolbarPrint.click();
+  await expect(setup.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await setup.getByLabel("Copies", { exact: true }).selectOption("4");
+  await setup.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(setup).toBeHidden();
+  await expect(toolbarPrint).toBeFocused();
+
+  await openAction(page, "callsheet", "Print");
+  await expect(setup.getByLabel("Copies", { exact: true })).toHaveValue("1");
+  await setup.getByLabel("Cards", { exact: true }).selectOption("current");
+  await setup.getByLabel("Sides", { exact: true }).selectOption("back");
+  await expect(setup.getByLabel("Print method", { exact: true })).toBeDisabled();
+  await expect(setup.locator("#csIndexPrintHint")).toContainText("Print one side per card");
+  await setup.getByRole("button", { name: "Preview", exact: true }).press("Enter");
+  await expect(preview.locator(".cs-index-card-head")).toHaveText(["BetaBack"]);
+  await preview.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await expect(actions(page, "callsheet")).toBeFocused();
+  await expectJobCount(page, 0);
+});
+
 test("Game Plan print and Index Card builder clean up and restore the correct control", async ({ page }, testInfo) => {
   await goToTab(page, "gameplan");
   await page.evaluate(() => {

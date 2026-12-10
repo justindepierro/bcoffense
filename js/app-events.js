@@ -165,6 +165,8 @@ const _ELEMENT_FNS = new Set([
   "sendFilteredToCallSheet",
   "clearScript",
   "saveCallSheetIndexCardToLibrary",
+  "previewCurrentCallSheetIndexCard",
+  "openCallSheetIndexCardPrintModal",
   "openPlayersAdmin",
   "openPrintStudio",
   "refreshAppData",
@@ -647,7 +649,7 @@ document.addEventListener("click", (e) => {
       closeSavedScriptsArchive();
       return;
     case "openCloudSavedScriptRecovery":
-      openCloudSavedScriptRecovery();
+      openCloudSavedScriptRecovery(el);
       return;
     case "closeCloudSavedScriptRecovery":
       closeCloudSavedScriptRecovery();

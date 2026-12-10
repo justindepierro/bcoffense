@@ -126,12 +126,14 @@ function closeSavedScriptsArchive({ returnFocus = true, immediate = false } = {}
   else setTimeout(() => overlay.remove(), 180);
 }
 
-function closeCloudSavedScriptRecovery() {
+function closeCloudSavedScriptRecovery({ returnFocus = true, immediate = false } = {}) {
   const overlay = document.getElementById("cloudSavedScriptRecoveryOverlay");
   if (!overlay) return;
-  if (typeof closeLayer === "function") closeLayer(overlay, { returnFocus: false });
+  if (typeof closeLayer === "function") closeLayer(overlay, { returnFocus });
   overlay.classList.remove("visible");
-  setTimeout(() => overlay.remove(), 180);
+  overlay.setAttribute("aria-hidden", "true");
+  if (immediate) overlay.remove();
+  else setTimeout(() => overlay.remove(), 180);
 }
 
 function renderCloudSavedScriptRecoveryResults(results = [], query = "", message = "") {
@@ -157,18 +159,25 @@ function renderCloudSavedScriptRecoveryResults(results = [], query = "", message
   }).join("");
 }
 
-function openCloudSavedScriptRecovery() {
-  closeSavedScriptsArchive();
-  closeCloudSavedScriptRecovery();
+function openCloudSavedScriptRecovery(trigger = document.activeElement) {
+  if (!isAdminUser()) return;
+  closeCloudSavedScriptRecovery({ returnFocus: false, immediate: true });
   const overlay = document.createElement("div");
   overlay.id = "cloudSavedScriptRecoveryOverlay";
   overlay.className = "custom-modal-overlay";
-  overlay.innerHTML = `<div class="custom-modal custom-modal-wide" role="dialog" aria-modal="true" aria-labelledby="cloudSavedScriptRecoveryTitle"><div class="custom-modal-header"><span class="custom-modal-icon">☁️</span><h3 class="custom-modal-title" id="cloudSavedScriptRecoveryTitle">Cloud Script History</h3></div><div class="custom-modal-body"><p>Find an older saved script and restore only that record. Your current scripts and workspace stay in place.</p><div class="search-bar"><input id="cloudSavedScriptRecoveryQuery" type="search" placeholder="Search script title or date" autocomplete="off" /><button class="btn btn-primary" data-action="searchCloudSavedScripts">Search cloud history</button></div><div id="cloudSavedScriptRecoveryResults" class="custom-modal-list"></div></div><div class="custom-modal-actions"><button class="btn custom-modal-btn" data-action="closeCloudSavedScriptRecovery">Done</button></div></div>`;
+  overlay.innerHTML = `<div class="custom-modal custom-modal-wide" role="dialog" aria-modal="true" aria-labelledby="cloudSavedScriptRecoveryTitle"><div class="custom-modal-header"><span class="custom-modal-icon">☁️</span><h3 class="custom-modal-title" id="cloudSavedScriptRecoveryTitle">Cloud Script History</h3></div><div class="custom-modal-body"><p>Find an older saved script and restore only that record. Your current scripts and workspace stay in place.</p><div class="search-bar"><input id="cloudSavedScriptRecoveryQuery" type="search" aria-label="Search script title or date" placeholder="Search script title or date" autocomplete="off" /><button class="btn btn-primary" data-action="searchCloudSavedScripts">Search cloud history</button></div><div id="cloudSavedScriptRecoveryResults" class="custom-modal-list"></div></div><div class="custom-modal-actions"><button class="btn custom-modal-btn" data-action="closeCloudSavedScriptRecovery">Done</button></div></div>`;
   document.body.appendChild(overlay);
-  if (typeof openLayer === "function") openLayer(overlay, { id: "cloudSavedScriptRecoveryOverlay", trapFocus: true });
-  requestAnimationFrame(() => overlay.classList.add("visible"));
-  const input = document.getElementById("cloudSavedScriptRecoveryQuery");
-  input?.focus();
+  overlay.classList.add("visible");
+  const input = overlay.querySelector("#cloudSavedScriptRecoveryQuery");
+  openLayer(overlay, {
+    id: "cloudSavedScriptRecoveryOverlay",
+    blocking: true,
+    exclusive: false,
+    scrollElement: overlay.querySelector(".custom-modal-body"),
+    initialFocus: input,
+    returnFocus: trigger,
+    onEscape: () => closeCloudSavedScriptRecovery(),
+  });
   input?.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -321,7 +330,10 @@ function openSavedScriptsArchive(id = "", trigger = document.activeElement) {
   const overlay = document.createElement("div");
   overlay.id = "savedScriptsArchiveOverlay";
   overlay.className = "custom-modal-overlay";
-  overlay.innerHTML = `<div class="custom-modal custom-modal-wide" role="dialog" aria-modal="true" aria-labelledby="savedScriptsArchiveTitle"><div class="custom-modal-header"><span class="custom-modal-icon">🛟</span><h3 class="custom-modal-title" id="savedScriptsArchiveTitle">${escapeHtml(title)}</h3></div><div class="custom-modal-body"><p>${selected ? "Restore an earlier version as a new copy, so the current script stays safe." : "Restore deleted scripts without replacing the rest of your workspace."}</p><div class="custom-modal-list">${selected ? (versionRows || `<p>${escapeHtml(empty)}</p>`) : (trashRows || `<p>${escapeHtml(empty)}</p>`)}</div></div><div class="custom-modal-actions">${selected ? "" : '<button class="btn" data-action="openCloudSavedScriptRecovery">☁️ Cloud history</button>'}<button class="btn custom-modal-btn" data-action="closeSavedScriptsArchive">Done</button></div></div>`;
+  const cloudHistory = !selected && isAdminUser()
+    ? '<button class="btn" data-action="openCloudSavedScriptRecovery">☁️ Cloud history</button>'
+    : "";
+  overlay.innerHTML = `<div class="custom-modal custom-modal-wide" role="dialog" aria-modal="true" aria-labelledby="savedScriptsArchiveTitle"><div class="custom-modal-header"><span class="custom-modal-icon">🛟</span><h3 class="custom-modal-title" id="savedScriptsArchiveTitle">${escapeHtml(title)}</h3></div><div class="custom-modal-body"><p>${selected ? "Restore an earlier version as a new copy, so the current script stays safe." : "Restore deleted scripts without replacing the rest of your workspace."}</p><div class="custom-modal-list">${selected ? (versionRows || `<p>${escapeHtml(empty)}</p>`) : (trashRows || `<p>${escapeHtml(empty)}</p>`)}</div></div><div class="custom-modal-actions">${cloudHistory}<button class="btn custom-modal-btn" data-action="closeSavedScriptsArchive">Done</button></div></div>`;
   document.body.appendChild(overlay);
   overlay.classList.add("visible");
   openLayer(overlay, {

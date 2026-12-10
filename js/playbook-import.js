@@ -2078,24 +2078,22 @@ function showCSVTemplateModal() {
   `;
 
   document.body.appendChild(overlay);
-  requestAnimationFrame(() => overlay.classList.add("visible"));
-
-  const okBtn = overlay.querySelector("#csvTplOk");
-  okBtn.focus();
+  overlay.classList.add("visible");
+  openLayer(overlay, {
+    id: "csv-templates",
+    exclusive: false,
+    initialFocus: '[data-action="downloadCSVTemplate"][data-arg="offense"]',
+    scrollElement: overlay.querySelector(".csv-tpl-body"),
+    onEscape: close,
+  });
 
   function close() {
-    overlay.classList.remove("visible");
-    setTimeout(() => overlay.remove(), 200);
+    closeLayer(overlay);
+    overlay.remove();
   }
-  okBtn.addEventListener("click", close);
+  overlay.querySelector("#csvTplOk").addEventListener("click", close);
   overlay.addEventListener("click", (event) => {
     if (event.target === overlay) close();
-  });
-  overlay.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" || event.key === "Enter") {
-      event.preventDefault();
-      close();
-    }
   });
 }
 

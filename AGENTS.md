@@ -612,6 +612,8 @@ const _ELEMENT_FNS = new Set([
   "sendFilteredToCallSheet",
   "clearScript",
   "saveCallSheetIndexCardToLibrary",
+  "previewCurrentCallSheetIndexCard",
+  "openCallSheetIndexCardPrintModal",
   "openPlayersAdmin",
   "openPrintStudio",
   "refreshAppData",

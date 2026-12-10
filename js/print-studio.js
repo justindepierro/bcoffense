@@ -25,8 +25,7 @@ function setPrintStudioSettings(nextSettings = {}) {
     ...getPrintStudioSettings(),
     ...(nextSettings || {}),
   };
-  storageManager.set(getPrintStudioStorageKey(), merged);
-  return merged;
+  return storageManager.set(getPrintStudioStorageKey(), merged);
 }
 
 function _psWarningsStatus(warnings) {
@@ -467,6 +466,13 @@ function closePrintStudio() {
   setTimeout(() => overlay.remove(), 180);
 }
 
+function _psShowPresetFeedback(overlay, message = "") {
+  const feedback = overlay?.querySelector("#printStudioPresetError");
+  if (!feedback) return;
+  feedback.textContent = message;
+  feedback.hidden = !message;
+}
+
 function updatePrintStudioSetting(key, value) {
   if (key === "teamName") {
     if (typeof setTeamName === "function") setTeamName(value || "");
@@ -475,7 +481,21 @@ function updatePrintStudioSetting(key, value) {
     return;
   }
   if (key === "density" || key === "columns") {
-    setPrintStudioSettings({ [key]: value });
+    const overlay = document.getElementById("printStudioOverlay");
+    let saved = false;
+    try {
+      saved = setPrintStudioSettings({ [key]: value });
+    } catch (error) {
+      console.error("Print Studio setting could not be saved:", error);
+    }
+    if (saved) {
+      _psShowPresetFeedback(overlay);
+      return;
+    }
+    const select = overlay?.querySelector(`select[data-key="${key}"]`);
+    if (select) select.value = getPrintStudioSettings()[key];
+    const label = key === "density" ? "print density" : "print column count";
+    _psShowPresetFeedback(overlay, `Could not save the ${label}. Choose it again to retry.`);
   }
 }
 
@@ -488,47 +508,72 @@ function _psColumnCount(kind, settings) {
 }
 
 async function applyPrintStudioPresets() {
+  const overlay = document.getElementById("printStudioOverlay");
+  const button = overlay?.querySelector('[data-action="applyPrintStudioPresets"]');
+  if (!button || button.getAttribute("aria-busy") === "true") return;
   const settings = getPrintStudioSettings();
-  const errorMessage = document.getElementById("printStudioPresetError");
-  if (typeof _gpPrintOptions === "undefined") {
-    try {
-      await loadDeferredFeature("gameplan-print", deferredFeatureSrc("js/gameplan-print.js"));
-    } catch (error) {
-      console.error("Print Studio Game Plan settings failed to load:", error);
-      if (errorMessage) {
-        errorMessage.textContent = "Game Plan print settings could not load. Check your connection and retry Apply Presets.";
-        errorMessage.hidden = false;
+  const user = getCurrentAuthUser();
+  button.setAttribute("aria-busy", "true");
+  button.setAttribute("aria-disabled", "true");
+  button.textContent = "Applying Presets…";
+  _psShowPresetFeedback(overlay);
+  try {
+    if (typeof _gpPrintOptions === "undefined") {
+      try {
+        await loadDeferredFeature("gameplan-print", deferredFeatureSrc("js/gameplan-print.js"));
+      } catch (error) {
+        console.error("Print Studio Game Plan settings failed to load:", error);
+        _psShowPresetFeedback(overlay, "Game Plan print settings could not load. Check your connection and retry Apply Presets.");
+        return;
       }
+    }
+    const currentUser = getCurrentAuthUser();
+    if (!overlay.isConnected || !overlay.classList.contains("visible") || !isActionAllowedForRole("openPrintStudio") ||
+        currentUser?.username !== user?.username || currentUser?.role !== user?.role ||
+        currentUser?.teamId !== user?.teamId || currentUser?.d1UserId !== user?.d1UserId) return;
+    const current = getPrintStudioSettings();
+    if (current.density !== settings.density || current.columns !== settings.columns) {
+      _psShowPresetFeedback(overlay, "Print options changed. Select Apply Presets again to use the current choices.");
       return;
     }
+    const failed = [];
+    const scriptPreset = settings.density === "compact" ? "compact" : "print-match";
+    if (typeof applyScriptDisplayPreset === "function" && !applyScriptDisplayPreset(scriptPreset, { notify: false })) {
+      failed.push("Script");
+    }
+    if (typeof setCallSheetPrintOptions === "function") {
+      setCallSheetPrintOptions({
+        ...getCallSheetPrintOptions(),
+        columns: _psColumnCount("callsheet", settings),
+        margin: settings.density === "compact" ? "tight" : "normal",
+        orientation: settings.density === "compact" ? "landscape" : "portrait",
+        pages: "both",
+        paperSize: "letter",
+      });
+      if (_csFailedWrites.has(STORAGE_KEYS.CALLSHEET_PRINT_OPTIONS)) failed.push("Call Sheet");
+    }
+    if (typeof _gpPrintOptions !== "undefined") {
+      _gpPrintOptions = {
+        ..._gpPrintOptions,
+        preset: "custom",
+        columns: _psColumnCount("gameplan", settings),
+        showNotes: settings.density !== "compact",
+        showDetail: settings.density === "comfortable",
+        orientation: settings.density === "compact" ? "landscape" : "portrait",
+      };
+    }
+    if (failed.length) {
+      const label = failed.length === 1 ? "preset" : "presets";
+      _psShowPresetFeedback(overlay, `Could not save the ${failed.join(" and ")} print ${label}. Retry Apply Presets.`);
+    } else {
+      showToast("Print Studio presets applied.", { type: "success" });
+    }
+    renderPrintStudio();
+  } finally {
+    button.removeAttribute("aria-disabled");
+    button.removeAttribute("aria-busy");
+    button.textContent = "Apply Presets";
   }
-  if (errorMessage) errorMessage.hidden = true;
-  const scriptPreset = settings.density === "compact" ? "compact" : "print-match";
-  if (typeof applyScriptDisplayPreset === "function") {
-    applyScriptDisplayPreset(scriptPreset);
-  }
-  if (typeof setCallSheetPrintOptions === "function") {
-    setCallSheetPrintOptions({
-      ...getCallSheetPrintOptions(),
-      columns: _psColumnCount("callsheet", settings),
-      margin: settings.density === "compact" ? "tight" : "normal",
-      orientation: settings.density === "compact" ? "landscape" : "portrait",
-      pages: "both",
-      paperSize: "letter",
-    });
-  }
-  if (typeof _gpPrintOptions !== "undefined") {
-    _gpPrintOptions = {
-      ..._gpPrintOptions,
-      preset: "custom",
-      columns: _psColumnCount("gameplan", settings),
-      showNotes: settings.density !== "compact",
-      showDetail: settings.density === "comfortable",
-      orientation: settings.density === "compact" ? "landscape" : "portrait",
-    };
-  }
-  showToast("Print Studio presets applied.", { type: "success" });
-  renderPrintStudio();
 }
 
 function _psCloseAndRun(fn) {

@@ -92,6 +92,7 @@ const UI_SURFACES = Object.freeze({
   playbookDataHealthOverlay: { owner: "js/playbook-analytics-render.js", pattern: "blocking-layer", scrollOwner: "layer" },
   playbookIdentityOverlay: { owner: "js/playbook-reports-identity.js", pattern: "blocking-layer", scrollOwner: "layer" },
   playbookReadinessPanel: { owner: "index.html", pattern: "embedded-panel", scrollOwner: "workspace" },
+  playbookRespCleanupOverlay: { owner: "js/playbook-responsibilities-cleanup.js", pattern: "blocking-layer", scrollOwner: "layer" },
   playbookSanitizeOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
   playbookSituationOverlay: { owner: "js/playbook-reports.js", pattern: "blocking-layer", scrollOwner: "layer" },
   playbookTouchOverlay: { owner: "js/playbook-reports.js", pattern: "blocking-layer", scrollOwner: "layer" },
@@ -179,8 +180,12 @@ const surfaceIdPattern = /\bid\s*=\s*"([A-Za-z0-9]+(?:Overlay|Modal|Panel|Drawer
 
 for (const file of files) {
   const content = await source(file);
-  for (const match of content.matchAll(surfaceIdPattern)) {
-    const id = match[1] || match[2];
+  const ids = Array.from(content.matchAll(surfaceIdPattern), ([, markupId, assignedId]) => markupId || assignedId);
+  if (file === "js/playbook-responsibilities-cleanup.js" && /\.id\s*=\s*RC_OVERLAY_ID\b/.test(content)) {
+    const [, id] = content.match(/\bconst RC_OVERLAY_ID\s*=\s*"([A-Za-z0-9]+Overlay)"/) || [];
+    if (id) ids.push(id);
+  }
+  for (const id of ids) {
     if (!observed.has(id)) observed.set(id, new Set());
     observed.get(id).add(file);
   }
