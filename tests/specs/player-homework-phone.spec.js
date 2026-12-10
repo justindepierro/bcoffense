@@ -53,8 +53,8 @@ test("players open and submit private homework from their phone", async ({ page 
   await login(page, { role: "player" });
   await dismissFirstUse(page);
   await goToTab(page, "dashboard");
-  const homeworkCard = page.getByRole("article").filter({ hasText: title }).filter({ hasText: instructions }).first();
-  await expect(homeworkCard).toBeVisible();
+  const homeworkCard = page.locator('#playerDashboardHome [data-daily-task="homework"]');
+  await expect(homeworkCard).toContainText(title);
   await homeworkCard.getByRole("button", { name: /view homework/i }).click();
   const details = page.getByRole("dialog", { name: title });
   await expect(details).toContainText(instructions);
@@ -77,5 +77,6 @@ test("players open and submit private homework from their phone", async ({ page 
   await page.getByText("Practice details", { exact: true }).click();
   await page.getByRole("button", { name: "Check for coach updates", exact: true }).click();
   await expect.poll(() => homeworkChecks).toBeGreaterThan(checksBeforeRefresh);
-  await expect(page.getByRole("button", { name: "Homework Check unavailable" })).toBeVisible();
+  await expect(homeworkCard).toContainText("Homework check unavailable");
+  await expect(homeworkCard.getByRole("button", { name: "Quiz Center" })).toBeVisible();
 });

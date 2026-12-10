@@ -1,5 +1,6 @@
 const TEAM_POST_FORMAT_COLORS = ["blue", "green", "purple", "red"];
 const TEAM_POST_HIGHLIGHT_COLORS = ["yellow", "green", "blue", "pink"];
+const TEAM_POST_BULLET = "• ";
 
 function _teamPostFormatLink(value) {
   if (typeof value !== "string" || value.length > 1024 || /[\p{Cc}\p{Cf}\s]/u.test(value)) return "";
@@ -90,11 +91,15 @@ function _teamPostShiftFormat(previous, next, ranges = []) {
     oldEnd++;
     newEnd++;
   }
+  return _teamPostShiftFormatRange(ranges, first, oldEnd, newEnd);
+}
+
+function _teamPostShiftFormatRange(ranges, first, oldEnd, newEnd, styleReplacement = true) {
   const delta = newEnd - oldEnd;
   const shifted = [];
   for (const range of ranges) {
     if (range.start < first) shifted.push({ ...range, end: Math.min(range.end, first) });
-    if (range.start < first && range.end > oldEnd && newEnd > first) {
+    if (styleReplacement && range.start < first && range.end > oldEnd && newEnd > first) {
       shifted.push({ ...range, start: first, end: newEnd, href: undefined });
     }
     if (range.end > oldEnd) shifted.push({ ...range, start: Math.max(range.start, oldEnd) + delta, end: range.end + delta });
@@ -145,22 +150,91 @@ function _teamPostFormatSay(view, message) {
 
 function _teamPostFormatRestoreSelection(view, selection) {
   view.els.text.focus({ preventScroll: true });
-  view.els.text.setSelectionRange(selection.start, selection.end);
+  view.els.text.setSelectionRange(selection.start, selection.end, selection.direction);
 }
 
 function _teamPostFormatReadSelection(view) {
-  return { start: view.els.text.selectionStart, end: view.els.text.selectionEnd };
+  const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = view.els.text;
+  return { start, end, direction };
 }
 
 function _teamPostLinkRange(ranges, selection) {
-  const index = ranges.findIndex(({ start, end, href }) => href && start <= selection.start && end > selection.start && end >= selection.end);
+  const index = ranges.findIndex(({ start, end, href }) => href && start <= selection.start && end > selection.start);
   if (index < 0) return null;
   let { start, end, href } = ranges[index];
   let before = index - 1;
   let after = index + 1;
   while (ranges[before]?.href === href && ranges[before].end === start) start = ranges[before--].start;
   while (ranges[after]?.href === href && ranges[after].start === end) end = ranges[after++].end;
-  return { start, end, href };
+  return end >= selection.end ? { start, end, href } : null;
+}
+
+function _teamPostSelectedListLines(body, { start, end }) {
+  const first = start === 0 ? 0 : body.lastIndexOf("\n", start - 1) + 1;
+  const nextBreak = body.indexOf("\n", Math.max(start, end - 1));
+  const last = nextBreak < 0 ? body.length : nextBreak;
+  let offset = first;
+  return body.slice(first, last).split("\n").flatMap((line) => {
+    const content = line.trimStart();
+    const position = offset + line.length - content.length;
+    offset += line.length + 1;
+    return content || start === end ? [{ position, bulleted: content.startsWith(TEAM_POST_BULLET) }] : [];
+  });
+}
+
+function _teamPostFormatFits(ranges) {
+  return ranges.length <= 120 && new TextEncoder().encode(JSON.stringify(ranges)).length <= 12_000;
+}
+
+function _teamPostToggleBullets(view, selection) {
+  const { draft } = view.record;
+  let { body, bodyFormat = [], mentions, tags = [] } = draft;
+  const lines = _teamPostSelectedListLines(body, selection);
+  if (!lines.length) {
+    _teamPostFormatSay(view, "Select a line to add bullets.");
+    return;
+  }
+  const remove = lines.every(({ bulleted }) => bulleted);
+  const edits = lines.filter(({ bulleted }) => bulleted === remove).reverse();
+  const replacement = remove ? "" : TEAM_POST_BULLET;
+  const change = remove ? -TEAM_POST_BULLET.length : TEAM_POST_BULLET.length;
+  if (body.length + edits.length * change > view.els.text.maxLength) {
+    _teamPostFormatSay(view, "Shorten your post to add these bullets.");
+    return;
+  }
+
+  // Edit from the end so each marker keeps its original offset. Shifting each
+  // range separately leaves the inline formatting and mention text intact.
+  let { start, end, direction } = selection;
+  for (const { position } of edits) {
+    const before = remove ? position + TEAM_POST_BULLET.length : position;
+    if ([...mentions, ...tags].some((binding) => binding.start < before && binding.end > position)) {
+      _teamPostFormatSay(view, "Add bullets to lines outside this mention.");
+      return;
+    }
+    const after = position + replacement.length;
+    body = body.slice(0, position) + replacement + body.slice(before);
+    bodyFormat = _teamPostShiftFormatRange(bodyFormat, position, before, after, false);
+    const shiftBinding = (binding) => binding.start < before ? binding
+      : { ...binding, start: binding.start + change, end: binding.end + change };
+    mentions = mentions.map(shiftBinding);
+    tags = tags.map(shiftBinding);
+    const shiftSelection = (point) => point < position ? point : point <= before ? after : point + change;
+    start = shiftSelection(start);
+    end = shiftSelection(end);
+  }
+  if (!_teamPostFormatFits(bodyFormat)) {
+    _teamPostFormatSay(view, "Simplify the formatting before adding bullets.");
+    return;
+  }
+  _teamPostFormatMenus(view);
+  view.formatSelection = null;
+  _teamPostFormatSay(view, "");
+  if (!_streamComposerSave(view, { ...draft, body, bodyFormat, mentions, tags })) return;
+  view.els.text.value = body;
+  _teamPostFormatRestoreSelection(view, { start, end, direction });
+  _streamComposerClearMentions(view);
+  _streamComposerRenderMentions(view);
 }
 
 function _teamPostFormatWire(view, options) {
@@ -176,6 +250,13 @@ function _teamPostFormatWire(view, options) {
     _teamPostFormatMenus(view);
     view.formatSelection = null;
     _teamPostFormatSay(view, "");
+  }, options);
+  text.addEventListener("focus", () => {
+    if (!view.formatPanel) return;
+    _teamPostFormatMenus(view);
+    view.formatSelection = null;
+    _teamPostFormatSay(view, "");
+    _teamPostFormatRender(view);
   }, options);
   text.addEventListener("select", () => {
     if (!view.formatPanel) view.formatSelection = null;
@@ -207,11 +288,19 @@ function _teamPostFormatRender(view) {
   const ranges = draft.bodyFormat || [];
   for (const button of root.querySelectorAll("button, input")) button.disabled = !editable;
   for (const button of root.querySelectorAll("[aria-pressed]")) {
-    button.setAttribute("aria-pressed", String(_teamPostFormatCovers(ranges, start, end, button.dataset.arg)));
+    const action = button.dataset.arg;
+    let pressed = _teamPostFormatCovers(ranges, start, end, action);
+    if (action === "bullets") {
+      const lines = _teamPostSelectedListLines(draft.body, { start, end });
+      pressed = lines.length > 0 && lines.every(({ bulleted }) => bulleted);
+    }
+    button.setAttribute("aria-pressed", String(pressed));
   }
   const preview = root.querySelector("[data-team-format-preview]");
-  preview.parentElement.hidden = !ranges.length;
-  const html = ranges.length ? teamStreamFormattedHtml(draft.body, ranges, 0, draft.body.length, false) : "";
+  const hasPreview = ranges.length > 0 || /^[\t ]*• /m.test(draft.body);
+  preview.parentElement.hidden = !hasPreview;
+  preview.parentElement.querySelector('[data-arg="clear"]').hidden = !ranges.length;
+  const html = hasPreview ? teamStreamFormattedHtml(draft.body, ranges, 0, draft.body.length, false) : "";
   if (preview._teamFormatHtml !== html) {
     preview.innerHTML = html;
     preview._teamFormatHtml = html;
@@ -234,8 +323,13 @@ function teamStreamFormatAction(action) {
   const { format, text } = view.els;
   let selection = view.formatSelection || _teamPostFormatReadSelection(view);
   let draft = view.record.draft;
-  const selected = draft.body.slice(selection.start, selection.end);
   const ranges = draft.bodyFormat || [];
+  if (action === "bullets") return _teamPostToggleBullets(view, selection);
+  if ((action === "save-link" || action === "remove-link") && selection.start === selection.end) {
+    const existing = _teamPostLinkRange(ranges, selection);
+    if (existing) selection = { ...selection, start: existing.start, end: existing.end };
+  }
+  const selected = draft.body.slice(selection.start, selection.end);
   if (["color", "highlight", "link"].includes(action)) {
     if (view.formatPanel === action) return _teamPostFormatCloseMenu(view);
     if (action !== "link" && !selected.trim()) {
@@ -248,7 +342,6 @@ function teamStreamFormatAction(action) {
     const menu = format.querySelector(`[data-team-format-panel="${action}"]`);
     if (action === "link") {
       const existing = _teamPostLinkRange(ranges, selection);
-      if (existing && selection.start === selection.end) view.formatSelection = { start: existing.start, end: existing.end };
       menu.querySelector("input").value = existing?.href || "";
       menu.querySelector("input").focus({ preventScroll: false });
     } else menu.querySelector("button")?.focus({ preventScroll: false });
@@ -291,7 +384,7 @@ function teamStreamFormatAction(action) {
     return;
   }
   const bodyFormat = _teamPostFormatSelection(draft.bodyFormat || [], selection.start, selection.end, property, value);
-  if (bodyFormat.length > 120 || new TextEncoder().encode(JSON.stringify(bodyFormat)).length > 12_000) {
+  if (!_teamPostFormatFits(bodyFormat)) {
     _teamPostFormatSay(view, "Simplify the formatting or shorten your links.");
     return;
   }

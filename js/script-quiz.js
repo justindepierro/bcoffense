@@ -730,7 +730,7 @@ function _renderPlayerQuizScriptPicker(options) {
         ${locked ? "disabled" : ""}>
         <span class="player-quiz-script-option__main">
           <strong>${escapeHtml(option.name)}</strong>
-          <small>${escapeHtml(option.dateStr)} · ${option.playCount} plays${option.periodCount ? ` · ${option.periodCount} periods` : ""}</small>
+          <small>${escapeHtml(option.dateStr)} · ${option.playCount} play${option.playCount === 1 ? "" : "s"}${option.periodCount ? ` · ${option.periodCount} period${option.periodCount === 1 ? "" : "s"}` : ""}</small>
           ${_renderQuizCompletenessChips(option.quizStats, "quiz-completeness-chips player-quiz-source-chips")}
         </span>
         <span class="player-quiz-script-option__status">
@@ -742,6 +742,8 @@ function _renderPlayerQuizScriptPicker(options) {
 }
 
 function _renderPlayerQuizHub() {
+  const hub = document.getElementById("playerQuizHubOverlay");
+  const focused = hub?.querySelector("button[data-action][data-arg]:focus");
   if (typeof renderPlayerQuizHomeworkCenter === "function") renderPlayerQuizHomeworkCenter();
   const summary = _summarizeQuizAttempts();
   const settings = _getPlayerQuizSettings();
@@ -934,6 +936,12 @@ function _renderPlayerQuizHub() {
       ? "Choose a local practice source"
       : "Start local practice";
   }
+
+  if (focused && !focused.isConnected) {
+    const { action, arg } = focused.dataset;
+    focusLayerElement(hub.querySelector(`button[data-action="${CSS.escape(action)}"][data-arg="${CSS.escape(arg)}"]:not(:disabled)`));
+  }
+  document.dispatchEvent(new Event("player-quiz-selection-rendered"));
 
   // This function owns refreshes inside the existing hub. Re-entering the page
   // renderer from here calls this function again and can lock the Quiz tab in
@@ -2142,10 +2150,11 @@ function _quizQuestionDistractorItems(item, question) {
         _quizPlayDistractorScore(item.play, a.play));
   }
   if (question?.type === "signal") {
-    const correctLabel = _quizQuestionChoiceLabel(item, question).toLowerCase();
+    const labelKey = (candidate) => _quizChoiceSignature(_quizQuestionChoiceLabel(candidate, question));
+    const correctLabel = labelKey(item);
     const differs = (candidate) => {
-      const candidateLabel = _quizQuestionChoiceLabel(candidate, question).toLowerCase();
-      return candidateLabel && candidateLabel !== correctLabel;
+      const label = labelKey(candidate);
+      return label && label !== correctLabel;
     };
     // Keep distractors in the SAME signal component type as the answer (a
     // formation question gets other formations, not a random motion/shift/play)
@@ -2155,20 +2164,19 @@ function _quizQuestionDistractorItems(item, question) {
     const correctRecord =
       item?.signalRecord || _quizSignalRecordForQuestion(item?.play, question);
     const correctType = correctRecord?.componentType || "";
-    if (correctType) {
-      const sameType = source.filter(
-        (candidate) =>
-          differs(candidate) &&
-          (candidate?.signalRecord?.componentType || "") === correctType,
-      );
-      const library = _quizSignalLibraryCandidates(
-        correctType,
-        correctRecord?.compareKey,
-      ).filter(differs);
-      const combined = [...sameType, ...library];
-      if (combined.length) return combined;
-    }
-    return source.filter(differs);
+    const sameType = correctType ? [
+      ...source.filter((candidate) => candidate.signalRecord?.componentType === correctType),
+      ..._quizSignalLibraryCandidates(correctType, correctRecord?.compareKey),
+    ].filter(differs) : [];
+    // A filmed signal can be in both pools. Its duplicate is one distractor,
+    // not an ambiguous answer that should turn a playable rep into a study card.
+    const seen = new Set([correctLabel]);
+    return (sameType.length ? sameType : source.filter(differs)).filter((candidate) => {
+      const label = labelKey(candidate);
+      if (seen.has(label)) return false;
+      seen.add(label);
+      return true;
+    });
   }
   if (question?.type === "signal_full_call") {
     const correctLabel = _quizQuestionChoiceLabel(item, question).toLowerCase();
@@ -3516,6 +3524,7 @@ function _renderQuizExitSummary() {
         </div>
       </div>
     `);
+    focusLayerElement(scenarioEl.querySelector('[data-action="resumeScriptQuiz"]'));
   }
 }
 
@@ -3524,6 +3533,8 @@ function resumeScriptQuiz() {
   _clearStandardQuizAdvance();
   _quizExitSummaryOpen = false;
   renderScriptQuizPlay();
+  const overlay = document.getElementById("scriptQuizOverlay");
+  focusLayerElement(overlay?.querySelector(".script-quiz-choice:not(:disabled), .sq-feedback-continue:not(:disabled)"));
 }
 
 function saveAndCloseScriptQuiz() {

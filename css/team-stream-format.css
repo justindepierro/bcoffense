@@ -13,7 +13,7 @@
 
 .team-post-format [hidden] { display: none; }
 
-.team-post-format .btn {
+.team-stream-composer-panel .team-post-format .btn {
   min-width: 44px;
   min-height: 44px;
   padding: var(--space-xs) var(--space-sm);

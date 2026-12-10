@@ -96,9 +96,9 @@ assert(
     && indexHtml.includes("Local practice · works offline")
     && indexHtml.includes("Signal Study is practice-only")
     && quizRuntime.includes('"Start local practice"')
-    && authoritativeQuiz.includes("Signals and homework stay practice-only.")
+    && authoritativeQuiz.includes("Signals and homework do not change team standings.")
     && /else if \(source\?\.error\) \{[\s\S]*?disabled = true;/.test(authoritativeQuiz),
-  "eligible players see the verified team-standings path before explicit local practice, while signals and homework remain practice-only",
+  "eligible players see the verified team-standings path above local practice, and signal practice and homework do not change team standings",
 );
 assert(
   scriptPlayer.includes("keepCurrentTab: opts.keepCurrentTab === true")

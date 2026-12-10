@@ -255,7 +255,7 @@
     const selectedType = String(typeof _playerQuizSelectedSource === "string" ? _playerQuizSelectedSource : "").trim().toLowerCase();
     if (!AQZ_SOURCE_TYPES.has(selectedType)) {
       return {
-        error: "Choose a published Practice Script or Game Plan above. Signals and homework stay practice-only.",
+        error: "Choose a published Practice Script or Game Plan above. Signals and homework do not change team standings.",
       };
     }
     if (selectedType === "script") {
@@ -382,6 +382,16 @@
             : "Online only";
     }
 
+    const focused = bodyEl.querySelector("button[data-action]:focus");
+    _aqzRenderBody(bodyEl, session, homework);
+    if (!focused || _aqzOverlay()?.classList.contains("hidden")) return;
+    const buttons = [...bodyEl.querySelectorAll("button[data-action]:not(:disabled)")];
+    const sameAction = buttons.find((button) =>
+      button.dataset.action === focused.dataset.action && button.dataset.arg === focused.dataset.arg);
+    focusLayerElement(sameAction || buttons[0]);
+  }
+
+  function _aqzRenderBody(bodyEl, session, homework) {
     if (aqzState.launchPending) {
       bodyEl.innerHTML = `
         <div class="aqz-state-card" role="status">
@@ -397,7 +407,7 @@
       const resultParts = [];
       if (summary.correct !== null && summary.total !== null) {
         resultParts.push(`<span><strong>${summary.correct}</strong><small>correct</small></span>`);
-        resultParts.push(`<span><strong>${summary.total}</strong><small>questions</small></span>`);
+        resultParts.push(`<span><strong>${summary.total}</strong><small>question${summary.total === 1 ? "" : "s"}</small></span>`);
       }
       if (!homework && summary.points !== null) resultParts.push(`<span><strong>${summary.points}</strong><small>verified points</small></span>`);
       const resultCopy = !homework ? "Your score is ready for the verified leaderboard."
@@ -438,7 +448,8 @@
           <span class="aqz-state-card__icon" aria-hidden="true">✓</span>
           <h3>All answers recorded</h3>
           <p>Finish the quiz to receive your server-verified result.</p>
-          <button type="button" class="btn btn-success" data-action="completeAuthoritativeQuiz" ${aqzState.completePending ? "disabled" : ""}>${aqzState.completePending ? "Finishing…" : "Finish verified quiz"}</button>
+          ${aqzState.error ? `<p class="aqz-retry-note" role="alert">${escapeHtml(aqzState.error)}</p>` : ""}
+          <button type="button" class="btn btn-success" data-action="completeAuthoritativeQuiz"${aqzState.completePending ? ' aria-disabled="true"' : ""}>${aqzState.completePending ? "Finishing…" : "Finish verified quiz"}</button>
         </div>`;
       return;
     }
@@ -460,13 +471,14 @@
     const choices = question.choices.map((choice, index) => {
       const retryOnly = onlyRetry && onlyRetry !== choice.id;
       const selected = aqzState.retryChoiceId === choice.id;
-      const disabled = aqzState.answerPending || retryOnly || aqzState.completeReady;
+      const disabled = retryOnly || aqzState.completeReady;
       return `
         <button type="button"
           class="aqz-choice${selected ? " is-retry" : ""}"
           data-action="answerAuthoritativeQuiz"
           data-arg="${escapeAttr(choice.id)}"
           ${disabled ? "disabled" : ""}
+          ${aqzState.answerPending ? 'aria-disabled="true"' : ""}
           aria-label="Choice ${index + 1}: ${escapeAttr(choice.label)}">
           <span class="aqz-choice__index">${String.fromCharCode(65 + index)}</span>
           <span>${escapeHtml(choice.label)}</span>
@@ -506,7 +518,7 @@
         <p>This response is checked on the server. You cannot change an answer after it is recorded; your score is revealed only after the full verified quiz is complete.</p>
         ${feedbackHtml}
         <div class="aqz-choice-grid" role="group" aria-label="Answer choices">${choices}</div>
-        ${onlyRetry ? `<p class="aqz-retry-note">Connection interrupted. Retry your selected answer when you are back online.</p>` : ""}
+        ${onlyRetry ? `<p class="aqz-retry-note" role="alert">${escapeHtml(aqzState.error || "Connection interrupted.")} Retry your selected answer.</p>` : ""}
         ${completionHtml}
       </div>`;
   }
@@ -579,6 +591,7 @@
           aqzState.question = null;
           aqzState.completeReady = true;
           aqzState.feedback = _aqzRecordedFeedback();
+          aqzState.error = "";
         } else if (String(session?.status || "").toLowerCase().includes("expired")) {
           aqzState.expired = true;
         }
@@ -682,8 +695,8 @@
     if (aqzState.retryChoiceId && aqzState.retryChoiceId !== normalizedChoiceId) return;
     if (!_aqzIsOnline()) {
       aqzState.retryChoiceId = normalizedChoiceId;
+      aqzState.error = "Reconnect to submit your answer.";
       _aqzRender();
-      _aqzToast("Reconnect, then retry your selected answer.");
       return;
     }
     aqzState.answerPending = true;
@@ -723,13 +736,11 @@
     } catch (error) {
       aqzState.retryChoiceId = normalizedChoiceId;
       aqzState.error = error.message || "Answer could not be recorded.";
-      let recovered = false;
       if (error.status === 404 || error.status === 410 || /expired/i.test(aqzState.error)) {
         aqzState.expired = true;
       } else if (error.status === 409) {
-        recovered = await _aqzRecoverSession();
+        await _aqzRecoverSession();
       }
-      if (!aqzState.expired && !recovered) _aqzToast(aqzState.error);
     } finally {
       aqzState.answerPending = false;
       _aqzRender();
@@ -767,7 +778,6 @@
       } else if (error.status === 409 || /incomplete/i.test(aqzState.error)) {
         await _aqzRecoverSession();
       }
-      if (!aqzState.expired) _aqzToast(aqzState.error);
     } finally {
       aqzState.completePending = false;
       _aqzRender();
@@ -780,25 +790,14 @@
     _aqzRefreshLauncher();
   }
 
-  function _aqzQueueLaunchRefresh() {
-    _aqzRefreshLauncher();
-  }
-
   function _aqzInit() {
     _aqzRefreshLauncher();
-    document.addEventListener("click", (event) => {
-      const action = event.target instanceof Element
-        ? event.target.closest("[data-action]")?.dataset.action
-        : "";
-      if (["setPlayerQuizSource", "setPlayerQuizScriptSource", "setPlayerQuizMode"].includes(action)) {
-        window.setTimeout(_aqzQueueLaunchRefresh, 0);
-      }
-    });
-    window.addEventListener("online", _aqzQueueLaunchRefresh);
-    window.addEventListener("offline", _aqzQueueLaunchRefresh);
-    window.addEventListener("bc-auth-session-required", _aqzQueueLaunchRefresh);
+    document.addEventListener("player-quiz-selection-rendered", _aqzRefreshLauncher);
+    window.addEventListener("online", _aqzRefreshLauncher);
+    window.addEventListener("offline", _aqzRefreshLauncher);
+    window.addEventListener("bc-auth-session-required", _aqzRefreshLauncher);
     if (typeof window.whenAuthReady === "function") {
-      void window.whenAuthReady().then(_aqzQueueLaunchRefresh);
+      void window.whenAuthReady().then(_aqzRefreshLauncher);
     }
   }
 

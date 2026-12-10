@@ -162,11 +162,23 @@ async function toggleTeamStreamPin(postId) {
     const data = await _teamStreamFeedbackWrite(state, seasonId, { action: "pin", postId, pinned, pinRevision: state.pinRevision });
     if (!active()) return false;
     _teamStreamAcceptPin(state, data);
+    if (state.pinnedPostId === (pinned ? postId : null)) {
+      showToast(pinned ? "Post pinned" : "Post unpinned", { type: "success" });
+    }
     return true;
   } catch (error) {
     if (active()) {
       showToast(error.status ? error.message : "Couldn’t confirm the pinned post. Try again.", { type: "warning" });
-      refreshTeamStream();
+      if (error.code === "stream_pin_changed" && !state.detailId && state.feedFilter !== "all") {
+        // Only the All feed carries the team pin. Keep the selected filter
+        // mounted while the current revision is loaded for the next attempt.
+        await _teamStreamLoad(state);
+        if (active() && !_teamStreamFeedPage(state, state.feedFilter).checked) {
+          await _teamStreamLoadVisibleFeed(state);
+        }
+      } else {
+        await refreshTeamStream();
+      }
     }
     return false;
   } finally {

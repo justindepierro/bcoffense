@@ -545,6 +545,7 @@ window.workspaceTabCoordinator
 
 ```js
 const _ELEMENT_FNS = new Set([
+  "openPlayerLeaderboardDetail",
   "toggleFilterSection",
   "toggleCollapsiblePanel",
   "setHeaderColor",
@@ -554,6 +555,7 @@ const _ELEMENT_FNS = new Set([
   "quickPlayReadinessScriptScore",
   "quickPlayReadinessPlaybookScore",
   "quickPlayReadinessPresentationScore",
+  "openCoachQuizSourceRepair",
   "openPlaybookClipViewer",
   "openPlaybookPresentation",
   "openPlayerPlaybookFilters",

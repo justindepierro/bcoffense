@@ -1,0 +1,283 @@
+const { test, expect } = require("@playwright/test");
+const { dismissFirstUse, goToTab, assertNoHorizontalOverflow } = require("./helpers");
+
+test.use({ serviceWorkers: "block", viewport: { width: 1440, height: 900 }, timezoneId: "America/New_York" });
+
+const teamId = "desktop-quiz-homework-audit";
+const assignmentTitle = "Audit private red-zone homework";
+const instructions = "Review the Trips calls and finish before practice.";
+const recipient = { id: "assigned-audit-player", name: "Avery Audit", email: "avery@example.test", position: "QB" };
+const teammate = { id: "excluded-audit-player", name: "Blake Audit", email: "blake@example.test", position: "RB" };
+const formation = "Trips Audit";
+const power = { id: "quiz-desktop-power", mediaId: "play:quiz-desktop-power", formation, play: "CQ Audit Power", personnel: "11", type: "Run" };
+const counter = { id: "quiz-desktop-counter", mediaId: "play:quiz-desktop-counter", formation, play: "CQ Audit Counter", personnel: "11", type: "Run" };
+const trap = { id: "quiz-desktop-trap", mediaId: "play:quiz-desktop-trap", formation: "Wing", play: "CQ Audit Trap", personnel: "12", type: "Run" };
+const hidden = { id: "quiz-desktop-hidden", formation, play: "CQ Audit Private Call", personnel: "11", type: "Run", playerHidden: true };
+const draftId = "quiz-desktop-homework-draft";
+
+function setupPage(page) { return page.locator("#coachQuizSetupPage"); }
+
+async function openFixture(page, role, assignmentFixture, player = recipient) {
+  const isPlayer = role === "player";
+  const username = isPlayer ? player.email : "desktop-coach@example.test";
+  const d1UserId = isPlayer ? player.id : "homework-audit-coach";
+  await page.route("**/auth/me", (route) => route.fulfill({ json: {
+    authenticated: true, user: { teamId, username, role, d1UserId, label: isPlayer ? player.name : "Audit Coach" },
+  } }));
+  await page.route("**/player/release", (route) => route.fulfill({ json: {
+    ok: true, release: {
+      schema: "bcoffense.player-release/v1", release: { teamId, revision: "desktop-quiz-audit-r1" },
+      team: { name: "Desktop Quiz Audit" }, seasonName: "Test Season",
+      playbook: [power, counter, trap], scripts: [], media: { diagramMediaIds: [], diagrams: [], clipSigs: [] },
+    },
+  } }));
+  await page.route("**/api/notifications/count", (route) => route.fulfill({ json: { ok: true, unread: 0 } }));
+  await page.route("**/api/quiz-assignments", async (route) => {
+    const state = assignmentFixture;
+    const request = route.request();
+    if (request.method() === "GET") {
+      const assignment = state.assignment;
+      if (!isPlayer) return route.fulfill({ json: { ok: true, role: "coach", players: [recipient, teammate], assignments: assignment ? [assignment] : [] } });
+      const canRead = assignment?.status === "published" && assignment.recipients.some(({ userId }) => userId === d1UserId);
+      const playerAssignment = canRead ? {
+        id: assignment.id, title: assignment.title, instructions: assignment.instructions,
+        verificationMode: assignment.verificationMode, requiredScore: assignment.requiredScore,
+        questionCount: assignment.questionCount, recipient: state.completed ? { completedAt: Math.floor(Date.now() / 1000), bestPercent: 100 } : {},
+      } : null;
+      return route.fulfill({ json: { ok: true, role: "player", assignments: playerAssignment ? [playerAssignment] : [] } });
+    }
+    expect(isPlayer).toBe(false);
+    const payload = request.postDataJSON();
+    state.writes.push(payload);
+    if (payload.action === "preview") {
+      return route.fulfill({ json: { ok: true, verificationMode: "verified", questionCount: 1 } });
+    }
+    const status = payload.action === "publish" ? "published" : "draft";
+    if (status === "published") {
+      expect(payload.assignmentId).toBe(draftId);
+      expect(payload.expectedVerificationMode).toBe("verified");
+    }
+    state.assignment = {
+      ...payload, id: draftId, status, verificationMode: "verified", questionCount: 1,
+      recipients: [recipient, teammate].filter((entry) => payload.recipientIds.includes(entry.id))
+        .map((entry) => ({ userId: entry.id, name: entry.name })),
+    };
+    return route.fulfill({ json: { ok: true, assignment: state.assignment, recipients: state.assignment.recipients.length } });
+  });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect(page.locator(`body.app-ready[data-auth-role="${role}"]`)).toBeAttached();
+  await dismissFirstUse(page);
+}
+
+async function seedCoachSources(page) {
+  await page.evaluate(async (calls) => {
+    plays = calls;
+    await storageManager.setPlaybook(calls);
+    storageManager.set(STORAGE_KEYS.SAVED_SCRIPTS, [{
+      id: "audit-thin-source", name: "Audit Thin Script", date: "2026-12-09", playerVisible: true, savedAt: new Date().toISOString(),
+      plays: [{ ...calls[0], id: "audit-script-row", playbookId: calls[0].id, sourcePlayId: calls[0].id },
+        { id: "audit-unlinked", type: "Pass", formation: "Pro", play: "Audit Unlinked Call", playbookId: "missing-audit-target" }],
+    }], { skipCloudAutoPush: true });
+    invalidateFilterCache();
+    populateFilters();
+    filterPlays();
+  }, [power, counter, trap, hidden]);
+}
+
+test.beforeEach(async ({}, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name),
+    "Uses local staff and player fixture accounts.");
+});
+
+test("Coach Quiz Setup tabs and source actions keep keyboard focus while repairing the exact play", async ({ page }, testInfo) => {
+  await openFixture(page, "admin", { writes: [] });
+  await seedCoachSources(page);
+  await goToTab(page, "quiz");
+  const setup = setupPage(page);
+  const sources = setup.getByRole("tab", { name: /^Sources/ });
+  const homework = setup.getByRole("tab", { name: "Homework" });
+  const settings = setup.getByRole("tab", { name: "Settings" });
+  await sources.press("ArrowRight");
+  await expect(homework).toHaveAttribute("aria-selected", "true");
+  await expect(homework).toBeFocused();
+  await expect(setup.getByRole("heading", { name: "Private homework" })).toBeVisible();
+  await homework.press("End");
+  await expect(settings).toBeFocused();
+  await settings.press("Home");
+  await expect(sources).toBeFocused();
+  const card = setup.locator(".coach-quiz-source-card").filter({ hasText: "Audit Thin Script" });
+  const details = card.getByRole("button", { name: /^Details/ });
+  await details.press("Enter");
+  const collapse = card.getByRole("button", { name: /^Hide details/ });
+  await expect(collapse).toBeFocused();
+  await expect(collapse).toHaveAttribute("aria-expanded", "true");
+  await collapse.press("Enter");
+
+  const review = card.getByRole("button", { name: "Review plays", exact: true });
+  await review.press("Enter");
+  const repair = page.getByRole("dialog", { name: "Fix quiz source plays" });
+  const closeRepair = repair.getByRole("button", { name: "Close quiz source repair" });
+  await expect(closeRepair).toBeFocused();
+  expect((await closeRepair.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  await page.keyboard.press("Escape");
+  await expect(repair).toBeHidden();
+  await expect(review).toBeFocused();
+  const score = card.getByRole("button", { name: /Open .* play repair list/ });
+  await score.click();
+  await expect(repair).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(score).toBeFocused();
+  await review.press("Enter");
+  const linked = repair.getByRole("article").filter({ hasText: power.play });
+  const unlinked = repair.getByRole("article").filter({ hasText: "Audit Unlinked Call" });
+  await expect(linked).toContainText("Missing player rules");
+  await expect(unlinked.getByRole("button", { name: "Edit Playbook" })).toBeDisabled();
+  await page.setViewportSize({ width: 1180, height: 680 });
+  await expect(repair.getByRole("button", { name: "Done" })).toBeInViewport();
+  const editPlay = linked.getByRole("button", { name: "Edit Playbook" });
+  await editPlay.press("Enter");
+  const editor = page.getByRole("dialog", { name: "Edit Play" });
+  await expect(editor).toBeVisible();
+  await expect(editor.locator("#pe-play")).toHaveValue(power.play);
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+  await expect(editPlay).toBeFocused();
+  await editPlay.press("Enter");
+  await editor.locator("#pe-respQ").fill("Read the playside linebacker.");
+  await editor.locator("#pe-playerNotes").fill("Keep the ball tight in traffic.");
+  await editor.getByRole("button", { name: /^Save$/i }).click();
+  await expect(editor).toBeHidden();
+  await expect(editPlay).toBeFocused();
+  await expect.poll(() => page.evaluate(async (id) => {
+    const persisted = (await storageManager.getPlaybook()).find((row) => row.id === id);
+    return { note: persisted?.playerNotes, rule: persisted?.respQ };
+  }, power.id)).toEqual({ note: "Keep the ball tight in traffic.", rule: "Read the playside linebacker." });
+  await expect(linked).toContainText("Rules updated in Playbook");
+  await expect(linked).toContainText("Note updated in Playbook");
+  await page.screenshot({ path: testInfo.outputPath("quiz-source-repaired.png"), scale: "css", animations: "disabled" });
+  await repair.getByRole("button", { name: "Done" }).click();
+  await expect(review).toBeFocused();
+  await assertNoHorizontalOverflow(page);
+});
+
+test("Private Homework keeps search and exact recipients through draft, preview, send and submission", async ({ page, browser, baseURL }, testInfo) => {
+  const state = { writes: [], completed: false };
+  await openFixture(page, "admin", state);
+  await seedCoachSources(page);
+  await goToTab(page, "quiz");
+  const setup = setupPage(page);
+  await setup.getByRole("tab", { name: "Homework" }).click();
+  const build = setup.getByRole("button", { name: /Build homework/ });
+  await build.press("Enter");
+  const builder = page.getByRole("dialog", { name: "Assign quiz homework" });
+  await expect(builder).toBeVisible();
+  const closeBuilder = builder.getByRole("button", { name: "Close", exact: true }).first();
+  await expect(closeBuilder).toBeFocused();
+  expect((await closeBuilder.boundingBox()).height).toBeGreaterThanOrEqual(44);
+  const search = builder.getByRole("searchbox", { name: "Find plays" });
+  await search.pressSequentially("Trip Audit");
+  await expect(search).toHaveValue("Trip Audit");
+  await expect(search).toBeFocused();
+  await search.evaluate((input) => input.setSelectionRange(4, 4));
+  await page.keyboard.press("s");
+  await expect(search).toHaveValue("Trips Audit");
+  await expect.poll(() => search.evaluate((input) => input.selectionStart)).toBe(5);
+  const powerButton = builder.getByRole("button", { name: new RegExp(power.play) });
+  const counterButton = builder.getByRole("button", { name: new RegExp(counter.play) });
+  await expect(builder.getByRole("button", { name: new RegExp(trap.play + "|" + hidden.play) })).toHaveCount(0);
+  await powerButton.press("Enter");
+  await expect(powerButton).toBeFocused();
+  await expect(powerButton).toHaveAttribute("aria-pressed", "true");
+  await counterButton.press("Enter");
+  const selected = builder.getByRole("button", { name: /Avery Audit/ });
+  const excluded = builder.getByRole("button", { name: /Blake Audit/ });
+  await selected.press("Enter");
+  await expect(selected).toBeFocused();
+  await expect(selected).toHaveAttribute("aria-pressed", "true");
+  await expect(excluded).toHaveAttribute("aria-pressed", "false");
+  await builder.getByLabel("Title", { exact: true }).fill(assignmentTitle);
+  await builder.getByLabel("Instructions", { exact: true }).fill(instructions);
+  await builder.getByLabel("Required score for verified homework").selectOption("80");
+  await page.setViewportSize({ width: 1180, height: 680 });
+  await expect(builder.getByRole("button", { name: "Review and send" })).toBeInViewport();
+  await builder.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.locator(".toast")).toContainText("Homework draft saved.");
+  await expect(builder.locator("#quizAssignmentReadyCount")).toHaveText("Draft saved · 1 player · 2 source plays");
+  expect(state.writes.filter(({ action }) => action === "publish")).toHaveLength(0);
+  await page.screenshot({ path: testInfo.outputPath("private-homework-draft.png"), scale: "css", animations: "disabled" });
+  await page.keyboard.press("Escape");
+  await expect(builder).toBeHidden();
+  await expect(build).toBeFocused();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(page.locator("body.app-ready")).toBeAttached();
+  await goToTab(page, "quiz");
+  await setup.getByRole("tab", { name: "Homework" }).click();
+  const card = setup.getByRole("article").filter({ hasText: assignmentTitle });
+  const continueDraft = card.getByRole("button", { name: "Continue draft" });
+  await continueDraft.press("Enter");
+  await expect(builder.getByLabel("Title", { exact: true })).toHaveValue(assignmentTitle);
+  await expect(builder.getByRole("button", { name: /Avery Audit/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(builder).toContainText("2 copied plays");
+  const send = builder.getByRole("button", { name: "Review and send" });
+  await send.press("Enter");
+  const confirm = page.getByRole("dialog", { name: "Send verified homework?" });
+  await expect(confirm).toContainText("will go to 1 player");
+  await page.keyboard.press("Escape");
+  await expect(confirm).toBeHidden();
+  await expect(send).toBeFocused();
+  await send.press("Enter");
+  await confirm.getByRole("button", { name: "Send homework" }).click();
+  await expect(builder).toBeHidden();
+  await expect(card).toContainText("Verified · 0/1 complete");
+  const published = state.writes.filter(({ action }) => action === "publish");
+  expect(published).toHaveLength(1);
+  expect(published[0]).toMatchObject({ recipientIds: [recipient.id], instructions, requiredScore: 80 });
+  expect(published[0].items.map(({ play }) => play.id)).toEqual([power.id, counter.id]);
+
+  const playerContext = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+  const otherContext = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+  try {
+    const player = await playerContext.newPage();
+    const other = await otherContext.newPage();
+    const session = { id: "desktop-audit-homework-session", title: assignmentTitle, sourceType: "assignment", sourceId: draftId,
+      status: "active", total: 1, expiresAt: new Date(Date.now() + 120000).toISOString() };
+    let started = 0;
+    await player.route("**/api/quiz-sessions", (route) => {
+      started++;
+      expect(route.request().postDataJSON()).toMatchObject({ sourceType: "assignment", sourceId: draftId });
+      return route.fulfill({ json: { ok: true, session, question: { ordinal: 1, prompt: "Which Trips call is the power play?",
+        choices: [{ id: "choice-power", label: "Power" }, { id: "choice-counter", label: "Counter" }] } } });
+    });
+    await player.route("**/api/quiz-sessions/*/answers", (route) => route.fulfill({
+      json: { ok: true, session, completeReady: true },
+    }));
+    await player.route("**/api/quiz-sessions/*/complete", (route) => {
+      state.completed = true;
+      return route.fulfill({ json: { ok: true, session: { ...session, status: "completed",
+        result: { percent: 100, correct: 1, totalQuestions: 1, homeworkCompleted: true } } } });
+    });
+    await openFixture(other, "player", state, teammate);
+    await goToTab(other, "quiz");
+    const otherHomework = other.locator("#playerQuizHomework");
+    await expect(otherHomework).toContainText(/no homework/i);
+    await expect(otherHomework).not.toContainText(assignmentTitle);
+    await openFixture(player, "player", state);
+    await goToTab(player, "dashboard");
+    const homeworkCard = player.locator('#playerDashboardHome [data-daily-task="homework"]');
+    await expect(homeworkCard).toContainText(assignmentTitle);
+    await homeworkCard.getByRole("button", { name: /view homework/i }).press("Enter");
+    const details = player.getByRole("dialog", { name: assignmentTitle });
+    await expect(details).toContainText("80% to complete");
+    await expect(details).toContainText(instructions);
+    expect(started).toBe(0);
+    await details.getByRole("button", { name: "Start quiz" }).click();
+    await player.getByRole("button", { name: /choice .*power/i }).click();
+    await player.getByRole("button", { name: "Finish verified quiz" }).click();
+    await expect(player.getByText("Homework complete. Your coach can see your result.")).toBeVisible();
+    await player.getByRole("button", { name: "Back to Quiz Center" }).click();
+    await expect(player.locator("#playerQuizHomework")).toContainText("Completed · 100%");
+    await assertNoHorizontalOverflow(player);
+  } finally {
+    await Promise.all([playerContext.close(), otherContext.close()]);
+  }
+});

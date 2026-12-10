@@ -862,6 +862,9 @@ async function copyTeamStreamLink(target, trigger) {
     return true;
   } catch {
     if (!current()) return false;
+    if (!wrap && trigger instanceof HTMLElement && trigger.getClientRects().length) {
+      trigger.focus({ preventScroll: true });
+    }
     const dialog = showModal(
       `Select and copy the link below.
 <input class="custom-modal-input" type="text" name="team-stream-link" aria-label="${label}" value="${escapeAttr(url.href)}" data-team-stream-copy-url data-auth-allow-input="true" readonly>`,
@@ -2170,7 +2173,7 @@ async function _teamStreamRefreshVisible() {
     if (management?.kind === "scheduled" && !management.paged && !management.edit && !management.confirming && !management.error) {
       void _teamStreamLoadManagement(state);
     }
-    if (!state.detailId && state.inlineThread && !state.inlineThread.error) {
+    if (navigator.onLine !== false && !state.detailId && state.inlineThread && !state.inlineThread.error) {
       void _teamStreamLoadDetail(state, state.inlineThread.postId);
     }
   }

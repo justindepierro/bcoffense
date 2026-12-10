@@ -355,7 +355,7 @@ const LEGACY_QUESTION = { id: "older-play-question", postId: "older-play-questio
   body: "Where should I line up on Buck Sweep?", authorName: "Fixture player", createdAt: 1796563100 };
 
 function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost = null, initialMessages = [],
-  authorEdits = false, postVisibility = false, conversationPreferences = null } = {}) {
+  authorEdits = false, postVisibility = false, conversationPreferences = null, uploadedAttachments = new Map() } = {}) {
   const messages = [...initialMessages];
   const reactions = new Map(authorEdits ? [["player", "like"]] : []);
   const writes = [];
@@ -487,7 +487,9 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
         expect(body.body.slice(mention.start, mention.end)).toBe(`@${PRACTICE.label}`);
         return { ...mention, label: PRACTICE.label, available: true };
       });
-      post = { ...post, body: body.body, bodyFormat: body.bodyFormat ?? post.bodyFormat, plays: body.playIds.map((id) => RELEASED_CARDS.find((card) => card.id === id)),
+      post = { ...post, body: body.body, bodyFormat: body.bodyFormat ?? post.bodyFormat,
+        attachments: body.attachments?.map(({ id }) => uploadedAttachments.get(id)) ?? post.attachments,
+        plays: body.playIds.map((id) => RELEASED_CARDS.find((card) => card.id === id)),
         mentions, tags: editTags.map(({ id, ...tag }) => tag), revision: post.revision + 1, editedAt: post.createdAt + post.revision + 1 };
       editReceipts.set(body.editId, { body, appliedRevision: post.revision });
       if (body.notifyTeam) notify("player", "team_announcement", "Bulletin Board post updated");
@@ -506,11 +508,14 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
       if (!allowTags) expect(body).toMatchObject({ body: POST_COPY, notifyTeam: true, playIds: RELEASED_CARDS.map((play) => play.id) });
       const tags = publicTags(body);
       post = { id: body.id, body: body.body, authorName: "Fixture coach", createdAt: 1796563200,
+        bodyFormat: body.bodyFormat, attachments: body.attachments?.map(({ id }) => uploadedAttachments.get(id)),
+        ...(authorEdits ? { revision: 0 } : {}),
         plays: body.playIds.map((id) => RELEASED_CARDS.find((play) => play.id === id)), tags,
         mentions: (body.mentions || []).map((mention) => ({ ...mention, label: PRACTICE.label, available: true })) };
+      if (authorEdits) editTags = tags.map((tag, index) => ({ ...tag, id: body.tags[index].id }));
       if (body.notifyTeam) notify("player", "team_announcement", "New Bulletin Board post");
       else if (tags.length) notify("player", "mention", "You were tagged on Bulletin Board");
-      return route.fulfill({ status: 201, json: { ok: true, post: { ...post, feedback: feedback(role) } } });
+      return route.fulfill({ status: 201, json: { ok: true, post: postFor(role) } });
     }
 
     expect(body.postId).toBe(post.id);
@@ -1339,8 +1344,11 @@ test("copies exact Bulletin Board post and reply links and opens them after sign
   const manualLink = manualCopy.getByRole("textbox", { name: "Reply link", exact: true });
   await expect(manualLink).toHaveValue(expectedReply.href);
   await expect(manualLink).toHaveAttribute("readonly", "");
-  await manualCopy.getByRole("button", { name: /^ok$/i }).click();
+  await expect(manualLink).toBeFocused();
+  await expect.poll(() => manualLink.evaluate((field) => [field.selectionStart, field.selectionEnd])).toEqual([0, expectedReply.href.length]);
+  await page.keyboard.press("Escape");
   await expect(manualCopy).toBeHidden();
+  await expect(copyReply).toBeFocused();
   await assertNoHorizontalOverflow(page);
 
   const [postUrl, replyUrl] = await copied();
@@ -2283,6 +2291,203 @@ test("formats Bulletin Board text and links without changing play and group ment
   await expect(copy.getByRole("button", { name: "@Friday Walkthrough" })).toBeVisible();
   await expect(copy.locator('[data-team-stream-tag="group"] [data-post-highlight="yellow"]')).toHaveText("#receivers");
   await assertNoHorizontalOverflow(page);
+});
+
+test("desktop Bulletin Board formatting keeps selection and survives draft, publication, and edit", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name),
+    "Uses a desktop composer with synthetic accounts and files.");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const uploadedAttachments = new Map();
+  const fixture = boardFeedbackFixture({ allowTags: true, authorEdits: true, uploadedAttachments });
+  const photo = { name: "Field map.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE9cAAAAASUVORK5CYII=", "base64") };
+  const pdf = { name: "Practice notes.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7\n%%EOF\n") };
+  await fixture.install(page, "coach");
+  await page.route((url) => url.pathname === "/api/team-stream-attachment", async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const id = params.get("file");
+    if (route.request().method() === "PUT") {
+      const file = [photo, pdf].find(({ name }) => params.get("name") === name);
+      expect(file).toBeTruthy();
+      const attachment = { id, name: file.name, type: file.mimeType, size: file.buffer.length };
+      uploadedAttachments.set(id, attachment);
+      return route.fulfill({ json: { ok: true, attachment } });
+    }
+    if (params.get("post") === fixture.postId() && uploadedAttachments.get(id)?.type === photo.mimeType) {
+      return route.fulfill({ contentType: photo.mimeType, body: photo.buffer });
+    }
+    return route.fulfill({ status: 404 });
+  });
+
+  await login(page, { role: "coach" });
+  await dismissFirstUse(page);
+  await goToTab(page, "bulletinboard");
+  const board = page.locator("#bulletinboard");
+  await openBoardComposer(board);
+  const dialog = page.locator("#teamStreamComposerOverlay").getByRole("dialog");
+  const message = dialog.getByRole("textbox", { name: "Message" });
+  const link = dialog.getByRole("textbox", { name: "Link URL" });
+  const preview = dialog.getByRole("region", { name: "Formatted preview" });
+  const files = dialog.getByRole("list", { name: "Attached files" });
+  const button = (name) => dialog.getByRole("button", { name, exact: true });
+  const expectPanelFits = () => expect.poll(() => dialog.evaluate((panel) => {
+    const overlay = panel.parentElement;
+    const { paddingBottom } = getComputedStyle(overlay);
+    return panel.getBoundingClientRect().bottom <= overlay.getBoundingClientRect().bottom - parseFloat(paddingBottom) + 1;
+  })).toBe(true);
+  const select = (literal, caret = false) => message.evaluate((element, { literal, caret }) => {
+    element.focus();
+    const start = element.value.indexOf(literal);
+    if (start < 0) throw new Error("Missing selection " + literal);
+    element.setSelectionRange(start, caret ? start : start + literal.length, caret ? "none" : "backward");
+  }, { literal, caret });
+  const selection = () => message.evaluate((element) => element.value.slice(element.selectionStart, element.selectionEnd));
+
+  const href = "https://example.test/preparation/week-7";
+  const bullets = button("Bulleted list");
+  const instructions = "Exchange steps\n\nLandmark by cone";
+  await message.fill("Check footwork and audit link.\n" + instructions);
+  await select(instructions);
+  await bullets.click();
+  await expect(preview).toContainText("• Exchange steps");
+  await expect(preview).toContainText("• Landmark by cone");
+  await expect(bullets).toHaveAttribute("aria-pressed", "true");
+  await expect(message).toBeFocused();
+  await bullets.press("Enter");
+  await expect(preview).toBeHidden();
+  expect(await selection()).toBe(instructions);
+  await select("Check");
+  await message.press("Control+b");
+  await expect(button("Bold")).toHaveAttribute("aria-pressed", "true");
+  await expect(message).toBeFocused();
+  expect(await selection()).toBe("Check");
+  await select("audit link");
+  await message.press("Control+k");
+  await expect(link).toBeFocused();
+  await link.fill(href);
+  await link.press("Enter");
+  await expect(message).toBeFocused();
+  await select("audit");
+  await message.press("Control+i");
+  await expect(preview.locator(".team-post-link em")).toHaveText("audit");
+  await select("audit link");
+  await message.press("Control+k");
+  await expect(link).toHaveValue(href);
+  await page.keyboard.press("Escape");
+  await expect(message).toBeFocused();
+  expect(await selection()).toBe("audit link");
+  expect(await message.evaluate((element) => element.selectionDirection)).toBe("backward");
+  await select("link", true);
+  await message.press("Control+k");
+  await expect(link).toHaveValue(href);
+  await button("Cancel").click();
+  expect(await selection()).toBe("");
+
+  await select("Check");
+  await button("Text color").click();
+  const colors = dialog.getByRole("group", { name: "Text colors" });
+  await expect(colors.getByRole("button", { name: "Blue" })).toBeFocused();
+  await select("footwork");
+  await expect(colors).toBeHidden();
+  await button("Text color").click();
+  await colors.getByRole("button", { name: "Green" }).press("Enter");
+  await expect(message).toBeFocused();
+  await expect(preview.locator("[data-post-color=green]")).toHaveText("footwork");
+
+  const mentions = dialog.locator("#teamStreamComposerMentions");
+  async function chooseMention(prefix, label) {
+    await message.fill((await message.inputValue()) + prefix);
+    const option = mentions.getByRole("button", { name: label });
+    await expect(option).toBeVisible();
+    const id = await option.getAttribute("id");
+    const index = Number(id.split("-").at(-1));
+    for (let step = 0; step <= index; step++) await message.press("ArrowDown");
+    await expect(message).toHaveAttribute("aria-activedescendant", id);
+    await message.press("Enter");
+    await expect(message).toBeFocused();
+  }
+  await chooseMention("\nStudy @Friday", /Friday Walkthrough/);
+  await chooseMention("with #rece", /Receivers/i);
+  await select("#receivers");
+  await button("Highlight").click();
+  await dialog.getByRole("group", { name: "Highlight colors" }).getByRole("button", { name: "Yellow" }).click();
+  const beforeBullets = await message.inputValue();
+  await select(beforeBullets);
+  await bullets.click();
+  const copy = beforeBullets.split("\n").map((line) => line ? "• " + line : line).join("\n");
+  await expect(message).toHaveValue(copy);
+  await expect(preview.locator("strong")).toHaveText("Check");
+  await expect(preview.locator(".team-post-link em")).toHaveText("audit");
+  await expect(preview.locator("[data-post-highlight=yellow]")).toHaveText("#receivers");
+  await dialog.locator('input[type="file"]').setInputFiles([photo, pdf]);
+  await expect(dialog.getByRole("status").filter({ hasText: "2 of 4 files ready" })).toBeVisible();
+  await button("Close team post composer").click();
+  await expect(dialog).toBeHidden();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await goToTab(page, "bulletinboard");
+  await openBoardComposer(board);
+  await expect(message).toHaveValue(copy);
+  await expect(files).toContainText(photo.name);
+  await expect(files).toContainText(pdf.name);
+  await expect(preview.locator("strong")).toHaveText("Check");
+  await expect(preview.locator("[data-post-color=green]")).toHaveText("footwork");
+  await expect(preview.locator("[data-post-highlight=yellow]")).toHaveText("#receivers");
+  await expect(preview.locator(".team-post-link em")).toHaveText("audit");
+  await expectPanelFits();
+  await page.screenshot({ path: testInfo.outputPath("bulletin-format-draft.png"), animations: "disabled", scale: "css" });
+
+  await button("Post to Bulletin Board").click();
+  await expect(dialog).toBeHidden();
+  const published = fixture.writes[0];
+  expect(published.body).toBe(copy);
+  expect(published.mentions).toMatchObject([{ kind: "practice", id: PRACTICE.id }]);
+  expect(published.tags).toMatchObject([{ kind: "group", id: TAGGED_GROUP.id }]);
+  expect(published.attachments).toEqual(Array.from(uploadedAttachments, ([id]) => ({ id })));
+  const card = board.locator('[data-team-stream-post="' + fixture.postId() + '"]').first();
+  const content = card.locator(".team-stream-card-copy");
+  await expect(content.locator("strong")).toHaveText("Check");
+  await expect(content).toContainText("• Exchange steps");
+  await expect(content.getByRole("link", { name: "audit link" })).toHaveAttribute("href", href);
+  await expect(content.getByRole("button", { name: "@Friday Walkthrough" })).toBeVisible();
+  await expect(content.locator("[data-team-stream-tag=group] [data-post-highlight=yellow]")).toHaveText("#receivers");
+  await expect.poll(() => card.getByRole("img", { name: photo.name }).evaluate((image) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(card.getByRole("link", { name: "Download " + pdf.name })).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath("bulletin-format-published.png"), animations: "disabled", scale: "css" });
+
+  await page.setViewportSize({ width: 1180, height: 680 });
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await choosePostOption(page, card, "Edit post");
+  await expect(message).toHaveValue(copy);
+  await expect(files).toContainText(photo.name);
+  await expect(files).toContainText(pdf.name);
+  await expect(preview.locator(".team-post-link em")).toHaveText("audit");
+  await select(copy);
+  await expect(bullets).toHaveAttribute("aria-pressed", "true");
+  await bullets.press("Enter");
+  await expect(message).toHaveValue(beforeBullets);
+  await bullets.click();
+  await expect(message).toHaveValue(copy);
+  await expectPanelFits();
+  await page.screenshot({ path: testInfo.outputPath("bulletin-format-edit-dark.png"), animations: "disabled", scale: "css" });
+  await select("link", true);
+  await message.press("Control+k");
+  await button("Remove link").click();
+  await expect(message).toBeFocused();
+  await expect(preview.locator(".team-post-link")).toHaveCount(0);
+  await expect(preview.locator("em")).toHaveText("audit");
+  await select("footwork");
+  await button("Clear formatting").click();
+  await expect(preview.locator("[data-post-color=green]")).toHaveCount(0);
+  await button("Remove " + pdf.name).press("Enter");
+  await expect(button("Remove " + photo.name)).toBeFocused();
+  await button("Save changes").click();
+  await expect(dialog).toBeHidden();
+  await expect(content.getByRole("link", { name: "audit link" })).toHaveCount(0);
+  await expect(content.locator("em")).toHaveText("audit");
+  await expect(content.getByRole("button", { name: "@Friday Walkthrough" })).toBeVisible();
+  await expect(card.getByRole("link", { name: "Download " + pdf.name })).toHaveCount(0);
+  await expect(card.getByRole("link", { name: "Download " + photo.name })).toBeVisible();
 });
 
 test("confirms important posts and gives staff a private mobile follow-up list", async ({ page: coach, browser, baseURL }, testInfo) => {

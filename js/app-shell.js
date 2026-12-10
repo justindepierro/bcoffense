@@ -1286,6 +1286,7 @@ document.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
 
   if (mod && e.key.toLowerCase() === "k") {
+    if (e.defaultPrevented) return;
     e.preventDefault();
     if (
       e.shiftKey &&

@@ -2079,7 +2079,7 @@ function _renderPlayerLeaderboardProfileModal(profile) {
   `;
 }
 
-function openPlayerLeaderboardProfile(playerName) {
+function openPlayerLeaderboardProfile(playerName, trigger) {
   const summary = _summarizeQuizAttempts();
   const profile = _getPlayerLeaderboardProfileData(playerName, summary);
   let overlay = document.getElementById("playerLeaderboardProfileOverlay");
@@ -2105,6 +2105,7 @@ function openPlayerLeaderboardProfile(playerName) {
       id: "player-leaderboard-profile",
       scrollElement: "playerLeaderboardProfilePanel",
       blocking: true,
+      returnFocus: trigger || true,
       initialFocus: overlay.querySelector("[data-action='closePlayerLeaderboardProfile']") || overlay,
       onEscape: () => closePlayerLeaderboardProfile(),
     });
@@ -2123,10 +2124,13 @@ function closePlayerLeaderboardProfile() {
   overlay.hidden = true;
 }
 
-function openPlayerLeaderboardDetail(playerName) {
+function openPlayerLeaderboardDetail(playerName, trigger) {
   _leaderboardSelectedPlayer = _normalizeQuizPlayerName(playerName);
-  renderPlayerLeaderboardPage();
-  openPlayerLeaderboardProfile(_leaderboardSelectedPlayer);
+  const detail = document.getElementById("playerLeaderboardDetail");
+  if (detail) {
+    detail.outerHTML = sanitizeHTML(_renderPlayerLeaderboardDetail(_leaderboardSelectedPlayer, _summarizeQuizAttempts()));
+  }
+  openPlayerLeaderboardProfile(_leaderboardSelectedPlayer, trigger);
 }
 
 function setPlayerLeaderboardView(view) {
@@ -2137,6 +2141,7 @@ function setPlayerLeaderboardView(view) {
 function renderPlayerLeaderboardPage() {
   const page = document.getElementById("playerLeaderboardPage");
   if (!page) return;
+  const focusedPeriod = page.querySelector('[data-action="setPlayerLeaderboardView"]:focus')?.dataset.arg;
   const summary = _summarizeQuizAttempts();
   const settings = _getPlayerQuizSettings();
   const draft = _getPlayerQuizDraft();
@@ -2188,8 +2193,8 @@ function renderPlayerLeaderboardPage() {
       </section>
       ${draft ? _renderPlayerQuizResumeCard(draft, "page") : ""}
       <div class="player-leaderboard-view-toggle" role="group" aria-label="Leaderboard view">
-        <button type="button" class="${!isSeason ? "is-active" : ""}" data-action="setPlayerLeaderboardView" data-arg="week">Week</button>
-        <button type="button" class="${isSeason ? "is-active" : ""}" data-action="setPlayerLeaderboardView" data-arg="season">Season</button>
+        <button type="button" class="${!isSeason ? "is-active" : ""}" data-action="setPlayerLeaderboardView" data-arg="week" aria-pressed="${!isSeason}">Week</button>
+        <button type="button" class="${isSeason ? "is-active" : ""}" data-action="setPlayerLeaderboardView" data-arg="season" aria-pressed="${isSeason}">Season</button>
       </div>
       <section class="player-leaderboard-grid" aria-label="Quiz progress">
         <article class="player-leaderboard-card player-leaderboard-card--goal">
@@ -2258,6 +2263,9 @@ function renderPlayerLeaderboardPage() {
   `);
   const meterFill = page.querySelector(".player-leaderboard-meter-fill");
   if (meterFill) meterFill.style.width = `${goalPct}%`;
+  if (focusedPeriod) {
+    focusLayerElement(page.querySelector(`[data-action="setPlayerLeaderboardView"][data-arg="${CSS.escape(focusedPeriod)}"]`));
+  }
 }
 
 function _isPlayerQuizWorkspace() {
@@ -2586,13 +2594,15 @@ function _coachQuizPlayRepairIssues(play) {
     : { state: "local" };
   const target = _findCoachQuizPlaybookTarget(play);
   const hasDiagram = _quizPlayHasDiagram(play) || (target.play && _quizPlayHasDiagram(target.play));
+  const hasRules = (entry) => _getQuizPositions().some((position) => String(entry?.[position.key] || "").trim());
+  const hasNote = (entry) => Boolean(String(entry?.playerNotes || entry?.respNotes || entry?.notes || "").trim());
 
   if (!hasDiagram) issues.push({ label: "Missing diagram", tone: "danger" });
-  if (!_getQuizPositions().some((position) => String(play?.[position.key] || "").trim())) {
-    issues.push({ label: "Missing player rules", tone: "warning" });
+  if (!hasRules(play)) {
+    issues.push({ label: hasRules(target.play) ? "Rules updated in Playbook" : "Missing player rules", tone: "warning" });
   }
-  if (!String(play?.playerNotes || play?.respNotes || play?.notes || "").trim()) {
-    issues.push({ label: "Missing coach note", tone: "warning" });
+  if (!hasNote(play)) {
+    issues.push({ label: hasNote(target.play) ? "Note updated in Playbook" : "Missing coach note", tone: "warning" });
   }
   if (!String(play?.preferredDown || play?.preferredDistance || play?.preferredFieldPosition || play?.preferredHash || play?.preferredSituation || "").trim()) {
     issues.push({ label: "Missing situation", tone: "muted" });
@@ -2612,7 +2622,12 @@ function _coachQuizPlayRepairIssues(play) {
   return issues;
 }
 
-function _renderCoachQuizRepairRow(play, idx) {
+function _coachQuizRepairTargetKey(play, index) {
+  const id = getStablePlaySourceId(play);
+  return id ? `play:${id}` : `index:${index}`;
+}
+
+function _renderCoachQuizRepairRow(play) {
   const target = _findCoachQuizPlaybookTarget(play);
   const issues = _coachQuizPlayRepairIssues(play);
   const issueHtml = issues.length
@@ -2632,7 +2647,7 @@ function _renderCoachQuizRepairRow(play, idx) {
       <button type="button"
         class="btn btn-sm ${target.play ? "btn-primary" : "btn-outline"}"
         data-action="openCoachQuizRepairPlayEditor"
-        data-arg="${escapeAttr(String(target.index))}"
+        data-arg="${target.play ? escapeAttr(_coachQuizRepairTargetKey(target.play, target.index)) : ""}"
         ${target.play ? "" : "disabled"}>
         Edit Playbook
       </button>
@@ -2654,13 +2669,11 @@ function _renderCoachQuizSourceRepairBody(source) {
     <p class="coach-quiz-repair-note">Open a play below to fix the master Playbook record. Saved script copies may still need to be republished if they were captured before the playbook was cleaned up.</p>
     <div class="coach-quiz-repair-list">
       ${sourcePlays.length
-      ? sourcePlays.map((play, idx) => _renderCoachQuizRepairRow(play, idx)).join("")
+      ? sourcePlays.map(_renderCoachQuizRepairRow).join("")
       : `<div class="coach-quiz-empty">No plays found in this script source.</div>`}
     </div>
   `;
 }
-
-let _coachQuizRepairSourceArg = "";
 
 function _getCoachQuizSourceFromArg(arg = "") {
   const [kind, ...rest] = String(arg || "").split(":");
@@ -2674,14 +2687,13 @@ function _getCoachQuizSourceFromArg(arg = "") {
   return { kind: "", source: null };
 }
 
-function openCoachQuizSourceRepair(arg = "") {
+function openCoachQuizSourceRepair(arg = "", trigger = document.activeElement) {
   const { kind, source } = _getCoachQuizSourceFromArg(arg);
   if (kind !== "script" || !source) {
     showToast("Open a saved script source to repair quiz plays.", { type: "warning" });
     return;
   }
-  _coachQuizRepairSourceArg = `script:${source.id}`;
-  document.getElementById("coachQuizRepairOverlay")?.remove();
+  closeCoachQuizSourceRepair({ returnFocus: false });
   const overlay = document.createElement("div");
   overlay.id = "coachQuizRepairOverlay";
   overlay.className = "custom-modal-overlay visible coach-quiz-repair-overlay";
@@ -2689,6 +2701,8 @@ function openCoachQuizSourceRepair(arg = "") {
   overlay.setAttribute("aria-modal", "true");
   overlay.setAttribute("aria-labelledby", "coachQuizRepairTitle");
   overlay.dataset.action = "closeCoachQuizSourceRepairOverlay";
+  overlay.dataset.source = arg;
+  overlay.dataset.origin = trigger?.classList.contains("coach-quiz-score-ring-btn") ? "score" : "actions";
   setInnerHTML(overlay, `
     <div class="custom-modal coach-quiz-repair-modal">
       <div class="custom-modal-header">
@@ -2708,72 +2722,76 @@ function openCoachQuizSourceRepair(arg = "") {
     </div>
   `);
   document.body.appendChild(overlay);
-  if (typeof trapFocus === "function") trapFocus(overlay);
+  openLayer(overlay, {
+    id: overlay.id,
+    scrollElement: overlay.querySelector(".coach-quiz-repair-body"),
+    initialFocus: '[aria-label="Close quiz source repair"]',
+    returnFocus: false,
+    onEscape: () => closeCoachQuizSourceRepair(),
+  });
 }
 
-function closeCoachQuizSourceRepair() {
+function closeCoachQuizSourceRepair({ returnFocus = true } = {}) {
   const overlay = document.getElementById("coachQuizRepairOverlay");
   if (!overlay) return;
-  overlay.classList.remove("visible");
-  setTimeout(() => overlay.remove(), 180);
+  closeLayer(overlay, { returnFocus: false });
+  overlay.remove();
+  if (returnFocus) {
+    const key = CSS.escape(overlay.dataset.source);
+    const origin = overlay.dataset.origin === "score" ? ".coach-quiz-score-ring-btn" : ":not(.coach-quiz-score-ring-btn)";
+    const selector = `#coachQuizSetupPage [data-action="openCoachQuizSourceRepair"][data-arg="${key}"]`;
+    focusLayerElement(document.querySelector(selector + origin) || document.querySelector(`[data-source-key="${key}"] [data-action="toggleCoachQuizSourceDetails"]`));
+  }
 }
 
-function openCoachQuizRepairPlayEditor(masterIdxStr = "") {
-  const masterIdx = parseInt(masterIdxStr, 10);
-  if (!Number.isFinite(masterIdx) || !Array.isArray(plays) || !plays[masterIdx]) {
+function openCoachQuizRepairPlayEditor(key) {
+  const repairOverlay = document.getElementById("coachQuizRepairOverlay");
+  if (!repairOverlay || repairOverlay.dataset.editingPlay) return;
+  const play = plays.find((candidate, index) => _coachQuizRepairTargetKey(candidate, index) === key);
+  if (!play) {
     showToast("Could not find that play in the playbook.", { type: "warning" });
     return;
   }
-  const play = plays[masterIdx];
-  let filteredIdx = Array.isArray(filteredPlays) ? filteredPlays.indexOf(play) : -1;
-  if (filteredIdx < 0) {
-    filteredPlays = [...plays];
-    filteredIdx = filteredPlays.indexOf(play);
-  }
-  if (filteredIdx < 0 || typeof openPlayEditor !== "function") return;
-
-  const repairOverlay = document.getElementById("coachQuizRepairOverlay");
-  if (repairOverlay) repairOverlay.classList.remove("visible");
-
-  if (typeof window.closePlayEditor === "function" && !window.closePlayEditor.__coachQuizRepairWrapped) {
-    const originalClose = window.closePlayEditor;
-    const wrapped = function coachQuizRepairPatchedClosePlayEditor(...args) {
-      const result = originalClose.apply(this, args);
-      window.closePlayEditor = originalClose;
-      try {
-        renderCoachQuizSetupPage();
-        const overlay = document.getElementById("coachQuizRepairOverlay");
-        const body = document.getElementById("coachQuizRepairBody");
-        const { source } = _getCoachQuizSourceFromArg(_coachQuizRepairSourceArg);
-        if (overlay && body && source) {
-          setInnerHTML(body, _renderCoachQuizSourceRepairBody(source));
-          overlay.classList.add("visible");
-          if (typeof trapFocus === "function") trapFocus(overlay);
-        }
-      } catch (_e) { /* keep editor close resilient */ }
-      return result;
-    };
-    wrapped.__coachQuizRepairWrapped = true;
-    window.closePlayEditor = wrapped;
-  }
-
+  openPlayEditorForPlay(play, { nestedLayer: true });
+  if (!document.getElementById("playEditorOverlay")?.classList.contains("visible")) return;
+  repairOverlay.dataset.editingPlay = key;
+  repairOverlay.setAttribute("inert", "");
+  repairOverlay.setAttribute("aria-hidden", "true");
+  repairOverlay.classList.remove("visible");
   requestAnimationFrame(() => {
-    openPlayEditor(filteredIdx);
-    requestAnimationFrame(() => {
-      const body = document.getElementById("playEditorBody");
-      const respBody = body?.querySelector(".pb-resp-body");
-      const respToggle = body?.querySelector(".pb-resp-toggle");
-      if (respBody) respBody.classList.remove("collapsed");
-      if (respToggle) {
-        respToggle.setAttribute("aria-expanded", "true");
-        const icon = respToggle.querySelector(".toggle-icon");
-        if (icon) icon.textContent = "▼";
-      }
-      const firstRule = document.getElementById("pe-respQ");
-      if (firstRule) scrollElementWithinPanel(firstRule, { block: "center" });
-    });
+    if (!repairOverlay.dataset.editingPlay) return;
+    const body = document.getElementById("playEditorBody");
+    body?.querySelector(".pb-resp-body")?.classList.remove("collapsed");
+    const respToggle = body?.querySelector(".pb-resp-toggle");
+    if (respToggle) {
+      respToggle.setAttribute("aria-expanded", "true");
+      const icon = respToggle.querySelector(".toggle-icon");
+      if (icon) icon.textContent = "▼";
+    }
+    const firstRule = document.getElementById("pe-respQ");
+    if (firstRule) scrollElementWithinPanel(firstRule, { block: "center" });
   });
 }
+
+document.addEventListener("play-editor-closed", () => {
+  const overlay = document.getElementById("coachQuizRepairOverlay");
+  const editedKey = overlay?.dataset.editingPlay;
+  if (!editedKey) return;
+  delete overlay.dataset.editingPlay;
+  renderCoachQuizSetupPage();
+  const { source } = _getCoachQuizSourceFromArg(overlay.dataset.source);
+  if (!source || !isQuizPageActive()) {
+    closeCoachQuizSourceRepair();
+    return;
+  }
+  const body = document.getElementById("coachQuizRepairBody");
+  setInnerHTML(body, _renderCoachQuizSourceRepairBody(source));
+  overlay.removeAttribute("inert");
+  overlay.removeAttribute("aria-hidden");
+  overlay.classList.add("visible");
+  const target = body.querySelector(`[data-action="openCoachQuizRepairPlayEditor"][data-arg="${CSS.escape(editedKey)}"]`);
+  focusLayerElement(target || overlay.querySelector('[aria-label="Close quiz source repair"]'));
+});
 
 function _coachQuizQuestionPreviewStats(playList) {
   const sourcePlays = _quizUniquePlaysFromList(playList);
@@ -4186,6 +4204,7 @@ function setCoachQuizTab(tab) {
     ? tab
     : "sources";
   renderCoachQuizSetupPage();
+  focusLayerElement(document.getElementById(`coach-quiz-tab-${_coachQuizActiveTabName}`));
 }
 
 // Only one source card is expanded at a time; its heavy detail (question
@@ -4232,6 +4251,18 @@ function toggleCoachQuizSourceDetails(key) {
     return true;
   });
   if (!replaced) renderCoachQuizSetupPage();
+  focusLayerElement(page.querySelector(`[data-source-key="${CSS.escape(key)}"] [data-action="toggleCoachQuizSourceDetails"]`));
+}
+
+function _coachQuizHandleSubtabKeydown(event) {
+  const current = event.target.closest('[role="tab"]')?.dataset.arg;
+  const index = _COACH_QUIZ_TABS.findIndex(([id]) => id === current);
+  if (index < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+  const last = _COACH_QUIZ_TABS.length - 1;
+  const destinations = { ArrowLeft: index > 0 ? index - 1 : last, ArrowRight: index < last ? index + 1 : 0, Home: 0, End: last };
+  if (!Object.hasOwn(destinations, event.key)) return;
+  event.preventDefault();
+  setCoachQuizTab(_COACH_QUIZ_TABS[destinations[event.key]][0]);
 }
 
 function _renderCoachQuizSubtabs(active, meta = {}) {
@@ -4241,9 +4272,9 @@ function _renderCoachQuizSubtabs(active, meta = {}) {
       id === "sources" && meta.sourceCount
         ? ` <span class="coach-quiz-subtab-count">${meta.sourceCount}</span>`
         : "";
-    return `<button type="button" role="tab" class="coach-quiz-subtab${isActive ? " active" : ""}" aria-selected="${isActive ? "true" : "false"}" data-action="setCoachQuizTab" data-arg="${id}">${escapeHtml(label)}${count}</button>`;
+    return `<button type="button" role="tab" id="coach-quiz-tab-${id}" class="coach-quiz-subtab${isActive ? " active" : ""}" aria-selected="${isActive}" tabindex="${isActive ? "0" : "-1"}" aria-controls="coachQuizSetupTabContent" data-action="setCoachQuizTab" data-arg="${id}">${escapeHtml(label)}${count}</button>`;
   }).join("");
-  return `<div class="coach-quiz-subtabs" role="tablist">${buttons}</div>`;
+  return `<div class="coach-quiz-subtabs" role="tablist" aria-label="Coach Quiz Setup">${buttons}</div>`;
 }
 
 function renderCoachQuizSetupPage() {
@@ -4398,6 +4429,7 @@ function renderCoachQuizSetupPage() {
   const settingsMarkup = tab !== "settings" ? "" : `
       ${_renderCoachQuizSettingsPanel(quizSettings)}`;
 
+  const focused = page.contains(document.activeElement) ? document.activeElement : null;
   setInnerHTML(page, `
     <div class="coach-quiz-setup-shell">
       <section class="coach-quiz-setup-hero">
@@ -4412,12 +4444,20 @@ function renderCoachQuizSetupPage() {
         </div>` : ""}
       </section>
       ${_renderCoachQuizSubtabs(tab, { sourceCount: scripts.length + gamePlans.length })}
-      ${sourcesMarkup}
-      ${homeworkMarkup}
-      ${rewardsMarkup}
-      ${settingsMarkup}
+      <div id="coachQuizSetupTabContent" class="coach-quiz-tab-panel" role="tabpanel" aria-labelledby="coach-quiz-tab-${tab}">
+        ${sourcesMarkup}
+        ${homeworkMarkup}
+        ${rewardsMarkup}
+        ${settingsMarkup}
+      </div>
     </div>
   `);
+  page.querySelector(".coach-quiz-subtabs").addEventListener("keydown", _coachQuizHandleSubtabKeydown);
+  if (focused?.dataset.action) {
+    const replacement = Array.from(page.querySelectorAll("[data-action]")).find((control) =>
+      control.dataset.action === focused.dataset.action && control.dataset.arg === focused.dataset.arg);
+    focusLayerElement(replacement);
+  }
   _applyCoachQuizMetricBars(page);
 }
 

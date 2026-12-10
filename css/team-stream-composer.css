@@ -21,8 +21,7 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
 
 .team-stream-composer-overlay .team-stream-composer-panel {
   max-width: 620px;
-  max-height: calc(var(--app-layer-viewport-height, var(--app-visual-viewport-height))
-      - var(--app-layer-safe-top) - var(--app-layer-safe-bottom));
+  max-height: 100%;
 }
 
 .team-stream-composer-header {
@@ -168,7 +167,7 @@ body:has(.team-stream-composer-overlay.app-layer-active) .workspace-sync-dock {
   gap: var(--space-xs) var(--space-sm);
 }
 
-.team-stream-post-attachments-picker .btn {
+.team-stream-composer-panel .team-stream-post-attachments-picker .btn {
   min-block-size: 44px;
 }
 

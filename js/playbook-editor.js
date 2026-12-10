@@ -1631,6 +1631,7 @@ function closePlayEditor(options = {}) {
   if (_playEditorSaving || _playEditorWaitForMedia()) return;
   closePlayRuleInheritance({ returnFocus: false });
   const overlay = document.getElementById("playEditorOverlay");
+  const wasOpen = overlay?.classList.contains("visible");
   if (overlay) {
     if (typeof closeLayer === "function") closeLayer("playEditorOverlay", options);
     overlay.classList.remove("visible");
@@ -1648,6 +1649,7 @@ function closePlayEditor(options = {}) {
   _pendingPlayEditorRelations = null;
   _resetPlayEditorNavigation();
   _resetPendingPlayEditorMedia();
+  if (wasOpen) document.dispatchEvent(new CustomEvent("play-editor-closed"));
 }
 
 function _playEditorHasUnsavedChanges() {
@@ -1723,7 +1725,7 @@ function openPlayEditorForPlay(play, options = {}) {
     : -1;
   _playEditorBaseSnapshot = JSON.stringify(plays);
   _playEditorBaseSession = _pbPlaybookWriteSession();
-  _populateEditorForm(canonicalPlay, false);
+  _populateEditorForm(canonicalPlay, false, options);
 }
 
 // From inside the play editor — jump to script readiness panel for this play

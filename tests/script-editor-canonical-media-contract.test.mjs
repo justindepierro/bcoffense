@@ -25,8 +25,8 @@ assert.match(
 );
 assert.match(
   editor,
-  /function openPlayEditorForPlay\(play, options = \{\}\)[\s\S]*?const masterIndex = _resolvePlayEditorMasterIndex\(play\);[\s\S]*?if \(masterIndex < 0\) \{[\s\S]*?return;[\s\S]*?_editingMasterIdx = masterIndex;[\s\S]*?const canonicalPlay = _editingMasterIdx >= 0 \? plays\[_editingMasterIdx\] : null;[\s\S]*?_populateEditorForm\(canonicalPlay, false\);/,
-  "the script editor rejects missing sources and populates from the canonical play",
+  /function openPlayEditorForPlay\(play, options = \{\}\)[\s\S]*?const masterIndex = _resolvePlayEditorMasterIndex\(play\);[\s\S]*?if \(masterIndex < 0\) \{[\s\S]*?return;[\s\S]*?_editingMasterIdx = masterIndex;[\s\S]*?const canonicalPlay = _editingMasterIdx >= 0 \? plays\[_editingMasterIdx\] : null;[\s\S]*?_populateEditorForm\(canonicalPlay, false, options\);/,
+  "the editor rejects missing sources and forwards layer options when populating the canonical play",
 );
 assert.match(
   editor,

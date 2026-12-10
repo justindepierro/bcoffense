@@ -317,6 +317,7 @@ const loadQuizSuite = registerDeferredBundle(
     "renderQuizPage",
     "startScriptQuiz",
     "openPlayerQuizHub",
+    "openPlayerQuizHubForScript",
     "openPlayerQuizHubForCurrentScript",
     "openPlayerQuizAssignmentDetails",
     "startPlayerQuizAssignment",
