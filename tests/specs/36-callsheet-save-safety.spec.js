@@ -1887,6 +1887,14 @@ test("Index Card print capacity distinguishes sparse, filled and overflowing col
 });
 
 test("Index Card fit status matches the physical print layout", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.print = () => {
+      window.dispatchEvent(new Event("beforeprint"));
+      document.documentElement.dataset.indexPrintRequested = "true";
+    };
+  });
+  const frame = page.locator("iframe.isolated-print-frame");
+  const printed = frame.contentFrame();
   const cases = [
     { count: 0 },
     { count: 15 },
@@ -1912,23 +1920,16 @@ test("Index Card fit status matches the physical print layout", async ({ page })
       _csUpdateIndexCardFitStatus();
       const status = document.getElementById("csIndexCardFitStatus");
       const percent = Number(status.textContent.match(/(\d+)%/)?.[1]);
-      let root = document.getElementById("csIndexCardPrintRoot");
-      if (!root) {
-        root = document.createElement("div");
-        root.id = "csIndexCardPrintRoot";
-        document.body.appendChild(root);
-      }
-      root.innerHTML = renderCallSheetIndexCardPrintPages({ cards: "current", sides: "front", copies: 1 });
-      document.body.classList.add("cs-index-printing");
+      _runCallSheetIndexCardsPrint({ cards: "current", sides: "front", copies: 1 });
       return {
         percent,
         overfull: status.classList.contains("is-overfull"),
         overflowLines: Number(status.textContent.match(/about (\d+) line/)?.[1] || 0),
       };
     }, scenario);
+    await expect(printed.locator("html")).toHaveAttribute("data-index-print-requested", "true");
     await page.emulateMedia({ media: "print" });
-    const actual = await page.evaluate(() => {
-      const grid = document.querySelector("#csIndexCardPrintRoot .cs-index-grid");
+    const actual = await printed.locator(".cs-index-print-root .cs-index-grid").evaluate((grid) => {
       const top = grid.getBoundingClientRect().top + grid.clientTop;
       const bottom = top + grid.clientHeight;
       const nodes = [...grid.querySelectorAll(".cs-index-bucket, .cs-index-bucket header, .cs-index-bucket ol, .cs-index-bucket li")];
@@ -1946,10 +1947,8 @@ test("Index Card fit status matches the physical print layout", async ({ page })
     expect(Math.abs(estimated.percent - actual.percent)).toBeLessThanOrEqual(2);
     expect(Math.abs(estimated.overflowLines - actual.overflowLines)).toBeLessThanOrEqual(1);
     if (scenario.fill) expect(estimated.percent).toBeGreaterThanOrEqual(99);
-    await page.evaluate(() => {
-      document.body.classList.remove("cs-index-printing");
-      document.getElementById("csIndexCardPrintRoot").remove();
-    });
+    await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+    await expect(frame).toHaveCount(0);
   }
   await page.emulateMedia({ media: "screen" });
 });

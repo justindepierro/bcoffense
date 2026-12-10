@@ -17,6 +17,7 @@ test.beforeEach(async ({ page, browserName }) => {
   await dismissFirstUse(page);
   await page.evaluate(() => {
     window.boardAuditPrintJobs = [];
+    window.boardAuditFrameJobs = [];
     window.print = () => {
       const printDocument = document.documentElement.cloneNode(true);
       printDocument.querySelectorAll("script, link[rel='manifest']").forEach((element) => element.remove());
@@ -32,8 +33,13 @@ test.beforeEach(async ({ page, browserName }) => {
           if (!frame.matches?.("iframe.isolated-print-frame")) continue;
           frame.addEventListener("load", () => {
             frame.contentWindow.print = () => {
-              if (window.boardAuditRefusePrint) window.boardAuditRefusedFrame = true;
-              else frame.contentWindow.dispatchEvent(new Event("beforeprint"));
+              window.boardAuditFrameJobs.push(frame.srcdoc);
+              if (window.boardAuditRefusePrint) {
+                window.boardAuditRefusedFrame = true;
+              } else {
+                const printEvents = window.boardAuditParentPrintEvents ? window : frame.contentWindow;
+                printEvents.dispatchEvent(new Event("beforeprint"));
+              }
               frame.dataset.auditOpened = "true";
             };
           }, { once: true });
@@ -77,6 +83,10 @@ async function seedCallSheet(page) {
 
 async function expectJobCount(page, count) {
   await expect.poll(() => page.evaluate(() => window.boardAuditPrintJobs.length)).toBe(count);
+}
+
+async function expectFrameJobCount(page, count) {
+  await expect.poll(() => page.evaluate(() => window.boardAuditFrameJobs.length)).toBe(count);
 }
 
 async function paperDocument(page, source) {
@@ -138,6 +148,8 @@ test("Call Sheet options and preview agree with the printed job and return focus
   expect(await page.locator("#appPrintStyle").textContent()).toContain("@page { size: legal landscape; margin: 0.28in; }");
   const paper = await paperDocument(page, await page.evaluate(() => window.boardAuditPrintJobs[0]));
   try {
+    await expect(paper.locator("#callSheetPrint")).toHaveCSS("position", "static");
+    await expect(paper.locator("#mainApp")).toBeHidden();
     const layouts = paper.locator("#callSheetPrintContent .cs-print-page");
     expect(await layouts.evaluateAll((pages) => pages.map((item) => item.dataset.csPrintPage))).toEqual(["front", "back", "personnel"]);
     await expect(layouts.first().locator(".print-column")).toHaveCount(3);
@@ -163,12 +175,13 @@ test("Call Sheet 4×6 faces pair in one job and manual duplex waits for the back
   const launch = page.locator('#callsheet [data-action="openCallSheetIndexCardPrintModal"]');
   const setup = page.getByRole("dialog", { name: "Print Index Cards" });
   const preview = page.getByRole("dialog", { name: "Index Card Print Preview" });
+  const frame = page.locator("iframe.isolated-print-frame");
   await launch.press("Enter");
   await expect(setup.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(setup).toBeHidden();
   await expect(launch).toBeFocused();
-  await expectJobCount(page, 0);
+  await expectFrameJobCount(page, 0);
 
   await launch.press("Enter");
   await setup.getByLabel("Cards", { exact: true }).selectOption("all");
@@ -181,14 +194,15 @@ test("Call Sheet 4×6 faces pair in one job and manual duplex waits for the back
   await preview.getByRole("button", { name: "Back", exact: true }).press("Enter");
   await expect(preview).toBeHidden();
   await expect(launch).toBeFocused();
-  await expectJobCount(page, 0);
+  await expectFrameJobCount(page, 0);
 
   await launch.press("Enter");
   await setup.getByRole("button", { name: "Print", exact: true }).press("Enter");
-  await expectJobCount(page, 1);
-  const paper = await paperDocument(page, await page.evaluate(() => window.boardAuditPrintJobs[0]));
+  await expectFrameJobCount(page, 1);
+  const paper = await paperDocument(page, await frame.getAttribute("srcdoc"));
   try {
-    const faces = paper.locator("#csIndexCardPrintRoot .cs-index-print-page");
+    await expect(paper.locator("#mainApp, .app-header, .skip-link, #gpDrawer")).toHaveCount(0);
+    const faces = paper.locator(".cs-index-print-root .cs-index-print-page");
     await expect(faces.locator(".cs-index-card-head")).toHaveText(indexFaces);
     expect(await faces.evaluateAll((pages) => pages.map((item) => item.dataset.cardSide))).toEqual(["front", "back", "front", "back"]);
     await expect(faces.nth(0)).toContainText(frontTag);
@@ -197,37 +211,40 @@ test("Call Sheet 4×6 faces pair in one job and manual duplex waits for the back
   } finally {
     await paper.close();
   }
-  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
-  await expect(page.locator("body")).not.toHaveClass(/cs-index-printing/);
+  await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+  await expect(frame).toHaveCount(0);
   await expect(launch).toBeFocused();
 
   await launch.press("Enter");
   await setup.getByLabel("Print method", { exact: true }).selectOption("manual");
   await setup.getByRole("button", { name: "Print", exact: true }).press("Enter");
-  await expectJobCount(page, 2);
-  const titles = page.locator("#csIndexCardPrintRoot .cs-index-card-head");
+  await expectFrameJobCount(page, 2);
+  const titles = frame.contentFrame().locator(".cs-index-print-root .cs-index-card-head");
   await expect(titles).toHaveText(["AlphaFront", "BetaFront"]);
-  await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+  await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
   const prompt = page.getByRole("dialog", { name: "Front print dialog closed" });
   const done = prompt.getByRole("button", { name: "Done for now" });
   await expect(done).toBeFocused();
   await done.press("Enter");
   await expect(prompt).toBeHidden();
   await expect(launch).toBeFocused();
-  await expectJobCount(page, 2);
+  await expectFrameJobCount(page, 2);
 
+  // Native Safari can deliver the isolated job's events to the app window.
+  await page.evaluate(() => { window.boardAuditParentPrintEvents = true; });
   await launch.press("Enter");
   await setup.getByRole("button", { name: "Print", exact: true }).press("Enter");
-  await expectJobCount(page, 3);
+  await expectFrameJobCount(page, 3);
   await expect(titles).toHaveText(["AlphaFront", "BetaFront"]);
   await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
   await prompt.getByRole("button", { name: "Print backs" }).press("Enter");
-  await expectJobCount(page, 4);
+  await expectFrameJobCount(page, 4);
   await expect(titles).toHaveText(["AlphaBack", "BetaBack"]);
   await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
   await expect(prompt).toBeHidden();
-  await expect(page.locator("body")).not.toHaveClass(/cs-index-printing/);
+  await expect(frame).toHaveCount(0);
   await expect(launch).toBeFocused();
+  await expectJobCount(page, 0);
 });
 
 test("a refused native prompt cleans up Call Sheet and Index Card print without prompting for backs", async ({ page }) => {
@@ -247,8 +264,8 @@ test("a refused native prompt cleans up Call Sheet and Index Card print without 
   const setup = page.getByRole("dialog", { name: "Print Index Cards" });
   await setup.getByLabel("Print method", { exact: true }).selectOption("manual");
   await setup.getByRole("button", { name: "Print", exact: true }).press("Enter");
-  await expectJobCount(page, 2);
-  await expect(page.locator("body")).not.toHaveClass(/cs-index-printing/);
+  await expectFrameJobCount(page, 1);
+  await expect(page.locator("iframe.isolated-print-frame")).toHaveCount(0);
   await expect(page.getByRole("dialog", { name: "Front print dialog closed" })).toBeHidden();
   await expect(page).toHaveTitle(screenTitle);
   await expect(launch).toBeFocused();

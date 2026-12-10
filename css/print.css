@@ -973,13 +973,14 @@
     overflow-wrap: anywhere;
   }
 
-  body[data-print-mode="callsheet"] > *,
+  body[data-print-mode="callsheet"] > :not(.callsheet-print) {
+    display: none !important;
+  }
+
   body[data-print-mode="gameplan"] > * {
     visibility: hidden;
   }
 
-  body[data-print-mode="callsheet"] .callsheet-print,
-  body[data-print-mode="callsheet"] .callsheet-print *,
   body[data-print-mode="gameplan"] .callsheet-print,
   body[data-print-mode="gameplan"] .callsheet-print * {
     visibility: visible !important;
@@ -993,6 +994,11 @@
     width: 100%;
     box-sizing: border-box;
     background: var(--color-white);
+  }
+
+  /* Safari ignores page breaks inside an absolutely positioned print root. */
+  body[data-print-mode="callsheet"] .callsheet-print:not(.hidden) {
+    position: static;
   }
 
   .cs-print-page {

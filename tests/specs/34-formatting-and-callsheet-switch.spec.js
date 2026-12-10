@@ -1045,8 +1045,30 @@ test("printed Call Sheet line calls match preview size", async ({ page }) => {
   expect(printed.line / printed.call).toBeCloseTo(0.76, 2);
 });
 
+async function stubIndexCardPrint(page, fail = false) {
+  await page.addInitScript((shouldFail) => {
+    window.print = () => {
+      if (shouldFail) throw new Error("Print unavailable");
+      window.dispatchEvent(new Event("beforeprint"));
+      document.documentElement.dataset.indexPrintRequested = "true";
+    };
+  }, fail);
+}
+
+async function waitForIndexCardPrint(page) {
+  const frame = page.locator("iframe.isolated-print-frame");
+  await expect(frame.contentFrame().locator("html")).toHaveAttribute("data-index-print-requested", "true");
+  return frame;
+}
+
+async function finishIndexCardPrint(frame) {
+  await frame.evaluate((element) => element.contentWindow.dispatchEvent(new Event("afterprint")));
+  await expect(frame).toHaveCount(0);
+}
+
 test("Index Card line-call size stays proportional in preview and print", async ({ page }) => {
   await goToTab(page, "callsheet");
+  await stubIndexCardPrint(page);
   await page.evaluate(() => {
     document.getElementById("callsheetShowLineCall").checked = true;
     callSheet["2nd-medium"].left = [{ play: "Power", lineCall: "Mike" }];
@@ -1054,30 +1076,21 @@ test("Index Card line-call size stays proportional in preview and print", async 
     card.front = [{ id: "bucket", label: "Calls", categoryId: "2nd-medium", hash: "left", printColumn: "left" }];
     callSheetSettings.indexCards = [card];
     _csIndexCardId = card.id;
-    const preview = document.createElement("div");
-    preview.id = "testIndexLinePreview";
-    preview.className = "cs-index-print-preview-pages";
-    preview.innerHTML = _csCardMarkup(card, "front", false, true);
-    document.body.appendChild(preview);
-    const root = document.createElement("div");
-    root.id = "csIndexCardPrintRoot";
-    root.innerHTML = renderCallSheetIndexCardPrintPages({ cards: "current", sides: "front", copies: 1 });
-    document.body.appendChild(root);
+    openCallSheetIndexCardPrintPreview({ cards: "current", sides: "front", copies: 1 });
   });
-  const sizes = (id) => page.evaluate((hostId) => {
-    const host = document.getElementById(hostId);
-    const line = host.querySelector(".cs-line-call");
-    return {
-      call: parseFloat(getComputedStyle(line.closest("li")).fontSize),
-      line: parseFloat(getComputedStyle(line).fontSize),
-    };
-  }, id);
-  const preview = await sizes("testIndexLinePreview");
-  await page.evaluate(() => document.body.classList.add("cs-index-printing"));
+  const sizes = (lineCall) => lineCall.evaluate((line) => ({
+    call: parseFloat(getComputedStyle(line.closest("li")).fontSize),
+    line: parseFloat(getComputedStyle(line).fontSize),
+  }));
+  const preview = await sizes(page.locator(".cs-index-print-preview-pages .cs-line-call"));
+  await page.getByRole("button", { name: "Print this job", exact: true }).click();
+  const frame = await waitForIndexCardPrint(page);
   await page.emulateMedia({ media: "print" });
-  const printed = await sizes("csIndexCardPrintRoot");
+  const printed = await sizes(frame.contentFrame().locator(".cs-index-print-root .cs-line-call"));
   expect(printed.line).toBeCloseTo(preview.line, 2);
   expect(printed.line / printed.call).toBeCloseTo(0.82, 2);
+  await page.emulateMedia({ media: "screen" });
+  await finishIndexCardPrint(frame);
 });
 
 test("desktop WebKit preserves wrapped print indentation and line-call proportions", { tag: localDesktopWebKitTag }, async ({ playwright }) => {
@@ -1177,40 +1190,43 @@ test("printing from preview keeps the chosen paper, side, and columns", async ({
 
 test("Index Card preview preserves manual duplex and prints separate sides", async ({ page }) => {
   await goToTab(page, "callsheet");
+  await stubIndexCardPrint(page);
   await page.evaluate(() => {
     callSheetSettings.indexCards = [_csNewCard("First"), _csNewCard("Second")];
     _csIndexCardId = callSheetSettings.indexCards[0].id;
-    window.__testIndexPrintJobs = [];
-    window.print = () => {
-      window.__testIndexPrintJobs.push([...document.querySelectorAll("#csIndexCardPrintRoot .cs-index-print-page")]
-        .map((item) => item.dataset.cardSide));
-      window.dispatchEvent(new Event("afterprint"));
-    };
     openCallSheetIndexCardPrintPreview({ cards: "all", sides: "both", copies: 1, delivery: "manual" });
   });
   await page.locator('.cs-index-print-preview-overlay [data-index-preview="print"]').click();
+  const frontFrame = await waitForIndexCardPrint(page);
+  const printSides = (frame) => frame.contentFrame().locator(".cs-index-print-root .cs-index-print-page")
+    .evaluateAll((faces) => faces.map((face) => face.dataset.cardSide));
   const prompt = page.locator(".cs-index-manual-duplex-overlay");
+  expect(await printSides(frontFrame)).toEqual(["front", "front"]);
+  await expect(prompt).toHaveCount(0);
+  await finishIndexCardPrint(frontFrame);
   await expect(prompt).toBeVisible();
-  expect(await page.evaluate(() => window.__testIndexPrintJobs)).toEqual([["front", "front"]]);
   await prompt.locator('[data-index-manual-duplex="backs"]').click();
-  await expect.poll(() => page.evaluate(() => window.__testIndexPrintJobs.length)).toBe(2);
-  expect(await page.evaluate(() => window.__testIndexPrintJobs)).toEqual([["front", "front"], ["back", "back"]]);
+  const backFrame = await waitForIndexCardPrint(page);
+  expect(await printSides(backFrame)).toEqual(["back", "back"]);
+  await finishIndexCardPrint(backFrame);
+  await expect(prompt).toHaveCount(0);
 });
 
 test("failed Index Card front printing does not prompt for backs", async ({ page }) => {
   await goToTab(page, "callsheet");
+  await stubIndexCardPrint(page, true);
   await page.evaluate(() => {
     callSheetSettings.indexCards = [_csNewCard("First")];
-    window.print = () => { throw new Error("Print unavailable"); };
     _csIndexStartManualDuplex({ cards: "all", sides: "both", copies: 1, delivery: "manual" });
   });
   await expect(page.locator(".toast").last()).toContainText("Could not open the print dialog");
   await expect(page.locator(".cs-index-manual-duplex-overlay")).toHaveCount(0);
-  expect(await page.evaluate(() => document.body.classList.contains("cs-index-printing"))).toBe(false);
+  await expect(page.locator("iframe.isolated-print-frame")).toHaveCount(0);
 });
 
 test("an undetected front print completion warns instead of prompting for backs", async ({ page }) => {
   await goToTab(page, "callsheet");
+  await stubIndexCardPrint(page);
   await page.evaluate(() => {
     callSheetSettings.indexCards = [_csNewCard("First")];
     const originalTimeout = window.setTimeout;
@@ -1221,18 +1237,17 @@ test("an undetected front print completion warns instead of prompting for backs"
       }
       return originalTimeout(callback, delay, ...args);
     };
-    window.print = () => { window.dispatchEvent(new Event("beforeprint")); window.__testIndexPrintOpened = true; };
     try {
       _csIndexStartManualDuplex({ cards: "all", sides: "both", copies: 1, delivery: "manual" });
     } finally {
       window.setTimeout = originalTimeout;
     }
   });
-  await page.waitForFunction(() => window.__testIndexPrintOpened);
+  const frame = await waitForIndexCardPrint(page);
   await page.evaluate(() => window.__testIndexPrintTimeout());
   await expect(page.locator(".toast").last()).toContainText("Could not detect the end");
   await expect(page.locator(".cs-index-manual-duplex-overlay")).toHaveCount(0);
-  expect(await page.evaluate(() => document.body.classList.contains("cs-index-printing"))).toBe(false);
+  await expect(frame).toHaveCount(0);
 });
 
 test("tempo colors match between print preview and printed output when no cell color is set", async ({ page }) => {

@@ -198,6 +198,8 @@ function requestBrowserPrint(printWindow = window) {
   let started = false;
   const beforePrint = () => { started = true; };
   printWindow.addEventListener("beforeprint", beforePrint, { once: true });
+  // Native Safari can dispatch print events on the containing window.
+  if (printWindow !== window) window.addEventListener("beforeprint", beforePrint, { once: true });
   try {
     printWindow.print();
     // Safari can refuse a repeated print request before dispatching either
@@ -205,6 +207,7 @@ function requestBrowserPrint(printWindow = window) {
     return started || awaitingLoad;
   } finally {
     printWindow.removeEventListener("beforeprint", beforePrint);
+    if (printWindow !== window) window.removeEventListener("beforeprint", beforePrint);
   }
 }
 
@@ -223,7 +226,7 @@ function requestBrowserPrint(printWindow = window) {
  * @param {string} [options.title] - Filename/title for the native print dialog.
  * @param {string} [options.bodyClass] - Additional print-mode class for artifact-specific print CSS.
  * @param {string} [options.pageStyle] - Page rules scoped to this print job.
- * @param {Function} [options.onAfterPrint] - Called once the print request settles.
+ * @param {Function} [options.onAfterPrint] - Called with the result when the print request settles.
  * @returns {boolean} True when an isolated print job was queued.
  */
 function printIsolatedArtifact(contentEl, options = {}) {
@@ -264,12 +267,14 @@ function printIsolatedArtifact(contentEl, options = {}) {
     "pointer-events:none",
   ].join(";");
 
-  const finish = () => {
+  const afterPrint = () => finish("returned");
+  const finish = (result) => {
     if (finished) return;
     finished = true;
     if (cleanupTimer) window.clearTimeout(cleanupTimer);
+    window.removeEventListener("afterprint", afterPrint);
     frame.remove();
-    if (typeof options.onAfterPrint === "function") options.onAfterPrint();
+    if (typeof options.onAfterPrint === "function") options.onAfterPrint(result);
   };
 
   frame.addEventListener(
@@ -277,7 +282,7 @@ function printIsolatedArtifact(contentEl, options = {}) {
     () => {
       const frameWindow = frame.contentWindow;
       if (!frameWindow) {
-        finish();
+        finish("error");
         return;
       }
 
@@ -285,13 +290,15 @@ function printIsolatedArtifact(contentEl, options = {}) {
       // frames inside the offscreen print document.
       window.requestAnimationFrame(() => {
         window.requestAnimationFrame(() => {
-          frameWindow.addEventListener("afterprint", finish, { once: true });
+          if (finished) return;
+          frameWindow.addEventListener("afterprint", afterPrint, { once: true });
+          window.addEventListener("afterprint", afterPrint, { once: true });
           try {
             frameWindow.focus();
-            if (!requestBrowserPrint(frameWindow)) finish();
+            if (!requestBrowserPrint(frameWindow)) finish("refused");
           } catch (error) {
             console.error("isolated print failed", error);
-            finish();
+            finish("error");
           }
         });
       });
@@ -301,7 +308,7 @@ function printIsolatedArtifact(contentEl, options = {}) {
 
   // Browsers normally emit afterprint for both Save and Cancel. Keep a quiet
   // cleanup guard for browser extensions or native dialog failures that do not.
-  cleanupTimer = window.setTimeout(finish, 60000);
+  cleanupTimer = window.setTimeout(() => finish("timeout"), 60000);
   frame.srcdoc = `<!doctype html>
 <html>
   <head>

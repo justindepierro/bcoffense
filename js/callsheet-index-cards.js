@@ -1219,39 +1219,25 @@ function _runCallSheetIndexCardsPrint(options = {}, onComplete = null) {
   const job = normalizeCallSheetIndexCardPrintOptions(options);
   const pages = renderCallSheetIndexCardPrintPages(job);
   if (!pages) { showToast("There are no Index Card pages to print.", { type: "warning" }); return; }
-  let host = document.getElementById("csIndexCardPrintRoot");
-  if (!host) { host = document.createElement("div"); host.id = "csIndexCardPrintRoot"; document.body.appendChild(host); }
+  const returnFocus = document.activeElement;
+  const host = document.createElement("div");
+  host.className = "cs-index-print-root";
   host.innerHTML = pages;
-  document.body.classList.add("cs-index-printing");
-  if (typeof setupPrintPageStyle === "function") setupPrintPageStyle("@media print { @page { size: 4in 6in; margin: .08in; } }");
-  const restoreTitle = typeof setPrintTitle === "function" ? setPrintTitle("Call Sheet Index Cards") : () => {};
-  let cleaned = false;
-  const cleanup = (completed) => {
-    if (cleaned) return;
-    cleaned = true;
-    clearTimeout(timeout);
-    document.body.classList.remove("cs-index-printing");
-    try { restoreTitle(); } catch (_) { /* title was already restored */ }
-    window.removeEventListener("afterprint", afterPrint);
-    if (completed && typeof onComplete === "function") setTimeout(onComplete, 0);
-  };
-  const afterPrint = () => cleanup(true);
-  window.addEventListener("afterprint", afterPrint);
-  const timeout = setTimeout(() => {
-    cleanup(false);
-    if (typeof onComplete === "function") showToast("Could not detect the end of the front print pass. Open Print options to print backs if needed.", { type: "warning" });
-  }, 60000);
-  // Let the isolated 4×6 root receive two paint frames before print opens.
-  // This is especially important in Chromium after a modal has just closed.
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    try {
-      if (!requestBrowserPrint()) cleanup(false);
-    } catch (error) {
-      cleanup(false);
-      console.error("Index Card print could not open:", error);
-      showToast("Could not open the print dialog. Your Index Card is still saved.", { type: "error" });
-    }
-  }));
+  return printIsolatedArtifact(host, {
+    bodyClass: "cs-index-printing",
+    title: buildPrintStudioFilename("Call Sheet Index Cards"),
+    pageStyle: "@page { size: 4in 6in; margin: .08in; }",
+    onAfterPrint(result) {
+      if (returnFocus instanceof HTMLElement) returnFocus.focus({ preventScroll: true });
+      if (result === "returned" && typeof onComplete === "function") setTimeout(onComplete, 0);
+      if (result === "timeout" && typeof onComplete === "function") {
+        showToast("Could not detect the end of the front print pass. Open Print options to print backs if needed.", { type: "warning" });
+      }
+      if (result === "error") {
+        showToast("Could not open the print dialog. Your Index Card is still saved.", { type: "error" });
+      }
+    },
+  });
 }
 
 function printCallSheetIndexCards() { openCallSheetIndexCardPrintModal(); }
