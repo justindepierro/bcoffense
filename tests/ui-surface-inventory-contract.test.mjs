@@ -50,6 +50,7 @@ const UI_SURFACES = Object.freeze({
   csStatsPanel: { owner: "index.html", pattern: "embedded-panel", scrollOwner: "workspace" },
   csSuggestOverlay: { owner: "js/callsheet-smart.js", pattern: "blocking-layer", scrollOwner: "layer" },
   csTemplateOverlay: { owner: "js/callsheet-templates.js", pattern: "blocking-layer", scrollOwner: "layer" },
+  dashArchivedGameWeekArtifactOverlay: { owner: "js/dashboard-render.js", pattern: "blocking-layer", scrollOwner: "layer" },
   dashFillPickerOverlay: { owner: "js/dashboard.js", pattern: "blocking-layer", scrollOwner: "layer" },
   discMarkupOverlay: { owner: "js/discussion-media.js", pattern: "blocking-layer", scrollOwner: "layer" },
   discAttachmentViewerOverlay: { owner: "js/discussion-media.js", pattern: "blocking-layer", scrollOwner: "layer" },

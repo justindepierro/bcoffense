@@ -229,6 +229,7 @@ function setScheduleActive(element) {
   if (oppIdx < 0) return;
 
   if (!setGameWeek(oppIdx, game.week)) return;
+  clearGameWeekArchiveSelection();
   requestRenderDashboard();
   showToast(
     `Active: ${game.week} vs ${getGameWeek().opponentName}`,
@@ -472,6 +473,148 @@ function dashGoToTab(tabName) {
 
 const GAME_WEEK_WORK_TABS = new Set(["gameplan", "script", "callsheet", "wristband", "tendencies"]);
 
+const GAME_WEEK_ARCHIVE_LIMIT = 20;
+
+function getGameWeekArchiveOwner() {
+  const user = getCurrentAuthUser();
+  if (user?.role !== "coach" && user?.role !== "admin") return null;
+  return JSON.stringify([user.teamId, user.d1UserId || user.username]);
+}
+
+function getGameWeekArchiveEntries() {
+  const entries = storageManager.get(STORAGE_KEYS.GAME_WEEK_ARCHIVE, []);
+  return Array.isArray(entries) ? entries.filter((entry) => entry && typeof entry === "object") : [];
+}
+
+function getGameWeekArchiveKey(entry) {
+  return entry.archiveId || JSON.stringify([entry.archivedAt, entry.opponentId, entry.opponentName, entry.weekLabel]);
+}
+
+// The season namespace is applied by storageManager. Private copies also
+// need an account boundary because the original workspace shares one key.
+function getSelectedGameWeekArchive() {
+  const owner = getGameWeekArchiveOwner();
+  if (!owner) return null;
+  const local = storageManager.get(STORAGE_KEYS.GAME_WEEK_LOCAL_ARCHIVE, {})[owner];
+  if (!local?.selected) return null;
+  const entry = getGameWeekArchiveEntries().find((item) => getGameWeekArchiveKey(item) === local.selected);
+  return entry ? { entry, snapshot: local.snapshots?.[local.selected] || null } : null;
+}
+
+function selectGameWeekArchive(owner, selected) {
+  const local = storageManager.get(STORAGE_KEYS.GAME_WEEK_LOCAL_ARCHIVE, {});
+  if ((local[owner]?.selected ?? null) === selected) return true;
+  local[owner] = { ...local[owner], selected };
+  return storageManager.set(STORAGE_KEYS.GAME_WEEK_LOCAL_ARCHIVE, local, { skipCloudAutoPush: true });
+}
+
+function clearGameWeekArchiveSelection() {
+  const owner = getGameWeekArchiveOwner();
+  return !owner || selectGameWeekArchive(owner, null);
+}
+
+function showCurrentGameWeekWork() {
+  if (!clearGameWeekArchiveSelection()) return;
+  requestRenderDashboard();
+  focusLayerElement(document.querySelector('#dashboard [data-action="showGameWeekArchive"]'));
+}
+
+function captureGameWeekArtifacts() {
+  const template = document.createElement("template");
+  const plainText = (html) => {
+    template.innerHTML = html;
+    return template.content.textContent.trim();
+  };
+  const scriptOptions = getScriptDisplayOptions();
+  const scriptGroups = [];
+  const opening = { title: "Opening calls", calls: [] };
+  let period = opening;
+  for (const play of script) {
+    if (!play) continue;
+    if (play.isSeparator) {
+      if (period !== opening || period.calls.length) scriptGroups.push(period);
+      period = { title: play.label || "Period", note: play.notes, calls: [] };
+      continue;
+    }
+    const reps = play.reps ?? 1;
+    period.calls.push({
+      text: getScriptFullCallText(play, scriptOptions) || play.play || play.oneWord || "Unnamed call",
+      detail: [`${reps} ${reps === 1 ? "rep" : "reps"}`, play.notes].filter(Boolean).join(" · "),
+    });
+  }
+  if (period !== opening || period.calls.length) scriptGroups.push(period);
+
+  const wristband = getLiveWristbandTransferRecord();
+  const wristbandOptions = getWristbandDisplayOptions();
+  const cellsPerCard = getWristbandRecordCellCount(wristband);
+  const columns = getWristbandRecordColumns(wristband);
+  const order = getWristbandCellIndexesInNumberOrder(cellsPerCard, columns);
+  const wristbandGroups = wristband.cards.map((card, cardIndex) => {
+    const absorbed = getWristbandCardAbsorbedSet(cardIndex);
+    const calls = [];
+    for (const cellIndex of order) {
+      if (absorbed.has(cellIndex)) continue;
+      const play = card.data?.[cellIndex];
+      const custom = wristband.cellStyles[getWristbandCellCustomizationKey(cardIndex, cellIndex)] || {};
+      const call = play ? renderWristbandCellCall(play, custom, wristbandOptions) : "";
+      const writeIn = renderWristbandCellWriteIn(custom, { forceStandalone: !play, displayOptions: wristbandOptions });
+      const text = plainText(`${call} ${writeIn}`);
+      if (text) calls.push({ text, number: getWristbandRecordCellNumber(wristband, cardIndex, cellIndex, cellsPerCard) });
+    }
+    return { title: card.name || `Card ${cardIndex + 1}`, note: card.description, calls };
+  });
+
+  const board = { ..._gpCreateEmptyBoard(), ..._gpLoadBoards()[_gpActiveOpponentKey()] };
+  const boardGroups = _gpGetBoardBoxes(board, { includeHidden: true }).map((box) => ({
+    title: box.label,
+    note: board.notes?.[box.id],
+    calls: _gpBoxTransferPlays(board, box.id).map((play) => ({
+      text: plainText(_gpRenderCallHtml(_gpBoxDisplayPlay(play))) || play.oneWord || "Unnamed call",
+      number: board.loadedWristband ? _gpWristbandNumberFor(play, board) : play.wristbandNumber,
+    })),
+  }));
+
+  const sheetOptions = getCallSheetDisplayOptions();
+  const sheetGroups = ["front", "back"].flatMap((page) => getCallSheetCategoriesForPage(page).flatMap((category) => {
+    const name = getCategoryDisplayName(category);
+    const data = callSheet[category.id];
+    const note = csNotes[category.id];
+    const left = data?.left || [];
+    const right = data?.right || [];
+    const groups = getCallSheetCategoryColumnMode(category.id) === "single"
+      ? [{ title: name, rows: [...left, ...right] }]
+      : [{ title: `${name} · Left Hash`, rows: left }, { title: `${name} · Right Hash`, rows: right }];
+    return groups.map(({ title, rows }) => ({
+      title,
+      note,
+      calls: rows.filter((row) => row && !row._blank && !row._divider).map((row) => {
+        const play = getCallSheetEffectivePlay(row);
+        const options = getCallSheetPlayDisplayOptions(play, sheetOptions);
+        return {
+          text: plainText(getCallSheetVisiblePlayText(play, options, "Unnamed call")) || play.play || play.oneWord || "Unnamed call",
+          number: play.wristbandNumber,
+          detail: play.cellNote,
+        };
+      }),
+    }));
+  }));
+
+  return {
+    artifacts: {
+      script: { title: document.getElementById("scriptName")?.value, groups: scriptGroups },
+      wristband: {
+        title: document.getElementById("wbActiveSaveTitle")?.textContent,
+        groups: wristbandGroups.filter((group) => group.calls.length || group.note),
+      },
+      gameplan: { title: board.sheetTitle || board.activeSnapshotName, groups: boardGroups.filter((group) => group.calls.length || group.note) },
+      callsheet: {
+        title: callSheetSettings.activeSavedCallSheetName,
+        groups: sheetGroups.filter((group) => group.calls.length || group.note),
+      },
+    },
+  };
+}
+
 function getGameWeekResumeTab(gw) {
   const saved = gw.lastTabs?.[gw.opponentId];
   if (GAME_WEEK_WORK_TABS.has(saved)) return saved;
@@ -544,6 +687,7 @@ async function startNewGameWeek() {
   }
 
   if (setGameWeek(opponentIndex, weekLabel.trim()) === false) return;
+  clearGameWeekArchiveSelection();
 
   showToast(
     `Game week started${weekLabel.trim() ? ": " + weekLabel.trim() : ""}${oppName ? " vs " + oppName : ""}.`,
@@ -571,6 +715,7 @@ async function duplicateGameWeek() {
     return;
   }
   if (setGameWeek(index, weekLabel.trim()) === false) return;
+  clearGameWeekArchiveSelection();
   showToast("Game week duplicated.", { type: "success" });
   if (typeof requestRenderDashboard === "function") requestRenderDashboard();
 }
@@ -579,25 +724,46 @@ async function duplicateGameWeek() {
  * Archive the current game week snapshot (#44).
  */
 function archiveGameWeek() {
+  const owner = getGameWeekArchiveOwner();
+  if (!owner || !canEditUser() || getSelectedGameWeekArchive()) return;
   const gw = getGameWeek();
   if (!gw.opponentName && !gw.weekLabel) {
     showModal("No active game week to archive.", { title: "Archive", iconName: "archive" });
     return;
   }
-  const archive = storageManager.get(STORAGE_KEYS.GAME_WEEK_ARCHIVE, []);
-  archive.unshift({ ...gw, archivedAt: new Date().toISOString() });
-  if (archive.length > 20) archive.splice(20);
-  if (!storageManager.set(STORAGE_KEYS.GAME_WEEK_ARCHIVE, archive)) return;
+  const archiveId = createPlayId("week");
+  const schedule = _dashFindScheduleGame(gw, getSchedule());
+  const entry = {
+    ...gw,
+    archiveId,
+    archivedAt: new Date().toISOString(),
+    scheduleDate: schedule?.date,
+    scheduleLocation: schedule?.location,
+  };
+  const archive = [entry, ...getGameWeekArchiveEntries()].slice(0, GAME_WEEK_ARCHIVE_LIMIT);
+  const previous = storageManager.get(STORAGE_KEYS.GAME_WEEK_LOCAL_ARCHIVE, {});
+  const snapshots = { ...previous[owner]?.snapshots, [archiveId]: captureGameWeekArtifacts() };
+  const kept = Object.entries(snapshots).slice(-GAME_WEEK_ARCHIVE_LIMIT);
+  const local = { ...previous, [owner]: { selected: null, snapshots: Object.fromEntries(kept) } };
+  // Make the private copy durable before publishing its archive reference.
+  const localOptions = { skipCloudAutoPush: true };
+  if (!storageManager.set(STORAGE_KEYS.GAME_WEEK_LOCAL_ARCHIVE, local, localOptions)) return;
+  if (!storageManager.set(STORAGE_KEYS.GAME_WEEK_ARCHIVE, archive)) {
+    storageManager.set(STORAGE_KEYS.GAME_WEEK_LOCAL_ARCHIVE, previous, localOptions);
+    return;
+  }
   showToast("Game week archived.", { type: "success" });
 }
 
 /**
  * Show the game week archive and optionally restore an entry (#44).
  */
-async function showGameWeekArchive() {
-  const archive = storageManager.get(STORAGE_KEYS.GAME_WEEK_ARCHIVE, []);
+async function showGameWeekArchive(trigger) {
+  const owner = getGameWeekArchiveOwner();
+  if (!owner) return;
+  const archive = getGameWeekArchiveEntries();
   if (archive.length === 0) {
-    await showModal("No archived game weeks.", { title: "Game Week Archive", iconName: "archive" });
+    await showModal("No archived game weeks.", { title: "Game Week Archive", iconName: "archive", returnFocus: trigger });
     return;
   }
   const items = archive.map((entry, i) => {
@@ -612,27 +778,23 @@ async function showGameWeekArchive() {
   const picked = await showListPicker("Restore a game week:", items, {
     title: "Game Week Archive",
     iconName: "archive",
+    returnFocus: trigger,
   });
   if (picked === null) return;
   const entry = archive[parseInt(picked, 10)];
   if (!entry) return;
   const ok = await showConfirm(
-    `Restore game week: <strong>${escapeHtml(entry.opponentName || "(no opponent)")}</strong>${entry.weekLabel ? " — " + escapeHtml(entry.weekLabel) : ""}?`,
-    { title: "Restore Game Week", confirmText: "Restore", cancelText: "Cancel" },
+    `<p>Restore game week: <strong>${escapeHtml(entry.opponentName || "(no opponent)")}</strong>${entry.weekLabel ? " — " + escapeHtml(entry.weekLabel) : ""}?</p><p>The Dashboard opens a read-only copy for review. The current assignment and drafts stay in place.</p>`,
+    { title: "Restore Game Week", confirmText: "Restore", cancelText: "Cancel", returnFocus: trigger },
   );
-  if (!ok) return;
-  // eslint-disable-next-line no-unused-vars
-  const { archivedAt, ...gwData } = entry;
-  const { opponent, index } = resolveGameWeekTaskOpponent(gwData);
-  gwData.opponentIndex = index;
-  if (opponent) {
-    gwData.opponentId = opponent.id || gwData.opponentId || null;
-    gwData.opponentName ||= opponent.name;
+  if (!ok || getGameWeekArchiveOwner() !== owner) return;
+  const key = getGameWeekArchiveKey(entry);
+  if (!getGameWeekArchiveEntries().some((item) => getGameWeekArchiveKey(item) === key)) {
+    showToast("This archived week is no longer available.", { type: "warning" });
+    return;
   }
-  if (!storageManager.set(STORAGE_KEYS.GAME_WEEK, gwData)) return;
-  if (typeof invalidateScoutCache === "function") invalidateScoutCache();
-  if (typeof updateGameWeekBar === "function") updateGameWeekBar();
-  if (typeof requestRenderDashboard === "function") requestRenderDashboard();
+  if (!selectGameWeekArchive(owner, key)) return;
+  requestRenderDashboard();
   showToast("Game week restored.", { type: "success" });
 }
 
@@ -640,16 +802,37 @@ async function showGameWeekArchive() {
  * Resume the current game week by navigating to the last active work module (#55).
  * Falls back to the game plan tab if no prior tab is recorded.
  */
-function resumeCurrentWeek() {
+function resumeCurrentWeek(trigger) {
+  const archive = getSelectedGameWeekArchive();
+  if (archive) {
+    const saved = getGameWeekResumeTab(archive.entry);
+    const preferred = [saved, "gameplan", "script", "callsheet", "wristband"].find((tab) => tab && tab !== "tendencies" && canAccessTab(tab));
+    if (preferred) continueToModule(preferred, trigger);
+    return;
+  }
   const gw = getGameWeek();
   if (!gw.opponentName) {
     showToast("No active game week. Use \"Start New Week\" to begin.", { type: "info", duration: 3000 });
     return;
   }
-  continueToModule(getGameWeekResumeTab(gw) || "gameplan");
+  continueToModule(getGameWeekResumeTab(gw) || "gameplan", trigger);
 }
 
-function continueToModule(tabName) {
+function continueToModule(tabName, trigger) {
+  const archive = currentActiveTab === "dashboard" && GAME_WEEK_WORK_TABS.has(tabName)
+    ? getSelectedGameWeekArchive() : null;
+  if (archive) {
+    if (!canAccessTab(tabName)) return;
+    if (tabName !== "tendencies") {
+      openArchivedGameWeekArtifact(archive, tabName, trigger);
+      return;
+    }
+    const { index } = resolveGameWeekTaskOpponent(archive.entry);
+    if (index === null) return;
+    showTab(tabName);
+    if (currentActiveTab === "tendencies") selectTendenciesOpponent(index);
+    return;
+  }
   showTab(tabName);
   if (tabName !== "tendencies" || currentActiveTab !== "tendencies") return;
   const { index } = resolveGameWeekOpponent(tendenciesOpponents);

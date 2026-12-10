@@ -150,6 +150,7 @@ const STORAGE_KEYS = {
   CLIP_UPLOAD_QUEUE: "clipUploadQueue",
   LEGACY_CLIP_MIGRATION_CONTINUATION: "legacyClipMigrationContinuation",
   GAME_WEEK_ARCHIVE: "gameWeekArchive",
+  GAME_WEEK_LOCAL_ARCHIVE: "gameWeekLocalArchive",
   TENDENCIES_REPORTS: "tendenciesReports",
   FIRST_USE_DISMISSED: "firstUseDismissed",
   COACH_GRADING_TEST: "coachGradingTest",
@@ -241,6 +242,7 @@ const TEAM_BACKUP_EXCLUDED_KEYS = new Set([
   STORAGE_KEYS.WRISTBAND_DRAFT,
   STORAGE_KEYS.CALLSHEET_DRAFT,
   STORAGE_KEYS.TENDENCIES_DRAFT,
+  STORAGE_KEYS.GAME_WEEK_LOCAL_ARCHIVE,
   STORAGE_KEYS.DIAGRAM_UPLOAD_QUEUE,
   STORAGE_KEYS.CLIP_UPLOAD_QUEUE,
   STORAGE_KEYS.LEGACY_CLIP_MIGRATION_CONTINUATION,
@@ -3364,7 +3366,7 @@ const storageManager = {
       if (typeof options.assertRestoreContext === "function") options.assertRestoreContext();
       if (!guardedRestore) return;
       Object.values(STORAGE_KEYS).forEach((key) => {
-        if ((restoreOnlyKeys && !restoreOnlyKeys.has(key)) || key === STORAGE_KEYS.PLAYBOOK ||
+        if ((restoreOnlyKeys && !restoreOnlyKeys.has(key)) || key === STORAGE_KEYS.PLAYBOOK || key === STORAGE_KEYS.GAME_WEEK_LOCAL_ARCHIVE ||
             (key === STORAGE_KEYS.MOTD && announcementOwner) ||
             (backup[key] === undefined && !replaceMissingKeys?.has(key))) return;
         const expected = Object.prototype.hasOwnProperty.call(expectedWorkspace, key)
@@ -3441,7 +3443,8 @@ const storageManager = {
       // removed again when rolling back to a snapshot that does not contain it.
       if (replaceMissingKeys) {
         replaceMissingKeys.forEach((key) => {
-          if (key === STORAGE_KEYS.PLAYBOOK || (key === STORAGE_KEYS.MOTD && announcementOwner)) return;
+          if (key === STORAGE_KEYS.PLAYBOOK || key === STORAGE_KEYS.GAME_WEEK_LOCAL_ARCHIVE ||
+              (key === STORAGE_KEYS.MOTD && announcementOwner)) return;
           if (!Object.prototype.hasOwnProperty.call(backup, key)) {
             localStorage.removeItem(_localStorageKeyFor(key));
           }
@@ -3449,7 +3452,8 @@ const storageManager = {
       }
 
       Object.values(STORAGE_KEYS).forEach((key) => {
-        if (key === STORAGE_KEYS.PLAYBOOK || (key === STORAGE_KEYS.MOTD && announcementOwner) ||
+        if (key === STORAGE_KEYS.PLAYBOOK || key === STORAGE_KEYS.GAME_WEEK_LOCAL_ARCHIVE ||
+            (key === STORAGE_KEYS.MOTD && announcementOwner) ||
             (restoreOnlyKeys && !restoreOnlyKeys.has(key))) return;
         if (backup[key] !== undefined) {
           const value =

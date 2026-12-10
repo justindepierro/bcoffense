@@ -1582,6 +1582,95 @@ body.is-phone-screen:not([data-auth-role="player"]) #dashboard .dash-week-input:
   font-weight: 700;
 }
 
+.dash-archive-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm) var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-info-alpha-20);
+  border-radius: var(--radius-md);
+  background: var(--color-info-alpha-06);
+}
+
+.dash-archive-strip p,
+.dash-archive-strip time {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.dash-archive-strip p {
+  margin: var(--space-xs) 0 0;
+}
+
+.dash-archive-strip time {
+  margin-inline-start: var(--space-xs);
+}
+
+.custom-modal.dash-archive-dialog {
+  max-width: 680px;
+}
+
+.dash-archive-dialog-body {
+  overflow-wrap: anywhere;
+}
+
+.dash-archive-dialog-body:focus-visible {
+  outline-offset: -2px;
+}
+
+.dash-archive-context,
+.dash-archive-group p,
+.dash-archive-calls small {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.dash-archive-artifact-name,
+.dash-archive-group h4 {
+  margin: 0;
+  color: var(--color-text);
+  font-weight: 700;
+}
+
+.dash-archive-group {
+  margin-block-start: var(--space-md);
+}
+
+.dash-archive-group p,
+.dash-archive-calls small {
+  white-space: pre-wrap;
+}
+
+.dash-archive-calls {
+  margin: var(--space-xs) 0 0;
+  padding: 0;
+  border-block-start: 1px solid var(--color-border-light);
+  list-style: none;
+}
+
+.dash-archive-calls li {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+  padding: var(--space-xs) 0;
+  border-block-end: 1px solid var(--color-border-light);
+  color: var(--color-text);
+}
+
+.dash-archive-calls small {
+  display: block;
+}
+
+.dash-archive-call-number {
+  flex: 0 0 auto;
+  min-width: 3ch;
+  color: var(--color-text-secondary);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .dash-command-readiness {
   display: grid;
   min-width: 92px;

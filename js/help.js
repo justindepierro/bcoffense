@@ -830,6 +830,52 @@ function getHelpDataForTab(tab) {
     ],
   };
 
+  data.bulletinboard = {
+    title: "Bulletin Board — Help & Tips",
+    sections: [{
+      icon: "📋",
+      name: "Team updates",
+      items: [
+        { key: "Search", desc: "Find team posts by title or message text" },
+        { key: "Saved", desc: "Find posts you saved from a post’s actions" },
+        { key: "Calendar", desc: "Check team events and respond when an RSVP is available" },
+      ],
+    }],
+  };
+  data.signals = {
+    title: "Signals — Help & Tips",
+    sections: [{
+      icon: "🎬",
+      name: "Signal clips",
+      items: [
+        { key: "Components", desc: "Choose a call component to find its signals and clips" },
+        { key: "Playbook", desc: "Open a play’s Signals control to see the signals for that call" },
+      ],
+    }],
+  };
+  data.quiz = {
+    title: "Quiz — Help & Tips",
+    sections: [{
+      icon: "⌨️",
+      name: "Study and practice",
+      items: [
+        { key: "Quiz setup", desc: "Choose a practice or play source and a quiz mode" },
+        { key: "Homework", desc: "Players open assigned quizzes here. Coaches can review assignments and results." },
+      ],
+    }],
+  };
+  data.identity = {
+    title: "Offensive Identity — Help & Tips",
+    sections: [{
+      icon: "🧭",
+      name: "Review the offense",
+      items: [
+        { key: "Identity cards", desc: "Expand a card to review that part of the offensive plan" },
+        { key: "Print", desc: "Print the assembled offensive identity guide" },
+      ],
+    }],
+  };
+
   const commonQuickToolsSection = () => ({
     icon: "⚡",
     name: "Floating Tools",
@@ -860,17 +906,12 @@ function getHelpDataForTab(tab) {
   return data[tab] || data.playbook;
 }
 
-function toggleHelpPanel() {
+function toggleHelpPanel(returnFocus) {
   const overlay = document.getElementById("helpOverlay");
   const fab = document.getElementById("helpFab");
   if (!overlay) return;
-  const isOpen = overlay.classList.contains("visible");
-  if (isOpen) {
-    overlay.classList.remove("visible");
-    overlay.setAttribute("aria-hidden", "true");
-    overlay.setAttribute("inert", "");
-    fab?.classList.remove("help-fab-active");
-    if (typeof closeLayer === "function") closeLayer("help-panel");
+  if (overlay.classList.contains("visible")) {
+    closeHelpPanel();
     return;
   }
 
@@ -879,8 +920,15 @@ function toggleHelpPanel() {
   overlay.setAttribute("aria-hidden", "false");
   overlay.classList.add("visible");
   fab?.classList.add("help-fab-active");
-  if (typeof openLayer === "function")
-    openLayer(overlay, { id: "help-panel", exclusive: false });
+  if (typeof openLayer === "function") {
+    openLayer(overlay, {
+      id: "help-panel",
+      exclusive: false,
+      returnFocus,
+      scrollElement: "helpPanelBody",
+      onEscape: () => closeHelpPanel(),
+    });
+  }
 }
 
 function closeHelpPanel(event) {
@@ -919,4 +967,5 @@ function renderHelpContent() {
   });
 
   setInnerHTML(body, html);
+  body.scrollTop = 0;
 }

@@ -941,15 +941,19 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
     closeLegalDialog("bcOffenseTermsOverlay");
   }
 
-  function openLegalDialog(overlay, onEscape) {
+  function openLegalDialog(overlay, onEscape, trigger) {
+    const launcher = trigger || document.activeElement;
+    const returnFocus = launcher?.closest(".about-bcoffense-overlay")
+      ? getActiveLayerState()?.returnFocus
+      : launcher;
     closeAboutBCOffense();
     closeBCOffenseTerms();
     overlay.classList.add("visible");
     document.body.appendChild(overlay);
-    openLayer(overlay, { exclusive: false, onEscape });
+    openLayer(overlay, { exclusive: false, onEscape, returnFocus });
   }
 
-  function openBCOffenseTerms() {
+  function openBCOffenseTerms(trigger) {
     const overlay = document.createElement("div");
     overlay.id = "bcOffenseTermsOverlay";
     overlay.className = "modal-overlay about-bcoffense-overlay";
@@ -982,10 +986,10 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
         <footer class="about-bcoffense-footer">© 2026 Justin DePierro. All rights reserved.</footer>
       </section>
     `;
-    openLegalDialog(overlay, closeBCOffenseTerms);
+    openLegalDialog(overlay, closeBCOffenseTerms, trigger);
   }
 
-  function openAboutBCOffense() {
+  function openAboutBCOffense(trigger) {
     const overlay = document.createElement("div");
     overlay.id = "aboutBCOffenseOverlay";
     overlay.className = "modal-overlay about-bcoffense-overlay";
@@ -1020,7 +1024,7 @@ const STUDY_PORTAL_TABS = [...AUTH_CORE_PLAYER_TABS.player, "quiz"];
         <footer class="about-bcoffense-footer">© 2026 Justin DePierro. All rights reserved.</footer>
       </section>
     `;
-    openLegalDialog(overlay, closeAboutBCOffense);
+    openLegalDialog(overlay, closeAboutBCOffense, trigger);
   }
 
   function traceAuthBlocked(reason, el, extra = {}) {

@@ -579,6 +579,9 @@ const _ELEMENT_FNS = new Set([
   "moveSortCriteria",
   "removeScheduleGame",
   "setScheduleActive",
+  "continueToModule",
+  "resumeCurrentWeek",
+  "showGameWeekArchive",
   "openTendenciesPlayMenu",
   "openSignalComponent",
   "moveInstallItemUp",
@@ -589,6 +592,9 @@ const _ELEMENT_FNS = new Set([
   "openGamePlanPlayActionMenu",
   "openPlayersAdmin",
   "openPrintStudio",
+  "toggleHelpPanel",
+  "openAboutBCOffense",
+  "openBCOffenseTerms",
   "openAccountSecurity",
   "openCoachAccessManager",
   "openQuestionInbox",
@@ -791,6 +797,7 @@ DIAGRAM_UPLOAD_QUEUE            → "diagramUploadQueue"
 CLIP_UPLOAD_QUEUE               → "clipUploadQueue"
 LEGACY_CLIP_MIGRATION_CONTINUATION → "legacyClipMigrationContinuation"
 GAME_WEEK_ARCHIVE               → "gameWeekArchive"
+GAME_WEEK_LOCAL_ARCHIVE         → "gameWeekLocalArchive" (private device copies keyed by staff account and season)
 TENDENCIES_REPORTS              → "tendenciesReports"
 FIRST_USE_DISMISSED             → "firstUseDismissed"
 COACH_GRADING_TEST              → "coachGradingTest"

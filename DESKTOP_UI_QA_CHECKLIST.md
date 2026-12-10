@@ -42,7 +42,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **11. Navigation.** Open every primary tab and Utilities destination. Check selected state, keyboard movement, saved tab, and focus across tab changes.
 - [x] **12. Header and overflow.** Exercise Search, Print, Players, Vision, Refresh, Theme, Settings, Help, Account Security, and Log Out wherever each is offered.
 - [x] **13. Command palette.** Open by shortcut and button, search for plays and commands, check empty results, select with arrows and Enter, and dismiss with Escape.
-- [ ] **14. Help and shared panels.** Verify context help, shortcuts, About, Terms, quick tools, and Page Actions. Check Back, close, and focus when switching surfaces.
+- [x] **14. Help and shared panels.** Verify context help, shortcuts, About, Terms, quick tools, and Page Actions. Check Back, close, and focus when switching surfaces.
 - [ ] **15. Startup and refresh.** Follow clean startup, warm reload, no Playbook, slow loading, and refresh with unsaved work. Compare the status and actual destination.
 
 ## 16–24 · Shared visuals and controls
@@ -113,7 +113,7 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
 - [x] **64. Plans.** Test Save, Save As, load, compare, rename, delete, snapshots, and templates. Verify the active board and copies after reload.
 - [x] **65. Handoffs.** Preview and send to Script, Call Sheet, Index Cards, or Wristband. Check destination, box order, selected membership, and duplicates.
 - [x] **66. Dashboard and schedule.** Search and select an opponent, add or remove games, activate a game, and edit week notes. Check opponent, week, and summary agree.
-- [ ] **67. Game Week tasks.** Start, resume, duplicate, archive, and restore a week. Confirm artifact links open the selected week’s work.
+- [x] **67. Game Week tasks.** Start, resume, duplicate, archive, and restore a week. Confirm artifact links open the selected week’s work.
 
 ## 68–73 · Opponent Scout and Utilities
 
@@ -261,6 +261,8 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | `v2142` | 97 · Desktop print retest | Chromium produced PDFs for the Call Sheet Legal landscape three-column wrapped job, Front → Back → Personnel order, Game Plan Tabloid, and both 4×6 Index Card builders. All eight 4×6 faces measured 288×432 points with matching artwork bounds. Desktop Chromium and WebKit verified preview, in-app Cancel, focus after a redraw, print cleanup, and the manual front-only and backs workflow. Native Safari Cancel and physical 4×6 duplex registration remain open. See the [print output spec](tests/specs/94-desktop-board-print-output.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-print-output/`. |
 | `v2142` | 99 · Full coaching workflow sign-off | Chromium and desktop WebKit at 1440×900 followed two plays from the Playbook through Script, the saved Classic Wristband, Game Plan, and Call Sheet. The approved 21-personnel call kept its permanent play and media IDs, formation, line call, and #12 behind #11 in the Call Sheet and its print job. A separate player login opened that exact published practice in order. The loopback fixture used the production release projection, which excluded coach-only metadata. Independent cases covered a second saved card, variant changes, legacy card records, and merged cells. See the [coaching workflow spec](tests/specs/95-desktop-coaching-workflow.spec.js), [Script handoff spec](tests/specs/92-desktop-script-wristband-handoff.spec.js), [numbered board spec](tests/specs/93-desktop-numbered-board-handoff.spec.js), and `.gate-artifacts/desktop-audit/batch-twenty-coaching-workflow/`. |
 | `v2142` | 06, 100 · Twentieth fix batch retest | Quick smoke, globals, and contracts passed. Chromium and desktop WebKit covered the full coaching workflow, numbered handoffs, and desktop print checks. The existing Game Plan print layer also passed on simulated iPad landscape. |
+| `v2143` | 14 · Help and shared panels sign-off | Desktop Chromium and WebKit verified context Help, physical question-mark shortcuts, signed-out and compact signed-in About and Terms, Quick Tools, Script Display, and Script and Game Plan Page Actions. A short desktop kept Help keyboard-scrollable and Page Actions usable. A wheel-driven Playbook test verified Back to Top scrolls the workbench. Related Print Studio focus and nine iPad header and workspace checks passed. See the [Help and shared panels spec](tests/specs/97-desktop-help-panels.spec.js) and `.gate-artifacts/desktop-audit/batch-twenty-one-help-panels/`. |
+| `v2143` | 67 · Game Week archive sign-off | Chromium and desktop WebKit at 1440×900 verified Start, Resume, Duplicate, Archive, Restore, and Cancel. After a same-opponent rematch and reload, the four archived artifact links opened the original calls, period and category labels, Wristband numbers, and notes. The archived week kept its original schedule date after an edit. Scouting resolved the original opponent after reordering. Show current work returned to the live rematch. Legacy archives display missing-copy guidance. Private copies stayed out of portable backups and team publishing. See the [Game Week tasks spec](tests/specs/63-desktop-gameweek-tasks.spec.js), [archive spec](tests/specs/96-desktop-archived-week.spec.js), and `.gate-artifacts/desktop-audit/batch-twenty-one-archived-week/`. |
 
 ### First fix batch
 
@@ -442,10 +444,16 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 97 | Call Sheet and Game Plan print settings keep accessible field names when reopened during the closing animation. Game Plan restores focus even if a board refresh replaced the original Actions button. |
 | 99 | Script hands the approved call to Wristband. Game Plan keeps the numbered card order and selected personnel, skips absorbed cells, and carries the applicable number to the Call Sheet. A separately linked Call Sheet wristband takes precedence. The Call Sheet source bar counts the exact placed Game Plan variant. |
 
+### Twenty-first fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 14 | Quick Tools sends keyboard focus into the tray and brings it back when the tool closes. Back to Top follows the active workbench scroll. Help topics scroll by keyboard, the question-mark shortcut opens the active workbench’s reference, and Page Actions Back returns to the original action. About and Terms restore focus after closing or switching dialogs. |
+| 67 | Dashboard reviews read-only Script, Wristband, Game Plan, and Call Sheet copies from the selected week. Copies stay in the browser where they were created. The active assignment and newer drafts remain in place. |
+
 ### Open desktop findings
 
 | Point | Severity | Reproduction and evidence |
 | --- | --- | --- |
-| 67 | Archived week work | Archive a week, change the open Script, Wristband, or Call Sheet, then restore the week. The archive restores its context and notes. Those module links open the shared current drafts, so the archived week’s versions remain unavailable through Dashboard. |
 | 97 | Native paper defaults | Selecting Legal landscape in Game Plan opens Safari’s native dialog at Letter portrait on this Mac. Selecting Legal landscape in the native dialog produces the requested PDF. Chromium uses the app’s chosen dimensions directly. |
 | 97 | Native Cancel and duplex | Native Safari print cancellation and physical 4×6 duplex feed alignment still need verification. The desktop cases passed the app’s Cancel, the manual front and back jobs, and cleanup after a simulated system print return. The exported front and back faces share stock and artwork dimensions. |

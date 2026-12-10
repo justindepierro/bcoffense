@@ -1389,7 +1389,7 @@ document.addEventListener("keydown", (e) => {
   if (inInput) return;
 
   if (
-    !mod && !e.altKey && !e.shiftKey &&
+    !mod && !e.altKey && !e.defaultPrevented && !hasBlockingAppLayer() &&
     e.key === "?" &&
     currentActiveTab === "script" &&
     typeof showScriptShortcutsModal === "function"
@@ -2348,8 +2348,16 @@ function updateTabBadges() {
 }
 
 // ── Scroll-to-top FAB ──
+let scrollToTopPanelTarget = null;
+
+function getScrollToTopTarget() {
+  if (!isDesktopShellPanelScrollOwner()) return window;
+  const panel = document.querySelector("#mainApp .panel.active");
+  return panel?.contains(scrollToTopPanelTarget) ? scrollToTopPanelTarget : panel;
+}
+
 function scrollToTop() {
-  window.scrollTo({
+  getScrollToTopTarget()?.scrollTo({
     top: 0,
     behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
       ? "auto"
@@ -2358,42 +2366,72 @@ function scrollToTop() {
 }
 
 const _scrollFab = document.getElementById("scrollTopFab");
+function updateScrollTopFab() {
+  const target = getScrollToTopTarget();
+  _scrollFab?.classList.toggle("visible", (target?.scrollY ?? target?.scrollTop ?? 0) > 400);
+}
+
 if (_scrollFab) {
   let scrollFabQueued = false;
-  const updateScrollFab = () => {
-    scrollFabQueued = false;
-    _scrollFab.classList.toggle("visible", window.scrollY > 400);
-  };
-  window.addEventListener("scroll", () => {
+  const scheduleScrollTopFabUpdate = () => {
     if (scrollFabQueued) return;
     scrollFabQueued = true;
-    requestAnimationFrame(updateScrollFab);
-  }, { passive: true });
+    requestAnimationFrame(() => {
+      scrollFabQueued = false;
+      updateScrollTopFab();
+    });
+  };
+  window.addEventListener("scroll", scheduleScrollTopFabUpdate, { passive: true });
+  document.addEventListener("scroll", (event) => {
+    const target = event.target;
+    if (!isDesktopShellPanelScrollOwner() || !(target instanceof HTMLElement) ||
+        !target.closest("#mainApp .panel.active") || target.scrollHeight <= target.clientHeight) return;
+    scrollToTopPanelTarget = target;
+    scheduleScrollTopFabUpdate();
+  }, { capture: true, passive: true });
 }
 
 // ── Floating Quick Tools tray ──
-function setQuickToolsOpen(isOpen) {
+function setQuickToolsOpen(isOpen, { returnFocus = false } = {}) {
   const tray = document.getElementById("quickTools");
   const menu = document.getElementById("quickToolsMenu");
   const trigger = document.getElementById("quickToolsFab");
   if (!tray) return;
+  const restoreFocus = !isOpen && (returnFocus || menu?.contains(document.activeElement));
   tray.classList.toggle("open", Boolean(isOpen));
   menu?.setAttribute("aria-hidden", isOpen ? "false" : "true");
   menu?.toggleAttribute("inert", !isOpen);
   trigger?.setAttribute("aria-expanded", isOpen ? "true" : "false");
+  if (isOpen && menu) {
+    updateScrollTopFab();
+    focusLayerElement(getLayerFocusableElements(menu)[0]);
+  } else if (restoreFocus) {
+    focusLayerElement(trigger);
+  }
 }
+
+document.getElementById("quickToolsMenu")?.addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+  const items = getLayerFocusableElements(event.currentTarget);
+  const active = items.indexOf(document.activeElement);
+  if (active < 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const step = event.key === "ArrowDown" ? 1 : -1;
+  focusLayerElement(items[(active + step + items.length) % items.length]);
+});
 
 function toggleQuickToolsMenu() {
   const tray = document.getElementById("quickTools");
   setQuickToolsOpen(!tray?.classList.contains("open"));
 }
 
-function closeQuickToolsMenu() {
-  setQuickToolsOpen(false);
+function closeQuickToolsMenu(options) {
+  setQuickToolsOpen(false, options);
 }
 
 function quickToolHelp() {
-  closeQuickToolsMenu();
+  closeQuickToolsMenu({ returnFocus: true });
   if (typeof toggleHelpPanel === "function") toggleHelpPanel();
 }
 
@@ -2403,12 +2441,12 @@ function quickToolPrint() {
 }
 
 function quickToolScriptDisplay() {
-  closeQuickToolsMenu();
+  closeQuickToolsMenu({ returnFocus: true });
   if (typeof toggleScriptDisplayPanel === "function") toggleScriptDisplayPanel();
 }
 
 function quickToolScrollTop() {
-  closeQuickToolsMenu();
+  closeQuickToolsMenu({ returnFocus: true });
   scrollToTop();
 }
 

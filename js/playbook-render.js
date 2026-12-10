@@ -1235,9 +1235,10 @@ if (typeof window !== "undefined") {
 }
 
 function _playbookDocKeydown(e) {
+  if (currentActiveTab !== "playbook" || e.defaultPrevented || hasBlockingAppLayer()) return;
   const activeEl = document.activeElement;
   const inInput =
-    activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA";
+    activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.isContentEditable;
 
   if (e.key === "?" && !e.ctrlKey && !e.metaKey && !inInput) {
     e.preventDefault();

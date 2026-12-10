@@ -454,9 +454,9 @@ function runPageAction(arg) {
 function pageActionsBack() {
   const config = PAGE_ACTIONS_CONFIG[getActivePageActionsKey()];
   if (!config) return;
-  const fromPlans = document.querySelector("#pageActionsBody .gp-plan-center-status");
+  const fromChild = document.querySelector("#pageActionsBody :is(.gp-plan-center-status, .page-actions-load-view)");
   renderPageActionsRoot(config);
-  if (fromPlans) focusLayerElement(document.querySelector('#pageActionsBody [data-arg="verb:0"]'));
+  if (fromChild) focusLayerElement(document.querySelector('#pageActionsBody [data-arg="verb:0"]'));
 }
 
 /* ── Game Plan plan workspace ─────────────────────────────────────────────
@@ -682,6 +682,7 @@ function openScriptLoadView() {
   html += "</div>";
 
   bodyEl.innerHTML = html;
+  focusLayerElement(bodyEl.querySelector(".page-actions-back"));
 }
 
 function loadScriptFromActions(id) {

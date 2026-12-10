@@ -1947,9 +1947,142 @@ function _dashGetModuleTimestamps() {
   };
 }
 
-function renderGameWeekCommandCenter(gw, opponents) {
+const DASH_ARCHIVE_ARTIFACT_NAMES = Object.freeze({
+  script: "Practice Script",
+  wristband: "Wristband",
+  gameplan: "Game Plan",
+  callsheet: "Call Sheet",
+});
+
+function _dashArchivedArtifactCount(archive, tab) {
+  const groups = archive.snapshot?.artifacts?.[tab]?.groups;
+  if (!Array.isArray(groups)) return null;
+  return groups.reduce((sum, group) => sum + (Array.isArray(group?.calls) ? group.calls.length : 0), 0);
+}
+
+function _dashRenderArchivedGameWeek(section, archive) {
+  const gw = archive.entry;
+  const archivedAt = _dashGetTimestamp(gw.archivedAt);
+  const date = archivedAt ? new Date(archivedAt) : null;
+  const dateLabel = date?.toLocaleDateString();
+  const scheduleMeta = [gw.scheduleDate, gw.scheduleLocation].filter(Boolean).join(" • ");
+  const metrics = [
+    ["gameplan", "Board Calls"],
+    ["script", "Script Calls"],
+    ["wristband", "Wristband"],
+    ["callsheet", "Sheet Calls"],
+  ].filter(([tab]) => canAccessTab(tab)).map(([tab, label]) => {
+    const count = _dashArchivedArtifactCount(archive, tab);
+    return `<button id="dashArchiveMetric-${tab}" class="dash-command-metric ${count == null ? "" : _dashMetricStatus(count)}"
+      type="button" data-action="continueToModule" data-arg="${tab}"><strong>${count ?? "—"}</strong><span>${label}</span></button>`;
+  }).join("");
+  const { opponent } = resolveGameWeekTaskOpponent(gw);
+  const canOpenScouting = Boolean(opponent && canAccessTab("tendencies"));
+  const canOpenGamePlan = canAccessTab("gameplan");
+  const canOpenCallSheet = canAccessTab("callsheet");
+  const scoutCount = opponent?.plays?.length ?? 0;
+  const hasNotes = Boolean(String(gw.notes || "").trim());
+  section.innerHTML = `
+    <div class="dash-command-title-group">
+      <span class="dash-command-eyebrow">Game Week Command Center</span>
+      <h3>${escapeHtml(gw.opponentName || "No opponent selected")}</h3>
+      <div class="dash-command-meta">
+        <span>${escapeHtml(gw.weekLabel || "Game week")}</span>
+        ${scheduleMeta ? `<span>${escapeHtml(scheduleMeta)}</span>` : ""}
+      </div>
+    </div>
+    <div id="dashArchivedGameWeek" class="dash-archive-strip">
+      <div role="status">
+        <strong>Archived week</strong>
+        ${dateLabel ? `<time datetime="${escapeAttr(gw.archivedAt)}">${escapeHtml(dateLabel)}</time>` : ""}
+        <p>${archive.snapshot ? "Review the saved work for this week." : "No archived work is available on this device."}</p>
+      </div>
+      <button type="button" class="btn btn-sm btn-secondary" data-action="showCurrentGameWeekWork">Show current work</button>
+    </div>
+    <div class="dash-command-metrics" aria-label="Game week status metrics">
+      ${canOpenScouting ? `<button class="dash-command-metric ${_dashMetricStatus(scoutCount)}" type="button"
+        data-action="continueToModule" data-arg="tendencies"><strong>${scoutCount}</strong><span>Scout Plays</span></button>` : ""}
+      ${metrics}
+      <button class="dash-command-metric ${hasNotes ? "is-good" : "is-empty"}" type="button" data-action="focusMobileCoachNotes">
+        <strong>${hasNotes ? "Yes" : "No"}</strong><span>Notes</span>
+      </button>
+    </div>
+    <div class="dash-command-actions"${canOpenGamePlan || canOpenScouting || canOpenCallSheet ? "" : " hidden"}>
+      ${canOpenGamePlan ? `<button id="dashArchiveOpenGamePlan" type="button" class="btn btn-sm btn-primary" data-action="continueToModule" data-arg="gameplan">Open Game Plan</button>` : ""}
+      ${canOpenScouting ? `<button type="button" class="btn btn-sm" data-action="continueToModule" data-arg="tendencies">Scouting</button>` : ""}
+      ${canOpenCallSheet ? `<button id="dashArchiveCallSheetButton" type="button" class="btn btn-sm" data-action="continueToModule" data-arg="callsheet">Call Sheet</button>` : ""}
+    </div>
+    <div class="dash-week-actions">
+      <button class="btn btn-sm btn-secondary" data-action="startNewGameWeek">${communicationIcon("calendar")} Start New Week</button>
+      ${metrics ? `<button id="dashArchiveResumeWeek" class="btn btn-sm" data-action="resumeCurrentWeek">${communicationIcon("arrow-back-up")} Resume Week</button>` : ""}
+    </div>`;
+}
+
+function openArchivedGameWeekArtifact(archive, tab, trigger) {
+  const name = Object.hasOwn(DASH_ARCHIVE_ARTIFACT_NAMES, tab) ? DASH_ARCHIVE_ARTIFACT_NAMES[tab] : "";
+  if (!archive || !name || document.getElementById("dashArchivedGameWeekArtifactOverlay")) return false;
+  const artifact = archive.snapshot?.artifacts?.[tab];
+  const context = [archive.entry.weekLabel, archive.entry.opponentName].filter(Boolean).join(" · ");
+  const groups = Array.isArray(artifact?.groups) ? artifact.groups.map((group) => {
+    const calls = Array.isArray(group.calls) ? group.calls.map((call) => {
+      const number = String(call.number ?? "").replace(/^#/, "");
+      return `<li>
+        ${number ? `<span class="dash-archive-call-number">#${escapeHtml(number)}</span>` : ""}
+        <div><strong>${escapeHtml(call.text)}</strong>${call.detail ? `<small>${escapeHtml(call.detail)}</small>` : ""}</div>
+      </li>`;
+    }).join("") : "";
+    if (!calls && !group.note) return "";
+    return `<section class="dash-archive-group">
+      <h4>${escapeHtml(group.title)}</h4>
+      ${group.note ? `<p>${escapeHtml(group.note)}</p>` : ""}
+      ${calls ? `<ul class="dash-archive-calls" role="list">${calls}</ul>` : ""}
+    </section>`;
+  }).join("") : "";
+
+  const overlay = document.createElement("div");
+  overlay.id = "dashArchivedGameWeekArtifactOverlay";
+  overlay.className = "custom-modal-overlay visible";
+  overlay.innerHTML = `
+    <div class="custom-modal dash-archive-dialog" role="dialog" aria-modal="true" aria-labelledby="dashArchiveArtifactTitle">
+      <div class="custom-modal-header">
+        <span class="custom-modal-icon">${communicationIcon("archive")}</span>
+        <h3 id="dashArchiveArtifactTitle" class="custom-modal-title">Archived ${name}</h3>
+      </div>
+      <div class="custom-modal-body dash-archive-dialog-body" tabindex="0" role="region" aria-label="${name} snapshot">
+        ${context ? `<p class="dash-archive-context">${escapeHtml(context)}</p>` : ""}
+        ${artifact?.title ? `<p class="dash-archive-artifact-name">${escapeHtml(artifact.title)}</p>` : ""}
+        ${artifact ? groups || "<p>No calls were saved for this artifact.</p>" : `<p>This archive has no saved ${name} copy on this device.</p>`}
+      </div>
+      <div class="custom-modal-actions"><button type="button" class="btn custom-modal-btn custom-modal-cancel">Close</button></div>
+    </div>`;
+  const closeButton = overlay.querySelector(".custom-modal-cancel");
+  const returnFocus = trigger || document.activeElement;
+  function close() {
+    closeLayer(overlay);
+    overlay.remove();
+    if (returnFocus?.id && !returnFocus.isConnected) focusLayerElement(document.getElementById(returnFocus.id));
+  }
+  closeButton.addEventListener("click", close);
+  overlay.addEventListener("click", (event) => { if (event.target === overlay) close(); });
+  document.body.appendChild(overlay);
+  openLayer(overlay, {
+    exclusive: false,
+    safeArea: true,
+    scrollElement: overlay.querySelector(".custom-modal-body"),
+    initialFocus: closeButton,
+    returnFocus,
+    onEscape: close,
+  });
+  return true;
+}
+
+function renderGameWeekCommandCenter(gw, opponents, archive = getSelectedGameWeekArchive()) {
   const section = document.getElementById("dashCommandCenter");
   if (!section) return;
+  if (archive) {
+    _dashRenderArchivedGameWeek(section, archive);
+    return;
+  }
   const metrics = _dashBuildGameWeekMetrics(gw, opponents);
   const ts = _dashGetModuleTimestamps();
   const statusClass = _dashStatusClass(metrics.readiness);
@@ -2124,25 +2257,22 @@ function renderGameWeekCommandCenter(gw, opponents) {
     </div>`;
 }
 
-function renderMobileCoachNotesCard(gw, opponents) {
+function renderMobileCoachNotesCard(gw, opponents, archive) {
   const card = document.getElementById("mobileCoachNotesCard");
   if (!card) return;
 
-  const opponent = _dashFindGameWeekOpponent(gw, opponents);
-  const scoutCount = opponent?.plays?.length || 0;
-  const scriptCount = Array.isArray(script)
-    ? script.filter((play) => play && !play.isSeparator).length
-    : 0;
-  const callSheetCount = _dashCountCallSheetPlays();
-  const opponentGamePlanCount = gw.opponentName
-    ? _dashGetGamePlanPlaysForOpponent(gw.opponentName).length
-    : 0;
-  const boardGamePlanCount = _dashGetBoardGamePlanCount();
-  const gamePlanCount = gw.opponentName ? opponentGamePlanCount : boardGamePlanCount;
+  const opponent = archive ? resolveGameWeekTaskOpponent(gw).opponent : _dashFindGameWeekOpponent(gw, opponents);
+  const archivedCount = (tab) => canAccessTab(tab) ? _dashArchivedArtifactCount(archive, tab) : null;
+  const scoutCount = archive && !canAccessTab("tendencies") ? null : opponent?.plays?.length || 0;
+  const scriptCount = archive ? archivedCount("script") : _dashGetScriptPlayCount();
+  const callSheetCount = archive ? archivedCount("callsheet") : _dashCountCallSheetPlays();
+  const gamePlanCount = archive ? archivedCount("gameplan") : (
+    gw.opponentName ? _dashGetGamePlanPlaysForOpponent(gw.opponentName).length : _dashGetBoardGamePlanCount()
+  );
   const metrics = { scoutCount, scriptCount, callSheetCount, gamePlanCount };
-  const reminders = _dashBuildMobileCoachReminders(gw, metrics);
+  const reminders = archive ? [] : _dashBuildMobileCoachReminders(gw, metrics);
   const statusText = gw.opponentName
-    ? `${scoutCount} scout / ${gamePlanCount} plan`
+    ? `${scoutCount ?? "—"} scout / ${gamePlanCount ?? "—"} plan`
     : "Setup needed";
   const title = gw.opponentName || "No opponent selected";
   const subtitle = gw.weekLabel || "Game week";
@@ -2167,31 +2297,33 @@ function renderMobileCoachNotesCard(gw, opponents) {
       <span class="mobile-coach-notes-card__status">${escapeHtml(statusText)}</span>
     </div>
     <div class="mobile-coach-notes-card__metrics" aria-label="Mobile coach prep counts">
-      <span><strong>${scoutCount}</strong> Scout</span>
-      <span><strong>${gamePlanCount}</strong> Plan</span>
-      <span><strong>${scriptCount}</strong> Script</span>
-      <span><strong>${callSheetCount}</strong> Sheet</span>
+      <span><strong>${scoutCount ?? "—"}</strong> Scout</span>
+      <span><strong>${gamePlanCount ?? "—"}</strong> Plan</span>
+      <span><strong>${scriptCount ?? "—"}</strong> Script</span>
+      <span><strong>${callSheetCount ?? "—"}</strong> Sheet</span>
     </div>
     <label class="mobile-coach-notes-card__label" for="mobileCoachNotesArea">Quick Notes</label>
     <textarea id="mobileCoachNotesArea" class="mobile-coach-notes-card__textarea"
       placeholder="Key matchup, openers, halftime adjustments..."
-      data-oninput="onMobileCoachNotesChange" data-pass="value">${escapeHtml(gw.notes || "")}</textarea>
+      data-oninput="onMobileCoachNotesChange" data-pass="value"${archive ? " readonly" : ""}>${escapeHtml(gw.notes || "")}</textarea>
     <div class="mobile-coach-notes-card__reminders" aria-label="Opponent reminders">
       ${reminderHtml}
     </div>`;
 }
 
-function renderCoachDailyHome(gameWeek, opponent) {
+function renderCoachDailyHome(gameWeek, opponent, archive) {
   const home = document.getElementById("coachDailyHome");
   if (!home) return;
   home.hidden = typeof getCurrentAuthUser !== "function" || !getCurrentAuthUser();
   if (home.hidden) return;
   const opponentName = opponent?.name || gameWeek.opponentName || "";
+  home.querySelector("#coachDailyPrep h3").textContent = archive ? "Archived prep" : "Current prep";
   home.querySelector("#coachDailyPrepOpponent").textContent = opponentName || "No opponent selected";
   home.querySelector("#coachDailyPrepWeek").textContent = gameWeek.weekLabel || "Game week";
   const prepButton = home.querySelector("#coachDailyPrepButton");
   const canOpenPlan = opponentName && (typeof canAccessTab !== "function" || canAccessTab("gameplan"));
-  prepButton.dataset.action = canOpenPlan ? "showTab" : "focusDashOpponentSelect";
+  prepButton.hidden = Boolean(archive && !canOpenPlan);
+  prepButton.dataset.action = canOpenPlan ? (archive ? "continueToModule" : "showTab") : "focusDashOpponentSelect";
   if (canOpenPlan) prepButton.dataset.arg = "gameplan";
   else delete prepButton.dataset.arg;
   const prepLabel = canOpenPlan ? "Open game plan" : opponentName ? "View opponent" : "Pick opponent";
@@ -2200,7 +2332,7 @@ function renderCoachDailyHome(gameWeek, opponent) {
   }
 
   const publishing = home.querySelector("#coachDailyPublishing");
-  publishing.hidden = typeof canPublishTeamStream !== "function" || !canPublishTeamStream() ||
+  publishing.hidden = Boolean(archive) || typeof canPublishTeamStream !== "function" || !canPublishTeamStream() ||
     (typeof canAccessTab === "function" && !canAccessTab("script"));
   if (publishing.hidden) return;
   const practice = typeof _getLatestPlayerScriptPublish === "function" ? _getLatestPlayerScriptPublish() : null;
@@ -2239,9 +2371,12 @@ function renderDashboard() {
     if (!select) return;
 
     const opponents = storageManager.get(STORAGE_KEYS.DEFENSIVE_TENDENCIES, []);
-    const gw = getGameWeek();
-    const activeOpponent = resolveGameWeekOpponent(opponents, gw);
-    renderCoachDailyHome(gw, activeOpponent.opponent);
+    const archive = getSelectedGameWeekArchive();
+    const gw = archive?.entry || getGameWeek();
+    const activeOpponent = archive ? resolveGameWeekTaskOpponent(gw) : resolveGameWeekOpponent(opponents, gw);
+    renderCoachDailyHome(gw, activeOpponent.opponent, archive);
+    document.querySelectorAll('#dashboard :is([data-action="archiveGameWeek"], [data-action="duplicateGameWeek"])')
+      .forEach((button) => { button.hidden = Boolean(archive); });
     const normalizedSearch = dashSearchTerm.trim().toLowerCase();
 
     if (searchInput && searchInput !== document.activeElement) {
@@ -2263,12 +2398,18 @@ function renderDashboard() {
       optHtml += `<option value="${idx}" ${sel}>${escapeHtml(opp.name)} (${_dashPlural(opp.plays?.length ?? 0, "play")})</option>`;
     });
     select.innerHTML = optHtml;
+    select.disabled = Boolean(archive);
+    if (select.labels[0]) select.labels[0].textContent = archive ? "Archived Opponent:" : "Active Opponent:";
 
-    if (weekInput && weekInput !== document.activeElement) weekInput.value = gw.weekLabel || "";
+    if (weekInput) {
+      weekInput.readOnly = Boolean(archive);
+      if (archive || weekInput !== document.activeElement) weekInput.value = gw.weekLabel || "";
+    }
 
     const notesArea = document.getElementById("dashNotesArea");
-    if (notesArea && notesArea !== document.activeElement) {
-      notesArea.value = gw.notes || "";
+    if (notesArea) {
+      notesArea.readOnly = Boolean(archive);
+      if (archive || notesArea !== document.activeElement) notesArea.value = gw.notes || "";
     }
 
     if (badge) {
@@ -2277,14 +2418,15 @@ function renderDashboard() {
         : '<span class="dash-opp-none">No opponent selected</span>';
     }
 
-    renderMobileCoachNotesCard(gw, opponents);
-    renderGameWeekCommandCenter(gw, opponents);
+    renderMobileCoachNotesCard(gw, opponents, archive);
+    renderGameWeekCommandCenter(gw, opponents, archive);
     renderTeamWorkspacePullSummary();
     renderTeamPublishLedgerSummary();
     renderAdminDiagnosticsTile();
 
     const cardsEl = document.getElementById("dashCards");
-    if (cardsEl) {
+    if (cardsEl) cardsEl.hidden = Boolean(archive);
+    if (cardsEl && !archive) {
       const playCount = typeof plays !== "undefined" ? plays.length : 0;
       const scriptCount = _dashGetScriptPlayCount();
       const savedScripts = storageManager.get(STORAGE_KEYS.SAVED_SCRIPTS, []);
@@ -2374,14 +2516,15 @@ function renderDashboard() {
         _dashLastAnimatedValues[key] = n;
         _animateCountUp(el, n, 600);
       });
-
-      updateTabBadges();
     }
+    updateTabBadges();
 
     const scoutEl = document.getElementById("dashScoutingSection");
     if (scoutEl) {
-      const opp = getActiveOpponent();
-      if (opp && (opp.plays?.length ?? 0) > 0) {
+      const opp = archive ? activeOpponent.opponent : getActiveOpponent();
+      const hideScouting = Boolean(archive && !canAccessTab("tendencies"));
+      scoutEl.hidden = hideScouting;
+      if (!hideScouting && opp && (opp.plays?.length ?? 0) > 0) {
         const overall = queryTendencies(opp, {});
         const thirdDown = queryTendencies(opp, { down: ["3"] });
         const rz = queryTendencies(opp, { situation: ["Red Zone"] });
@@ -2392,18 +2535,19 @@ function renderDashboard() {
           ${_dashBuildScoutCard("3rd Down", thirdDown, { limitFront: 2, limitCov: 2 })}
           ${_dashBuildScoutCard("Red Zone", rz, { limitFront: 2, limitCov: 2 })}
         </div>`;
-      } else {
+      } else if (!hideScouting) {
         scoutEl.innerHTML = `
         <div class="dash-no-scouting">
-          <p>Select an opponent above to see scouting intel here</p>
-          <p class="dash-hint">Go to the <strong>Opponent Scout</strong> tab to add opponents and chart plays</p>
+          ${archive ? "<p>No scouting plays are available for this opponent.</p>" : `<p>Select an opponent above to see scouting intel here</p>
+          <p class="dash-hint">Go to the <strong>Opponent Scout</strong> tab to add opponents and chart plays</p>`}
         </div>
       `;
       }
     }
 
     const linksEl = document.getElementById("dashQuickLinks");
-    if (linksEl) {
+    if (linksEl) linksEl.hidden = Boolean(archive);
+    if (linksEl && !archive) {
       linksEl.innerHTML = `
       <h3 class="dash-section-title">${communicationIcon("bolt")} Quick Actions</h3>
       <div class="dash-links-grid">
@@ -2419,8 +2563,8 @@ function renderDashboard() {
     }
 
     renderSchedule();
-    renderGamePlanSummary();
-    renderDashCallSheetCleanup();
+    renderGamePlanSummary(archive);
+    renderDashCallSheetCleanup(archive);
     if (typeof refreshQuestionsCard === "function") refreshQuestionsCard();
   } catch (err) {
     console.error("renderDashboard error:", err);
@@ -2500,9 +2644,11 @@ function renderSchedule() {
   }
 }
 
-function renderGamePlanSummary() {
+function renderGamePlanSummary(archive = getSelectedGameWeekArchive()) {
   const section = document.getElementById("dashGamePlanSection");
   if (!section) return;
+  section.hidden = Boolean(archive);
+  if (archive) return;
   const gw = getGameWeek();
 
   if (!gw.opponentName) {
@@ -2589,9 +2735,11 @@ function renderGamePlanSummary() {
   </div>`;
 }
 
-function renderDashCallSheetCleanup() {
+function renderDashCallSheetCleanup(archive = getSelectedGameWeekArchive()) {
   const section = document.getElementById("dashCleanupSection");
   if (!section) return;
+  section.hidden = Boolean(archive);
+  if (archive) return;
 
   if (typeof CALLSHEET_CATEGORIES === "undefined" || !Array.isArray(CALLSHEET_CATEGORIES)) {
     section.innerHTML = "";

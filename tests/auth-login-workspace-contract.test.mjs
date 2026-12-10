@@ -147,7 +147,7 @@ assert.match(
 );
 assert.match(
   authSource,
-  /function openAboutBCOffense\(\)[\s\S]*?BCOffense is a private football operations workspace built for Burke Catholic Football\.[\s\S]*?jdepierro@burkecatholic\.org[\s\S]*?© 2026 Justin DePierro\. All rights reserved\./,
+  /function openAboutBCOffense\(trigger\)[\s\S]*?BCOffense is a private football operations workspace built for Burke Catholic Football\.[\s\S]*?jdepierro@burkecatholic\.org[\s\S]*?© 2026 Justin DePierro\. All rights reserved\./,
   "About BCOffense keeps the private-use notice, copyright, and contact information together",
 );
 assert.match(
@@ -167,7 +167,7 @@ assert.match(
 );
 assert.match(
   authSource,
-  /function openBCOffenseTerms\(\)[\s\S]*?Authorized use[\s\S]*?Accounts and security[\s\S]*?Team data and media[\s\S]*?Ownership and restrictions[\s\S]*?Availability and changes[\s\S]*?not a substitute for legal advice/,
+  /function openBCOffenseTerms\(trigger\)[\s\S]*?Authorized use[\s\S]*?Accounts and security[\s\S]*?Team data and media[\s\S]*?Ownership and restrictions[\s\S]*?Availability and changes[\s\S]*?not a substitute for legal advice/,
   "Terms of Use state the private-use rules and remain clear about their non-legal-advice scope",
 );
 assert.match(

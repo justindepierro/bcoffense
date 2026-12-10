@@ -140,18 +140,25 @@ test("Game Week actions retain the selected opponent and reopen the linked work"
   await archivedWeek.click();
   await restore.getByRole("button", { name: "Restore", exact: true }).click();
   await expect(week).toHaveValue("Week 12 Rematch");
-  await expect(contextBar).toContainText("Audit South");
+  await expect(contextBar).toContainText("Audit North");
   await expect(notes).toHaveValue("Check South's third-down pressure.");
-  expect(await page.evaluate(() => getGameWeek().opponentIndex)).toBe(0);
+  expect(await page.evaluate(() => getGameWeek().opponentIndex)).toBe(1);
+
+  await dashboard.locator("#dashCommandCenter").getByRole("button", { name: "Scouting", exact: true }).click();
+  await expect(page.locator("#tendenciesContent").getByRole("heading", { name: /Audit South — Film Log/ })).toBeVisible();
+  await expect(contextBar).toContainText("Audit North");
+  await openDashboard(page);
 
   await button(/Board Calls/).click();
-  await expect(page.locator("#gameplan .gp-cmd-title")).toHaveText("South game plan");
-  await openDashboard(page);
-  for (const [metric, tab] of [[/Script Calls/, "script"], [/Wristband/, "wristband"], [/Sheet Calls/, "callsheet"]]) {
+  const board = page.getByRole("dialog", { name: "Archived Game Plan", exact: true });
+  await expect(board).toContainText("South game plan");
+  await board.getByRole("button", { name: "Close", exact: true }).click();
+  for (const [metric, title] of [[/Script Calls/, "Archived Practice Script"], [/Wristband/, "Archived Wristband"], [/Sheet Calls/, "Archived Call Sheet"]]) {
     await dashboard.locator(".dash-command-metrics").getByRole("button", { name: metric }).click();
-    await expect(page.locator(`#${tab}`)).toHaveClass(/\bactive\b/);
-    await expect(contextBar).toContainText("Audit South");
-    await openDashboard(page);
+    const preview = page.getByRole("dialog", { name: title, exact: true });
+    await expect(preview).toBeVisible();
+    await expect(dashboard).toHaveClass(/\bactive\b/);
+    await preview.getByRole("button", { name: "Close", exact: true }).click();
   }
 
   await page.reload();
@@ -159,7 +166,7 @@ test("Game Week actions retain the selected opponent and reopen the linked work"
   await dismissFirstUse(page);
   await expect(dashboard).toHaveClass(/\bactive\b/);
   await expect(week).toHaveValue("Week 12 Rematch");
-  await expect(contextBar).toContainText("Audit South");
+  await expect(contextBar).toContainText("Audit North");
   await expect(notes).toHaveValue("Check South's third-down pressure.");
   await page.screenshot({ path: testInfo.outputPath("restored-game-week.png"), animations: "disabled", scale: "css" });
 });

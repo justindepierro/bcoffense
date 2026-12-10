@@ -241,12 +241,21 @@ function setScriptDisplayPanelOpen(isOpen) {
     overlay.classList.add("visible");
     if (typeof closeScriptToolsDrawer === "function") closeScriptToolsDrawer();
     setScriptDisplayPanelTriggerState(true);
+    openLayer(overlay, {
+      id: "script-display",
+      exclusive: false,
+      blocking: false,
+      scrollElement: overlay.querySelector(".script-display-panel-body"),
+      initialFocus: overlay.querySelector('[data-action="closeScriptDisplayPanel"]'),
+      onEscape: () => closeScriptDisplayPanel(),
+    });
     return;
   }
   overlay.classList.remove("visible");
   overlay.setAttribute("aria-hidden", "true");
   overlay.setAttribute("inert", "");
   setScriptDisplayPanelTriggerState(false);
+  closeLayer("script-display");
 }
 
 function toggleScriptDisplayPanel() {
