@@ -716,13 +716,18 @@ function resetScriptForNewDraft() {
   discardDraftData(STORAGE_KEYS.SCRIPT_DRAFT);
 }
 
-async function newScript() {
+async function newScript(trigger = document.activeElement) {
   const hasPlays = script.some((play) => !play.isSeparator);
   const currentName = document.getElementById("scriptName")?.value || "";
   const isNamedScript = currentName.trim() && currentName.trim() !== "Practice Script";
   const shouldPrompt = hasPlays || isNamedScript || scriptDirty;
 
   if (shouldPrompt) {
+    const currentScript = script;
+    const currentRows = JSON.stringify(script);
+    const currentDate = document.getElementById("scriptDate")?.value;
+    const currentSaveId = activeScriptSaveId;
+    const user = typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null;
     const choice = await showChoice(
       "Start a fresh script? You can save the current one first or begin a new unsaved script.",
       {
@@ -730,10 +735,18 @@ async function newScript() {
         icon: "✨",
         option1: "💾 Save & New",
         option2: "✨ New Without Saving",
+        returnFocus: trigger,
       },
     );
 
     if (choice === null) return;
+    if (script !== currentScript || JSON.stringify(script) !== currentRows || activeScriptSaveId !== currentSaveId ||
+        document.getElementById("scriptName")?.value !== currentName ||
+        document.getElementById("scriptDate")?.value !== currentDate ||
+        (typeof getCurrentAuthUser === "function" ? getCurrentAuthUser() : null) !== user) {
+      showToast("The current Script changed while this decision was open. Review it before starting a new one.", { type: "warning" });
+      return;
+    }
     if (choice === "option1") {
       const saved = await saveScript();
       if (!saved) return;
@@ -744,8 +757,8 @@ async function newScript() {
   showToast("✨ Started a new script");
 }
 
-async function clearScript() {
-  return newScript();
+async function clearScript(trigger) {
+  return newScript(trigger);
 }
 
 async function checkScriptDraft() {

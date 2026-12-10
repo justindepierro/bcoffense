@@ -13,7 +13,7 @@
 .cs-index-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-xs); padding: var(--space-sm) var(--space-md); border-bottom: 1px solid var(--color-border); color: var(--color-text-muted); font-size: var(--font-size-sm); }
 .cs-index-card { box-sizing: border-box; display: flex; flex-direction: column; width: min(100%, 480px); height: min(720px, calc((100vw - 32px) * 1.5)); margin: var(--space-sm) auto; padding: 11px; border: 2px solid #142a57; border-radius: 7px; background: #fff; color: #101b34; box-shadow: 0 6px 18px rgba(14, 32, 73, .16); overflow: hidden; }
 .cs-index-card-head { flex: 0 0 auto; display: flex; justify-content: space-between; gap: 8px; padding: 5px 7px; border-bottom: 2px solid #142a57; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
-.cs-index-card-title-input { min-width: 0; flex: 1; padding: 0; border: 0; border-bottom: 1px dashed transparent; background: transparent; color: inherit; font: inherit; font-weight: 800; letter-spacing: inherit; text-transform: inherit; }
+.cs-index-card--editor .cs-index-card-title-input { min-width: 0; flex: 1; padding: 0; border: 0; border-bottom: 1px dashed transparent; background: transparent; color: inherit; font: inherit; font-weight: 800; letter-spacing: inherit; text-transform: inherit; }
 .cs-index-card-title-input:hover, .cs-index-card-title-input:focus { outline: 0; border-bottom-color: currentColor; }
 .cs-index-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: max-content; flex: 1 1 auto; min-height: 0; align-content: start; gap: 7px; overflow: auto; padding-top: 8px; }
 .cs-index-bucket { min-width: 0; min-height: 0; align-self: start; border: 1px solid #8795ae; break-inside: avoid; }
@@ -1204,6 +1204,7 @@ body.shell-phone #callsheet .cs-empty-cat {
 .callsheet-index-mode .cs-toolbar {
   position: relative;
   z-index: 30;
+  flex-shrink: 0;
   grid-template-columns: minmax(0, 1fr) max-content;
   min-height: 42px;
   margin-bottom: 6px;
@@ -1219,7 +1220,6 @@ body.shell-phone #callsheet .cs-empty-cat {
 .callsheet-index-mode .cs-index-toolbar-context { display: flex; }
 .cs-index-toolbar-context .cs-index-main-tabs,
 .cs-index-toolbar-context .cs-index-main-sides { flex-wrap: nowrap; }
-.cs-index-toolbar-context .cs-index-main-tabs .btn { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .callsheet-index-mode .cs-title { margin-right: 2px; font-size: var(--font-size-lg); white-space: nowrap; }
 .callsheet-index-mode .cs-toggle,
 .callsheet-index-mode .cs-toolbar .btn,
@@ -5887,7 +5887,14 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
 .cs-index-editor-stage .cs-index-add { margin: 8px auto 0; }
 .cs-index-main-tabs, .cs-index-main-sides { display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; }
 .cs-index-main-tabs { min-width: 0; gap: 4px; }
-.cs-index-main-tabs .btn { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cs-index-main-tabs .btn {
+  display: block;
+  max-width: 150px;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cs-index-main-sides { gap: 2px; color: var(--color-text-muted); font-size: 11px; }
 .cs-index-main-more { position: relative; z-index: 40; }
 .cs-index-main-more-trigger { display: grid; width: 28px; min-height: 28px; place-items: center; padding: 0; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text); font-size: 16px; font-weight: 900; cursor: pointer; }
@@ -5911,15 +5918,27 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
   .cs-index-library-item-actions .btn { flex: 1; }
 }
 .cs-index-side-label { color: var(--color-text); font-weight: 900; text-transform: uppercase; letter-spacing: .05em; }
-.cs-index-fit-status { width: min(100%, 504px); margin: 0 auto; padding: 6px 8px; border: 1px solid var(--color-success, #168a52); border-radius: var(--radius-sm); background: linear-gradient(90deg, color-mix(in srgb, var(--color-success, #168a52) 16%, white) var(--cs-index-fill, 0%), color-mix(in srgb, var(--color-success, #168a52) 4%, white) var(--cs-index-fill, 0%)); color: var(--color-text-secondary); font-size: var(--font-size-xs); font-weight: 700; text-align: center; }
+.cs-index-fit-status {
+  width: min(100%, 504px);
+  margin: 0 auto;
+  padding: 6px 8px;
+  border: 1px solid var(--color-status-ok-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-status-ok-bg);
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--color-ready) 16%, transparent) var(--cs-index-fill, 0%), transparent var(--cs-index-fill, 0%));
+  color: var(--color-text);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  text-align: center;
+}
 .cs-index-fit-status strong, .cs-index-fit-status span { display: block; }
 .cs-index-fit-status.is-overfull {
   position: sticky;
   top: 0;
   z-index: 2;
-  border-color: var(--color-warning, #d39b18);
-  background: color-mix(in srgb, var(--color-warning, #d39b18) 12%, white);
-  color: var(--color-text);
+  border-color: var(--color-status-warn-border);
+  background: var(--color-status-warn-bg);
+  color: var(--color-status-warn-text);
 }
 .cs-index-card--overfull { border-color: var(--color-warning, #d39b18); }
 .cs-index-main-empty { display: grid; min-height: 340px; place-content: center; gap: var(--space-sm); text-align: center; }
@@ -5938,11 +5957,14 @@ body[data-active-tab="callsheet"] .gp-drawer-tab.gp-drawer-toggle-active {
 .cs-index-bucket .cs-index-list--unsequenced { padding-left: 5px; list-style: none; }
 .cs-index-bucket .cs-index-list--unsequenced .cs-index-play { padding-left: 0; }
 .cs-index-play { position: relative; display: flex; align-items: flex-start; gap: 3px; min-width: 0; padding: 1px 0; user-select: none; -webkit-user-select: none; }
+/* The Index Card keeps its paper palette in both app themes. */
+:where(.cs-index-card--editor) .callsheet-play { background-color: #fff; }
+:where(.cs-index-card--editor) .callsheet-play:hover { background-color: #f6f8fc; }
 /* Highlighted plays carry --cs-highlight-bg inline; apply it to any index-card
    list item (editable builder and print list) so cell highlight is visible. */
 .cs-index-bucket ol li.highlighted { background: var(--cs-highlight-bg, var(--color-accent-light)) !important; }
-.cs-index-bucket ol li.tempo-huddle { background: var(--color-accent-light); }
-.cs-index-bucket ol li.tempo-candy { background: var(--color-danger-light); }
+.cs-index-bucket ol li.tempo-huddle { background: #f5ede0; }
+.cs-index-bucket ol li.tempo-candy { background: #fde4e1; }
 .cs-index-play-grip { flex: 0 0 auto; min-width: 15px; cursor: grab; color: #587091; font-size: 12px; line-height: 1.25; touch-action: none; -webkit-user-drag: element; }
 .cs-index-play-grip:active { cursor: grabbing; }
 .cs-index-play--dragging { opacity: .45; }

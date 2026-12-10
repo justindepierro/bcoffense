@@ -197,6 +197,33 @@ test("Short desktop keeps Apply and Cancel visible while the cell editor scrolls
   await expect(cell(page, 0)).toHaveAccessibleName(/Editor Power/);
 });
 
+test("Cell palette selections expose their pressed state and follow Apply or Cancel", async ({ page }) => {
+  await seedCards(page);
+  await cell(page, 0).press("Enter");
+  const noBackground = editorButton(page, "No background color");
+  const greenBackground = editorButton(page, "Light Green background");
+  const purpleText = editorButton(page, "Purple text");
+  const blueBorder = editorButton(page, "Border color: Blue");
+  await expect(noBackground).toHaveAttribute("aria-pressed", "true");
+  await greenBackground.press("Space");
+  await purpleText.press("Space");
+  await blueBorder.press("Space");
+  await expect(noBackground).toHaveAttribute("aria-pressed", "false");
+  for (const selection of [greenBackground, purpleText, blueBorder]) {
+    await expect(selection).toHaveAttribute("aria-pressed", "true");
+  }
+  await editorButton(page, /^Apply$/).press("Enter");
+  await cell(page, 0).press("Enter");
+  for (const selection of [greenBackground, purpleText, blueBorder]) {
+    await expect(selection).toHaveAttribute("aria-pressed", "true");
+  }
+  await noBackground.press("Space");
+  await editorButton(page, /^Cancel$/).press("Enter");
+  await cell(page, 0).press("Enter");
+  await expect(greenBackground).toHaveAttribute("aria-pressed", "true");
+  await expect(noBackground).toHaveAttribute("aria-pressed", "false");
+});
+
 test("Explicit Primary restores the canonical call while format-only Apply preserves a saved alternate", async ({ page }) => {
   await seedCards(page, { materialized: true });
   await expect(cell(page, 0)).toContainText("Frozen Heavy Rip");

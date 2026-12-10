@@ -76,8 +76,8 @@ function dismissOpenCoachControlSurface() {
 document.addEventListener("click", (e) => {
   const insideWrap = _getMenuWrapFromEventTarget(e.target);
   if (!insideWrap) {
-    // Clicked outside all menus — close everything
-    _closeAllOpenMenus(null);
+    // Preserve the focus established by the outside click.
+    _closeAllOpenMenus(null, { returnFocus: false });
     return;
   }
   // Clicked inside a menu item (not the toggle button itself) — close that menu
@@ -163,6 +163,8 @@ const _ELEMENT_FNS = new Set([
   "bulkAddFilteredToWeek",
   "sendFilteredToScript",
   "sendFilteredToCallSheet",
+  "clearScript",
+  "saveCallSheetIndexCardToLibrary",
   "openPlayersAdmin",
   "openPrintStudio",
   "refreshAppData",
@@ -666,7 +668,7 @@ document.addEventListener("click", (e) => {
       removeFilter(el.dataset.layer, el.dataset.filterValue);
       return;
     case "openCustomOrderModal":
-      openCustomOrderModal(el.dataset.sortField || el.dataset.arg);
+      openCustomOrderModal(el.dataset.sortField || el.dataset.arg, el);
       return;
     case "loadCollection":
       loadCollection(parseInt(el.dataset.idx, 10));

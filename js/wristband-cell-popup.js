@@ -706,10 +706,9 @@ function closeCellPopup(event) {
 function updateSwatchSelection(containerId, selectedColor) {
   const container = document.getElementById(containerId);
   container.querySelectorAll(".color-swatch").forEach((swatch) => {
-    swatch.classList.remove("selected");
-    if (swatch.dataset.color === selectedColor) {
-      swatch.classList.add("selected");
-    }
+    const selected = swatch.dataset.color === selectedColor;
+    swatch.classList.toggle("selected", selected);
+    swatch.setAttribute("aria-pressed", String(selected));
   });
 }
 

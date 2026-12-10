@@ -103,6 +103,8 @@ test("Game Plan keeps selected approved reps in order and rejects a stale oppone
   await expect(review).toContainText("Send 2 plays from the Script");
   await button(review, "Send").press("Enter");
   const rows = page.locator('#gameplan .gp-box-play[data-box-id="Run"]');
+  const headerCount = page.locator("#gameplan .gp-cmd-count");
+  await expect(headerCount).toContainText(/^1 unique play · /);
   await expect(rows).toHaveCount(2);
   await expect(rows.locator(".gp-box-play-call")).toHaveText(["Doubles Audit Counter", "Wing Tight Audit Counter"]);
   await expect(rows.nth(0).locator(".gp-box-play-personnel")).toContainText("11");
@@ -120,6 +122,7 @@ test("Game Plan keeps selected approved reps in order and rejects a stale oppone
   await expect(review).toContainText("2 repeated, restricted, or already assigned plays will be skipped");
   await button(review, "Send").press("Enter");
   await expect(page.locator('#gameplan .gp-box-play[data-box-id="Pass"]')).toContainText(outside.play);
+  await expect(headerCount).toContainText(/^2 unique plays · /);
   expect(await destinationRows(page, "gameplan")).toEqual(expectedPair);
 });
 

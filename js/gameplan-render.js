@@ -201,7 +201,7 @@ function renderGamePlan() {
       ? `<span class="gp-header-opponent">vs ${escapeHtml(opponent)}</span>`
       : `<span class="gp-header-empty">No opponent — set one in Dashboard</span>`}
           ${weekLabel ? `<span class="gp-header-week">${escapeHtml(weekLabel)}</span>` : ""}
-          <span class="gp-cmd-count">${totalAssigned} plays · ${allBoxes.length} boxes</span>
+          <span class="gp-cmd-count">${totalAssigned} unique ${totalAssigned === 1 ? "play" : "plays"} · ${allBoxes.length} ${allBoxes.length === 1 ? "box" : "boxes"}</span>
           ${_gpRenderHealthGauge(board, draftedPlays)}
         </div>
         <div class="gp-cmd-actions toolbar-secondary">

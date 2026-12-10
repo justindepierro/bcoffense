@@ -1360,7 +1360,7 @@ function _csUnlinkLibraryCard(libraryId, except = null) {
     }
   });
 }
-async function saveCallSheetIndexCardToLibrary() {
+async function saveCallSheetIndexCardToLibrary(trigger = document.activeElement) {
   const active = _csActiveCard();
   const input = document.getElementById("csIndexLibraryName");
   const name = String(input?.value ?? active?.name ?? "").trim();
@@ -1374,7 +1374,13 @@ async function saveCallSheetIndexCardToLibrary() {
   const originalGeneration = _csAuthGeneration;
   let replace = null;
   if (sameName.length) {
-    const choice = await showChoice(`“${name}” is already in the Index Card Library.`, { title: "Save Index Card", icon: "🗃️", option1: "Update saved copy", option2: "Keep both" });
+    const choice = await showChoice(`“${escapeHtml(name)}” is already in the Index Card Library.`, {
+      title: "Save Index Card",
+      icon: "🗃️",
+      option1: "Update saved copy",
+      option2: "Keep both",
+      returnFocus: trigger,
+    });
     if (!choice) return;
     replace = choice === "option1" ? sameName[0] : null;
   }

@@ -2038,6 +2038,39 @@ body.app-ready:not(.is-mobile-screen)
   cursor: pointer;
 }
 
+@media (hover: hover) and (pointer: fine) {
+  .wb-sort-panel .wb-sort-select,
+  .wb-sort-panel .sort-criteria-item select {
+    appearance: none;
+    min-height: 36px;
+    padding-inline-end: 26px;
+    background-image:
+      linear-gradient(45deg, transparent 50%, currentColor 50%),
+      linear-gradient(135deg, currentColor 50%, transparent 50%);
+    background-position: right 13px center, right 8px center;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+  }
+
+  .wb-sort-panel .sort-move-btns {
+    flex-direction: row;
+    gap: var(--space-xs);
+  }
+
+  .wb-sort-panel .sort-criteria-item button {
+    min-width: 30px;
+    min-height: 30px;
+  }
+}
+
+@media (forced-colors: active) {
+  .wb-sort-panel .wb-sort-select,
+  .wb-sort-panel .sort-criteria-item select {
+    appearance: auto;
+    background-image: none;
+  }
+}
+
 /* Wristband Display Panel Override */
 .wb-display-panel {
   margin-top: 15px;

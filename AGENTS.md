@@ -610,6 +610,8 @@ const _ELEMENT_FNS = new Set([
   "bulkAddFilteredToWeek",
   "sendFilteredToScript",
   "sendFilteredToCallSheet",
+  "clearScript",
+  "saveCallSheetIndexCardToLibrary",
   "openPlayersAdmin",
   "openPrintStudio",
   "refreshAppData",

@@ -3,6 +3,7 @@ let draggedSortItem = null;
 let wbCustomSortOrders = storageManager.get(STORAGE_KEYS.CUSTOM_SORT_ORDERS, {});
 let wbSortAcrossCards = false;
 let savedSortPresets = storageManager.get(STORAGE_KEYS.SORT_PRESETS, {});
+let wbSortPresetPending = false;
 
 const WB_SORT_FIELDS = [
   { value: "personnel", label: "Personnel" },
@@ -27,59 +28,88 @@ function initSortCriteria() {
   renderSortPresetDropdown();
 }
 
-function renderSortPresetDropdown() {
+function updateSortPresetControls() {
+  const dropdown = document.getElementById("sortPresetDropdown");
+  const toolbar = dropdown?.closest(".wb-sort-toolbar");
+  if (!toolbar) return;
+  toolbar.querySelector('[data-action="saveSortPreset"]').disabled = wbSortPresetPending;
+  toolbar.querySelector('[data-action="deleteSortPreset"]').disabled = wbSortPresetPending || !dropdown.value;
+}
+
+function renderSortPresetDropdown(selectedName) {
   const dropdown = document.getElementById("sortPresetDropdown");
   if (!dropdown) return;
 
+  const previousName = selectedName ?? dropdown.value;
   const presetNames = Object.keys(savedSortPresets);
   dropdown.innerHTML =
     '<option value="">-- Select Preset --</option>' +
     presetNames
       .map(
         (name) =>
-          `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`,
+          `<option value="${escapeAttr(name)}">${escapeHtml(name)}</option>`,
       )
       .join("");
+  dropdown.value = Object.hasOwn(savedSortPresets, previousName) ? previousName : "";
+  updateSortPresetControls();
+}
+
+function writeWristbandSortPreference(key, value) {
+  try {
+    return storageManager.set(key, value);
+  } catch (error) {
+    console.warn("Could not write Wristband sort preference:", error);
+    return false;
+  }
 }
 
 async function saveSortPreset() {
-  const name = await showPrompt("Enter a name for this sort preset:", "", {
-    title: "Save Sort Preset",
-    icon: "💾",
-  });
-  if (!name || name.trim() === "") return;
+  if (wbSortPresetPending) return;
+  const dropdown = document.getElementById("sortPresetDropdown");
+  const trigger = dropdown.closest(".wb-sort-toolbar").querySelector('[data-action="saveSortPreset"]');
+  wbSortPresetPending = true;
+  updateSortPresetControls();
+  try {
+    const name = (await showPrompt("Enter a name for this sort preset:", "", {
+      title: "Save Sort Preset",
+      icon: "💾",
+    }))?.trim();
+    if (!name) return;
 
-  const trimmedName = name.trim();
-  if (savedSortPresets[trimmedName]) {
-    const ok = await showConfirm(
-      `A preset named "${trimmedName}" already exists. Overwrite?`,
-      {
-        title: "Overwrite Preset",
-        icon: "⚠️",
-        confirmText: "Overwrite",
-        danger: true,
+    if (Object.hasOwn(savedSortPresets, name)) {
+      const ok = await showConfirm(
+        `A preset named "${escapeHtml(name)}" already exists. Overwrite?`,
+        { title: "Overwrite Preset", icon: "⚠️", confirmText: "Overwrite", danger: true },
+      );
+      if (!ok) return;
+    }
+    const nextPresets = {
+      ...savedSortPresets,
+      [name]: {
+        criteria: wbSortCriteria.map((criterion) => ({ ...criterion })),
+        customOrders: safeDeepClone(wbCustomSortOrders),
+        acrossCards: wbSortAcrossCards,
       },
-    );
-    if (!ok) {
+    };
+    if (!writeWristbandSortPreference(STORAGE_KEYS.SORT_PRESETS, nextPresets)) {
+      showToast("Could not save the sort preset. Try again.", { type: "error", duration: 5000, persistent: false });
       return;
     }
+    savedSortPresets = nextPresets;
+    renderSortPresetDropdown(name);
+    showToast(`Sort preset "${name}" saved!`);
+  } finally {
+    wbSortPresetPending = false;
+    updateSortPresetControls();
+    focusLayerElement(trigger);
   }
-
-  savedSortPresets[trimmedName] = {
-    criteria: [...wbSortCriteria.map((criteria) => ({ ...criteria }))],
-    customOrders: safeDeepClone(wbCustomSortOrders),
-    acrossCards: wbSortAcrossCards,
-  };
-  storageManager.set(STORAGE_KEYS.SORT_PRESETS, savedSortPresets);
-  renderSortPresetDropdown();
-  document.getElementById("sortPresetDropdown").value = trimmedName;
-  showToast(`Sort preset "${trimmedName}" saved!`);
 }
 
 function loadSortPreset() {
   const dropdown = document.getElementById("sortPresetDropdown");
   const presetName = dropdown.value;
-  if (!presetName || !savedSortPresets[presetName]) return;
+  updateSortPresetControls();
+  if (!presetName || !Object.hasOwn(savedSortPresets, presetName)) return;
 
   const preset = savedSortPresets[presetName];
 
@@ -98,28 +128,40 @@ function loadSortPreset() {
 }
 
 async function deleteSortPreset() {
+  if (wbSortPresetPending) return;
   const dropdown = document.getElementById("sortPresetDropdown");
   const presetName = dropdown.value;
-  if (!presetName || !savedSortPresets[presetName]) {
-    showToast("⚠️ No preset selected to delete", { type: "warning" });
-    return;
+  if (!presetName || !Object.hasOwn(savedSortPresets, presetName)) return;
+
+  const trigger = dropdown.closest(".wb-sort-toolbar").querySelector('[data-action="deleteSortPreset"]');
+  wbSortPresetPending = true;
+  updateSortPresetControls();
+  try {
+    const ok = await showConfirm(`Delete sort preset "${escapeHtml(presetName)}"?`, {
+      title: "Delete Preset",
+      icon: "🗑️",
+      confirmText: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
+
+    const nextPresets = { ...savedSortPresets };
+    delete nextPresets[presetName];
+    if (!writeWristbandSortPreference(STORAGE_KEYS.SORT_PRESETS, nextPresets)) {
+      showToast("Could not delete the sort preset. Try again.", { type: "error", duration: 5000, persistent: false });
+      return;
+    }
+    savedSortPresets = nextPresets;
+    renderSortPresetDropdown("");
+    showToast(`Preset "${presetName}" deleted`);
+  } finally {
+    wbSortPresetPending = false;
+    updateSortPresetControls();
+    focusLayerElement(trigger.disabled ? dropdown : trigger);
   }
-
-  const ok = await showConfirm(`Delete sort preset "${presetName}"?`, {
-    title: "Delete Preset",
-    icon: "🗑️",
-    confirmText: "Delete",
-    danger: true,
-  });
-  if (!ok) return;
-
-  delete savedSortPresets[presetName];
-  storageManager.set(STORAGE_KEYS.SORT_PRESETS, savedSortPresets);
-  renderSortPresetDropdown();
-  showToast(`Preset "${presetName}" deleted`);
 }
 
-function renderSortCriteria() {
+function renderSortCriteria(focusIdx, focusSelector = "select") {
   const container = document.getElementById("sortCriteriaList");
   if (!container) return;
 
@@ -138,9 +180,8 @@ function renderSortCriteria() {
         wbCustomSortOrders[criteria.field] &&
         wbCustomSortOrders[criteria.field].length > 0;
       const customOrderIcon = hasCustomOrder ? "🎨" : "⚙️";
-      const customOrderTitle = hasCustomOrder
-        ? "Custom order set - click to edit"
-        : "Set custom value order";
+      const fieldLabel = WB_SORT_FIELDS.find((field) => field.value === criteria.field)?.label || "field";
+      const customOrderTitle = `${hasCustomOrder ? "Edit" : "Set"} custom value order for ${fieldLabel}`;
 
       const moveUpBtn =
         idx > 0
@@ -153,18 +194,25 @@ function renderSortCriteria() {
 
       return `
       <div class="sort-criteria-item" draggable="true" data-idx="${idx}"
-           data-drag="wbSort" role="listitem" aria-label="Sort by ${criteria.field}, ${criteria.direction === "asc" ? "ascending" : "descending"}">
+           data-drag="wbSort" role="listitem" aria-label="Sort by ${fieldLabel}, ${criteria.direction === "asc" ? "ascending" : "descending"}">
         <span class="wb-sort-rank">${idx + 1}</span>
         <span class="drag-handle" aria-hidden="true">☰</span>
         <div class="sort-move-btns">${moveUpBtn}${moveDownBtn}</div>
         <select data-onchange="updateSortField" data-key="${idx}" data-pass="value" aria-label="Sort field">${fieldOptions}</select>
         <button class="sort-dir-btn" data-action="toggleSortDirection" data-idx="${idx}" title="${dirTitle}" aria-label="${dirTitle}">${dirIcon}</button>
-        <button class="custom-order-btn custom-order-btn-compact" data-action="openCustomOrderModal" data-arg="${criteria.field}" title="${customOrderTitle}">${customOrderIcon}</button>
-        <button class="remove-sort-btn" data-action="removeSortCriteria" data-idx="${idx}" aria-label="Remove sort field">✕</button>
+        <button class="custom-order-btn custom-order-btn-compact" data-action="openCustomOrderModal" data-arg="${criteria.field}" title="${customOrderTitle}" aria-label="${customOrderTitle}" aria-haspopup="dialog">${customOrderIcon}</button>
+        <button class="remove-sort-btn" data-action="removeSortCriteria" data-idx="${idx}" aria-label="Remove sort field"${wbSortCriteria.length <= 1 ? " disabled" : ""}>✕</button>
       </div>
     `;
     })
     .join("");
+
+  if (focusIdx !== undefined) {
+    const row = container.children[focusIdx];
+    if (!focusLayerElement(row?.querySelector(focusSelector))) {
+      focusLayerElement(row?.querySelector("select"));
+    }
+  }
 }
 
 function addSortCriteria() {
@@ -176,7 +224,7 @@ function addSortCriteria() {
   if (availableField) {
     wbSortCriteria.push({ field: availableField.value, direction: "asc" });
     persistSortCriteria();
-    renderSortCriteria();
+    renderSortCriteria(wbSortCriteria.length - 1);
   } else {
     showToast("All sort fields are already in use");
   }
@@ -189,20 +237,20 @@ function removeSortCriteria(idx) {
   }
   wbSortCriteria.splice(idx, 1);
   persistSortCriteria();
-  renderSortCriteria();
+  renderSortCriteria(Math.min(idx, wbSortCriteria.length - 1));
 }
 
 function updateSortField(idx, newField) {
   wbSortCriteria[parseInt(idx, 10)].field = newField;
   persistSortCriteria();
-  renderSortCriteria();
+  renderSortCriteria(idx);
 }
 
 function toggleSortDirection(idx) {
   wbSortCriteria[idx].direction =
     wbSortCriteria[idx].direction === "asc" ? "desc" : "asc";
   persistSortCriteria();
-  renderSortCriteria();
+  renderSortCriteria(idx, ".sort-dir-btn");
 }
 
 function handleSortDragStart(event, idx) {
@@ -237,17 +285,13 @@ function moveSortCriteria(direction, element) {
   const moved = wbSortCriteria.splice(idx, 1)[0];
   wbSortCriteria.splice(newIdx, 0, moved);
   persistSortCriteria();
-  renderSortCriteria();
+  renderSortCriteria(newIdx, `.sort-move-btn[data-arg="${dir}"]`);
 }
 
 function getUniqueValuesForField(field) {
   const values = new Set();
-  wristbandCards.forEach((card) => {
-    card.data.slice(0, getActiveWristbandCellCount()).forEach((play) => {
-      if (play && play[field]) {
-        values.add(String(play[field]).trim());
-      }
-    });
+  getWristbandSortCells().flat().forEach(({ effectivePlay }) => {
+    if (effectivePlay?.[field]) values.add(String(effectivePlay[field]).trim());
   });
   if (typeof plays !== "undefined" && Array.isArray(plays)) {
     plays.forEach((play) => {
@@ -259,7 +303,7 @@ function getUniqueValuesForField(field) {
   return Array.from(values).sort();
 }
 
-function openCustomOrderModal(field) {
+function openCustomOrderModal(field, trigger = document.activeElement) {
   const fieldLabel =
     WB_SORT_FIELDS.find((entry) => entry.value === field)?.label || field;
   const uniqueValues = getUniqueValuesForField(field);
@@ -269,25 +313,41 @@ function openCustomOrderModal(field) {
     return;
   }
 
-  let orderedValues = wbCustomSortOrders[field] || [];
-  uniqueValues.forEach((value) => {
-    if (!orderedValues.includes(value)) orderedValues.push(value);
-  });
-  orderedValues = orderedValues.filter((value) => uniqueValues.includes(value));
+  const previousOrder = wbCustomSortOrders[field] || [];
+  const orderedValues = [
+    ...previousOrder.filter((value) => uniqueValues.includes(value)),
+    ...uniqueValues.filter((value) => !previousOrder.includes(value)),
+  ];
+  const list = trigger?.closest("#sortCriteriaList, #pbPrintSortList");
+  const rowIndex = trigger?.closest(".sort-criteria-item")?.dataset.idx;
+  let orderChanged = false;
+  let writeFailed = false;
+
+  function saveOrder(nextOrders) {
+    orderChanged = writeWristbandSortPreference(STORAGE_KEYS.CUSTOM_SORT_ORDERS, nextOrders);
+    writeFailed = !orderChanged;
+    if (orderChanged) wbCustomSortOrders = nextOrders;
+  }
 
   showReorderModal(orderedValues, {
     title: `Custom Sort Order: ${fieldLabel}`,
+    returnFocus: trigger,
     onSave(order) {
-      wbCustomSortOrders[field] = order;
-      storageManager.set(STORAGE_KEYS.CUSTOM_SORT_ORDERS, wbCustomSortOrders);
-      renderSortCriteria();
-      if (typeof renderPbPrintSort === "function") renderPbPrintSort();
+      saveOrder({ ...wbCustomSortOrders, [field]: order });
     },
     onClear() {
-      delete wbCustomSortOrders[field];
-      storageManager.set(STORAGE_KEYS.CUSTOM_SORT_ORDERS, wbCustomSortOrders);
+      const nextOrders = { ...wbCustomSortOrders };
+      delete nextOrders[field];
+      saveOrder(nextOrders);
+    },
+    onClose() {
+      if (writeFailed) {
+        showToast("Could not save the custom sort order. Try again.", { type: "error", duration: 5000, persistent: false });
+      }
+      if (!orderChanged) return;
       renderSortCriteria();
       if (typeof renderPbPrintSort === "function") renderPbPrintSort();
+      focusLayerElement(list?.children[rowIndex]?.querySelector(".custom-order-btn"));
     },
   });
 }
@@ -323,111 +383,30 @@ function persistSortCriteria() {
   storageManager.set(STORAGE_KEYS.WRISTBAND_SORT_CRITERIA, wbSortCriteria);
 }
 
-function applyWristbandSort() {
-  if (wbSortCriteria.length === 0) return;
-
-  saveWristbandState();
-
-  if (wbSortAcrossCards) {
-    applyWristbandSortAcrossCards();
-  } else {
-    applyWristbandSortPerCard();
-  }
-
-  renderCardTabs();
-  renderWristbandGrid();
-}
-
-function applyWristbandSortPerCard() {
+function getWristbandSortCells() {
   const cellOrder = getWristbandCellIndexesInNumberOrder();
-  wristbandCards.forEach((card, cardIdx) => {
+  return wristbandCards.map((card, cardIdx) => {
     const absorbed = getWristbandCardAbsorbedSet(cardIdx);
-    const visibleSlots = cellOrder.filter((idx) => !absorbed.has(idx));
-    const playsWithIdx = visibleSlots
-      .filter((idx) => card.data[idx] != null)
-      .map((idx) => ({ play: card.data[idx], idx }));
-
-    playsWithIdx.sort((a, b) => {
-      for (const criteria of wbSortCriteria) {
-        const valA = String(a.play[criteria.field] || "").trim();
-        const valB = String(b.play[criteria.field] || "").trim();
-
-        const cmp = compareWithCustomOrder(
-          valA,
-          valB,
-          criteria.field,
-          criteria.direction,
-        );
-        if (cmp !== 0) return cmp;
-      }
-      return 0;
-    });
-
-    // Preserve out-of-view entries in legacy merges if the neighbor was occupied.
-    const customizationMappings = [...absorbed]
-      .filter((idx) => card.data[idx] != null)
-      .map((idx) => ({
-        sourceCardIdx: cardIdx,
-        sourceCellIdx: idx,
-        targetCardIdx: cardIdx,
-        targetCellIdx: idx,
-      }));
-    const newData = [...card.data];
-    visibleSlots.forEach((slot, position) => {
-      const item = playsWithIdx[position];
-      newData[slot] = item?.play ?? null;
-      if (!item) return;
-      customizationMappings.push({
-        sourceCardIdx: cardIdx,
-        sourceCellIdx: item.idx,
-        targetCardIdx: cardIdx,
-        targetCellIdx: slot,
-      });
-    });
-
-    card.data = newData;
-    rebuildWristbandCellCustomizations(customizationMappings, {
-      clearCardIndices: [cardIdx],
-    });
-  });
-}
-
-function applyWristbandSortAcrossCards() {
-  const cellOrder = getWristbandCellIndexesInNumberOrder();
-  const allPlays = [];
-  const destinations = [];
-  const customizationMappings = [];
-  wristbandCards.forEach((card, cardIdx) => {
-    const absorbed = getWristbandCardAbsorbedSet(cardIdx);
-    cellOrder.forEach((cellIdx) => {
+    return cellOrder.flatMap((cellIdx) => {
+      if (absorbed.has(cellIdx)) return [];
       const play = card.data[cellIdx];
-      if (absorbed.has(cellIdx)) {
-        if (play != null) {
-          customizationMappings.push({
-            sourceCardIdx: cardIdx,
-            sourceCellIdx: cellIdx,
-            targetCardIdx: cardIdx,
-            targetCellIdx: cellIdx,
-          });
-        }
-        return;
-      }
-      destinations.push({ cardIdx, cellIdx });
-      if (play != null) {
-        allPlays.push({
-          play,
-          origCardIdx: cardIdx,
-          origCellIdx: cellIdx,
-        });
-      }
+      const custom = cellCustomizations[getWristbandCellCustomizationKey(cardIdx, cellIdx)];
+      if (!play && String(custom?.customWriteIn || "").trim()) return [];
+      return [{
+        cardIdx,
+        cellIdx,
+        play,
+        effectivePlay: play && getWristbandEffectiveCellPlay(play, custom),
+      }];
     });
   });
+}
 
-  allPlays.sort((a, b) => {
+function getWristbandSortMoves(cells) {
+  const calls = cells.filter((cell) => cell.play != null).sort((a, b) => {
     for (const criteria of wbSortCriteria) {
-      const valA = String(a.play[criteria.field] || "").trim();
-      const valB = String(b.play[criteria.field] || "").trim();
-
+      const valA = String(a.effectivePlay?.[criteria.field] || "").trim();
+      const valB = String(b.effectivePlay?.[criteria.field] || "").trim();
       const cmp = compareWithCustomOrder(
         valA,
         valB,
@@ -439,17 +418,36 @@ function applyWristbandSortAcrossCards() {
     return 0;
   });
 
-  destinations.forEach(({ cardIdx, cellIdx }, position) => {
-    const item = allPlays[position];
-    wristbandCards[cardIdx].data[cellIdx] = item?.play ?? null;
-    if (!item) return;
-    customizationMappings.push({
-      sourceCardIdx: item.origCardIdx,
-      sourceCellIdx: item.origCellIdx,
-      targetCardIdx: cardIdx,
-      targetCellIdx: cellIdx,
-    });
+  return cells.flatMap((target, position) => {
+    const source = calls[position];
+    return source === target || (!source && !target.play) ? [] : [{ source, target }];
   });
+}
 
-  rebuildWristbandCellCustomizations(customizationMappings, { clearAll: true });
+function applyWristbandSort() {
+  if (wbSortCriteria.length === 0) return;
+
+  const cellsByCard = getWristbandSortCells();
+  const groups = wbSortAcrossCards ? [cellsByCard.flat()] : cellsByCard;
+  const moves = groups.flatMap(getWristbandSortMoves);
+  if (moves.length === 0) return;
+
+  saveWristbandState();
+  const nextCustomizations = { ...cellCustomizations };
+  const mappings = [];
+  moves.forEach(({ source, target }) => {
+    wristbandCards[target.cardIdx].data[target.cellIdx] = source?.play ?? null;
+    delete nextCustomizations[getWristbandCellCustomizationKey(target.cardIdx, target.cellIdx)];
+    if (source) {
+      mappings.push({
+        sourceCardIdx: source.cardIdx,
+        sourceCellIdx: source.cellIdx,
+        targetCardIdx: target.cardIdx,
+        targetCellIdx: target.cellIdx,
+      });
+    }
+  });
+  cellCustomizations = { ...nextCustomizations, ...getRemappedWristbandCellCustomizations(mappings) };
+  renderCardTabs();
+  renderWristbandGrid();
 }

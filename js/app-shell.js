@@ -2373,9 +2373,15 @@ function updateTabBadges() {
 // ── Scroll-to-top FAB ──
 let scrollToTopPanelTarget = null;
 
+function getActiveScrollToTopPanel() {
+  // Some workbenches are siblings of #mainApp. The active tab names the owning panel.
+  const panel = document.getElementById(document.body.dataset.activeTab);
+  return panel?.matches(".panel.active") ? panel : null;
+}
+
 function getScrollToTopTarget() {
   if (!isDesktopShellPanelScrollOwner()) return window;
-  const panel = document.querySelector("#mainApp .panel.active");
+  const panel = getActiveScrollToTopPanel();
   return panel?.contains(scrollToTopPanelTarget) ? scrollToTopPanelTarget : panel;
 }
 
@@ -2408,7 +2414,7 @@ if (_scrollFab) {
   document.addEventListener("scroll", (event) => {
     const target = event.target;
     if (!isDesktopShellPanelScrollOwner() || !(target instanceof HTMLElement) ||
-        !target.closest("#mainApp .panel.active") || target.scrollHeight <= target.clientHeight) return;
+        !getActiveScrollToTopPanel()?.contains(target) || target.scrollHeight <= target.clientHeight) return;
     scrollToTopPanelTarget = target;
     scheduleScrollTopFabUpdate();
   }, { capture: true, passive: true });
