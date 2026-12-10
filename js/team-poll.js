@@ -150,7 +150,12 @@ function _teamPollPaint(block, ballot) {
   _teamPollSetText(block.querySelector("[data-team-poll-status]"), notice);
   const retry = block.querySelector("[data-team-poll-retry]");
   if (retry) {
-    retry.hidden = Boolean(ballot.request || (!ballot.pending && !ballot.needsRefresh));
+    const hideRetry = Boolean(ballot.request || (!ballot.pending && !ballot.needsRefresh));
+    if (hideRetry && document.activeElement === retry) {
+      const choice = block.querySelector('[data-team-poll-option][aria-pressed="true"]') || block.querySelector("[data-team-poll-option]");
+      choice?.focus({ preventScroll: true });
+    }
+    retry.hidden = hideRetry;
     _teamPollSetText(retry, ballot.pending ? "Retry vote" : "Refresh poll");
   }
 }

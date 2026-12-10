@@ -311,6 +311,9 @@ async function _loadQInbox(append = false, { preserve = false, quiet = false } =
   _qListRequest?.abort();
   const controller = new AbortController();
   _qListRequest = controller;
+  const active = document.activeElement;
+  const retryFocused = !append && !preserve && list.contains(active) && active.dataset.action === "retryQInbox";
+  let loading;
   if (!append && !preserve) {
     _qInboxItems.clear();
     _qStickyReplies.clear();
@@ -318,7 +321,11 @@ async function _loadQInbox(append = false, { preserve = false, quiet = false } =
     _qHasMore = false;
     _qNextCursor = null;
     body.scrollTop = 0;
-    list.innerHTML = '<li class="q-inbox-loading">Loading Player Inbox…</li>';
+    list.innerHTML = '<li class="q-inbox-loading" tabindex="-1" role="status">Loading Player Inbox…</li>';
+    if (retryFocused) {
+      loading = list.firstElementChild;
+      focusLayerElement(loading);
+    }
   }
   const loadMore = list.querySelector(".q-inbox-load-more button");
   if (loadMore) loadMore.disabled = true;
@@ -366,7 +373,7 @@ async function _loadQInbox(append = false, { preserve = false, quiet = false } =
       if (nextAnchor) body.scrollTop += nextAnchor.getBoundingClientRect().top - anchorTop;
     }
 
-    if (focused && !focused.isConnected) {
+    if (!retryFocused && focused && !focused.isConnected) {
       const replacement = row ? _qInboxRow(row.dataset.qId) : _qInboxRow(questions[0]?.id);
       const action = focused.dataset.action;
       const sameAction = action && replacement?.querySelector(`[data-action="${CSS.escape(action)}"]:not(:disabled)`);
@@ -388,6 +395,11 @@ async function _loadQInbox(append = false, { preserve = false, quiet = false } =
     if (_qListRequest === controller) {
       _qListRequest = null;
       if (loadMore?.isConnected) loadMore.disabled = false;
+      if (retryFocused && (document.activeElement === document.body || document.activeElement === loading)) {
+        const next = list.querySelector("[data-action='retryQInbox'], [data-action='qInboxOpenPlay'], [data-action='qInboxOpenBulletin']") ||
+          document.getElementById("qInboxStateFilter");
+        focusLayerElement(next);
+      }
     }
   }
 }
@@ -795,7 +807,7 @@ async function qInboxRetryReply(value) {
 
 function qInboxOpenOutbox() {
   if (!canRespondInCoachInbox()) return;
-  closeQuestionInbox({ returnFocus: false });
+  closeQuestionInbox();
   openPendingDiscussionOutbox();
 }
 

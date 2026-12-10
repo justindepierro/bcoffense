@@ -766,7 +766,9 @@ async function _teamStreamChangeScheduled(view, input) {
   } catch (error) {
     if (!current()) return;
     if (error.status === 404 || error.status === 409) {
+      view.items = view.items.filter((item) => item.id !== postId);
       view.edit = null;
+      removed = true;
       reload = true;
     }
     const fields = document.getElementById("teamStreamRescheduleFields");
@@ -792,6 +794,8 @@ async function _teamStreamChangeVisibility(state, post, action) {
   state.visibilityWrite = request;
   _teamStreamRender(state);
   const restore = action === "restore";
+  let restored = false;
+  let archiveConflict = false;
   try {
     const data = await _teamStreamFeedbackWrite(state, seasonId, { action, postId: id, visibilityRevision });
     if (!current()) return;
@@ -800,11 +804,7 @@ async function _teamStreamChangeVisibility(state, post, action) {
     }
     state.load?.controller.abort();
     state.load = null;
-    if (restore && state.managementView?.kind === "withdrawn") {
-      state.managementView.load?.abort();
-      state.managementView.load = null;
-      state.managementView.items = state.managementView.items.filter((item) => item.id !== id);
-    }
+    restored = restore;
     if (restore && post.hasEvent) invalidateTeamCalendarVisibility(state.owner, id);
     if (!restore) {
       _teamStreamForgetPost(state, id);
@@ -818,13 +818,23 @@ async function _teamStreamChangeVisibility(state, post, action) {
     }
     showToast(restore ? "Post restored" : "Post withdrawn", { type: "success" });
   } catch (error) {
-    if (current()) showToast(error.message, { type: "warning" });
+    if (current()) {
+      archiveConflict = restore && (error.status === 404 || error.status === 409);
+      showToast(error.message, { type: "warning" });
+    }
   } finally {
     if (current()) {
+      const archive = state.managementView?.kind === "withdrawn" ? state.managementView : null;
+      if (archive && (restored || archiveConflict)) {
+        archive.load?.abort();
+        archive.load = null;
+        archive.items = archive.items.filter((item) => item.id !== id);
+      }
       state.visibilityWrite = null;
       _teamStreamRender(state);
       _teamStreamInvalidateFeedFilters(state);
-      if (state.feedFilter === "all") void _teamStreamLoadVisibleFeed(state);
+      if (archive && archiveConflict) void _teamStreamLoadManagement(state);
+      else if (state.feedFilter === "all") void _teamStreamLoadVisibleFeed(state);
       if (_teamStreamBoardVisible() && !document.activeElement?.closest("#bulletinboard")) {
         const target = restore && state.managementView?.kind === "withdrawn"
           ? document.querySelector('[data-action="closeTeamStreamManagement"]') : document.getElementById("teamStreamWithdrawnBtn");

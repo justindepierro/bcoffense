@@ -531,9 +531,9 @@ function boardFeedbackFixture({ seedPost = false, allowTags = false, secondPost 
       expect(role).toBe("coach");
       const item = messages.find((message) => message.id === body.id);
       expect(item?.moderationStatus).toBe("pending_review");
-      expect(body.decision).toBe("approve");
-      item.moderationStatus = "approved";
-      notifyForMessage(item);
+      expect(["approve", "reject"]).toContain(body.decision);
+      item.moderationStatus = body.decision === "approve" ? "approved" : "rejected";
+      if (item.moderationStatus === "approved") notifyForMessage(item);
       return route.fulfill({ json: { ok: true, message: messageFor(item, role), feedback: feedback(role) } });
     }
     if (action === "acknowledge") {
@@ -2504,6 +2504,7 @@ test("confirms important posts and gives staff a private mobile follow-up list",
   const confirmed = new Set();
   const postWrites = [];
   let lostReply = false;
+  let confirmationsUnavailable = true;
   let post = null;
 
   async function install(page, role) {
@@ -2565,6 +2566,10 @@ test("confirms important posts and gives staff a private mobile follow-up list",
       }
       expect(canPublish).toBe(true);
       expect(new URL(request.url()).searchParams.get("post")).toBe(post.id);
+      if (confirmationsUnavailable) {
+        confirmationsUnavailable = false;
+        return route.fulfill({ status: 503, json: { ok: false, error: "Fixture confirmations temporarily unavailable." } });
+      }
       return route.fulfill({ json: { ...result, players: [
         { id: SESSION_USER.player, label: "Riley Smith", acknowledged: confirmed.has(post.revision) },
         { id: "other-team-member", label: "Jordan Lane", acknowledged: false },
@@ -2603,10 +2608,17 @@ test("confirms important posts and gives staff a private mobile follow-up list",
     await expect(create).toBeHidden();
     const staffPost = card(feed(coach));
     const viewConfirmations = button(staffPost, "View confirmations");
-    await viewConfirmations.click();
+    const closeConfirmations = button(roster, "Close read confirmations");
+    await viewConfirmations.press("Enter");
+    await expect(closeConfirmations).toBeFocused();
+    await expect(roster.getByText("Fixture confirmations temporarily unavailable.")).toBeVisible();
+    await button(roster, "Retry").press("Enter");
     await expect(group("pending").getByText("Riley Smith", { exact: true })).toBeVisible();
     await expect(group("pending").getByText("Jordan Lane", { exact: true })).toBeVisible();
-    await roster.getByRole("button", { name: /Close/ }).click();
+    await expect(closeConfirmations).toBeFocused();
+    if (!hasTouch) await coach.screenshot({ path: testInfo.outputPath("read-confirmation-roster-recovered.png"), scale: "css", animations: "disabled" });
+    await coach.keyboard.press("Escape");
+    await expect(roster).toBeHidden();
     await expect(viewConfirmations).toBeFocused();
 
     await login(player, { role: "player" });
@@ -2624,8 +2636,9 @@ test("confirms important posts and gives staff a private mobile follow-up list",
     await expect(button(fullPost, "Saving…")).toBeVisible();
     expect(confirmed.size).toBe(0);
     finishFirstSave.resolve();
-    await button(fullPost, "Retry confirmation").click();
+    await button(fullPost, "Retry confirmation").press("Enter");
     await expect(button(fullPost, "Read confirmed")).toBeVisible();
+    await expect(button(fullPost, "Read confirmed")).toBeFocused();
     expect(confirms[1]).toEqual(confirms[0]);
     expect(confirmed.size).toBe(1);
     await assertNoHorizontalOverflow(player);
@@ -2681,6 +2694,7 @@ test("assigns a practice play review from Bulletin Board and shows private check
   const presentations = [];
   let post = null;
   let replyLost = false;
+  let progressUnavailable = true;
 
   async function install(page, role) {
     const member = SESSION_USER[role];
@@ -2746,6 +2760,10 @@ test("assigns a practice play review from Bulletin Board and shows private check
       }
       expect(canPublish).toBe(true);
       expect(new URL(request.url()).searchParams.get("post")).toBe(post.id);
+      if (progressUnavailable) {
+        progressUnavailable = false;
+        return route.fulfill({ status: 503, json: { ok: false, error: "Fixture progress temporarily unavailable." } });
+      }
       return route.fulfill({ json: { ...scope, itemCount: cards.length, players: [
         { id: SESSION_USER.player, label: "Riley Smith", completedCount: confirmed.size },
         { id: "other-team-player", label: "Jordan Lane", completedCount: 0 },
@@ -2776,10 +2794,17 @@ test("assigns a practice play review from Bulletin Board and shows private check
     await expect.poll(() => post?.id).toBeTruthy();
     const staffReview = review(board(coach).getByRole("region", { name: "Team posts", exact: true }));
     const staffProgress = button(staffReview, "View review progress");
+    const closeProgress = button(roster, "Close play review progress");
     await expect(staffReview).toContainText(PRACTICE.label);
-    await staffProgress.click();
+    await staffProgress.press("Enter");
+    await expect(closeProgress).toBeFocused();
+    await expect(roster.getByText("Fixture progress temporarily unavailable.")).toBeVisible();
+    await button(roster, "Retry").press("Enter");
     await expect(group("not-started")).toContainText("Riley Smith");
-    await roster.getByRole("button", { name: /Close/ }).click();
+    await expect(closeProgress).toBeFocused();
+    if (!hasTouch) await coach.screenshot({ path: testInfo.outputPath("play-review-roster-recovered.png"), scale: "css", animations: "disabled" });
+    await coach.keyboard.press("Escape");
+    await expect(roster).toBeHidden();
     await expect(staffProgress).toBeFocused();
 
     await login(player, { role: "player" });
@@ -2804,13 +2829,14 @@ test("assigns a practice play review from Bulletin Board and shows private check
     await expect(presenter).toBeHidden();
     const first = detail.locator(`[data-play-review-item="${cards[0].id}"]`);
     const second = detail.locator(`[data-play-review-item="${cards[1].id}"]`);
-    await first.click();
+    await first.press("Enter");
     await expect(first).toHaveText("Saving…");
     await expect(second).toHaveText("Mark reviewed");
     finishFirstSave.resolve();
     await expect(first).toHaveText("Retry review");
-    await first.click();
+    await first.press("Enter");
     await expect(first).toHaveText("Reviewed");
+    await expect(first).toBeFocused();
     await expect(progress).toHaveText("1 of 2 plays reviewed");
     expect(marks[0]).toEqual(marks[1]);
     await staffProgress.click();
@@ -2855,7 +2881,7 @@ test("publishes team polls, changes a vote, and reveals aggregate results after 
       ...(!canPublish ? { myVote: ballot } : {}),
       ...(closed ? { results: { total: Number(ballot.optionIndex !== null), counts: options.map((_, i) => Number(ballot.optionIndex === i)) } } : {}) });
     const card = () => post && { ...post, canEdit: canPublish, poll: poll() };
-    await page.clock.setFixedTime(new Date("2026-12-07T22:05:00Z"));
+    await page.clock.install({ time: new Date((closesAt - 600) * 1000) });
     await page.route("**/auth/me", (route) => route.fulfill({ json: {
       authenticated: true, user: { username: role, role, label: `Fixture ${role}`, teamId: "team-e2e", d1UserId: member },
     } }));
@@ -2943,27 +2969,31 @@ test("publishes team polls, changes a vote, and reveals aggregate results after 
     await expect(homePoll).toContainText(question);
     await goToTab(player, "bulletinboard");
     const playerPoll = postedPoll(board(player).getByRole("region", { name: "Team posts", exact: true }));
-    await option(playerPoll, 0).click();
+    await option(playerPoll, 0).press("Enter");
     await expect(option(playerPoll, 0)).toHaveAttribute("aria-pressed", "true");
     expect(ballot.optionIndex).toBeNull();
     saveVote.resolve();
-    await button(playerPoll, "Retry vote").click();
+    await button(playerPoll, "Retry vote").press("Enter");
     await expect(button(playerPoll, "Retry vote")).toBeHidden();
     await expect(option(playerPoll, 0)).toHaveAttribute("aria-pressed", "true");
+    await expect(option(playerPoll, 0)).toBeFocused();
     expect(voteAttempts[1]).toEqual(voteAttempts[0]);
-    await option(playerPoll, 1).click();
+    await option(playerPoll, 1).press("Enter");
     await expect.poll(() => ballot).toEqual({ optionIndex: 1, revision: 2 });
     await expect(option(playerPoll, 0)).toHaveAttribute("aria-pressed", "false");
     await expect(option(playerPoll, 1)).toHaveAttribute("aria-pressed", "true");
     await expect(totals(playerPoll)).toHaveText("Results appear when voting closes.");
 
     closed = true;
-    await player.reload({ waitUntil: "domcontentloaded" });
-    await goToTab(player, "bulletinboard");
+    await player.bringToFront();
+    const remaining = await player.evaluate((deadline) => deadline * 1000 - Date.now(), closesAt);
+    await player.clock.fastForward(remaining + 1000);
     await expect(playerPoll).toContainText("Poll closed");
     await expect(totals(playerPoll)).toHaveText("1 vote");
     await expect(option(playerPoll, 1)).toBeDisabled();
     await expect(option(playerPoll, 1)).toContainText("100%");
+    await expect(option(playerPoll, 1)).toBeFocused();
+    if (!hasTouch) await player.screenshot({ path: testInfo.outputPath("poll-closed-without-reload.png"), scale: "css", animations: "disabled" });
     await coach.reload({ waitUntil: "domcontentloaded" });
     await goToTab(coach, "bulletinboard");
     await expect(totals(staffPoll)).toHaveText("1 vote");
@@ -3761,9 +3791,40 @@ test("shares Bulletin Board feedback across player and coach accounts and opens 
     await expect(staffReview).toBeFocused();
     await staffReview.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(staffReview.getByRole("button", { name: "Answer", exact: true })).toBeVisible();
+    expect(writes.find(({ action, id }) => action === "moderate" && id === held.id)?.decision).toBe("approve");
     await player.bringToFront();
     await player.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(message(playerBoard, held.id)).not.toContainText("Awaiting staff review");
+
+    await exactAnswer.getByRole("button", { name: "Reply", exact: true }).press("Enter");
+    await thread.getByRole("textbox", { name: "Your reply" }).fill(HELD_COPY);
+    released.replyWrite.resolve();
+    await thread.getByRole("button", { name: "Send reply", exact: true }).press("Enter");
+    const nested = () => writes.find(({ action, parentId }) => action === "reply" && parentId === answer.id);
+    await expect.poll(nested).toMatchObject({ body: HELD_COPY, parentId: answer.id });
+    const nestedReply = message(playerBoard, nested().id);
+    await expect(nestedReply).toContainText("Awaiting staff review");
+    await expect(nestedReply.getByRole("button", { name: "Copy link", exact: true })).toHaveCount(0);
+    const alertsBeforeRemoval = [notifications.coach.length, notifications.player.length];
+
+    await coach.bringToFront();
+    await coachBell.click();
+    await coachNotifications.getByRole("button", { name: "Moderation queue", exact: true }).click();
+    await queue.getByRole("button", { name: "Review on Bulletin Board" }).press("Enter");
+    const staffNested = message(coachBoard, nested().id);
+    await expect(staffNested).toBeFocused();
+    await staffNested.getByRole("button", { name: "Remove", exact: true }).press("Enter");
+    await expect(staffNested).toContainText("Removed by staff");
+    await expect(staffNested).toBeFocused();
+    expect(writes.find(({ action, id }) => action === "moderate" && id === nested().id)?.decision).toBe("reject");
+    expect([notifications.coach.length, notifications.player.length]).toEqual(alertsBeforeRemoval);
+    if (!hasTouch) await coach.screenshot({ path: testInfo.outputPath("moderated-nested-reply.png"), scale: "css", animations: "disabled" });
+
+    await player.bringToFront();
+    await player.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(nestedReply).toContainText("Removed by staff");
+    await expect(nestedReply.getByRole("button", { name: "Copy link", exact: true })).toHaveCount(0);
+    await expect(exactAnswer).toContainText(ANSWER_COPY);
     await assertNoHorizontalOverflow(player);
   } finally {
     for (const gate of Object.values(released)) gate.resolve();

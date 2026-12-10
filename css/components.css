@@ -7218,6 +7218,8 @@ body > .header-overflow-menu {
 .notif-close-btn {
   background: none;
   border: none;
+  min-width: 44px;
+  min-height: 44px;
   color: var(--color-text-muted);
   font-size: var(--font-size-md);
   cursor: pointer;
@@ -7476,10 +7478,6 @@ body > .header-overflow-menu {
     min-height: 44px;
     padding-inline: 9px;
     white-space: nowrap;
-  }
-  .notif-close-btn {
-    min-width: 44px;
-    min-height: 44px;
   }
   .notif-filter-bar {
     gap: 4px;

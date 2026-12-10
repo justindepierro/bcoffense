@@ -284,6 +284,9 @@ async function _teamPostAcknowledgmentLoadRoster(context, roster) {
   roster.request = controller;
   roster.status.hidden = false;
   roster.status.textContent = "Loading read confirmations…";
+  if (document.activeElement === roster.retry) {
+    focusLayerElement(roster.overlay.querySelector("[data-post-acknowledgment-dismiss]"));
+  }
   roster.retry.hidden = true;
   roster.groups.replaceChildren();
   const current = () => _teamPostAcknowledgmentIsCurrent(context) && context.roster === roster && roster.request === controller &&

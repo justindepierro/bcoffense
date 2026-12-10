@@ -43,7 +43,7 @@ function _pportOpen(outboxOnly) {
   const summary = document.getElementById("pportSummary");
   summary.replaceChildren();
   delete summary.dataset.summary;
-  body.innerHTML = `<section id="pportOutbox" class="disc-outbox" aria-label="Outbox" hidden></section>
+  body.innerHTML = `<section id="pportOutbox" class="disc-outbox" aria-label="Outbox" tabindex="-1" hidden></section>
     <div id="pportQuestions"></div>`;
   _syncPlayerPortalFilterButtons();
   overlay.hidden = false;
@@ -137,11 +137,20 @@ async function _loadPlayerPortal(append = false, quiet = false) {
   const request = { controller: new AbortController(), quiet };
   _pportRequest = request;
   const key = _pportCacheKey();
+  const active = document.activeElement;
+  const retryFocused = !append && !quiet && body.contains(active) && active.dataset.action === "retryPlayerPortal";
+  const loadMore = document.getElementById("pportLoadMore");
+  const pageFocused = append && active === loadMore;
+  const previousIds = pageFocused ? new Set(_pportQuestions.map(_pportQuestionId)) : null;
+  let loading;
 
   if (!append && !quiet) {
-    body.innerHTML = '<p class="pport-loading">Loading your questions…</p>';
+    body.innerHTML = '<p class="pport-loading" tabindex="-1" role="status">Loading your questions…</p>';
+    if (retryFocused) {
+      loading = body.firstElementChild;
+      focusLayerElement(loading);
+    }
   } else if (append) {
-    const loadMore = document.getElementById("pportLoadMore");
     if (loadMore) loadMore.disabled = true;
   }
 
@@ -185,7 +194,21 @@ async function _loadPlayerPortal(append = false, quiet = false) {
       if (loadMore) loadMore.disabled = false;
     }
   } finally {
-    if (_pportRequest === request) _pportRequest = null;
+    if (_pportRequest === request) {
+      _pportRequest = null;
+      const focus = document.activeElement;
+      if (pageFocused && (focus === document.body || focus === loadMore)) {
+        const newRow = [...body.querySelectorAll("[data-question-id]")]
+          .find((row) => !previousIds.has(row.dataset.questionId) && row.querySelector(".pport-view-btn"));
+        const next = newRow?.querySelector(".pport-view-btn") || document.getElementById("pportLoadMore") ||
+          document.querySelector("#playerPortalOverlay .pport-filter-btn.active");
+        if (focusLayerElement(next)) scrollElementWithinPanel(next, { block: "nearest" });
+      } else if (retryFocused && (focus === document.body || focus === loading)) {
+        const next = body.querySelector("[data-action='retryPlayerPortal'], .pport-view-btn") ||
+          document.querySelector("#playerPortalOverlay .pport-filter-btn.active");
+        focusLayerElement(next);
+      }
+    }
   }
 }
 
@@ -443,6 +466,14 @@ async function _pportFillOutgoing(region, { playId, standalone = false } = {}) {
       region._pportMarkup = markup;
       region.innerHTML = markup;
     }
+    if (document.activeElement === region) {
+      const id = region.dataset.focusOutgoingId;
+      const row = id && region.querySelector(`[data-outgoing-id="${CSS.escape(id)}"]`);
+      const next = row?.querySelector("[data-action='pportRetryOutgoing']") || region.querySelector("summary") ||
+        document.querySelector("#playerPortalOverlay .pport-close");
+      if (focusLayerElement(next)) scrollElementWithinPanel(next, { block: "nearest" });
+    }
+    delete region.dataset.focusOutgoingId;
   } catch (_) {
     if (!current() || !standalone) return;
     region.hidden = false;
@@ -453,10 +484,6 @@ async function _pportFillOutgoing(region, { playId, standalone = false } = {}) {
 
 function _pportRefreshOutgoing() {
   return _pportFillOutgoing(document.getElementById("pportOutbox"), { standalone: _pportOutboxOnly });
-}
-
-function _pportNotifyOutgoingUpdate() {
-  document.dispatchEvent(new CustomEvent("discussion-outbox-changed"));
 }
 
 async function pportRetryOutgoing(id) {
@@ -503,16 +530,23 @@ async function pportSaveOutgoing(id, button) {
   const textarea = editor?.querySelector("textarea");
   if (!textarea || button.disabled) return;
   const user = getCurrentAuthUser();
+  const outbox = editor.closest("#pportOutbox");
+  const wasFocused = editor.contains(document.activeElement);
   button.disabled = true;
   textarea.readOnly = true;
   try {
-    await window.discussionOutbox.edit(id, textarea.value);
+    const outcome = await window.discussionOutbox.edit(id, textarea.value);
+    if (wasFocused && outbox?.isConnected && (document.activeElement === document.body || editor.contains(document.activeElement))) {
+      outbox.dataset.focusOutgoingId = outcome?.job?.id || "";
+      focusLayerElement(outbox);
+    }
     editor.remove();
-    _pportNotifyOutgoingUpdate();
+    document.dispatchEvent(new CustomEvent("discussion-outbox-changed"));
   } catch (err) {
     if (user === getCurrentAuthUser()) showToast(err.message, { type: "error" });
     button.disabled = false;
     textarea.readOnly = false;
+    if (wasFocused && editor.isConnected && document.activeElement === document.body) focusLayerElement(textarea);
   }
 }
 

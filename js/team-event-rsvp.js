@@ -161,7 +161,12 @@ function _teamEventRsvpPaint(block, response) {
   const announcer = block.querySelector("[data-event-rsvp-announcer]");
   if (announcer.textContent !== response.announcement) announcer.textContent = response.announcement;
   const retry = block.querySelector("[data-event-rsvp-retry]");
-  retry.hidden = !((response.pending || response.needsRefresh) && !response.request);
+  const hideRetry = !((response.pending || response.needsRefresh) && !response.request);
+  if (hideRetry && document.activeElement === retry) {
+    const choice = block.querySelector('[data-event-rsvp-choice][aria-pressed="true"]') || block.querySelector("[data-event-rsvp-choice]");
+    choice?.focus({ preventScroll: true });
+  }
+  retry.hidden = hideRetry;
   const retryLabel = response.pending ? "Retry RSVP" : "Refresh RSVP";
   if (retry.textContent !== retryLabel) retry.textContent = retryLabel;
 }
@@ -392,6 +397,9 @@ async function _teamEventRsvpLoadRoster(context, roster) {
   roster.request = controller;
   roster.status.hidden = false;
   roster.status.textContent = "Loading RSVPs…";
+  if (document.activeElement === roster.retry) {
+    focusLayerElement(roster.overlay.querySelector("[data-event-rsvp-dismiss]"));
+  }
   roster.retry.hidden = true;
   roster.list.replaceChildren();
   const current = () => _teamEventRsvpCurrent(context) && context.roster === roster && roster.request === controller &&

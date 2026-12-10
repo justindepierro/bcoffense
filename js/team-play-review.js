@@ -289,6 +289,9 @@ async function _teamPlayReviewLoadRoster(context, roster) {
   roster.request = controller;
   roster.status.hidden = false;
   roster.status.textContent = "Loading play review progress…";
+  if (document.activeElement === roster.retry) {
+    focusLayerElement(roster.overlay.querySelector("[data-play-review-dismiss]"));
+  }
   roster.retry.hidden = true;
   roster.groups.replaceChildren();
   const current = () => _teamPlayReviewIsCurrent(context) && context.roster === roster && roster.request === controller;

@@ -1048,11 +1048,15 @@ function _teamCalendarRender(state) {
   const activeId = active?.getAttribute(activeAttr);
   const canCopy = _teamCalendarCanCopy(state);
   const { html, visibleDates, dateCount } = _teamCalendarAgendaHtml(showing, state, canCopy);
+  let focusAgenda = false;
   if (setHtml(agenda, "agendaHtml", html) && activeId) {
-    agenda.querySelector(`[${activeAttr}="${CSS.escape(activeId)}"]`)?.focus({ preventScroll: true });
+    const replacement = agenda.querySelector(`[${activeAttr}="${CSS.escape(activeId)}"]`);
+    if (replacement) replacement.focus({ preventScroll: true });
+    else focusAgenda = true;
   }
   const toggle = section.querySelector('[data-team-calendar-action="toggle-agenda"]');
   const showToggle = !selectedDay && dateCount > TEAM_CALENDAR_PREVIEW_DATES;
+  if (!showToggle && document.activeElement === toggle) focusAgenda = true;
   toggle.hidden = !showToggle;
   toggle.setAttribute("aria-expanded", String(state.agendaExpanded));
   setText('[data-team-calendar-action="toggle-agenda"]', state.agendaExpanded ? "Show fewer dates"
@@ -1073,6 +1077,11 @@ function _teamCalendarRender(state) {
   retry.hidden = !state.error && !retrying;
   more.hidden = !state.nextCursor || Boolean(state.error) || retrying;
   for (const button of [retry, more]) button.setAttribute("aria-disabled", String(Boolean(state.request)));
+  if (focusAgenda) {
+    const heading = section.querySelector("[data-team-calendar-agenda-title]");
+    scrollElementWithinPanel(heading, { behavior: "auto" });
+    heading.focus({ preventScroll: true });
+  }
 }
 
 function _teamCalendarShowMonth(state, month, selectedDay = "", focusDay = selectedDay) {

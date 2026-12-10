@@ -469,6 +469,8 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
   const readVersion = _notifReadVersion;
   const loadMore = document.getElementById("notifLoadMore");
   const focused = document.activeElement;
+  const pageFocused = append && focused === loadMore;
+  const previousIds = pageFocused ? new Set(_notifItems.map((item) => item.id)) : null;
   const retryFocused = !append && focused?.dataset.action === "retryNotifs" &&
     document.getElementById("notifDrawerBody")?.contains(focused);
   let loadingStatus;
@@ -561,7 +563,12 @@ async function _loadNotifications(append = false, { keepList = false } = {}) {
     if (isCurrent()) {
       _notifListRequest = null;
       listEl.setAttribute("aria-busy", "false");
-      if (retryFocused && (document.activeElement === document.body || document.activeElement === loadingStatus)) {
+      if (pageFocused && (document.activeElement === document.body || document.activeElement === focused)) {
+        const newItem = _notifItems.find((item) => !previousIds.has(item.id) && item.deepLink);
+        const next = (newItem && document.getElementById(`notif-${newItem.id}-open`)) ||
+          document.getElementById("notifLoadMore") || document.querySelector("#notifDrawer .notif-close-btn");
+        if (focusLayerElement(next)) scrollElementWithinPanel(next, { block: "nearest" });
+      } else if (retryFocused && (document.activeElement === document.body || document.activeElement === loadingStatus)) {
         const actions = listEl.querySelectorAll(".notif-state__action, [data-action='openNotifDeepLink']");
         const next = actions[focused === loadMore ? actions.length - 1 : 0] ||
           document.getElementById("notifLoadMore") || document.querySelector("#notifDrawer .notif-close-btn");
@@ -1016,6 +1023,7 @@ async function markAllNotifsRead() {
   if (!account) return;
   const button = document.querySelector("#notifDrawer [data-action='markAllNotifsRead']");
   if (button?.disabled) return;
+  const wasFocused = document.activeElement === button;
   if (button) button.disabled = true;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), NOTIF_REQUEST_TIMEOUT_MS);
@@ -1037,7 +1045,10 @@ async function markAllNotifsRead() {
     if (account === _notificationUserKey()) showToast("Could not mark updates read. Try again.", { duration: 2500, type: "error" });
   } finally {
     clearTimeout(timeout);
-    if (button) button.disabled = false;
+    if (button) {
+      button.disabled = false;
+      if (wasFocused && _notifDrawerOpen && document.activeElement === document.body) focusLayerElement(button);
+    }
   }
 }
 

@@ -30,9 +30,12 @@ test("staff can enable and revoke the calendar link and players can copy it", as
     viewport: coach.viewportSize(), serviceWorkers: "block" });
   const player = await playerContext.newPage();
   const version = "528b0549-28f2-4ccc-99e9-99513257d80e";
-  const url = new URL(`/api/team-calendar-feed.ics?key=${version}.${"e".repeat(64)}`, baseURL).href;
+  const replacement = "56835761-8240-467b-8a91-8a8d26871405";
+  const feedUrl = (key) => new URL(`/api/team-calendar-feed.ics?key=${key}.${"e".repeat(64)}`, baseURL).href;
+  const url = feedUrl(version);
   const requests = [];
-  let active = false;
+  let activeVersion = null;
+  let failFirstPlayerRead = true;
 
   async function install(page, role) {
     const identity = { username: role, role, label: `Fixture ${role}`, teamId: "calendar-team", d1UserId: `calendar-${role}` };
@@ -55,24 +58,31 @@ test("staff can enable and revoke the calendar link and players can copy it", as
       const headers = request.headers();
       expect(headers["x-bc-expected-team"]).toBe(identity.teamId);
       expect(headers["x-bc-expected-actor"]).toBe(identity.d1UserId);
+      requests.push([role, method, headers["if-match"]]);
+      if (method === "GET" && role === "player" && failFirstPlayerRead) {
+        failFirstPlayerRead = false;
+        return route.fulfill({ status: 503, json: { ok: false } });
+      }
       if (method === "POST") {
         expect(canManage).toBe(true);
-        active = true;
+        activeVersion = version;
       } else if (method === "DELETE") {
         expect(canManage).toBe(true);
-        expect(headers["if-match"]).toBe(`"${version}"`);
-        active = false;
+        if (headers["if-match"] !== `"${activeVersion}"`) {
+          return route.fulfill({ status: 412, json: { ok: false } });
+        }
+        activeVersion = null;
       }
-      requests.push([role, method]);
-      return route.fulfill({ json: { ok: true, url: active ? url : null, version: active ? version : null, canManage } });
+      return route.fulfill({ json: { ok: true, url: activeVersion ? feedUrl(activeVersion) : null, version: activeVersion, canManage } });
     });
     await login(page, { role });
     await dismissFirstUse(page);
     await goToTab(page, "dashboard");
   }
 
-  const open = (page) => page.getByRole("region", { name: "Team calendar", exact: true })
-    .getByRole("button", { name: "Subscribe", exact: true }).click();
+  const subscribe = (page) => page.getByRole("region", { name: "Team calendar", exact: true })
+    .getByRole("button", { name: "Subscribe", exact: true });
+  const open = (page) => subscribe(page).press("Enter");
   const dialog = (page) => page.getByRole("dialog", { name: "Subscribe to team calendar", exact: true });
   const link = (page) => dialog(page).getByRole("textbox", { name: "Subscription link" });
   const close = (page) => dialog(page).getByRole("button", { name: "Close calendar subscription", exact: true }).click();
@@ -81,9 +91,14 @@ test("staff can enable and revoke the calendar link and players can copy it", as
     expect(requests).toEqual([]);
 
     await open(player);
+    const retry = dialog(player).getByRole("button", { name: "Try again", exact: true });
+    await expect(retry).toBeFocused();
+    await retry.press("Enter");
     await expect(dialog(player).getByText("A coach can enable the team calendar subscription.")).toBeVisible();
     await expect(dialog(player).getByRole("button", { name: "Enable subscription" })).toHaveCount(0);
-    await close(player);
+    await player.keyboard.press("Escape");
+    await expect(dialog(player)).toBeHidden();
+    await expect(subscribe(player)).toBeFocused();
 
     await open(coach);
     await dialog(coach).getByRole("button", { name: "Enable subscription" }).click();
@@ -109,13 +124,29 @@ test("staff can enable and revoke the calendar link and players can copy it", as
     await expect(link(player)).toHaveCount(0);
     await close(player);
 
-    await dialog(coach).getByRole("button", { name: "Revoke link" }).click();
-    await coach.getByRole("dialog", { name: "Revoke calendar link?" }).getByRole("button", { name: "Revoke link" }).click();
+    const revoke = dialog(coach).getByRole("button", { name: "Revoke link", exact: true });
+    const confirm = coach.getByRole("dialog", { name: "Revoke calendar link?", exact: true });
+    await revoke.press("Enter");
+    await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(revoke).toBeFocused();
+    await revoke.press("Enter");
+    activeVersion = replacement;
+    await confirm.getByRole("button", { name: "Revoke link", exact: true }).click();
+    const refresh = dialog(coach).getByRole("button", { name: "Refresh link", exact: true });
+    await expect(refresh).toBeFocused();
+    await refresh.press("Enter");
+    await expect(dialog(coach).getByRole("button", { name: "Copy subscription link", exact: true })).toBeFocused();
+    await showLink(coach).click();
+    await expect(link(coach)).toHaveValue(feedUrl(replacement));
+    await revoke.press("Enter");
+    await confirm.getByRole("button", { name: "Revoke link", exact: true }).click();
     await expect(dialog(coach).getByRole("button", { name: "Enable subscription" })).toBeVisible();
     await open(player);
     await expect(link(player)).toHaveCount(0);
     await expect(dialog(player).getByText("A coach can enable the team calendar subscription.")).toBeVisible();
-    expect(requests.filter(([, method]) => method !== "GET")).toEqual([["coach", "POST"], ["coach", "DELETE"]]);
+    expect(requests.filter(([, method]) => method !== "GET")).toEqual([
+      ["coach", "POST", undefined], ["coach", "DELETE", `"${version}"`], ["coach", "DELETE", `"${replacement}"`],
+    ]);
   } finally {
     await playerContext.close();
   }
@@ -544,7 +575,7 @@ test("uses the newly selected date for an untouched calendar entry and preserves
   await expect.poll(() => reviewSave.locator("svg use").evaluate((icon) => icon.getBBox().width)).toBeGreaterThan(0);
 });
 
-test("calendar-only events stay on Home and can be edited from their details", async ({ page }) => {
+test("calendar-only events stay on Home and can be edited from their details", async ({ page }, testInfo) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Uses loopback workspace fixtures.");
   const identity = { username: "coach", role: "coach", label: "Fixture coach", teamId: "calendar-team", d1UserId: "calendar-coach" };
   const title = "December team meeting";
@@ -555,6 +586,8 @@ test("calendar-only events stay on Home and can be edited from their details", a
   const writes = [];
   const detailReads = [];
   const pageErrors = [];
+  const desktop = ["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name);
+  let failInitialDetail = true;
   let saved;
 
   page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -592,6 +625,10 @@ test("calendar-only events stay on Home and can be edited from their details", a
     if (query.has("post")) {
       const lookup = { id: query.get("post"), calendar: query.get("calendarDetail"), edit: query.get("edit") };
       detailReads.push(lookup);
+      if (failInitialDetail && lookup.calendar === "1" && !lookup.edit) {
+        failInitialDetail = false;
+        return route.fulfill({ status: 503, json: { ok: false } });
+      }
       return route.fulfill(lookup.id === saved?.id && (saved.postToBulletin || lookup.calendar === "1")
         ? { json: { ...scope, post: saved, editTags: [] } }
         : { status: 404, json: { ok: false } });
@@ -638,11 +675,19 @@ test("calendar-only events stay on Home and can be edited from their details", a
 
   await page.reload({ waitUntil: "domcontentloaded" });
   await goToTab(page, "dashboard");
+  if (desktop) {
+    await page.setViewportSize({ width: 1180, height: 680 });
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  }
   const row = calendar.getByRole("button", { name: `Open ${title} event details`, exact: true });
   await expect(row).toContainText("Calendar only");
-  await row.click();
+  await row.press("Enter");
   const details = page.getByRole("dialog", { name: "Event details", exact: true });
+  const detailClose = details.getByRole("button", { name: "Close event details", exact: true });
+  await expect(details.getByText("Couldn’t load this event. Try again.", { exact: true })).toBeVisible();
+  await details.getByRole("button", { name: "Retry", exact: true }).press("Enter");
   await expect(details.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await expect(detailClose).toBeFocused();
   await expect(details.getByRole("button", { name: "Open Bulletin Board post", exact: true })).toHaveCount(0);
   await expect(details.getByText(instructions, { exact: true })).toBeVisible();
   expect(detailReads).toContainEqual({ id: saved.id, calendar: "1", edit: null });
@@ -650,21 +695,37 @@ test("calendar-only events stay on Home and can be edited from their details", a
   const roster = page.getByRole("dialog", { name: "Event RSVPs", exact: true });
   await expect(roster.getByText("Riley Smith", { exact: true })).toBeVisible();
   await roster.getByRole("button", { name: "Close event RSVPs", exact: true }).click();
-  await details.getByRole("button", { name: "Edit event", exact: true }).click();
+  const edit = details.getByRole("button", { name: "Edit event", exact: true });
+  await edit.press("Enter");
   const editor = page.getByRole("dialog", { name: "Edit event", exact: true });
   const date = editor.getByLabel("Event date", { exact: true });
   const eventNotes = editor.getByRole("textbox", { name: "Event instructions (optional)", exact: true });
   await expect(date).toHaveValue(initialDate);
   await expect(eventNotes).toHaveValue(instructions);
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+  await expect(edit).toBeFocused();
+  await edit.press("Enter");
+  await expect(date).toHaveValue(initialDate);
   await date.fill(revisedDate);
   await eventNotes.fill(revisedInstructions);
-  await editor.getByRole("button", { name: "Save event", exact: true }).click();
+  const save = editor.getByRole("button", { name: "Save event", exact: true });
+  if (desktop) {
+    await expect(save).toBeInViewport();
+    await expect.poll(() => save.evaluate((button) => {
+      const { left, right, top, bottom } = button.getBoundingClientRect();
+      return bottom <= window.innerHeight && button.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+    })).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("calendar-edit-short-window.png"), animations: "disabled", scale: "css" });
+  }
+  await save.click();
   await expect(editor).toBeHidden();
   expect(detailReads).toContainEqual({ id: saved.id, calendar: "1", edit: "1" });
   expect(writes[1]).toMatchObject({ action: "event-update", event: { date: revisedDate }, eventNotes: { body: revisedInstructions, bodyFormat: [] } });
   await expect(details.getByText("Event updated", { exact: true })).toBeVisible();
   await expect(details.getByText(revisedInstructions, { exact: true })).toBeVisible();
-  await details.getByRole("button", { name: "Close event details", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(details).toBeHidden();
   await expect(row).toBeFocused();
   await expect(calendar.locator(`[data-team-calendar-day="${revisedDate}"]`)).toHaveAccessibleName(/1 event/);
   await assertNoHorizontalOverflow(page);
@@ -863,6 +924,7 @@ test("lets players RSVP instantly and gives staff a private roster for the curre
   const rosterReads = [];
   const receipts = new Map();
   let loseChangedRsvp = true;
+  let failFirstRoster = true;
   const personal = () => ({ status: reply.status, revision: reply.revision,
     needsConfirmation: Boolean(reply.status && reply.eventSequence !== event.sequence && event.status === "scheduled") });
 
@@ -910,6 +972,10 @@ test("lets players RSVP instantly and gives staff a private roster for the curre
       expect(new URL(request.url()).searchParams.get("post")).toBe(PUBLISHED.id);
       if (isPlayer) return route.fulfill({ json: { ...metadata, rsvp: personal() } });
       rosterReads.push(event.sequence);
+      if (failFirstRoster) {
+        failFirstRoster = false;
+        return route.fulfill({ status: 503, json: { ok: false, error: "Fixture roster temporarily unavailable." } });
+      }
       return route.fulfill({ json: { ...metadata, players: [
         { id: "calendar-player", label: "Riley Smith", status: reply.status, needsConfirmation: personal().needsConfirmation },
         { id: "new-player", label: "Jordan Lane", status: null, needsConfirmation: false },
@@ -922,6 +988,7 @@ test("lets players RSVP instantly and gives staff a private roster for the curre
 
   const calendar = (page) => page.getByRole("region", { name: "Team calendar", exact: true });
   const card = (page) => page.getByRole("dialog", { name: "Event details", exact: true });
+  const boardCard = (page) => page.locator(`#bulletinboard [data-team-stream-post="${PUBLISHED.id}"]`).filter({ visible: true });
   const rsvp = () => card(player).getByRole("group", { name: "RSVP", exact: true });
   const choice = (name) => rsvp().getByRole("button", { name, exact: true });
   const viewRoster = (page) => card(page).getByRole("button", { name: "View RSVPs", exact: true });
@@ -952,24 +1019,43 @@ test("lets players RSVP instantly and gives staff a private roster for the curre
     } finally {
       firstSave.resolve();
     }
-    await choice("Unsure").click();
-    const retry = card(player).getByRole("button", { name: "Retry RSVP", exact: true });
+    await card(player).getByRole("button", { name: "Close event details", exact: true }).click();
+    await goToTab(player, "bulletinboard");
+    const playerBoardCard = boardCard(player);
+    const boardChoice = (name) => playerBoardCard.getByRole("group", { name: "RSVP", exact: true }).getByRole("button", { name, exact: true });
+    await expect(boardChoice("Going")).toHaveAttribute("aria-disabled", "false");
+    await expect(playerBoardCard.getByRole("button", { name: "View RSVPs", exact: true })).toHaveCount(0);
+    await boardChoice("Unsure").press("Enter");
+    const retry = playerBoardCard.getByRole("button", { name: "Retry RSVP", exact: true });
     await expect(retry).toBeVisible();
-    await expect(choice("Unsure")).toHaveAttribute("aria-pressed", "true");
-    await retry.click();
+    await expect(boardChoice("Unsure")).toHaveAttribute("aria-pressed", "true");
+    await retry.press("Enter");
     await expect(retry).toBeHidden();
-    await expect(choice("Unsure")).toHaveAttribute("aria-disabled", "false");
+    await expect(boardChoice("Unsure")).toHaveAttribute("aria-disabled", "false");
+    await expect(boardChoice("Unsure")).toBeFocused();
     expect(saves[2]).toEqual(saves[1]);
-    await expect(choice("Going")).toHaveAttribute("aria-pressed", "false");
-    await expect(card(player).getByRole("link", { name: "Add to personal calendar", exact: true })).toBeVisible();
+    await expect(boardChoice("Going")).toHaveAttribute("aria-pressed", "false");
+    await expect(playerBoardCard.getByRole("link", { name: "Add to calendar", exact: true })).toBeVisible();
+    if (!hasTouch) await player.screenshot({ path: testInfo.outputPath("board-rsvp-retry-focus.png"), scale: "css", animations: "disabled" });
 
     await runAs(staff, "coach");
-    await openEvent(staff);
-    await viewRoster(staff).click();
+    await goToTab(staff, "bulletinboard");
+    const staffBoardCard = boardCard(staff);
+    const boardRoster = staffBoardCard.getByRole("button", { name: "View RSVPs", exact: true });
+    const closeRoster = roster.getByRole("button", { name: "Close event RSVPs", exact: true });
+    await expect(staffBoardCard.getByRole("group", { name: "RSVP", exact: true })).toHaveCount(0);
+    await boardRoster.press("Enter");
+    await expect(closeRoster).toBeFocused();
+    await expect(roster.getByText("Fixture roster temporarily unavailable.")).toBeVisible();
+    await roster.getByRole("button", { name: "Retry", exact: true }).press("Enter");
     await expect(rosterGroup("Unsure").getByText("Riley Smith", { exact: true })).toBeVisible();
     await expect(rosterGroup("No response").getByText("Jordan Lane", { exact: true })).toBeVisible();
-    expect(rosterReads).toEqual([0]);
-    await roster.getByRole("button", { name: /Close/ }).click();
+    expect(rosterReads).toEqual([0, 0]);
+    await expect(closeRoster).toBeFocused();
+    if (!hasTouch) await staff.screenshot({ path: testInfo.outputPath("board-staff-rsvp-roster.png"), scale: "css", animations: "disabled" });
+    await staff.keyboard.press("Escape");
+    await expect(roster).toBeHidden();
+    await expect(boardRoster).toBeFocused();
 
     event = { ...event, date: "2026-12-15", sequence: 1, changedAt: PUBLISHED.createdAt + 60 };
     await refreshEvent(player);
@@ -1254,6 +1340,15 @@ test("players can jump months and navigate dates with the keyboard", async ({ pa
   await expect(month).toBeHidden();
 
   await monthTrigger.press("Enter");
+  await year.fill("10000");
+  await calendar.getByRole("button", { name: "Go to month", exact: true }).press("Enter");
+  await expect(year).toBeVisible();
+  expect(await year.evaluate((input) => input.validity.rangeOverflow)).toBe(true);
+  await calendar.getByRole("button", { name: "Cancel", exact: true }).press("Enter");
+  await expect(monthTrigger).toBeFocused();
+  await expect(month).toBeHidden();
+
+  await monthTrigger.press("Enter");
   await month.selectOption("01");
   await year.fill("2028");
   await assertNoHorizontalOverflow(page);
@@ -1276,6 +1371,20 @@ test("players can jump months and navigate dates with the keyboard", async ({ pa
   await expect(date("2029-03-03")).toHaveAttribute("aria-pressed", "true");
   await expect(date("2029-03-03")).toBeFocused();
   await expect(calendar.getByRole("heading", { name: "Saturday, March 3" })).toBeVisible();
+  const today = calendar.getByRole("button", { name: "Today", exact: true });
+  await today.press("Enter");
+  await expect(today).toBeFocused();
+  await expect(monthTrigger).toBeVisible();
+  await expect(date("2026-12-08")).toHaveAttribute("aria-current", "date");
+  await expect(date("2026-12-08")).toHaveAttribute("aria-pressed", "true");
+  await expect(date("2026-12-08")).toHaveAttribute("tabindex", "0");
+  await date("2026-12-08").press("ArrowRight");
+  await expect(date("2026-12-09")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(date("2026-12-09")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Enter");
+  await expect(date("2026-12-09")).toHaveAttribute("aria-pressed", "false");
+  await expect(calendar.getByRole("heading", { name: "Events this month" })).toBeVisible();
 });
 
 test("busy month agendas preview the next dates and remember expansion within the month", async ({ page }) => {
@@ -1366,4 +1475,74 @@ test("busy month agendas preview the next dates and remember expansion within th
   await calendar.getByRole("button", { name: "Previous month", exact: true }).click();
   await expect(expand).toBeVisible();
   await expect(row("December practice 3")).toHaveCount(0);
+});
+
+test("desktop Calendar keeps focus during month and agenda refresh", async ({ page }, testInfo) => {
+  test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1" || !["chromium-desktop", "desktop-webkit"].includes(testInfo.project.name),
+    "Uses controlled desktop calendar responses.");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const identity = { username: "player", role: "player", label: "Fixture player", teamId: "calendar-team", d1UserId: "calendar-player" };
+  const item = (day) => ({ id: "desktop-qa-" + day, event: { ...PUBLISHED.event, title: "Practice " + day, date: DECEMBER + "-" + day } });
+  let events = ["08", "09", "10", "11", "12", "13"].map(item);
+  const januaryStarted = Promise.withResolvers();
+  const januaryReady = Promise.withResolvers();
+  await page.clock.setFixedTime(new Date("2026-12-08T15:00:00Z"));
+  await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user: identity } }));
+  await page.route(/\/api\/team-stream(?:\?|$)/, (route) => route.fulfill({
+    json: { ok: true, seasonId: SEASON, canPublish: false, posts: [], nextCursor: null },
+  }));
+  await page.route(/\/api\/team-calendar(?:\?|$)/, async (route) => {
+    const month = new URL(route.request().url()).searchParams.get("month");
+    if (month === JANUARY) {
+      januaryStarted.resolve();
+      await januaryReady.promise;
+    }
+    const calendarEvents = month === DECEMBER ? events : [{
+      ...item("08"), event: { ...PUBLISHED.event, title: "Delayed January practice", date: JANUARY + "-08" },
+    }];
+    return route.fulfill({ json: { ok: true, month, seasonId: SEASON, events: calendarEvents, nextCursor: null } });
+  });
+  await login(page, { role: "player" });
+  await dismissFirstUse(page);
+  await goToTab(page, "dashboard");
+
+  const calendar = page.getByRole("region", { name: "Team calendar", exact: true });
+  const row = (title) => calendar.getByRole("button", { name: "Open " + title + " event details", exact: true });
+  const today = calendar.getByRole("button", { name: "Today", exact: true });
+  const agenda = calendar.getByRole("heading", { name: "Events this month", exact: true });
+  const expand = calendar.getByRole("button", { name: "Show full month", exact: true });
+  const collapse = calendar.getByRole("button", { name: "Show fewer dates", exact: true });
+  const refresh = () => page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(expand).toBeVisible();
+  try {
+    await calendar.getByRole("button", { name: "Next month", exact: true }).press("Enter");
+    await januaryStarted.promise;
+    await expect(calendar.getByRole("heading", { name: "January 2027", exact: true })).toBeVisible();
+    await today.press("Enter");
+    await expect(row("Practice 08")).toBeVisible();
+    await expect(row("Practice 09")).toHaveCount(0);
+  } finally {
+    januaryReady.resolve();
+  }
+  await expect(today).toBeFocused();
+  await expect(row("Delayed January practice")).toHaveCount(0);
+  await calendar.getByRole("button", { name: "Back to month", exact: true }).press("Enter");
+  await expect(calendar.locator('[data-team-calendar-day="2026-12-08"]')).toBeFocused();
+  await expand.press("Enter");
+  await expect(collapse).toBeFocused();
+  events = events.slice(0, 2);
+  await refresh();
+  await expect(collapse).toBeHidden();
+  await expect(agenda).toBeFocused();
+  const follow = row("Practice 09");
+  await follow.focus();
+  events = [events[0], { ...events[1], event: { ...events[1].event, title: "Practice 09 updated" } }];
+  await refresh();
+  await expect(row("Practice 09 updated")).toBeFocused();
+  events = events.slice(0, 1);
+  await refresh();
+  await expect(row("Practice 09 updated")).toHaveCount(0);
+  await expect(agenda).toBeFocused();
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath("calendar-agenda-refresh.png"), animations: "disabled", scale: "css" });
 });
