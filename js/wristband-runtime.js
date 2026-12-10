@@ -96,34 +96,25 @@ document.addEventListener("DOMContentLoaded", () => {
 
     grid.addEventListener("dragstart", (e) => {
       const cell = e.target.closest("[data-drag='wbCell']");
-      if (cell) {
-        handleCellDragStart(
-          e,
-          parseInt(cell.dataset.cellIdx, 10),
-          parseInt(cell.dataset.card, 10),
-        );
-      }
+      if (cell) handleCellDragStart(e, cell);
     });
 
     grid.addEventListener("dragover", (e) => {
       const cell = e.target.closest("[data-drag='wbCell']");
-      if (cell) handleCellDragOver(e);
+      if (cell) handleCellDragOver(e, cell);
     });
 
     grid.addEventListener("dragleave", (e) => {
       const cell = e.target.closest("[data-drag='wbCell']");
-      if (cell) handleCellDragLeave(e);
+      if (cell) handleCellDragLeave(e, cell);
     });
 
     grid.addEventListener("drop", (e) => {
       const cell = e.target.closest("[data-drag='wbCell']");
-      if (cell) handleCellDrop(e, parseInt(cell.dataset.cellIdx, 10));
+      if (cell) handleCellDrop(e, cell);
     });
 
-    grid.addEventListener("dragend", (e) => {
-      const cell = e.target.closest("[data-drag='wbCell']");
-      if (cell) handleCellDragEnd(e);
-    });
+    grid.addEventListener("dragend", clearWristbandCellDrag);
   }
 
   document.body.addEventListener("dragstart", (e) => {
@@ -179,25 +170,27 @@ document.addEventListener("DOMContentLoaded", () => {
     tabsContainer.addEventListener("dragover", (e) => {
       if (draggedCellIndex === null) return;
       const tab = e.target.closest(".card-tab");
-      if (tab) {
+      if (tab && Number(tab.dataset.idx) !== draggedCellCardIdx) {
         e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
         tab.classList.add("drag-over");
       }
     });
     tabsContainer.addEventListener("dragleave", (e) => {
       const tab = e.target.closest(".card-tab");
-      if (tab) tab.classList.remove("drag-over");
+      if (tab && !tab.contains(e.relatedTarget)) tab.classList.remove("drag-over");
     });
     tabsContainer.addEventListener("drop", (e) => {
       const tab = e.target.closest(".card-tab");
       if (!tab || draggedCellIndex === null) return;
       e.preventDefault();
-      tab.classList.remove("drag-over");
-      const targetCardIdx = parseInt(tab.dataset.idx, 10);
-      const sourceCardIdx = draggedCellCardIdx !== null ? draggedCellCardIdx : currentCardIndex;
+      const targetCardIdx = Number(tab.dataset.idx);
+      const sourceCardIdx = draggedCellCardIdx;
+      const sourceCellIdx = draggedCellIndex;
+      clearWristbandCellDrag();
       if (targetCardIdx === sourceCardIdx) return;
 
-      const play = wristbandCards[sourceCardIdx].data[draggedCellIndex];
+      const play = wristbandCards[sourceCardIdx]?.data[sourceCellIdx];
       if (!play) return;
 
       const [emptyIdx] = getWristbandEmptyCellIndexes(targetCardIdx);
@@ -208,15 +201,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
       mutateWristbandState(() => {
         wristbandCards[targetCardIdx].data[emptyIdx] = play;
-        wristbandCards[sourceCardIdx].data[draggedCellIndex] = null;
+        wristbandCards[sourceCardIdx].data[sourceCellIdx] = null;
         moveWristbandCellCustomization(
           sourceCardIdx,
-          draggedCellIndex,
+          sourceCellIdx,
           targetCardIdx,
           emptyIdx,
         );
-        draggedCellIndex = null;
-        draggedCellCardIdx = null;
       });
       showToast(`Moved to ${wristbandCards[targetCardIdx].name}`);
     });

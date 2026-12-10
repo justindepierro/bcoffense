@@ -205,7 +205,7 @@ function renderScriptTimeline(renderContext) {
   const hasTimedPlan = totalTime > 0;
   const periodLabel = periods.length === 1 ? "period" : "periods";
   const timeLabel = totalTime ? `${totalTime} min` : "No time set";
-  const repLabel = `${totalReps} reps`;
+  const repLabel = `${totalReps} ${totalReps === 1 ? "rep" : "reps"}`;
 
   timelineEl.hidden = false;
   timelineEl.innerHTML = `
@@ -224,9 +224,12 @@ function renderScriptTimeline(renderContext) {
         const loadPct = loadTotal > 0 && loadBasis > 0
           ? Math.min(100, Math.max(5, Math.round((loadBasis / loadTotal) * 100)))
           : 0;
+        const playCount = `${period.playCount} ${period.playCount === 1 ? "play" : "plays"}`;
+        const repCount = `${period.reps} ${period.reps === 1 ? "rep" : "reps"}`;
+        const minutes = period.minutes || 0;
         const ariaLabel =
-          `${period.label}, ${period.playCount} plays, ${period.reps} reps, ` +
-          `${period.minutes || 0} minutes, ${period.runPct}% run and ${period.passPct}% pass by reps. ` +
+          `${period.label}, ${playCount}, ${repCount}, ` +
+          `${minutes} ${minutes === 1 ? "minute" : "minutes"}, ${period.runPct}% run and ${period.passPct}% pass by reps. ` +
           `Top situations: ${period.situationLoad.map((bucket) => bucket.label).join(", ")}. Jump to period or drag to reorder.`;
         const periodId = escapeHtml(String(period.id));
 
@@ -236,7 +239,7 @@ function renderScriptTimeline(renderContext) {
           <span class="script-timeline-card-main">
             <button type="button" class="script-timeline-jump" data-action="jumpToPeriod" data-arg="${periodId}" title="Jump to ${escapeHtml(period.label)}">
               <span class="script-timeline-title">${escapeHtml(period.label)}</span>
-              <span class="script-timeline-meta">${period.playCount} plays • ${period.reps} reps • ${period.minutes || 0} min</span>
+              <span class="script-timeline-meta">${playCount} • ${repCount} • ${minutes} min</span>
             </button>
             <span class="script-timeline-load" aria-label="${loadPct}% of ${hasTimedPlan ? "practice time" : "practice reps"}"><span></span></span>
           </span>

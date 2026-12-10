@@ -1044,7 +1044,7 @@ function jumpToPeriod(periodId) {
 
   const periodHeader = document.querySelector(`[data-separator-id="${periodId}"]`);
   if (periodHeader) {
-    scrollElementWithinPanel(periodHeader, { behavior: "smooth", block: "nearest" });
+    scrollElementWithinPanel(periodHeader, { behavior: "smooth", block: "start" });
   }
 
   const jumpSelect = document.getElementById("jumpToPeriod");

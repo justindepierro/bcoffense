@@ -17,17 +17,19 @@ function closeWbHelp() {
   closeWbHelpOverlay();
 }
 
-function openWbFindReplaceModal() {
+function openWbFindReplaceModal({ returnFocus } = {}) {
   const overlay = document.getElementById("wbFindReplaceOverlay");
-  if (overlay) {
-    setWristbandOverlayVisibility(overlay, true, {
-      visibilityClass: "show",
-      openClass: true,
-    });
-    document.getElementById("wbFindPlayInput").focus();
-    document.getElementById("wbFindPlayInput").value = "";
-    document.getElementById("wbReplacePlayInput").value = "";
-  }
+  if (!overlay) return;
+  const findInput = document.getElementById("wbFindPlayInput");
+  findInput.value = "";
+  document.getElementById("wbReplacePlayInput").value = "";
+  setWristbandOverlayVisibility(overlay, true, { visibilityClass: "show", openClass: true });
+  openLayer(overlay, {
+    initialFocus: findInput,
+    returnFocus,
+    scrollElement: overlay.querySelector(".modal-content"),
+    onEscape: closeWbFindReplaceModal,
+  });
 }
 
 function closeWbFindReplaceModal() {
@@ -35,6 +37,7 @@ function closeWbFindReplaceModal() {
     visibilityClass: "show",
     openClass: true,
   });
+  closeLayer("wbFindReplaceOverlay");
 }
 
 async function executeWbFindReplace() {
@@ -52,68 +55,57 @@ async function executeWbFindReplace() {
     return;
   }
 
-  let matchCount = 0;
-  let cellsAffected = 0;
-  const findLower = findStr.toLowerCase();
+  const escapedFind = findStr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(escapedFind, "gi");
   const cellsPerCard = getActiveWristbandCellCount();
+  const changes = [];
+  let matched = false;
 
-  for (let cardIdx = 0; cardIdx < wristbandCards.length; cardIdx++) {
-    const cardData = wristbandCards[cardIdx].data;
-    for (
-      let cellIdx = 0;
-      cellIdx < Math.min(cardData.length, cellsPerCard);
-      cellIdx++
-    ) {
-      const play = cardData[cellIdx];
-      if (play && play.play && play.play.toLowerCase().includes(findLower)) {
-        matchCount++;
-      }
-    }
-  }
+  wristbandCards.forEach(({ data }, cardIdx) => {
+    data.slice(0, cellsPerCard).forEach((play, cellIdx) => {
+      if (typeof play?.play !== "string") return;
+      const oldName = play.play;
+      const newName = oldName.replace(pattern, () => {
+        matched = true;
+        return replaceStr;
+      });
+      if (newName !== oldName) changes.push({ cardIdx, cellIdx, play, oldName, newName });
+    });
+  });
 
-  if (matchCount === 0) {
-    showToast(`No plays found matching "${findStr}"`);
+  if (changes.length === 0) {
+    showToast(matched ? "Matching plays already use that text" : `No plays found matching "${findStr}"`);
     return;
   }
 
+  const count = changes.length;
   const ok = await showConfirm(
-    `Replace ${matchCount} play${matchCount === 1 ? "" : "s"} containing "${findStr}" with "${replaceStr}"?`,
+    `Replace ${count} play${count === 1 ? "" : "s"} containing "${escapeHtml(findStr)}" with "${escapeHtml(replaceStr)}"?`,
     {
       title: "Find & Replace",
       icon: "🔍",
       confirmText: "Replace All",
       danger: false,
+      returnFocus: document.querySelector('#wbFindReplaceOverlay [data-action="executeWbFindReplace"]'),
     },
   );
 
   if (!ok) return;
 
-  saveWristbandState();
-
-  for (let cardIdx = 0; cardIdx < wristbandCards.length; cardIdx++) {
-    const cardData = wristbandCards[cardIdx].data;
-    for (
-      let cellIdx = 0;
-      cellIdx < Math.min(cardData.length, cellsPerCard);
-      cellIdx++
-    ) {
-      const play = cardData[cellIdx];
-      if (play && play.play && play.play.toLowerCase().includes(findLower)) {
-        const newPlay = safeDeepClone(play);
-        newPlay.play = play.play.replace(
-          new RegExp(findStr, "gi"),
-          replaceStr,
-        );
-        wristbandCards[cardIdx].data[cellIdx] = newPlay;
-        cellsAffected++;
-      }
-    }
+  if (getActiveWristbandCellCount() !== cellsPerCard || changes.some(({ cardIdx, cellIdx, play, oldName }) =>
+    wristbandCards[cardIdx]?.data[cellIdx] !== play || play.play !== oldName,
+  )) {
+    showToast("The wristband changed. Review the calls and try again.", { type: "warning" });
+    return;
   }
 
+  mutateWristbandState(() => {
+    changes.forEach(({ cardIdx, cellIdx, play, newName }) => {
+      const updated = safeDeepClone(play);
+      updated.play = newName;
+      wristbandCards[cardIdx].data[cellIdx] = updated;
+    });
+  }, { renderPlays: true });
   closeWbFindReplaceModal();
-  renderCardTabs();
-  renderWristbandGrid();
-  markWristbandDirty();
-  scheduleWristbandAutosave();
-  showToast(`✅ Replaced ${cellsAffected} play${cellsAffected === 1 ? "" : "s"}`);
+  showToast(`✅ Replaced ${count} play${count === 1 ? "" : "s"}`);
 }

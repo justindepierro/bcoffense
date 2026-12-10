@@ -2670,7 +2670,7 @@ body[data-auth-role="player"]
   overflow: hidden;
   margin-top: 6px;
   box-shadow: var(--shadow-sm);
-  content-visibility: auto;
+  /* Timeline jumps need the full header height even before it enters the list viewport. */
   contain: layout style paint;
 }
 
@@ -9057,6 +9057,10 @@ body:not(.is-mobile-screen) #script.panel.active .script-container {
   padding: 8px;
 }
 
+#script[data-controls-mode="field"] .script-container > :is(.script-item, .period-header-wrapper) {
+  flex-shrink: 0;
+}
+
 #script[data-controls-mode="field"] .script-item:not(.period-header) {
   display: flex !important;
   flex-direction: column;
@@ -9138,7 +9142,7 @@ body:not(.is-mobile-screen) #script.panel.active .script-container {
 #script[data-controls-mode="field"] .script-item .play-call {
   min-width: 0;
 }
-#script[data-controls-mode="field"] .script-item .play-call .full-call {
+#script[data-controls-mode="field"] .script-container .script-item .play-call .full-call {
   font-size: var(--font-size-2xl);
   font-weight: 800;
   line-height: 1.18;
@@ -9205,7 +9209,9 @@ body:not(.is-mobile-screen) #script.panel.active .script-container {
 }
 
 /* Slim section head: just the title + the Build/Field toggle. */
-#script[data-controls-mode="field"] .script-section-head {
+#script[data-controls-mode="field"] .script-list .script-section-head {
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   padding-bottom: 6px;
   border-bottom: 0;

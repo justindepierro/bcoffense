@@ -959,7 +959,7 @@ function getWristbandEffectiveCellPlay(play, custom, sourcePlay = null) {
   const variantId = String(custom?.personnelVariantId || "").trim();
   if (!variantId || variantId === "base" || typeof getEffectivePlayVariant !== "function") return play;
   const effective = getEffectivePlayVariant(sourcePlay || getWristbandCanonicalPlaySource(play), variantId);
-  return effective?.personnelVariantId === variantId ? effective : play;
+  return effective?.personnelVariantId === variantId ? { ...effective, play: play?.play ?? effective.play } : play;
 }
 
 function normalizeWbComponentOrder(order) {

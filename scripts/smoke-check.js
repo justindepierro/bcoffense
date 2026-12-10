@@ -5596,7 +5596,7 @@ function checkPlayRuleInheritanceContract() {
   if (
     !/const PLAY_RULE_INHERIT_FIELDS = \[[\s\S]*?RESP_POSITIONS\.map\(\(pos\) => pos\.key\)[\s\S]*?"respNotes"[\s\S]*?"playerNotes"/.test(editor) ||
     !/data-action="openPlayRuleInheritance"/.test(editor) ||
-    !/function openPlayRuleInheritance\(\)/.test(editor) ||
+    !/function openPlayRuleInheritance\([^)]*\)/.test(editor) ||
     !/function inheritRulesFromPlay\(masterIndex\)/.test(editor) ||
     !/PLAY_RULE_INHERIT_FIELDS\.forEach\(\(key\) => \{[\s\S]*?field\.value = source\[key\] \|\| ""/.test(editor) ||
     !/source play, roster assignments, call, media, or other metadata/.test(editor) ||

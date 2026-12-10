@@ -836,12 +836,22 @@ body.app-ready:not(.is-mobile-screen)
 .wb-print-preview-canvas {
   display: grid;
   place-items: center;
+  position: relative;
   min-height: 350px;
   overflow: auto;
   padding: var(--space-md);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-md);
   background: var(--color-bg-lighter);
+}
+
+.wb-print-preview-measurement {
+  position: absolute;
+  inset-inline: var(--space-md);
+  inset-block-start: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 
 .wb-print-preview-canvas .wristband-card {
@@ -1013,6 +1023,12 @@ body.app-ready:not(.is-mobile-screen)
   font-size: var(--font-size-xs);
   font-weight: 800;
   text-align: right;
+}
+
+.wb-print-preview-card-select {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  width: min(100%, 320px);
 }
 
 .wb-print-preview-warnings {

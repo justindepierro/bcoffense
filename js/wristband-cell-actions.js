@@ -4,57 +4,55 @@ let copiedCell = null;
 let wbSelectedCells = [];
 let wbSelectionMode = false;
 
-function handleCellDragStart(event, cellIdx, cardIdx) {
-  draggedCellIndex = cellIdx;
-  draggedCellCardIdx =
-    cardIdx !== undefined && cardIdx !== null ? cardIdx : currentCardIndex;
-  event.target.classList.add("dragging");
+function handleCellDragStart(event, cell) {
+  draggedCellIndex = Number(cell.dataset.cellIdx);
+  draggedCellCardIdx = Number(cell.dataset.card);
+  cell.classList.add("dragging");
   event.dataTransfer.effectAllowed = "move";
 }
 
-function handleCellDragOver(event) {
+function handleCellDragOver(event, cell) {
+  if (draggedCellIndex === null || draggedCellCardIdx !== Number(cell.dataset.card) ||
+      draggedCellIndex === Number(cell.dataset.cellIdx)) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = "move";
-  event.currentTarget.classList.add("drag-over");
+  cell.classList.add("drag-over");
 }
 
-function handleCellDragLeave(event) {
-  event.currentTarget.classList.remove("drag-over");
+function handleCellDragLeave(event, cell) {
+  if (!cell.contains(event.relatedTarget)) cell.classList.remove("drag-over");
 }
 
-function handleCellDrop(event, targetIdx) {
+function handleCellDrop(event, cell) {
+  if (draggedCellIndex === null) return;
   event.preventDefault();
-  event.currentTarget.classList.remove("drag-over");
-  if (draggedCellIndex === null || draggedCellIndex === targetIdx) return;
-
-  // Snapshot then clear drag state BEFORE mutating, since the re-render
-  // detaches the source cell and dragend will not bubble to any document /
-  // body listener afterward.
   const fromIdx = draggedCellIndex;
-  draggedCellIndex = null;
-  draggedCellCardIdx = null;
-  document.querySelectorAll(".wb-cell.dragging").forEach((el) => el.classList.remove("dragging"));
-  document.querySelectorAll(".wb-cell.drag-over").forEach((el) => el.classList.remove("drag-over"));
+  const cardIdx = draggedCellCardIdx;
+  const targetIdx = Number(cell.dataset.cellIdx);
+  // A grid refresh detaches the source before dragend can bubble.
+  clearWristbandCellDrag();
+  if (cardIdx !== Number(cell.dataset.card) || fromIdx === targetIdx || !wristbandCards[cardIdx]) return;
 
   mutateWristbandState(() => {
-    const cardData = wristbandCards[currentCardIndex].data;
+    const cardData = wristbandCards[cardIdx].data;
 
     const temp = cardData[fromIdx];
     cardData[fromIdx] = cardData[targetIdx];
     cardData[targetIdx] = temp;
     swapWristbandCellCustomizations(
-      currentCardIndex,
+      cardIdx,
       fromIdx,
-      currentCardIndex,
+      cardIdx,
       targetIdx,
     );
   });
 }
 
-function handleCellDragEnd(event) {
-  event.target.classList.remove("dragging");
+function clearWristbandCellDrag() {
   draggedCellIndex = null;
   draggedCellCardIdx = null;
+  document.querySelectorAll("#wristbandGrid .wristband-cell:is(.dragging, .drag-over), #cardTabs .card-tab.drag-over")
+    .forEach((element) => element.classList.remove("dragging", "drag-over"));
 }
 
 function copyWbCell(cardIdx, cellIdx) {
@@ -161,6 +159,10 @@ function clearWristbandCell(cardIdx, cellIdx) {
 
 // Merges join a cell with the empty cell to its right in the same row, so one
 // long call takes both slots. Only the anchor (left cell) stores the merge.
+function wristbandCellHasCan(play) {
+  return Boolean(play && getPlayRelations(play).can);
+}
+
 function getWristbandMergeBlockReason(cardIdx, cellIdx) {
   if (wbPlayerCardMode) return "Merging is only for classic wristbands.";
   const card = wristbandCards[cardIdx];
@@ -173,7 +175,7 @@ function getWristbandMergeBlockReason(cardIdx, cellIdx) {
   if (anchors.includes(cellIdx + 1) || anchors.includes(cellIdx - 1)) {
     return "Merges cannot chain. Unmerge the neighbor first.";
   }
-  if (card.data?.[cellIdx + 1] && !card.data?.[cellIdx]?.canPlayId) {
+  if (card.data?.[cellIdx + 1] && !wristbandCellHasCan(card.data?.[cellIdx])) {
     return "Clear the cell to the right before merging.";
   }
   return "";
@@ -182,7 +184,7 @@ function getWristbandMergeBlockReason(cardIdx, cellIdx) {
 // A Can call may absorb an occupied neighbor; that neighbor's play is cleared.
 function wristbandMergeClearsNeighbor(cardIdx, cellIdx) {
   const card = wristbandCards[cardIdx];
-  return Boolean(card?.data?.[cellIdx + 1]) && Boolean(card?.data?.[cellIdx]?.canPlayId);
+  return Boolean(card?.data?.[cellIdx + 1]) && wristbandCellHasCan(card?.data?.[cellIdx]);
 }
 
 function mergeWristbandCell(cardIdx, cellIdx) {
@@ -193,11 +195,13 @@ function mergeWristbandCell(cardIdx, cellIdx) {
   }
   const card = wristbandCards[cardIdx];
   const clearsNeighbor = wristbandMergeClearsNeighbor(cardIdx, cellIdx);
+  const absorbedKey = getWbSelectedCellKey(cardIdx, cellIdx + 1);
   mutateWristbandState(
     () => {
       card.merges = normalizeWristbandMerges([...(card.merges || []), cellIdx], getWristbandColumnCount());
       if (clearsNeighbor) card.data[cellIdx + 1] = null;
-      delete cellCustomizations[getWbSelectedCellKey(cardIdx, cellIdx + 1)];
+      delete cellCustomizations[absorbedKey];
+      setWbSelectedCells(wbSelectedCells.filter((key) => key !== absorbedKey));
     },
     { renderPlays: true },
   );

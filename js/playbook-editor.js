@@ -127,10 +127,11 @@ function _getPlayEditorPersonnelChoices(play) {
     .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
 }
 
-function choosePlayPersonnelVariant(play) {
+function choosePlayPersonnelVariant(play, trigger) {
   return new Promise((resolve) => {
     const choices = _getPlayEditorPersonnelChoices(play);
     const overlay = document.createElement("div");
+    overlay.id = "pbPersonnelVariantPickerOverlay";
     // The shared modal system is visible-only. "show" is a legacy class used
     // by a different overlay family and leaves this picker fully hidden.
     overlay.className = "custom-modal-overlay visible pb-personnel-picker-overlay";
@@ -144,15 +145,16 @@ function choosePlayPersonnelVariant(play) {
       }).join("")
       : `<p class="pb-editor-hint">No unused team personnel packages yet. Add a custom label below.</p>`;
     overlay.innerHTML = `<div class="custom-modal pb-personnel-picker" role="document">
-      <div class="custom-modal-header"><h2>Choose Personnel Variant</h2><button type="button" class="modal-close" aria-label="Close">×</button></div>
+      <div class="custom-modal-header"><h2 class="custom-modal-title">Choose Personnel Variant</h2><button type="button" class="btn btn-sm modal-close" aria-label="Close">×</button></div>
       <div class="custom-modal-body">
         <p class="pb-editor-hint">Use an existing team package whenever possible. This keeps filtering, packages, and wristbands consistent.</p>
         <div class="pb-personnel-picker-grid">${choiceHtml}</div>
         <div class="pb-personnel-picker-custom"><label for="pbPersonnelVariantCustom">New personnel label</label><div><input id="pbPersonnelVariantCustom" type="text" maxlength="60" placeholder="Only if this is a new package" /><button type="button" class="btn btn-sm btn-secondary" data-action="custom">Add custom</button></div></div>
       </div>
-      <div class="custom-modal-footer"><button type="button" class="btn" data-action="cancel">Cancel</button></div>
+      <div class="custom-modal-actions"><button type="button" class="btn" data-action="cancel">Cancel</button></div>
     </div>`;
     const finish = (value) => {
+      closeLayer(overlay);
       overlay.remove();
       resolve(value || "");
     };
@@ -168,19 +170,30 @@ function choosePlayPersonnelVariant(play) {
       }
     });
     overlay.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") finish("");
       if (event.key === "Enter" && event.target.id === "pbPersonnelVariantCustom") {
         event.preventDefault();
         finish(event.target.value || "");
       }
     });
     document.body.appendChild(overlay);
-    const input = overlay.querySelector("#pbPersonnelVariantCustom");
-    if (input) input.focus();
+    openLayer(overlay, {
+      id: "pbPersonnelVariantPickerOverlay",
+      scrollElement: overlay.querySelector(".custom-modal-body"),
+      blocking: true,
+      exclusive: false,
+      initialFocus: overlay.querySelector("#pbPersonnelVariantCustom"),
+      returnFocus: trigger,
+      onEscape: () => finish(""),
+    });
   });
 }
 
-async function addPlayPersonnelVariant() {
+function _renderPlayEditorVariant(play, focusTarget = ".pb-personnel-variant-choice.is-active") {
+  _populateEditorForm(play, false);
+  focusLayerElement(document.querySelector(`#playEditorBody ${focusTarget}`));
+}
+
+async function addPlayPersonnelVariant(trigger) {
   if (!_playEditorVariantActionReady()) return;
   const basePlay = plays?.[_editingMasterIdx];
   const play = _getPlayEditorVariantSource(basePlay);
@@ -189,7 +202,7 @@ async function addPlayPersonnelVariant() {
     return;
   }
   const context = _playEditorVariantActionContext(basePlay);
-  const value = await choosePlayPersonnelVariant(play);
+  const value = await choosePlayPersonnelVariant(play, trigger);
   if (!value) return;
   if (!_playEditorVariantActionIsCurrent(context)) return;
   const personnel = typeof normalizePersonnelVariantText === "function"
@@ -218,7 +231,7 @@ async function addPlayPersonnelVariant() {
   if (typeof normalizePlayPersonnelVariants === "function") normalizePlayPersonnelVariants(staged);
   _setPendingPlayEditorPersonnelVariants(staged.personnelVariants);
   _editingPersonnelVariantId = staged.personnelVariants[staged.personnelVariants.length - 1]?.id || "base";
-  _populateEditorForm(basePlay, false);
+  _renderPlayEditorVariant(basePlay);
   const packageCopy = addedTeamPackage
     ? ` ${personnel} is now available across team personnel tools.`
     : "";
@@ -228,13 +241,14 @@ async function addPlayPersonnelVariant() {
   });
 }
 
-async function renamePlayPersonnelVariant() {
+async function renamePlayPersonnelVariant(trigger) {
   if (!_playEditorVariantActionReady()) return;
   const basePlay = plays?.[_editingMasterIdx];
   const play = _getPlayEditorVariantSource(basePlay);
   const selected = _getEditingPersonnelVariant(play);
   if (!play || !selected || selected.isBase) return;
   const context = _playEditorVariantActionContext(basePlay);
+  focusLayerElement(trigger);
   const value = await showPrompt("Rename this approved personnel variant.", selected.personnel, {
     title: "Rename Personnel Variant", iconName: "pencil",
   });
@@ -249,17 +263,16 @@ async function renamePlayPersonnelVariant() {
     showToast(`${personnel} is already approved for this play.`, { type: "warning" });
     return;
   }
-  const variants = Array.isArray(play.personnelVariants) ? [...play.personnelVariants] : [];
-  const target = variants.find((variant) => variant.id === selected.id);
-  if (!target) return;
-  target.personnel = personnel;
+  const variants = play.personnelVariants.map((variant) =>
+    variant.id === selected.id ? { ...variant, personnel } : variant,
+  );
   const staged = { ...basePlay, personnelVariants: variants };
   if (typeof normalizePlayPersonnelVariants === "function") normalizePlayPersonnelVariants(staged);
   _setPendingPlayEditorPersonnelVariants(staged.personnelVariants);
-  _populateEditorForm(basePlay, false);
+  _renderPlayEditorVariant(basePlay, '[data-action="renamePlayPersonnelVariant"]');
 }
 
-async function removePlayPersonnelVariant() {
+async function removePlayPersonnelVariant(trigger) {
   if (!_playEditorVariantActionReady()) return;
   const basePlay = plays?.[_editingMasterIdx];
   const play = _getPlayEditorVariantSource(basePlay);
@@ -268,14 +281,14 @@ async function removePlayPersonnelVariant() {
   const context = _playEditorVariantActionContext(basePlay);
   const confirmed = await showConfirm(
     `Remove <strong>${escapeHtml(selected.personnel)}</strong> as an approved variant? Base play data will not change.`,
-    { title: "Remove Personnel Variant", iconName: "trash", confirmText: "Remove", danger: true },
+    { title: "Remove Personnel Variant", iconName: "trash", confirmText: "Remove", danger: true, returnFocus: trigger },
   );
   if (!confirmed) return;
   if (!_playEditorVariantActionIsCurrent(context)) return;
   const variants = (play.personnelVariants || []).filter((variant) => variant.id !== selected.id);
   _setPendingPlayEditorPersonnelVariants(variants);
   _editingPersonnelVariantId = "base";
-  _populateEditorForm(basePlay, false);
+  _renderPlayEditorVariant(basePlay);
 }
 
 function resetPlayPersonnelVariantOverrides() {
@@ -284,12 +297,11 @@ function resetPlayPersonnelVariantOverrides() {
   const play = _getPlayEditorVariantSource(basePlay);
   const selected = _getEditingPersonnelVariant(play);
   if (!basePlay || !selected || selected.isBase) return;
-  const variants = Array.isArray(play.personnelVariants) ? [...play.personnelVariants] : [];
-  const target = variants.find((variant) => variant.id === selected.id);
-  if (!target) return;
-  target.overrides = {};
+  const variants = play.personnelVariants.map((variant) =>
+    variant.id === selected.id ? { ...variant, overrides: {} } : variant,
+  );
   _setPendingPlayEditorPersonnelVariants(variants);
-  _populateEditorForm(basePlay, false);
+  _renderPlayEditorVariant(basePlay, '[data-action="resetPlayPersonnelVariantOverrides"]');
   showToast(`${selected.personnel} now inherits the base play.`, { duration: 1800, type: "success" });
 }
 
@@ -742,8 +754,8 @@ function _renderRuleInheritanceResults() {
   }).join("");
 }
 
-function openPlayRuleInheritance() {
-  closePlayRuleInheritance({ returnFocus: false });
+function openPlayRuleInheritance(trigger) {
+  closePlayRuleInheritance({ returnFocus: false, immediate: true });
   const overlay = document.createElement("div");
   overlay.id = "playRuleInheritanceOverlay";
   overlay.className = "custom-modal-overlay visible pb-rule-inherit-overlay";
@@ -769,8 +781,7 @@ function openPlayRuleInheritance() {
     </div>`;
   document.body.appendChild(overlay);
   _renderRuleInheritanceResults();
-  const searchInput = document.getElementById("playRuleInheritanceSearch");
-  if (searchInput) setTimeout(() => searchInput.focus(), 0);
+  const searchInput = overlay.querySelector("#playRuleInheritanceSearch");
   if (typeof openLayer === "function") {
     openLayer(overlay, {
       id: "playRuleInheritanceOverlay",
@@ -780,8 +791,12 @@ function openPlayRuleInheritance() {
       // Keep the editor's layer active so dismissing the picker cannot unlock
       // the document or lose the editor's original return-focus target.
       exclusive: false,
+      initialFocus: searchInput,
+      returnFocus: trigger,
       onEscape: () => closePlayRuleInheritance(),
     });
+  } else {
+    searchInput?.focus();
   }
 }
 
@@ -794,7 +809,9 @@ function closePlayRuleInheritance(options = {}) {
   if (!overlay) return;
   if (typeof closeLayer === "function") closeLayer("playRuleInheritanceOverlay", options);
   overlay.classList.remove("visible");
-  setTimeout(() => overlay.remove(), 180);
+  overlay.setAttribute("aria-hidden", "true");
+  if (options.immediate) overlay.remove();
+  else setTimeout(() => overlay.remove(), 180);
 }
 
 function inheritRulesFromPlay(masterIndex) {
@@ -1084,8 +1101,8 @@ function _populateEditorForm(play, isNew, options = {}) {
     section.fields.forEach((field) => {
       const val = play[field.key] || "";
       const wideClass = field.wide ? " pb-editor-field-wide" : "";
-      const inherited = editingVariant && !Object.prototype.hasOwnProperty.call(selectedVariant.overrides || {}, field.key);
       const personnelVariantField = editingVariant && field.key === "personnel";
+      const inherited = editingVariant && !personnelVariantField && !Object.prototype.hasOwnProperty.call(selectedVariant.overrides || {}, field.key);
       const readOnly = editingVariant && !PLAY_PERSONNEL_VARIANT_OVERRIDE_FIELDS.includes(field.key);
       html += `<div class="pb-editor-field${wideClass}${inherited ? " is-inherited" : ""}">`;
       html += `<label for="pe-${field.key}">${escapeHtml(personnelVariantField ? "Variant Personnel" : field.key === "personnel" ? "Primary Personnel" : field.label)}${inherited ? ' <span class="pb-editor-inherited">Inherited</span>' : ""}</label>`;
@@ -1126,24 +1143,7 @@ function _populateEditorForm(play, isNew, options = {}) {
 
   setInnerHTML(body, html);
   _playEditorMoveCoreToTop(body);
-  const variantActions = {
-    addPlayPersonnelVariant,
-    renamePlayPersonnelVariant,
-    resetPlayPersonnelVariantOverrides,
-    removePlayPersonnelVariant,
-  };
-  body.querySelectorAll("[data-action]").forEach((button) => {
-    const handler = variantActions[button.dataset.action];
-    if (typeof handler !== "function") return;
-    button.addEventListener("click", (event) => {
-      // The editor is re-rendered after every personnel action. Handle these
-      // controls locally so they remain reliable even when global delegation
-      // is busy with another overlay or menu.
-      event.preventDefault();
-      event.stopPropagation();
-      handler();
-    });
-  });
+  _wirePlayEditorFieldActions(body);
   body.querySelectorAll("[data-personnel-variant-id]").forEach((button) => {
     button.addEventListener("click", () => {
       const nextId = String(button.dataset.personnelVariantId || "base");
@@ -1151,7 +1151,7 @@ function _populateEditorForm(play, isNew, options = {}) {
       if (!_playEditorVariantActionReady()) return;
       _editingPersonnelVariantId = nextId;
       const master = plays?.[_editingMasterIdx];
-      if (master) _populateEditorForm(master, false);
+      if (master) _renderPlayEditorVariant(master);
     });
   });
   overlay.removeAttribute("inert");
@@ -1210,6 +1210,31 @@ function _populateEditorForm(play, isNew, options = {}) {
     first.focus();
   }, 100);
   _playEditorFormSnapshot = _capturePlayEditorDraftSnapshot();
+}
+
+function _wirePlayEditorFieldActions(body) {
+  if (body.dataset.fieldActionsWired === "true") return;
+  const editorFieldActions = {
+    addPlayPersonnelVariant,
+    renamePlayPersonnelVariant,
+    resetPlayPersonnelVariantOverrides,
+    removePlayPersonnelVariant,
+    openPlayRuleInheritance,
+    findPlayEditorOpposite,
+    addPlayEditorSameAs,
+    findPlayEditorCan,
+  };
+  body.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-action]");
+    if (!button) return;
+    const handler = editorFieldActions[button.dataset.action];
+    if (typeof handler !== "function") return;
+    // Keep forwarding the launcher when a field or its picker replaces it.
+    event.preventDefault();
+    event.stopPropagation();
+    handler(button);
+  });
+  body.dataset.fieldActionsWired = "true";
 }
 
 function _playEditorConflictNotice() {
@@ -1488,7 +1513,9 @@ async function _savePlayEditor(opts = {}) {
         if (next && next !== base) playerRules[field] = next;
       });
       if (Object.keys(playerRules).length) overrides.playerRules = playerRules;
-      target.overrides = overrides;
+      stagedSource.personnelVariants = stagedSource.personnelVariants.map((variant) =>
+        variant.id === target.id ? { ...variant, overrides } : variant,
+      );
       if (typeof normalizePlayPersonnelVariants === "function") normalizePlayPersonnelVariants(stagedSource);
       existing.personnelVariants = stagedSource.personnelVariants;
     } else {
@@ -2791,10 +2818,17 @@ function _buildPlayEditorRelationsSection(isNew) {
   return `<div class="pb-editor-section pb-editor-relations" id="peRelations">${_playEditorRelationsMarkup(isNew)}</div>`;
 }
 
-function _renderPlayEditorRelations() {
+function _focusPlayEditorRelationLauncher(action) {
+  if (action) focusLayerElement(document.querySelector(`#peRelations [data-action="${action}"]`));
+}
+
+function _renderPlayEditorRelations(launcherAction) {
   const host = document.getElementById("peRelations");
   if (!host || !document.getElementById("playEditorOverlay")?.classList.contains("visible")) return;
+  const active = document.activeElement;
+  const focusAction = host.contains(active) && active.matches(".pb-rel-add") ? active.dataset.action : "";
   setInnerHTML(host, _playEditorRelationsMarkup(_editingMasterIdx < 0));
+  _focusPlayEditorRelationLauncher(launcherAction || focusAction);
 }
 
 function _playEditorRefreshLivePreview() {
@@ -2840,8 +2874,10 @@ function _playEditorCollectRelationDraft() {
   return draft;
 }
 
-async function _playEditorPickRelation(kind, options = {}) {
+async function _playEditorPickRelation(kind, { trigger, ...options } = {}) {
   if (_playEditorSaving || _playEditorWaitForMedia() || !document.getElementById("peRelations")) return null;
+  focusLayerElement(trigger);
+  const launcherAction = trigger?.dataset.action;
   if (_editingMasterIdx < 0) {
     const pending = _pendingPlayEditorRelations;
     const picked = await pickPlayRelation(_playEditorCollectRelationDraft(), kind, { deferLink: true });
@@ -2855,7 +2891,7 @@ async function _playEditorPickRelation(kind, options = {}) {
     } else if (id !== pending.oppositeId && !pending.sameAsIds.includes(id)) {
       pending.sameAsIds.push(id);
     }
-    _renderPlayEditorRelations();
+    _renderPlayEditorRelations(launcherAction);
     return picked;
   }
   if (!_playEditorDraftMatches(_playEditorFormSnapshot)) {
@@ -2876,22 +2912,23 @@ async function _playEditorPickRelation(kind, options = {}) {
     _editingFilteredIdx = filteredIndex;
     _populateEditorForm(play, false);
     if (body) body.scrollTop = scrollTop;
+    _focusPlayEditorRelationLauncher(launcherAction);
   } else {
-    _renderPlayEditorRelations();
+    _renderPlayEditorRelations(launcherAction);
   }
   return picked;
 }
 
-function findPlayEditorOpposite() {
-  return _playEditorPickRelation("opposite");
+function findPlayEditorOpposite(trigger) {
+  return _playEditorPickRelation("opposite", { trigger });
 }
 
-function addPlayEditorSameAs() {
-  return _playEditorPickRelation("sameAs");
+function addPlayEditorSameAs(trigger) {
+  return _playEditorPickRelation("sameAs", { trigger });
 }
 
-function findPlayEditorCan() {
-  return _playEditorPickRelation("can");
+function findPlayEditorCan(trigger) {
+  return _playEditorPickRelation("can", { trigger });
 }
 
 async function unlinkPlayEditorRelation(arg) {

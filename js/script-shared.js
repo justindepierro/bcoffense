@@ -40,11 +40,21 @@ function applyScriptControlsMode(mode = getScriptControlsMode()) {
   const scriptPanel = document.getElementById("script");
   if (!scriptPanel) return;
 
+  const modeSelect = document.getElementById("scriptControlsMode");
+  const isFieldView = normalized === "field";
+  const moveFocus = isFieldView && modeSelect === document.activeElement;
   scriptPanel.dataset.controlsMode = normalized;
 
-  const modeSelect = document.getElementById("scriptControlsMode");
   if (modeSelect && modeSelect.value !== normalized) {
     modeSelect.value = normalized;
+  }
+
+  const activeSurface = isFieldView ? "field" : "build";
+  for (const button of scriptPanel.querySelectorAll(".script-surface-btn")) {
+    const isActive = button.dataset.surface === activeSurface;
+    button.setAttribute("aria-pressed", String(isActive));
+    // The workbench select is hidden in Field View. Keep focus on a view control.
+    if (isActive && moveFocus) focusLayerElement(button);
   }
 }
 

@@ -495,7 +495,7 @@ function syncWbCellPopupMergeButton(cardIdx, cellIdx, play, selectionPending = f
     const isAnchor = getWristbandCardAnchorSet(cardIdx).has(cellIdx);
     mergeBtn.classList.toggle("hidden", wbPlayerCardMode);
     mergeBtn.disabled = selectionPending;
-    const hasCan = Boolean(play?.canPlayId);
+    const hasCan = wristbandCellHasCan(play);
     mergeBtn.textContent = isAnchor
       ? "Unmerge cells"
       : hasCan
@@ -511,10 +511,15 @@ async function toggleCellPopupMerge() {
   if (wasAnchor) {
     unmergeWristbandCell(cardIdx, cellIdx);
   } else {
+    const reason = getWristbandMergeBlockReason(cardIdx, cellIdx);
+    if (reason) {
+      showToast(reason, { type: "warning" });
+      return;
+    }
     if (wristbandMergeClearsNeighbor(cardIdx, cellIdx)) {
       const confirmed = await showConfirm(
         "The play in the cell to the right will be removed so the Can call can span both cells.",
-        { title: "Merge Can cell", confirmText: "Merge", danger: true },
+        { title: "Merge Can cell", confirmText: "Merge", danger: true, returnFocus: document.getElementById("cellPopupMergeBtn") },
       );
       if (!confirmed) return;
     }

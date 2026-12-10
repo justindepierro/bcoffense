@@ -535,6 +535,8 @@ function openWristbandPrintPreview(requestedMode = "classic") {
   layoutSelect.value = wbPrintPreviewMode;
 
   const defaultCardIndexes = new Set(_getWbDefaultPrintCardIndexes(isPlayer));
+  const previewCardSelect = document.getElementById("wbPrintPreviewCard");
+  if (previewCardSelect) previewCardSelect.value = "";
   const hasScriptPages = wristbandCards.some((card) => _getWbPrintScriptPageMeta(card));
   const cardLegend = document.getElementById("wbPrintCardLegend");
   const cardHelp = document.getElementById("wbPrintCardHelp");
@@ -613,7 +615,7 @@ function closeWristbandPrintPreview() {
 function _getSelectedWbPrintCards() {
   return Array.from(document.querySelectorAll(".wb-print-card-choice:checked"))
     .map((input) => parseInt(input.value, 10))
-    .filter(Number.isInteger);
+    .filter((cardIdx) => Number.isInteger(cardIdx) && wristbandCards[cardIdx]);
 }
 
 function _getSelectedWbPrintPositions() {
@@ -720,6 +722,63 @@ function _countWbClippedPreviewCells(canvas) {
   }).length;
 }
 
+function _getWbPreviewCardIndex(cardIndexes) {
+  const select = document.getElementById("wbPrintPreviewCard");
+  if (!select) return cardIndexes[0];
+  const priorIndex = parseInt(select.value, 10);
+  const index = cardIndexes.includes(priorIndex) ? priorIndex : cardIndexes[0];
+  select.closest("label").hidden = cardIndexes.length < 2;
+  select.replaceChildren(...cardIndexes.map((cardIdx) =>
+    new Option(wristbandCards[cardIdx]?.name || `Card ${cardIdx + 1}`, String(cardIdx)),
+  ));
+  select.value = index == null ? "" : String(index);
+  return index;
+}
+
+function _renderWbPrintPreviewCards(canvas, cardIndexes, isPlayer, positionKey, blankRules) {
+  const previewIndex = _getWbPreviewCardIndex(cardIndexes);
+  const opts = getWristbandDisplayOptions();
+  const printDisplayCache = new Map();
+  const measurement = document.createElement("div");
+  measurement.className = "wb-print-preview-measurement";
+  measurement.setAttribute("aria-hidden", "true");
+  const cards = cardIndexes.map((cardIdx) => {
+    const card = wristbandCards[cardIdx];
+    const target = cardIdx === previewIndex ? canvas : measurement;
+    target.insertAdjacentHTML("beforeend", isPlayer
+      ? _buildPlayerPrintCard(card, cardIdx, positionKey, opts, { blankRules })
+      : _buildClassicWristbandPrintCard(card, cardIdx, opts, printDisplayCache));
+    const element = target.lastElementChild;
+    if (!isPlayer) element.classList.add("wb-print-preview-classic-card");
+    return { cardIdx, element };
+  });
+  canvas.appendChild(measurement);
+  const counts = new Map(cards.map(({ cardIdx, element }) => [cardIdx, _countWbClippedPreviewCells(element)]));
+  measurement.remove();
+
+  const select = document.getElementById("wbPrintPreviewCard");
+  for (const option of select?.options || []) {
+    const clipped = counts.get(Number(option.value));
+    if (clipped) option.textContent += ` (${clipped} clipped)`;
+  }
+  const warnings = [];
+  const inPreview = counts.get(previewIndex) || 0;
+  if (inPreview) warnings.push(inPreview === 1
+    ? "One call cell is clipped on the previewed card."
+    : `${inPreview} call cells are clipped on the previewed card.`);
+
+  counts.delete(previewIndex);
+  const otherCards = Array.from(counts.values()).filter(Boolean);
+  const outsidePreview = otherCards.reduce((sum, count) => sum + count, 0);
+  if (outsidePreview) {
+    const cardsLabel = otherCards.length === 1 ? "another selected card" : `${otherCards.length} other selected cards`;
+    warnings.push(outsidePreview === 1
+      ? `One call cell is clipped on ${cardsLabel}.`
+      : `${outsidePreview} call cells are clipped on ${cardsLabel}.`);
+  }
+  return warnings;
+}
+
 function renderWristbandPrintPreview() {
   const layoutSelect = document.getElementById("wbPrintLayoutMode");
   if (!layoutSelect) return;
@@ -800,24 +859,8 @@ function renderWristbandPrintPreview() {
     canvas.style.setProperty("--wristband-print-height", printProfile.height);
     canvas.style.setProperty("--wb-print-preview-rows", String(WB_ROWS));
     canvas.dataset.wbPrintSize = printProfile.id;
-    const previewCardIdx = cardIndexes[0];
-    const previewCard = wristbandCards[previewCardIdx];
     const previewPositionKey = positionKeys[0] || wbPlayerCardPos || "respQ";
-    if (previewCard) {
-      const opts = getWristbandDisplayOptions();
-      if (isPlayer) {
-        canvas.innerHTML = _buildPlayerPrintCard(previewCard, previewCardIdx, previewPositionKey, opts, { blankRules });
-      } else {
-        canvas.innerHTML = _buildClassicWristbandPrintCard(previewCard, previewCardIdx, opts);
-        canvas.firstElementChild?.classList.add("wb-print-preview-classic-card");
-      }
-      const clippedCalls = _countWbClippedPreviewCells(canvas);
-      if (clippedCalls > 0) {
-        warnings.push(clippedCalls === 1
-          ? "One call cell is clipped on the previewed card."
-          : `${clippedCalls} call cells are clipped on the previewed card.`);
-      }
-    }
+    warnings.push(..._renderWbPrintPreviewCards(canvas, cardIndexes, isPlayer, previewPositionKey, blankRules));
   }
 
   const warningContainer = document.getElementById("wbPrintPreviewWarnings");

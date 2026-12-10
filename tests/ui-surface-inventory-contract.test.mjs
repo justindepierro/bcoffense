@@ -107,6 +107,7 @@ const UI_SURFACES = Object.freeze({
   playPresentationDetailPanel: { owner: "index.html", pattern: "nonblocking-drawer", scrollOwner: "panel" },
   playPresentationOverlay: { owner: "index.html", pattern: "blocking-layer", scrollOwner: "layer" },
   playReadinessModalOverlay: { owner: "js/play-readiness.js", pattern: "blocking-layer", scrollOwner: "layer" },
+  pbPersonnelVariantPickerOverlay: { owner: "js/playbook-editor.js", pattern: "blocking-layer", scrollOwner: "layer" },
   playRuleInheritanceOverlay: { owner: "js/playbook-editor.js", pattern: "blocking-layer", scrollOwner: "layer" },
   playRelationPickerOverlay: { owner: "js/play-relations.js", pattern: "blocking-layer", scrollOwner: "layer" },
   ppDiscDrawer: { owner: "index.html", pattern: "nonblocking-drawer", scrollOwner: "panel" },
@@ -316,6 +317,7 @@ for (const [name, surfaceId] of [
 const playbookEditor = await source("js/playbook-editor.js");
 assert.match(playbookEditor, /openLayer\(overlay, \{[\s\S]*?id: "playEditorOverlay"[\s\S]*?scrollElement: body \|\| overlay[\s\S]*?blocking: true[\s\S]*?onEscape:/, "the Playbook editor uses the shared blocking-layer lifecycle without resetting its focus target during play-to-play navigation");
 assert.match(playbookEditor, /closeLayer\("playEditorOverlay"/, "the Playbook editor releases its layer state before it is hidden");
+assert.match(playbookEditor, /openLayer\(overlay, \{[\s\S]*?id: "pbPersonnelVariantPickerOverlay"[\s\S]*?blocking: true[\s\S]*?exclusive: false[\s\S]*?returnFocus: trigger[\s\S]*?onEscape:/, "the Playbook personnel picker owns Escape and returns to the editor control");
 assert.match(playbookEditor, /openLayer\(overlay, \{[\s\S]*?id: "playRuleInheritanceOverlay"[\s\S]*?blocking: true[\s\S]*?exclusive: false[\s\S]*?onEscape:/, "rule inheritance nests above the editor without unlocking the underlying edit session");
 assert.match(playbookEditor, /closeLayer\("playRuleInheritanceOverlay"/, "the rule inheritance picker releases its layer state before removal");
 const playRelations = await source("js/play-relations.js");

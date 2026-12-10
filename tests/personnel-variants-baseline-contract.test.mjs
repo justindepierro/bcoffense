@@ -110,7 +110,7 @@ assert.match(editor, /Editing base play[\s\S]*?Editing \$\{escapeHtml\(selected\
   "the editor gives distinct base and variant editing feedback");
 assert.match(editor, /existing\.personnelVariants = stagedSource\.personnelVariants/,
   "saving a variant writes only the canonical base play's variant collection");
-assert.match(editor, /function choosePlayPersonnelVariant\(play\)/,
+assert.match(editor, /choosePlayPersonnelVariant\(play, trigger\)/,
   "adding a personnel variant begins with a team-package picker");
 assert.match(editor, /function _autoSaveCurrentEditorFields\(\)[\s\S]*?savePlayEditor\(\{ keepOpen: true, suppressFeedback: true \}\)/,
   "Playbook editor next/previous navigation reuses the variant-aware save boundary");
@@ -132,8 +132,8 @@ assert.match(await read("js/team-settings.js"), /function ensureTeamPersonnelPac
   "Team Settings owns durable registration of reusable personnel packages");
 assert.match(await read("js/team-settings.js"), /getPlayPersonnelOptions\(play\)\.map\(\(option\) => option\.personnel\)/,
   "existing personnel variants also appear in the team personnel vocabulary");
-assert.match(editor, /const variantActions = \{[\s\S]*?addPlayPersonnelVariant/,
-  "personnel editor actions are wired locally after each modal render");
+assert.match(editor, /const editorFieldActions = \{[\s\S]*?addPlayPersonnelVariant/,
+  "editor field delegation retains personnel actions across renders");
 assert.match(scriptShared, /scriptPersonnelVariantId/,
   "Script rows preserve a stable personnel variant reference during source refreshes");
 assert.match(scriptShared, /getEffectivePlayVariant\(play, variantId\)/,
@@ -152,8 +152,8 @@ assert.match(scriptAdd, /copy\.scriptPersonnelVariantId = personnelVariantId/,
   "Script records retain a stable approved personnel variant reference");
 assert.match(scriptAdd, /createScriptPlayFromGamePlan\(play, options = \{\}\)[\s\S]*?personnelVariantId: String\(play\?\.personnelVariantId/,
   "Game Plan to Script carries the selected personnel variant into the Script-specific selection field");
-assert.match(wristband, /function getWristbandEffectiveCellPlay\([\s\S]*?getEffectivePlayVariant\(sourcePlay \|\| getWristbandCanonicalPlaySource\(play\), variantId\)[\s\S]*?effective\?\.personnelVariantId === variantId \? effective : play/,
-  "Wristband cells resolve an approved selection from the canonical source and retain the saved call otherwise");
+assert.match(wristband, /function getWristbandEffectiveCellPlay\([\s\S]*?getEffectivePlayVariant\(sourcePlay \|\| getWristbandCanonicalPlaySource\(play\), variantId\)[\s\S]*?effective\?\.personnelVariantId === variantId \? \{ \.\.\.effective, play: play\?\.play \?\? effective\.play \} : play/,
+  "Wristband cells apply approved fields from the canonical source while preserving the local play name");
 assert.match(wristband, /findPlaybookSourceForPlay\(play\) \|\| play/,
   "Wristband cells resolve newly added variants from the canonical Playbook source, not a stale saved-card snapshot");
 assert.match(wristband, /personnelDisplayVariantIds/,
