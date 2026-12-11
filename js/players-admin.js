@@ -12,6 +12,7 @@ let _paPlayers = [];
 let _paLoadController = null;
 let _paRosterFocusId = "";
 let _paInviteInFlight = false;
+const _paResendsInFlight = new Set();
 
 function normalizePlayerAccountEmail(value = "") {
   return String(value || "").trim().toLowerCase();
@@ -262,8 +263,9 @@ function renderPlayerRow(p, linkContext = getPlayerAccountRosterLinkContext()) {
 
   let actions = "";
   if (p.status === "invited") {
+    const resendPending = _paResendsInFlight.has(String(p.id)) ? ' aria-disabled="true"' : "";
     actions = `
-      <button class="btn btn-sm pa-action-btn" data-action="playerAdminResend" data-arg="${escapeHtml(p.id)}" title="Resend invite email">Resend</button>
+      <button class="btn btn-sm pa-action-btn" data-action="playerAdminResend" data-arg="${escapeHtml(p.id)}" title="Resend invite email"${resendPending}>Resend</button>
       <button class="btn btn-sm pa-action-btn" data-action="playerAdminCopyLink" data-arg="${escapeHtml(p.id)}" title="Copy invite link">Copy Link</button>`;
   } else if (p.status === "active") {
     actions = `
@@ -558,11 +560,22 @@ async function submitPlayerInvite() {
 }
 
 async function playerAdminResend(userId) {
-  await _playerAction(userId, "resend", async (data) => {
-    const feedback = getAccountInviteFeedback(data);
-    if (feedback.sent) showToast("Invitation email resent.", { duration: 2500, type: "success" });
-    else await showModal(accountInviteFeedbackHtml(feedback), { title: "Invitation Email", icon: "🔗" });
-  });
+  if (_paResendsInFlight.has(userId)) return;
+  const resendButton = () => document.querySelector(
+    `#playersAdminBody [data-action="playerAdminResend"][data-arg="${CSS.escape(userId)}"]`,
+  );
+  _paResendsInFlight.add(userId);
+  resendButton()?.setAttribute("aria-disabled", "true");
+  try {
+    await _playerAction(userId, "resend", async (data) => {
+      const feedback = getAccountInviteFeedback(data);
+      if (feedback.sent) showToast("Invitation email resent.", { duration: 2500, type: "success" });
+      else await showModal(accountInviteFeedbackHtml(feedback), { title: "Invitation Email", icon: "🔗" });
+    });
+  } finally {
+    _paResendsInFlight.delete(userId);
+    resendButton()?.removeAttribute("aria-disabled");
+  }
 }
 
 async function playerAdminCopyLink(userId) {

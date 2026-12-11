@@ -148,6 +148,130 @@ test("Managed study grants expose only permitted visible play and study commands
   await expect(playersHeader(page)).toBeFocused();
 });
 
+test("Managed Player Accounts targets the selected row through copy and resend retry", async ({ page, context }, testInfo) => {
+  await context.route(/^https?:\/\/(?!127\.0\.0\.1:)/, (route) => route.abort());
+  const selected = { id: "audit-player-second", email: "audit-second@example.test", displayName: "Audit Second Player",
+    role: "player", status: "invited" };
+  const neighbor = { id: "audit-player-first", email: "audit-first@example.test", displayName: "Audit First Player",
+    role: "player", status: "invited" };
+  const copyPath = "/auth/accept-invite?token=audit-second-copy";
+  const retryPath = "/auth/accept-invite?token=audit-second-retry";
+  const requests = [];
+  let releaseFirstResend;
+  const pendingResend = new Promise((resolve) => { releaseFirstResend = resolve; });
+  await page.route(/\/auth\/players(?:\/[^/?]+)?(?:\?|$)/, async (route) => {
+    const request = route.request();
+    if (request.method() === "GET") return route.fulfill({ json: { ok: true, players: [neighbor, selected] } });
+    const path = new URL(request.url()).pathname;
+    const { action } = request.postDataJSON();
+    requests.push({ path, action });
+    if (path !== `/auth/players/${selected.id}`) {
+      return route.fulfill({ status: 422, json: { ok: false, error: "Wrong fixture player" } });
+    }
+    if (action === "resend" && requests.filter((item) => item.action === action).length === 1) {
+      await pendingResend;
+      return route.fulfill({ status: 503, json: { ok: false, error: "Fixture delivery is temporarily unavailable." } });
+    }
+    return route.fulfill({ json: { ok: true, inviteSent: false, inviteDelivery: "manual",
+      inviteUrl: action === "copy-link" ? copyPath : retryPath } });
+  });
+  await openStudySession(page, "coach", ["tab:dashboard", "feature:manage_players"]);
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async (value) => { document.body.dataset.copiedPlayerInvite = value; } },
+  }));
+
+  const accounts = page.getByRole("dialog", { name: /Player Accounts & Roster Links/ });
+  const selectedRow = accounts.locator(".pa-row").filter({ hasText: selected.email });
+  const neighborRow = accounts.locator(".pa-row").filter({ hasText: neighbor.email });
+  const exactAction = (action) => ({ path: `/auth/players/${selected.id}`, action });
+  await playersHeader(page).press("Enter");
+  const copy = selectedRow.getByRole("button", { name: "Copy Link", exact: true });
+  await copy.press("Enter");
+  const copyUrl = new URL(copyPath, page.url()).href;
+  await expect(page.locator("body")).toHaveAttribute("data-copied-player-invite", copyUrl);
+  await expect(copy).toBeFocused();
+  expect(requests).toEqual([exactAction("copy-link")]);
+  await page.keyboard.press("Escape");
+  await expect(playersHeader(page)).toBeFocused();
+
+  await page.setViewportSize({ width: 980, height: 750 });
+  const more = page.getByRole("button", { name: "More actions", exact: true });
+  const openFromMore = async () => {
+    await more.press("Enter");
+    await page.getByRole("menuitem", { name: "Player Accounts", exact: true }).press("Enter");
+  };
+  await expect(playersHeader(page)).toBeHidden();
+  await openFromMore();
+  const resend = selectedRow.getByRole("button", { name: "Resend", exact: true });
+  const draft = accounts.getByPlaceholder("Email address");
+  await expect(resend).toBeVisible();
+  await resend.press("Enter");
+  await expect.poll(() => requests).toEqual([exactAction("copy-link"), exactAction("resend")]);
+  try {
+    await expect(resend).toBeDisabled();
+    await expect(neighborRow.getByRole("button", { name: "Resend", exact: true })).toBeEnabled();
+    await resend.press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(accounts).toBeHidden();
+    await expect(more).toBeFocused();
+    await openFromMore();
+    await expect(resend).toBeDisabled();
+    await draft.fill("unsent-fixture@example.test");
+    await resend.press("Enter");
+    await page.screenshot({ path: testInfo.outputPath("managed-player-resend-pending.png"), animations: "disabled", scale: "css" });
+  } finally {
+    releaseFirstResend();
+  }
+  const failure = page.getByRole("dialog", { name: "Error", exact: true });
+  await expect(failure).toContainText("Fixture delivery is temporarily unavailable.");
+  await failure.getByRole("button", { name: "OK", exact: true }).press("Enter");
+  expect(requests).toEqual([exactAction("copy-link"), exactAction("resend")]);
+  await expect(resend).toBeEnabled();
+  await expect(resend).toBeFocused();
+
+  await resend.press("Enter");
+  const receipt = page.getByRole("dialog", { name: "Invitation Email", exact: true });
+  const retryUrl = new URL(retryPath, page.url()).href;
+  const link = receipt.getByRole("link", { name: "Open invitation", exact: true });
+  await expect(receipt).toContainText("Share the invitation link privately.");
+  await expect(link).toHaveAttribute("href", retryUrl);
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  await receipt.getByRole("button", { name: "Copy invitation link", exact: true }).press("Enter");
+  await expect(page.locator("body")).toHaveAttribute("data-copied-player-invite", retryUrl);
+  await page.screenshot({ path: testInfo.outputPath("managed-player-resend-receipt.png"), animations: "disabled", scale: "css" });
+  await receipt.getByRole("button", { name: "OK", exact: true }).press("Enter");
+  await expect(resend).toBeFocused();
+  await expect(draft).toHaveValue("unsent-fixture@example.test");
+  await expect(selectedRow.locator(".pa-badge")).toHaveText("Pending");
+  await expect(neighborRow.locator(".pa-badge")).toHaveText("Pending");
+  expect(requests).toEqual([exactAction("copy-link"), exactAction("resend"), exactAction("resend")]);
+  await page.keyboard.press("Escape");
+  await expect(accounts).toBeHidden();
+  await expect(more).toBeFocused();
+  await testInfo.attach("managed-player-fixture-requests", {
+    body: JSON.stringify({ requests, selected: selected.id, preservedNeighbor: neighbor.id, copyUrl, retryUrl }, null, 2),
+    contentType: "application/json",
+  });
+});
+
+test("Managed coach without Player Accounts grant omits both entry points", async ({ page, context }, testInfo) => {
+  await context.route(/^https?:\/\/(?!127\.0\.0\.1:)/, (route) => route.abort());
+  const requests = [];
+  await page.route(/\/auth\/players(?:\/[^/?]+)?(?:\?|$)/, (route) => {
+    requests.push({ method: route.request().method(), path: new URL(route.request().url()).pathname });
+    return route.fulfill({ status: 403, json: { ok: false, error: "Fixture permission denied" } });
+  });
+  await openStudySession(page, "coach", ["tab:dashboard", "feature:questions"]);
+  await expect(playersHeader(page)).toBeHidden();
+  await page.setViewportSize({ width: 980, height: 750 });
+  await page.getByRole("button", { name: "More actions", exact: true }).press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Account security", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Player Accounts", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: /Player Accounts/ })).toBeHidden();
+  expect(requests).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath("managed-player-accounts-denied.png"), animations: "disabled", scale: "css" });
+});
+
 test("Player can search accessible study content without staff commands", async ({ page }) => {
   await openStudySession(page, "player", []);
   await expectTab(page, "dashboard");

@@ -2109,7 +2109,7 @@ function updateTeamAnnouncementDraft(value) {
   if (status) status.textContent = "";
 }
 
-function openTeamAnnouncementComposer() {
+function openTeamAnnouncementComposer(trigger) {
   const owner = teamAnnouncementOwner();
   const overlay = document.getElementById("teamAnnouncementOverlay");
   if (!owner || !overlay) return false;
@@ -2134,6 +2134,7 @@ function openTeamAnnouncementComposer() {
     exclusive: false,
     safeArea: true,
     initialFocus: ".team-announcement-close",
+    returnFocus: trigger,
     scrollElement: document.getElementById("teamAnnouncementBody"),
     onEscape: closeTeamAnnouncementComposer,
   });
@@ -2340,13 +2341,14 @@ async function sendTeamAnnouncement() {
   }
   teamAnnouncementSends.add(owner);
   view.statusReceiptId = null;
-  button.disabled = true;
   input.readOnly = true;
   try {
     const confirmed = id || await showConfirm("Send this announcement to all active player accounts?", {
       title: "Send team announcement", confirmText: "Send announcement",
+      returnFocus: button,
     });
     if (!confirmed || teamAnnouncementOwner() !== owner) return false;
+    button.disabled = true;
     id = id || crypto.randomUUID();
     saveTeamAnnouncementDraft(owner, { id, text: body, createdAt: draft.createdAt || Date.now() / 1000 });
     status.textContent = "Sending announcement…";

@@ -178,3 +178,62 @@ test("A large review excludes another upload and refuses replacement after a com
   await expect(page.locator(".toast-error")).toContainText("The playbook or team session changed during import");
   expect(await stored(page)).toEqual([competing]);
 });
+
+test("CSV read and save status stay accurate through a failed save and same-file retry", async ({ page }, info) => {
+  await seedPlaybook(page, [counter]);
+  await openSettings(page);
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsText;
+    const save = storageManager.setPlaybook;
+    const audit = { readCount: 0, saveCount: 0 };
+    window.auditCsvImport = audit;
+    FileReader.prototype.readAsText = function (file, encoding) {
+      audit.readCount += 1;
+      if (audit.readCount === 1) {
+        audit.resumeRead = () => read.call(this, file, encoding);
+        return;
+      }
+      return read.call(this, file, encoding);
+    };
+    storageManager.setPlaybook = async function (records, options) {
+      if (options && Object.hasOwn(options, "expectedPlaybookJson")) {
+        audit.saveCount += 1;
+        if (audit.saveCount === 1) return new Promise((resolve) => { audit.rejectSave = () => resolve(false); });
+      }
+      return save.call(this, records, options);
+    };
+  });
+
+  const status = page.getByRole("status").filter({ hasText: /Playbook/ }).and(page.locator("#globalLoadingOverlay"));
+  const csv = payload("held.csv", "PlayType,Personnel,Formation,Play\nPass,12,Trips,Audit Cross");
+  await chooseCsv(page, csv);
+  await expect(status).toHaveText("Reading Playbook CSV…");
+  await expect(status).toHaveClass(/visible/);
+  await expect(preview(page)).toBeHidden();
+  expect(await stored(page)).toEqual([counter]);
+  await page.screenshot({ path: info.outputPath("csv-reading.png"), animations: "disabled", scale: "css" });
+  await page.evaluate(() => window.auditCsvImport.resumeRead());
+
+  await expect(preview(page)).toContainText("Audit Cross");
+  await expect(status).toBeHidden();
+  await preview(page).getByRole("button", { name: /Smart Merge/ }).press("Enter");
+  await expect(status).toHaveText("Saving Playbook…");
+  await expect(status).toHaveClass(/visible/);
+  await dropCsv(page, { name: "other.csv", text: "PlayType,Personnel,Formation,Play\nRun,10,Wing,Other Call" });
+  await expect(page.locator(".toast")).toContainText("Finish the current CSV import");
+  expect(await page.evaluate(() => window.auditCsvImport.readCount)).toBe(1);
+  expect(await stored(page)).toEqual([counter]);
+  await page.screenshot({ path: info.outputPath("csv-saving.png"), animations: "disabled", scale: "css" });
+  await page.evaluate(() => window.auditCsvImport.rejectSave());
+
+  await expect(status).toBeHidden();
+  await expect(page.locator(".toast-error")).toContainText("The playbook was not confirmed saved");
+  expect(await stored(page)).toEqual([counter]);
+  await chooseCsv(page, csv);
+  await expect(preview(page)).toContainText("Audit Cross");
+  await preview(page).getByRole("button", { name: /Smart Merge/ }).press("Enter");
+  await expect(dialog(page, "Merge Complete")).toBeVisible();
+  await expect(status).toBeHidden();
+  expect(await page.evaluate(() => window.auditCsvImport.saveCount)).toBe(2);
+  expect(await stored(page)).toMatchObject([counter, { play: "Audit Cross", type: "Pass", personnel: "12", formation: "Trips" }]);
+});

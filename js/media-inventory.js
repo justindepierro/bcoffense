@@ -5,17 +5,27 @@
   const MEDIA_INVENTORY_BLOB_CONCURRENCY = 6;
   let latestMediaInventoryReport = null;
 
-  function _miOpenOverlayLayer(overlay) {
+  function _miOpenOverlayLayer(overlay, onEscape, returnFocus) {
     document.body.appendChild(overlay);
     if (typeof openLayer === "function") {
       openLayer(overlay, {
         id: overlay.id,
-        scrollElement: overlay.id,
+        scrollElement: overlay.querySelector(".pb-health-body"),
         blocking: true,
+        onEscape,
+        returnFocus,
       });
     } else if (typeof trapFocus === "function") {
       trapFocus(overlay);
     }
+  }
+
+  function _miGetReturnFocus() {
+    const layer = typeof getActiveLayerState === "function" ? getActiveLayerState() : null;
+    if (layer?.id === "mediaInventoryOverlay" || layer?.id === "legacyDiagramRecoveryOverlay") {
+      return layer.returnFocus || false;
+    }
+    return document.activeElement;
   }
 
   function _miCloseOverlayLayer(id, options = {}) {
@@ -829,7 +839,7 @@
           ${_miRenderPlayRows(legacyRecovery.automatic, "No additional exact legacy matches are waiting to be promoted.")}
           ${legacyRecovery.automatic.length > MEDIA_INVENTORY_SAMPLE_LIMIT ? `<div class="pb-health-more">Showing ${MEDIA_INVENTORY_SAMPLE_LIMIT} of ${legacyRecovery.automatic.length} exact recovery candidates.</div>` : ""}
           ${(typeof isAdminUser === "function" && isAdminUser() && legacyRecovery.automatic.length)
-            ? `<div class="pb-health-actions"><button type="button" class="btn btn-sm" data-action="openLegacyDiagramRecoveryWizard">Review ${legacyRecovery.automatic.length} exact matches</button></div>`
+            ? `<div class="pb-health-actions"><button type="button" class="btn btn-sm" data-action="openLegacyDiagramRecoveryWizard">Review ${legacyRecovery.automatic.length} exact ${legacyRecovery.automatic.length === 1 ? "match" : "matches"}</button></div>`
             : ""}
         ` : ""}
       </section>
@@ -916,6 +926,7 @@
   }
 
   window.openMediaInventoryReport = async function () {
+    const returnFocus = _miGetReturnFocus();
     _miCloseOverlayLayer("mediaInventoryOverlay", { returnFocus: false });
     const overlay = document.createElement("div");
     overlay.className = "custom-modal-overlay visible";
@@ -939,15 +950,15 @@
           <button type="button" class="btn btn-sm" data-action="closeMediaInventoryReport">Done</button>
         </div>
       </div>`;
-    _miOpenOverlayLayer(overlay);
+    _miOpenOverlayLayer(overlay, window.closeMediaInventoryReport, returnFocus);
+    const body = overlay.querySelector("#mediaInventoryBody");
     try {
       const report = await buildMediaInventoryReport();
+      if (!overlay.isConnected) return;
       latestMediaInventoryReport = report;
-      const body = document.getElementById("mediaInventoryBody");
-      if (body) body.innerHTML = renderMediaInventoryReport(report);
+      body.innerHTML = renderMediaInventoryReport(report);
     } catch (err) {
-      const body = document.getElementById("mediaInventoryBody");
-      if (body) {
+      if (overlay.isConnected) {
         body.innerHTML = `<div class="pb-health-empty">Media inventory could not be checked: ${_miEscape(err?.message || "Unknown error")}</div>`;
       }
     }
@@ -1195,7 +1206,7 @@
     return `/images/legacy-preview?sourceKey=${encodeURIComponent(sourceKey)}`;
   }
 
-  function _miRenderLegacyRecoveryWizard() {
+  function _miRenderLegacyRecoveryWizard(focusSelector) {
     const body = document.getElementById("legacyDiagramRecoveryBody");
     if (!body || !legacyRecoveryState) return;
     const { report, assets, allAssets, selected, targets, targetQueries, duplicateAnalysis, showExcluded, analyzingDuplicates, duplicateAnalysisError } = legacyRecoveryState;
@@ -1239,7 +1250,7 @@
                 <span>${searchResults.total ? `${searchResults.total} fuzzy match${searchResults.total === 1 ? "" : "es"} · all results shown` : "No matching plays"}</span>
                 ${searchResults.items.map((item) => `<button type="button" role="option" data-recovery-action="choose-target" data-recovery-source-key="${_miEscape(asset.sourceKey)}" data-recovery-media-id="${_miEscape(item.mediaId)}"><strong>${_miEscape(item.label)}</strong>${item.metadata.length ? `<small>${_miEscape(item.metadata.slice(0, 5).join(" · "))}</small>` : ""}</button>`).join("")}
               </div>` : ""}
-              <select data-recovery-target="${_miEscape(asset.sourceKey)}"${blocked ? " disabled" : ""}>
+              <select aria-label="Target play for this archived diagram" data-recovery-target="${_miEscape(asset.sourceKey)}"${blocked ? " disabled" : ""}>
                 <option value="">Keep archived / do not map yet</option>
                 ${_miRecoveryPlayOptions(report, target)}
               </select>
@@ -1257,6 +1268,10 @@
     if (promote) promote.textContent = selectedCount ? `Recover ${selectedCount} confirmed diagram${selectedCount === 1 ? "" : "s"}` : "Recover selected diagrams";
     const status = document.getElementById("legacyDiagramRecoveryStatus");
     if (status) status.textContent = selectedCount ? `${selectedCount} confirmed mapping${selectedCount === 1 ? "" : "s"} ready.` : "Select a diagram and its correct play to recover it.";
+    if (focusSelector) {
+      const target = body.querySelector(focusSelector) || body.querySelector(".pb-recovery-footer button:not(:disabled)");
+      focusLayerElement(target);
+    }
   }
 
   function _miBindLegacyRecoveryWizard(overlay) {
@@ -1286,7 +1301,8 @@
         if (event.target.value) legacyRecoveryState.selected.add(sourceKey);
         else legacyRecoveryState.selected.delete(sourceKey);
       }
-      _miRenderLegacyRecoveryWizard();
+      const attribute = event.target.dataset.recoverySelect ? "data-recovery-select" : "data-recovery-target";
+      _miRenderLegacyRecoveryWizard(`[${attribute}="${CSS.escape(sourceKey)}"]`);
     });
     overlay.addEventListener("click", (event) => {
       const action = event.target?.closest?.("[data-recovery-action]")?.dataset?.recoveryAction;
@@ -1299,7 +1315,7 @@
         legacyRecoveryState.targets.set(sourceKey, mediaId);
         legacyRecoveryState.targetQueries.delete(sourceKey);
         legacyRecoveryState.selected.add(sourceKey);
-        _miRenderLegacyRecoveryWizard();
+        _miRenderLegacyRecoveryWizard(`[data-recovery-target="${CSS.escape(sourceKey)}"]`);
         return;
       }
       if (action === "analyze-duplicates") {
@@ -1317,7 +1333,7 @@
         legacyRecoveryState.assets.filter((asset) => asset.exact && !asset.verifiedCanonicalTarget && !asset.checksumConflict && !asset.targetContentMismatch && !asset.duplicateArchiveCopy && legacyRecoveryState.targets.get(asset.sourceKey))
           .forEach((asset) => legacyRecoveryState.selected.add(asset.sourceKey));
       }
-      _miRenderLegacyRecoveryWizard();
+      _miRenderLegacyRecoveryWizard(`[data-recovery-action="${action}"]:not(:disabled)`);
     });
   }
 
@@ -1332,6 +1348,7 @@
 
   window.openLegacyDiagramRecoveryWizard = async function () {
     if (typeof isAdminUser === "function" && !isAdminUser()) return;
+    const returnFocus = _miGetReturnFocus();
     _miCloseOverlayLayer("mediaInventoryOverlay", { returnFocus: false });
     const report = latestMediaInventoryReport || await buildMediaInventoryReport();
     const assets = _miRecoveryAssets(report);
@@ -1359,7 +1376,7 @@
       <div class="custom-modal-body pb-health-body" id="legacyDiagramRecoveryBody"></div>
       <div class="custom-modal-actions"><span id="legacyDiagramRecoveryStatus" class="pb-health-more"></span><button type="button" class="btn btn-primary btn-sm" id="legacyDiagramRecoveryPromoteBtn" data-action="recoverSelectedLegacyDiagrams">Recover selected diagrams</button><button type="button" class="btn btn-sm" data-action="closeLegacyDiagramRecoveryWizard">Done</button></div>
     </div>`;
-    _miOpenOverlayLayer(overlay);
+    _miOpenOverlayLayer(overlay, window.closeLegacyDiagramRecoveryWizard, returnFocus);
     _miBindLegacyRecoveryWizard(overlay);
     _miRenderLegacyRecoveryWizard();
   };
@@ -1370,10 +1387,11 @@
   };
 
   window.recoverSelectedLegacyDiagrams = async function () {
-    if (!legacyRecoveryState || (typeof isAdminUser === "function" && !isAdminUser())) return;
-    const selectedItems = legacyRecoveryState.assets
-      .filter((asset) => legacyRecoveryState.selected.has(asset.sourceKey) && legacyRecoveryState.targets.get(asset.sourceKey))
-      .map((asset) => ({ sourceKey: asset.sourceKey, mediaId: legacyRecoveryState.targets.get(asset.sourceKey) }));
+    const state = legacyRecoveryState;
+    if (!state || (typeof isAdminUser === "function" && !isAdminUser())) return;
+    const selectedItems = state.assets
+      .filter((asset) => state.selected.has(asset.sourceKey) && state.targets.get(asset.sourceKey))
+      .map((asset) => ({ sourceKey: asset.sourceKey, mediaId: state.targets.get(asset.sourceKey) }));
     if (!selectedItems.length) {
       if (typeof showToast === "function") showToast("Select at least one confirmed diagram mapping first.", { type: "warning" });
       return;
@@ -1381,7 +1399,7 @@
     const proceed = typeof showConfirm === "function"
       ? await showConfirm(`Recover ${selectedItems.length} confirmed diagram${selectedItems.length === 1 ? "" : "s"}? Each archived image will be checksum-verified and copied into canonical Cloudflare storage. The archived originals remain untouched.`, { title: "Recover Diagrams", icon: "🗂️", confirmText: "Recover", cancelText: "Review" })
       : true;
-    if (!proceed) return;
+    if (!proceed || state !== legacyRecoveryState) return;
     const button = document.getElementById("legacyDiagramRecoveryPromoteBtn");
     if (button) { button.disabled = true; button.textContent = "Verifying archived diagrams…"; }
     try {
@@ -1405,8 +1423,11 @@
       const migrated = results.filter((item) => item.status === "migrated").length;
       const skipped = results.length - migrated;
       if (typeof showToast === "function") showToast(`${migrated} diagram${migrated === 1 ? "" : "s"} recovered${skipped ? `; ${skipped} kept for review` : ""}.`, { type: migrated ? "success" : "warning" });
-      latestMediaInventoryReport = await buildMediaInventoryReport();
-      await window.openLegacyDiagramRecoveryWizard();
+      const report = await buildMediaInventoryReport();
+      if (state === legacyRecoveryState) {
+        latestMediaInventoryReport = report;
+        await window.openLegacyDiagramRecoveryWizard();
+      }
     } catch (err) {
       if (typeof showToast === "function") showToast(err?.message || "Diagram recovery could not be completed.", { type: "error" });
       if (button) { button.disabled = false; button.textContent = "Recover selected diagrams"; }

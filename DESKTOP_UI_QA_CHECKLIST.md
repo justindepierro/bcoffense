@@ -38,6 +38,8 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Capture the opened Dashboard Fill, both Smart Script routes, sent Homework details, Conversation Alerts, and active-season video or note retry controls.
   - [x] Exercise the Smart Script action row at a short desktop viewport, sent Homework Duplicate and Follow up, active-season diagram retry and removal, and legacy Admin Security invitation status controls.
   - [x] Open Play Discussion markup and its posted attachment viewer from the Script presentation, including the nested caption prompt.
+  - [x] Exercise the Wristband batch bar at two desktop sizes, CSV Reading and Saving status, and announcements from the authorized Settings, Notifications, and Player Inbox routes.
+  - [x] Open managed Player Accounts through Header Players and More, and open Legacy Diagram Recovery from the admin Playbook Analytics report.
   - [ ] Confirm reachability of the remaining source-only candidates and alternate role and data states.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
   - [x] Record the Script More Tools, Cloud Script History Restore, and advanced print outcomes exercised in batch 34.
@@ -46,6 +48,8 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Record scoped Dashboard writes, Smart Script preview and apply, Homework reminder and archive, Conversation Alerts preferences, and active-season video and Home note outcomes.
   - [x] Record matching Practice Script and Smart Script counts, preview action visibility, exact Homework copies, scoped diagram recovery, and invitation manual-link and status outcomes.
   - [x] Verify drawing the selected play's diagram, canceling the caption without uploading, posting the exact image, and returning focus from the attachment viewer.
+  - [x] Verify the buttons while the 60-slot card scrolls, the exact CSV after retrying a failed save, and announcement draft, cancellation, and scope outcomes.
+  - [x] Verify held Resend status and exact private-link retry, the missing-grant state, and the exact one-diagram recovery receipt and neighboring archive states.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -184,6 +188,8 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Retest batch 37 regressions in Chromium and desktop WebKit, including intervening edits, failed writes, exact retries, and keyboard return.
   - [x] Retest the Script counts and short-window preview and the Homework Manage focus in both desktop engines. Verify active-season diagram retry and removal with scoped loopback responses.
   - [x] Retest Play Discussion drawing, keyboard attachment access, and fullscreen Escape in both desktop engines.
+  - [x] Retest the Wristband batch toolbar and announcement focus fixes in both desktop engines. Verify the Wristband batch-color targets in both iPad orientations.
+  - [x] Retest duplicate Resend suppression and Media Inventory and recovery wizard focus in both desktop engines.
   - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
@@ -716,10 +722,21 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 04–05, 09, 88, 100 | Legacy Admin Security displays and copies the exact fixture manual link. Provider acceptance and a lost response after fixture commit both use one invitation POST. Check setup again and Try again fetch the pending status without resubmitting the invitation. The browser verified the displayed outcomes with intercepted responses. Live mailbox receipt remains open. See [Recovery actions](tests/specs/146-desktop-recovery-actions.spec.js). |
 | 04–05, 97, 100 | The remaining work includes source-only controls and alternate role and data states, plus live invitation receipt. The physical 4×6 check remains deferred. See `.gate-artifacts/desktop-audit/batch-thirty-eight-control-evidence/`. |
 
+### Thirty-ninth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 04–05, 100 | The crosswalk records 213 rendered checkpoints and 1,092 trusted inputs from 34 passing scenarios in each desktop engine. Outcomes link to the test assertions, screenshots, or exact fixture receipts. See `.gate-artifacts/desktop-audit/batch-thirty-nine-control-evidence/`. |
+| 04–05, 18, 24, 48, 100 | Wristband bulk actions sit above the card and remain visible while the desktop card builder scrolls. Apply, Move, and Clear Selected stayed fully visible at 1440×900 and 1181×630 with a full 60-slot card. The last slot remained clickable and Clear Selected affected exactly the two selected calls. Chromium and desktop WebKit passed, and the color swatches kept their 44 px targets in both iPad orientations. See [Wristband operations](tests/specs/106-desktop-wristband-operations.spec.js) and [tablet targets](tests/specs/15-tablet-touch-targets.spec.js). |
+| 04–05, 23, 100 | The CSV chooser shows Reading and Saving as distinct status states. A second file is refused during saving. A local write failure closes the status overlay and preserves the original Playbook. Choosing the same file again saves only its one exact call. Both desktop engines passed. See [CSV import](tests/specs/125-desktop-playbook-csv.spec.js). |
+| 04–05, 23–24, 84, 100 | Announcement Close or Escape returns focus to the actual Settings, Player Inbox, or Notifications opener. Canceling send confirmation leaves the same draft and restores focus to Send. Managed Questions and Publish grants allow their own routes, with Settings reserved for admins. A fixture confirmed a single send and the receipt. See [Announcement controls](tests/specs/152-desktop-announcement-controls.spec.js). |
+| 04–05, 10, 24, 88, 100 | Managed Player Accounts copies the exact invitation link from Header Players. From More, an in-flight Resend keeps the chosen row unavailable through reopen while its neighbor can still act. Fixture failure enables an explicit retry, and focus and the exact private link return to the chosen row. Without the grant, both entry points stay absent and no account request is made. See [Desktop roles](tests/specs/127-desktop-role-ui.spec.js). |
+| 04–05, 24, 75, 90–91, 100 | The Playbook Analytics Media Inventory offers Legacy Diagram Recovery to admins. Review preserves keyboard focus during selection and restores it on Escape. Exact newest matches are selected and ambiguous, older, and unmatched archives stay unselected. Cancel makes no checksum read or recovery write. Confirm recovers only the chosen source and target after checksum verification in the fixture. See [Legacy diagram recovery](tests/specs/151-desktop-legacy-diagram-recovery.spec.js). |
+| 04–05, 97, 100 | Remaining evidence includes alternate role and data states, live invitation receipt, and the deferred physical 4×6 duplex registration. See `.gate-artifacts/desktop-audit/batch-thirty-nine-control-evidence/`. |
+
 ### Open desktop findings
 
 | Point | Severity | Reproduction and evidence |
 | --- | --- | --- |
-| 48 | Bulk toolbar visibility | At 1440×900, a full 60-slot Wristband grid can put part of the bulk toolbar below the initial panel viewport. Clear Selected and the other tested operations remained reachable by scrolling. See the [Wristband operations spec](tests/specs/106-desktop-wristband-operations.spec.js) screenshots. |
 | 97 | Native paper defaults | Selecting Legal landscape in Game Plan opens Safari’s native dialog at Letter portrait on this Mac. Selecting Legal landscape in the native dialog produces the requested PDF. Chromium uses the app’s chosen dimensions directly. |
 | 97 | Physical duplex | The exported front and back faces share stock and artwork dimensions. Physical 4×6 duplex registration still needs a printer, actual stock, and a measured front/back sample. |

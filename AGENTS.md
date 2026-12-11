@@ -632,6 +632,7 @@ const _ELEMENT_FNS = new Set([
   "openQuestionInbox",
   "openNotifDrawer",
   "toggleNotifDrawer",
+  "openTeamAnnouncementComposer",
   "openPlayerNotificationSettings",
   "openDiscModerationQueue",
   "openTeamStream",

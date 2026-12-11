@@ -327,3 +327,48 @@ test("Sort & Organize reorders visible calls by printed slot and keeps cell form
   await expect(cell(page, 1)).toHaveCount(0);
   await expect(cell(page, 3)).toContainText("Keep this note");
 });
+
+test("Bulk actions stay visible while selecting and scrolling a full 60-slot card", async ({ page }, info) => {
+  await page.evaluate(() => {
+    const card = wristbandCards[currentCardIndex];
+    card.data = card.data.map((entry, index) => entry || { ...plays[4], play: `Anchor ${index + 1}` });
+    refreshWristbandCardView();
+  });
+  await expect(grid(page).locator('[data-drag="wbCell"].filled')).toHaveCount(60);
+  await cell(page, 0).click({ modifiers: ["Shift"] });
+  await cell(page, 3).press("s");
+  await expect(batch(page)).toContainText("2 cells selected");
+  await expect(page.locator(".toast.show").filter({ hasText: /^Logged in as / })).toHaveCount(0);
+  const apply = batch(page).getByRole("button", { name: "Apply", exact: true });
+  const move = batch(page).getByRole("button", { name: "Move", exact: true });
+  const clear = batch(page).getByRole("button", { name: "Clear Selected", exact: true });
+  const expectActionsVisible = async () => {
+    for (const button of [apply, move, clear]) {
+      await expect.soft(button).toBeInViewport({ ratio: 1, timeout: 1500 });
+    }
+  };
+  await expectActionsVisible();
+  await page.screenshot({ path: info.outputPath("bulk-actions-wide.png"), animations: "disabled", scale: "css" });
+  await page.setViewportSize({ width: 1181, height: 630 });
+  await expectActionsVisible();
+  await page.screenshot({ path: info.outputPath("bulk-actions-short.png"), animations: "disabled", scale: "css" });
+
+  const preview = page.locator("#wristband .wristband-preview");
+  const bounds = await preview.boundingBox();
+  await page.mouse.move(bounds.x + 20, bounds.y + bounds.height - 40);
+  await page.mouse.wheel(0, 515);
+  await expect.poll(() => preview.evaluate((element) => element.scrollTop)).toBeGreaterThan(50);
+  await expect(cell(page, 59)).toBeInViewport();
+  await cell(page, 59).click({ modifiers: ["Shift"] });
+  await expect(batch(page)).toContainText("3 cells selected");
+  await cell(page, 59).click({ modifiers: ["Shift"] });
+  await expect(batch(page)).toContainText("2 cells selected");
+  await expectActionsVisible();
+  await page.screenshot({ path: info.outputPath("bulk-actions-scrolled.png"), animations: "disabled", scale: "css" });
+
+  await clear.click();
+  await expect(batch(page)).toBeHidden();
+  await expect(cell(page, 0)).toHaveAccessibleName(/empty/);
+  await expect(cell(page, 3)).toHaveAccessibleName(/empty/);
+  await expect(cell(page, 59)).toContainText("Anchor 60");
+});

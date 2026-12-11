@@ -3208,6 +3208,10 @@ body.shell-tablet.is-mobile-screen.is-staff-mobile-shell .admin-settings-data-re
 .pa-action-btn {
   font-size: var(--font-size-xs);
 }
+.pa-action-btn[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 .pa-empty,
 .pa-loading {
   color: var(--color-text-muted);

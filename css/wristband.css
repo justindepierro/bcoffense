@@ -2409,7 +2409,7 @@ body.app-ready:not(.is-mobile-screen)
   border: 1.5px solid var(--color-primary);
   border-radius: var(--radius-md);
   padding: var(--space-sm) var(--space-md);
-  margin-top: var(--space-sm);
+  margin-bottom: var(--space-sm);
   box-shadow: var(--shadow-md);
   animation: wb-batch-fadein 0.18s ease;
   overflow: clip;
@@ -2419,6 +2419,15 @@ body.app-ready:not(.is-mobile-screen)
   grid-template-columns: minmax(180px, max-content) minmax(0, 1fr);
   align-items: center;
 }
+
+@media screen {
+  body.app-ready:not(.is-mobile-screen) #wristband .wb-batch-bar.visible {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: var(--z-sticky);
+  }
+}
+
 @keyframes wb-batch-fadein {
   from {
     opacity: 0;
