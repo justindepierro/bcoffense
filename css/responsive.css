@@ -302,7 +302,7 @@ body[data-auth-role="player"] .player-study-state strong {
     --phone-primary-nav-height: 66px;
   }
 
-  body.is-mobile-screen:not(.play-presentation-open) #mainApp > .tabs {
+  body.shell-phone.is-mobile-screen:not(.play-presentation-open) #mainApp > .tabs {
     display: none;
   }
   body.is-mobile-screen:not(.play-presentation-open) .mobile-primary-nav {

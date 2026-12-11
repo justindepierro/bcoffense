@@ -47,6 +47,9 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Enable grading through Settings. Open Readiness from the Play Editor and Swipe View Coaches and Minimum.
   - [x] Open personal Account Security from the wide header and compact More. Exercise manual color entry on the existing Script period palette.
   - [x] Open Practice alerts from Player Home and use Check again, Enable alerts, and Turn off in Updates.
+  - [x] Open per-play Signals from filtered Playbook, a Script row, player study, and Swipe View.
+  - [x] Open Game Plan's compact Bulk menu and its destination picker from Add selected and Add all visible.
+  - [x] Open the compact bottom More menu by keyboard and choose Game Plan. Exercise the top navigation and Utilities handoffs after resize.
   - [ ] Confirm reachability of the remaining source-only candidates and alternate role and data states.
 - [ ] **05. Record control coverage.** Track alternate entry points, role restrictions, visible and disabled states, and outcomes using the evidence fields above.
   - [x] Record the Script More Tools, Cloud Script History Restore, and advanced print outcomes exercised in batch 34.
@@ -65,6 +68,9 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Verify editor Readiness opens the correct Script row or direct Log a Rep. Check exact Swipe View scores and Undo, keyboard return, and full coach visibility.
   - [x] Verify password mismatch, pending, retry, reset, stale response, and responsive focus using a simulated password change. Verify exact Script period colors through reorder, print preview, Undo, Redo, and Save.
   - [x] Verify alert status retry, subscription, and removal against the selected player account. Confirm focus follows the available action and stays on a filter the user has moved to.
+  - [x] Verify the exact Signals component, notes, and clip request. Confirm a late manifest leaves the reopened play's preview intact and dismissal returns to the precise launcher.
+  - [x] Verify compact Game Plan Bulk counts, exact box membership, duplicate skips, short-window scroll, cancellation, and responsive focus.
+  - [x] Verify compact More closes with Escape and backdrop, releases its scroll lock at 561 px, and reveals the active Utilities button on expansion.
   - [ ] Map the remaining inventory entries to verified outcomes or explicit gaps.
 - [x] **06. Establish the automated baseline.** Run quick checks, the static UI audit, and focused local desktop browser specs. Record results with the tested commit.
 - [x] **07. Capture visual baselines.** Capture representative tabs, layers, and populated, empty, selected, and error states with deterministic fixtures.
@@ -211,6 +217,8 @@ Use `npm run test:e2e:local -- specs/<file>.spec.js` for the loopback browser ru
   - [x] Confirm Collections and Columns still pass in desktop Chromium and skip before sign-in in both iPad orientations. Verify the Linux Bulletin Board partitions cover both orientations on separate runners.
   - [x] Retest archive recovery, compact Diagram Health, and Readiness in both desktop engines. Verify the rendered WebKit Playbook table after reload and use real pointer actions on the Swipe View Readiness layers.
   - [x] Retest the Bulletin Board reply and mention flows in desktop Chromium and both iPad WebKit orientations. Verify the exact reply and receipt when the keyboard hint property does not reflect to the DOM.
+  - [x] Hold the Quiz progress asset while Player Home refreshes. Verify the exact release appears before the bundle is ready. Replay the committed delete and retained draft after a targeted lock-loss injection.
+  - [x] Retest per-play Signals, compact Game Plan Bulk, and compact bottom More in Chromium and desktop WebKit with real pointer and keyboard input at the affected sizes.
   - [ ] Reconcile the remaining unverified inventory variants and link their outcomes.
 
 ## Pinned visual baseline
@@ -797,6 +805,17 @@ Use the log for scope, evidence, and confirmed defects. Prioritize data loss, wr
 | 04–05, 17, 20, 24, 37, 39–41, 95, 100 | A custom color follows the chosen Script period through reorder. It appears on the header, timeline, and print preview with neighboring colors preserved, and a saved Script retains it after reload. Undo restores the previous print color scheme with its row colors. Redo restores the custom color and clears the scheme. See [Script period color checks](tests/specs/161-desktop-script-period-color.spec.js). |
 | 04–05, 10, 21, 24, 77, 84, 100 | Player Practice alerts keeps focus through Checking, Enable alerts, and Turn off. A result leaves focus on Announcements if the player has moved there. Loopback fixtures verify the exact account and device requests, browser consent and denied states, failed retry, and a response arriving after an account switch. The uninstalled iPad fixture gets Home Screen guidance without a push request. See [Practice alerts checks](tests/specs/162-desktop-practice-alerts.spec.js). |
 | 04–05, 97, 100 | Remaining named controls include the desktop per-play Signals component preview and compact Game Plan Bulk. Live invitation receipt remains open. The physical 4×6 duplex test remains deferred. See `.gate-artifacts/desktop-audit/batch-forty-three-control-evidence/`. |
+
+### Forty-fourth fix batch
+
+| Point | Fix and verification |
+| --- | --- |
+| 15, 77–78, 91, 100 | Player Home applies the exact release and clears its waiting notice while Quiz progress is still loading. The Quiz hub renders after the bundle is ready. The held-asset case reproduced the missing summary error in Chromium and iPad WebKit on the old code. All eight season checks passed with the readiness guard. See [season release checks](tests/specs/season-release.spec.js). |
+| 06, 29, 90, 100 | The uncertain-delete fixture injects lock loss after its own outer delete succeeds. A controlled competing storage writer reproduced the old closed-editor failure and passed through normally in the corrected probe. Storage contains the committed deletion, and the editor retains the exact draft and warning for review. Sixteen focused iPad save and delete checks passed across both orientations. See [Playbook save and delete checks](tests/specs/35-playbook-key-player-roster.spec.js). |
+| 04–05, 10, 20, 24, 42, 74–77, 100 | Per-play Signals shows the exact component and clip from the filtered Playbook row, Script row, player release, or Swipe View. A delayed Trips manifest cannot change the reopened Bunch preview or request its stale video. Native fullscreen and in-app Signals accept real input. Close and Escape return focus to their exact launchers. Both desktop engines passed eight new and ten adjacent checks combined. See [Signals selector checks](tests/specs/163-desktop-play-signal-selector.spec.js). |
+| 04–05, 10, 18–24, 60, 100 | Compact Game Plan Bulk adds the exact selected or filtered calls to the chosen box, skips a duplicate already on the board, and keeps Cancel visible while the destination list scrolls at 640 × 470. Focus follows the rendered control when resizing with the picker open. Both desktop engines passed eight new and eight adjacent checks combined. See [compact Bulk checks](tests/specs/164-desktop-compact-gameplan-bulk.spec.js). |
+| 04–05, 11–12, 20, 24, 100 | The compact bottom More menu works by keyboard at 520 px. Escape and backdrop return to More. Expanding to 561 px closes the retired sheet, unlocks page scrolling, and focuses the visible Playbook tab. At 620 px with Installation active, focus reveals Utilities in the scrolling tab strip. Four desktop and two adjacent phone navigation checks passed. See [compact More checks](tests/specs/165-desktop-compact-primary-more.spec.js). |
+| 04–05, 88, 97, 100 | Remaining exact outcomes include Diagram Health Recovery Upload receipts for Current Playbook and Player Visible, Coach Access failed save and retry, and verified delivery to a live invitation mailbox. The physical 4×6 duplex check remains deferred at the user's request. See `.gate-artifacts/desktop-audit/batch-forty-four-control-evidence/`. |
 
 ### Open desktop findings
 

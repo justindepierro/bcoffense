@@ -830,6 +830,10 @@ function syncMobileShellState() {
   if (staffTabletPanelShell && typeof closeQuickToolsMenu === "function") {
     closeQuickToolsMenu();
   }
+  if (width > 560 && document.getElementById("mobilePrimaryMoreOverlay")) {
+    closeMobilePrimaryMore();
+    if (!hasBlockingAppLayer()) focusActiveAppNavigation({ preventScroll: false });
+  }
   body.dataset.scrollOwner = body.classList.contains("app-layer-locked")
     ? "layer"
     : workspaceSurface === "upload"
@@ -928,12 +932,13 @@ function syncMobilePrimaryNav() {
   }
 }
 
-function focusActiveAppNavigation() {
+function focusActiveAppNavigation({ preventScroll = true } = {}) {
   const destinations = document.querySelectorAll(
     '#mobilePrimaryNav [aria-current="page"], #ipadRail [aria-current="page"], .tab[aria-selected="true"], .tabs-utilities-menu [aria-current="page"]',
   );
   const visible = [...destinations].find((element) => !element.hidden && element.getClientRects().length > 0);
-  visible?.focus({ preventScroll: true });
+  const target = visible || document.querySelector("#utilitiesMenuBtn.active");
+  target?.focus({ preventScroll });
 }
 
 function openMobilePrimaryMore() {
@@ -2744,7 +2749,8 @@ function _refreshPlayerTeamSurfaces() {
   if (typeof renderPlayerScriptLauncher === "function") renderPlayerScriptLauncher();
   if (typeof renderPlayerLoadedScriptBar === "function") renderPlayerLoadedScriptBar();
   if (typeof requestRenderScript === "function") requestRenderScript();
-  if (typeof _renderPlayerQuizHub === "function") _renderPlayerQuizHub();
+  // The deferred hub renderer is defined before the rest of its bundle.
+  if (quizSuiteReady && typeof _renderPlayerQuizHub === "function") _renderPlayerQuizHub();
   if (document.getElementById("quiz")?.classList.contains("active") &&
     typeof renderQuizPage === "function") {
     renderQuizPage();

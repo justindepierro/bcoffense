@@ -1993,6 +1993,7 @@ function openSignalSelectorForPlay(play, options = {}) {
   }
   // Opening a new selector must not briefly return focus to the source
   // control before the replacement dialog takes ownership.
+  const trigger = options.trigger || document.activeElement;
   _closeSignalSelector({ returnFocus: false });
   _sigSelectorState = {
     play,
@@ -2006,7 +2007,8 @@ function openSignalSelectorForPlay(play, options = {}) {
     _sigRenderSelectorShell(play, groups, records, options.sourceLabel),
   );
   const overlay = wrapper.firstElementChild;
-  document.body.appendChild(overlay);
+  const host = document.fullscreenElement || trigger?.closest("#playPresentationOverlay") || document.body;
+  host.appendChild(overlay);
   const closeButton = overlay.querySelector(".signals-play-close");
   if (typeof openLayer === "function") {
     openLayer(overlay, {
@@ -2020,6 +2022,7 @@ function openSignalSelectorForPlay(play, options = {}) {
       // ownership when the selector closes.
       exclusive: false,
       initialFocus: closeButton,
+      returnFocus: trigger,
       onEscape: () => closeSignalSelector(),
     });
   } else if (typeof trapFocus === "function") {
@@ -2045,12 +2048,11 @@ function closeSignalSelector() {
 }
 
 async function openSignalClip(recordId) {
-  if (!_sigSelectorState) return;
-  const record = _sigSelectorState.records.find((item) => item.id === recordId);
+  const state = _sigSelectorState;
+  const record = state?.records.find((item) => item.id === recordId);
   if (!record) return;
-  _sigSelectorState.selectedId = recordId;
-  _sigSelectorState.token += 1;
-  const token = _sigSelectorState.token;
+  state.selectedId = recordId;
+  const token = ++state.token;
   document.querySelectorAll(".signals-play-chip").forEach((button) => {
     button.classList.toggle("active", button.dataset.arg === recordId);
   });
@@ -2065,7 +2067,7 @@ async function openSignalClip(recordId) {
       throw new Error("Signal video storage is not available.");
     }
     const data = await window.playClips.listForSig(record.clipKey);
-    if (!_sigSelectorState || token !== _sigSelectorState.token) return;
+    if (_sigSelectorState !== state || token !== state.token) return;
     const clips = _sigNormalizeClipList(data);
     const clip = clips[0];
     if (!clip?.url) {
@@ -2087,7 +2089,7 @@ async function openSignalClip(recordId) {
         </div>
       </div>`);
   } catch (err) {
-    if (!_sigSelectorState || token !== _sigSelectorState.token) return;
+    if (_sigSelectorState !== state || token !== state.token) return;
     _sigRenderSelectorPreview(`
       <div class="signals-play-empty signals-play-empty--error">
         <strong>${escapeHtml(_sigSelectorRecordLabel(record))}</strong>
@@ -2096,7 +2098,7 @@ async function openSignalClip(recordId) {
   }
 }
 
-function openPlaybookSignalSelector(idx) {
+function openPlaybookSignalSelector(idx, trigger) {
   const playIdx = Number.parseInt(idx, 10);
   const source =
     typeof filteredPlays !== "undefined" && Array.isArray(filteredPlays)
@@ -2106,14 +2108,14 @@ function openPlaybookSignalSelector(idx) {
         : [];
   const play = Number.isFinite(playIdx) ? source[playIdx] : null;
   if (!play) return;
-  openSignalSelectorForPlay(play, { sourceLabel: "Playbook Signals" });
+  openSignalSelectorForPlay(play, { sourceLabel: "Playbook Signals", trigger });
 }
 
-function openScriptSignalSelector(idx) {
+function openScriptSignalSelector(idx, trigger) {
   const scriptIdx = Number.parseInt(idx, 10);
   const play = Number.isFinite(scriptIdx) ? script?.[scriptIdx] : null;
   if (!play || play.isSeparator) return;
-  openSignalSelectorForPlay(play, { sourceLabel: "Script Signals" });
+  openSignalSelectorForPlay(play, { sourceLabel: "Script Signals", trigger });
 }
 
 window.SIGNAL_CATEGORIES = SIGNAL_CATEGORIES;

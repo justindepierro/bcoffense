@@ -3528,6 +3528,15 @@ body.gp-dragging-from-box .gp-trash-zone {
     display: none;
   }
 
+  .gp-library-destination-picker > .custom-modal-body {
+    flex: 0 0 auto;
+  }
+  .gp-library-destination-picker > .custom-modal-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+  }
+
   /* The phone-only sheet is deliberately outside #gameplan. Game Plan's
      board render replaces that root, while this blocking layer remains stable
      for focus, Escape, and nested list-picker flows. */

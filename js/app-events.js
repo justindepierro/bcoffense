@@ -133,17 +133,20 @@ const _ELEMENT_FNS = new Set([
   "resendQuizAssignment",
   "archiveQuizAssignment",
   "openPlaybookClipViewer",
+  "openPlaybookSignalSelector",
   "openPlaybookPresentation",
   "openPlayerPlaybookFilters",
   "openSelectedPlaybookPresentation",
   "openPlaybookTutorialViewer",
   "openScriptClipViewer",
+  "openScriptSignalSelector",
   "openScriptTutorialViewer",
   "openScriptDiscussion",
   "scriptAskCoachQuestion",
   "togglePresentationDiscussion",
   "askPresentationQuestion",
   "openPlayPresentationClips",
+  "openPlayPresentationSignals",
   "openPlayPresentationTutorials",
   "togglePlayPresentationSetup",
   "updatePlayReadinessReportScore",
@@ -958,7 +961,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (signalBtn) {
         e.stopPropagation();
         if (typeof openPlaybookSignalSelector === "function") {
-          openPlaybookSignalSelector(signalBtn.dataset.arg);
+          openPlaybookSignalSelector(signalBtn.dataset.arg, signalBtn);
         }
         return;
       }

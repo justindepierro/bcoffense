@@ -5720,9 +5720,9 @@ function checkSignalPlayIntegrationContracts() {
     !/function getSignalAvailabilityForPlay\(play\)/.test(signals) ||
     !/function renderSignalAvailabilityForPlay\(play, options = \{\}\)/.test(signals) ||
     !/function openSignalSelectorForPlay\(play, options = \{\}\)/.test(signals) ||
-    !/function openPlaybookSignalSelector\(idx\)/.test(signals) ||
+    !/function openPlaybookSignalSelector\(idx,\s*trigger\)/.test(signals) ||
     !/typeof filteredPlays !== "undefined" && Array\.isArray\(filteredPlays\)/.test(signals) ||
-    !/function openScriptSignalSelector\(idx\)/.test(signals) ||
+    !/function openScriptSignalSelector\(idx,\s*trigger\)/.test(signals) ||
     !/function openSignalClip\(recordId\)/.test(signals) ||
     !/function closeSignalSelector\(\)/.test(signals) ||
     !/function _sigNormalizeClipList\(data\)/.test(signals) ||
@@ -5790,8 +5790,8 @@ function checkSignalPlayIntegrationContracts() {
     !/player-quiz-source-card--signals/.test(html) ||
     !/function updatePlayPresentationSignalsButton\(\)/.test(presentation) ||
     !/getSignalCountForPlay\(item\.play\)/.test(presentation) ||
-    !/function openPlayPresentationSignals\(\)/.test(presentation) ||
-    !/openSignalSelectorForPlay\(item\.play, \{ sourceLabel: "Swipe View Signals" \}\)/.test(presentation) ||
+    !/function openPlayPresentationSignals\(trigger\)/.test(presentation) ||
+    !/openSignalSelectorForPlay\(item\.play, \{ sourceLabel: "Swipe View Signals", trigger \}\)/.test(presentation) ||
     !/updatePlayPresentationSignalsButton\(\);/.test(presentation) ||
     !/["']openPlayPresentationSignals["']/.test(auth) ||
     !/["']startPlayerQuizHubSignals["']/.test(auth)
@@ -5907,7 +5907,7 @@ function checkSignalPlayIntegrationContracts() {
 
   if (
     !/data-action='openPlaybookSignalSelector'/.test(appEvents) ||
-    !/openPlaybookSignalSelector\(signalBtn\.dataset\.arg\)/.test(appEvents)
+    !/openPlaybookSignalSelector\(signalBtn\.dataset\.arg, signalBtn\)/.test(appEvents)
   ) {
     fail("playbook signal click routing is incomplete");
   }

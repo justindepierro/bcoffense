@@ -589,20 +589,30 @@ test("an uncertain completed new-play save keeps its editor and draft visible", 
 test("an uncertain completed delete keeps the draft visible for review", async ({ page }) => {
   test.skip(process.env.BCOFFENSE_E2E_LOCAL !== "1", "Requires an isolated local storage fixture.");
   await page.locator("#pe-play").fill("Unsaved draft");
-  await page.evaluate(() => {
-    window.showConfirm = async () => true;
+  const deleteCommitted = await page.evaluate(async () => {
+    const originalConfirm = window.showConfirm;
     const coordinator = window.workspaceTabCoordinator;
     const original = coordinator.trackWorkspaceWriter;
-    let outer = true;
-    coordinator.trackWorkspaceWriter = (operation) => {
-      if (!outer) return original(operation);
-      outer = false;
-      return original(operation).then(() => {
-        throw Object.assign(new Error("lost after delete"), { code: "BC_TAB_LOCK_LOST" });
-      });
+    let completed = false;
+    window.showConfirm = async () => true;
+    coordinator.trackWorkspaceWriter = async (operation) => {
+      // Restore normal tracking before the delete reaches nested writes.
+      coordinator.trackWorkspaceWriter = original;
+      const result = await original(operation);
+      if (result !== true) return result;
+      completed = true;
+      throw Object.assign(new Error("lost after delete"), { code: "BC_TAB_LOCK_LOST" });
     };
+    try {
+      // Start the outer write in this call so queued startup work cannot claim the stub.
+      await deletePlayFromEditor();
+      return completed;
+    } finally {
+      coordinator.trackWorkspaceWriter = original;
+      window.showConfirm = originalConfirm;
+    }
   });
-  await page.evaluate(() => deletePlayFromEditor());
+  expect(deleteCommitted).toBe(true);
   await expect(page.locator("#playEditorOverlay")).toBeVisible();
   await expect(page.locator("#pe-play")).toHaveValue("Unsaved draft");
   await expect(page.locator(".toast-error")).toContainText("may have completed");

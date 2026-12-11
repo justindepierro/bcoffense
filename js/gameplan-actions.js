@@ -281,6 +281,28 @@ async function assignSelectedToGamePlanBox(trigger = document.activeElement) {
   );
 }
 
+function _gpRestoreLibraryDestinationFocus(trigger) {
+  if (trigger?.closest("#gpBulkSheetOverlay, .gp-library-bulk")) {
+    const previousFocus = document.activeElement;
+    const action = `[data-action="${CSS.escape(trigger.dataset.action)}"]`;
+    // Unlocking the picker can restore a scrollbar and cross the breakpoint.
+    requestAnimationFrame(() => {
+      const root = document.getElementById("gameplan");
+      const active = document.activeElement;
+      if (!root?.classList.contains("active") || active === trigger) return;
+      if (active !== previousFocus && active !== document.body) return;
+      const target = [
+        document.querySelector(`#gpBulkSheetOverlay.visible ${action}`),
+        root.querySelector("#gpBulkSheetTrigger"),
+        root.querySelector(`.gp-library-bulk ${action}`),
+      ].find((control) => control?.getClientRects().length);
+      if (!focusLayerElement(target)) focusLayerElement(root.querySelector("#gpLibrarySearch"));
+    });
+  } else if (trigger?.id && !trigger.isConnected) {
+    focusLayerElement(document.getElementById(trigger.id));
+  }
+}
+
 async function _gpChooseLibraryDestination(sigs, title, message, board, trigger) {
   const opponentKey = _gpActiveOpponentKey();
   const boardSnapshot = JSON.stringify(board);
@@ -293,23 +315,25 @@ async function _gpChooseLibraryDestination(sigs, title, message, board, trigger)
   const choice = await showListPicker(
     message,
     _gpGetBoardBoxes(board).map((box) => ({ value: box.id, label: box.label })),
-    { title, icon: "➕", returnFocus: trigger },
+    { title, icon: "➕", returnFocus: trigger, modalClass: "gp-library-destination-picker" },
   );
-  // Updates such as media readiness can rebuild the library while the picker is open.
-  if (trigger?.id && !trigger.isConnected) focusLayerElement(document.getElementById(trigger.id));
-  if (!choice) return;
-  if (_gpShowBulkSheet) {
-    document.querySelector("#gpBulkSheetOverlay .gp-bulk-close")?.focus({ preventScroll: true });
+  try {
+    if (!choice) return;
+    if (_gpShowBulkSheet) {
+      document.querySelector("#gpBulkSheetOverlay .gp-bulk-close")?.focus({ preventScroll: true });
+    }
+    if (_gpActiveOpponentKey() !== opponentKey || JSON.stringify(_gpEnsureBoard()) !== boardSnapshot) {
+      showToast("The Game Plan changed. Open the box picker again.", { type: "warning" });
+      return;
+    }
+    if (JSON.stringify(sigs.map(_gpFindPlayBySig)) !== sourceSnapshot) {
+      showToast("The selected library plays changed. Review them before adding.", { type: "warning" });
+      return;
+    }
+    _gpAddSigsToBox(sigs, choice, { boardWide: true });
+  } finally {
+    if (!choice || !_gpShowBulkSheet) _gpRestoreLibraryDestinationFocus(trigger);
   }
-  if (_gpActiveOpponentKey() !== opponentKey || JSON.stringify(_gpEnsureBoard()) !== boardSnapshot) {
-    showToast("The Game Plan changed. Open the box picker again.", { type: "warning" });
-    return;
-  }
-  if (JSON.stringify(sigs.map(_gpFindPlayBySig)) !== sourceSnapshot) {
-    showToast("The selected library plays changed. Review them before adding.", { type: "warning" });
-    return;
-  }
-  _gpAddSigsToBox(sigs, choice, { boardWide: true });
 }
 
 async function deleteGamePlanBox(boxId) {

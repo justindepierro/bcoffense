@@ -668,10 +668,10 @@ function updatePlayPresentationSignalsButton() {
       : "Watch play signals";
 }
 
-function openPlayPresentationSignals() {
+function openPlayPresentationSignals(trigger) {
   const item = playPresentationState.items[playPresentationState.index];
   if (!item || typeof openSignalSelectorForPlay !== "function") return;
-  openSignalSelectorForPlay(item.play, { sourceLabel: "Swipe View Signals" });
+  openSignalSelectorForPlay(item.play, { sourceLabel: "Swipe View Signals", trigger });
 }
 
 function setPlayPresentationDetailPanel(on) {
@@ -3416,7 +3416,7 @@ document.addEventListener("fullscreenchange", () => {
     const layer = typeof getActiveLayerState === "function" ? getActiveLayerState() : null;
     if (leftNativeFullscreen && ["play-clip-viewer", "play-tutorial-viewer", "play-presentation-setup"].includes(layer?.id)) {
       layer.onEscape?.();
-    } else if (browserExitedFullscreen && layer?.id === "playReadinessModalOverlay") {
+    } else if (browserExitedFullscreen && ["playReadinessModalOverlay", "signalSelectorOverlay"].includes(layer?.id)) {
       layer.onEscape?.();
     } else if (browserExitedFullscreen && layer?.element === overlay && isPlayPresentationDetailPanelTopmost()) {
       closePlayPresentationDetailPanel();

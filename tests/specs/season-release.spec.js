@@ -441,4 +441,61 @@ test.describe("new season release", () => {
     await page.reload();
     await expect(season).toHaveText("Spring Training");
   });
+
+  test.describe("deferred Quiz bundle", () => {
+    test.use({ serviceWorkers: "block" });
+
+    test("Player Home refresh completes during Quiz preload", async ({ page }) => {
+      const user = { username: "player", role: "player", teamId: "team-a" };
+      const play = { id: "p1", play: "Power" };
+      const release = {
+        schema: "bcoffense.player-release/v1",
+        release: { teamId: user.teamId, revision: "quiz-loading-r1" },
+        team: { name: "Team A" },
+        playbook: [play],
+        scripts: [{ id: "s1", name: "New Power Practice", playerVisible: true, plays: [play] }],
+        media: { diagramMediaIds: [], diagrams: [], clipSigs: [] },
+      };
+      const progressRequested = Promise.withResolvers();
+      const releaseProgress = Promise.withResolvers();
+      let published = false;
+      await page.route(/^https?:\/\/(?!127\.0\.0\.1:)/, (route) => route.abort());
+      await page.route("**/auth/me", (route) => route.fulfill({ json: { authenticated: true, user } }));
+      await page.route("**/player/release", (route) => published
+        ? route.fulfill({ json: { ok: true, release } })
+        : route.fulfill({ status: 404, json: { error: "No release" } }));
+      await page.route((url) => url.pathname === "/js/script-quiz-progress.js", async (route) => {
+        progressRequested.resolve();
+        await releaseProgress.promise;
+        await route.continue();
+      });
+
+      try {
+        await page.goto("/");
+        await expect(page.locator('body.app-ready[data-auth-role="player"]')).toBeAttached();
+        await progressRequested.promise;
+        await page.waitForFunction(() => playerTeamRefreshPromise === null);
+        await expect(page.locator(".player-home-refresh")).toContainText("No practice is published");
+        expect(await page.evaluate(() => ({
+          ready: quizSuiteReady,
+          renderer: typeof _renderPlayerQuizHub,
+          summary: typeof _summarizeQuizAttempts,
+        }))).toEqual({ ready: false, renderer: "function", summary: "undefined" });
+
+        published = true;
+        expect(await page.evaluate(async () => {
+          window.refreshNotificationStatus = async () => ({ ok: true });
+          const result = await refreshPlayerTeamApp({ quiet: true });
+          return { status: result.status, revision: result.data?.revision, quizReady: quizSuiteReady };
+        })).toEqual({ status: "ready", revision: "quiz-loading-r1", quizReady: false });
+        await expect(page.locator("#playerDashboardHome")).toContainText("New Power Practice");
+        await expect(page.locator(".player-home-refresh")).toHaveCount(0);
+      } finally {
+        releaseProgress.resolve();
+      }
+      await page.waitForFunction(() => quizSuiteReady);
+      await expect(page.locator("#playerDashboardHome")).toContainText("New Power Practice");
+      await expect(page.locator(".player-home-refresh")).toHaveCount(0);
+    });
+  });
 });
